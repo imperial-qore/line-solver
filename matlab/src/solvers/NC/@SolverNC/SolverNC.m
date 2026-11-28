@@ -79,6 +79,7 @@ classdef SolverNC < NetworkSolver
         [lNormConst] = getProbNormConstAggr(self)
 
         [b, lG, lH] = getAvgBusyPeriod(self, stations, n)
+        LinkTable = getAvgLinkTable(self)
         
         function sn = getStruct(self)
             % QN = GETSTRUCT()
@@ -292,7 +293,7 @@ classdef SolverNC < NetworkSolver
                         ~self.gateAsksTheRunQuestion);
                     bool = isempty(reason);
                 else
-                    reason = sprintf('options.config.slotted is set but %s', dt.reason);
+                    reason = sprintf('a discrete time scale is requested but %s', dt.reason);
                 end
                 return
             end
@@ -338,7 +339,10 @@ classdef SolverNC < NetworkSolver
                 % Single-station M/M/1/K with tail drop is handled exactly by the
                 % probability-based qsys_mm1k_loss branch in runAnalyzer; exempt
                 % it from the product-form capacity gate.
-                if ~sn_is_mm1k_loss(self.model.getStruct())
+                % The isolated order-independent loss queue likewise
+                % (qsys_oi_loss, SN_IS_OI_LOSS), reached through the OI route.
+                snc = self.model.getStruct();
+                if ~sn_is_mm1k_loss(snc) && ~sn_is_oi_loss(snc)
                     [bool, reason] = NetworkSolver.checkBindingCapacity(self.model, 'SolverNC');
                 end
             end
@@ -407,15 +411,12 @@ classdef SolverNC < NetworkSolver
         function bool = isSlotted(self)
             % BOOL = ISSLOTTED()
             % True when the caller asked for the discrete-time route with
-            % options.config.slotted. Never inferred from the model: a
-            % Geometric service time is an ordinary continuous-time model
-            % unless the caller declares the slot lattice.
-            bool = false;
-            opts = self.getOptions;
-            if isstruct(opts) && isfield(opts,'config') && isstruct(opts.config) ...
-                    && isfield(opts.config,'slotted') && ~isempty(opts.config.slotted)
-                bool = logical(opts.config.slotted);
-            end
+            % options.config.slotted or timescale='discrete' (one reading,
+            % LINE_SLOTTED_REQUEST, shared with MAM and LDES). Never inferred
+            % from the model: a Geometric service time is an ordinary
+            % continuous-time model unless the caller declares the slot
+            % lattice, so NC reads timescale='auto' as continuous.
+            bool = strcmp(line_slotted_request(self.getOptions), 'discrete');
         end
 
         function bool = isStochasticMethod(self, method) %#ok<INUSL>

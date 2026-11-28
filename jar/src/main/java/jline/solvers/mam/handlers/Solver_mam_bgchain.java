@@ -448,6 +448,9 @@ public final class Solver_mam_bgchain {
         double relax = 0.5;
 
         while (maxAbsDiff(result.TN, TNprev) > tol && totiter < options.iter_max) {
+            if (totiter > 0 && jline.util.LineTimeout.exceeded()) {
+                break; // wall-clock budget: keep the last outer iterate
+            }
             totiter++;
             TNprev = result.TN.copy();
 

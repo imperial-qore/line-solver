@@ -7,7 +7,7 @@ function tf = fluid_hide_immediate(sn, options)
 % Every fluid route that builds its drift from the station/class/phase event set
 % asks here rather than reading OPTIONS.CONFIG.HIDE_IMMEDIATE directly, so that
 % the answer is the same one across 'matrix', 'closing', 'statedep', 'tbi',
-% 'minnormal', 'refined' and 'dae'. The flag defaults to TRUE for SolverFLD: a
+% 'minnormal', 'mnrefined' and 'dae'. The flag defaults to TRUE for SolverFLD: a
 % coordinate whose exit rate is GlobalConstants.Immediate is LINE's stand-in for
 % infinity, and integrating it is meaningless work no integrator does well.
 %

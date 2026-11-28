@@ -14,11 +14,12 @@ classdef Event
         state; % state information when the event occurs (optional)
         t; % timestamp when the event occurs (optional)
         job; % job id (optional) 
+        phase; % service phase the event leaves the job in, 1-based (optional; NaN when n/a)
     end
     
     methods
-        function self = Event(event, node, class, prob, state, t, job)
-            % SELF = EVENT(EVENT, NODE, CLASS, PROB, STATE, TIMESTAMP, JOB)
+        function self = Event(event, node, class, prob, state, t, job, phase)
+            % SELF = EVENT(EVENT, NODE, CLASS, PROB, STATE, TIMESTAMP, JOB, PHASE)
                                     
             self.node = node;            
             self.event = event;
@@ -39,6 +40,10 @@ classdef Event
                 job = NaN; % timestamp
             end
             self.job = job;
+            if nargin <8
+                phase = NaN; % phase not recorded
+            end
+            self.phase = phase;
         end
        
         function print(self)

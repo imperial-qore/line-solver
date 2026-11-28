@@ -80,6 +80,7 @@
 #include "line/solvers/fluid/fluid_odes_statedep.h"
 #include "line/solvers/fluid/fluid_stiff.h"
 #include "line/util/error.h"
+#include "line/util/line_timeout.h"
 #include "line/util/lsoda.h"
 #include "line/util/matrix.h"
 
@@ -313,7 +314,7 @@ struct FluidMomentReport {
     Matrix<double> Sigma;            ///< state-level covariance, on range(D)
     Matrix<double> QVar, QStd;       ///< per station and class queue-length variance
     std::vector<double> sigma2;      ///< per-station population variance
-    std::vector<double> refinement;  ///< the 1/N correction, `refined` only
+    std::vector<double> refinement;  ///< the 1/N correction, `mnrefined` only
     std::size_t outer_iters = 0;
     /// state coordinates of each (station,class): `Sigma` is indexed by SERVICE
     /// PHASE, so reading a per-class population off it needs this map
@@ -373,7 +374,7 @@ struct FluidSolution {
     bool has_aoi = false;
     AoiSolution aoi;
     /**
-     * `result.solverSpecific.moments`: set only by `minnormal` and `refined`.
+     * `result.solverSpecific.moments`: set only by `minnormal` and `mnrefined`.
      * `closure` is the variance those methods converged to, kept so that a
      * transient asked for afterwards integrates the SAME Gaussian drift the
      * steady-state table was read from rather than the first-order one.
@@ -1270,7 +1271,7 @@ FluidSolution fluid_dispatch(const qn::NetworkStruct<T>& sn, const FluidOptions&
         throw UnsupportedError(ErrorKind{"Method"}, "solver_fluid: the '" + opt.method +
                                "' fluid method is not solved here; available are 'closing', "
                                "'statedep', 'softmin', 'pnorm', 'matrix', 'tbi', 'diffusion' and "
-                               "'mfq', while 'rmf', 'minnormal', 'refined', 'dae' and 'kp' are "
+                               "'mfq', while 'rmf', 'minnormal', 'mnrefined', 'dae' and 'kp' are "
                                "reached through solver_fluid_run_analyzer (fluid_runner.h), which is the "
                                "port of runAnalyzer's resolution");
     }
@@ -1322,8 +1323,9 @@ FluidSolution fluid_dispatch(const qn::NetworkStruct<T>& sn, const FluidOptions&
                 out.UN(atop.queue, r) = ar.UN[r];
                 out.RN(atop.queue, r) = ar.RN[r];
                 out.TN(atop.queue, r) = ar.TN[r];
-                out.TN(atop.source, r) = ar.TN[r];
-                out.XN[r] = ar.TN[r];
+                // the source offers lambda; the queue delivers TN <= lambda
+                out.TN(atop.source, r) = (r == atop.cls) ? ar.lambda : 0.0;
+                out.XN[r] = out.TN(atop.source, r);  // TN at the reference station, as MATLAB
                 out.CN[r] = ar.RN[r];
             }
             return out;
@@ -1626,6 +1628,9 @@ FluidSolution fluid_dispatch(const qn::NetworkStruct<T>& sn, const FluidOptions&
     double t0 = 0.0;
     std::size_t iter = 0;
     for (; iter < opt.iter_max; ++iter) {
+        // Wall-clock budget (options.timeout), read after the first window, as
+        // `solver_fluid_iteration.m`: the last integrated state is the interim one.
+        if (iter > 0 && util::timeout_exceeded()) break;
         const double horizon = 10.0 * static_cast<double>(iter + 1) / min_rate;
         const double t1 = std::min(opt.timespan_end, horizon);
         if (!(t1 > t0)) break;
@@ -1928,7 +1933,7 @@ FluidSolution fluid_dispatch(const qn::NetworkStruct<T>& sn, const FluidOptions&
  * therefore refits.
  *
  * The reference's second switch lists `matrix`, `closing`, `tbi`, `minnormal`,
- * `refined` and `dae`, and NOT `statedep`, `softmin`, `pnorm`, `diffusion`,
+ * `mnrefined` and `dae`, and NOT `statedep`, `softmin`, `pnorm`, `diffusion`,
  * `mfq`, `rmf` or `kp`. The state-dependent family already carries a min()-based
  * capacity term, so its FCFS drift is not the PS one and refitting it would
  * correct a correction; `statedep` is commented in the reference as needing a
@@ -1942,7 +1947,7 @@ FluidSolution fluid_dispatch(const qn::NetworkStruct<T>& sn, const FluidOptions&
 inline bool fluid_method_refits_fcfs(const std::string& method) {
     std::string m = method;
     if (m.size() > 4 && m.compare(0, 4, "fld.") == 0) m = m.substr(4);
-    return m == "matrix" || m == "closing" || m == "tbi" || m == "minnormal" || m == "refined" ||
+    return m == "matrix" || m == "closing" || m == "tbi" || m == "minnormal" || m == "mnrefined" ||
            m == "dae";
 }
 
@@ -2094,6 +2099,9 @@ FluidSolution fluid_fcfs_nonexp_refit(const qn::NetworkStruct<T>& sn0, const Flu
     std::size_t iter = 0;
 
     while (fluid_eta_gap(eta, eta_1) > lang::GlobalConstants::CoarseTol && iter <= opt.iter_max) {
+        // Wall-clock budget (options.timeout): the last completed pass is the
+        // interim solution.
+        if (iter > 0 && util::timeout_exceeded()) break;
         ++iter;
         eta_1 = eta;
 

@@ -14,7 +14,7 @@ from ..mc.stst import CTMCSolve
 from ..ph.check import CheckPHRepresentation
 from ..mam.fluid import FluidFundamentalMatrices
 from ..mam.qbd import QBDFundamentalMatrices
-from ..utils.misc import Linsolve
+from ..utils.misc import Linsolve, SolveSylvester
 
 from .. import checkInput
 class _butools_settings:
@@ -356,7 +356,7 @@ def MMAPPH1NPPR(D, sigma, S, *argv):
                         for i in range(1,n):
                             bino = bino * (n-i+1) / i
                             C += bino * Pn[i]*Qsmp*Pn[n-i]
-                        P = la.solve_sylvester(A, B, -C)
+                        P = SolveSylvester(A, B, -C)
                         Pn.append(P)
                         wtMoms.append(np.sum(inis*P*(-1)**n) / 2**n)
                     # calculate RESPONSE time moments
@@ -385,7 +385,7 @@ def MMAPPH1NPPR(D, sigma, S, *argv):
                             C = 2*lambdae*Pn[n-1]
                             for i in range(1,n):
                                 C += Pn[i]*Qsmp*Pn[n-i]
-                            P = la.solve_sylvester(A, B, -C)
+                            P = SolveSylvester(A, B, -C)
                             Pn.append(P)
                             pr += np.sum(inis*P) * (1-np.sum(sigma[k]*(np.eye(S[k].shape[0])-S[k]/2/lambdae).I**(L-n)))
                         res.append(pr)
@@ -411,7 +411,7 @@ def MMAPPH1NPPR(D, sigma, S, *argv):
                             for i in range(1,n):
                                 bino = bino * (n-i+1) / i
                                 C = C + bino * Psii[i]*Qsmp*Psii[n-i]
-                            P = la.solve_sylvester(A, B, -C)
+                            P = SolveSylvester(A, B, -C)
                             Psii.append(P)
                             QLDPn.append(n*QLDPn[n-1]*iW*W + inis*P*w*iW)
                         for n in range(numOfQLMoms+1):
@@ -442,7 +442,7 @@ def MMAPPH1NPPR(D, sigma, S, *argv):
                             C = Pn[n-1]*D[k+1]
                             for i in range(1,n):
                                 C += Pn[i]*Qsmp*Pn[n-i]
-                            P = la.solve_sylvester(A, B, -C)
+                            P = SolveSylvester(A, B, -C)
                             Pn.append(P)
                             XDn = XDn*W + inis*P*w
                             dqlProbs = ml.vstack((dqlProbs, (XDn+pwu*w*W**n)*omega))

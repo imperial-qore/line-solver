@@ -57,7 +57,8 @@ the closed-form inverse, and the parameters must come back.
   the order search in `aph_fit`) are extremal characterizations from the
   literature, not algebraic identities; proving them needs an optimization
   argument, not a reduction.
-- `mamap22_fit_fs_multiclass` / `mamap22_fit_bs_multiclass`, which are not
-  ported to native Python and are unaudited in the JAR.
+- `mamap22_fit_fs_multiclass` / `mamap22_fit_bs_multiclass`, which are now
+  ported to native Python (`line_solver.lib.m3a.mamap22`), the JAR
+  (`Mamap22_fit_multiclass`) and C++, but have no proof script here yet.
 - The branch SELECTION rules of `aph_fit` case 2 (which root to take): the
   400-bit check confirms the returned f is a root of the right equation.

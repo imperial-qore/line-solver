@@ -160,31 +160,40 @@ class EventType(Enum):
     - PHASE: Phase transition event in multi-phase processes
     - READ: Cache read event
     - STAGE: Staging area event
+
+    The values are the MATLAB EventType codes, which are also the LDES
+    samplePath wire codes and the JAR Ret.SampleResult event column
+    (INIT=-1, LOCAL=0, ARV=1, ..., DROP=17). They used to be auto() from
+    INIT=1; renumbered 2026-11-14 so a code means one event in every
+    codebase. Compare by member or name, never by a hard-coded integer.
     """
-    INIT = auto()
-    LOCAL = auto()
-    ARV = auto()
-    DEP = auto()
-    PHASE = auto()
-    READ = auto()
-    STAGE = auto()
-    ENABLE = auto()
-    FIRE = auto()
-    PRE = auto()
-    POST = auto()
-    RENEGE = auto()  # a waiting job abandons the queue (impatience)
-    RETRY = auto()   # an orbiting job retries entry into a retrial station
-    SWITCH = auto()  # the server of a polling station advances its switchover timer
-    FAILURE = auto()  # the server of a station breaks down (goes from up to down)
-    REPAIR = auto()   # the server of a station is repaired (goes from down to up)
+    INIT = -1
+    LOCAL = 0
+    ARV = 1
+    DEP = 2
+    PHASE = 3
+    READ = 4
+    STAGE = 5
+    ENABLE = 6
+    FIRE = 7
+    PRE = 8
+    POST = 9
+    RENEGE = 10  # a waiting job abandons the queue (impatience)
+    RETRY = 11   # an orbiting job retries entry into a retrial station
+    SWITCH = 12  # the server of a polling station advances its switchover timer
+    FAILURE = 13  # the server of a station breaks down (goes from up to down)
+    REPAIR = 14   # the server of a station is repaired (goes from down to up)
     # START and PREEMPT are instantaneous tags on the arc of the ARV or DEP
     # transition that causes them, never the active half of an sn.sync entry:
     # they carry no clock, add no state and change no numerical result.
     # PREEMPT is spelled in full because PRE already names the Petri-net
     # pre-arc. REPAIR emits no START: the supported breakdown model resumes the
     # held job rather than restarting it.
-    START = auto()    # a job begins or resumes holding a server
-    PREEMPT = auto()  # a job holding a server is pushed back into the buffer
+    START = 15    # a job begins or resumes holding a server
+    PREEMPT = 16  # a job holding a server is pushed back into the buffer
+    DROP = 17     # an arriving job is lost (full buffer or region, balking); simulation event logs only
+    SETUP = 18    # a station server's setup clock moves a phase or completes (Queue.set_delay_off)
+    DELAYOFF = 19 # a station server's delay-off clock moves a phase or expires, turning it OFF
 
 
 class LayeredNetworkElement(IntEnum):
@@ -431,6 +440,14 @@ class ProcessType(Enum):
     # a solver that cannot release batches refuses it by name instead of
     # inheriting MMAPT's support.
     BMMAPT = auto()
+    # Trivedi-Bobbio 2017 Sec. 3.2.7/3.2.10/3.2.11 (MATLAB ids 40, 41, 42).
+    LOGLOGISTIC = auto()
+    MASSATORIGIN = auto()
+    DEFECTIVE = auto()
+    # Nonstationary non-Poisson arrivals: Lewis-Shedler thinning (dispersion 1)
+    # or SCIATA (dispersion != 1) under a piecewise-constant majorizer. Appended
+    # last so no existing id moves. LDES only.
+    NNPP = auto()
 
     @staticmethod
     def isMarkovian(t):
@@ -542,9 +559,13 @@ class ProcessType(Enum):
             "Cox2": ProcessType.COX2,
             "Weibull": ProcessType.WEIBULL,
             "Lognormal": ProcessType.LOGNORMAL,
+            "LogLogistic": ProcessType.LOGLOGISTIC,
+            "MassAtOrigin": ProcessType.MASSATORIGIN,
+            "Defective": ProcessType.DEFECTIVE,
             "Poisson": ProcessType.POISSON,
             "Binomial": ProcessType.BINOMIAL,
             "NHPP": ProcessType.NHPP,
+            "NNPP": ProcessType.NNPP,
             "MAPt": ProcessType.MAPT,
             "PHt": ProcessType.PHT,
             "MarkedMAP": ProcessType.MMAP,
@@ -681,6 +702,8 @@ class SchedStrategy(IntEnum):
     # appended, not slotted next to FCFSPR: 43 was the first id free in every
     # Python SchedStrategy when FCFSPI was added, and toID below is positional
     FCFSPI = 43    # FCFS Preemptive Identical
+    # appended for the same reason: 44 is the first id free in this enum
+    RR = 44        # Round robin with a finite time slice (quantum), preemptive-resume to the queue tail (Haverkort 1998, Sect. 6.4)
 
     @staticmethod
     def fromString(obj):
@@ -758,6 +781,7 @@ _SCHED_FEATURE_BY_NAME = {
     'FSP': 'SchedStrategy_FSP',
     'PAS': 'SchedStrategy_PAS',
     'OI': 'SchedStrategy_OI',
+    'RR': 'SchedStrategy_RR',
 }
 
 
@@ -838,7 +862,7 @@ for _name in ('INF', 'FCFS', 'LCFS', 'SIRO', 'RAND', 'SJF', 'LJF', 'SEPT',
     _SCHED_POLICY_BY_NAME[_name] = SchedStrategyType.NP
 
 for _name in ('PS', 'DPS', 'GPS', 'LPS', 'LCFSPR', 'FCFSPR', 'EDF', 'SRPT',
-              'PSJF', 'FB', 'LAS', 'LRPT', 'FSP'):
+              'PSJF', 'FB', 'LAS', 'LRPT', 'FSP', 'RR'):
     _SCHED_POLICY_BY_NAME[_name] = SchedStrategyType.PR
 
 for _name in ('LCFSPI', 'FCFSPI'):
@@ -920,11 +944,93 @@ class PollingType(Enum):
     EXHAUSTIVE = auto()
     KLIMITED = auto()
     DECREMENTING = auto()
+    GLIMITED = auto()
 
     @staticmethod
     def fromString(obj):
         obj_str = str(obj).upper()
         return getattr(PollingType, obj_str, None)
+
+
+class PollingOrder(IntEnum):
+    """
+    Visit order of a polling server (Queue.set_polling_order), Haverkort
+    section 16.2.4. Values are MATLAB's (matlab/src/lang/constant/PollingOrder.m).
+
+    CYCLIC     the fixed cyclic order (or the polling table when one is set).
+    SKIPEMPTY  the next non-empty buffer in cyclic order.
+    LQF        the longest queue first.
+    THRESHOLD  a priority class when its buffer exceeds a threshold L, else SKIPEMPTY.
+    """
+    CYCLIC = 0
+    SKIPEMPTY = 1
+    LQF = 2
+    THRESHOLD = 3
+
+    @staticmethod
+    def to_id(obj):
+        if isinstance(obj, str):
+            return PollingOrder.from_name(obj)
+        return PollingOrder(int(obj.value) if hasattr(obj, 'value') else int(obj))
+
+    @staticmethod
+    def from_name(name):
+        key = str(name).upper()
+        if key in PollingOrder.__members__:
+            return PollingOrder[key]
+        raise ValueError('Unable to return a PollingOrder for name: %s.' % name)
+
+    fromName = from_name
+    toId = to_id
+
+    def to_name(self):
+        return self.name
+
+    def to_text(self):
+        return {0: 'Cyclic', 1: 'SkipEmpty', 2: 'LongestQueueFirst', 3: 'Threshold'}[int(self)]
+
+    toName = to_name
+    toText = to_text
+
+
+class PollingTimer(IntEnum):
+    """
+    Visit timer scope of a polling server (Queue.set_polling_timer), Haverkort
+    sections 9.5, 9.6 and 16.2.2. Values are MATLAB's
+    (matlab/src/lang/constant/PollingTimer.m).
+
+    NONE    no timer.
+    LOCAL   a holding timer restarted at each visit.
+    GLOBAL  timed token: a target token rotation time per buffer.
+    """
+    NONE = 0
+    LOCAL = 1
+    GLOBAL = 2
+
+    @staticmethod
+    def to_id(obj):
+        if isinstance(obj, str):
+            return PollingTimer.from_name(obj)
+        return PollingTimer(int(obj.value) if hasattr(obj, 'value') else int(obj))
+
+    @staticmethod
+    def from_name(name):
+        key = str(name).upper()
+        if key in PollingTimer.__members__:
+            return PollingTimer[key]
+        raise ValueError('Unable to return a PollingTimer for name: %s.' % name)
+
+    fromName = from_name
+    toId = to_id
+
+    def to_name(self):
+        return self.name
+
+    def to_text(self):
+        return {0: 'None', 1: 'Local', 2: 'Global'}[int(self)]
+
+    toName = to_name
+    toText = to_text
 
 
 class HeteroSchedPolicy(IntEnum):
@@ -1013,7 +1119,7 @@ class GlobalConstants:
     FineTol = 1e-8  # Match MATLAB's default
     Immediate = 1e8  # 1/FineTol - large but finite rate for immediate service (matches MATLAB)
     MaxInt = 2**31 - 1
-    Version = "3.0.9"
+    Version = "3.0.10"
     DummyMode = False
     # Latch for the once-per-session library attribution printed by the solvers
     # (mirrors MATLAB GlobalConstants and jline.lang.GlobalConstants).

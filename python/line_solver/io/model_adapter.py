@@ -118,7 +118,7 @@ class ModelAdapter:
     """
 
     @staticmethod
-    def fjtag(model):
+    def fjtag(model, tag_pool=None):
         """
         Build a tag-augmented copy of a closed fork-join model for exact
         native analysis by SolverCTMC/SolverSSA.
@@ -139,7 +139,7 @@ class ModelAdapter:
         from ..lang.base import JoinStrategy
 
         sn = model.get_struct()
-        sn_fj_validate(sn)
+        sn_fj_validate(sn, tag_pool)
 
         K = int(sn.nclasses)
         I = int(sn.nnodes)
@@ -247,19 +247,43 @@ class ModelAdapter:
                     branchsets[b] = visitset
                 # tag pool size = chain population of class r
                 c = ModelAdapter._fj_find_chain(chains, r)
-                if c is not None:
-                    T = int(round(np.sum(njobs[np.where(chains[c, :])[0]])))
+                Nchain = float(np.sum(njobs[np.where(chains[c, :])[0]])) if c is not None else float(njobs[r])
+                # An OPEN chain's tag pool is the caller's truncation (the CTMC
+                # cutoff): at most T fork-join jobs are in progress at once, and
+                # a parent finding every tag in use waits at the Fork.
+                open_chain = not np.isfinite(Nchain)
+                # A QUORUM join releases the parent before its stragglers finish,
+                # so the parent may fork again while they are still queued: the
+                # sibling groups in progress are not bounded by the population.
+                # Their tag pool is the caller's truncation too, never below N.
+                from ..api.fjnative import sn_join_quorum
+                quorum_join = int(sn_join_quorum(sn, j, r, B * w)) < B * w
+                if not open_chain and not quorum_join:
+                    T = int(round(Nchain))
+                elif not open_chain:
+                    if tag_pool is None:
+                        raise LineUnsupportedError(
+                            'A quorum (PARTIAL) join lets the stragglers of a fork outlive their parent, '
+                            'so the native CTMC needs a cutoff to bound the sibling groups in progress.',
+                            error_id='LINE:unsupported:JoinPartial')
+                    T = max(int(round(Nchain)), int(tag_pool))
                 else:
-                    T = int(round(njobs[r]))
-                if not np.isfinite(T):
-                    raise LineUnsupportedError('Chains with infinite population routed through a Fork are not '
-                                       'supported by the native CTMC/SSA fork-join implementation.', error_id='LINE:unsupported:OpenClass')
+                    if tag_pool is None:
+                        raise LineUnsupportedError('Chains with infinite population routed through a Fork are not '
+                                           'supported by the native CTMC/SSA fork-join implementation.', error_id='LINE:unsupported:OpenClass')
+                    T = int(tag_pool)
                 auxmatrix = np.zeros((B, T), dtype=int)
+                # an auxiliary class is closed, so it needs a station of its own
+                # route as reference: an open class's is the Source
+                aux_ref = int(refstat[r])
+                if open_chain:
+                    aux_ref = next(int(sn.nodeToStation[cn]) for b_ in range(B) for cn in branchsets[b_]
+                                   if sn.isstation[cn] and nodetype_vals[cn] != join_val)
                 for t in range(T):
                     for b in range(B):
                         auxname = '%s_f%d_b%d_t%d' % (sn.classnames[r], f, b, t)
                         auxclass = ClosedClass(fjmodel, auxname, 0,
-                                               fjmodel._stations[int(refstat[r])], int(classprio[r]))
+                                               fjmodel._stations[aux_ref], int(classprio[r]))
                         a = int(auxclass._index)
                         auxmatrix[b, t] = a
                         # extend the fj maps to length a+1
@@ -276,6 +300,20 @@ class ModelAdapter:
                             if sn.isstation[cn] and nodetype_vals[cn] != join_val:
                                 svc = model._nodes[cn].get_service(model._classes[r])
                                 fjmodel._nodes[cn].set_service(auxclass, copy.deepcopy(svc))
+                                # ... and the per-class server behaviour a sibling is
+                                # served under: setup/delay-off laws (one per served
+                                # class) and the servers a job seizes
+                                orig = model._nodes[cn]
+                                getsu = getattr(orig, 'get_setup_time', None)
+                                su = getsu(model._classes[r]) if getsu else None
+                                if su is not None:
+                                    fjmodel._nodes[cn].set_delay_off(
+                                        auxclass, copy.deepcopy(su),
+                                        copy.deepcopy(orig.get_delay_off_time(model._classes[r])))
+                                getpar = getattr(orig, 'get_server_parallelism', None)
+                                if getpar and getpar(model._classes[r]) > 1:
+                                    fjmodel._nodes[cn].set_server_parallelism(
+                                        auxclass, getpar(model._classes[r]))
                         # register the auxiliary class at the join input section
                         fjmodel._nodes[j].set_strategy(auxclass, JoinStrategy.STD)
                         fjmodel._nodes[j].set_required(auxclass, -1)
@@ -336,11 +374,32 @@ class ModelAdapter:
                 fjsn.nodeparam[j] = {}
             fjj = fjsn.nodeparam[j].get('fj')
             if fjj is None:
-                fjj = {'fork': f, 'origclasses': [], 'auxmatrix': [None] * Kaug, 'required': [None] * Kaug}
+                fjj = {'fork': f, 'origclasses': [], 'auxmatrix': [None] * Kaug, 'required': [None] * Kaug,
+                       'quorum': [None] * Kaug, 'debtoff': [None] * Kaug, 'debtwidth': 0}
                 fjsn.nodeparam[j]['fj'] = fjj
             fjj['origclasses'].append(r)
             fjj['auxmatrix'][r] = auxmatrix
             fjj['required'][r] = w * np.ones(B)  # STD: tasksPerLink siblings per branch
+            # QUORUM (JoinStrategy.PARTIAL): the join fires on the first k of the
+            # B*w siblings of a tag, whichever branches they come from, and the
+            # stragglers are discarded when they reach it (SolverLDES). A debt
+            # counter per tag, prepended to the join row, says how many stragglers
+            # of a fired tag are still on the branches (after_event_join).
+            from ..api.fjnative import sn_join_quorum
+            kq = int(sn_join_quorum(sn, j, r, B * w))
+            if kq < B * w:
+                fjj['quorum'][r] = kq
+                fjj['debtoff'][r] = fjj['debtwidth']
+                fjj['debtwidth'] += auxmatrix.shape[1]
+            # An OPEN class never visits its branches (its siblings do), so its
+            # infinite class capacity there would leave the branch station
+            # unbounded and its buffer at the width of the empty initial row:
+            # the station would hold at most S+1 siblings whatever the tag pool.
+            if not np.isfinite(float(np.asarray(sn.njobs).ravel()[r])):
+                for b in range(B):
+                    for cn in branchsets[b]:
+                        if sn.isstation[cn] and nodetype_vals[cn] != join_val:
+                            classcap[int(sn.nodeToStation[cn]), r] = 0
         fjsn.classcap = classcap
 
         # see _kb/12-interfaces-and-docs.md (ModelAdapter mmt/fjtag port notes) for rationale
@@ -349,7 +408,18 @@ class ModelAdapter:
             rowsum = float(np.sum(classcap[ist, :][np.isfinite(classcap[ist, :])]))
             if np.isfinite(cap[ist]) and cap[ist] < rowsum:
                 cap[ist] = rowsum
+            elif not np.isfinite(cap[ist]) and np.all(np.isfinite(classcap[ist, :])):
+                cap[ist] = rowsum   # an open chain's branch station, bounded by its tags
         fjsn.cap = cap
+        # quorum joins: prepend the debt counters (all zero) to the join's state
+        for (f, j, r, branchheads, branchsets, auxmatrix, w) in forkinfo:
+            fjj = fjsn.nodeparam[j]['fj']
+            D = int(fjj.get('debtwidth', 0))
+            isf_j = int(fjsn.nodeToStateful[j])
+            if D > 0 and fjsn.state is not None and fjsn.state[isf_j] is not None:
+                row = np.atleast_2d(np.asarray(fjsn.state[isf_j], dtype=float))
+                if row.shape[1] == int(fjsn.nclasses):
+                    fjsn.state[isf_j] = np.hstack([np.zeros((row.shape[0], D)), row])
 
         # fork firing synchronizations: one entry per (fork, class, tag)
         fjsync = []
@@ -1662,7 +1732,13 @@ class ModelAdapter:
             model: Closed product-form Network model.
             station_subset: List of Station objects to aggregate.
             options (dict, optional): Options dict with keys:
-                - solver (str): Solver for throughput computation (default: 'mva')
+                - solver (str): Solver for the isolated subnetwork: 'mva'
+                  (default), 'ctmc', 'ssa', 'jmt' or 'ldes'
+                - solverOptions / solver_options (dict): Options passed to
+                  that solver; ignored by 'mva'
+                - throughputTable / throughput_table (list): Measured FES rates,
+                  K vectors of length prod(cutoffs+1) indexed by
+                  ljd_linearize; used as given and overrides 'solver'
                 - cutoffs (numpy.ndarray): Per-class population cutoffs
                 - verbose (bool): Enable verbose output
 
@@ -1678,8 +1754,12 @@ class ModelAdapter:
             solver = options.get('solver', 'mva')
             cutoffs = options.get('cutoffs', None)
             verbose = options.get('verbose', False)
+            solver_options = options.get('solverOptions', options.get('solver_options', None))
+            tput_table = options.get('throughputTable', options.get('throughput_table', None))
             return fes_aggregate_with_options(model, station_subset, solver=solver,
-                                              cutoffs=cutoffs, verbose=verbose)
+                                              cutoffs=cutoffs, verbose=verbose,
+                                              solver_options=solver_options,
+                                              throughput_table=tput_table)
         else:
             return fes_aggregate(model, station_subset)
 

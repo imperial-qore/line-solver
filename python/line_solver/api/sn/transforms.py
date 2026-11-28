@@ -1479,6 +1479,8 @@ def sn_nonmarkov_toph(
     - GAMMA: Gamma distribution
     - WEIBULL: Weibull distribution
     - LOGNORMAL: Lognormal distribution
+    - LOGLOGISTIC: Log-logistic distribution
+    - MASSATORIGIN: atom at zero mixed with a law (two-moment APH fit)
     - PARETO: Pareto distribution
     - UNIFORM: Uniform distribution
     - DET: Deterministic (converted to Erlang)
@@ -1529,12 +1531,15 @@ def sn_nonmarkov_toph(
         ProcessType.EXP, ProcessType.ERLANG, ProcessType.HYPEREXP,
         ProcessType.PH, ProcessType.APH, ProcessType.MAP, ProcessType.DMAP,
         ProcessType.MMAP, ProcessType.MPH, ProcessType.MMAPT, ProcessType.MPHT,
+        # A BMAP is Markovian (batch blocks over one modulating chain); refitting
+        # it to a PH collapsed every batch to one job.
+        ProcessType.BMAP,
         # see _kb/03-api-layer.md for rationale
         ProcessType.ME, ProcessType.RAP,
         ProcessType.COXIAN, ProcessType.COX2, ProcessType.MMPP2,
         ProcessType.IMMEDIATE, ProcessType.DISABLED,
         # see _kb/03-api-layer.md for rationale
-        ProcessType.NHPP,
+        ProcessType.NHPP, ProcessType.NNPP,
         ProcessType.MAPT, ProcessType.PHT
     }
 
@@ -1632,6 +1637,44 @@ def sn_nonmarkov_toph(
                     sigma = orig_proc[1]
                     pdf_func = lambda x, m=mu, s=sigma: stats.lognorm.pdf(x, s=s, scale=np.exp(m))
                     ccdf_func = lambda x, m=mu, s=sigma: float(stats.lognorm.sf(x, s=s, scale=np.exp(m)))
+
+            elif proc_type == ProcessType.LOGLOGISTIC:
+                # Stored order matches LogLogistic.getProcess: [beta, alpha]
+                if orig_proc is not None and len(orig_proc) >= 2:
+                    beta_ll = float(orig_proc[0])
+                    alpha_ll = float(orig_proc[1])
+                    pdf_func = lambda x, b=beta_ll, a=alpha_ll: stats.fisk.pdf(x, c=b, scale=a)
+                    ccdf_func = lambda x, b=beta_ll, a=alpha_ll: float(stats.fisk.sf(x, c=b, scale=a))
+                # The power-law tail defeats the Bernstein fit, which truncates
+                # the support and undershoots the Pollaczek-Khinchine mean (as
+                # MATLAB): a finite SCV >= 1 goes to a two-moment APH, an
+                # infinite SCV (beta <= 2) to the long-tail ccdf fit.
+                scv_ll = float(sn.scv[ist, r]) if sn.scv is not None else float('nan')
+                if phfit != 'hyperexp' and np.isfinite(target_mean) and target_mean > 0:
+                    if np.isfinite(scv_ll) and scv_ll >= 1:
+                        from ...distributions.markovian import APH as _APH
+                        fitted = _APH.fit_mean_and_scv(target_mean, scv_ll)
+                        MAP = (fitted.getD0(), fitted.getD1())
+                        sn = _update_sn_for_map(sn, ist, r, MAP, MAP[0].shape[0])
+                        continue
+                    elif np.isinf(scv_ll) and ccdf_func is not None:
+                        MAP_lt, n_lt = _fit_long_tail_surrogate(ccdf_func, target_mean)
+                        if MAP_lt is not None:
+                            sn = _update_sn_for_map(sn, ist, r, MAP_lt, n_lt)
+                            continue
+
+            elif proc_type == ProcessType.MASSATORIGIN:
+                # An atom at zero has no density for the Bernstein fit to read,
+                # and its SCV is above one whenever the inner law is not too
+                # concentrated, where the generic Erlang cannot follow. A
+                # two-moment APH matches mean and SCV exactly, so it reproduces
+                # the Pollaczek-Khinchine mean that MVA and MAM use (as MATLAB).
+                from ...distributions.markovian import APH as _APH
+                target_scv_m = float(sn.scv[ist, r]) if sn.scv is not None else 1.0
+                fitted = _APH.fit_mean_and_scv(target_mean, target_scv_m)
+                MAP = (fitted.getD0(), fitted.getD1())
+                sn = _update_sn_for_map(sn, ist, r, MAP, MAP[0].shape[0])
+                continue
 
             elif proc_type == ProcessType.PARETO:
                 if orig_proc is not None and len(orig_proc) >= 2:
@@ -1803,7 +1846,7 @@ def sn_nonmarkov_refuse_unconverted(sn: NetworkStruct, caller: str = 'SolverCTMC
         ProcessType.ME, ProcessType.RAP,
         ProcessType.COXIAN, ProcessType.COX2, ProcessType.MMPP2,
         ProcessType.IMMEDIATE, ProcessType.DISABLED,
-        ProcessType.NHPP, ProcessType.MAPT, ProcessType.PHT,
+        ProcessType.NHPP, ProcessType.NNPP, ProcessType.MAPT, ProcessType.PHT,
     }
     multiword = {'DISCRETEUNIFORM': 'DiscreteUniform'}
     tail = (" without a phase-type representation, which a CTMC cannot carry; use nonmkv='bernstein' "
@@ -2282,6 +2325,14 @@ def _unstable_open_stations(TN, sn):
             sched_name = None
         if sched_name in ('INF', 'EXT'):
             continue  # delay (INF) or source (EXT) station
+        # AN ORDER-INDEPENDENT STATION IS NOT JUDGED BY sn.rates. Its rate is
+        # the whole function mu(n); sn.rates holds only the single-job rate
+        # mu([r]), so T/(c*rate) calls an OI M/M/3 (mu(n) = min(|n|,3), one
+        # nominal server) saturated at a load of 2. Whoever solved the station
+        # decided its stability from mu itself (the analytical OI route reports
+        # inf there; CTMC/LDES cap it with a buffer).
+        if sched_name in ('OI', 'PAS'):
+            continue
         # A STATION WITH A BINDING BUFFER CANNOT BE UNSTABLE, however heavily it
         # is offered: the buffer bounds the queue and the excess is blocked or
         # lost. rho = T/(c*rate) reaches exactly 1 at such a station -- that is

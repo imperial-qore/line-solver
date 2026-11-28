@@ -9,7 +9,7 @@ function varargout = getProbAggr(self,varargin)
 %
 % Two evaluations are available and the analysis that ran decides which:
 %
-%   moment closure ('minnormal', 'refined') -- the solved state carries a
+%   moment closure ('minnormal', 'mnrefined') -- the solved state carries a
 %       covariance, so the JOINT law of the per-class populations at the
 %       station is the multivariate normal of the linear noise approximation
 %       and the answer is the probability it assigns to the unit cell around

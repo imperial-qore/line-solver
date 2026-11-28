@@ -39,7 +39,8 @@ namespace trace {
  *
  * @param S        the trace
  * @param unbiased true for the n-1 denominator (MATLAB var), false for the
- *                 n denominator (the JAR, and the lag-0 autocovariance)
+ *                 n denominator (the JAR's trace_var). The lag-0
+ *                 autocovariance of autocov.h is the unbiased one.
  */
 template <class T>
 T trace_var(const std::vector<T>& S, bool unbiased = true) {

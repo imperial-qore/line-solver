@@ -2,7 +2,7 @@ function [Q,U,R,T,C,X,lG,runtime,totiter,actualmethod] = solver_mva_qsys_sizebas
 % [Q,U,R,T,C,X,LG,RUNTIME,ITER] = SOLVER_MVA_QSYS_SIZEBASED_ANALYZER(SN, OPTIONS, SCHEDTYPE)
 %
 % Analyzer for M/G/1 queueing systems with size-based scheduling.
-% Supports: SRPT, PSJF, FB/LAS, LRPT, SETF
+% Supports: SRPT, PSJF, FB/LAS, LRPT, SETF, and non-preemptive SJF
 %
 % Handles multiclass open queueing systems with size-based
 % scheduling policies using the analytical formulas from:
@@ -76,6 +76,10 @@ switch schedType
         line_debug('Using M/G/1/SETF (non-preemptive FB) exact solution');
         [W, ~] = qsys_mg1_setf(lambda, mu, cs);
         actualmethod = 'mg1.setf';
+    case SchedStrategy.SJF
+        line_debug('Using M/G/1/SJF (non-preemptive shortest job first) exact solution');
+        [W, ~] = qsys_mg1_sjf(lambda, mu, cs);
+        actualmethod = 'mg1.sjf';
     otherwise
         line_error('LINE:unsupported:Scheduling', mfilename, 'Unsupported scheduling type for size-based analyzer.');
 end

@@ -4,17 +4,36 @@ function [fesModel, fesStation, deaggInfo] = aggregateFES(model, stationSubset, 
 % [fesModel, fesStation, deaggInfo] = AGGREGATEFES(model, stationSubset)
 % [fesModel, fesStation, deaggInfo] = AGGREGATEFES(model, stationSubset, options)
 %
-% Replaces a subset of stations in a closed product-form
-% queueing network with a single Flow-Equivalent Server (FES). The FES has
-% Limited Joint Dependence (LJD) service rates where the rate for class-c
-% in state (n1,...,nK) equals the throughput of class-c in an isolated
-% subnetwork consisting only of the subset stations.
+% Replaces a subset of stations in a closed queueing network with a single
+% Flow-Equivalent Server (FES). The FES has Limited Joint Dependence (LJD)
+% service rates where the rate for class-c in state (n1,...,nK) equals the
+% throughput of class-c in an isolated subnetwork consisting only of the
+% subset stations. The aggregation is exact when that subnetwork is
+% product-form; when it is not (priority or FCFS with non-exponential service,
+% for instance) the FES rates must come from a solver that does not assume
+% product form (options.solver) or from measurements (options.throughputTable),
+% and the decomposition is then an approximation (Lazowska et al. 1984, 8.5).
 %
 % Parameters:
 %   model         - Closed product-form Network model
 %   stationSubset - Cell array of Station objects to aggregate
 %   options       - Optional struct with fields:
-%       .solver   - Solver for throughput computation ('mva' default)
+%       .solver   - Solver for the isolated subnetwork: 'mva' (default,
+%                   product-form recursion on the demands), or 'ctmc', 'ssa',
+%                   'jmt', 'ldes', which rebuild the subset as a closed
+%                   Network with the original scheduling, servers, service
+%                   distributions and priorities and solve it at every
+%                   population state
+%       .solverOptions - Options struct passed to that solver (e.g. seed,
+%                   samples); ignored by 'mva'
+%       .throughputTable - Measured FES rates, a 1xK cell of vectors of
+%                   length prod(cutoffs+1) indexed by ljd_linearize: entry
+%                   {r}(idx) is the rate at which class-r jobs leave the
+%                   subnetwork when it holds population
+%                   ljd_delinearize(idx, cutoffs) and the rest of the network
+%                   is short-circuited. Used as given (it is the FES rate, the
+%                   same quantity deaggInfo.throughputTable returns), and
+%                   overrides .solver.
 %       .cutoffs  - Per-class population cutoffs (default: njobs per class)
 %       .verbose  - Enable verbose output (default: false)
 %
@@ -29,7 +48,11 @@ function [fesModel, fesStation, deaggInfo] = aggregateFES(model, stationSubset, 
 %       .cutoffs          - Per-class cutoffs used
 %       .stochCompSubset  - Stochastic complement for subset
 %       .stochCompComplement - Stochastic complement for complement
-%       .isolatedModel    - Isolated subnetwork model
+%       .solver           - Source of the rates: solver name or 'measured'
+%       .isolatedQtable   - {idx} M_sub x K mean queue lengths of the isolated
+%                           subnetwork per population state (non-'mva' solvers
+%                           only; empty otherwise)
+%       .isolatedUtable   - {idx} M_sub x K utilizations, as isolatedQtable
 %
 % Example:
 %   model = Network('Example');
@@ -53,6 +76,15 @@ if ~isfield(options, 'cutoffs')
 end
 if ~isfield(options, 'verbose')
     options.verbose = false;
+end
+if ~isfield(options, 'solverOptions') || isempty(options.solverOptions)
+    options.solverOptions = struct();
+end
+if ~isfield(options.solverOptions, 'verbose')
+    options.solverOptions.verbose = false; % one solve per population state
+end
+if ~isfield(options, 'throughputTable')
+    options.throughputTable = [];
 end
 
 %% Get network structure
@@ -89,7 +121,12 @@ if isempty(options.cutoffs)
     % Default: use total jobs per class
     options.cutoffs = sn.njobs';
 end
-cutoffs = options.cutoffs;
+cutoffs = options.cutoffs(:)';
+options.solver = lower(char(options.solver));
+if isempty(options.throughputTable) && ~any(strcmp(options.solver, {'mva','ctmc','ssa','jmt','ldes'}))
+    line_error('LINE:input:Option', mfilename, sprintf(['options.solver ''%s'' is not supported: use ' ...
+        '''mva'', ''ctmc'', ''ssa'', ''jmt'' or ''ldes''.'], options.solver));
+end
 
 if options.verbose
     fprintf('FES Aggregation: %d subset stations, %d complement stations, %d classes\n', ...
@@ -128,14 +165,28 @@ if options.verbose
 end
 
 %% Build isolated subnetwork data and compute throughputs
-[L_iso, mi_iso, visits_iso, isDelay_iso] = fes_build_isolated(sn, subsetIndices, stochCompSubset);
+[L_iso, mi_iso, visits_iso, isDelay_iso, P_iso] = fes_build_isolated(sn, subsetIndices, stochCompSubset);
 
 if options.verbose
     fprintf('Isolated subnetwork data extracted for %d stations.\n', length(subsetIndices));
 end
 
-% Compute throughputs for all population states
-scalingTable = fes_compute_throughputs(L_iso, mi_iso, isDelay_iso, cutoffs, options);
+% Compute throughputs for all population states. Three sources, in order of
+% precedence: a measured table, a non-product-form solve of the isolated
+% subnetwork, or the product-form recursion on its demands.
+Qtab_iso = {};
+Utab_iso = {};
+if ~isempty(options.throughputTable)
+    scalingTable = fes_measured_table(options.throughputTable, cutoffs, K);
+    fesSource = 'measured';
+elseif strcmp(options.solver, 'mva')
+    scalingTable = fes_compute_throughputs(L_iso, mi_iso, isDelay_iso, cutoffs, options);
+    fesSource = 'mva';
+else
+    [scalingTable, Qtab_iso, Utab_iso] = fes_solved_tables(model, subsetIndices, P_iso, ...
+        visits_iso, cutoffs, options);
+    fesSource = options.solver;
+end
 
 % see _kb/12-interfaces-and-docs.md (@ModelAdapter: JMT export helpers) for rationale
 escape = zeros(1, K);
@@ -153,7 +204,9 @@ for r = 1:K
             escape(r) = escape(r) + Vjr * pexit;
         end
     end
-    if escape(r) > GlobalConstants.FineTol
+    % a measured table is already an exit rate: scaling it again would count
+    % the escape twice
+    if escape(r) > GlobalConstants.FineTol && ~strcmp(fesSource, 'measured')
         scalingTable{r} = scalingTable{r} * escape(r);
     end
 end
@@ -438,10 +491,212 @@ deaggInfo.isolatedServers = mi_iso;
 deaggInfo.isolatedVisits = visits_iso;
 deaggInfo.isolatedIsDelay = isDelay_iso;
 deaggInfo.fesNodeIdx = fesNodeIdx;
+deaggInfo.solver = fesSource;
+deaggInfo.isolatedQtable = Qtab_iso;
+deaggInfo.isolatedUtable = Utab_iso;
 
 if options.verbose
     fprintf('FES model created with %d stations (1 FES + %d complement).\n', ...
         I_fes, length(complementIndices));
 end
 
+end
+
+function scalingTable = fes_measured_table(tab, cutoffs, K)
+% FES_MEASURED_TABLE Validate a user-supplied (measured) FES rate table.
+% Lazowska et al. (1984, 8.3) allow the FESC rates to come from measurement,
+% simulation or a special-purpose model as well as from a queueing solve; this
+% is that entry point. A wrong-sized or non-finite table is refused rather than
+% padded, since every beta_r(n) downstream reads it as a service rate.
+tableSize = prod(cutoffs + 1);
+if ~iscell(tab) || numel(tab) ~= K
+    line_error('LINE:input:Option', mfilename, sprintf(['options.throughputTable must be a cell array ' ...
+        'with one vector per class (%d).'], K));
+end
+scalingTable = cell(1, K);
+for r = 1:K
+    v = tab{r}(:)';
+    if numel(v) ~= tableSize
+        line_error('LINE:input:Option', mfilename, sprintf(['options.throughputTable{%d} has %d entries; ' ...
+            'the cutoffs %s need prod(cutoffs+1) = %d, indexed by ljd_linearize.'], ...
+            r, numel(v), mat2str(cutoffs), tableSize));
+    end
+    if any(~isfinite(v)) || any(v < 0)
+        line_error('LINE:input:Option', mfilename, sprintf(['options.throughputTable{%d} must hold finite ' ...
+            'non-negative throughputs.'], r));
+    end
+    % a class with no job in the subnetwork has no throughput there,
+    % whatever the measurement recorded
+    for idx = 1:tableSize
+        nvec = ljd_delinearize(idx, cutoffs);
+        if nvec(r) == 0
+            v(idx) = 0;
+        end
+    end
+    scalingTable{r} = v;
+end
+end
+
+function [scalingTable, Qtab, Utab] = fes_solved_tables(model, subsetIndices, Pk, visits, cutoffs, options)
+% FES_SOLVED_TABLES FES rates from a non-product-form solve of the subnetwork.
+% The subset is rebuilt as a closed Network with its original stations (so a
+% priority or a non-exponential FCFS station keeps the behaviour that breaks
+% product form) and the stochastic-complement routing, and solved once per
+% population state. The rate is reported per unit visit with the normalisation
+% fes_build_isolated applies to the demands (visits relative to the first
+% subset station), so it is interchangeable with the 'mva' table and the
+% Norton escape factor applies to it unchanged.
+K = numel(cutoffs);
+M_sub = numel(subsetIndices);
+tableSize = prod(cutoffs + 1);
+vnorm = visits;
+for k = 1:K
+    if visits(1, k) > 0
+        vnorm(:, k) = visits(:, k) / visits(1, k);
+    end
+end
+scalingTable = cell(1, K);
+for k = 1:K
+    scalingTable{k} = zeros(1, tableSize);
+end
+Qtab = cell(1, tableSize);
+Utab = cell(1, tableSize);
+for idx = 1:tableSize
+    Qtab{idx} = zeros(M_sub, K);
+    Utab{idx} = zeros(M_sub, K);
+    nvec = ljd_delinearize(idx, cutoffs);
+    if sum(nvec) == 0
+        continue % an empty subnetwork holds nothing and serves nothing
+    end
+    iso = fes_isolated_network(model, subsetIndices, Pk, visits, nvec);
+    switch options.solver
+        case 'ctmc'
+            solver = SolverCTMC(iso, options.solverOptions);
+        case 'ssa'
+            solver = SolverSSA(iso, options.solverOptions);
+        case 'jmt'
+            solver = SolverJMT(iso, options.solverOptions);
+        case 'ldes'
+            solver = SolverLDES(iso, options.solverOptions);
+    end
+    [Q, U, ~, T] = solver.getAvg();
+    Q(~isfinite(Q)) = 0;
+    U(~isfinite(U)) = 0;
+    T(~isfinite(T)) = 0;
+    Qtab{idx} = Q;
+    Utab{idx} = U;
+    for k = 1:K
+        if nvec(k) > 0 && sum(vnorm(:, k)) > 0
+            scalingTable{k}(idx) = sum(T(:, k)) / sum(vnorm(:, k));
+        end
+    end
+    if options.verbose
+        fprintf('FES %s solve at population %s: X = %s\n', options.solver, mat2str(nvec), ...
+            mat2str(cellfun(@(t) t(idx), scalingTable), 4));
+    end
+end
+end
+
+function iso = fes_isolated_network(model, subsetIndices, Pk, visits, nvec)
+% FES_ISOLATED_NETWORK The subset as a closed Network holding population nvec.
+% Every class is kept (a class with no job here has population zero), so class
+% indices, and with them any class- or joint-dependent rate handle, carry over
+% unchanged. A station feature that is not copied here is refused, not dropped:
+% dropping it would give the FES the rates of a different subnetwork.
+stations = model.stations;
+classes = model.getClasses();
+K = numel(classes);
+M_sub = numel(subsetIndices);
+iso = Network(sprintf('%s_FESsub', model.getName()));
+nodes = cell(1, M_sub);
+for a = 1:M_sub
+    st = stations{subsetIndices(a)};
+    fes_check_copyable(st, classes);
+    switch class(st)
+        case 'Delay'
+            nodes{a} = Delay(iso, st.name);
+        case 'Queue'
+            nodes{a} = Queue(iso, st.name, st.schedStrategy);
+            if ~isinf(st.numberOfServers)
+                nodes{a}.setNumberOfServers(st.numberOfServers);
+            end
+            if ~isempty(st.cap) && isfinite(st.cap)
+                nodes{a}.setCapacity(st.cap);
+            end
+        otherwise
+            line_error('LINE:unsupported:Node', mfilename, sprintf('Unsupported station type %s.', class(st)));
+    end
+end
+isoClasses = cell(1, K);
+for k = 1:K
+    [~, ref] = max(visits(:, k));
+    isoClasses{k} = ClosedClass(iso, classes{k}.name, nvec(k), nodes{ref}, classes{k}.priority);
+end
+for a = 1:M_sub
+    st = stations{subsetIndices(a)};
+    for k = 1:K
+        dist = st.getService(classes{k});
+        if isempty(dist) || isa(dist, 'Disabled')
+            nodes{a}.setService(isoClasses{k}, Disabled.getInstance());
+        elseif isa(st, 'Delay')
+            nodes{a}.setService(isoClasses{k}, dist);
+        else
+            w = 1;
+            if numel(st.schedStrategyPar) >= k && st.schedStrategyPar(k) > 0
+                w = st.schedStrategyPar(k);
+            end
+            nodes{a}.setService(isoClasses{k}, dist, w);
+        end
+    end
+    if ~isempty(st.lldScaling)
+        nodes{a}.setLimitedLoadDependence(st.lldScaling);
+    end
+    if ~isempty(st.lcdScaling)
+        nodes{a}.setLimitedClassDependence(st.lcdScaling, st.lcdScalingPeak);
+    end
+    if ~isempty(st.ljdScaling)
+        nodes{a}.setLimitedJointDependence(st.ljdScaling, st.ljdScalingPeak);
+    end
+end
+P = iso.initRoutingMatrix();
+for k = 1:K
+    P{k, k} = Pk{k};
+end
+iso.link(P);
+end
+
+function fes_check_copyable(st, classes)
+% FES_CHECK_COPYABLE Refuse a station whose behaviour the isolated rebuild
+% would not reproduce.
+bad = '';
+schedId = SchedStrategy.toId(st.schedStrategy);
+if schedId == SchedStrategy.POLLING
+    bad = 'polling';
+elseif ~isempty(st.svcRateFun)
+    bad = 'a pass-and-swap service rate function';
+elseif st.isHeterogeneous()
+    bad = 'heterogeneous servers';
+elseif st.hasServerParallelism()
+    bad = 'server parallelism';
+elseif st.hasImmediateFeedback()
+    bad = 'immediate feedback';
+elseif ~isempty(st.breakdownFailure)
+    bad = 'breakdowns';
+else
+    for k = 1:numel(classes)
+        if st.hasPatience(classes{k}) || st.hasBalking(classes{k}) || st.hasRetrial(classes{k})
+            bad = 'impatience, balking or retrial';
+        elseif ~isempty(st.getSetupTime(classes{k}))
+            bad = 'setup times';
+        end
+        if ~isempty(bad)
+            break
+        end
+    end
+end
+if ~isempty(bad)
+    line_error('LINE:unsupported:Structure', mfilename, sprintf(['Station %s has %s, which the isolated ' ...
+        'subnetwork rebuilt for options.solver does not carry; aggregate it with a measured ' ...
+        'options.throughputTable instead.'], st.name, bad));
+end
 end

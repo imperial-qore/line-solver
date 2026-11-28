@@ -17,6 +17,7 @@ try
     assert(max(max(abs(AvgRespTfromTheory-AvgRespTfromTheory_saved)))<TOL,sprintf('%s changed on AvgRespTfromTheory.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(AvgRespTfromTheory),mat2str(AvgRespTfromTheory_saved))
+    rethrow(me)
 end
 
 SqCoeffOfVariationRespTfromTheory_saved = [
@@ -26,6 +27,7 @@ try
     assert(max(max(abs(SqCoeffOfVariationRespTfromTheory-SqCoeffOfVariationRespTfromTheory_saved)))<TOL,sprintf('%s changed on SqCoeffOfVariationRespTfromTheory.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(SqCoeffOfVariationRespTfromTheory),mat2str(SqCoeffOfVariationRespTfromTheory_saved))
+    rethrow(me)
 end
 
 % THE FLUID ROWS ARE READ WITH A MIDPOINT RIEMANN-STIELTJES SUM since
@@ -47,6 +49,7 @@ try
     assert(max(max(abs(AvgRespTfromCDFFluid-AvgRespTfromCDFFluid_saved)))<TOL,sprintf('%s changed on AvgRespTfromCDFFluid.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(AvgRespTfromCDFFluid),mat2str(AvgRespTfromCDFFluid_saved))
+    rethrow(me)
 end
 
 % Re-recorded 2026-08-29 alongside the mean above, and under the same midpoint
@@ -63,6 +66,7 @@ try
     assert(max(max(abs(SqCoeffOfVariationRespTfromCDFFluid-SqCoeffOfVariationRespTfromCDFFluid_saved)))<TOL,sprintf('%s changed on SqCoeffOfVariationRespTfromCDFFluid.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(SqCoeffOfVariationRespTfromCDFFluid),mat2str(SqCoeffOfVariationRespTfromCDFFluid_saved))
+    rethrow(me)
 end
 
 AvgRespTfromCDFSim_saved = [
@@ -72,6 +76,7 @@ try
     assert(max(max(abs(AvgRespTfromCDFSim-AvgRespTfromCDFSim_saved)))<TOL,sprintf('%s changed on AvgRespTfromCDFSim.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(AvgRespTfromCDFSim),mat2str(AvgRespTfromCDFSim_saved))
+    rethrow(me)
 end
 
 
@@ -82,4 +87,5 @@ try
     assert(max(max(abs(SqCoeffOfVariationRespTfromCDFSim-SqCoeffOfVariationRespTfromCDFSim_saved)))<TOL,sprintf('%s changed on SqCoeffOfVariationRespTfromCDFSim.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(SqCoeffOfVariationRespTfromCDFSim),mat2str(SqCoeffOfVariationRespTfromCDFSim_saved))
+    rethrow(me)
 end

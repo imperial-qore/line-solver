@@ -205,7 +205,7 @@ public:
     static constexpr int DEFAULT_TIMEOUT_SECONDS = 300;
 
     /**
-     * @param baseUrl base URL of the service, e.g. "http://localhost:8080"
+     * @param baseUrl base URL of the service, e.g. "http://localhost:29204"
      */
     explicit SageRestEngine(const std::string& baseUrl)
         : timeoutSeconds_(DEFAULT_TIMEOUT_SECONDS) {

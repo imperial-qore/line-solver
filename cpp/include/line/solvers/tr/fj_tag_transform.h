@@ -71,7 +71,12 @@ bool has_fork_join(const qn::NetworkStruct<T>& sn) {
  *
  * A sibling class is a PART of the class it was forked from, so its queue
  * length, utilization and throughput are exact aggregates and simply add.
- * Response time is NOT additive and is recomputed by Little's law afterwards.
+ * Response time is NOT additive and is recomputed by Little's law afterwards,
+ * but ONLY in the (station, class) cells that absorbed a sibling column:
+ * elsewhere the solver's own response time stands, which matters where it is
+ * NOT QN/TN -- a station holding servers for synchronous calls counts the call
+ * in QN while the job is at the callee and excludes that time from RN
+ * (MATLAB/python `sn_fj_foldback`).
  * The SYSTEM metrics are truncated rather than summed: `XN` is the departure
  * rate at the parent class's reference station, which no sibling visits, and
  * adding a branch's throughput to it would count each forked task once per
@@ -87,10 +92,14 @@ void fj_foldback(const qn::NetworkStruct<T>& sn, Avg& a,
         typename std::remove_reference<decltype(a.QN(0, 0))>::type>::type S;
     const S zero = num_traits<S>::from_int(0);
     const std::size_t M = a.QN.rows();
+    std::vector<std::vector<bool>> folded(M, std::vector<bool>(korig, false));
     for (std::size_t x = 0; x < fjclassmap.size(); ++x) {
         const std::size_t r = fjclassmap[x];
         if (r == 0) continue;
         for (std::size_t i = 0; i < M; ++i) {
+            if (r - 1 < korig && (num_traits<S>::to_double(a.QN(i, x)) != 0 ||
+                                  num_traits<S>::to_double(a.TN(i, x)) != 0))
+                folded[i][r - 1] = true;
             a.QN(i, r - 1) += a.QN(i, x);
             a.UN(i, r - 1) += a.UN(i, x);
             a.TN(i, r - 1) += a.TN(i, x);
@@ -102,7 +111,10 @@ void fj_foldback(const qn::NetworkStruct<T>& sn, Avg& a,
             Q(i, k) = a.QN(i, k);
             U(i, k) = a.UN(i, k);
             TT(i, k) = a.TN(i, k);
-            Rr(i, k) = num_traits<S>::to_double(TT(i, k)) > 0 ? S(Q(i, k) / TT(i, k)) : zero;
+            if (!folded[i][k] && i < a.RN.rows() && k < a.RN.cols())
+                Rr(i, k) = a.RN(i, k);
+            else
+                Rr(i, k) = num_traits<S>::to_double(TT(i, k)) > 0 ? S(Q(i, k) / TT(i, k)) : zero;
         }
     a.QN = Q;
     a.UN = U;

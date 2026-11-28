@@ -221,10 +221,15 @@ def pfqn_ssd(L, N, Z=0.0, nservers=None):
 # ----------------------------- SIB (Srinivasan) ----------------------------
 
 def pfqn_sib(L, N, Z=0.0, level=3):
-    """Successively Improving Bounds (Srinivasan 1985), single-class, Z=0 only.
+    """Successively Improving Bounds (Srinivasan 1985), single-class closed
+    network of fixed-rate stations with demands L and total think time Z.
 
-    Returns (Xlo, Xhi, Wlo, Whi). Raises ValueError for Z>0 (delay needs the
-    Section-3.2 demand substitution, not yet implemented).
+    Returns (Xlo, Xhi, Wlo, Whi), Wlo/Whi bracketing the cycle time
+    (residence plus think time). Think time is handled by the Section-3.2
+    substitution for terminal-driven systems: eq. (3.24) has the form of
+    eq. (2.5) once rho_m = L_m/L is replaced by rho~_m = L_m/(Z+L) and the power
+    sums by S~_i = sum rho~_m^i, so every bound applies unchanged and the cycle
+    time is (Z+L)(1+phi~(N-1)). Z=0 is the delay-free case.
     """
     L = np.asarray(L, dtype=float).ravel()
     if Z is None:
@@ -233,10 +238,11 @@ def pfqn_sib(L, N, Z=0.0, level=3):
     if level is None:
         level = 3
     level = max(1, int(round(level)))
-    if Z > 0:
-        raise ValueError("pfqn_sib supports Z=0 only (delay needs the "
-                         "Section-3.2 demand substitution, not yet implemented).")
-    Lsum = np.sum(L)
+    if Z < 0:
+        raise ValueError("pfqn_sib needs a nonnegative think time Z.")
+    # Section 3.2: W(N) = (Z+L)(1+phi~(N-1)) with rho~_m = L_m/(Z+L), so Lsum
+    # below is the total loading Z+L and the S_i are the S~_i of the paper.
+    Lsum = np.sum(L) + Z
     rho = L / Lsum
     rho_u = np.max(rho)
     imax = level + 3
@@ -312,8 +318,8 @@ def pfqn_sib(L, N, Z=0.0, level=3):
     phi_lo = max(0.0, phi_lo)
     if phi_hi < phi_lo:
         phi_hi = phi_lo
-    Wlo = Lsum * (1 + phi_lo) + Z
-    Whi = Lsum * (1 + phi_hi) + Z
+    Wlo = Lsum * (1 + phi_lo)
+    Whi = Lsum * (1 + phi_hi)
     Xlo = N / Whi
     Xhi = N / Wlo
     return Xlo, Xhi, Wlo, Whi

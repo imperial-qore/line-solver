@@ -42,7 +42,7 @@ QsysResult<T> qsys_gig1_approx_allencunneen(const T& lambda, const T& mu, const 
     const T one = num_traits<T>::from_int(1);
     const T two = num_traits<T>::from_int(2);
     const T rho = lambda / mu;
-    detail::require_no_pole(T(one - rho), "qsys_gig1_approx_allencunneen");
+    if (detail::saturated(rho, "qsys_gig1_approx_allencunneen")) return {detail::num_inf<T>(), one};
     const T W = (rho / (one - rho)) / mu * ((num_pow_int(cs, 2) + num_pow_int(ca, 2)) / two) +
                 one / mu;
     return {W, detail::rhohat_from_W(W, lambda)};

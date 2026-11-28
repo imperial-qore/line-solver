@@ -65,6 +65,7 @@
 #include <string>
 #include <vector>
 
+#include "line/api/mam/aph_fit_moments.h"
 #include "line/api/mam/cme.h"
 #include "line/api/mam/hyperexp_fit_longtail.h"
 #include "line/api/mam/map_bernstein.h"
@@ -170,7 +171,10 @@ inline bool nonmkv_is_markovian(lang::ProcessType p) {
  */
 inline bool nonmkv_is_scheduled(lang::ProcessType p) {
     using lang::ProcessType;
-    return p == ProcessType::NHPP || p == ProcessType::MAPT || p == ProcessType::PHT;
+    // An NNPP carries a rate function rather than a schedule, but no homogeneous
+    // surrogate can carry it either.
+    return p == ProcessType::NHPP || p == ProcessType::MAPT || p == ProcessType::PHT ||
+           p == ProcessType::NNPP;
 }
 
 /**
@@ -210,6 +214,16 @@ std::function<double(double)> nonmkv_density(const lang::Distrib<T>& d) {
                 return std::exp(-0.5 * z * z) / (x * sg * std::sqrt(2.0 * 3.14159265358979323846));
             };
         }
+        case ProcessType::LOGLOGISTIC: {  // params (alpha scale, beta shape), getParam order
+            if (p.size() < 2) break;
+            const double a = p[0], b = p[1];
+            return [a, b](double x) {
+                if (!(x > 0.0)) return 0.0;
+                const double z = x / a;
+                const double zb = std::pow(z, b);
+                return (b / a) * std::pow(z, b - 1.0) / ((1.0 + zb) * (1.0 + zb));
+            };
+        }
         case ProcessType::PARETO: {  // params (shape alpha, scale k)
             if (p.size() < 2) break;
             const double al = p[0], k = p[1];
@@ -242,7 +256,8 @@ template <class T>
 std::function<double(double)> nonmkv_ccdf(const lang::Distrib<T>& d) {
     using lang::ProcessType;
     if (d.type != ProcessType::GAMMA && d.type != ProcessType::WEIBULL &&
-        d.type != ProcessType::LOGNORMAL && d.type != ProcessType::PARETO)
+        d.type != ProcessType::LOGNORMAL && d.type != ProcessType::PARETO &&
+        d.type != ProcessType::LOGLOGISTIC)
         return std::function<double(double)>();
     const lang::Distrib<T> law = d;
     return [law](double x) {
@@ -423,6 +438,17 @@ void sn_nonmarkov_toph(qn::NetworkStruct<T>& sn, const NonmarkovOptions& opts = 
                 continue;
             }
 
+            if (p == ProcessType::MASSATORIGIN) {
+                // An atom at zero has no density for the Bernstein fit to read,
+                // and its SCV is above one whenever the inner law is not too
+                // concentrated, where an Erlang cannot follow. A two-moment APH
+                // matches the mean and the SCV exactly, so it reproduces the
+                // Pollaczek-Khinchine mean, as MATLAB's APH.fitMeanAndSCV.
+                detail::nonmkv_install(d, mam::aph_fit_mean_scv(num_traits<T>::from_double(mean),
+                                                                num_traits<T>::from_double(scv)));
+                continue;
+            }
+
             // The long-tail fit, when it was asked for and the law has a tail
             // to fit. It matches the ccdf at points spread over decades rather
             // than matching two moments, so it is the route for a Pareto, a
@@ -432,6 +458,29 @@ void sn_nonmarkov_toph(qn::NetworkStruct<T>& sn, const NonmarkovOptions& opts = 
                 if (ccdf) {
                     bool ok = false;
                     const mam::Map<T> lt = detail::nonmkv_longtail<T>(ccdf, mean, ok);
+                    if (ok) {
+                        detail::nonmkv_install(d, lt);
+                        continue;
+                    }
+                }
+            }
+
+            // A Bernstein fit cannot carry the LogLogistic power-law tail: at
+            // beta 2.5 (SCV 1.45) it lost a quarter of the M/G/1 queue. With a
+            // finite SCV >= 1 a two-moment APH (a genuine phase type) matches
+            // mean and SCV exactly, hence the Pollaczek-Khinchine mean; with an
+            // infinite SCV (beta <= 2) the long-tail hyperexponential fit of the
+            // closed-form ccdf is used. Mirrors MATLAB sn_nonmarkov_toph.
+            if (p == ProcessType::LOGLOGISTIC && opts.phfit != PhFit::Hyperexp) {
+                if (std::isfinite(scv) && scv >= 1.0) {
+                    detail::nonmkv_install(d, mam::aph_fit_mean_scv(num_traits<T>::from_double(mean),
+                                                                    num_traits<T>::from_double(scv)));
+                    continue;
+                }
+                if (!std::isfinite(scv)) {
+                    bool ok = false;
+                    const mam::Map<T> lt =
+                        detail::nonmkv_longtail<T>(detail::nonmkv_ccdf(d), mean, ok);
                     if (ok) {
                         detail::nonmkv_install(d, lt);
                         continue;

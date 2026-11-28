@@ -64,7 +64,9 @@ for ist=1:M
         % returns a single parameter and already fails the length>=2 test.
         isRawParam_ir = ~isempty(dist_ir) && (isa(dist_ir,'Gamma') ...
             || isa(dist_ir,'Weibull') || isa(dist_ir,'Lognormal') ...
-            || isa(dist_ir,'Pareto') || isa(dist_ir,'Uniform'));
+            || isa(dist_ir,'Pareto') || isa(dist_ir,'Uniform') ...
+            || isa(dist_ir,'LogLogistic') || isa(dist_ir,'MassAtOrigin') ...
+            || isa(dist_ir,'Defective'));
         isMatrixSchedule_ir = ~isempty(dist_ir) && (isa(dist_ir,'MAPt') || isa(dist_ir,'PHt') ...
                 || isa(dist_ir,'MMAPt') || isa(dist_ir,'MPHt') || isa(dist_ir,'BMMAPt'));
         if isempty(ph{ist}{r}) % fluid fails otherwise
@@ -221,7 +223,8 @@ key = strrep(class(dist), '.', '_');
 if isfield(cache, key)
     tf = cache.(key);
 else
-    tf = ismethod(dist, 'getRateSchedule');
+    % NNPP carries a rate function and its majorizer, not D0/D1: a schedule slot
+    tf = ismethod(dist, 'getRateSchedule') || isa(dist, 'NNPP');
     cache.(key) = tf;
 end
 end

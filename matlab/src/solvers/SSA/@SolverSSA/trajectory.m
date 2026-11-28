@@ -17,6 +17,7 @@ function [tranSysState, tranSync, startTag, preemptTag] = trajectory(self, optio
 % startTag/preemptTag are the run's per-step START/PREEMPT tags, cached with
 % the path so that they cannot come from a later getAvg run.
 
+lal_ssa_refuse_path(self);
 key = trajectoryKey(self, options);
 if ~isempty(self.trajCache) && isequaln(self.trajCache.key, key)
     tranSysState = self.trajCache.tranSysState;
@@ -45,6 +46,6 @@ end
 function key = trajectoryKey(self, options)
 sn = self.getStruct; % syncs the node states into sn.state
 options.config.warmupfrac = ssa_warmupfrac(sn, options);
-options = rmfield(options, intersect(fieldnames(options), {'verbose','force','timeout_tic'}));
+options = rmfield(options, intersect(fieldnames(options), {'verbose','force'}));
 key = struct('options', options, 'structVersion', self.model.structVersion, 'state', {sn.state});
 end

@@ -90,6 +90,7 @@
 #include <string>
 #include <vector>
 
+#include "line/api/qsys/qsys_retrial_policy.h"
 #include "line/lang/lang_types.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
@@ -100,11 +101,8 @@
 namespace line {
 namespace qsys {
 
-/** Retrial admission policy (RetrialPolicy in MATLAB). */
-enum class RetrialPolicy {
-    LINEAR,   ///< each orbiting customer retries at rate alpha (orbit rate i*alpha)
-    CONSTANT  ///< the orbit retries at rate alpha whenever it is non-empty
-};
+// RetrialPolicy lives in qsys_retrial_policy.h, shared with the M/G/1/1 and
+// stability retrial functions.
 
 /** Options of qsys_bmapphnn_retrial (the name-value pairs of the .m file). */
 struct BmapPhNnRetrialOptions {

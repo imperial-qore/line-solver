@@ -44,6 +44,15 @@ oiReason = nc_oi_refusal(sn, 'oi');
 if ~isempty(oiReason)
     line_error('LINE:unsupported:Structure', mfilename, oiReason);
 end
+if all(isinf(sn.njobs))
+    % open network: station-by-station product form, shared with SolverMVA
+    [Q,U,R,T,C,X,lG,runtime,iter,method] = solver_oi_open_analyzer(sn, options);
+    return
+elseif any(isinf(sn.njobs))
+    % mixed network: open classes summed out into closed-lattice station tables
+    [Q,U,R,T,C,X,lG,runtime,iter,method] = solver_nc_oi_mixed(sn, options);
+    return
+end
 N = round(sn.njobs(:)');
 
 % ---- classify stations -----------------------------------------------------

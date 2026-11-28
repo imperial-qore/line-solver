@@ -955,7 +955,8 @@ Net env_base(const std::string& name, double svc_rate) {
 }
 
 /**
- * The ENV table: Q, U and T from the coupling, with ResidT the Little ratio.
+ * The ENV table: Q, U and T from the coupling, with RespT and ResidT the Little
+ * ratio, as `@SolverENV/getAvgTable` reports RespT = QLen ./ Tput.
  *
  * Through `avg_rows`, which is `advanced/randomEnv.cpp`'s own route and the ONE
  * place an average table is materialised -- so the printed row and the recorded
@@ -968,7 +969,7 @@ void print_env_avg(const Sn& sn, const env::EnvAnalyzerSolution<double>& r) {
         switch (k) {
             case 0: return r.QN(i, c);
             case 1: return r.UN(i, c);
-            case 2: return nan;
+            case 2: return r.QN(i, c) / r.TN(i, c);
             case 3: return r.QN(i, c) / r.TN(i, c);
             case 4: return nan;
             default: return r.TN(i, c);
@@ -1704,16 +1705,16 @@ fluid::FluidSolution fluid_of(const Sn& sn, const std::string& method) {
  * The default fluid methods close the hierarchy at first order: the drift of
  * the mean uses min(E[X], c) in place of E[min(X, c)], so no second moment is
  * ever computed and the mean is biased where min() bends. `minnormal` and
- * `refined` are the two second-order methods, and they are run here against the
+ * `mnrefined` are the two second-order methods, and they are run here against the
  * exact CTMC on a closed two-station model swept through saturation, where that
  * bias peaks.
  */
 void example_fluid_momentclosure() {
     const double Nvals[4] = {2.0, 4.0, 6.0, 8.0};
-    const char* methods[3] = {"closing", "minnormal", "refined"};
+    const char* methods[3] = {"closing", "minnormal", "mnrefined"};
 
     std::printf("Closed model: Delay(Z=1) -> Queue(PS, mu=1, c=2), sweeping population\n\n");
-    std::printf("%4s %10s %10s %10s %10s\n", "N", "CTMC Q2", "closing", "minnormal", "refined");
+    std::printf("%4s %10s %10s %10s %10s\n", "N", "CTMC Q2", "closing", "minnormal", "mnrefined");
     for (int k = 0; k < 4; ++k) {
         Net m = momentclosure_model(Nvals[k]);
         const Sn& sn = m.get_struct();
@@ -1727,7 +1728,7 @@ void example_fluid_momentclosure() {
     // reference is the birth-death chain with birth rate (N-n) and death
     // rate min(n,2), which this model reduces to.
     std::printf("\nQueue-length standard deviation at the server (exact vs closures)\n");
-    std::printf("%4s %10s %10s %10s\n", "N", "exact", "minnormal", "refined");
+    std::printf("%4s %10s %10s %10s\n", "N", "exact", "minnormal", "mnrefined");
     for (int k = 0; k < 4; ++k) {
         const std::size_t N = static_cast<std::size_t>(Nvals[k]);
         std::vector<double> p(N + 1, 1.0);
@@ -1745,7 +1746,7 @@ void example_fluid_momentclosure() {
 
         Net m = momentclosure_model(Nvals[k]);
         const Sn& sn = m.get_struct();
-        const char* ms[2] = {"minnormal", "refined"};
+        const char* ms[2] = {"minnormal", "mnrefined"};
         double row[2];
         for (int j = 0; j < 2; ++j) {
             const fluid::FluidSolution s = fluid_of(sn, ms[j]);
@@ -1763,7 +1764,7 @@ void example_fluid_momentclosure() {
     std::printf("\nLoad-dependent server, alpha = [");
     for (std::size_t i = 0; i < alpha.size(); ++i) std::printf("%s%g", i ? " " : "", alpha[i]);
     std::printf("]\n");
-    std::printf("%4s %10s %10s %10s %10s\n", "N", "exact", "closing", "minnormal", "refined");
+    std::printf("%4s %10s %10s %10s %10s\n", "N", "exact", "closing", "minnormal", "mnrefined");
     for (double N = 2.0; N <= 6.0; N += 1.0) {
         Net m = momentclosure_ld_model(N, alpha);
         const Sn& sn = m.get_struct();

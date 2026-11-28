@@ -20,8 +20,8 @@ SageMath, see `/api/v1/citation`.
 ## Running it
 
 ```bash
-docker run -d --rm -p 8080:8080 imperialqore/line-sage-rest:latest
-curl -s localhost:8080/api/v1/ready
+docker run -d --rm -p 29204:8080 imperialqore/line-sage-rest:latest
+curl -s localhost:29204/api/v1/ready
 ```
 
 Clients also start it themselves from a locally present image, on an ephemeral
@@ -135,9 +135,11 @@ client distinguishes a refused request from a transport failure.
 1. an explicit URL (`options.config.symbolic` in MATLAB and the JAR,
    `set_backend()` in Python);
 2. the `LINE_SAGE_URL` environment variable;
-3. a service already listening on 8085 or 8080, verified through
-   `/api/v1/info` rather than by port: every `imperialqore/line-*-rest`
-   service uses 8080, so a health probe alone would accept the LQNS one;
+3. a service already listening on 29204 (the host port LINE allocates to
+   this service; the container itself listens on 8080), 8085 or 8080,
+   verified through `/api/v1/info` rather than by port: every
+   `imperialqore/line-*-rest` service listens on 8080 in its container, so a
+   health probe alone would accept the LQNS one;
 4. a container started by the client from a locally present image, on an
    ephemeral port;
 5. nothing, in which case the caller falls back to its native CAS.

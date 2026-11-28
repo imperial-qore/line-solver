@@ -85,6 +85,12 @@ classdef (Abstract) LineBackend
                 return
             end
             be = [];
+            if isprop(solver, 'model') && isa(solver.model, 'Composition')
+                % A LAL composition is only ever solved natively; a requested
+                % non-native lang is refused by the solver's LAL runner
+                % (LINE:unsupported:Language), never forwarded to a backend.
+                return
+            end
             if isstruct(solver.options) && isfield(solver.options,'lang') ...
                     && ~isempty(solver.options.lang)
                 be = LineBackend.forLang(solver.options.lang);
@@ -162,7 +168,18 @@ classdef (Abstract) LineBackend
             % M-by-R half-widths, stored through setAvgResultsCI).
             res = struct('QN',QN,'UN',UN,'RN',RN,'TN',TN,'AN',AN,'WN',WN, ...
                 'CN',CN,'XN',XN,'runtime',runtime,'method',method,'iter',iter, ...
-                'lG',[],'CI',[],'bannerPrinted',false);
+                'lG',[],'CI',[],'bannerPrinted',false,'timedOut',false);
+        end
+
+        function options = budgetOptions(options)
+            % OPTIONS = BUDGETOPTIONS(OPTIONS) hand a delegated engine what is
+            % LEFT of the armed wall-clock budget (lineTimeoutArm) as its
+            % options.timeout, so a solve nested in a composite or retried by
+            % AUTO does not restart the clock on the other side of the bridge.
+            remaining = lineTimeoutRemaining();
+            if isfinite(remaining)
+                options.timeout = max(remaining, 1e-3);
+            end
         end
 
         function method = resolvedMethod(requested, resolved)
@@ -203,6 +220,15 @@ classdef (Abstract) LineBackend
             end
             if ~isempty(res.lG)
                 solver.result.Prob.logNormConstAggr = res.lG;
+            end
+            % The engine stopped on the budget it was handed and returned its
+            % interim solution: trip this session's frame too, so an enclosing
+            % composite (AUTO, LN, ENV) sees the stop, and flag the averages.
+            if isfield(res,'timedOut') && res.timedOut
+                lineTimeoutTrip();
+                solver.result.Avg.timedOut = true;
+                line_warning(mfilename, ['%s stopped early on the wall-clock time budget (options.timeout=%gs); ' ...
+                    'the returned metrics are the interim solution.\n'], solver.getName(), solver.options.timeout);
             end
         end
     end

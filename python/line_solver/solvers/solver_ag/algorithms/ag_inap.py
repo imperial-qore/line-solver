@@ -36,7 +36,7 @@ from dataclasses import dataclass
 
 from . import AGAlgorithm, AGResult
 from ....api.mc import ctmc_solve, ctmc_makeinfgen
-from ....constants import ProcessType
+from ....constants import ProcessType, NodeType
 from line_solver.api.io.errors import LineUnsupportedError
 
 
@@ -53,7 +53,7 @@ from line_solver.api.io.errors import LineUnsupportedError
 # the level by more than one.
 RCAT_PROCESS_TYPES = frozenset([
     'EXP', 'ERLANG', 'HYPEREXP', 'PH', 'APH', 'COXIAN', 'COX2', 'MAP',
-    'MMPP2', 'DET', 'UNIFORM', 'GAMMA', 'PARETO', 'WEIBULL', 'LOGNORMAL',
+    'MMPP2', 'DET', 'UNIFORM', 'GAMMA', 'PARETO', 'WEIBULL', 'LOGLOGISTIC', 'MASSATORIGIN', 'LOGNORMAL',
     'REPLAYER', 'TRACE', 'IMMEDIATE', 'DISABLED',
 ])
 
@@ -258,6 +258,8 @@ class RCATModelData:
     level: List[np.ndarray] = None
     svcrate: List[np.ndarray] = None
     svcdown: List[np.ndarray] = None
+    extsig: np.ndarray = None
+
 
 
 def _build_rcat(sn, max_states: int = 100) -> RCATModelData:
@@ -459,7 +461,10 @@ def _build_rcat(sn, max_states: int = 100) -> RCATModelData:
         info['na'] = info['Da0'].shape[0]
         info['mph'] = info['na'] * info['ns']
         if r < len(njobs) and njobs[r] < np.inf:
-            info['nlev'] = int(njobs[r]) + 1
+            # Levels 0..N_c, with N_c the population of the CHAIN of class r:
+            # under class switching a component can hold every job of its
+            # chain, not only the jobs whose reference class is r.
+            info['nlev'] = int(_chain_population(sn, r, njobs)) + 1
         else:
             info['nlev'] = max_states
         # Service completion: level down, arrival phase untouched (qbd_mapmap1).
@@ -577,6 +582,11 @@ def _build_rcat(sn, max_states: int = 100) -> RCATModelData:
                         })
 
     num_actions = len(action_map)
+    # External signal streams reaching each component (negative, catastrophe or
+    # batch removal from a Source), or departures turned into a void signal.
+    extsig = np.array([pinfo[p]['lamNeg'] > 0 or pinfo[p]['lamCat'] > 0
+                       or len(pinfo[p]['batch']) > 0 or pinfo[p]['probVoid'] > 0
+                       for p in range(num_processes)], dtype=bool)
 
     # Initialize R and AP
     R = {}
@@ -660,6 +670,7 @@ def _build_rcat(sn, max_states: int = 100) -> RCATModelData:
         level=level,
         svcrate=svcrate,
         svcdown=svcdown,
+        extsig=extsig,
     )
 
 
@@ -1489,15 +1500,442 @@ def _inap_inf_solve(model: RCATModelData, is_open_proc: np.ndarray,
     return x, pi, Q, iteration, rho_proc, is_geom_proc, geom_data, rcat_res
 
 
+def _chain_population(sn, r: int, njobs: np.ndarray) -> float:
+    """Population of the chain that class r belongs to."""
+    chains = np.asarray(sn.chains)
+    c = int(np.flatnonzero(chains[:, r] > 0)[0])
+    members = np.flatnonzero(chains[c, :] > 0)
+    return float(np.sum(njobs[members]))
+
+
+# Single-server disciplines under which the classes of ONE chain at a station
+# keep the BCMP product form: the station state is the chain population there,
+# and its split across the classes is multinomial in the visit-weighted
+# demands. PS and LCFS-PR admit any service law and class-dependent rates (they
+# are insensitive), FCFS and SIRO only exponential service with equal rates.
+_PF_SHARED_ANY_RATE = ('PS', 'LCFSPR')
+_PF_SHARED_EQUAL_RATE = ('FCFS', 'SIRO')
+
+
+def _sn_sched_name(sn, ist: int) -> str:
+    """Scheduling strategy name of station ist (sn.sched maps station -> SchedStrategy)."""
+    return sn.sched[ist].name
+
+
+def _sn_is_source(sn, ist: int) -> bool:
+    return sn.nodetype[int(np.asarray(sn.stationToNode).ravel()[ist])] == NodeType.SOURCE
+
+
+def _closed_chain_layout(sn) -> List[Dict[str, Any]]:
+    """How every closed chain sits on the stations, and whether the conditioned
+    RCAT answer for it is exact.
+
+    For each closed chain with a positive population this returns a dict with
+      'chain'   0-based chain index,
+      'groups'  {ist: [classes of the chain served at ist]},
+      'kind'    {ist: 'single' | 'shared' | 'inf' | 'blocked'}: one chain
+                class at a single server that is not PS or LCFS-PR (conditioned
+                through its isolated component), a product-form single server
+                (conditioned as one station, see _PF_SHARED_*), an infinite
+                server (conditioned as one station, insensitive to the service
+                law), or a server the chain cannot be conditioned at,
+      'blocked' reasons why the chain cannot be conditioned exactly AT ALL:
+                several chain classes share a single server that is not a
+                product-form station (non-exponential service under FCFS or
+                SIRO, unequal rates under FCFS or SIRO, or another discipline),
+      'approx'  reasons why the conditioned answer is not the exact product form
+                although population and flow balance still hold: a class outside
+                the chain at one of its stations (RCAT does not model the shared
+                server across chains), or a non-exponential component alone at a
+                single server.
+    Signals are judged on the RCAT model, see _condition_closed_chains.
+    """
+    njobs = np.asarray(sn.njobs, dtype=float).ravel()
+    chains = np.asarray(sn.chains)
+    M, K = sn.nstations, sn.nclasses
+    rates = np.asarray(sn.rates, dtype=float)
+    nservers = np.asarray(sn.nservers, dtype=float).ravel()
+    procid = np.asarray(sn.procid)
+    issignal = np.asarray(sn.issignal, dtype=bool).ravel()
+
+    def has_proc(ist, r):
+        if issignal[r]:
+            return False
+        rate = rates[ist, r]
+        return bool(np.isfinite(rate) and rate > 0) and not _sn_is_source(sn, ist)
+
+    def is_exp(ist, r):
+        # By name: ProcessType numeric values differ across codebases.
+        return procid[ist, r].name == ProcessType.EXP.name
+
+    out = []
+    for c in range(chains.shape[0]):
+        inchain = chains[c, :] > 0
+        Nc = float(np.sum(njobs[inchain]))
+        if not np.isfinite(Nc) or Nc <= 0:
+            continue
+        groups, kind, blocked, approx = {}, {}, [], []
+        for ist in range(M):
+            cls = [r for r in range(K) if inchain[r] and has_proc(ist, r)]
+            if not cls:
+                continue
+            groups[ist] = cls
+            name = _station_name(sn, ist)
+            foreign = [r for r in range(K) if not inchain[r] and has_proc(ist, r)]
+            if foreign:
+                approx.append("station %s also serves class %s outside the chain, and "
+                              "RCAT does not model a server shared across chains"
+                              % (name, _class_name(sn, foreign[0])))
+            sched = _sn_sched_name(sn, ist)
+            if sched == 'INF' or not np.isfinite(nservers[ist]):
+                kind[ist] = 'inf'
+            elif sched in _PF_SHARED_ANY_RATE:
+                kind[ist] = 'shared'
+            elif len(cls) == 1:
+                kind[ist] = 'single'
+                if not is_exp(ist, cls[0]):
+                    approx.append("class %s at station %s is not exponential, so its "
+                                  "population-conditioned marginal is not a product form"
+                                  % (_class_name(sn, cls[0]), name))
+            else:
+                mu = rates[ist, cls]
+                pf = (all(is_exp(ist, r) for r in cls) and sched in _PF_SHARED_EQUAL_RATE
+                      and bool(np.all(np.abs(mu - mu[0]) <= 1e-12 * abs(mu[0]))))
+                if pf:
+                    kind[ist] = 'shared'
+                else:
+                    kind[ist] = 'blocked'
+                    blocked.append("classes %s of the chain share the single server of "
+                                   "station %s, which is not a product-form station "
+                                   "(needs PS or LCFS-PR, or exponential service "
+                                   "with equal rates under FCFS or SIRO)"
+                                   % (', '.join(_class_name(sn, r) for r in cls), name))
+        out.append({'chain': c, 'Nc': int(round(Nc)), 'groups': groups,
+                    'kind': kind, 'blocked': blocked, 'approx': approx})
+    return out
+
+
+def ag_inf_supports(sn) -> Tuple[bool, Optional[str]]:
+    """Can the RCAT decomposition serve the infinite-server stations of this
+    model? (MATLAB ag_inf_supports)
+
+    EVERY RCAT COMPONENT IS A SINGLE-SERVER QBD: _build_rcat gives each
+    (station, class) pair a level-independent completion block and never reads
+    sn.sched or sn.nservers, so a Delay, or any station scheduled INF, is
+    decomposed as an M/PH/1 queue ('inapinf' likewise returns its geometric
+    marginal). Left as it is, that is exact only when the component never holds
+    more than one job, i.e. a closed chain of population one.
+
+    A CLOSED CHAIN IS CONDITIONED, and _condition_closed_chains gives an
+    infinite server the level masses rho^n / n! (layout kind 'inf'), so a closed
+    chain of any population is served correctly at an INF station when the
+    conditioning reaches it. That needs no station of the chain that the layout
+    marks blocked, and no signal class in the model (a negative action reaching
+    the chain makes the conditioning skip it; this gate sees only sn, so it
+    refuses whenever a signal class exists, and _condition_closed_chains raises
+    if it would still skip such a chain).
+
+    AN OPEN CLASS IS REFUSED: nothing conditions it, so the component serves at
+    mu where the station serves at n*mu (an open Source -> Delay(1) at
+    lambda = 0.5 reported 1.0 jobs at the Delay against the exact 0.5).
+
+    A self-looping class is exempt: it is reported from sn.njobs, which is exact.
+    The CHAIN population decides, since under class switching a class with no
+    job of its own can still bring the chain's jobs to the station.
+    """
+    njobs = np.asarray(sn.njobs, dtype=float).ravel()
+    rates = np.asarray(sn.rates, dtype=float)
+    issignal = np.asarray(getattr(sn, 'issignal', np.zeros(sn.nclasses)), dtype=bool).ravel()
+    isslc = np.asarray(getattr(sn, 'isslc', None) if getattr(sn, 'isslc', None) is not None
+                       else np.zeros(sn.nclasses), dtype=bool).ravel()
+    chains = np.asarray(sn.chains)
+    layout = None
+    for ist in range(sn.nstations):
+        if _sn_sched_name(sn, ist) != 'INF':
+            continue
+        for r in range(sn.nclasses):
+            rate = rates[ist, r]
+            if (r < isslc.size and isslc[r]) or np.isnan(rate) or rate <= 0:
+                continue
+            c = int(np.flatnonzero(chains[:, r] > 0)[0])
+            Nc = _chain_population(sn, r, njobs)
+            if np.isinf(Nc):
+                return False, (
+                    'SolverAG decomposes every station into a single-server component '
+                    '(build_rcat never reads sn.nservers), and only a closed chain is '
+                    'conditioned back onto the infinite server, so the infinite-server '
+                    'station %d cannot serve the open class %d. Use SolverMVA, SolverNC '
+                    'or SolverCTMC.' % (ist + 1, r + 1))
+            if Nc <= 1:
+                continue
+            if issignal.any():
+                return False, (
+                    'SolverAG serves the infinite-server station %d for the closed class '
+                    '%d (chain population %g) only by conditioning its chain on the '
+                    'population, and a signal class in the model can make that step skip '
+                    'the chain, leaving a single-server component in its place. Use '
+                    'SolverMVA, SolverNC or SolverCTMC.' % (ist + 1, r + 1, Nc))
+            if layout is None:
+                layout = _closed_chain_layout(sn)
+            e = next((e for e in layout if e['chain'] == c), None)
+            if e is None or e['blocked']:
+                why = (e['blocked'][0] if e is not None
+                       else 'its chain is not conditioned on its population')
+                return False, (
+                    'SolverAG serves the infinite-server station %d for the closed class '
+                    '%d (chain population %g) only by conditioning its chain on the '
+                    'population, which it cannot do here: %s. Use SolverMVA, SolverNC or '
+                    'SolverCTMC.' % (ist + 1, r + 1, Nc, why))
+    return True, None
+
+
+def _closed_chain_reason(sn, method: str) -> Optional[str]:
+    """supports_network reason when some closed chain is not answered exactly."""
+    layout = _closed_chain_layout(sn)
+    if not layout:
+        return None
+    issignal = np.asarray(sn.issignal, dtype=bool).ravel()
+    reasons = []
+    for e in layout:
+        if e['blocked']:
+            reasons.append("chain %d is not conditioned on its population (%s)"
+                           % (e['chain'] + 1, e['blocked'][0]))
+        elif e['approx']:
+            reasons.append("chain %d is approximate (%s)" % (e['chain'] + 1, e['approx'][0]))
+    if issignal.any():
+        reasons.append("a closed chain reached by a signal is not conditioned on its population")
+    if not reasons:
+        return None
+    return ("%s closed network results are approximate: %s"
+            % (method, '; '.join(reasons)))
+
+
+def _condition_closed_chains(sn, x: np.ndarray, pi: List[np.ndarray],
+                             model: RCATModelData, tol: float,
+                             max_iter: int) -> Tuple[List[np.ndarray], Dict[int, Tuple[float, float, float]]]:
+    """Population-conditioned marginals of every closed chain.
+
+    The INAP estimators read a reversed rate off an ISOLATED component, and an
+    isolated closed component neither knows the chain population nor sees the
+    traffic equations, so left alone the marginals do not sum to N_c and the
+    throughputs do not balance around a cycle (ag_closed_network, N = 10:
+    populations summing to 10.61, throughputs 1.4568 against 0.99485).
+
+    For every closed chain whose components synchronize only with each other
+    through positive actions, this replaces that answer by the RCAT product form
+    restricted to the chain population (MATLAB closed_chain_condition). The
+    convolution runs over STATIONS, not over (station, class) components,
+    because classes of one chain at one station share its server:
+      1. x_a = s * v_ACT(a) * p_a, with v the visit ratios of the routing among
+         the chain's components and s a throughput scale;
+      2. each station gets level masses M_i(n) for the chain population n held
+         there: a product-form single server (PS or LCFS-PR, or FCFS or SIRO
+         with exponential service and equal rates) gives M_i(n) = rho_i^n, an
+         infinite server M_i(n) = rho_i^n / n!, with rho_i = sum_r s v_ir / mu_ir
+         and 1/mu_ir the mean service time; any other single server holding ONE
+         chain class uses its isolated component solved at those rates;
+      3. prod_i M_i(n_i) is conditioned on sum_i n_i = N_c by convolution,
+         P_i(n) = M_i(n) G_{-i}(N_c - n) / G(N_c), and at an aggregated station
+         the split across classes is multinomial with p_r = rho_ir / rho_i;
+      4. s is moved until G(N_c - 1) / G(N_c) = 1.
+
+    EXACT (equal to the product form of the chain, e.g. exact MVA) when every
+    station the chain visits serves no class outside the chain, is an infinite
+    server or a PS or LCFS-PR single server (any service law), or else is a
+    single server with exponential service where several chain classes meet
+    only under FCFS or SIRO with equal rates, and no signal, catastrophe or
+    external removal reaches the chain.
+
+    APPROXIMATE, with a UserWarning, otherwise:
+      * a non-exponential component alone at a single server that is not PS or
+        LCFS-PR, or a station also serving classes outside the chain:
+        conditioned as above, so the population and flow balance hold, but the
+        marginals are not exact;
+      * several chain classes at a single server that is not a product-form
+        station, or a chain touched by signals or losing jobs outside its
+        components: the chain keeps the unconditioned INAP answer.
+
+    Returns the conditioned marginals and, for the components of aggregated
+    stations, their (QLen, Util, Tput) triple: there a component's own marginal
+    cannot give the utilization, since its class holds the server only for the
+    share p_r of the busy time.
+    """
+    import warnings
+    from math import comb, factorial
+    from line_solver.api.mc import dtmc_solve
+
+    override: Dict[int, Tuple[float, float, float]] = {}
+    A = model.num_actions
+    if A == 0:
+        return pi, override
+    AP = model.AP
+    ACT = AP[:, 0]
+    PSV = AP[:, 1]
+    nproc = model.num_processes
+    K = sn.nclasses
+    proc_stat = np.zeros(nproc, dtype=int)
+    proc_class = np.zeros(nproc, dtype=int)
+    for k in range(nproc):
+        pos = np.where(model.process_map == k + 1)
+        proc_stat[k] = int(pos[0][0])
+        proc_class[k] = int(pos[1][0])
+    is_neg = np.array([bool(am['isNegative']) for am in model.action_map], dtype=bool)
+    rt = np.asarray(sn.rt, dtype=float)
+    rates = np.asarray(sn.rates, dtype=float)
+    x = np.array(x, dtype=float, copy=True)
+    pi = list(pi)
+
+    for e in _closed_chain_layout(sn):
+        c, Nc = e['chain'], e['Nc']
+        inchain = np.asarray(sn.chains)[c, :] > 0
+        kc = [k for k in range(nproc) if inchain[proc_class[k]]]
+        if not kc:
+            continue
+        touch = np.array([ACT[a] in kc or PSV[a] in kc for a in range(A)], dtype=bool)
+        if not touch.any():
+            # self-looping chain: no synchronization, reported from njobs
+            continue
+        nk = len(kc)
+        pos = {k: i for i, k in enumerate(kc)}
+        P = np.zeros((nk, nk))
+        for a in np.where(touch)[0]:
+            if ACT[a] in pos and PSV[a] in pos:
+                P[pos[ACT[a]], pos[PSV[a]]] += model.action_map[a]['prob']
+        for i, k in enumerate(kc):
+            idx = proc_stat[k] * K + proc_class[k]
+            P[i, i] += rt[idx, idx]
+        if (is_neg[touch].any() or model.extsig[kc].any()
+                or not all(ACT[a] in pos and PSV[a] in pos for a in np.where(touch)[0])
+                or np.any(np.abs(P.sum(axis=1) - 1.0) > 1e-10)):
+            if Nc > 1 and 'inf' in e['kind'].values():
+                # left unconditioned, the infinite server would be answered as
+                # a single server; ag_inf_supports should have refused
+                raise LineUnsupportedError(
+                    "Closed chain %d visits an infinite-server station and interacts "
+                    "with signals or loses jobs outside its components, so it cannot "
+                    "be conditioned on its population; its single-server components "
+                    "would answer for a different model. Use SolverMVA, SolverNC or "
+                    "SolverCTMC." % (c + 1), error_id='LINE:unsupported:Structure')
+            warnings.warn(
+                "Closed chain %d interacts with signals or loses jobs outside its "
+                "components; its RCAT marginals are not conditioned on the chain "
+                "population, so population and flow balance are approximate." % (c + 1),
+                UserWarning)
+            continue
+        if e['blocked']:
+            if Nc > 1 and 'inf' in e['kind'].values():
+                raise LineUnsupportedError(
+                    "Closed chain %d visits an infinite-server station but cannot be "
+                    "conditioned on its population: %s. Use SolverMVA, SolverNC or "
+                    "SolverCTMC." % (c + 1, e['blocked'][0]),
+                    error_id='LINE:unsupported:Structure')
+            warnings.warn(
+                "Closed chain %d: %s. Its RCAT marginals are not conditioned on the "
+                "chain population, so its results are approximate."
+                % (c + 1, e['blocked'][0]), UserWarning)
+            continue
+        if e['approx']:
+            warnings.warn(
+                "Closed chain %d: %s. Population and flow balance are exact, the "
+                "marginals are approximate." % (c + 1, e['approx'][0]), UserWarning)
+        v = np.asarray(dtmc_solve(P), dtype=float).flatten()
+        v = v / np.max(v)
+
+        # station groups: (ist, kind, [component positions i])
+        stations = []
+        for ist in sorted(e['groups']):
+            members = [pos[k] for k in kc if proc_stat[k] == ist]
+            if members:
+                stations.append((ist, e['kind'][ist], members))
+        demand = np.array([v[i] / rates[proc_stat[k], proc_class[k]]
+                           for i, k in enumerate(kc)])
+        nfact = np.array([float(factorial(n)) for n in range(Nc + 1)])
+        lv_all = np.arange(Nc + 1)
+
+        def masses(s):
+            for a in acts:
+                x[a] = s * v[pos[ACT[a]]] * model.action_map[a]['prob']
+            mk = np.zeros((nk, Nc + 1))
+            pik = [None] * nk
+            for i, k in enumerate(kc):
+                _, pik[i] = _agent_solve(k, x, model)
+                mk[i, :] = np.bincount(model.level[k], weights=np.asarray(pik[i]).flatten(),
+                                       minlength=Nc + 1)[:Nc + 1]
+            Ms = []
+            for ist, kind, members in stations:
+                if kind == 'single':
+                    Ms.append(mk[members[0], :])
+                else:
+                    rho = s * float(np.sum(demand[members]))
+                    Mi = rho ** lv_all
+                    Ms.append(Mi / nfact if kind == 'inf' else Mi)
+            G = np.zeros(Nc + 1)
+            G[0] = 1.0
+            for Mi in Ms:
+                G = np.convolve(G, Mi)[:Nc + 1]
+            return mk, pik, Ms, G
+
+        # initial scale: the asymptotic throughput bound min_k mu_k / v_k
+        s = min(rates[proc_stat[k], proc_class[k]] / v[i] for i, k in enumerate(kc) if v[i] > 0)
+        acts = np.where(touch)[0]
+        for _ in range(max_iter):
+            mk, pik, Ms, G = masses(s)
+            gamma = G[Nc - 1] / G[Nc]
+            if abs(gamma - 1.0) < tol:
+                break
+            s = s * gamma
+        else:
+            warnings.warn(
+                "Closed chain %d: the throughput scale did not converge in %d "
+                "iterations (|G(N-1)/G(N) - 1| = %.3g > tol = %.3g); its conditioned "
+                "marginals do not balance flow exactly." % (c + 1, max_iter,
+                                                            abs(gamma - 1.0), tol),
+                RuntimeWarning)
+        for g, (ist, kind, members) in enumerate(stations):
+            Gm = np.zeros(Nc + 1)
+            Gm[0] = 1.0
+            for h, Mh in enumerate(Ms):
+                if h != g:
+                    Gm = np.convolve(Gm, Mh)[:Nc + 1]
+            if kind == 'single':
+                i = members[0]
+                k = kc[i]
+                lv = np.asarray(model.level[k], dtype=int)
+                pi[k] = np.asarray(pik[i]).flatten() * (Gm[Nc - lv] / G[Nc])
+                continue
+            Pst = Ms[g] * Gm[Nc - lv_all] / G[Nc]
+            busy = 1.0 - Pst[0]
+            qst = float(np.dot(lv_all, Pst))
+            tot = float(np.sum(demand[members]))
+            for i in members:
+                k = kc[i]
+                p = demand[i] / tot if tot > 0 else 0.0
+                # multinomial thinning of the station population to class k
+                Pk = np.array([sum(Pst[n] * comb(n, j) * p ** j * (1.0 - p) ** (n - j)
+                                   for n in range(j, Nc + 1)) for j in range(Nc + 1)])
+                lv = np.asarray(model.level[k], dtype=int)
+                w = np.asarray(pik[i], dtype=float).flatten()
+                share = np.divide(Pk[lv], mk[i, lv], out=np.zeros_like(w), where=mk[i, lv] > 0)
+                pi[k] = w * share
+                mu = rates[proc_stat[k], proc_class[k]]
+                qk = p * qst
+                uk = qk if kind == 'inf' else p * busy
+                override[k] = (qk, uk, mu * uk)
+    return pi, override
+
+
 def _rcat_metrics(sn, x: np.ndarray, pi: List[np.ndarray], Q: List[np.ndarray],
                   model: RCATModelData, rho_proc: Optional[np.ndarray] = None,
                   is_geom_proc: Optional[np.ndarray] = None,
-                  geom_data: Optional[List] = None) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+                  geom_data: Optional[List] = None,
+                  override: Optional[Dict[int, Tuple[float, float, float]]] = None) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Convert RCAT solution to LINE performance metrics.
 
     When rho_proc/is_geom_proc/geom_data are supplied ('inapinf'), processes
     flagged geometric use the exact closed-form moments of the infinite
-    marginal instead of the truncated explicit vector pi.
+    marginal instead of the truncated explicit vector pi. OVERRIDE maps a
+    process to the (QLen, Util, Tput) that _condition_closed_chains computed
+    for it at an aggregated station.
     """
     M = sn.nstations
     K = sn.nclasses
@@ -1519,7 +1957,9 @@ def _rcat_metrics(sn, x: np.ndarray, pi: List[np.ndarray], Q: List[np.ndarray],
     for ist in range(M):
         for r in range(K):
             p = int(process_map[ist, r]) - 1
-            if p >= 0 and p < len(pi) and len(pi[p]) > 0:
+            if override is not None and p in override:
+                QN[ist, r], UN[ist, r], TN[ist, r] = override[p]
+            elif p >= 0 and p < len(pi) and len(pi[p]) > 0:
                 mph = int(model.mph[p])
 
                 if is_geom_proc is not None and p < len(is_geom_proc) and is_geom_proc[p]:
@@ -1607,50 +2047,29 @@ def _rcat_metrics(sn, x: np.ndarray, pi: List[np.ndarray], Q: List[np.ndarray],
 class INAPAlgorithm(AGAlgorithm):
     """RCAT iterative fixed-point (INAP) solver.
 
-    Designed for open queueing networks with independent queue states.
-    For closed networks, the algorithm may produce approximate results
-    since it doesn't model the state space constraint (sum of jobs = N).
+    Open classes are solved by the INAP fixed point. A closed chain is driven
+    at the rates of its traffic equations and its marginals are conditioned on
+    the chain population, station by station (_condition_closed_chains). That
+    is the exact product form of the chain when its stations serve no other
+    class, and each is an infinite server, a PS/LCFS-PR single server, or an
+    exponential single server where several chain classes meet only under
+    FCFS/SIRO with equal rates;
+    any other closed chain is approximate and says so (supports_network reason
+    and a UserWarning).
     """
 
     @staticmethod
     def supports_network(sn) -> Tuple[bool, Optional[str]]:
-        """Check if INAP can solve this network.
-
-        INAP is designed for open networks. For closed networks,
-        results may be approximate.
-        """
+        """Check if INAP can solve this network; the reason names a closed
+        chain whose answer is approximate."""
         ok, reason = rcat_supports_processes(sn, 'inap')
         if not ok:
             return False, reason
-        # Check if network has closed classes
-        njobs = getattr(sn, 'njobs', None)
-        if njobs is not None:
-            njobs = np.asarray(njobs).flatten()
-            has_closed = any(n < np.inf for n in njobs if not np.isnan(n))
-            if has_closed:
-                return True, "INAP is designed for open networks; closed network results are approximate"
-        return True, None
+        return True, _closed_chain_reason(sn, 'inap')
 
     def solve(self, sn, options=None) -> AGResult:
-        """Solve using RCAT INAP method.
-
-        Note: For closed networks, this produces approximate results
-        since the RCAT model doesn't enforce the state constraint.
-        """
-        import warnings
+        """Solve using RCAT INAP method."""
         start_time = time.time()
-
-        # Check for closed classes and warn
-        njobs = getattr(sn, 'njobs', None)
-        if njobs is not None:
-            njobs_arr = np.asarray(njobs).flatten()
-            has_closed = any(n < np.inf for n in njobs_arr if not np.isnan(n))
-            if has_closed:
-                warnings.warn(
-                    "INAP is designed for open networks. "
-                    "Closed network results are approximate; consider using MVA instead.",
-                    UserWarning
-                )
 
         tol = getattr(options, 'tol', 1e-4) if options else 1e-4
         max_iter = getattr(options, 'max_iter', 100) if options else 100
@@ -1683,7 +2102,8 @@ class INAPAlgorithm(AGAlgorithm):
                 backend.close()
 
         # Convert to metrics
-        QN, UN, RN, TN, CN, XN = _rcat_metrics(sn, x, pi, Q, model)
+        pi, ovr = _condition_closed_chains(sn, x, pi, model, tol, max_iter)
+        QN, UN, RN, TN, CN, XN = _rcat_metrics(sn, x, pi, Q, model, override=ovr)
 
         runtime = time.time() - start_time
 
@@ -1740,7 +2160,10 @@ class INAPRCAlgorithm(AGAlgorithm):
     @staticmethod
     def supports_network(sn) -> Tuple[bool, Optional[str]]:
         """INAP+ shares build_rcat, so it is exponential-only too."""
-        return rcat_supports_processes(sn, 'inaprc')
+        ok, reason = rcat_supports_processes(sn, 'inaprc')
+        if not ok:
+            return False, reason
+        return True, _closed_chain_reason(sn, 'inaprc')
 
     def solve(self, sn, options=None) -> AGResult:
         """Solve using RCAT INAP+ method."""
@@ -1778,7 +2201,8 @@ class INAPRCAlgorithm(AGAlgorithm):
                 backend.close()
 
         # Convert to metrics
-        QN, UN, RN, TN, CN, XN = _rcat_metrics(sn, x, pi, Q, model)
+        pi, ovr = _condition_closed_chains(sn, x, pi, model, tol, max_iter)
+        QN, UN, RN, TN, CN, XN = _rcat_metrics(sn, x, pi, Q, model, override=ovr)
 
         runtime = time.time() - start_time
 
@@ -1807,7 +2231,10 @@ class INAPInfAlgorithm(AGAlgorithm):
     @staticmethod
     def supports_network(sn) -> Tuple[bool, Optional[str]]:
         """INAPinf shares build_rcat, so it is exponential-only too."""
-        return rcat_supports_processes(sn, 'inapinf')
+        ok, reason = rcat_supports_processes(sn, 'inapinf')
+        if not ok:
+            return False, reason
+        return True, _closed_chain_reason(sn, 'inapinf')
 
     def solve(self, sn, options=None) -> AGResult:
         start_time = time.time()
@@ -1849,8 +2276,9 @@ class INAPInfAlgorithm(AGAlgorithm):
             if backend is not None:
                 backend.close()
 
+        pi, ovr = _condition_closed_chains(sn, x, pi, model, tol, max_iter)
         QN, UN, RN, TN, CN, XN = _rcat_metrics(sn, x, pi, Q, model, rho_proc,
-                                               is_geom_proc, geom_data)
+                                               is_geom_proc, geom_data, override=ovr)
 
         runtime = time.time() - start_time
 

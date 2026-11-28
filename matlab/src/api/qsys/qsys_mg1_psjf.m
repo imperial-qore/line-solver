@@ -20,6 +20,10 @@ function [W, rho_total] = qsys_mg1_psjf(lambda, mu, cs)
 %
 % For exponential service, the expected response time for class k is computed
 % by integrating E[T(x)] over the exponential distribution of class k sizes.
+% Otherwise each class size law is fitted to its mean and cs (exponential,
+% balanced H2, Tijms Erlang mixture, or a point mass at cs = 0, as in
+% qsys_mg1_srpt) and E[T(x)] is integrated exactly against that law
+% (private/qsys_mg1_sizequad).
 %
 % CLASSIFICATION (Wierman-Harchol-Balter 2003):
 %   PSJF is "Always Unfair" - some job size is treated unfairly under all
@@ -76,7 +80,7 @@ if all(abs(cs - 1) < 1e-6)
     % Use specialized formula for exponential service
     W = qsys_mg1_psjf_exp(lambda, mu);
 else
-    % General case: use numerical integration
+    % General case: exact over the two-moment fit of each class size law
     W = qsys_mg1_psjf_general(lambda, mu, cs);
 end
 
@@ -184,46 +188,9 @@ end
 end
 
 function W = qsys_mg1_psjf_general(lambda, mu, cs)
-% General PSJF formula for non-exponential service (numerical integration)
-% Uses Gamma approximation for service time distributions
-
-K = length(lambda);
-lambda_total = sum(lambda);
-
-% For non-exponential, use class-based approximation (original formula)
-% with numerical correction for variance
-
-mean_service = 1 ./ mu;
-[~, sort_idx] = sort(mean_service, 'ascend');
-
-lambda_sorted = lambda(sort_idx);
-mu_sorted = mu(sort_idx);
-cs_sorted = cs(sort_idx);
-
-rho_i = lambda_sorted ./ mu_sorted;
-
-W_sorted = zeros(K, 1);
-
-for k = 1:K
-    x = 1 / mu_sorted(k);
-    rho_x = sum(rho_i(1:k));
-
-    m2_x = 0;
-    for i = 1:k
-        E_S2_i = (1 + cs_sorted(i)^2) / mu_sorted(i)^2;
-        m2_x = m2_x + lambda_sorted(i) * E_S2_i;
-    end
-
-    if rho_x >= 1
-        W_sorted(k) = Inf;
-    else
-        waiting_term = m2_x / (2 * (1 - rho_x)^2);
-        service_term = x / (1 - rho_x);
-        W_sorted(k) = waiting_term + service_term;
-    end
-end
-
-[~, unsort_idx] = sort(sort_idx);
-W = W_sorted(unsort_idx);
-
+% General PSJF: exact integration over the two-moment fit of each class size law.
+% This used to rank whole classes by mean size, as if every job of a class had
+% size 1/mu_k, which on C1 Exp(1) at 0.3 and C2 Erlang-2 (mean 2) at 0.2 gave
+% W = [2.0408 16.667] against the exact [1.7739 4.6956].
+W = qsys_mg1_sizequad(lambda, mu, cs, 'psjf');
 end

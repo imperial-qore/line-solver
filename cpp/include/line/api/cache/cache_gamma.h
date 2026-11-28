@@ -22,22 +22,19 @@
  *
  *   gamma(i,j) = (sum_v lambda(v,i,0)) prod_{edges (a,b)} sum_v lambda(v,i,a) R{v,i}(a,b)
  *
- * THREE DIVERGENCES FROM cache_gamma_lp, all faithful to the JAR and all of
- * them changing the number, so a caller must not treat the two as substitutes:
- *   - THE DESTINATION IS NODE j, NOT NODE j+1. cache_gamma_lp walks to node l+1
- *     for column l, node 0 being the miss list; this walks to node j. Column 0
- *     therefore has the trivial one-node path and carries NO edge factor at all,
- *     where the tree version carries the miss-to-first-list edge.
+ * Column j walks to node j+1, node 0 being the miss list, as cache_gamma_lp
+ * does. Until 2026-11-14 all four codebases walked to node j, so column 0 was
+ * the trivial one-node path to the miss node and list h had no column at all;
+ * that off-by-one was corrected in every codebase together.
+ *
+ * TWO DIVERGENCES FROM cache_gamma_lp, both changing the number, so a caller
+ * must not treat the two as substitutes:
  *   - the leading factor is the aggregate miss-node request rate sum_v
  *     lambda(v,i,0), whereas the tree version starts the product at one;
  *   - each edge factor reads lambda(v,i,a) at the SOURCE node a alone, whereas
  *     the tree version sums lambda(v,i,t) over every t <= a.
- * The first of these is hard to read as anything but an off-by-one against the
- * shared meaning of gamma. It is reproduced rather than corrected because this
- * routine exists only in the JAR -- MATLAB has no cache_gamma to arbitrate, and
- * no solver in any codebase calls it (only a JUnit import does), so "fixing" it
- * would leave the C++ disagreeing with the sole reference that defines it. Use
- * cache_gamma_lp for the access factors a cache solver consumes.
+ * No solver in any codebase calls this routine. Use cache_gamma_lp for the
+ * access factors a cache solver consumes.
  *
  * An unreachable node gives gamma(i,j) = 0, which unlike the tree version is a
  * REACHABLE branch here: the BFS genuinely returns no path.
@@ -144,7 +141,7 @@ CacheGammaGraphResult<T> cache_gamma(const std::vector<Matrix<T>>& lambda,
     for (std::size_t i = 0; i < n; ++i) {
         const Matrix<T>& graph = R[0][i];
         for (std::size_t j = 0; j < h; ++j) {
-            const std::vector<std::size_t> Pj = detail::cache_bfs_path(graph, 0, j);
+            const std::vector<std::size_t> Pj = detail::cache_bfs_path(graph, 0, j + 1);
             if (Pj.empty()) continue;  // unreachable list: no access factor
             T g = zero;
             for (std::size_t v = 0; v < u; ++v) g += lambda[v](i, 0);

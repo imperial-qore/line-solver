@@ -323,6 +323,17 @@ public final class Solver_ssa_analyzer {
             res.runtime = (System.nanoTime() - Tstart) / 1.0e9;
             return res;
         }
+        // Fixed-increment time-stepped approximation (WanSH23, MATLAB solver_ssa_analyzer_tstep): its own engine,
+        // no sample path, so no batch-means CI; Immediate throughputs from flow balance as for the other engines.
+        if ("tstep".equals(actualOptions.method) || "ssa.tstep".equals(actualOptions.method)) {
+            InputOutput.line_debug(options.verbose, "Using tstep method, calling solver_ssa_analyzer_tstep");
+            res = Solver_ssa_analyzer_tstep.solver_ssa_analyzer_tstep(sn, actualOptions);
+            immTputBalance(sn, res);
+            res.method = "tstep";
+            res.runtime = (System.nanoTime() - Tstart) / 1.0e9;
+            res.timedOut = jline.util.LineTimeout.tripped();
+            return res;
+        }
         if (isSPN) {
             // A marking-dependent firing rate: an explicit 'nrm' is refused by name (its
             // reactions have constant propensities), every other method runs the serial
@@ -333,7 +344,7 @@ public final class Solver_ssa_analyzer {
             }
             boolean spnExplicitSerial = "serial".equals(actualOptions.method)
                     || "ssa".equals(actualOptions.method)
-                    || !gdNrmOK(sn) || !replyNrmOK(sn) || !sdrNrmOK(sn) || firingDep;
+                    || !gdNrmOK(sn) || !replyNrmOK(sn) || !sdrNrmOK(sn) || !orbitextNrmOK(sn) || firingDep;
             if (spnExplicitSerial) {
                 // see _kb/06-solver-catalog.md for rationale
                 actualOptions.method = "serial";
@@ -397,6 +408,20 @@ public final class Solver_ssa_analyzer {
                         "NRM does not support state-dependent routing (setStateDepRouting); falling back to the serial method.");
                 actualOptions = options.copy();
                 actualOptions.method = "serial";
+            } else if (!basNrmOK(sn)) {
+                // True BAS holds a refused job at the blocking station, in the held-job
+                // block only the serial engine walks (BUG-110).
+                InputOutput.line_warning(InputOutput.mfilename(new Object() {}),
+                        "NRM has no held-job arcs for true BAS blocking; falling back to the serial method.");
+                actualOptions = options.copy();
+                actualOptions.method = "serial";
+            } else if (!orbitextNrmOK(sn)) {
+                // Non-persistent retrial customers and orbital search have no
+                // reaction form; State.afterEventStation carries them.
+                InputOutput.line_warning(InputOutput.mfilename(new Object() {}),
+                        "NRM does not support non-persistent retrial customers or orbital search; falling back to the serial method.");
+                actualOptions = options.copy();
+                actualOptions.method = "serial";
             } else {
                 // Cache nodes (including the retrieval/delayed-hit system) are
                 // fully supported by the NRM engine; see _kb/06-solver-catalog.md
@@ -440,6 +465,9 @@ public final class Solver_ssa_analyzer {
                 res = Solver_ssa_analyzer_parallel.solver_ssa_analyzer_parallel(sn, init_state, actualOptions, solverSSA);
                 method = isDefaultMethod ? "default/parallel" : "parallel";
             } catch (Exception e) {
+                if (jline.util.LineTimeout.isTimeout(e)) {
+                    throw (e instanceof RuntimeException) ? (RuntimeException) e : new RuntimeException(e);
+                }
                 System.out.println("Parallel execution failed - falling back to serial SSA.");
                 res = Solver_ssa_analyzer_serial.solver_ssa_analyzer_serial(sn, true, init_state, actualOptions, solverSSA);
                 method = isDefaultMethod ? "default/serial" : "serial";
@@ -452,11 +480,9 @@ public final class Solver_ssa_analyzer {
 
         res.method = method;
         res.runtime = (System.nanoTime() - Tstart) / 1.0e9;
-        if (jline.solvers.Solver.timeExceeded(Tstart, options.timeout)) {
-            res.timedOut = true;
-            InputOutput.line_warning("Solver_ssa_analyzer",
-                    "Solver stopped after the wall-clock time budget (options.timeout=" + options.timeout + "s) was exceeded; returning the interim solution.");
-        }
+        // The timed-out flag is set from the tripped budget latch, by every engine
+        // alike (the NRM early returns above included), in SolverSSA.runAnalyzer.
+        res.timedOut = jline.util.LineTimeout.tripped();
 
         if (options.confint > 0 && res.tranSysState != null && res.tranSysState.size() > 1) {
             computeBatchMeansCI(res, sn, options.confint, options);
@@ -665,6 +691,14 @@ public final class Solver_ssa_analyzer {
     }
 
     public static String nrmEligibleReason(NetworkStruct sn) {
+        // A polling table, load-dependent order or visit timer has no reaction
+        // form: the NRM's polling controller is the plain cyclic one (MATLAB
+        // ssa_nrm_guards.pollext, ssa_nrm_refusal).
+        String pext = jline.api.sn.SnPollingExtension.snPollingExtension(sn);
+        if (!pext.isEmpty()) {
+            return "The 'nrm' engine has no reaction form for the " + pext
+                    + " polling extension. Use options.method='serial'.";
+        }
         Set<SchedStrategy> allowedSched = nrmAllowedSched();
         for (SchedStrategy s : sn.sched.values()) {
             if (!allowedSched.contains(s)) {
@@ -733,7 +767,67 @@ public final class Solver_ssa_analyzer {
             return "The 'nrm' engine draws routing from the static routing matrix, so it cannot "
                     + "evaluate state-dependent (SDR) routing. Use options.method='serial'.";
         }
+        if (!orbitextNrmOK(sn)) {
+            return "The 'nrm' engine's retrial reactions only move a job from the orbit to a free "
+                    + "server, so it cannot evaluate non-persistent retrial customers or orbital "
+                    + "search. Use options.method='serial'.";
+        }
+        if (!basNrmOK(sn)) {
+            return "The 'nrm' engine has no held-job arcs for true BAS blocking, so a departure "
+                    + "towards a full destination would stay in service. Use options.method='serial'.";
+        }
         return firingDependenceReason(sn);
+    }
+
+    /**
+     * True when no station is the blocking side of a true-BAS relation
+     * (sn.isbasblocking). Only the serial engine holds a refused job in the held-job
+     * block and walks the become-blocked and transfer arcs; the NRM just disables a
+     * departure towards a full destination, which keeps the job in service and
+     * over-reports throughput (BUG-110). Mirrors MATLAB ssa_nrm_guards.bas.
+     */
+    static boolean basNrmOK(NetworkStruct sn) {
+        if (sn.isbasblocking == null) {
+            return true;
+        }
+        for (int ind = 0; ind < sn.isbasblocking.length(); ind++) {
+            if (jline.lang.state.BasBlock.isBlocking(sn, ind)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * True when no station declares non-persistent retrial customers
+     * (setOrbitPersistence) or orbital search (setOrbitalSearch). The NRM's retrial
+     * reactions only move a job from the orbit to a free server; the serial engine
+     * walks State.afterEventStation, which carries all three branches. Mirrors
+     * MATLAB ssa_nrm_guards.orbitext.
+     */
+    static boolean orbitextNrmOK(NetworkStruct sn) {
+        if (anyProb(sn.orbitJoinProb, true) || anyProb(sn.orbitPersistProb, true)) {
+            return false;
+        }
+        return !anyProb(sn.orbitSearchProb, false);
+    }
+
+    // below = true: any entry < 1; below = false: any entry > 0
+    private static boolean anyProb(java.util.Map<jline.lang.nodes.Station, java.util.Map<jline.lang.JobClass, Double>> m, boolean below) {
+        if (m == null) {
+            return false;
+        }
+        for (java.util.Map<jline.lang.JobClass, Double> sm : m.values()) {
+            if (sm == null) {
+                continue;
+            }
+            for (Double v : sm.values()) {
+                if (v != null && (below ? v < 1 : v > 0)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**

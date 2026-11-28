@@ -445,6 +445,7 @@ poll.swRx = zeros(1, I);           % switchover reaction index of each polling n
 for ind = 1:I
     if sn.isstation(ind) && sn.sched(sn.nodeToStation(ind)) == SchedStrategy.POLLING
         poll.pinfo{ind} = State.pollingInfo(sn, ind);
+        State.pollingRequirePH(poll.pinfo{ind});
         poll.isPoll(ind) = true;
         poll.on = true;
         % The NRM tracks only the controller of a polling station, not the
@@ -1298,6 +1299,12 @@ blk = blockPrecompute(sn, R);
 nWarm = ssaNrmWarmup(options, samples);
 n = 1;
 while n <= samples
+    % Wall-clock budget (lineTimeoutArm), read every 1024 firings: a stop
+    % leaves the tallies of the path simulated so far, normalised below like a
+    % full run, and the analyzer reports them as interim (flagTimeout).
+    if mod(n, 1024) == 0 && lineTimeoutExceeded()
+        break;
+    end
     if n == nWarm + 1 && nWarm > 0
         QN(:) = 0; UN(:) = 0; TN(:) = 0; totalTime = 0;
         startCount(:) = 0; preemptCount(:) = 0; blockCount(:) = 0; cacheProd(:) = 0; cacheDly(:) = 0;
@@ -1773,7 +1780,7 @@ while n <= samples
             switch pinf.ptype
                 case PollingType.EXHAUSTIVE
                     ctrnextD = 0;            goonD = nbufD(posD) > 0;
-                case PollingType.GATED
+                case {PollingType.GATED, PollingType.GLIMITED}
                     ctrnextD = ctrD - 1;     goonD = ctrnextD > 0;
                 case PollingType.KLIMITED
                     ctrnextD = ctrD - 1;     goonD = ctrnextD > 0 && nbufD(posD) > 0;
@@ -3655,6 +3662,12 @@ NK = sn.njobs';
 nWarm = ssaNrmWarmup(options, samples); % warmup discard, as in the queueing-network loop
 n = 1;
 while n <= samples
+    % Wall-clock budget (lineTimeoutArm), read every 1024 firings: a stop
+    % leaves the tallies of the path simulated so far, normalised below like a
+    % full run, and the analyzer reports them as interim (flagTimeout).
+    if mod(n, 1024) == 0 && lineTimeoutExceeded()
+        break;
+    end
     if n == nWarm + 1 && nWarm > 0
         QN(:) = 0; UN(:) = 0; TN(:) = 0; totalTime = 0;
     end
@@ -4039,6 +4052,12 @@ end
 
 n = 1;
 while n <= samples
+    % Wall-clock budget (lineTimeoutArm), read every 1024 firings: a stop
+    % leaves the tallies of the path simulated so far, normalised below like a
+    % full run, and the analyzer reports them as interim (flagTimeout).
+    if mod(n, 1024) == 0 && lineTimeoutExceeded()
+        break;
+    end
     if n == nWarm + 1 && nWarm > 0
         QN(:) = 0; UN(:) = 0; TN(:) = 0; QF(:) = 0; OF(:) = 0; totalTime = 0;
         nWarm = 0;

@@ -5,10 +5,8 @@
  */
 package jline.api.pfqn.mva;
 
-import jline.api.pfqn.ld.Pfqn_mvald;
 import jline.api.pfqn.ld.Pfqn_mvaldms;
 import jline.io.Ret;
-import jline.util.Maths;
 import jline.util.Utils;
 import jline.util.matrix.Matrix;
 
@@ -42,19 +40,11 @@ public final class Pfqn_mvams {
                 }
             }
         }
-        Matrix mu = Matrix.ones(M, (int) Ntot);
         if (Slocal == null) {
             Slocal = Matrix.ones(M, 1);
         }
         if (miLocal == null) {
             miLocal = Matrix.ones(M, 1);
-        }
-        for (int ist = 0; ist < M; ist++) {
-            int j = 0;
-            while (j < Ntot) {
-                mu.set(ist, j, Maths.min((double) (j + 1), Slocal.get(ist)));
-                j++;
-            }
         }
         // see _kb/03-api-layer.md for rationale
         boolean hasMultiServer = false;
@@ -86,24 +76,13 @@ public final class Pfqn_mvams {
                     throw new LineUnsupportedException(ErrorId.unsupported("Replication"), "pfqn_mvams: Queue replicas not available in exact MVA for mixed models.");
                 }
             } else {
-                Ret.pfqnMVALD retMVALD = Pfqn_mvald.pfqn_mvald(L, N, Zlocal, mu);
-                double lG = retMVALD.lG.get(retMVALD.lG.size() - 1);
-                // see _kb/03-api-layer.md for rationale
-                int Mq = L.getNumRows();
-                int Rq = L.getNumCols();
-                Matrix CN = new Matrix(Mq, Rq);
-                for (int r = 0; r < Rq; r++) {
-                    double Nr = (N.getNumRows() == 1) ? N.get(0, r) : N.get(r, 0);
-                    for (int i = 0; i < Mq; i++) {
-                        if (Nr > 0) {
-                            CN.set(i, r, retMVALD.Q.get(i, r) / retMVALD.X.get(0, r));
-                        } else {
-                            // an absent class, as in Pfqn_mva
-                            CN.set(i, r, L.get(i, r) * miLocal.get(i));
-                        }
-                    }
-                }
-                returnObject = new Ret.pfqnMVA(retMVALD.X, retMVALD.Q, retMVALD.U, CN, lG);
+                // Reiser (1981) limited queue-dependent MVA: marginals only up to
+                // c_i-1, two population levels in memory, p_i(0|n) from the
+                // complement system rather than by subtraction. It returns the
+                // (M x R) residence time of the Pfqn_mva contract, Pfqn_mvald's
+                // per-station U, and honours mi as Pfqn_mva does (replicas).
+                Pfqn_mvams_closed.Result rc = Pfqn_mvams_closed.pfqn_mvams_closed(L, N, Zlocal, miLocal, Slocal, false);
+                returnObject = new Ret.pfqnMVA(rc.X, rc.Q, rc.U, rc.C, rc.lG);
             }
         }
         return returnObject;

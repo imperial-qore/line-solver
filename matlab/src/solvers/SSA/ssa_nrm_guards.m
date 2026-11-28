@@ -15,6 +15,7 @@ function g = ssa_nrm_guards(sn)
 %
 % Fields (all true = the NRM can take it):
 %   sched   every station's discipline has a reaction form
+%   pollext no polling table, load-dependent order or visit timer (folded into sched)
 %   phase   non-exponential service only where every job present is in service
 %   renege  no station renegs with non-exponential patience
 %   balk    no balking strategy outside QUEUE_LENGTH
@@ -26,6 +27,8 @@ function g = ssa_nrm_guards(sn)
 %           self-loop in sn.rt, so a declaration nothing can exercise is inert)
 %   reply   no synchronous call (REPLY signal) holds a server anywhere
 %   sdr     no state-dependent (SDR) routing, which only the serial engine reads
+%   orbitext no non-persistent retrial customer or orbital search
+%   bas     no station is the blocking side of a true-BAS relation
 %   firingdep no marking-dependent firing rate (setFiringRateDependence), which
 %           the reaction builder has no form for (SSA_FIRINGDEP_REFUSAL)
 
@@ -37,6 +40,11 @@ allowedSched = [SchedStrategy.INF, SchedStrategy.EXT, SchedStrategy.PS, ...
     SchedStrategy.HOL, SchedStrategy.SEPT, SchedStrategy.LEPT, ...
     SchedStrategy.LCFSPR, SchedStrategy.PAS, SchedStrategy.POLLING];
 g.sched = all(arrayfun(@(s) any(s == allowedSched), sn.sched));
+% A polling table, load-dependent order or visit timer (sn_polling_extension)
+% has no reaction form: the NRM's polling controller is the plain cyclic one.
+% Folded into `sched` so every caller refuses or falls back the same way.
+g.pollext = isempty(sn_polling_extension(sn));
+g.sched = g.sched && g.pollext;
 
 % Phase expansion splits the class-level share across a class's phases in the
 % ratio kir/nir, which needs only the per-phase populations -- true of the
@@ -112,6 +120,24 @@ g.sdr = ~(isfield(sn,'routing') && ~isempty(sn.routing) && any(sn.routing(:) == 
 % population slice; a global handle reads the whole population matrix, which
 % that closure does not receive. SOLVER_SSA (serial) carries the factor.
 g.gd = ~isfield(sn,'gdscaling') || isempty(sn.gdscaling);
+
+% Non-persistent retrial customers (setOrbitPersistence) and orbital search
+% (setOrbitalSearch) have no reaction form: the NRM's retrial reactions only
+% move a job from the orbit to a free server. State.afterEventStation carries
+% all three branches, so such a model runs on the serial engine.
+g.orbitext = true;
+if isfield(sn,'orbitJoinProb') && ~isempty(sn.orbitJoinProb)
+    g.orbitext = all(sn.orbitJoinProb(:) >= 1) && all(sn.orbitPersistProb(:) >= 1) ...
+        && all(sn.orbitSearchProb(:) <= 0);
+end
+
+% True BAS (BUG-110): a blocking station holds a completed job its full
+% destination refused in the held-job block of its local state, and only the
+% serial engine walks those arcs (become-blocked, transfer). The NRM merely
+% disables a departure towards a full destination, which keeps the job in
+% service and over-reports throughput (X Tput 1.218 against the exact 0.834 on
+% the BUG-110 model), so a BAS model runs on the serial engine.
+g.bas = ~(isfield(sn,'isbasblocking') && ~isempty(sn.isbasblocking) && any(sn.isbasblocking(:) == 1));
 
 % True for every Cache node. The NRM models a cache access as an immediate
 % state-dependent class switch (read -> hit/miss/retrieval) at the cache node,

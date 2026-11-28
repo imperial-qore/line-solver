@@ -46,7 +46,7 @@ CN = zeros(M,R);
 QN = zeros(M,R);
 lGN = 0;
 mu = [mu, mu(:,size(mu,2))]; % we need up to sum(N)+1, but there is limited load dep
-[EC,E,Eprime] = pfqn_ldmx_ec(lambda,D,mu);
+[EC,E,Eprime,Lo] = pfqn_ldmx_ec(lambda,D,mu);
 C = length(closedClasses); % number of closed classes
 Dc = D(:,closedClasses);
 Nc = N(closedClasses);
@@ -153,6 +153,25 @@ for ridx=1:length(openClasses)
         UN(ist,r) = 0;
         for n=0:sum(Nc)
             UN(ist,r) = UN(ist,r) + lambda(r) * Eprime(ist,1+n+1) / E(ist,1+n+1) * Pc(ist, 1+n, hnvec);
+        end
+    end
+end
+
+% A station whose open load reaches its peak service rate, Lo(ist) >=
+% mu(ist,end), is unstable: the series behind E diverges there (it converges
+% only for Lo*C(ist,b) < 1) and the finite values computed above are not a
+% solution. As in the solver-level saturation rule (NetworkSolver.getAvg),
+% the open classes it serves get an infinite queue and response time; the
+% utilization is the offered load over the peak rate, uncapped.
+for ist=1:M
+    if Lo(ist) >= mu(ist,end)
+        for ridx=1:length(openClasses)
+            r = openClasses(ridx);
+            if D(ist,r) > 0
+                QN(ist,r) = Inf;
+                CN(ist,r) = Inf;
+                UN(ist,r) = lambda(r) * D(ist,r) / mu(ist,end);
+            end
         end
     end
 end

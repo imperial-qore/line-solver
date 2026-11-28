@@ -3,10 +3,16 @@ function dt = nc_is_dt_model(sn, options)
 %
 % Classify SN against the two families of discrete-time product-form models
 % of Daduna (2001) that SOLVER_NC_DT_ANALYZER can solve exactly. The route is
-% requested with OPTIONS.CONFIG.SLOTTED, the same knob SolverLDES uses to run
-% on a discrete time scale, and is never auto-detected: a Geometric service
-% time is a perfectly ordinary continuous-time model unless the caller says
-% the model lives on a slot lattice.
+% requested with OPTIONS.CONFIG.SLOTTED (or TIMESCALE='discrete'), read by
+% LINE_SLOTTED_REQUEST exactly as SolverMAM and SolverLDES read it, and is
+% never auto-detected: a Geometric service time is a perfectly ordinary
+% continuous-time model unless the caller says the model lives on a slot
+% lattice.
+%
+% The slot must be the unit one. The slot length is the lattice unit, not a
+% rescaling of the laws, and a Geometric(p) steps in whole time units: on a
+% slot d > 1 it is off the lattice, and on d = 1/m it spends m slots per step,
+% which is no longer the one-step Bernoulli server the product form needs.
 %
 % Returns a struct with field KIND:
 %   'bernoulli1' - one Bernoulli server fed by a state dependent Bernoulli
@@ -39,6 +45,14 @@ dt = struct('kind', 'none', 'reason', '');
 
 M = sn.nstations;
 R = sn.nclasses;
+
+[~, slotLength] = line_slotted_request(options);
+if abs(slotLength - 1) > GlobalConstants.FineTol
+    dt.reason = sprintf(['the slot length is %g, but a Bernoulli server needs the unit slot: a ' ...
+        'Geometric steps in whole time units, so on any other lattice it is not a one-slot ' ...
+        'geometric server (SolverMAM and SolverLDES accept other lattices)'], slotLength);
+    return
+end
 
 % ---- geometric service everywhere a class is actually served --------------
 served = false(M, R);

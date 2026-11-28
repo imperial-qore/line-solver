@@ -64,6 +64,11 @@ def solver_mam_dt(sn, options, slot_length: float = 1.0) -> DTResult:
     CN = np.zeros((1, K))
     XN = np.zeros((1, K))
 
+    # Solve on the coarsest lattice every law lies on. No event can fall
+    # between its points, so the sample path is the same, and stretching every
+    # law by a common factor would only make the joint chain periodic (and
+    # reducible).
+    slot_length = _coarsest_slot(sn, slot_length)
     law = [_station_law(sn, ist, 0, slot_length) for ist in range(M)]
 
     sched = sn.sched if isinstance(sn.sched, dict) else {}
@@ -135,21 +140,79 @@ def _assert_scope(sn):
 
 
 def _station_law(sn, ist: int, r: int, slot_length: float) -> List[np.ndarray]:
-    """Discrete-time law of a station, expressed in slots."""
+    """Discrete-time law of a station, expressed in slots.
+
+    The slot length d is the lattice unit and never rescales a law. Det(v)
+    becomes a deterministic chain of v/d slots; Geometric, DiscreteUniform and
+    DMAP step in whole time units, so each unit is stretched into 1/d slots
+    (sn_is_discrete_time has checked that 1/d is an integer).
+    """
     proc_type = np.asarray(sn.procid)[ist, r]
     rate = float(np.asarray(sn.rates)[ist, r])
-    mean_slots = 1.0 / (rate * slot_length)
+    mean_time = 1.0 / rate
+    unit_slots = int(round(1.0 / slot_length))
+    name = _enum_name(proc_type)
 
-    if _enum_name(proc_type) == 'DMAP':
-        if slot_length != 1.0:
-            raise LineInputError("A DMAP is defined on its own slot, so it cannot be combined "
-                               f"with config.slotlength={slot_length}.", error_id='LINE:input:Model')
+    if name == 'DMAP':
         proc = sn.proc[ist][r]
-        return [np.asarray(proc[0], dtype=float), np.asarray(proc[1], dtype=float)]
+        return _dmap_stretch([np.asarray(proc[0], dtype=float), np.asarray(proc[1], dtype=float)],
+                             unit_slots)
 
     scv = float(np.asarray(sn.scv)[ist, r]) if sn.scv is not None else 1.0
-    alpha, A = dph_from_dist(proc_type, mean_slots, scv)
-    return dph_to_dmap(alpha, A)
+    if name == 'DET':
+        alpha, A = dph_from_dist(proc_type, mean_time / slot_length, scv)
+        return dph_to_dmap(alpha, A)
+    alpha, A = dph_from_dist(proc_type, mean_time, scv)
+    return _dmap_stretch(dph_to_dmap(alpha, A), unit_slots)
+
+
+def _coarsest_slot(sn, slot_length: float) -> float:
+    """Coarsest lattice g*d holding every law.
+
+    g is the gcd of the per-law slot counts: 1/d for the laws stepping in whole
+    time units and v/d for Det(v).
+    """
+    import math
+    procid = np.asarray(sn.procid)
+    rates = np.asarray(sn.rates, dtype=float)
+    g = 0
+    for ist in range(sn.nstations):
+        for r in range(sn.nclasses):
+            name = _enum_name(procid[ist, r])
+            rate = rates[ist, r]
+            if name == 'DISABLED' or np.isnan(rate) or rate <= 0:
+                continue
+            if name == 'DET':
+                k = int(round(1.0 / (rate * slot_length)))
+            else:
+                k = int(round(1.0 / slot_length))
+            g = math.gcd(g, k)
+    return slot_length * g if g > 1 else slot_length
+
+
+def _dmap_stretch(D: List[np.ndarray], m: int) -> List[np.ndarray]:
+    """Refine a DMAP on unit steps into one on steps of 1/m.
+
+    Each phase becomes a chain of m sub-phases: the first m-1 advance with
+    probability one, and the last carries the original D0/D1 transitions into
+    sub-phase 1 of the target phase. An interval of k unit steps becomes one of
+    k*m slots, and a renewal DMAP stays renewal. m = 1 returns D unchanged.
+    """
+    D0 = np.asarray(D[0], dtype=float)
+    D1 = np.asarray(D[1], dtype=float)
+    if m == 1:
+        return [D0, D1]
+    n = D0.shape[0]
+    E0 = np.zeros((n * m, n * m))
+    E1 = np.zeros((n * m, n * m))
+    for i in range(n):
+        base = i * m
+        for s in range(m - 1):
+            E0[base + s, base + s + 1] = 1.0
+        for j in range(n):
+            E0[base + m - 1, j * m] = D0[i, j]
+            E1[base + m - 1, j * m] = D1[i, j]
+    return [E0, E1]
 
 
 def _solve_single_station(ARV, SVC, max_num_comp: int) -> np.ndarray:

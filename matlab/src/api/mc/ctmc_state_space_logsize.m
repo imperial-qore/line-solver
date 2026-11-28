@@ -2,7 +2,7 @@ function logNstates = ctmc_state_space_logsize(sn, options)
 % LOGNSTATES = CTMC_STATE_SPACE_LOGSIZE(SN, OPTIONS)
 %
 % Worst-case log-size of the CTMC state space induced by SN. The estimate is
-% the product of five factors, summed in log space:
+% the product of six factors, summed in log space:
 %
 %   1. job placements: stars-and-bars C(n_k+M-1,M-1) per class, over the
 %      stations that do NOT keep an ordered buffer, with open classes
@@ -19,7 +19,9 @@ function logNstates = ctmc_state_space_logsize(sn, options)
 %   4. routing state: one pointer over the outgoing links per (node,class)
 %      using RROBIN or WRROBIN;
 %   5. cache content: the ordered items held by each Cache node; its in-transit
-%      job slot is summed with the placements, taking a closed job out of its chain.
+%      job slot is summed with the placements, taking a closed job out of its chain;
+%   6. fork-join tags: the sibling groups in progress at the branch stations of
+%      an open or quorum fork-join section (ctmc_fj_tag_logsize).
 %
 % This is the quantity fed to CTMC_MEMORY_GATE. It is exposed separately so
 % that SolverAUTO can screen CTMC out of a candidate ranking without building
@@ -76,7 +78,7 @@ end
 % buffered class, carrying the per-job phase weight there.
 preemptSched = [SchedStrategy.LCFSPR, SchedStrategy.LCFSPRPRIO, SchedStrategy.LCFSPI, ...
     SchedStrategy.LCFSPIPRIO, SchedStrategy.FCFSPR, SchedStrategy.FCFSPRPRIO, ...
-    SchedStrategy.FCFSPI, SchedStrategy.FCFSPIPRIO];
+    SchedStrategy.FCFSPI, SchedStrategy.FCFSPIPRIO, SchedStrategy.RR];
 isPreempt = false(1, M);
 for i = 1:M
     isPreempt(i) = any(sn.sched(i) == preemptSched);
@@ -296,6 +298,77 @@ if isfield(sn,'nodetype') && isfield(sn,'nodeparam') && ~isempty(sn.nodeparam)
             lt = gammaln(rest+1) - gammaln(s+1) - gammaln(rest-s+1);
             top = max(lt);
             logNstates = logNstates + top + log(sum(exp(lt - top)));
+        end
+    end
+end
+
+% 6. fork-join tags: SolverCTMC solves a fork-join model on its tag-augmented
+%    struct (ModelAdapter.fjtag), whose sibling classes are absent from SN.
+%    For an open chain through a Fork, or a quorum join, the tag pool is a
+%    truncation and the sibling groups in progress multiply the space; leaving
+%    them out let SolverAUTO pick CTMC for an open fork-join model that then
+%    ran for most of an hour at the default cutoff.
+logNstates = logNstates + ctmc_fj_tag_logsize(sn, cutoff, shareSched);
+end
+
+function lt = ctmc_fj_tag_logsize(sn, cutoff, shareSched)
+% Log of the tag configurations of the truncated fork-join sections of SN.
+% For every Fork whose class-r chain is open, or whose Join is a quorum
+% (sn_join_quorum < branches), T = max(cutoff, N): each class-r branch station
+% found by a walk from the fork heads up to the join over sn.rtnodes adds
+% T*log(2) at a sharing station (a subset of the tags present) or
+% log(sum_{k=0..T} T!/(T-k)!) at an ordered one (sequences of distinct tags).
+% Twin of _fj_tag_log_size in the Python memory_guard.
+lt = 0;
+if ~isfield(sn,'fj') || isempty(sn.fj) || ~any(sn.fj(:)) || ~isfinite(cutoff) ...
+        || ~isfield(sn,'rtnodes') || isempty(sn.rtnodes)
+    return
+end
+K = sn.nclasses;
+rtn = sn.rtnodes;
+for f = find(any(sn.fj, 2))'
+    j = find(sn.fj(f,:), 1);
+    for r = 1:K
+        cols = find(rtn((f-1)*K+r, :) > 0);
+        cols = cols(mod(cols-1, K)+1 == r);
+        heads = floor((cols-1)/K) + 1;
+        if numel(heads) < 2
+            continue
+        end
+        quorum = sn_join_quorum(sn, j, r, numel(heads)) < numel(heads);
+        if isfinite(sn.njobs(r)) && ~quorum
+            continue
+        end
+        N = 0;
+        if isfinite(sn.njobs(r))
+            N = sn.njobs(r);
+        end
+        T = floor(max(cutoff, N));
+        seen = [];
+        frontier = heads;
+        while ~isempty(frontier)
+            n = frontier(end); frontier(end) = [];
+            if any(seen == n) || n == j
+                continue
+            end
+            seen(end+1) = n; %#ok<AGROW>
+            nc = find(rtn((n-1)*K+r, :) > 0);
+            nc = nc(mod(nc-1, K)+1 == r);
+            frontier = [frontier, floor((nc-1)/K) + 1]; %#ok<AGROW>
+        end
+        for n = seen
+            if ~sn.isstation(n)
+                continue
+            end
+            ist = sn.nodeToStation(n);
+            if any(sn.sched(ist) == shareSched)
+                lt = lt + T * log(2);
+            else
+                k = 0:T;
+                v = gammaln(T+1) - gammaln(T-k+1);
+                top = max(v);
+                lt = lt + top + log(sum(exp(v - top)));
+            end
         end
     end
 end

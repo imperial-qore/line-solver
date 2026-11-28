@@ -21,24 +21,26 @@
  * reference keeps both.
  *
  * THE FIXED POINT, and it is the same shape as the mean-field one. For stage e
- * with generator Q_e and entry distribution pi_enter[e], propagate the transient
- * pi(t) = pi_enter[e] exp(Q_e t) over the stage's time span, then read off
- *   pi_exit[e][h]  the distribution AT the e -> h switch, the expectation of
- *                  pi(t) under the e -> h transition time,
- *   pi_timeavg[e]  the distribution at the END of the sojourn, under the
- *                  superposed holding time,
+ * with generator Q_e and entry distribution pi_enter[e], read off
+ *   pi_exit[e][h]  the distribution AT the e -> h switch,
+ *   pi_timeavg[e]  the distribution averaged over the sojourn,
  * and chain the entries as
  *   pi_enter[e] = sum_h prob_orig(h, e) reset_{h->e}( pi_exit[h][e] ),
  * renormalized, iterated to an L1 fixed point. The blend at the end weights each
  * stage's pi_timeavg by prob_env and maps it to means.
  *
- * THREE SOJOURN REGIMES, and only the third one integrates anything. When every
- * outgoing transition of a stage is exponential the exit distribution equals the
- * time-average and both are the RESOLVENT s pi_0 (sI - Q)^{-1}, a single linear
- * solve with no quadrature -- so that regime stays exact even in rational
- * arithmetic. A deterministic sojourn is uniformization at one point. Only a
- * general phase-type sojourn needs the adaptive transient, and that branch is
- * gated below.
+ * THREE SOJOURN REGIMES, none of which integrates anything. When every outgoing
+ * transition of a stage is exponential the exit distribution equals the
+ * time-average and both are the RESOLVENT s pi_0 (sI - Q)^{-1}. A deterministic
+ * sojourn is uniformization at one point. A general phase-type sojourn is solved
+ * IN CLOSED FORM on the product of the stage chain and the stage's holding-time
+ * MMAP H = {D0h, D1h, Dc[h]}: with alpha = map_pie(H),
+ *   x = (pi_0 (x) alpha) (-(Q (+) D0h))^{-1},      state-major index i*p + j,
+ * the time-average is the normalized row sums of X and the exit toward h the
+ * normalized X Dc[h] 1. It is one linear solve, exact in rational arithmetic,
+ * and needs NO inner-solver horizon: before 2026-11-15 this branch integrated
+ * the transient with ode23 over a caller-supplied `timespan_end` and refused an
+ * infinite one, which is why `default` could not resolve here.
  *
  * WHY THIS FILE DOES NOT DECODE MARGINALS ITSELF. There is a recorded defect
  * here: `_kb/06-solver-catalog.md`, "ENV state-vector Util had drifted from the
@@ -55,7 +57,7 @@
  * does, so this solver must reproduce the plain SolverCTMC solution of that one
  * model. It does so EXACTLY here, not approximately, because the stationary
  * distribution is a fixed point of all three sojourn regimes: pi Q = 0 makes the
- * resolvent, the uniformized time-average and the transient all return pi
+ * resolvent, the uniformized time-average and the product-chain solve all return pi
  * unchanged, and `pre()` seeds from pi.
  *
  * WHAT IS PORTED, and what is refused by name:
@@ -67,7 +69,8 @@
  *            state reset policies, the cache hit/miss blend of
  *            `aggregateCacheBlend_`, with its exact delayed-hit split on a
  *            retrieval-aware cache (CTMC backend, `ctmc::cache_delayed_hit_rate`)
- *   refused  an infinite inner-solver timespan
+ *   refused  a semi-Markov or absorbing stage (no holding-time MMAP to
+ *            couple against)
  *
  * THE TWO BACKENDS DIFFER IN WHAT A STATE IS, and everything downstream of that
  * is shared. A CTMC stage's state is an enumerated row of `sn.space`; a MAM
@@ -90,7 +93,6 @@
 
 #include "line/api/mam/map_cdf.h"
 #include "line/api/mam/map_moment.h"
-#include "line/api/mc/ctmc_transient.h"
 #include "line/api/mc/ctmc_uniformization.h"
 #include "line/lang/qn/environment.h"
 #include "line/lang/qn/network_struct.h"
@@ -107,17 +109,8 @@
 namespace line {
 namespace env {
 
-/**
- * `resetStateFun{h,e}` of the reference: the state distribution of stage h at
- * the h -> e switch, mapped onto the state space of stage e.
- *
- * This is NOT `ResetMarginal`, which acts on the (nstations x nclasses) mean
- * queue lengths the mean-field coupling carries. The two coexist because the
- * couplings carry different objects, and a policy expressed on means has no
- * canonical lift to a joint distribution.
- */
-template <class T>
-using ResetStateVec = std::function<std::vector<T>(const std::vector<T>&)>;
+// `ResetStateVec`, the `resetStateFun` type, is declared with the Environment
+// (line/lang/qn/environment.h), which carries it per arc as `EnvArc::reset_state`.
 
 /** Options of the state-vector coupling. */
 template <class T>
@@ -144,28 +137,11 @@ struct EnvStatevecOptions {
     /** Options handed to each stage's SolverCTMC. */
     ctmc::CtmcOptions stage;
     /**
-     * `options.timespan` of the inner solver. The end DEFAULTS TO INFINITY so
-     * that a caller who never set one is refused by name rather than served a
-     * silently invented horizon -- the reference's own check, and the reason
-     * `CTMC(model,'timespan',[0,T])` is spelled out in its error message.
-     *
-     * SET IT TO A FEW MEAN HOLDING TIMES, NOT TO A LARGE SAFE NUMBER. Only the
-     * general phase-type branch reads it, and that branch integrates with
-     * `ctmc_transient`, i.e. with ode23, whose maximum step is one tenth of the
-     * span. An explicit Runge-Kutta pair is unstable once that step exceeds the
-     * chain's fastest time scale, and the local error estimate CANNOT see it:
-     * near an equilibrium the estimate vanishes with the derivative, so every
-     * oversized step is accepted and roundoff is amplified instead. On the
-     * three-job closed model of `test_env_statevec.cpp` (max |Q_ii| = 4) a span
-     * of 5 reproduces the stationary law to the last bit while a span of 50
-     * drifts to an L1 error of 7e-4. The holding-time CDF has decayed long
-     * before the horizon anyway, so a longer one buys nothing.
+     * `resetStateFun[h][e]`, an OVERRIDE of the environment's own: a non-empty
+     * entry here is applied in place of `envObj.arc(h, e).reset_state`. An
+     * empty entry, or an empty table, defers to the arc, whose empty function
+     * is the identity.
      */
-    double timespan_start = 0.0;
-    double timespan_end = std::numeric_limits<double>::infinity();
-    /** Per-stage override of `timespan_end`, or empty for the global one. */
-    std::vector<double> stage_timespan_end;
-    /** `resetStateFun[h][e]`; an empty entry, or an empty table, is identity. */
     std::vector<std::vector<ResetStateVec<T>>> reset_state;
 };
 
@@ -263,18 +239,6 @@ private:
                 throw InputError(
                     "SolverENV statevec: every stage must have the same stations and classes; the "
                     "metrics are blended entrywise across them");
-
-        // The reference checks the horizon PER STAGE and names the stage that
-        // is missing one, because each stage carries its own inner solver.
-        tspan_end.assign(E, opt.timespan_end);
-        for (std::size_t e = 0; e < E; ++e) {
-            if (e < opt.stage_timespan_end.size()) tspan_end[e] = opt.stage_timespan_end[e];
-            if (!std::isfinite(tspan_end[e]) || !(tspan_end[e] > opt.timespan_start))
-                throw InputError(
-                    "SolverENV statevec: the statevec analyzer requires a finite inner-solver "
-                    "timespan for stage " +
-                    std::to_string(e + 1) + ", e.g. CTMC(model,'timespan',[0,T])");
-        }
 
         det_sojourn = (opt.sojourn == "deterministic");
         stages.assign(E, ctmc::CtmcSolution<T>());
@@ -456,38 +420,15 @@ private:
             return;
         }
 
-        // General phase-type sojourn: the transient on the integrator's own
-        // adaptive grid, averaged against the transition and holding-time CDFs.
-        if constexpr (!num_traits<T>::has_transcendental) {
-            throw UnsupportedError(ErrorKind{"Arithmetic"},
-                "SolverENV statevec: a non-exponential environment sojourn needs the transient "
-                "pi0 exp(Qt) from ctmc_transient, which is an adaptive approximation governed by "
-                "a tolerance and has no exact value in rational arithmetic; rerun with "
-                "--arith double, or use exponential transitions, whose resolvent is exact");
-        } else {
-            const mc::TransientResult<T> tr =
-                mc::ctmc_transient(Q, pi0, num_traits<T>::from_double(opt.timespan_start),
-                                   num_traits<T>::from_double(tspan_end[e]));
-            std::vector<double> t(tr.t.size());
-            for (std::size_t j = 0; j < tr.t.size(); ++j) t[j] = num_traits<T>::to_double(tr.t[j]);
-
-            pi_exit[e].assign(E, std::vector<T>());
-            for (std::size_t h = 0; h < E; ++h)
-                pi_exit[e][h] = stieltjes(tr.pi, cdf_weights(envObj.proc[e][h].map(), t));
-
-            const std::vector<T> avg =
-                stieltjes(tr.pi, cdf_weights(envObj.hold_time[e].map(), t));
-            if (!avg.empty()) {
-                pi_timeavg[e] = avg;
-            } else {
-                // Degenerate holding time on this grid: fall back to the
-                // terminal distribution, as the reference does.
-                const std::size_t last = tr.pi.rows() - 1, n = tr.pi.cols();
-                std::vector<T> tail(n);
-                for (std::size_t j = 0; j < n; ++j) tail[j] = tr.pi(last, j);
-                pi_timeavg[e] = tail;
-            }
-        }
+        // General phase-type sojourn, in closed form. The stage state and the
+        // holding-time MMAP H = {D0h, D1h, Dc[h]} (mark h = the switch to h)
+        // evolve jointly on Q (+) D0h until the sojourn ends, so with
+        // alpha = map_pie(H) the expected occupation of that product chain is
+        // x = (pi0 (x) alpha) (-(Q (+) D0h))^{-1}. Its row sums over the holding
+        // phases are the time average over the sojourn, and the mass absorbed
+        // through mark h is X * (Dc[h] * 1), the exit law toward h. One linear
+        // solve, no horizon and no quadrature, so it is exact in any arithmetic.
+        sojourn_closed_form(e, pi0, Q);
     }
 
     /**
@@ -510,7 +451,7 @@ private:
                 const std::vector<T> pex = reset_apply(h, e, pi_exit[h][e]);
                 if (pex.size() != n)
                     throw InputError(
-                        "SolverENV statevec: reset_state[" + std::to_string(h) + "][" +
+                        "SolverENV statevec: resetStateFun[" + std::to_string(h) + "][" +
                         std::to_string(e) + "] returned a " + std::to_string(pex.size()) +
                         "-element vector but stage " + std::to_string(e + 1) + " has " +
                         std::to_string(n) +
@@ -709,6 +650,57 @@ private:
         return line::solve(A, b);
     }
 
+    /**
+     * The general Markovian sojourn of stage e: time average and per-destination
+     * exit laws from one solve on the product of the stage chain and the
+     * holding-time MMAP, `x (-(Q (+) D0h)) = pi0 (x) alpha`, state-major index
+     * `i * p + j`. Mirrors `solver_env_statevec_analyzer.m`.
+     */
+    void sojourn_closed_form(std::size_t e, const std::vector<T>& pi0, const Matrix<T>& Q) {
+        const std::size_t E = envObj.nstages();
+        const mam::Mmap<double>& H = envObj.hold_time[e];
+        const std::size_t p = H.D0.rows(), d = Q.rows(), n = d * p;
+        const std::vector<double> alpha = mam::map_pie(H.map());
+        const T zero = num_traits<T>::from_int(0);
+        // A^T with A = -(Q (x) I_p + I_d (x) D0h), so that A^T x^T = (pi0 (x) alpha)^T.
+        Matrix<T> At(n, n, zero);
+        for (std::size_t i = 0; i < d; ++i)
+            for (std::size_t k = 0; k < d; ++k) {
+                if (Q(i, k) == zero) continue;
+                for (std::size_t j = 0; j < p; ++j) At(k * p + j, i * p + j) -= Q(i, k);
+            }
+        for (std::size_t i = 0; i < d; ++i)
+            for (std::size_t j = 0; j < p; ++j)
+                for (std::size_t l = 0; l < p; ++l)
+                    if (H.D0(j, l) != 0.0)
+                        At(i * p + l, i * p + j) -= num_traits<T>::from_double(H.D0(j, l));
+        std::vector<T> b(n);
+        for (std::size_t i = 0; i < d; ++i)
+            for (std::size_t j = 0; j < p; ++j) b[i * p + j] = T(pi0[i] * num_traits<T>::from_double(alpha[j]));
+        const std::vector<T> x = line::solve(At, b);
+
+        std::vector<T> avg(d, zero);
+        for (std::size_t i = 0; i < d; ++i)
+            for (std::size_t j = 0; j < p; ++j) avg[i] += x[i * p + j];
+        pi_timeavg[e] = normalized(avg);
+
+        pi_exit[e].assign(E, std::vector<T>());
+        for (std::size_t h = 0; h < E; ++h) {
+            if (!envObj.arc(e, h).enabled || h >= H.Dc.size()) continue;
+            std::vector<double> rate(p, 0.0);   // Dc[h] * 1
+            for (std::size_t j = 0; j < p; ++j)
+                for (std::size_t l = 0; l < H.Dc[h].cols(); ++l) rate[j] += H.Dc[h](j, l);
+            std::vector<T> ex(d, zero);
+            double mass = 0.0;
+            for (std::size_t i = 0; i < d; ++i) {
+                for (std::size_t j = 0; j < p; ++j)
+                    if (rate[j] != 0.0) ex[i] += T(x[i * p + j] * num_traits<T>::from_double(rate[j]));
+                mass += num_traits<T>::to_double(ex[i]);
+            }
+            if (mass > 0.0) pi_exit[e][h] = normalized(ex);
+        }
+    }
+
     /** `ctmc_timeaverage` at the mean holding time, gated on transcendentals. */
     static void time_average(const std::vector<T>& pi0, const Matrix<T>& Q, double d,
                              std::vector<T>& avg, std::vector<T>& ex) {
@@ -725,52 +717,13 @@ private:
         }
     }
 
-    /**
-     * The Stieltjes weights of a transition over the transient grid, w_j =
-     * F(t_j) - F(t_{j-1}) with w_1 = 0.
-     *
-     * NO DENSITY IS INVOLVED, deliberately: the increments of the CDF are the
-     * measure the transition induces on this grid, and a deterministic
-     * transition has increments but no density.
-     */
-    static std::vector<double> cdf_weights(const mam::Map<double>& m,
-                                           const std::vector<double>& t) {
-        std::vector<double> w(t.size(), 0.0);
-        if (t.size() < 2) return w;
-        // A disabled arc is the 1 x 1 zero pair, whose CDF is identically zero.
-        bool all_zero = true;
-        for (std::size_t a = 0; a < m.D1.rows() && all_zero; ++a)
-            for (std::size_t b = 0; b < m.D1.cols() && all_zero; ++b)
-                if (m.D1(a, b) != 0.0) all_zero = false;
-        if (all_zero) return w;
-        const std::vector<double> F = mam::map_cdf(m, t);
-        for (std::size_t j = 1; j < t.size(); ++j) w[j] = F[j] - F[j - 1];
-        return w;
-    }
-
-    /** `(w' * pit) / sum(w)`; empty when the weights carry no mass or a NaN. */
-    static std::vector<T> stieltjes(const Matrix<T>& pit, const std::vector<double>& w) {
-        double sw = 0.0;
-        for (double v : w) {
-            if (std::isnan(v)) return std::vector<T>();
-            sw += v;
-        }
-        if (!(sw > 0.0)) return std::vector<T>();
-        const std::size_t n = pit.cols();
-        std::vector<T> out(n, num_traits<T>::from_int(0));
-        for (std::size_t j = 0; j < w.size() && j < pit.rows(); ++j) {
-            if (w[j] == 0.0) continue;
-            const T wj = num_traits<T>::from_double(w[j] / sw);
-            for (std::size_t s = 0; s < n; ++s) out[s] += T(wj * pit(j, s));
-        }
-        return out;
-    }
-
     // ---- small helpers ----------------------------------------------------
 
     std::vector<T> reset_apply(std::size_t h, std::size_t e, const std::vector<T>& p) const {
         if (h < opt.reset_state.size() && e < opt.reset_state[h].size() && opt.reset_state[h][e])
             return opt.reset_state[h][e](p);
+        const ResetStateVec<T>& f = envObj.arc(h, e).reset_state;
+        if (f) return f(p);
         return p;
     }
 
@@ -792,7 +745,7 @@ private:
     EnvStatevecOptions<T> opt;
     std::size_t M = 0, K = 0;
     bool det_sojourn = false;
-    std::vector<double> dvals, tspan_end;
+    std::vector<double> dvals;
     std::vector<ctmc::CtmcSolution<T>> stages;
     bool mam_backend = false;
     std::vector<mam::LdqbdBlocks<T>> mam_ld;

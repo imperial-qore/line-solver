@@ -105,7 +105,18 @@ public final class SnDeaggregateChainResults {
                         Q.set(i, k, 0.0);
                     }
                 }
-                C.set(0, k, sn.njobs.get(0, k) / X.get(0, k));
+                if (Double.isInfinite(sn.njobs.get(0, k))) {
+                    // an open class has no population: Little's law over the whole
+                    // network, class-k jobs in the system over X (njobs/X gave Inf,
+                    // which the cleanup below zeroed)
+                    double qk = 0.0;
+                    for (int i = 0; i < Q.getNumRows(); i++) {
+                        qk += Q.get(i, k);
+                    }
+                    C.set(0, k, qk / X.get(0, k));
+                } else {
+                    C.set(0, k, sn.njobs.get(0, k) / X.get(0, k));
+                }
             }
         }
 

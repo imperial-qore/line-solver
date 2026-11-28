@@ -182,9 +182,45 @@ public final class Solver_mva_qsys_analyzer {
             }
         }
         boolean isBMAP = sourceProcType == ProcessType.BMAP;
+        // A batch Poisson source (order-1 BMAP) feeding one FCFS server with a
+        // general service law is the M^X/G/1 queue (Haverkort 1998, eq. 5.31).
+        // The source scv describes the BATCH epochs, so the G/G/1 ladder would
+        // answer a Poisson stream of single jobs at the batch rate.
+        boolean isMxg1 = jline.solvers.mva.SolverMVA.isMxg1System(sn);
+        // Server breakdowns (Queue.setBreakdown): breakdownReason admits only the
+        // M/G/1 FCFS shape with exponential failures and repairs.
+        boolean hasBreakdown = sn.hasbreakdown != null && !sn.hasbreakdown.isEmpty()
+                && sn.hasbreakdown.elementSum() > 0;
+        if (hasBreakdown) {
+            String bdReason = jline.solvers.mva.SolverMVA.breakdownReason(sn, method);
+            if (!bdReason.isEmpty()) {
+                throw new LineUnsupportedException(ErrorId.unsupported("Structure"), bdReason);
+            }
+        }
+        ProcessType queueProcType = null;
+        if (sn.procid != null && sn.procid.get(sn.stations.get(queue_ist)) != null) {
+            queueProcType = sn.procid.get(sn.stations.get(queue_ist)).get(jobClass);
+        }
+        // GI/M/c: exponential servers fed by a renewal stream (Qsys_gimc)
+        java.util.function.DoubleUnaryOperator renewalLA = jline.api.sn.SnRenewalLst.snRenewalLst(sn, source_ist);
+        boolean renewalExpK = cs == 1.0 && queueProcType == ProcessType.EXP && renewalLA != null;
+        if ("gimc".equals(method) && !renewalExpK) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"),
+                    "the 'gimc' closed form needs exponential servers and renewal arrivals "
+                    + "(a PH source with rank-one D1, or a source with an LST); use 'gigk'");
+        }
+        if ("exact".equals(method) && isBMAP && queueProcType != ProcessType.EXP && !isMxg1) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"),
+                    "MVA exact method unavailable for this model: the M^X/G/1 closed form needs a "
+                    + "batch Poisson source (an order-1 BMAP) feeding one FCFS server; use SolverCTMC");
+        }
 
         if ("exact".equals(method)) {
-            if (isBMAP && cs == 1.0 && k == 1) {
+            if (hasBreakdown) {
+                method = "mg1.breakdown";
+            } else if (isMxg1) {
+                method = "mxg1";
+            } else if (isBMAP && cs == 1.0 && k == 1) {
                 method = "mxm1";
             } else if (ca == 1.0 && cs == 1.0 && k == 1) {
                 method = "mm1";
@@ -194,6 +230,8 @@ public final class Solver_mva_qsys_analyzer {
                 method = "mg1";
             } else if (cs == 1.0 && k == 1) {
                 method = "gm1";
+            } else if (cs == 1.0 && k > 1 && renewalLA != null) {
+                method = "gimc";
             } else {
                 throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "MVA exact method unavailable for this model.");
             }
@@ -205,6 +243,10 @@ public final class Solver_mva_qsys_analyzer {
                 // an abandonment rate, so the choice is made here and not by
                 // ca/cs.
                 method = hpat.isExponential ? "erlanga" : "mgisrgi";
+            } else if (hasBreakdown) {
+                method = "mg1.breakdown";
+            } else if (isMxg1) {
+                method = "mxg1";
             } else if (isBMAP && cs == 1.0 && k == 1) {
                 method = "mxm1";
             } else if (ca == 1.0 && cs == 1.0 && k == 1) {
@@ -215,6 +257,8 @@ public final class Solver_mva_qsys_analyzer {
                 method = "mg1";
             } else if (cs == 1.0 && k == 1) {
                 method = "gm1";
+            } else if (cs == 1.0 && k > 1 && renewalLA != null) {
+                method = "gimc";
             } else if (k > 1) {
                 method = "gigk";
             } else {
@@ -372,12 +416,43 @@ public final class Solver_mva_qsys_analyzer {
             lambdaEffective = lambdaBatch * meanBatchSize;
 
             method = "mxm1";
+        } else if ("mxg1".equals(method)) {
+            MatrixCell proc = sn.proc.get(sourceStation).get(jobClass);
+            double lambdaBatch = 0.0;
+            double meanBatchSize = 0.0;
+            double secondMomentBatchSize = 0.0;
+            for (int idx = 2; idx < proc.size(); idx++) {
+                int batchSize = idx - 1;
+                double rate_k = proc.get(idx).get(0, 0);
+                lambdaBatch += rate_k;
+                meanBatchSize += batchSize * rate_k;
+                secondMomentBatchSize += batchSize * batchSize * rate_k;
+            }
+            meanBatchSize /= lambdaBatch;
+            secondMomentBatchSize /= lambdaBatch;
+            R = jline.api.qsys.Qsys_mxg1.qsys_mxg1(lambdaBatch, mu, cs, meanBatchSize,
+                    secondMomentBatchSize).W;
+            lambdaEffective = lambdaBatch * meanBatchSize;
+        } else if ("mg1.breakdown".equals(method)) {
+            // failures also strike an idle server; exponential repair R ~ Exp(beta)
+            double alpha = sn.breakdownMu.get(queue_ist);
+            double beta = sn.repairMu.get(queue_ist);
+            R = jline.api.qsys.Qsys_mg1_breakdown.qsys_mg1_breakdown(lambda, mu, cs, alpha,
+                    1.0 / beta, 2.0 / (beta * beta), beta / (lambda + beta)).W;
         } else if ("mmk".equals(method)) {
             Qsys_mmk.qsys_mmk(lambda, mu, k);
             R = Ret.qsys.W;
         } else if ("mg1".equals(method) || "mgi1".equals(method)) {
             Qsys_mg1.qsys_mg1(lambda, mu, cs);
             R = Ret.qsys.W;
+        } else if ("gimc".equals(method)) {
+            if (renewalLA == null) {
+                throw new LineUnsupportedException(ErrorId.unsupported("Method"),
+                        "the GI/M/c closed form needs renewal arrivals (a PH source, or a source with an LST) "
+                        + "and the arrival process is correlated");
+            }
+            Map<String, Object> resgimc = jline.api.qsys.Qsys_gimc.qsys_gimc(renewalLA, mu, k, lambda, null, null, null);
+            R = (Double) resgimc.get("meanSojournTime");
         } else if ("gigk".equals(method)) {
             Qsys_gigk_approx.qsys_gigk_approx(lambda, mu, ca, cs, k);
             R = Ret.qsys.W;
@@ -566,14 +641,20 @@ public final class Solver_mva_qsys_analyzer {
     }
 
     /**
-     * Exact non-preemptive priority (HOL) analyzer for a single open M/G/1
-     * queue with Poisson per-class arrivals: dispatches to the Cobham formula
-     * (Qsys_mg1_prio) instead of the AMVA preemptive shadow-server
-     * approximation, which underestimates the waiting time of every class.
+     * Exact priority analyzer for a single open queue with Poisson per-class
+     * arrivals, in the variant SolverMVA.qsysPrioVariant names: the Cobham
+     * formula for HOL M/G/1 (Qsys_mg1_prio), the preemptive-resume M/G/1
+     * formula (Qsys_mg1_prio_pr) and HOL M/M/c with a common service rate
+     * (Qsys_mmc_prio), instead of the AMVA shadow-server approximation.
      */
     public static MVAResult solver_mva_qsys_prio_analyzer(NetworkStruct sn, SolverOptions options) {
         MVAResult res = new MVAResult();
         long startTime = System.nanoTime();
+        String variant = jline.solvers.mva.SolverMVA.qsysPrioVariant(sn); // reported in the solver banner
+        if (variant.isEmpty()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"),
+                    "no exact priority closed form for this model");
+        }
         int R = sn.nclasses;
         Matrix QN = new Matrix(sn.nstations, R);
         Matrix UN = new Matrix(sn.nstations, R);
@@ -600,29 +681,63 @@ public final class Solver_mva_qsys_analyzer {
         final Matrix prios = sn.classprio;
         java.util.Arrays.sort(order, (a, b) -> Double.compare(prios.get(a), prios.get(b)));
 
-        Matrix lambdaOrd = new Matrix(1, R);
-        Matrix muOrd = new Matrix(1, R);
-        Matrix csOrd = new Matrix(1, R);
+        double[] lambdaOrd = new double[R];
+        double[] muOrd = new double[R];
+        double[] csOrd = new double[R];
+        boolean[] act = new boolean[R];
+        int nact = 0;
         for (int j = 0; j < R; j++) {
             int r = order[j];
-            lambdaOrd.set(0, j, sn.rates.get(source_ist, r));
-            muOrd.set(0, j, sn.rates.get(queue_ist, r));
+            lambdaOrd[j] = sn.rates.get(source_ist, r);
+            muOrd[j] = sn.rates.get(queue_ist, r);
             double scv = sn.scv.get(queue_ist, r);
-            csOrd.set(0, j, (Double.isFinite(scv) && scv > 0) ? FastMath.sqrt(scv) : 1.0);
+            csOrd[j] = (Double.isFinite(scv) && scv > 0) ? FastMath.sqrt(scv) : 1.0;
+            act[j] = lambdaOrd[j] > 0 && Double.isFinite(muOrd[j]);
+            if (act[j]) nact++;
+        }
+        double[] lamAct = new double[nact];
+        double[] muAct = new double[nact];
+        double[] csAct = new double[nact];
+        for (int j = 0, a = 0; j < R; j++) {
+            if (act[j]) {
+                lamAct[a] = lambdaOrd[j];
+                muAct[a] = muOrd[j];
+                csAct[a] = csOrd[j];
+                a++;
+            }
+        }
+        double nservers = sn.nservers.get(queue_ist);
+        Matrix Wact;
+        switch (variant) {
+            case "mg1.prio":
+                Wact = Qsys_mg1_prio.qsys_mg1_prio(new Matrix(lamAct).transpose(), new Matrix(muAct).transpose(),
+                        new Matrix(csAct).transpose()).W;
+                break;
+            case "mg1.prio.pr":
+                Wact = jline.api.qsys.Qsys_mg1_prio_pr.qsys_mg1_prio_pr(lamAct, muAct, csAct).W;
+                break;
+            default: // "mmc.prio"
+                Wact = jline.api.qsys.Qsys_mmc_prio.qsys_mmc_prio(lamAct, muAct[0], (int) nservers).W;
+                break;
+        }
+        double[] W = new double[R];
+        for (int j = 0, a = 0; j < R; j++) {
+            if (act[j]) {
+                W[j] = Wact.get(a++);
+            }
         }
 
-        Ret.qsys_prio prio = Qsys_mg1_prio.qsys_mg1_prio(lambdaOrd, muOrd, csOrd);
-        Matrix W = Ret.qsys_prio.W;
-
         for (int j = 0; j < R; j++) {
             int r = order[j];
-            double lam = lambdaOrd.get(0, j);
-            double mu_r = muOrd.get(0, j);
-            double W_r = W.get(j);
+            double lam = lambdaOrd[j];
+            if (lam <= 0 || !Double.isFinite(muOrd[j])) {
+                continue;
+            }
+            double W_r = W[j];
             RN.set(queue_ist, r, W_r);
             CN.set(queue_ist, r, W_r);
             XN.set(queue_ist, r, lam);
-            UN.set(queue_ist, r, lam / mu_r);
+            UN.set(queue_ist, r, lam / muOrd[j] / nservers);
             TN.set(queue_ist, r, lam);
             AN.set(queue_ist, r, lam);
             QN.set(queue_ist, r, lam * W_r);
@@ -640,9 +755,84 @@ public final class Solver_mva_qsys_analyzer {
         res.WN = WN;
         res.logNormConstAggr = 0.0;
         res.iter = 0;
-        res.method = "mg1.prio";
+        res.method = variant;
+        qsysPrioTardiness(sn, variant, res, order, lambdaOrd, muOrd, act, source_ist, queue_ist);
         res.runtime = (System.nanoTime() - startTime) / 1000000000.0;
         return res;
+    }
+
+    /**
+     * Exact class-deadline tardiness of the priority queue the prio analyzer
+     * solved (Hafizoglu, Gel and Keskinocak 2013), set into TardN (queue row)
+     * and SysTardN when some class has a finite sn.classdeadline and every active
+     * class has exponential service at one common rate: "mmc.prio" and
+     * "mg1.prio" are head-of-line, "mg1.prio.pr" preemptive resume. Twin of
+     * matlab/src/solvers/MVA/solver_mva_qsys_prio_tardiness.m.
+     */
+    private static void qsysPrioTardiness(NetworkStruct sn, String variant, MVAResult res, Integer[] order,
+                                          double[] lambdaOrd, double[] muOrd, boolean[] act,
+                                          int source_ist, int queue_ist) {
+        int R = sn.nclasses;
+        if (sn.classdeadline == null || sn.classdeadline.getNumElements() != R) {
+            return;
+        }
+        boolean anyDeadline = false;
+        for (int r = 0; r < R; r++) {
+            if (Double.isFinite(sn.classdeadline.get(r))) {
+                anyDeadline = true;
+            }
+        }
+        String type;
+        if ("mmc.prio".equals(variant) || "mg1.prio".equals(variant)) {
+            type = "np";
+        } else if ("mg1.prio.pr".equals(variant)) {
+            type = "pr";
+        } else {
+            return;
+        }
+        if (!anyDeadline) {
+            return;
+        }
+        int nact = 0;
+        double mu0 = Double.NaN;
+        for (int j = 0; j < R; j++) {
+            if (!act[j]) {
+                continue;
+            }
+            if (Double.isNaN(mu0)) {
+                mu0 = muOrd[j];
+            }
+            double scv = sn.scv.get(queue_ist, order[j]);
+            if (FastMath.abs(scv - 1) > 1e-6 || FastMath.abs(muOrd[j] - mu0) > 1e-10 * mu0) {
+                return;
+            }
+            nact++;
+        }
+        if (nact == 0) {
+            return;
+        }
+        double[] lamAct = new double[nact];
+        double[] dAct = new double[nact];
+        for (int j = 0, a = 0; j < R; j++) {
+            if (act[j]) {
+                lamAct[a] = lambdaOrd[j];
+                dAct[a] = sn.classdeadline.get(order[j]);
+                a++;
+            }
+        }
+        double[] tAct = jline.api.qsys.Qsys_mmc_prio_tardiness.qsys_mmc_prio_tardiness(lamAct, mu0,
+                (int) sn.nservers.get(queue_ist), dAct, type, "euler").Tard;
+        Matrix TardN = new Matrix(sn.nstations, R);
+        Matrix SysTardN = new Matrix(1, R);
+        for (int j = 0, a = 0; j < R; j++) {
+            if (act[j]) {
+                TardN.set(queue_ist, order[j], tAct[a]);
+                SysTardN.set(0, order[j], tAct[a]);
+                a++;
+            }
+        }
+        res.TardN = TardN;
+        res.SysTardN = SysTardN;
     }
 
     /**

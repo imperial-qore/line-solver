@@ -5,8 +5,8 @@ clearvars; test_cache_replc_rr;
 clearvars; test_cache_replc_fifo;
 %% cache_replc_routing
 clearvars; test_cache_replc_routing;
-% cache_replc_lru
-%clearvars; test_cache_replc_lru;
+%% cache_replc_lru
+clearvars; test_cache_replc_lru;
 %% cache_compare_replc
 clearvars; test_cache_compare_replc;
 %% cs_implicit

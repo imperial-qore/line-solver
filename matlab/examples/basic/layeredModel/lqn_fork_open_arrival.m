@@ -11,10 +11,11 @@ clear P T E A solver AvgTable
 % open-wait 1.22917 and entry service 0.841667; lqsim (T=5e5, seed 1234) gives
 % 0.4154, 0.52242 and open-wait 1.10546.
 %
-% SolverLN does NOT solve this combination: the fork-join transform mints its
-% own Source and collides with the Source the open stream is routed through.
-% See fj_mixed_openclosed.m for the flat fork-join with both an open and a
-% closed class, which the MVA path does solve.
+% SolverLN solves it: Client throughput 0.411165, Server 0.511165, OE 0.1
+% (flow balance holds exactly). An explicit CTMC gives Client 0.41932926 and
+% Server 0.51932926; the ~2% gap is the layered MVA approximation. See
+% fj_mixed_openclosed.m for the flat fork-join with both an open and a closed
+% class.
 
 model = LayeredNetwork('lqnForkOpenArrival');
 %%

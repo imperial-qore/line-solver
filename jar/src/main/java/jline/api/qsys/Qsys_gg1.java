@@ -53,6 +53,9 @@ public final class Qsys_gg1 {
             W = Ret.qsys.W;
         }
 
+        if (rho >= 1.0) { // saturated: no steady state, the mean response time is unbounded
+            W = Double.POSITIVE_INFINITY;
+        }
         double Wq = W - 1.0 / mu;
         double L = lambda * W;
         double Lq = lambda * Wq;

@@ -14,7 +14,9 @@ end
 
 for ind=1:sn.nnodes
     for r=1:sn.nclasses
-        if sn.isstation(ind) && sn.phases(sn.nodeToStation(ind),r)> 1
+        % A round-robin station also emits PHASE for its quantum phases and
+        % quantum expiry, even with an exponential service.
+        if sn.isstation(ind) && (sn.phases(sn.nodeToStation(ind),r)> 1 || sn.sched(sn.nodeToStation(ind)) == SchedStrategy.RR)
             % Phase-change action
             sync{end+1,1} = struct('active',cell(1),'passive',cell(1));
             sync{end,1}.active{1} = Event(EventType.PHASE, ind, r);
@@ -54,7 +56,7 @@ for ind=1:sn.nnodes
         if sn.isstation(ind) && sn.sched(sn.nodeToStation(ind)) == SchedStrategy.POLLING
             % see _kb/04-networkstruct.md (refreshGlobalSync/refreshSync) for rationale
             pinfoSync = State.pollingInfo(sn, ind);
-            if ~isempty(pinfoSync) && pinfoSync.hasSw(r)
+            if ~isempty(pinfoSync) && pinfoSync.swclass(r)
                 sync{end+1,1} = struct('active',cell(1),'passive',cell(1));
                 sync{end,1}.active{1} = Event(EventType.SWITCH, ind, r);
                 sync{end,1}.passive{1} = Event(EventType.LOCAL, local, r, 1.0);

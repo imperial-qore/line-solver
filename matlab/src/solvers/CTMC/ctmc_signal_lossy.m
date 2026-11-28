@@ -28,6 +28,10 @@ for r=1:K
     if ~issignal(r)
         continue
     end
+    if isfield(sn,'signaltype') && numel(sn.signaltype) >= r && ~isempty(sn.signaltype{r}) ...
+            && isequal(sn.signaltype{r}, SignalType.REPLY)
+        continue % a REPLY completes a synchronous call and removes nobody
+    end
     if probSysState*arvRates(wset,isf,r) <= 0
         continue
     end

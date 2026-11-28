@@ -164,6 +164,12 @@ classdef SolverAUTO < handle
                             userOptions = SolverAUTO.withNamedOptions(userOptions, self.options, varargin);
                             for s=1:length(self.solvers)
                                 boolSolver(s) = self.solvers{s}.supports(self.model);
+                                % SolverMAM.supports reads the queueing envelope; a
+                                % stochastic Petri net with an open class is its
+                                % 'ispn' method's (see ispnPreferred)
+                                if s == self.CANDIDATE_MAM && ~boolSolver(s)
+                                    boolSolver(s) = self.ispnPreferred();
+                                end
                                 try
                                     self.solvers{s}.setOptions(Solver.mergeOptions(userOptions, self.solvers{s}.getOptions()));
                                 catch ME
@@ -294,9 +300,8 @@ classdef SolverAUTO < handle
             self.result.Avg.A = real(A);
             self.result.Avg.W = real(W);
             self.result.Avg.runtime = runtime;
-            if ~isfield(self.result.Avg,'timedOut')
-                self.result.Avg.timedOut = false;
-            end
+            % reset on every run, as NetworkSolver.setAvgResults does
+            self.result.Avg.timedOut = false;
         end
 
         function [name, solver] = getSelectedMethod(self)
@@ -2698,7 +2703,8 @@ classdef SolverAUTO < handle
             end
             method = lower(char(method));
             roots = {'aba','bjb','gb','pb','sb','mw','pbh','bjbh','cbh', ...
-                'ssd','cub','mbjb','sib','scb','ldac','lr','qr','qrf','auto'};
+                'ssd','cub','mbjb','sib','scb','ldac','kriz','ibjb','ldsy', ...
+                'lr','qr','qrf','auto'};
             head = strtok(method,'.');
             bool = any(strcmp(head, roots));
         end

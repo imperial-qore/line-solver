@@ -1,0 +1,9 @@
+# python/examples/gettingstarted/tut03_repairmen.py
+network MRP
+node WorkingState delay
+node RepairQueue queue FCFS 2
+class Machines closed 3 WorkingState
+service WorkingState Machines exp 0.5
+service RepairQueue Machines exp 4
+route Machines Machines WorkingState RepairQueue 1
+route Machines Machines RepairQueue WorkingState 1

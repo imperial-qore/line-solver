@@ -20,6 +20,8 @@ switch pinfo.ptype
         budget = pinfo.pk; % serve at most K, fewer if the buffer drains first
     case PollingType.DECREMENTING
         budget = nbufq - 1; % serve until the population drops one below the level found
+    case PollingType.GLIMITED
+        budget = min(pinfo.pk, nbufq); % serve at most K of the jobs found at the polling instant
     otherwise
         line_error('LINE:unsupported:SchedStrategy_POLLING', mfilename, sprintf('Unsupported polling type: %d.', pinfo.ptype));
 end

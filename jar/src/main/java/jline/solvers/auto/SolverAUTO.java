@@ -2029,7 +2029,9 @@ public class SolverAUTO extends NetworkSolver {
         // Filter candidates by those that support the model
         List<NetworkSolver> supportedCandidates = new ArrayList<NetworkSolver>();
         for (NetworkSolver solver : candidates) {
-            if (solver.supports(model)) {
+            // SolverMAM.supports reads the queueing envelope; a stochastic Petri
+            // net with an open class is its 'ispn' method's (see ispnPreferred)
+            if (solver.supports(model) || (solver instanceof SolverMAM && ispnPreferred())) {
                 supportedCandidates.add(solver);
             }
         }
@@ -2045,6 +2047,15 @@ public class SolverAUTO extends NetworkSolver {
      */
     @Override
     public void runAnalyzer() {
+        // One frame on the per-thread deadline stack for the whole solve:
+        // nested solves draw on it, and the result flag comes from its latch.
+        try (jline.util.LineTimeout.Scope tmo = armTimeout()) {
+            runAnalyzerUnderBudget();
+            flagTimeout(tmo);
+        }
+    }
+
+    private void runAnalyzerUnderBudget() {
         // Propagate solver verbose level to global
         if (this.options != null) {
             GlobalConstants.Verbose = options.verbose;
@@ -2148,6 +2159,15 @@ public class SolverAUTO extends NetworkSolver {
      * but with a warning, since it may be a crash rather than a refusal.
      */
     private void onCandidateFailure(String candidate, Exception e) {
+        // The candidates share ONE wall-clock budget (options.timeout), armed by
+        // runAnalyzer around the whole selection, so the next one would start with
+        // none left: a timeout is final (MATLAB candidateFailed.m).
+        if (jline.util.LineTimeout.isTimeout(e)) {
+            if (e instanceof RuntimeException) {
+                throw (RuntimeException) e;
+            }
+            throw new jline.io.LineNumericalException(ErrorId.numerical("Timeout"), e.getMessage(), e);
+        }
         ErrorId id = LineException.errorIdOf(e);
         if (id.is(ErrorId.INPUT) || id.is(ErrorId.INTERNAL)) {
             throw (LineException) e;
@@ -2292,6 +2312,40 @@ public class SolverAUTO extends NetworkSolver {
     }
 
     /**
+     * True for a pure stochastic Petri net with an open class: every node is a
+     * Place, a Transition, a Source or a Sink, at least one is a Place, and some
+     * class is open, so some place may grow without bound. That is the shape the
+     * 'ispn' method of SolverMAM solves exactly (Haverkort 1998, ch. 17); its
+     * structural requirements are checked by Spn_ispn when it runs. Mirrors
+     * MATLAB SolverAUTO.ispnPreferred.
+     *
+     * @return true when the mean metrics should go to SolverMAM 'ispn'
+     */
+    private boolean ispnPreferred() {
+        NetworkStruct s = getStruct();
+        if (s == null || s.nodetype == null) {
+            return false;
+        }
+        boolean hasPlace = false;
+        for (NodeType t : s.nodetype) {
+            if (t == NodeType.Place) {
+                hasPlace = true;
+            } else if (t != NodeType.Transition && t != NodeType.Source && t != NodeType.Sink) {
+                return false;
+            }
+        }
+        if (!hasPlace || s.njobs == null) {
+            return false;
+        }
+        for (int k = 0; k < s.njobs.length(); k++) {
+            if (Double.isInfinite(s.njobs.get(k))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Cache node present: cache metrics invert the analytical order to NC first.
      *
      * @return true when the model contains a Cache node
@@ -2366,6 +2420,17 @@ public class SolverAUTO extends NetworkSolver {
      * @return the ranked solver for average metrics
      */
     private NetworkSolver chooseAvgSolverHeuristic() {
+        // A stochastic Petri net with an open class goes to the iSPN analyzer of
+        // SolverMAM, the one exact solver of an unbounded net; a net breaking an
+        // iSPN requirement is refused and the delegate moves to the next candidate.
+        if (ispnPreferred()) {
+            for (NetworkSolver solver : candidates) {
+                if (solver instanceof SolverMAM) {
+                    solver.getOptions().method = "ispn";
+                    return solver;
+                }
+            }
+        }
         ModelAnalyzer analyzer = new ModelAnalyzer(model);
         Class<?>[] order;
         String prio = priorityKind();
@@ -2955,7 +3020,8 @@ public class SolverAUTO extends NetworkSolver {
             proposedSolvers.add(getBoundSolver());
         } else if (candidates.size() > 1) {
             NetworkSolver chosenSolver = chooseSolver(methodName);
-            if (chosenSolver != null && chosenSolver.supports(model)) {
+            if (chosenSolver != null && (chosenSolver.supports(model)
+                    || (chosenSolver instanceof SolverMAM && ispnPreferred()))) {
                 proposedSolvers.add(chosenSolver);
             }
             // Add all other candidates
@@ -3053,6 +3119,18 @@ public class SolverAUTO extends NetworkSolver {
      */
     private Object[] delegateTo(List<NetworkSolver> proposedSolvers, String methodName,
                                 int numOutputs, Object... args) {
+        // An accessor delegated here never passes through runAnalyzer, so the
+        // budget (options.timeout) is armed for the whole delegation: the
+        // candidates draw on it, and the flag comes from its latch.
+        try (jline.util.LineTimeout.Scope tmo = armTimeout()) {
+            Object[] out = delegateToUnderBudget(proposedSolvers, methodName, numOutputs, args);
+            flagTimeout(tmo);
+            return out;
+        }
+    }
+
+    private Object[] delegateToUnderBudget(List<NetworkSolver> proposedSolvers, String methodName,
+                                           int numOutputs, Object... args) {
         // Try each solver until one succeeds
         for (NetworkSolver solver : proposedSolvers) {
             try {
@@ -3082,6 +3160,14 @@ public class SolverAUTO extends NetworkSolver {
                 // A reflective call reports the delegate's own failure as the cause.
                 Throwable t = (e instanceof java.lang.reflect.InvocationTargetException && e.getCause() != null)
                         ? e.getCause() : e;
+                // The candidates share one budget: a timeout is final, since the
+                // next candidate would start with none left (MATLAB candidateFailed.m).
+                if (jline.util.LineTimeout.isTimeout(t)) {
+                    if (t instanceof RuntimeException) {
+                        throw (RuntimeException) t;
+                    }
+                    throw new jline.io.LineNumericalException(ErrorId.numerical("Timeout"), t.getMessage(), t);
+                }
                 ErrorId id = LineException.errorIdOf(t);
                 if (id.is(ErrorId.INPUT) || id.is(ErrorId.INTERNAL)) {
                     throw (LineException) t;

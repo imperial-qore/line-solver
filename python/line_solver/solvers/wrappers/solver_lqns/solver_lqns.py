@@ -16,12 +16,15 @@ import xml.etree.ElementTree as ET
 import json
 import urllib.request
 import urllib.error
+import socket
 from dataclasses import dataclass, field
 from ....constants import default_verbose
 from typing import Optional, Dict, Any, List, Tuple
 import pandas as pd
 
 from ....api.io.logging import line_debug, line_ack
+from ....api.io.ports import LQNS_DEFAULT_URL, resolve_lqns_url
+from line_solver import _timeutil
 from ...base import NetworkSolver
 from ....layered import LayeredNetworkElement
 from .qnsolver import (QnsolverNetworkMixin, LQNSNetworkResult, QNS_METHODS,
@@ -49,9 +52,15 @@ class LQNSOptions:
     keep: bool = True  # Keep temporary files
     seed: int = 23000
     remote: bool = False  # Enable remote execution via REST API
-    remote_url: str = 'http://localhost:8080'  # URL of lqns-rest server
+    # URL of the lqns-rest service; the default is its allocated host port
+    # (api/io/ports.py), with a verified fallback to the legacy 8080.
+    remote_url: str = LQNS_DEFAULT_URL
     # see _kb/06-solver-catalog.md (Wrappers) for the lang toggle semantics
     lang: str = field(default_factory=lambda: os.environ.get('LINE_SOLVER_LANG', 'python'))
+    # Wall-clock budget in seconds. lqns, lqsim and qnsolver have no cooperative
+    # stop, so it only bounds the subprocess; a killed run raises
+    # LINE:numerical:Timeout, there being no interim solution.
+    timeout: float = float('inf')
 
 
 @dataclass
@@ -107,6 +116,7 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
     JMVA.
 
     Supported methods on a LayeredNetwork:
+
     - default/lqns: Standard LQNS analytical solver
     - srvn: SRVN layering
     - exactmva: Exact MVA algorithm
@@ -114,6 +124,7 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
     - sim/lqsim: Simulation-based solver
 
     Supported methods on a Network (see QnsolverNetworkMixin):
+
     - default, qns: qnsolver if product-form or open, otherwise QN2LQN + lqns,
       with the rolia multiserver approximation
     - qns.conway, qns.rolia, qns.zhou, qns.suri, qns.reiser, qns.schmidt: the
@@ -126,8 +137,9 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
         LINE ships no LQNS binary and runs none from a container image: LQNS is
         distributed under an evaluation agreement that forbids redistribution.
 
-        Alternatively, point LINE at a host that already runs LQNS:
-          options.config.remote = True; options.config.remote_url = 'http://localhost:8080'
+        Alternatively, point LINE at a host that already runs LQNS::
+
+          options.config.remote = True; options.config.remote_url = 'http://localhost:29202'
 
     Note:
         Model serialization to LQNX format
@@ -327,11 +339,12 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
 
             # Check for remote execution
             if self.options.remote:
-                line_debug("LQNS: using remote execution at %s", self.options.remote_url, options=self.options)
+                remote_url = resolve_lqns_url(self.options.remote_url)
+                line_debug("LQNS: using remote execution at %s", remote_url, options=self.options)
                 if self.options.verbose and not _console.is_active():
-                    print(f"Using remote LQNS at: {self.options.remote_url}")
-                _console.step('running the lqns service at %s', self.options.remote_url)
-                self._run_remote_lqns(lqnx_file)
+                    print(f"Using remote LQNS at: {remote_url}")
+                _console.step('running the lqns service at %s', remote_url)
+                self._run_remote_lqns(lqnx_file, remote_url)
             else:
                 # Build and execute command locally
                 cmd = self._build_command(lqnx_file)
@@ -358,7 +371,14 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
                         stderr=subprocess.STDOUT
                     )
 
-                stdout, _ = process.communicate()
+                try:
+                    stdout, _ = process.communicate(timeout=_timeutil.kill_bound())
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.communicate()
+                    _timeutil.raise_timeout(
+                        "The LQNS binary overran the wall-clock time budget "
+                        "(options.timeout) and was killed; it wrote no results.")
                 output = stdout.decode()
 
                 # a model lqns rejects may still exit 0 and leave no .lqxo; report lqns's own message either way
@@ -419,19 +439,20 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
         cmd = ' '.join(cmd.split())
         return cmd
 
-    def _run_remote_lqns(self, lqnx_file: str) -> None:
+    def _run_remote_lqns(self, lqnx_file: str, remote_url: str) -> None:
         """
         Execute LQNS via remote REST API.
 
         Args:
             lqnx_file: Path to the LQNX model file
+            remote_url: Base URL of the service, as resolved by resolve_lqns_url
         """
         # Read LQNX model file
         with open(lqnx_file, 'r', encoding='utf-8') as f:
             model_content = f.read()
 
         # Determine endpoint based on method
-        base_url = self.options.remote_url.rstrip('/')
+        base_url = remote_url.rstrip('/')
         method = self.options.method.lower()
         if method in ('sim', 'lqsim'):
             endpoint = f"{base_url}/api/v1/solve/lqsim"
@@ -486,14 +507,22 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
             method='POST'
         )
 
+        # The remaining armed budget plus a grace bounds the request; without a
+        # budget there is no deadline (the former fixed 300 s cut off long lqsim
+        # runs with a misleading external error), as in MATLAB runRemoteLQNS.
         try:
-            with urllib.request.urlopen(req, timeout=300) as response:
+            with urllib.request.urlopen(req, timeout=_timeutil.kill_bound()) as response:
                 response_data = json.loads(response.read().decode('utf-8'))
         except urllib.error.HTTPError as e:
             error_body = e.read().decode('utf-8') if e.fp else ''
             raise LineExternalError(f"Remote LQNS returned error: {e.code} - {error_body}", error_id='LINE:external:LQNS')
-        except urllib.error.URLError as e:
-            raise LineExternalError(f"Remote LQNS connection failed: {e.reason}", error_id='LINE:external:LQNS')
+        except (urllib.error.URLError, TimeoutError, socket.timeout) as e:
+            reason = getattr(e, 'reason', e)
+            if _timeutil.exceeded():
+                _timeutil.raise_timeout(
+                    "Remote LQNS did not answer within the wall-clock time budget "
+                    "(options.timeout): %s" % reason)
+            raise LineExternalError(f"Remote LQNS connection failed: {reason}", error_id='LINE:external:LQNS')
 
         # Check response status
         status = response_data.get('status', '')

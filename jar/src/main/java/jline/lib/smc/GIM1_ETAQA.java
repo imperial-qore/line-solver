@@ -11,14 +11,11 @@
  * no tail is fitted, which is what separates it from a level-truncated solve
  * or from reading the moments off a matrix-geometric tail.
  *
- * REPRODUCED REFERENCE DEFECT: GIM1_qlen_ETAQA.m initializes its accumulator
- * with A(3), a SCALAR read at column-major linear index 3 of the stacked A
- * where the third BLOCK is meant, and MATLAB broadcasts it over the m x m
- * accumulator. It corrupts the last column of the moment system whenever
- * m > 1 and can make the reported mean queue length NEGATIVE. Value and
- * broadcast are reproduced here, including the case where the loop that would
- * turn the scalar into a matrix never runs, so that this port agrees with
- * MATLAB rather than silently answering something else.
+ * GIM1_qlen_ETAQA.m used to initialize its accumulator with A(3), a SCALAR
+ * read at column-major linear index 3 of the stacked A where the third BLOCK
+ * A_2 is meant. It corrupted the last column of the moment system whenever
+ * m > 1 and could make the reported mean queue length NEGATIVE. Fixed in the
+ * MATLAB reference and in every port (2026-11-14).
  *
  * @since LINE 3.1.0
  */
@@ -154,8 +151,7 @@ public final class GIM1_ETAQA {
 
     /**
      * n-th moment of the level of a GI/M/1-type chain from the ETAQA
-     * aggregates. Port of GIM1_qlen_ETAQA.m, including the scalar A(3) defect
-     * described in the class comment.
+     * aggregates. Port of GIM1_qlen_ETAQA.m.
      */
     public static double gim1_qlen_etaqa(Matrix Bin, Matrix Ain, Matrix R, Matrix pi, int n,
                                          Matrix B0in) {
@@ -185,9 +181,6 @@ public final class GIM1_ETAQA {
         if (n == 0) {
             return 1.0;
         }
-
-        // The scalar of the reproduced defect, at column-major linear index 3.
-        double a3 = A.get(2 % A.getNumRows(), 2 / A.getNumRows());
 
         Matrix Btop = B.extractRows(0, mb);
         Matrix test = Btop.add(B0);
@@ -220,13 +213,8 @@ public final class GIM1_ETAQA {
 
         double[] leftr = new double[m];
         if (degb >= 2 && dega >= 2) {
-            boolean loopRuns = dega >= 3;
-            Matrix part1 = new Matrix(m, m);
-            for (int i = 0; i < m; i++) {
-                for (int j = 0; j < m; j++) {
-                    part1.set(i, j, a3);
-                }
-            }
+            // leftr_part1 starts from the third block A_2.
+            Matrix part1 = A.extractRows(2 * m, 3 * m);
             Matrix part2 = new Matrix(m, m);
             rpower = R.copy();
             for (int i = 1; i + 2 <= dega; i++) {
@@ -237,12 +225,8 @@ public final class GIM1_ETAQA {
             }
             for (int i = 0; i < m; i++) {
                 double s = 0.0;
-                if (loopRuns) {
-                    for (int j = 0; j < m; j++) {
-                        s += part1.get(i, j) + part2.get(i, j);
-                    }
-                } else {
-                    s = a3;  // scalar * ones(m,1), never expanded to a matrix
+                for (int j = 0; j < m; j++) {
+                    s += part1.get(i, j) + part2.get(i, j);
                 }
                 for (int j = 0; j < m; j++) {
                     s -= A0.get(i, j);

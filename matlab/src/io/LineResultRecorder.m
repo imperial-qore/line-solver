@@ -98,7 +98,7 @@ classdef LineResultRecorder < handle
         % so an extra column costs nothing and a missing one cannot be recovered.
         LABEL_COLUMNS = {'Station', 'Node', 'JobClass', 'Chain', 'Item', ...
                          'Cache', 'Region', 'Class', 'Name', 'NodeType', 'Type', ...
-                         'Fork', 'Join'};
+                         'Fork', 'Join', 'Link'};
     end
 
     properties (Access = public)
@@ -545,6 +545,7 @@ classdef LineResultRecorder < handle
                 case 'item',       names = {'Item', 'JobClass'};
                 case 'regionloss', names = {'Region', 'JobClass'};
                 case 'region',     names = {'Region', 'JobClass'};
+                case 'link',       names = {'Link', 'JobClass'};
                 otherwise,         names = {'Station', 'JobClass'};
             end
         end

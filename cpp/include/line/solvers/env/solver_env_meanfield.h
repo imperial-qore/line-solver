@@ -549,6 +549,9 @@ EnvCompression<T> env_compress(const Environment<T>& e0, const EnvCompressOption
                             "uniform within it");
             c.env->add_transition(i, j, lang::Distrib<T>::exp_rate(c.macro_rate(i, j)),
                                   e0.arc(fi, fj).reset);
+            // the macro arc takes its representative's state reset too, as the
+            // reference's applyCompression passes resetStateFun{fi,fj}
+            if (e0.arc(fi, fj).reset_state) c.env->set_state_reset(i, j, e0.arc(fi, fj).reset_state);
             any_out = true;
         }
         if (!any_out)

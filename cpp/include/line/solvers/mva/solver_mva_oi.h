@@ -52,6 +52,7 @@
 #include "line/api/pfqn/pfqn_mvaoi.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/mva/mva_types.h"
+#include "line/solvers/nc/solver_oi_open.h"
 
 namespace line {
 namespace mva {
@@ -88,18 +89,18 @@ std::vector<std::size_t> find_oi_stations(const qn::NetworkStruct<T>& L) {
  * The whole network must be product-form for the CMVA to be exact, so every
  * station has to be a delay, an OI station with an all-zero swap graph, a PS or
  * LCFS-PR queue, or an FCFS / SIRO queue whose service rate does NOT depend on
- * the class. A closed population is required as well: the recursion is over a
- * finite lattice.
+ * the class (plus the Source of an open or mixed model). The population may be
+ * closed, open or mixed, as in the reference: the dispatch sends a closed model
+ * to the CMVA below, an open one to `nc::solver_oi_open_analyzer` (shared with
+ * SolverNC), and refuses a mixed one by name, pointing to SolverNC.
  */
 template <class T>
 bool nc_is_oi_model(const qn::NetworkStruct<T>& L) {
     using qn::SchedStrategy;
-    for (const auto& c : L.classes)
-        if (std::isinf(c.population)) return false;
     bool hasOI = false;
     for (std::size_t i = 0; i < L.nstations; ++i) {
         const qn::Station<T>& st = L.stations[i];
-        if (st.sched == SchedStrategy::INF) continue;
+        if (st.sched == SchedStrategy::INF || st.nodetype == qn::NodeType::Source) continue;
         if (st.sched == SchedStrategy::PAS || st.sched == SchedStrategy::OI) {
             if (!st.svc_rate_fun) return false;
             // see the note in find_oi_stations on the swap-graph defaults
@@ -175,11 +176,21 @@ T ms_oi_rate(const std::vector<int>& n, const std::vector<T>& Dq, double c) {
 
 }  // namespace detail
 
-/** Port of `solver_mva_oi_analyzer.m`. */
+/**
+ * Port of `solver_mva_oi_analyzer.m`. A fully OPEN network goes to
+ * `nc::solver_oi_open_analyzer`, the station-by-station product form SolverNC
+ * runs too (there is no population recursion to carry); its route label
+ * ('oi', 'oi.trunc' or 'oi.loss') comes back in `method`.
+ */
 template <class T>
 MvaSolution<T> solver_mva_oi_analyzer(const qn::NetworkStruct<T>& L, const MvaOptions& opt) {
     using qn::SchedStrategy;
-    (void)opt;
+    {
+        bool allOpen = !L.classes.empty();
+        for (const auto& c : L.classes)
+            if (!std::isinf(c.population)) allOpen = false;
+        if (allOpen) return nc::solver_oi_open_analyzer(L, opt.tol);
+    }
     const T zero = num_traits<T>::from_int(0);
     const std::size_t M = L.nstations, R = L.nclasses;
 

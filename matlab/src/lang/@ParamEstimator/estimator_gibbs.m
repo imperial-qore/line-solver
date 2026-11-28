@@ -52,7 +52,11 @@ for r = 1:R
 end
 
 tol = self.options.tol;
-estVal = infer_gibbs(data, nbCores, tol);
+rs = [];
+if isfield(self.options, 'seed') && ~isempty(self.options.seed)
+    rs = RandStream('mt19937ar', 'Seed', self.options.seed);
+end
+estVal = infer_gibbs(data, nbCores, tol, rs);
 estVal = estVal(:)';
 
 end

@@ -45,6 +45,9 @@ C = sn.nchains;
 if all(sched~=SchedStrategy.FCFS) options.iter_max=1; end
 it = 0;
 while max(abs(1-eta./eta_1)) > options.iter_tol & it < options.iter_max
+    if it > 0 && lineTimeoutExceeded()
+        break % wall-clock budget: keep the last non-exponential iterate
+    end
     it = it + 1;
     eta_1 = eta;
 
@@ -57,7 +60,13 @@ while max(abs(1-eta./eta_1)) > options.iter_tol & it < options.iter_max
             for ist=1:M
                 % we assume that the visits in L(i,inchain) are equal to 1
                 if isOpenChain && ist == sn.refstat(inchain(1)) % if this is a source ST = 1 / arrival rates
-                    lambda(c) = 1 ./ STchain(ist,c);
+                    % a chain whose classes are all Disabled at the source has
+                    % no demand there: its rate is 0, not 1/0, which reached
+                    % the open-chain queue lengths below as Inf*0 = NaN and
+                    % zeroed the WHOLE station (gallery_erlerl1)
+                    if STchain(ist,c) > 0
+                        lambda(c) = 1 ./ STchain(ist,c);
+                    end
                 end
             end
         end

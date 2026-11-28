@@ -9,7 +9,9 @@ function [R, names] = getAvgReward(self)
 %
 % The steady-state expected reward is computed as the average reward rate
 % from the value iteration, which converges to E[r] = pi * r where pi is
-% the steady-state distribution.
+% the steady-state distribution. On a LAL Composition, R holds the
+% stationary expectations of the rewards declared with
+% Composition.setReward (functions of an LALStateView).
 %
 % Example:
 %   model.setReward('qlen', @(state, sn) state(2));
@@ -20,6 +22,18 @@ function [R, names] = getAvgReward(self)
 %
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
+
+if isa(self.model, 'Composition')
+    % rewards declared with Composition.setReward, evaluated on the
+    % stationary law of the LAL composition
+    lal = lal_ctmc_ensure(self);
+    if strcmp(lal.method, 'mdd')
+        line_error('LINE:unsupported:Metric', mfilename, 'LAL MDD does not evaluate rewards.');
+    end
+    R = lal.rewards.values;
+    names = lal.rewards.names;
+    return
+end
 
 [served, R, names] = LineBackend.serve(self, 'ctmcGetAvgReward');
 if served

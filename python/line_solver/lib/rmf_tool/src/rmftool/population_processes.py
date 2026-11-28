@@ -33,7 +33,10 @@ from refinedRefined_transientRegime import drift_r_vector, drift_rr_vector
 
 
 ### Additional imports for HetPP 
-from het_refinedRefined_transientRegime import drift_r_vector
+# Imported under its own name: a bare `import drift_r_vector` here shadowed the
+# homogeneous one above, so meanFieldExpansionTransient(order=1) called the
+# heterogeneous 5-argument version with 6 arguments and raised TypeError.
+from het_refinedRefined_transientRegime import drift_r_vector as het_drift_r_vector
 import scipy
 import scipy.integrate as integrate
 from scipy.interpolate import interp1d
@@ -1190,7 +1193,7 @@ class HetPP(DDPP):
 
             # calculating the solution to the ivp
             numerical_integration = integrate.solve_ivp(lambda t, x:
-                                                        drift_r_vector(
+                                                        het_drift_r_vector(
                                                             x, N, S, self.defineDrift, self.defineDriftDerivativeQ
                                                         ),
                                                         [0, t_max], XVW_0, t_eval=T, rtol=1e-8)

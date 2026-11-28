@@ -1,0 +1,19 @@
+network Retrieval
+node Source source
+node Cache cache 7 6 RR
+node Queue queue PS
+node Sink sink
+class InitClass open
+class HitClass open
+class MissClass open
+arrival Source InitClass exp 1
+service Queue InitClass exp 1
+cache_read_discrete Cache InitClass 49 49 49 49 7 1 1
+cache_hit Cache InitClass HitClass
+cache_miss Cache InitClass MissClass
+cache_retrieval Cache InitClass MissClass Queue
+route InitClass InitClass Source Cache 1
+route InitClass InitClass Cache Queue 1
+route InitClass InitClass Queue Cache 1
+route HitClass HitClass Cache Sink 1
+route MissClass MissClass Cache Sink 1

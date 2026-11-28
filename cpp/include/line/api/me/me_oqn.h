@@ -247,9 +247,16 @@ MeResult<T> me_oqn(std::size_t M, std::size_t R, const Matrix<T>& lambda0, const
                 if (detail::is_is(c, j)) {
                     out.Cd(j, r) = out.Ca(j, r);
                 } else if (c[j] == 1) {
-                    const T den = out.L(j, r) + rho_j - out.rho(j, r);
-                    const T rhohat = den == zero ? zero : out.rho(j, r) * out.L(j, r) / den;
-                    out.Cd(j, r) = two * out.L(j, r) * (one - rhohat) +
+                    // Eq. (3.6) on the class-r virtual queue, at the utilization
+                    // where the single-class GE/GE/1 mql equals L_r: the root in
+                    // [0,1) of (Cs-1)x^2 + (Ca+1+2L)x - 2L = 0, written without
+                    // cancellation. A Poisson class leaving an exponential server
+                    // stays Poisson (Cd = 1, Burke).
+                    const T Lr = out.L(j, r);
+                    const T b = out.Ca(j, r) + one + two * Lr;
+                    const T disc = b * b + num_traits<T>::from_int(8) * Lr * (Cseff(j, r) - one);
+                    const T rhohat = T(num_traits<T>::from_int(4) * Lr / T(b + detail::num_sqrt(disc)));
+                    out.Cd(j, r) = two * Lr * (one - rhohat) +
                                    out.Ca(j, r) * (one - two * rhohat);
                 } else {
                     out.Cd(j, r) = rho_j * (one - rho_j) + (one - rho_j) * out.Ca(j, r) +

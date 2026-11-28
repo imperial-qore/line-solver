@@ -21,8 +21,9 @@ function [MomentTable, mom] = getMomentTable(self, order, method)
 % That quantity is reachable because the generating parameter need not scale a
 % whole demand column: scaling L(i,r) alone is Theorem 1 of Akyildiz and Strelen
 % with the class subset T = {r}, and it generates the moments of n(i,r) itself.
-% QLenSkew is available only for closed single-server models, which is the scope
-% of pfqn_sens_mom; it is NaN otherwise.
+% QLenSkew comes from pfqn_sens_mom on closed single-server models and from
+% pfqn_sens_momldmx (load-dependent, mixed or purely open) on every other model
+% the table supports.
 %
 % All of it is exact, not simulated and not approximated, EXCEPT on the
 % momlin branch below. The queue-length moments come from the product-form
@@ -174,15 +175,24 @@ else
     end
 end
 
-% ---- per-class queue-length skewness (closed, single-server only) ---------
-% pfqn_sens_mom with groups = 1:R scales one class at a time, which is the
-% class-subset parameter T = {r} of Akyildiz and Strelen's Theorem 1, so it
-% yields the moments of n(i,r) rather than of the station total.
+% ---- per-class queue-length skewness --------------------------------------
+% Groups = 1:R scale one class at a time, which is the class-subset parameter
+% T = {r} of Akyildiz and Strelen's Theorem 1, so the moments are those of
+% n(i,r) rather than of the station total. Closed single-server models use
+% pfqn_sens_mom; closed multiserver, mixed and purely open models use the
+% load-dependent mixed version pfqn_sens_momldmx.
 QLenSkew = nan(Mq, R);
 mom.qlenmom = [];
 if any(order == 3) && ~isOpen && all(Ssrv == 1)
     mom.qlenmom = pfqn_sens_mom(D, Np, Ztot, ones(1,Mq), 1:R);
     QLenSkew = mom.qlenmom.Skew;
+elseif any(order == 3)
+    if isOpen
+        mom.qlenmom = pfqn_sens_momldmx(lambda, D, N, Ztot, mu, Ssrv, 1:R);
+    else
+        mom.qlenmom = pfqn_sens_momldmx(zeros(1,R), D, Np, Ztot, mu, Ssrv, 1:R);
+    end
+    QLenSkew = reshape(mom.qlenmom.Skew, Mq, R);
 end
 
 % ---- response-time moments (FCFS only) ------------------------------------

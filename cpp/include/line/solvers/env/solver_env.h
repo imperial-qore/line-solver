@@ -72,8 +72,10 @@
  *   refused  `statevec`/`blend` (this class is the mean-field coupling; use
  *            env::solver_env for them), `avg`/`dec` (the closed-form fast/slow
  *            limits of `solveEnvLimit`, ported as env::SolverEnvLimit and
- *            likewise reached through env::solver_env), and the cache
- *            aggregation of `aggregateCacheMeanfield_`.
+ *            likewise reached through env::solver_env). The cache
+ *            aggregation of `aggregateCacheMeanfield_` is not in this class
+ *            but is ported on top of it, in solver_env_meanfield.h
+ *            (`aggregate_cache_meanfield`, over `solver_fld_cacheqn_tran`).
  */
 
 #include <algorithm>
@@ -150,6 +152,12 @@ struct EnvOptions {
      * An open stage needs one; a closed one enumerates its own population.
      */
     double stage_cutoff = -1.0;
+    /**
+     * `options.stiff` of a CTMC stage, read only when `stage_solver` is ctmc.
+     * False integrates each stage transient with the reference's ode23 (RelTol
+     * 1e-3) instead of the stiff integrator, which moves the coupled answer.
+     */
+    bool stage_stiff = true;
     /** `options.timespan(2)` of the inner solver: the transient horizon. */
     double timespan_end = 100.0;
     /**
@@ -246,6 +254,28 @@ inline double env_det_eval(const std::vector<double>& t, const std::vector<doubl
         }
     }
     return metric.back();
+}
+
+/**
+ * Time average of a transient metric over [t.front(), d], d clamped to the grid
+ * as in `env_det_eval`: the REPORTED value of a stage with a deterministic
+ * sojourn, where `env_det_eval` is the exit value the handoff reads.
+ */
+inline double env_det_avg(const std::vector<double>& t, const std::vector<double>& metric,
+                          double d) {
+    if (t.empty()) return 0.0;
+    d = std::max(t.front(), std::min(d, t.back()));
+    if (!(d > t.front())) return metric.front();
+    double s = 0.0;
+    for (std::size_t j = 1; j < t.size() && t[j - 1] < d; ++j) {
+        const double hi = std::min(t[j], d);
+        const double dt = t[j] - t[j - 1];
+        const double mhi = (dt > 0.0 && hi < t[j])
+                               ? metric[j - 1] + (metric[j] - metric[j - 1]) * (hi - t[j - 1]) / dt
+                               : metric[j];
+        s += 0.5 * (hi - t[j - 1]) * (metric[j - 1] + mhi);
+    }
+    return s / (d - t.front());
 }
 
 }  // namespace detail
@@ -804,6 +834,7 @@ private:
     ctmc::CtmcOptions ctmc_stage_options() const {
         ctmc::CtmcOptions co;
         co.cutoff = opt.stage_cutoff;
+        co.stiff = opt.stage_stiff;
         return co;
     }
 
@@ -1017,12 +1048,19 @@ private:
      * own constant is the exit value in both.
      */
     void stage_exit(std::size_t e, bool want_all, Matrix<double>& Qe, Matrix<double>& Ue,
-                    Matrix<double>& Te) {
+                    Matrix<double>& Te, bool report = false) {
         std::vector<double> w;
         double wsum = 0.0;
         if (!tranT[e].empty() && !det_sojourn) {
             w = cdf_weights(e, tranT[e]);
             for (double v : w) wsum += v;
+            if (report && wsum > 0.0) {
+                // finish() REPORTS the time average over the sojourn, not the
+                // exit value post() hands on; see `sojourn_avg_weights`.
+                w = sojourn_avg_weights(e, tranT[e]);
+                wsum = 0.0;
+                for (double v : w) wsum += v;
+            }
         }
         if (tranT[e].empty() || (!det_sojourn && !(wsum > 0.0))) {
             const StageSteady& st = stage_steady(e);
@@ -1037,7 +1075,14 @@ private:
             for (std::size_t r = 0; r < K; ++r) {
                 if (det_sojourn) {
                     // Deterministic sojourn: the exit metrics are the transient
-                    // read at t = d_e.
+                    // read at t = d_e, the reported ones its average over [0,d_e].
+                    if (report) {
+                        Qe(i, r) = detail::env_det_avg(tranT[e], tranQ[e][i][r], dvals[e]);
+                        if (!want_all) continue;
+                        Ue(i, r) = detail::env_det_avg(tranT[e], tranU[e][i][r], dvals[e]);
+                        Te(i, r) = detail::env_det_avg(tranT[e], tranTp[e][i][r], dvals[e]);
+                        continue;
+                    }
                     Qe(i, r) = detail::env_det_eval(tranT[e], tranQ[e][i][r], dvals[e]);
                     if (!want_all) continue;
                     Ue(i, r) = detail::env_det_eval(tranT[e], tranU[e][i][r], dvals[e]);
@@ -1174,7 +1219,7 @@ private:
             // the reason `post()` is: a metric with no trajectory is a constant
             // and not a zero, and here the zeros would be what the run REPORTS.
             // see `stage_steady`
-            stage_exit(e, true, out.QExit[e], out.UExit[e], out.TExit[e]);
+            stage_exit(e, true, out.QExit[e], out.UExit[e], out.TExit[e], true);
         for (std::size_t e = 0; e < E; ++e) {
             const double p = envObj.prob_env[e];
             for (std::size_t i = 0; i < M; ++i)
@@ -1440,6 +1485,28 @@ private:
         const std::vector<double> F = envObj.hold_time_cdf(e, t);
         for (std::size_t j = 1; j < t.size(); ++j) w[j] = F[j] - F[j - 1];
         return w;
+    }
+
+    /**
+     * `sojournAvgWeights_`: trapezoid weights of the survival 1 - F(t) of stage
+     * e's holding time over the grid t. finish() REPORTS each stage by the time
+     * average of its transient over the sojourn, int m(t)(1 - F(t))dt / E[H]
+     * (renewal reward), because prob_env, which blends the stages, is the
+     * fraction of TIME spent in each. The exit value int m dF that post() hands
+     * on equals it only for an exponential holding time: on renv3, whose middle
+     * stage holds for an Erlang(2), reporting the exit values put the Delay
+     * throughput at 2.715 against the Queue's 2.75 in a closed cycle.
+     */
+    std::vector<double> sojourn_avg_weights(std::size_t e, const std::vector<double>& t) const {
+        std::vector<double> W(t.size(), 0.0);
+        if (t.size() < 2) return W;
+        const std::vector<double> F = envObj.hold_time_cdf(e, t);
+        for (std::size_t j = 1; j < t.size(); ++j) {
+            const double h = 0.5 * (t[j] - t[j - 1]);
+            W[j - 1] += h * (1.0 - F[j - 1]);
+            W[j] += h * (1.0 - F[j]);
+        }
+        return W;
     }
 
     /**

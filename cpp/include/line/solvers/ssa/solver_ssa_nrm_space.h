@@ -87,6 +87,7 @@
 #include "line/lang/qn/state_events.h"
 #include "line/solvers/ssa/ssa_types.h"
 #include "line/util/error.h"
+#include "line/util/line_timeout.h"
 #include "line/util/matrix.h"
 
 namespace line {
@@ -746,7 +747,12 @@ std::vector<NrmSpaceState> NrmSpaceEngine<T>::enumerate_space() const {
     out.push_back(init_);
     stack.push_back(0);
 
+    std::size_t expanded = 0;
     while (!stack.empty()) {
+        // Wall-clock budget (options.timeout), every 1024 states: a reachable
+        // set cut short has no valid partial solution, so it raises.
+        if ((++expanded & 1023u) == 0)
+            util::timeout_check("SSA state-space enumeration (raise the budget)");
         const std::size_t si = stack.back();
         stack.pop_back();
         const NrmSpaceState st = out[si];  // by value: `out` grows inside the loop
@@ -816,7 +822,14 @@ SsaNrmSpaceRun<T> NrmSpaceEngine<T>::run() {
     // Warmup discard (`ssa_resolve_warmupfrac`): the first `n_warm` sojourns
     // enter no probability. The path and its clock keep every firing.
     const std::size_t n_warm = ssa_warmup_firings(opt_.warmupfrac, opt_.samples);
+    bool time_stopped = false;
     for (std::size_t n = 0; n < opt_.samples; ++n) {
+        // Wall-clock budget (options.timeout), every 1024 firings: the path so
+        // far is the interim solution, as `solver_ssa_nrm.m` stops it.
+        if (n > 0 && (n & 1023u) == 0 && util::timeout_exceeded()) {
+            time_stopped = true;
+            break;
+        }
         std::size_t kfire = 0;
         double dt = std::numeric_limits<double>::infinity();
         for (std::size_t k = 0; k < nrx_; ++k)
@@ -898,6 +911,12 @@ SsaNrmSpaceRun<T> NrmSpaceEngine<T>::run() {
                 Ak[k] > 0.0 ? (Pk[k] - Tk[k]) / Ak[k] : std::numeric_limits<double>::infinity();
         out.samples = n + 1;
     }
+    // Stopped inside the warmup: every sojourn so far is excluded by
+    // definition, so there is no interim probability to return.
+    if (time_stopped && out.samples <= n_warm)
+        throw NumericError(ErrorKind{"Timeout"},
+                           "solver_ssa_nrm_space: the wall-clock time budget (options.timeout) "
+                           "ran out inside the warmup, before any sample was collected");
 
     double tot = 0.0;
     for (std::size_t s = 0; s < out.pi.size(); ++s) tot += out.pi[s];

@@ -17,6 +17,29 @@ if ~isfield(config,'algorithm')
 end
 RD = {};
 sn = self.getStruct;
+% Order-independent models take their own route: an open OI network has exact
+% per-visit laws (solver_oi_open_cdfrespt, Gardner-Righter for nested
+% collaborative pools); a closed or mixed one has no known response-time law,
+% and the FCFS tagged-job passage below would silently treat its OI stations
+% as something they are not.
+if nc_is_oi_model(sn)
+    if ~all(isinf(sn.njobs))
+        line_error('LINE:unsupported:Analysis', mfilename, ['getCdfRespT has no exact law for a closed or mixed ' ...
+            'network with order-independent stations; use SolverCTMC, SolverSSA or SolverLDES for this model.']);
+    end
+    RD = solver_oi_open_cdfrespt(sn, self.getOptions);
+    self.setDistribResults(RD, toc(T0));
+    return
+end
+% Every other open network takes the open product-form route: exact per-visit
+% laws at FCFS and INF stations, and at single-server PS and LCFS-PR stations
+% that no route feeds back to; anything outside product form is refused by
+% name there. The tagged-job passage below is defined on a closed network.
+if all(isinf(sn.njobs))
+    RD = solver_nc_open_cdfrespt(sn, self.getOptions);
+    self.setDistribResults(RD, toc(T0));
+    return
+end
 [~,D,N,Z,~,S]= sn_get_product_form_params(sn);
 fcfsNodes = find(sn.sched(sn.sched ~= SchedStrategy.INF) == SchedStrategy.FCFS);
 fcfsNodeIds = find(sn.sched == SchedStrategy.FCFS);

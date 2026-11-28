@@ -131,11 +131,19 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         'fld.closing': 'closing',
         'minnormal': 'minnormal',
         'fld.minnormal': 'minnormal',
-        # Public aliases resolved from the model shape: cache models use the
-        # cache/network RMF decomposition; all others use the generic refined
-        # mean-field correction about the min-normal fixed point.
+        # The min-normal hybrid: the Gaussian closure converged first, then the
+        # O(1/N) refined mean-field correction about the mean-field point.
+        'mnrefined': 'mnrefined',
+        'fld.mnrefined': 'mnrefined',
+        # Public alias resolved from the model shape: cache models use the
+        # cache/network RMF decomposition; all others use 'ddpp'.
         'refined': 'refined',
         'fld.refined': 'refined',
+        # Refined mean field of the MATRIX drift (Gast-Van Houdt, O(1/N) about
+        # the first-order fixed point of a closed INF/PS/FCFS network). Not
+        # 'rmf', which names the cache decomposition. methods/ddpp.py.
+        'ddpp': 'ddpp',
+        'fld.ddpp': 'ddpp',
         'tbi': 'tbi',
         'fld.tbi': 'tbi',
         'diffusion': 'diffusion',
@@ -649,11 +657,34 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         try:
             return self._solve_with_method(method_key)
         except FluidNonHyperbolicError as err:
-            if method_key != 'minnormal':
+            # 'ddpp' IS the expansion about a hyperbolic fixed point: a kink or an
+            # unstable point means the correction does not exist, and answering
+            # with another method's numbers under its name would hide that.
+            # MATLAB runAnalyzer rethrows for it the same way.
+            if method_key == 'ddpp':
                 raise
+            # WHATEVER METHOD RAISED IT, as in MATLAB's runAnalyzer: the ladder
+            # used to be entered for 'minnormal' alone, so a model whose default
+            # resolves to 'dae' (or a caller asking for it) was refused where
+            # the reference steps down to first order. The dae rung is skipped
+            # when dae is what just failed, so the same solve is not run twice.
             debug = GlobalConstants.getVerbose() == VerboseLevel.DEBUG
+            # THE FIRST-ORDER RUNG MUST PASS THE GATE THE CALLER WOULD HAVE MET.
+            # 'matrix' and 'closing' have a narrower feature set than the
+            # closure that declined (they model no finite capacity), so the
+            # refusal stands when the gate would refuse them by name.
+            fallback = 'closing' if self._has_dps_scheduling() else 'matrix'
+            fb_ok = True
+            try:
+                verdict = self.supportsModelMethod(fallback)
+                fb_ok = bool(verdict[0]) if isinstance(verdict, tuple) else bool(verdict)
+            except FluidNonHyperbolicError:
+                raise
             from .dae_applicable import fluid_dae_applicable
-            dae_ok, dae_reason = fluid_dae_applicable(self.sn, self.options)
+            if method_key in ('dae', 'fld.dae'):
+                dae_ok, dae_reason = False, 'dae is the method that declined'
+            else:
+                dae_ok, dae_reason = fluid_dae_applicable(self.sn, self.options)
             if dae_ok:
                 try:
                     result = self._solve_with_method('dae')
@@ -668,7 +699,8 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
                               % (dae_err,))
             elif debug:
                 print("SolverFLD: dae not applicable as a fallback (%s)" % (dae_reason,))
-            fallback = 'closing' if self._has_dps_scheduling() else 'matrix'
+            if not fb_ok:
+                raise err
             if debug:
                 print("SolverFLD: moment closure declined at the Lyapunov step (%s); "
                       "falling back to %s" % (err, fallback))
@@ -676,6 +708,20 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             return self._solve_with_method(fallback)
 
     def _solve_with_method(self, method_key):
+        """Solve by METHOD_KEY, under the reference's FCFS non-exponential refit.
+
+        solver_fluid_analyzer.m refits every FCFS station to a Coxian at its
+        declared SCV for the methods whose FCFS drift is the PS drift, a cache
+        model excepted. See fcfs_refit.py.
+        """
+        from .fcfs_refit import (fluid_method_refits_fcfs, fluid_has_fcfs,
+                                 fluid_fcfs_nonexp_refit)
+        if (fluid_method_refits_fcfs(method_key) and not self._has_cache_nodes()
+                and fluid_has_fcfs(self.sn)):
+            return fluid_fcfs_nonexp_refit(self, method_key, self._solve_with_method_raw)
+        return self._solve_with_method_raw(method_key)
+
+    def _solve_with_method_raw(self, method_key):
         """Dispatch to the appropriate solver method and return the result."""
         if method_key == 'matrix':
             return self._solve_matrix()
@@ -683,13 +729,16 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             return self._solve_closing()
         elif method_key == 'minnormal':
             return self._solve_minnormal()
-        elif method_key == 'refined':
+        elif method_key == 'mnrefined':
             requested = self.options.method
-            self.options.method = 'refined'
+            self.options.method = 'mnrefined'
             try:
                 return self._solve_minnormal()
             finally:
                 self.options.method = requested
+        elif method_key == 'ddpp':
+            from .methods.ddpp import DdppSolver
+            return DdppSolver(self.sn, self.options).solve()
         elif method_key == 'tbi':
             return self._solve_tbi()
         elif method_key == 'diffusion':
@@ -959,6 +1008,26 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             _pat_why = sn_patience_refusal(model.getStruct())
             if _pat_why:
                 raise LineUnsupportedError(_pat_why, error_id='LINE:unsupported:Structure')
+        # 'ddpp' refuses by the id that names the blocking feature (OpenClass,
+        # SchedStrategy_FCFS, Analysis, ...), ahead of the generic gate, whose
+        # refusal would carry LINE:unsupported:Structure. MATLAB runAnalyzer
+        # calls fluid_ddpp_admits at the same point.
+        if SolverFLD.canonicalMethod(self.options.method) == 'ddpp':
+            from .ddpp_admits import fluid_ddpp_admits
+            _dd_ok, _dd_why, _dd_id = fluid_ddpp_admits(self.sn, self.options)
+            if _dd_ok:
+                # the gate also asks for a hyperbolic fixed point; raise its own
+                # id here rather than the gate's generic Structure refusal
+                from .methods.ddpp import fluid_ddpp_hyperbolic
+                _dd_ok, _dd_why, _dd_id = fluid_ddpp_hyperbolic(self.sn, self.options)
+            if not _dd_ok:
+                if _dd_id == 'LINE:numerical:FluidNonHyperbolic':
+                    from .methods.minnormal import FluidNonHyperbolicError
+                    raise FluidNonHyperbolicError(_dd_why, error_id=_dd_id)
+                if _dd_id.startswith('LINE:numerical'):
+                    from ...api.io.errors import LineNumericalError
+                    raise LineNumericalError(_dd_why, error_id=_dd_id)
+                raise LineUnsupportedError(_dd_why, error_id=_dd_id)
         if model is not None and hasattr(model, 'get_used_lang_features'):
             self.runAnalyzerChecks(self.options)
 
@@ -1034,6 +1103,10 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             fj_t0 = time.time()
             fj_result = self._run_fork_join_analysis()
             if fj_result is not None:
+                # The overload marker reads the ORIGINAL model's flow balance,
+                # once, on the fixed point's answer, as @SolverFLD/runAnalyzer
+                # applies it after fjFixedPoint. The inner solves skip it.
+                self._mark_overloaded_result()
                 self.runtime = time.time() - fj_t0
                 if self.result is not None:
                     self.result.runtime = self.runtime
@@ -1223,6 +1296,16 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             self.result.method = method_label(
                 self.options.method, self._fallback_method or method_key)
 
+        # An overloaded open station has no steady state: what the integration
+        # holds there is the end of its horizon. An inner solve of the fork-join
+        # fixed point is NOT marked: its open classes are the transform's
+        # auxiliary classes, whose rates are unknowns of that fixed point and may
+        # saturate a branch on an early pass, and an Inf there poisoned the
+        # branch times (fj_ordstat_exp: k > n at iter_max 2..5, BUG-100). The
+        # caller marks the converged answer against the original model instead.
+        if not getattr(self, '_skip_fork_join', False):
+            self._mark_overloaded_result()
+
         self.runtime = time.time() - start_time
 
         # For cache models solved with rmf, update hit/miss probs on model nodes
@@ -1382,7 +1465,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         resolved = self.METHODS.get(method, method)
 
         if resolved in ('rmf', 'refined'):
-            return 'rmf' if self._has_cache_nodes() else 'refined'
+            return 'rmf' if self._has_cache_nodes() else 'ddpp'
 
         # Auto-select rmf for cache models
         if resolved == 'matrix' and self._has_cache_nodes():
@@ -1415,7 +1498,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
                 return 'dae'
             return self._resolve_default_method()[0]
         if resolved in ('rmf', 'refined'):
-            return 'rmf' if self._has_cache_nodes() else 'refined'
+            return 'rmf' if self._has_cache_nodes() else 'ddpp'
         # 'mfq' AND ITS ALIASES RESOLVE TO 'matrix' OFF THE SINGLE-QUEUE SHAPE,
         # which is the documented fallback _solve_mfq takes (it warns and
         # re-enters the matrix method). Stating it here is what lets the pair be
@@ -1492,8 +1575,14 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         if self.result is not None:
             return self.result
 
+        # A typed LINE refusal or numerical failure propagates as itself: its id
+        # and sentence are what the caller matches on, and rewrapping them as
+        # a generic RuntimeError hid, e.g., LINE:numerical:FluidNonHyperbolic.
+        from ...api.io.errors import LineError
         try:
             self.runAnalyzer()
+        except LineError:
+            raise
         except Exception as exc:
             raise RuntimeError("runAnalyzer() must complete before accessing results") from exc
 
@@ -2830,13 +2919,16 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         -------
         list of str
             Valid method identifiers:
+
             - 'default': Maps to 'matrix'
             - 'matrix', 'fld.matrix', 'pnorm', 'fld.pnorm': Matrix method
             - 'softmin', 'fld.softmin': Softmin smoothing variant
             - 'statedep', 'fld.statedep': State-dependent variant
             - 'closing', 'fld.closing': Closing approximation
             - 'minnormal', 'fld.minnormal': Second-order moment closure
-            - 'refined', 'fld.refined': O(1/N) refined mean field (Gast)
+            - 'mnrefined', 'fld.mnrefined': min-normal closure plus the O(1/N)
+              refined mean field (Gast)
+            - 'refined', 'fld.refined': alias of 'ddpp' ('rmf' on a Cache model)
             - 'diffusion', 'fld.diffusion': Diffusion SDE method
             - 'mfq', 'fld.mfq': Markovian fluid queue
             - 'aoi', 'fld.aoi': explicit AoI MFQ solver
@@ -2933,11 +3025,11 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             if not fluid_mfq_admits(self.sn)[0]:
                 m = 'matrix'
         # rmf/refined resolve together off the presence of Cache nodes, so on a cache-free model 'rmf' is gated
-        # as 'refined' and inherits its closed-model restriction below. MATLAB resolves both at the same point.
+        # as 'ddpp' and inherits its model class below. MATLAB resolves both at the same point.
         if m in ('rmf', 'refined') and getattr(self, 'network', None) is not None:
             if self.sn is None:
                 self.sn = self._get_network_struct(self.network)
-            m ='rmf' if self._has_cache_nodes() else 'refined'
+            m ='rmf' if self._has_cache_nodes() else 'ddpp'
         # GPS divides the server by weight among the BACKLOGGED classes, so its
         # share is a function of the backlog INDICATOR. A first-order closure
         # cannot express it at all: with continuous x_k > 0 every class is always
@@ -2956,7 +3048,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         # as an algebraic system: 'dae' IS the min-normal closure, same drift and
         # same rate factors, solved as one system instead of by substitution.
         # MATLAB and C++ have always kept all four.
-        if m not in ('closing', 'minnormal', 'refined', 'dae'):
+        if m not in ('closing', 'minnormal', 'mnrefined', 'dae'):
             feats = set(feats) - {'LoadDependence'}
         # Scheduling disciplines with no branch in the closing drift. A station
         # without a case in _ode_rate_factors keeps rates = x, i.e. it is
@@ -2969,7 +3061,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         # silently where MATLAB, the JAR and C++ refuse. matrix/pnorm build a PS
         # drift for every queueing station, the right aggregate for any
         # work-conserving discipline, so they are unaffected.
-        if m in ('closing', 'statedep', 'softmin', 'tbi', 'minnormal', 'refined', 'dae'):
+        if m in ('closing', 'statedep', 'softmin', 'tbi', 'minnormal', 'mnrefined', 'dae'):
             feats = set(feats) - {'SchedStrategy_SIRO', 'SchedStrategy_LCFS',
                                   'SchedStrategy_LCFSPR'}
         # HOL allocates capacity in PRIORITY order, not in proportion to
@@ -3021,7 +3113,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             # Every one of them is stated for a single open station; the base
             # envelope's closed classes have no meaning there.
             feats = set(feats) - {'ClosedClass', 'SelfLoopingClass'}
-        if m == 'refined':
+        if m == 'mnrefined':
             # CLOSED MODELS ONLY, which the MATLAB runAnalyzer has always
             # enforced by name and the featset never stated: the 1/N correction
             # is solved on orth(D) over the FULL state, so on an open model it
@@ -3034,6 +3126,22 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             # refusal (cpp/tests/test_fluid_moments.cpp).
             feats = set(feats) - {'OpenClass', 'Source', 'Sink',
                                   'RandomSource', 'JobSink'}
+        if m == 'ddpp':
+            # The refined mean field of the matrix drift is stated for a CLOSED
+            # network of INF, PS and FCFS stations with renewal PH service: N is
+            # the total closed population. ddpp_admits.py refuses the rest by
+            # name (FCFS with non-exponential or class-dependent service among
+            # them); these are the features it can never take. GPS, HOL, Petri
+            # features and load dependence are stripped by the rules above.
+            # Mirrors MATLAB SolverFLD.getMethodFeatureSet.
+            feats = set(feats) - {'OpenClass', 'Source', 'Sink', 'RandomSource', 'JobSink',
+                                  'Cache', 'CacheClassSwitcher',
+                                  'ReplacementStrategy_RR', 'ReplacementStrategy_FIFO',
+                                  'ReplacementStrategy_SFIFO',
+                                  'Fork', 'Join', 'Forker', 'Joiner', 'JoinPartial',
+                                  'SchedStrategy_DPS', 'SchedStrategy_SIRO',
+                                  'SchedStrategy_LCFS', 'SchedStrategy_LCFSPR',
+                                  'MAP', 'MMPP2', 'NHPP', 'MAPt', 'PHt', 'Replayer'}
         if m == 'diffusion':
             # The diffusion SDE PROJECTS each class back onto its own fixed
             # population at every step, which is the closed-network constraint
@@ -3137,15 +3245,35 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             model = getattr(self, 'model', None)
             if model is not None and hasattr(model, 'get_struct'):
                 # gated as its resolution, as runAnalyzer asks it: 'rmf' with no
-                # Cache node is 'refined'
+                # Cache node is 'ddpp'
                 fj_method = self.METHODS.get(method, method)
                 if fj_method in ('rmf', 'refined'):
-                    fj_method = 'rmf' if self._has_cache_nodes() else 'refined'
+                    fj_method = 'rmf' if self._has_cache_nodes() else 'ddpp'
                 fok, freason = SolverFLD.forkJoinAdmits(model.get_struct(), method)
                 if fok:
                     fok, freason = SolverFLD.forkJoinAdmits(model.get_struct(), fj_method)
                 if not fok:
                     return False, freason
+        # 'ddpp' states its model class as one static predicate, the one its
+        # solver stops on, so the report and the run cannot disagree. The
+        # fixed point must then be hyperbolic (no server on its kink, Jacobian
+        # stable), which only the numbers decide, so it is asked second. A
+        # Cache-free 'rmf'/'refined' IS 'ddpp' and is gated as it. MATLAB
+        # fluid_method_refusal calls the same two predicates.
+        dd_method = SolverFLD.canonicalMethod(method)
+        if ok and dd_method in ('rmf', 'refined'):
+            dd_method = 'rmf' if self._has_cache_nodes() else 'ddpp'
+        if ok and dd_method == 'ddpp':
+            if self.sn is None and getattr(self, 'network', None) is not None:
+                self.sn = self._get_network_struct(self.network)
+            if self.sn is not None:
+                from .ddpp_admits import fluid_ddpp_admits
+                dok, dreason, _ = fluid_ddpp_admits(self.sn, self.options)
+                if dok:
+                    from .methods.ddpp import fluid_ddpp_hyperbolic
+                    dok, dreason, _ = fluid_ddpp_hyperbolic(self.sn, self.options)
+                if not dok:
+                    return False, dreason
         # 'default' IS ASKED THROUGH ITS RESOLUTION, not as a name of its own:
         # on a capped model it stands for 'dae' (see _resolve_default_method),
         # so gating the literal name would refuse the very run that succeeds.
@@ -3170,7 +3298,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         CLOSED MODEL OR NOT (ModelAdapter.mmt), and the answer is the fixed point
         of solving that mixed model repeatedly. A method refused on a mixed
         network is therefore refused here by name rather than by a failure inside
-        the fixed point: 'softmin' and 'statedep' have no EXT branch, 'refined' is
+        the fixed point: 'softmin' and 'statedep' have no EXT branch, 'mnrefined' is
         closed-only, and on an OPEN model the DAE form has no unknowns for the
         auxiliary classes. This said the transform of a closed model stayed
         closed, and so admitted all three: statedep answered where the reference
@@ -3198,10 +3326,10 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
                 "transform hands the inner solve a mixed network with a Source, and its ODE "
                 "has no branch for one (it refuses open models). Use "
                 "options.method='closing'." % m)
-        if m == 'refined':
+        if m == 'mnrefined':
             return False, (
-                "The refined method has no route through the fork-join fixed point: the MMT "
-                "transform hands the inner solve a mixed network, and refined is a "
+                "The mnrefined method has no route through the fork-join fixed point: the MMT "
+                "transform hands the inner solve a mixed network, and mnrefined is a "
                 "closed-model method. Use options.method='minnormal', the same closure "
                 "without the 1/N term.")
         if m == 'tbi':
@@ -3284,6 +3412,27 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         return True, ''
 
     supports_model_method = supportsModelMethod
+
+    def _mark_overloaded_result(self):
+        """Mark overloaded open station-class entries of self.result as Inf.
+
+        Only a steady-state request is marked; a finite timespan asks for the
+        state at that time. See overload.fluid_mark_overloaded.
+        """
+        res = self.result
+        if res is None:
+            return
+        ts = getattr(self.options, 'timespan', None)
+        steady = ts is None or len(ts) < 2 or not np.isfinite(ts[1])
+        if steady and getattr(res, 'QN', None) is not None and getattr(res, 'TN', None) is not None:
+            from .overload import fluid_mark_overloaded
+            AN_chk = getattr(res, 'AN', None)
+            if AN_chk is None:
+                from line_solver.api.sn.getters import sn_get_arvr_from_tput
+                AN_chk = sn_get_arvr_from_tput(self.sn, res.TN)
+            fluid_mark_overloaded(self.sn, res.QN, getattr(res, 'UN', None),
+                                  getattr(res, 'RN', None), res.TN, AN_chk,
+                                  getattr(res, 'CN', None), getattr(res, 'WN', None))
 
     def _fj_inner_solver(self, nonfjmodel, method=None):
         """Inner solve of the fork-join fixed point, on the fluid analyzer.
@@ -3369,7 +3518,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             'APH', 'Det', 'MAP', 'MMPP2', 'NHPP', 'MAPt', 'PHt',
             # Non-Markovian renewal distributions: converted to acyclic PH by
             # sn_nonmarkov_toph in runAnalyzer, so the fluid ODE can solve them.
-            'Gamma', 'Lognormal', 'Pareto', 'Uniform', 'Weibull',
+            'Gamma', 'Lognormal', 'Pareto', 'Uniform', 'Weibull', 'LogLogistic', 'MassAtOrigin',
             'StatelessClassSwitcher', 'InfiniteServer', 'SharedServer', 'Buffer', 'Dispatcher',
             'Server', 'ServiceTunnel',
             # Stochastic Petri nets: the 'dae' method only, see
@@ -4121,7 +4270,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         if self._is_petri_net() and self.options.method in ('default', 'fld.default'):
             self.options.method = 'closing'
             self.result = None
-        elif _resolved_tran in ('minnormal', 'refined'):
+        elif _resolved_tran in ('minnormal', 'mnrefined'):
             if self.options.method not in ('default', 'fld.default'):
                 from ...api.io.logging import line_warning
                 line_warning('getTranAvg',

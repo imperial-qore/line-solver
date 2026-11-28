@@ -67,7 +67,21 @@ public enum ProcessType implements Serializable {
      * flat, and like MPH it keeps an id of its own so a solver that cannot release batches
      * refuses it by name instead of inheriting MMAPT's support.
      */
-    BMMAPT;
+    BMMAPT,
+    /**
+     * Reliability laws of Trivedi-Bobbio, "Reliability and Availability Engineering"
+     * (2017), Secs. 3.2.7, 3.2.10 and 3.2.11: the log-logistic, a law with an atom at
+     * zero (MassAtOrigin) and a law with an atom at infinity (Defective). The last two
+     * wrap any continuous law; none of the three is Markovian.
+     */
+    LOGLOGISTIC,
+    MASSATORIGIN,
+    DEFECTIVE,
+    /**
+     * Nonstationary non-Poisson arrival process: Lewis-Shedler thinning (dispersion 1)
+     * or SCIATA (dispersion != 1) of a piecewise-linear majorizer. LDES only.
+     */
+    NNPP;
 
     public static ProcessType fromDistribution(Distribution d) {
         return fromText(d.getName());
@@ -254,6 +268,12 @@ public enum ProcessType implements Serializable {
                 return ProcessType.WEIBULL;
             case "Lognormal":
                 return ProcessType.LOGNORMAL;
+            case "LogLogistic":
+                return ProcessType.LOGLOGISTIC;
+            case "MassAtOrigin":
+                return ProcessType.MASSATORIGIN;
+            case "Defective":
+                return ProcessType.DEFECTIVE;
             case "Poisson":
                 return ProcessType.POISSON;
             case "Binomial":
@@ -272,6 +292,8 @@ public enum ProcessType implements Serializable {
                 return ProcessType.ZIPF;
             case "NHPP":
                 return ProcessType.NHPP;
+            case "NNPP":
+                return ProcessType.NNPP;
             case "MAPt":
                 return ProcessType.MAPT;
             case "PHt":
@@ -338,6 +360,12 @@ public enum ProcessType implements Serializable {
                 return "Weibull";
             case LOGNORMAL:
                 return "Lognormal";
+            case LOGLOGISTIC:
+                return "LogLogistic";
+            case MASSATORIGIN:
+                return "MassAtOrigin";
+            case DEFECTIVE:
+                return "Defective";
             case POISSON:
                 return "Poisson";
             case BINOMIAL:

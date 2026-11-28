@@ -19,6 +19,9 @@ public final class Qsys_gigk_approx {
      */
     public static Ret.qsys qsys_gigk_approx(double lambda, double mu, double ca, double cs, int k) {
         double rho = lambda / (mu * k);
+        if (rho >= 1.0) { // saturated: no steady state, the mean response time is unbounded
+            return new Ret.qsys(Double.POSITIVE_INFINITY, 1.0);
+        }
         double alpha;
         if (rho > 0.7) {
             alpha = (Math.pow(rho, (double) k) + rho) / 2;

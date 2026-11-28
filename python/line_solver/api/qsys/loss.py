@@ -277,3 +277,111 @@ __all__ = [
     'qsys_mg1k_loss_mgs',
     'qsys_mxm1',
 ]
+
+
+def qsys_oi_loss(lambda_val, mu: Callable, K=np.inf, Kr=None):
+    """
+    Exact steady state of an order-independent (OI) LOSS queue.
+
+    Poisson arrivals of R classes at rates LAMBDA_VAL, a permutation-invariant
+    total service rate MU(n) of the per-class count vector, at most K jobs in
+    total and at most KR[r] of class r; an arrival that would breach a limit is
+    lost.
+
+    Truncating an OI queue destroys quasi-reversibility but not the product
+    form of the truncated chain: the stationary law is the unrestricted OI law
+    renormalized over the admissible set A = {n : sum(n) <= K, n <= KR}
+    (Berezner, Kriel, Krzesinski 1995, Sec. 6, total limit; Berezner and
+    Krzesinski 1996, per-type limits). With g(n) = Phi(n) prod_r lambda_r^{n_r},
+
+        g(0) = 1,  g(n) = (1/mu(n)) sum_{r: n_r>0} lambda_r g(n - e_r),  n in A,
+
+    and by PASTA the class-r blocking probability is
+    B_r = P(sum(n) = K or n_r = KR[r]). The in-service means use the weight
+    Xi_r of pfqn_oi_insvc on the same set. The queue is exact only IN
+    ISOLATION: a loss OI queue is not quasi-reversible.
+
+    Args:
+        lambda_val: (R,) arrival rates (>= 0).
+        mu: callable mu(n) on the per-class count vector.
+        K: total limit (inf for none).
+        Kr: (R,) per-class limits (inf for none); optional. At least one limit
+            must make A finite for every class with lambda_r > 0.
+
+    Returns:
+        (Q, Usir, B, Xadm, P0): mean class counts, mean class-r jobs in
+        service, class-r blocking probability, admitted throughput
+        lambda_r (1 - B_r), and the empty-station probability.
+
+    References:
+        Berezner, Kriel, Krzesinski (1995). Queueing Systems 19:345-359, Sec. 6.
+        Berezner, Krzesinski (1996). Order independent loss queues. Queueing
+        Systems 23:331-335.
+        Original MATLAB: matlab/src/api/qsys/qsys_oi_loss.m
+    """
+    lam = np.atleast_1d(np.asarray(lambda_val, dtype=float)).ravel()
+    R = lam.size
+    if Kr is None or np.size(Kr) == 0:
+        Kr = np.full(R, np.inf)
+    Kr = np.atleast_1d(np.asarray(Kr, dtype=float)).ravel()
+    K = float(K)
+    if not callable(mu):
+        raise ValueError('qsys_oi_loss: mu must be a callable mu(n) on the per-class count vector.')
+    if np.any(~np.isfinite(lam)) or np.any(lam < 0):
+        raise ValueError('qsys_oi_loss: lambda must be finite and nonnegative.')
+    ext = np.minimum(Kr, K)
+    ext[lam <= 0] = 0
+    if np.any(~np.isfinite(ext)):
+        raise ValueError('qsys_oi_loss: the admissible set is infinite: give a finite total limit K '
+                         'or a finite limit for every class with traffic.')
+    ext = np.round(ext).astype(int)
+    dims = ext + 1
+    ngrid = int(np.prod(dims))
+    strides = np.ones(R, dtype=int)
+    for d in range(1, R):
+        strides[d] = strides[d - 1] * dims[d - 1]
+    lin0 = np.arange(ngrid)
+    counts = np.zeros((ngrid, R), dtype=int)
+    for r in range(R):
+        counts[:, r] = (lin0 // strides[r]) % dims[r]
+    tot = counts.sum(axis=1)
+    adm = tot <= K
+    order = np.argsort(tot, kind='stable')
+    g = np.zeros(ngrid)
+    xi = np.zeros((ngrid, R))
+    muv = np.zeros(ngrid)
+    g[0] = 1.0
+    for kk in range(1, ngrid):
+        k = int(order[kk])
+        if not adm[k]:
+            continue
+        n = counts[k, :]
+        muv[k] = float(mu(n.astype(float)))
+        if not (muv[k] > 0) or not np.isfinite(muv[k]):
+            raise ValueError('qsys_oi_loss: mu(n) must be positive and finite on every admissible '
+                             'nonempty state (got %g at n = %s).' % (muv[k], n.tolist()))
+        pos = np.flatnonzero(n > 0)
+        s = 0.0
+        for r in pos:
+            s += lam[r] * g[k - strides[r]]
+        g[k] = s / muv[k]
+        for j in range(R):
+            t = 0.0
+            for r in pos:
+                t += lam[r] * xi[k - strides[r], j]
+            if n[j] > 0:
+                kj = k - strides[j]
+                if muv[k] - muv[kj] > 1e-12 * max(1.0, muv[k]):
+                    t += lam[j] * g[kj]
+            xi[k, j] = t / muv[k]
+    Gt = float(np.sum(g))
+    p = g / Gt
+    P0 = float(p[0])
+    Q = counts.T.astype(float) @ p
+    Usir = np.sum(xi, axis=0) / Gt
+    B = np.zeros(R)
+    for r in range(R):
+        blocked = adm & ((tot >= K) | (counts[:, r] >= Kr[r]))
+        B[r] = float(np.sum(p[blocked]))
+    Xadm = lam * (1.0 - B)
+    return Q, Usir, B, Xadm, P0

@@ -58,10 +58,12 @@
 #include "line/api/pfqn/pas_swap2order.h"
 #include "line/api/pfqn/pfqn_oi_fnc.h"
 #include "line/api/pfqn/pfqn_oi_insvc.h"
+#include "line/api/pfqn/pfqn_oi_mixed.h"
 #include "line/api/pfqn/pfqn_ncoi.h"
 #include "line/api/pfqn/pfqn_pas_is.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/nc/nc_types.h"
+#include "line/solvers/nc/solver_oi_open.h"
 #include "line/util/error.h"
 
 namespace line {
@@ -287,21 +289,22 @@ bool class_dependent_fcfs_rate(const qn::NetworkStruct<T>& sn, std::size_t i) {
 }  // namespace detail
 
 /**
- * Port of `nc_is_oi_model.m`: a closed network with at least one OI station and
- * nothing but BCMP product-form stations besides.
+ * Port of `nc_is_oi_model.m`: a closed, open or mixed network with at least one
+ * OI station and nothing but BCMP product-form stations besides (plus the Source
+ * of an open or mixed model). Closed models go to the lattice convolution below,
+ * open ones to `solver_oi_open_analyzer` (pfqn_oi_open) and mixed ones to
+ * `solver_nc_oi_mixed` (pfqn_oi_mixed).
  *
  * The OI requirement is what keeps a pure-BCMP network on the ordinary (faster)
- * normalizing-constant path rather than the lattice one.
+ * normalizing-constant paths rather than the lattice one.
  */
 template <class T>
 bool nc_is_oi_model(const qn::NetworkStruct<T>& sn) {
     using qn::SchedStrategy;
-    for (const qn::JobClass& c : sn.classes)
-        if (std::isinf(c.population)) return false;
     bool hasOI = false;
     for (std::size_t i = 0; i < sn.nstations; ++i) {
         const SchedStrategy s = sn.stations[i].sched;
-        if (s == SchedStrategy::INF) continue;
+        if (s == SchedStrategy::INF || sn.stations[i].nodetype == qn::NodeType::Source) continue;
         if (s == SchedStrategy::PAS || s == SchedStrategy::OI) {
             if (!qn::station_swap_graph_is_zero(sn, i + 1)) return false;  // genuine P&S
             hasOI = true;
@@ -339,25 +342,340 @@ bool nc_is_pas_model(const qn::NetworkStruct<T>& sn) {
     return true;
 }
 
+namespace detail {
+
+/** Multinomial delay factor prod_r Z_r^{c_r}/c_r! over the closed lattice, as `oi_delay_table`. */
+template <class T>
+std::vector<T> oi_mixed_delay_table(const std::vector<double>& Z,
+                                    const std::vector<std::size_t>& shp, std::size_t total) {
+    std::vector<T> W(total, num_traits<T>::from_int(0));
+    for (std::size_t k = 0; k < total; ++k) {
+        const std::vector<int> c = oi_sub(k, shp);
+        bool ok = true;
+        double lw = 0.0;
+        for (std::size_t a = 0; a < c.size(); ++a)
+            if (c[a] > 0) {
+                if (!(Z[a] > 0.0)) {
+                    ok = false;
+                    break;
+                }
+                lw += c[a] * std::log(Z[a]) - std::lgamma(c[a] + 1.0);
+            }
+        if (ok) W[k] = num_traits<T>::from_double(std::exp(lw));
+    }
+    return W;
+}
+
+/**
+ * Closed-lattice table of a c-server BCMP queue carrying open load rhoO, as
+ * `oi_bcmp_mixed_table`: the load-dependent factor summed over the open counts
+ * in closed form per open total, the series geometric with ratio
+ * rho_open/c beyond c and summed to machine precision. `stable` is false when
+ * the open load alone saturates the station.
+ */
+template <class T>
+bool oi_mixed_bcmp_table(const std::vector<double>& D, const std::vector<double>& rhoO, double csrv,
+                         const std::vector<std::size_t>& shp, std::size_t total,
+                         const std::vector<std::size_t>& closedIdx, std::size_t K,
+                         std::vector<T>& W, Matrix<T>& H) {
+    W.assign(total, num_traits<T>::from_int(0));
+    H = Matrix<T>(total, K, num_traits<T>::from_int(0));
+    double ro = 0.0;
+    for (double v : rhoO) ro += v;
+    if (!(ro < csrv)) return false;
+    for (std::size_t k = 0; k < total; ++k) {
+        const std::vector<int> c = oi_sub(k, shp);
+        int n = 0;
+        bool ok = true;
+        for (std::size_t a = 0; a < c.size(); ++a) {
+            n += c[a];
+            if (c[a] > 0 && !(D[a] > 0.0)) ok = false;
+        }
+        if (!ok) continue;
+        double logb = std::lgamma(n + 1.0);
+        for (std::size_t a = 0; a < c.size(); ++a)
+            if (c[a] > 0) logb += c[a] * std::log(D[a]) - std::lgamma(c[a] + 1.0);
+        for (int j = 1; j <= n; ++j) logb -= std::log(std::min(static_cast<double>(j), csrv));
+        // series over the open total kk: t_kk = C(n+kk,kk) ro^kk / prod_{j=n+1}^{n+kk} min(j,c)
+        double s0 = 1.0, s1 = 0.0, t = 1.0;
+        int kk = 0;
+        if (ro > 0.0) {
+            while (true) {
+                t = t * (n + kk + 1) / (kk + 1) * ro / std::min(static_cast<double>(n + kk + 1), csrv);
+                ++kk;
+                s0 += t;
+                s1 += kk * t;
+                if (kk > csrv && t < 1e-17 * s0 &&
+                    kk * t < 1e-17 * std::max(s1, std::numeric_limits<double>::min()))
+                    break;
+            }
+        }
+        const double base = std::exp(logb);
+        const double wk = base * s0;
+        W[k] = num_traits<T>::from_double(wk);
+        std::vector<double> hrow(K, 0.0);
+        for (std::size_t a = 0; a < closedIdx.size(); ++a) hrow[closedIdx[a]] = c[a] * wk;
+        if (ro > 0.0)
+            for (std::size_t r = 0; r < K; ++r)
+                if (rhoO[r] > 0.0) hrow[r] += base * s1 * rhoO[r] / ro;
+        for (std::size_t r = 0; r < K; ++r) H(k, r) = num_traits<T>::from_double(hrow[r]);
+    }
+    return true;
+}
+
+}  // namespace detail
+
+/**
+ * Port of `solver_nc_oi_mixed.m`: exact normalizing-constant analysis of a MIXED
+ * (open and closed) network of OI and BCMP product-form stations.
+ *
+ * OI queues are quasi-reversible (Berezner, Kriel, Krzesinski 1995), so the
+ * joint law is a product of station factors f_i(c_i, o_i). Summing each over
+ * its open counts gives a closed-lattice station table W_i(c), and the closed
+ * chains are analyzed by lattice convolution G = conv_i W_i over 0 <= c <= N:
+ *   - OI station: `pfqn_oi_mixed` (open coordinates summed exactly);
+ *   - INF: the multinomial delay factor prod_r Z_r^{c_r}/c_r! (the open classes
+ *     are independent Poisson counts);
+ *   - c-server BCMP queue: the load-dependent factor summed over the open
+ *     counts per open total, a geometric tail beyond c.
+ * Per-class means follow from the mean-weight tables H_i and the complement
+ * G_{-i} = conv_{j != i} W_j: E[n_ir] = sum_c H_ir(c) G_{-i}(N - c) / G(N), for
+ * closed and open classes alike; closed throughputs are G(N - e_r)/G(N), open
+ * ones lambda_s V_is.
+ *
+ * CN, a matrix in the reference (it returns RN), is the per-class vector here
+ * as everywhere in this port: N_r/X_r for a closed class, the visit-weighted
+ * sum of the per-visit response times for an open one.
+ */
+template <class T>
+NcSolution<T> solver_nc_oi_mixed(const qn::NetworkStruct<T>& sn, const NcSolverOptions& opt) {
+    using qn::SchedStrategy;
+    NcSolution<T> out;
+    if constexpr (!num_traits<T>::has_transcendental) {
+        (void)sn;
+        (void)opt;
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
+            "solver_nc_oi_mixed: the delay and BCMP station tables are formed as exp(lgamma(...)), "
+            "lG as log(G) and an unstable station reports Inf; this backend has no transcendental "
+            "arithmetic");
+    } else {
+        const std::string why = nc_oi_refusal(sn, "oi");
+        if (!why.empty()) throw UnsupportedError(ErrorKind{"Structure"}, why);
+        const T zero = num_traits<T>::from_int(0);
+        const std::size_t M = sn.nstations, K = sn.nclasses;
+        std::vector<bool> isOpen(K, false);
+        std::vector<double> Nfull(K, 0.0);
+        std::vector<std::size_t> closedIdx;
+        std::vector<int> Nc;
+        for (std::size_t r = 0; r < K; ++r) {
+            Nfull[r] = sn.classes[r].population;
+            isOpen[r] = std::isinf(Nfull[r]);
+            if (!isOpen[r]) {
+                closedIdx.push_back(r);
+                Nc.push_back(static_cast<int>(std::llround(Nfull[r])));
+            }
+        }
+        std::vector<std::size_t> shp, stride;
+        std::size_t ncl = 0;
+        detail::oi_lattice(Nc, shp, stride, ncl);
+        std::vector<T> unit(ncl, zero);
+        unit[0] = num_traits<T>::from_int(1);
+
+        // ---- visits normalized to each class's reference station; open lambda
+        const Matrix<T> V = detail::oi_visits(sn);
+        std::vector<T> lam(K, zero);
+        for (std::size_t r = 0; r < K; ++r)
+            if (isOpen[r]) {
+                const std::size_t ref = sn.classes[r].refstat;
+                const double l = num_traits<T>::to_double(sn.rates(ref - 1, r));
+                if (std::isfinite(l) && l > 0.0) lam[r] = sn.rates(ref - 1, r);
+            }
+        Matrix<T> ST(M, K, zero);
+        for (std::size_t i = 0; i < M; ++i)
+            for (std::size_t r = 0; r < K; ++r) {
+                const double rate = num_traits<T>::to_double(sn.rates(i, r));
+                if (std::isfinite(rate) && rate > 0.0)
+                    ST(i, r) = T(num_traits<T>::from_int(1) / sn.rates(i, r));
+            }
+
+        // ---- station tables over the closed lattice ------------------------
+        std::vector<std::vector<T>> Wt(M);
+        std::vector<Matrix<T>> Ht(M), St(M);
+        std::vector<int> kind(M, 0);  // 0 source, 1 INF, 2 OI, 3 BCMP queue
+        std::vector<bool> unstableAt(M, false);
+        bool anyUnstable = false, trunc = false;
+        pfqn::OiMixedOptions kopt;
+        kopt.tol = opt.tol;
+        for (std::size_t i = 0; i < M; ++i) {
+            const qn::Station<T>& st = sn.stations[i];
+            if (st.nodetype == qn::NodeType::Source) {
+                kind[i] = 0;
+                Wt[i] = unit;
+            } else if (st.sched == SchedStrategy::INF) {
+                kind[i] = 1;
+                std::vector<double> Z(closedIdx.size(), 0.0);
+                for (std::size_t a = 0; a < closedIdx.size(); ++a)
+                    Z[a] = num_traits<T>::to_double(T(V(i, closedIdx[a]) * ST(i, closedIdx[a])));
+                Wt[i] = detail::oi_mixed_delay_table<T>(Z, shp, ncl);
+            } else if (st.sched == SchedStrategy::OI || st.sched == SchedStrategy::PAS) {
+                kind[i] = 2;
+                std::vector<T> w(K, zero);
+                for (std::size_t r = 0; r < K; ++r)
+                    w[r] = isOpen[r] ? T(lam[r] * V(i, r)) : V(i, r);
+                const pfqn::OiMixedResult<T> mr =
+                    pfqn::pfqn_oi_mixed<T>(w, Nfull, detail::oi_open_rate(st), kopt);
+                if (mr.method == "oi.trunc") trunc = true;
+                if (!mr.stable) {
+                    anyUnstable = true;
+                    unstableAt[i] = true;
+                    Wt[i] = unit;
+                } else {
+                    Wt[i] = mr.W;
+                    Ht[i] = mr.H;
+                    St[i] = mr.S;
+                }
+            } else {
+                kind[i] = 3;
+                double csrv = st.nservers;
+                if (!std::isfinite(csrv) || csrv <= 0.0) csrv = 1.0;
+                std::vector<double> D(closedIdx.size(), 0.0), rhoO(K, 0.0);
+                for (std::size_t a = 0; a < closedIdx.size(); ++a)
+                    D[a] = num_traits<T>::to_double(T(V(i, closedIdx[a]) * ST(i, closedIdx[a])));
+                for (std::size_t r = 0; r < K; ++r)
+                    if (isOpen[r])
+                        rhoO[r] = num_traits<T>::to_double(T(lam[r] * V(i, r) * ST(i, r)));
+                std::vector<T> Wi;
+                Matrix<T> Hi;
+                if (!detail::oi_mixed_bcmp_table<T>(D, rhoO, csrv, shp, ncl, closedIdx, K, Wi, Hi)) {
+                    anyUnstable = true;
+                    unstableAt[i] = true;
+                    Wt[i] = unit;
+                } else {
+                    Wt[i] = Wi;
+                    Ht[i] = Hi;
+                }
+            }
+        }
+
+        // ---- network normalizing constant and closed throughputs ----------
+        std::vector<T> Gfull = unit;
+        for (std::size_t i = 0; i < M; ++i) Gfull = detail::oi_conv(Gfull, Wt[i], shp, stride, ncl);
+        const T G = Gfull[ncl - 1];
+        std::vector<T> X(K, zero);
+        for (std::size_t r = 0; r < K; ++r)
+            if (isOpen[r]) X[r] = lam[r];
+        for (std::size_t a = 0; a < closedIdx.size(); ++a)
+            if (Nc[a] > 0) X[closedIdx[a]] = T(Gfull[ncl - 1 - stride[a]] / G);
+
+        // ---- per-station means via the complement convolution -------------
+        Matrix<T> Q(M, K, zero), U(M, K, zero), Tp(M, K, zero), R(M, K, zero);
+        for (std::size_t i = 0; i < M; ++i)
+            for (std::size_t r = 0; r < K; ++r) Tp(i, r) = T(V(i, r) * X[r]);
+        const T inf = num_traits<T>::from_double(std::numeric_limits<double>::infinity());
+        for (std::size_t i = 0; i < M; ++i) {
+            if (kind[i] == 0) continue;
+            if (unstableAt[i]) {
+                std::vector<double> load(K, 0.0);
+                double s = 0.0;
+                for (std::size_t r = 0; r < K; ++r) {
+                    load[r] = num_traits<T>::to_double(T(Tp(i, r) * ST(i, r)));
+                    s += load[r];
+                    if (isOpen[r] && Tp(i, r) > zero) Q(i, r) = inf;
+                }
+                if (s > 0.0)
+                    for (std::size_t r = 0; r < K; ++r) U(i, r) = num_traits<T>::from_double(load[r] / s);
+                continue;
+            }
+            if (kind[i] == 1) {
+                for (std::size_t r = 0; r < K; ++r) {
+                    Q(i, r) = T(Tp(i, r) * ST(i, r));
+                    U(i, r) = Q(i, r);
+                }
+                continue;
+            }
+            std::vector<T> Gm = unit;
+            for (std::size_t j = 0; j < M; ++j)
+                if (j != i) Gm = detail::oi_conv(Gm, Wt[j], shp, stride, ncl);
+            double csrv = sn.stations[i].nservers;
+            if (!std::isfinite(csrv) || csrv <= 0.0) csrv = 1.0;
+            const T cs = num_traits<T>::from_double(csrv);
+            for (std::size_t r = 0; r < K; ++r) {
+                T qa = zero, ua = zero;
+                for (std::size_t k = 0; k < ncl; ++k) {
+                    const T& gf = Gm[ncl - 1 - k];  // G_{-i}(N - c)
+                    qa += T(Ht[i](k, r) * gf);
+                    if (kind[i] == 2) ua += T(St[i](k, r) * gf);
+                }
+                Q(i, r) = T(qa / G);
+                U(i, r) = kind[i] == 2 ? T(ua / G / cs) : T(Tp(i, r) * ST(i, r) / cs);
+            }
+        }
+        for (std::size_t i = 0; i < M; ++i)
+            for (std::size_t r = 0; r < K; ++r)
+                if (Tp(i, r) > zero) R(i, r) = T(Q(i, r) / Tp(i, r));
+
+        std::vector<T> C(K, zero);
+        for (std::size_t r = 0; r < K; ++r) {
+            if (isOpen[r]) {
+                for (std::size_t i = 0; i < M; ++i)
+                    if (sn.stations[i].nodetype != qn::NodeType::Source && V(i, r) > zero)
+                        C[r] += T(R(i, r) * V(i, r));
+            } else if (X[r] > zero) {
+                C[r] = T(num_traits<T>::from_double(Nfull[r]) / X[r]);
+            }
+        }
+        out.sol.Q = Q;
+        out.sol.U = U;
+        out.sol.R = R;
+        out.sol.Tp = Tp;
+        out.sol.X = X;
+        out.sol.C = C;
+        out.sol.iter = 1;
+        out.sol.lG = anyUnstable ? std::numeric_limits<double>::infinity()
+                                 : num_traits<T>::log_as_double(G);
+        out.sol.method = trunc ? "oi.trunc" : "oi";
+        out.actualmethod = out.sol.method;
+        return out;
+    }
+}
+
 /**
  * Port of `solver_nc_oi_analyzer.m`.
  *
  * @param sn  the refreshed struct
- * @param opt solver controls; unused, the analyzer is exact and has no tuning
+ * @param opt solver controls; `tol` is the 'oi.trunc' tolerance of the open and
+ *            mixed routes, the closed convolution is exact and reads nothing
  */
 template <class T>
 NcSolution<T> solver_nc_oi_analyzer(const qn::NetworkStruct<T>& sn, const NcSolverOptions& opt) {
     using qn::SchedStrategy;
-    (void)opt;
     NcSolution<T> out;
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)sn;
+        (void)opt;
         throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_nc_oi_analyzer: the BCMP weight table is formed as exp(lgamma(...)) and lG as "
             "log(G); this backend has no transcendental arithmetic");
     } else {
         const T zero = num_traits<T>::from_int(0);
         const std::size_t M = sn.nstations, K = sn.nclasses;
+
+        // Open and mixed networks have routes of their own (solver_nc_oi_analyzer.m):
+        // an open network decomposes station by station (shared with SolverMVA),
+        // a mixed one sums the open classes out into closed-lattice tables.
+        {
+            bool anyOpen = false, allOpen = true;
+            for (const qn::JobClass& c : sn.classes) {
+                if (std::isinf(c.population)) anyOpen = true;
+                else allOpen = false;
+            }
+            if (anyOpen && allOpen) {
+                out.sol = solver_oi_open_analyzer(sn, opt.tol);
+                out.actualmethod = out.sol.method;
+                return out;
+            }
+            if (anyOpen) return solver_nc_oi_mixed(sn, opt);
+        }
 
         // The OI rank rates are indexed by RAW class, so a chain that merges
         // several classes has no rate to evaluate.

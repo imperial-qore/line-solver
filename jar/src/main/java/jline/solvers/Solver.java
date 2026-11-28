@@ -716,6 +716,45 @@ public abstract class Solver {
     }
 
     /**
+     * Arms this solve's wall-clock budget ({@code options.timeout}) on the
+     * per-thread deadline stack of {@link jline.util.LineTimeout}. A solve
+     * nested in an armed one draws on the enclosing budget instead of
+     * restarting it. Close the returned scope (try-with-resources) when the
+     * solve ends, then call {@link #flagTimeout(jline.util.LineTimeout.Scope)}.
+     *
+     * @return the scope to close at the end of the solve
+     */
+    protected jline.util.LineTimeout.Scope armTimeout() {
+        double budget = (this.options != null) ? this.options.timeout : Double.POSITIVE_INFINITY;
+        return jline.util.LineTimeout.arm(budget);
+    }
+
+    /**
+     * Closing check of the wall-clock budget (port of MATLAB flagTimeout.m):
+     * sets {@code result.timedOut} from the TRIPPED LATCH of the scope, which
+     * also resets a flag left over from an earlier run, and warns once when a
+     * checkpoint of this solve (or of one nested in it) stopped it early. The
+     * decision never reads the elapsed time: a run that completed its loop and
+     * then overran the budget while post-processing is a complete result.
+     *
+     * @param scope the scope returned by {@link #armTimeout()}
+     * @return true when the solve stopped early on the budget
+     */
+    protected boolean flagTimeout(jline.util.LineTimeout.Scope scope) {
+        boolean tripped = scope != null && scope.tripped();
+        if (this.result != null) {
+            this.result.timedOut = tripped;
+        }
+        if (tripped) {
+            jline.io.InputOutput.line_warning(mfilename(new Object() {
+            }), "%s stopped early on the wall-clock time budget (options.timeout=%gs); "
+                    + "the returned metrics are the interim solution.", this.getName(),
+                    this.options != null ? this.options.timeout : Double.POSITIVE_INFINITY);
+        }
+        return tripped;
+    }
+
+    /**
      * Performs validation checks before running the analyzer.
      * Verifies model compatibility and method validity.
      *

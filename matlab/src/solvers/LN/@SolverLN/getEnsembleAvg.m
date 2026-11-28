@@ -281,6 +281,24 @@ for hidx = 1:self.lqn.nhosts
     end
 end
 
+% Routing layers solve an AND-fork host once and the called task again in its
+% task layer. The task-layer rate closes the caller's cycle; retain it for
+% the task, entries, and fork branches instead of the independent host-layer
+% class rate.
+for tidx = (self.lqn.tshift+1):(self.lqn.tshift+self.lqn.ntasks)
+    acts = self.lqn.actsof{tidx};
+    if isempty(acts) || ~any(self.lqn.actposttype(acts) == ActivityPrecedenceType.POST_AND)
+        continue
+    end
+    if isnan(TN(tidx)) || tidx > numel(self.tput) || ~isfinite(self.tput(tidx)) || ...
+            self.tput(tidx) <= 0 || TN(tidx) <= 0
+        continue
+    end
+    flowScale = self.tput(tidx) / TN(tidx);
+    scaleIdx = [tidx, self.lqn.entriesof{tidx}, acts];
+    TN(scaleIdx) = flowScale * TN(scaleIdx);
+end
+
 for e=1:self.lqn.nentries
     eidx = self.lqn.eshift + e;
     tidx = self.lqn.parent(eidx);

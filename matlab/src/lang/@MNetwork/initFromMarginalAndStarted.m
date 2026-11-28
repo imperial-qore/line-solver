@@ -36,6 +36,10 @@ for ind=1:self.getNumberOfNodes
     if self.nodes{ind}.isStateful
         ist = sn.nodeToStation(ind);
         state_i = State.fromMarginalAndStarted(sn,ind,n(ist,:),s(ist,:));
+        if sn.isstation(ind) && sn.sched(ist) == SchedStrategy.RR
+            % Round robin: the jobs started here begin a fresh quantum.
+            state_i = State.rrSpace(sn, ind, state_i, true);
+        end
         if size(state_i,1)==1
             self.nodes{ind}.setStateSpace(state_i);
             self.nodes{ind}.setStatePrior(1);

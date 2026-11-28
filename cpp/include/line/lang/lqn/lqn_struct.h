@@ -11,11 +11,10 @@
  * LayeredNetworkStruct, the flattened description of a layered queueing network.
  *
  * Port of matlab/src/lang/layered/LayeredNetworkStruct.m and of the fields that
- * matlab/src/lang/layered/@@LayeredNetwork/getStruct.m populates. Only the
- * fields SolverLN and SolverMVA read are carried; the process-descriptor
- * families (hostdem_proc, itemproc, setuptime, delayofftime) exist in MATLAB to
- * serve solvers this port does not have and are omitted rather than filled with
- * placeholders.
+ * matlab/src/lang/layered/@@LayeredNetwork/getStruct.m populates. The
+ * process-descriptor families are carried too: `itemproc` (cache popularity
+ * pmf), `setuptime`, `delayofftime` and `hostdem` (host demand per activity)
+ * are declared below as Distrib / pmf vectors.
  *
  * INDEXING. Element indices are 1-based and live in one flat space shared by
  * the four element kinds, exactly as in MATLAB:

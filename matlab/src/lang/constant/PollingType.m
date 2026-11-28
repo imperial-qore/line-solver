@@ -9,6 +9,7 @@ classdef (Sealed) PollingType
         EXHAUSTIVE = 1;
         KLIMITED = 2;
         DECREMENTING = 3;
+        GLIMITED = 4;
     end
     
     methods (Static)        
@@ -23,6 +24,8 @@ classdef (Sealed) PollingType
                     text = 'K-Limited';
                 case PollingType.DECREMENTING
                     text = 'Decrementing';
+                case PollingType.GLIMITED
+                    text = 'G-Limited';
             end
         end
 
@@ -45,6 +48,8 @@ classdef (Sealed) PollingType
                     name = 'KLIMITED';
                 case PollingType.DECREMENTING
                     name = 'DECREMENTING';
+                case PollingType.GLIMITED
+                    name = 'GLIMITED';
                 otherwise
                     line_error(mfilename, sprintf('Unable to return a PollingType name for value: %d.\n', PollingType.toId(type)));
             end
@@ -61,6 +66,8 @@ classdef (Sealed) PollingType
                     id = PollingType.KLIMITED;
                 case 'DECREMENTING'
                     id = PollingType.DECREMENTING;
+                case 'GLIMITED'
+                    id = PollingType.GLIMITED;
                 otherwise
                     line_error(mfilename, sprintf('Unable to return a PollingType for name: %s.\n', name));
             end

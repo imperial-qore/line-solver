@@ -357,7 +357,8 @@ def fj_char_max_discrete(K: int, dist_type: str, param: float) -> Tuple[float, i
         p = param
         if not 0 < p < 1:
             raise ValueError(f"The geometric parameter must lie in (0,1). Got p={p}.")
-        mK = max(0, int(math.ceil(-math.log(K) / math.log(p) - 1e-12)))
+        # Smallest integer m with P(X > m) = p^(m+1) <= 1/K
+        mK = max(0, int(math.ceil(-math.log(K) / math.log(p) - 1e-12)) - 1)
         MK = mK + K * p ** (mK + 1) / (1 - p)
         # Exact maximum by inclusion-exclusion on the geometric tail
         exact = 0.0

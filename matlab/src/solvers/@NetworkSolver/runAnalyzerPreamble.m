@@ -1,7 +1,7 @@
-function [handled, options, runtime] = runAnalyzerPreamble(self, options, tag)
-% [HANDLED, OPTIONS, RUNTIME] = RUNANALYZERPREAMBLE(OPTIONS, TAG)
+function [handled, options, runtime, timeoutGuard] = runAnalyzerPreamble(self, options, tag)
+% [HANDLED, OPTIONS, RUNTIME, TIMEOUTGUARD] = RUNANALYZERPREAMBLE(OPTIONS, TAG)
 %
-% Common opening of every runAnalyzer: stamp the wall-clock budget marker,
+% Common opening of every runAnalyzer: arm the wall-clock budget,
 % delegate to an early-dispatched LineBackend (python, cpp) and seed the RNG.
 %
 % The library attribution is NOT printed here: it is pull-based, like Sage's
@@ -13,6 +13,11 @@ function [handled, options, runtime] = runAnalyzerPreamble(self, options, tag)
 % HANDLED is true when the call was served by a delegated backend, in which
 % case the results are already set and the caller must return RUNTIME
 % immediately. TAG is the short solver name used in the debug line (e.g. 'MVA').
+%
+% TIMEOUTGUARD disarms the options.timeout budget when it is cleared, so the
+% caller MUST keep it in a local variable for the whole solve. The budget is
+% armed on the session deadline stack (lineTimeoutArm), so a solver nested in
+% another one draws on the outer budget instead of restarting it.
 %
 % Every solver carried its own copy of this block: six copies of the
 % lang='python' guard and seven of the attribution print. The RNG seed
@@ -31,10 +36,8 @@ if nargin < 3 || isempty(tag)
     tag = class(self);
 end
 
-% Wall-clock time-budget launch marker (see options.timeout / lineTimeoutExceeded)
-if ~isfield(options,'timeout_tic') || isempty(options.timeout_tic)
-    options.timeout_tic = tic;
-end
+% Wall-clock time budget (see options.timeout / lineTimeoutArm)
+timeoutGuard = lineTimeoutArm(options);
 
 % Delegation to another engine goes through the LineBackend interface. Only the
 % backends that apply their own gates are served here (python, cpp); java is
@@ -44,7 +47,7 @@ backend = LineBackend.forLang(options.lang);
 if ~isempty(backend) && backend.dispatchEarly
     line_debug(options, '%s: using lang=%s, delegating through %s', tag, options.lang, class(backend));
     Solver.resetRandomGeneratorSeed(options.seed);
-    res = backend.getAvg(self, options);
+    res = backend.getAvg(self, LineBackend.budgetOptions(options));
     LineBackend.store(self, res);
     runtime = res.runtime;
     handled = true;

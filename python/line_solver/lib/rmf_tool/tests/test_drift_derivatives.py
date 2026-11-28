@@ -5,7 +5,7 @@ import pickle
 import sys
 sys.path.append('..')
 sys.path.append('.')
-import src.rmf_tool as rmf
+import src.rmftool as rmf
 import numpy as np
 
 import os

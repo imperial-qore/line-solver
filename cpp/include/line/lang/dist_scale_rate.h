@@ -58,6 +58,10 @@ Distrib<T> dist_scale_rate(const Distrib<T>& d, const T& factor) {
             "dist_scale_rate: a MAPt / PHt / NHPP / MMAPt / MPHt / BMMAPt schedule carries a "
             "second time scale in its breakpoints, which scaling the rates alone would leave "
             "inconsistent");
+    if (d.type == ProcessType::NNPP)
+        throw UnsupportedError(ErrorKind{"NNPP"},
+            "dist_scale_rate: an NNPP carries a second time scale in its horizon, which scaling "
+            "the rates alone would leave inconsistent");
     if (d.disabled) return d;
 
     switch (d.type) {
@@ -120,6 +124,13 @@ Distrib<T> dist_scale_rate(const Distrib<T>& d, const T& factor) {
             return Distrib<T>::pareto(d.params[0], T(d.params[1] / factor));
         case ProcessType::WEIBULL:
             return Distrib<T>::weibull(T(d.params[0] / factor), d.params[1]);
+        case ProcessType::LOGLOGISTIC:
+            // LogLogistic(shape, scale), params {alpha = scale, beta = shape}.
+            return Distrib<T>::loglogistic(d.params[1], T(d.params[0] / factor));
+        case ProcessType::MASSATORIGIN:
+            return Distrib<T>::mass_at_origin(dist_scale_rate(*d.inner, factor), d.params[0]);
+        case ProcessType::DEFECTIVE:
+            return Distrib<T>::defective(dist_scale_rate(*d.inner, factor), d.params[0]);
         case ProcessType::LOGNORMAL: {
             if constexpr (!num_traits<T>::has_transcendental) {
                 throw UnsupportedError(ErrorKind{"Arithmetic"},

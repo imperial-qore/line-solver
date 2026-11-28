@@ -55,6 +55,66 @@ result.Avg.SysTard = zeros(1, sn.nclasses);
 result.Avg.Weight = NaN(totalRows, sn.nclasses);
 result.Avg.MemOcc = NaN(totalRows, sn.nclasses);
 
+% RECURRENCE TEST FOR CLOSED CLASSES. JMT may stop a measure of a closed class
+% before it has analyzed more samples than the class's CHAIN holds jobs; such a
+% measure estimates nothing. chainPop(r) is that chain population (it used to
+% be read as sn.njobs of the class alone, through a class index mistaken for a
+% chain index). What an unmeasured cell holds depends on WHY it is unmeasured:
+% a class with zero visits in its chain is structurally transient, so its
+% steady-state value is exactly 0; any other class (e.g. a low-priority class
+% starved behind higher ones, prio_hol_closed) is recurrent and merely
+% unconverged, so it is NaN, not a fabricated 0 (fixed 2026-11-14).
+chainPop = Inf(1, sn.nclasses);
+unmeasuredValue = NaN(1, sn.nclasses);
+for c = 1:sn.nchains
+    inchain = find(sn.chains(c,:));
+    njc = sn.njobs(inchain);
+    chainPop(inchain) = sum(njc(isfinite(njc)));
+    unmeasuredValue(inchain(sum(sn.visits{c}(:,inchain),1) == 0)) = 0;
+end
+% The same split PER CELL, for a station measure: a class with zero visits AT
+% THIS STATION is structurally absent there, so its steady-state value is
+% exactly 0 even when the class circulates elsewhere (closed Class2 at the
+% Source of test_OQN_1, the off-route cells of test_CQN_JMT_5_sparse_*). Only a
+% class that visits the station and went unconverged is NaN (2026-11-16). The
+% class-level unmeasuredValue stays for System Tardiness, which has no station.
+unmeasuredCell = repmat(unmeasuredValue, sn.nstations, 1);
+for c = 1:sn.nchains
+    inchain = find(sn.chains(c,:));
+    for r = inchain
+        unmeasuredCell(sn.visits{c}(:,r) == 0, r) = 0;
+    end
+end
+% A cell no JMT measure ever SAMPLED (analyzed + discarded = 0 in every measure
+% reported for that station and class) never held a job of that class during
+% the run, so it is 0 too. sn.visits cannot see this under REDUCIBLE routing:
+% test_CQN_Reduc_2 alternates Class1@Delay -> Class2@Queue1 -> Class1@Delay,
+% visits read 0.5 in all four cells, yet from the initial state Class2 never
+% reaches the Delay nor Class1 the queue. A starved class that is PRESENT
+% (prio_hol_closed's HOLQueue Class2, whose QLen took 36-190 samples) keeps NaN.
+cellSampled = false(sn.nstations, sn.nclasses);
+for m = 1:length(result.metric)
+    metric = result.metric{m};
+    if ~isfield(metric, 'station') || ~isfield(metric, 'class') || ~isfield(metric, 'analyzedSamples')
+        continue % region, fork-join and system measures name no station-class cell
+    end
+    nd = find(strcmp(sn.nodenames, metric.station), 1);
+    r = find(strcmp(sn.classnames, metric.class), 1);
+    if isempty(nd) || isempty(r) || isnan(sn.nodeToStation(nd))
+        continue
+    end
+    nsamp = metric.analyzedSamples;
+    if isfield(metric, 'discardedSamples')
+        nsamp = nsamp + metric.discardedSamples;
+    end
+    cellSampled(sn.nodeToStation(nd), r) = cellSampled(sn.nodeToStation(nd), r) || nsamp > 0;
+end
+unmeasuredCell(~cellSampled) = 0;
+% Cells left NaN by that rule, so that getAvg keeps them NaN: its filterMetric
+% zeroes every NaN as a disabled handle, which turned prio_hol_closed's HOLQueue
+% Class2 Util/RespT/Tput back into the fabricated 0 (Python's `unmeasured` mask).
+result.Avg.Unmeasured = false(sn.nstations, sn.nclasses);
+
 % Set FCR U and A to NaN (JMT doesn't provide these for regions)
 if sn.nregions > 0
     fcrRowStart = sn.nstations + 1;
@@ -155,15 +215,14 @@ for m=1:length(result.metric)
                     result.Avg.QCI(i,r) = ciHalfWidth;
                 end
             else % 'closed'
-                N = sn.njobs;
-                chainIdx = find(sn.classnames == metric.class);
-                if metric.analyzedSamples > sum(sn.njobs(chainIdx))  % for a class to be considered recurrent we ask more samples than jobs in the corresponding closed chain
+                if metric.analyzedSamples > chainPop(r)  % recurrence test, see chainPop above
                     result.Avg.Q(i,r) = metric.meanValue;
                     if confintEnabled
                         result.Avg.QCI(i,r) = ciHalfWidth;
                     end
                 else
-                    result.Avg.Q(i,r) = 0;
+                    result.Avg.Q(i,r) = unmeasuredCell(i,r);
+                    result.Avg.Unmeasured(i,r) = result.Avg.Unmeasured(i,r) || isnan(unmeasuredCell(i,r));
                 end
             end
         case MetricType.toText(MetricType.Util)
@@ -175,15 +234,14 @@ for m=1:length(result.metric)
                     result.Avg.UCI(i,r) = ciHalfWidth;
                 end
             else % 'closed'
-                N = sn.njobs;
-                chainIdx = find(sn.classnames == metric.class);
-                if metric.analyzedSamples > sum(sn.njobs(chainIdx))  % for a class to be considered recurrent we ask more samples than jobs in the corresponding closed chain
+                if metric.analyzedSamples > chainPop(r)  % recurrence test, see chainPop above
                     result.Avg.U(i,r) = metric.meanValue;
                     if confintEnabled
                         result.Avg.UCI(i,r) = ciHalfWidth;
                     end
                 else
-                    result.Avg.U(i,r) = 0;
+                    result.Avg.U(i,r) = unmeasuredCell(i,r);
+                    result.Avg.Unmeasured(i,r) = result.Avg.Unmeasured(i,r) || isnan(unmeasuredCell(i,r));
                 end
             end
         case MetricType.toText(MetricType.RespT)
@@ -195,15 +253,14 @@ for m=1:length(result.metric)
                     result.Avg.RCI(i,r) = ciHalfWidth;
                 end
             else % 'closed'
-                N = sn.njobs;
-                chainIdx = find(sn.classnames == metric.class);
-                if metric.analyzedSamples > sum(sn.njobs(chainIdx))  % for a class to be considered recurrent we ask more samples than jobs in the corresponding closed chain
+                if metric.analyzedSamples > chainPop(r)  % recurrence test, see chainPop above
                     result.Avg.R(i,r) = metric.meanValue;
                     if confintEnabled
                         result.Avg.RCI(i,r) = ciHalfWidth;
                     end
                 else
-                    result.Avg.R(i,r) = 0;
+                    result.Avg.R(i,r) = unmeasuredCell(i,r);
+                    result.Avg.Unmeasured(i,r) = result.Avg.Unmeasured(i,r) || isnan(unmeasuredCell(i,r));
                 end
             end
         case MetricType.toText(MetricType.ResidT)
@@ -233,15 +290,14 @@ for m=1:length(result.metric)
                     result.Avg.ACI(i,r) = ciHalfWidth;
                 end
             else % 'closed'
-                N = sn.njobs;
-                chainIdx = find(sn.classnames == metric.class);
-                if metric.analyzedSamples > sum(sn.njobs(chainIdx))  % for a class to be considered recurrent we ask more samples than jobs in the corresponding closed chain
+                if metric.analyzedSamples > chainPop(r)  % recurrence test, see chainPop above
                     result.Avg.A(i,r) = metric.meanValue;
                     if confintEnabled
                         result.Avg.ACI(i,r) = ciHalfWidth;
                     end
                 else
-                    result.Avg.A(i,r) = 0;
+                    result.Avg.A(i,r) = unmeasuredCell(i,r);
+                    result.Avg.Unmeasured(i,r) = result.Avg.Unmeasured(i,r) || isnan(unmeasuredCell(i,r));
                 end
             end
         case MetricType.toText(MetricType.Tput)
@@ -253,15 +309,14 @@ for m=1:length(result.metric)
                     result.Avg.TCI(i,r) = ciHalfWidth;
                 end
             else % 'closed'
-                N = sn.njobs;
-                chainIdx = find(sn.classnames == metric.class);
-                if metric.analyzedSamples > sum(sn.njobs(chainIdx))  % for a class to be considered recurrent we ask more samples than jobs in the corresponding closed chain
+                if metric.analyzedSamples > chainPop(r)  % recurrence test, see chainPop above
                     result.Avg.T(i,r) = metric.meanValue;
                     if confintEnabled
                         result.Avg.TCI(i,r) = ciHalfWidth;
                     end
                 else
-                    result.Avg.T(i,r) = 0;
+                    result.Avg.T(i,r) = unmeasuredCell(i,r);
+                    result.Avg.Unmeasured(i,r) = result.Avg.Unmeasured(i,r) || isnan(unmeasuredCell(i,r));
                 end
             end
         case MetricType.toText(MetricType.Tard)
@@ -273,15 +328,13 @@ for m=1:length(result.metric)
                     result.Avg.TardCI(i,r) = ciHalfWidth;
                 end
             else % 'closed'
-                N = sn.njobs;
-                chainIdx = find(sn.classnames == metric.class);
-                if metric.analyzedSamples > sum(sn.njobs(chainIdx))
+                if metric.analyzedSamples > chainPop(r)  % recurrence test, see chainPop above
                     result.Avg.Tard(i,r) = metric.meanValue;
                     if confintEnabled
                         result.Avg.TardCI(i,r) = ciHalfWidth;
                     end
                 else
-                    result.Avg.Tard(i,r) = 0;
+                    result.Avg.Tard(i,r) = unmeasuredCell(i,r);
                 end
             end
         case MetricType.toText(MetricType.SysTard)
@@ -292,15 +345,13 @@ for m=1:length(result.metric)
                     result.Avg.SysTardCI(1,r) = ciHalfWidth;
                 end
             else % 'closed'
-                N = sn.njobs;
-                chainIdx = find(sn.classnames == metric.class);
-                if metric.analyzedSamples > sum(sn.njobs(chainIdx))
+                if metric.analyzedSamples > chainPop(r)  % recurrence test, see chainPop above
                     result.Avg.SysTard(1,r) = metric.meanValue;
                     if confintEnabled
                         result.Avg.SysTardCI(1,r) = ciHalfWidth;
                     end
                 else
-                    result.Avg.SysTard(1,r) = 0;
+                    result.Avg.SysTard(1,r) = unmeasuredValue(r);
                 end
             end
 

@@ -42,13 +42,17 @@ class ElementType(IntEnum):
 # a departure arm (MATLAB State.toMarginal:193, fromMarginal:245 list all).
 SCHED_PREEMPT_LCFS = (SchedStrategy.LCFSPR, SchedStrategy.LCFSPRPRIO,
                       SchedStrategy.LCFSPI, SchedStrategy.LCFSPIPRIO)
+# RR keeps the FCFS preempt-resume (class, phase) buffer; its quantum block and
+# events are handled by api/state/round_robin.py (Haverkort 1998, Sect. 6.4).
 SCHED_PREEMPT_FCFS = (SchedStrategy.FCFSPR, SchedStrategy.FCFSPRPRIO,
-                      SchedStrategy.FCFSPI, SchedStrategy.FCFSPIPRIO)
+                      SchedStrategy.FCFSPI, SchedStrategy.FCFSPIPRIO,
+                      SchedStrategy.RR)
 SCHED_PREEMPT_PRIO = (SchedStrategy.LCFSPRPRIO, SchedStrategy.LCFSPIPRIO,
                       SchedStrategy.FCFSPRPRIO, SchedStrategy.FCFSPIPRIO)
 # PR resumes at the stored phase, PI discards it and restarts from pie
 SCHED_PREEMPT_RESUME = (SchedStrategy.LCFSPR, SchedStrategy.LCFSPRPRIO,
-                        SchedStrategy.FCFSPR, SchedStrategy.FCFSPRPRIO)
+                        SchedStrategy.FCFSPR, SchedStrategy.FCFSPRPRIO,
+                        SchedStrategy.RR)
 SCHED_PREEMPT = SCHED_PREEMPT_LCFS + SCHED_PREEMPT_FCFS
 
 # Buffer ENCODING groups, the counterpart of the C++ state_detail::buffer_is_*
@@ -144,6 +148,15 @@ class RetrialPolicy(IntEnum):
 
     toText = to_text
     fromText = from_text
+
+
+def refuse_defective_patience(distribution):
+    """Refuse a Defective patience by name (LINE:unsupported:Reneging), as MATLAB setPatience."""
+    if type(distribution).__name__ == 'Defective':
+        raise LineUnsupportedError(
+            "Defective patience is not supported: the law never fires with probability pInf, and no "
+            "solver models an infinite patience. Give the patient fraction its own class without "
+            "patience, or set the inner law as the patience.", error_id='LINE:unsupported:Reneging')
 
 
 def closed_reneging_refusal(classname, where=''):
@@ -554,6 +567,7 @@ class JobClass(NetworkElement):
         from .classes import ClosedClass
         if impatience_type == ImpatienceType.RENEGING and isinstance(self, ClosedClass):
             closed_reneging_refusal(self.name)
+        refuse_defective_patience(distribution)
         self._patience_type = impatience_type
         self._patience_distribution = distribution
         self._invalidate_java()
@@ -1343,9 +1357,14 @@ class Station(StatefulNode):
 
     setChainCapacity = set_chain_capacity
 
-    def set_load_dependence(self, alpha: np.ndarray) -> None:
+    def set_limited_load_dependence(self, alpha: np.ndarray) -> None:
         """
-        Set load-dependent service rates.
+        Set load-dependent service rates, with no discipline gate.
+
+        MATLAB Station.setLimitedLoadDependence: the setter the model
+        transformations call (FES aggregation, the LN layer builder), which
+        build stations the user-facing gate of Queue.setLoadDependence would
+        refuse.
 
         Args:
             alpha: Scaling factors indexed by population
@@ -1353,6 +1372,19 @@ class Station(StatefulNode):
         self._load_depend_scaling = np.array(alpha)
         self._invalidate_java()
         self._invalidate_struct()
+
+    setLimitedLoadDependence = set_limited_load_dependence
+
+    def set_load_dependence(self, alpha: np.ndarray) -> None:
+        """
+        Set load-dependent service rates.
+
+        Queue overrides this with MATLAB's discipline gate (PS, DPS, FCFS).
+
+        Args:
+            alpha: Scaling factors indexed by population
+        """
+        self.set_limited_load_dependence(alpha)
 
     def get_load_dependence(self) -> Optional[np.ndarray]:
         """Get load-dependent scaling."""

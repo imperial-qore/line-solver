@@ -313,6 +313,18 @@ for i = 1:M
             nj{'swapGraph'} = sgRows;
         end
     end
+    % Round robin: the per-class time slice (quantum), {className: distribution}
+    if isa(node, 'Queue') && node.schedStrategy == SchedStrategy.RR
+        qmap = configureDictionary('string','cell');
+        for r = 1:numel(node.quantum)
+            if ~isempty(node.quantum{r})
+                qmap{classes{r}.name} = linemodel.DistCodec.encode(node.quantum{r});
+            end
+        end
+        if numEntries(qmap) > 0
+            nj{'quantum'} = qmap;
+        end
+    end
 
     % Batch arrivals: the batch-size law released at each arrival epoch, per
     % class. Separate from 'service' above, which only spaces the epochs.
@@ -953,7 +965,7 @@ for i = 1:M
     if isPolling && ~isempty(nodeObj.pollingType)
         ptId = PollingType.toId(nodeObj.pollingType{1,1});
         nj{'pollingType'} = PollingType.toName(ptId);
-        if ptId == PollingType.KLIMITED && ~isempty(nodeObj.pollingPar)
+        if (ptId == PollingType.KLIMITED || ptId == PollingType.GLIMITED) && ~isempty(nodeObj.pollingPar)
             nj{'pollingPar'} = nodeObj.pollingPar;
         end
     end
@@ -989,6 +1001,43 @@ for i = 1:M
     end
     if ~isempty(soTimes)
         nj{'switchoverTimes'} = soTimes;
+    end
+
+    % Polling table, load-dependent order and visit timers, classes by name
+    if isPolling && ~isempty(nodeObj.pollingTable)
+        tabArr = {};
+        for t = 1:numel(nodeObj.pollingTable)
+            te = configureDictionary('string','cell');
+            te{'class'} = classes{nodeObj.pollingTable(t)}.name;
+            if numel(nodeObj.pollingTableSw) >= t && ~isempty(nodeObj.pollingTableSw{t})
+                te{'switchover'} = linemodel.DistCodec.encode(nodeObj.pollingTableSw{t});
+            end
+            tabArr{end+1} = te; %#ok<AGROW>
+        end
+        nj{'pollingTable'} = tabArr;
+    end
+    if isPolling && ~isempty(nodeObj.pollingOrder) && nodeObj.pollingOrder ~= PollingOrder.CYCLIC
+        nj{'pollingOrder'} = PollingOrder.toName(nodeObj.pollingOrder);
+        if nodeObj.pollingOrder == PollingOrder.THRESHOLD
+            nj{'pollingOrderClass'} = classes{nodeObj.pollingOrderPar(1)}.name;
+            nj{'pollingOrderThreshold'} = nodeObj.pollingOrderPar(2);
+        end
+    end
+    if isPolling && ~isempty(nodeObj.pollingTimerScope) && nodeObj.pollingTimerScope ~= PollingTimer.NONE
+        tm = configureDictionary('string','cell');
+        tm{'scope'} = PollingTimer.toName(nodeObj.pollingTimerScope);
+        tm{'preemptive'} = logical(nodeObj.pollingTimerPreempt);
+        tdArr = {};
+        for r = 1:min(K, numel(nodeObj.pollingTimer))
+            if ~isempty(nodeObj.pollingTimer{r})
+                td = configureDictionary('string','cell');
+                td{'class'} = classes{r}.name;
+                td{'distribution'} = linemodel.DistCodec.encode(nodeObj.pollingTimer{r});
+                tdArr{end+1} = td; %#ok<AGROW>
+            end
+        end
+        tm{'distributions'} = tdArr;
+        nj{'pollingTimer'} = tm;
     end
     nodesCellTmp{njIdx} = nj;
 end
@@ -1122,6 +1171,20 @@ for nj_idx = 1:length(nodesCellTmp)
                 end
                 if maxOrbit >= 0
                     rjc{'maxOrbit'} = maxOrbit;
+                end
+                % non-persistence (p, q) and orbital search, only when not default
+                if ismethod(nodeObj, 'getOrbitPersistence')
+                    [joinProb, persistProb] = nodeObj.getOrbitPersistence(jc);
+                    if joinProb < 1
+                        rjc{'joinProb'} = joinProb;
+                    end
+                    if persistProb < 1
+                        rjc{'persistProb'} = persistProb;
+                    end
+                    searchProb = nodeObj.getOrbitalSearch(jc);
+                    if searchProb > 0
+                        rjc{'searchProb'} = searchProb;
+                    end
                 end
                 retrialJson{jc.name} = rjc;
             end
@@ -1485,6 +1548,11 @@ for i = 1:length(tasksList)
     repl = t.replication;
     if repl > 1
         tj{'replication'} = repl;
+    end
+    % HOL priority (Task.setPriority, lsn.prio), written when non-zero as the
+    % JAR LineModelIO does; without it a HOL processor served every task alike
+    if ~isempty(t.priority) && t.priority ~= 0
+        tj{'priority'} = t.priority;
     end
     % Admission constraints: columns of a task constraint are its entries
     colNames = {};

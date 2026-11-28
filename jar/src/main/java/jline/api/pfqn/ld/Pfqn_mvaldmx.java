@@ -10,6 +10,7 @@ package jline.api.pfqn.ld;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 import org.apache.commons.math3.util.FastMath;
 
@@ -98,6 +99,7 @@ public final class Pfqn_mvaldmx {
                     UN.set(ist, r, lambda.get(r) * Eprime.get(ist, 1) / E.get(ist, 1));
                 }
             }
+            markUnstableOpenStations(lambda, D, mu, ret1.Lo, openClasses, QN, CN, UN);
             return new Ret.pfqnMVALDMX(XN, QN, UN, CN, lGN, Pc0);
         }
         Matrix Dc = new Matrix(D.getNumRows(), C);
@@ -268,6 +270,34 @@ public final class Pfqn_mvaldmx {
                 newPc.set(ist, j, Pc[ist].get(j, hnvec));
             }
         }
+        markUnstableOpenStations(lambda, D, mu, ret1.Lo, openClasses, QN, CN, UN);
         return new Ret.pfqnMVALDMX(XN, QN, UN, CN, lGN, newPc);
+    }
+
+    /**
+     * A station whose open load reaches its peak service rate, Lo(ist) >=
+     * mu(ist,end), is unstable: the series behind E diverges there (it
+     * converges only for Lo*C(ist,b) < 1), so the finite values computed for
+     * it are not a solution. As in the solver-level saturation rule
+     * (NetworkSolver.getAvg), the open classes it serves get an infinite queue
+     * and response time; the utilization is the offered load over the peak
+     * rate, uncapped. Mirrors matlab/src/api/pfqn/pfqn_mvaldmx.m.
+     */
+    private static void markUnstableOpenStations(Matrix lambda, Matrix D, Matrix mu, Matrix Lo,
+                                                 List<Integer> openClasses, Matrix QN, Matrix CN, Matrix UN) {
+        int M = D.getNumRows();
+        int last = mu.getNumCols() - 1;
+        for (int ist = 0; ist < M; ist++) {
+            double peak = mu.get(ist, last);
+            if (Lo.get(ist) >= peak) {
+                for (int r : openClasses) {
+                    if (D.get(ist, r) > 0) {
+                        QN.set(ist, r, Double.POSITIVE_INFINITY);
+                        CN.set(ist, r, Double.POSITIVE_INFINITY);
+                        UN.set(ist, r, lambda.get(r) * D.get(ist, r) / peak);
+                    }
+                }
+            }
+        }
     }
 }

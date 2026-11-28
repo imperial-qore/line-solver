@@ -73,8 +73,10 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <vector>
 
+#include "line/api/lti/laplace_invert.h"
 #include "line/api/pfqn/pfqn_asympt_common.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
@@ -95,6 +97,16 @@ struct Mg1PsOptions {
     std::size_t nterms = 41; ///< function evaluations per numerical inversion, ODD
     /** Service density, needed to remove the conditioning on a callback path. */
     std::function<double(double)> pdf;
+    /**
+     * Initial vector of the TAGGED job's requirement, PH(tagAlpha, T), on the
+     * phase-type path only (empty: alpha). The arrival stream still mixes
+     * requirements as PH(alpha, T), which fixes rho and V(x); the unconditional
+     * outputs remove the conditioning against the tagged law, and m1/m2 are its
+     * moments. A multiclass Poisson stream at one PS server is this queue with
+     * alpha the rate-weighted mix of the class blocks, and one class's block as
+     * tagAlpha gives that class's exact law.
+     */
+    std::vector<double> tagAlpha;
 };
 
 /** Everything `qsys_mg1_ps` returns. */
@@ -246,31 +258,20 @@ inline Matrix<Cplx> expm_cplx(const Matrix<Cplx>& A) {
 
 /**
  * Abate-Whitt Euler inversion, symmetrized so that a complex-valued time
- * function is handled as well as a real-valued one.
+ * function is handled as well as a real-valued one. The nodes and weights are
+ * the shared `lti::euler_get_alpha` / `lti::euler_get_omega`; only the
+ * symmetrized sum (F(beta) + F(conj beta))/2, in place of Re F(beta), is
+ * specific here.
  */
 template <class Fn>
 Cplx ilt(Fn fun, double t, std::size_t nterms) {
-    const long ne = static_cast<long>((nterms - 1) / 2);
-    std::vector<double> eta(static_cast<std::size_t>(2 * ne + 1), 0.0);
-    eta[0] = 0.5;
-    for (long i = 1; i <= ne; ++i) eta[static_cast<std::size_t>(i)] = 1.0;
-    eta[static_cast<std::size_t>(2 * ne)] = std::pow(2.0, -static_cast<double>(ne));
-    for (long k = 1; k <= ne - 1; ++k)
-        eta[static_cast<std::size_t>(2 * ne - k)] =
-            eta[static_cast<std::size_t>(2 * ne - k + 1)] +
-            std::exp(std::lgamma(static_cast<double>(ne) + 1.0) -
-                     static_cast<double>(ne) * std::log(2.0) -
-                     std::lgamma(static_cast<double>(k) + 1.0) -
-                     std::lgamma(static_cast<double>(ne - k) + 1.0));
+    const std::size_t n = 2 * ((nterms - 1) / 2) + 1;
+    const std::vector<Cplx> beta = lti::euler_get_alpha(n);
+    const std::vector<Cplx> eta = lti::euler_get_omega(n);
     Cplx g(0.0, 0.0);
-    const double pref = std::pow(10.0, static_cast<double>(ne) / 3.0);
-    for (long k = 0; k <= 2 * ne; ++k) {
-        const Cplx beta(static_cast<double>(ne) * std::log(10.0) / 3.0,
-                        M_PI * static_cast<double>(k));
-        const double sgn = (k % 2 == 0) ? 1.0 : -1.0;
-        const double e = pref * sgn * eta[static_cast<std::size_t>(k)];
-        const Cplx bj = beta / t;
-        g += 0.5 * e * (fun(bj) + fun(std::conj(bj)));
+    for (std::size_t k = 0; k < n; ++k) {
+        const Cplx bj = beta[k] / t;
+        g += 0.5 * eta[k] * (fun(bj) + fun(std::conj(bj)));
     }
     return g / t;
 }
@@ -333,6 +334,7 @@ double second_moment(Fn lst, double meanref, double meanscale) {
  */
 inline Mg1PsResult mg1ps_finish(double lambda, double rho, double m1, double m2,
                                 const std::function<Cplx(const Cplx&)>& bhat,
+                                const std::function<Cplx(const Cplx&)>& bhatTag,
                                 const std::function<Cplx(const Cplx&, double, double*)>& denom,
                                 const std::function<double(double)>& bpdf, double ymax, bool isPH,
                                 const Mg1PsOptions& opt) {
@@ -344,7 +346,7 @@ inline Mg1PsResult mg1ps_finish(double lambda, double rho, double m1, double m2,
     res.m1 = m1;
     res.m2 = m2;
     res.meanUncond = m1 / (1.0 - rho);
-    res.atomUncond = (1.0 - rho) * bhat(Cplx(lambda, 0.0)).real();
+    res.atomUncond = (1.0 - rho) * bhatTag(Cplx(lambda, 0.0)).real();
 
     auto lst_cond = [denom, rho](const Cplx& s, double x, bool excess) {
         if (x == 0.0) return Cplx(1.0, 0.0);
@@ -524,21 +526,49 @@ inline Mg1PsResult qsys_mg1_ps(double lambda, const std::vector<double>& alpha,
     const double rho = lambda * m1;
     if (rho >= 1.0)
         throw InputError("qsys_mg1_ps: the system is unstable, the utilization is at least one");
+    // The arrival mix fixes the load and the denominator; a tagged job of a
+    // different requirement law only changes what the conditioning is removed
+    // against.
+    const double m1mix = m1;
+    const bool tagged = !opt.tagAlpha.empty();
+    const std::vector<double>& talpha = tagged ? opt.tagAlpha : alpha;
+    if (tagged) {
+        if (talpha.size() != n)
+            throw InputError("qsys_mg1_ps: tagAlpha must have n entries to match T");
+        double tsum = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (talpha[i] < -1e-12)
+                throw InputError("qsys_mg1_ps: tagAlpha must be a probability vector");
+            tsum += talpha[i];
+        }
+        if (std::fabs(tsum - 1.0) > 1e-8)
+            throw InputError("qsys_mg1_ps: tagAlpha must be a probability vector");
+        if (opt.pdf)
+            throw InputError("qsys_mg1_ps: pass either tagAlpha or pdf, not both");
+        m1 = 0.0;
+        m2 = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            m1 += talpha[i] * u1[i];
+            m2 += 2.0 * talpha[i] * u2[i];
+        }
+    }
 
     // Faddeev-LeVerrier gives det(tau I - T) and the adjugate in one sweep, so
     // bhat(tau) = nb(tau)/db(tau) as polynomials of degree n-1 and n.
-    std::vector<double> db(n + 1, 0.0), nb(n, 0.0);
+    std::vector<double> db(n + 1, 0.0), nb(n, 0.0), nbt(n, 0.0);
     db[0] = 1.0;
     Matrix<double> Mk(n, n, 0.0);
     for (std::size_t i = 0; i < n; ++i) Mk(i, i) = 1.0;
     for (std::size_t k = 1; k <= n; ++k) {
-        double v = 0.0;
+        double v = 0.0, vt = 0.0;
         for (std::size_t i = 0; i < n; ++i) {
             double row = 0.0;
             for (std::size_t j = 0; j < n; ++j) row += Mk(i, j) * exitrate[j];
             v += alpha[i] * row;
+            vt += talpha[i] * row;
         }
         nb[k - 1] = v;
+        nbt[k - 1] = vt;
         Matrix<double> TM(n, n, 0.0);
         for (std::size_t i = 0; i < n; ++i)
             for (std::size_t j = 0; j < n; ++j) {
@@ -554,7 +584,9 @@ inline Mg1PsResult qsys_mg1_ps(double lambda, const std::vector<double>& alpha,
     }
 
     auto bhat = [db, nb](const Cplx& tau) { return polyval(nb, tau) / polyval(db, tau); };
-    auto bpdf = [&Tmat, &alpha, &exitrate, n](double y) {
+    // the tagged requirement shares det(tau I - T) and differs in the numerator
+    auto bhat_tag = [db, nbt](const Cplx& tau) { return polyval(nbt, tau) / polyval(db, tau); };
+    auto bpdf = [&Tmat, &talpha, &exitrate, n](double y) {
         Matrix<double> E = Tmat;
         for (std::size_t i = 0; i < n; ++i)
             for (std::size_t j = 0; j < n; ++j) E(i, j) = Tmat(i, j) * y;
@@ -563,7 +595,7 @@ inline Mg1PsResult qsys_mg1_ps(double lambda, const std::vector<double>& alpha,
         for (std::size_t i = 0; i < n; ++i) {
             double row = 0.0;
             for (std::size_t j = 0; j < n; ++j) row += Ey(i, j) * exitrate[j];
-            v += alpha[i] * row;
+            v += talpha[i] * row;
         }
         return v;
     };
@@ -571,107 +603,132 @@ inline Mg1PsResult qsys_mg1_ps(double lambda, const std::vector<double>& alpha,
     // D(s,x) = exp(scale x) val, exactly, from the residues of f(tau;s), whose
     // double pole at the origin cancels. The scale is carried separately so
     // that neither factor overflows at large s.
-    auto denom = [db, nb, n, lambda, rho](const Cplx& s, double x, double* scale_out) {
-        std::vector<double> dm(db.size(), 0.0);
-        dm[0] = db[0];
-        for (std::size_t i = 1; i < db.size(); ++i) dm[i] = db[i] - nb[i - 1];
+    // Everything but the last step depends on s alone: the roots of P, their
+    // residues and the scale. The quadrature that removes the conditioning
+    // asks for D(s,x) at every node with the same s, so they are solved once
+    // per s and reused across x, as the reference does by vectorizing over x.
+    struct DenomPrep {
+        bool valid = false;
+        Cplx s;
+        std::vector<Cplx> Pc, Ahat, r, coef;
+        double scale = 0.0;
+        bool simple = false;
+    };
+    auto prep = std::make_shared<DenomPrep>();
+    auto denom = [db, nb, n, lambda, rho, prep](const Cplx& s, double x, double* scale_out) {
+        if (!prep->valid || prep->s != s) {
+            std::vector<double> dm(db.size(), 0.0);
+            dm[0] = db[0];
+            for (std::size_t i = 1; i < db.size(); ++i) dm[i] = db[i] - nb[i - 1];
 
-        // These carry s, so they are complex; the polynomial helpers are
-        // written over a scalar type for exactly that reason.
-        std::vector<Cplx> Pc, Ac;
-        {
-            std::vector<Cplx> lin;
-            lin.push_back(Cplx(1.0, 0.0));
-            lin.push_back(-(s + Cplx(lambda, 0.0)));
-            std::vector<Cplx> dbz(db.size());
-            for (std::size_t i = 0; i < db.size(); ++i) dbz[i] = Cplx(db[i], 0.0);
-            Pc.assign(lin.size() + dbz.size() - 1, Cplx(0.0, 0.0));
-            for (std::size_t i = 0; i < lin.size(); ++i)
-                for (std::size_t j = 0; j < dbz.size(); ++j) Pc[i + j] += lin[i] * dbz[j];
-            // + [0, 0, lambda*nb]
-            for (std::size_t i = 0; i < nb.size(); ++i)
-                Pc[Pc.size() - nb.size() + i] += Cplx(lambda * nb[i], 0.0);
+            // These carry s, so they are complex; the polynomial helpers are
+            // written over a scalar type for exactly that reason.
+            std::vector<Cplx> Pc, Ac;
+            {
+                std::vector<Cplx> lin;
+                lin.push_back(Cplx(1.0, 0.0));
+                lin.push_back(-(s + Cplx(lambda, 0.0)));
+                std::vector<Cplx> dbz(db.size());
+                for (std::size_t i = 0; i < db.size(); ++i) dbz[i] = Cplx(db[i], 0.0);
+                Pc.assign(lin.size() + dbz.size() - 1, Cplx(0.0, 0.0));
+                for (std::size_t i = 0; i < lin.size(); ++i)
+                    for (std::size_t j = 0; j < dbz.size(); ++j) Pc[i + j] += lin[i] * dbz[j];
+                // + [0, 0, lambda*nb]
+                for (std::size_t i = 0; i < nb.size(); ++i)
+                    Pc[Pc.size() - nb.size() + i] += Cplx(lambda * nb[i], 0.0);
 
-            std::vector<Cplx> q1;
-            q1.push_back(Cplx(1.0 - rho, 0.0));
-            q1.push_back(s * Cplx(rho, 0.0));
-            q1.push_back(Cplx(0.0, 0.0));
-            std::vector<Cplx> t1(q1.size() + dbz.size() - 1, Cplx(0.0, 0.0));
-            for (std::size_t i = 0; i < q1.size(); ++i)
-                for (std::size_t j = 0; j < dbz.size(); ++j) t1[i + j] += q1[i] * dbz[j];
+                std::vector<Cplx> q1;
+                q1.push_back(Cplx(1.0 - rho, 0.0));
+                q1.push_back(s * Cplx(rho, 0.0));
+                q1.push_back(Cplx(0.0, 0.0));
+                std::vector<Cplx> t1(q1.size() + dbz.size() - 1, Cplx(0.0, 0.0));
+                for (std::size_t i = 0; i < q1.size(); ++i)
+                    for (std::size_t j = 0; j < dbz.size(); ++j) t1[i + j] += q1[i] * dbz[j];
 
-            std::vector<Cplx> q2;
-            q2.push_back(Cplx(1.0 - rho, 0.0));
-            q2.push_back(s);
-            std::vector<Cplx> ldm(dm.size());
-            for (std::size_t i = 0; i < dm.size(); ++i) ldm[i] = Cplx(lambda * dm[i], 0.0);
-            std::vector<Cplx> t2(q2.size() + ldm.size() - 1, Cplx(0.0, 0.0));
-            for (std::size_t i = 0; i < q2.size(); ++i)
-                for (std::size_t j = 0; j < ldm.size(); ++j) t2[i + j] += q2[i] * ldm[j];
+                std::vector<Cplx> q2;
+                q2.push_back(Cplx(1.0 - rho, 0.0));
+                q2.push_back(s);
+                std::vector<Cplx> ldm(dm.size());
+                for (std::size_t i = 0; i < dm.size(); ++i) ldm[i] = Cplx(lambda * dm[i], 0.0);
+                std::vector<Cplx> t2(q2.size() + ldm.size() - 1, Cplx(0.0, 0.0));
+                for (std::size_t i = 0; i < q2.size(); ++i)
+                    for (std::size_t j = 0; j < ldm.size(); ++j) t2[i + j] += q2[i] * ldm[j];
 
-            Ac.assign(t1.size(), Cplx(0.0, 0.0));
-            for (std::size_t i = 0; i < t1.size(); ++i) Ac[i] = t1[i];
-            for (std::size_t i = 0; i < t2.size(); ++i) Ac[Ac.size() - t2.size() + i] -= t2[i];
-        }
-        // The double pole at the origin must cancel: the two lowest
-        // coefficients of A are what would survive it.
-        double nrmA = 0.0;
-        for (std::size_t i = 0; i < Ac.size(); ++i) nrmA = std::max(nrmA, std::abs(Ac[i]));
-        const double tailA = std::abs(Ac[Ac.size() - 2]) + std::abs(Ac[Ac.size() - 1]);
-        if (tailA > 1e-6 * std::max(1.0, nrmA))
-            throw InputError("qsys_mg1_ps: the double pole at the origin did not cancel");
-        // `A(1:n+1)` in the reference: the first n+1 of the n+3 coefficients.
-        // The two dropped ones are the cancelled double pole, checked just
-        // above; taking n+2 instead silently keeps half of it and the LST comes
-        // back above one.
-        std::vector<Cplx> Ahat(Ac.begin(), Ac.begin() + static_cast<long>(n + 1));
-
-        // Durand-Kerner over the complex coefficients of P.
-        std::vector<Cplx> r;
-        {
-            std::vector<Cplx> mon(Pc.size());
-            for (std::size_t i = 0; i < Pc.size(); ++i) mon[i] = Pc[i] / Pc[0];
-            const std::size_t deg = mon.size() - 1;
-            r.assign(deg, Cplx(0.0, 0.0));
-            const Cplx seed(0.4, 0.9);
-            Cplx pw(1.0, 0.0);
-            for (std::size_t i = 0; i < deg; ++i) {
-                r[i] = pw;
-                pw *= seed;
+                Ac.assign(t1.size(), Cplx(0.0, 0.0));
+                for (std::size_t i = 0; i < t1.size(); ++i) Ac[i] = t1[i];
+                for (std::size_t i = 0; i < t2.size(); ++i) Ac[Ac.size() - t2.size() + i] -= t2[i];
             }
-            for (int it = 0; it < 2000; ++it) {
-                double move = 0.0;
+            // The double pole at the origin must cancel: the two lowest
+            // coefficients of A are what would survive it.
+            double nrmA = 0.0;
+            for (std::size_t i = 0; i < Ac.size(); ++i) nrmA = std::max(nrmA, std::abs(Ac[i]));
+            const double tailA = std::abs(Ac[Ac.size() - 2]) + std::abs(Ac[Ac.size() - 1]);
+            if (tailA > 1e-6 * std::max(1.0, nrmA))
+                throw InputError("qsys_mg1_ps: the double pole at the origin did not cancel");
+            // `A(1:n+1)` in the reference: the first n+1 of the n+3 coefficients.
+            // The two dropped ones are the cancelled double pole, checked just
+            // above; taking n+2 instead silently keeps half of it and the LST comes
+            // back above one.
+            std::vector<Cplx> Ahat(Ac.begin(), Ac.begin() + static_cast<long>(n + 1));
+
+            // Durand-Kerner over the complex coefficients of P.
+            std::vector<Cplx> r;
+            {
+                std::vector<Cplx> mon(Pc.size());
+                for (std::size_t i = 0; i < Pc.size(); ++i) mon[i] = Pc[i] / Pc[0];
+                const std::size_t deg = mon.size() - 1;
+                r.assign(deg, Cplx(0.0, 0.0));
+                const Cplx seed(0.4, 0.9);
+                Cplx pw(1.0, 0.0);
                 for (std::size_t i = 0; i < deg; ++i) {
-                    Cplx den(1.0, 0.0);
-                    for (std::size_t j = 0; j < deg; ++j)
-                        if (j != i) den *= (r[i] - r[j]);
-                    if (std::abs(den) < 1e-300) continue;
-                    const Cplx step = polyval(mon, r[i]) / den;
-                    r[i] -= step;
-                    move = std::max(move, std::abs(step));
+                    r[i] = pw;
+                    pw *= seed;
                 }
-                if (move < 1e-14) break;
+                for (int it = 0; it < 2000; ++it) {
+                    double move = 0.0;
+                    for (std::size_t i = 0; i < deg; ++i) {
+                        Cplx den(1.0, 0.0);
+                        for (std::size_t j = 0; j < deg; ++j)
+                            if (j != i) den *= (r[i] - r[j]);
+                        if (std::abs(den) < 1e-300) continue;
+                        const Cplx step = polyval(mon, r[i]) / den;
+                        r[i] -= step;
+                        move = std::max(move, std::abs(step));
+                    }
+                    if (move < 1e-14) break;
+                }
             }
+            double scale = -std::numeric_limits<double>::infinity();
+            for (std::size_t i = 0; i < r.size(); ++i) scale = std::max(scale, r[i].real());
+
+            double maxr = 0.0, minsep = std::numeric_limits<double>::infinity();
+            for (std::size_t i = 0; i < r.size(); ++i) maxr = std::max(maxr, std::abs(r[i]));
+            for (std::size_t i = 0; i < r.size(); ++i)
+                for (std::size_t j = 0; j < r.size(); ++j)
+                    if (i != j) minsep = std::min(minsep, std::abs(r[i] - r[j]));
+            prep->simple = r.size() >= 2 && minsep > 1e-7 * std::max(1.0, maxr);
+            prep->coef.clear();
+            if (prep->simple) {
+                std::vector<Cplx> dP(Pc.size() - 1, Cplx(0.0, 0.0));
+                for (std::size_t i = 0; i + 1 < Pc.size(); ++i)
+                    dP[i] = Pc[i] * static_cast<double>(Pc.size() - 1 - i);
+                for (std::size_t i = 0; i < r.size(); ++i) prep->coef.push_back(polyval(Ahat, r[i]) / polyval(dP, r[i]));
+            }
+            prep->Pc = Pc;
+            prep->Ahat = Ahat;
+            prep->r = r;
+            prep->scale = scale;
+            prep->s = s;
+            prep->valid = true;
         }
-        double scale = -std::numeric_limits<double>::infinity();
-        for (std::size_t i = 0; i < r.size(); ++i) scale = std::max(scale, r[i].real());
+        const double scale = prep->scale;
+        const std::vector<Cplx>& Pc = prep->Pc;
+        const std::vector<Cplx>& Ahat = prep->Ahat;
+        const std::vector<Cplx>& r = prep->r;
         *scale_out = scale;
-
-        double maxr = 0.0, minsep = std::numeric_limits<double>::infinity();
-        for (std::size_t i = 0; i < r.size(); ++i) maxr = std::max(maxr, std::abs(r[i]));
-        for (std::size_t i = 0; i < r.size(); ++i)
-            for (std::size_t j = 0; j < r.size(); ++j)
-                if (i != j) minsep = std::min(minsep, std::abs(r[i] - r[j]));
-
-        if (r.size() >= 2 && minsep > 1e-7 * std::max(1.0, maxr)) {
-            std::vector<Cplx> dP(Pc.size() - 1, Cplx(0.0, 0.0));
-            for (std::size_t i = 0; i + 1 < Pc.size(); ++i)
-                dP[i] = Pc[i] * static_cast<double>(Pc.size() - 1 - i);
+        if (prep->simple) {
             Cplx val(0.0, 0.0);
-            for (std::size_t i = 0; i < r.size(); ++i) {
-                const Cplx coef = polyval(Ahat, r[i]) / polyval(dP, r[i]);
-                val += std::exp((r[i] - Cplx(scale, 0.0)) * x) * coef;
-            }
+            for (std::size_t i = 0; i < r.size(); ++i) val += std::exp((r[i] - Cplx(scale, 0.0)) * x) * prep->coef[i];
             return val;
         }
         // Repeated poles: the companion realization of Ahat/P, exactly as the
@@ -702,12 +759,13 @@ inline Mg1PsResult qsys_mg1_ps(double lambda, const std::vector<double>& alpha,
         if (ev.empty() || !std::isfinite(mineig))
             for (std::size_t i = 0; i < n; ++i) mineig = std::min(mineig, -Tmat(i, i));
     }
-    const double ymax = std::max(40.0 * m1, 40.0 / std::max(mineig, 1e-12));
+    const double ymax = std::max(40.0 * std::max(m1, m1mix), 40.0 / std::max(mineig, 1e-12));
 
     std::function<Cplx(const Cplx&, double, double*)> denom_fn = denom;
     std::function<Cplx(const Cplx&)> bhat_fn = bhat;
+    std::function<Cplx(const Cplx&)> bhat_tag_fn = bhat_tag;
     std::function<double(double)> bpdf_fn = opt.pdf ? opt.pdf : std::function<double(double)>(bpdf);
-    return mg1psdetail::mg1ps_finish(lambda, rho, m1, m2, bhat_fn, denom_fn, bpdf_fn, ymax, true,
+    return mg1psdetail::mg1ps_finish(lambda, rho, m1, m2, bhat_fn, bhat_tag_fn, denom_fn, bpdf_fn, ymax, true,
                                      opt);
 }
 
@@ -778,8 +836,10 @@ inline Mg1PsResult qsys_mg1_ps(double lambda, const std::function<Cplx(const Cpl
             };
             return ilt(f, x, nterms);
         };
+    if (!opt.tagAlpha.empty())
+        throw InputError("qsys_mg1_ps: tagAlpha needs phase-type service");
     const double ymax = 60.0 * m1;
-    return mg1ps_finish(lambda, rho, m1, std::numeric_limits<double>::quiet_NaN(), bhat, denom,
+    return mg1ps_finish(lambda, rho, m1, std::numeric_limits<double>::quiet_NaN(), bhat, bhat, denom,
                         opt.pdf, ymax, false, opt);
 }
 

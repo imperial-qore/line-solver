@@ -91,8 +91,8 @@ while n>=0
     % Cooperative wall-clock budget checkpoint (options.timeout): state-space
     % enumeration can dominate the solve time, and a partial space would give
     % silently wrong results, so exceeding the budget must abort the solve.
-    if nargin>=3 && lineTimeoutExceeded(options)
-        line_error('LINE:numerical:Timeout', mfilename,'State space generation exceeded the wall-clock time budget (options.timeout=%gs).', options.timeout);
+    if lineTimeoutExceeded()
+        line_error('LINE:numerical:Timeout', mfilename,'State space generation exceeded the wall-clock time budget (options.timeout).');
     end
     % this is rather inefficient since n ignores chains and thus it can
     % generate state spaces such as
@@ -134,8 +134,8 @@ for j=1:size(chainStationPos,1)
     % Cooperative wall-clock budget checkpoint: the per-marginal local state
     % enumeration below (State.fromMarginal per node) dominates for large
     % buffers, so the budget must also be enforced at this granularity.
-    if nargin>=3 && lineTimeoutExceeded(options)
-        line_error('LINE:numerical:Timeout', mfilename,'State space generation exceeded the wall-clock time budget (options.timeout=%gs).', options.timeout);
+    if lineTimeoutExceeded()
+        line_error('LINE:numerical:Timeout', mfilename,'State space generation exceeded the wall-clock time budget (options.timeout).');
     end
     for ind=1:sn.nnodes
         if sn.nodetype(ind) == NodeType.Source
@@ -262,12 +262,12 @@ for j=1:size(chainStationPos,1)
     while n >=0
         % Cooperative wall-clock budget checkpoint: this cartesian composition
         % over the per-node state lattice is the combinatorial hot loop, so the
-        % budget is checked here too (amortized every 8192 iterations).
+        % budget is checked here too (amortized every 1024 iterations).
         tochk = tochk + 1;
         if tochk >= 1024
             tochk = 0;
-            if nargin>=3 && lineTimeoutExceeded(options)
-                line_error('LINE:numerical:Timeout', mfilename,'State space generation exceeded the wall-clock time budget (options.timeout=%gs).', options.timeout);
+            if lineTimeoutExceeded()
+                line_error('LINE:numerical:Timeout', mfilename,'State space generation exceeded the wall-clock time budget (options.timeout).');
             end
         end
         u={}; h={};

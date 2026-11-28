@@ -43,6 +43,7 @@ QsysResult<T> qsys_gig1_approx_kobayashi(const T& lambda, const T& mu, const T& 
     const T one = num_traits<T>::from_int(1);
     const T two = num_traits<T>::from_int(2);
     const T rho = lambda / mu;
+    if (detail::saturated(rho, "qsys_gig1_approx_kobayashi")) return {detail::num_inf<T>(), one};
     const T rhohat =
         detail::num_exp(T(-two * (one - rho) / (rho * (num_pow_int(ca, 2) + num_pow_int(cs, 2) / rho))));
     const T W = rhohat / (one - rhohat) / lambda;

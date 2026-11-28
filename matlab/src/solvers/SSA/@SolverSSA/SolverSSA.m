@@ -11,6 +11,11 @@ classdef SolverSSA < NetworkSolver
         trajCache = [];
     end
 
+    methods (Access = protected)
+        AvgTable = getCompositionAvgTable(self);
+        assertNetworkQuery(self, caller);
+    end
+
     methods (Hidden)
         [tranSysState, tranSync, startTag, preemptTag] = trajectory(self, options);
     end
@@ -34,6 +39,13 @@ classdef SolverSSA < NetworkSolver
             end
             self@NetworkSolver(model, mfilename);
             self.setOptions(Solver.parseOptions(varargin, self.defaultOptions));
+            if isa(model, 'Composition')
+                % A LAL composition is simulated in MATLAB by lal_ssa_simulate.
+                if ~isempty(initSolver)
+                    line_error('LINE:unsupported:Option', mfilename, 'LAL SSA does not support solver warm starts.');
+                end
+                return
+            end
             self.setLang();
             if ~isempty(initSolver)
                 self.initFromSolver(initSolver);
@@ -44,9 +56,13 @@ classdef SolverSSA < NetworkSolver
             % QN = GETSTRUCT()
             
             % Get data structure summarizing the model
+            if isa(self.model, 'Composition')
+                sn = self.model.getStruct();
+                return
+            end
             sn = self.model.getStruct(true);
         end
-        
+
         function reset(self)
             % RESET()
             % Dispose previously stored results and the cached trajectory
@@ -94,6 +110,8 @@ classdef SolverSSA < NetworkSolver
             featSupported = SolverSSA.getFeatureSet();
             if any(strcmpi(method, {'mlmc','ssa.mlmc'}))
                 featSupported=ssa_mlmc_feature_set();
+            elseif any(strcmpi(method, {'tstep','ssa.tstep'}))
+                featSupported=ssa_tstep_feature_set();
             end
         end
 
@@ -112,6 +130,28 @@ classdef SolverSSA < NetworkSolver
             % Without it the report offered every ssa.* row on a fork-join model
             % whose Join names no fork, and each one then errored; SolverCTMC
             % gates on the same predicate for the same reason.
+            if isa(self.model, 'Composition')
+                name = lal_ssa_method(method);
+                snapshot = self.model.getModel();
+                bool = false;
+                if any(arrayfun(@(a) a.discrete, snapshot.agents))
+                    reason = ['SolverSSA simulates continuous time; a discrete-time composition (MarkovChain) ' ...
+                        'has no holding times to sample.'];
+                    return
+                end
+                if strcmp(name, 'nrm')
+                    features = lal_model_features(snapshot);
+                    if ~isempty(features)
+                        reason = sprintf(['the next-reaction method supports timed hand-declared agents only; ' ...
+                            'the composition uses %s actions (use serial).'], strjoin(features, ', '));
+                        return
+                    end
+                end
+                bool = any(strcmp(name, {'default', 'serial', 'ssa', 'nrm'}));
+                reason = '';
+                if ~bool, reason = 'LAL compositions support serial SSA and NRM only.'; end
+                return
+            end
             if any(strcmpi(method, {'mlmc','ssa.mlmc'}))
                 try
                     ssa_mlmc_problem(self.model);
@@ -143,6 +183,11 @@ classdef SolverSSA < NetworkSolver
             if bool && isa(self.model, 'Network') && any(strcmpi(method, {'nrm','ssa.nrm'}))
                 [bool, reason] = ssa_nrm_refusal(self.model.getStruct());
             end
+            % The 'tstep' rules the featset cannot state (one class per
+            % FCFS/SIRO station, finite rates and server counts).
+            if bool && isa(self.model, 'Network') && any(strcmpi(method, {'tstep','ssa.tstep'}))
+                [bool, reason] = ssa_tstep_refusal(self.model.getStruct());
+            end
             % A fluid Petri net has one engine, the NRM Petri runner, so 'serial'
             % is withdrawn and every other method is bound by that runner's reach.
             if bool && isa(self.model, 'Network')
@@ -163,7 +208,7 @@ classdef SolverSSA < NetworkSolver
                 'CacheRetrieval', ...
                 'MAP','MMPP2','MMAP','MPH', 'APH', 'PH', 'Replayer',...
                 'Coxian','Erlang','Exp','HyperExp',...
-                'Det','Gamma','Lognormal','Pareto','Uniform','Weibull',...
+                'Det','Gamma','Lognormal','Pareto','Uniform','Weibull','LogLogistic','MassAtOrigin',...
                 'StatelessClassSwitcher','InfiniteServer',...
                 'SharedServer','Buffer','Dispatcher',...
                 ... % Finite capacity regions: the NRM sample path honours them.
@@ -185,7 +230,9 @@ classdef SolverSSA < NetworkSolver
                 'SchedStrategy_LCFSPIPRIO','SchedStrategy_FCFSPIPRIO','SchedStrategy_LCFSPRIO',...
                 'SchedStrategy_PAS',...
                 'SchedStrategy_OI',...
+                'SchedStrategy_RR',...
                 'SchedStrategy_POLLING',...
+                'PollingTable','PollingOrder','PollingTimer',... % serial method only; NRM refuses them
                 'RoutingStrategy_RROBIN',...
                 'RoutingStrategy_WRROBIN',...
                 'RoutingStrategy_JSQ',...
@@ -212,6 +259,7 @@ classdef SolverSSA < NetworkSolver
                 ... % a PDMP on the NRM Petri runner only (SSA_FLUID_REFUSAL).
                 'FluidPlace',...
                 'Balking','Reneging','Retrial',...
+                'RetrialNonPersistent','OrbitalSearch',...
                 'LoadDependence','ClassDependence','JointDependence','GlobalDependence',...
                 ... % c-server stations and binding buffers: the serial engine
                 ... % walks the same State arms SolverCTMC declares and the NRM
@@ -222,8 +270,12 @@ classdef SolverSSA < NetworkSolver
         function [bool, featSupported] = supports(model)
             % [BOOL, FEATSUPPORTED] = SUPPORTS(MODEL)
             
-            featUsed = model.getUsedLangFeatures();
             featSupported = SolverSSA.getFeatureSet();
+            if isa(model, 'Composition')
+                bool = true;   % serial SSA and NRM simulate any finite composition
+                return
+            end
+            featUsed = model.getUsedLangFeatures();
             bool = SolverFeatureSet.supports(featSupported, featUsed);
         end        
                

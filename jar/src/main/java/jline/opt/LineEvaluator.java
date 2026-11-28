@@ -13,6 +13,7 @@ import jline.opt.variables.LqnDecisionVariable;
 import jline.solvers.LayeredNetworkAvgTable;
 import jline.solvers.NetworkAvgSysTable;
 import jline.solvers.NetworkAvgTable;
+import jline.solvers.SolverOptions;
 import jline.solvers.auto.AUTOptions;
 import jline.solvers.auto.SolverAUTO;
 import jline.solvers.ln.SolverLN;
@@ -46,6 +47,8 @@ public class LineEvaluator {
     private int evaluationCount = 0;
     private final int totalDimension;
     private final int[] varOffsets;
+    /** SolverLN options for the LQN path; null solves with SolverLN's defaults (quiet). */
+    private SolverOptions lqnSolverOptions = null;
 
     public LineEvaluator(Network model, List<DecisionVariable> variables,
                          List<Pair<DecisionVariable, Object>> fixedVariables) {
@@ -94,6 +97,15 @@ public class LineEvaluator {
 
     public int getTotalDimension() {
         return totalDimension;
+    }
+
+    /**
+     * Set the SolverLN options the LQN path solves with (see
+     * {@link LqnAdapter#makeLqnSolver(LayeredNetwork, SolverOptions)}); null
+     * restores SolverLN's defaults.
+     */
+    public void setLqnSolverOptions(SolverOptions options) {
+        this.lqnSolverOptions = options;
     }
 
     public int getEvaluationCount() {
@@ -177,7 +189,7 @@ public class LineEvaluator {
             if (layered) {
                 // LQN path: solve with SolverLN, read the per-node LQN table.
                 LayeredNetwork lqn = (LayeredNetwork) model;
-                SolverLN solver = LqnAdapter.makeLqnSolver(lqn);
+                SolverLN solver = LqnAdapter.makeLqnSolver(lqn, lqnSolverOptions);
                 LayeredNetworkAvgTable avgTable = (LayeredNetworkAvgTable) solver.getAvgTable();
                 result.feasible = true;
                 result.solverUsed = "SolverLN";
@@ -423,7 +435,7 @@ public class LineEvaluator {
                 applyOne(model, fv.getLeft(), fv.getRight());
             }
             applyVariables(model, values);
-            SolverLN solver = LqnAdapter.makeLqnSolver((LayeredNetwork) model);
+            SolverLN solver = LqnAdapter.makeLqnSolver((LayeredNetwork) model, lqnSolverOptions);
             return LqnAdapter.computeLqnSensitivities(solver);
         } catch (RuntimeException e) {
             return null;

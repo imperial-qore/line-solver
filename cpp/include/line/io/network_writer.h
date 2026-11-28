@@ -108,8 +108,19 @@ inline const char* polling_to_json(lang::PollingType p) {
         case lang::PollingType::GATED: return "GATED";
         case lang::PollingType::KLIMITED: return "KLIMITED";
         case lang::PollingType::DECREMENTING: return "DECREMENTING";
+        case lang::PollingType::GLIMITED: return "GLIMITED";
     }
     throw UnsupportedError(ErrorKind{"Export"}, "network_writer: unnamed polling type");
+}
+
+inline const char* polling_order_to_json(lang::PollingOrder o) {
+    switch (o) {
+        case lang::PollingOrder::CYCLIC: return "CYCLIC";
+        case lang::PollingOrder::SKIPEMPTY: return "SKIPEMPTY";
+        case lang::PollingOrder::LQF: return "LQF";
+        case lang::PollingOrder::THRESHOLD: return "THRESHOLD";
+    }
+    throw UnsupportedError(ErrorKind{"Export"}, "network_writer: unnamed polling order");
 }
 
 inline const char* impatience_to_json(lang::ImpatienceType i) {
@@ -416,6 +427,21 @@ json dist_to_json(const lang::Distrib<T>& d) {
             j["params"]["alpha"] = num_traits<T>::to_double(p[0]);
             j["params"]["beta"] = num_traits<T>::to_double(p[1]);
             return j;
+        case ProcessType::LOGLOGISTIC:
+            // Weibull's pairing: `alpha` the SCALE, `beta` the SHAPE.
+            need(2, "LogLogistic");
+            j["params"]["alpha"] = num_traits<T>::to_double(p[0]);
+            j["params"]["beta"] = num_traits<T>::to_double(p[1]);
+            return j;
+        case ProcessType::MASSATORIGIN:
+        case ProcessType::DEFECTIVE:
+            need(1, lang::process_to_text(d.type));
+            if (!d.inner)
+                throw InputError(ErrorKind{"Format"}, "network_writer: a wrapper law without its inner law");
+            j["params"][d.type == ProcessType::MASSATORIGIN ? "p0" : "pInf"] =
+                num_traits<T>::to_double(p[0]);
+            j["dist"] = dist_to_json(*d.inner);
+            return j;
         case ProcessType::LOGNORMAL:
             need(2, "Lognormal");
             j["params"]["mu"] = num_traits<T>::to_double(p[0]);
@@ -538,6 +564,35 @@ json dist_to_json(const lang::Distrib<T>& d) {
             j["type"] = "MAPt";
             j["params"]["D0"] = A;
             j["params"]["D1"] = B;
+            return j;
+        }
+        case ProcessType::NNPP: {
+            // The shared NNPP wire form (see network_reader.h). The horizon is
+            // written for a pwlinear rate too, and the reader checks it.
+            if (!d.nnpp)
+                throw InputError("network_writer: an NNPP carries no rate function to write back");
+            const lang::Nnpp& n = *d.nnpp;
+            auto arr = [](const std::vector<double>& v) {
+                json a = json::array();
+                for (double x : v) a.push_back(x);
+                return a;
+            };
+            json rate;
+            rate["kind"] = n.kind_name();
+            if (n.kind() == lang::Nnpp::EPTMP) {
+                rate["alpha"] = arr(n.alpha());
+                rate["gamma"] = arr(n.gamma());
+                rate["omega"] = arr(n.omega());
+                rate["phi"] = arr(n.phi());
+            } else {
+                rate["times"] = arr(n.times());
+                rate["rates"] = arr(n.rates());
+            }
+            j["params"]["rate"] = rate;
+            j["params"]["horizon"] = n.horizon();
+            j["params"]["dispersion"] = n.dispersion();
+            j["params"]["cyclic"] = n.is_cyclic();
+            j["params"]["Q"] = n.q();
             return j;
         }
         case ProcessType::PRIOR:
@@ -1222,7 +1277,25 @@ detail::json network_to_json(const qn::NetworkStruct<T>& sn) {
                     }
                 }
             }
-            if (!st.polling_type.empty()) {
+            // TWO APIS DECLARE A POLLING CONTROLLER: `set_polling` fills
+            // `sn.pollingparam`, setPollingType / setSwitchover fill the Station
+            // fields (see `NetworkStruct::effective_polling`, which prefers the
+            // former). Writing only the Station fields saved a `set_polling`
+            // model as no controller at all, so it reloaded as EXHAUSTIVE with
+            // immediate switchovers. The wire has one spelling for both: the
+            // type by NAME, `pollingPar` only under KLIMITED/GLIMITED, and one
+            // `switchoverTimes` entry per buffer the server LEAVES.
+            const bool via_param = st.sched == lang::SchedStrategy::POLLING &&
+                                   sn.pollingparam.find(ist) != sn.pollingparam.end();
+            const std::vector<lang::Distrib<T> >& so_buf =
+                via_param ? sn.pollingparam.find(ist)->second.switchover : st.switchover;
+            if (via_param) {
+                const typename qn::NetworkStruct<T>::PollingParam& pp =
+                    sn.pollingparam.find(ist)->second;
+                nj["pollingType"] = detail::polling_to_json(pp.ptype);
+                if (pp.ptype == lang::PollingType::KLIMITED || pp.ptype == lang::PollingType::GLIMITED)
+                    nj["pollingPar"] = pp.pk;
+            } else if (!st.polling_type.empty()) {
                 nj["pollingType"] = detail::polling_to_json(st.polling_type[0]);
                 if (st.polling_par != 0) nj["pollingPar"] = st.polling_par;
             }
@@ -1231,11 +1304,11 @@ detail::json network_to_json(const qn::NetworkStruct<T>& sn) {
                 // POLLING an entry names the buffer the server LEAVES and
                 // carries no `to`; otherwise it names the ordered class PAIR.
                 json so = json::array();
-                for (std::size_t r = 0; r < K && r < st.switchover.size(); ++r) {
-                    if (st.switchover[r].disabled) continue;
+                for (std::size_t r = 0; r < K && r < so_buf.size(); ++r) {
+                    if (so_buf[r].disabled) continue;
                     json e;
                     e["from"] = sn.classes[r].name;
-                    e["distribution"] = detail::dist_to_json(st.switchover[r]);
+                    e["distribution"] = detail::dist_to_json(so_buf[r]);
                     so.push_back(e);
                 }
                 for (std::size_t r = 0; r < K && r < st.switchover_pair.size(); ++r)
@@ -1248,6 +1321,53 @@ detail::json network_to_json(const qn::NetworkStruct<T>& sn) {
                         so.push_back(e);
                     }
                 if (!so.empty()) nj["switchoverTimes"] = so;
+            }
+            if (st.sched == lang::SchedStrategy::RR) {
+                // Round robin: the per-class time slice, {className: distribution},
+                // as `linemodel_save` writes it.
+                json qm = json::object();
+                for (std::size_t r = 0; r < K && r < st.quantum.size(); ++r) {
+                    if (st.quantum[r].disabled) continue;
+                    qm[sn.classes[r].name] = detail::dist_to_json(st.quantum[r]);
+                }
+                if (!qm.empty()) nj["quantum"] = qm;
+            }
+            if (st.sched == lang::SchedStrategy::POLLING) {
+                // Polling table, load-dependent order and visit timers, classes
+                // by name, as linemodel_save writes them.
+                if (!st.polling_table.empty()) {
+                    json tab = json::array();
+                    for (std::size_t t = 0; t < st.polling_table.size(); ++t) {
+                        json te;
+                        te["class"] = sn.classes[st.polling_table[t] - 1].name;
+                        if (t < st.polling_table_sw.size() && !st.polling_table_sw[t].disabled)
+                            te["switchover"] = detail::dist_to_json(st.polling_table_sw[t]);
+                        tab.push_back(te);
+                    }
+                    nj["pollingTable"] = tab;
+                }
+                if (st.polling_order != lang::PollingOrder::CYCLIC) {
+                    nj["pollingOrder"] = detail::polling_order_to_json(st.polling_order);
+                    if (st.polling_order == lang::PollingOrder::THRESHOLD) {
+                        nj["pollingOrderClass"] = sn.classes[st.polling_order_class - 1].name;
+                        nj["pollingOrderThreshold"] = st.polling_order_threshold;
+                    }
+                }
+                if (st.polling_timer_scope != lang::PollingTimer::NONE) {
+                    json tm;
+                    tm["scope"] = st.polling_timer_scope == lang::PollingTimer::GLOBAL ? "GLOBAL" : "LOCAL";
+                    tm["preemptive"] = st.polling_timer_preempt;
+                    json td = json::array();
+                    for (std::size_t r = 0; r < K && r < st.polling_timer.size(); ++r) {
+                        if (st.polling_timer[r].disabled) continue;
+                        json e;
+                        e["class"] = sn.classes[r].name;
+                        e["distribution"] = detail::dist_to_json(st.polling_timer[r]);
+                        td.push_back(e);
+                    }
+                    tm["distributions"] = td;
+                    nj["pollingTimer"] = tm;
+                }
             }
             {
                 typename std::map<std::size_t, qn::SetupDelayOffParam<T> >::const_iterator sd =
@@ -1302,6 +1422,16 @@ detail::json network_to_json(const qn::NetworkStruct<T>& sn) {
                             e["policy"] = "constant";
                         if (r < rt->second.max_orbit.size() && rt->second.max_orbit[r] >= 0)
                             e["maxOrbit"] = rt->second.max_orbit[r];
+                        // non-persistence (p, q) and orbital search, only when not default
+                        {
+                            const qn::Station<T>& rst = sn.stations[ist - 1];
+                            const double jp = num_traits<T>::to_double(rst.orbit_join_of(r));
+                            const double pp = num_traits<T>::to_double(rst.orbit_persist_of(r));
+                            const double sp = num_traits<T>::to_double(rst.orbit_search_of(r));
+                            if (jp < 1.0) e["joinProb"] = jp;
+                            if (pp < 1.0) e["persistProb"] = pp;
+                            if (sp > 0.0) e["searchProb"] = sp;
+                        }
                         rj[sn.classes[r].name] = e;
                     }
                     if (!rj.empty()) nj["retrial"] = rj;
@@ -1440,7 +1570,10 @@ detail::json network_to_json(const qn::NetworkStruct<T>& sn) {
                     }
                     // A marking-dependent firing rate is a CLOSURE, so it is
                     // written the only way it can cross JSON: materialized over
-                    // the box lattice of the enabling slots, exactly as
+                    // the box lattice of every class of every input place of the
+                    // mode (the documented domain of g: a class-A mode may read the
+                    // class-B count of its input place, and the enabling slots
+                    // alone flattened such a g to g(0)), exactly as
                     // `firingdep_scaling_table` in linemodel_save.m does. Dropped
                     // instead, the net reloads at its nominal rate -- a different
                     // marking process, reported without a diagnostic.
@@ -1449,25 +1582,30 @@ detail::json network_to_json(const qn::NetworkStruct<T>& sn) {
                         json slots = json::array();
                         std::vector<std::size_t> slot_pos;
                         std::vector<long> caps;
-                        // ONE SLOT PER (place, class) the mode reads, as linemodel_save.m writes it; the closure's
-                        // domain is the node-major flattened (node, class) marking `state_events.h` hands it.
+                        // ONE SLOT PER (input place, class), place-major and class-minor, as linemodel_save.m
+                        // writes it; the closure's domain is the node-major flattened (node, class) marking
+                        // `state_events.h` hands it. A slot is cut off at the place capacity, at a closed class's
+                        // population and at 10 tokens for an open class in an unbounded place (markingSlots).
                         const std::size_t KW = sn.classes.size();
-                        for (std::size_t q = 0; q < enab.rows(); ++q)
-                            for (std::size_t rq = 0; rq < enab.cols(); ++rq) {
-                                if (!(num_traits<T>::to_double(enab(q, rq)) > 0.0)) continue;
+                        const std::vector<double> popw = sn.njobs();
+                        for (std::size_t q = 0; q < enab.rows(); ++q) {
+                            bool is_input = false;
+                            for (std::size_t rq = 0; rq < enab.cols(); ++rq)
+                                if (num_traits<T>::to_double(enab(q, rq)) > 0.0) is_input = true;
+                            if (!is_input) continue;
+                            const std::size_t sq = sn.nodes[q].station;
+                            const double pc = sq == 0 ? std::numeric_limits<double>::infinity()
+                                                      : sn.stations[sq - 1].cap;
+                            for (std::size_t rq = 0; rq < KW; ++rq) {
                                 json sm;
                                 sm["node"] = sn.nodes[q].name;
                                 sm["class"] = sn.classes[rq].name;
                                 slots.push_back(sm);
                                 slot_pos.push_back(q * KW + rq);
-                                // The open-place saturation cutoff of the three
-                                // reference writers: an unbounded place would make
-                                // the lattice infinite, so it is tabulated to 10.
-                                const std::size_t sq = sn.nodes[q].station;
-                                const double pc = sq == 0 ? std::numeric_limits<double>::infinity()
-                                                          : sn.stations[sq - 1].cap;
-                                caps.push_back(std::isfinite(pc) ? std::lround(pc) : 10L);
+                                const double cc = rq < popw.size() && std::isfinite(popw[rq]) ? popw[rq] : 10.0;
+                                caps.push_back(std::lround(std::min(pc, cc)));
                             }
+                        }
                         if (!slots.empty()) {
                             json frm;
                             frm["slots"] = slots;

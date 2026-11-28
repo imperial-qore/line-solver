@@ -29,6 +29,10 @@ import numpy as np
 from typing import List, Dict, Any, Optional, Tuple, Union
 
 from ..constants import GlobalConstants
+
+# Order of the Erlang surrogate of a deterministic host demand, the default
+# nonmkvorder of sn_nonmarkov_toph
+DET_PHASES = 20
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -351,10 +355,21 @@ class WorkflowActivity:
                     alpha = alpha.T
                 return alpha, T
 
-        # Default: exponential distribution
-        rate = 1.0 / self._host_demand_mean
-        alpha = np.array([[1.0]])
-        T = np.array([[-rate]])
+        # Any other law is fitted on its first two moments, as the MATLAB, JAR
+        # and C++ twins do. A deterministic law has no finite PH representation
+        # and a two-moment fit would need infinitely many phases, so it is
+        # replaced by the Erlang of order DET_PHASES, the Det surrogate of
+        # sn_nonmarkov_toph. Every such law used to become an Exp of the same
+        # mean, which got even the mean of a fork-join of Det leaves wrong.
+        from ..distributions import APH, Erlang
+        if self._host_demand_scv < GlobalConstants.FineTol:
+            ph = Erlang.fitMeanAndOrder(self._host_demand_mean, DET_PHASES)
+        elif self._host_demand_scv == 1.0:
+            return np.array([[1.0]]), np.array([[-1.0 / self._host_demand_mean]])
+        else:
+            ph = APH.fitMeanAndSCV(self._host_demand_mean, self._host_demand_scv)
+        alpha = np.asarray(ph.getInitProb(), dtype=float).reshape(1, -1)
+        T = np.asarray(ph.getD0(), dtype=float)
         return alpha, T
 
     def getNumberOfPhases(self) -> int:

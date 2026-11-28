@@ -21,12 +21,16 @@ function [bool, reason] = fluid_method_refusal(sn, method, options, model)
 %                           the name RESOLVES to 'matrix' (SolverFLD.resolveMethod),
 %                           the documented fallback the analyzer arm keeps; the
 %                           predicate is read here only for the AoI exemption
-%   'rmf'                   no refusal either: with no Cache node it resolves
-%                           to 'matrix', the decomposition's own network step
-%   'minnormal', 'refined'  FLUID_MINNORMAL_APPLICABLE (the guards of
+%   'rmf', 'refined'        no refusal either: with no Cache node they resolve
+%                           to 'ddpp', gated by FLUID_DDPP_ADMITS
+%   'minnormal','mnrefined' FLUID_MINNORMAL_APPLICABLE (the guards of
 %                           SOLVER_FLUID_MOMENTS and FLUID_MOMENT_TERMS)
 %   'dae'                   FLUID_PETRI_APPLICABLE on a Petri net, else
 %                           FLUID_DAE_APPLICABLE
+%   'ddpp'                  FLUID_DDPP_ADMITS (closed, INF/PS/FCFS, renewal
+%                           PH service, steady state), then
+%                           FLUID_DDPP_HYPERBOLIC (fixed point off the kink
+%                           and exponentially stable)
 %   'diffusion'             single or infinite servers only, as
 %                           SOLVER_FLUID_DIFFUSION requires
 %   every method            FLUID_FORKJOIN_ADMITS, then the binding-capacity
@@ -78,7 +82,7 @@ switch m
         % shape it admits, and reads whether it is the age-of-information one.
         % 'rmf' resolves the same way with no Cache node and has no arm here.
         [~, ~, isAoI] = fluid_mfq_admits(sn);
-    case {'minnormal','refined'}
+    case {'minnormal','mnrefined'}
         [bool, why] = fluid_minnormal_applicable(sn, options);
         if ~bool
             reason = sprintf('The ''%s'' moment closure cannot answer this model: %s.', m, why);
@@ -91,6 +95,14 @@ switch m
         end
         if ~bool
             reason = sprintf('The ''dae'' method cannot answer this model: %s.', why);
+        end
+    case 'ddpp'
+        % closed INF/PS/FCFS models with renewal PH service at steady state;
+        % @SolverFLD/runAnalyzer raises the predicate's own identifier first
+        [bool, reason] = fluid_ddpp_admits(sn, options);
+        % then a fixed point the expansion exists at (no kink, stable Jacobian)
+        if bool
+            [bool, reason] = fluid_ddpp_hyperbolic(sn, options);
         end
     case 'diffusion'
         multi = find(sn.nservers > 1 & isfinite(sn.nservers), 1);

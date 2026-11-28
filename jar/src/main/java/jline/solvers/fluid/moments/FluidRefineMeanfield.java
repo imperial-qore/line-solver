@@ -9,7 +9,7 @@ import static jline.io.InputOutput.line_error;
 import static jline.io.InputOutput.mfilename;
 
 /**
- * Refined mean field correction of a fluid fixed point (Gast, POMACS 2017).
+ * Refined mean field correction of a fluid fixed point (Gast and Van Houdt, POMACS 1(2), 2017).
  *
  * <p>The mean-field fixed point x* is the leading term of an expansion of the true
  * stationary mean in powers of the system size. The next term is obtained by
@@ -37,7 +37,7 @@ import static jline.io.InputOutput.mfilename;
  * first-order closure is only piecewise linear -- its second derivative is zero
  * away from the kink and a delta at it -- so this must be called on the
  * Gaussian-closed drift, i.e. with the sigma2 that the moment closure converged to
- * under {@code options.method='refined'}. Passing sigma2 = 0 is rejected rather
+ * under {@code options.method='mnrefined'}. Passing sigma2 = 0 is rejected rather
  * than silently returning zero.
  *
  * <p>Port of {@code matlab/src/solvers/FLD/fluid_refine_meanfield.m}.

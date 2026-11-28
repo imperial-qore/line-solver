@@ -331,6 +331,9 @@ public final class Ctmc_avg_from_pi {
                 int c0 = (int) istSpaceShift.get(i);
                 int wid = (int) istSpaceWidth.get(0, i);
                 int bcol0 = c0 + wid - rinfoU.width;
+                // under server parallelism a pending call holds the n_r servers its
+                // job seized (ServerParallelism.held), not one
+                jline.lang.state.ServerParallelism.Info parU = jline.lang.state.ServerParallelism.info(sn, ind);
                 for (int pos = 0; pos < rinfoU.classes.size(); pos++) {
                     int r = rinfoU.classes.get(pos).intValue();
                     double bmean = 0;
@@ -339,7 +342,7 @@ public final class Ctmc_avg_from_pi {
                         bmean += probSysState.get(st) * StateSpaceWork.get(st, bcol0 + pos);
                     }
                     QN.set(i, r, QN.get(i, r) + bmean);
-                    UN.set(i, r, UN.get(i, r) + bmean / S.get(i));
+                    UN.set(i, r, UN.get(i, r) + bmean * (parU != null ? parU.par[r] : 1.0) / S.get(i));
                     QNblocked.set(i, r, bmean);
                 }
             }

@@ -83,12 +83,10 @@
  *     iteration for it to terminate. Not propagated: `MamOptions::tol` is
  *     likewise not forwarded here, and the comment records why rather than
  *     leaving a caller to wonder why lowering the tolerance changes nothing.
- *  2. THE DEFAULT RETRIAL RATE IS A MAGIC 0.1. When no retrial process is
- *     attached, `alpha = 0.1` -- a rate with no relation to the model. It is
- *     reproduced, because a station carrying only a RETRIAL drop rule is a
- *     model the reference accepts and would otherwise be answered differently
- *     by the two codebases, but a caller reaching it has almost certainly
- *     forgotten `setRetrial`.
+ *  2. (FIXED in the reference) THE DEFAULT RETRIAL RATE WAS A MAGIC 0.1. A
+ *     station carrying only a RETRIAL drop rule and no retrial process used to
+ *     run with `alpha = 0.1`; `qsys_is_retrial.m` now refuses it and
+ *     `retInfo.alpha` is `sn.retrialMu`, so `mam_retrial_detect` does the same.
  *  3. `extractPHParams` NORMALIZES A BAD beta INSTEAD OF REPORTING IT. When the
  *     entry vector recovered from D1 does not sum to one it is rescaled, and
  *     when it sums to zero it is replaced by the uniform vector. Both hide a
@@ -153,7 +151,7 @@ struct MamRetrialInfo {
     std::size_t cls = 1;      ///< 1-based class index; the reference is single-class
     int nservers = 0;         ///< N
     long R = 0;               ///< admission threshold, N-1 unless an FCR lowers it
-    double alpha = 0.1;       ///< `retInfo.alpha`: the reference's placeholder, overridden by the solver
+    double alpha = 0.0;       ///< `retInfo.alpha` = sn.retrialMu of the retrial station (no default)
     double gamma = 0.0;       ///< `retInfo.gamma`: orbit impatience default
     double p = 0.0;           ///< `retInfo.p`: batch rejection probability default
     std::string why;          ///< the reference's `errorMsg`, empty when ok
@@ -300,8 +298,14 @@ MamRetrialInfo mam_retrial_detect(const qn::NetworkStruct<T>& L) {
         typename std::map<std::size_t, qn::RetrialParam<T> >::const_iterator rp =
             L.retrialparam.find(info.station);
         const std::size_t c = info.cls - 1;
-        if (rp != L.retrialparam.end() && c < rp->second.retrial_proc.size() &&
-            !rp->second.retrial_proc[c].disabled) {
+        if (rp == L.retrialparam.end() || c >= rp->second.retrial_proc.size() ||
+            rp->second.retrial_proc[c].disabled) {
+            // A RETRIAL drop rule without a retrial delay used to run with a hidden
+            // rate of 0.1; the rate is part of the model, so ask for it instead.
+            info.station = 0;
+            info.why = "The retrial station has no retrial delay; configure one with setRetrial or setOrbit.";
+            return info;
+        } else {
             if (rp->second.retrial_proc[c].type != lang::ProcessType::EXP) {
                 info.station = 0;
                 info.why = "the BMAP/PH/N/N retrial solver requires an exponential retrial delay; "
@@ -323,6 +327,28 @@ MamRetrialInfo mam_retrial_detect(const qn::NetworkStruct<T>& L) {
                        "use SolverLDES for a non-exponential one";
             return info;
         }
+        // Non-persistent customers and orbital search are not part of the Dudin et
+        // al. model (the orbit impatience gamma is its only exit from the orbit).
+        if (num_traits<T>::to_double(rst.orbit_join_of(c)) < 1.0 ||
+            num_traits<T>::to_double(rst.orbit_persist_of(c)) < 1.0) {
+            info.station = 0;
+            info.why = "BMAP/PH/N/N retrial solver does not model non-persistent customers "
+                       "(setOrbitPersistence); use SolverCTMC or SolverSSA.";
+            return info;
+        }
+        if (num_traits<T>::to_double(rst.orbit_search_of(c)) > 0.0) {
+            info.station = 0;
+            info.why = "BMAP/PH/N/N retrial solver does not model orbital search "
+                       "(setOrbitalSearch); use SolverCTMC or SolverSSA.";
+            return info;
+        }
+        // Retrial rate alpha of the exponential retrial delay (sn.retrialMu),
+        // checked present above: no placeholder default.
+        const lang::Distrib<T>& rd = rp->second.retrial_proc[c];
+        const double rmean = num_traits<T>::to_double(rd.mean);
+        info.alpha = rmean > 0.0 ? 1.0 / rmean
+                     : (c < rp->second.retrial_rate.size()
+                            ? num_traits<T>::to_double(rp->second.retrial_rate[c]) : 0.0);
     }
 
     for (std::size_t i = 1; i <= L.nstations; ++i)
@@ -470,7 +496,10 @@ mva::MvaSolution<T> solver_mam_retrial(const qn::NetworkStruct<T>& L, const MamO
     // read. The reference takes -D0(1,1) whatever the order is, which for a
     // multi-phase process is the exit rate of its FIRST phase and not the mean
     // retry rate of anything.
-    T alpha = num_traits<T>::from_double(0.1);  // see defect 2
+    // Retrial rate alpha: mam_retrial_detect reads it from sn.retrialMu and refuses
+    // a station without an exponential retrial delay, so there is no default
+    // (defect 2 no longer applies: the 0.1 placeholder was removed).
+    T alpha = num_traits<T>::from_double(info.alpha);
     const typename std::map<std::size_t, qn::RetrialParam<T> >::const_iterator rit =
         L.retrialparam.find(q);
     if (rit != L.retrialparam.end()) {
@@ -497,10 +526,10 @@ mva::MvaSolution<T> solver_mam_retrial(const qn::NetworkStruct<T>& L, const MamO
             alpha = rp.retrial_rate[r - 1];
         }
     }
-    if (!(alpha > zero))
-        throw InputError("SolverMAM: the retrial rate at station '" + L.stations[q - 1].name +
-                         "' must be positive; a zero rate means an orbiting job never retries and "
-                         "the orbit is not positive recurrent at any load");
+    if (!(alpha > zero) || !std::isfinite(num_traits<T>::to_double(alpha)))
+        throw UnsupportedError(ErrorKind{"Retrial"},
+            "SolverMAM: the retrial station '" + L.stations[q - 1].name +
+            "' has no exponential retrial delay; configure one with setRetrial or setOrbit.");
 
     const T gamma = zero;  // sn.orbitImpatience, absent from NetworkStruct
     const T p = zero;      // sn.batchRejectProb, absent from NetworkStruct

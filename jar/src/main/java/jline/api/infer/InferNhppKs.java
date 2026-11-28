@@ -33,7 +33,8 @@ import java.util.function.DoubleUnaryOperator;
  * <p>Reference: S.-H. Kim, W. Whitt (2014). Are call center and hospital
  * arrivals well modeled by nonhomogeneous Poisson processes? Manufacturing and
  * Service Operations Management 16(3), 464-480; J. Durbin (1961), Biometrika 48,
- * 41-55; P. A. W. Lewis (1965), JRSS B 27, 417-432.
+ * 41-55; P. A. W. Lewis (1965), JRSS B 27, 417-432; B. L. Nelson, L. M. Leemis
+ * (2020), Proc. Winter Simulation Conference, 266-276 (the "tt" test).
  *
  * @since LINE 3.1.0
  */
@@ -57,7 +58,12 @@ public final class InferNhppKs {
      * @param times   the arrival times, within [T0,T]
      * @param T       the right end of the observation interval
      * @param cumRate the cumulative rate Lambda(t), or null for a constant rate
-     * @param method  "cu" or "lewis"
+     * @param method  "cu", "lewis", or "tt" for the time-transformation test of
+     *                a GIVEN cumulative rate (Nelson and Leemis 2020, Section 5):
+     *                the arrivals are mapped to Lambda(T_i) - Lambda(T0), a rate-1
+     *                Poisson process under the null, and their gaps are KS-tested
+     *                against the unit exponential; it needs cumRate, which must
+     *                come from other data, never from a fit to these times
      * @param T0      the left end of the observation interval
      * @return map with statistic, pvalue and n
      */
@@ -68,6 +74,9 @@ public final class InferNhppKs {
         int n = t.length;
         if (n < 2) {
             throw new RuntimeException("infer_nhpp_ks: at least two arrivals are needed to test");
+        }
+        if ("tt".equalsIgnoreCase(method) && cumRate == null) {
+            throw new RuntimeException("infer_nhpp_ks: method 'tt' tests a given rate and needs cumRate");
         }
         double[] u = new double[n];
         if (cumRate == null) {
@@ -93,6 +102,21 @@ public final class InferNhppKs {
         String m = method == null ? "lewis" : method.toLowerCase();
         if ("cu".equals(m)) {
             s = u;
+        } else if ("tt".equals(m)) {
+            // Time transformation: under the null Lambda(T_i) - Lambda(T0) are
+            // the epochs of a rate-1 Poisson process, so their gaps are iid Exp(1).
+            double base = cumRate.applyAsDouble(T0);
+            s = new double[n];
+            double prev = 0.0;
+            for (int i = 0; i < n; i++) {
+                double lam = cumRate.applyAsDouble(t[i]) - base;
+                double gap = lam - prev;
+                if (gap < 0) {
+                    throw new RuntimeException("infer_nhpp_ks: the cumulative rate must be non-decreasing");
+                }
+                s[i] = 1.0 - Math.exp(-gap);
+                prev = lam;
+            }
         } else if ("lewis".equals(m)) {
             // The Durbin (1961) transformation: gaps, sorted ascending, each
             // rescaled by how many gaps remain, then cumulated.
@@ -117,7 +141,7 @@ public final class InferNhppKs {
                 }
             }
         } else {
-            throw new RuntimeException("infer_nhpp_ks: method must be 'cu' or 'lewis'");
+            throw new RuntimeException("infer_nhpp_ks: method must be 'cu', 'lewis' or 'tt'");
         }
 
         double d = ksStatistic(s);

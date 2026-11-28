@@ -320,12 +320,18 @@ _register(('exact', 'mva', 'mvac', 'recal', 'conv', 'ca', 'comom', 'comomld',
 # mixed open/closed limited load dependence: the Bruell-Balbo-Afshari
 # effective-capacity MVA evaluates the product form itself, no expansion
 _register(('ncldmx',), _EXACT_DET)
-_register(('mm1', 'mmk', 'mxm1', 'mm1k', 'mg1', 'gm1', 'mapm1ps', 'pas'), _EXACT_DET)
-_register(('mg1.prio', 'mg1.fb', 'mg1.srpt', 'mg1.psjf', 'mg1.setf',
+_register(('mm1', 'mmk', 'mxm1', 'mxg1', 'mm1k', 'mg1', 'gm1', 'mapm1ps', 'pas'), _EXACT_DET)
+_register(('gimc', 'mg1kk', 'ddckk', 'mmckk', 'mg1.prio.pr', 'mmc.prio', 'mg1.sjf'), _EXACT_DET)
+# the isolated order-independent loss queue: the OI law renormalized over a
+# finite admissible set (qsys_oi_loss), summed exactly
+_register(('oi.loss',), _EXACT_DET)
+_register(('mg1.prio', 'mg1.breakdown', 'mg1.fb', 'mg1.srpt', 'mg1.psjf', 'mg1.setf',
            'mg1.lrpt', 'mm1.dps'), _EXACT_DET)
 # state-space enumeration: every CTMC path
 _register(('ctmc', 'sync', 'flat', 'fd', 'uniformization'), _EXACT_DET)
 _register(('exact.mapmap1',), _EXACT_DET)
+_register(('ispn',), _EXACT_DET)
+_register(('censor',), _EXACT_DET)  # exact on SolverCTMC's (truncated) chain
 _register(('jmva', 'jmva.mva', 'jmva.recal', 'jmva.comom'), _EXACT_DET)
 _register(('lossn.exact', 'lossn.ms', 'lossn.manjunath'), _EXACT_DET)
 # MDD-rec: the normalising constant of a product form, summed EXACTLY over the
@@ -344,7 +350,7 @@ _register(('amva', 'bs', 'aql', 'qsa', 'lin', 'gflin', 'egflin', 'dmlin', 'qd',
            'qdlin', 'qdaql', 'qli', 'fli', 'ab', 'schmidt', 'schmidt-ext',
            'schmidtext', 'sqni', 'sum', 'esum', 'cl', 'chandy-lakshmi',
            'shadow', 'seidmann', 'linearizerms', 'conway', 'rolia', 'zhou',
-           'suri', 'reiser.ms', 'chow', 'marie', 'sqd', 'mvablo', 'interp', 'highvar',
+           'suri', 'reiser.ms', 'chow', 'marie', 'sqd', 'mvablo', 'debemva', 'interp', 'oqnrc', 'highvar',
            'lcp', 'pamb', 'pami', 'pamt', 'clust',
            'balanced', 'tay', 'scat'), _APPROX_DET)
 # open-network decomposition and general-service closed forms
@@ -353,17 +359,24 @@ _register(('qna', 'rqna', 'gig1', 'gigk', 'klb', 'kraemer', 'mg1k',
 # asymptotic expansions, entropy and fixed-point methods
 # nrl/nrp (Laplace), nre (Edgeworth) and the RD heuristic approximate the integral
 _register(('rd', 'nrp', 'nrl', 'nre', 'le', 'ble', 'aghq', 'cub', 'kt', 'bkt', 'lekt', 'nc.pana', 'panald', 'mem', 'mem.blocking',
-           'gm', 'erlangfp', 'lossn.erlangfp', 'propfair', 'fpi', 'spm', 'spm.size',
+           'gm', 'erlangfp', 'lossn.erlangfp', 'nc.asy', 'lossn.asy', 'propfair', 'fpi', 'spm', 'spm.size',
            'ttl'),
           _APPROX_DET)
 # balanced fairness aggregation is not closed under composition
 _register(('oi', 'balancedfairness', 'stationtime'), _APPROX_DET)
+# an open OI rate that never saturates: the saturation recursion on a rate
+# frozen at a doubling cutoff, stopped at a relative tolerance
+_register(('oi.trunc',), _APPROX_DET)
 # mean-field, diffusion and ODE methods
 _register(('fld', 'fluid', 'matrix', 'closing', 'statedep', 'softmin',
            'pnorm', 'mfq', 'rmf', 'tbi', 'kp'), _APPROX_DET)
 # phase-type network decomposition
 _register(('mam', 'dec', 'mna', 'inap', 'inaprc', 'inapinf', 'ldqbd', 'qbd',
            'qiu', 'cdf', 'reneging', 'retrial'), _APPROX_DET)
+# LAL compositions: rcat returns only an exactly certified product form;
+# meanfield and grouped decouple agents or agent groups
+_register(('ag.rcat',), _EXACT_DET)
+_register(('ag.meanfield', 'ag.grouped'), _APPROX_DET)
 # synchronous approximation: one-sided by construction, but proven only without
 # losses, so it is not labelled a formal bound
 _register(('sync',), _APPROX_DET)
@@ -382,13 +395,15 @@ _register(('auto',), _APPROX_DET)
 # formal one-sided bounds; 'cub.upper', 'qrf.mem' and 'qrf.bas.mem' are spelt
 # out because their tails 'cub' and 'mem' are NC method names
 _register(('ba', 'aba', 'bjb', 'mbjb', 'gb', 'pb', 'sb', 'mw', 'pbh', 'bjbh',
-           'cbh', 'ssd', 'sib', 'scb', 'ldac', 'qr', 'lr', 'qrf', 'harel',
+           'cbh', 'ssd', 'sib', 'scb', 'ldac', 'kriz', 'ibjb', 'ldsy', 'qr', 'lr', 'qrf', 'harel',
            'cub.upper', 'qrf.mem', 'qrf.bas.mem', 'looping', 'bpt', 'bgt',
            'auto.upper', 'auto.lower', 'spnlp1', 'spnlp2'), _BOUND_DET)
 
 # discrete-event simulation
 _register(('ssa', 'ldes', 'serial', 'para', 'pana', 'parallel', 'nrm', 'jsim',
            'jmt', 'lqsim', 'sim', 'uq'), _APPROX_RND)
+# fixed-increment time-stepped simulation (SSA 'tstep', WanSH23): biased in h
+_register(('tstep',), _APPROX_RND)
 # Monte Carlo and sampling-based normalizing constants
 _register(('mci', 'imci', 'amci', 'lhsmci', 'ls', 'is', 'sampling',
            'lossn.mci'), _APPROX_RND)
@@ -555,6 +570,8 @@ class SolverFeatureSet:
         'BMAP',
         'MMPP2',
         'NHPP',
+        # Nonstationary non-Poisson arrivals (thinning / SCIATA); LDES only.
+        'NNPP',
         'MAPt',
         'PHt',
         # The marked families; see ProcessType.isMarked.
@@ -574,6 +591,8 @@ class SolverFeatureSet:
         'Trace',
         'Uniform',
         'Weibull',
+        'LogLogistic',
+        'MassAtOrigin',
         'Bernoulli',
         'Binomial',
         'Geometric',
@@ -583,6 +602,7 @@ class SolverFeatureSet:
         # must be registered: an unregistered name is dropped by set_true, so
         # the model would pass the support gate as if the distribution were
         # absent. No solver declares them, so a model using one is rejected.
+        'Defective',
         'DiscreteSampler',
         'DiscreteUniform',
         'Empirical',
@@ -688,6 +708,8 @@ class SolverFeatureSet:
         'SetupDelayOff',
         'ServerParallelism',
         'Retrial',
+        'RetrialNonPersistent',
+        'OrbitalSearch',
         'Balking',
         'Reneging',
         'Breakdown',
@@ -755,6 +777,16 @@ class SolverFeatureSet:
         # NetworkSolver.checkBindingCapacity refuses on.
         'MultiServer',
         'FiniteCapacity',
+        # Polling extensions (Queue.set_polling_table / set_polling_order /
+        # set_polling_timer): a solver that reads only pollingType would answer
+        # the plain cyclic system, so each one has its own registry name.
+        # Appended at the tail so every earlier index is unchanged.
+        'PollingTable',
+        'PollingOrder',
+        'PollingTimer',
+        # Round robin with a finite quantum (Haverkort 1998, Sect. 6.4),
+        # appended at the tail in all four codebases.
+        'SchedStrategy_RR',
     ]
 
     # The registry name a specialization falls back to when it is not declared.
@@ -1072,6 +1104,96 @@ def _as_avg_result(r):
     return AvgResult(*r) if isinstance(r, tuple) and not isinstance(r, AvgResult) and len(r) == 6 else r
 
 
+def _timeout_mark_result(store):
+    """Set the per-result ``timedOut`` attribute(s) of a result store to True."""
+    if store is None:
+        return
+    if isinstance(store, dict):
+        store['timedOut'] = True
+        avg = store.get('Avg')
+        if isinstance(avg, dict):
+            avg['timedOut'] = True
+        return
+    try:
+        setattr(store, 'timedOut', True)
+    except (AttributeError, TypeError):
+        pass
+
+
+def _timeout_result_flag(store):
+    """The per-result ``timedOut`` an engine set on a result store, False when absent."""
+    if store is None:
+        return False
+    if isinstance(store, dict):
+        avg = store.get('Avg')
+        return bool(store.get('timedOut', False)) or (isinstance(avg, dict) and bool(avg.get('timedOut', False)))
+    try:
+        return bool(getattr(store, 'timedOut', False))
+    except Exception:
+        return False
+
+
+def _timeout_warn(solver, budget):
+    """Warn once that ``solver`` returned the interim solution of a run stopped on its budget."""
+    name = getattr(solver, '_name', None) or type(solver).__name__
+    try:
+        gn = type(solver).__dict__.get('getName') or getattr(type(solver), 'getName', None)
+        if callable(gn):
+            name = gn(solver) or name
+    except Exception:
+        pass
+    line_warning(str(name), '%s stopped early on the wall-clock time budget (options.timeout=%gs); '
+                 'the returned metrics are the interim solution.' % (name, budget))
+
+
+def timed_run(fn):
+    """Wrap a runAnalyzer: arm options.timeout, reset ``timed_out``, set it from the tripped latch.
+
+    The common runAnalyzer entry of every native solver (MATLAB runAnalyzerPreamble plus
+    flagTimeout). A frame is armed on the deadline stack of ``line_solver._timeutil``, so a
+    solver nested in another one (AUTO candidates, LN layers, ENV stages, transforms) draws on
+    the outer budget instead of restarting it. The flag is read from the frame's tripped
+    latch, never from the elapsed time, and is kept coherent with the per-result ``timedOut``
+    attributes: a tripped run marks the result store, and a store an engine marked (a
+    subprocess that reported it stopped on the budget) sets the flag.
+    """
+    if getattr(fn, '_line_timed_run', False):
+        return fn
+
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        if self.__dict__.get('_timeout_depth', 0) > 0:
+            return fn(self, *args, **kwargs)
+        from .. import _timeutil
+        opts = getattr(self, 'options', None)
+        budget = _timeutil.budget_of(opts)
+        self.__dict__['_timeout_depth'] = 1
+        self.__dict__['_timed_out'] = False
+        try:
+            with _timeutil.arm(budget) as scope:
+                out = fn(self, *args, **kwargs)
+        finally:
+            self.__dict__['_timeout_depth'] = 0
+        store = None
+        try:
+            store = self._resultStore() if hasattr(type(self), '_resultStore') else \
+                (self.__dict__.get('_result') or self.__dict__.get('result'))
+        except Exception:
+            store = self.__dict__.get('_result') or self.__dict__.get('result')
+        flagged = scope.tripped
+        if flagged:
+            _timeout_mark_result(store)
+        elif _timeout_result_flag(store):
+            flagged = True
+        if flagged:
+            self.__dict__['_timed_out'] = True
+            _timeout_warn(self, scope.budget)
+        return out
+
+    wrapper._line_timed_run = True
+    return wrapper
+
+
 class Solver:
     """Base class for all LINE solvers.
 
@@ -1090,8 +1212,30 @@ class Solver:
     # list_valid_methods, get_prob_marg, ...) to their camelCase implementations.
     __getattr__ = _snake_camel_getattr
 
+    #: Set by the last run when it stopped on options.timeout (see ``timed_out``).
+    _timed_out = False
+
+    @property
+    def timed_out(self):
+        """True when the last run stopped early on the wall-clock budget options.timeout.
+
+        Reset to False at the start of every run and set from the deadline's tripped latch
+        (see ``line_solver._timeutil``); the returned metrics are then the interim solution.
+        Read by the MATLAB lang='python' bridge (``+pybridge/Result.m``).
+        """
+        return bool(self.__dict__.get('_timed_out', False))
+
+    @timed_out.setter
+    def timed_out(self, value):
+        self.__dict__['_timed_out'] = bool(value)
+
+    timedOut = timed_out
+
     def __init_subclass__(cls, **kwargs):
         """Make inherited aliases follow overrides of their target.
+
+        Also wraps a runAnalyzer the subclass declares in ``timed_run``, the common entry
+        that arms options.timeout and sets ``timed_out`` for every native solver.
 
         `init_from_solver = initFromSolver` in a base class binds the BASE function, so a subclass that overrides
         initFromSolver but not the alias was silently bypassed (SolverLDES's warm start never set init_sol). Each alias
@@ -1099,6 +1243,12 @@ class Solver:
         the deepest declaration of X.
         """
         super().__init_subclass__(**kwargs)
+        _ra = cls.__dict__.get('runAnalyzer')
+        if inspect.isfunction(_ra) and not getattr(_ra, '_line_timed_run', False):
+            _wrapped = timed_run(_ra)
+            for _alias, _f in list(cls.__dict__.items()):
+                if _f is _ra:
+                    setattr(cls, _alias, _wrapped)
         mro = cls.__mro__
 
         def owner(name):
@@ -1872,6 +2022,11 @@ class NetworkSolver(Solver):
         # paper is. The same both-shapes read is already used further down for the
         # env prefix and by isStochasticRun.
         _res = getattr(self, '_result', None)
+        # SolverFLD keeps its run in `result`, not `_result`, so without this
+        # read its resolved name (refined -> ddpp, default -> minnormal, ...)
+        # never reached the registry and only the requested alias was cited.
+        if _res is None:
+            _res = getattr(self, 'result', None)
         if isinstance(_res, dict):
             reported = _res.get('method')
         else:
@@ -1896,6 +2051,39 @@ class NetworkSolver(Solver):
                 from ..api.sn import sn_has_quorum_join
                 if sn_has_quorum_join(model.get_struct()):
                     tokens.append('quorum')
+
+        # ROUND-ROBIN with a finite quantum (Haverkort 1998, Sect. 6.4), when the model has an RR station:
+        # the time-slice discipline the run encoded.
+        if model is not None and hasattr(model, 'get_struct'):
+            try:
+                _sched = getattr(model.get_struct(), 'sched', None) or {}
+                _vals = _sched.values() if isinstance(_sched, dict) else list(_sched)
+                if any(getattr(v, 'name', None) == 'RR' for v in _vals):
+                    tokens.append('rr')
+            except Exception:
+                pass  # a model that cannot report its struct contributes no token
+
+        # AN NNPP ARRIVAL STREAM is generated by thinning (Lewis-Shedler), and by SCIATA (Liu, Kuhl, Liu,
+        # Wilson) when its dispersion ratio, entry 3 of sn.proc[i][r], is not 1. A dispersion that cannot be
+        # read is attributed to both.
+        if model is not None and hasattr(model, 'get_struct'):
+            try:
+                _snn = model.get_struct()
+                _pid = np.asarray(getattr(_snn, 'procid', None), dtype=object)
+                _nnpp = [(i, r) for (i, r), v in np.ndenumerate(_pid) if getattr(v, 'name', None) == 'NNPP'] \
+                    if _pid.ndim == 2 else []
+                if _nnpp:
+                    tokens.append('nnpp')
+                    for i, r in _nnpp:
+                        try:
+                            _disp = float(np.asarray(_snn.proc[i][r][3]).ravel()[0])
+                        except Exception:
+                            _disp = float('nan')
+                        if _disp != 1.0:
+                            tokens.append('sciata')
+                            break
+            except Exception:
+                pass  # a model that cannot report its struct contributes no token
 
         # A DELAYED-HIT (RETRIEVAL) CACHE is solved by its own analyzer whatever the method name says: SolverMVA
         # runs the fixed-point heuristic (open and closed models alike), SolverNC the exact normalizing constant.
@@ -1927,6 +2115,47 @@ class NetworkSolver(Solver):
         if any(t in ('qrf.bethe', 'ba.qrf.bethe',
                      'qrf.bas.bethe', 'ba.qrf.bas.bethe') for t in tokens):
             tokens.append('qrf.trw')
+
+        # THE OPEN FORMS OF ABA AND BJB. On a single-class open network 'aba.*'
+        # and 'bjb.*' run the transaction-workload bounds of Lazowska et al.
+        # (1984), Tables 5.1-5.2, which the closed-network references do not
+        # state. Mirrors MATLAB @NetworkSolver/citations.m.
+        if family == 'ba' and model is not None and type(model).__name__ == 'Network':
+            snb = model.get_struct()
+            njobs_b = np.asarray(snb.njobs, dtype=float).ravel()
+            if int(snb.nclasses) == 1 and np.all(np.isinf(njobs_b)):
+                from .solver_ba.solver_ba_analyzer import ba_resolve_method
+                mb = str(ba_resolve_method(str(getattr(self.options, 'method', '') or '')))
+                if mb.startswith('aba.'):
+                    tokens.append('aba.open')
+                elif mb.startswith('bjb.') and not mb.startswith('bjbh'):
+                    tokens.append('bjb.open')
+
+        # AN LCFS-PR STATION UNDER SOLVERMAM is solved by Takine's matrix product
+        # form (solver_mam_basic), whichever method name reached it. Mirrors
+        # MATLAB @NetworkSolver/citations.m.
+        if family == 'mam' and model is not None and type(model).__name__ == 'Network':
+            from ..constants import SchedStrategy as _SS
+            snl = model.get_struct()
+            sched_l = snl.sched
+            sched_vals = list(sched_l.values()) if isinstance(sched_l, dict) else list(np.ravel(sched_l))
+            if any(v == _SS.LCFSPR for v in sched_vals):
+                tokens.append('mam.lcfspr')
+
+        # A FLOW-EQUIVALENT SERVER WHOSE RATES ARE NOT PRODUCT-FORM.
+        # options.config['fes_solver'] solves the collapsed subsystem as built
+        # rather than by MVA; the decomposition is then the approximation of
+        # Lazowska et al. (1984), 8.5.
+        if family == 'ctmc':
+            cfg = getattr(getattr(self, 'options', None), 'config', None)
+            if isinstance(cfg, dict):
+                fes_solver_c, fes_stations_c = cfg.get('fes_solver'), cfg.get('fes_stations')
+            else:
+                fes_solver_c = getattr(cfg, 'fes_solver', None)
+                fes_stations_c = getattr(cfg, 'fes_stations', None)
+            if fes_solver_c and str(fes_solver_c).lower() != 'mva' \
+                    and fes_stations_c is not None and len(fes_stations_c) > 0:
+                tokens.append('ctmc.fes.nonpf')
 
         # THE LOAD-DEPENDENT DIVDIFF ROUTE CARRIES TWO PAPERS. The outer
         # divided difference over the class populations is Casale (SIGMETRICS
@@ -2043,10 +2272,40 @@ class NetworkSolver(Solver):
             reported_method = str(res.get('method', '') or '')
         elif res is not None:
             reported_method = str(getattr(res, 'method', '') or '')
+        # The MVA polling analyzer reports 'stationtime' for every polling type;
+        # a polling table or a k-limited station with K>1 is answered by its own
+        # formula, so the model says which one ran (MATLAB citations.m).
+        if family == 'mva' and 'stationtime' in reported_method and model is not None:
+            snp = model.get_struct()
+            from ..constants import PollingType as _PT
+            scheds = snp.sched.items() if isinstance(snp.sched, dict) else enumerate(snp.sched)
+            for _ist, _s in scheds:
+                if getattr(_s, 'name', None) != 'POLLING':
+                    continue
+                npc = snp.nodeparam.get(int(snp.stationToNode[_ist]), {}) if isinstance(snp.nodeparam, dict) else {}
+                for _r in sorted(npc.keys()) if isinstance(npc, dict) else []:
+                    par = npc[_r]
+                    if not isinstance(par, dict) or par.get('pollingType') is None:
+                        continue
+                    ptab = par.get('pollingTable')
+                    ppar = par.get('pollingPar')
+                    pt = par['pollingType']
+                    pt = pt if isinstance(pt, _PT) else _PT.fromString(pt)
+                    if ptab is not None and len(ptab) > 0:
+                        tokens.append('polling.table')
+                    elif pt == _PT.KLIMITED and ppar is not None and float(np.ravel(ppar)[0]) > 1:
+                        tokens.append('polling.klimited')
+                    break
+
         if 'env.' in reported_method:
             tokens.append('env')
             tokens.append('map2renv')
             tokens.append('env.dec' if 'env.dec' in reported_method else 'env.avg')
+
+        # the exact class-deadline tardiness of the MVA priority M/M/c arm (getAvgTard)
+        _res = getattr(self, '_result', None)
+        if family == 'mva' and isinstance(_res, dict) and _res.get('SysTardN') is not None:
+            tokens.append('mmc.prio.tard')
 
         last_perct = getattr(self, '_last_perct_method', '')
         if last_perct:
@@ -2158,12 +2417,23 @@ class NetworkSolver(Solver):
                 deadstat, deadwhy = sn_zero_capacity(sn)
                 if deadwhy:
                     raise LineUnsupportedError(deadwhy, error_id='LINE:unsupported:Structure')
-            if deadstat is not None and np.any(deadstat >= 0):
-                self._getAvgZeroCapacity(sn, deadstat, options, lang)
-            elif options is not None and lang != 'java' and self.needsMapEnv(options):
-                self.mapEnvApprox(options)
-            else:
-                self.runAnalyzer()
+            # ONE budget for every path (MATLAB mapEnvApprox arms its own frame):
+            # the environment approximation and the zero-capacity reduction run
+            # further solves, which draw on it instead of restarting the clock.
+            from .. import _timeutil
+            self.__dict__['_timed_out'] = False
+            with _timeutil.arm(_timeutil.budget_of(options)) as _tscope:
+                if deadstat is not None and np.any(deadstat >= 0):
+                    self._getAvgZeroCapacity(sn, deadstat, options, lang)
+                elif options is not None and lang != 'java' and self.needsMapEnv(options):
+                    self.mapEnvApprox(options)
+                else:
+                    self.runAnalyzer()
+            if _tscope.tripped and not self.__dict__.get('_timed_out', False):
+                # flagged here only when runAnalyzer itself did not (it warns)
+                _timeout_mark_result(self._resultStore())
+                self.__dict__['_timed_out'] = True
+                _timeout_warn(self, _tscope.budget)
         except LineError as refusal:
             # A LineError is a decision, not a crash: the message says
             # everything, and the analyzer frames under it (runAnalyzer ->
@@ -3194,9 +3464,25 @@ class NetworkSolver(Solver):
             method: 'auto' (default: exact where available and in scope, finite
                 differences otherwise), 'exact' or 'fd'.
             step: relative step of the rate perturbation, default 1e-4 for
-                deterministic solvers and 1e-2 for the simulators, whose Monte
-                Carlo error would otherwise dominate the difference quotient.
+                deterministic solvers and 1e-2 for the simulators under
+                'forward', whose Monte Carlo error would otherwise dominate the
+                difference quotient. A simulator under 'central' with no step
+                given uses the tuned step described below.
             scheme: 'forward' (default) or 'central'.
+
+        Tuned step (simulators, 'central', ``step=None``). A fixed step trades
+        the h^2 truncation bias against the sigma^2/h^2 Monte Carlo variance
+        blindly. This branch estimates the optimal step from the simulator
+        itself by the EM-CFD scheme of Li and Lam (2020), through
+        ``line_solver.api.sim.sim_fd_emcfd``: the sample budget is split into
+        32 independent replications of samples/32 samples each (so the cost
+        matches the fixed-step central sweep); the first quarter of them, at
+        varied pilot steps, estimate the third derivative and the noise
+        variance, and the rest run at the MSE-optimal step
+        ``(sigma^2/(4 n2 B^2))^(1/6)``. Replication k runs both perturbed
+        solves with seed (solver seed + k - 1): common random numbers within a
+        pair, independence across pairs. The step used for each row is
+        reported in ``.attrs['step']`` (None on the exact branch).
 
         The branch actually taken is reported in ``.attrs['method']``.
 
@@ -3240,12 +3526,13 @@ class NetworkSolver(Solver):
         else:
             use_exact = exact_available and in_scope
 
+        step_used = None
         if use_exact:
             dTput, dRespT, dQLen, dUtil, mask, sens = \
                 self._sensitivityExact(sn, queue_nodes, R)
             method_used = 'exact'
         else:
-            dTput, dRespT, dQLen, dUtil, mask = \
+            dTput, dRespT, dQLen, dUtil, mask, step_used = \
                 self._sensitivityFD(sn, queue_nodes, R, step, scheme)
             method_used = 'fd'
             # The finite-difference branch differentiates the solver itself and
@@ -3276,6 +3563,12 @@ class NetworkSolver(Solver):
         # MATLAB second output and of NetworkSensitivityTable.getSens() in the
         # JAR. None on the open and the finite-difference branches.
         SensTable.attrs['sens'] = sens
+        # The relative step of each row on the finite-difference branch (the
+        # tuned EM-CFD step on the simulator central branch), as MATLAB's
+        # UserData.step. None on the exact branch.
+        SensTable.attrs['step'] = None if step_used is None else [
+            float(step_used[ist, r]) for ist in range(Mq) for r in range(R)
+            if mask[ist, r]]
         return SensTable
 
     get_sensitivity_table = getSensitivityTable
@@ -3445,6 +3738,9 @@ class NetworkSolver(Solver):
 
         Mq = len(queue_nodes)
         central = (scheme == 'central')
+        # A simulator differenced centrally with no step given takes the tuned
+        # step.
+        tuned = central and step is None and self._isSimulationSolver()
 
         h = step
         if h is None:
@@ -3475,6 +3771,10 @@ class NetworkSolver(Solver):
         dRespT = np.zeros((Mq, R))
         dQLen = np.zeros((Mq, R))
         dUtil = np.zeros((Mq, R))
+        step_used = np.full((Mq, R), h)
+
+        if tuned:
+            return self._sensitivityTuned(sn, queue_nodes, R, mask)
 
         Q0, U0, R0, T0 = self._sensitivitySolveOnce()
 
@@ -3510,7 +3810,78 @@ class NetworkSolver(Solver):
                 finally:
                     # restores the unperturbed service process
                     self._sensitivitySetService(station, jobclass, base)
-        return dTput, dRespT, dQLen, dUtil, mask
+        return dTput, dRespT, dQLen, dUtil, mask, step_used
+
+    # Replications and E-stage ratio of the tuned simulator central branch.
+    FD_EMCFD_PAIRS = 32
+    FD_EMCFD_LAMBDA = 0.25
+
+    def _sensitivityTuned(self, sn, queue_nodes, R, mask):
+        """Central differences of a simulator at the EM-CFD step of Li and Lam
+        (2020), see sim_fd_emcfd. The differentiation variable is the relative
+        rate perturbation x, mu -> mu*(1+x), so d(.)/dmu = f'(0)/mu; the pilot
+        law and the step bounds are therefore unit-free. The sample budget of
+        the fixed-step central sweep (two solves of options.samples each) is
+        split evenly over the FD_EMCFD_PAIRS pairs.
+        """
+        import copy
+        import math
+        import numpy as np
+        from ..distributions.scaling import dist_scale_rate
+        from ..api.sim.fdtune import sim_fd_emcfd
+
+        npairs = self.FD_EMCFD_PAIRS
+        Mq = len(queue_nodes)
+        dTput = np.zeros((Mq, R))
+        dRespT = np.zeros((Mq, R))
+        dQLen = np.zeros((Mq, R))
+        dUtil = np.zeros((Mq, R))
+        step_used = np.zeros((Mq, R))
+        seed0 = int(self.options.seed)
+        samples = getattr(self.options, 'samples', None) or 10000
+        rep_samples = max(1, int(math.ceil(float(samples) / npairs)))
+
+        node_to_station = np.asarray(sn.nodeToStation).flatten()
+        stations = self.model.get_stations()
+        classes = self.model.get_classes()
+        for ist, node in enumerate(queue_nodes):
+            s_idx = int(node_to_station[node])
+            station = stations[s_idx]
+            for r in range(R):
+                if not mask[ist, r]:
+                    continue
+                jobclass = classes[r]
+                rate = sn.rates[s_idx, r]
+                base = station.get_service(jobclass)
+
+                def fhat(x, k, station=station, jobclass=jobclass, base=base,
+                         s_idx=s_idx, r=r):
+                    self._sensitivitySetService(
+                        station, jobclass, dist_scale_rate(base, 1.0 + x))
+                    opts = copy.copy(self.options)
+                    opts.seed = seed0 + k - 1
+                    opts.samples = rep_samples
+                    solver = type(self)(self.model, opts)
+                    QN, UN, RN, TN = [np.atleast_2d(np.asarray(a, dtype=float))
+                                      for a in solver.getAvg()[:4]]
+                    return [TN[s_idx, r], RN[s_idx, r], QN[s_idx, r],
+                            UN[s_idx, r]]
+
+                try:
+                    out = sim_fd_emcfd(fhat, 0.0, npairs,
+                                       lam=self.FD_EMCFD_LAMBDA,
+                                       pilot_scale=0.1, min_step=1e-4,
+                                       max_step=0.5)
+                finally:
+                    # restores the unperturbed service process
+                    self._sensitivitySetService(station, jobclass, base)
+                g = out['grad']
+                dTput[ist, r] = g[0] / rate
+                dRespT[ist, r] = g[1] / rate
+                dQLen[ist, r] = g[2] / rate
+                dUtil[ist, r] = g[3] / rate
+                step_used[ist, r] = out['delta']
+        return dTput, dRespT, dQLen, dUtil, mask, step_used
 
     def _sensitivitySolveOnce(self):
         """Solve with a fresh instance of the calling solver class, carrying its
@@ -3582,9 +3953,9 @@ class NetworkSolver(Solver):
         length. That quantity is reachable because the generating parameter need
         not scale a whole demand column: scaling ``L(i,r)`` alone is Theorem 1 of
         Akyildiz and Strelen with the class subset ``T = {r}``, and it generates
-        the moments of ``n(i,r)`` itself. QLenSkew is available only for closed
-        single-server models, which is the scope of pfqn_sens_mom; it is NaN
-        otherwise.
+        the moments of ``n(i,r)`` itself. QLenSkew comes from pfqn_sens_mom on
+        closed single-server models and from pfqn_sens_momldmx (load-dependent,
+        mixed or purely open) on every other model the table supports.
 
         All of it is exact, not simulated and not approximated, EXCEPT on the
         momlin branch. The queue-length moments come from the product-form
@@ -3768,16 +4139,28 @@ class NetworkSolver(Solver):
                     QLen[ist, r] = pr * En
                     QLenVar[ist, r] = En * (pr - pr ** 2) + pr ** 2 * Vn
 
-        # ---- per-class queue-length skewness (closed, single-server only) ---
-        # pfqn_sens_mom with groups = 1:R scales one class at a time, which is
-        # the class-subset parameter T = {r} of Akyildiz and Strelen's Theorem 1,
-        # so it yields the moments of n(i,r) rather than of the station total.
+        # ---- per-class queue-length skewness ---------------------------------
+        # groups = 1:R scale one class at a time, which is the class-subset
+        # parameter T = {r} of Akyildiz and Strelen's Theorem 1, so the moments
+        # are those of n(i,r) rather than of the station total. Closed
+        # single-server models use pfqn_sens_mom; closed multiserver, mixed and
+        # purely open models use the load-dependent mixed pfqn_sens_momldmx.
         QLenSkew = np.full((Mq, R), np.nan)
         if 3 in order and not is_open and np.all(Ssrv == 1):
             mom['qlenmom'] = pfqn_sens_mom(D, Np_, Ztot, np.ones(Mq),
                                            np.arange(1, R + 1))
             # single-class models give G == 1, where pfqn_sens_mom collapses the
             # group axis; reshape back so indexing by (station, class) is uniform
+            QLenSkew = np.asarray(mom['qlenmom'].Skew,
+                                  dtype=float).reshape(Mq, R)
+        elif 3 in order:
+            from ..api.pfqn.sens_momldmx import pfqn_sens_momldmx
+            if is_open:
+                mom['qlenmom'] = pfqn_sens_momldmx(lam, D, N, Ztot, mu, Ssrv,
+                                                   np.arange(1, R + 1))
+            else:
+                mom['qlenmom'] = pfqn_sens_momldmx(np.zeros(R), D, Np_, Ztot,
+                                                   mu, Ssrv, np.arange(1, R + 1))
             QLenSkew = np.asarray(mom['qlenmom'].Skew,
                                   dtype=float).reshape(Mq, R)
 
@@ -4341,6 +4724,142 @@ class NetworkSolver(Solver):
             print(result)
         return result
 
+    @staticmethod
+    def _forkJoinSyncDelay(sn, RN, njobs, nchains):
+        """Fork-join step of MATLAB @NetworkSolver/getAvgSys.m, applied IN PLACE to a local RN.
+
+        RN(join,:) is zeroed (the Join holds no service). Then, for each fork-join
+        section and each OPEN chain, the join gets the expected maximum of the
+        fork-to-join path times (inclusion-exclusion d0) and the branch stations
+        are zeroed, so CNclass crosses the section once instead of summing its
+        parallel branches. Closed chains skip the walk: their cycle time comes
+        from Little's law. Mirrors the JAR NetworkSolver.forkJoinPaths and the
+        C++ chain_detail::paths_cs (node-major sn.rtnodes, cycle refused,
+        nested fork collapsed first).
+        """
+        import numpy as np
+
+        def _name(nt):
+            return getattr(nt, 'name', str(nt)).upper()
+
+        nodetype = [_name(nt) for nt in sn.nodetype]
+        if 'JOIN' not in nodetype:
+            return
+        n2s = np.asarray(sn.nodeToStation).flatten()
+
+        def _st(node):
+            v = n2s[node]
+            return -1 if np.isnan(v) else int(v)
+
+        for node, nt in enumerate(nodetype):
+            if nt == 'JOIN' and _st(node) >= 0:
+                RN[_st(node), :] = 0.0
+        if 'FORK' not in nodetype or getattr(sn, 'fj', None) is None:
+            return
+        fj = np.asarray(sn.fj)
+        if fj.size == 0:
+            return
+        P = np.asarray(sn.rtnodes)
+        K = sn.nclasses
+        nnodes = len(nodetype)
+
+        def _exp_max_mean(times):
+            # A zero-time path is a degenerate exponential at 0 and never the maximum, so it drops out, as in
+            # MATLAB where its rate 1/0 = Inf makes every subset holding it contribute 0. This is what an
+            # enclosing section leaves behind once it has absorbed and zeroed a nested one.
+            for ri in times:
+                if not ri >= 0.0:
+                    raise LineNumericalError(
+                        f"getAvgSys: a path from the fork to the join has a negative or undefined total response "
+                        f"time ({ri}), so its exponential rate is not defined",
+                        error_id='LINE:numerical:Degenerate')
+            times = [ri for ri in times if ri > 0.0]
+            n = len(times)
+            if n == 0:
+                return 0.0
+            if n > 20:
+                raise LineUnsupportedError(
+                    f"getAvgSys: the fork-join section has {n} parallel paths, and the synchronization delay is "
+                    "an inclusion-exclusion sum of 2^n alternating terms; past 20 paths that sum has lost every "
+                    "significant digit to cancellation, so it is refused rather than reported",
+                    error_id='LINE:unsupported:Fork')
+            lam = [1.0 / ri for ri in times]
+            d0 = 0.0
+            for mask in range(1, 1 << n):
+                rate = 0.0
+                bits = 0
+                for i in range(n):
+                    if mask & (1 << i):
+                        rate += lam[i]
+                        bits += 1
+                d0 += (1.0 / rate) if bits % 2 == 1 else -(1.0 / rate)
+            return d0
+
+        def _paths(cur, stop, cls, elapsed, acc, on_path, times, stations):
+            if cur == stop:
+                times.append(elapsed)
+                stations.extend(acc)
+                return
+            if (cur, cls) in on_path:
+                raise LineUnsupportedError(
+                    f"getAvgSys: the fork-join section of node '{sn.nodenames[cur]}' contains a routing cycle, so "
+                    "the set of paths from the fork to the join is infinite and the synchronization delay has no "
+                    "inclusion-exclusion form",
+                    error_id='LINE:unsupported:Fork')
+            on_path.append((cur, cls))
+            here = 0.0
+            cur_acc = list(acc)
+            ist = _st(cur)
+            if ist >= 0:
+                here = RN[ist, cls]
+                cur_acc.append(ist)
+            row = cur * K + cls
+            for nxt in range(nnodes):
+                for s in range(K):
+                    if P[row, nxt * K + s] == 0:
+                        continue
+                    hop = nxt
+                    if nodetype[nxt] == 'FORK':
+                        inner = np.flatnonzero(fj[nxt, :])
+                        if inner.size > 0:
+                            inner_join = int(inner[-1])
+                            jst = _st(inner_join)
+                            if jst >= 0 and RN[jst, s] == 0:
+                                it, ist_list = [], []
+                                _paths(nxt, inner_join, s, 0.0, [], [], it, ist_list)
+                                RN[jst, s] = _exp_max_mean(it)
+                                for q in ist_list:
+                                    RN[q, s] = 0.0
+                            hop = inner_join
+                    _paths(hop, stop, s, elapsed + here, cur_acc, on_path, times, stations)
+            on_path.pop()
+
+        chains = np.atleast_2d(np.asarray(sn.chains))
+        for f in range(nnodes):
+            if nodetype[f] != 'FORK':
+                continue
+            for join in np.flatnonzero(fj[f, :]):
+                join = int(join)
+                jst = _st(join)
+                if jst < 0:
+                    continue
+                for c in range(nchains):
+                    if c not in sn.inchain:
+                        continue
+                    nJobsChain = sum(njobs[k] for k in range(K) if chains[c, k] > 0)
+                    if not np.isinf(nJobsChain):
+                        continue
+                    for r in np.asarray(sn.inchain[c]).flatten().astype(int):
+                        if RN[jst, r] != 0:
+                            continue
+                        times, stations = [], []
+                        _paths(f, join, int(r), 0.0, [], [], times, stations)
+                        if not times:
+                            continue
+                        RN[jst, r] = _exp_max_mean(times)
+                        for q in stations:
+                            RN[q, r] = 0.0
+
     def _computeChainMetrics(self):
         """Compute chain-level response times and throughputs (CNchain, XNchain).
 
@@ -4372,11 +4891,15 @@ class NetworkSolver(Solver):
             self._sn = sn
 
         RN = self._avgStationClass('R')  # Station response times (M x K)
+        # A LOCAL copy: the fork-join step below rewrites it, and the station table must not change
+        RN = None if RN is None else np.array(RN, dtype=float, copy=True)
         TN = self._avgStationClass('T')  # Station throughputs (M x K)
         njobs = np.asarray(sn.njobs).flatten()
         nstations = sn.nstations
         nclasses = sn.nclasses
         nchains = sn.nchains if hasattr(sn, 'nchains') and sn.nchains > 0 else 1
+        if RN is not None and RN.size > 0:
+            self._forkJoinSyncDelay(sn, RN, njobs, nchains)
 
         completes = np.ones(nclasses, dtype=bool)
         classes = self.model.get_classes()
@@ -5323,6 +5846,25 @@ class NetworkSolver(Solver):
         return df.loc[tokeep]
 
     deadline_table = getDeadlineTable
+
+    def getAvgTard(self):
+        """Mean class tardiness E[(R - D)^+] against the JobClass.setDeadline due dates.
+
+        Returns ``(TardN, SysTardN)``: the station-by-class matrix and the
+        1-by-class system tardiness, or ``(None, None)`` when the solver does not
+        compute them. Computed by JMT (on the sample path) and by MVA, exactly,
+        on a single-station priority M/M/c queue (Hafizoglu, Gel and Keskinocak
+        2013). Triggers the solve if no result is available.
+        """
+        self.getAvgTable()
+        res = getattr(self, '_result', None)
+        if res is None:
+            return None, None
+        if isinstance(res, dict):
+            return res.get('TardN'), res.get('SysTardN')
+        return getattr(res, 'TardN', None), getattr(res, 'SysTardN', None)
+
+    get_avg_tard = getAvgTard
 
     def getTranProb(self, node):
         """Transient state probabilities for a node. Only available for solvers

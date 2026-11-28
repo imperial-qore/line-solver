@@ -13,6 +13,13 @@ function assertPhaseTypeStates(self, what)
 % Mirrors SolverCTMC._assert_phasetype_states in native Python and
 % jline.solvers.ctmc.SolverCTMC.assertPhaseTypeStates.
 
+if isa(self.model, 'Composition')
+    % A LAL composition has no stations or nodes to map a per-node or
+    % aggregated state onto; only the joint law over getStateSpace rows
+    % exists (getProbSys, getTranProbSys).
+    line_error('LINE:unsupported:Metric', mfilename, ['%s requires network-specific state mappings; ' ...
+        'use getStateSpace and getProbSys for a LAL composition.'], what);
+end
 sn = self.model.getStruct();
 if isfield(sn,'isph') && ~isempty(sn.isph) && ~all(sn.isph(:))
     line_error('LINE:unsupported:ME', mfilename, sprintf(['%s is unavailable: the model has a matrix-exponential (ME) ' ...

@@ -118,7 +118,7 @@ public class FluidResult extends SolverResult {
     /** Outer (mean, covariance) iterations performed by the moment-closure methods. */
     public int momentOuterIters;
 
-    /** The 1/N correction of 'refined', a state-coordinate column; null for every other method. */
+    /** The 1/N correction of 'mnrefined', a state-coordinate column; null for every other method. */
     public Matrix momentRefinement;
 
     /**

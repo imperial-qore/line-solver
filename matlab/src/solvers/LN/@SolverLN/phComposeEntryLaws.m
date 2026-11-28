@@ -57,13 +57,18 @@ for e = 1:lqn.nentries
     T = law.getSubgenerator();
     [m1, scv] = lqn_ph_moments(alpha, T);
     % All activities of an entry run on ONE processor, so the branches of an
-    % AND fork cannot overlap the processor residence they request: the
-    % composed maximum is a lower bound on the entry service time only above
-    % that total. Where it falls below, the law is rescaled in time to it,
-    % which keeps its shape, its SCV and its order.
-    if procsum > m1 + GlobalConstants.FineTol
-        T = T * (m1 / procsum);
-        m1 = procsum;
+    % AND fork cannot overlap the processor residence they request beyond what
+    % its servers can serve at once: with c servers the entry takes at least
+    % procsum/c, and an infinite-server host bounds nothing. The composed
+    % maximum is a lower bound on the entry service time only above that.
+    % Where it falls below, the law is rescaled in time to it, which keeps its
+    % shape, its SCV and its order. Charging the full procsum on an INF host
+    % serialised the branches the host runs side by side
+    % (test_ln_fork_openarrival: entry 1.0 against the exact 0.8286).
+    procfloor = procsum / phEntryHostServers(lqn, eidx);
+    if procfloor > m1 + GlobalConstants.FineTol
+        T = T * (m1 / procfloor);
+        m1 = procfloor;
     end
     % On a SINGLE-SERVER host that bound is not enough: the branches queue for the
     % one server, so their host demand is not overlapped at all and only the rest
@@ -199,6 +204,19 @@ if lqn.sched(hidx) == SchedStrategy.INF
 end
 m = lqn.mult(hidx);
 tf = isfinite(m) && m <= 1;
+end
+
+% ------------------------------------------------------------------------
+function c = phEntryHostServers(lqn, eidx)
+% Servers of the processor of entry EIDX's task, i.e. how many activities of one
+% entry it can serve at once: Inf for an INF host or an unbounded multiplicity.
+% Declared multiplicity, as in phSingleServerHost.
+hidx = lqn.parent(lqn.parent(eidx));
+if lqn.sched(hidx) == SchedStrategy.INF || ~isfinite(lqn.mult(hidx))
+    c = Inf;
+    return
+end
+c = max(lqn.mult(hidx), 1);
 end
 
 function law = callBurstLaw(self, lqn, ph, cidx)

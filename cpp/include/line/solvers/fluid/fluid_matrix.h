@@ -273,9 +273,12 @@ FluidMatrixSystem fluid_matrix_system(const qn::NetworkStruct<T>& sn,
             const std::size_t b = blk_state[i * K + r], p = blk_len[i * K + r];
             if (p == 0) continue;
             double rate = 0.0;
+            // summed over the SOURCE class s: P carries class switching, so a
+            // job emitted in class s can reach (i, r) through a ClassSwitch
             for (std::size_t sidx = 0; sidx < M; ++sidx)
-                if (src_arrival(sidx, r) > 0.0)
-                    rate += src_arrival(sidx, r) * P(sidx * K + r, i * K + r);
+                for (std::size_t s = 0; s < K; ++s)
+                    if (src_arrival(sidx, s) > 0.0)
+                        rate += src_arrival(sidx, s) * P(sidx * K + s, i * K + r);
             if (!(rate > 0.0)) continue;
             for (std::size_t a = 0; a < p; ++a) alam_full[b + a] = pie_full[b + a] * rate;
         }

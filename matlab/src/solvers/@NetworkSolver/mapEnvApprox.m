@@ -38,6 +38,10 @@ function out = mapEnvApprox(self, options)
 % All rights reserved.
 
 Tstart = tic;
+% One budget for the whole approximation: the environment solver and every
+% stage solve draw on it, and finalizeAvgResults flags the averages as interim
+% when any of them stopped on it.
+timeoutGuard = lineTimeoutArm(options); %#ok<NASGU> disarms options.timeout on return
 
 [envModel, info] = map2renv(self.model, options);
 

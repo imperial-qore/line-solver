@@ -54,51 +54,19 @@ public final class Qsys_mg1_setf {
         for (int i = 0; i < K; i++) {
             lambdaTotal += lambdaArr[i];
         }
-        double meanResidual = 0.0;
+        // SETF never interrupts service, so every waiting job has attained
+        // service 0 and the ranking reduces to the FCFS tie break: SETF is
+        // FCFS, and the Pollaczek-Khinchine form is exact for any size law.
+        // The former body added a residual penalty to the FB response of a
+        // single mean-size job and read 1.6033 on M/M/1 (lambda=1, mu=2)
+        // against the exact 1.0.
+        double EX2 = 0.0;
         for (int i = 0; i < K; i++) {
-            double pI = lambdaArr[i] / lambdaTotal;
-            double meanS = 1.0 / muArr[i];
-            double meanS2 = (1.0 + csArr[i] * csArr[i]) / (muArr[i] * muArr[i]);
-            meanResidual += pI * meanS2 / (2.0 * meanS);
+            EX2 += (lambdaArr[i] / lambdaTotal) * (1.0 + csArr[i] * csArr[i]) / (muArr[i] * muArr[i]);
         }
-
         double[] W = new double[K];
-
         for (int k = 0; k < K; k++) {
-            double x = 1.0 / muArr[k];
-
-            double rhoX = 0.0;
-            for (int i = 0; i < K; i++) {
-                double integralFbar;
-                if (Math.abs(csArr[i] - 1.0) < 1e-10) {
-                    integralFbar = (1.0 - Math.exp(-muArr[i] * x)) / muArr[i];
-                } else {
-                    integralFbar = Math.min(x, 1.0 / muArr[i]);
-                }
-                rhoX += lambdaArr[i] * integralFbar;
-            }
-
-            double numerator = 0.0;
-            for (int i = 0; i < K; i++) {
-                double integralTFbar;
-                if (Math.abs(csArr[i] - 1.0) < 1e-10) {
-                    double muI = muArr[i];
-                    integralTFbar = (1.0 - Math.exp(-muI * x) * (1.0 + muI * x)) / (muI * muI);
-                } else {
-                    integralTFbar = Math.min(x * x / 2.0, 1.0 / (muArr[i] * muArr[i]));
-                }
-                numerator += lambdaArr[i] * integralTFbar;
-            }
-
-            if (rhoX >= 1.0) {
-                W[k] = Double.POSITIVE_INFINITY;
-            } else {
-                double fbWaitingTerm = numerator / ((1.0 - rhoX) * (1.0 - rhoX));
-                double fbServiceTerm = x / (1.0 - rhoX);
-                double npPenalty = meanResidual / (1.0 - rhoX);
-
-                W[k] = fbWaitingTerm + fbServiceTerm + npPenalty;
-            }
+            W[k] = lambdaTotal * EX2 / (2.0 * (1.0 - rhoTotal)) + 1.0 / muArr[k];
         }
 
         double Q = 0.0;

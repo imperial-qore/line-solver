@@ -749,12 +749,19 @@ public final class Matrix implements Serializable {
         int m1 = inspace1.getNumCols();
         int n2 = inspace2.getNumRows();
         int m2 = inspace2.getNumCols();
+        // Cooperative wall-clock checkpoints (options.timeout): this product is
+        // what spaceClosedMultiBounded composes a multiclass state space with, and
+        // its row loop below runs for minutes on an explosive model with no other
+        // checkpoint in reach. Unamortised, since one row of the loop is already
+        // heavy (n1 sparse sets); a no-op when no budget is armed.
+        jline.util.LineTimeout.check("State space product (decorate)");
         inspace1 = inspace1.repmat(n2, 1);
         List<Integer> curStates = new ArrayList<>();
         for (int i = 0; i < n1; i++) {
             curStates.add(i);
         }
         for (int s = 0; s < n2; s++) {
+            jline.util.LineTimeout.check("State space product (decorate)");
             Matrix inspace2_rowS = inspace2.getRow(s);
             Matrix value = inspace2_rowS.repmat(curStates.size(), 1);
             int valueRowIdx = 0;
@@ -4509,6 +4516,10 @@ public final class Matrix implements Serializable {
     /**
      * Checks if two matrices are equal within a specified tolerance.
      *
+     * A NaN entry equals only a NaN entry in the same position (the MATLAB
+     * isequaln convention); NaN against any number, finite or not, is unequal.
+     * Two infinities of the same sign are equal.
+     *
      * @param m   matrix to compare
      * @param tol tolerance value
      * @return true if equal within tolerance, false otherwise
@@ -4519,7 +4530,16 @@ public final class Matrix implements Serializable {
         if (numRows != m.getNumRows() || numCols != m.getNumCols()) return false;
         for (int i = 0; i < numRows; i++) {
             for (int j = 0; j < numCols; j++) {
-                if (Math.abs(this.get(i, j) - m.get(i, j)) > tol) return false;
+                double a = this.get(i, j);
+                double b = m.get(i, j);
+                boolean aNaN = Double.isNaN(a);
+                boolean bNaN = Double.isNaN(b);
+                if (aNaN || bNaN) {
+                    if (aNaN && bNaN) continue;
+                    return false;
+                }
+                if (a == b) continue; // covers equal infinities
+                if (!(Math.abs(a - b) <= tol)) return false;
             }
         }
         return true;

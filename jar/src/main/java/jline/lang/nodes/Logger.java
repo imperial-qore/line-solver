@@ -19,13 +19,29 @@ public class Logger extends Node implements Serializable {
     public String fileName;
     public String filePath;
     protected Network model;
-    boolean wantStartTime;
-    boolean wantLoggerName;
-    boolean wantTimestamp;
-    boolean wantJobID;
-    boolean wantJobClass;
-    boolean wantTimeSameClass;
-    boolean wantTimeAnyClass;
+    /*
+     * Default column flags, the ones MATLAB's Logger constructor sets
+     * (Logger.m): timestamp, job id and job class on, the rest off. LineModelIO
+     * omits a flag equal to its default and restores the default when the key is
+     * absent, so it reads these constants rather than repeating them. Before
+     * 2026-11-14 every flag defaulted to false here, so a JAR-built Logger wrote
+     * no columns that MATLAB's would.
+     */
+    public static final boolean DEFAULT_START_TIME = false;
+    public static final boolean DEFAULT_LOGGER_NAME = false;
+    public static final boolean DEFAULT_TIMESTAMP = true;
+    public static final boolean DEFAULT_JOB_ID = true;
+    public static final boolean DEFAULT_JOB_CLASS = true;
+    public static final boolean DEFAULT_TIME_SAME_CLASS = false;
+    public static final boolean DEFAULT_TIME_ANY_CLASS = false;
+
+    boolean wantStartTime = DEFAULT_START_TIME;
+    boolean wantLoggerName = DEFAULT_LOGGER_NAME;
+    boolean wantTimestamp = DEFAULT_TIMESTAMP;
+    boolean wantJobID = DEFAULT_JOB_ID;
+    boolean wantJobClass = DEFAULT_JOB_CLASS;
+    boolean wantTimeSameClass = DEFAULT_TIME_SAME_CLASS;
+    boolean wantTimeAnyClass = DEFAULT_TIME_ANY_CLASS;
 
     public Logger(Network model, String name, String logfile) {
         super("Logger");

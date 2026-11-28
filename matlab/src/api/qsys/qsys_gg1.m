@@ -21,6 +21,10 @@ function [W,rhohat]=qsys_gg1(lambda,mu,ca2,cs2)
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
+if lambda/mu >= 1 % saturated: no steady state, the mean response time is unbounded
+    W = Inf; rhohat = 1;
+    return
+end
 tol = 1e-8;
 
 if abs(ca2 - 1) < tol && abs(cs2 - 1) < tol

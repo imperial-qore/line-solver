@@ -79,14 +79,14 @@ public class Solver_qns {
                         .redirectOutput(devNull)
                         .redirectError(devNull)
                         .start();
-                exitCode = process.waitFor();
+                exitCode = waitBounded(process);
             } else {
                 Process process = new ProcessBuilder("sh", "-c", cmd)
                         .directory(tempDir)
                         .redirectOutput(devNull)
                         .redirectError(devNull)
                         .start();
-                exitCode = process.waitFor();
+                exitCode = waitBounded(process);
             }
             if (exitCode != 0) {
                 String logContent = logFile.exists() ? readFile(logFile) : "No log file";
@@ -349,5 +349,24 @@ public class Solver_qns {
         r.method = method;
         r.iter = iter;
         return r;
+    }
+
+    /**
+     * Waits for qnsolver, bounded by the remaining armed budget plus a 30 s
+     * grace when one is armed. qnsolver has no cooperative stop and writes no
+     * interim result, so a kill raises LINE:numerical:Timeout.
+     */
+    private static int waitBounded(Process process) throws InterruptedException {
+        double remaining = jline.util.LineTimeout.remaining();
+        if (Double.isInfinite(remaining)) {
+            return process.waitFor();
+        }
+        long millis = (long) Math.ceil((Math.max(remaining, 0.0) + 30.0) * 1000.0);
+        if (!process.waitFor(millis, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            process.destroyForcibly();
+            throw jline.util.LineTimeout.timeoutError("qnsolver overran the wall-clock time budget "
+                    + "(options.timeout) and was killed; it wrote no results.");
+        }
+        return process.exitValue();
     }
 }

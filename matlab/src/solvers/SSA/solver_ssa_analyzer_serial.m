@@ -187,6 +187,14 @@ for ist=1:M
     end
 end
 
+% True BAS (BUG-110): a completed job held by a blocking station counts at its
+% destination, not where it is held, as in SolverCTMC; at an INF station the
+% held job also stops counting as busy (UN = QN there).
+[QNbasOut, QNbasIn] = ssa_bas_held(sn, tranSysState);
+QN = QN - QNbasOut + QNbasIn;
+isInfSt = (sched(:) == SchedStrategy.INF);
+UN(isInfSt,:) = UN(isInfSt,:) - QNbasOut(isInfSt,:);
+
 % Synchronous calls (REPLY signals): a blocked caller still HOLDS its server, so
 % the held servers count in QLen and Util but not in RespT, as in SolverCTMC.
 QNheld = ssa_reply_held(sn, tranSysState);

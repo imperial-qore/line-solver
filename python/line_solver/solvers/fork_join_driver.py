@@ -25,6 +25,7 @@ from itertools import combinations
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
+from line_solver import _timeutil
 
 from ..api.fjnative import fj_ordstat_exp, sn_join_quorum
 from ..api.fjnative.fj_section_metrics import fj_section_metrics
@@ -349,6 +350,8 @@ class ForkJoinDriverMixin:
         debug_mmt = os.environ.get('DEBUG_MMT', '0') == '1'
 
         while fork_loop and fork_iter < max_iter:
+            if fork_iter > 0 and _timeutil.exceeded():
+                break  # wall-clock budget: stop the fork loop on the last inner iterate
             fork_iter += 1
             line_debug("Fork-join iteration %d", fork_iter, options=self.options)
 
@@ -1143,6 +1146,8 @@ class ForkJoinDriverMixin:
 
         DEBUG_MMT = os.environ.get("DEBUG_MMT", "0") == "1"  # TEMP DEBUG
         while fork_loop and fork_iter < max_iter:
+            if fork_iter > 0 and _timeutil.exceeded():
+                break  # wall-clock budget: stop the fork loop on the last inner iterate
             fork_iter += 1
             total_iter = fork_iter
 

@@ -16,6 +16,7 @@ import jline.solvers.nc.SolverNC;
 import jline.util.SerializableFunction;
 import jline.util.matrix.Matrix;
 import jline.api.pfqn.nc.Pfqn_ncoi;
+import jline.api.sn.SnIsOiLoss;
 import jline.api.pfqn.ld.Pfqn_oi_fnc;
 import jline.api.pfqn.ld.Pfqn_oi_insvc;
 import jline.io.Ret;
@@ -45,21 +46,22 @@ public final class Solver_nc_oi {
     private Solver_nc_oi() {}
 
     /**
-     * True when the model is a closed queueing network with at least one OI
-     * station and every other station a BCMP product-form station: infinite
-     * server (delay), PS, LCFS-PR, SIRO or class-independent-rate FCFS. The OI
-     * requirement keeps pure-BCMP networks on the standard (faster) path.
+     * True when the model is a closed, open or mixed queueing network with at
+     * least one OI station and every other station a BCMP product-form
+     * station: infinite server (delay), PS, LCFS-PR, SIRO or
+     * class-independent-rate FCFS (plus the Source of an open or mixed model).
+     * Such models are solved exactly by {@link #solver_nc_oi} (closed:
+     * Pfqn_ncoi; open: {@link Solver_oi_open_analyzer} and Pfqn_oi_open;
+     * mixed: {@link Solver_nc_oi_mixed} and Pfqn_oi_mixed). The OI requirement
+     * keeps pure-BCMP networks on the standard (faster) paths.
+     * Port of matlab/src/solvers/NC/nc_is_oi_model.m.
      */
     public static boolean nc_is_oi_model(NetworkStruct sn) {
-        for (int r = 0; r < sn.njobs.getNumElements(); r++) {
-            if (Double.isInfinite(sn.njobs.get(r))) {
-                return false;
-            }
-        }
         boolean hasOI = false;
         for (int ist = 0; ist < sn.nstations; ist++) {
             SchedStrategy s = sn.sched.get(sn.stations.get(ist));
-            if (s == SchedStrategy.INF) {
+            if (s == SchedStrategy.INF
+                    || sn.nodetype.get((int) sn.stationToNode.get(ist)) == jline.lang.constant.NodeType.Source) {
                 continue;
             } else if (s == SchedStrategy.PAS || s == SchedStrategy.OI) {
                 Node node = sn.nodes.get((int) sn.stationToNode.get(ist));
@@ -83,21 +85,117 @@ public final class Solver_nc_oi {
         return hasOI;
     }
 
+    /**
+     * May the exact order-independent route run on this model? Empty when it
+     * may, otherwise the reason it may not, in the words the analyzer refuses
+     * with. Port of the 'oi' route of matlab/src/solvers/NC/nc_oi_refusal.m
+     * (the 'pas' route of the importance sampler keeps its own checks in
+     * {@link Solver_nc_pas_is}). Asked by the closed, open and mixed analyzers,
+     * by SolverNC's method refusal and by SolverMVA's OI gate, so the report
+     * and the run cannot disagree.
+     *
+     * <p>The rank rate of an OI station is a function of the RAW classes
+     * present, so a chain that switches class has no rank rate; a finite buffer
+     * at an open OI station makes it a loss queue, which is not
+     * quasi-reversible, so the open product form would silently ignore the cap
+     * (only the total cap and the OPEN classes' caps count; the one exception
+     * is the isolated loss queue of {@link SnIsOiLoss}); and every BCMP station
+     * table is built from the server count alone, so a Fork or a load-, class-
+     * or joint-dependent rate would be dropped.
+     */
+    public static String nc_oi_refusal(NetworkStruct sn) {
+        String who = "solver_nc_oi";
+        for (int c = 0; c < sn.nchains; c++) {
+            if (sn.inchain.get(c).getNumElements() > 1) {
+                return who + " requires one class per chain (no class switching).";
+            }
+        }
+        boolean anyOpen = false;
+        for (int r = 0; r < sn.njobs.getNumElements(); r++) {
+            anyOpen |= Double.isInfinite(sn.njobs.get(r));
+        }
+        if (anyOpen && !SnIsOiLoss.snIsOiLoss(sn)) {
+            for (int ist = 0; ist < sn.nstations; ist++) {
+                SchedStrategy s = sn.sched.get(sn.stations.get(ist));
+                if (s != SchedStrategy.OI && s != SchedStrategy.PAS) {
+                    continue;
+                }
+                boolean finite = SnIsOiLoss.isFiniteCap(sn.cap.get(ist));
+                for (int r = 0; r < sn.nclasses && !finite; r++) {
+                    if (Double.isInfinite(sn.njobs.get(r))) {
+                        finite = SnIsOiLoss.isFiniteCap(sn.classcap.get(ist, r));
+                    }
+                }
+                if (finite) {
+                    return String.format("%s: open OI station %d has a finite buffer, which makes it a loss "
+                            + "queue rather than a quasi-reversible OI station; only an isolated Source -> OI -> Sink "
+                            + "loss queue is solved exactly. Remove the cap or use SolverCTMC/SolverLDES.", who, ist + 1);
+                }
+            }
+        }
+        if (sn.nodetype != null && sn.nodetype.contains(jline.lang.constant.NodeType.Fork)) {
+            return who + " cannot serve a fork-join model: the fork-join transformation carries the "
+                    + "parallelism as open auxiliary classes, and the order-independent routes are stated for a "
+                    + "closed network.";
+        }
+        if ((sn.lldscaling != null && !sn.lldscaling.isEmpty())
+                || (sn.cdscaling != null && !sn.cdscaling.isEmpty())
+                || (sn.jdscaling != null && !sn.jdscaling.isEmpty())) {
+            return who + " builds every BCMP station table from the server count and reads no load-, "
+                    + "class- or joint-dependent rate; declare the dependence through the OI rank rate instead.";
+        }
+        for (int ist = 0; ist < sn.nstations; ist++) {
+            SchedStrategy s = sn.sched.get(sn.stations.get(ist));
+            if (s != SchedStrategy.OI && s != SchedStrategy.PAS) {
+                continue;
+            }
+            Node node = sn.nodes.get((int) sn.stationToNode.get(ist));
+            NodeParam np = (sn.nodeparam != null) ? sn.nodeparam.get(node) : null;
+            if (!(np instanceof QueueNodeParam) || ((QueueNodeParam) np).svcRateFun == null) {
+                return String.format("OI station %d has no service rate function; set it via setService(mu).", ist + 1);
+            }
+        }
+        return "";
+    }
+
+    /**
+     * OI rank rate on a per-class count vector, evaluated on the canonical
+     * 0-based microstate holding n_r copies of class r. Shared by the closed,
+     * open and mixed analyzers.
+     */
+    public static ToDoubleFunction<int[]> rankRate(NetworkStruct sn, int ist) {
+        Node node = sn.nodes.get((int) sn.stationToNode.get(ist));
+        NodeParam np = (sn.nodeparam != null) ? sn.nodeparam.get(node) : null;
+        SerializableFunction<Matrix, Double> fun = (np instanceof QueueNodeParam) ? ((QueueNodeParam) np).svcRateFun : null;
+        if (fun == null) {
+            throw new RuntimeException("OI station " + ist + " has no service rate function; set it via setServiceRateFunction.");
+        }
+        return makeRankRate(fun);
+    }
+
     public static SolverNC.SolverNCReturn solver_nc_oi(NetworkStruct sn, SolverOptions options) {
         long tStart = System.nanoTime();
         int M = sn.nstations;
         int K = sn.nclasses;
 
-        // ---- reject class switching (OI rank rates are per raw class) ------
-        for (int c = 0; c < sn.nchains; c++) {
-            if (sn.inchain.get(c).getNumElements() > 1) {
-                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "solver_nc_oi requires one class per chain (no class switching).");
-            }
+        // ---- the refusals shared by the closed, open and mixed routes ------
+        String oiReason = nc_oi_refusal(sn);
+        if (!oiReason.isEmpty()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), oiReason);
         }
+        boolean allOpen = true;
+        boolean anyOpen = false;
         for (int r = 0; r < sn.njobs.getNumElements(); r++) {
-            if (Double.isInfinite(sn.njobs.get(r))) {
-                throw new LineUnsupportedException(ErrorId.unsupported("OpenClass"), "solver_nc_oi requires a closed queueing network.");
-            }
+            boolean open = Double.isInfinite(sn.njobs.get(r));
+            allOpen &= open;
+            anyOpen |= open;
+        }
+        if (allOpen) {
+            // open network: station-by-station product form, shared with SolverMVA
+            return Solver_oi_open_analyzer.solver_oi_open_analyzer(sn, options);
+        } else if (anyOpen) {
+            // mixed network: open classes summed out into closed-lattice station tables
+            return Solver_nc_oi_mixed.solver_nc_oi_mixed(sn, options);
         }
         int[] N = new int[K];
         for (int r = 0; r < K; r++) {

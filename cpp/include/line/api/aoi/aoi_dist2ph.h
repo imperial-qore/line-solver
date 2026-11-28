@@ -15,15 +15,14 @@
  *
  *   T     = D0, the sub-generator, unchanged
  *   theta solves theta (D0 + D1) = 0, sum theta = 1
- *   alpha = theta .* (D1 e) normalized, the phase distribution just after a
- *           completion, weighted by where completions actually occur
+ *   alpha = theta D1 / (theta D1 e), i.e. map_pie, the phase distribution
+ *           just after a completion
  *
- * alpha is NOT map_pie. map_pie is theta D1 / (theta D1 e), the embedded
- * arrival chain's stationary vector, which redistributes the mass through the
- * columns of D1; the reference instead keeps the mass in the phase it left
- * from, alpha_i proportional to theta_i (D1 e)_i. For a renewal MAP with
- * D1 = d pi (rank one) the two coincide; for a general MAP they do not, and
- * this port reproduces the reference rather than substituting map_pie.
+ * Until 2026-11-14 every codebase used theta .* (D1 e) normalized, which is
+ * the phase in which a completion HAPPENS (the exit phase), not the one the
+ * next service starts in. For an Erlang-2 of mean 1 that gave alpha = [0 1]
+ * and a PH of mean 0.5, which then fed every AoI solver through
+ * aoi_extract_params.
  *
  * ARITHMETIC. One linear solve, one normalization and sign checks, so this is
  * exact at T = Rational and is instantiated there. MATLAB obtains theta from
@@ -113,15 +112,11 @@ AoiPh<T> aoi_dist2ph(const Matrix<T>& D0, const Matrix<T>& D1) {
     if (mass == zero) throw NumericError(ErrorKind{"Instability"}, "aoi_dist2ph: the phase process has no stationary law");
     for (std::size_t i = 0; i < n; ++i) theta[i] = theta[i] / mass;
 
-    std::vector<T> completion(n, zero);
-    for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j < n; ++j) completion[i] += D1(i, j);
-
     out.alpha.assign(n, zero);
     T num = zero;
-    for (std::size_t i = 0; i < n; ++i) {
-        out.alpha[i] = theta[i] * completion[i];
-        num += out.alpha[i];
+    for (std::size_t j = 0; j < n; ++j) {
+        for (std::size_t i = 0; i < n; ++i) out.alpha[j] += theta[i] * D1(i, j);
+        num += out.alpha[j];
     }
     if (num > zero) {
         for (std::size_t i = 0; i < n; ++i) out.alpha[i] = out.alpha[i] / num;

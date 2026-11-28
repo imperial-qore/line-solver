@@ -17,7 +17,8 @@
  * reordering silently changes which algorithm a model gets. The sequence is
  * the reference's, top to bottom:
  *
- *   0  discrete-time (slotted) model, on an explicit options.slotted
+ *   0  discrete-time (slotted) model, on an explicit options.slotted or
+ *      timescale 'discrete' (nc_is_slotted)
  *   1  order-independent closed network, on 'default' or 'exact'
  *   2  pass-and-swap importance sampling, on 'default', 'is' or 'sampling'
  *   3  'is' on an open or mixed model                     -> rejected by name
@@ -101,6 +102,13 @@ bool has_scaling(const qn::NetworkStruct<T>& sn) {
  * Port of `solver_ncld_analyzer.m`: the load-dependent analyzer, which is
  * `solver_ncld` plus the same fractional-population interpolation the
  * load-independent one applies.
+ *
+ * No open-multiserver refusal here (solver_ncld_analyzer.m): a model that
+ * reaches this analyzer carries its server counts in lldscaling, either
+ * converted by the runner's 'exact' arm or folded by `solver_ncld`
+ * (ncld_fold_servers), and the mixed route (`pfqn_ncldmx`) is exact on both.
+ * `solver_nc_analyzer` keeps the refusal (branch 5), since the Seidmann
+ * surrogate it would use is not.
  */
 template <class T>
 NcSolution<T> solver_ncld_analyzer(const qn::NetworkStruct<T>& sn, const NcSolverOptions& opt) {
@@ -118,7 +126,7 @@ NcSolution<T> solver_nc_analyzer(const qn::NetworkStruct<T>& sn, const NcSolverO
     // Discrete time first: the slot lattice is a property of the MODEL, not of
     // a method, so it precedes every method-keyed branch below and refuses a
     // model outside the discrete-time product form instead of falling through.
-    if (opt.slotted) return solver_nc_dt(sn, opt);
+    if (nc_is_slotted(opt)) return solver_nc_dt(sn, opt);
 
     // Closed think+DPS network: Morrison's heavy-usage expansion of the generating
     // function (npfqn_dps_morrison), the default for that shape. Not a product-form
@@ -240,7 +248,7 @@ NcSolution<T> solver_nc_analyzer(const qn::NetworkStruct<T>& sn, const NcSolverO
  */
 template <class T>
 NcSolution<T> nc_dispatch(const qn::NetworkStruct<T>& sn, const NcSolverOptions& opt) {
-    const NcSolution<T> out = opt.slotted           ? solver_nc_dt(sn, opt)
+    const NcSolution<T> out = nc_is_slotted(opt)    ? solver_nc_dt(sn, opt)
                               : detail::has_scaling(sn) ? solver_ncld_analyzer(sn, opt)
                                                         : solver_nc_analyzer(sn, opt);
     const double lg = num_traits<T>::to_double(out.sol.lG);

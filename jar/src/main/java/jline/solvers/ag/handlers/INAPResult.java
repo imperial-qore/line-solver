@@ -26,6 +26,10 @@ public final class INAPResult {
     // entries are the single-phase components, whose tail is the scalar rhoProc.
     public final QbdTail[] geomData;
     public final double rcatRes;
+    // Per process, the (QLen, Util, Tput) that Solver_ag_closed computed for a
+    // component of an aggregated closed-chain station; NaN rows elsewhere, and
+    // null when no closed chain was conditioned.
+    public double[][] ovr;
 
     public INAPResult(Matrix x, List<Matrix> pi, List<Matrix> Q, int iter) {
         this(x, pi, Q, iter, null, null, null, 0.0);

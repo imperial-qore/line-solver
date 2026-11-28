@@ -25,9 +25,8 @@ from .utils import oner
 _EPS = np.finfo(float).eps
 
 
-def pfqn_sens_ldmx_ec(lam: np.ndarray, D: np.ndarray, mu: np.ndarray
-                     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray,
-                                np.ndarray, np.ndarray, np.ndarray]:
+def pfqn_sens_ldmx_ec(lam: np.ndarray, D: np.ndarray, mu: np.ndarray,
+                      order: int = 1) -> Tuple[np.ndarray, ...]:
     """Effective capacity terms of the mixed load-dependent MVA and their exact
     derivatives with respect to the open-class load.
 
@@ -52,6 +51,12 @@ def pfqn_sens_ldmx_ec(lam: np.ndarray, D: np.ndarray, mu: np.ndarray
         Service demand matrix.
     mu : (M, Nt) array
         Load-dependent rate matrix, limited load dependence.
+    order : int, optional
+        1 (default) returns the 7-tuple below; 2 appends the second
+        derivatives ``d2EC``, ``d2E``, ``d2Eprime`` with respect to ``Lo[i]``
+        (same shapes as ``EC``, ``E``, ``Eprime``), as needed by the third
+        moments of :func:`pfqn_sens_momldmx`. Since ``Lo`` is linear in every
+        demand-scaling parameter, no other second-order term is required.
 
     Returns
     -------
@@ -104,6 +109,9 @@ def pfqn_sens_ldmx_ec(lam: np.ndarray, D: np.ndarray, mu: np.ndarray
     dEC = np.zeros((M, Nt))
     dE = np.zeros((M, 1 + Nt))
     dEprime = np.zeros((M, 1 + Nt))
+    d2EC = np.zeros((M, Nt))
+    d2E = np.zeros((M, 1 + Nt))
+    d2Eprime = np.zeros((M, 1 + Nt))
 
     for ist in range(M):
         bi = int(b[ist])
@@ -119,6 +127,10 @@ def pfqn_sens_ldmx_ec(lam: np.ndarray, D: np.ndarray, mu: np.ndarray
         dE3 = np.zeros(1 + Nt)
         E2prime = np.zeros(1 + Nt)
         dE2prime = np.zeros(1 + Nt)
+        d2E1 = np.zeros(1 + Nt)
+        d2E2 = np.zeros(1 + Nt)
+        d2E3 = np.zeros(1 + Nt)
+        d2E2prime = np.zeros(1 + Nt)
         ncol = 1 + max(0, bi - 2)
         F2 = np.zeros((1 + Nt, ncol))
         dF2 = np.zeros((1 + Nt, ncol))
@@ -126,27 +138,38 @@ def pfqn_sens_ldmx_ec(lam: np.ndarray, D: np.ndarray, mu: np.ndarray
         dF3 = np.zeros((1 + Nt, ncol))
         F2prime = np.zeros((1 + Nt, ncol))
         dF2prime = np.zeros((1 + Nt, ncol))
+        d2F2 = np.zeros((1 + Nt, ncol))
+        d2F3 = np.zeros((1 + Nt, ncol))
+        d2F2prime = np.zeros((1 + Nt, ncol))
 
         for n in range(Nt + 1):
             if n >= bi:
                 # E(n) = 1/den^(n+1)  =>  dE/dLo = (n+1)*Cb/den^(n+2)
                 E[ist, n] = 1.0 / den ** (n + 1)
                 dE[ist, n] = (n + 1) * Cb / den ** (n + 2)
+                d2E[ist, n] = (n + 1) * (n + 2) * Cb ** 2 / den ** (n + 3)
                 Eprime[ist, n] = Cb * E[ist, n]
                 dEprime[ist, n] = Cb * dE[ist, n]
+                d2Eprime[ist, n] = Cb * d2E[ist, n]
             else:  # n <= bi-1
                 # ---- E1 and its derivative, eq. (25)-(26) -----------------
                 if n == 0:
                     E1[n] = 1.0 / den
                     dE1[n] = Cb / den ** 2
+                    d2E1[n] = 2.0 * Cb ** 2 / den ** 3
                     for j in range(bi - 1):
                         E1[n] *= C[ist, j] / Cb
                         dE1[n] *= C[ist, j] / Cb
+                        d2E1[n] *= C[ist, j] / Cb
                 else:
                     fac = Cb / C[ist, n - 1]
                     E1[n] = (1.0 / den) * fac * E1[n - 1]
                     dE1[n] = (Cb / den ** 2) * fac * E1[n - 1] \
                         + (1.0 / den) * fac * dE1[n - 1]
+                    # Leibniz rule with g = 1/den, g' = Cb/den^2, g'' = 2Cb^2/den^3
+                    d2E1[n] = fac * ((2.0 * Cb ** 2 / den ** 3) * E1[n - 1]
+                                     + 2.0 * (Cb / den ** 2) * dE1[n - 1]
+                                     + (1.0 / den) * d2E1[n - 1])
 
                 # ---- F2 and its derivative, eq. (27)-(28) -----------------
                 for n0 in range(bi - 1):
@@ -157,8 +180,11 @@ def pfqn_sens_ldmx_ec(lam: np.ndarray, D: np.ndarray, mu: np.ndarray
                         coef = (n + n0) / n0 * C[ist, n + n0 - 1]
                         F2[n, n0] = coef * Lo_i * F2[n, n0 - 1]
                         dF2[n, n0] = coef * (F2[n, n0 - 1] + Lo_i * dF2[n, n0 - 1])
+                        d2F2[n, n0] = coef * (2.0 * dF2[n, n0 - 1]
+                                              + Lo_i * d2F2[n, n0 - 1])
                 E2[n] = np.sum(F2[n, :max(0, bi - 1)])
                 dE2[n] = np.sum(dF2[n, :max(0, bi - 1)])
+                d2E2[n] = np.sum(d2F2[n, :max(0, bi - 1)])
 
                 # ---- F3 and its derivative, eq. (29)-(30) -----------------
                 for n0 in range(bi - 1):
@@ -171,12 +197,16 @@ def pfqn_sens_ldmx_ec(lam: np.ndarray, D: np.ndarray, mu: np.ndarray
                         fac = Cb / C[ist, n - 1]
                         F3[n, n0] = fac * F3[n - 1, 0]
                         dF3[n, n0] = fac * dF3[n - 1, 0]
+                        d2F3[n, n0] = fac * d2F3[n - 1, 0]
                     else:
                         coef = (n + n0) / n0 * Cb
                         F3[n, n0] = coef * Lo_i * F3[n, n0 - 1]
                         dF3[n, n0] = coef * (F3[n, n0 - 1] + Lo_i * dF3[n, n0 - 1])
+                        d2F3[n, n0] = coef * (2.0 * dF3[n, n0 - 1]
+                                              + Lo_i * d2F3[n, n0 - 1])
                 E3[n] = np.sum(F3[n, :max(0, bi - 1)])
                 dE3[n] = np.sum(dF3[n, :max(0, bi - 1)])
+                d2E3[n] = np.sum(d2F3[n, :max(0, bi - 1)])
 
                 # ---- F2prime and its derivative ---------------------------
                 for n0 in range(bi - 1):
@@ -188,18 +218,24 @@ def pfqn_sens_ldmx_ec(lam: np.ndarray, D: np.ndarray, mu: np.ndarray
                         F2prime[n, n0] = coef * Lo_i * F2prime[n, n0 - 1]
                         dF2prime[n, n0] = coef * (F2prime[n, n0 - 1]
                                                   + Lo_i * dF2prime[n, n0 - 1])
+                        d2F2prime[n, n0] = coef * (2.0 * dF2prime[n, n0 - 1]
+                                                   + Lo_i * d2F2prime[n, n0 - 1])
                 E2prime[n] = np.sum(F2prime[n, :max(0, bi - 1)])
                 dE2prime[n] = np.sum(dF2prime[n, :max(0, bi - 1)])
+                d2E2prime[n] = np.sum(d2F2prime[n, :max(0, bi - 1)])
 
                 # E = E1 + E2 - E3, eq. (23)-(24)
                 E[ist, n] = E1[n] + E2[n] - E3[n]
                 dE[ist, n] = dE1[n] + dE2[n] - dE3[n]
+                d2E[ist, n] = d2E1[n] + d2E2[n] - d2E3[n]
                 if n < bi - 1:
                     Eprime[ist, n] = Cb * E1[n] + E2prime[n] - Cb * E3[n]
                     dEprime[ist, n] = Cb * dE1[n] + dE2prime[n] - Cb * dE3[n]
+                    d2Eprime[ist, n] = Cb * d2E1[n] + d2E2prime[n] - Cb * d2E3[n]
                 else:  # n >= bi-1
                     Eprime[ist, n] = Cb * E[ist, n]
                     dEprime[ist, n] = Cb * dE[ist, n]
+                    d2Eprime[ist, n] = Cb * d2E[ist, n]
 
         # EC(n) = C(n)*E(n)/E(n-1), eq. (19); quotient rule for the derivative
         for n in range(1, Nt + 1):
@@ -207,7 +243,15 @@ def pfqn_sens_ldmx_ec(lam: np.ndarray, D: np.ndarray, mu: np.ndarray
             dEC[ist, n - 1] = C[ist, n - 1] * (dE[ist, n] * E[ist, n - 1]
                                                - E[ist, n] * dE[ist, n - 1]) \
                 / E[ist, n - 1] ** 2
+            # q = u/v: q'' = (u'' - 2 q' v' - q v'')/v
+            v = E[ist, n - 1]
+            q = E[ist, n] / v
+            dq = (dE[ist, n] - q * dE[ist, n - 1]) / v
+            d2q = (d2E[ist, n] - 2.0 * dq * dE[ist, n - 1] - q * d2E[ist, n - 1]) / v
+            d2EC[ist, n - 1] = C[ist, n - 1] * d2q
 
+    if order >= 2:
+        return EC, E, Eprime, Lo, dEC, dE, dEprime, d2EC, d2E, d2Eprime
     return EC, E, Eprime, Lo, dEC, dE, dEprime
 
 

@@ -70,41 +70,11 @@ public final class Qsys_mg1_fb {
                 W[k] = acc * h / 3.0;
             }
         } else {
-            // General-service heuristic (MATLAB qsys_mg1_fb_general):
-            // evaluate the conditional response at x = 1/mu(k)
-            for (int k = 0; k < K; k++) {
-                double x = 1.0 / muArr[k];
-                double rhoX = 0.0;
-                for (int i = 0; i < K; i++) {
-                    double integralFbar;
-                    if (Math.abs(csArr[i] - 1.0) < 1e-10) {
-                        integralFbar = (1.0 - Math.exp(-muArr[i] * x)) / muArr[i];
-                    } else {
-                        integralFbar = Math.min(x, 1.0 / muArr[i]);
-                    }
-                    rhoX += lambdaArr[i] * integralFbar;
-                }
-
-                double numerator = 0.0;
-                for (int i = 0; i < K; i++) {
-                    double integralTFbar;
-                    if (Math.abs(csArr[i] - 1.0) < 1e-10) {
-                        double muI = muArr[i];
-                        integralTFbar = (1.0 - Math.exp(-muI * x) * (1.0 + muI * x)) / (muI * muI);
-                    } else {
-                        integralTFbar = Math.min(x * x / 2.0, 1.0 / (muArr[i] * muArr[i]));
-                    }
-                    numerator += lambdaArr[i] * integralTFbar;
-                }
-
-                if (rhoX >= 1.0) {
-                    W[k] = Double.POSITIVE_INFINITY;
-                } else {
-                    double waitingTerm = numerator / ((1.0 - rhoX) * (1.0 - rhoX));
-                    double serviceTerm = x / (1.0 - rhoX);
-                    W[k] = waitingTerm + serviceTerm;
-                }
-            }
+            // General service: exact over the two-moment fit of each class
+            // size law (MATLAB qsys_mg1_fb_general -> private/qsys_mg1_sizequad).
+            // The former branch evaluated E[T(x)] at x = 1/mu only and treated a
+            // non-exponential class as deterministic.
+            W = QsysSizeQuad.solve(lambdaArr, muArr, csArr, "fb");
         }
 
         double Q = 0.0;

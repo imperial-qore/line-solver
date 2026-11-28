@@ -85,9 +85,23 @@ namespace chain_detail {
  * branches is a modelling question, not a numerical one.
  */
 template <class T>
-T exp_max_mean(const std::vector<T>& branch_times) {
-    const std::size_t n = branch_times.size();
+T exp_max_mean(const std::vector<T>& all_branch_times) {
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
+    // A ZERO-TIME PATH DROPS OUT: it is a degenerate exponential at 0 and never
+    // the maximum. The reference gets the same by arithmetic, its rate 1/0 = Inf
+    // making every subset that holds it contribute 1/Inf = 0. This is exactly
+    // what an enclosing section leaves behind once it has absorbed and zeroed a
+    // nested one and the fork loop then visits the nested one again.
+    std::vector<T> branch_times;
+    for (std::size_t i = 0; i < all_branch_times.size(); ++i) {
+        const double ri = num_traits<T>::to_double(all_branch_times[i]);
+        if (!(ri >= 0.0))
+            throw NumericError(ErrorKind{"Degenerate"},
+                "getAvgSys: a path from the fork to the join has a negative or undefined total "
+                "response time, so its exponential rate is not defined");
+        if (ri > 0.0) branch_times.push_back(all_branch_times[i]);
+    }
+    const std::size_t n = branch_times.size();
     if (n == 0) return zero;
     if (n > 20)
         throw UnsupportedError(ErrorKind{"Fork"},
@@ -97,15 +111,7 @@ T exp_max_mean(const std::vector<T>& branch_times) {
             "every significant digit to cancellation, so it is refused rather than reported");
 
     std::vector<T> lambda(n);
-    for (std::size_t i = 0; i < n; ++i) {
-        const double ri = num_traits<T>::to_double(branch_times[i]);
-        if (!(ri > 0.0))
-            throw NumericError(ErrorKind{"Degenerate"},
-                "getAvgSys: a path from the fork to the join has non-positive total response "
-                "time, so its exponential rate is not defined; the branch carries no station "
-                "with a finite response time");
-        lambda[i] = T(one / branch_times[i]);
-    }
+    for (std::size_t i = 0; i < n; ++i) lambda[i] = T(one / branch_times[i]);
 
     T d0 = zero;
     const unsigned long long total = 1ull << n;
@@ -251,7 +257,8 @@ struct ChainResult {
  * A CLOSED fork-join chain needs neither: its cycle time comes from Little's
  * law, which reads the population and the throughput and never touches the
  * join's response time, and the reference skips the walk there too. The JAR
- * still refuses this case and then fills RN with NaN.
+ * (`NetworkSolver.forkJoinPaths`) and Python (`_forkJoinSyncDelay`) carry the
+ * same port since 2026-11-27.
  */
 template <class T>
 SysResult<T> solver_get_avg_sys(const qn::NetworkStruct<T>& sn, const mva::AvgResult<T>& r) {

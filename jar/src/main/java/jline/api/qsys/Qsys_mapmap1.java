@@ -9,8 +9,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import jline.api.mc.Ctmc_solve;
-import jline.lib.butools.MMAPPH1FCFS;
-import jline.util.Pair;
+import jline.lib.butools.queues.MAPMAP1;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
 
@@ -22,27 +21,19 @@ public final class Qsys_mapmap1 {
     }
 
     /**
-     * Analyzes a MAP/MAP/1 queue.
+     * Analyzes a MAP/MAP/1 FCFS queue with BUTools MAPMAP1, which solves the QBD
+     * over (number in system, arrival phase, service phase) and so honours the
+     * serial correlation of the service MAP. Until 2026-11 the service MAP was
+     * collapsed to its stationary marginal PH and the queue solved as MAP/PH/1,
+     * which dropped that correlation.
      */
     public static QsysMapPhResult qsys_mapmap1(Matrix C0, Matrix C1, Matrix D0, Matrix D1,
                                                int numQLMoms, int numQLProbs, int numSTMoms) {
-        MatrixCell D = new MatrixCell(2);
-        D.set(0, C0);
-        D.set(1, C1);
-
-        Pair<Matrix, Matrix> svc = mapToPh(D0, D1);
-        Matrix sigma = svc.getLeft();
-        Matrix S = svc.getRight();
-
-        Map<Integer, Matrix> sigmaMap = new HashMap<Integer, Matrix>();
-        sigmaMap.put(0, sigma);
-        Map<Integer, Matrix> sMap = new HashMap<Integer, Matrix>();
-        sMap.put(0, S);
-
-        Map<String, Map<Integer, Matrix>> result = MMAPPH1FCFS.MMAPPH1FCFS(
-                D, sigmaMap, sMap,
-                numQLMoms, numQLProbs, numSTMoms,
-                null, false, false, null, null);
+        Map<String, Object> measures = new HashMap<String, Object>();
+        if (numQLMoms > 0) measures.put("ncMoms", numQLMoms);
+        if (numQLProbs > 0) measures.put("ncDistr", numQLProbs);
+        if (numSTMoms > 0) measures.put("stMoms", numSTMoms);
+        Map<String, Object> result = MAPMAP1.mapmap1(C0, C1, D0, D1, measures);
 
         Matrix thetaArr = Ctmc_solve.ctmc_solve(C0.add(C1));
         double lambda = thetaArr.mult(C1).elementSum();
@@ -51,40 +42,27 @@ public final class Qsys_mapmap1 {
         double mu = thetaSvc.mult(D1).elementSum();
         double rho = lambda / mu;
 
-        Map<Integer, Matrix> ncMomsCell = result.get("ncMoms");
-        Matrix ncMoms = ncMomsCell == null ? null : ncMomsCell.get(0);
+        Matrix ncMoms = rowOf((double[]) result.get("ncMoms"));
+        Matrix stMoms = rowOf((double[]) result.get("stMoms"));
+        Matrix ncDistr = rowOf((double[]) result.get("ncDistr"));
         double meanQL = ncMoms == null ? 0.0 : ncMoms.get(0, 0);
-
-        Map<Integer, Matrix> stMomsCell = result.get("stNoms");
-        Matrix stMoms = stMomsCell == null ? null : stMomsCell.get(0);
         double meanST = stMoms == null ? 0.0 : stMoms.get(0, 0);
 
-        Matrix negSinv = S.scale(-1.0).inv();
-        Matrix ones = Matrix.ones(S.getNumRows(), 1);
-        double meanService = sigma.mult(negSinv).mult(ones).get(0, 0);
+        // mean service time of the service MAP, 1 / mu
+        double meanWT = Math.max(0.0, meanST - 1.0 / mu);
 
-        double meanWT = Math.max(0.0, meanST - meanService);
-
-        Map<Integer, Matrix> ncDistrCell = result.get("ncDistr");
-        Matrix ncDistr = ncDistrCell == null ? null : ncDistrCell.get(0);
-
-        return new QsysMapPhResult(meanQL, meanWT, meanST, rho, ncDistr, ncMoms, stMoms, "BUTools:MMAPPH1FCFS");
+        return new QsysMapPhResult(meanQL, meanWT, meanST, rho, ncDistr, ncMoms, stMoms, "BUTools:MAPMAP1");
     }
 
-    private static Pair<Matrix, Matrix> mapToPh(Matrix D0, Matrix D1) {
-        Matrix theta = Ctmc_solve.ctmc_solve(D0.add(D1));
-
-        Matrix sigma = theta.mult(D1);
-        double total = sigma.elementSum();
-        if (total > 0) {
-            sigma.scaleEq(1.0 / total);
-        } else {
-            for (int i = 0; i < sigma.getNumCols(); i++) {
-                sigma.set(0, i, 1.0 / sigma.getNumCols());
-            }
+    private static Matrix rowOf(double[] v) {
+        if (v == null) {
+            return null;
         }
-
-        return new Pair<Matrix, Matrix>(sigma, D0);
+        Matrix m = new Matrix(1, v.length);
+        for (int i = 0; i < v.length; i++) {
+            m.set(0, i, v[i]);
+        }
+        return m;
     }
 
     /**

@@ -52,7 +52,7 @@ QsysResult<T> qsys_gigk_approx(const T& lambda, const T& mu, const T& ca, const 
     const T two = num_traits<T>::from_int(2);
     const T kT = num_traits<T>::from_int(static_cast<long>(k));
     const T rho = lambda / (mu * kT);
-    detail::require_no_pole(T(one - rho), "qsys_gigk_approx");
+    if (detail::saturated(rho, "qsys_gigk_approx")) return {detail::num_inf<T>(), one};
     T alpha;
     if (rho > num_traits<T>::from_rational(7, 10)) {
         alpha = (num_pow_int(rho, k) + rho) / two;

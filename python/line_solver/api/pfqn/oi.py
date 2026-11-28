@@ -929,3 +929,495 @@ def pfqn_mvajd(Z: Sequence[float],
     Arguments and returns are exactly those of :func:`pfqn_mvaoi`.
     """
     return pfqn_mvaoi(Z, N, mu, Dli, visits, options)
+
+
+# ---------------------------------------------------------------------------
+# Open and mixed order-independent stations (pfqn_oi_mixed, pfqn_oi_open).
+# Native Python port of matlab/src/api/pfqn/pfqn_oi_mixed.m and pfqn_oi_open.m.
+# ---------------------------------------------------------------------------
+
+def _oi_opt(options, name, default):
+    """Read OPTIONS.name from a dict, a solver options object or None; an
+    absent or empty field gives DEFAULT (MATLAB oi_opt)."""
+    if options is None:
+        return default
+    v = None
+    if isinstance(options, dict):
+        v = options.get(name, None)
+    else:
+        try:
+            v = getattr(options, name, None)
+        except Exception:
+            v = None
+        if v is None and hasattr(options, 'get'):
+            try:
+                v = options.get(name, None)
+            except Exception:
+                v = None
+    if v is None:
+        return default
+    if isinstance(v, (list, tuple, np.ndarray)) and np.size(v) == 0:
+        return default
+    return v
+
+
+def pfqn_oi_mixed(lam, N, mu: Callable, options=None):
+    """Closed-lattice tables of an order-independent station visited by CLOSED
+    and OPEN classes, with the open classes summed out exactly.
+
+    Class r is closed when N[r] is finite and open when N[r] = inf. For each
+    closed count vector c (0 <= c <= N on the closed classes) the routine
+    returns
+
+        W(c)   = sum_o Phi(c, o) prod_r lam_r^{n_r},
+        H_r(c) = sum_o n_r Phi(c, o) prod_r lam_r^{n_r},
+        S_r(c) = sum_o Xi_r(c, o) prod_r lam_r^{n_r},
+
+    where o runs over ALL open count vectors, n = (c, o), Phi is the OI balance
+    function (pfqn_ncoi) and Xi_r its in-service weight (pfqn_oi_insvc). LAM is
+    the visit ratio of a closed class and the offered traffic of an open class.
+    W is the station's factor in the closed-chain convolution of a MIXED
+    product-form network (OI queues are quasi-reversible, Berezner, Kriel and
+    Krzesinski 1995).
+
+    SATURATION RECURSION. With tau_r the cutoffs of the OPEN classes, the open
+    coordinates collapse into macrostates (m_r = tau_r stands for every
+    o_r >= tau_r) while the closed coordinates stay exact. With
+    den(m) = mu(m) - sum_{r open, m_r = tau_r} lam_r,
+
+        G(m)   den(m) = sum_{r: m_r>0} lam_r G(m - e_r)
+        H_j(m) den(m) = sum_{r: m_r>0} lam_r H_j(m - e_r)
+                        + lam_j 1{m_j>0} (1{j open, m_j = tau_j} G(m) + G(m - e_j))
+        S_j(m) den(m) = sum_{r: m_r>0} lam_r S_j(m - e_r)
+                        + lam_j 1{m_j>0} 1{mu(m) > mu(m - e_j)} G(m - e_j)
+
+    and W, H, S are the sums of G, H, S over the open macrostates at each c. A
+    reachable macrostate with den(m) <= 0 makes its open series diverge: the
+    station is unstable. With every cutoff 1 and no closed class this is the
+    Bonald-Comte-Mathieu (2017) class-subset recursion.
+
+    NON-SATURATING RATES. When the open coordinates do not saturate within
+    options.taumax, the rate is frozen at a uniform open cutoff T, doubled until
+    the tables move by less than options.tol (relative); METHOD is then
+    'oi.trunc', and the run fails by name past options.maxstates macrostates.
+
+    Args:
+        lam: (R,) closed visit ratios / open offered traffic (>= 0).
+        N: (R,) closed populations, inf for an open class.
+        mu: callable mu(n) on the per-class count vector (length R).
+        options: dict or solver options; fields tol (1e-8), taumax (64),
+            maxstates (2e6).
+
+    Returns:
+        (W, H, S, stable, tau, method): W is (prod(Nc+1),) over the closed
+        lattice in column-major order (first closed class fastest), H and S are
+        (prod(Nc+1), R), stable is False when some reachable macrostate has
+        den(m) <= 0, tau the (R,) open cutoffs used (0 for closed and idle
+        classes), method 'oi' (exact) or 'oi.trunc'.
+    """
+    tol = float(_oi_opt(options, 'tol', 1e-8))
+    taumax = int(_oi_opt(options, 'taumax', 64))
+    maxstates = float(_oi_opt(options, 'maxstates', 2e6))
+    if not callable(mu):
+        raise ValueError('pfqn_oi_mixed: mu must be a callable mu(n) on the per-class count vector.')
+    lam = np.asarray(lam, dtype=float).ravel()
+    N = np.asarray(N, dtype=float).ravel()
+    R = lam.size
+    if N.size != R:
+        raise ValueError('pfqn_oi_mixed: lambda and N must have the same number of classes.')
+    if np.any(~np.isfinite(lam)) or np.any(lam < 0):
+        raise ValueError('pfqn_oi_mixed: lambda must be finite and nonnegative.')
+    isOpen = np.isinf(N)
+    Nc = N.copy()
+    Nc[isOpen] = 0
+    Nc = np.round(Nc).astype(int)
+    closedIdx = np.flatnonzero(~isOpen)
+    dimsC = Nc[closedIdx] + 1
+    ncl = int(np.prod(dimsC)) if dimsC.size > 0 else 1
+
+    act = np.flatnonzero((lam > 0) & (isOpen | (Nc > 0)))
+    W = np.zeros(ncl)
+    H = np.zeros((ncl, R))
+    S = np.zeros((ncl, R))
+    tau = np.zeros(R, dtype=int)
+    method = 'oi'
+    stable = True
+    if act.size == 0:
+        W[0] = 1.0
+        return W, H, S, stable, tau, method
+    lamA = lam[act]
+    openA = isOpen[act]
+    capA = Nc[act]
+
+    def muA(na):
+        n = np.zeros(R)
+        n[act] = na
+        v = float(mu(n))
+        if not np.isfinite(v) or v < 0:
+            v = 0.0
+        return v
+
+    tauA, bounded = _oi_cutoffs(muA, openA, capA, taumax, maxstates)
+    if not bounded:
+        method = 'oi.trunc'
+        T = max(int(np.max(tauA[openA])), 2)
+        prevW = None
+        prevH = None
+        while True:
+            tauT = tauA.copy()
+            tauT[openA] = T
+            dimsT = tauT + 1
+            dimsT[~openA] = capA[~openA] + 1
+            if float(np.prod(dimsT.astype(float))) > maxstates:
+                raise ValueError(
+                    'pfqn_oi_mixed: the order-independent rate does not saturate in the open classes '
+                    'and the truncated macrostate box (cutoff %d) exceeds maxstates = %g before the '
+                    'tables settled to tol = %g; give the station a saturating rate.' % (T, maxstates, tol))
+
+            def muT(na, _tauT=tauT):
+                na = np.asarray(na).copy()
+                na[openA] = np.minimum(na[openA], _tauT[openA])
+                return muA(na)
+
+            Ga, Ha, Sa, stable = _oi_macro(lamA, muT, tauT, openA, capA)
+            if stable:
+                Wn, Hn, Sn = _oi_marginalize(Ga, Ha, Sa, tauT, openA, capA, act, closedIdx, dimsC, R)
+                if prevW is not None \
+                        and np.max(np.abs(Wn - prevW) / np.maximum(np.abs(Wn), 1e-300)) < tol \
+                        and np.max(np.abs(Hn - prevH) / np.maximum(np.abs(Hn), 1e-300)) < tol:
+                    W, H, S = Wn, Hn, Sn
+                    break
+                prevW, prevH = Wn, Hn
+            T = 2 * T
+        tauA = tauT
+    else:
+        Ga, Ha, Sa, stable = _oi_macro(lamA, muA, tauA, openA, capA)
+        if stable:
+            W, H, S = _oi_marginalize(Ga, Ha, Sa, tauA, openA, capA, act, closedIdx, dimsC, R)
+    if not stable:
+        W = np.full(ncl, np.inf)
+        H = np.full((ncl, R), np.inf)
+        S = np.full((ncl, R), np.inf)
+    tau[act[openA]] = tauA[openA]
+    return W, H, S, stable, tau, method
+
+
+def _oi_cutoffs(fAt, openA, capA, taumax, maxstates):
+    """Smallest open cutoffs tau with f(m + e_r) == f(m) whenever m_r = tau_r,
+    over the box (open: 0..tau, closed: 0..cap). Closed classes are never
+    searched. Returns (tau, bounded)."""
+    K = openA.size
+    tolr = 1e-9
+    tau = np.zeros(K, dtype=int)
+    tau[openA] = 1
+    bounded = True
+
+    def box_size(t):
+        d = np.where(openA, t + 1, capA + 1)
+        return float(np.prod(d.astype(float)))
+
+    changed = bool(np.any(openA))
+    while changed:
+        changed = False
+        for r in np.flatnonzero(openA):
+            lim = tau + 1
+            lim = np.where(openA, lim, capA + 1)
+            lim[r] = 1
+            total = int(np.prod(lim))
+            sat = True
+            for li in range(total):
+                m = np.zeros(K, dtype=int)
+                rem = li
+                for j in range(K):
+                    if j == r:
+                        m[j] = tau[r]
+                    else:
+                        m[j] = rem % lim[j]
+                        rem //= lim[j]
+                mp = m.copy()
+                mp[r] += 1
+                a = fAt(m)
+                b = fAt(mp)
+                if abs(b - a) > tolr * max(1.0, abs(a)):
+                    sat = False
+                    break
+            if not sat:
+                tau[r] += 1
+                changed = True
+                if tau[r] > taumax or box_size(tau) > maxstates:
+                    bounded = False
+                    tau[r] -= 1
+                    return tau, bounded
+    return tau, bounded
+
+
+def _oi_macro(lam, mu, tau, openA, capA):
+    """The saturation recursion over the box (open: 0..tau, closed: 0..cap)."""
+    R = lam.size
+    dims = np.where(openA, tau + 1, capA + 1).astype(int)
+    ngrid = int(np.prod(dims))
+    strides = np.ones(R, dtype=int)
+    for d in range(1, R):
+        strides[d] = strides[d - 1] * dims[d - 1]
+    lin0 = np.arange(ngrid)
+    counts = np.zeros((ngrid, R), dtype=int)
+    for r in range(R):
+        counts[:, r] = (lin0 // strides[r]) % dims[r]
+    ord_ = np.argsort(counts.sum(axis=1), kind='stable')
+    G = np.zeros(ngrid)
+    H = np.zeros((ngrid, R))
+    S = np.zeros((ngrid, R))
+    muv = np.zeros(ngrid)
+    stable = True
+    G[0] = 1.0
+    for kk in range(1, ngrid):
+        k = int(ord_[kk])
+        m = counts[k, :]
+        muv[k] = mu(m)
+        pos = np.flatnonzero(m > 0)
+        satm = np.zeros(R, dtype=bool)
+        satm[pos] = openA[pos] & (m[pos] == tau[pos])
+        den = muv[k] - float(np.sum(lam[satm]))
+        numG = 0.0
+        for r in pos:
+            numG += lam[r] * G[k - strides[r]]
+        if numG <= 0:
+            continue        # unreachable macrostate (all predecessors weightless)
+        if den <= 0 or not np.isfinite(den):
+            if np.any(satm):
+                stable = False   # an open series diverges
+                return G, H, S, stable
+            continue             # zero rate at a finite closed state: weightless
+        G[k] = numG / den
+        for j in range(R):
+            hj = 0.0
+            sj = 0.0
+            for r in pos:
+                hj += lam[r] * H[k - strides[r], j]
+                sj += lam[r] * S[k - strides[r], j]
+            if m[j] > 0:
+                kj = k - strides[j]
+                hj += lam[j] * ((G[k] if satm[j] else 0.0) + G[kj])
+                if muv[k] - muv[kj] > 1e-12 * max(1.0, abs(muv[k])):
+                    sj += lam[j] * G[kj]
+            H[k, j] = hj / den
+            S[k, j] = sj / den
+    return G, H, S, stable
+
+
+def _oi_marginalize(G, H, S, tau, openA, capA, act, closedIdx, dimsC, R):
+    """Sum the macro tables over the open coordinates, indexed by the closed
+    counts in the closed-lattice order of the caller (all closed classes,
+    active or not)."""
+    Ra = tau.size
+    dims = np.where(openA, tau + 1, capA + 1).astype(int)
+    ngrid = int(np.prod(dims))
+    ncl = int(np.prod(dimsC)) if np.size(dimsC) > 0 else 1
+    stridesC = np.ones(max(np.size(dimsC), 1), dtype=int)
+    for d in range(1, np.size(dimsC)):
+        stridesC[d] = stridesC[d - 1] * dimsC[d - 1]
+    W = np.zeros(ncl)
+    Hout = np.zeros((ncl, R))
+    Sout = np.zeros((ncl, R))
+    posC = np.zeros(Ra, dtype=int)
+    closedIdx = list(np.asarray(closedIdx).ravel())
+    for a in range(Ra):
+        if not openA[a]:
+            posC[a] = closedIdx.index(int(act[a]))
+    for k in range(ngrid):
+        if G[k] == 0 and not np.any(H[k, :]) and not np.any(S[k, :]):
+            continue
+        li = k
+        lc = 0
+        for a in range(Ra):
+            ma = li % dims[a]
+            li //= dims[a]
+            if not openA[a]:
+                lc += ma * stridesC[posC[a]]
+        W[lc] += G[k]
+        Hout[lc, act] += H[k, :]
+        Sout[lc, act] += S[k, :]
+    return W, Hout, Sout
+
+
+def pfqn_oi_open(lam, mu: Callable, options=None):
+    """Exact steady-state means of an OPEN order-independent (OI) station fed by
+    Poisson traffic.
+
+    An OI queue is quasi-reversible (Berezner, Kriel and Krzesinski 1995,
+    Thm 1), so in an open network of OI and BCMP stations each OI station has
+    the isolated product-form marginal
+
+        pi(n) = P0 Phi(n) prod_r lam_r^{n_r},
+        Phi(0) = 1,  Phi(n) = (1/mu(n)) sum_{r: n_r>0} Phi(n - e_r),
+
+    with lam_r the class-r traffic offered to the station. P0 is an INFINITE
+    sum, evaluated exactly by the saturation recursion of pfqn_oi_mixed with no
+    closed class whenever the rate saturates; otherwise the rate is frozen at a
+    doubling cutoff ('oi.trunc').
+
+    Args:
+        lam: (R,) class traffic offered to the station (>= 0).
+        mu: callable mu(n) on the per-class count vector, permutation-invariant
+            total service rate; mu(0) is not called.
+        options: dict or solver options (tol, taumax, maxstates).
+
+    Returns:
+        (Q, Usir, P0, stable, tau, method): Q the (R,) mean class counts
+        (inf when unstable), Usir the (R,) mean class-r jobs in service
+        (pfqn_oi_insvc convention), P0 the empty probability (0 when
+        unstable), stable, the (R,) cutoffs used, and 'oi' or 'oi.trunc'.
+
+    References:
+        Berezner, Kriel, Krzesinski (1995). Queueing Systems 19:345-359.
+        Bonald, Comte, Mathieu (2017). POMACS 1(2), Art. 41.
+    """
+    lam = np.asarray(lam, dtype=float).ravel()
+    R = lam.size
+    W, H, S, stable, tau, method = pfqn_oi_mixed(lam, np.full(R, np.inf), mu, options)
+    if not stable:
+        Q = np.full(R, np.inf)
+        Q[lam <= 0] = 0.0
+        return Q, Q.copy(), 0.0, stable, tau, method
+    P0 = 1.0 / W[0]
+    Q = H[0, :] / W[0]
+    Usir = S[0, :] / W[0]
+    return Q, Usir, P0, stable, tau, method
+
+
+def pfqn_oi_respt(lam, mu: Callable, options=None):
+    """Exact per-class sojourn-time distribution at an OPEN order-independent
+    (OI) station whose rate is that of a NESTED collaborative server pool, as a
+    phase-type law (native Python port of matlab/src/api/pfqn/pfqn_oi_respt.m).
+
+    A collaborative pool (sn_compat_rate) has a rate that depends only on which
+    classes are present, mu(n) = mu(S(supp n)) with S(A) the servers compatible
+    with some class of A. It is NESTED when any two classes have server sets
+    that are disjoint or contained one in the other. For such a station fed by
+    Poisson traffic (in isolation, or anywhere in an open product-form network,
+    since an OI queue is quasi-reversible), Gardner and Righter (2020, Thm 4.5)
+    give, for every class i,
+
+        T_i ~ Exp(mu(S_i) - lambda(R(S_i)))
+              + sum_{g : S_i strictly in S_g} Bernoulli(lambda_g / muh_g) * Exp(muh_g - lambda_g),
+
+    muh_g = mu(S_g) - lambda(R(S_g)) + lambda_g, all terms independent, where
+    R(S) are the classes whose server set lies in S and classes with equal
+    server sets are merged into one group g (served FCFS among themselves).
+
+    Everything is read off the rate function on CLASS SETS, m(A) = mu(1_A):
+    S_j in S_i iff m({i,j}) = m({i}); S_i, S_j disjoint iff
+    m({i,j}) = m({i}) + m({j}); the structure is then CHECKED on every class
+    subset: m(A) must equal the sum of m over the most flexible classes of A.
+
+    Args:
+        lam: (R,) class traffic offered to the station (>= 0).
+        mu: callable mu(n) on the per-class count vector (R,).
+        options: optional, passed to pfqn_oi_open (stability and saturation).
+
+    Returns:
+        (PH, ok, why): PH a list of length R, PH[i] = [D0, D1] the sojourn time
+        of class i as a renewal MAP (D1 = -D0 1 alpha) for every class with
+        lam_i > 0 and None otherwise; ok False when the theorem does not apply
+        (PH is then all None); why the reason when ok is False: 'unstable',
+        'not support-only', 'not nested', 'not a pool' or 'too many classes'
+        (more than 16 classes with traffic), and '' otherwise.
+
+    References:
+        Gardner, Righter (2020). Product forms for FCFS queueing models with
+        arbitrary server-job compatibilities: an overview. Queueing Systems
+        96:3-51, Sec. 4.1 (Thm 4.5).
+    """
+    lam = np.asarray(lam, dtype=float).ravel()
+    R = lam.size
+    PH = [None] * R
+    act = np.flatnonzero(lam > 0)
+    if act.size == 0:
+        return PH, True, ''
+    if act.size > 16:
+        return PH, False, 'too many classes'
+    _, _, _, stable, tau, _ = pfqn_oi_open(lam, mu, options)
+    if not stable:
+        return PH, False, 'unstable'
+    if np.any(np.asarray(tau, dtype=float).ravel()[act] > 1):
+        return PH, False, 'not support-only'
+    Ra = act.size
+
+    def m(cset):
+        n = np.zeros(R)
+        n[act[list(cset)]] = 1.0
+        return float(mu(n))
+
+    mi = np.array([m([i]) for i in range(Ra)])
+    tol = 1e-10
+    D = np.eye(Ra, dtype=bool)    # D[i, j]: S_j is contained in S_i
+    for i in range(Ra):
+        for j in range(i + 1, Ra):
+            mij = m([i, j])
+            sc = tol * max(1.0, mij)
+            if abs(mij - mi[i]) <= sc:
+                D[i, j] = True
+            if abs(mij - mi[j]) <= sc:
+                D[j, i] = True
+            if not D[i, j] and not D[j, i] and abs(mij - mi[i] - mi[j]) > sc:
+                return [None] * R, False, 'not nested'
+    # containment must be a partial order compatible with the rates
+    for i in range(Ra):
+        for j in range(Ra):
+            if D[i, j] and not np.all(D[i, :] | ~D[j, :]):
+                return [None] * R, False, 'not nested'
+    # subset check: m(A) = sum of m over the maximal (most flexible) classes of A
+    for mask in range(1, 2 ** Ra):
+        cset = [i for i in range(Ra) if (mask >> i) & 1]
+        top = []
+        for i in cset:
+            dom = any(D[j, i] and not D[i, j] for j in cset)   # some class of A strictly contains i
+            if not dom and not any(D[k, i] for k in top):      # first of an equal-set group only
+                top.append(i)
+        v = m(cset)
+        if abs(v - float(np.sum(mi[top]))) > tol * max(1.0, v):
+            return [None] * R, False, 'not a pool'
+    la = lam[act]
+    lamR = D.astype(float) @ la    # lambda(R(S_i)) for each class
+    for i in range(Ra):
+        rates = []
+        probs = []
+        done = np.zeros(Ra, dtype=bool)
+        for g in range(Ra):
+            strict = D[g, i] and not D[i, g]
+            if not strict or done[g]:
+                continue
+            grp = D[g, :] & D[:, g]        # classes with the same server set as g
+            done[grp] = True
+            lg = float(np.sum(la[grp]))
+            muh = mi[g] - lamR[g] + lg
+            rates.append(muh - lg)
+            probs.append(lg / muh)
+        rates.append(mi[i] - lamR[i])
+        probs.append(1.0)
+        PH[int(act[i])] = _oi_series_ph(rates, probs)
+    return PH, True, ''
+
+
+def _oi_series_ph(rates, probs):
+    """Independent sum of Bernoulli(probs[k]) * Exp(rates[k]), with
+    probs[-1] = 1, as a phase-type law in renewal MAP form [D0, D1]."""
+    k = len(rates)
+
+    def reach(start):
+        # law of the next phase actually visited, starting at position start
+        v = np.zeros(k)
+        rem = 1.0
+        for q in range(start, k):
+            v[q] = rem * probs[q]
+            rem *= (1.0 - probs[q])
+        return v
+
+    alpha = reach(0)
+    T = np.zeros((k, k))
+    for l in range(k - 1):
+        T[l, :] = rates[l] * reach(l + 1)
+        T[l, l] = -rates[l]
+    T[k - 1, k - 1] = -rates[k - 1]
+    ex = -np.sum(T, axis=1)
+    return [T, np.outer(ex, alpha)]

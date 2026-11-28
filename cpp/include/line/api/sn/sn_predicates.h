@@ -555,6 +555,18 @@ bool sn_is_mm1k_loss(const qn::NetworkStruct<T>& sn) {
 }
 
 /**
+ * Port of `sn_is_oi_loss.m`: the isolated order-independent loss queue
+ * (Source -> OI -> Sink with a finite total or per-class buffer and lost
+ * overflow), the shape `qsys_oi_loss` answers exactly. QIST, when given,
+ * receives the queue's 1-based station index (0 when false). The body lives in
+ * `qn::is_oi_loss`, which the feature sets read too.
+ */
+template <class T>
+bool sn_is_oi_loss(const qn::NetworkStruct<T>& sn, std::size_t* qist = nullptr) {
+    return qn::is_oi_loss(sn, qist);
+}
+
+/**
  * Port of sn_has_blocking: some station can REFUSE a job.
  *
  * Either its own buffer binds -- Kendall's K below the population that can

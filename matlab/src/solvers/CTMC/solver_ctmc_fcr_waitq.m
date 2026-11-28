@@ -1,5 +1,15 @@
-function [stateSpace,stateSpaceAggr,stateSpaceHashed,Dfilt,sn,basBlockQ,DfiltAux] = solver_ctmc_fcr_waitq(sn, options)
-% [SS,SSA,SSH,DFILT,SN,BASBLOCKQ,DFILTAUX]=SOLVER_CTMC_FCR_WAITQ(SN,OPTIONS)
+function [stateSpace,stateSpaceAggr,stateSpaceHashed,Dfilt,sn,basBlockQ,DfiltAux,lalEvents] = solver_ctmc_fcr_waitq(sn, options)
+% [SS,SSA,SSH,DFILT,SN,BASBLOCKQ,DFILTAUX,LALEVENTS]=SOLVER_CTMC_FCR_WAITQ(SN,OPTIONS)
+%
+% LALEVENTS is filled only when the LAL embedding asks for the arcs
+% (options.lal_collect, see solver_ctmc): one event per (action, outcome),
+% where each settled arc is tagged with whether the action's passive arrival
+% was ADMITTED (false when the region parked the job under WAITQ or destroyed
+% it under DROP) and with the (destination, class) of every head-of-line job
+% the release cascade let in. The event's passives are then the sync's own
+% passive when admitted, else a parked record, plus one released arrival
+% record per released job (ctmc_region_arrival); the true-BAS become-blocked
+% arcs (sentinel action 0) are an event with no records. Otherwise empty.
 %
 % DFILTAUX carries the derived START/PREEMPT filtrations, as in solver_ctmc.
 % Here a single transition can start several services: the FIFO release
@@ -49,6 +59,22 @@ A = length(sync);
 immfeedSync = State.immfeedSyncMask(sn, sync);
 csmask = sn.csmask;
 local = sn.nnodes + 1;
+% True BAS (BUG-110): DEP actions of a blocking station toward another node
+% split into held-job transfer and fresh-completion variants, see
+% State.basDepVariants (mirrors solver_ctmc).
+basA = false(1,A);
+basCodesA = cell(1,A);
+for a = 1:A
+    node_a0 = sync{a}.active{1}.node;
+    node_p0 = sync{a}.passive{1}.node;
+    if sync{a}.active{1}.event == EventType.DEP && ~immfeedSync(a) ...
+            && node_p0 ~= local && node_p0 ~= node_a0 ...
+            && ~isempty(sn.isbasblocking) && numel(sn.isbasblocking) >= node_a0 ...
+            && sn.isbasblocking(node_a0) == 1
+        basA(a) = true;
+        basCodesA{a} = State.basCodes(sn, node_a0);
+    end
+end
 
 %% feature gates: combinations that would need semantics not defined here
 if isfield(sn,'gsync') && ~isempty(sn.gsync)
@@ -170,6 +196,10 @@ frontier = 1;
 capTrip = 4096;
 ta = zeros(capTrip,1); ti = zeros(capTrip,1); tj = zeros(capTrip,1); tv = zeros(capTrip,1);
 ntrip = 0;
+% LAL outcome tag of each triplet, '<admitted>|<dest,class;...>' (only kept
+% when the embedding asks for the arcs)
+lalCollect = isfield(options, 'lal_collect') && isa(options.lal_collect, 'containers.Map');
+tt = cell(capTrip,1);
 % derived START/PREEMPT triplets, tagged with the station and class they
 % belong to: (station, class, from, to, rate)
 capAux = 4096;
@@ -215,11 +245,20 @@ while ~isempty(frontier)
             [rawspace_a, rate_a, ~, ~, start_a, preempt_a] = State.afterEvent(sn, node_a, sn.space{isf_a}(h(isf_a),:), event_a, class_a, false, [], [], true);
             % placeholder hashes: the passive half writes the same slot and wins
             new_state_a = zeros(size(rawspace_a,1),1);
+        elseif basA(a)
+            [new_state_a, rate_a, basXfer_a, start_a, preempt_a] = State.basDepVariants(sn, node_a, basCodesA{a}, h(isf_a), class_a, sync{a}.passive{1}.node, sync{a}.passive{1}.class);
+            rawspace_a = [];
+            if isempty(new_state_a)
+                continue
+            end
         else
             [new_state_a, rate_a, ~, start_a, preempt_a] = State.afterEventHashed(sn, node_a, h(isf_a), event_a, class_a);
             rawspace_a = [];
         end
-        if isequal(new_state_a, -1)
+        if ~basA(a)
+            basXfer_a = false(numel(new_state_a),1);
+        end
+        if isequal(new_state_a, -1) || all(new_state_a == -1)
             continue
         end
         for ia = 1:length(new_state_a)
@@ -248,6 +287,9 @@ while ~isempty(frontier)
                     pRoute = sync{a}.passive{1}.prob(stateCell, newCellA);
                 else
                     pRoute = sync{a}.passive{1}.prob;
+                end
+                if basXfer_a(ia)
+                    pRoute = 1; % route already drawn when the job blocked
                 end
                 if pRoute <= 0
                     continue % this destination is not the one routed to from this state
@@ -294,7 +336,7 @@ while ~isempty(frontier)
                     % only the active (departing) part of the transition applies
                     newh = h;
                     newh(isf_a) = new_state_a(ia);
-                    emit(a, s, newh, bufs, rate_a(ia) * pRoute, [], tagS_a, tagP_a);
+                    emit(a, s, newh, bufs, rate_a(ia) * pRoute, [], tagS_a, tagP_a, false);
                     continue
                 end
                 % see _kb/06-solver-catalog.md (CTMC section) for rationale
@@ -324,7 +366,7 @@ while ~isempty(frontier)
                     newbufs = bufs;
                     newbufs{blockedf}(end+1) = (node_p-1)*K + class_p;
                     % the refused job waits outside the region: it starts nothing
-                    emit(a, s, newh, newbufs, rate_a(ia) * pRoute, [], tagS_a, tagP_a);
+                    emit(a, s, newh, newbufs, rate_a(ia) * pRoute, [], tagS_a, tagP_a, false);
                 else
                     if node_p == node_a % self-loop
                         if immfeedSync(a)
@@ -337,12 +379,11 @@ while ~isempty(frontier)
                     end
                     if isempty(new_state_p) || isequal(new_state_p, -1)
                         % see _kb/06-solver-catalog.md (True BAS blocking) for rationale
-                        if event_a == EventType.DEP && ~isempty(sn.isbasblocking) ...
-                                && numel(sn.isbasblocking) >= node_a && sn.isbasblocking(node_a) == 1
-                            curVecA = sn.space{isf_a}(h(isf_a),:);
-                            if curVecA(end) == 0
-                                blockedVec = curVecA;
-                                blockedVec(end) = 1;
+                        % Become-blocked arc (BUG-110): one more held job for
+                        % this target, see State.basBlockArc.
+                        if basA(a) && ~basXfer_a(ia)
+                            [~, blockedVec] = State.basBlockArc(sn, node_a, basCodesA{a}, sn.space{isf_a}(h(isf_a),:), class_a, node_p, class_p);
+                            if ~isempty(blockedVec)
                                 blockedIdx = matchrow(sn.space{isf_a}, blockedVec);
                                 if blockedIdx > 0
                                     newh = h;
@@ -359,7 +400,7 @@ while ~isempty(frontier)
                         if new_state_p(ip) == -1
                             continue
                         end
-                        if sdrA
+                        if sdrA && ~basXfer_a(ia)
                             newCell = newCellA;
                             newCell{isf_p} = sn.space{isf_p}(new_state_p(ip),:);
                             prob_sync_p = sync{a}.passive{1}.prob(stateCell, newCell) * outprob_p(ip);
@@ -406,6 +447,51 @@ for i_ = 1:M
         DfiltAux.start{i_,r_} = sparse(xi(selS), xj(selS), xv(selS), nrows, nrows);
         selP = (xk(1:naux) == 2) & (xs(1:naux) == i_) & (xr(1:naux) == r_);
         DfiltAux.preempt{i_,r_} = sparse(xi(selP), xj(selP), xv(selP), nrows, nrows);
+    end
+end
+% LAL collect: one event per (action, outcome), so that each arc carries the
+% events that happened on it (see ctmc_region_arrival and LALEVENTS above).
+% The vanishing-row purge is applied by solver_ctmc, as for the default
+% generator's events.
+lalEvents = struct('matrix', {}, 'actives', {}, 'passives', {}, 'immediate', {});
+if lalCollect
+    tagsAll = tt(1:ntrip);
+    actsAll = ta(1:ntrip);
+    groupKeys = strcat(arrayfun(@(x) sprintf('%d#', x), actsAll, 'UniformOutput', false), tagsAll);
+    [ukeys, ~, gidx] = unique(groupKeys, 'stable');
+    for g = 1:numel(ukeys)
+        sel = (gidx == g);
+        first = find(sel, 1);
+        a_g = actsAll(first);
+        mat_g = sparse(ti(sel), tj(sel), tv(sel), nrows, nrows);
+        if a_g == 0
+            % true-BAS become-blocked arcs: no event of their own
+            lalEvents(end+1) = struct('matrix', mat_g, 'actives', {{}}, 'passives', {{}}, 'immediate', false); %#ok<AGROW>
+            continue
+        end
+        parts = strsplit(tagsAll{first}, '|');
+        adm_g = strcmp(parts{1}, '1');
+        passives_g = {};
+        p_g = sync{a_g}.passive{1};
+        if p_g.node <= sn.nnodes
+            if adm_g
+                passives_g{end+1} = p_g; %#ok<AGROW>
+            else
+                passives_g{end+1} = ctmc_region_arrival(p_g.node, p_g.class, true, false, p_g.prob); %#ok<AGROW>
+            end
+        end
+        if numel(parts) > 1 && ~isempty(parts{2})
+            relRows = sscanf(parts{2}, '%d,%d;');
+            relRows = reshape(relRows, 2, []).';
+            for q = 1:size(relRows, 1)
+                passives_g{end+1} = ctmc_region_arrival(relRows(q,1), relRows(q,2), false, true); %#ok<AGROW>
+            end
+        end
+        % a Router hop is immediate, as solver_ctmc tags it (immAction); fork-join,
+        % the other immediate source, is refused above
+        imm_g = sn.nodetype(sync{a_g}.active{1}.node) == NodeType.Router;
+        lalEvents(end+1) = struct('matrix', mat_g, 'actives', {sync{a_g}.active}, ...
+            'passives', {passives_g}, 'immediate', imm_g); %#ok<AGROW>
     end
 end
 stateSpaceHashed = SSH;
@@ -471,7 +557,7 @@ end
         end
     end
 
-    function emit(a, src, newh, newbufs, w, pend, tagS, tagP)
+    function emit(a, src, newh, newbufs, w, pend, tagS, tagP, admitted0)
         % EMIT(A,SRC,NEWH,NEWBUFS,W,PEND,TAGS,TAGP) applies the FIFO release
         % cascade to the tentative augmented state and records the transitions
         % of action a. PEND = [f cls destNode] is a pending gated re-entry (a
@@ -483,6 +569,12 @@ end
         % halves of the synchronization have already produced; the cascade adds
         % the tags of every job it releases into a station, since an admitted
         % job may take a server there.
+        %
+        % ADMITTED0 says whether the action's passive arrival entered its node
+        % (false when the region parked or dropped the job). Each settled arc
+        % is tagged (admitted, releases), RELEASES listing the [destination,
+        % class] of every head-of-line job the cascade let in, so that the LAL
+        % collect can label the arc with the events that happened on it.
         if w <= 0
             return
         end
@@ -493,12 +585,15 @@ end
             tagS = zeros(M,K);
             tagP = zeros(M,K);
         end
-        % work items: {h, bufs, prob, pend, startTag, preemptTag}
-        work = {{newh, newbufs, 1.0, pend, tagS, tagP}};
+        if nargin < 9
+            admitted0 = true;
+        end
+        % work items: {h, bufs, prob, pend, startTag, preemptTag, admitted, releases}
+        work = {{newh, newbufs, 1.0, pend, tagS, tagP, admitted0, zeros(0,2)}};
         while ~isempty(work)
             it = work{1}; work(1) = [];
             hh = it{1}; bb = it{2}; pw = it{3}; pd = it{4};
-            ts = it{5}; tp = it{6};
+            ts = it{5}; tp = it{6}; adm = it{7}; rel = it{8};
             progressed = false;
             for f_ = 1:F
                 if isempty(bb{f_})
@@ -527,7 +622,7 @@ end
                     bb2 = bb;
                     bb2{f_}(1) = [];
                     work{end+1} = {hh2, bb2, pw * opd(id), pd, ...
-                        ts + stationTag(dest, sd, id), tp + stationTag(dest, pdg, id)}; %#ok<AGROW>
+                        ts + stationTag(dest, sd, id), tp + stationTag(dest, pdg, id), adm, [rel; dest, r_]}; %#ok<AGROW>
                 end
                 progressed = true;
                 break
@@ -541,12 +636,12 @@ end
                 if violates(f_, xn_)
                     if numel(pd) >= 4 && ~pd(4)
                         % DROP rule: the switching job is destroyed
-                        work{end+1} = {hh, bb, pw, [], ts, tp}; %#ok<AGROW>
+                        work{end+1} = {hh, bb, pw, [], ts, tp, false, rel}; %#ok<AGROW>
                     elseif ~tokfull(bb{f_}, cls_)
                         % no capacity: park at the tail of the region FIFO (a full class-cls_ FIFO truncates the arc)
                         bb2 = bb;
                         bb2{f_}(end+1) = (dest_-1)*K + cls_;
-                        work{end+1} = {hh, bb2, pw, [], ts, tp}; %#ok<AGROW>
+                        work{end+1} = {hh, bb2, pw, [], ts, tp, false, rel}; %#ok<AGROW>
                     end
                 else
                     isf_d = sn.nodeToStateful(dest_);
@@ -560,7 +655,7 @@ end
                             hh2 = hh;
                             hh2(isf_d) = hd(id);
                             work{end+1} = {hh2, bb, pw * opd(id), [], ...
-                                ts + stationTag(dest_, sd, id), tp + stationTag(dest_, pdg, id)}; %#ok<AGROW>
+                                ts + stationTag(dest_, sd, id), tp + stationTag(dest_, pdg, id), true, rel}; %#ok<AGROW>
                             admitted = true;
                         end
                     end
@@ -569,7 +664,7 @@ end
                         % park in the FIFO instead
                         bb2 = bb;
                         bb2{f_}(end+1) = (dest_-1)*K + cls_;
-                        work{end+1} = {hh, bb2, pw, [], ts, tp}; %#ok<AGROW>
+                        work{end+1} = {hh, bb2, pw, [], ts, tp, false, rel}; %#ok<AGROW>
                     end
                 end
                 continue
@@ -600,8 +695,12 @@ end
                     ti = [ti; zeros(numel(ti),1)]; %#ok<AGROW>
                     tj = [tj; zeros(numel(tj),1)]; %#ok<AGROW>
                     tv = [tv; zeros(numel(tv),1)]; %#ok<AGROW>
+                    tt = [tt; cell(numel(tt),1)]; %#ok<AGROW>
                 end
                 ta(ntrip) = a; ti(ntrip) = src; tj(ntrip) = dst; tv(ntrip) = w * pw;
+                if lalCollect
+                    tt{ntrip} = [sprintf('%d|', adm), sprintf('%d,%d;', rel.')];
+                end
                 % derived tags of this settled path, at the same rate
                 for i_ = 1:M
                     for r_t = 1:K

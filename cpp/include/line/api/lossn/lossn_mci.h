@@ -41,17 +41,28 @@
  * instantiated at double and Real only. An exact instantiation would be
  * meaningless in any case: the estimate is a random variable.
  *
+ * PER-LINK BLOCKING AND REVENUE. The same samples also give the blocking of
+ * route r by link j alone, E(j,r) = 1 - g(C - A(j,r) e_j)/g(C), in
+ * linkLossPoint. When opt.revenue holds a revenue rate w per route, the
+ * estimator also returns W = sum_k w_k E[X_k], the revenue sensitivities
+ * dW/dnu_l = Cov(X_l, r(X))/nu_l with r(n) = sum_k w_k n_k (Ross 1995, Sec.
+ * 6.3) and their delta-method intervals over the four ratio means, and the
+ * route and link implied costs W(C) - W(C - a), each a ratio estimator over
+ * the same weighted samples.
+ *
  * REFERENCE NOTE. MATLAB's var normalizes by S - 1 and so does the port, and
  * the covariance is likewise the S - 1 form; with S below 2 the estimator is
  * undefined and the port rejects it rather than dividing by zero, which the
  * reference does silently.
  */
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <random>
+#include <string>
 #include <vector>
 
 #include "line/num/number.h"
@@ -67,6 +78,7 @@ struct LossnMciOptions {
     std::size_t samples = 100000;                          ///< S
     double alpha = 0.05;                                   ///< 1 - confidence level
     std::vector<T> gamma;                                  ///< importance parameters, empty = heuristic
+    std::vector<T> revenue;                                ///< revenue rate w per route, empty = no revenue sensitivity
 };
 
 /** Result of lossn_mci. */
@@ -81,6 +93,16 @@ struct LossnMciResult {
     std::vector<T> lossPoint;
     T level = num_traits<T>::from_int(0);  ///< 1 - alpha
     std::size_t nsamples = 0;
+    /// (J x R) blocking of route r by link j alone, 1 - g(C - A(j,r) e_j)/g(C);
+    /// zero where A(j,r) = 0
+    Matrix<T> linkLossPoint;
+    // Filled only when options.revenue is set (hasRevenue):
+    bool hasRevenue = false;
+    T revenue = num_traits<T>::from_int(0);  ///< revenue rate W = sum_k w_k E[X_k]
+    std::vector<T> revsens;                  ///< dW/dnu_l (R)
+    Matrix<T> revsensCI;                     ///< (R x 2) delta-method interval of revsens
+    std::vector<T> impliedCost;              ///< route implied cost W(C) - W(C - A e_k), NaN if undefined (R)
+    Matrix<T> linkImpliedCost;               ///< (J x R) link implied cost W(C) - W(C - A(j,r) e_j)
 };
 
 namespace detail {
@@ -174,6 +196,9 @@ LossnMciResult<T> lossn_mci(const std::vector<T>& nu, const Matrix<T>& A, const 
     const std::size_t S = opt.samples;
     if (S < 2) throw InputError("lossn_mci: at least two samples are required");
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
+    const bool withRevenue = !opt.revenue.empty();
+    if (withRevenue && opt.revenue.size() != R)
+        throw InputError("lossn_mci: options.revenue must have " + std::to_string(R) + " entries.");
 
     // per-route maximum feasible occupancy
     std::vector<std::size_t> N(R, 0);
@@ -258,8 +283,9 @@ LossnMciResult<T> lossn_mci(const std::vector<T>& nu, const Matrix<T>& A, const 
     std::vector<T> log_alpha(S, zero);
     std::vector<char> inOmega(S, 0);
     std::vector<char> inOmegaK(S * R, 0);
-    std::vector<T> AV(J, zero);
+    std::vector<T> AVall(S * J, zero);  // AVall[s*J+j] = (A n_s)_j, kept for the link indicators
     for (std::size_t s = 0; s < S; ++s) {
+        T* AV = &AVall[s * J];
         for (std::size_t j = 0; j < J; ++j) {
             T t = zero;
             for (std::size_t k = 0; k < R; ++k)
@@ -358,6 +384,139 @@ LossnMciResult<T> lossn_mci(const std::vector<T>& nu, const Matrix<T>& A, const 
         res.lossCI(k, 1) = T(one - res.acceptCI(k, 0));
     }
     res.lossPoint = res.Loss;
+
+    // Per-link blocking from the same samples: link j alone blocks a route-r
+    // call when fewer than A(j,r) of its units are free,
+    // E(j,r) = 1 - g(C - A(j,r) e_j)/g(C). Omega(C - a e_j) is a subset of
+    // Omega(C), so its indicator is the in-Omega samples with room on link j.
+    // linkInd[j][m] is the indicator for the m-th distinct positive A(j,:).
+    const T Sd = num_traits<T>::from_int(static_cast<long>(S));
+    std::vector<std::vector<T>> avals(J);
+    std::vector<std::vector<std::vector<char>>> linkInd(J);
+    res.linkLossPoint = Matrix<T>(J, R, zero);
+    for (std::size_t j = 0; j < J; ++j) {
+        for (std::size_t k = 0; k < R; ++k) {
+            const T a = A(j, k);
+            if (!(a > zero)) continue;
+            bool seen = false;
+            for (const T& v : avals[j])
+                if (v == a) seen = true;
+            if (!seen) avals[j].push_back(a);
+        }
+        std::sort(avals[j].begin(), avals[j].end());
+        linkInd[j].resize(avals[j].size());
+        for (std::size_t m = 0; m < avals[j].size(); ++m) {
+            const T room = T(C[j] - avals[j][m]);
+            std::vector<char>& ind = linkInd[j][m];
+            ind.assign(S, 0);
+            T acc = zero;
+            for (std::size_t s = 0; s < S; ++s)
+                if (inOmega[s] && !(AVall[s * J + j] > room)) {
+                    ind[s] = 1;
+                    acc += w[s];
+                }
+            T e = T(one - T(acc / Sd) / meanZ);
+            if (e < zero) e = zero;
+            if (e > one) e = one;
+            for (std::size_t k = 0; k < R; ++k)
+                if (A(j, k) == avals[j][m]) res.linkLossPoint(j, k) = e;
+        }
+    }
+
+    // Revenue sensitivity (Ross 1995, Sec. 6.3): with revenue rate
+    // W = sum_k w_k E[X_k], the product form gives dW/dnu_l = Cov(X_l, r(X))/nu_l,
+    // r(n) = sum_k w_k n_k. Each moment is a ratio estimator over the same
+    // weighted samples; the interval is the delta method over the four means.
+    if (withRevenue) {
+        const T nan = num_traits<T>::from_double(std::numeric_limits<double>::quiet_NaN());
+        std::vector<T> rv(S, zero), Mv(S, zero);
+        T mM = zero;
+        for (std::size_t s = 0; s < S; ++s) {
+            T r = zero;
+            for (std::size_t k = 0; k < R; ++k)
+                r += num_traits<T>::from_int(static_cast<long>(V[s * R + k])) * opt.revenue[k];
+            rv[s] = r;
+            Mv[s] = T(Z[s] * r);
+            mM += Mv[s];
+        }
+        mM = T(mM / Sd);
+        const T Wpt = T(mM / meanZ);
+        res.hasRevenue = true;
+        res.revenue = Wpt;
+        res.revsens.assign(R, zero);
+        res.revsensCI = Matrix<T>(R, 2, zero);
+        const T denom = num_traits<T>::from_int(static_cast<long>(S - 1));
+        std::vector<T> Av(S), Bv(S);
+        for (std::size_t l = 0; l < R; ++l) {
+            T mA = zero, mB = zero;
+            for (std::size_t s = 0; s < S; ++s) {
+                Bv[s] = T(Z[s] * num_traits<T>::from_int(static_cast<long>(V[s * R + l])));
+                Av[s] = T(Bv[s] * rv[s]);
+                mA += Av[s];
+                mB += Bv[s];
+            }
+            mA = T(mA / Sd);
+            mB = T(mB / Sd);
+            if (!(nu[l] > zero)) {
+                res.revsens[l] = nan;
+                res.revsensCI(l, 0) = nan;
+                res.revsensCI(l, 1) = nan;
+                continue;
+            }
+            const T dW = T(T(mA / meanZ - T(mB / meanZ) * T(mM / meanZ)) / nu[l]);
+            const T mZ2 = T(meanZ * meanZ), mZ3 = T(mZ2 * meanZ);
+            const T grad[4] = {T(T(one / meanZ) / nu[l]), T(T(-mM / mZ2) / nu[l]),
+                               T(T(-mB / mZ2) / nu[l]),
+                               T(T(-mA / mZ2 + num_traits<T>::from_int(2) * mB * mM / mZ3) / nu[l])};
+            // sample covariance of [Av Bv Mv Z], S - 1 normalization
+            const T mean4[4] = {mA, mB, mM, meanZ};
+            T Sig[4][4];
+            for (int a = 0; a < 4; ++a)
+                for (int b = 0; b < 4; ++b) Sig[a][b] = zero;
+            for (std::size_t s = 0; s < S; ++s) {
+                const T d4[4] = {T(Av[s] - mean4[0]), T(Bv[s] - mean4[1]), T(Mv[s] - mean4[2]),
+                                 T(Z[s] - mean4[3])};
+                for (int a = 0; a < 4; ++a)
+                    for (int b = a; b < 4; ++b) Sig[a][b] += T(d4[a] * d4[b]);
+            }
+            T q = zero;
+            for (int a = 0; a < 4; ++a)
+                for (int b = 0; b < 4; ++b) {
+                    const T sab = a <= b ? Sig[a][b] : Sig[b][a];
+                    q += T(grad[a] * T(sab / denom) * grad[b]);
+                }
+            if (q < zero) q = zero;
+            const T half = T(crit * sqrt(T(q / Sd)));
+            res.revsens[l] = dW;
+            res.revsensCI(l, 0) = T(dW - half);
+            res.revsensCI(l, 1) = T(dW + half);
+        }
+        // Implied costs: revenue lost by removing a call's units, W(C) - W(C - a)
+        res.impliedCost.assign(R, nan);
+        for (std::size_t k = 0; k < R; ++k) {
+            T den = zero, num = zero;
+            for (std::size_t s = 0; s < S; ++s)
+                if (inOmegaK[s * R + k]) {
+                    den += w[s];
+                    num += T(w[s] * rv[s]);
+                }
+            if (den > zero) res.impliedCost[k] = T(Wpt - num / den);
+        }
+        res.linkImpliedCost = Matrix<T>(J, R, zero);
+        for (std::size_t j = 0; j < J; ++j)
+            for (std::size_t m = 0; m < avals[j].size(); ++m) {
+                const std::vector<char>& ind = linkInd[j][m];
+                T den = zero, num = zero;
+                for (std::size_t s = 0; s < S; ++s)
+                    if (ind[s]) {
+                        den += w[s];
+                        num += T(w[s] * rv[s]);
+                    }
+                const T val = den > zero ? T(Wpt - num / den) : nan;
+                for (std::size_t k = 0; k < R; ++k)
+                    if (A(j, k) == avals[j][m]) res.linkImpliedCost(j, k) = val;
+            }
+    }
     return res;
 }
 

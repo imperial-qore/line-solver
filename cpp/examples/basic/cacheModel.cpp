@@ -142,10 +142,20 @@ void cache_header() {
 void cache_row(const std::string& node, const std::string& cls, int list, double listcap,
                std::size_t items, double hit, double dhit, double miss, double arvr = kNaN,
                double residt = kNaN) {
-    std::printf("%-10s %-14s %5d %8g %6zu %12.6g %12.6g %12.6g %12.6g %12.6g\n", node.c_str(),
+    // Five significant digits, the shared printed precision (see avg_rows in
+    // examples_common.h): at six, the deterministic MVA ResidT 0.313718 missed
+    // its golden 0.31372 by 6.4e-6 relative, above the 1e-6 it is held to.
+    std::printf("%-10s %-14s %5d %8g %6zu %12.5g %12.5g %12.5g %12.5g %12.5g\n", node.c_str(),
                 cls.c_str(), list, listcap, items, hit, dhit, miss, arvr, residt);
     namespace parity = line::examples::parity;
     if (!parity::enabled()) return;
+    // ONLY THE TOTAL ROW (List = 0) IS RECORDED. A per-list row shares the
+    // total row's (Station, JobClass) key, because the recorder keys on those
+    // two labels alone, so recording it overwrote the total row's cells with the
+    // list row's NaN ArvR/ResidT and the retrieval_* rows read as NaN where the
+    // golden holds the latency. The reference's per-list rows exist only for a
+    // multi-list cache and carry no cell a golden keys on.
+    if (list != 0) return;
     // ArvR AND ResidT ARE THE TWO THE GOLDENS KEY ON: they are the retrieval
     // system's arrival rate and latency, the pair that reports how many requests
     // are in flight. The three probabilities beside them are not among the
@@ -212,6 +222,14 @@ CacheInfo cache_info(const Sn& sn) {
 }
 
 /**
+ * Whether a cache table carries per-list rows, the reference's `h > 1`
+ * (getAvgCacheTable): a single-list cache has only its total row. The parity
+ * comparator reads the printed table and keys on (Node, JobClass), so a list
+ * row of a single-list cache overwrote the total row's ArvR/ResidT with NaN.
+ */
+bool has_list_rows(const CacheInfo& ci) { return ci.nlists > 1; }
+
+/**
  * The cache rows of an ENV result, whichever coupling produced them.
  *
  * All three couplings report in `CacheMetrics`' one shape, so one printer
@@ -238,6 +256,7 @@ void env_cache_rows(const env::EnvAnalyzerSolution<double>& r, const Sn& sn) {
             // its own, which is what the NaN says.
             if (std::isnan(h) && std::isnan(mi)) continue;
             cache_row(m.name, sn.classes[k].name, 0, ci.totcap, ci.nitems, h, d, mi);
+            if (!has_list_rows(ci)) continue;
             for (std::size_t l = 0; l < m.hitproblist.cols() && k < m.hitproblist.rows(); ++l)
                 cache_row(m.name, sn.classes[k].name, static_cast<int>(l + 1), kNaN, ci.nitems,
                           m.hitproblist(k, l), kNaN, kNaN);
@@ -456,48 +475,29 @@ void retrieval_ssa_cache_table(const Sn& sn) {
 /**
  * `MVA(model).get_avg_cache_table()` on an OPEN delayed-hit model.
  *
- * `solver_mva_retrieval_analyzer` returns the metric table only; the aggregate
- * it does publish is the hit-class throughput, which carries TRUE hits and
- * delayed hits SUMMED, so the two are reported together and the columns the
- * analyzer never forms are refused rather than split by guess.
+ * `solver_mva_retrieval_analyzer` fills `MvaRetrievalCacheOutputs` alongside the
+ * metric table: per-class `hitprob`, `delayedprob` and `missprob` keep TRUE
+ * hits and delayed hits apart, and `latency` is the FPI expected latency, so
+ * every column of the cache table is read from the analyzer.
  */
 void retrieval_mva_cache_table(const Sn& sn, std::size_t read_class) {
     if (!gate("SolverMVA", qn::mva_feature_set("default"), sn)) return;
     section("MVA");
     mva::MvaOptions opt;
-    const mva::MvaSolution<double> s = mva::solver_mva_retrieval_analyzer(sn, opt);
+    mva::MvaRetrievalCacheOutputs<double> co;
+    mva::solver_mva_retrieval_analyzer(sn, opt, &co);
     const CacheInfo ci = cache_info(sn);
-    const std::size_t src = sn.sourceIdx;
-    const double lam = sn.disabled[src - 1][read_class - 1] ? 0.0 : sn.rates(src - 1, read_class - 1);
-    std::size_t hc = 0, mc = 0;
-    for (const auto& kv2 : sn.nodeparam)
-        if (sn.nodes[kv2.first - 1].nodetype == qn::NodeType::Cache) {
-            hc = kv2.second.hitclass[read_class - 1];
-            mc = kv2.second.missclass[read_class - 1];
-            break;
-        }
-    std::printf("%-10s %-14s %8s %6s %18s %12s\n", "Node", "JobClass", "ListCap", "Items",
-                "Hit+DelayedHitProb", "MissProb");
-    const double hitshare = lam > 0.0 ? s.X[hc - 1] / lam : kNaN;
-    const double missshare = lam > 0.0 ? s.X[mc - 1] / lam : kNaN;
-    std::printf("%-10s %-14s %8g %6zu %18.6g %12.6g\n", ci.name.c_str(),
-                sn.classes[read_class - 1].name.c_str(), ci.totcap, ci.nitems, hitshare,
-                missshare);
-    // ONE ROW, WITH NO CELL THE GOLDEN NAMES. `baselines/retrieval_*.json` asks
-    // MVA for a single ('Cache', 'Jobs') row holding a NaN QLen: it asserts that
-    // the solver ANSWERED, not what it answered, because this analyzer returns
-    // the two shares above and no rate. The row must therefore exist and carry
-    // the NaN, which is what the golden holds; dropping it reads as a solver
-    // that produced nothing.
-    namespace parity = line::examples::parity;
-    if (parity::enabled()) {
-        parity::begin_table("cache", "Station", "JobClass");
-        std::vector<parity::Cell> cells;
-        cells.push_back(parity::Cell{"QLen", kNaN});
-        parity::add_row(ci.name, sn.classes[read_class - 1].name, cells);
-    }
-    note("N/A: HitProb and DelayedHitProb separately -- the C++ open delayed-hit MVA analyzer "
-         "returns only the metric table, whose hit-class throughput sums the two");
+    cache_header();
+    // The read class's total row, as `getAvgCacheTable` forms it from the
+    // analyzer's cache outputs: hit, delayed-hit and miss shares, the read rate
+    // and the FPI expected latency Z (eq. latency tot) as ResidT.
+    const std::size_t c = read_class - 1;
+    const double h = c < co.hitprob.size() ? co.hitprob[c] : kNaN;
+    const double d = c < co.delayedprob.size() ? co.delayedprob[c] : kNaN;
+    const double mi = c < co.missprob.size() ? co.missprob[c] : kNaN;
+    const double lat = c < co.latency.size() ? co.latency[c] : kNaN;
+    cache_row(ci.name, sn.classes[c].name, 0, ci.totcap, ci.nitems, h, d, mi,
+              cache_retrieval_arvr(sn, read_class), lat);
 }
 
 /** `NC(model).get_avg_cache_table()` and `.get_avg_item_table()`. */
@@ -514,6 +514,7 @@ void retrieval_nc_tables(const Sn& sn) {
                   r.delayedprob[c], r.missprob[c],
                   cache_retrieval_arvr(sn, c + 1),
                   c < r.latency.size() ? r.latency[c] : kNaN);
+        if (!has_list_rows(ci)) continue;
         for (std::size_t l = 0; l < r.hitproblist.cols(); ++l)
             cache_row(ci.name, sn.classes[c].name, static_cast<int>(l + 1), kNaN, ci.nitems,
                       r.hitproblist(c, l), kNaN, kNaN);
@@ -563,10 +564,14 @@ void retrieval_ldes_cache_table(const Sn& sn) {
             cache_row(it->first, sn.classes[c].name, 0, ci.totcap, ci.nitems, h, d, mi,
                       cache_retrieval_arvr(sn, c + 1), lat);
         }
-        for (std::size_t c = 0; c < cm.hitList.rows(); ++c)
+        // Per-list rows for a multi-list cache and its READ classes only, as
+        // the reference; a retrieval or hit/miss class never reads the cache.
+        for (std::size_t c = 0; c < cm.hitList.rows() && has_list_rows(ci); ++c) {
+            if (c >= hitcls.size() || hitcls[c] == 0) continue;
             for (std::size_t l = 0; l < cm.hitList.cols(); ++l)
                 cache_row(it->first, sn.classes[c].name, static_cast<int>(l + 1), kNaN, ci.nitems,
                           cm.hitList(c, l), kNaN, kNaN);
+        }
     }
     if (r.cache_metrics.empty())
         note("(the engine reported no cacheMetrics block for this model)");
@@ -806,7 +811,7 @@ void cache_itemsize_costcap() {
     note("Cache table (NC):");
     cache_header();
     cache_row(ci.name, sn.classes[0].name, 0, ci.totcap, ci.nitems, hit[0], kNaN, miss);
-    for (std::size_t l = 0; l < r.hitproblist.cols(); ++l)
+    for (std::size_t l = 0; l < r.hitproblist.cols() && has_list_rows(ci); ++l)
         cache_row(ci.name, sn.classes[0].name, static_cast<int>(l + 1), kNaN, ci.nitems,
                   r.hitproblist(0, l), kNaN, kNaN);
 

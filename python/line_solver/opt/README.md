@@ -200,6 +200,19 @@ option selects how gradients are formed:
 | `partial_sens` | Assemble the direction from the per-layer partial derivatives -- cheap, but biased |
 | `partial_plus_fd` | `partial_sens` direction, corrected by a full-model finite difference every `fd_refresh` gradient evaluations |
 
+### SolverLN options (`lqn_solver_options`)
+
+Every LQN evaluation is a full `SolverLN` solve, by default a cold one, which
+cannot stop before its `iter_min` floor (`ceil(iter_max/4)` passes) even once
+its error is within `iter_tol`. Pass SolverLN keyword options to every
+evaluation with `lqn_solver_options`; a warm start drops that floor and is
+usually several times faster, with results within SolverLN's own tolerance:
+
+```python
+result = problem.solve(optimizer='gradient', lqn_gradient='fd',
+                       lqn_solver_options={'config': {'warmstart': 'mol'}})
+```
+
 ### Layer freezing
 
 Hold a subset of layers fixed while optimizing the rest, either explicitly or

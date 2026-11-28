@@ -146,11 +146,15 @@ def mfq_prio_raw(sn, options: SolverFLDOptions) -> Tuple[Optional[dict], str]:
     TN = np.zeros((M, K))
     for i, k in enumerate(ord_c):
         k = int(k)
-        QN[qi, k] = float(np.asarray(fl[i]).reshape(-1)[0])
-        RN[qi, k] = float(np.asarray(st[i]).reshape(-1)[0])
+        # The fluid level is the BUFFER and the sojourn excludes service, so the
+        # class's own service is added back (solver_mfq_prio.m): QN = level +
+        # lambda/d, RN = sojourn + 1/d. Without it the top class read QN = RN = 0
+        # and the post-processing then zeroed its utilization as well.
+        UN[qi, k] = min(1.0, lam[i] / d)
+        QN[qi, k] = float(np.asarray(fl[i]).reshape(-1)[0]) + UN[qi, k]
+        RN[qi, k] = float(np.asarray(st[i]).reshape(-1)[0]) + 1.0 / d
         TN[qi, k] = lam[i]
         TN[si, k] = lam[i]
-        UN[qi, k] = min(1.0, lam[i] / d)
     return {'QN': QN, 'UN': UN, 'RN': RN, 'TN': TN, 'queueStation': qi}, ''
 
 

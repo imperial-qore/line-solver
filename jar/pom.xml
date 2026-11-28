@@ -5,7 +5,7 @@
 
     <groupId>org.qore</groupId>
     <artifactId>jline</artifactId>
-    <version>3.0.9</version>
+    <version>3.0.10</version>
     <properties>
         <!-- Skip tests by default (mvn package skips tests, mvn test -DskipTests=false runs them) -->
         <skipTests>true</skipTests>
@@ -808,10 +808,13 @@
                     <argLine>@{argLine} -Xmx8g -Xms512m -Djava.awt.headless=true -Djline.verbose=SILENT</argLine>
                     <forkedProcessExitTimeoutInSeconds>300</forkedProcessExitTimeoutInSeconds>
                     <reuseForks>false</reuseForks>
-                    <!-- Retry flaky tests once: rare per-fork classloader hiccups under
-                         non-reused forks have produced spurious NoClassDefFoundError
-                         results that pass on rerun. -->
-                    <rerunFailingTestsCount>1</rerunFailingTestsCount>
+                    <!-- No reruns. This was 1, to paper over rare per-fork
+                         NoClassDefFoundError hiccups, but Surefire then reports a
+                         test that fails and passes on retry as a "flake" and the
+                         build stays green, so a nondeterministic numerical failure
+                         was hidden the same way. A failure is a failure: fix the
+                         classloader cause if it recurs. -->
+                    <rerunFailingTestsCount>0</rerunFailingTestsCount>
                     <!-- Uncomment below to show individual test method names as they run -->
                     <!--
                     <statelessTestsetInfoReporter implementation="org.apache.maven.plugin.surefire.extensions.junit5.JUnit5StatelessTestsetInfoReporter">

@@ -87,7 +87,7 @@ namespace detail {
 inline std::string fluid_sym_backend_missing() {
     return std::string(
         "fluid_jacobian: solving f(x) = 0 in closed form needs a symbolic backend, and none is "
-        "available. Start one with\n  docker run -d -p 8080:8080 ") +
+        "available. Start one with\n  docker run -d -p 29204:8080 ") +
         sym::SYM_DOCKER_IMAGE +
         "\npoint the " + sym::SYM_URL_ENV +
         " environment variable at a running service, or set the backend to its URL. The Jacobian "

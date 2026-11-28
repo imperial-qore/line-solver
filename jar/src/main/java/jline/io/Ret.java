@@ -374,6 +374,9 @@ public class Ret {
         public Matrix dEC;     // M x Nt,      dEC(i,n)/dLo(i)
         public Matrix dE;      // M x (1+Nt),  dE(i,n)/dLo(i)
         public Matrix dEprime; // M x (1+Nt),  dEprime(i,n)/dLo(i)
+        public Matrix d2EC;     // M x Nt,      d^2EC(i,n)/dLo(i)^2
+        public Matrix d2E;      // M x (1+Nt),  d^2E(i,n)/dLo(i)^2
+        public Matrix d2Eprime; // M x (1+Nt),  d^2Eprime(i,n)/dLo(i)^2
 
         public pfqnSensLdmxEc(Matrix EC, Matrix E, Matrix Eprime, Matrix Lo,
                               Matrix dEC, Matrix dE, Matrix dEprime) {
@@ -1768,6 +1771,14 @@ public class Ret {
         public Matrix acceptCI;     // acceptance-probability CI (Rx2)
         public Matrix lossCI;       // blocking-probability CI (Rx2)
         public int nsamples;        // Monte Carlo samples used
+        public double level = Double.NaN;  // confidence level 1 - alpha
+        public Matrix linkLossPoint; // blocking of route r on link j alone (JxR)
+        // Set only when a revenue vector is passed to Lossn_mci, otherwise NaN/null
+        public double revenue = Double.NaN; // revenue rate W = sum_k w_k E[n_k]
+        public Matrix revsens;      // revenue sensitivity dW/dnu (1xR)
+        public Matrix revsensCI;    // revenue-sensitivity CI (Rx2)
+        public Matrix impliedCost;  // route implied cost W(C) - W(C - A e_k) (1xR)
+        public Matrix linkImpliedCost; // link implied cost W(C) - W(C - A(j,k) e_j) (JxR)
 
         /*
          * @param q   The mean carried load for each class.
@@ -2609,43 +2620,55 @@ public class Ret {
         /**
          * The event codes the event matrix stores in its third column.
          *
-         * <p>THE TABLE IS TOTAL, and that is the point. ARV, DEP and PHASE keep the
-         * codes 1, 2 and 3 they have always had, because a stored trajectory is
-         * read back by code; every OTHER member of {@link jline.lang.constant.EventType}
-         * used to be written as -1 and read back as {@code null}, so
-         * {@link #filterEvents} on, say, {@code FIRE} answered "no such events"
-         * for a run full of them -- an empty answer where a missing encoding was
-         * the real cause. A member added to the enum without a code here now
-         * fails loudly in {@link #codeOf} instead.
+         * <p>THESE ARE THE WIRE CODES (2026-11-14): MATLAB's {@code EventType}
+         * numbering, which the C++ engine ({@code lang_types.h}) and the LDES
+         * {@code samplePath} JSON block share, so a code means the same event in
+         * every codebase and a trajectory read by code agrees everywhere. The
+         * table used to number from 1 in this enum's order (ARV 1, DEP 2, PHASE 3,
+         * then INIT 4 ... DROP 19), which agreed with the wire only on the first
+         * three. It is TOTAL: a member added to {@link jline.lang.constant.EventType}
+         * without a code here fails loudly in {@link #codeOf}, rather than being
+         * written as a code that reads back as {@code null}.
          */
+        private static final int FIRST_CODE = -1;
         private static final jline.lang.constant.EventType[] EVENT_CODES = {
-            null,                                       // 0 is unused
+            jline.lang.constant.EventType.INIT,         // -1
+            jline.lang.constant.EventType.LOCAL,        // 0
             jline.lang.constant.EventType.ARV,          // 1
             jline.lang.constant.EventType.DEP,          // 2
             jline.lang.constant.EventType.PHASE,        // 3
-            jline.lang.constant.EventType.INIT,         // 4
-            jline.lang.constant.EventType.LOCAL,        // 5
-            jline.lang.constant.EventType.READ,         // 6
-            jline.lang.constant.EventType.STAGE,        // 7
-            jline.lang.constant.EventType.ENABLE,       // 8
-            jline.lang.constant.EventType.FIRE,         // 9
-            jline.lang.constant.EventType.PRE,          // 10
-            jline.lang.constant.EventType.POST,         // 11
-            jline.lang.constant.EventType.RENEGE,       // 12
-            jline.lang.constant.EventType.RETRY,        // 13
-            jline.lang.constant.EventType.SWITCH,       // 14
-            jline.lang.constant.EventType.FAILURE,      // 15
-            jline.lang.constant.EventType.REPAIR,       // 16
-            jline.lang.constant.EventType.START,        // 17
+            jline.lang.constant.EventType.READ,         // 4
+            jline.lang.constant.EventType.STAGE,        // 5
+            jline.lang.constant.EventType.ENABLE,       // 6
+            jline.lang.constant.EventType.FIRE,         // 7
+            jline.lang.constant.EventType.PRE,          // 8
+            jline.lang.constant.EventType.POST,         // 9
+            jline.lang.constant.EventType.RENEGE,       // 10
+            jline.lang.constant.EventType.RETRY,        // 11
+            jline.lang.constant.EventType.SWITCH,       // 12
+            jline.lang.constant.EventType.FAILURE,      // 13
+            jline.lang.constant.EventType.REPAIR,       // 14
+            jline.lang.constant.EventType.START,        // 15
+            jline.lang.constant.EventType.PREEMPT,      // 16
+            jline.lang.constant.EventType.DROP,         // 17
+            jline.lang.constant.EventType.SETUP,        // 18
+            jline.lang.constant.EventType.DELAYOFF,     // 19
         };
 
-        /** Maps the integer event code in the event matrix to an EventType. */
-        private static jline.lang.constant.EventType eventTypeFromCode(int code) {
-            return code > 0 && code < EVENT_CODES.length ? EVENT_CODES[code] : null;
+        /**
+         * Maps a wire event code (the third column of the event matrix) to an
+         * EventType, or {@code null} for a code no event carries.
+         *
+         * @param code the wire code
+         * @return its event type, or null
+         */
+        public static jline.lang.constant.EventType eventTypeFromCode(int code) {
+            int i = code - FIRST_CODE;
+            return i >= 0 && i < EVENT_CODES.length ? EVENT_CODES[i] : null;
         }
 
         /**
-         * The code the event matrix stores for this event type.
+         * The wire code the event matrix stores for this event type.
          *
          * @param type the event type to encode
          * @return its code, for the third column of the event matrix
@@ -2653,9 +2676,9 @@ public class Ret {
          *         missing entry in {@link #EVENT_CODES} and not a property of the run
          */
         public static int codeOf(jline.lang.constant.EventType type) {
-            for (int code = 1; code < EVENT_CODES.length; code++) {
-                if (EVENT_CODES[code] == type) {
-                    return code;
+            for (int i = 0; i < EVENT_CODES.length; i++) {
+                if (EVENT_CODES[i] == type) {
+                    return i + FIRST_CODE;
                 }
             }
             throw new IllegalArgumentException(
@@ -2665,10 +2688,12 @@ public class Ret {
         /**
          * Returns the i-th sampled event (0-based) as an {@link jline.lang.Event}.
          *
-         * <p>The event matrix stores one row per event with columns
-         * {@code [time, node, eventType]}, and a fourth {@code jobclass} column
-         * where the producer knows it. A three-column matrix reports class 0,
-         * which is what every reader saw before the column existed.
+         * <p>The sample-path producers (SolverSSA, SolverLDES) store one row per
+         * event with the six columns {@code [time, node, eventType, jobclass,
+         * jobId, phase]}, the type as a wire code (see {@link #codeOf}), jobId -1
+         * where the engine tracks no job identity and phase 0 where the event
+         * names none. Older producers write three or four columns; a missing
+         * class reads as 0 and a missing jobId as -1.
          */
         public jline.lang.Event getEvent(int i) {
             int node = (int) this.event.get(i, 1);
@@ -2676,6 +2701,7 @@ public class Ret {
             int jobclass = this.event.getNumCols() > 3 ? (int) this.event.get(i, 3) : 0;
             jline.lang.Event ev = new jline.lang.Event(type, node, jobclass);
             ev.setT(this.event.get(i, 0));
+            ev.setJob(this.event.getNumCols() > 4 ? this.event.get(i, 4) : -1);
             return ev;
         }
 

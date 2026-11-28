@@ -288,7 +288,10 @@ TN(isnan(TN)) = 0;
                                             QN(ist,k) = carRes.meanQueueLength(k);
                                         end
                                     else
-                                        [Qret{1:K}, ~] = MMAPPH1FCFS({ARV{ind}{[1,3:end]}}, {pie{ist}{:}}, {D0{ist,:}}, 'ncMoms', 1, 'ncDistr', 2);
+                                        % ncMoms only: BuTools returns its measures class-major,
+                                        % so asking for ncDistr too made Qret{2} class 1's
+                                        % distribution instead of class 2's mean queue length.
+                                        [Qret{1:K}] = MMAPPH1FCFS({ARV{ind}{[1,3:end]}}, {pie{ist}{:}}, {D0{ist,:}}, 'ncMoms', 1);
                                         for k=1:K
                                             QN(ist,k) = sum(Qret{k});
                                         end

@@ -5,6 +5,7 @@
 
 package jline.lang;
 
+import jline.io.ErrorId;
 import jline.lang.constant.JobClassType;
 import jline.lang.constant.JoinStrategy;
 import jline.lang.constant.RoutingStrategy;
@@ -36,6 +37,12 @@ public class OpenClass extends JobClass implements Serializable {
      */
     public OpenClass(Network model, String name, int priority, double deadline) {
         super(JobClassType.OPEN, name);
+        // Refuse before registering, so a failed declaration leaves the model untouched
+        // (same rule and message as MATLAB OpenClass, Python OpenClass and C++ add_open_class)
+        if (model.getIndexSourceNode() < 0) {
+            line_error(ErrorId.input("Unspecified"), mfilename(this),
+                    "OpenClass '" + name + "': the model has no Source to reference; add one first");
+        }
         this.index = model.getNumberOfClasses() + 1;
         model.addJobClass(this);
         try {

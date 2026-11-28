@@ -11,7 +11,7 @@
  * The second-order fluid methods: `fluid_moment_terms.m`, `fluid_lyapunov.m`,
  * `fluid_drift_jacobian.m`, `fluid_refine_meanfield.m` and
  * `solver_fluid_moments.m`, which back `options.method` `minnormal` and
- * `refined`.
+ * `mnrefined`.
  *
  * WHY THE PORT NEEDED THESE AT ALL, given that the first-order methods already
  * answered every model. `minnormal` is what the REFERENCE'S `default` resolves to
@@ -39,7 +39,7 @@
  * would count the same term twice. `minnormal` solves mean and covariance
  * self-consistently, so its fixed point already RESUMS the O(1/N) correction --
  * expanding E[F(X)] to second order and setting it to zero reproduces the Gast
- * correction equation exactly. `refined` therefore recomputes the base point with
+ * correction equation exactly. `mnrefined` therefore recomputes the base point with
  * the FIRST-order closure and adds the correction to that.
  */
 
@@ -809,7 +809,7 @@ struct FluidRefineInfo {
 
 /**
  * Port of `fluid_refine_meanfield.m`: the O(1/N) refined mean field correction of
- * Gast (POMACS 2017).
+ * Gast and Van Houdt (POMACS 1(2), 2017).
  *
  * The correction V solves A V + (1/2) sum_{jk} Sigma_jk d2F/dx_j dx_k = 0. The
  * Hessian contraction is evaluated WITHOUT forming the tensor: with
@@ -833,7 +833,7 @@ inline std::vector<double> fluid_refine_meanfield(const FluidMomentTerms& t,
         throw InputError(
             "fluid_refine_meanfield: the refined mean field expansion needs a twice-differentiable "
             "drift, but the first-order closure is only piecewise linear. Reach this function "
-            "through method 'refined', which converges the Gaussian closure first");
+            "through method 'mnrefined', which converges the Gaussian closure first");
 
     const std::size_t n = x.size();
     Matrix<double> Sig = Sigma;
@@ -996,7 +996,7 @@ inline std::vector<double> fluid_refine_observable(HFcn h, const std::vector<dou
 
 /**
  * Port of `solver_fluid_moments.m`: the second-order fluid analysis backing
- * `minnormal` and `refined`.
+ * `minnormal` and `mnrefined`.
  *
  * THE OUTER FIXED POINT IS OVER THE VARIANCE, not over the mean. Each sweep
  * solves the mean at the current closure variance -- through the ordinary closing
@@ -1030,9 +1030,9 @@ FluidSolution solver_fluid_moments(const qn::NetworkStruct<T>& sn, const FluidOp
     const std::size_t M = sn.nstations, K = sn.nclasses;
     std::string m = opt.method;
     if (m.size() > 4 && m.compare(0, 4, "fld.") == 0) m = m.substr(4);
-    if (!(m == "minnormal" || m == "refined"))
+    if (!(m == "minnormal" || m == "mnrefined"))
         throw UnsupportedError(ErrorKind{"Method"}, "solver_fluid_moments: '" + opt.method +
-                               "' is not a moment-closure method; only 'minnormal' and 'refined' "
+                               "' is not a moment-closure method; only 'minnormal' and 'mnrefined' "
                                "are solved here");
     // `fluid_moment_terms.m:114`. The closure solves a STATIONARY Lyapunov
     // equation, so it needs an autonomous drift; a time-varying rate multiplier
@@ -1045,13 +1045,13 @@ FluidSolution solver_fluid_moments(const qn::NetworkStruct<T>& sn, const FluidOp
     // The EXT projection covers `minnormal` only. `fluid_refine_meanfield` solves
     // its correction on orth(D) over the FULL state and would add a perturbation to
     // the source pool mass, which is a normalisation constant rather than a
-    // population; only minnormal was validated open, so refined keeps the
+    // population; only minnormal was validated open, so mnrefined keeps the
     // closed-model restriction instead of being declared on an untested path.
-    if (m == "refined")
+    if (m == "mnrefined")
         for (std::size_t r = 0; r < K; ++r)
             if (!std::isfinite(sn.classes[r].population))
                 throw UnsupportedError(ErrorKind{"OpenClass"},
-                    "solver_fluid_moments: the 'refined' method supports closed models only: its "
+                    "solver_fluid_moments: the 'mnrefined' method supports closed models only: its "
                     "1/N correction is solved over the full state, including the source pool. Use "
                     "method 'minnormal' for open or mixed models");
 
@@ -1265,18 +1265,18 @@ FluidSolution solver_fluid_moments(const qn::NetworkStruct<T>& sn, const FluidOp
     // The drift closure: the variance the mean solve used, with the delays already
     // excluded on the way in by `no_drift_var`, because they have no min() to close.
     //
-    // NOT const, and the reason is the `refined` branch below: it re-points this at
+    // NOT const, and the reason is the `mnrefined` branch below: it re-points this at
     // the MEAN-FIELD closure once it has corrected the base point, and that choice is
     // read after the branch by `out.closure`. So the variable carries the drift closure
-    // of whichever method ran -- converged for `minnormal`, zero for `refined` -- and
+    // of whichever method ran -- converged for `minnormal`, zero for `mnrefined` -- and
     // making it const compiles only if that distinction is dropped, which would report
-    // `refined` at a variance its correction has already resummed.
+    // `mnrefined` at a variance its correction has already resummed.
     FluidClosure drift_cl = used;
 
     std::vector<double> refinement;
     std::vector<double> r;
     std::vector<double> gref;
-    if (m == "refined") {
+    if (m == "mnrefined") {
         // The refinement is a truncated expansion about the MEAN-FIELD fixed
         // point, not about the Gaussian one: adding it to the `minnormal` point
         // would count the same O(1/N) term twice, since the Gaussian closure
@@ -1342,7 +1342,7 @@ FluidSolution solver_fluid_moments(const qn::NetworkStruct<T>& sn, const FluidOp
 
     // ---- performance measures, read off the event representation -------------
     const std::vector<double> gfac =
-        (m == "refined") ? gref : fluid_moment_factors(terms, x, drift_cl);
+        (m == "mnrefined") ? gref : fluid_moment_factors(terms, x, drift_cl);
 
     // A load-dependent station clears alpha(n) times the nominal work, so its
     // utilization normalises by the PEAK scaling (T*S/peak, as in the CTMC).

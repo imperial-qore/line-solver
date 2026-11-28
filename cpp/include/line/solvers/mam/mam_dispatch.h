@@ -72,7 +72,9 @@
 #include "line/solvers/mam/solver_mam_basic_mmap.h"
 #include "line/solvers/mam/solver_mam_decmmap.h"
 #include "line/solvers/mam/solver_mam_fj.h"
+#include "line/solvers/mam/solver_mam_ispn.h"
 #include "line/solvers/mam/solver_mam_bgchain.h"
+#include "line/solvers/mam/solver_mam_censor.h"
 #include "line/solvers/mam/solver_mam_ldqbd.h"
 #include "line/solvers/mam/solver_mam_dt.h"
 #include "line/solvers/mam/solver_mam_mapmap1_exact.h"
@@ -255,6 +257,11 @@ bool bgchain_applies(const qn::NetworkStruct<T>& L, const MamOptions& opt) {
         for (std::size_t k = 1; k < L.nclasses; ++k)
             if (L.classes[k].prio != L.classes[0].prio) return false;
 
+    // An LCFS-PR station: the background chain serves every non-PS queue in
+    // arrival order, so it is left to dec.source and its matrix product form.
+    for (const qn::Station<T>& st : L.stations)
+        if (st.sched == lang::SchedStrategy::LCFSPR) return false;
+
     if (has_fork_join(L)) return false;
 
     const mva::ChainDemands<T> dem = mva::sn_get_demands_chain(L);
@@ -326,9 +333,14 @@ bool bgchain_closed_exact(const qn::NetworkStruct<T>& L) {
     return true;
 }
 
-/** Is any station a Cache, a Place or a Transition, i.e. outside the MAM envelope? */
+/**
+ * Is any station a Cache, a Place or a Transition, i.e. outside the MAM envelope?
+ * A Place or a Transition is inside it under 'default' and 'ispn', which route a
+ * stochastic Petri net to solver_mam_ispn.
+ */
 template <class T>
-void reject_unsupported_nodes(const qn::NetworkStruct<T>& L) {
+void reject_unsupported_nodes(const qn::NetworkStruct<T>& L, const std::string& method = "") {
+    const bool spn_ok = method == "default" || method == "ispn";
     for (const qn::NodeDef& nd : L.nodes) {
         switch (nd.nodetype) {
             case qn::NodeType::Cache:
@@ -337,6 +349,7 @@ void reject_unsupported_nodes(const qn::NetworkStruct<T>& L) {
                     "SolverNC, SolverCTMC or SolverLDES");
             case qn::NodeType::Place:
             case qn::NodeType::Transition:
+                if (spn_ok) break;
                 throw UnsupportedError(ErrorKind{"Place"},
                     "SolverMAM: stochastic Petri net models are outside the MAM feature set; "
                     "use SolverCTMC, SolverSSA or SolverLDES");
@@ -359,6 +372,22 @@ void reject_unsupported_nodes(const qn::NetworkStruct<T>& L) {
                     "whose firing completes several jobs; MAM has no bulk-server analysis. "
                     "Use SolverLDES");
     }
+    // A Source emitting BMAP BATCHES (more than one batch block). Every route,
+    // the retrial one included (solver_mam_retrial.h passes dist_to_map's
+    // aggregate {D0, D1} to the engine), reads it as the MAP of the batch
+    // epochs and counts one job per batch: Tput 0.6 for a 1.02 jobs/s source.
+    // MATLAB, JAR and Python still admit the BMAP/PH/N/N retrial route, whose
+    // engine there receives the batch blocks; this layer does not wire them.
+    for (std::size_t i = 0; i < L.nstations; ++i) {
+        if (L.stations[i].nodetype != qn::NodeType::Source) continue;
+        for (std::size_t r = 0; r < L.nclasses; ++r)
+            if (!L.service[i][r].disabled && lang::process_is_batch(L.service[i][r].type) &&
+                L.service[i][r].Dmark.size() > 1)
+                throw UnsupportedError(ErrorKind{"BMAP"},
+                    "SolverMAM: source '" + L.stations[i].name + "' emits class '" +
+                    L.classes[r].name + "' as batches (BMAP); SolverMAM would count one job "
+                    "per batch. Use SolverMVA (M^X/G/1, 'mxg1') or SolverLDES");
+    }
 }
 
 }  // namespace dispatch_detail
@@ -380,15 +409,21 @@ void reject_unsupported_nodes(const qn::NetworkStruct<T>& L) {
  * return before the tail as well. It is not an omission -- that analyzer sets
  * the Source throughput itself (`solver_mam_mapmap1_exact.h`, `Tp(src,0) =
  * lambda`), so there is nothing for the tail to pin.
+ *
+ * 'censor' takes the tail WITHOUT the pin, as the reference skips `TN = sn.rates`
+ * for that method: its Source row is SolverCTMC's extraction over the truncated
+ * chain, which is what makes it agree with SolverCTMC at the same cutoff.
  */
 template <class T>
-MamSolution<T>& finish_dispatch(const qn::NetworkStruct<T>& L, MamSolution<T>& out) {
+MamSolution<T>& finish_dispatch(const qn::NetworkStruct<T>& L, MamSolution<T>& out,
+                                bool pin_source = true) {
     using lang::SchedStrategy;
     const T zero = num_traits<T>::from_int(0);
-    for (std::size_t i = 0; i < L.nstations; ++i)
-        if (L.stations[i].sched == SchedStrategy::EXT)
-            for (std::size_t r = 0; r < L.nclasses; ++r)
-                out.sol.Tp(i, r) = L.disabled[i][r] ? zero : L.rates(i, r);
+    if (pin_source)
+        for (std::size_t i = 0; i < L.nstations; ++i)
+            if (L.stations[i].sched == SchedStrategy::EXT)
+                for (std::size_t r = 0; r < L.nclasses; ++r)
+                    out.sol.Tp(i, r) = L.disabled[i][r] ? zero : L.rates(i, r);
     // The reference's terminal NaN sweep. The C++ layer carries `disabled`
     // flags rather than NaN sentinels, so nothing here should be non-finite;
     // the sweep stays because a division by a zero iterate can still produce
@@ -412,7 +447,17 @@ MamSolution<T> mam_dispatch(const qn::NetworkStruct<T>& L, const MamOptions& opt
     MamOptions opt = opt_in;
     MamSolution<T> out;
 
-    dispatch_detail::reject_unsupported_nodes(L);
+    dispatch_detail::reject_unsupported_nodes(L, opt.method);
+
+    // -2. a stochastic Petri net, which 'default' and 'ispn' route to the
+    // matrix-geometric iSPN analyzer, as solver_mam_analyzer.m does. No queueing
+    // analyzer below reads a Place, so the net leaves the ladder here.
+    if (ispn_has_place(L) || opt.method == "ispn") {
+        const std::string why = ispn_refusal(L, opt.method);
+        if (!why.empty()) throw UnsupportedError(ErrorKind{"Structure"}, why);
+        out = solver_mam_ispn(L, opt);
+        return finish_dispatch(L, out);
+    }
 
     // -1. the discrete-time (slotted) path, ahead of EVERYTHING. It has to run
     // before any phase-type conversion: by the time a law reaches `proc` a
@@ -421,6 +466,7 @@ MamSolution<T> mam_dispatch(const qn::NetworkStruct<T>& L, const MamOptions& opt
     if constexpr (num_traits<T>::has_transcendental) {
         api::DiscreteTimeOptions dtopt;
         dtopt.timescale = opt.timescale;
+        dtopt.slotted = opt.slotted;
         dtopt.slotlength = opt.slotlength;
         double slot = 1.0;
         api::DiscreteTimeInfo dtinfo;
@@ -668,6 +714,12 @@ MamSolution<T> mam_dispatch(const qn::NetworkStruct<T>& L, const MamOptions& opt
     } else if (method == "ldqbd") {
         out.sol = solver_mam_ldqbd(L, opt).sol;
         out.actualmethod = "ldqbd";
+    } else if (method == "censor") {
+        // The network CTMC read as connected LDQBDs and solved by successive
+        // censoring (solver_mam_censor.m); the Source throughput is the chain's.
+        out.sol = solver_mam_censor(L, opt).sol;
+        out.actualmethod = "censor";
+        return finish_dispatch(L, out, false);
     } else if (method == "inap" || method == "inaprc" || method == "inapinf"
                || method == "exact") {
         // The RCAT methods moved to SolverAG. Name them rather than reporting an

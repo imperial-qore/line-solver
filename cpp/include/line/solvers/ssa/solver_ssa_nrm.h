@@ -61,10 +61,12 @@
 
 #include "line/lang/distribution.h"
 #include "line/lang/qn/network_struct.h"
+#include "line/api/sn/sn_polling_extension.h"
 #include "line/lang/qn/polling_info.h"
 #include "line/lang/qn/state_events.h"
 #include "line/solvers/ssa/ssa_types.h"
 #include "line/util/error.h"
+#include "line/util/line_timeout.h"
 #include "line/util/matrix.h"
 
 namespace line {
@@ -1101,10 +1103,20 @@ void NrmEngine<T>::build_reactions() {
     // the class over phases would serve several fictitious phase-jobs at once.
     is_poll_.assign(I_, 0);
     poll_info_.assign(I_, qn::PollingInfo<T>());
+    // The controller below is the plain cyclic one: a polling table,
+    // load-dependent order or visit timer has no reaction form here.
+    {
+        const std::string pext = api::sn_polling_extension(sn_);
+        if (!pext.empty())
+            throw UnsupportedError(ErrorKind{pext},
+                                   "The NRM method has no form for the " + pext +
+                                       " polling extension; use options.method='serial'.");
+    }
     for (std::size_t ind = 0; ind < I_; ++ind) {
         if (!is_station_[ind] || sched_[to_station_[ind]] != SchedStrategy::POLLING) continue;
         is_poll_[ind] = 1;
         poll_info_[ind] = qn::polling_info(sn_, ind + 1);
+        qn::polling_require_ph(poll_info_[ind]);
         for (std::size_t r = 0; r < K_; ++r)
             if (nph_[ind][r] > 1)
                 throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"},
@@ -2136,7 +2148,14 @@ SsaSolution NrmEngine<T>::run() {
     // `n_warm` firings have been drawn, so the initial transient enters no
     // estimate; the path itself runs on, as `solver_ssa_nrm.m` does.
     const std::size_t n_warm = ssa_warmup_firings(opt_.warmupfrac, opt_.samples);
+    bool time_stopped = false;
     for (; n < opt_.samples; ++n) {
+        // Wall-clock budget (options.timeout), read every 1024 firings, as
+        // `solver_ssa_nrm.m` does: the tallies so far are the interim solution.
+        if (n > 0 && (n & 1023u) == 0 && util::timeout_exceeded()) {
+            time_stopped = true;
+            break;
+        }
         if (n == n_warm && n_warm > 0) {
             out.QN = Matrix<double>(M_, K_, 0.0);
             out.UN = Matrix<double>(M_, K_, 0.0);
@@ -2388,6 +2407,7 @@ SsaSolution NrmEngine<T>::run() {
                         goon = nb[c.pos - 1] > 0;
                         break;
                     case lang::PollingType::GATED:
+                    case lang::PollingType::GLIMITED:
                         ctrnext = c.ctr - 1;
                         goon = ctrnext > 0;
                         break;
@@ -2450,6 +2470,12 @@ SsaSolution NrmEngine<T>::run() {
             tau[k] =
                 Ak[k] > 0.0 ? (Pk[k] - Tk[k]) / Ak[k] : std::numeric_limits<double>::infinity();
     }
+    // A budget that ran out inside the warmup leaves only warmup tallies, which
+    // the estimate is defined to exclude: no interim solution exists.
+    if (time_stopped && n_warm > 0 && n <= n_warm)
+        throw NumericError(ErrorKind{"Timeout"},
+                           "solver_ssa_nrm: the wall-clock time budget (options.timeout) ran out "
+                           "inside the warmup, before any sample was collected");
 
     if (total_time > 0.0)
         for (std::size_t ist = 0; ist < M_; ++ist)

@@ -410,6 +410,13 @@ classdef SolverENV < EnsembleSolver
                 end
                 self.analyzerMode = 'statevec';
                 self.analyzerFcn = @solver_env_statevec_analyzer;
+            elseif self.defaultResolvesToStatevec_()
+                % 'default' on an all-CTMC ensemble carries the distribution:
+                % the mean-field coupling would round each entry marginal to an
+                % integer state, which loses mass between stages and breaks
+                % flow balance. see _kb/06-solver-catalog.md for rationale
+                self.analyzerMode = 'statevec';
+                self.analyzerFcn = @solver_env_statevec_analyzer;
             else
                 self.analyzerMode = 'meanfield';
                 self.analyzerFcn = @solver_env_meanfield_analyzer;
@@ -1826,14 +1833,6 @@ classdef SolverENV < EnsembleSolver
                             'inner solver, but environment stage %d uses %s.'], e, class(s));
                         return
                     end
-                    opts_e = s.getOptions;
-                    if ~isfield(opts_e,'timespan') || numel(opts_e.timespan) < 2 ...
-                            || ~isfinite(opts_e.timespan(2))
-                        ok = false;
-                        reason = sprintf(['The statevec analyzer requires a finite inner-solver ' ...
-                            'timespan for stage %d, e.g. CTMC(model,''timespan'',[0,T]).'], e);
-                        return
-                    end
                 end
             elseif any(strcmp(method, {'avg','dec'}))
                 for e = 1:nstages
@@ -1940,6 +1939,46 @@ classdef SolverENV < EnsembleSolver
                     classLabels{k} = sprintf('Class%d', k);
                 end
             end
+        end
+
+        function bool = defaultResolvesToStatevec_(self)
+            % BOOL = DEFAULTRESOLVESTOSTATEVEC_()
+            % True when options.method names the default coupling ('default',
+            % or its spellings 'blend'/'blending') and the ensemble is one the
+            % state-vector coupling solves exactly: every stage a flat Network
+            % solved by SolverCTMC with a Markovian holding time, no
+            % queue-length reset function (a resetFun acts on marginal means,
+            % which the state-vector coupling does not carry), and none of the
+            % opt-in variants of the mean-field coupling (state dependence,
+            % SMP/DTMC stage probabilities, compression). The same rule is
+            % applied by the JAR, Python and C++ SolverENV.
+            bool = false;
+            method = 'default';
+            if isfield(self.options,'method') && ~isempty(self.options.method)
+                method = lower(self.options.method);
+            end
+            if ~any(strcmp(method, {'default','blend','blending'}))
+                return
+            end
+            if ~isempty(self.stateDepMethod) || self.SMPMethod || self.newMethod || self.compression
+                return
+            end
+            E = self.getNumberOfModels;
+            for e = 1:E
+                if ~isa(self.ensemble{e}, 'Network') || ~isa(self.solvers{e}, 'SolverCTMC')
+                    return
+                end
+                if self.envObj.isSemiMarkovStage(e) || self.envObj.isAbsorbingStage(e)
+                    return
+                end
+                for h = 1:E
+                    f = self.resetFromMarginal{e,h};
+                    if ~isempty(f) && isempty(regexp(func2str(f), '^@\((\w+)\)\1$', 'once'))
+                        return
+                    end
+                end
+            end
+            bool = true;
         end
 
         function Q = roundMarginalForDiscreteSolver(self, Q, snRef) %#ok<INUSL>

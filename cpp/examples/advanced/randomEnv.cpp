@@ -85,11 +85,12 @@ void stage_table(const Env& e) {
 /**
  * The environment-blended AvgTable.
  *
- * RespT and ArvR are NaN and ResidT is QLen/Tput, which is exactly what
- * `@SolverENV/getEnsembleAvg` returns: ENV blends per-stage metrics over the
- * environment process and computes no response time or arrival rate at all.
- * Printing QLen/Tput under RespT would invent a number the reference declines
- * to give.
+ * RespT is QLen/Tput, which is what `@SolverENV/getAvgTable` reports
+ * (`RespT = QLen ./ Tput`), and ResidT is the same ratio, the `WNclass` of
+ * `getEnsembleAvg`. ArvR is NaN: ENV blends per-stage metrics over the
+ * environment process and forms no arrival rate. RespT used to be NaN here,
+ * after `getEnsembleAvg`'s RNclass, but the TABLE is what a golden holds, and
+ * its RespT column is the Little ratio.
  */
 void print_env_avg(const Sn& sn, const env::EnvAnalyzerSolution<double>& r) {
     const double nan = std::numeric_limits<double>::quiet_NaN();
@@ -97,7 +98,7 @@ void print_env_avg(const Sn& sn, const env::EnvAnalyzerSolution<double>& r) {
         switch (k) {
             case 0: return r.QN(i, c);
             case 1: return r.UN(i, c);
-            case 2: return nan;
+            case 2: return r.QN(i, c) / r.TN(i, c);
             case 3: return r.QN(i, c) / r.TN(i, c);
             case 4: return nan;
             default: return r.TN(i, c);
@@ -343,9 +344,12 @@ void renv_threestages_repairmen() {
             print_matrix("stageInfGen{" + std::to_string(s + 1) + "}", g.stage_Q[s]);
     }
     // `ENV(envModel, [CTMC(sub) for sub in stages])`: the reference's stage
-    // solver is the exact chain, under the DEFAULT (mean-field) coupling.
+    // solver is the exact chain under `options.method = 'default'`, which since
+    // 2026-11-15 resolves to the exact statevec coupling here (flat CTMC stages,
+    // exponential sojourns, no reset). Pinning `meanfield` would keep the
+    // rounded coupling, whose two throughputs part (1.310 against 1.475).
     env::EnvOptions o;
-    o.method = "meanfield";
+    o.method = "default";
     o.stage_solver = "ctmc";
     o.iter_max = 100;
     o.iter_tol = 0.01;

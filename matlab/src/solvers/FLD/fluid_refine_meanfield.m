@@ -1,7 +1,7 @@
 function [V, info] = fluid_refine_meanfield(x, sigma2, Sigma, terms, covblk, epsrel)
 % [V, INFO] = FLUID_REFINE_MEANFIELD(X, SIGMA2, SIGMA, TERMS, COVBLK, EPSREL)
 %
-% Refined mean field correction of a fluid fixed point (Gast, POMACS 2017).
+% Refined mean field correction of a fluid fixed point (Gast and Van Houdt, POMACS 1(2), 2017).
 %
 % The mean-field fixed point x* is the leading term of an expansion of the
 % true stationary mean in powers of the system size. The next term is
@@ -26,7 +26,7 @@ function [V, info] = fluid_refine_meanfield(x, sigma2, Sigma, terms, covblk, eps
 % first-order closure is only piecewise linear -- its second derivative is
 % zero away from the kink and a delta at it -- so this function must be
 % called on the Gaussian-closed drift, i.e. with the SIGMA2 that
-% SOLVER_FLUID_MOMENTS converged to under options.method='refined'. Passing
+% SOLVER_FLUID_MOMENTS converged to under options.method='mnrefined'. Passing
 % SIGMA2 = 0 is rejected rather than silently returning zero.
 %
 % Parameters:
@@ -55,7 +55,7 @@ end
 if ~any(sigma2 > 0)
     line_error('LINE:unsupported:Method', mfilename,['The refined mean field expansion needs a twice-differentiable drift, but the ' ...
         'first-order closure is only piecewise linear. Reach this function through ' ...
-        'options.method=''refined'', which converges the Gaussian closure first.']);
+        'options.method=''mnrefined'', which converges the Gaussian closure first.']);
 end
 
 x = x(:);

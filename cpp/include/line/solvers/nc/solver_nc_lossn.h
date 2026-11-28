@@ -35,7 +35,7 @@
  * which attributes the whole carried load to one infinite server; a region with
  * more than one member station is therefore refused rather than collapsed.
  *
- * THE THREE METHODS, ALL PORTED.
+ * THE METHODS, ALL PORTED.
  *
  *   exact / ms  `lossn_manjunath`, the Manjunath-Sikdar contour-integral transform,
  *               and the default on integral constraints as in the reference.
@@ -57,6 +57,14 @@
  *               confidence interval, and it carries a normalizing constant.
  *               The method to reach for when the exact transform's live-grid
  *               product is prohibitive.
+ *
+ *   asy         `lossn_asy`, the large-capacity (Kelly) limit: link j blocks
+ *               independently with probability a_j, the a_j solving the convex
+ *               dual of the fluid optimization by coordinate descent. AN
+ *               APPROXIMATION, accurate in heavy traffic and for large C, and
+ *               zero loss on links underloaded at the fluid scale. It needs no
+ *               integrality, so unlike 'erlangfp' it runs on a fractional
+ *               region; it stops on a tolerance, so it refuses exact arithmetic.
  *
  *   rec         `lossn_rec`, MDD-rec: the same constant as the exact sum over
  *               the admissible set, obtained by one memoised walk of the
@@ -94,6 +102,7 @@
 #include <vector>
 
 #include "line/api/da/da_fpi.h"
+#include "line/api/lossn/lossn_asy.h"
 #include "line/api/lossn/lossn_erlangfp.h"
 #include "line/api/lossn/lossn_mci.h"
 #include "line/api/lossn/lossn_manjunath.h"
@@ -153,22 +162,28 @@ std::vector<std::size_t> lossn_region_members(const qn::NetworkStruct<T>& sn, st
 
 /**
  * Port of the local `lossn_region_constraints` of the reference: the rows of
- * A n <= C for region `f` at member station `st` (1-based).
+ * A n <= C for region `f` at member station `st` (1-based). When `names` is
+ * given it receives the link name of each row, which is the reference's
+ * `lossn_region_linknames`: GlobalMaxJobs, GlobalMaxMemory,
+ * ClassMaxJobs:<class> and Constraint<k> (1-based), in row order.
  */
 template <class T>
 void lossn_region_constraints(const qn::NetworkStruct<T>& sn, std::size_t f, std::size_t st,
-                              std::size_t K, Matrix<T>& A, std::vector<T>& Cvec) {
+                              std::size_t K, Matrix<T>& A, std::vector<T>& Cvec,
+                              std::vector<std::string>* names = nullptr) {
     const typename qn::NetworkStruct<T>::Region& rg = sn.regions[f];
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     const std::vector<double>& caps = rg.cap[st - 1];
 
     std::vector<std::vector<T>> rows;
     std::vector<T> rhs;
+    std::vector<std::string> nm;
 
     // Global job cap: sum_r n_r <= globalMaxJobs.
     if (K < caps.size() && caps[K] >= 0.0) {
         rows.push_back(std::vector<T>(K, one));
         rhs.push_back(num_traits<T>::from_double(caps[K]));
+        nm.push_back("GlobalMaxJobs");
     }
 
     // Memory budget: sum_r size_r n_r <= globalMaxMemory. The class sizes are
@@ -178,6 +193,7 @@ void lossn_region_constraints(const qn::NetworkStruct<T>& sn, std::size_t f, std
         for (std::size_t r = 0; r < K && r < rg.size.size(); ++r) row[r] = rg.size[r];
         rows.push_back(row);
         rhs.push_back(num_traits<T>::from_double(rg.maxmem[st - 1]));
+        nm.push_back("GlobalMaxMemory");
     }
 
     // Per-class job caps, already folded with the per-class memory caps by
@@ -188,6 +204,7 @@ void lossn_region_constraints(const qn::NetworkStruct<T>& sn, std::size_t f, std
         row[r] = one;
         rows.push_back(row);
         rhs.push_back(num_traits<T>::from_double(caps[r]));
+        nm.push_back("ClassMaxJobs:" + (r < sn.classes.size() ? sn.classes[r].name : std::string()));
     }
 
     // Explicit linear constraints from FiniteCapacityRegion.setConstraint.
@@ -196,6 +213,7 @@ void lossn_region_constraints(const qn::NetworkStruct<T>& sn, std::size_t f, std
         for (std::size_t r = 0; r < K && r < rg.lincon_A.cols(); ++r) row[r] = rg.lincon_A(k, r);
         rows.push_back(row);
         rhs.push_back(k < rg.lincon_b.size() ? rg.lincon_b[k] : zero);
+        nm.push_back("Constraint" + std::to_string(k + 1));
     }
 
     if (rows.empty())
@@ -208,6 +226,7 @@ void lossn_region_constraints(const qn::NetworkStruct<T>& sn, std::size_t f, std
     for (std::size_t j = 0; j < rows.size(); ++j)
         for (std::size_t r = 0; r < K; ++r) A(j, r) = rows[j][r];
     Cvec = rhs;
+    if (names) *names = nm;
 }
 
 /** `options.method` split on '.' and '/' and lowercased, as `nc` does elsewhere. */
@@ -355,11 +374,13 @@ NcLossnSolution<T> solver_nc_lossn_analyzer(const qn::NetworkStruct<T>& sn,
         }
 
         // 3. The admission rule.
-        detail::lossn_region_constraints(sn, 0, delayIdx, K, out.A, out.Cvec);
+        std::vector<std::string> linknames;
+        detail::lossn_region_constraints(sn, 0, delayIdx, K, out.A, out.Cvec, &linknames);
         const std::size_t J = out.Cvec.size();
 
         // 4. Method selection, following the reference's precedence: an explicit
-        // 'mci' wins, then an explicit 'erlangfp', then the exact transform.
+        // 'mci' wins, then an explicit 'erlangfp', then 'asy', then 'rec', then
+        // the exact transform.
         const std::vector<std::string> toks = detail::lossn_tokens(opt.method);
         bool integral = true;
         for (std::size_t j = 0; j < J; ++j) {
@@ -376,6 +397,8 @@ NcLossnSolution<T> solver_nc_lossn_analyzer(const qn::NetworkStruct<T>& sn,
             chosen = "mci";
         } else if (detail::lossn_has_token(toks, "erlangfp")) {
             chosen = "erlangfp";
+        } else if (detail::lossn_has_token(toks, "asy")) {
+            chosen = "asy";
         } else if (detail::lossn_has_token(toks, "rec")) {
             chosen = "rec";
         } else if (detail::lossn_has_token(toks, "exact") ||
@@ -416,6 +439,22 @@ NcLossnSolution<T> solver_nc_lossn_analyzer(const qn::NetworkStruct<T>& sn,
             // definition, as in the reference.
             niter = static_cast<int>(mr.iterations);
             method = "lossn.exact";
+        } else if (chosen == "asy") {
+            if constexpr (!num_traits<T>::has_transcendental) {
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
+                    "solver_nc_lossn_analyzer: the 'asy' method solves the Kelly limit by Newton "
+                    "steps on exponentials that stop on a tolerance, so it is unavailable under "
+                    "exact arithmetic and would not be exact there anyway. Use 'exact', the "
+                    "Manjunath-Sikdar transform");
+            } else {
+                // No integrality demand: the fluid limit is posed in real
+                // arithmetic, so a fractional region runs here as in the reference.
+                const lossn::LossnAsyResult<T> ar = lossn::lossn_asy<T>(out.nu, out.A, out.Cvec);
+                QLen = ar.QLen;
+                out.Loss = ar.Loss;
+                niter = ar.niter;
+                method = "lossn.asy";
+            }
         } else if (chosen == "mci") {
             if constexpr (!num_traits<T>::has_transcendental) {
                 throw UnsupportedError(ErrorKind{"Arithmetic"},
@@ -498,6 +537,26 @@ NcLossnSolution<T> solver_nc_lossn_analyzer(const qn::NetworkStruct<T>& sn,
         out.sol.sol.iter = niter;
         out.sol.sol.method = method;
         out.sol.actualmethod = method;
+
+        // 6. Inputs of the loss network, kept so that getAvgLinkTable can
+        // report the per-link measures with the same method without rebuilding
+        // the constraints (the reference's lossnInfo).
+        solvers::LossnInfo& info = out.sol.lossn;
+        info.valid = true;
+        info.nu.assign(K, 0.0);
+        for (std::size_t r = 0; r < K; ++r) info.nu[r] = num_traits<T>::to_double(out.nu[r]);
+        info.A = Matrix<double>(J, K, 0.0);
+        info.C.assign(J, 0.0);
+        for (std::size_t j = 0; j < J; ++j) {
+            info.C[j] = num_traits<T>::to_double(out.Cvec[j]);
+            for (std::size_t r = 0; r < K; ++r) info.A(j, r) = num_traits<T>::to_double(out.A(j, r));
+        }
+        info.links = linknames;
+        info.method = chosen;
+        if (chosen == "mci") {
+            info.samples = opt.samples;
+            info.seed = static_cast<std::uint64_t>(opt.seed);
+        }
         return out;
     }
 }

@@ -12,20 +12,20 @@
  *
  * Templated port of matlab/src/api/fj/fj_xmax_hyperexp.m.
  *
- *   X_K^max = sum_{n=1..K} (-1)^{n+1} sum_{m=0..n}
+ *   X_K^max = sum_{n=1..K} C(K,n) (-1)^{n+1} sum_{m=0..n}
  *                 C(n,m) p1^m p2^{n-m} / (m mu1 + (n-m) mu2)
  *
- * from the inclusion-exclusion expansion of 1 - F(x)^K. Every term is
+ * from the binomial expansion 1 - F(x)^K = sum_n C(K,n) (-1)^{n+1} S(x)^n of
+ * the survival S = p1 e^{-mu1 x} + p2 e^{-mu2 x}. The outer C(K,n) was missing
+ * in every codebase until 2026-11-14, which returned an alternating partial
+ * sum (0.39167 instead of H_5/2 = 1.14167 at mu1 = mu2 = 2, K = 5). Every term is
  * rational, so the sum is exact in the field -- which is the point, because
  * it alternates: the terms grow like 2^K while the result stays O(log K/mu),
  * so in double the answer is destroyed by cancellation somewhere around
  * K = 25 and is pure noise by K = 40.
  *
- * REFERENCE DEFECT: FJ_xmax.fj_xmax_hyperexp in
- * jar/src/main/java/jline/api/fj/FJ_xmax.java drops the p1^m p2^{n-m} factor
- * from the inner sum, so the JAR computes a different quantity and ignores p1
- * entirely except in its validation. MATLAB is ground truth and is what this
- * port follows.
+ * MATLAB, FJ_xmax.fj_xmax_hyperexp in the JAR and the Python twin carry the
+ * same formula.
  */
 
 #include "line/api/fj/fj_types.h"
@@ -62,8 +62,9 @@ T fj_xmax_hyperexp(unsigned K, const T& p1, const T& mu1, const T& mu2) {
             if (den > zero)
                 inner += detail::fj_binom<T>(n, m) * num_pow_int(p1, m) * num_pow_int(p2, n - m) / den;
         }
-        if ((n + 1) % 2 == 0) Xmax += inner;
-        else Xmax -= inner;
+        const T term = detail::fj_binom<T>(K, n) * inner;
+        if ((n + 1) % 2 == 0) Xmax += term;
+        else Xmax -= term;
     }
     return Xmax;
 }

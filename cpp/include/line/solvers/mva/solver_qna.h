@@ -30,42 +30,44 @@
  *
  * and `da_fpi` drives the sweeps to a fixed point on the queue lengths.
  *
- * CLOSED CHAINS. The reference seeds a closed chain from `State.toMarginal` of
- * its reference station (`solver_qna.m:94`): the TOTAL number of jobs the
- * initial state holds there, written into every class column of that row. This
- * port reads the same quantity from `sn_declared_marginal`, which decodes a
- * declared state and falls back to `initDefault`'s placement. Each sweep then
- * rescales a closed chain's column to its population, which, unlike the open
- * case below, is a finite factor, so the sweeps genuinely iterate to a fixed
- * point; the PS station takes the finite-population geometric bound
- * (U - U^(N+1)) / (1 - U), and the result is rescaled to the population once
- * more on the way out. `SolverMVA` still advertises `qna` for fully open models
- * only (its feature set withdraws ClosedClass), exactly as the reference does,
- * so the closed path is reached by calling the analyzer directly.
+ * CLOSED CHAINS. A closed chain's throughput is not an input: each sweep finds
+ * the rate lambda_c at which the stations, solved in isolation with the current
+ * flow SCVs, hold exactly the chain's population N_c. The population is
+ * increasing in the rate and diverges as a station the chain visits saturates,
+ * so it is bracketed by that first saturation (min over FCFS and PS stations of
+ * m / D) and found by bisection; with several closed chains the rates are
+ * solved Gauss-Seidel within a sweep. The PS station takes the
+ * finite-population geometric bound (U - U^(N+1)) / (1 - U). Little's law
+ * Q = X R holds at every station by construction and no column is rescaled
+ * afterwards. `SolverMVA` still advertises `qna` for open models only (its
+ * feature set withdraws ClosedClass), exactly as the reference does, so the
+ * closed path is reached by calling the analyzer directly.
  *
- * REFERENCE INDEXING, REPRODUCED AND CHECKED. `solver_qna.m` indexes `sn.rt`,
- * which is STATEFUL-indexed, with STATION indices, and reads `sn.njobs`, which
- * is CLASS-indexed, with a CHAIN index. Both are silently correct exactly when
- * the stations coincide with the stateful nodes and the chains with the
- * classes, which is the shape of the models the method is advertised for. This
- * port checks that instead of assuming it, and refuses by name otherwise -- the
- * alternative is reading an unrelated row and returning a number.
+ * OPEN CHAINS are never rescaled. The departure SCV of the Source is the
+ * rate-weighted superposition of the open chains' streams, and it seeds the
+ * flow SCVs before the first sweep, so a non-Poisson arrival stream is seen
+ * from the start and the sweeps run to their actual fixed point (Q1 = 0.75 on
+ * the Erlang tandem of the test suite). Before 2026-11-14 every codebase but
+ * the JAR rescaled each chain column by its population, which is Inf * 0 / 0 on
+ * an open chain: the NaN stopped `da_fpi` after one sweep, with every flow SCV
+ * still 1, and on a closed chain the rescale broke Q = X R.
  *
- * SELF-LOOPING CLASSES. The reference special-cases `sn.isslc` in three places.
- * This port has no SelfLoopingClass (`JobClassType` is OPEN or CLOSED only), so
- * those branches are unreachable and are not transcribed; a class type this
- * port cannot build cannot reach here.
+ * SELF-LOOPING CLASSES. The reference special-cases `sn.isslc` after the
+ * iteration. This port has no SelfLoopingClass (`JobClassType` is OPEN or
+ * CLOSED only), so that branch is unreachable and is not transcribed.
  *
  * Arithmetic: TRANSCENDENTAL. `da_fpi` stops on a tolerance, and the alpha(m)
  * correction takes a real power of the utilization.
  */
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <vector>
 
 #include "line/api/da/da_fpi.h"
-#include "line/api/sn/sn_state.h"
+#include "line/api/sn/sn_rt_stations.h"
 #include "line/api/da/da_traffic_superpos.h"
 #include "line/api/npfqn/npfqn_traffic_split_rr.h"
 #include "line/lang/qn/network_struct.h"
@@ -95,16 +97,6 @@ MvaSolution<T> solver_qna(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
     const T one = num_traits<T>::from_int(1);
     const std::size_t M = L.nstations, K = L.nclasses, C = L.nchains;
 
-    if (L.nof_stateful() != M)
-        throw UnsupportedError(ErrorKind{"Topology"},
-            "solver_qna: the reference indexes the stateful-indexed sn.rt with station indices, "
-            "which is only correct when every stateful node is a station; this model has " +
-            std::to_string(L.nof_stateful()) + " stateful nodes and " + std::to_string(M) +
-            " stations");
-    if (C != K)
-        throw UnsupportedError(ErrorKind{"MultiClass"},
-            "solver_qna: the reference reads the class-indexed sn.njobs with a chain index, which "
-            "is only correct when each chain holds exactly one class");
     // One predicate for the gate and the run: qn::mva_feature_set withholds 'qna'
     // for a discipline the station update has no arm for, and the update refuses
     // it by name rather than leaving that station's row of Q, U, R and T at zero
@@ -112,6 +104,14 @@ MvaSolution<T> solver_qna(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
     {
         const std::string qna_reason = mva_qna_scheduling_reason(L);
         if (!qna_reason.empty()) throw UnsupportedError(ErrorKind{"Model"}, qna_reason);
+    }
+    for (std::size_t i = 0; i < M; ++i) {
+        const SchedStrategy ss = L.stations[i].sched;
+        if (L.stations[i].nodetype != NodeType::Join && ss != SchedStrategy::EXT &&
+            ss != SchedStrategy::INF && ss != SchedStrategy::PS && ss != SchedStrategy::FCFS)
+            throw UnsupportedError(ErrorKind{"SchedStrategy"},
+                std::string("solver_qna: no isolated-station solution for ") +
+                lang::sched_to_text(ss) + " scheduling");
     }
 
     // S = 1/rates, with a NaN scv read as zero, as the reference does
@@ -124,52 +124,40 @@ MvaSolution<T> solver_qna(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
             scv(i, r) = std::isnan(v) ? zero : L.scv(i, r);
         }
 
-    // V(i,k): the visits summed over chains, at station level
-    Matrix<T> V(M, K, zero);
-    for (std::size_t c = 0; c < C; ++c)
-        for (std::size_t i = 0; i < M; ++i)
-            for (std::size_t k = 0; k < K; ++k)
-                V(i, k) = T(V(i, k) + L.visits[c](L.stateful_of_station(i + 1) - 1, k));
-
-    const Matrix<T>& rt = L.rt;
+    // sn.rt and sn.visits are indexed by stateful node: project them onto stations
+    const api::SnRtStations<T> rts = api::sn_rt_stations(L);
+    const Matrix<T>& rt = rts.rtst;
+    const Matrix<T>& V = rts.Vst;
     auto RT = [&](std::size_t i, std::size_t r, std::size_t j, std::size_t s) -> T {
         return rt(i * K + r, j * K + s);
     };
+
+    // chain bookkeeping
+    std::vector<int> chain_of(K, -1);
+    std::vector<double> chain_pop(C, 0.0);  // N_c, infinite on an open chain
+    std::vector<std::size_t> closed_idx;
+    for (std::size_t c = 0; c < C; ++c) {
+        for (std::size_t k : L.inchain[c]) {
+            chain_of[k - 1] = static_cast<int>(c);
+            chain_pop[c] += L.classes[k - 1].population;
+        }
+        if (std::isfinite(chain_pop[c])) closed_idx.push_back(c);
+    }
 
     // The deterministic (round-robin) split degrees, 1 where the split is
     // Markovian; a flow thinned out of a one-in-k dispatch is the k-fold
     // convolution, whose SCV at d2 = 1 is 1 + p (1 - k), below the renewal 1.
     const Matrix<T> kRR = npfqn::npfqn_traffic_split_rr(L);
-
-    // f2(i,r -> j,s): the SCV of each flow, initialised on every arc that does
-    // not end at a Source
-    Matrix<T> f2(M * K, M * K, zero);
     std::vector<bool> is_source(M, false);
     for (std::size_t i = 0; i < M; ++i)
         is_source[i] = (L.stations[i].nodetype == NodeType::Source);
-    for (std::size_t i = 0; i < M; ++i)
-        for (std::size_t j = 0; j < M; ++j) {
-            if (is_source[j]) continue;
-            for (std::size_t r = 0; r < K; ++r)
-                for (std::size_t s = 0; s < K; ++s)
-                    if (RT(i, r, j, s) > zero)
-                        f2(i * K + r, j * K + s) =
-                            T(one + RT(i, r, j, s) * T(one - kRR(i, r)));
-        }
 
-    // per-chain arrival rate and the SCV of the superposed source stream
+    // per-chain arrival rate and the SCV of the superposed source stream of
+    // each open chain
     std::vector<T> lambda(C, zero), d2c(C, zero);
-    Matrix<T> Tp(M, K, zero), Q(M, K, zero), U(M, K, zero), Rt(M, K, zero);
-    // the closed chains' seed: the total job count of the initial state at the
-    // reference station, in every class column of that row (`State.toMarginal`)
-    const Matrix<T> n0 = api::sn_declared_marginal<T>(L);
     for (std::size_t c = 0; c < C; ++c) {
+        if (std::isfinite(chain_pop[c])) continue;
         const std::size_t ref = L.classes[L.inchain[c][0] - 1].refstat;
-        if (std::isfinite(L.classes[c].population)) {
-            T ni = zero;
-            for (std::size_t k = 0; k < K; ++k) ni += n0(ref - 1, k);
-            for (std::size_t k = 0; k < K; ++k) Q(ref - 1, k) = ni;
-        }
         std::vector<T> lam_in, scv_in;
         for (std::size_t k : L.inchain[c]) {
             lam_in.push_back(L.rates(ref - 1, k - 1));
@@ -180,200 +168,28 @@ MvaSolution<T> solver_qna(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
             if (std::isfinite(num_traits<T>::to_double(x))) s += x;
         lambda[c] = s;
         d2c[c] = da::da_traffic_superpos(lam_in, scv_in);
-        // only an OPEN chain's throughput is known at its reference station
-        if (!std::isfinite(L.classes[c].population))
-            for (std::size_t a = 0; a < L.inchain[c].size(); ++a)
-                Tp(ref - 1, L.inchain[c][a] - 1) = lam_in[a];
     }
-    // d2(i): the SCV of the departure stream of station i. Every reference
-    // station is seeded with the SAME rate-weighted mean over the chains, which
-    // is what the reference's `d2(refStatIdx) = d2c*lambda'/sum(lambda)` writes
-    // once per chain.
-    std::vector<T> d2(M, zero);
+    // d2(i): the SCV of the departure stream of station i, 1 until a sweep
+    // updates it. Each open chain's reference station is seeded with the
+    // rate-weighted mean over the open chains.
+    std::vector<T> d2(M, one);
     {
         T num = zero, den = zero;
         for (std::size_t c = 0; c < C; ++c) {
+            if (std::isfinite(chain_pop[c])) continue;
             num += T(d2c[c] * lambda[c]);
             den += lambda[c];
         }
-        const T seed = (den > zero) ? T(num / den) : zero;
-        for (std::size_t c = 0; c < C; ++c)
-            d2[L.classes[L.inchain[c][0] - 1].refstat - 1] = seed;
+        if (den > zero)
+            for (std::size_t c = 0; c < C; ++c)
+                if (!std::isfinite(chain_pop[c]))
+                    d2[L.classes[L.inchain[c][0] - 1].refstat - 1] = T(num / den);
     }
 
-    Matrix<T> a1(M, K, zero), a2(M, K, zero);
-    const T tol = num_traits<T>::from_double(opt.tol);
-
-    // One decomposition sweep. `da_fpi` iterates it on the flattened queue
-    // lengths; every other quantity is carried in the enclosing scope, as the
-    // reference carries it in the enclosing function's workspace.
-    auto sweep = [&](const std::vector<T>& qin,
-                     std::size_t itnum) -> std::pair<std::vector<T>, std::vector<T>> {
-        for (std::size_t i = 0; i < M; ++i)
-            for (std::size_t k = 0; k < K; ++k) Q(i, k) = qin[i * K + k];
-
-        // THE RENORMALISATION IS LOAD BEARING, AND IT IS WHAT ENDS THE LOOP.
-        // The reference rescales each chain's queue lengths to its population,
-        // `Q(:,c) = njobs(c) * Q(:,c) / sum(Q(:,c))`. On an OPEN chain njobs is
-        // infinite and the initial iterate is zero, so this is Inf * 0 / 0 =
-        // NaN; the reference point handed back to da_fpi is therefore NaN, the
-        // convergence measure is NaN, and `da_nanstop` -- which the reference
-        // sets precisely to reproduce its legacy while-loop -- stops the
-        // iteration after ONE sweep. QNA as the reference ships it does not
-        // iterate its fixed point on an open model, and the numbers it reports
-        // are the first sweep's, computed with every flow SCV still at its
-        // initial 1. Reproduced rather than corrected: skipping the NaN lets
-        // the sweeps run to their actual fixed point and changes every result
-        // (Q1 = 0.75 instead of the reference's 0.875 on the Erlang tandem).
-        std::vector<T> qref(M * K, zero);
-        for (std::size_t c = 0; c < C; ++c) {
-            const double nc = L.classes[c].population;
-            T colsum = zero;
-            for (std::size_t i = 0; i < M; ++i) colsum += Q(i, c);
-            for (std::size_t i = 0; i < M; ++i)
-                Q(i, c) = num_traits<T>::from_double(nc * num_traits<T>::to_double(Q(i, c)) /
-                                                     num_traits<T>::to_double(colsum));
-        }
-        for (std::size_t i = 0; i < M; ++i)
-            for (std::size_t k = 0; k < K; ++k) qref[i * K + k] = Q(i, k);
-
-        if (itnum == 1)
-            for (std::size_t c = 0; c < C; ++c)
-                for (std::size_t m = 0; m < M; ++m)
-                    for (std::size_t k : L.inchain[c])
-                        Tp(m, k - 1) = T(V(m, k - 1) * lambda[c]);
-
-        // ---- superposition ------------------------------------------------
-        for (std::size_t i = 0; i < M; ++i) {
-            T lambda_i = zero;
-            for (std::size_t k = 0; k < K; ++k) lambda_i += Tp(i, k);
-            for (std::size_t r = 0; r < K; ++r) {
-                a1(i, r) = zero;
-                a2(i, r) = zero;
-            }
-            for (std::size_t j = 0; j < M; ++j)
-                for (std::size_t r = 0; r < K; ++r)
-                    for (std::size_t s = 0; s < K; ++s) {
-                        const T p = RT(j, s, i, r);
-                        if (!(p > zero)) continue;
-                        a1(i, r) = T(a1(i, r) + Tp(j, s) * p);
-                        if (lambda_i > zero)
-                            a2(i, r) = T(a2(i, r) + T(one / lambda_i) * f2(j * K + s, i * K + r) *
-                                                        Tp(j, s) * p);
-                    }
-        }
-
-        // ---- solve each station in isolation ------------------------------
-        for (std::size_t i = 0; i < M; ++i) {
-            if (L.stations[i].nodetype == NodeType::Join) continue;  // no-op, as in the reference
-            switch (L.stations[i].sched) {
-                case SchedStrategy::INF: {
-                    // departure SCV of a delay: MATLAB writes d2(ist,s)=a2(ist,s)
-                    // but every downstream read is the scalar d2(ist), i.e. the
-                    // FIRST class column a2(ist,1); JAR reads the same. Use a2(i,0).
-                    d2[i] = a2(i, 0);
-                    for (std::size_t k = 0; k < K; ++k) {
-                        Tp(i, k) = a1(i, k);
-                        Q(i, k) = T(Tp(i, k) * S(i, k) * V(i, k));
-                        U(i, k) = Q(i, k);
-                        Rt(i, k) = Tp(i, k) > zero ? T(Q(i, k) / Tp(i, k)) : zero;
-                    }
-                    break;
-                }
-                case SchedStrategy::PS: {
-                    for (std::size_t c = 0; c < C; ++c) {
-                        for (std::size_t k : L.inchain[c]) {
-                            Tp(i, k - 1) = T(lambda[c] * V(i, k - 1));
-                            U(i, k - 1) = T(S(i, k - 1) * Tp(i, k - 1));
-                        }
-                        T usum = zero;
-                        for (std::size_t k = 0; k < K; ++k) usum += U(i, k);
-                        const T uden = usum < T(one - tol) ? usum : T(one - tol);
-                        // the reference's finite-population geometric bound
-                        // (U - U^(Nc+1)) / (1 - Uden); Nc is infinite on an open
-                        // chain, where U^(Nc+1) vanishes for a stable station
-                        double Nc = 0.0;
-                        for (std::size_t k : L.inchain[c]) Nc += L.classes[k - 1].population;
-                        for (std::size_t k : L.inchain[c]) {
-                            using std::pow;
-                            const T Uk = U(i, k - 1);
-                            const T num = std::isfinite(Nc)
-                                              ? T(Uk - T(pow(Uk, num_traits<T>::from_double(Nc + 1.0))))
-                                              : Uk;
-                            Q(i, k - 1) = T(one - uden) > zero ? T(num / T(one - uden)) : zero;
-                            Rt(i, k - 1) =
-                                Tp(i, k - 1) > zero ? T(Q(i, k - 1) / Tp(i, k - 1)) : zero;
-                        }
-                    }
-                    break;
-                }
-                case SchedStrategy::FCFS: {
-                    using std::pow;
-                    using std::sqrt;
-                    const T ftol = num_traits<T>::from_double(GlobalConstants::FineTol);
-                    std::vector<T> mu(K, zero), rho_cls(K, zero);
-                    T lambda_i = zero;
-                    for (std::size_t r = 0; r < K; ++r) {
-                        const double m = num_traits<T>::to_double(L.rates(i, r));
-                        mu[r] = std::isnan(m) ? zero : L.rates(i, r);
-                        const T den = T(ftol + mu[r]);
-                        rho_cls[r] = den > zero ? T(a1(i, r) / den) : zero;
-                        if (std::isnan(num_traits<T>::to_double(rho_cls[r]))) rho_cls[r] = zero;
-                        lambda_i += a1(i, r);
-                    }
-                    const T mi = num_traits<T>::from_double(L.stations[i].nservers);
-                    T rho = zero;
-                    for (std::size_t r = 0; r < K; ++r) rho += rho_cls[r];
-                    rho = T(rho / mi);
-                    if (rho < T(one - tol)) {
-                        // Whitt's alpha(m): the heavier form above rho = 0.7
-                        const T alpha = num_traits<T>::to_double(rho) > 0.7
-                                            ? T(T(pow(rho, mi) + rho) / num_traits<T>::from_int(2))
-                                            : T(pow(rho, T(T(mi + one) / num_traits<T>::from_int(2))));
-                        const T mubar = rho > zero ? T(lambda_i / rho) : zero;
-                        T c2 = T(-one);
-                        for (std::size_t r = 0; r < K; ++r) {
-                            if (!(mu[r] > zero) || !(lambda_i > zero)) continue;
-                            const T q = T(mubar / mi / mu[r]);
-                            c2 += T(a1(i, r) / lambda_i * q * q * T(scv(i, r) + one));
-                        }
-                        T a2sum = zero;
-                        for (std::size_t r = 0; r < K; ++r) a2sum += a2(i, r);
-                        const T Wiq = mubar > zero
-                                          ? T(T(alpha / mubar) * T(one / T(one - rho)) *
-                                              T(T(a2sum + c2) / num_traits<T>::from_int(2)))
-                                          : zero;
-                        for (std::size_t k = 0; k < K; ++k)
-                            Q(i, k) = mu[k] > zero ? T(a1(i, k) / mu[k] + a1(i, k) * Wiq) : zero;
-                        d2[i] = T(one + T(rho * rho * T(c2 - one) / sqrt(mi)) +
-                                  T(T(one - rho * rho) * T(a2sum - one)));
-                    } else {
-                        // saturated: the reference parks the queue length at the
-                        // class population, which is infinite on an open class
-                        for (std::size_t k = 0; k < K; ++k)
-                            Q(i, k) = num_traits<T>::from_double(L.classes[k].population);
-                        d2[i] = one;
-                    }
-                    for (std::size_t k = 0; k < K; ++k) {
-                        Tp(i, k) = a1(i, k);
-                        U(i, k) = T(Tp(i, k) * S(i, k) / mi);
-                        Rt(i, k) = Tp(i, k) > zero ? T(Q(i, k) / Tp(i, k)) : zero;
-                    }
-                    break;
-                }
-                default:
-                    // EXT (a Source or a Sink) carries no queue; every other
-                    // discipline is one the reference's switch does not handle,
-                    // and falling through would leave the station unsolved.
-                    if (L.stations[i].sched != SchedStrategy::EXT)
-                        throw UnsupportedError(ErrorKind{"SchedStrategy"},
-                            std::string("solver_qna: no isolated-station solution for ") +
-                            lang::sched_to_text(L.stations[i].sched) + " scheduling");
-                    break;
-            }
-        }
-
-        // ---- splitting ----------------------------------------------------
+    // f2(i,r -> j,s): the SCV of each flow on every arc that does not end at a
+    // Source, from the departure SCVs, so the Source SCV enters the first sweep
+    Matrix<T> f2(M * K, M * K, zero);
+    auto split = [&]() {
         for (std::size_t i = 0; i < M; ++i)
             for (std::size_t j = 0; j < M; ++j) {
                 if (is_source[j]) continue;
@@ -386,42 +202,266 @@ MvaSolution<T> solver_qna(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
                             f2(i * K + r, j * K + s) =
                                 T(one + RT(i, r, j, s) * T(d2[i] - kRR(i, r)));
             }
+    };
+    split();
 
+    const T tol = num_traits<T>::from_double(opt.tol);
+
+    struct Eval {
+        Matrix<T> Q, U, R, Tp;
+        std::vector<T> d2;
+        std::vector<bool> sat;
+    };
+    // One decomposition at chain throughputs lam: superpose the flows into
+    // every station, then solve each station in isolation.
+    auto eval = [&](const std::vector<T>& lam) -> Eval {
+        Eval e{Matrix<T>(M, K, zero), Matrix<T>(M, K, zero), Matrix<T>(M, K, zero),
+               Matrix<T>(M, K, zero), d2, std::vector<bool>(M, false)};
+        for (std::size_t i = 0; i < M; ++i)
+            for (std::size_t k = 0; k < K; ++k)
+                if (chain_of[k] >= 0) e.Tp(i, k) = T(V(i, k) * lam[chain_of[k]]);
+
+        // ---- superposition ------------------------------------------------
+        Matrix<T> a1(M, K, zero), a2(M, K, zero);
+        for (std::size_t j = 0; j < M; ++j)
+            for (std::size_t s = 0; s < K; ++s) {
+                const T tjs = e.Tp(j, s);
+                if (!(tjs > zero)) continue;
+                for (std::size_t i = 0; i < M; ++i)
+                    for (std::size_t r = 0; r < K; ++r) {
+                        const T p = RT(j, s, i, r);
+                        if (!(p > zero)) continue;
+                        a1(i, r) = T(a1(i, r) + tjs * p);
+                        a2(i, r) = T(a2(i, r) + tjs * f2(j * K + s, i * K + r) * p);
+                    }
+            }
+        for (std::size_t i = 0; i < M; ++i) {
+            T lambda_i = zero;
+            for (std::size_t k = 0; k < K; ++k) lambda_i += e.Tp(i, k);
+            for (std::size_t k = 0; k < K; ++k)
+                a2(i, k) = lambda_i > zero ? T(a2(i, k) / lambda_i) : zero;
+        }
+
+        // ---- solve each station in isolation ------------------------------
+        for (std::size_t i = 0; i < M; ++i) {
+            if (L.stations[i].nodetype == NodeType::Join) continue;  // no service
+            T a2sum = zero, lambda_i = zero;
+            for (std::size_t k = 0; k < K; ++k) {
+                a2sum += a2(i, k);
+                lambda_i += a1(i, k);
+            }
+            switch (L.stations[i].sched) {
+                case SchedStrategy::INF: {
+                    // an infinite server passes its input SCV through
+                    e.d2[i] = a2sum;
+                    for (std::size_t k = 0; k < K; ++k) {
+                        if (a1(i, k) > zero) {
+                            e.Tp(i, k) = a1(i, k);
+                            e.Q(i, k) = T(e.Tp(i, k) * S(i, k));
+                            e.U(i, k) = e.Q(i, k);
+                            e.R(i, k) = S(i, k);
+                        } else {
+                            e.Tp(i, k) = zero;
+                        }
+                    }
+                    break;
+                }
+                case SchedStrategy::PS: {
+                    T usum = zero;
+                    for (std::size_t k = 0; k < K; ++k) {
+                        if (a1(i, k) > zero) {
+                            e.Tp(i, k) = a1(i, k);
+                            e.U(i, k) = T(S(i, k) * e.Tp(i, k));
+                        } else {
+                            e.Tp(i, k) = zero;
+                        }
+                        usum += e.U(i, k);
+                    }
+                    e.sat[i] = !(usum < T(one - tol));
+                    const T uden = usum < T(one - tol) ? usum : T(one - tol);
+                    for (std::size_t k = 0; k < K; ++k) {
+                        if (!(e.Tp(i, k) > zero)) continue;
+                        using std::pow;
+                        // the finite-population geometric bound
+                        // (U - U^(Nc+1)) / (1 - Uden); on an open chain Nc is
+                        // infinite and U^(Nc+1) is 0 below 1 and Inf above it
+                        const double Nc = chain_pop[chain_of[k]];
+                        const T Uk = e.U(i, k);
+                        const T tail = std::isfinite(Nc)
+                            ? T(pow(Uk, num_traits<T>::from_double(Nc + 1.0)))
+                            : num_traits<T>::from_double(
+                                  std::pow(num_traits<T>::to_double(Uk), Nc));
+                        e.Q(i, k) = T(T(Uk - tail) / T(one - uden));
+                        e.R(i, k) = T(e.Q(i, k) / e.Tp(i, k));
+                    }
+                    // PS is quasi-reversible and insensitive to the service
+                    // law, so the departure SCV interpolates between the input
+                    // SCV and the Poisson value 1
+                    e.d2[i] = e.sat[i] ? one : T(one + T(one - usum * usum) * T(a2sum - one));
+                    break;
+                }
+                case SchedStrategy::FCFS: {
+                    using std::pow;
+                    using std::sqrt;
+                    const T ftol = num_traits<T>::from_double(GlobalConstants::FineTol);
+                    std::vector<T> mu(K, zero);
+                    T rho = zero;
+                    for (std::size_t r = 0; r < K; ++r) {
+                        const double m = num_traits<T>::to_double(L.rates(i, r));
+                        mu[r] = std::isnan(m) ? zero : L.rates(i, r);
+                        const T den = T(ftol + mu[r]);
+                        T rc = den > zero ? T(a1(i, r) / den) : zero;
+                        if (std::isnan(num_traits<T>::to_double(rc))) rc = zero;
+                        rho += rc;
+                    }
+                    const T mi = num_traits<T>::from_double(L.stations[i].nservers);
+                    rho = T(rho / mi);
+                    if (!(lambda_i > zero)) {
+                        e.d2[i] = one;
+                    } else if (rho < T(one - tol)) {
+                        // Whitt's alpha(m): the heavier form above rho = 0.7
+                        const T alpha = num_traits<T>::to_double(rho) > 0.7
+                                            ? T(T(pow(rho, mi) + rho) / num_traits<T>::from_int(2))
+                                            : T(pow(rho, T(T(mi + one) / num_traits<T>::from_int(2))));
+                        const T mubar = T(lambda_i / rho);
+                        T c2 = T(-one);
+                        for (std::size_t r = 0; r < K; ++r) {
+                            if (!(mu[r] > zero)) continue;
+                            const T q = T(mubar / mi / mu[r]);
+                            c2 += T(a1(i, r) / lambda_i * q * q * T(scv(i, r) + one));
+                        }
+                        const T Wiq = T(T(alpha / mubar) * T(one / T(one - rho)) *
+                                        T(T(a2sum + c2) / num_traits<T>::from_int(2)));
+                        for (std::size_t k = 0; k < K; ++k)
+                            if (a1(i, k) > zero && mu[k] > zero)
+                                e.Q(i, k) = T(a1(i, k) / mu[k] + a1(i, k) * Wiq);
+                        e.d2[i] = T(one + T(rho * rho * T(c2 - one) / sqrt(mi)) +
+                                    T(T(one - rho * rho) * T(a2sum - one)));
+                    } else {
+                        // saturated: the queue length is parked at the class
+                        // population, which is infinite on an open class
+                        e.sat[i] = true;
+                        for (std::size_t k = 0; k < K; ++k)
+                            e.Q(i, k) = num_traits<T>::from_double(L.classes[k].population);
+                        e.d2[i] = one;
+                    }
+                    for (std::size_t k = 0; k < K; ++k) {
+                        e.Tp(i, k) = a1(i, k);
+                        if (e.Tp(i, k) > zero) {
+                            e.U(i, k) = T(e.Tp(i, k) * S(i, k) / mi);
+                            e.R(i, k) = T(e.Q(i, k) / e.Tp(i, k));
+                        }
+                    }
+                    break;
+                }
+                default:
+                    // EXT (a Source or a Sink) carries no queue; every other
+                    // discipline was refused on entry
+                    break;
+            }
+        }
+        return e;
+    };
+
+    // population of closed chain c when its throughput is x, the others fixed;
+    // infinite once a station the chain visits saturates
+    auto chain_pop_at = [&](std::size_t c, const T& x) -> double {
+        std::vector<T> lamtry = lambda;
+        lamtry[c] = x;
+        const Eval e = eval(lamtry);
+        double pop = 0.0;
+        for (std::size_t i = 0; i < M; ++i) {
+            bool visited = false;
+            for (std::size_t k : L.inchain[c]) {
+                visited = visited || V(i, k - 1) > zero;
+                pop += num_traits<T>::to_double(e.Q(i, k - 1));
+            }
+            if (visited && e.sat[i]) return std::numeric_limits<double>::infinity();
+        }
+        return pop;
+    };
+
+    // Throughput of closed chain c at which the stations, solved in isolation
+    // with the current flow SCVs, hold exactly N_c jobs: bisection on the rate,
+    // bracketed above by the first saturation.
+    auto closed_rate = [&](std::size_t c) -> T {
+        const double Nc = chain_pop[c];
+        bool bounded = false;
+        T hi = zero;
+        for (std::size_t j = 0; j < M; ++j) {
+            const SchedStrategy ss = L.stations[j].sched;
+            if (ss != SchedStrategy::FCFS && ss != SchedStrategy::PS) continue;
+            T Dj = zero;
+            for (std::size_t k : L.inchain[c])
+                if (V(j, k - 1) > zero && S(j, k - 1) > zero) Dj += T(V(j, k - 1) * S(j, k - 1));
+            if (!(Dj > zero)) continue;
+            const T cap = ss == SchedStrategy::PS
+                ? T(one / Dj)
+                : T(num_traits<T>::from_double(L.stations[j].nservers) / Dj);
+            if (!bounded || cap < hi) hi = cap;
+            bounded = true;
+        }
+        if (!bounded) {  // only infinite servers: the population is linear in the rate
+            hi = one;
+            while (chain_pop_at(c, hi) < Nc) hi = T(hi * num_traits<T>::from_int(2));
+        }
+        T lo = zero;
+        for (int b = 0; b < 200; ++b) {
+            const T mid = T(T(lo + hi) / num_traits<T>::from_int(2));
+            if (chain_pop_at(c, mid) < Nc)
+                lo = mid;
+            else
+                hi = mid;
+            const double hd = num_traits<T>::to_double(hi);
+            if (num_traits<T>::to_double(T(hi - lo)) <=
+                4.0 * (std::nextafter(hd, std::numeric_limits<double>::infinity()) - hd))
+                break;
+        }
+        return lo;
+    };
+
+    Matrix<T> Tp(M, K, zero), Q(M, K, zero), U(M, K, zero), Rt(M, K, zero);
+    // One sweep: solve the closed chains' throughputs, decompose, split.
+    // `da_fpi` iterates it on the flattened queue lengths.
+    auto sweep = [&](const std::vector<T>& qin,
+                     std::size_t) -> std::pair<std::vector<T>, std::vector<T>> {
+        if (!closed_idx.empty()) {
+            // Gauss-Seidel over the closed chains, each one's throughput solved
+            // for its population given the others' current throughputs
+            for (int pass = 0; pass < opt.iter_max; ++pass) {
+                for (std::size_t c : closed_idx) lambda[c] = closed_rate(c);
+                const Eval ep = eval(lambda);
+                double poperr = 0.0;
+                for (std::size_t c : closed_idx) {
+                    double s = 0.0;
+                    for (std::size_t i = 0; i < M; ++i)
+                        for (std::size_t k : L.inchain[c])
+                            s += num_traits<T>::to_double(ep.Q(i, k - 1));
+                    poperr = std::max(poperr, std::fabs(s - chain_pop[c]) / chain_pop[c]);
+                }
+                if (closed_idx.size() == 1 || poperr < GlobalConstants::FineTol) break;
+            }
+        }
+        const Eval e = eval(lambda);
+        Q = e.Q;
+        U = e.U;
+        Rt = e.R;
+        Tp = e.Tp;
+        d2 = e.d2;
+        split();
         std::vector<T> qnew(M * K, zero);
         for (std::size_t i = 0; i < M; ++i)
             for (std::size_t k = 0; k < K; ++k) qnew[i * K + k] = Q(i, k);
-        return std::make_pair(qnew, qref);
+        return std::make_pair(qnew, qin);
     };
 
     da::FpiOptions fo;
-    // the legacy while-loop ran one extra sweep at the cap, and exited on a
-    // non-finite convergence measure
+    // the legacy while-loop ran one extra sweep at the cap; a saturated open
+    // station gives an Inf queue, hence a NaN measure that stops the sweeps
     fo.iter_max = static_cast<std::size_t>(opt.iter_max) + 1;
     fo.iter_tol = opt.iter_tol;
     fo.nanstop = true;
-    // the first iterate is Q as seeded above: zero, except a closed chain's
-    // reference-station row
-    std::vector<T> q0(M * K, zero);
-    for (std::size_t i = 0; i < M; ++i)
-        for (std::size_t k = 0; k < K; ++k) q0[i * K + k] = Q(i, k);
-    const da::FpiResult<T> fr = da::da_fpi<T>(sweep, q0, fo);
-    for (std::size_t i = 0; i < M; ++i)
-        for (std::size_t k = 0; k < K; ++k) Q(i, k) = fr.x[i * K + k];
-
-    // a closed chain's column is rescaled to its population on the way out
-    for (std::size_t c = 0; c < C; ++c) {
-        const double nc = L.classes[c].population;
-        if (!std::isfinite(nc)) continue;
-        T colsum = zero;
-        for (std::size_t i = 0; i < M; ++i) colsum += Q(i, c);
-        for (std::size_t i = 0; i < M; ++i)
-            Q(i, c) = T(num_traits<T>::from_double(nc) * Q(i, c) / colsum);
-    }
-
-    // an infinite server's utilization IS its queue length
-    for (std::size_t i = 0; i < M; ++i)
-        if (L.stations[i].sched == SchedStrategy::INF)
-            for (std::size_t k = 0; k < K; ++k) U(i, k) = Q(i, k);
+    const da::FpiResult<T> fr = da::da_fpi<T>(sweep, std::vector<T>(M * K, zero), fo);
 
     MvaSolution<T> out;
     out.Q = Q;

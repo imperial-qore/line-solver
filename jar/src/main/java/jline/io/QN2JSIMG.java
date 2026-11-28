@@ -50,6 +50,25 @@ public class QN2JSIMG {
      * @return Path to the generated JSIMG file
      * @throws ParserConfigurationException if XML parsing fails
      */
+    /**
+     * JMT has no round-robin (time-slice) server: refuse RR stations rather than
+     * export a model JMT would simulate under a different discipline.
+     *
+     * @param sn the network structure being exported
+     */
+    public static void refuseRoundRobin(NetworkStruct sn) {
+        if (sn == null || sn.sched == null) {
+            return;
+        }
+        for (Map.Entry<jline.lang.nodes.Station, SchedStrategy> e : sn.sched.entrySet()) {
+            if (e.getValue() == SchedStrategy.RR) {
+                throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_RR"), String.format(
+                        "Station %s uses round-robin (RR) scheduling, which JMT does not support; "
+                                + "use SolverCTMC, SolverSSA or SolverLDES.", e.getKey().getName()));
+            }
+        }
+    }
+
     public static String writeJSIM(Network model) throws ParserConfigurationException {
         return writeJSIM(model, model.getStruct(), null);
     }
@@ -92,6 +111,7 @@ public class QN2JSIMG {
      */
     public static String writeJSIM(Network model, NetworkStruct sn, String outputFileName, SaveHandlers saveHandlers)
             throws ParserConfigurationException {
+        refuseRoundRobin(sn);
 
         // Generate default temp path if not provided
         if (outputFileName == null || outputFileName.isEmpty()) {

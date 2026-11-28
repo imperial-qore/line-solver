@@ -57,6 +57,7 @@
 #include "line/solvers/nc/nc_types.h"
 #include "line/solvers/nc/solver_nc.h"
 #include "line/util/error.h"
+#include "line/util/line_timeout.h"
 #include "line/util/matrix.h"
 
 namespace line {
@@ -69,27 +70,78 @@ namespace detail {
  * i.e. the multiserver is fully described by the load-dependent rates.
  *
  * Port of the local `lld_encodes_multiserver` of the reference.
+ *
+ * The row is checked as far as a station's queue can reach: the closed
+ * population on a closed model (min(n,c)=n below it, so a row of width N
+ * suffices even when c > N), and at least c on an open or mixed one, whose open
+ * chains take the queue past any closed population. The open case used to be
+ * refused outright (Ntot < 1 on a purely open model), so a row the 'exact' arm
+ * had already converted was folded a SECOND time by ncld_fold_servers, giving a
+ * 2-server station the rates of min(n,2)^2.
  */
 template <class T>
 bool lld_encodes_multiserver(const qn::NetworkStruct<T>& sn) {
     double Ntot = 0.0;
-    for (const qn::JobClass& c : sn.classes)
-        if (std::isfinite(c.population)) Ntot += c.population;
-    if (!std::isfinite(Ntot) || Ntot < 1.0) return false;
-    const std::size_t Nt = static_cast<std::size_t>(std::llround(Ntot));
+    bool hasOpen = false;
+    for (const qn::JobClass& c : sn.classes) {
+        if (std::isfinite(c.population))
+            Ntot += c.population;
+        else
+            hasOpen = true;
+    }
     bool anyLld = false;
     for (std::size_t i = 0; i < sn.nstations; ++i)
         if (!sn.stations[i].lldscaling.empty()) anyLld = true;
     if (!anyLld) return false;
+    if (!hasOpen && Ntot < 1.0) return false;
+    const std::size_t Nt = static_cast<std::size_t>(std::llround(Ntot));
     for (std::size_t i = 0; i < sn.nstations; ++i) {
         const double c = sn.stations[i].nservers;
         if (!std::isfinite(c) || c <= 1.0) continue;
         const std::vector<T>& lld = sn.stations[i].lldscaling;
-        if (lld.size() < Nt) return false;
-        for (std::size_t n = 1; n <= Nt; ++n)
+        const std::size_t Kc =
+            hasOpen ? std::max(Nt, static_cast<std::size_t>(std::floor(c))) : Nt;
+        if (lld.size() < Kc) return false;
+        for (std::size_t n = 1; n <= Kc; ++n)
             if (num_traits<T>::to_double(lld[n - 1]) != std::min<double>(n, c)) return false;
     }
     return true;
+}
+
+/**
+ * Multiplies min(n,c) into the limited load dependence row of every finite
+ * multiserver station, in place. Every declared row is first widened, holding
+ * its last column, to reach both c and the closed population, so the
+ * saturation level that `pfqn_ldmx_ec` reads off the row stays where the
+ * station actually saturates; a multiserver station that declares no row gets
+ * one of ones before the product. Port of the local `ncld_fold_servers` of the
+ * reference.
+ */
+template <class T>
+void ncld_fold_servers(qn::NetworkStruct<T>& sn) {
+    const T one = num_traits<T>::from_int(1);
+    std::size_t w = 0;
+    for (std::size_t i = 0; i < sn.nstations; ++i) w = std::max(w, sn.stations[i].lldscaling.size());
+    double Ntot = 0.0;
+    for (const qn::JobClass& c : sn.classes)
+        if (std::isfinite(c.population)) Ntot += c.population;
+    std::size_t width = std::max(w, static_cast<std::size_t>(std::llround(Ntot)));
+    for (std::size_t i = 0; i < sn.nstations; ++i) {
+        const double c = sn.stations[i].nservers;
+        if (std::isfinite(c)) width = std::max(width, static_cast<std::size_t>(std::llround(c)));
+    }
+    for (std::size_t i = 0; i < sn.nstations; ++i) {
+        std::vector<T>& lld = sn.stations[i].lldscaling;
+        const double c = sn.stations[i].nservers;
+        const bool multi = std::isfinite(c) && c > 1.0;
+        if (lld.empty() && !multi) continue;
+        if (lld.empty()) lld.assign(width, one);
+        else if (lld.size() < width) lld.resize(width, lld.back());
+        if (multi)
+            for (std::size_t n = 1; n <= width; ++n)
+                lld[n - 1] = T(lld[n - 1] *
+                               num_traits<T>::from_double(std::min<double>(static_cast<double>(n), c)));
+    }
 }
 
 /**
@@ -169,6 +221,18 @@ NcSolution<T> solver_ncld(const qn::NetworkStruct<T>& sn_in, const NcSolverOptio
         for (std::size_t i = 0; i < M; ++i)
             if (!sn.stations[i].lldscaling.empty()) anyLld = true;
 
+        // A finite multiserver station beside a declared limited load
+        // dependence runs at min(n,c)*lld(n), as in SolverCTMC and SolverSSA.
+        // The lld row alone (ones at a station that declares none) dropped c,
+        // so the server count is folded into the rows here, before the gate
+        // below, which then accepts them as encoding the multiserver
+        // (MATLAB solver_ncld.m, local ncld_fold_servers).
+        bool msFolded = false;
+        if (anyLld && anyMulti && !detail::lld_encodes_multiserver(sn)) {
+            detail::ncld_fold_servers(sn);
+            msFolded = true;
+        }
+
         if (anyMulti) {
             if (!anyLld && M == 2 && allClosed) {
                 // Two stations and no lattice yet: express every station as
@@ -181,7 +245,7 @@ NcSolution<T> solver_ncld(const qn::NetworkStruct<T>& sn_in, const NcSolverOptio
                     sn.stations[i].lldscaling = lld;
                 }
                 anyLld = true;
-            } else if (!detail::lld_encodes_multiserver(sn)) {
+            } else if (!msFolded && !detail::lld_encodes_multiserver(sn)) {
                 throw UnsupportedError(ErrorKind{"MultiServer"},
                     "solver_ncld: the load-dependent solver does not support multi-server "
                     "stations unless they are expressed as limited load dependence mu(n) = "
@@ -247,6 +311,9 @@ NcSolution<T> solver_ncld(const qn::NetworkStruct<T>& sn_in, const NcSolverOptio
         std::vector<T> Xchain(C, zero);
 
         while (it < iter_max) {
+            // Wall-clock budget (options.timeout): the last completed pass is the
+            // interim solution, as the reference's `if it>0 && lineTimeoutExceeded`.
+            if (it > 0 && util::timeout_exceeded()) break;
             {
                 double dev = 0.0;
                 for (std::size_t i = 0; i < M; ++i) {
@@ -479,8 +546,26 @@ NcSolution<T> solver_ncld(const qn::NetworkStruct<T>& sn_in, const NcSolverOptio
                                                     Tchain, Xchain);
             out.STeff = ST;
 
+            // The FCFS correction reads sum(U) as a utilization in [0,1]. At a
+            // limited-load-dependent station the deaggregated U is T*ST at scaling 1,
+            // which reaches max(lldscaling) at saturation: fed in raw it gave rho > 1 and
+            // service times that diverged (Tput 0, RespT ~1e14 on every multi-class
+            // load-dependent FCFS model). Present the station as a server of capacity
+            // c = max(lldscaling): U/c as utilization, c as server count (solver_ncld.m).
+            Matrix<T> Uapx = cls.U;
+            auto capapx = nserv_t;
+            for (std::size_t i = 0; i < M; ++i) {
+                if (!(std::isfinite(nservers[i]) && nservers[i] <= 1.0)) continue;
+                double pk = 0.0;
+                for (std::size_t n = 0; n < lldscaling.cols(); ++n)
+                    pk = std::max(pk, num_traits<T>::to_double(lldscaling(i, n)));
+                if (!(std::isfinite(pk) && pk > 0.0)) continue;
+                const T pkT = num_traits<T>::from_double(pk);
+                for (std::size_t k = 0; k < Uapx.cols(); ++k) Uapx(i, k) = T(Uapx(i, k) / pkT);
+                capapx[i] = pkT;
+            }
             const npfqn::NonexpApproxResult<T> na = npfqn::npfqn_nonexp_approx(
-                opt.highvar, isFCFS, sn.rates, ST0, V, SCVnan, cls.Tp, cls.U, gamma, nserv_t);
+                opt.highvar, isFCFS, sn.rates, ST0, V, SCVnan, cls.Tp, Uapx, gamma, capapx);
             ST = na.ST;
             gamma = na.gamma;
             eta = na.eta;

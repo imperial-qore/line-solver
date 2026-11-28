@@ -20,8 +20,9 @@ Backend resolution, in order:
 5. nothing, in which case the caller falls back to sympy.
 
 Step 3 checks identity through ``/api/v1/info`` rather than trusting the port:
-every imperialqore line-*-rest service listens on 8080 by convention, so a
-health probe alone would accept the LQNS service.
+every imperialqore line-*-rest service listens on 8080 inside its container and
+was published on host port 8080 before the allocation in ``api/io/ports.py``, so
+a health probe alone would accept the LQNS service.
 
 Copyright (c) 2012-2026, Imperial College London
 All rights reserved.
@@ -36,11 +37,14 @@ import sys
 import urllib.error
 import urllib.request
 from line_solver.api.io.errors import LineExternalError
+from line_solver.api.io.ports import CONTAINER_PORT, LEGACY_PORT, SAGE_PORT
 
 DOCKER_IMAGES = ("imperialqore/line-sage-rest:latest", "imperialqore/line-sage-rest")
 URL_ENV = "LINE_SAGE_URL"
 MODE_ENV = "LINE_SYMBOLIC_BACKEND"
-PROBE_PORTS = (8085, 8080)
+# The allocated host port first; 8085 (the old test-harness port) and the legacy
+# 8080 stay so a service started by an older release or by hand is still found.
+PROBE_PORTS = (SAGE_PORT, 8085, LEGACY_PORT)
 STARTUP_TIMEOUT_S = 120
 DEFAULT_TIMEOUT_S = 300
 
@@ -548,7 +552,7 @@ def _start_container(image):
     try:
         out = subprocess.run(
             ["docker", "run", "-d", "--rm", "--name", name,
-             "-p", "%d:8080" % port, image],
+             "-p", "%d:%d" % (port, CONTAINER_PORT), image],
             capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -636,7 +640,8 @@ def require(requested=None):
     if engine is None:
         raise LineExternalError(
             "No symbolic backend is available. Start one with\n"
-            "  docker run -d -p 8080:8080 %s\n"
+            "  docker run -d -p %d:%d %s\n"
             "point %s at a running service, or pass its URL to set_backend()."
-            % (DOCKER_IMAGES[0], URL_ENV), error_id='LINE:external:Sage')
+            % (SAGE_PORT, CONTAINER_PORT, DOCKER_IMAGES[0], URL_ENV),
+            error_id='LINE:external:Sage')
     return engine

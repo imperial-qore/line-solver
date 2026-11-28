@@ -1940,6 +1940,15 @@ public class ModelAdapter {
      * @return empty string when the fork-join construction may run, else the refusal
      */
     public static String fjSupportsReason(NetworkStruct sn) {
+        return fjSupportsReason(sn, null);
+    }
+
+    /**
+     * {@link #fjSupportsReason(NetworkStruct)} for a caller that truncates an
+     * open chain's fork-join section at {@code tagPool} fork-join jobs in
+     * progress (the CTMC cutoff); null keeps the open-class refusal.
+     */
+    public static String fjSupportsReason(NetworkStruct sn, Integer tagPool) {
         boolean anyFJ = false;
         for (NodeType nt : sn.nodetype) {
             if (nt == NodeType.Fork || nt == NodeType.Join) {
@@ -1951,7 +1960,7 @@ public class ModelAdapter {
             return "";
         }
         try {
-            fjValidate(sn);
+            fjValidate(sn, tagPool);
         } catch (RuntimeException e) {
             // the validator's own refusal, turned into an answer
             return e.getMessage() == null ? "This fork-join model is not supported." : e.getMessage();
@@ -1966,6 +1975,15 @@ public class ModelAdapter {
      * tasksPerLink. Mirrors matlab/src/api/fj/sn_fj_validate.m.
      */
     public static void fjValidate(NetworkStruct sn) {
+        fjValidate(sn, null);
+    }
+
+    /**
+     * {@link #fjValidate(NetworkStruct)} with the caller's tag pool: an OPEN chain
+     * has no population to size the tag pool by, so it is admitted only when the
+     * caller passes one (the CTMC cutoff), which truncates the fork-join section.
+     */
+    public static void fjValidate(NetworkStruct sn, Integer tagPool) {
         Matrix Vnodes = Matrix.cellsum(sn.nodevisits);
         for (int f = 0; f < sn.nodetype.size(); f++) {
             if (sn.nodetype.get(f) != NodeType.Fork) continue;
@@ -2037,7 +2055,7 @@ public class ModelAdapter {
                 } else {
                     chainPop = sn.njobs.get(r);
                 }
-                if (Double.isInfinite(sn.njobs.get(r)) || Double.isInfinite(chainPop)) {
+                if (tagPool == null && (Double.isInfinite(sn.njobs.get(r)) || Double.isInfinite(chainPop))) {
                     throw new LineUnsupportedException(ErrorId.unsupported("OpenClass"), "Open classes routed through a Fork are not supported by the native CTMC/SSA fork-join implementation.");
                 }
             }
@@ -2099,16 +2117,28 @@ public class ModelAdapter {
      * struct back into the original classes: queue lengths, utilizations and
      * throughputs of the sibling classes are exact aggregates of the class
      * they were forked from; response times are recomputed by Little's law
-     * after folding. Mirrors matlab/src/api/fj/sn_fj_foldback.m. The input
+     * after folding, in the (station, class) cells that absorbed a sibling
+     * column only, elsewhere the solver's own value stands. Mirrors
+     * matlab/src/api/fj/sn_fj_foldback.m. The input
      * matrices are modified in place up to column Korig; callers should
      * extract the first Korig columns afterwards.
      */
     public static void fjFoldback(Matrix QN, Matrix UN, Matrix RN, Matrix TN, Matrix fjclassmap, int Korig) {
         int Kaug = fjclassmap.getNumCols();
+        // (station, class) cells that absorbed a sibling column: only there is the
+        // solver's own response time no longer the class's, and Little's law over
+        // the folded QN/TN is recomputed. Elsewhere the solver's value stands, which
+        // matters where it is NOT QN/TN: a station holding servers for synchronous
+        // calls counts the call in QN while the job is at the callee and excludes
+        // that time from RN.
+        boolean[][] folded = new boolean[QN.getNumRows()][QN.getNumCols()];
         for (int a = 0; a < Kaug; a++) {
             int r = (int) fjclassmap.get(0, a);
             if (r >= 0) {
                 for (int ist = 0; ist < QN.getNumRows(); ist++) {
+                    if (QN.get(ist, a) != 0 || TN.get(ist, a) != 0) {
+                        folded[ist][r] = true;
+                    }
                     QN.set(ist, r, QN.get(ist, r) + QN.get(ist, a));
                     UN.set(ist, r, UN.get(ist, r) + UN.get(ist, a));
                     TN.set(ist, r, TN.get(ist, r) + TN.get(ist, a));
@@ -2117,6 +2147,9 @@ public class ModelAdapter {
         }
         for (int r = 0; r < Korig; r++) {
             for (int ist = 0; ist < QN.getNumRows(); ist++) {
+                if (!folded[ist][r] && ist < RN.getNumRows() && r < RN.getNumCols()) {
+                    continue; // the solver's own RN stands
+                }
                 if (TN.get(ist, r) > 0) {
                     RN.set(ist, r, QN.get(ist, r) / TN.get(ist, r));
                 } else {
@@ -2131,7 +2164,8 @@ public class ModelAdapter {
      * return the metrics truncated to the first Korig columns, exactly as
      * matlab/src/api/fj/sn_fj_foldback.m: QN, UN and TN of the sibling classes
      * are added to the class they were forked from, RN is recomputed by
-     * Little's law (zero where TN is zero), and CN, XN keep only the original
+     * Little's law (zero where TN is zero) in the cells that absorbed a
+     * sibling column and kept from the solver elsewhere, and CN, XN keep only the original
      * class columns. The inputs are not modified.
      *
      * @return {QN, UN, RN, TN, CN, XN}, all with Korig columns
@@ -2142,10 +2176,15 @@ public class ModelAdapter {
         Matrix UNf = UN.copy();
         Matrix TNf = TN.copy();
         int Kaug = fjclassmap.getNumCols();
+        // cells that absorbed a sibling column (see the in-place variant above)
+        boolean[][] folded = new boolean[QNf.getNumRows()][QNf.getNumCols()];
         for (int a = 0; a < Kaug; a++) {
             int r = (int) fjclassmap.get(0, a);
             if (r >= 0) {
                 for (int ist = 0; ist < QNf.getNumRows(); ist++) {
+                    if (QNf.get(ist, a) != 0 || TNf.get(ist, a) != 0) {
+                        folded[ist][r] = true;
+                    }
                     QNf.set(ist, r, QNf.get(ist, r) + QNf.get(ist, a));
                     UNf.set(ist, r, UNf.get(ist, r) + UNf.get(ist, a));
                     TNf.set(ist, r, TNf.get(ist, r) + TNf.get(ist, a));
@@ -2158,7 +2197,9 @@ public class ModelAdapter {
         Matrix RNf = new Matrix(QNf.getNumRows(), QNf.getNumCols());
         for (int r = 0; r < Korig; r++) {
             for (int ist = 0; ist < QNf.getNumRows(); ist++) {
-                if (TNf.get(ist, r) > 0) {
+                if (!folded[ist][r] && RN != null && ist < RN.getNumRows() && r < RN.getNumCols()) {
+                    RNf.set(ist, r, RN.get(ist, r));
+                } else if (TNf.get(ist, r) > 0) {
                     RNf.set(ist, r, QNf.get(ist, r) / TNf.get(ist, r));
                 }
             }
@@ -2181,8 +2222,25 @@ public class ModelAdapter {
      * Mirrors matlab/src/io/@ModelAdapter/fjtag.m.
      */
     public static FJTagResult fjtag(Network model) {
+        return fjtag(model, null);
+    }
+
+    /**
+     * {@link #fjtag(Network)} with the caller's tag pool. An OPEN chain's tag pool
+     * is the caller's truncation (the CTMC cutoff): at most that many fork-join
+     * jobs are in progress at once, and a parent finding every tag in use waits at
+     * the Fork. A QUORUM (PARTIAL) join releases the parent before its stragglers
+     * finish, so its sibling groups in progress are not bounded by the population
+     * either: its tag pool is max(N, tagPool), and it is refused without one. A
+     * quorum join fires on the first k of the B*w siblings of a tag, whichever
+     * branches they come from; a debt counter per tag, prepended to the join row,
+     * says how many stragglers of a fired tag are still on the branches, and they
+     * are absorbed when they reach the join (AfterEventJoin). Port of Python
+     * ModelAdapter.fjtag(model, tag_pool).
+     */
+    public static FJTagResult fjtag(Network model, Integer tagPool) {
         NetworkStruct sn = model.getStruct(true);
-        fjValidate(sn);
+        fjValidate(sn, tagPool);
 
         int K = sn.nclasses;
         int I = sn.nnodes;
@@ -2316,9 +2374,47 @@ public class ModelAdapter {
                 for (int kk = 0; kk < K; kk++) {
                     if (c >= 0 && sn.chains.get(c, kk) > 0) chainPop += njobs.get(kk);
                 }
-                int T = (int) Math.rint(chainPop);
+                if (c < 0) {
+                    chainPop = njobs.get(r);
+                }
+                boolean openChain = Double.isInfinite(chainPop) || Double.isNaN(chainPop);
+                jline.lang.nodes.Node joinOrig = model.getNodes().get(j);
+                int kq = SnJoinQuorum.snJoinQuorum(sn, joinOrig, model.getClasses().get(r), B * w);
+                boolean quorumJoin = kq < B * w;
+                int T;
+                if (!openChain && !quorumJoin) {
+                    T = (int) Math.rint(chainPop);
+                } else if (!openChain) {
+                    if (tagPool == null) {
+                        throw new LineUnsupportedException(ErrorId.unsupported("JoinPartial"), "A quorum (PARTIAL) "
+                                + "join lets the stragglers of a fork outlive their parent, so the native CTMC needs a "
+                                + "cutoff to bound the sibling groups in progress.");
+                    }
+                    T = Math.max((int) Math.rint(chainPop), tagPool.intValue());
+                } else {
+                    if (tagPool == null) {
+                        throw new LineUnsupportedException(ErrorId.unsupported("OpenClass"), "Chains with infinite "
+                                + "population routed through a Fork are not supported by the native CTMC/SSA "
+                                + "fork-join implementation.");
+                    }
+                    T = tagPool.intValue();
+                }
                 Matrix auxmatrix = new Matrix(B, T);
-                Station refstatStation = fjmodel.getStations().get((int) sn.refstat.get(r, 0));
+                // an auxiliary class is closed, so it needs a station of its own route as
+                // reference: an open class's is the Source, so take the first branch station
+                int auxRef = (int) sn.refstat.get(r, 0);
+                if (openChain) {
+                    auxRef = -1;
+                    for (int b = 0; b < B && auxRef < 0; b++) {
+                        for (int cn : branchsets.get(b)) {
+                            if (sn.isstation.get(cn, 0) == 1 && sn.nodetype.get(cn) != NodeType.Join) {
+                                auxRef = (int) sn.nodeToStation.get(cn);
+                                break;
+                            }
+                        }
+                    }
+                }
+                Station refstatStation = fjmodel.getStations().get(auxRef);
                 int prio = (sn.classprio != null && !sn.classprio.isEmpty()) ? (int) sn.classprio.get(r) : 0;
                 jline.lang.nodes.Join joinNode = (jline.lang.nodes.Join) fjmodel.getNodes().get(j);
                 for (int t = 0; t < T; t++) {
@@ -2339,6 +2435,25 @@ public class ModelAdapter {
                                     throw new RuntimeException("fjtag: could not copy the service distribution of the original class.");
                                 }
                                 ((jline.lang.nodes.Queue) fjmodel.getNodes().get(cn)).setService(auxclass, distributionCopy);
+                                // ... and the per-class server behaviour a sibling is served
+                                // under: setup/delay-off laws (one per served class) and the
+                                // servers a job seizes
+                                jline.lang.nodes.Queue origQ = (jline.lang.nodes.Queue) model.getNodes().get(cn);
+                                jline.lang.nodes.Queue augQ = (jline.lang.nodes.Queue) fjmodel.getNodes().get(cn);
+                                JobClass origClass = model.getClasses().get(r);
+                                Distribution su = origQ.getSetupTime(origClass);
+                                if (su != null) {
+                                    try {
+                                        augQ.setDelayOff(auxclass, (Distribution) SerialCopy.deepCopy(su),
+                                                (Distribution) SerialCopy.deepCopy(origQ.getDelayOffTime(origClass)));
+                                    } catch (IOException | ClassNotFoundException e) {
+                                        throw new RuntimeException("fjtag: could not copy the setup/delay-off laws of the original class.");
+                                    }
+                                }
+                                int np = origQ.getServerParallelism(origClass);
+                                if (np > 1) {
+                                    augQ.setServerParallelism(auxclass, np);
+                                }
                             }
                         }
                         // register the auxiliary class at the join input section
@@ -2361,7 +2476,7 @@ public class ModelAdapter {
                         }
                     }
                 }
-                int[] fjr = new int[]{f, j, r, w, T};
+                int[] fjr = new int[]{f, j, r, w, T, quorumJoin ? kq : -1, openChain ? 1 : 0};
                 forkinfoFJR.add(fjr);
                 int[] headsArr = new int[B];
                 for (int b = 0; b < B; b++) headsArr[b] = heads.get(b);
@@ -2407,7 +2522,11 @@ public class ModelAdapter {
             csmNew.set(a, a, 1.0);
             if (a >= K) {
                 int r = auxOfClass.get(a - K);
-                if (r >= 0) {
+                // An OPEN class's siblings are not paired with it: the pairing would put
+                // closed auxiliary classes in the open chain, whose reference station is the
+                // Source, which no closed class can share (the auxiliary classes reference a
+                // branch station instead and form chains of their own, as in Python).
+                if (r >= 0 && !Double.isInfinite(njobs.get(r))) {
                     csmNew.set(r, a, 1.0);
                     csmNew.set(a, r, 1.0);
                 }
@@ -2476,6 +2595,8 @@ public class ModelAdapter {
             int r = forkinfoFJR.get(row)[2];
             int w = forkinfoFJR.get(row)[3];
             int T = forkinfoFJR.get(row)[4];
+            int kq = forkinfoFJR.get(row)[5];
+            boolean openChain = forkinfoFJR.get(row)[6] == 1;
             int[] heads = forkinfoHeads.get(row);
             List<List<Integer>> branchsets = forkinfoSets.get(row);
             Matrix auxmatrix = forkinfoAux.get(row);
@@ -2489,8 +2610,15 @@ public class ModelAdapter {
                 support.add(j);
                 for (int t = 0; t < T; t++) {
                     int a = (int) auxmatrix.get(b, t);
-                    Matrix vNew = fjsn.visits.get(cnew);
-                    Matrix nvNew = fjsn.nodevisits.get(cnew);
+                    int ca = cnew;
+                    if (openChain) {
+                        // an open class's siblings form chains of their own (see the pairing above)
+                        for (int ci = 0; ci < fjsn.chains.getNumRows(); ci++) {
+                            if (fjsn.chains.get(ci, a) > 0) { ca = ci; break; }
+                        }
+                    }
+                    Matrix vNew = fjsn.visits.get(ca);
+                    Matrix nvNew = fjsn.nodevisits.get(ca);
                     for (int isf = 0; isf < vNew.getNumRows(); isf++) vNew.set(isf, a, 0.0);
                     for (int ind = 0; ind < nvNew.getNumRows(); ind++) nvNew.set(ind, a, 0.0);
                     for (int ist = 0; ist < fjsn.classcap.getNumRows(); ist++) fjsn.classcap.set(ist, a, 0.0);
@@ -2548,8 +2676,31 @@ public class ModelAdapter {
             jnp.fjOrigclasses.add(r);
             jnp.fjAuxmatrix.put(r, auxmatrix);
             Matrix req = new Matrix(B, 1);
-            req.fill(w); // STD, tasksPerLink siblings per branch; slot for PARTIAL/fanIn
+            req.fill(w); // STD: tasksPerLink siblings per branch
             jnp.fjRequired.put(r, req);
+            if (jnp.fjQuorum == null) {
+                jnp.fjQuorum = new HashMap<Integer, Integer>();
+                jnp.fjDebtoff = new HashMap<Integer, Integer>();
+            }
+            // QUORUM (JoinStrategy.PARTIAL): the join fires on the first kq of the B*w
+            // siblings of a tag; a debt counter per tag, prepended to the join row,
+            // counts the stragglers of a fired tag still on the branches
+            if (kq >= 0) {
+                jnp.fjQuorum.put(r, kq);
+                jnp.fjDebtoff.put(r, jnp.fjDebtwidth);
+                jnp.fjDebtwidth += T;
+            }
+            // An OPEN class never visits its branches (its siblings do), so its
+            // infinite class capacity there would leave the branch station unbounded
+            if (openChain) {
+                for (int b = 0; b < B; b++) {
+                    for (int cn : branchsets.get(b)) {
+                        if (fjsn.isstation.get(cn, 0) == 1 && fjsn.nodetype.get(cn) != NodeType.Join) {
+                            fjsn.classcap.set((int) fjsn.nodeToStation.get(cn), r, 0.0);
+                        }
+                    }
+                }
+            }
             // fork firing synchronizations: one entry per (fork, class, tag)
             for (int t = 0; t < T; t++) {
                 FJSync entry = new FJSync();
@@ -2566,6 +2717,42 @@ public class ModelAdapter {
                 entry.weight = w;
                 entry.prob = 1.0;
                 fjsync.put(fjsync.size(), entry);
+            }
+        }
+
+        // an open chain's branch station is bounded by its tags: its capacity is the
+        // sum of its (finite) class capacities
+        for (int ist = 0; ist < fjsn.nstations; ist++) {
+            double rowsum = 0;
+            boolean allFinite = true;
+            for (int k = 0; k < fjsn.nclasses; k++) {
+                double v = fjsn.classcap.get(ist, k);
+                if (Double.isInfinite(v) || v >= Integer.MAX_VALUE) {
+                    allFinite = false;
+                } else {
+                    rowsum += v;
+                }
+            }
+            double capI = fjsn.cap.get(ist);
+            if ((Double.isInfinite(capI) || capI >= Integer.MAX_VALUE) && allFinite) {
+                fjsn.cap.set(ist, rowsum);
+            }
+        }
+        // quorum joins: prepend the debt counters (all zero) to the join's state
+        for (int row = 0; row < forkinfoFJR.size(); row++) {
+            int j = forkinfoFJR.get(row)[1];
+            Object jo = fjsn.nodeparam.get(fjsn.nodes.get(j));
+            int D = jo instanceof jline.lang.nodeparam.JoinNodeParam
+                    ? ((jline.lang.nodeparam.JoinNodeParam) jo).fjDebtwidth : 0;
+            if (D <= 0) continue;
+            jline.lang.nodes.StatefulNode jn = fjsn.stateful.get((int) fjsn.nodeToStateful.get(j));
+            Matrix st = fjsn.state.get(jn);
+            if (st != null && st.getNumCols() == fjsn.nclasses) {
+                Matrix nst = new Matrix(st.getNumRows(), D + st.getNumCols());
+                for (int i = 0; i < st.getNumRows(); i++) {
+                    for (int k = 0; k < st.getNumCols(); k++) nst.set(i, D + k, st.get(i, k));
+                }
+                fjsn.state.put(jn, nst);
             }
         }
 

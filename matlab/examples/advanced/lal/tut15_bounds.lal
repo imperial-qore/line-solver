@@ -1,0 +1,12 @@
+# Main model in tut15_bound_analysis.m
+network BoundsDemo
+node Think delay
+node Q1 queue PS
+node Q2 queue PS
+class C closed 5 Think
+service Think C exp 0.5
+service Q1 C exp 1
+service Q2 C exp 0.6666666666666666
+route C C Think Q1 1
+route C C Q1 Q2 1
+route C C Q2 Think 1

@@ -26,6 +26,10 @@ classdef SolverAG < NetworkSolver
     % Copyright (c) 2012-2026, Imperial College London
     % All rights reserved.
 
+    methods (Access = protected)
+        AvgTable = getCompositionAvgTable(self);
+    end
+
     methods
         function self = SolverAG(model,varargin)
             % SOLVERAG Create an agent-based (RCAT) solver instance
@@ -38,6 +42,11 @@ classdef SolverAG < NetworkSolver
 
             self@NetworkSolver(model, mfilename);
             self.setOptions(Solver.parseOptions(varargin, self.defaultOptions));
+            if isa(model,'Composition')
+                % A finite LAL composition is solved natively in MATLAB
+                % (lal_ag_run); there is no language backend to select.
+                return
+            end
             self.setLang();
         end
 
@@ -45,17 +54,30 @@ classdef SolverAG < NetworkSolver
             % QN = GETSTRUCT()
 
             % Get data structure summarizing the model
+            if isa(self.model,'Composition')
+                sn = self.model.getStruct();
+                return
+            end
             sn = self.model.getStruct(true);
         end
 
         runtime = runAnalyzer(self, options);
 
-        function [allMethods] = listValidMethods(self) %#ok<MANU>
+        function [allMethods] = listValidMethods(self)
             % allMethods = LISTVALIDMETHODS()
             % List valid methods for this solver
             % The names and their order are this solver's row of the method
-            % registry (doc/line-methods.json, lineMethodRegistry).
+            % registry (doc/line-methods.json, lineMethodRegistry). A finite
+            % LAL composition is offered listLALMethods instead.
+            if isa(self.model,'Composition')
+                allMethods = SolverAG.listLALMethods();
+                return
+            end
+            % The LAL-only rows (ctmc, rcat, meanfield, grouped) are dispatched
+            % by the Composition branch alone, so a Network is never offered
+            % them (Python _NETWORK_METHODS).
             allMethods = lineMethodRegistry('AG');
+            allMethods = allMethods(~ismember(allMethods, {'ctmc','rcat','meanfield','grouped'}));
         end
 
         function featSupported = getMethodFeatureSet(self, method) %#ok<INUSD>
@@ -76,6 +98,10 @@ classdef SolverAG < NetworkSolver
             % continuous-time (DMAP), and one that arrives in batches (BMAP,
             % MMAP), since a batch moves the level by more than one.
             % See _kb/06-solver-catalog.md for rationale.
+            if isa(self.model,'Composition')
+                [bool, reason] = lal_ag_supports(self.model.getModel(), lower(char(method)), self.getOptions());
+                return
+            end
             sn = self.model.getStruct();
 
             unsupp = false(size(sn.procid));
@@ -182,7 +208,7 @@ classdef SolverAG < NetworkSolver
                 ProcessType.HYPEREXP, ProcessType.PH, ProcessType.APH, ...
                 ProcessType.COXIAN, ProcessType.COX2, ProcessType.MAP, ...
                 ProcessType.MMPP2, ProcessType.DET, ProcessType.UNIFORM, ...
-                ProcessType.GAMMA, ProcessType.PARETO, ProcessType.WEIBULL, ...
+                ProcessType.GAMMA, ProcessType.PARETO, ProcessType.WEIBULL, ProcessType.LOGLOGISTIC, ProcessType.MASSATORIGIN, ...
                 ProcessType.LOGNORMAL, ProcessType.REPLAYER, ...
                 ProcessType.IMMEDIATE, ProcessType.DISABLED]);
         end
@@ -202,7 +228,7 @@ classdef SolverAG < NetworkSolver
             featSupported.setTrue({'Sink', 'Source', ...
                 'Delay', 'DelayStation', 'Queue', ...
                 'APH', 'Coxian', 'Erlang', 'Exp', 'HyperExp', 'MAP', 'MMPP2', ...
-                'Det','Gamma','Lognormal','Pareto','Uniform','Weibull',...
+                'Det','Gamma','Lognormal','Pareto','Uniform','Weibull','LogLogistic','MassAtOrigin',...
                 ... % class switching is read off sn.rt by the action builder,
                 ... % including a switch INTO a removal signal (SUS-9)
                 'ClassSwitch', 'StatelessClassSwitcher', 'InfiniteServer', ...
@@ -227,6 +253,13 @@ classdef SolverAG < NetworkSolver
         function [bool, featSupported] = supports(model)
             % [BOOL, FEATSUPPORTED] = SUPPORTS(MODEL)
 
+            if isa(model,'Composition')
+                % A LAL composition has no queueing-network feature set; the
+                % per-method gate is supportsModelMethod (lal_ag_supports).
+                bool = true;
+                featSupported = [];
+                return
+            end
             featUsed = model.getUsedLangFeatures();
             featSupported = SolverAG.getFeatureSet();
             bool = SolverFeatureSet.supports(featSupported, featUsed);
@@ -235,6 +268,20 @@ classdef SolverAG < NetworkSolver
         function options = defaultOptions()
             % OPTIONS = DEFAULTOPTIONS()
             options = SolverOptions('AG');
+            % Finite LAL Composition options (lal_ag_run): the agent groups
+            % of 'grouped' (cell of cellstr, empty = one group per agent),
+            % the joint-state limit of each group, and the reachable-state
+            % limit of the exact CTMC tried by 'default' and 'ctmc'.
+            options.groups = {};
+            options.group_max_states = 256;
+            options.lal_ctmc_max_states = 1000;
+        end
+
+        function methods = listLALMethods()
+            % METHODS = LISTLALMETHODS()
+            % Methods available for a finite LAL Composition, in the order of
+            % the AG row of the method registry.
+            methods = {'default', 'inap', 'inaprc', 'ctmc', 'rcat', 'meanfield', 'grouped'};
         end
     end
 end

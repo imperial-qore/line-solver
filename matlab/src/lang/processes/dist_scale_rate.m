@@ -73,7 +73,7 @@ switch class(distrib)
     case 'PH'
         scaled = PH(distrib.getParam(1).paramValue, ...
             distrib.getParam(2).paramValue * factor);
-    case 'MAP'
+    case {'MAP', 'MMPP'} % an MMPP is a MAP; the scaled one is returned as a MAP
         scaled = MAP(distrib.getParam(1).paramValue * factor, ...
             distrib.getParam(2).paramValue * factor);
     case 'MMPP2'
@@ -105,6 +105,17 @@ switch class(distrib)
         % X/factor is lognormal with mu - log(factor) and the same sigma.
         scaled = Lognormal(distrib.getParam(1).paramValue - log(factor), ...
             distrib.getParam(2).paramValue);
+    case 'LogLogistic'
+        % Params are (1) the scale alpha and (2) the shape beta.
+        scaled = LogLogistic(distrib.getParam(2).paramValue, ...
+            distrib.getParam(1).paramValue / factor);
+    case 'MassAtOrigin'
+        % The atom at zero is fixed by time scaling; only the inner law moves.
+        scaled = MassAtOrigin(dist_scale_rate(distrib.getInner(), factor), ...
+            distrib.getP0());
+    case 'Defective'
+        scaled = Defective(dist_scale_rate(distrib.getInner(), factor), ...
+            distrib.getPInf());
     case 'NHPP'
         % A piecewise-constant intensity is time-scaled by lambda(t) ->
         % factor*lambda(factor*t), which is the schedule with its rates scaled
@@ -112,6 +123,20 @@ switch class(distrib)
         % what sn.rates carries for an NHPP, is then scaled by factor.
         scaled = NHPP(distrib.getBreakpoints() / factor, ...
             distrib.getRates() * factor, distrib.isCyclic());
+    case 'NNPP'
+        % Same time scaling lambda(t) -> factor*lambda(factor*t): the horizon
+        % shrinks by factor, a PWLINEAR schedule scales its knot rates up, an
+        % EPTMP one takes log(factor) into alpha_0, alpha_i*factor^i and
+        % omega_k*factor. The dispersion ratio is invariant to a time change.
+        if strcmp(distrib.getKind(), 'pwlinear')
+            scaled = NNPP.piecewiseLinear(distrib.times / factor, distrib.rates * factor, ...
+                distrib.getDispersion(), distrib.isCyclic(), distrib.getQ());
+        else
+            al = distrib.alpha .* factor .^ (0:numel(distrib.alpha)-1);
+            al(1) = al(1) + log(factor);
+            scaled = NNPP.eptmp(al, distrib.gamma, distrib.omega * factor, distrib.phi, ...
+                distrib.getHorizon() / factor, distrib.getDispersion(), distrib.isCyclic(), distrib.getQ());
+        end
     case 'Replayer'
         % A trace is scaled sample by sample. A file-backed Replayer is left
         % alone: rescaling it means writing a new trace file, which a
@@ -127,7 +152,8 @@ switch class(distrib)
     otherwise
         line_error(mfilename, sprintf(['Rate scaling is not defined for a %s ', ...
             'process. Supported: Exp, Erlang, HyperExp, Coxian, Cox2, APH, PH, ', ...
-            'MAP, MMPP2, Det, Uniform, Gamma, Pareto, Weibull, Lognormal, NHPP, ', ...
+            'MAP, MMPP2, Det, Uniform, Gamma, Pareto, Weibull, Lognormal, LogLogistic, ', ...
+            'MassAtOrigin, Defective, NHPP, NNPP, ', ...
             'Replayer, Immediate.'], class(distrib)));
 end
 end

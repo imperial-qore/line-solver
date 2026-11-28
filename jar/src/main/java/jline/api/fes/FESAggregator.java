@@ -24,6 +24,13 @@ import java.util.List;
 
 import jline.io.ErrorId;
 import jline.io.LineUnsupportedException;
+import jline.lang.nodes.Node;
+import jline.lang.processes.Distribution;
+import jline.solvers.NetworkSolver;
+import jline.solvers.SolverResult;
+
+import static jline.io.InputOutput.line_error;
+import static jline.io.InputOutput.mfilename;
 /**
  * Flow-Equivalent Server (FES) Aggregation (Internal Implementation).
  *
@@ -75,6 +82,18 @@ public final class FESAggregator {
                 cutoffs.set(0, k, sn.njobs.get(k));
             }
         }
+        if (cutoffs.getNumRows() != 1) {
+            cutoffs = cutoffs.transpose();
+        }
+        String solverName = options.getSolver() == null ? "mva" : options.getSolver().toLowerCase();
+        List<Matrix> measured = options.getThroughputTable();
+        boolean hasMeasured = measured != null && !measured.isEmpty();
+        if (!hasMeasured && !(solverName.equals("mva") || solverName.equals("ctmc")
+                || solverName.equals("ssa") || solverName.equals("jmt") || solverName.equals("ldes"))) {
+            line_error(ErrorId.input("Option"), mfilename(new Object() {}), String.format(
+                    "options.solver '%s' is not supported: use 'mva', 'ctmc', 'ssa', 'jmt' or 'ldes'.",
+                    solverName));
+        }
 
         Matrix rt = sn.rt;
 
@@ -114,7 +133,27 @@ public final class FESAggregator {
             }
         }
 
-        List<Matrix> throughputTable = computeThroughputs(isolatedModel, cutoffs, options, pexit);
+        // Three sources of the FES rates, in order of precedence: a measured
+        // table, a non-product-form solve of the isolated subnetwork, or the
+        // product-form recursion on its demands. Mirrors aggregateFES.m.
+        List<Matrix> Qtab = new ArrayList<Matrix>();
+        List<Matrix> Utab = new ArrayList<Matrix>();
+        List<Matrix> givenTable = null;
+        String fesSource;
+        if (hasMeasured) {
+            givenTable = fesMeasuredTable(measured, cutoffs, K);
+            fesSource = "measured";
+        } else if (solverName.equals("mva")) {
+            fesSource = "mva";
+        } else {
+            List<Matrix> Pk = new ArrayList<Matrix>();
+            Matrix visitsIso = isolatedRoutingAndVisits(stochCompSubset, subsetIndices.length, K, Pk);
+            givenTable = fesSolvedTables(model, subsetIndices, Pk, visitsIso, cutoffs, solverName,
+                    options, Qtab, Utab);
+            fesSource = solverName;
+        }
+        List<Matrix> throughputTable = computeThroughputs(isolatedModel, cutoffs, options, pexit,
+                givenTable, !"measured".equals(fesSource));
 
         Network fesModel = new Network(model.getName() + "_FES");
 
@@ -300,7 +339,7 @@ public final class FESAggregator {
         FESDeaggInfo deaggInfo = new FESDeaggInfo(
                 model, stationSubset, subsetIndices, complementIndices,
                 throughputTable, cutoffs, stochCompSubset, stochCompComplement,
-                isolatedModel, fesNodeIdx);
+                isolatedModel, fesNodeIdx, fesSource, Qtab, Utab);
 
         return new FESResult(fesModel, fesStation, deaggInfo);
     }
@@ -736,10 +775,17 @@ public final class FESAggregator {
         return scalingTable;
     }
 
-    private static List<Matrix> computeThroughputs(Network isolatedModel, Matrix cutoffs, FESOptions options, double[][] pexit) {
+    private static List<Matrix> computeThroughputs(Network isolatedModel, Matrix cutoffs, FESOptions options, double[][] pexit,
+                                                   List<Matrix> givenTable, boolean applyEscape) {
         IsolatedData d = isolatedData(isolatedModel);
         int K = d.L.getNumCols();
-        List<Matrix> throughputTable = fes_compute_throughputs(d.L, d.mi, d.isDelay, cutoffs, options.isVerbose());
+        List<Matrix> throughputTable = (givenTable != null) ? givenTable
+                : fes_compute_throughputs(d.L, d.mi, d.isDelay, cutoffs, options.isVerbose());
+        // a measured table is already an exit rate: scaling it again would
+        // count the escape twice
+        if (!applyEscape) {
+            return throughputTable;
+        }
 
         // Norton escape factors per class, as @ModelAdapter/aggregateFES.m:
         // escape(r) = sum_a V(a,r) * P_r(a -> complement), V(a,r) = L(a,r)*rates(a,r)
@@ -759,6 +805,409 @@ public final class FESAggregator {
             }
         }
         return throughputTable;
+    }
+
+    /**
+     * Per-class row-stochastic routing among the subset stations and their
+     * visit ratios, as fes_build_isolated.m returns them in Pk and visits: rows
+     * of the stochastic complement renormalized when they do not sum to one and
+     * turned into a self-loop when empty, and pi = pi*P_k solved directly as
+     * (I - P_k' + e*e'/M) pi' = e/M, normalized to sum one.
+     *
+     * @param PkOut receives one (M_sub x M_sub) matrix per class
+     * @return the (M_sub x K) visit ratios
+     */
+    static Matrix isolatedRoutingAndVisits(Matrix stochCompS, int M_sub, int K, List<Matrix> PkOut) {
+        double fineTol = jline.GlobalConstants.FineTol;
+        Matrix visits = new Matrix(M_sub, K);
+        for (int k = 0; k < K; k++) {
+            Matrix P = new Matrix(M_sub, M_sub);
+            for (int i = 0; i < M_sub; i++) {
+                int r = i * K + k;
+                for (int j = 0; j < M_sub; j++) {
+                    int c = j * K + k;
+                    if (r < stochCompS.getNumRows() && c < stochCompS.getNumCols()) {
+                        P.set(i, j, stochCompS.get(r, c));
+                    }
+                }
+            }
+            for (int i = 0; i < M_sub; i++) {
+                double rowSum = 0.0;
+                for (int j = 0; j < M_sub; j++) {
+                    rowSum += P.get(i, j);
+                }
+                if (rowSum > fineTol && Math.abs(rowSum - 1) > fineTol) {
+                    for (int j = 0; j < M_sub; j++) {
+                        P.set(i, j, P.get(i, j) / rowSum);
+                    }
+                } else if (rowSum < fineTol) {
+                    P.set(i, i, 1.0);
+                }
+            }
+            // A = I - P' + e*e'/M, b = e/M
+            double[][] A = new double[M_sub][M_sub + 1];
+            for (int i = 0; i < M_sub; i++) {
+                for (int j = 0; j < M_sub; j++) {
+                    A[i][j] = (i == j ? 1.0 : 0.0) - P.get(j, i) + 1.0 / M_sub;
+                }
+                A[i][M_sub] = 1.0 / M_sub;
+            }
+            double[] pi = solveDense(A, M_sub);
+            double sum = 0.0;
+            if (pi != null) {
+                for (int i = 0; i < M_sub; i++) {
+                    pi[i] = Math.max(pi[i], 0.0);
+                    sum += pi[i];
+                }
+            }
+            for (int i = 0; i < M_sub; i++) {
+                visits.set(i, k, (pi != null && sum > 0) ? pi[i] / sum : 1.0 / M_sub);
+            }
+            PkOut.add(P);
+        }
+        return visits;
+    }
+
+    /** Gaussian elimination with partial pivoting on the augmented A; null when singular. */
+    private static double[] solveDense(double[][] A, int n) {
+        for (int c = 0; c < n; c++) {
+            int piv = c;
+            for (int r = c + 1; r < n; r++) {
+                if (Math.abs(A[r][c]) > Math.abs(A[piv][c])) {
+                    piv = r;
+                }
+            }
+            if (Math.abs(A[piv][c]) < 1e-14) {
+                return null;
+            }
+            double[] tmp = A[c];
+            A[c] = A[piv];
+            A[piv] = tmp;
+            for (int r = c + 1; r < n; r++) {
+                double f = A[r][c] / A[c][c];
+                for (int j = c; j <= n; j++) {
+                    A[r][j] -= f * A[c][j];
+                }
+            }
+        }
+        double[] x = new double[n];
+        for (int r = n - 1; r >= 0; r--) {
+            double acc = A[r][n];
+            for (int j = r + 1; j < n; j++) {
+                acc -= A[r][j] * x[j];
+            }
+            x[r] = acc / A[r][r];
+        }
+        return x;
+    }
+
+    /** MATLAB's mat2str of a row vector: "6" for a scalar, "[2 3]" otherwise. */
+    private static String mat2str(Matrix v) {
+        int n = (int) v.getNumElements();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < n; i++) {
+            if (i > 0) {
+                sb.append(' ');
+            }
+            double x = v.get(i);
+            sb.append(x == Math.rint(x) && !Double.isInfinite(x) ? String.valueOf((long) x) : String.valueOf(x));
+        }
+        return n == 1 ? sb.toString() : "[" + sb + "]";
+    }
+
+    /**
+     * Validate a caller-supplied (measured) FES rate table. Lazowska et al.
+     * (1984, 8.3) allow the FESC rates to come from measurement, simulation or
+     * a special-purpose model as well as from a queueing solve; this is that
+     * entry point. A wrong-sized or non-finite table is refused rather than
+     * padded. Mirrors fes_measured_table in aggregateFES.m.
+     */
+    private static List<Matrix> fesMeasuredTable(List<Matrix> tab, Matrix cutoffs, int K) {
+        int tableSize = computeTableSize(cutoffs);
+        if (tab.size() != K) {
+            line_error(ErrorId.input("Option"), mfilename(new Object() {}), String.format(
+                    "options.throughputTable must be a cell array with one vector per class (%d).", K));
+        }
+        List<Matrix> out = new ArrayList<Matrix>();
+        for (int r = 0; r < K; r++) {
+            Matrix v = tab.get(r);
+            int n = v == null ? 0 : (int) v.getNumElements();
+            if (n != tableSize) {
+                line_error(ErrorId.input("Option"), mfilename(new Object() {}), String.format(
+                        "options.throughputTable{%d} has %d entries; the cutoffs %s need prod(cutoffs+1) = %d,"
+                                + " indexed by ljd_linearize.", r + 1, n, mat2str(cutoffs), tableSize));
+            }
+            Matrix row = new Matrix(1, tableSize);
+            for (int idx = 0; idx < tableSize; idx++) {
+                double x = v.get(idx);
+                if (Double.isNaN(x) || Double.isInfinite(x) || x < 0) {
+                    line_error(ErrorId.input("Option"), mfilename(new Object() {}), String.format(
+                            "options.throughputTable{%d} must hold finite non-negative throughputs.", r + 1));
+                }
+                row.set(0, idx, x);
+            }
+            // a class with no job in the subnetwork has no throughput there,
+            // whatever the measurement recorded
+            for (int idx = 0; idx < tableSize; idx++) {
+                Matrix nvec = Ljd.ljd_delinearize(idx, cutoffs);
+                if (nvec.get(r) == 0) {
+                    row.set(0, idx, 0.0);
+                }
+            }
+            out.add(row);
+        }
+        return out;
+    }
+
+    /**
+     * FES rates from a non-product-form solve of the subnetwork. The subset is
+     * rebuilt as a closed Network with its original stations (so a priority or
+     * a non-exponential FCFS station keeps the behaviour that breaks product
+     * form) and the stochastic-complement routing, and solved once per
+     * population state. The rate is reported per unit visit with the visits
+     * normalized at the first subset station, so it is interchangeable with the
+     * 'mva' table and the Norton escape factor applies to it unchanged.
+     * Mirrors fes_solved_tables in aggregateFES.m.
+     */
+    private static List<Matrix> fesSolvedTables(Network model, int[] subsetIndices, List<Matrix> Pk,
+                                                Matrix visits, Matrix cutoffs, String solverName,
+                                                FESOptions options, List<Matrix> Qtab, List<Matrix> Utab) {
+        int K = (int) cutoffs.getNumElements();
+        int M_sub = subsetIndices.length;
+        int tableSize = computeTableSize(cutoffs);
+        Matrix vnorm = visits.copy();
+        for (int k = 0; k < K; k++) {
+            if (visits.get(0, k) > 0) {
+                for (int i = 0; i < M_sub; i++) {
+                    vnorm.set(i, k, visits.get(i, k) / visits.get(0, k));
+                }
+            }
+        }
+        List<Matrix> scalingTable = new ArrayList<Matrix>();
+        for (int k = 0; k < K; k++) {
+            scalingTable.add(new Matrix(1, tableSize));
+        }
+        Object[] solverArgs = fesSolverArgs(options.getSolverOptions());
+        for (int idx = 0; idx < tableSize; idx++) {
+            Qtab.add(new Matrix(M_sub, K));
+            Utab.add(new Matrix(M_sub, K));
+            Matrix nvec = Ljd.ljd_delinearize(idx, cutoffs);
+            double total = 0;
+            for (int k = 0; k < K; k++) {
+                total += nvec.get(k);
+            }
+            if (total == 0) {
+                continue; // an empty subnetwork holds nothing and serves nothing
+            }
+            Network iso = fesIsolatedNetwork(model, subsetIndices, Pk, visits, nvec);
+            NetworkSolver solver;
+            if ("ctmc".equals(solverName)) {
+                solver = new jline.solvers.ctmc.SolverCTMC(iso, solverArgs);
+            } else if ("ssa".equals(solverName)) {
+                solver = new jline.solvers.ssa.SolverSSA(iso, solverArgs);
+            } else if ("jmt".equals(solverName)) {
+                solver = new jline.solvers.wrappers.jmt.SolverJMT(iso, solverArgs);
+            } else {
+                solver = new jline.solvers.ldes.SolverLDES(iso, solverArgs);
+            }
+            SolverResult res = solver.getAvg();
+            Matrix Q = finiteOrZero(res.QN, M_sub, K);
+            Matrix U = finiteOrZero(res.UN, M_sub, K);
+            Matrix T = finiteOrZero(res.TN, M_sub, K);
+            Qtab.set(idx, Q);
+            Utab.set(idx, U);
+            for (int k = 0; k < K; k++) {
+                double vs = 0.0;
+                double ts = 0.0;
+                for (int i = 0; i < M_sub; i++) {
+                    vs += vnorm.get(i, k);
+                    ts += T.get(i, k);
+                }
+                if (nvec.get(k) > 0 && vs > 0) {
+                    scalingTable.get(k).set(0, idx, ts / vs);
+                }
+            }
+            if (options.isVerbose()) {
+                StringBuilder sb = new StringBuilder();
+                for (int k = 0; k < K; k++) {
+                    sb.append(k > 0 ? " " : "").append(String.format("%.4g", scalingTable.get(k).get(0, idx)));
+                }
+                System.out.printf("FES %s solve at population %s: X = [%s]%n", solverName, mat2str(nvec), sb);
+            }
+        }
+        return scalingTable;
+    }
+
+    /** The subsystem solver's options, with verbose off unless the caller set it (one solve per state). */
+    private static Object[] fesSolverArgs(Object[] given) {
+        if (given == null || given.length == 0) {
+            return new Object[]{"verbose", false};
+        }
+        if (given.length == 1 && given[0] instanceof jline.solvers.SolverOptions) {
+            return given;
+        }
+        for (int i = 0; i + 1 < given.length; i += 2) {
+            if ("verbose".equals(given[i])) {
+                return given;
+            }
+        }
+        Object[] out = new Object[given.length + 2];
+        out[0] = "verbose";
+        out[1] = false;
+        System.arraycopy(given, 0, out, 2, given.length);
+        return out;
+    }
+
+    private static Matrix finiteOrZero(Matrix A, int M, int K) {
+        Matrix out = new Matrix(M, K);
+        if (A == null) {
+            return out;
+        }
+        for (int i = 0; i < M && i < A.getNumRows(); i++) {
+            for (int k = 0; k < K && k < A.getNumCols(); k++) {
+                double x = A.get(i, k);
+                out.set(i, k, (Double.isNaN(x) || Double.isInfinite(x)) ? 0.0 : x);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The subset as a closed Network holding population nvec. Every class is
+     * kept (a class with no job here has population zero), so class indices,
+     * and with them any class- or joint-dependent rate handle, carry over
+     * unchanged. A station feature that is not copied here is refused, not
+     * dropped. Mirrors fes_isolated_network in aggregateFES.m.
+     */
+    private static Network fesIsolatedNetwork(Network model, int[] subsetIndices, List<Matrix> Pk,
+                                              Matrix visits, Matrix nvec) {
+        List<Station> stations = model.getStations();
+        List<JobClass> classes = model.getClasses();
+        int K = classes.size();
+        int M_sub = subsetIndices.length;
+        Network iso = new Network(model.getName() + "_FESsub");
+        List<Station> nodes = new ArrayList<Station>();
+        for (int a = 0; a < M_sub; a++) {
+            Station st = stations.get(subsetIndices[a]);
+            fesCheckCopyable(st, classes);
+            if (st instanceof Delay) {
+                nodes.add(new Delay(iso, st.getName()));
+            } else if (st instanceof Queue) {
+                Queue q = new Queue(iso, st.getName(), ((Queue) st).getSchedStrategy());
+                if (!Utils.isInf((double) st.getNumberOfServers())) {
+                    q.setNumberOfServers(st.getNumberOfServers());
+                }
+                if (st.hasFiniteCap()) {
+                    q.setCapacity((int) st.getCap());
+                }
+                nodes.add(q);
+            } else {
+                line_error(ErrorId.unsupported("Node"), mfilename(new Object() {}),
+                        "Unsupported station type " + st.getClass().getSimpleName() + ".");
+            }
+        }
+        List<ClosedClass> isoClasses = new ArrayList<ClosedClass>();
+        for (int k = 0; k < K; k++) {
+            int ref = 0;
+            for (int i = 1; i < M_sub; i++) {
+                if (visits.get(i, k) > visits.get(ref, k)) {
+                    ref = i;
+                }
+            }
+            isoClasses.add(new ClosedClass(iso, classes.get(k).getName(), (int) Math.round(nvec.get(k)),
+                    nodes.get(ref), classes.get(k).getPriority()));
+        }
+        for (int a = 0; a < M_sub; a++) {
+            Queue st = (Queue) stations.get(subsetIndices[a]);
+            Queue node = (Queue) nodes.get(a);
+            for (int k = 0; k < K; k++) {
+                Distribution dist = st.getService(classes.get(k));
+                if (dist == null || dist instanceof Disabled) {
+                    node.setService(isoClasses.get(k), Disabled.getInstance());
+                } else if (st instanceof Delay) {
+                    node.setService(isoClasses.get(k), dist);
+                } else {
+                    double w = 1.0;
+                    double par = st.getSchedStrategyPar(classes.get(k));
+                    if (par > 0) {
+                        w = par;
+                    }
+                    node.setService(isoClasses.get(k), dist, w);
+                }
+            }
+            if (st.getLimitedLoadDependence() != null && !st.getLimitedLoadDependence().isEmpty()) {
+                node.setLimitedLoadDependence(st.getLimitedLoadDependence());
+            }
+            if (st.getLimitedClassDependence() != null) {
+                if (st.getLimitedClassDependencePeak() != null) {
+                    node.setLimitedClassDependence(st.getLimitedClassDependence(), st.getLimitedClassDependencePeak());
+                } else {
+                    node.setLimitedClassDependence(st.getLimitedClassDependence());
+                }
+            }
+            if (st.getLimitedJointDependence() != null) {
+                if (st.getLimitedJointDependencePeak() != null) {
+                    node.setLimitedJointDependence(st.getLimitedJointDependence(), st.getLimitedJointDependencePeak());
+                } else {
+                    node.setLimitedJointDependence(st.getLimitedJointDependence());
+                }
+            }
+        }
+        jline.lang.RoutingMatrix P = iso.initRoutingMatrix();
+        List<Node> isoNodes = iso.getNodes();
+        int nNodes = isoNodes.size();
+        for (int k = 0; k < K; k++) {
+            Matrix Pn = new Matrix(nNodes, nNodes);
+            for (int a = 0; a < M_sub; a++) {
+                int an = isoNodes.indexOf(nodes.get(a));
+                for (int b = 0; b < M_sub; b++) {
+                    int bn = isoNodes.indexOf(nodes.get(b));
+                    Pn.set(an, bn, Pk.get(k).get(a, b));
+                }
+            }
+            P.set(isoClasses.get(k), isoClasses.get(k), Pn);
+        }
+        iso.link(P);
+        return iso;
+    }
+
+    /** Refuse a station whose behaviour the isolated rebuild would not reproduce. */
+    private static void fesCheckCopyable(Station station, List<JobClass> classes) {
+        String bad = "";
+        if (station instanceof Queue) {
+            Queue st = (Queue) station;
+            if (st.getSchedStrategy() == SchedStrategy.POLLING) {
+                bad = "polling";
+            } else if (st.getServiceRateFunction() != null) {
+                bad = "a pass-and-swap service rate function";
+            } else if (st.isHeterogeneous()) {
+                bad = "heterogeneous servers";
+            } else if (st.hasServerParallelism()) {
+                bad = "server parallelism";
+            } else if (st.hasImmediateFeedback()) {
+                bad = "immediate feedback";
+            } else if (st.hasBreakdown()) {
+                bad = "breakdowns";
+            } else {
+                for (int k = 0; k < classes.size(); k++) {
+                    JobClass c = classes.get(k);
+                    if (st.hasPatience(c) || st.hasBalking(c) || st.hasRetrial(c)) {
+                        bad = "impatience, balking or retrial";
+                    } else if (st.getSetupTime(c) != null) {
+                        bad = "setup times";
+                    }
+                    if (!bad.isEmpty()) {
+                        break;
+                    }
+                }
+            }
+        }
+        if (!bad.isEmpty()) {
+            line_error(ErrorId.unsupported("Structure"), mfilename(new Object() {}), String.format(
+                    "Station %s has %s, which the isolated subnetwork rebuilt for options.solver does not"
+                            + " carry; aggregate it with a measured options.throughputTable instead.",
+                    station.getName(), bad));
+        }
     }
 
     private static int computeTableSize(Matrix cutoffs) {

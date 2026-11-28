@@ -85,6 +85,11 @@ public final class Solver_ssa_analyzer_parallel {
         final Matrix userClasscap = sn.classcap.copy();
 
         List<Future<?>> futures = new ArrayList<Future<?>>();
+        // The replicas run on pool threads, which do not see this thread's
+        // deadline stack: each arms the same absolute deadline, and a replica
+        // that stopped on it trips this thread's frame after the join.
+        final jline.util.LineTimeout.Deadline deadline = jline.util.LineTimeout.current();
+        final java.util.concurrent.atomic.AtomicBoolean anyTripped = new java.util.concurrent.atomic.AtomicBoolean(false);
         for (int t = 0; t < R; t++) {
             final int threadIndex = t;
             final SolverOptions repOptions = options.copy();
@@ -94,6 +99,15 @@ public final class Solver_ssa_analyzer_parallel {
             futures.add(solverSSA.threadPool.submit(new Runnable() {
                 @Override
                 public void run() {
+                    try (jline.util.LineTimeout.Scope wtmo = jline.util.LineTimeout.arm(deadline)) {
+                        runReplica();
+                        if (wtmo.tripped()) {
+                            anyTripped.set(true);
+                        }
+                    }
+                }
+
+                private void runReplica() {
                     // Solver_ssa draws from this thread's stream (Maths.rand), so seed it for this replica
                     RandomManager.getThreadRandom().setSeed(repOptions.seed);
                     EventCache repEventCache = new EventCache(true, repOptions.config.eventcache);
@@ -174,6 +188,9 @@ public final class Solver_ssa_analyzer_parallel {
                         }
                     }
 
+                    // True BAS (BUG-110): a held job counts at its destination
+                    Solver_ssa_analyzer_serial.applyBasHeld(sn, tranSysStateRep, QN, UN);
+
                     // servers held for a pending REPLY: in QLen and Util, not in RespT
                     Matrix QNheld = Solver_ssa_analyzer_serial.replyHeld(sn, tranSysStateRep);
                     Solver_ssa_analyzer_serial.addReplyHeld(QN, UN, QNheld, S);
@@ -242,6 +259,9 @@ public final class Solver_ssa_analyzer_parallel {
             throw new RuntimeException(e);
         } catch (ExecutionException e) {
             throw new RuntimeException(e.getCause());
+        }
+        if (anyTripped.get()) {
+            jline.util.LineTimeout.trip();
         }
 
         Matrix XN = averageMatrices(XNs.values(), R);

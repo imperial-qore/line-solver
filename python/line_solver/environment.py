@@ -20,6 +20,13 @@ import pandas as pd
 from line_solver.api.io.errors import LineUnsupportedError, error_id_of, make_line_error, LineUnsupportedValueError
 
 
+def _identity_reset(q):
+    """The default ('keep') queue-length reset. A single shared function, so that
+    SolverENV can tell an untouched reset from a user one by identity when it
+    decides whether method 'default' may resolve to the exact statevec coupling."""
+    return q
+
+
 def _snake_camel_getattr(self, name):
     """Fallback resolving documented snake_case names to the camelCase
     attributes/methods implemented on the class (e.g. prob_env -> probEnv,
@@ -372,6 +379,29 @@ def _interpolate_for_cdf_hold(t_vals, q_metric, u_tran_ir, t_tran_ir, hold, n_in
     return _resample_on(t_fine, t_vals, q_metric, u_tran_ir, t_tran_ir)
 
 
+def _sojourn_avg_weights(t, F):
+    """Trapezoid weights of the survival 1 - F(t) on the grid t.
+
+    finish() reports each stage by the TIME AVERAGE of its transient over the
+    sojourn, int_0^inf m(t) (1 - F(t)) dt / E[H] (renewal reward), and blends
+    those by probEnv, the fraction of time spent in each stage. The exit value
+    int m(t) dF(t) is what post() hands to the next stage, and it equals the time
+    average only when the holding time is exponential: on renv3, whose middle
+    stage holds for an Erlang(2), reporting the exit values put the Delay
+    throughput 1.3% below the Queue's in a closed cycle. Mirrors MATLAB
+    sojournAvgWeights_ in solver_env_meanfield_analyzer.m.
+    """
+    t = np.asarray(t, dtype=float).ravel()
+    S = 1.0 - np.asarray(F, dtype=float).ravel()
+    W = np.zeros(len(t))
+    if len(t) < 2:
+        return W
+    dt = np.diff(t)
+    W[:-1] += 0.5 * dt * S[:-1]
+    W[1:] += 0.5 * dt * S[1:]
+    return W
+
+
 def _hold_cdf(hold, t):
     """CDF of holdTime[e] on the instants t (Environment.hold_time_cdf)."""
     return Environment.hold_time_cdf(hold, t)
@@ -672,7 +702,7 @@ class Environment:
         """Initialize the environment transition matrix."""
         self.env = [[None for _ in range(E)] for _ in range(E)]
         self.proc = [[None for _ in range(E)] for _ in range(E)]
-        self.resetFun = [[lambda q: q for _ in range(E)] for _ in range(E)]
+        self.resetFun = [[_identity_reset for _ in range(E)] for _ in range(E)]
         # MATLAB resetEnvRatesFun / resetStateFun; None means the identity (read by 'statedep' and 'statevec')
         self.resetEnvRatesFun = [[None for _ in range(E)] for _ in range(E)]
         self.resetStateFun = [[None for _ in range(E)] for _ in range(E)]
@@ -782,8 +812,8 @@ class Environment:
             self._reset_rules[(from_stage, to_stage)] = reset_rule
             self.resetFun[from_stage][to_stage] = reset_rule
         else:
-            self._reset_rules[(from_stage, to_stage)] = lambda q: q
-            self.resetFun[from_stage][to_stage] = lambda q: q
+            self._reset_rules[(from_stage, to_stage)] = _identity_reset
+            self.resetFun[from_stage][to_stage] = _identity_reset
         self.resetEnvRatesFun[from_stage][to_stage] = reset_env_rates_fun
         self.resetStateFun[from_stage][to_stage] = reset_state_fun
 
@@ -1316,11 +1346,11 @@ class Environment:
             tuple: (reset_fun, reset_name)
         """
         if spec is None:
-            return (lambda q: q), 'keep'
+            return _identity_reset, 'keep'
         if isinstance(spec, str):
             name = spec.lower()
             if name == 'keep':
-                return (lambda q: q), 'keep'
+                return _identity_reset, 'keep'
             if name == 'clear':
                 return (lambda q: np.zeros_like(q)), 'clear'
             raise ValueError('Unknown reset policy "%s". Use "keep", "clear", or a callable q -> q.' % spec)
@@ -1754,7 +1784,8 @@ class SolverENV:
                 'config': None,
                 'timespan': None,
                 'lang': _os.environ.get('LINE_SOLVER_LANG', 'python'),
-                'arith': None
+                'arith': None,
+                'timeout': float('inf')
             }
 
         if isinstance(options, dict):
@@ -1767,7 +1798,8 @@ class SolverENV:
                 'config': options.get('config', None),
                 'timespan': options.get('timespan', None),
                 'lang': options.get('lang', _os.environ.get('LINE_SOLVER_LANG', 'python')),
-                'arith': options.get('arith', None)
+                'arith': options.get('arith', None),
+                'timeout': options.get('timeout', float('inf'))
             }
             return opts
 
@@ -1781,7 +1813,8 @@ class SolverENV:
             'config': getattr(options, 'config', None),
             'timespan': getattr(options, 'timespan', None),
             'lang': getattr(options, 'lang', _os.environ.get('LINE_SOLVER_LANG', 'python')),
-            'arith': getattr(options, 'arith', None)
+            'arith': getattr(options, 'arith', None),
+            'timeout': getattr(options, 'timeout', float('inf'))
         }
 
     def getNumberOfModels(self) -> int:
@@ -3476,6 +3509,10 @@ class SolverENV:
                         w[1:] = cdf_vals[1:] - cdf_vals[:-1]
 
                         if np.sum(w) > 0:
+                            # The REPORTED stage value is the time average over
+                            # the sojourn, not the exit value post() hands on;
+                            # see _sojourn_avg_weights.
+                            w = _sojourn_avg_weights(t_fine, cdf_vals)
                             QExit[e][i, r] = np.dot(q_fine, w) / np.sum(w)
                             if u_fine is not None:
                                 UExit[e][i, r] = np.dot(u_fine, w) / np.sum(w)
@@ -3886,7 +3923,67 @@ class SolverENV:
                                   'delayedhitprob': None, 'hitproblist': hitproblist})
         self._cache_records = cache_records
 
+    @property
+    def timed_out(self) -> bool:
+        """True when the last solve stopped early on options.timeout (interim result)."""
+        return bool(self.__dict__.get('_timed_out', False))
+
+    timedOut = timed_out
+
     def iterate(self):
+        """Run the main iteration loop under ONE wall-clock budget frame.
+
+        Every stage solve arms inside this frame and draws on what is left of
+        options.timeout; the fixed point stops between iterations once it is
+        spent, keeps the last iterate and reports it through ``timed_out``
+        (MATLAB EnsembleSolver/iterate.m).
+        """
+        from . import _timeutil
+        from .solvers.base import _timeout_mark_result
+        self._timed_out = False
+        with _timeutil.arm(_timeutil.budget_of(self.options)) as _tscope:
+            out = self._iterate_armed()
+        if _tscope.tripped:
+            self._timed_out = True
+            if isinstance(self.__dict__.get('result'), dict) and self.result:
+                _timeout_mark_result(self.result)
+        return out
+
+    def _default_resolves_to_statevec(self):
+        """True when method 'default' (or 'blend'/'blending') should run the exact
+        state-vector coupling instead of the mean-field one.
+
+        The mean-field coupling rounds each stage's entry marginal to an integer
+        state for a discrete stage solver, which loses mass at every switch. The
+        statevec coupling carries the exit distribution itself and solves each
+        sojourn in closed form, so for an all-CTMC ensemble it is exact. It is
+        chosen only when nothing the mean-field coupling alone honours is in use:
+        a stateDep/SMP/new method, compression, a semi-Markov or absorbing stage,
+        a non-Network stage, a non-CTMC stage solver, or a queue-length resetFun
+        other than the identity. Mirrors MATLAB SolverENV.defaultResolvesToStatevec_.
+        """
+        method = str(self.options.get('method', 'default')).lower()
+        if method not in ('default', 'blend', 'blending'):
+            return False
+        if self.stateDepMethod or self.SMPMethod or self.newMethod or self.compression:
+            return False
+        env = self.env_model
+        E = len(self.ensemble)
+        for e in range(E):
+            if type(self.ensemble[e]).__name__ != 'Network':
+                return False
+            if type(self._solvers[e]).__name__ != 'SolverCTMC':
+                return False
+            if env.is_semi_markov_stage(e) or env.is_absorbing_stage(e):
+                return False
+        reset = getattr(env, 'resetFun', None) or []
+        for row in reset:
+            for f in row:
+                if f is not None and f is not _identity_reset:
+                    return False
+        return True
+
+    def _iterate_armed(self):
         """Run the main iteration loop.
 
         Mirrors JAR SolverENV.blending():
@@ -3895,6 +3992,7 @@ class SolverENV:
         - If max_iter hit without convergence: average last 10% of iterations
         - finish() for CDF-weighted aggregation
         """
+        from . import _timeutil
 
         method = str(self.options.get('method', 'default')).lower()
         if method in ('avg', 'dec'):
@@ -3913,12 +4011,11 @@ class SolverENV:
 
         # State-vector analyzer: carries the full per-stage distribution across
         # environment switches (mirrors MATLAB/JAR options.method='statevec').
-        # 'blend' is a spelling of 'default' SINCE 2026-09-13 and named the
-        # state-vector coupling before that, so it must NOT be matched here:
-        # falling through to the mean-field analyzer is what it now means,
-        # deliberately, where it used to be the defect. Only 'statevec' selects
-        # the state-vector analyzer, in all four codebases.
-        if str(self.options.get('method', 'default')).lower() == 'statevec':
+        # 'default' (and its spellings 'blend'/'blending') resolve to it when the
+        # coupling is exact and the mean-field one would only approximate it:
+        # see _default_resolves_to_statevec. Otherwise they stay mean-field.
+        if (str(self.options.get('method', 'default')).lower() == 'statevec'
+                or self._default_resolves_to_statevec()):
             # see _kb/06-solver-catalog.md (ENV: Python environment.py additional notes) for rationale
             for e in range(len(self.ensemble)):
                 if type(self.ensemble[e]).__name__ == 'LayeredNetwork':
@@ -3958,6 +4055,8 @@ class SolverENV:
                     error_id='LINE:unsupported:Analysis')
 
         while not self.converged(it) and it < iter_max:
+            if it > 0 and _timeutil.exceeded():
+                break  # wall-clock budget: keep the last iterate
             it += 1
             if verbose:
                 print(f"ENV solver iteration {it}")
@@ -3973,7 +4072,14 @@ class SolverENV:
 
         # Exiting on iter_max is a NON-convergence and is reported as one, as in
         # MATLAB's EnsembleSolver.iterate; the returned solution is the last iterate.
-        if not self.converged(it):
+        # A stage solve that hit the budget mid-iteration tripped the frame too.
+        if _timeutil.tripped():
+            from .api.io.logging import line_warning
+            line_warning('SolverENV',
+                         'The SolverENV ensemble fixed point stopped at iteration %d on the wall-clock '
+                         'time budget (options.timeout=%gs); the returned solution is the last iterate.'
+                         % (it, _timeutil.budget_of(self.options)))
+        elif not self.converged(it):
             from .api.io.logging import line_warning
             line_warning('SolverENV',
                          'The SolverENV ensemble fixed point did not converge in options.iter_max=%d '
@@ -4662,8 +4768,9 @@ class SolverENV:
             'method': 'default',
             'iter_max': 100,
             'iter_tol': 1e-4,
-            'verbose': VerboseLevel.STD  # STD like every other solver; pass
+            'verbose': VerboseLevel.STD,  # STD like every other solver; pass
             # VerboseLevel.SILENT for a quiet run (see api/io/console.py)
+            'timeout': float('inf')  # wall-clock budget (s) for the whole solve; inf = none
         })
 
     @staticmethod

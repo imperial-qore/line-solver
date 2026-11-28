@@ -117,7 +117,8 @@ CN(closedClasses) = CNc;
 for ist = 1:M
     for ridx=1:length(closedClasses)
         r = closedClasses(ridx);
-        UN(ist,r) = XN(r)*L(ist,r);
+        % per-server utilization U = X*D/c, as in pfqn_linearizerms
+        UN(ist,r) = XN(r)*L(ist,r)/nservers(ist);
     end
 end
 for ist = 1:M

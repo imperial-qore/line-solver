@@ -63,6 +63,7 @@ QsysResult<T> qsys_gigk_approx_cosmetatos(const T& lambda, const T& mu, const T&
     const T ca2 = num_pow_int(ca, 2);
     const T cs2 = num_pow_int(cs, 2);
     const T rho = lambda / (kT * mu);
+    if (detail::saturated(rho, "qsys_gigk_approx_cosmetatos")) return {detail::num_inf<T>(), one};
 
     const T Wq_mmk = qsys_mmk(lambda, mu, k).W - one / mu;
 

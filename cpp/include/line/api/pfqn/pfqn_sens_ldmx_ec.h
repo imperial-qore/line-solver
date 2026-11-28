@@ -52,6 +52,9 @@ struct SensLdmxEcResult {
     Matrix<T> dEC;      ///< (M x Nt) dEC(i,n)/dLo(i)
     Matrix<T> dE;       ///< (M x Nt+1) dE(i,n)/dLo(i)
     Matrix<T> dEprime;  ///< (M x Nt+1) dEprime(i,n)/dLo(i)
+    Matrix<T> d2EC;      ///< (M x Nt) d2EC(i,n)/dLo(i)^2, for pfqn_sens_momldmx
+    Matrix<T> d2E;       ///< (M x Nt+1) d2E(i,n)/dLo(i)^2
+    Matrix<T> d2Eprime;  ///< (M x Nt+1) d2Eprime(i,n)/dLo(i)^2
 };
 
 /**
@@ -108,6 +111,10 @@ SensLdmxEcResult<T> pfqn_sens_ldmx_ec(const std::vector<T>& lambda, const Matrix
     res.dEC = Matrix<T>(M, Nt, zero);
     res.dE = Matrix<T>(M, Nt + 1, zero);
     res.dEprime = Matrix<T>(M, Nt + 1, zero);
+    res.d2EC = Matrix<T>(M, Nt, zero);
+    res.d2E = Matrix<T>(M, Nt + 1, zero);
+    res.d2Eprime = Matrix<T>(M, Nt + 1, zero);
+    const T two = num_traits<T>::from_int(2);
 
     for (std::size_t i = 0; i < M; ++i) {
         const std::size_t bi = b[i];
@@ -125,6 +132,10 @@ SensLdmxEcResult<T> pfqn_sens_ldmx_ec(const std::vector<T>& lambda, const Matrix
         Matrix<T> F2(Nt + 1, nhead + 1, zero), dF2(Nt + 1, nhead + 1, zero);
         Matrix<T> F3(Nt + 1, nhead + 1, zero), dF3(Nt + 1, nhead + 1, zero);
         Matrix<T> F2p(Nt + 1, nhead + 1, zero), dF2p(Nt + 1, nhead + 1, zero);
+        std::vector<T> d2E1(Nt + 1, zero), d2E2(Nt + 1, zero), d2E3(Nt + 1, zero),
+            d2E2p(Nt + 1, zero);
+        Matrix<T> d2F2(Nt + 1, nhead + 1, zero), d2F3(Nt + 1, nhead + 1, zero),
+            d2F2p(Nt + 1, nhead + 1, zero);
 
         for (std::size_t n = 0; n <= Nt; ++n) {
             if (n >= bi) {
@@ -132,22 +143,30 @@ SensLdmxEcResult<T> pfqn_sens_ldmx_ec(const std::vector<T>& lambda, const Matrix
                 res.E(i, n) = one / num_pow_int(den, static_cast<unsigned>(n + 1));
                 res.dE(i, n) = num_traits<T>::from_int(static_cast<long>(n + 1)) * Cb /
                                num_pow_int(den, static_cast<unsigned>(n + 2));
+                res.d2E(i, n) = num_traits<T>::from_int(static_cast<long>((n + 1) * (n + 2))) *
+                                Cb * Cb / num_pow_int(den, static_cast<unsigned>(n + 3));
                 res.Eprime(i, n) = Cb * res.E(i, n);
                 res.dEprime(i, n) = Cb * res.dE(i, n);
+                res.d2Eprime(i, n) = Cb * res.d2E(i, n);
                 continue;
             }
             // ---- E1, eq. (25)-(26) -----------------------------------------
             if (n == 0) {
                 E1[0] = one / den;
                 dE1[0] = Cb / (den * den);
+                d2E1[0] = two * Cb * Cb / (den * den * den);
                 for (std::size_t j = 1; j + 1 <= bi; ++j) {
                     E1[0] *= Cq(i, j) / Cb;
                     dE1[0] *= Cq(i, j) / Cb;
+                    d2E1[0] *= Cq(i, j) / Cb;
                 }
             } else {
                 const T fac = Cb / Cq(i, n);
                 E1[n] = one / den * fac * E1[n - 1];
                 dE1[n] = Cb / (den * den) * fac * E1[n - 1] + one / den * fac * dE1[n - 1];
+                // Leibniz rule with g = 1/den, g' = Cb/den^2, g'' = 2 Cb^2/den^3
+                d2E1[n] = fac * (two * Cb * Cb / (den * den * den) * E1[n - 1] +
+                                 two * Cb / (den * den) * dE1[n - 1] + one / den * d2E1[n - 1]);
             }
 
             // ---- F2, eq. (27)-(28) ------------------------------------------
@@ -160,13 +179,16 @@ SensLdmxEcResult<T> pfqn_sens_ldmx_ec(const std::vector<T>& lambda, const Matrix
                                    num_traits<T>::from_int(static_cast<long>(n0)) * Cq(i, n + n0);
                     F2(n, n0) = coef * res.Lo[i] * F2(n, n0 - 1);
                     dF2(n, n0) = coef * (F2(n, n0 - 1) + res.Lo[i] * dF2(n, n0 - 1));
+                    d2F2(n, n0) = coef * (two * dF2(n, n0 - 1) + res.Lo[i] * d2F2(n, n0 - 1));
                 }
             }
             E2[n] = zero;
             dE2[n] = zero;
+            d2E2[n] = zero;
             for (std::size_t n0 = 0; n0 < nhead; ++n0) {  // n0 = 0 .. bi-2
                 E2[n] += F2(n, n0);
                 dE2[n] += dF2(n, n0);
+                d2E2[n] += d2F2(n, n0);
             }
 
             // ---- F3, eq. (29)-(30) ------------------------------------------
@@ -179,18 +201,22 @@ SensLdmxEcResult<T> pfqn_sens_ldmx_ec(const std::vector<T>& lambda, const Matrix
                     const T fac = Cb / Cq(i, n);
                     F3(n, 0) = fac * F3(n - 1, 0);
                     dF3(n, 0) = fac * dF3(n - 1, 0);
+                    d2F3(n, 0) = fac * d2F3(n - 1, 0);
                 } else {
                     const T coef = num_traits<T>::from_int(static_cast<long>(n + n0)) /
                                    num_traits<T>::from_int(static_cast<long>(n0)) * Cb;
                     F3(n, n0) = coef * res.Lo[i] * F3(n, n0 - 1);
                     dF3(n, n0) = coef * (F3(n, n0 - 1) + res.Lo[i] * dF3(n, n0 - 1));
+                    d2F3(n, n0) = coef * (two * dF3(n, n0 - 1) + res.Lo[i] * d2F3(n, n0 - 1));
                 }
             }
             E3[n] = zero;
             dE3[n] = zero;
+            d2E3[n] = zero;
             for (std::size_t n0 = 0; n0 < nhead; ++n0) {
                 E3[n] += F3(n, n0);
                 dE3[n] += dF3(n, n0);
+                d2E3[n] += d2F3(n, n0);
             }
 
             // ---- F2prime -----------------------------------------------------
@@ -204,24 +230,30 @@ SensLdmxEcResult<T> pfqn_sens_ldmx_ec(const std::vector<T>& lambda, const Matrix
                                    Cq(i, n + n0 + 1);
                     F2p(n, n0) = coef * res.Lo[i] * F2p(n, n0 - 1);
                     dF2p(n, n0) = coef * (F2p(n, n0 - 1) + res.Lo[i] * dF2p(n, n0 - 1));
+                    d2F2p(n, n0) = coef * (two * dF2p(n, n0 - 1) + res.Lo[i] * d2F2p(n, n0 - 1));
                 }
             }
             E2p[n] = zero;
             dE2p[n] = zero;
+            d2E2p[n] = zero;
             for (std::size_t n0 = 0; n0 < nhead; ++n0) {
                 E2p[n] += F2p(n, n0);
                 dE2p[n] += dF2p(n, n0);
+                d2E2p[n] += d2F2p(n, n0);
             }
 
             // ---- E = E1 + E2 - E3, eq. (23)-(24) ------------------------------
             res.E(i, n) = E1[n] + E2[n] - E3[n];
             res.dE(i, n) = dE1[n] + dE2[n] - dE3[n];
+            res.d2E(i, n) = d2E1[n] + d2E2[n] - d2E3[n];
             if (n + 1 < bi) {
                 res.Eprime(i, n) = Cb * E1[n] + E2p[n] - Cb * E3[n];
                 res.dEprime(i, n) = Cb * dE1[n] + dE2p[n] - Cb * dE3[n];
+                res.d2Eprime(i, n) = Cb * d2E1[n] + d2E2p[n] - Cb * d2E3[n];
             } else {
                 res.Eprime(i, n) = Cb * res.E(i, n);
                 res.dEprime(i, n) = Cb * res.dE(i, n);
+                res.d2Eprime(i, n) = Cb * res.d2E(i, n);
             }
         }
 
@@ -232,6 +264,12 @@ SensLdmxEcResult<T> pfqn_sens_ldmx_ec(const std::vector<T>& lambda, const Matrix
             res.dEC(i, n - 1) = Cq(i, n) *
                                 (res.dE(i, n) * res.E(i, n - 1) - res.E(i, n) * res.dE(i, n - 1)) /
                                 (res.E(i, n - 1) * res.E(i, n - 1));
+            // q = u/v: q'' = (u'' - 2 q' v' - q v'')/v
+            const T v = res.E(i, n - 1);
+            const T q = res.E(i, n) / v;
+            const T dq = (res.dE(i, n) - q * res.dE(i, n - 1)) / v;
+            const T d2q = (res.d2E(i, n) - two * dq * res.dE(i, n - 1) - q * res.d2E(i, n - 1)) / v;
+            res.d2EC(i, n - 1) = Cq(i, n) * d2q;
         }
     }
 

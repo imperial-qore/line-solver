@@ -53,7 +53,8 @@ public final class FJ_charmax_ext {
                 throw new IllegalArgumentException(
                         "The geometric parameter must lie in (0,1). Got p=" + p + ".");
             }
-            int mK = (int) Math.max(0, Math.ceil(-Math.log(K) / Math.log(p) - 1e-12));
+            // Smallest integer m with P(X > m) = p^(m+1) <= 1/K
+            int mK = (int) Math.max(0, Math.ceil(-Math.log(K) / Math.log(p) - 1e-12) - 1);
             double MK = mK + K * Math.pow(p, mK + 1) / (1 - p);
             // Exact maximum by inclusion-exclusion on the geometric tail
             double exact = 0;

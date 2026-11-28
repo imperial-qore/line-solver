@@ -56,8 +56,12 @@ public class MethodType {
                 "gld", "clw", "gleint", "mmint2", "lcfsqn.ca", "rgf", "dnc", "ger",
                 "divdiff",
                 "nintmva", "nc.oi.exact", "sdr", "sdr.mva");
-        reg(EXACT_DET, "mm1", "mmk", "mxm1", "mm1k", "mg1", "gm1", "mapm1ps", "pas");
-        reg(EXACT_DET, "mg1.prio", "mg1.fb", "mg1.srpt", "mg1.psjf", "mg1.setf", "mg1.lrpt",
+        reg(EXACT_DET, "mm1", "mmk", "mxm1", "mxg1", "mm1k", "mg1", "gm1", "mapm1ps", "pas");
+        reg(EXACT_DET, "gimc", "mg1kk", "ddckk", "mmckk", "mg1.prio.pr", "mmc.prio", "mg1.sjf");
+        // the isolated order-independent loss queue: the OI law renormalized over a
+        // finite admissible set (Qsys_oi_loss), summed exactly
+        reg(EXACT_DET, "oi.loss");
+        reg(EXACT_DET, "mg1.prio", "mg1.breakdown", "mg1.fb", "mg1.srpt", "mg1.psjf", "mg1.setf", "mg1.lrpt",
                 "mm1.dps");
         // mixed open/closed limited load dependence: the Bruell-Balbo-Afshari
         // effective-capacity MVA evaluates the product form itself, no expansion
@@ -65,6 +69,8 @@ public class MethodType {
         // state-space enumeration: every CTMC path but the perfect samplers
         reg(EXACT_DET, "ctmc", "sync", "flat", "fd", "uniformization");
         reg(EXACT_DET, "exact.mapmap1");
+        reg(EXACT_DET, "ispn");
+        reg(EXACT_DET, "censor"); // exact on SolverCTMC's (truncated) chain
         reg(EXACT_DET, "jmva", "jmva.mva", "jmva.recal", "jmva.comom");
         reg(EXACT_DET, "lossn.exact");
         // MDD-rec: the normalising constant of a product form, summed EXACTLY
@@ -85,16 +91,19 @@ public class MethodType {
                 "sqni", "sum", "esum", "cl", "chandy-lakshmi", "shadow", "seidmann",
                 "linearizerms", "conway", "rolia", "zhou", "suri", "reiser.ms", "chow",
                 "lcp", "pamb", "pami", "pamt", "clust",
-                "marie", "sqd", "mvablo", "mapqn", "interp", "highvar", "balanced", "tay", "scat");
+                "marie", "sqd", "mvablo", "debemva", "mapqn", "oqnrc", "interp", "highvar", "balanced", "tay", "scat");
         // open-network decomposition and general-service closed forms
         reg(APPROX_DET, "qna", "rqna", "gig1", "gigk", "klb", "kraemer", "mg1k",
                 "mm1k.approx");
         // asymptotic expansions, entropy and fixed-point methods
         // nrl/nrp (Laplace), nre (Edgeworth) and the RD heuristic approximate the integral
         reg(APPROX_DET, "rd", "nrp", "nrl", "nre", "le", "ble", "aghq", "cub", "kt", "bkt", "lekt", "nc.pana", "panald", "mem", "mem.blocking",
-                "gm", "erlangfp", "propfair", "fpi", "spm", "ttl");
+                "gm", "erlangfp", "nc.asy", "lossn.asy", "propfair", "fpi", "spm", "ttl");
         // balanced fairness aggregation is not closed under composition
         reg(APPROX_DET, "oi", "balancedfairness", "stationtime");
+        // an open OI rate that never saturates: the saturation recursion on a rate
+        // frozen at a doubling cutoff, stopped at a relative tolerance
+        reg(APPROX_DET, "oi.trunc");
         // mean-field, diffusion and ODE methods
         reg(APPROX_DET, "fld", "fluid", "matrix", "closing", "statedep", "softmin", "pnorm",
                 "mfq", "rmf", "tbi", "kp");
@@ -117,13 +126,15 @@ public class MethodType {
         // formal one-sided bounds; "cub.upper", "qrf.mem" and "qrf.bas.mem" are spelt
         // out because their tails "cub" and "mem" are NC method names
         reg(BOUND_DET, "ba", "aba", "bjb", "mbjb", "gb", "pb", "sb", "mw", "pbh", "bjbh",
-                "cbh", "ssd", "sib", "scb", "ldac", "qr", "lr", "qrf", "harel",
+                "cbh", "ssd", "sib", "scb", "ldac", "kriz", "ibjb", "ldsy", "qr", "lr", "qrf", "harel",
                 "cub.upper", "qrf.mem", "qrf.bas.mem", "auto.upper", "auto.lower", "looping", "bpt", "bgt",
                 "spnlp1", "spnlp2");
 
         // discrete-event simulation
         reg(APPROX_RND, "ssa", "ldes", "serial", "para", "pana", "parallel", "nrm", "jsim",
                 "jmt", "lqsim", "sim", "uq");
+        // fixed-increment time-stepped simulation (SSA "tstep", WanSH23): biased in h
+        reg(APPROX_RND, "tstep");
         // Monte Carlo and sampling-based normalizing constants
         reg(APPROX_RND, "mci", "imci", "amci", "lhsmci", "ls", "is", "sampling", "lossn.mci");
         // Markov chain Monte Carlo on the regularized network (Chen-O'Cinneide)

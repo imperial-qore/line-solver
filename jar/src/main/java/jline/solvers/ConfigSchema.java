@@ -57,6 +57,8 @@ public final class ConfigSchema {
         add(keys, new Key("bgaggr", "config", "config", "config", "", null, new String[]{}, false, new String[]{"MAM"}, new String[]{}));
         add(keys, new Key("bgenv", "config", "", "", "", "lump", new String[]{}, false, new String[]{"MAM"}, new String[]{"lump", "full"}));
         add(keys, new Key("bgstates_max", "config", "config", "config", "", null, new String[]{}, false, new String[]{"MAM"}, new String[]{}));
+        add(keys, new Key("censor_level", "config", "config", "config", "--censor-level", null, new String[]{}, false, new String[]{"MAM"}, new String[]{}));
+        add(keys, new Key("censor_states_max", "config", "config", "config", "", null, new String[]{}, false, new String[]{"MAM"}, new String[]{}));
         add(keys, new Key("chain_aggregation", "config", "config", "config", "", Boolean.FALSE, new String[]{}, false, new String[]{"CTMC"}, new String[]{}));
         add(keys, new Key("cimethod", "config", "option:LDESOptions.cimethod", "option:cimethod", "--ldes-cimethod", "obm", new String[]{}, false, new String[]{"LDES"}, new String[]{"obm", "bm", "spectral", "none"}));
         add(keys, new Key("ciminbatch", "config", "option:LDESOptions.ciminbatch", "option:ciminbatch", "", Integer.valueOf(10), new String[]{}, false, new String[]{"LDES"}, new String[]{}));
@@ -88,6 +90,7 @@ public final class ConfigSchema {
         add(keys, new Key("fau_delta", "config", "config", "config", "--fau-delta", null, new String[]{}, false, new String[]{"CTMC"}, new String[]{}));
         add(keys, new Key("fau_epsilon", "config", "config", "config", "--fau-epsilon", Double.valueOf(1e-06), new String[]{}, false, new String[]{"CTMC"}, new String[]{}));
         add(keys, new Key("fau_ngrid", "config", "config", "", "", Integer.valueOf(100), new String[]{}, false, new String[]{"CTMC"}, new String[]{}));
+        add(keys, new Key("fes_solver", "config", "config", "config", "", "mva", new String[]{}, false, new String[]{"CTMC"}, new String[]{"mva", "ctmc", "ssa", "jmt", "ldes"}));
         add(keys, new Key("fes_stations", "config", "config", "config", "", null, new String[]{}, false, new String[]{"CTMC"}, new String[]{}));
         add(keys, new Key("fj_accuracy", "config", "", "", "--fj-accuracy", Integer.valueOf(100), new String[]{}, false, new String[]{"MAM"}, new String[]{}));
         add(keys, new Key("fj_sync_q_len", "config", "config", "config", "", Integer.valueOf(2), new String[]{}, false, new String[]{"MAM"}, new String[]{}));
@@ -98,7 +101,7 @@ public final class ConfigSchema {
         add(keys, new Key("fluid_warmstart", "config", "", "", "", Boolean.TRUE, new String[]{}, false, new String[]{"LN"}, new String[]{}));
         add(keys, new Key("fork_join", "config", "config", "option:fork_join", "--fork-join", "default", new String[]{}, false, new String[]{"*"}, new String[]{"default", "mmt", "fjt", "ht", "heidelberger-trivedi"}));
         add(keys, new Key("gd_max_entries", "config", "", "", "", null, new String[]{}, false, new String[]{"CTMC"}, new String[]{}));
-        add(keys, new Key("gmres_restart", "", "config", "", "", Integer.valueOf(0), new String[]{}, false, new String[]{"CTMC"}, new String[]{}));
+        add(keys, new Key("gmres_restart", "config", "config", "", "", Integer.valueOf(0), new String[]{}, false, new String[]{"CTMC"}, new String[]{}));
         add(keys, new Key("hide_immediate", "config", "config", "config,option:hide_immediate", "", Boolean.TRUE, new String[]{}, false, new String[]{"*"}, new String[]{}));
         add(keys, new Key("highvar", "config", "config", "config", "", "default", new String[]{}, false, new String[]{"*"}, new String[]{"default", "none", "hvmva", "interp"}));
         add(keys, new Key("immediate_tol", "config", "config", "config", "", null, new String[]{}, false, new String[]{"FLD"}, new String[]{}));
@@ -111,9 +114,12 @@ public final class ConfigSchema {
         add(keys, new Key("interlock_method", "config", "config", "config", "--interlock-method", "ilrate", new String[]{}, false, new String[]{"LN"}, new String[]{"ilrate", "refpath", "none"}));
         add(keys, new Key("interlock_refpath_scope", "config", "config", "config", "--interlock-refpath-scope", "merging", new String[]{}, false, new String[]{"LN"}, new String[]{"merging", "all"}));
         add(keys, new Key("interlocking", "config", "config", "config", "--no-interlocking", Boolean.TRUE, new String[]{}, false, new String[]{"LN"}, new String[]{}));
+        add(keys, new Key("ispn_maxlevel", "config", "config", "config", "--ispn-maxlevel", Integer.valueOf(200), new String[]{}, false, new String[]{"MAM"}, new String[]{}));
+        add(keys, new Key("ispn_place", "config", "config", "config", "--ispn-place", null, new String[]{}, false, new String[]{"MAM"}, new String[]{}));
         add(keys, new Key("kp_init_sol", "config", "config", "config", "", null, new String[]{}, false, new String[]{"FLD"}, new String[]{}));
         add(keys, new Key("layer_init", "config", "config", "config", "", "none", new String[]{}, false, new String[]{"LN"}, new String[]{"none", "bound", "boxbound", "mw"}));
         add(keys, new Key("layering", "config", "config", "config", "--method", "srvn", new String[]{}, false, new String[]{"LN"}, new String[]{"srvn", "flat", "squashed"}));
+        add(keys, new Key("linsolver", "config", "", "", "", "", new String[]{}, false, new String[]{"CTMC"}, new String[]{"", "gmres", "bicgstab", "power", "jacobi", "gaussseidel", "sor", "gth", "direct"}));
         add(keys, new Key("lld", "config", "config", "config", "--lld", null, new String[]{}, false, new String[]{"LN"}, new String[]{}));
         add(keys, new Key("ln_transient", "config", "config", "config", "--ln-transient", "coupled", new String[]{}, false, new String[]{"LN"}, new String[]{"coupled", "decoupled"}));
         add(keys, new Key("ln_transient_channels", "config", "config", "config", "--ln-transient-channels", null, new String[]{}, false, new String[]{"LN"}, new String[]{}));
@@ -172,7 +178,7 @@ public final class ConfigSchema {
         add(keys, new Key("relax_history", "config", "config", "config", "", Integer.valueOf(5), new String[]{}, false, new String[]{"LN"}, new String[]{}));
         add(keys, new Key("relax_min", "config", "config", "config", "", Double.valueOf(0.1), new String[]{}, false, new String[]{"LN"}, new String[]{}));
         add(keys, new Key("remote", "config", "config", "option:remote", "--remote", Boolean.FALSE, new String[]{}, false, new String[]{"JMT", "LQNS"}, new String[]{}));
-        add(keys, new Key("remote_url", "config", "config", "option:remote_url", "--remote-url", "http://localhost:8080", new String[]{}, false, new String[]{"JMT", "LQNS"}, new String[]{}));
+        add(keys, new Key("remote_url", "config", "config", "option:remote_url", "--remote-url", "http://localhost:29202", new String[]{}, false, new String[]{"JMT", "LQNS"}, new String[]{}));
         add(keys, new Key("replications", "config", "option:LDESOptions.replications,config", "config,option:replications", "--jmt-replications", Integer.valueOf(1), new String[]{}, false, new String[]{"JMT", "LDES"}, new String[]{}));
         add(keys, new Key("rqna_alpha", "config", "config", "config", "", null, new String[]{}, false, new String[]{"MVA"}, new String[]{}));
         add(keys, new Key("rqna_beta", "config", "config", "config", "", null, new String[]{}, false, new String[]{"MVA"}, new String[]{}));
@@ -208,7 +214,7 @@ public final class ConfigSchema {
         add(keys, new Key("tbi_iteration", "config", "", "", "", null, new String[]{}, false, new String[]{"FLD"}, new String[]{}));
         add(keys, new Key("tbi_parallel", "config", "", "", "", Boolean.FALSE, new String[]{}, false, new String[]{"FLD"}, new String[]{}));
         add(keys, new Key("tbi_tol", "config", "config", "config", "", null, new String[]{}, false, new String[]{"FLD"}, new String[]{}));
-        add(keys, new Key("timescale", "config", "config", "config", "--timescale", "auto", new String[]{}, false, new String[]{"*"}, new String[]{"auto", "discrete", "continuous"}));
+        add(keys, new Key("timescale", "config", "config", "config", "--timescale", "auto", new String[]{}, false, new String[]{"NC", "MAM", "LDES"}, new String[]{"auto", "discrete", "continuous"}));
         add(keys, new Key("tranfilter", "config", "option:LDESOptions.tranfilter", "option:tranfilter", "--ldes-tranfilter", "mser5", new String[]{}, false, new String[]{"LDES"}, new String[]{"mser5", "fixed", "none"}));
         add(keys, new Key("tranobs", "config", "option:LDESOptions.tranobs", "option:tranobs", "", null, new String[]{}, false, new String[]{"LDES"}, new String[]{}));
         add(keys, new Key("transform", "config", "config", "config", "", "none", new String[]{}, false, new String[]{"*"}, new String[]{}));

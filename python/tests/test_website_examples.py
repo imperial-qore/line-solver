@@ -35,86 +35,88 @@ def find_json_file():
     raise FileNotFoundError("Cannot find website_examples.json")
 
 
-def extract_numbers(text):
-    """Extract all numerical values from text."""
-    numbers = []
-    pattern = r'[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?'
-    matches = re.findall(pattern, text)
+def parse_avg_table(text):
+    """Parse the LAST avg_table printed in `text`.
 
-    for match in matches:
+    Returns (columns, rows) with `columns` the metric names after Station and
+    JobClass and `rows` a dict {(station, jobclass): [values...]}, or None when
+    the text holds no table. A pandas print carries a leading integer index
+    column, LINE's own print does not; both are accepted.
+    """
+    lines = text.split('\n')
+    header_idx = None
+    for idx, line in enumerate(lines):
+        tokens = line.split()
+        if len(tokens) >= 3 and tokens[0] == 'Station' and tokens[1] == 'JobClass':
+            header_idx = idx
+    if header_idx is None:
+        return None
+    columns = lines[header_idx].split()[2:]
+    rows = {}
+    for line in lines[header_idx + 1:]:
+        tokens = line.split()
+        if not tokens:
+            break
+        if len(tokens) == len(columns) + 3 and re.fullmatch(r'\d+', tokens[0]):
+            tokens = tokens[1:]
+        if len(tokens) != len(columns) + 2:
+            break
         try:
-            num = float(match)
-            if num != 0.0 and not (num != num):  # Skip zeros and NaN
-                numbers.append(num)
+            values = [float(t) for t in tokens[2:]]
         except ValueError:
-            continue
-
-    return numbers
+            break
+        rows[(tokens[0], tokens[1])] = values
+    return columns, rows
 
 
 def verify_output(actual, expected, solver_name):
     """
-    Verify that actual output matches expected output.
+    Verify that actual output matches expected output, cell by cell.
 
-    Handles:
-    - Stochastic solvers (JMT, SSA, LDES) with tolerance for numerical values
-    - Exact solvers (MVA, CTMC, etc.) with exact numerical matching
-    - Whitespace and formatting variations
-    - Double printing (some solvers print internally AND we add print())
+    Both outputs are parsed as an avg_table and compared POSITIONALLY: the cell
+    (station, class, metric) of the expected table must match the same cell of
+    the actual one, within the solver's relative tolerance (an expected zero
+    needs |actual| < 0.001). This used to be a set-membership test, so an
+    expected value was "found" when ANY number anywhere in the output was close
+    to it -- a swapped QLen/RespT, or a value matching another station's, passed.
+
+    Returns (ok, reason).
     """
-    # Skip verification if no expected output
     if not expected:
-        return True
+        return False, 'no expected output recorded for this example'
 
-    # Verify key metrics are present
-    required_metrics = ['QLen', 'Util', 'RespT', 'Tput']
-    for metric in required_metrics:
-        if metric not in actual:
-            return False
+    exp_table = parse_avg_table(expected)
+    if exp_table is None:
+        return False, 'expected output holds no avg_table to compare against'
+    act_table = parse_avg_table(actual)
+    if act_table is None:
+        return False, 'actual output holds no avg_table'
 
-    # Determine solver type
-    is_stochastic = solver_name in STOCHASTIC_SOLVERS
+    exp_cols, exp_rows = exp_table
+    act_cols, act_rows = act_table
+    tolerance = STOCHASTIC_TOLERANCE if solver_name in STOCHASTIC_SOLVERS else DETERMINISTIC_TOLERANCE
 
-    # Extract numerical values (use unique values to handle double printing)
-    actual_nums = extract_numbers(actual)
-    expected_nums = extract_numbers(expected)
-
-    # Remove duplicates while preserving order (handle double printing)
-    # Each expected value should appear in actual at least once
-    seen = set()
-    unique_actual = []
-    for num in actual_nums:
-        # Use rounded value for comparison (handle floating point)
-        rounded = round(num, 4)
-        if rounded not in seen:
-            seen.add(rounded)
-            unique_actual.append(num)
-
-    seen = set()
-    unique_expected = []
-    for num in expected_nums:
-        rounded = round(num, 4)
-        if rounded not in seen:
-            seen.add(rounded)
-            unique_expected.append(num)
-
-    # Select tolerance based on solver type
-    tolerance = STOCHASTIC_TOLERANCE if is_stochastic else DETERMINISTIC_TOLERANCE
-
-    # For each unique expected value, find a matching actual value
-    for expected_val in unique_expected:
-        found = False
-        for actual_val in unique_actual:
-            if abs(expected_val) > 0 and abs(actual_val - expected_val) <= tolerance * abs(expected_val):
-                found = True
-                break
-            elif abs(expected_val) == 0 and abs(actual_val) < 0.001:
-                found = True
-                break
-        if not found:
-            return False
-
-    return True
+    if set(exp_rows) != set(act_rows):
+        return False, 'rows differ: expected %s, got %s' % (sorted(exp_rows), sorted(act_rows))
+    for col in exp_cols:
+        if col not in act_cols:
+            return False, 'column %s missing from the actual table' % col
+    for key, exp_vals in exp_rows.items():
+        act_vals = act_rows[key]
+        for ci, col in enumerate(exp_cols):
+            e = exp_vals[ci]
+            a = act_vals[act_cols.index(col)]
+            if e != e:
+                continue  # a NaN expected cell carries no value to meet
+            if a != a:
+                return False, '%s/%s %s: got NaN, expected %g' % (key[0], key[1], col, e)
+            if e == 0:
+                ok = abs(a) < 0.001
+            else:
+                ok = abs(a - e) <= tolerance * abs(e)
+            if not ok:
+                return False, '%s/%s %s: got %g, expected %g' % (key[0], key[1], col, a, e)
+    return True, ''
 
 
 def load_examples():
@@ -200,12 +202,13 @@ class TestWebsiteExamples:
                     actual_output = captured_output.getvalue()
 
                     # Verify output
-                    if verify_output(actual_output, expected_output, solver_name):
+                    ok, reason = verify_output(actual_output, expected_output, solver_name)
+                    if ok:
                         passed_tests += 1
                         print(f"  ✓ {test_name}: PASSED")
                     else:
                         failed_tests.append(test_name)
-                        print(f"  ✗ {test_name}: FAILED (output mismatch)")
+                        print(f"  ✗ {test_name}: FAILED (output mismatch: {reason})")
                         if expected_output:
                             print(f"    Expected output snippet: {extract_first_line(expected_output)}")
 
@@ -229,6 +232,9 @@ class TestWebsiteExamples:
 
         print("========================================\n")
 
+        # Zero examples is not a pass: a website_examples.json with no Python
+        # entries (or a renamed 'lang' key) used to satisfy 0 == 0.
+        assert total_tests > 0, "no Python examples found in website_examples.json"
         # Assert all tests passed
         assert passed_tests == total_tests, f"{total_tests - passed_tests} out of {total_tests} tests failed."
 

@@ -16,6 +16,8 @@ import numpy as np
 from scipy import special
 from typing import Optional, Tuple, Dict
 
+from ..io.logging import line_error
+
 
 def _logsumexp(x: np.ndarray) -> float:
     x = np.asarray(x, dtype=np.float64).ravel()
@@ -27,7 +29,8 @@ def _logsumexp(x: np.ndarray) -> float:
 
 def lossn_mci(nu: np.ndarray, A: np.ndarray, C: np.ndarray,
               samples: int = 100000, gamma: Optional[np.ndarray] = None,
-              seed: Optional[int] = None, alpha: float = 0.05
+              seed: Optional[int] = None, alpha: float = 0.05,
+              revenue: Optional[np.ndarray] = None
               ) -> Tuple[np.ndarray, np.ndarray, float, Dict, int]:
     """
     Monte Carlo importance-sampling summation for loss networks.
@@ -55,6 +58,8 @@ def lossn_mci(nu: np.ndarray, A: np.ndarray, C: np.ndarray,
             Section 3.4 heuristic.
         seed: RNG seed for reproducibility.
         alpha: Confidence-interval significance level (default 0.05).
+        revenue: Revenue per call and unit time of route r (R,); when given,
+            adds the revenue sensitivity to ci.
 
     Returns:
         Tuple (qlen, loss, lG, ci, nsamples) where:
@@ -62,7 +67,10 @@ def lossn_mci(nu: np.ndarray, A: np.ndarray, C: np.ndarray,
             - loss: Blocking probability beta_r per class (R,).
             - lG: Log of the estimated normalization constant g(C).
             - ci: dict with 'accept' (R,2), 'loss' (R,2),
-              'acceptPoint' (R,), 'lossPoint' (R,), 'level'.
+              'acceptPoint' (R,), 'lossPoint' (R,), 'level' (1-alpha),
+              'linkLossPoint' (J,R blocking of route r on link j alone);
+              with revenue also 'revenue' (W), 'revsens' (R,) dW/dnu,
+              'revsensCI' (R,2), 'impliedCost' (R,), 'linkImpliedCost' (J,R).
             - nsamples: Number of samples used.
     """
     nu = np.asarray(nu, dtype=np.float64).ravel()
@@ -135,9 +143,11 @@ def lossn_mci(nu: np.ndarray, A: np.ndarray, C: np.ndarray,
     crit = np.sqrt(2.0) * special.erfinv(1.0 - alpha)
     accept = np.zeros(R)
     acceptCI = np.zeros((R, 2))
+    inOmegaK = np.zeros((S, R), dtype=bool)
     for k in range(R):
         Ck = (C - A[:, k])[None, :]
         inK = np.all(AV <= Ck, axis=1)
+        inOmegaK[:, k] = inK
         Y = w * inK
         meanY = Y.mean()
         if meanZ <= 0:
@@ -162,6 +172,77 @@ def lossn_mci(nu: np.ndarray, A: np.ndarray, C: np.ndarray,
         'lossPoint': loss,
         'level': 1.0 - alpha,
     }
+
+    # Per-link blocking from the same samples: link j alone blocks a route-r
+    # call when fewer than A(j,r) of its units are free,
+    # E(j,r) = 1 - g(C - A(j,r) e_j)/g(C). Omega(C - a e_j) is a subset of
+    # Omega(C), so its indicator is the in-Omega samples with room on link j.
+    linkInd = [[] for _ in range(J)]   # linkInd[j][m]: indicator for the m-th distinct A[j,:] > 0
+    linkLoss = np.zeros((J, R))
+    for j in range(J):
+        avals = np.unique(A[j, A[j, :] > 0])
+        for m in range(avals.size):
+            ind = inOmega & (AV[:, j] <= C[j] - avals[m])
+            linkInd[j].append(ind)
+            cols = A[j, :] == avals[m]
+            if meanZ <= 0:
+                linkLoss[j, cols] = np.nan
+            else:
+                linkLoss[j, cols] = min(1.0, max(0.0, 1.0 - np.mean(w * ind) / meanZ))
+    ci['linkLossPoint'] = linkLoss
+
+    # Revenue sensitivity (Ross 1995, Sec. 6.3): with revenue rate
+    # W = sum_k w_k E[X_k], the product form gives dW/dnu_l = Cov(X_l, r(X))/nu_l,
+    # r(n) = sum_k w_k n_k. Each moment is a ratio estimator over the same
+    # weighted samples; the interval is the delta method over the four means.
+    if revenue is not None and np.size(revenue) > 0:
+        wrev = np.asarray(revenue, dtype=np.float64).ravel()
+        if wrev.size != R:
+            line_error('lossn_mci', 'options.revenue must have %d entries.' % R,
+                       error_id='LINE:input:Argument')
+        rv = V @ wrev                         # (S,) revenue rate of each sample
+        Mv = Z * rv
+        Wpt = np.mean(Mv) / meanZ
+        dW = np.zeros(R)
+        dWCI = np.zeros((R, 2))
+        for l in range(R):
+            Bv = Z * V[:, l]
+            Av = Bv * rv
+            mA = np.mean(Av)
+            mB = np.mean(Bv)
+            mM = np.mean(Mv)
+            if meanZ <= 0 or nu[l] <= 0:
+                dW[l] = np.nan
+                dWCI[l, :] = [np.nan, np.nan]
+                continue
+            dW[l] = (mA / meanZ - (mB / meanZ) * (mM / meanZ)) / nu[l]
+            grad = np.array([1.0 / meanZ, -mM / meanZ ** 2, -mB / meanZ ** 2,
+                             -mA / meanZ ** 2 + 2 * mB * mM / meanZ ** 3]) / nu[l]
+            Sig = np.cov(np.column_stack([Av, Bv, Mv, Z]), rowvar=False)
+            half = crit * np.sqrt(max(float(grad @ Sig @ grad), 0.0) / S)
+            dWCI[l, :] = [dW[l] - half, dW[l] + half]
+        # Implied costs: revenue lost by removing a call's units, W(C) - W(C - a)
+        cRoute = np.full(R, np.nan)
+        for k in range(R):
+            den = np.sum(w * inOmegaK[:, k])
+            if den > 0:
+                cRoute[k] = Wpt - np.sum(w * inOmegaK[:, k] * rv) / den
+        cLink = np.zeros((J, R))
+        for j in range(J):
+            avals = np.unique(A[j, A[j, :] > 0])
+            for m in range(avals.size):
+                ind = linkInd[j][m]
+                den = np.sum(w * ind)
+                cols = A[j, :] == avals[m]
+                if den > 0:
+                    cLink[j, cols] = Wpt - np.sum(w * ind * rv) / den
+                else:
+                    cLink[j, cols] = np.nan
+        ci['revenue'] = float(Wpt)
+        ci['revsens'] = dW
+        ci['revsensCI'] = dWCI
+        ci['impliedCost'] = cRoute
+        ci['linkImpliedCost'] = cLink
     return qlen, loss, float(lG), ci, S
 
 

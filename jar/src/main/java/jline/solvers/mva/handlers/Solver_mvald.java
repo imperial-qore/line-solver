@@ -75,15 +75,21 @@ public final class Solver_mvald {
             // PURELY CLOSED. Every station enters the recursion, an infinite server as
             // the load-dependent rate mu(n)=n, which is exact because n cannot then
             // exceed the closed population.
+            // A finite station runs at min(n,c)*lld(n): the server count and the
+            // declared limited load dependence multiply, as in SolverCTMC, SolverSSA
+            // and sn_to_qrf_alpha. Reading the lld row alone dropped c, so a 2-server
+            // queue beside a load-dependent one was solved as a single server
+            // (MATLAB solver_mvald, mvald_rate_row).
             Matrix mu_chain = Matrix.ones(M, Nt);
             for (int i = 0; i < M; i++) {
                 if (Utils.isInf(S.get(i))) {
                     for (int j = 0; j < Nt; j++) {
                         mu_chain.set(i, j, j + 1);
                     }
-                } else if (sn.lldscaling != null && !sn.lldscaling.isEmpty()) {
+                } else {
+                    double[] row = mvaldRateRow(sn, i, Nt);
                     for (int j = 0; j < Nt; j++) {
-                        mu_chain.set(i, j, sn.lldscaling.get(i, j));
+                        mu_chain.set(i, j, row[j]);
                     }
                 }
             }
@@ -142,25 +148,22 @@ public final class Solver_mvald {
                 }
                 Zchain.set(0, c, z);
             }
+            // The row must reach the level b where the rate saturates, Pfqn_ldmx_ec
+            // reads b off the row itself; with the server count folded in, b is at
+            // least the lld width and at least c.
             int lldWidth = (sn.lldscaling == null || sn.lldscaling.isEmpty()) ? 0 : sn.lldscaling.getNumCols();
-            int ncol = Math.max(1, Nt);
+            int ncol = Math.max(1, Math.max(Nt, lldWidth));
             for (int k = 0; k < nq; k++) {
-                // first column of the trailing constant run, the level b of Pfqn_ldmx_ec
-                int b = lldWidth;
-                while (b > 1 && sn.lldscaling.get(queueStations[k], b - 2)
-                        == sn.lldscaling.get(queueStations[k], b - 1)) {
-                    b--;
+                double c = S.get(queueStations[k]);
+                if (Double.isFinite(c)) {
+                    ncol = Math.max(ncol, (int) Math.ceil(c));
                 }
-                ncol = Math.max(ncol, b);
             }
             Matrix mu_chain = Matrix.ones(nq, ncol);
             for (int k = 0; k < nq; k++) {
-                if (lldWidth == 0) {
-                    continue;
-                }
+                double[] row = mvaldRateRow(sn, queueStations[k], ncol);
                 for (int j = 0; j < ncol; j++) {
-                    // saturated tail past the end of the caller's own row
-                    mu_chain.set(k, j, sn.lldscaling.get(queueStations[k], Math.min(j, lldWidth - 1)));
+                    mu_chain.set(k, j, row[j]);
                 }
             }
             Matrix Dq = new Matrix(nq, C);
@@ -245,5 +248,24 @@ public final class Solver_mvald {
         res.iter = iter;
         res.method = options.method;
         return res;
+    }
+
+    /**
+     * Rate multiplier of finite station {@code ist} at n = 1..ncol jobs: min(n,c)
+     * times the limited load dependence, whose last column is held beyond its width
+     * (MATLAB solver_mvald, local function mvald_rate_row).
+     */
+    static double[] mvaldRateRow(NetworkStruct sn, int ist, int ncol) {
+        double c = sn.nservers.get(ist);
+        int w = (sn.lldscaling == null || sn.lldscaling.isEmpty()) ? 0 : sn.lldscaling.getNumCols();
+        double[] row = new double[ncol];
+        for (int j = 0; j < ncol; j++) {
+            double v = Math.min(j + 1.0, c);
+            if (w > 0) {
+                v *= sn.lldscaling.get(ist, Math.min(j, w - 1));
+            }
+            row[j] = v;
+        }
+        return row;
     }
 }

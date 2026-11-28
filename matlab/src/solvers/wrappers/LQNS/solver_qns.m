@@ -106,7 +106,12 @@ if GlobalConstants.Verbose == VerboseLevel.DEBUG
     disp(cmd)
 end
 LineConsole.step('running the qnsolver binary as a subprocess');
-system(cmd);
+killPrefix = lineTimeoutKillPrefix();
+status = system([killPrefix, cmd]);
+if lineTimeoutKilled(status, killPrefix)
+    line_error('LINE:numerical:Timeout', mfilename, ['qnsolver overran the wall-clock time ' ...
+        'budget (options.timeout) and was killed; it wrote no results.']);
+end
 LineConsole.step('parsing the qnsolver output');
 name = cell(sn.nstations*(sn.nchains+1),0);
 Uchain = zeros(0,sn.nchains);

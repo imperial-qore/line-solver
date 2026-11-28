@@ -34,7 +34,13 @@ function reason = ba_method_degenerate(sn, method)
 % All rights reserved.
 
 reason = '';
-if ~strcmp(ba_resolve_method(method), 'ldac.lower')
+resolvedMethod = ba_resolve_method(method);
+if any(strcmp(resolvedMethod, {'aba.upper','aba.lower','bjb.upper','bjb.lower'})) && ...
+        sn.nclasses == 1 && all(isinf(sn.njobs))
+    reason = ba_open_aba_bjb_degenerate(sn, resolvedMethod);
+    return
+end
+if ~strcmp(resolvedMethod, 'ldac.lower')
     return
 end
 % The applicability rules come first and are not restated: a model this method
@@ -80,5 +86,33 @@ if ~isfinite(Xlo) || Xlo <= 0
         'open-network occupancy the bound is built from (Qhat=%.4f, N=%d): with no ' ...
         'surplus it degenerates to the trivial bound X >= 0 and reports a table of ' ...
         'zeros.'], Qhat, N);
+end
+end
+
+function reason = ba_open_aba_bjb_degenerate(sn, method)
+% An open model past saturation has no finite response-time bound, and the
+% open ABA upper side has none at any load (Lazowska et al. 1984, Table 5.1):
+% both run when named and are kept out of the listing.
+reason = '';
+if ~isempty(ba_method_refusal(sn, method))
+    return
+end
+if strcmp(method, 'aba.upper')
+    reason = ['Method ''aba.upper'' on an open network is vacuous: asymptotic bounds give no ' ...
+        'pessimistic response time for a transaction workload, so every queue length and ' ...
+        'response time it reports is infinite. Use ''bjb.upper''.'];
+    return
+end
+M = sn.nstations;
+isSource = arrayfun(@(i) sn.nodetype(sn.stationToNode(i)) == NodeType.Source, (1:M)');
+lambda = sn.rates(find(isSource, 1), 1);
+Vsf = sn.visits{1}(:);
+V = Vsf(sn.stationToStateful(1:M));
+isQ = ~isSource & sn.sched(:) ~= SchedStrategy.INF;
+D = V(isQ) ./ sn.rates(isQ, 1);
+D(~isfinite(D)) = 0;
+if ~isempty(D) && lambda * max(D) >= 1
+    reason = sprintf(['Method ''%s'' does not apply here: the open workload saturates the ' ...
+        'bottleneck (lambda*Dmax = %.4g >= 1), so there is no finite bound.'], method, lambda * max(D));
 end
 end

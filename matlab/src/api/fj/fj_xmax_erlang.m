@@ -12,8 +12,10 @@
  % identically distributed Erlang random variables with k stages
  % and rate mu per stage.
  %
- % For k=2 (Erlang-2):
- %   X_K^max = (1/mu) * sum_{n=1}^{K} C(K,n) * (-1)^{n-1} * sum_{m=1}^{n} C(n,m) * m! / (2*n^{m+1})
+ % For k=2 (Erlang-2), with survival S(t) = exp(-mu*t)*(1+mu*t) and
+ % int_0^inf S(t)^n dt = (1/mu) * sum_{m=0}^{n} C(n,m) * m! / n^{m+1}:
+ %   X_K^max = (1/mu) * sum_{n=1}^{K} C(K,n) * (-1)^{n-1} * sum_{m=0}^{n} C(n,m) * m! / n^{m+1}
+ % At K=1 this is 2/mu, the Erlang-2 mean.
  %
  % For general k-stage Erlang, the formula involves k-fold convolution
  % of exponential distributions.
@@ -65,12 +67,12 @@ end
 
 % For Erlang-2 (k=2), use the closed-form formula from the paper
 if k == 2
-    % X_K^max = (1/mu) * sum_{n=1}^{K} C(K,n) * (-1)^{n-1} * sum_{m=1}^{n} C(n,m) * m! / (2*n^{m+1})
+    % X_K^max = (1/mu) * sum_{n=1}^{K} C(K,n) * (-1)^{n-1} * sum_{m=0}^{n} C(n,m) * m! / n^{m+1}
     outer_sum = 0;
     for n = 1:K
         inner_sum = 0;
-        for m = 1:n
-            inner_sum = inner_sum + nchoosek(n, m) * factorial(m) / (2 * n^(m + 1));
+        for m = 0:n
+            inner_sum = inner_sum + nchoosek(n, m) * factorial(m) / (n^(m + 1));
         end
         outer_sum = outer_sum + nchoosek(K, n) * ((-1)^(n - 1)) * inner_sum;
     end

@@ -30,9 +30,24 @@ function [SensTable, sens] = getSensitivityTable(self, varargin)
 %   M in {'auto','exact','fd'}   default 'auto': exact where available and in
 %                                scope, finite differences otherwise
 %   H  relative step of the rate perturbation, default 1e-4 for deterministic
-%      solvers and 1e-2 for the simulators, whose Monte Carlo error would
-%      otherwise dominate the difference quotient
+%      solvers and 1e-2 for the simulators under 'forward', whose Monte Carlo
+%      error would otherwise dominate the difference quotient. A simulator
+%      under 'central' with H unset does not use a fixed step at all: see
+%      TUNED STEP below
 %   S in {'forward','central'}   default 'forward'
+%
+% TUNED STEP (simulators, 'central', no 'step' given). A fixed step trades the
+% h^2 truncation bias against the sigma^2/h^2 Monte Carlo variance blindly.
+% This branch instead estimates the optimal step from the simulator itself by
+% the EM-CFD scheme of Li and Lam (2020), through sim_fd_emcfd: the solver's
+% sample budget is split into FD_EMCFD_PAIRS independent replications of
+% samples/FD_EMCFD_PAIRS samples each (so the cost matches the fixed-step
+% central sweep), the first quarter of them, at varied pilot steps, estimates
+% the third derivative and the noise variance, and the rest run at the
+% MSE-optimal step d* = (sigma^2/(4 n2 B^2))^(1/6). Replication k runs both
+% perturbed solves with seed (solver seed + k - 1), i.e. common random numbers
+% within a pair and independence across pairs. The step chosen for each
+% (station,class) is reported in SENSTABLE.Properties.UserData.step.
 %
 % SENS is the pfqn_sens struct on the closed exact branch, and empty on the
 % open exact branch and on the finite-difference branch. The branch actually
@@ -88,12 +103,13 @@ switch options.method
 end
 
 sens = [];
+fdStep = [];
 if useExact
     [dTput_self, dRespT_self, dQLen_self, dUtil_self, mask, sens] = ...
         i_sensitivityExact(sn, queueIndices, R);
     methodUsed = 'exact';
 else
-    [dTput_self, dRespT_self, dQLen_self, dUtil_self, mask] = ...
+    [dTput_self, dRespT_self, dQLen_self, dUtil_self, mask, stepUsed] = ...
         i_sensitivityFD(self, sn, queueIndices, R, options);
     methodUsed = 'fd';
 end
@@ -110,13 +126,16 @@ for ist = 1:Mq
         dRespT(end+1, 1) = dRespT_self(ist, r);  %#ok<AGROW>
         dQLen(end+1, 1)  = dQLen_self(ist, r);   %#ok<AGROW>
         dUtil(end+1, 1)  = dUtil_self(ist, r);   %#ok<AGROW>
+        if ~useExact
+            fdStep(end+1, 1) = stepUsed(ist, r); %#ok<AGROW>
+        end
     end
 end
 
 SensTable = table(Station, JobClass, dTput, dRespT, dQLen, dUtil, ...
     'VariableNames', {'Station', 'JobClass', 'dTput_dRate', ...
     'dRespT_dRate', 'dQLen_dRate', 'dUtil_dRate'});
-SensTable.Properties.UserData = struct('method', methodUsed);
+SensTable.Properties.UserData = struct('method', methodUsed, 'step', fdStep);
 end
 
 function [inScope, msg] = i_exactScope(sn)
@@ -266,7 +285,7 @@ else
 end
 end
 
-function [dTput_self, dRespT_self, dQLen_self, dUtil_self, mask] = ...
+function [dTput_self, dRespT_self, dQLen_self, dUtil_self, mask, stepUsed] = ...
     i_sensitivityFD(self, sn, queueIndices, R, options)
 % Finite-difference branch: re-run the calling solver on rate-perturbed copies
 % of the model. The perturbation is a pure time scaling of the service process,
@@ -274,6 +293,8 @@ function [dTput_self, dRespT_self, dQLen_self, dUtil_self, mask] = ...
 % only the rate moves.
 Mq = numel(queueIndices);
 central = strcmp(options.scheme, 'central');
+% A simulator differenced centrally with no step given takes the tuned step.
+tuned = central && isempty(options.step) && i_isSimulation(self);
 
 h = options.step;
 if isempty(h)
@@ -309,6 +330,13 @@ dRespT_self = zeros(Mq, R);
 dQLen_self = zeros(Mq, R);
 dUtil_self = zeros(Mq, R);
 dTput_self = zeros(Mq, R);
+stepUsed = h * ones(Mq, R);
+
+if tuned
+    [dTput_self, dRespT_self, dQLen_self, dUtil_self, stepUsed] = ...
+        i_sensitivityTuned(self, sn, queueIndices, R, mask);
+    return;
+end
 
 [Q0, U0, R0, T0] = i_solveOnce(self);
 
@@ -342,6 +370,60 @@ for ist = 1:Mq
         clear restore;   % restores the unperturbed service process
     end
 end
+end
+
+function [dTput_self, dRespT_self, dQLen_self, dUtil_self, stepUsed] = ...
+    i_sensitivityTuned(self, sn, queueIndices, R, mask)
+% Central differences of a simulator at the EM-CFD step of Li and Lam (2020),
+% see sim_fd_emcfd. The differentiation variable is the relative rate
+% perturbation x, mu -> mu*(1+x), so d(.)/dmu = f'(0)/mu; the pilot law and the
+% step bounds are therefore unit-free. The sample budget of the fixed-step
+% central sweep (two solves of options.samples each) is split evenly over the
+% FD_EMCFD_PAIRS pairs.
+FD_EMCFD_PAIRS = 32;
+FD_EMCFD_LAMBDA = 0.25;
+Mq = numel(queueIndices);
+dRespT_self = zeros(Mq, R);
+dQLen_self = zeros(Mq, R);
+dUtil_self = zeros(Mq, R);
+dTput_self = zeros(Mq, R);
+stepUsed = zeros(Mq, R);
+baseOptions = self.options;
+seed0 = baseOptions.seed;
+repSamples = max(1, ceil(baseOptions.samples / FD_EMCFD_PAIRS));
+for ist = 1:Mq
+    sIdx = sn.nodeToStation(queueIndices(ist));
+    station = self.model.stations{sIdx};
+    for r = 1:R
+        if ~mask(ist, r), continue; end
+        jobclass = self.model.classes{r};
+        rate = sn.rates(sIdx, r);
+        base = station.getService(jobclass);
+        restore = onCleanup(@() i_restoreService(self.model, station, jobclass, base));
+        fhat = @(x, k) i_solveScaled(self, station, jobclass, base, x, ...
+            sIdx, r, baseOptions, seed0 + k - 1, repSamples);
+        [g, info] = sim_fd_emcfd(fhat, 0, FD_EMCFD_PAIRS, 'lambda', FD_EMCFD_LAMBDA, ...
+            'pilotScale', 0.1, 'minStep', 1e-4, 'maxStep', 0.5);
+        dTput_self(ist, r)  = g(1) / rate;
+        dRespT_self(ist, r) = g(2) / rate;
+        dQLen_self(ist, r)  = g(3) / rate;
+        dUtil_self(ist, r)  = g(4) / rate;
+        stepUsed(ist, r) = info.delta;
+        clear restore;   % restores the unperturbed service process
+    end
+end
+end
+
+function v = i_solveScaled(self, station, jobclass, base, x, sIdx, r, baseOptions, seed, samples)
+% One replication of the (station,class) metrics with the service rate scaled
+% by (1+x), under the given seed and sample count.
+i_setService(self.model, station, jobclass, dist_scale_rate(base, 1 + x));
+opts = baseOptions;
+opts.seed = seed;
+opts.samples = samples;
+solver = feval(class(self), self.model, opts);
+[QN, UN, RN, TN] = solver.getAvg();
+v = [TN(sIdx, r), RN(sIdx, r), QN(sIdx, r), UN(sIdx, r)];
 end
 
 function [QN, UN, RN, TN] = i_solveOnce(self)

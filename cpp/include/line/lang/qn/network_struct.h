@@ -130,6 +130,17 @@ struct FjJoinParam {
     std::vector<std::size_t> origclasses;
     std::map<std::size_t, std::vector<std::vector<std::size_t>>> auxmatrix;
     std::map<std::size_t, std::vector<std::size_t>> required;
+    /**
+     * QUORUM joins (JoinStrategy.PARTIAL), keyed by original class: the join
+     * fires on the first `quorum[r]` of a tag's siblings, whichever branches
+     * they come from, and discards the stragglers as they arrive. Absent for a
+     * standard join. The Join row then carries `debtwidth` leading counters,
+     * one per tag of each quorum class from `debtoff[r]`: the stragglers of a
+     * fired tag still on the branches (python fjtag `quorum`/`debtoff`).
+     */
+    std::map<std::size_t, std::size_t> quorum;
+    std::map<std::size_t, std::size_t> debtoff;
+    std::size_t debtwidth = 0;
 };
 
 /**
@@ -762,6 +773,23 @@ struct Station {
     std::vector<Distrib<T>> switchover;
     int polling_par = 0;
     /**
+     * The polling extensions (`Queue.setPollingTable`, `setPollingOrder`,
+     * `setPollingTimer`). `polling_table` is the visit sequence (1-based
+     * classes, empty = the cyclic ring) and `polling_table_sw[p]` the walk out
+     * of table position p+1 (disabled = the class switchover of that entry).
+     * `polling_order_class`/`polling_order_threshold` are the THRESHOLD
+     * priority class (1-based) and its L. `polling_timer[r]` is the visit
+     * timer of class r+1 (disabled = none).
+     */
+    std::vector<std::size_t> polling_table;
+    std::vector<Distrib<T>> polling_table_sw;
+    lang::PollingOrder polling_order = lang::PollingOrder::CYCLIC;
+    std::size_t polling_order_class = 0;
+    long polling_order_threshold = 0;
+    lang::PollingTimer polling_timer_scope = lang::PollingTimer::NONE;
+    bool polling_timer_preempt = false;
+    std::vector<Distrib<T>> polling_timer;
+    /**
      * `Queue.setSwitchover(fromClass, toClass, distrib)`: the walk the server
      * takes when it turns from serving class r to serving class s, MATLAB's
      * (K x K) `switchoverTime` cell. Empty means none declared at all;
@@ -779,6 +807,16 @@ struct Station {
      * back unchanged -- which is what `switchover_basic` exercises.
      */
     std::vector<std::vector<Distrib<T>>> switchover_pair;
+    /**
+     * `Queue.setQuantum(class, distrib)`: the per-class time slice of a
+     * round-robin (SchedStrategy::RR) station (Haverkort 1998, Sect. 6.4). On
+     * expiry the job in service is preempted (resume, its service phase kept)
+     * and rejoins the queue tail; a fresh quantum starts at every entry into
+     * service. Empty means none declared; an undeclared class is DISABLED.
+     * `rr_info` (rr_info.h) reads it to size the quantum-phase block of the
+     * local variables.
+     */
+    std::vector<Distrib<T>> quantum;
     /**
      * `sn.nodeparam{ind}.swapGraph`: which class a departing job promotes the
      * jobs behind it into. All zero is the ORDER-INDEPENDENT case, where no
@@ -811,6 +849,36 @@ struct Station {
     std::vector<Distrib<T>> orbit_impatience;
     /** `Queue.setBatchRejectProbability`: per-class rejection of a whole batch. */
     std::vector<T> batch_reject;
+    /**
+     * `Queue.setOrbitPersistence(class, p, q)`, MATLAB `sn.orbitJoinProb` and
+     * `sn.orbitPersistProb`: a fresh arrival that finds every server busy joins
+     * the retrial orbit with probability `orbit_join[r]` and is lost otherwise;
+     * an orbiting job whose retrial finds every server busy returns to the
+     * orbit with probability `orbit_persist[r]` and leaves the system otherwise.
+     * A missing entry is the persistent default 1.
+     */
+    std::vector<T> orbit_join;
+    std::vector<T> orbit_persist;
+    /**
+     * `Queue.setOrbitalSearch(class, theta)`, MATLAB `sn.orbitSearchProb`: on a
+     * service completion at a retrial station the freed server takes a class-r
+     * orbiting job with probability `orbit_search[r]` (sum over r <= 1). A
+     * missing entry is the default 0.
+     */
+    std::vector<T> orbit_search;
+
+    /** `orbit_join[r]` with the default 1 for a missing slot (0-based r). */
+    T orbit_join_of(std::size_t r) const {
+        return r < orbit_join.size() ? orbit_join[r] : num_traits<T>::from_int(1);
+    }
+    /** `orbit_persist[r]` with the default 1 for a missing slot (0-based r). */
+    T orbit_persist_of(std::size_t r) const {
+        return r < orbit_persist.size() ? orbit_persist[r] : num_traits<T>::from_int(1);
+    }
+    /** `orbit_search[r]` with the default 0 for a missing slot (0-based r). */
+    T orbit_search_of(std::size_t r) const {
+        return r < orbit_search.size() ? orbit_search[r] : num_traits<T>::from_int(0);
+    }
 
     /**
      * One balking threshold: with `min_jobs <= n <= max_jobs` at the station,
@@ -1392,9 +1460,10 @@ public:
      *
      *   1 .. R        modulating phase, one per class with a MAP/MMPP2 process
      *   R+1 .. 2R     routing variable, one per class routed round-robin
-     *   2R+1          the SHARED node block: cache width, or the BAS blocked
-     *                 marker, or the breakdown status, or the polling
-     *                 controller. They share one column and are therefore
+     *   2R+1          the SHARED node block: cache width, or the BAS held-job
+     *                 block (one counter per target code, `bas_ncols` wide,
+     *                 BUG-110), or the breakdown status, or the polling
+     *                 controller. They share one slot and are therefore
      *                 mutually exclusive -- refreshLocalVars rejects the
      *                 combinations rather than widening the state.
      *   2R+1+r        the REPLY blocked-server counter for calling class r
@@ -1406,8 +1475,11 @@ public:
 
     /**
      * `sn.isbasblocking`, per NODE: true where the node is the BLOCKING
-     * (upstream) side of a true-BAS relation and therefore carries the blocked
-     * marker in `nvars` column 2R+1.
+     * (upstream) side of a true-BAS relation and therefore carries the held-job
+     * block in `nvars` column 2R+1: one counter per target code
+     * (`bas_marker_codes`), how many completed jobs wait here for room at that
+     * destination. It was a single {0,1} marker before BUG-110, which could not
+     * hold a second completed job at a multi-server station.
      *
      * TRUE BAS is not a drop rule, it is a HELD JOB. Under blocking after
      * service the job that finished at this station cannot leave because its
@@ -1470,8 +1542,11 @@ public:
     /**
      * The polling controller of a POLLING station, keyed by station index.
      *
-     * `switchover[r]` is the walk into buffer r, taken from the buffer the
-     * server LEAVES to get there. An Immediate switchover is NOT represented as
+     * `switchover[r]` is the walk OUT of buffer r: the leg charged to the
+     * buffer the server LEAVES, i.e. from r to the next POLLED buffer in cyclic
+     * order (Takagi's r_i, `Queue.setSwitchover(class_r, d)`). The controller
+     * indexes its states by DESTINATION, so `polling_info` shifts it once onto
+     * the polled buffer that follows r. An Immediate switchover is NOT represented as
      * a state: taking its ~1e8 rate literally would make the generator stiff
      * and add a spurious state per buffer, so `pollingNext` folds it into the
      * enclosing transition instead.
@@ -1480,6 +1555,15 @@ public:
         lang::PollingType ptype = lang::PollingType::EXHAUSTIVE;
         std::size_t pk = 1;  ///< the K of K-LIMITED
         std::vector<lang::Distrib<T>> switchover;
+        /// The extensions, as the Station fields of the same names.
+        std::vector<std::size_t> table;
+        std::vector<lang::Distrib<T>> table_sw;
+        lang::PollingOrder order = lang::PollingOrder::CYCLIC;
+        std::size_t order_class = 0;
+        long order_threshold = 0;
+        lang::PollingTimer timer_scope = lang::PollingTimer::NONE;
+        bool timer_preempt = false;
+        std::vector<lang::Distrib<T>> timer;
     };
     std::map<std::size_t, PollingParam> pollingparam;
 
@@ -1502,15 +1586,171 @@ public:
         if (ist == 0 || ist > stations.size()) return pp;
         const typename std::map<std::size_t, PollingParam>::const_iterator it =
             pollingparam.find(ist);
-        if (it != pollingparam.end()) return it->second;
         const Station<T>& st = stations[ist - 1];
-        if (!st.polling_type.empty()) {
-            pp.ptype = st.polling_type[0];
-            if (pp.ptype == lang::PollingType::KLIMITED && st.polling_par >= 1)
-                pp.pk = static_cast<std::size_t>(st.polling_par);
+        if (it != pollingparam.end()) {
+            pp = it->second;
+        } else {
+            if (!st.polling_type.empty()) {
+                pp.ptype = st.polling_type[0];
+                if ((pp.ptype == lang::PollingType::KLIMITED || pp.ptype == lang::PollingType::GLIMITED) && st.polling_par >= 1)
+                    pp.pk = static_cast<std::size_t>(st.polling_par);
+            }
+            pp.switchover = st.switchover;
         }
-        pp.switchover = st.switchover;
+        // The extensions are written only to the Station, by either API.
+        pp.table = st.polling_table;
+        pp.table_sw = st.polling_table_sw;
+        pp.order = st.polling_order;
+        pp.order_class = st.polling_order_class;
+        pp.order_threshold = st.polling_order_threshold;
+        pp.timer_scope = st.polling_timer_scope;
+        pp.timer_preempt = st.polling_timer_preempt;
+        pp.timer = st.polling_timer;
         return pp;
+    }
+
+    /**
+     * The switchover law of leg `l` (1-based) of station `ist`'s controller, as
+     * `State.pollingInfo` resolves it, or nullptr when the leg is immediate.
+     * Legs are indexed by the position (or, under a load-dependent order, the
+     * class) the server ARRIVES at: under a table, the leg into position l is
+     * the walk out of position l-1 (its table switchover, else the class
+     * switchover of that entry); in cyclic order, the class switchover of the
+     * previous polled class; under a load-dependent order, the walk OUT of
+     * class l. Shared by polling_info and the controller width.
+     */
+    const lang::Distrib<T>* polling_leg(std::size_t ist, const PollingParam& pp,
+                                        std::size_t l) const {
+        const std::vector<bool> polled = polling_polled(ist);
+        const std::size_t R = polled.size();
+        std::size_t src = 0;
+        const lang::Distrib<T>* d = nullptr;
+        if (pp.order != lang::PollingOrder::CYCLIC) {
+            if (l > R || !polled[l - 1]) return nullptr;
+            src = l;
+        } else if (!pp.table.empty()) {
+            const std::size_t M = pp.table.size();
+            const std::size_t pr = (l + M - 2) % M + 1;
+            if (pr <= pp.table_sw.size() && !pp.table_sw[pr - 1].disabled)
+                d = &pp.table_sw[pr - 1];
+            else
+                src = pp.table[pr - 1];
+        } else {
+            if (l > R || !polled[l - 1]) return nullptr;
+            std::vector<std::size_t> pl;
+            for (std::size_t r = 1; r <= R; ++r)
+                if (polled[r - 1]) pl.push_back(r);
+            std::size_t jj = 0;
+            while (pl[jj] != l) ++jj;
+            src = pl[(jj + pl.size() - 1) % pl.size()];
+        }
+        if (d == nullptr) {
+            if (src == 0 || src > pp.switchover.size()) return nullptr;
+            d = &pp.switchover[src - 1];
+        }
+        if (d->disabled || d->type == ProcessType::IMMEDIATE) return nullptr;
+        if (lang::process_is_markovian(d->type) && d->D0.rows() == 0) return nullptr;
+        return d;
+    }
+
+    /** Number of controller legs: the table length, else R. */
+    std::size_t polling_nlegs(const PollingParam& pp) const {
+        if (pp.order == lang::PollingOrder::CYCLIC && !pp.table.empty()) return pp.table.size();
+        return nclasses;
+    }
+
+    /**
+     * The controller width, `pinfo.width`: [pos, swk, ctr, src, tht, trt_1..R]
+     * with each column materialized only when the configuration needs it.
+     */
+    std::size_t polling_width(std::size_t ist) const {
+        const PollingParam pp = effective_polling(ist);
+        const std::size_t L = polling_nlegs(pp);
+        const bool ld = pp.order != lang::PollingOrder::CYCLIC;
+        bool anysw = false;
+        std::vector<const lang::Distrib<T>*> legs(L, nullptr);
+        for (std::size_t l = 1; l <= L; ++l) {
+            legs[l - 1] = polling_leg(ist, pp, l);
+            anysw = anysw || legs[l - 1] != nullptr;
+        }
+        bool repeats = false;
+        if (!ld && !pp.table.empty()) {
+            std::vector<std::size_t> u = pp.table;
+            std::sort(u.begin(), u.end());
+            repeats = std::unique(u.begin(), u.end()) != u.end();
+        }
+        bool distinct = false;
+        if (ld) {
+            const lang::Distrib<T>* first = nullptr;
+            for (std::size_t l = 0; l < L && !distinct; ++l) {
+                if (legs[l] == nullptr) continue;
+                if (first == nullptr) { first = legs[l]; continue; }
+                distinct = polling_leg_differs(*first, *legs[l]);
+            }
+        }
+        std::size_t w = 0;
+        if (anysw || repeats) w += 1;
+        if (anysw) w += 1;
+        if (pp.ptype != lang::PollingType::EXHAUSTIVE) w += 1;
+        if (distinct) w += 1;
+        if (pp.timer_scope != lang::PollingTimer::NONE) w += 1;
+        if (pp.timer_scope == lang::PollingTimer::GLOBAL) {
+            const std::vector<bool> polled = polling_polled(ist);
+            for (bool b : polled) w += b ? 1 : 0;
+        }
+        return w;
+    }
+
+    /** True when two timed legs are not the same law (`distinctLaws`). */
+    static bool polling_leg_differs(const lang::Distrib<T>& a, const lang::Distrib<T>& b) {
+        if (!lang::process_is_markovian(a.type) || !lang::process_is_markovian(b.type)) return true;
+        if (a.D0.rows() != b.D0.rows() || a.D0.cols() != b.D0.cols()) return true;
+        for (std::size_t i = 0; i < a.D0.rows(); ++i)
+            for (std::size_t j = 0; j < a.D0.cols(); ++j)
+                if (a.D0(i, j) != b.D0(i, j) || a.D1(i, j) != b.D1(i, j)) return true;
+        return false;
+    }
+
+    /**
+     * The buffers a polling server at station `ist` actually visits, as
+     * `State.pollingInfo` builds `pinfo.polled`: a class whose service is
+     * disabled here can never hold a job, so it is dropped from the cyclic
+     * order. Shared by `polling_info` and `refresh_local_vars`, which must
+     * agree on it: the controller WIDTH is derived from the switchovers of the
+     * polled buffers only, and sizing nvars over every class reserved pos/swk
+     * columns for a non-immediate switchover declared on a disabled class that
+     * `polling_info` (and MATLAB) never materialize.
+     */
+    std::vector<bool> polling_polled(std::size_t ist) const {
+        const std::size_t R = nclasses;
+        std::vector<bool> polled(R, true);
+        for (std::size_t r = 1; r <= R; ++r)
+            if ((ist - 1 < disabled.size() && r - 1 < disabled[ist - 1].size() &&
+                 disabled[ist - 1][r - 1]) ||
+                phases_of(ist, r) == 0)
+                polled[r - 1] = false;
+        return polled;
+    }
+
+    /**
+     * True when some POLLED buffer of station `ist` declares a non-immediate
+     * switchover, i.e. when the controller materializes its pos and swk
+     * columns (`pinfo.wpos`/`pinfo.wswk`). Every polled buffer is the source of
+     * exactly one leg of the cycle, so this is `any(pinfo.hasSw)`.
+     */
+    bool polling_has_timed_switchover(std::size_t ist, const PollingParam& pp) const {
+        const std::vector<bool> polled = polling_polled(ist);
+        for (std::size_t r = 0; r < polled.size() && r < pp.switchover.size(); ++r) {
+            if (!polled[r]) continue;
+            const lang::Distrib<T>& d = pp.switchover[r];
+            // A non-Markovian leg is timed whether or not it carries a D0 (a
+            // Det from the builder has none): polling_info sizes it as one
+            // placeholder phase, and the two must agree on the width.
+            if (!d.disabled && d.type != ProcessType::IMMEDIATE &&
+                (d.D0.rows() > 0 || !lang::process_is_markovian(d.type)))
+                return true;
+        }
+        return false;
     }
 
     /**
@@ -1716,7 +1956,7 @@ public:
     /**
      * `sn.phases` (M x K), as refreshProcessRepresentations.m leaves it: 0 for a
      * disabled pair, 1 for an empty entry (an ordinary Place, a Prior) and for an
-     * NHPP, the order of the representation otherwise -- which for a
+     * NHPP (and an NNPP), the order of the representation otherwise -- which for a
      * non-Markovian law is the order of its Erlang conversion (`dist_to_map`).
      * `phases_of(i, r)` answers 1 for such a law instead, because this port
      * converts it only when a solver asks (sn_nonmarkov_toph.h); the two agree on
@@ -1727,7 +1967,7 @@ public:
         for (std::size_t i = 0; i < nstations && i < service.size(); ++i)
             for (std::size_t r = 0; r < nclasses && r < service[i].size(); ++r) {
                 const Distrib<T>& d = service[i][r];
-                if (proc_is_empty(i, r) || d.type == ProcessType::NHPP)
+                if (proc_is_empty(i, r) || d.type == ProcessType::NHPP || d.type == ProcessType::NNPP)
                     m(i, r) = 1.0;
                 else if (!d.disabled)
                     m(i, r) = static_cast<double>(proc_blocks(i, r)[0].rows());
@@ -1775,14 +2015,15 @@ public:
      * `sn.pie` (M x K cells): the phase an arriving job enters, `map_pie` of
      * `sn.proc{i}{r}` (the Erlang conversion for a non-Markovian law, the
      * time-average nominal for MAPt/PHt). NaN for a disabled or empty entry and
-     * for an NHPP, whose rate schedule has no phase.
+     * for an NHPP or an NNPP, whose rate function has no phase.
      */
     std::vector<std::vector<std::vector<double>>> pie() const {
         std::vector<std::vector<std::vector<double>>> out(nstations, std::vector<std::vector<double>>(nclasses));
         for (std::size_t i = 0; i < nstations && i < service.size(); ++i)
             for (std::size_t r = 0; r < nclasses && r < service[i].size(); ++r) {
                 const Distrib<T>& d = service[i][r];
-                if (d.disabled || d.is_prior() || d.type == ProcessType::NHPP) {
+                if (d.disabled || d.is_prior() || d.type == ProcessType::NHPP ||
+                    d.type == ProcessType::NNPP) {
                     out[i][r] = {std::nan("")};
                     continue;
                 }
@@ -1806,7 +2047,9 @@ public:
         for (std::size_t i = 0; i < nstations && i < service.size(); ++i)
             for (std::size_t r = 0; r < nclasses && r < service[i].size(); ++r) {
                 const Distrib<T>& d = service[i][r];
-                if (d.disabled || d.is_prior() || d.type == ProcessType::NHPP) continue;
+                if (d.disabled || d.is_prior() || d.type == ProcessType::NHPP ||
+                    d.type == ProcessType::NNPP)
+                    continue;
                 std::vector<T> p;
                 for (double x : pies[i][r]) p.push_back(num_traits<T>::from_double(x));
                 m(i, r) = api::sn_is_phasetype(proc_blocks(i, r), p) ? 1.0 : 0.0;
@@ -1861,7 +2104,8 @@ public:
                 if (proc_is_empty(i, r)) continue;
                 if (d.disabled) {
                     out[i][r] = {std::nan("")};
-                } else if (d.type == ProcessType::NHPP || d.type == ProcessType::DMAP) {
+                } else if (d.type == ProcessType::NHPP || d.type == ProcessType::NNPP ||
+                           d.type == ProcessType::DMAP) {
                     out[i][r] = {want_mu ? num_traits<T>::to_double(d.rate()) : 1.0};
                 } else {
                     for (const T& x : want_mu ? d.mu_vec() : d.phi_vec())
@@ -1916,6 +2160,33 @@ public:
      * the question is whether the class has a process at all, or how many real
      * phases it has to iterate over.
      */
+    /**
+     * The number of QUANTUM phases class r carries at round-robin station ist:
+     * the order of a renewal phase-type quantum (Exp, Erlang, HyperExp, PH,
+     * APH, Coxian, Cox2), and 1 for any other law, which `State.rrInfo` sizes
+     * as one placeholder phase and the state-space handlers refuse. A class
+     * with no quantum raises LINE:input:Model, as `refreshLocalVars.m` does:
+     * the slice sizes the state and has no meaningful default.
+     */
+    std::size_t rr_quantum_phases(std::size_t ist, std::size_t r) const {
+        const Station<T>& st = stations[ist - 1];
+        if (st.quantum.size() < r || st.quantum[r - 1].disabled)
+            throw InputError(ErrorKind{"Model"}, "Round-robin station " + st.name + " has no quantum for class " +
+                                                     classes[r - 1].name + "; set it with setQuantum.");
+        const Distrib<T>& d = st.quantum[r - 1];
+        switch (d.type) {
+            case ProcessType::EXP:
+            case ProcessType::ERLANG:
+            case ProcessType::HYPEREXP:
+            case ProcessType::PH:
+            case ProcessType::APH:
+            case ProcessType::COXIAN:
+            case ProcessType::COX2:
+                return d.D0.rows() > 0 ? d.D0.rows() : 1;
+            default:
+                return 1;
+        }
+    }
     std::size_t phasessz_of(std::size_t ist, std::size_t r) const {
         // A NON-CARRIER MARK OWNS NO PHASE BLOCK. Every mark of a marked
         // arrival shares ONE modulating chain, and `set_marked_arrival` binds
@@ -2650,15 +2921,18 @@ public:
             // combinations are rejected rather than the state widened.
             // The SAME resolution polling_info reads, or its offset misses nvars.
             if (ist != 0 && stations[ist - 1].sched == SchedStrategy::POLLING) {
-                const PollingParam pp = effective_polling(ist);
-                bool anysw = false;
-                for (std::size_t r = 0; r < pp.switchover.size(); ++r) {
-                    const lang::Distrib<T>& d = pp.switchover[r];
-                    if (!d.disabled && d.D0.rows() > 0 && d.type != ProcessType::IMMEDIATE)
-                        anysw = true;
-                }
-                std::size_t w = anysw ? 2 : 0;   // pos and swk
-                if (pp.ptype != lang::PollingType::EXHAUSTIVE) w += 1;  // ctr
+                // Over the POLLED buffers only, as `State.pollingInfo`: a
+                // switchover declared on a class disabled here is never walked.
+                nvars[ind - 1][2 * R] = polling_width(ist);
+            }
+            // ROUND ROBIN: the node block holds m(r,k,q), the class-r jobs in
+            // service in service phase k and quantum phase q, in the order of
+            // `rr_info` (rr_info.h). Redundant with the server counts when
+            // every quantum is exponential, but kept so the layout does not
+            // depend on the quantum law, as in `refreshLocalVars.m`.
+            if (ist != 0 && stations[ist - 1].sched == SchedStrategy::RR) {
+                std::size_t w = 0;
+                for (std::size_t r = 1; r <= R; ++r) w += phasessz_of(ist, r) * rr_quantum_phases(ist, r);
                 nvars[ind - 1][2 * R] = w;
             }
             // The REPLY block: one counter column per (node, calling class).
@@ -2680,6 +2954,12 @@ public:
                         nodes[ind - 1].name +
                         "): the polling controller and the breakdown status share one "
                         "local-state column.");
+                if (stations[ist - 1].sched == SchedStrategy::RR)
+                    throw UnsupportedError(ErrorKind{"SchedStrategy_RR"},
+                        "Server breakdowns are not supported at a round-robin station (" +
+                        nodes[ind - 1].name +
+                        "): the quantum phases of the jobs in service and the breakdown status "
+                        "share one local-state column.");
                 for (std::size_t r = 1; r <= R; ++r)
                     if (replyblock.size() >= ind && replyblock[ind - 1].size() >= r &&
                         replyblock[ind - 1][r - 1])
@@ -2824,42 +3104,12 @@ public:
         isbasdestination.assign(stations.size(), std::vector<bool>(R, false));
         if (droprule.empty()) return;
         for (std::size_t ind = 1; ind <= N; ++ind) {
+            std::vector<std::vector<bool>> destmask;
+            if (!bas_declares(ind, destmask)) continue;
+            for (std::size_t j = 0; j < destmask.size(); ++j)
+                for (std::size_t r = 0; r < R; ++r)
+                    if (destmask[j][r]) isbasdestination[j][r] = true;
             const std::size_t ist = nodes[ind - 1].station;
-            if (ist == 0) continue;
-            const NodeType nt = nodes[ind - 1].nodetype;
-            if (nt == NodeType::Source || nt == NodeType::Cache) continue;
-            const std::vector<std::size_t> dests = downstream_stations(ind);
-            bool declares = false;
-            for (std::size_t r = 1; r <= R; ++r) {
-                const bool here_bas = droprule.size() >= ist && droprule[ist - 1].size() >= r &&
-                                      droprule[ist - 1][r - 1] == DropStrategy::BAS;
-                for (std::size_t d = 0; d < dests.size(); ++d) {
-                    const std::size_t jst = nodes[dests[d] - 1].station;
-                    if (jst == 0 || nodes[dests[d] - 1].nodetype == NodeType::Source) continue;
-                    // The destination must be able to FILL. An unbounded queue
-                    // never refuses, so nothing upstream of it can ever block,
-                    // and reserving the marker would widen the state for nothing.
-                    //
-                    // THE DECLARED CAPACITY, not the refreshed `cap`. The refresh
-                    // clamps an unbounded station to the total closed population,
-                    // which is finite, so reading `cap` here would find every
-                    // destination in a closed model "able to fill" and reserve a
-                    // marker on every upstream station. The reference reads
-                    // `dnode.cap`, the value the user set.
-                    const double dcap = stations[jst - 1].cap;
-                    if (!std::isfinite(dcap) || !(dcap > 0)) continue;
-                    const bool there_bas =
-                        droprule.size() >= jst && droprule[jst - 1].size() >= r &&
-                        droprule[jst - 1][r - 1] == DropStrategy::BAS;
-                    if (!here_bas && !there_bas) continue;
-                    // Do NOT stop at the first hit: every such destination has to
-                    // be recorded, since a refusal at ANY of them must block here
-                    // rather than drop.
-                    declares = true;
-                    isbasdestination[jst - 1][r - 1] = true;
-                }
-            }
-            if (!declares) continue;
             // The marker shares nvars column 2R+1 with the cache contents, the
             // breakdown status and the polling controller, so the reference
             // rejects the combinations rather than widening the state.
@@ -2876,6 +3126,12 @@ public:
                     "': the polling controller and the BAS blocked marker share one local-state "
                     "column. Use a non-polling discipline at the blocking station, or remove the "
                     "BAS drop rule");
+            if (stations[ist - 1].sched == SchedStrategy::RR)
+                throw UnsupportedError(ErrorKind{"SchedStrategy_RR"},
+                    "True BAS blocking is not supported at a round-robin station (" +
+                    nodes[ind - 1].name +
+                    "): the quantum phases of the jobs in service and the BAS blocked marker "
+                    "share one local-state column.");
             for (std::size_t r = 1; r <= R; ++r)
                 if (replyblock.size() >= ind && replyblock[ind - 1].size() >= r &&
                     replyblock[ind - 1][r - 1])
@@ -2884,9 +3140,123 @@ public:
                         "', which also holds servers for a synchronous reply: fromMarginal appends "
                         "the reply counters AFTER the blocked marker, so the marker would no "
                         "longer be the trailing column the departure handler reads");
-            nvars[ind - 1][2 * R] = 1;
             isbasblocking[ind - 1] = true;
+            // One held-job counter per target code (BUG-110), at least one column.
+            nvars[ind - 1][2 * R] = bas_ncols(bas_marker_codes(ind));
         }
+    }
+
+    /**
+     * `declaresBlockedMarker` for node `ind` (1-based): true when it is the
+     * BLOCKING side of a true-BAS relation. `destmask` (nstations x nclasses)
+     * marks the (destination station, class) pairs whose refusals block `ind`.
+     */
+    bool bas_declares(std::size_t ind, std::vector<std::vector<bool>>& destmask) const {
+        const std::size_t R = classes.size();
+        destmask.assign(stations.size(), std::vector<bool>(R, false));
+        if (droprule.empty() || ind == 0 || ind > nodes.size()) return false;
+        const std::size_t ist = nodes[ind - 1].station;
+        if (ist == 0) return false;
+        const NodeType nt = nodes[ind - 1].nodetype;
+        if (nt == NodeType::Source || nt == NodeType::Cache) return false;
+        const std::vector<std::size_t> dests = downstream_stations(ind);
+        bool declares = false;
+        for (std::size_t r = 1; r <= R; ++r) {
+            const bool here_bas = droprule.size() >= ist && droprule[ist - 1].size() >= r &&
+                                  droprule[ist - 1][r - 1] == DropStrategy::BAS;
+            for (std::size_t d = 0; d < dests.size(); ++d) {
+                const std::size_t jst = nodes[dests[d] - 1].station;
+                if (jst == 0 || nodes[dests[d] - 1].nodetype == NodeType::Source) continue;
+                // The destination must be able to FILL. An unbounded queue
+                // never refuses, so nothing upstream of it can ever block,
+                // and reserving the marker would widen the state for nothing.
+                //
+                // THE DECLARED CAPACITY, not the refreshed `cap`. The refresh
+                // clamps an unbounded station to the total closed population,
+                // which is finite, so reading `cap` here would find every
+                // destination in a closed model "able to fill" and reserve a
+                // marker on every upstream station. The reference reads
+                // `dnode.cap`, the value the user set.
+                const double dcap = stations[jst - 1].cap;
+                if (!std::isfinite(dcap) || !(dcap > 0)) continue;
+                const bool there_bas =
+                    droprule.size() >= jst && droprule[jst - 1].size() >= r &&
+                    droprule[jst - 1][r - 1] == DropStrategy::BAS;
+                if (!here_bas && !there_bas) continue;
+                // Do NOT stop at the first hit: every such destination has to
+                // be recorded, since a refusal at ANY of them must block here
+                // rather than drop.
+                declares = true;
+                destmask[jst - 1][r - 1] = true;
+            }
+        }
+        return declares;
+    }
+
+    /**
+     * TRUE-BAS HELD-JOB CODES (BUG-110). A blocking station carries, in its
+     * trailing node block, one held-job COUNTER per target code
+     * `1 + (r-1) + R*((s-1) + R*(jst-1))` (1-based r, s, jst): a completed
+     * class-r job waiting to enter station jst as class s. A single {0,1}
+     * marker could hold only one job, so a multi-server station (a Delay)
+     * with several completions towards full destinations lost mass, and the
+     * held job was released into whichever destination freed first.
+     */
+    std::size_t bas_code(std::size_t r, std::size_t jst, std::size_t s) const {
+        const std::size_t R = classes.size();
+        return 1 + (r - 1) + R * ((s - 1) + R * (jst - 1));
+    }
+    /** Inverse of bas_code: 1-based (r, jst, s) for a code >= 1. */
+    void bas_decode(std::size_t code, std::size_t& r, std::size_t& jst, std::size_t& s) const {
+        const std::size_t R = classes.size();
+        std::size_t c = code - 1;
+        r = c % R + 1;
+        c /= R;
+        s = c % R + 1;
+        jst = c / R + 1;
+    }
+    /**
+     * Sorted held-job codes of the blocking node `ind`: one per (r, jst, s) the
+     * routing sends from class r at ind to class s at jst with positive mass,
+     * where a refusal of s at jst blocks ind. A destination whose capacity
+     * holds the whole closed population never refuses and is left out.
+     */
+    std::vector<std::size_t> bas_marker_codes(std::size_t ind) const {
+        std::vector<std::size_t> codes;
+        std::vector<std::vector<bool>> destmask;
+        if (!bas_declares(ind, destmask)) return codes;
+        const std::size_t R = classes.size();
+        const std::size_t isf = stateful_index(ind);
+        if (isf == 0) return codes;
+        const std::vector<double> nj = njobs();
+        double total = 0.0;
+        for (std::size_t r = 0; r < nj.size(); ++r) total += nj[r];
+        for (std::size_t jst = 1; jst <= stations.size(); ++jst) {
+            const std::size_t jsf = stateful_index(node_of_station(jst));
+            if (jsf == 0) continue;
+            if (jst <= cap.size() && std::isfinite(total) && cap[jst - 1] >= total) continue;
+            for (std::size_t s = 1; s <= R; ++s) {
+                if (!destmask[jst - 1][s - 1]) continue;
+                for (std::size_t r = 1; r <= R; ++r) {
+                    const std::size_t i = (isf - 1) * R + (r - 1), j = (jsf - 1) * R + (s - 1);
+                    if (i < rt.rows() && j < rt.cols() && num_traits<T>::to_double(rt(i, j)) > 0)
+                        codes.push_back(bas_code(r, jst, s));
+                }
+            }
+        }
+        std::sort(codes.begin(), codes.end());
+        codes.erase(std::unique(codes.begin(), codes.end()), codes.end());
+        return codes;
+    }
+    /** Width of the held-job block: one counter per code, at least one column. */
+    static std::size_t bas_ncols(const std::vector<std::size_t>& codes) {
+        return codes.empty() ? 1 : codes.size();
+    }
+    /** A non-INF station with at most one server holds at most one job in total. */
+    bool bas_single_server(std::size_t ist) const {
+        if (ist == 0 || ist > stations.size()) return false;
+        if (stations[ist - 1].sched == SchedStrategy::INF) return false;
+        return stations[ist - 1].nservers <= 1;
     }
 
     /**
@@ -4121,6 +4491,35 @@ public:
                 if (v != v) Pc(row, col) = fill;
             }
         }
+        // THE `served` MASK of sn_refresh_visits.m, as in `chain_visits` (which
+        // documents the marker and the three exemptions). The cacheqn driver
+        // needs it more than anyone: da_cacheqn sends the hit and miss mass to
+        // EVERY node the cache connects to, so with two successors the read row
+        // sums to 2 and is a stochastic row again only once the (station, class)
+        // pairs with no service law are cut out. Without the mask the solve
+        // renormalises the over-sum instead and halves the flow of each branch:
+        // on a cache feeding HitQueue and MissQueue at hit probability 1/2 the
+        // served classes came out at throughput 1/4 each instead of 1/2.
+        {
+            std::vector<bool> served(dim, true);
+            for (std::size_t a = 0; a < sel.size(); ++a) {
+                const std::size_t sti = nodes[sel[a] - 1].station;
+                if (sti == 0 || sti > stations.size()) continue;
+                const NodeType nt = stations[sti - 1].nodetype;
+                if (nt == NodeType::Place || nt == NodeType::Transition) continue;
+                if (!stations[sti - 1].server_types.empty()) continue;
+                if (sti > disabled.size()) continue;
+                for (std::size_t x = 0; x < nIC; ++x)
+                    if (ic[x] <= disabled[sti - 1].size() && disabled[sti - 1][ic[x] - 1])
+                        served[a * nIC + x] = false;
+            }
+            for (std::size_t row = 0; row < dim; ++row)
+                if (!served[row])
+                    for (std::size_t col = 0; col < dim; ++col) Pc(row, col) = zero;
+            for (std::size_t col = 0; col < dim; ++col)
+                if (!served[col])
+                    for (std::size_t row = 0; row < dim; ++row) Pc(row, col) = zero;
+        }
         std::size_t chain = nchains;
         for (std::size_t c = 0; c < nchains; ++c)
             if (inchain[c] == ic) chain = c;
@@ -4755,6 +5154,78 @@ bool station_swap_graph_is_zero(const NetworkStruct<T>& sn, std::size_t ist) {
     for (std::size_t a = 0; a < g.rows(); ++a)
         for (std::size_t b = 0; b < g.cols(); ++b)
             if (g(a, b) != zero) return false;
+    return true;
+}
+
+/**
+ * Port of `sn_is_oi_loss.m`: an open Source -> Queue -> Sink system (any number
+ * of classes, each visiting the queue once) whose queue is an order-independent
+ * station (OI, or PAS with an all-zero swap graph, with a service-rate function)
+ * holding a finite total capacity or a finite per-class capacity for some class,
+ * with arrivals beyond it lost (DROP, or the WAITQ default of a class-cap-only
+ * station, which a Source-fed queue cannot honour and every state-space solver
+ * drops). This is the regime of `qsys_oi_loss` (Berezner, Krzesinski 1996): the
+ * loss queue is exact only in isolation, since truncation destroys
+ * quasi-reversibility.
+ *
+ * Lives here rather than in api/sn for the reason `is_mm1k_loss` does: the
+ * feature sets in lang/qn read it, and `api::sn_is_oi_loss` forwards to it.
+ *
+ * @param sn   the refreshed struct
+ * @param qist when non-null, receives the queue's 1-based station index (0 when false)
+ */
+template <class T>
+bool is_oi_loss(const NetworkStruct<T>& sn, std::size_t* qist = nullptr) {
+    if (qist) *qist = 0;
+    for (const JobClass& c : sn.classes)
+        if (std::isfinite(c.population)) return false;
+    if (sn.nodes.size() != 3) return false;
+    std::size_t nq = 0, nsrc = 0, nsink = 0, qnode = 0, snode = 0;
+    for (std::size_t a = 0; a < sn.nodes.size(); ++a) {
+        switch (sn.nodes[a].nodetype) {
+            case NodeType::Queue: ++nq; qnode = a + 1; break;
+            case NodeType::Source: ++nsrc; snode = a + 1; break;
+            case NodeType::Sink: ++nsink; break;
+            default: return false;
+        }
+    }
+    if (nq != 1 || nsrc != 1 || nsink != 1) return false;
+    const std::size_t q = sn.nodes[qnode - 1].station;
+    const std::size_t src = sn.nodes[snode - 1].station;
+    if (q == 0 || src == 0) return false;
+    const Station<T>& st = sn.stations[q - 1];
+    if (st.sched != SchedStrategy::OI && st.sched != SchedStrategy::PAS) return false;
+    if (!st.svc_rate_fun) return false;
+    if (!station_swap_graph_is_zero(sn, q)) return false;
+    bool finite = q <= sn.cap.size() && std::isfinite(sn.cap[q - 1]);
+    if (!finite && q <= sn.classcap.size())
+        for (double cc : sn.classcap[q - 1])
+            if (std::isfinite(cc)) finite = true;
+    if (!finite) return false;
+    // the reference tests sn.lldscaling/cdscaling/jdscaling as whole-model fields
+    for (const Station<T>& s : sn.stations)
+        if (!s.lldscaling.empty() || static_cast<bool>(s.cdscaling) ||
+            static_cast<bool>(s.jdscaling))
+            return false;
+    const T zero = num_traits<T>::from_int(0);
+    for (std::size_t r = 0; r < sn.nclasses; ++r) {
+        if (!(sn.rates(src - 1, r) > zero)) continue;
+        if (q <= sn.droprule.size() && r < sn.droprule[q - 1].size()) {
+            const DropStrategy d = sn.droprule[q - 1][r];
+            if (d != DropStrategy::DROP && d != DropStrategy::WAITQ) return false;
+        }
+        std::size_t chain = 0;
+        for (std::size_t c = 0; c < sn.nchains; ++c)
+            if (sn.chains[c][r]) chain = c + 1;
+        if (chain == 0 || chain > sn.visits.size()) return false;
+        const double vs =
+            num_traits<T>::to_double(sn.visits[chain - 1](sn.stateful_of_station(src) - 1, r));
+        const double vq =
+            num_traits<T>::to_double(sn.visits[chain - 1](sn.stateful_of_station(q) - 1, r));
+        if (!(vs > 0.0) || std::fabs(vq / vs - 1.0) > 1e-9)
+            return false;  // feedback or bypass: not a single-visit loss queue
+    }
+    if (qist) *qist = q;
     return true;
 }
 

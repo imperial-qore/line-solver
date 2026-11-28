@@ -6,8 +6,15 @@ T0=tic;
 if nargin<2
     options = self.getOptions;
 end
+if isa(self.model,'Composition')
+    % Finite LAL composition: exact CTMC, RCAT, mean-field or grouped
+    % analysis, stored in self.result.lal (see lal_ag_run).
+    lal_ag_run(self, options);
+    runtime = toc(T0);
+    return
+end
 
-[pyHandled, options, pyRuntime] = self.runAnalyzerPreamble(options, 'AG');
+[pyHandled, options, pyRuntime, timeoutGuard] = self.runAnalyzerPreamble(options, 'AG'); %#ok<ASGLU> disarms options.timeout on return
 if pyHandled
     runtime = pyRuntime;
     return
@@ -42,7 +49,9 @@ switch options.lang
         if strcmp(options.method,'default')
             self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,['default/' actualmethod],iter);
         else
-            self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,options.method,iter);
+            % Store what ran, not what was asked: 'exact' falls back to inap
+            % and must not banner the approximation as exact.
+            self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,actualmethod,iter);
         end
 
         if ~isempty(percResults)

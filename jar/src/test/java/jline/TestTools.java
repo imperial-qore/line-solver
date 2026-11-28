@@ -171,11 +171,13 @@ public final class TestTools {
         return compareAbsErr(actual, expected, deviation);
     }
 
+    /**
+     * Asserts that {@code condition} holds. Despite the historical name this is a
+     * real assertion: it used to build a stack trace into an unused local and
+     * return, so every one of its call sites (the LN suites) asserted nothing.
+     */
     public static void warningAssertTrue(boolean condition) {
-        if (!condition) {
-            StackTraceElement[] stackTrace = Thread.currentThread().getStackTrace();
-
-        }
+        assertTrue(condition, "warningAssertTrue: comparison failed");
     }
 
     /**

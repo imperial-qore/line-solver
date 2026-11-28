@@ -231,6 +231,49 @@ public class LDESResultIO {
             doc.add("jobState", js);
         }
 
+        // The exact sample path (--sample-path N), in the SolverSSA row convention:
+        // row k is the state occupied until t[k]; events carry their step k.
+        if (result.samplePath != null) {
+            LDESResult.SamplePath sp = result.samplePath;
+            JsonObject spj = new JsonObject();
+            JsonArray t = new JsonArray();
+            for (int k = 0; k < sp.t.getNumRows(); k++) {
+                t.add(sp.t.get(k, 0));
+            }
+            spj.add("t", t);
+            JsonArray evs = new JsonArray();
+            for (int r = 0; r < sp.events.getNumRows(); r++) {
+                JsonArray row = new JsonArray();
+                for (int c = 0; c < sp.events.getNumCols(); c++) {
+                    row.add(sp.events.get(r, c));
+                }
+                evs.add(row);
+            }
+            spj.add("events", evs);
+            JsonArray nodes = new JsonArray();
+            JsonArray state = new JsonArray();
+            JsonArray aggr = new JsonArray();
+            JsonArray refusals = new JsonArray();
+            for (int isf = 0; isf < sp.statefulNodes.length; isf++) {
+                nodes.add(sp.statefulNodes[isf]);
+                addMatrix(state, sp.state[isf]);
+                addMatrix(aggr, sp.aggr[isf]);
+                if (sp.refusals[isf] == null) {
+                    refusals.add(JsonNull.INSTANCE);
+                } else {
+                    refusals.add(sp.refusals[isf]);
+                }
+            }
+            spj.add("statefulNodes", nodes);
+            spj.add("state", state);
+            spj.add("aggr", aggr);
+            spj.add("refusals", refusals);
+            addMatrix(spj, "phases", sp.phases);
+            spj.addProperty("unboundScripts", sp.unboundScripts);
+            spj.addProperty("simTime", sp.simTime);
+            doc.add("samplePath", spj);
+        }
+
         // Per-cache hit/miss ratios and expected latency (set on the Cache nodes
         // by the simulator). Indexed by job class. Lets the native bridge restore
         // cache.get_hit_ratio()/get_miss_ratio() and node-level hit/miss tables.
@@ -333,6 +376,32 @@ public class LDESResultIO {
                 rtsArr.add(stationArr);
             }
             doc.add("respTimeSamples", rtsArr);
+
+            // The same samples kept per replication [rep][station][class], the
+            // FIRQUEST input; only a replicated run has them.
+            if (result.respTimeSamplesRep != null && result.respTimeSamplesRep.size() >= 2) {
+                JsonArray repArr = new JsonArray();
+                for (java.util.List<Double>[][] rep : result.respTimeSamplesRep) {
+                    JsonArray repStations = new JsonArray();
+                    for (int i = 0; i < rep.length; i++) {
+                        JsonArray stationArr = new JsonArray();
+                        for (int k = 0; k < rep[i].length; k++) {
+                            JsonArray samples = new JsonArray();
+                            if (rep[i][k] != null) {
+                                for (Double v : rep[i][k]) {
+                                    if (v != null && !Double.isNaN(v)) {
+                                        samples.add(v);
+                                    }
+                                }
+                            }
+                            stationArr.add(samples);
+                        }
+                        repStations.add(stationArr);
+                    }
+                    repArr.add(repStations);
+                }
+                doc.add("respTimeSamplesRep", repArr);
+            }
         }
 
         // Trajectory data (transient time series)
@@ -555,7 +624,64 @@ public class LDESResultIO {
             result.avgOrbitSize = loadMatrix(impatience, "avgOrbitSize");
         }
 
+        // Exact sample path (--sample-path N)
+        if (doc.has("samplePath") && doc.get("samplePath").isJsonObject()) {
+            JsonObject spj = doc.getAsJsonObject("samplePath");
+            LDESResult.SamplePath sp = new LDESResult.SamplePath();
+            JsonArray t = spj.getAsJsonArray("t");
+            // dense-backed, as the engine builds them: a long path in a sparse Matrix is O(N^2) to fill or read
+            sp.t = new Matrix(new org.ejml.data.DMatrixRMaj(t.size(), 1));
+            for (int k = 0; k < t.size(); k++) {
+                sp.t.set(k, 0, t.get(k).getAsDouble());
+            }
+            sp.events = samplePathMatrix(spj.get("events"), 7);
+            JsonArray nodes = spj.getAsJsonArray("statefulNodes");
+            JsonArray state = spj.getAsJsonArray("state");
+            JsonArray aggr = spj.getAsJsonArray("aggr");
+            JsonArray refusals = spj.getAsJsonArray("refusals");
+            int nsf = nodes.size();
+            sp.statefulNodes = new int[nsf];
+            sp.state = new Matrix[nsf];
+            sp.aggr = new Matrix[nsf];
+            sp.refusals = new String[nsf];
+            for (int isf = 0; isf < nsf; isf++) {
+                sp.statefulNodes[isf] = nodes.get(isf).getAsInt();
+                sp.state[isf] = state.get(isf).isJsonNull() ? null : samplePathMatrix(state.get(isf), 0);
+                sp.aggr[isf] = samplePathMatrix(aggr.get(isf), 0);
+                sp.refusals[isf] = refusals.get(isf).isJsonNull() ? null : refusals.get(isf).getAsString();
+            }
+            sp.phases = samplePathMatrix(spj.get("phases"), 0);
+            sp.unboundScripts = spj.has("unboundScripts") ? spj.get("unboundScripts").getAsInt() : 0;
+            sp.simTime = spj.has("simTime") ? spj.get("simTime").getAsDouble() : 0.0;
+            result.samplePath = sp;
+        }
+
         return result;
+    }
+
+    /**
+     * Reads a sample-path matrix (array of rows). Infinity arrives as 1e999, which
+     * parses to infinity directly; the threshold below also maps the 1e308 sentinel
+     * that documents written before 2026-11-17 carry.
+     */
+    private static Matrix samplePathMatrix(JsonElement el, int emptyCols) {
+        JsonArray outer = el.getAsJsonArray();
+        int rows = outer.size();
+        int cols = rows > 0 ? outer.get(0).getAsJsonArray().size() : emptyCols;
+        Matrix m = new Matrix(new org.ejml.data.DMatrixRMaj(rows, cols));
+        for (int i = 0; i < rows; i++) {
+            JsonArray row = outer.get(i).getAsJsonArray();
+            for (int j = 0; j < cols; j++) {
+                double v = row.get(j).isJsonNull() ? Double.NaN : row.get(j).getAsDouble();
+                if (v >= 1e308) {
+                    v = Double.POSITIVE_INFINITY;
+                } else if (v <= -1e308) {
+                    v = Double.NEGATIVE_INFINITY;
+                }
+                m.set(i, j, v);
+            }
+        }
+        return m;
     }
 
     /**
@@ -645,6 +771,7 @@ public class LDESResultIO {
         doc.addProperty("solver", result.solver != null ? result.solver : "LDES");
         doc.addProperty("method", result.method != null ? result.method : "default");
         doc.addProperty("runtime", result.runtime);
+        doc.addProperty("stoppingReason", result.stoppingReason != null ? result.stoppingReason : "max_events");
 
         JsonObject dimensions = new JsonObject();
         dimensions.addProperty("nidx", lsn.nidx);
@@ -729,8 +856,21 @@ public class LDESResultIO {
     // ========================================================================
 
     /**
+     * The wire spelling of +-Infinity: {@code 1e999}, a valid JSON number that
+     * every reader (Gson, MATLAB jsondecode, Python json, nlohmann) parses back as
+     * infinity, and the spelling the C++ engine's document uses. Until 2026-11-17
+     * this writer emitted {@code 1.0E308}, a finite number that a reader had to map
+     * back by threshold; the readers still accept it, so older documents load.
+     * Written through a LazilyParsedNumber so Gson emits the literal verbatim.
+     */
+    private static final JsonPrimitive JSON_POS_INF =
+            new JsonPrimitive(new com.google.gson.internal.LazilyParsedNumber("1e999"));
+    private static final JsonPrimitive JSON_NEG_INF =
+            new JsonPrimitive(new com.google.gson.internal.LazilyParsedNumber("-1e999"));
+
+    /**
      * Adds a Matrix to a JsonObject as a JSON array of arrays.
-     * NaN values become JSON null, Infinity becomes 1e308.
+     * NaN values become JSON null, Infinity becomes 1e999 (see JSON_POS_INF).
      */
     private static void addMatrix(JsonObject parent, String key, Matrix matrix) {
         if (matrix == null) {
@@ -747,7 +887,7 @@ public class LDESResultIO {
                 if (Double.isNaN(v)) {
                     row.add(JsonNull.INSTANCE);
                 } else if (Double.isInfinite(v)) {
-                    row.add(v > 0 ? 1e308 : -1e308);
+                    row.add(v > 0 ? JSON_POS_INF : JSON_NEG_INF);
                 } else {
                     row.add(v);
                 }
@@ -759,7 +899,7 @@ public class LDESResultIO {
 
     /**
      * Adds a Matrix to a JsonArray as a JSON array of arrays.
-     * NaN values become JSON null, Infinity becomes 1e308.
+     * NaN values become JSON null, Infinity becomes 1e999 (see JSON_POS_INF).
      */
     private static void addMatrix(JsonArray parent, Matrix matrix) {
         if (matrix == null) {
@@ -776,7 +916,7 @@ public class LDESResultIO {
                 if (Double.isNaN(v)) {
                     row.add(JsonNull.INSTANCE);
                 } else if (Double.isInfinite(v)) {
-                    row.add(v > 0 ? 1e308 : -1e308);
+                    row.add(v > 0 ? JSON_POS_INF : JSON_NEG_INF);
                 } else {
                     row.add(v);
                 }

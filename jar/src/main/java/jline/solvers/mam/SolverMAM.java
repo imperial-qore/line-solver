@@ -113,6 +113,275 @@ public class SolverMAM extends NetworkSolver {
         return new SolverOptions(SolverType.MAM);
     }
 
+    /** LAL composition analyzed by this solver (lowered when it embeds a network), null for a Network. */
+    private jline.lang.lal.Composition lalComposition;
+
+    /** The composition as given, when it embeds LINE networks lowered for the MAM methods, else null. */
+    private jline.lang.lal.Composition lalOriginal;
+
+    /** Why the embedded networks could not be lowered, or null. */
+    private String lalLoweringReason;
+
+    /** LAL options (Python {@code SolverMAMOptions} lal_* fields plus method, tol, max_iter, verbose). */
+    private jline.solvers.mam.lal.LalMamAnalyzer.Options lalOptions;
+
+    /** Last LAL result, null until analyzed. */
+    private jline.solvers.mam.lal.LalMamResult lalResult;
+
+    /** Cache key of {@link #lalResult}. */
+    private String lalSignature;
+
+    private static final List<String> LAL_OPTION_KEYS = Arrays.asList("method", "tol", "max_iter", "verbose",
+            "lal_max_phases", "lal_max_states", "lal_level_agent", "lal_traffic_method", "lal_compress_method",
+            "lal_fit_time", "lal_fit_tolerance");
+
+    /**
+     * Solves a LAL composition by matrix-analytic lowerings: finite and
+     * reachable QBDs, the infinite matrix-geometric QBD of one unbounded queue,
+     * and the Jackson, MAP-network ({@code dec.source}), parallel-QBD and
+     * marked-thinning lowerings of several unbounded queues. Options are
+     * key-value pairs: {@code method}, {@code tol}, {@code max_iter},
+     * {@code verbose}, {@code lal_max_phases} (64), {@code lal_max_states}
+     * (50000), {@code lal_level_agent}, {@code lal_traffic_method} ("auto"),
+     * {@code lal_compress_method} ("exponential"), {@code lal_fit_time} (1.0)
+     * and {@code lal_fit_tolerance} (0.05); any other key is refused. Results are
+     * read with {@link #getLALAvgTable()}, {@link #getActTable()},
+     * {@link #getQueueTable()} and {@link #getLALMAMResult()}.
+     *
+     * @param model the composition
+     * @param args  solver options in key-value form
+     */
+    public SolverMAM(jline.lang.lal.Composition model, Object... args) {
+        super(null, "SolverMAM", defaultOptions());
+        if (model == null) {
+            throw new jline.io.LineInputException(ErrorId.input("Model"), "SolverMAM requires a non-null LAL composition.");
+        }
+        if (args != null && args.length % 2 != 0) {
+            throw new jline.io.LineInputException(ErrorId.input("Option"), "LAL MAM options must be key-value pairs.");
+        }
+        java.util.TreeSet<String> unknown = new java.util.TreeSet<String>();
+        int n = args == null ? 0 : args.length;
+        for (int i = 0; i < n; i += 2) {
+            String key = String.valueOf(args[i]);
+            if (!LAL_OPTION_KEYS.contains(key)) unknown.add(key);
+        }
+        if (!unknown.isEmpty()) {
+            StringBuilder sb = new StringBuilder();
+            for (String k : unknown) { if (sb.length() > 0) sb.append(", "); sb.append(k); }
+            throw new LineUnsupportedException(ErrorId.unsupported("Option"), "Unsupported LAL MAM option(s): " + sb);
+        }
+        jline.solvers.mam.lal.LalMamAnalyzer.Options o = new jline.solvers.mam.lal.LalMamAnalyzer.Options();
+        for (int i = 0; i < n; i += 2) {
+            String key = String.valueOf(args[i]);
+            Object v = args[i + 1];
+            if ("method".equals(key)) o.method = (String) v;
+            else if ("tol".equals(key)) o.tol = ((Number) v).doubleValue();
+            else if ("max_iter".equals(key)) o.maxIter = lalInteger(key, v).intValue();
+            else if ("verbose".equals(key)) o.verbose = Boolean.TRUE.equals(v);
+            else if ("lal_max_phases".equals(key)) o.maxPhases = lalInteger(key, v);
+            else if ("lal_max_states".equals(key)) o.maxStates = lalInteger(key, v);
+            else if ("lal_level_agent".equals(key)) o.levelAgent = (String) v;
+            else if ("lal_traffic_method".equals(key)) o.trafficMethod = (String) v;
+            else if ("lal_compress_method".equals(key)) o.compressMethod = (String) v;
+            else if ("lal_fit_time".equals(key)) o.fitTime = ((Number) v).doubleValue();
+            else if ("lal_fit_tolerance".equals(key)) o.fitTolerance = ((Number) v).doubleValue();
+        }
+        this.lalComposition = model;
+        if (!model.getEmbedded().isEmpty()) {
+            // embedded LINE networks are lowered to the level and source agents
+            // the LAL methods recognize (LalMamLowering); a network outside that
+            // structure is refused by supportsModelMethod
+            this.lalOriginal = model;
+            try {
+                this.lalComposition = jline.lang.lal.LalMamLowering.lower(model);
+            } catch (LineUnsupportedException exc) {
+                this.lalLoweringReason = exc.getMessage();
+            }
+        }
+        this.lalOptions = o;
+        this.options.method = o.method;
+        this.options.tol = o.tol;
+        this.options.iter_max = o.maxIter;
+        this.options.verbose(o.verbose);
+        this.result = new MAMResult();
+    }
+
+    private static Long lalInteger(String key, Object v) {
+        if (v instanceof Integer || v instanceof Long || v instanceof Short || v instanceof Byte) return ((Number) v).longValue();
+        throw new jline.io.LineInputException(ErrorId.input("Option"), key + " must be an integer.");
+    }
+
+    /** @return true when the solver was built from a LAL composition */
+    public boolean isLALComposition() {
+        return this.lalComposition != null;
+    }
+
+    private jline.solvers.mam.lal.LalMamAnalyzer.Options lalCurrentOptions() {
+        jline.solvers.mam.lal.LalMamAnalyzer.Options o = this.lalOptions.copy();
+        o.method = this.options.method == null ? "default" : this.options.method;
+        return o;
+    }
+
+    /** Methods that analyze only a LAL composition (Python {@code _LAL_METHODS}). */
+    private static final java.util.Set<String> LAL_ONLY_METHODS = new java.util.HashSet<String>(java.util.Arrays.asList(
+            "finiteqbd", "reachableqbd", "infiniteqbd", "jackson", "parallelqbd", "marked.thinning"));
+
+    private static boolean isLALOnlyMethod(String method) {
+        return method != null && LAL_ONLY_METHODS.contains(method);
+    }
+
+    private void assertLALComposition(String what, String kind) {
+        if (!isLALComposition()) {
+            throw new LineUnsupportedException(ErrorId.unsupported(kind), what);
+        }
+    }
+
+    private void lalEnsureAnalyzed() {
+        String signature = jline.solvers.mam.lal.LalMamAnalyzer.signature(this.lalComposition, lalCurrentOptions());
+        if (this.lalResult == null || !signature.equals(this.lalSignature)) {
+            runAnalyzer();
+        }
+    }
+
+    /** TEST-ONLY: the cached LAL result, without analysing (Python {@code solver.result}). */
+    jline.solvers.mam.lal.LalMamResult lalCachedResultForTesting() {
+        return this.lalResult;
+    }
+
+    private void lalRunAnalyzer() {
+        if (this.lalLoweringReason != null) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), this.lalLoweringReason);
+        }
+        jline.solvers.mam.lal.LalMamAnalyzer.Options o = lalCurrentOptions();
+        this.lalResult = null;
+        long start = System.nanoTime();
+        jline.solvers.mam.lal.LalMamResult r = jline.solvers.mam.lal.LalMamAnalyzer.run(this.lalComposition, o);
+        this.lalResult = r;
+        this.lalSignature = jline.solvers.mam.lal.LalMamAnalyzer.signature(this.lalComposition, o);
+        this.result.runtime = (System.nanoTime() - start) / 1e9;
+    }
+
+    /** Agent-state probability table of a LAL composition (Python {@code getAvgTable}). */
+    public jline.lang.lal.LalTable getLALAvgTable() {
+        assertLALComposition("getLALAvgTable requires a LAL composition.", "Model");
+        lalEnsureAnalyzed();
+        return this.lalResult.stateTable.copy();
+    }
+
+    /** Labelled action throughput table of a LAL composition (Python {@code getActTable}). */
+    public jline.lang.lal.LalTable getActTable() {
+        assertLALComposition("getActTable requires a LAL composition.", "Model");
+        lalEnsureAnalyzed();
+        return this.lalResult.actionTable.copy();
+    }
+
+    /** Throughput of one LAL action, named as in {@code SolverCTMC.getAvgAct}. */
+    public double getAvgAct(Object... action) {
+        return jline.lang.lal.LalTables.actValue(this.lalOriginal != null ? this.lalOriginal : this.lalComposition,
+                getActTable(), null, action);
+    }
+
+    /** Throughput of a Petri-net mode action {@code (transition, ENABLE|FIRE, mode)}. */
+    public double getAvgActMode(Object node, jline.lang.constant.EventType event, String mode) {
+        return jline.lang.lal.LalTables.actValue(this.lalOriginal != null ? this.lalOriginal : this.lalComposition,
+                getActTable(), mode, node, event);
+    }
+
+    /** Throughputs of several actions, each a name or an {@code Object[]} of {@link #getAvgAct} arguments. */
+    public List<Double> getActAvg(List<?> actions) {
+        return jline.lang.lal.LalTables.actValues(this.lalOriginal != null ? this.lalOriginal : this.lalComposition,
+                getActTable(), actions);
+    }
+
+    /** Alias of {@link #getActTable()} (MATLAB and Python {@code getActT}). */
+    public jline.lang.lal.LalTable getActT() {
+        return getActTable();
+    }
+
+    /** Alias of {@link #getActTable()} (MATLAB and Python {@code actT}). */
+    public jline.lang.lal.LalTable actT() {
+        return getActTable();
+    }
+
+    /** Alias of {@link #getActTable()} (MATLAB and Python {@code getActionTable}). */
+    public jline.lang.lal.LalTable getActionTable() {
+        return getActTable();
+    }
+
+    /**
+     * Methods available for a LAL Composition, in MATLAB's order
+     * ({@code SolverMAM.listLALMethods}): {@code default} selects among the
+     * seven lowerings that follow it.
+     *
+     * @return a fresh list of method names
+     */
+    public static List<String> listLALMethods() {
+        return new java.util.ArrayList<String>(Arrays.asList("default", "finiteqbd", "reachableqbd", "infiniteqbd",
+                "jackson", "dec.source", "parallelqbd", "marked.thinning"));
+    }
+
+    /** Queue measures only for unchanged structured LAL queue declarations (Python {@code getQueueTable}). */
+    public jline.lang.lal.LalTable getQueueTable() {
+        assertLALComposition("getQueueTable requires a LAL composition.", "Model");
+        lalEnsureAnalyzed();
+        return jline.solvers.mam.lal.LalMamAnalyzer.queueTable(this.lalComposition, this.lalResult);
+    }
+
+    /** The Composition-mode MAM result (Python {@code getMAMResult} on a composition). */
+    public jline.solvers.mam.lal.LalMamResult getLALMAMResult() {
+        assertLALComposition("getLALMAMResult requires a LAL composition.", "Model");
+        lalEnsureAnalyzed();
+        return this.lalResult;
+    }
+
+    /** Describe the LAL binding before solving, including runtime conditions. */
+    public Map<String, Object> getCompositionCapabilities() {
+        assertLALComposition("Composition capabilities require a LAL composition.", "Model");
+        jline.solvers.mam.lal.LalMamAnalyzer.Options o = lalCurrentOptions();
+        boolean current = this.lalResult != null
+                && jline.solvers.mam.lal.LalMamAnalyzer.signature(this.lalComposition, o).equals(this.lalSignature);
+        return jline.solvers.mam.lal.LalMamAnalyzer.capabilities(this.lalComposition, o, this.lalResult, current);
+    }
+
+    /** LAL MAM diagnostics without the CTMC comparison. */
+    public Map<String, Object> getMAMDiagnostics() {
+        return getMAMDiagnostics(false, 1000);
+    }
+
+    /** LAL MAM diagnostics, optionally compared with the finite CTMC of the composition. */
+    public Map<String, Object> getMAMDiagnostics(boolean compareCtmc, long maxStates) {
+        assertLALComposition("MAM composition diagnostics require a LAL composition.", "Model");
+        lalEnsureAnalyzed();
+        return jline.solvers.mam.lal.LalMamAnalyzer.diagnostics(this.lalComposition, this.lalResult, compareCtmc, maxStates);
+    }
+
+    @Override
+    public NetworkAvgTable getAvgTable() {
+        if (isLALComposition()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Metric"),
+                    "Use getLALAvgTable(), getActTable() and getQueueTable() for LAL composition results.");
+        }
+        return super.getAvgTable();
+    }
+
+    @Override
+    public SolverResult getAvg() {
+        if (isLALComposition()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Metric"),
+                    "Use getAvgTable() and getActTable() for LAL composition results.");
+        }
+        return super.getAvg();
+    }
+
+    @Override
+    public void reset() {
+        super.reset();
+        if (isLALComposition()) {
+            this.lalResult = null;
+            this.lalSignature = null;
+        }
+    }
+
     /**
      * Intermediate quantities of the matrix-analytic analysis of a single-queue
      * model, in addition to the mean performance measures returned by getAvg.
@@ -133,6 +402,11 @@ public class SolverMAM extends NetworkSolver {
      * @return the matrix-analytic internals
      */
     public MAMInternals getMAMResult() {
+        if (isLALComposition()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Model"),
+                    "Use getLALMAMResult() for the MAM result of a LAL composition.");
+        }
+        refusePlace("getMAMResult");
         NetworkStruct snl = this.model.getStruct(true);
 
         // A retrial station carries its own engine, whose result object already
@@ -217,7 +491,7 @@ public class SolverMAM extends NetworkSolver {
                 "Geometric", "DiscreteUniform",
                 "APH", "Coxian", "Erlang", "Exp", "HyperExp", "MMPP2", "MAP", "MMAP", "MPH", "DMAP", "ME", "RAP",
                 "PH", "BMAP",  // BMAP/PH/N/N retrial queue (Solver_mam_retrial)
-                "Det", "Gamma", "Lognormal", "Pareto", "Uniform", "Weibull",
+                "Det", "Gamma", "Lognormal", "Pareto", "Uniform", "Weibull", "LogLogistic", "MassAtOrigin",
                 "StatelessClassSwitcher", "InfiniteServer",
                 "ClassSwitch",
                 "SharedServer", "Buffer", "Dispatcher",
@@ -225,6 +499,7 @@ public class SolverMAM extends NetworkSolver {
                 "SchedStrategy_INF", "SchedStrategy_PS", "SchedStrategy_HOL",
                 "SchedStrategy_FCFSPRPRIO",  // Solver_mam_basic: MMAPPH1PRPR
                 "SchedStrategy_FCFS",
+                "SchedStrategy_LCFSPR",  // Solver_mam_basic: Takine's MMAP[K]/G[K]/1 LCFS-PR
                 "RoutingStrategy_PROB", "RoutingStrategy_RAND",
                 "ClosedClass", "SelfLoopingClass",
                 "OpenClass",
@@ -287,6 +562,15 @@ public class SolverMAM extends NetworkSolver {
         if ("default".equals(method) || "ldqbd".equals(method)) {
             featSupported.setTrue(new String[]{"LoadDependence"});
         }
+        // Solver_mam_censor solves SolverCTMC's chain of the network, so it reads
+        // sn.lldscaling as that chain does; the chain has no setup/delay-off
+        // clock, and the method stays off fork-join. Whether the chain is a
+        // system of connected LDQBDs is structural and decided by the analyzer,
+        // which refuses by name (MATLAB getMethodFeatureSet 'censor').
+        if ("censor".equals(method)) {
+            featSupported.setTrue(new String[]{"LoadDependence"});
+            featSupported.setFalse(new String[]{"SetupDelayOff", "Fork", "Join", "Forker", "Joiner"});
+        }
         // Reneging reaches 'default' and 'retrial' through the MAP/M/s+G analyzer
         // (Solver_mam_reneging) and nowhere else; outside its shape
         // supportsModelMethod refuses by name (MATLAB getMethodFeatureSet).
@@ -319,7 +603,80 @@ public class SolverMAM extends NetworkSolver {
         if ("ldqbd".equals(method) || "bgchain".equals(method)) {
             featSupported.setFalse(new String[]{"FiniteCapacity"});
         }
+        // LCFS-PR is served by Solver_mam_basic alone (Takine's matrix product
+        // form), which 'default', 'dec.source' and 'dec.poisson' reach; every other
+        // algorithm would serve the station FCFS or refuse it, so the base grant is
+        // withdrawn there.
+        if (!"default".equals(method) && !"dec.source".equals(method)
+                && !"dec.poisson".equals(method)) {
+            featSupported.setFalse(new String[]{"SchedStrategy_LCFSPR"});
+        }
+        // the iSPN analyzer (Solver_mam_ispn); the net's shape is ispnRefusal's
+        if ("default".equals(method) || "ispn".equals(method)) {
+            featSupported.setTrue(SPN_FEATURES);
+        }
         return featSupported;
+    }
+
+    /** The language features of a stochastic Petri net, served by 'default' and 'ispn'. */
+    private static final String[] SPN_FEATURES = {"Place", "Transition", "Linkage", "Enabling",
+            "Inhibiting", "Timing", "Firing", "Storage"};
+
+    /**
+     * Refuses ENTRY on a stochastic Petri net model with LINE:unsupported:Place.
+     * The ispn route returns steady-state averages only, so no state
+     * probability, response time distribution, transient or MAM result entry
+     * point can answer on a Place model. Mirrors solver_mam_ispn_refuse.m.
+     */
+    private void refusePlace(String entry) {
+        if (hasPlace(this.model.getStruct(false))) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Place"), "SolverMAM: " + entry
+                    + " has no stochastic Petri net analysis; the ispn method reports steady-state averages only");
+        }
+    }
+
+    /** True when the model holds a Place node. */
+    public static boolean hasPlace(NetworkStruct sn) {
+        if (sn == null || sn.nodetype == null) {
+            return false;
+        }
+        for (NodeType t : sn.nodetype) {
+            if (t == NodeType.Place) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Why the iSPN route cannot take this model under METHOD, or "". 'ispn'
+     * needs a Place model; a Place model under 'default' or 'ispn' must be a
+     * pure net (Place, Transition, Source, Sink); any other method on a Place
+     * model is refused, since no queueing analyzer of SolverMAM reads a Place.
+     * Mirrors MATLAB SolverMAM.supportsModelMethod.
+     */
+    public static String ispnRefusal(NetworkStruct sn, String method) {
+        boolean hp = hasPlace(sn);
+        if ("ispn".equals(method) && !hp) {
+            return "The ispn method solves stochastic Petri nets and the model holds no Place node. "
+                    + "Use the 'default' method of SolverMAM for a queueing network.";
+        }
+        if (!hp) {
+            return "";
+        }
+        if (!"default".equals(method) && !"ispn".equals(method)) {
+            return "The " + method + " method does not support Place nodes: on a stochastic Petri net "
+                    + "SolverMAM offers only the 'ispn' method, which 'default' selects.";
+        }
+        for (int i = 0; i < sn.nodetype.size(); i++) {
+            NodeType t = sn.nodetype.get(i);
+            if (t != NodeType.Place && t != NodeType.Transition && t != NodeType.Source && t != NodeType.Sink) {
+                return "Node " + sn.nodenames.get(i) + " is neither a Place, a Transition, a Source nor a Sink; "
+                        + "the ispn method of SolverMAM solves pure stochastic Petri nets. Use SolverCTMC for a "
+                        + "mixed queueing and Petri net model.";
+            }
+        }
+        return "";
     }
 
     /**
@@ -386,6 +743,7 @@ public class SolverMAM extends NetworkSolver {
     }
 
     public NetworkStruct getStruct() {
+        assertNetworkModel("getStruct");
         return model.getStruct(true);
     }
 
@@ -401,6 +759,8 @@ public class SolverMAM extends NetworkSolver {
 
     @Override
     public void getTranAvg() {
+        assertNetworkModel("getTranAvg");
+        refusePlace("getTranAvg");
         String savedMethod = options.method;
         options.method = "ldqbd";
         super.getTranAvg();
@@ -409,6 +769,22 @@ public class SolverMAM extends NetworkSolver {
 
     @Override
     public void runAnalyzer() {
+        if (isLALComposition()) {
+            lalRunAnalyzer();
+            return;
+        }
+        if (this.options != null && isLALOnlyMethod(this.options.method)) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "This MAM method requires a LAL Composition.");
+        }
+        // One frame on the per-thread deadline stack for the whole solve:
+        // nested solves draw on it, and the result flag comes from its latch.
+        try (jline.util.LineTimeout.Scope tmo = armTimeout()) {
+            runAnalyzerUnderBudget();
+            flagTimeout(tmo);
+        }
+    }
+
+    private void runAnalyzerUnderBudget() {
         // Propagate solver verbose level to global
         if (this.options != null) {
             GlobalConstants.Verbose = options.verbose;
@@ -434,6 +810,24 @@ public class SolverMAM extends NetworkSolver {
 
         double start = System.nanoTime();
         NetworkStruct sn = getStruct();
+
+        // A stochastic Petri net: 'default' routes it to the iSPN analyzer, as
+        // solver_mam_analyzer.m does.
+        if (hasPlace(sn) || "ispn".equals(options.method)) {
+            String ispnWhy = ispnRefusal(sn, options.method);
+            if (!ispnWhy.isEmpty()) {
+                throw new LineUnsupportedException(ErrorId.unsupported("Structure"), ispnWhy);
+            }
+            MAMResult res = jline.solvers.mam.analyzers.Solver_mam_ispn.solver_mam_ispn(sn, options);
+            AvgHandle T = getAvgTputHandles();
+            Matrix AN = snGetArvRFromTput(sn, res.TN, T);
+            AvgHandle W = getAvgResidTHandles();
+            Matrix WN = snGetResidTFromRespT(sn, res.RN, W);
+            res.runtime = (System.nanoTime() - start) / 1000000000.0;
+            String methodName = options.method.equals("default") ? "default/ispn" : "ispn";
+            this.setAvgResults(res.QN, res.UN, res.RN, res.TN, AN, WN, res.CN, res.XN, res.runtime, methodName, res.iter);
+            return;
+        }
 
         // Check if transient analysis is requested
         boolean isTran = options.timespan != null && options.timespan.length >= 2
@@ -546,8 +940,33 @@ public class SolverMAM extends NetworkSolver {
      * (a Fork-Join model is routed to the FJ solver, not rejected). Returns an
      * empty string when supported, otherwise the reason.
      */
+    /**
+     * The censor size screen ({@link jline.solvers.mam.handlers.Solver_mam_censor#applicable})
+     * refuses with {@code LINE:unsupported:StateSpace}, the id the analyzer raises
+     * for the same cap on the generated chain; any other refusal is the base rule.
+     * Mirrors MATLAB SolverMAM.unsupportedRefusalId.
+     */
+    @Override
+    public jline.io.ErrorId unsupportedRefusalId(String method, String reason) {
+        if ("censor".equals(method) && reason != null && reason.contains("censor_states_max")) {
+            return jline.io.ErrorId.unsupported("StateSpace");
+        }
+        return super.unsupportedRefusalId(method, reason);
+    }
+
     @Override
     public String supportsModelMethod(String method) {
+        if (isLALComposition()) {
+            if (this.lalLoweringReason != null) {
+                return this.lalLoweringReason;
+            }
+            jline.solvers.mam.lal.LalMamAnalyzer.Options o = lalCurrentOptions();
+            String why = jline.solvers.mam.lal.LalMamAnalyzer.supports(this.lalComposition, o, method);
+            return why == null ? "" : why;
+        }
+        if (isLALOnlyMethod(method)) {
+            return "This MAM method requires a LAL Composition.";
+        }
         // The RCAT methods moved to SolverAG. Name them here rather than letting
         // listValidMethods report an unknown method, so a caller carrying an old
         // options.method is told where they went. The text comes from
@@ -556,6 +975,15 @@ public class SolverMAM extends NetworkSolver {
         String moved = unsupportedMethodReason(method);
         if (!moved.isEmpty()) {
             return moved;
+        }
+        // A stochastic Petri net goes to the iSPN analyzer; the queueing gates
+        // below read no Place field.
+        String ispnWhy = ispnRefusal(getStruct(), method);
+        if (!ispnWhy.isEmpty()) {
+            return ispnWhy;
+        }
+        if (hasPlace(getStruct())) {
+            return super.supportsModelMethod(method);
         }
         // G-network signals belong to the RCAT analyzer alone: no MAM algorithm
         // reads sn.issignal, so every one of them would solve the model with the
@@ -597,6 +1025,39 @@ public class SolverMAM extends NetworkSolver {
                                 + snb.classnames.get(r) + " with a batch (BMAP) process, i.e. a bulk server whose "
                                 + "firing completes several jobs. SolverMAM has no bulk-server analysis and would "
                                 + "read it as a one-job-per-firing MAP. Use SolverLDES.";
+                    }
+                }
+            }
+            // A BMAP SOURCE with batches larger than one is read by the batch
+            // blocks only on the BMAP/PH/N/N retrial route; every other route took
+            // it as the MAP of its batch epochs, one job per batch, and answered
+            // the batch rate as the throughput. sn.proc holds
+            // {D0, D1_total, D_1, ..., D_B}, so B > 1 iff it has more than three
+            // blocks. Mirrors SolverMAM.m.
+            boolean onRetrialRoute = ("default".equals(method) || "dec.source".equals(method)
+                    || "retrial".equals(method))
+                    && mamHasRetrial(snb) && mamRetrialRefusal(snb).isEmpty();
+            if (!onRetrialRoute) {
+                for (int ist = 0; ist < snb.nstations; ist++) {
+                    jline.lang.nodes.Station st = snb.stations.get(ist);
+                    if (snb.sched == null || snb.sched.get(st) != jline.lang.constant.SchedStrategy.EXT) {
+                        continue;
+                    }
+                    for (int r = 0; r < snb.nclasses; r++) {
+                        jline.lang.JobClass jc = snb.jobclasses.get(r);
+                        jline.lang.constant.ProcessType pt = (snb.procid != null && snb.procid.get(st) != null)
+                                ? snb.procid.get(st).get(jc) : null;
+                        if (pt != jline.lang.constant.ProcessType.BMAP && pt != jline.lang.constant.ProcessType.BMMAPT) {
+                            continue;
+                        }
+                        jline.util.matrix.MatrixCell D = (snb.proc != null && snb.proc.get(st) != null)
+                                ? snb.proc.get(st).get(jc) : null;
+                        if (D != null && D.size() > 3) {
+                            return "Source " + snb.nodenames.get((int) snb.stationToNode.get(ist)) + " emits class "
+                                    + snb.classnames.get(r) + " as batches (BMAP). SolverMAM reads the batch blocks "
+                                    + "only on the BMAP/PH/N/N retrial route; elsewhere it would count one job per "
+                                    + "batch. Use SolverMVA (M^X/G/1, 'mxg1'), SolverLDES, or SolverJMT.";
+                        }
                     }
                 }
             }
@@ -754,10 +1215,26 @@ public class SolverMAM extends NetworkSolver {
                         + "classes into one phase-type mixture per station, which cannot express a "
                         + "priority order. Use the dec.source method.";
             }
+            for (int i = 0; i < snBg.nstations; i++) {
+                if (snBg.sched.get(snBg.stations.get(i)) == SchedStrategy.LCFSPR) {
+                    return "The bgchain method does not support LCFS-PR stations: it serves every non-PS "
+                            + "queue in arrival order. Use the dec.source method, which solves an LCFS-PR "
+                            + "station by its matrix product form.";
+                }
+            }
             if (SnHasForkJoin.snHasForkJoin(snBg)) {
                 return "The bgchain method does not support fork-join: the background chain conserves "
                         + "the closed population per station, which a fork violates. Use the dec.source "
                         + "method.";
+            }
+        }
+        if ("censor".equals(method)) {
+            // dense level blocks: the worst-case chain must fit
+            // options.config.censor_states_max, the cap the analyzer applies to
+            // the generated chain (MATLAB mam_censor_applicable)
+            String censorWhy = jline.solvers.mam.handlers.Solver_mam_censor.applicable(getStruct(), options);
+            if (censorWhy != null) {
+                return censorWhy;
             }
         }
         return super.supportsModelMethod(method);
@@ -996,6 +1473,8 @@ public class SolverMAM extends NetworkSolver {
      */
     @Override
     public DistributionResult getCdfRespT(AvgHandle R) {
+        assertNetworkModel("getCdfRespT");
+        refusePlace("getCdfRespT");
         long startTime = System.nanoTime();
 
         // Use default handles if not provided
@@ -1056,6 +1535,8 @@ public class SolverMAM extends NetworkSolver {
      */
     @Override
     public DistributionResult getCdfPassT(AvgHandle R) {
+        assertNetworkModel("getCdfPassT");
+        refusePlace("getCdfPassT");
         NetworkStruct sn = getStruct();
 
         // Call solver_mam_passage_time with sn.proc, same as getCdfRespT
@@ -1099,11 +1580,11 @@ public class SolverMAM extends NetworkSolver {
      */
     @Override
     public DistributionResult getTranCdfPassT(AvgHandle R) {
-        // MAM solver currently does not support transient passage time analysis
-        // Return empty result
-        NetworkStruct sn = getStruct();
-        DistributionResult result = new DistributionResult(sn.nstations, sn.nclasses, "passage_time");
-        return result;
+        // SolverMAM has no transient passage-time analysis, so it refuses by name
+        // as MATLAB's NetworkSolver default does. An EMPTY result here read as
+        // an answer, so SolverAUTO never moved on to a solver that has one.
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"),
+                "getTranCdfPassT is not supported by SolverMAM");
     }
 
     /**
@@ -1179,6 +1660,8 @@ public class SolverMAM extends NetworkSolver {
      */
     @Override
     public ProbabilityResult getProb(int node, Matrix state) {
+        assertNetworkModel("getProb");
+        refusePlace("getProb");
         NetworkStruct sn = getStruct();
         if (node >= sn.nnodes) {
             throw new IllegalArgumentException(
@@ -1334,6 +1817,8 @@ public class SolverMAM extends NetworkSolver {
      */
     @Override
     public ProbabilityResult getProbMarg(int node, int jobclass, Matrix state_m) {
+        assertNetworkModel("getProbMarg");
+        refusePlace("getProbMarg");
         NetworkStruct sn = getStruct();
 
         // Validate station index
@@ -1550,6 +2035,8 @@ public class SolverMAM extends NetworkSolver {
      * @throws IllegalStateException if the model has no fork-join at all
      */
     public List<FJPercentileResult> getPerctRespT(double[] percentiles) {
+        assertNetworkModel("getPerctRespT");
+        refusePlace("getPerctRespT");
         // Percentiles are a by-product of the solve, so solve first as MATLAB does
         if (percentileResults == null && !this.hasAvgResults()) {
             this.getAvg();

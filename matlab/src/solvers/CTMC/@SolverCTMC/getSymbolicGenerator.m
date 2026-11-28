@@ -33,7 +33,7 @@ end
 useSym = SAGE.hasSymbolicToolbox();
 if ~useSym && ~SAGE.isAvailable(SolverCTMC.symbolicBackend(self))
     line_error('LINE:external:Sage', mfilename, ['This method requires MATLAB''s Symbolic Toolbox or a ' ...
-        'symbolic backend. Start one with: docker run -d -p 8080:8080 imperialqore/line-sage-rest:latest']);
+        'symbolic backend. Start one with: docker run -d -p 29204:8080 imperialqore/line-sage-rest:latest']);
 end
 
 [~, F] = getGenerator(self);

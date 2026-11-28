@@ -1,4 +1,4 @@
-clear P T E A solver AvgTable
+clear P T E A solver AvgTable RawAvgTable CallAvgTable
 
 fprintf(1,'This example illustrates the execution on a layered queueing network model.\n')
 fprintf(1,'Performance indexes now refer to processors, tasks, entries, and activities.\n')
@@ -34,11 +34,14 @@ AvgTable{1} = solver{1}.getAvgTable();
 fprintf(1, '\nLQNS Results:\n');
 disp(AvgTable{1});
 
-CallAvgTable = {};
-[AvgTable{2}, CallAvgTable{2}] = solver{1}.getRawAvgTables();
-%AvgTable{2}
-%CallAvgTable{2}
+% The raw lqns tables are kept apart from AvgTable, which holds exactly one
+% table per solver{} entry: the example test compares AvgTable{s} against
+% solver{s}, so a table with no solver behind it would never be checked.
+[RawAvgTable, CallAvgTable] = solver{1}.getRawAvgTables();
+%RawAvgTable
+%CallAvgTable
 
-AvgTable{3} = LN(model,'verbose',false).getAvgTable;
+solver{2} = LN(model,'verbose',false);
+AvgTable{2} = solver{2}.getAvgTable;
 fprintf(1, '\nLN Results:\n');
-disp(AvgTable{3});
+disp(AvgTable{2});

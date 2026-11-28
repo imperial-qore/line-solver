@@ -206,11 +206,13 @@ def cache_prob_spm(gamma: np.ndarray, m: np.ndarray,
     Compute cache hit/miss probabilities using the saddle-point method (SPM).
 
     Port of cache_prob_spm.m: the hit probability of item i in list j is the
-    ratio of normalising constants
+    ratio of normalising constants::
+
         prob(i,1+j) = m(j) * gamma(i,j) * exp(lE_i - lE)
+
     where lE_i is the log normalising constant of the system without item i
     and with list j reduced by one slot, and the miss column is
-    prob(i,0) = |1 - sum_j prob(i,1+j)|.
+    ``prob(i,0) = |1 - sum_j prob(i,1+j)|``.
 
     Args:
         gamma: Cache access factors matrix (n x h).
@@ -284,9 +286,9 @@ def cache_prob_fpi(gamma: np.ndarray, m: np.ndarray,
         # Miss probability: 1 / (1 + S_i)
         prob[i, 0] = 1.0 / (1.0 + S_i)
 
-        # MATLAB: prob(i,2:(1+h)) = gamma(i,:)*xi(:) ./ (1+gamma(i,:)*xi(:)),
-        # the aggregate S_i/(1+S_i) broadcast into every hit column
-        prob[i, 1:h + 1] = S_i / (1.0 + S_i)
+        # per-list share gamma(i,j) xi(j) / (1 + S_i); until 2026-11-14 the
+        # aggregate S_i/(1+S_i) was broadcast into every hit column
+        prob[i, 1:h + 1] = gamma[i, :] * np.ravel(xi) / (1.0 + S_i)
 
     return prob
 

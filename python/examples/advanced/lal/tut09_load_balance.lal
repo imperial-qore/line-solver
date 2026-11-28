@@ -1,0 +1,14 @@
+# Routing parameter p is varied by the tutorial optimizer.
+network LoadBalCQN
+param p 0.5
+node Think delay
+node Queue1 queue PS
+node Queue2 queue PS
+class Job1 closed 16 Think
+service Think Job1 exp 1
+service Queue1 Job1 exp 0.75
+service Queue2 Job1 exp 0.5
+route Job1 Job1 Think Queue1 p
+route Job1 Job1 Think Queue2 1-p
+route Job1 Job1 Queue1 Think 1
+route Job1 Job1 Queue2 Think 1

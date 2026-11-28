@@ -217,8 +217,9 @@ def _build_wform(sys, sn, ph, options, M, K):
                 else:
                     arrival_rate_to_queue = 0.0
                     for src_ist in range(M):
-                        if source_arrivals[src_ist, r] > 0:
-                            arrival_rate_to_queue += source_arrivals[src_ist, r] * P[src_ist * K + r, ist * K + r]
+                        for s in range(K):  # summed over the source class (class switching)
+                            if source_arrivals[src_ist, s] > 0:
+                                arrival_rate_to_queue += source_arrivals[src_ist, s] * P[src_ist * K + s, ist * K + r]
                     if arrival_rate_to_queue > 0:
                         pie = np.asarray(ph.pie[ist][r], dtype=float).flatten()
                         for k in range(nphases):

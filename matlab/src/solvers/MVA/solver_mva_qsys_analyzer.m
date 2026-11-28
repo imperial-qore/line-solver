@@ -121,6 +121,66 @@ if sn.procid(source_ist) == ProcessType.BMAP
         actualmethod = 'mxm1';
         return;
     end
+
+    % Batch Poisson source (order-1 BMAP) and one FCFS server with a general
+    % service law: the M^X/G/1 queue (Haverkort 1998, eq. 5.31). The source scv
+    % describes the BATCH epochs, not the job stream, so the G/G/1 ladder below
+    % would answer a Poisson stream of single jobs at the batch rate.
+    if any(strcmp(method, {'default','exact'})) && SolverMVA.isMxg1System(sn)
+        line_debug('Batch Poisson source with general FCFS service, using MX/G/1 queue model');
+        proc_src = sn.proc{source_ist};
+        if iscell(proc_src) && ~isempty(proc_src) && iscell(proc_src{1})
+            proc_src = proc_src{1};
+        end
+        nbatch = length(proc_src) - 2;
+        batch_rates = zeros(1, nbatch);
+        for bsize = 1:nbatch
+            batch_rates(bsize) = proc_src{2+bsize};
+        end
+        lambda_batch = sum(batch_rates);
+        E_X = sum((1:nbatch) .* batch_rates) / lambda_batch;
+        E_X2 = sum(((1:nbatch).^2) .* batch_rates) / lambda_batch;
+        [W, ~, U_mxg1, Q_mxg1] = qsys_mxg1(lambda_batch, mu, cs, E_X, E_X2);
+        R(queue_ist,1) = W * sn.visits{1}(sn.stationToStateful(queue_ist));
+        C(1,1) = R(queue_ist,1);
+        X(queue_ist,1) = lambda_batch * E_X;  % job arrival rate
+        U(queue_ist,1) = U_mxg1;
+        T(source_ist,1) = lambda_batch * E_X;
+        T(queue_ist,1) = lambda_batch * E_X;
+        Q(queue_ist,1) = Q_mxg1;
+        lG = 0;
+        runtime = toc(T0);
+        actualmethod = 'mxg1';
+        return;
+    end
+end
+
+% Server breakdowns (Queue.setBreakdown): exponential failures that also strike
+% an idle server, exponential repairs, preemptive resume and no service while
+% down. SolverMVA.supportsBreakdown has admitted the shape (Poisson source, one
+% FCFS server, 'default' or 'exact'), so this is the M/G/1 breakdown closed
+% form of qsys_mg1_breakdown, exact for any service law.
+if isfield(sn, 'hasbreakdown') && ~isempty(sn.hasbreakdown) && any(sn.hasbreakdown)
+    [bdOk, bdReason] = SolverMVA.supportsBreakdown(sn, method);
+    if ~bdOk
+        line_error('LINE:unsupported:Structure', mfilename, bdReason);
+    end
+    alpha = sn.breakdownMu(queue_ist);   % failure rate of an up server
+    beta = sn.repairMu(queue_ist);       % repair rate
+    W = qsys_mg1_breakdown(lambda, mu, cs, alpha, 1/beta, 2/beta^2, beta/(lambda+beta));
+    Vq = sn.visits{1}(sn.stationToStateful(queue_ist));
+    srcRate = sn.rates(source_ist);
+    R(queue_ist,1) = W;                  % per-visit response time
+    C(1,1) = W * Vq;                     % system (per-job) response time
+    X(queue_ist,1) = srcRate;
+    U(queue_ist,1) = lambda/mu;          % work utilization, as SolverCTMC reports it
+    T(source_ist,1) = srcRate;
+    T(queue_ist,1) = lambda;
+    Q(queue_ist,1) = lambda * W;
+    lG = 0;
+    runtime = toc(T0);
+    actualmethod = 'mg1.breakdown';
+    return;
 end
 
 if strcmpi(method,'exact')
@@ -136,6 +196,9 @@ if strcmpi(method,'exact')
     elseif cs == 1 && k==1
         method = 'gm1';
         line_debug('Exact method selected: G/M/1 (cs=1, k=1)');
+    elseif cs == 1 && k>1 && ~isempty(sn_renewal_lst(sn, source_ist))
+        method = 'gimc';
+        line_debug('Exact method selected: GI/M/c (cs=1, k=%d)', k);
     else
         line_error('LINE:unsupported:Method', mfilename,'MVA exact method unavailable for this model.');
     end
@@ -166,6 +229,9 @@ switch method
         elseif cs == 1 && k == 1
             method = 'gm1';
             line_debug('Default method: using G/M/1 exact solution\n');
+        elseif cs == 1 && k > 1 && ~isempty(sn_renewal_lst(sn, source_ist))
+            method = 'gimc';
+            line_debug('Default method: using GI/M/c exact solution (k=%d)\n', k);
         elseif k > 1
             method = 'gigk';
             line_debug('Default method: using G/G/k approximation (k=%d)\n', k);
@@ -255,6 +321,15 @@ switch method
     case {'mg1', 'mgi1'}  % verified
         line_debug('Using M/G/1 exact solution');
         R = qsys_mg1(lambda,mu,cs);
+    case 'gimc'
+        line_debug('Using GI/M/c exact solution (k=%d)', k);
+        LA = sn_renewal_lst(sn, source_ist);
+        if isempty(LA)
+            line_error('LINE:unsupported:Method', mfilename, ['the GI/M/c closed form needs renewal arrivals ' ...
+                '(a PH source, or a source with an LST) and the arrival process is correlated']);
+        end
+        resgimc = qsys_gimc(LA, mu, k, 'lambda', lambda);
+        R = resgimc.meanSojournTime;
     case {'gigk'}
         line_debug('Using G/G/k approximation (k=%d)', k);
         R = qsys_gigk_approx(lambda,mu,ca,cs,k);
@@ -282,7 +357,7 @@ switch method
     case 'gig1.klb'
         line_debug('Using G/G/1 KLB approximation');
         R = qsys_gig1_approx_klb(lambda,mu,ca,cs);
-    case 'gig1.marchal' % verified
+    case 'gig1.marchal'
         line_debug('Using G/G/1 Marchal approximation');
         R = qsys_gig1_approx_marchal(lambda,mu,ca,cs);
     case 'gigk.whitt'

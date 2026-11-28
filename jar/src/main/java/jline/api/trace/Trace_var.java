@@ -78,17 +78,20 @@ public final class Trace_var {
         return trace_acf(S, new int[]{1});
     }
 
+    /**
+     * Sample autocovariance of a centred trace, lags 0 .. M-2, as
+     * kpctoolbox autocov.m computes it: lag p is divided by M-1-p, so the
+     * lag-0 term is the unbiased (n-1) variance.
+     */
     private static double[] autocov(double[] X) {
         int M = X.length;
         double[] acv = new double[M - 1];
         for (int p = 0; p < M - 1; p++) {
             double sum = 0.0;
-            int count = 0;
             for (int i = 0; i < M - p; i++) {
                 sum += X[i] * X[i + p];
-                count++;
             }
-            acv[p] = sum / count;
+            acv[p] = sum / (M - 1 - p);
         }
         return acv;
     }

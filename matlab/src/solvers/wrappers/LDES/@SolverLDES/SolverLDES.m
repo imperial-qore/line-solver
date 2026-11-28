@@ -46,30 +46,24 @@ classdef SolverLDES < NetworkSolver
                 initSolver = varargin{1};
                 varargin(1) = [];
             end
-            % LayeredNetwork (LQN) models are solved by the Java LDES backend
-            % directly; attach the jline mirror before the superclass
-            % constructor so the Network-specific initialization is skipped.
+            % A LayeredNetwork the layered engine cannot simulate is refused
+            % here, in the gate's own words (ldes_ln_refusal).
             if isa(model, 'LayeredNetwork')
                 [why, whyId] = ldes_ln_refusal(model);
                 if ~isempty(why)
                     line_error(whyId, mfilename, why);
                 end
             end
-            if isa(model, 'LayeredNetwork') && isempty(model.obj)
-                model.obj = JLINE.from_line_layered_network(model);
-            end
             self@NetworkSolver(model, mfilename);
             self.setOptions(Solver.parseOptions(varargin, self.defaultOptions));
             self.options.lang = 'java';
-            if isa(self.model, 'LayeredNetwork')
-                % LayeredNetwork (LQN) models are solved by the Java LDES
-                % ensemble backend; setLang builds self.obj (JLINE.SolverLDES).
-                self.setLang();
-            end
-            % Regular Network models are fully JSON-mediated: the model is NOT
-            % marshalled to a Java object (no self.obj, no model.obj), so
-            % runAnalyzer uses the subprocess JSON path and repeated solvers keep
-            % independent MATLAB-side transient handles (NetworkSolver.initHandles).
+            % Every model is fully JSON-mediated: it is NOT marshalled to a
+            % Java object (no self.obj, no model.obj), so runAnalyzer uses the
+            % subprocess JSON path and repeated solvers keep independent
+            % MATLAB-side transient handles (NetworkSolver.initHandles). A
+            % LayeredNetwork took the in-process Java ensemble (JLINE.SolverLDES)
+            % until 2026-11-14; it now writes the LayeredNetwork document and
+            % reads the layered ldes-result back (runAnalyzer, getAvgLayered).
             if ~isempty(initSolver)
                 self.initFromSolver(initSolver);
             end
@@ -155,12 +149,15 @@ classdef SolverLDES < NetworkSolver
                 ... % the same M3A cell as an MMAP, so the marked sampler and the mark->class
                 ... % routing at a Source serve it unchanged.
                 'MPH', ...
-                'Det', 'Uniform', 'Gamma', 'Pareto', 'Weibull', 'Lognormal', ... % Additional continuous distributions
+                'Det', 'Uniform', 'Gamma', 'Pareto', 'Weibull', 'LogLogistic', 'MassAtOrigin', 'Lognormal', ... % Additional continuous distributions
                 'Geometric', ... % Lattice-valued interarrival/service time on {1,2,...} (Geo/Geo/1 and slotted models)
                 'Bernoulli', 'Binomial', 'Poisson', ... % Counting distributions; zero atom becomes an immediate interval (continuous mode only)
                 'DiscreteUniform', ... % Lattice-valued on {min..max}, drawn through SSJ's
                 ... % UniformIntDist inverse with the bounds recovered from the (mean, SCV) pair
                 'NHPP', ... % Piecewise-constant-intensity non-homogeneous Poisson process
+                'NNPP', ... % Nonstationary non-Poisson ARRIVAL process: Lewis-Shedler thinning (C = 1)
+                ... % or SCIATA (C ~= 1) of a Weibull renewal process in majorizing mean-value
+                ... % space; the engines refuse it as a service process and in slotted mode.
                 ... % Time-inhomogeneous MAP: the piecewise-constant (D0,D1) schedule is
                 ... % simulated exactly by carrying the phase across a breakpoint. MAPt serves
                 ... % as an ARRIVAL and as a SERVICE process; as service its phase also carries
@@ -211,13 +208,15 @@ classdef SolverLDES < NetworkSolver
                 'SchedStrategy_FB', ... % Feedback / Least Attained Service
                 'SchedStrategy_LRPT', ... % Longest Remaining Processing Time
                 'SchedStrategy_EXT', ...
-                'SchedStrategy_POLLING', ... % Polling scheduling (GATED, EXHAUSTIVE, KLIMITED)
+                'SchedStrategy_POLLING', ... % Polling scheduling (GATED, EXHAUSTIVE, KLIMITED, DECREMENTING, GLIMITED)
+                'PollingTable', 'PollingOrder', 'PollingTimer', ... % polling table, load-dependent order, visit timers
                 'SchedStrategy_PSPRIO', 'SchedStrategy_DPSPRIO', 'SchedStrategy_GPSPRIO', ... % PS/DPS/GPS with priorities
                 'SchedStrategy_LCFSPRIO', 'SchedStrategy_LCFSPRPRIO', 'SchedStrategy_LCFSPIPRIO', ... % LCFS priority variants
                 'SchedStrategy_FCFSPRPRIO', 'SchedStrategy_FCFSPIPRIO', ... % FCFS preemptive priority variants
                 'SchedStrategy_FSP', ... % Fair Sojourn Protocol (virtual PS finish time ranking)
                 'SchedStrategy_PAS', ... % Pass-and-swap (order-independent) queue
                 'SchedStrategy_OI', ... % Order-independent queue (PAS with empty swap graph)
+                'SchedStrategy_RR', ... % Round robin with a finite quantum (Haverkort 6.4), Det quantum included
                 'SchedStrategy_EDD', 'SchedStrategy_EDF', 'SchedStrategy_SETF', ... % Deadline/elapsed-time disciplines
                 'Router', 'Dispatcher', ... % Router node support (Dispatcher is the internal router section)
                 'ClassSwitch', 'StatelessClassSwitcher', ... % Class switching node support
@@ -306,7 +305,7 @@ classdef SolverLDES < NetworkSolver
                 'ReplacementStrategy_LRU', 'ReplacementStrategy_HLRU', 'ReplacementStrategy_CLIMB', ...
                 'ReplacementStrategy_QLRU', ...
                 'Exp', 'Erlang', 'HyperExp', 'PH', 'APH', 'Coxian', 'Cox2', 'Det', 'Uniform', 'Gamma', ...
-                'Lognormal', 'Weibull', 'Pareto', ...
+                'Lognormal', 'Weibull', 'LogLogistic', 'MassAtOrigin', 'Pareto', ...
                 'Immediate', ...      % zero host demand: the activity holds no processor at all
                 'Geometric', 'Bernoulli', 'Binomial', 'Poisson', ...
                 'ME', ...
@@ -318,13 +317,13 @@ classdef SolverLDES < NetworkSolver
             % [BOOL, FEATSUPPORTED] = SUPPORTS(MODEL)
 
             if isa(model, 'LayeredNetwork')
-                % LayeredNetwork models are simulated by the Java LDES backend
-                % (jline.solvers.ldes.SolverLDES), which validates the LQN at
+                % LayeredNetwork models are simulated by the LDES layered
+                % engine (common/ldes or ldes.jar), which validates the LQN at
                 % run time against the set getLNFeatureSet mirrors. This used to
                 % answer true unconditionally, so model.help offered 'ldes' on
                 % an LQN with a DPS processor or a PS task that the engine then
                 % refused; ldes_ln_refusal asks the mirror first.
-                bool = ldes_ln_refusal(model);
+                bool = isempty(ldes_ln_refusal(model));
                 featSupported = SolverLDES.getLNFeatureSet();
                 return;
             end

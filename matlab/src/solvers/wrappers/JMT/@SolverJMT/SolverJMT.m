@@ -84,8 +84,10 @@ classdef SolverJMT < NetworkSolver
             if hasJava
                 self.setJMTJarPath(jmtGetPath);
             end
-            % Initialize XML parser for model serialization
-            self.xmlParser = JMTIO(model, self.options);
+            % Initialize XML parser for model serialization. self.model, not
+            % the argument: setLang has replaced a JNetwork by its MATLAB
+            % Network, and the JSIM writer walks MATLAB node objects.
+            self.xmlParser = JMTIO(self.model, self.options);
             if ~isempty(initSolver)
                 self.initFromSolver(initSolver);
             end
@@ -96,6 +98,20 @@ classdef SolverJMT < NetworkSolver
 
         fileName = getFileName(self)
         
+        function version = getJmtVersion(self)
+            % VERSION = GETJMTVERSION()
+            % The release of the JMT.jar this solver runs locally (jmtVersion);
+            % '' for a REST server, which runs LINE's own JMT, and when no jar
+            % is configured. '' selects the legacy (before 1.5.0) path.
+            version = '';
+            if isfield(self.options, 'rest_url') && ~isempty(self.options.rest_url)
+                return
+            end
+            if ~isempty(self.jmtPath)
+                version = jmtVersion(fullfile(self.jmtPath, 'JMT.jar'));
+            end
+        end
+
         %Setter
         self = setJMTJarPath(self, path)
         
@@ -163,7 +179,10 @@ classdef SolverJMT < NetworkSolver
             if nargin < 3
                 reason = '';
             end
-            if strcmp(jmtStructuralRefusalId(self.getStruct(), reason), 'LINE:unsupported:Cache')
+            [v150, v150Id] = jmt150Refusal(self.getStruct(), method, self.getJmtVersion());
+            if ~isempty(v150) && strcmp(reason, v150)
+                errId = v150Id;
+            elseif strcmp(jmtStructuralRefusalId(self.getStruct(), reason), 'LINE:unsupported:Cache')
                 errId = 'LINE:unsupported:Cache';
             else
                 errId = unsupportedRefusalId@NetworkSolver(self, method, reason);
@@ -299,6 +318,14 @@ classdef SolverJMT < NetworkSolver
                 if ~isempty(structural)
                     bool = false;
                     reason = structural;
+                    return;
+                end
+                % JMT 1.5.0 and later: what that release simulates wrongly.
+                % Empty for any earlier release, so the legacy gate is unchanged.
+                v150 = jmt150Refusal(sn, method, self.getJmtVersion());
+                if ~isempty(v150)
+                    bool = false;
+                    reason = v150;
                     return;
                 end
                 if sn_has_load_dependence(sn)
@@ -574,6 +601,10 @@ classdef SolverJMT < NetworkSolver
             % (JSIM) method, so a model this answers true for is one JMT will run.
             if bool && isa(model, 'Network')
                 bool = isempty(jmtMethodRefusal(model.getStruct(), 'default', SolverJMT.defaultOptions()));
+                jmtDir = jmtFindPath();
+                if bool && ~isempty(jmtDir)
+                    bool = isempty(jmt150Refusal(model.getStruct(), 'default', jmtVersion(fullfile(jmtDir, 'JMT.jar'))));
+                end
             end
         end
         

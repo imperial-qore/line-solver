@@ -22,6 +22,18 @@ public final class FESDeaggInfo {
     public final Matrix stochCompComplement;
     public final Network isolatedModel;
     public final int fesNodeIdx;
+    /**
+     * Where the table came from: 'mva', 'ctmc', 'ssa', 'jmt', 'ldes', or
+     * 'measured' for a caller-supplied options throughputTable.
+     */
+    public final String solver;
+    /**
+     * Per population state (ljd_linearize index), the M_sub x K queue lengths
+     * and utilizations of the subset stations from the non-mva subsystem solve;
+     * empty for 'mva' and 'measured', whose callers recompute them by MVA.
+     */
+    public final List<Matrix> isolatedQtable;
+    public final List<Matrix> isolatedUtable;
 
     public FESDeaggInfo(
             Network originalModel,
@@ -34,6 +46,25 @@ public final class FESDeaggInfo {
             Matrix stochCompComplement,
             Network isolatedModel,
             int fesNodeIdx) {
+        this(originalModel, stationSubset, subsetIndices, complementIndices, throughputTable, cutoffs,
+                stochCompSubset, stochCompComplement, isolatedModel, fesNodeIdx, "mva",
+                new java.util.ArrayList<Matrix>(), new java.util.ArrayList<Matrix>());
+    }
+
+    public FESDeaggInfo(
+            Network originalModel,
+            List<Station> stationSubset,
+            int[] subsetIndices,
+            int[] complementIndices,
+            List<Matrix> throughputTable,
+            Matrix cutoffs,
+            Matrix stochCompSubset,
+            Matrix stochCompComplement,
+            Network isolatedModel,
+            int fesNodeIdx,
+            String solver,
+            List<Matrix> isolatedQtable,
+            List<Matrix> isolatedUtable) {
         this.originalModel = originalModel;
         this.stationSubset = stationSubset;
         this.subsetIndices = subsetIndices;
@@ -44,6 +75,9 @@ public final class FESDeaggInfo {
         this.stochCompComplement = stochCompComplement;
         this.isolatedModel = isolatedModel;
         this.fesNodeIdx = fesNodeIdx;
+        this.solver = solver;
+        this.isolatedQtable = isolatedQtable;
+        this.isolatedUtable = isolatedUtable;
     }
 
     public Network getOriginalModel() { return originalModel; }
@@ -56,6 +90,9 @@ public final class FESDeaggInfo {
     public Matrix getStochCompComplement() { return stochCompComplement; }
     public Network getIsolatedModel() { return isolatedModel; }
     public int getFesNodeIdx() { return fesNodeIdx; }
+    public String getSolver() { return solver; }
+    public List<Matrix> getIsolatedQtable() { return isolatedQtable; }
+    public List<Matrix> getIsolatedUtable() { return isolatedUtable; }
 
     @Override
     public boolean equals(Object other) {
@@ -71,7 +108,10 @@ public final class FESDeaggInfo {
                 && Objects.equals(stochCompSubset, o.stochCompSubset)
                 && Objects.equals(stochCompComplement, o.stochCompComplement)
                 && Objects.equals(isolatedModel, o.isolatedModel)
-                && fesNodeIdx == o.fesNodeIdx;
+                && fesNodeIdx == o.fesNodeIdx
+                && Objects.equals(solver, o.solver)
+                && Objects.equals(isolatedQtable, o.isolatedQtable)
+                && Objects.equals(isolatedUtable, o.isolatedUtable);
     }
 
     @Override
@@ -86,6 +126,7 @@ public final class FESDeaggInfo {
         result = 31 * result + (stochCompComplement != null ? stochCompComplement.hashCode() : 0);
         result = 31 * result + (isolatedModel != null ? isolatedModel.hashCode() : 0);
         result = 31 * result + fesNodeIdx;
+        result = 31 * result + Objects.hash(solver, isolatedQtable, isolatedUtable);
         return result;
     }
 }

@@ -38,11 +38,31 @@ public final class Map_sample {
      * @return an array of doubles containing the generated samples
      */
     public static double[] map_sample(Matrix D0, Matrix D1, long n, Random random) {
+        return map_sample(D0, D1, n, random, null);
+    }
+
+    /**
+     * As {@link #map_sample(Matrix, Matrix, long, Random)}, additionally recording
+     * the CTMC sojourns of the walk into {@code trace} (cleared first; when
+     * {@code n > 1} the sojourns of all samples are concatenated). The random
+     * draws, their order and the returned samples are identical to the
+     * non-recording call: recording reads the walk, it never drives it.
+     *
+     * @param trace sojourn recorder, or null to record nothing
+     */
+    public static double[] map_sample(Matrix D0, Matrix D1, long n, Random random, PhaseTrace trace) {
         double[] samples = new double[(int) n];
+        if (trace != null) {
+            trace.clear();
+        }
         if (D0.getNumElements() == 1) { // exponential distribution
             double lambda = D1.value();
             for (long i = 0; i < n; i++) {
                 samples[(int) i] = -Math.log(random.nextDouble()) / lambda;
+                if (trace != null) {
+                    trace.add(0, samples[(int) i]);
+                    trace.setExitPhase(0);
+                }
             }
         } else {
             int nphases = D0.getNumCols();
@@ -66,6 +86,9 @@ public final class Map_sample {
                     double rate = -D0.get(currentState, currentState);
                     double time = -Math.log(random.nextDouble()) / rate;
                     samples[(int) i] += time;
+                    if (trace != null) {
+                        trace.add(currentState, time);
+                    }
                     for (int k = 0; k < nphases; k++) {
                         row[k] = D0.get(currentState, k);
                         row[nphases + k] = D1.get(currentState, k);
@@ -80,6 +103,9 @@ public final class Map_sample {
                             if (j >= nphases) {
                                 nextState = j - nphases;
                                 continueSample = false;
+                                if (trace != null) {
+                                    trace.setExitPhase(nextState);
+                                }
                                 break;
                             } else {
                                 nextState = j;
@@ -132,8 +158,34 @@ public final class Map_sample {
 
         /** Draws one inter-event time, advancing (and retaining) the modulating phase. */
         public double next(Random random) {
+            return next(random, null);
+        }
+
+        /**
+         * Current modulating phase (0-based): the phase the next draw starts
+         * from, or -1 before the first draw. Exponential samplers report 0.
+         */
+        public int getPhase() {
+            return exponential ? 0 : currentState;
+        }
+
+        /**
+         * As {@link #next(Random)}, additionally recording the sojourns of the
+         * walk into {@code trace} (cleared first). Same draws, same result.
+         *
+         * @param trace sojourn recorder, or null to record nothing
+         */
+        public double next(Random random, PhaseTrace trace) {
+            if (trace != null) {
+                trace.clear();
+            }
             if (exponential) {
-                return -Math.log(random.nextDouble()) / lambda;
+                double x = -Math.log(random.nextDouble()) / lambda;
+                if (trace != null) {
+                    trace.add(0, x);
+                    trace.setExitPhase(0);
+                }
+                return x;
             }
             if (currentState < 0) {
                 Matrix pie = Map_pie.map_pie(D0, D1);
@@ -153,7 +205,11 @@ public final class Map_sample {
             boolean continueSample = true;
             while (continueSample) {
                 double rate = -D0.get(currentState, currentState);
-                sample += -Math.log(random.nextDouble()) / rate;
+                double holding = -Math.log(random.nextDouble()) / rate;
+                sample += holding;
+                if (trace != null) {
+                    trace.add(currentState, holding);
+                }
                 for (int k = 0; k < nphases; k++) {
                     row[k] = D0.get(currentState, k);
                     row[nphases + k] = D1.get(currentState, k);
@@ -168,6 +224,9 @@ public final class Map_sample {
                         if (j >= nphases) {
                             nextState = j - nphases;
                             continueSample = false;
+                            if (trace != null) {
+                                trace.setExitPhase(nextState);
+                            }
                         } else {
                             nextState = j;
                             continueSample = true;
@@ -238,8 +297,30 @@ public final class Map_sample {
          * retaining) the modulating phase.
          */
         public BmapSample next(Random random) {
+            return next(random, null);
+        }
+
+        /** Current modulating phase (0-based), or -1 before the first draw; 0 when exponential. */
+        public int getPhase() {
+            return exponential ? 0 : currentState;
+        }
+
+        /**
+         * As {@link #next(Random)}, additionally recording the sojourns of the
+         * walk into {@code trace} (cleared first). Same draws, same result.
+         *
+         * @param trace sojourn recorder, or null to record nothing
+         */
+        public BmapSample next(Random random, PhaseTrace trace) {
+            if (trace != null) {
+                trace.clear();
+            }
             if (exponential) {
                 double interarrivalTime = -Math.log(random.nextDouble()) / lambda;
+                if (trace != null) {
+                    trace.add(0, interarrivalTime);
+                    trace.setExitPhase(0);
+                }
                 int batchSize = 1;
                 if (totalRate > 0) {
                     double r = random.nextDouble() * totalRate;
@@ -277,7 +358,11 @@ public final class Map_sample {
 
             while (continuesSample) {
                 double rate = -D0.get(currentState, currentState);
-                interarrivalTime += -Math.log(random.nextDouble()) / rate;
+                double holding = -Math.log(random.nextDouble()) / rate;
+                interarrivalTime += holding;
+                if (trace != null) {
+                    trace.add(currentState, holding);
+                }
 
                 for (int k = 0; k < nphases; k++) {
                     row[k] = D0.get(currentState, k);
@@ -308,6 +393,9 @@ public final class Map_sample {
                     }
                 }
                 currentState = nextState;
+            }
+            if (trace != null) {
+                trace.setExitPhase(currentState);
             }
 
             return new BmapSample(interarrivalTime, batchSize);

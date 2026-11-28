@@ -12,11 +12,13 @@ from typing import Tuple, Optional, Dict, List
 from itertools import product as iproduct, islice
 from .marginal import fromMarginal, toMarginal
 from .polling import polling_space as _polling_space, polling_width as _polling_width
+from .round_robin import rr_space as _rr_space, rr_width as _rr_width
 from .routing_pointer import wrr_weighted_outlinks as _wrr_weighted_outlinks
 from .reply_block import reply_width as _reply_width
 from ...lang.base import NodeType, SchedStrategy, RoutingStrategy
 from ...constants import GlobalConstants, ProcessType
 from line_solver.api.io.errors import LineNumericalError, LineUnsupportedError
+from line_solver import _timeutil
 
 
 def _map_phases_at(sn, ind, r):
@@ -292,6 +294,255 @@ def _is_bas_station(sn, ist):
     return False
 
 
+def bas_code(sn, r, jst, s):
+    """Blocked-marker value of a held job of class r (0-based) that waits to enter
+    station jst as class s. 0 means 'nothing held'. The marker records the TARGET of
+    the held job, not just that one is held: with a {0,1} flag a job blocked on one
+    destination was released into whichever destination freed first, and into it as
+    any class (BUG-110). Same formula in MATLAB, the JAR and C++ (with 1-based r, s,
+    jst shifted down by one there)."""
+    R = int(sn.nclasses)
+    return 1 + int(r) + R * (int(s) + R * int(jst))
+
+
+def bas_decode(sn, code):
+    """Inverse of bas_code: (r, jst, s), all 0-based, for a marker value >= 1."""
+    R = int(sn.nclasses)
+    c = int(code) - 1
+    r = c % R
+    c //= R
+    s = c % R
+    return r, c // R, s
+
+
+def bas_marker_codes(sn, ind):
+    """Sorted marker values a true-BAS blocking station (node ind) can take besides 0:
+    one per (held class r, destination station jst, arriving class s) such that the
+    routing sends class r at ind to class s at jst with positive probability and a
+    refusal of class s at jst blocks ind (the _declares_blocked_marker destmask)."""
+    tf, destmask = _declares_blocked_marker(sn, ind)
+    if not tf:
+        return []
+    R = int(sn.nclasses)
+    rt = np.asarray(sn.rt, dtype=float)
+    isf = int(sn.nodeToStateful[ind])
+    njobs = np.asarray(sn.njobs, dtype=float).ravel()
+    # a destination that can hold the whole (closed) population never refuses, so a
+    # job is never held for it; leaving it out keeps the block, and the space, small
+    total = float(np.sum(njobs)) if np.all(np.isfinite(njobs)) else np.inf
+    cap = np.asarray(sn.cap, dtype=float).ravel()
+    codes = set()
+    for jst in range(int(sn.nstations)):
+        jnd = int(sn.stationToNode[jst])
+        jsf = int(sn.nodeToStateful[jnd])
+        if jsf < 0:
+            continue
+        if jst < cap.size and np.isfinite(total) and cap[jst] >= total:
+            continue
+        for s in range(R):
+            if not destmask[jst, s]:
+                continue
+            for r in range(R):
+                i, j = isf * R + r, jsf * R + s
+                if i < rt.shape[0] and j < rt.shape[1] and rt[i, j] > 0:
+                    codes.add(bas_code(sn, r, jst, s))
+    return sorted(codes)
+
+
+BAS_TRANSFER_RATE = 1.0e7  # LINE's immediate rate, as for every vanishing move
+
+
+def bas_ncols(codes):
+    """Width of the true-BAS block: one held-job counter per target code, and at
+    least one column so a blocking station whose targets are unreachable keeps the
+    layout every consumer expects (a single always-zero counter)."""
+    return max(1, len(codes))
+
+
+def _bas_single_server(sn, ist):
+    from ...lang.base import SchedStrategy as _Sched
+    try:
+        if int(sn.sched[ist]) == int(_Sched.INF):
+            return False
+    except (IndexError, TypeError, ValueError):
+        pass
+    return float(np.asarray(sn.nservers).ravel()[ist]) <= 1
+
+
+def bas_held(codes, cur_vec):
+    """Held-job counts per target code read from the trailing BAS block of a row."""
+    nc = bas_ncols(codes)
+    v = np.asarray(cur_vec, dtype=float).ravel()
+    return np.rint(v[v.size - nc:]).astype(int)
+
+
+def _bas_sir_held(sn, ind, codes, cur_vec, h):
+    R = int(sn.nclasses)
+    _, _, sir, _ = toMarginal(sn, ind, np.atleast_2d(cur_vec))
+    sir = np.atleast_2d(np.asarray(sir, dtype=float))[0]
+    held = np.zeros(R)
+    for k, code in enumerate(codes):
+        held[bas_decode(sn, code)[0]] += h[k]
+    return sir, held
+
+
+def _bas_with_held(cur_vec, codes, h):
+    out = np.array(cur_vec, dtype=float, copy=True).ravel()
+    nc = bas_ncols(codes)
+    out[out.size - nc:] = 0
+    out[out.size - nc:out.size - nc + len(h)] = h
+    return out
+
+
+def bas_dep_arcs(sn, ind_a, codes, cur_vec, class_a, node_p, class_p):
+    """The departure arcs of class_a at the true-BAS blocking station ind_a toward an
+    arrival of class_p at node_p, in the pre-event local row cur_vec.
+
+    The trailing block holds, per target code bas_code(r, jst, s), how many completed
+    class-r jobs the station holds for station jst (where they enter as class s).
+    Returns a list of (factor, held_after, transfer):
+      transfer=True   a held job for exactly this target enters it: fires at
+                      BAS_TRANSFER_RATE (the caller replaces the rate), carries no
+                      routing probability (the route was drawn when it blocked) and
+                      leaves held_after.
+      transfer=False  a job still in service completes: its rate is the DEP rate times
+                      factor = free/in-service of its class, so held jobs do not count
+                      as being served; held_after is None (block unchanged).
+    A single-server station holding a job is blocked: only the transfer fires.
+    Before BUG-110 one {0,1} flag stood for 'a job is held', and the held job was
+    released into whichever destination freed first, as any class."""
+    h = bas_held(codes, cur_vec)
+    if not np.any(h > 0):
+        return [(1.0, None, False)]
+    arcs = []
+    jst_p = int(sn.nodeToStation[node_p]) if node_p < int(sn.nnodes) else -1
+    code = bas_code(sn, class_a, jst_p, class_p) if jst_p >= 0 else -1
+    if code in codes:
+        k = codes.index(code)
+        if h[k] > 0:
+            h2 = h.copy()
+            h2[k] -= 1
+            arcs.append((1.0, h2, True))
+    ist = int(sn.nodeToStation[ind_a])
+    if not _bas_single_server(sn, ist):
+        sir, held = _bas_sir_held(sn, ind_a, codes, cur_vec, h)
+        nr = sir[int(class_a)]
+        free = nr - held[int(class_a)]
+        if nr > 0 and free > 0:
+            arcs.append((free / nr, None, False))
+    return arcs
+
+
+def bas_block_arc(sn, ind_a, codes, cur_vec, class_a, node_p, class_p):
+    """Become-blocked arc for a completion of class_a refused by class_p at node_p:
+    (factor, row_after) or None. factor = free/in-service of class_a, as in
+    bas_dep_arcs; the row gains one held job for that target. A single-server station
+    already holding a job has no server left to complete."""
+    jst_p = int(sn.nodeToStation[node_p]) if node_p < int(sn.nnodes) else -1
+    if jst_p < 0:
+        return None
+    code = bas_code(sn, class_a, jst_p, class_p)
+    if code not in codes:
+        return None
+    h = bas_held(codes, cur_vec)
+    ist = int(sn.nodeToStation[ind_a])
+    if _bas_single_server(sn, ist) and np.any(h > 0):
+        return None
+    sir, held = _bas_sir_held(sn, ind_a, codes, cur_vec, h)
+    nr = sir[int(class_a)]
+    free = nr - held[int(class_a)]
+    if nr <= 0 or free <= 0:
+        return None
+    h2 = h.copy()
+    h2[codes.index(code)] += 1
+    return free / nr, _bas_with_held(cur_vec, codes, h2)
+
+
+def bas_dep_variants(sn, ind_a, codes, isf_a, row_a, hash_maps, class_a, node_p, class_p,
+                     fire):
+    """Hashed outcomes of a DEP of class_a at the true-BAS blocking station ind_a toward
+    class_p at node_p, from local row index row_a. fire(row) runs the DEP on a local
+    row index and returns (new_rows, rates) as after_event_hashed does.
+
+    Returns (variants, held) where each variant is (new_rows, rates, transfer), with
+    the held block of every outcome row set correctly (held - 1 for the transfer),
+    and held is the pre-event held block. A row holding jobs is fired as the same
+    row with the block cleared: the block rides through the state machine, and the
+    cleared row always exists while the held one minus a job may not."""
+    space = np.atleast_2d(sn.space[isf_a])
+    cur = space[int(row_a)]
+    h = bas_held(codes, cur)
+    hm = hash_maps.get(isf_a, {})
+    row_ev = int(row_a)
+    if np.any(h > 0):
+        row_ev = hm.get(tuple(_bas_with_held(cur, codes, np.zeros_like(h)).astype(float)), -1)
+        if row_ev < 0:
+            return [], h
+    new_rows, rates = fire(row_ev)
+    new_rows = np.asarray(new_rows, dtype=int).ravel()
+    rates = np.asarray(rates, dtype=float).ravel()
+    if new_rows.size == 0 or np.all(new_rows < 0):
+        return [], h
+    out = []
+    for f, h2, transfer in bas_dep_arcs(sn, ind_a, codes, cur, class_a, node_p, class_p):
+        hh = h2 if transfer else h
+        remap = np.full(new_rows.size, -1, dtype=int)
+        for k in range(new_rows.size):
+            if new_rows[k] >= 0:
+                remap[k] = hm.get(tuple(_bas_with_held(space[new_rows[k]], codes, hh)
+                                        .astype(float)), -1)
+        if transfer:
+            out.append((remap, np.full(new_rows.size, BAS_TRANSFER_RATE), True))
+        else:
+            out.append((remap, rates * f, False))
+    return out, h
+
+
+def bas_row_with_held(cur_vec, codes, h):
+    """Copy of a local row with its trailing BAS block set to the counts h."""
+    return _bas_with_held(cur_vec, codes, h)
+
+
+def _bas_held_combos(sn, codes, sir_row, single):
+    """Every held vector a row with in-service counts sir_row may carry: per class r,
+    the jobs held across r's targets cannot exceed the class-r jobs in service, and a
+    single-server station holds at most one job."""
+    R = int(sn.nclasses)
+    by_class = [[k for k, c in enumerate(codes) if bas_decode(sn, c)[0] == r] for r in range(R)]
+    nc = bas_ncols(codes)
+    out = []
+
+    def rec(r, h):
+        if r == R:
+            if not single or int(np.sum(h)) <= 1:
+                out.append(h.copy())
+            return
+        ks = by_class[r]
+        cap = int(sir_row[r]) if r < len(sir_row) else 0
+        if not ks or cap <= 0:
+            rec(r + 1, h)
+            return
+        for split in _compositions_upto(len(ks), cap):
+            for kk, v in zip(ks, split):
+                h[kk] = v
+            rec(r + 1, h)
+            for kk in ks:
+                h[kk] = 0
+
+    rec(0, np.zeros(nc, dtype=int))
+    return out
+
+
+def _compositions_upto(n, cap):
+    """All n-tuples of nonnegative ints with sum <= cap, lexicographic."""
+    if n == 0:
+        yield ()
+        return
+    for v in range(cap + 1):
+        for rest in _compositions_upto(n - 1, cap - v):
+            yield (v,) + rest
+
+
 def ctmc_ssg(sn, cutoff, options=None):
     """
     Build per-node state spaces and global hashed state space for CTMC.
@@ -326,8 +577,17 @@ def ctmc_ssg(sn, cutoff, options=None):
         if cutoff_matrix.shape[0] == 1 and M > 1:
             cutoff_matrix = np.tile(cutoff_matrix, (M, 1))
 
+    with _timeutil.arm(_timeutil.budget_of(options)):
+        return _ctmc_ssg_armed(sn, cutoff_matrix, options)
+
+
+def _ctmc_ssg_armed(sn, cutoff_matrix, options):
+    """Body of ctmc_ssg, run under the wall-clock budget frame."""
+    R = sn.nclasses
+
     # Step 1: Build per-node state spaces
     capacityc = _space_generator_nodes(sn, cutoff_matrix, options)
+    _ssg_check_deadline(_ssg_deadline(options))
 
     # Step 2: Build global state space from per-node spaces
     N = sn.njobs.flatten() if sn.njobs is not None else np.ones(R)
@@ -441,8 +701,10 @@ def _space_generator_nodes(sn, cutoff_matrix, options):
     # from the local-var spaces; without it the cache server/var split is wrong.
     sn.nvars = np.zeros((sn.nnodes, 1), dtype=int)
     _populate_isbasblocking(sn)
+    _deadline = _ssg_deadline(options)
 
     for ind in range(sn.nnodes):
+        _ssg_check_deadline(_deadline)
         if sn.isstation[ind]:
             ist = int(sn.nodeToStation[ind])
             isf = int(sn.nodeToStateful[ind])
@@ -545,6 +807,10 @@ def _space_generator_nodes(sn, cutoff_matrix, options):
             _reply_w = _reply_width(sn, ind)
             _reply_at = int(np.atleast_2d(sn.space[isf]).shape[1]) - _reply_w
             if _reply_w > 0:
+                # the struct declares the block in its own columns (2R+1+r, as
+                # MATLAB); this generator accumulates every local variable it
+                # appends in column 0 instead, so move the width there once
+                sn.nvars[ind, 2 * R + 1:3 * R + 1] = 0
                 sn.nvars[ind, 0] = _reply_w
                 _nvar_acc += _reply_w
 
@@ -595,23 +861,33 @@ def _space_generator_nodes(sn, cutoff_matrix, options):
                 sn.space[isf] = _cartesian_2d(sn.space[isf], _rr_var)
 
             # True BAS: a finite-capacity station using Blocking-After-Service holds a
-            # completed job at its server (blocked) until the downstream has room. Append a
-            # {0,1} blocked marker as the last local var — enumerated only for states holding
-            # >=1 job (empty station -> blocked=0). Driven by after_event_station (DEP-to-full
-            # -> blocked; a blocked front job departs at rate 1e7 once the dest has room) and
-            # the CTMC generator become-blocked step.
+            # completed job at its server (blocked) until its destination has room. Append
+            # one held-job counter per target code bas_code(r, jst, s) (the held job's
+            # class, the station it waits for and the class it enters as), at least one
+            # column. A row may hold, per class, at most its class jobs in service, and a
+            # single-server station at most one job. A one-destination station keeps the
+            # old single {0,1} column. Before BUG-110 one {0,1} flag recorded only THAT a
+            # job was held, so it was released into whichever destination freed first.
+            # Driven by the CTMC generator and the serial SSA engine.
             if _is_bas_station(sn, ist):
                 cur = np.atleast_2d(sn.space[isf])
+                codes = bas_marker_codes(sn, ind)
+                nc = bas_ncols(codes)
+                _saved_nv = np.array(sn.nvars[ind], copy=True)
+                sn.nvars[ind, :] = 0
+                sn.nvars[ind, 0] = _nvar_acc
+                try:
+                    _, _, sir_b, _ = toMarginal(sn, ind, cur)
+                finally:
+                    sn.nvars[ind, :] = _saved_nv
+                sir_b = np.atleast_2d(np.asarray(sir_b))
+                single = _bas_single_server(sn, ist)
                 new_rows = []
                 for ri in range(cur.shape[0]):
-                    row = cur[ri]
-                    if np.sum(row) > 0:
-                        new_rows.append(np.hstack([row, 0]))
-                        new_rows.append(np.hstack([row, 1]))
-                    else:
-                        new_rows.append(np.hstack([row, 0]))
+                    for h in _bas_held_combos(sn, codes, sir_b[ri], single):
+                        new_rows.append(np.hstack([cur[ri], h]))
                 sn.space[isf] = np.array(new_rows, dtype=int)
-                _nvar_acc += 1
+                _nvar_acc += nc
 
             # Server breakdown status: 0 = down, 1 = up. Enumerated for EVERY
             # marginal INCLUDING the empty station, because the failure clock
@@ -650,6 +926,39 @@ def _space_generator_nodes(sn, cutoff_matrix, options):
                 _Ksp = np.array(sn.phaseshift[ist], dtype=int)
                 sn.space[isf] = _polling_space(sn, ind, sn.space[isf], _Kp, _Ksp)
                 _nvar_acc += _pw
+
+            # Round-robin quantum block m(r, k, q), appended LAST like the polling
+            # controller (the two are exclusive, as each is a scheduling
+            # strategy): one row per split of every server count over the
+            # quantum phases (round_robin.rr_space).
+            _rrw = _rr_width(sn, ind)
+            if _rrw > 0:
+                sn.space[isf] = _rr_space(sn, ind, sn.space[isf], _nvar_acc)
+                _nvar_acc += _rrw
+
+            # Retrial with a finite number of attempts: the orbit split over its
+            # attempt levels, every composition of each row's orbit size, LAST so
+            # that the block trails the row (state/retrial_attempts.py).
+            _ainf = (getattr(sn, '_attempts_info', None) or {}).get(ind)
+            if _ainf is not None:
+                from .retrial_attempts import compositions
+                cur = np.atleast_2d(sn.space[isf])
+                _saved_nv = np.array(sn.nvars[ind], copy=True)
+                sn.nvars[ind, :] = 0
+                sn.nvars[ind, 0] = _nvar_acc
+                try:
+                    _, nir_a, sir_a, _ = toMarginal(sn, ind, cur)
+                finally:
+                    sn.nvars[ind, :] = _saved_nv
+                nir_a = np.atleast_2d(nir_a)
+                sir_a = np.atleast_2d(sir_a)
+                new_rows = []
+                for ri in range(cur.shape[0]):
+                    o = int(round(nir_a[ri, _ainf['cls']] - sir_a[ri, _ainf['cls']]))
+                    for comp in compositions(o, _ainf['M']):
+                        new_rows.append(np.hstack([cur[ri], comp]))
+                sn.space[isf] = np.array(new_rows, dtype=int)
+                _nvar_acc += _ainf['M']
 
             if _nvar_acc > 0:
                 sn.nvars[ind, 0] = _nvar_acc
@@ -1397,25 +1706,23 @@ def _raise_ctmc_too_large(nstates, cap):
 
 
 def _ssg_deadline(options):
-    """Monotonic deadline from options.timeout, or None when unbounded."""
-    _t = None
-    if options is not None:
-        _t = options.get('timeout', None) if isinstance(options, dict) \
-            else getattr(options, 'timeout', None)
-    if _t is None or not np.isfinite(_t) or _t <= 0:
-        return None
-    return time.monotonic() + float(_t)
+    """True when a wall-clock budget is armed for this enumeration, else None.
+
+    The budget itself lives on the _timeutil deadline stack, armed by ctmc_ssg
+    (or by an enclosing solver frame), so nested solves share one deadline.
+    """
+    return True if _timeutil.is_armed() else None
 
 
 def _ssg_check_deadline(deadline):
     """Abort the enumeration once the wall-clock budget is spent.
 
     A partial state space gives silently wrong stationary probabilities, so the
-    budget aborts the solve rather than truncating it.
+    budget aborts the solve (LINE:numerical:Timeout) rather than truncating it.
     """
-    if deadline is not None and time.monotonic() > deadline:
-        raise LineNumericalError('State space generation exceeded the wall-clock '
-                           'time budget (options.timeout).', error_id='LINE:numerical:StateSpace')
+    if deadline is not None and _timeutil.exceeded():
+        _timeutil.raise_timeout('State space generation exceeded the wall-clock '
+                                'time budget (options.timeout).')
 
 
 def _build_global_states(sn, Np, is_open_class, capacityc, options=None, max_states=float('inf')):
@@ -2323,6 +2630,12 @@ def _cartesian_2d(a, b):
     result = np.zeros((na * nb, ca + cb))
     idx = 0
     for i in range(na):
+        # Wall-clock budget (options['timeout']), every 64 rows of a: a partial
+        # product has no valid partial result, so it raises (MATLAB
+        # State.cartesian, JAR Matrix.decorate, C++ cartesian).
+        if (i & 63) == 63 and _timeutil.exceeded():
+            _timeutil.raise_timeout('State space product exceeded the wall-clock '
+                                    'time budget (options.timeout).')
         for j in range(nb):
             result[idx, :ca] = a[i]
             result[idx, ca:] = b[j]

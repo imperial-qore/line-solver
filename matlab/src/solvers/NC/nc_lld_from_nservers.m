@@ -8,7 +8,9 @@ function lldscaling = nc_lld_from_nservers(sn, latticeMax)
 %
 %   - no finite station has more than one server (forcing the lattice on an
 %     all-single-server model mishandles a self-looping closed chain)
-%   - the total population is not finite (an open or mixed model)
+%   - the total population is not finite (an open or mixed model) AND a
+%     LATTICEMAX is given; without one (the 'exact' arm) an open or mixed
+%     model gets a row of width max(closed population, largest finite c)
 %   - the per-chain population lattice exceeds LATTICEMAX
 %
 % LATTICEMAX prices the exact enumeration SOLVER_NCLD performs, whose cost is
@@ -30,6 +32,23 @@ if ~any(sn.nservers(isfinite(sn.nservers)) > 1)
     return
 end
 if ~all(isfinite(sn.njobs))
+    % An open or mixed model has no finite lattice to price, so a BUDGETED
+    % caller (the 'default' policy arm) keeps Seidmann's approximation, as it
+    % always has. The unbudgeted caller is the 'exact' arm: there the row only
+    % has to reach the largest finite server count c (and the closed
+    % population), because min(n,c) is constant beyond c and SOLVER_NCLD holds
+    % the last column. Its mixed route (pfqn_ncldmx) is then exact.
+    if nargin >= 2 && ~isempty(latticeMax)
+        return
+    end
+    cfin = sn.nservers(isfinite(sn.nservers));
+    width = max([1, sum(sn.njobs(isfinite(sn.njobs))), max(cfin)]);
+    lldscaling = ones(sn.nstations, width);
+    for i = 1:sn.nstations
+        if sn.nservers(i) > 1 && isfinite(sn.nservers(i))
+            lldscaling(i,:) = min(1:width, sn.nservers(i));
+        end
+    end
     return
 end
 

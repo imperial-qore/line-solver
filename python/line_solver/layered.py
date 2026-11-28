@@ -277,7 +277,7 @@ class ActivityPrecedence:
 
         Loop activities execute a specified number of times before continuing.
         Also accepts MATLAB's four-argument form Loop(pre_act, loop_body,
-        end_act, count), which is Loop(pre_act, [*loop_body, end_act], count).
+        end_act, count), which is ``Loop(pre_act, [*loop_body, end_act], count)``.
 
         Args:
             pre_act: Activity that triggers the loop
@@ -1599,6 +1599,7 @@ class Processor(AdmissionConstrained, RateDependent):
     identical resources) and a scheduling strategy.
 
     Supports two calling conventions:
+
     1. Processor(name, multiplicity, sched_strategy)
     2. Processor(model, name, multiplicity, sched_strategy[, quantum[, speed_factor]])
        as in MATLAB and the JAR
@@ -3477,6 +3478,12 @@ class LayeredNetwork:
             sched_val = sched.value if hasattr(sched, 'value') else sched
             if sched_val == SchedStrategy.FCFSPRPRIO.value:
                 return 'pri'
+            # the LQN schema has no time-slice discipline (its quantum attribute
+            # is the PS quantum), so an RR processor or task has no spelling
+            if sched_val == SchedStrategy.RR.value:
+                raise LineUnsupportedError(
+                    'Round-robin (RR) scheduling cannot be written to LQNX: the LQN schema '
+                    'has no RR discipline.', error_id='LINE:unsupported:SchedStrategy_RR')
             if isinstance(sched, SchedStrategy):
                 return sched.name.lower()
             elif hasattr(sched, 'value'):

@@ -372,7 +372,7 @@ public final class Solver_ssa_nrm_space {
         final Routing rt = buildRouting(S);
 
         int n = 0;
-        while (n < samples) {
+        while (n < samples && (n == 0 || !jline.util.LineTimeout.exceeded(256))) {
             double[] tau = new double[numReactions];
             for (int i = 0; i < numReactions; i++) {
                 tau[i] = (Ak[i] > 0) ? (Pk[i] - Tk[i]) / Ak[i] : Double.POSITIVE_INFINITY;

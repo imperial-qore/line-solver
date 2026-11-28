@@ -46,8 +46,10 @@
  * a stage's station rate table, which an LQN does not carry. Both refuse a
  * LayeredNetwork stage by name, in their own `init`, through
  * `Environment::reject_lqn_stages`; so does the compression, whose macro-state
- * is a network at averaged rates. The one thing still refused everywhere is the
- * cache aggregation of the two analyzers.
+ * is a network at averaged rates. The cache aggregation of the two analyzers is
+ * no longer refused: the mean-field one is `aggregate_cache_meanfield`
+ * (solver_env_meanfield.h) and the state-vector one is the `aggregateCacheBlend_`
+ * port in solver_env_statevec.h.
  *
  * WHAT COMPRESSION IS, AND WHY IT IS A SEPARATE OVERLOAD. `setCompression` is
  * an explicit opt-in flag in the reference, defaulting to false, and the knobs
@@ -186,14 +188,13 @@ solvers::CacheMetrics<T> env_widen_cache(const solvers::CacheMetrics<double>& c)
  * (`@@SolverENV/SolverENV.m` line 763). Silently substituting `ctmc` would run a
  * different inner solver from the one asked for.
  *
- * TWO THINGS `EnvOptions` CANNOT CARRY, and neither is invented here: the
- * per-transition state reset maps (functions on a state vector, which have no
- * counterpart among the mean-field resets, as `ResetStateVec` explains) and the
- * per-stage horizon overrides. A caller who needs either builds an
- * `EnvStatevecOptions` and calls `solver_env_statevec` directly. The horizon
- * that IS carried is `timespan_end`, and it should be a few mean holding times
- * rather than a large safe number, for the ode23 reason `EnvStatevecOptions`
- * gives at length.
+ * The per-transition state reset maps (functions on a state vector, which have
+ * no counterpart among the mean-field resets, as `ResetStateVec` explains) are
+ * not options: they belong to the Environment, as `resetStateFun` does in the
+ * reference, and `Environment::set_state_reset` installs one on an arc, where
+ * the coupling reads it. `EnvStatevecOptions::reset_state` remains as a
+ * per-call override for a caller of `solver_env_statevec`. No horizon is
+ * carried: the general sojourn is solved in closed form and reads none.
  */
 template <class T>
 EnvStatevecOptions<T> env_statevec_options(const EnvOptions& o) {
@@ -202,7 +203,6 @@ EnvStatevecOptions<T> env_statevec_options(const EnvOptions& o) {
     s.iter_tol = o.iter_tol;
     s.stage_solver = o.stage_solver;
     s.sojourn = o.sojourn;
-    s.timespan_end = o.timespan_end;
     // `stage_cutoff` bounds an OPEN stage's level count under either backend:
     // it truncates the enumerated chain for the CTMC one and the LD-QBD level
     // recursion for the MAM one. A closed stage takes its population instead
@@ -258,6 +258,38 @@ void env_take_limit(EnvAnalyzerSolution<T>& out) {
 inline bool env_is_statevec(const std::string& m) { return m == "statevec"; }
 
 /**
+ * True when a mean-field spelling (`default`, `blend`, `blending`) RESOLVES to
+ * the state-vector coupling, as `SolverENV.defaultResolvesToStatevec_` rules in
+ * the reference since 2026-11-15.
+ *
+ * The mean-field coupling rounds each entry marginal to an integer state and so
+ * loses mass at every switch (on renv_threestages the two stations' throughputs
+ * part to 1.310 against 1.475, where the exact answer balances at 1.443). When
+ * every stage is a flat network on the enumerated CTMC, none is semi-Markov or
+ * absorbing, and every queue-length reset is the identity (empty here), the
+ * exact joint coupling is available at the same cost and is what `default`
+ * means. Anything else keeps the mean-field coupling: a fluid, MVA or NC stage,
+ * a layered stage, a state-dependent arc (`reset_rates`), or any reset.
+ * `meanfield`/`mean` stay the mean-field coupling by name.
+ */
+template <class T>
+bool env_default_resolves_to_statevec(const Environment<T>& e, const EnvOptions& o) {
+    if (o.method != "default" && o.method != "blend" && o.method != "blending") return false;
+    if (o.stage_solver != "ctmc") return false;
+    const std::size_t E = e.nstages();
+    for (std::size_t s = 0; s < E; ++s) {
+        if (e.is_lqn(s) || !e.stage(s).has_model) return false;
+        if (e.is_semi_markov_stage(s) || e.is_absorbing_stage(s)) return false;
+        for (std::size_t h = 0; h < E; ++h) {
+            const EnvArc<T>& a = e.arc(s, h);
+            if (!a.enabled) continue;
+            if (a.reset || a.reset_rates) return false;
+        }
+    }
+    return true;
+}
+
+/**
  * True for the names `runAnalyzer` sends to `solveEnvLimit`, plus `occupation`
  * (`solveEnvOccupation`), which `SolverEnvLimit` serves as the weighted `dec`.
  */
@@ -289,7 +321,12 @@ inline bool env_is_limit(const std::string& m) {
  * state-vector one before that. It is kept as a spelling of `default` so an
  * existing script still runs, but it no longer reaches `SolverEnvStatevec` and
  * the numbers it returns move: ask for `statevec` by name to carry the joint
- * distribution. The word survives inside the analyzers as the
+ * distribution.
+ *
+ * SINCE 2026-11-15 `default`, `blend` and `blending` RESOLVE TO `statevec` when
+ * `dispatch_detail::env_default_resolves_to_statevec` holds (all stages flat on
+ * the CTMC, none semi-Markov or absorbing, no reset, no state-dependent arc);
+ * the result's `method` then reads `statevec`. `meanfield` and `mean` never do. The word survives inside the analyzers as the
  * environment-averaged BLEND they both compute, which is what it described.
  */
 inline std::vector<std::string> env_list_valid_methods() {
@@ -320,7 +357,8 @@ EnvAnalyzerSolution<T> solver_env(Environment<T>& e, const EnvOptions& o) {
         dispatch_detail::env_take_limit(out);
         return out;
     }
-    if (dispatch_detail::env_is_statevec(o.method)) {
+    if (dispatch_detail::env_is_statevec(o.method)
+        || dispatch_detail::env_default_resolves_to_statevec(e, o)) {
         out.statevec = solver_env_statevec(e, dispatch_detail::env_statevec_options<T>(o));
         dispatch_detail::env_take_statevec(out);
         return out;

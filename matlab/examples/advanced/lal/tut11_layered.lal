@@ -1,0 +1,14 @@
+layered ClientDBSystem
+processor ClientProcessor 1 PS
+processor DBProcessor 1 PS
+task ClientTask 10 REF ClientProcessor
+task DBTask inf INF DBProcessor
+think ClientTask 5
+entry ClientEntry ClientTask
+entry DBEntry DBTask
+activity ClientActivity ClientTask 1
+bind ClientActivity ClientEntry
+call ClientActivity DBEntry 2.5
+activity DBActivity DBTask 0.8
+bind DBActivity DBEntry
+reply DBActivity DBEntry

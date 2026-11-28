@@ -94,8 +94,18 @@ public final class FJTagTransform {
      * @return the augmentation context
      */
     public static Context expand(Network model, NetworkStruct sn, VerboseLevel verbose, String solverLabel) {
+        return expand(model, sn, verbose, solverLabel, null);
+    }
+
+    /**
+     * {@link #expand(Network, NetworkStruct, VerboseLevel, String)} with the tag pool
+     * an open chain's (or a quorum join's) fork-join section is truncated at, the
+     * CTMC cutoff; null keeps their refusal.
+     */
+    public static Context expand(Network model, NetworkStruct sn, VerboseLevel verbose, String solverLabel,
+                                 Integer tagPool) {
         int korig = sn.nclasses;
-        ModelAdapter.FJTagResult fjRet = ModelAdapter.fjtag(model);
+        ModelAdapter.FJTagResult fjRet = ModelAdapter.fjtag(model, tagPool);
         Context ctx = new Context(fjRet.fjsn, sn, fjRet.fjclassmap, korig);
         line_debug(verbose, String.format(
                 "%s: fork-join tag augmentation, %d classes (%d auxiliary), %d fork firings",

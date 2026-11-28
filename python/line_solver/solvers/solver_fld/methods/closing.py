@@ -30,6 +30,7 @@ from ..utils.ratemult import (
 from line_solver.api.sn import SchedStrategy
 from ....constants import GlobalConstants
 from line_solver.api.io.errors import LineNumericalError
+from line_solver import _timeutil
 from ..utils.closures import (capacity_closure, share_closure, gps_share, lld_scaling,
                               project_rate)
 from ..utils.metrics import fluid_visited_pairs
@@ -92,8 +93,131 @@ def _nonnegative_rhs(fun):
     return projected
 
 
+def _nonnegative_jac(fun, jac):
+    """The Jacobian of `_nonnegative_rhs(fun)` given the Jacobian of `fun`.
+
+    Where the projection is active (``y_i <= 0`` and ``fun_i(y) < 0``) the
+    projected component is held at 0 in a neighbourhood, so its row is zero;
+    every other row is the drift's own. This is what the finite-difference
+    Jacobian of the projected drift approximates.
+    """
+    def projected_jac(t, y):
+        J = np.array(jac(t, y), dtype=float)
+        at_floor = np.asarray(y) <= 0.0
+        if _or_reduce(at_floor):
+            yp = np.asarray(fun(t, y), dtype=float)
+            J[at_floor & (yp < 0.0), :] = 0.0
+        return J
+    return projected_jac
+
+
+def _plain_drift(all_jumps, rateBase, eventIdx, ps_ops, ext_ops):
+    """The first-order drift and its NonNegative projection, as two closures.
+
+    ``drift(t, x)`` computes ``all_jumps @ (factors(x)[eventIdx] * rateBase)``
+    with the factors of `_rate_factors_fn` for the stations `_plain_factor_ops`
+    admits, operation for operation, so it returns the same bits as the generic
+    `ode_func`; ``projected(t, y)`` is ``_nonnegative_rhs(drift)(t, y)``, again
+    the same bits. They exist because a fork-join 'closing' solve evaluates the
+    drift ~1.7 million times on a 9-coordinate state (BUG-100), where the call
+    layers of the generic path cost more than its arithmetic.
+    """
+    A = all_jumps
+    rb = np.asarray(rateBase, dtype=float).ravel()
+    e = np.asarray(eventIdx, dtype=np.intp).ravel()
+    n = np.shape(A)[0]
+    ps = tuple((lo, hi, c) for lo, hi, c in ps_ops)
+    # an EXT block of one phase is the constant 1.0 - 0.0 = 1.0 at its first
+    # coordinate; a longer one subtracts the later phases
+    ext_const = tuple(a for a, b in ext_ops if a < n and b <= a + 1)
+    ext_sum = tuple((a, b) for a, b in ext_ops if a < n and b > a + 1)
+    add_reduce = _add_reduce
+    or_reduce = _or_reduce
+    maximum = np.maximum
+
+    def drift(t, x):
+        rates = np.array(x, dtype=float, copy=True)
+        for lo, hi, c in ps:
+            xb = x[lo:hi]
+            ni = float(add_reduce(xb))
+            if ni > c:
+                rates[lo:hi] = xb / ni * c
+        for a in ext_const:
+            rates[a] = 1.0
+        for a, b in ext_sum:
+            rates[a] = 1.0 - add_reduce(x[a + 1:b])
+        return A @ (rates[e] * rb)
+
+    def projected(t, y):
+        yp = drift(t, y)
+        at_floor = y <= 0.0
+        if or_reduce(at_floor):
+            yp[at_floor] = maximum(yp[at_floor], 0.0)
+        return yp
+
+    return drift, projected
+
+
+def _plain_drift_blind(n, ps_ops, ext_ops, eventIdx):
+    """The coordinates the first-order drift of `_plain_drift` never reads.
+
+    The drift is ``A @ (factors(x)[eventIdx] * rateBase)``. A factor reads its
+    own coordinate (INF, or PS/FCFS at or below capacity), its whole station
+    block (PS/FCFS above capacity) or, at an EXT coordinate, only the later
+    phases of its block, so a coordinate read by none of the factors that
+    ``eventIdx`` selects cannot change the drift. The EXT coordinate of a
+    one-phase Source is the usual one: its factor is the constant 1.
+    """
+    reads = np.eye(n, dtype=bool)
+    for lo, hi, _c in ps_ops:
+        reads[lo:hi, lo:hi] = True
+    for a, b in ext_ops:
+        if a < n:
+            reads[a, :] = False
+            reads[a, a + 1:b] = True
+    used = np.unique(np.asarray(eventIdx, dtype=np.intp).ravel())
+    read_any = reads[used].any(axis=0) if used.size else np.zeros(n, dtype=bool)
+    return np.nonzero(~read_any)[0]
+
+
+def _plain_factors_jac(n, ps_ops, ext_ops):
+    """The exact Jacobian d factors / d x for the stations of `_plain_factor_ops`.
+
+    A PS/FCFS block above capacity has rows c (delta_jl / n_i - x_j / n_i^2);
+    at or below it, and at an INF station, the rows are the identity's; an EXT
+    coordinate a has -1 over its later phases. The branch test is the drift's
+    (``n_i > c`` strictly), so on either side of the kink this is the
+    derivative of the branch the drift evaluates. It replaces scipy's
+    `num_jac`, which spends n + 1 drift calls per Jacobian and is taken once
+    per window (BUG-100).
+    """
+    eye = np.eye(n)
+    ps = tuple((lo, hi, c) for lo, hi, c in ps_ops)
+    ext = tuple((a, b) for a, b in ext_ops if a < n)
+
+    def jac(x):
+        dR = eye.copy()
+        for lo, hi, c in ps:
+            xb = x[lo:hi]
+            ni = float(_add_reduce(xb))
+            if ni > c:
+                m = hi - lo
+                blk = np.outer(xb, np.full(m, -c / (ni * ni)))
+                blk.flat[::m + 1] += c / ni
+                dR[lo:hi, lo:hi] = blk
+        for a, b in ext:
+            dR[a, :] = 0.0
+            dR[a, a + 1:b] = -1.0
+        return dR
+    return jac
+
+
+_RAMP_MESSAGE = 'window completed on a ramp of the drift-blind coordinates'
+
+
 def _integrate_nonnegative(fun, t0, y0, t_end, method, rtol, atol, max_step,
-                           tranpoints=None, guard=None, fixed_point=None):
+                           tranpoints=None, guard=None, fixed_point=None, jac=None,
+                           projected=None, drift_blind=None, ramp_out=None):
     """Integrate [t0, t_end] under MATLAB's ``odeset('NonNegative')`` semantics.
 
     scipy's `solve_ivp` has no NonNegative option, so the stepping loop is
@@ -143,6 +267,23 @@ def _integrate_nonnegative(fun, t0, y0, t_end, method, rtol, atol, max_step,
     window's entry AND after every accepted step, because a window that settles
     mid-flight stalls exactly as one entered at its fixed point does.
 
+    `jac`, when given, is the Jacobian of `fun` (not of its projection); the
+    projection is applied to it here (`_nonnegative_jac`). Without it the
+    integrator differences the projected drift, as it always did.
+
+    `projected`, when given, is ``_nonnegative_rhs(fun)`` computed by the caller
+    in one closure (`_plain_drift`), and is used in its place.
+
+    `drift_blind`, when given with `fixed_point`, holds the coordinates the
+    drift never READS (`_plain_drift_blind`), e.g. the EXT coordinate of an
+    open class's Source, which only accumulates the jobs that reach the Sink.
+    When the REST of the state is a fixed point by the same round-off test,
+    their derivative is constant from then on and the window ends in closed
+    form as a RAMP: the rest held, the blind coordinates advanced linearly.
+    See `_ramp_completion` below. `ramp_out`, a dict, receives the projected
+    drift ``fp`` and the boolean mask ``blind`` of a window that ended so, which
+    is what lets the caller chain the following ramp windows in closed form.
+
     Returns (t, y, status, message) with `status` 0 on a completed window, -1
     on a failure and -2 when the guard tripped, never raising, so the caller
     decides what each means.
@@ -165,7 +306,10 @@ def _integrate_nonnegative(fun, t0, y0, t_end, method, rtol, atol, max_step,
     # until the window dies below the spacing of doubles -- 386 windows into a
     # trajectory that had already converged.
     tolerated = rtol * max(atol_floor, rtol)
-    f = _nonnegative_rhs(fun)
+    f = _nonnegative_rhs(fun) if projected is None else projected
+    # only the implicit integrators take a Jacobian (an explicit one warns on it)
+    jkw = {'jac': _nonnegative_jac(fun, jac)} \
+        if jac is not None and issubclass(cls, (BDF, Radau)) else {}
 
     cap = max_step
     ts = [t0]
@@ -203,14 +347,18 @@ def _integrate_nonnegative(fun, t0, y0, t_end, method, rtol, atol, max_step,
     # fold out, so the step controller is pinned near 1/1e8 while the window
     # runs to 10*iter/min_rate. 272 windows of that layer took 3.0 s between
     # them and the 273rd had not returned after 143 s.
-    def _settled(t_at, y_at):
+    # fp, when given, is f(t_at, y_at) already evaluated by the caller, so the
+    # settled and ramp tests at one state share a single drift evaluation.
+    def _settled(t_at, y_at, fp=None):
         if fixed_point is None:
             return False
         residual_tol, slowest = fixed_point
         total = float(_add_reduce(y_at))
         if not (total > 0.0) or not (slowest > 0.0):
             return False
-        resid = float(_add_reduce(np.abs(np.asarray(f(t_at, y_at), dtype=float))))
+        if fp is None:
+            fp = np.asarray(f(t_at, y_at), dtype=float)
+        resid = float(_add_reduce(np.abs(fp)))
         return resid / 2.0 / total / slowest < residual_tol
 
     def _constant_to_end(y_at):
@@ -228,10 +376,74 @@ def _integrate_nonnegative(fun, t0, y0, t_end, method, rtol, atol, max_step,
         return (np.array(ts), np.array(ys).T, 0,
                 'window completed at a fixed point')
 
-    if _settled(t0, y):
-        return _constant_to_end(np.maximum(y, 0.0))
+    # A RAMP ENDS THE WINDOW IN CLOSED FORM TOO, for the same reason and to the
+    # same round-off threshold. If the drift does not read the coordinates in
+    # `drift_blind` (B), the rest (R) is an autonomous subsystem, so f_R(y_R) = 0
+    # keeps y_R fixed for every later t, and f_B, a function of y_R alone, is
+    # then constant: y_B(t) = y_B + f_B (t - t_at) EXACTLY, which any BDF order
+    # also integrates exactly up to round-off. This is the BUG-100 fork-join:
+    # the MMT model's auxiliary open class makes its Source coordinate grow by
+    # its arrival rate forever, so the whole-state residual and the window
+    # tail test never reach zero, every pass runs iter_max windows, and all but
+    # the first ~35 of them are this ramp. The projection is honoured: the
+    # derivative used is the projected one, and a blind coordinate that would
+    # cross zero inside the span declines the shortcut.
+    rest = None
+    if fixed_point is not None and drift_blind is not None and len(drift_blind) > 0:
+        rest = np.ones(y.size, dtype=bool)
+        rest[np.asarray(drift_blind, dtype=np.intp)] = False
+        blind = ~rest
+        if not rest.any():
+            rest = None
 
-    solver = cls(f, t0, y, t_bound=t_end, rtol=rtol, atol=atol, max_step=cap)
+    def _ramp_completion(t_at, y_at, fp=None):
+        if rest is None:
+            return None
+        residual_tol, slowest = fixed_point
+        y_r = y_at[rest]
+        total = float(_add_reduce(y_r))
+        if not (total > 0.0) or not (slowest > 0.0):
+            return None
+        if fp is None:
+            fp = np.asarray(f(t_at, y_at), dtype=float)
+        resid = float(_add_reduce(np.abs(fp[rest])))
+        if not (resid / 2.0 / total / slowest < residual_tol):
+            return None
+        rate = fp[blind]
+        y_b = y_at[blind]
+        if np.any(y_b + rate * (t_end - t_at) < 0.0):
+            return None
+        j = jreq
+        while j < req.size:
+            tq = float(req[j])
+            if tq > ts[-1]:
+                yq = y_at.copy()
+                yq[blind] = y_b + rate * (tq - t_at)
+                ts.append(tq)
+                ys.append(yq)
+            j += 1
+        if t_end > ts[-1]:
+            ye = y_at.copy()
+            ye[blind] = y_b + rate * (t_end - t_at)
+            ts.append(t_end)
+            ys.append(ye)
+        if ramp_out is not None:
+            ramp_out['fp'] = fp
+            ramp_out['blind'] = blind
+        return np.array(ts), np.array(ys).T, 0, _RAMP_MESSAGE
+
+    # a window chained from a completed one starts non-negative, and the two
+    # entry tests then read the same state, hence the same drift
+    y_clip = np.maximum(y, 0.0)
+    fp0 = (np.asarray(f(t0, y), dtype=float)
+           if fixed_point is not None and not (y < 0.0).any() else None)
+    if _settled(t0, y, fp0):
+        return _constant_to_end(y_clip)
+    ramp = _ramp_completion(t0, y_clip, fp0)
+    if ramp is not None:
+        return ramp
+
+    solver = cls(f, t0, y, t_bound=t_end, rtol=rtol, atol=atol, max_step=cap, **jkw)
     while solver.status == 'running':
         message = solver.step()
         if solver.status == 'failed':
@@ -267,10 +479,20 @@ def _integrate_nonnegative(fun, t0, y0, t_end, method, rtol, atol, max_step,
         # of 20 drives the single-server FCFS T4 layer into saturation: the
         # entry test alone does not fire there and the window never returns.
         settled_state = np.maximum(yn, 0.0)
-        if _settled(tn, settled_state):
+        fp_settled = (np.asarray(f(tn, settled_state), dtype=float)
+                      if fixed_point is not None else None)
+        if _settled(tn, settled_state, fp_settled):
             ts.append(tn)
             ys.append(settled_state)
             return _constant_to_end(settled_state)
+        if rest is not None:
+            ts.append(tn)
+            ys.append(settled_state)
+            ramp = _ramp_completion(tn, settled_state, fp_settled)
+            if ramp is not None:
+                return ramp
+            ts.pop()
+            ys.pop()
         below = yn < 0.0
         if not below.any():
             ts.append(tn)
@@ -301,7 +523,7 @@ def _integrate_nonnegative(fun, t0, y0, t_end, method, rtol, atol, max_step,
         h = min(float(h), cap, t_end - tn)
         kwargs = {'first_step': h} if h > 0.0 else {}
         solver = cls(f, tn, clipped, t_bound=t_end, rtol=rtol, atol=atol,
-                     max_step=cap, **kwargs)
+                     max_step=cap, **kwargs, **jkw)
     return np.array(ts), np.array(ys).T, 0, 'window completed'
 
 
@@ -354,6 +576,13 @@ class ClosingMethod:
         Returns:
             FLDResult with performance metrics
         """
+        # options.timeout bounds the ODE windows; nested under a solver frame
+        # this shares its deadline, called directly it arms its own.
+        with _timeutil.arm(_timeutil.budget_of(self.options)):
+            return self._solve_armed()
+
+    def _solve_armed(self) -> FLDResult:
+        """Body of solve(), run under the wall-clock budget frame."""
         start_time = time.time()
         self._check_scheds()
 
@@ -800,6 +1029,50 @@ class ClosingMethod:
                 )
                 return all_jumps @ (fluid_interpcols(rt_tgrid, rt_Mmat, t) * rates)
 
+        # Exact Jacobian of the drift where the factors admit one (first-order
+        # PS/FCFS/INF/EXT): J = A diag(rateBase [* m(t)]) dfactors[eventIdx, :].
+        # This holds after ode_eliminate_immediate too: the complement keeps the
+        # full coordinate vector and the same drift form, with composed events.
+        ode_jac = None
+        ode_func_projected = None
+        drift_blind = None
+        plain = None
+        if fast_factors is not None:
+            plain = self._plain_factor_ops(M, K, enabled, q_indices, Kic, nservers, sched,
+                                           moment_sigma2, moment_lld, moment_cov)
+        if plain is not None:
+            ps_ops, ext_ops = plain
+            factors_jac = _plain_factors_jac(int(np.sum(Kic)), ps_ops, ext_ops)
+            jumps_rb = np.asarray(all_jumps, dtype=float) * np.asarray(rateBase, dtype=float)[None, :]
+            # NO ANALYTIC JACOBIAN WITH A MULTI-PHASE SOURCE. Its first phase
+            # coordinate is debited by every arrival but its factor is
+            # 1 - sum(later phases), not itself, so it falls to the floor and
+            # sits there with a negative drift that the projection zeroes: a
+            # kink. scipy's num_jac differences ACROSS it and returns a large
+            # negative diagonal that pins the coordinate at zero; the exact
+            # projected Jacobian has a zero row there, and BDF's Newton then
+            # chatters on the kink until the step underflows ("Required step
+            # size is less than spacing between numbers", the 2-phase MAP of
+            # test_solver_fld_kp.py). Every other plain factor is proportional
+            # to its own coordinate, so no other coordinate rests on the floor
+            # with a negative drift.
+            kinked = any(b > a + 1 for a, b in ext_ops)
+            if rt_Mmat is None:
+                if not kinked:
+                    def ode_jac(t, x):
+                        return jumps_rb @ factors_jac(x)[eventIdx, :]
+                # the same drift as ode_func, operation for operation, with the
+                # factor loop and the NonNegative projection inlined (BUG-100)
+                ode_func, ode_func_projected = _plain_drift(
+                    all_jumps, rateBase, eventIdx, ps_ops, ext_ops)
+                drift_blind = _plain_drift_blind(
+                    int(np.sum(Kic)), ps_ops, ext_ops, eventIdx)
+            elif not kinked:
+                def ode_jac(t, x):
+                    m = fluid_interpcols(rt_tgrid, rt_Mmat, t)
+                    return (jumps_rb * np.asarray(m, dtype=float).ravel()[None, :]) \
+                        @ factors_jac(x)[eventIdx, :]
+
         # Solve ODE. Port of solver_fluid_iteration.m: the horizon is reached by
         # a sequence of windows, each a FRESH integrator run started from the
         # previous window's end state, NOT by one call over the whole span. The
@@ -825,18 +1098,15 @@ class ClosingMethod:
 
         xvec_it = [x0.copy()]
 
-        # Wall-clock budget (options.timeout, seconds; inf = none), checked at the
-        # top of each window as MATLAB checks toc(Tstart) > max_time.
-        max_time = getattr(self.options, 'timeout', float('inf'))
-        deadline = None
-        if np.isfinite(max_time) and max_time > 0:
-            deadline = time.monotonic() + max_time
-            if time.monotonic() >= deadline:
-                # budget gone before the first step, as MATLAB breaks the
-                # extension loop before integrating anything
-                xvec_it.append(x0.copy())
-                self.iterations = 0
-                return xvec_it, np.array([x0]), np.array([t_start])
+        # Wall-clock budget (options.timeout, seconds; inf = none), read from the
+        # shared deadline stack at the top of each window, as MATLAB's
+        # solver_fluid_iteration checks lineTimeoutExceeded().
+        if _timeutil.exceeded():
+            # budget gone before the first step, as MATLAB breaks the
+            # extension loop before integrating anything
+            xvec_it.append(x0.copy())
+            self.iterations = 0
+            return xvec_it, np.array([x0]), np.array([t_start])
 
         odemaxstep = getattr(self.options, 'odemaxstep', None)
         if odemaxstep is not None and np.isfinite(odemaxstep):
@@ -894,12 +1164,32 @@ class ClosingMethod:
         moved_prev = np.inf
         rho_hist = np.full(3, np.nan)
         drift_below = 0
+        fixed_point_arg = (GlobalConstants.Zero, min_rate) \
+            if (earlystop and rt_Mmat is None and not np.isfinite(t_end)) else None
+        tranpoints = getattr(self.options, 'tranpoints', None)
+        # A CHAIN OF RAMP WINDOWS IS TAKEN IN CLOSED FORM. Once a window ends on
+        # a ramp (`_integrate_nonnegative`), the coordinates the drift reads
+        # are at their fixed point and the blind ones only move linearly, so
+        # the projected drift is the same vector at the start of every later
+        # window, and so is the unprojected one the early stop reads. Each such
+        # window would re-evaluate both, re-run the same two entry tests on
+        # them and return the same ramp; they are run here on the cached
+        # vectors instead, with the same arithmetic, so the trajectory is the
+        # one the windows produce, bit for bit. On the closed fork-join MMT
+        # model the open class's Source accumulator keeps growing, every pass
+        # runs all iter_max windows and ~85% of them are ramps. Any window the
+        # cached state cannot vouch for (a settled stop, a blind coordinate
+        # reaching zero) goes back through the integrator.
+        ramp_out = {} if (fixed_point_arg is not None and drift_blind is not None
+                          and len(drift_blind) > 0
+                          and (tranpoints is None or len(tranpoints) == 0)) else None
+        ramp_chain = None
         from line_solver.api.io import console as _console
         _console.loop('integrating the fluid ODEs over successive time windows')
         try:
             while (np.isfinite(t_end) and T < t_end) or (goon and it < iter_max):
                 it += 1
-                if deadline is not None and time.monotonic() >= deadline:
+                if _timeutil.exceeded():
                     goon = False
                     break
                 # T_i = 10*i/min(slowrate), capped by the requested horizon
@@ -923,13 +1213,24 @@ class ClosingMethod:
                 # It rides on `earlystop` because it is the same residual the
                 # early stop reads, so switching that off still steps every
                 # window in full.
-                tw, xw, st, msg = _integrate_nonnegative(
-                    ode_func, T0, y, T, method, tol, tol * 1e-3, step_cap,
-                    tranpoints=getattr(self.options, 'tranpoints', None),
-                    guard=_guard,
-                    fixed_point=(GlobalConstants.Zero, min_rate)
-                    if (earlystop and rt_Mmat is None
-                        and not np.isfinite(t_end)) else None)
+                tw = None
+                if ramp_chain is not None:
+                    tw, xw = self._ramp_window(ramp_chain, y, T0, T, min_rate)
+                    if tw is None:
+                        ramp_chain = None
+                    else:
+                        st, msg = 0, _RAMP_MESSAGE
+                if tw is None:
+                    if ramp_out is not None:
+                        ramp_out.clear()
+                    tw, xw, st, msg = _integrate_nonnegative(
+                        ode_func, T0, y, T, method, tol, tol * 1e-3, step_cap,
+                        tranpoints=tranpoints,
+                        guard=_guard, jac=ode_jac, projected=ode_func_projected,
+                        drift_blind=drift_blind, fixed_point=fixed_point_arg,
+                        ramp_out=ramp_out)
+                    if ramp_out is not None and 'fp' in ramp_out:
+                        ramp_chain = [ramp_out['fp'], ramp_out['blind'], None]
                 if tw.size > 1:
                     tchunks.append(tw[1:])
                     xchunks.append(xw[:, 1:])
@@ -953,7 +1254,12 @@ class ClosingMethod:
                     rho_hist[it % rho_hist.size] = ratio / max(moved_prev, GlobalConstants.Zero)
                     rho = np.nanmax(rho_hist)
                     total = float(y.sum())
-                    dy = np.asarray(ode_func(T, y), dtype=float).ravel()
+                    if ramp_chain is not None and ramp_chain[2] is not None:
+                        dy = ramp_chain[2]
+                    else:
+                        dy = np.asarray(ode_func(T, y), dtype=float).ravel()
+                        if ramp_chain is not None:
+                            ramp_chain[2] = dy
                     drift_displ = float(np.abs(dy).sum()) / 2.0 / total / min_rate \
                         if total > 0 else 0.0
                     # a non-contracting iteration has no tail to sum
@@ -1486,6 +1792,81 @@ class ClosingMethod:
                             rates[blk] = x[blk] / xk[k] * sk[k] * a
             return rates
         return factors
+
+    @staticmethod
+    def _ramp_window(ramp_chain, y, t0, t_end, slowest):
+        """One window of a ramp chain in closed form, or (None, None).
+
+        `ramp_chain` holds the projected drift ``fp`` and the ``blind`` mask
+        left by the window that ended on a ramp. This repeats, on that cached
+        drift, the two entry tests `_integrate_nonnegative` would run on the
+        same state and the ramp it would then emit, with the same arithmetic.
+        The cache is the drift at `y` because the drift reads no blind
+        coordinate and the rest has not moved; the one exception is the
+        projection, which zeroes a falling blind coordinate resting at zero,
+        and that case is handed back to the integrator, as are a settled stop
+        and a ramp that would cross zero inside the window.
+        """
+        fp, blind = ramp_chain[0], ramp_chain[1]
+        rate = fp[blind]
+        y_b = y[blind]
+        if np.any((rate < 0.0) & (y_b <= 0.0)):
+            return None, None
+        total = float(_add_reduce(y))
+        if not (total > 0.0) or not (slowest > 0.0):
+            return None, None
+        resid = float(_add_reduce(np.abs(fp)))
+        if resid / 2.0 / total / slowest < GlobalConstants.Zero:
+            return None, None
+        span = t_end - t0
+        if np.any(y_b + rate * span < 0.0):
+            return None, None
+        ye = y.copy()
+        ye[blind] = y_b + rate * span
+        return np.array([t0, t_end]), np.column_stack((y, ye))
+
+    def _plain_factor_ops(self, M, K, enabled, q_indices, Kic, nservers, sched,
+                          sigma2, lld, covblk):
+        """The station operations of a first-order drift, or None.
+
+        Returns ``(ps_ops, ext_ops)`` when every station is one of
+
+        - INF without load dependence: factor x_j, nothing to do;
+        - PS/FCFS without closure or load dependence: ``ps_ops`` entry
+          ``(lo, hi, c)``, factor x_j while n_i <= c and x_j / n_i * c above;
+        - EXT: ``ext_ops`` entry ``(a, b)``, factor 1 - sum(x[a+1:b]) at a;
+
+        which is exactly what `_rate_factors_fn` evaluates for them. Any moment
+        closure, load dependence, DPS or GPS station returns None, and the drift
+        keeps `_rate_factors_fn` and a finite-difference Jacobian.
+        """
+        if sigma2 is not None and bool(np.any(np.asarray(sigma2) > 0)):
+            return None
+        if covblk is not None and any(c is not None for c in covblk):
+            return None
+        has_lld = lld is not None and len(lld) > 0
+        ps_ops = []
+        ext_ops = []
+        for i in range(M):
+            if has_lld and i < len(lld):
+                row = np.asarray(lld[i], dtype=float).ravel()
+                if row.size > 0 and np.any(np.abs(row - 1.0) > 1e-14):
+                    return None
+            lo = int(q_indices[i, 0])
+            hi = int(q_indices[i, K - 1] + Kic[i, K - 1]) if K > 0 else lo
+            sched_i = sched[i]
+            if sched_i == SchedStrategy.INF:
+                continue
+            if sched_i == SchedStrategy.EXT:
+                for k in range(K):
+                    if enabled[i, k]:
+                        ext_ops.append((int(q_indices[i, k]), int(q_indices[i, k] + Kic[i, k])))
+            elif sched_i in (SchedStrategy.PS, SchedStrategy.FCFS):
+                if hi > lo:
+                    ps_ops.append((lo, hi, float(nservers[i])))
+            else:
+                return None
+        return ps_ops, ext_ops
 
     def _ode_rate_factors(
         self, x: np.ndarray, M: int, K: int, enabled: np.ndarray,

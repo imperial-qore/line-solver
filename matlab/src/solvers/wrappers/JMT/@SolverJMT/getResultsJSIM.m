@@ -15,7 +15,15 @@ else
 end
 self.result.('solver') = getName(self);
 self.result.('model') = parsed.ATTRIBUTE;
-self.result.('metric') = {parsed.measure.ATTRIBUTE};
+metrics = {parsed.measure.ATTRIBUTE};
+% JMT >= 1.5.0 writes the measure kind of a result as 'type'; releases before
+% 1.5.0 write 'measureType' and never 'type', so they are left untouched.
+for k = 1:numel(metrics)
+    if ~isfield(metrics{k}, 'measureType') && isfield(metrics{k}, 'type')
+        metrics{k}.measureType = metrics{k}.type;
+    end
+end
+self.result.('metric') = metrics;
 
 result = self.result;
 end

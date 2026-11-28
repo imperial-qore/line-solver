@@ -53,6 +53,9 @@ DENSE_SOLVE_MAX_STATES = GMRES_MIN_STATES
 # makes the branch depend on the order the terms were accumulated -- i.e. on the
 # BLAS kernel, i.e. on the host. Same value the MATLAB and JAR twins use; the
 # C++ twin scans stored entries instead, which is exact and needs no tolerance.
+# It is RELATIVE to the largest column mass, so scaling every rate by one factor
+# (a change of time unit) never changes which states are dropped: an absolute
+# 1e-12 eliminated every state of a chain whose rates are all ~1e-14.
 ISOLATED_TOL = 1e-12
 
 
@@ -190,7 +193,10 @@ def ctmc_solve(Q: np.ndarray, method: Optional[str] = None) -> np.ndarray:
 
     Args:
         Q: Infinitesimal generator matrix (row sums should be zero)
-        method: 'gmres' or 'direct' to force a solution method; None or
+        method: 'gmres', 'bicgstab' or 'direct' to force a solution method,
+            or one of the classical iterations 'power', 'jacobi', 'gaussseidel',
+            'sor' (used when they converge, the default path otherwise), or
+            'gth' for GTH elimination (dense, high relative accuracy); None or
             'default' selects by size, GMRES above GMRES_MIN_STATES states
 
     Returns:
@@ -345,7 +351,7 @@ def ctmc_solve(Q: np.ndarray, method: Optional[str] = None) -> np.ndarray:
         Qnnz_prev_size = Qnnz.shape[0]
         colmass = (np.asarray(abs(Qnnz).sum(axis=0)).ravel() if is_sparse
                    else np.abs(Qnnz).sum(axis=0))
-        active = colmass > ISOLATED_TOL
+        active = colmass > ISOLATED_TOL * colmass.max()
 
         if not np.any(active):
             _raise_no_recurrent_state()
@@ -386,6 +392,36 @@ def ctmc_solve(Q: np.ndarray, method: Optional[str] = None) -> np.ndarray:
         else:
             p = np.ones(n) / n
         return p
+
+    # Classical stationary iterations (Stewart 1994; Haverkort 1998, sec.
+    # 15.1.3) on the trimmed generator, before its last column becomes the
+    # normalisation column. Their result is used only on convergence; otherwise
+    # the default path below (Krylov above GMRES_MIN_STATES, else direct) takes
+    # over, as for a Krylov method that fails.
+    method = (method or 'default').lower()
+    # GTH elimination (Grassmann, Taksar, Heyman 1985): subtraction-free, so it
+    # keeps small relative error on stiff chains; falls back to the default path
+    # when the trimmed chain has several closed classes.
+    if method == 'gth':
+        from .gth import ctmc_gth as _ctmc_gth
+        xg, gflag = _ctmc_gth(Qnnz)
+        if gflag == 0:
+            p = np.zeros(n)
+            p[active_idx] = xg
+            return p
+        method = 'default'
+    if method in ('power', 'jacobi', 'gaussseidel', 'sor'):
+        from . import classical as _classical
+        kernel = {'power': _classical.ctmc_power, 'jacobi': _classical.ctmc_jacobi,
+                  'gaussseidel': _classical.ctmc_gaussseidel,
+                  'sor': _classical.ctmc_sor}[method]
+        res = kernel(Qnnz)
+        if res[1] == 0:
+            p = np.zeros(n)
+            p[active_idx] = res[0]
+            total = p.sum()
+            return p / total if total > 0 else np.ones(n) / n
+        method = 'default'
 
     # Single component: solve Q'x = b with last column replaced by 1s
     # This matches JAR ctmc_solve lines 147-157
@@ -1028,6 +1064,127 @@ def ctmc_transient(
     return results[0] if single_time else results
 
 
+def ctmc_transient_ode23(Q, pi0, t0, t1, rtol=1e-3, atol=1e-6):
+    """
+    pi(t) of d pi/dt = pi Q by MATLAB's ode23, on the integrator's own steps.
+
+    The non-stiff branch of matlab/lib/kpctoolbox/mc/ctmc_transient.m, which
+    SolverCTMC's transient reaches with options.stiff false: the
+    Bogacki-Shampine 3(2) pair with first-same-as-last, MATLAB's initial-step
+    rule, step controller and default tolerances (RelTol 1e-3, AbsTol 1e-6),
+    and MaxStep one tenth of the horizon. The returned grid is the accepted
+    steps, so a caller that sums against it sees the reference's grid and not
+    a uniform one. Same algorithm as the C++ detail::ode23 in
+    cpp/include/line/api/mc/ctmc_transient.h.
+
+    A horizon ending at Inf is cut at 100 events of the slowest rate, as the
+    reference does.
+
+    Returns:
+        (t, pi): accepted instants (the first being t0) and one row of pi per
+        instant.
+    """
+    Q = np.asarray(Q.todense() if issparse(Q) else Q, dtype=np.float64)
+    y = np.asarray(pi0, dtype=np.float64).ravel().copy()
+    t0 = float(t0)
+    t1 = float(t1)
+    if np.isinf(t1):
+        nz = np.abs(Q[Q != 0])
+        nz = nz[nz > 0]
+        t1 = abs(100.0 / np.min(nz))
+    span = t1 - t0
+    if not span > 0:
+        raise ValueError("ode23: the time interval must have positive length")
+    hmax = span / 10.0
+    threshold = atol / rtol
+    eps = np.finfo(float).eps
+    third = 1.0 / 3.0
+
+    f1 = y @ Q
+    h = hmax
+    rh = np.max(np.abs(f1 / np.maximum(np.abs(y), threshold))) / (0.8 * rtol ** third)
+    if h * rh > 1.0:
+        h = 1.0 / rh
+
+    t = t0
+    tout = [t0]
+    yout = [y.copy()]
+    done = False
+    while not done:
+        hmin = 16.0 * eps * (abs(t) + 1.0)
+        h = min(h, hmax)
+        h = max(h, hmin)
+        if 1.1 * h >= t1 - t:
+            h = t1 - t
+            done = True
+        nofailed = True
+        while True:
+            f2 = (y + h * f1 / 2.0) @ Q
+            f3 = (y + h * 0.75 * f2) @ Q
+            ynew = y + h * (2.0 * f1 + 3.0 * f2 + 4.0 * f3) / 9.0
+            f4 = ynew @ Q
+            d = np.maximum(np.maximum(np.abs(y), np.abs(ynew)), threshold)
+            e = (-5.0 * f1 + 6.0 * f2 + 8.0 * f3 - 9.0 * f4) / 72.0
+            err = np.max(np.abs(e / d)) * abs(h)
+            if not err > rtol:
+                break
+            if h <= hmin:
+                raise LineNumericalError(
+                    "ode23: step size underflow, the system is too stiff for ode23")
+            fac = max(0.5, 0.8 * (rtol / err) ** third)
+            h = max(h * fac, hmin)
+            nofailed = False
+            done = False
+        t = t + h
+        y = ynew
+        f1 = f4  # first-same-as-last
+        tout.append(t)
+        yout.append(y.copy())
+        if done:
+            break
+        # An accepted step may grow by at most five; one that failed keeps
+        # its reduced size.
+        if nofailed:
+            if err == 0.0:
+                h *= 5.0
+            else:
+                temp = 1.25 * (err / rtol) ** third
+                h = h / temp if temp > 0.2 else h * 5.0
+    return np.asarray(tout), np.vstack(yout)
+
+
+def ctmc_transient_on_grid(Q, t, pi, grid):
+    """
+    Resample an adaptive transient (t, pi) onto the instants GRID.
+
+    MATLAB's ctmc_transient passes options.timestep to ode23 as its tspan, and
+    ode23 then reports its own dense output there without changing the steps
+    it takes. That dense output is the cubic Hermite interpolant of the
+    bracketing pair with the exact derivatives pi Q, which is what this
+    evaluates; the C++ ctmc_transient_on_grid does the same.
+    """
+    Q = np.asarray(Q.todense() if issparse(Q) else Q, dtype=np.float64)
+    t = np.asarray(t, dtype=np.float64)
+    pi = np.asarray(pi, dtype=np.float64)
+    grid = np.asarray(grid, dtype=np.float64).ravel()
+    dpi = pi @ Q
+    out = np.zeros((len(grid), pi.shape[1]))
+    for g, x in enumerate(grid):
+        k = int(np.searchsorted(t, x, side='right')) - 1
+        k = min(max(k, 0), len(t) - 2) if len(t) > 1 else 0
+        if len(t) == 1:
+            out[g] = pi[0]
+            continue
+        h = t[k + 1] - t[k]
+        s = (x - t[k]) / h
+        h00 = 2 * s ** 3 - 3 * s ** 2 + 1
+        h10 = s ** 3 - 2 * s ** 2 + s
+        h01 = -2 * s ** 3 + 3 * s ** 2
+        h11 = s ** 3 - s ** 2
+        out[g] = h00 * pi[k] + h10 * h * dpi[k] + h01 * pi[k + 1] + h11 * h * dpi[k + 1]
+    return out
+
+
 def ctmc_timeaverage(pi0: np.ndarray, Q: np.ndarray, t: float,
                      tol: float = 1e-12, maxiter: int = -1):
     """
@@ -1097,6 +1254,122 @@ def ctmc_timeaverage(pi0: np.ndarray, Q: np.ndarray, t: float,
         piIntSum = piIntSum + max(1 - W, 0.0) * P
     piTimeAvg = piIntSum / qt
     return piTimeAvg, piExit
+
+
+def _accumulate_interval(v, Ps, q, h, tol, maxiter):
+    """Integral of v*exp(Q*s) over [0, h], endpoint v*exp(Q*h) and truncation depth."""
+    MAXQT = 500.0
+    if h == 0:
+        return np.zeros_like(v), v.copy(), 0
+    if q == 0:
+        return h * v, v.copy(), 0
+    qt = q * h
+    if qt > MAXQT:
+        n_seg = int(np.ceil(qt / MAXQT))
+        hs = h / n_seg
+        Lh = np.zeros_like(v)
+        cur = v
+        kmax = 0
+        for _ in range(n_seg):
+            dL, cur, K = _accumulate_interval(cur, Ps, q, hs, tol, maxiter)
+            Lh = Lh + dL
+            kmax = max(kmax, K)
+        return Lh, cur, kmax
+    if maxiter <= 0:
+        maxiter = max(100, int(np.ceil(qt + 10 * np.sqrt(qt) + 20)))
+    # Truncation depth: Poisson tail and integral mass both within tol
+    w = np.exp(-qt)
+    tail = -np.expm1(-qt)
+    S = tail
+    K = 0
+    while K < maxiter and not (tail <= tol and (qt - S) <= tol * qt):
+        K += 1
+        w = w * qt / K
+        tail = max(tail - w, 0.0)
+        S += tail
+    w = np.exp(-qt)
+    tail = -np.expm1(-qt)
+    P = v.copy()
+    v_end = w * P
+    Lsum = tail * P
+    for j in range(1, K + 1):
+        P = np.asarray(P @ Ps).ravel()
+        w = w * qt / j
+        tail = max(tail - w, 0.0)
+        v_end = v_end + w * P
+        Lsum = Lsum + tail * P
+    # The truncated series loses at most tol of the mass of v; restoring it
+    # keeps that loss from compounding over the segments of a long horizon
+    sv = v.sum()
+    se = v_end.sum()
+    if se != 0 and sv != 0:
+        v_end = v_end * (sv / se)
+    return Lsum / q, v_end, K
+
+
+def ctmc_accumulated(pi0, Q, t, tol: float = 1e-12, maxiter: int = -1):
+    """
+    Accumulated state occupancy of a CTMC over [0, t] by uniformisation.
+
+    L(t) = \\int_0^t pi0*exp(Q*s) ds, so L(t) @ r is the expected reward
+    E[\\int_0^t r(X(s)) ds] accumulated by a rate-reward vector r, L(t) @ r / t
+    its time average (the interval availability for an up-state indicator),
+    and sum(L(t)) = t (Reibman and Trivedi 1989; Haverkort 1998, sec. 15.2.4).
+    Mirrors matlab ctmc_accumulated.m.
+
+    Several nondecreasing time points are marched one interval at a time,
+    L(t1+t2) = L(t1) + \\int_0^t2 pi(t1)*exp(Q*s) ds. On an interval of length
+    h, with q = 1.1*max|q_ii| and P = I + Q/q as in ctmc_uniformization,
+    \\int_0^h v*exp(Q*s) ds = (1/q) sum_j (1 - W_j(qh)) v*P^j, truncated at the
+    first K where the Poisson tail 1-W_K and the relative integral mass left
+    out, (qh - sum_{j<=K}(1-W_j))/(qh), are both at most tol. Intervals with
+    qh > 500 are split into equal segments, as in ctmc_timeaverage, and each
+    segment endpoint is rescaled to the mass of its starting vector so that
+    truncation loss does not compound.
+
+    Args:
+        pi0: initial distribution (n entries)
+        Q: infinitesimal generator
+        t: scalar or nondecreasing nonnegative time points
+        tol: truncation tolerance
+        maxiter: cap on the truncation depth per segment (<= 0 selects
+            max(100, ceil(qh + 10*sqrt(qh) + 20)), the ctmc_uniformization rule)
+
+    Returns:
+        (L, piT, kmax): L and piT are (len(t), n) arrays of accumulated occupancy
+        and transient distribution; kmax is the deepest truncation used.
+    """
+    tv = np.atleast_1d(np.asarray(t, dtype=np.float64)).ravel()
+    if tv.size == 0 or not np.all(np.isfinite(tv)) or np.any(tv < 0) or np.any(np.diff(tv) < 0):
+        raise ValueError("t must be a nonempty vector of finite, nonnegative, nondecreasing time points")
+    if issparse(Q):
+        Qd = Q.tocsr().astype(np.float64)
+        diagQ = Qd.diagonal()
+    else:
+        Qd = np.asarray(Q, dtype=np.float64)
+        diagQ = np.diag(Qd)
+    n = Qd.shape[0]
+    v = np.asarray(pi0, dtype=np.float64).ravel().copy()
+    if v.size != n:
+        raise ValueError("pi0 has %d entries but Q has %d states" % (v.size, n))
+    q = 1.1 * float(np.max(np.abs(diagQ))) if n > 0 else 0.0
+    if q > 0:
+        Ps = (sp.identity(n, format='csr') + sp.csr_matrix(Qd) / q).tocsr()
+    else:
+        Ps = None
+    L = np.zeros((tv.size, n))
+    piT = np.zeros((tv.size, n))
+    acc = np.zeros(n)
+    tprev = 0.0
+    kmax = 0
+    for k, tk in enumerate(tv):
+        dL, v, K = _accumulate_interval(v, Ps, q, tk - tprev, tol, maxiter)
+        acc = acc + dL
+        kmax = max(kmax, K)
+        L[k, :] = acc
+        piT[k, :] = v
+        tprev = tk
+    return L, piT, kmax
 
 
 def ctmc_randomization(

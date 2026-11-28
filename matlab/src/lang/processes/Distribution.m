@@ -183,6 +183,22 @@ classdef Distribution < Copyable
             bool = isa(self,'DiscreteDistribution');
         end
         
+        function d = withMassAtOrigin(self, p0)
+            % D = WITHMASSATORIGIN(P0) Shorthand for MassAtOrigin(SELF, P0)
+            %
+            % Returns the law that is zero with probability P0 and otherwise
+            % distributed as this distribution.
+            d = MassAtOrigin(self, p0);
+        end
+
+        function d = withDefect(self, pInf)
+            % D = WITHDEFECT(PINF) Shorthand for Defective(SELF, PINF)
+            %
+            % Returns the law that is infinite with probability PINF and
+            % otherwise distributed as this distribution.
+            d = Defective(self, pInf);
+        end
+
         function delta = evalProbInterval(self,t0,t1)
             % DELTA = EVALPROBINTERVAL(SELF,T0,T1)
             % Evaluate the probability mass between t0 and t1 (t1>t0)

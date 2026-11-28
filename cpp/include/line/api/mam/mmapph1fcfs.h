@@ -38,8 +38,9 @@
  *            equilibrium service vectors `beta` (also `ctmc_solve`).
  *   the queue-length recursion -- a chain of Sylvester equations
  *            T X + X kron(D0+Da-Dk, I_Ns) + C = 0 that all share their left and
- *            right coefficient matrices, so `SylvesterFactor` factors the
- *            Kronecker operator once and reuses it (`util/sylvester.h`).
+ *            right coefficient matrices, so `SylvesterFactor` factors them
+ *            once and reuses the factorization (`util/sylvester.h`): by real
+ *            Schur at double, by the Kronecker operator otherwise.
  *
  * ARITHMETIC. `mfq_fundamental` runs a tolerance-terminated doubling iteration
  * and is gated on `num_traits<T>::has_transcendental`, so this function is

@@ -26,6 +26,7 @@ import jline.solvers.ba.analyzers.Solver_ba_bgt_analyzer;
 import jline.solvers.ba.analyzers.Solver_ba_spnlp_analyzer;
 import jline.solvers.ba.analyzers.Solver_ba_bpt_analyzer;
 import jline.solvers.ba.analyzers.Solver_ba_snc_analyzer;
+import jline.solvers.ba.analyzers.Solver_ba_open_aba_bjb_analyzer;
 import jline.api.sn.SnHasBlocking;
 import jline.api.sn.SnToQrfAlpha;
 import jline.api.sn.SnToQrfBlocking;
@@ -124,6 +125,15 @@ public class SolverBA extends NetworkSolver {
 
     @Override
     public void runAnalyzer() throws IllegalAccessException {
+        // One frame on the per-thread deadline stack for the whole solve:
+        // nested solves draw on it, and the result flag comes from its latch.
+        try (jline.util.LineTimeout.Scope tmo = armTimeout()) {
+            runAnalyzerUnderBudget();
+            flagTimeout(tmo);
+        }
+    }
+
+    private void runAnalyzerUnderBudget() throws IllegalAccessException {
         if (this.options == null) {
             this.options = SolverBA.defaultOptions();
         }
@@ -139,11 +149,18 @@ public class SolverBA extends NetworkSolver {
         // 'snc', which are refused on a closed model instead, and the 'spnlp'
         // family, which is parameterized by a MARKING: whether that marking is
         // bounded is a question about the P-invariants of the net and not about
-        // nclosedjobs, so Spn_lpbnd decides it rather than this gate.
+        // nclosedjobs, so Spn_lpbnd decides it rather than this gate. The
+        // 'aba' and 'bjb' pairs also have an open (transaction) form for a
+        // single-class open network (Lazowska et al. 1984, Tables 5.1-5.2),
+        // which methodRefusal admits, so they pass this gate too.
+        String gateResolved = resolveMethod(this.options.method);
+        boolean openAbaBjb = "aba.upper".equals(gateResolved) || "aba.lower".equals(gateResolved)
+                || "bjb.upper".equals(gateResolved) || "bjb.lower".equals(gateResolved);
         if (this.sn.nclosedjobs <= 0 && !this.options.method.startsWith("bpt")
                 && !this.options.method.startsWith("bgt")
                 && !this.options.method.startsWith("snc")
-                && !this.options.method.startsWith("spnlp")) {
+                && !this.options.method.startsWith("spnlp")
+                && !openAbaBjb) {
             line_error(jline.io.ErrorId.unsupported("OpenClass"), mfilename(new Object() {}), "SolverBA supports closed queueing networks only.");
         }
 
@@ -220,10 +237,39 @@ public class SolverBA extends NetworkSolver {
                     + " pair on this model.");
         }
 
+        // THE FEATURE GATE, THE SAME ONE MODEL.HELP REPORTS (MATLAB
+        // @SolverBA/runAnalyzer, supportsModelMethod(method, true)). SolverBA does
+        // not pass through runAnalyzerChecks, so until this was here the envelope
+        // of getMethodFeatureSet was report-only: a load-dependent model refused
+        // by findSolver was still bounded by gb/kriz/sib/... on its BASE rates when
+        // the method was asked for by name. The structural predicate has already
+        // been raised above, so this asks the envelope alone, of the RESOLVED
+        // method, and skips methodDegenerate exactly as MATLAB's FORRUN does: a
+        // vacuous bound is a valid one, withheld from the report but published
+        // when named.
+        if (this.enableChecks && this.model instanceof Network) {
+            String envelopeReason = super.supportsModelMethod(method);
+            if (envelopeReason != null && !envelopeReason.isEmpty()) {
+                String prefix = method.equals(this.options.method)
+                        ? "This model contains features not supported by the solver. "
+                        : "This model contains features not supported by the solver's '" + method + "' method. ";
+                line_error(unsupportedRefusalId(method, envelopeReason), mfilename(new Object() {}),
+                        prefix + envelopeReason);
+            }
+        }
+
         SolverOptions bopts = this.options.copy();
         bopts.method = method;
 
-        if ("lr.upper".equals(method) || "lr.lower".equals(method)) {
+        if (Solver_ba_open_aba_bjb_analyzer.appliesTo(this.sn, method)) {
+            // The open (transaction) forms of ABA and BJB, Lazowska et al.
+            // (1984) Tables 5.1-5.2: same method names, a single-class open
+            // network. Mirrors solver_ba_analyzer.m, which dispatches them
+            // before its switch.
+            MVAResult r = Solver_ba_open_aba_bjb_analyzer.solver_ba_open_aba_bjb_analyzer(this.sn, method);
+            this.setAvgResults(r.QN, r.UN, r.RN, r.TN, new Matrix(0, 0), new Matrix(0, 0),
+                    r.CN, r.XN, r.runtime, method, 1);
+        } else if ("lr.upper".equals(method) || "lr.lower".equals(method)) {
             MVAResult ret = lrBounds(this.sn, method);
             this.setAvgResults(ret.QN, ret.UN, ret.RN, ret.TN, new Matrix(0, 0), new Matrix(0, 0),
                     ret.CN, ret.XN, ret.runtime, method, 1);
@@ -921,6 +967,15 @@ public class SolverBA extends NetworkSolver {
             if (m.contains("snc.upper")) {
                 onlyOpen.add("snc.upper");
             }
+            // ... and the open (transaction) forms of ABA and BJB, whose own
+            // refusal and degeneracy checks have already run above ('aba.upper'
+            // is vacuous there, so methodDegenerate has already dropped it).
+            String[] openAbaBjb = {"aba.lower", "aba.upper", "bjb.lower", "bjb.upper"};
+            for (int i = 0; i < openAbaBjb.length; i++) {
+                if (m.contains(openAbaBjb[i])) {
+                    onlyOpen.add(openAbaBjb[i]);
+                }
+            }
             m = onlyOpen;
         } else if (!isReducible(snb)) {
             // The QR/LR/QRF reduction bounds share one premise: a single-class
@@ -998,7 +1053,9 @@ public class SolverBA extends NetworkSolver {
             // its LP variables QN(i,k)/UN(i,k) are indexed by station and MAP
             // phase, with no class index at all -- but the premise it fails on
             // is the same one.
-            "mapamva", "qrf"};
+            "mapamva", "qrf",
+            // Kriz (1984), Dallery (1987) and Shanthikumar-Yao (1988)
+            "kriz", "ibjb", "ldsy"};
 
     /**
      * The multiclass families: they take a per-chain demand MATRIX and a
@@ -1011,12 +1068,13 @@ public class SolverBA extends NetworkSolver {
      * The single-server families whose alternative on a multiserver model IS
      * 'ssd', which is why the reason names it. 'ssd' is the multiserver bound
      * itself, 'ldac' is parameterized by the limiting demand of a
-     * load-dependent station and 'auto' composes whichever candidates survive,
-     * so all three are absent.
+     * load-dependent station, 'ldsy' (Shanthikumar-Yao) reads the whole rate
+     * function mu(n) = lldscaling(n)*min(n,c) and 'auto' composes whichever
+     * candidates survive, so all four are absent.
      */
     private static final String[] SINGLE_SERVER_FAMS = {
             "aba", "bjb", "pb", "sb", "gb", "harel", "lr",
-            "pbh", "bjbh", "cbh", "sib", "scb", "mapamva"};
+            "pbh", "bjbh", "cbh", "sib", "scb", "mapamva", "kriz", "ibjb"};
 
     private static boolean isIn(String[] set, String fam) {
         for (int i = 0; i < set.length; i++) {
@@ -1094,7 +1152,48 @@ public class SolverBA extends NetworkSolver {
                 break;
             }
         }
-        if (isIn(SINGLE_CLASS_FAMS, fam)) {
+        boolean allOpen = sn.njobs.getNumCols() > 0;
+        for (int r = 0; r < sn.njobs.getNumCols(); r++) {
+            if (!Double.isInfinite(sn.njobs.get(0, r))) {
+                allOpen = false;
+                break;
+            }
+        }
+        boolean abaBjb = "aba".equals(fam) || "bjb".equals(fam);
+        if (abaBjb && sn.nclasses == 1 && allOpen) {
+            // the open (transaction) forms of Lazowska et al. (1984), Tables 5.1-5.2
+            String openReason = openAbaBjbRefusal(sn, resolved);
+            if (!openReason.isEmpty()) {
+                return openReason;
+            }
+            // MATLAB's productFormFams FCFS rule, which covers aba/bjb: the open
+            // bounds read the service mean alone. Applied on the open arm only;
+            // the closed arms keep the JAR's earlier behaviour.
+            for (int i = 0; i < sn.nstations; i++) {
+                if (sn.sched.get(sn.stations.get(i)) != SchedStrategy.FCFS) {
+                    continue;
+                }
+                for (int r = 0; r < sn.nclasses; r++) {
+                    double mu = sn.rates.get(i, r);
+                    if (Double.isNaN(mu) || Double.isInfinite(mu) || mu <= 0) {
+                        continue;
+                    }
+                    ProcessType pid = sn.procid.get(sn.stations.get(i)).get(sn.jobclasses.get(r));
+                    if (pid != ProcessType.EXP) {
+                        return "Method '" + resolved + "' is derived for a product-form network and reads"
+                                + " the service mean alone: station " + (i + 1) + " class " + (r + 1)
+                                + " serves FCFS with " + ProcessType.toText(pid) + " service, so the bound"
+                                + " would bracket the exponential network instead. Use PS or LCFSPR at that"
+                                + " station, exponential service, or the QRF family ('qr', 'qrf.mmi'), whose"
+                                + " chain carries the phase-type law.";
+                    }
+                }
+            }
+        } else if (abaBjb) {
+            if (sn.nclasses != 1 || sn.nclosedjobs <= 0) {
+                return "Method '" + resolved + "' supports single-class networks only, either closed or open.";
+            }
+        } else if (isIn(SINGLE_CLASS_FAMS, fam)) {
             if (sn.nclasses != 1 || sn.nclosedjobs <= 0) {
                 return "Method '" + resolved + "' supports single-class closed networks only.";
             }
@@ -1123,6 +1222,27 @@ public class SolverBA extends NetworkSolver {
             }
         }
 
+        // The QRF rate law, as ba_method_refusal.m asks it: every arm but the
+        // two load-dependent ones builds a population-free q, so a delay, a
+        // multiserver or a load-dependent station has nowhere to go, and
+        // SnToQrfAlpha owns the one restriction the ld arms keep. Asked here,
+        // ahead of the run-time feature gate, so the refusal names the arms that
+        // do serve the model instead of a bare "feature: MultiServer"; the CTMC
+        // QRF analyzer keeps the same check for its own direct callers.
+        if ("qrf".equals(fam)) {
+            SnToQrfAlpha.Result alphaRes = SnToQrfAlpha.snToQrfAlpha(sn);
+            boolean ldArm = "qrf.mmi.ld".equals(resolved) || "qrf.mmi.linear".equals(resolved);
+            if (alphaRes.ld && !ldArm) {
+                return "the '" + resolved + "' method models every station as a single server: its"
+                        + " transition rates carry no population index, so it has nowhere to put the rate"
+                        + " of a delay, a multiserver or a load-dependent station. Use 'qrf.mmi.ld' or"
+                        + " 'qrf.mmi.linear', which do.";
+            }
+            if (alphaRes.msg != null && !alphaRes.msg.isEmpty()) {
+                return "The '" + resolved + "' method cannot be applied: " + alphaRes.msg;
+            }
+        }
+
         // The SNC service law. Judged over the pairs a station COULD serve
         // rather than over the ones that carry traffic: the analyzer restricts
         // to the latter, which needs the traffic equations solved, and this is
@@ -1147,6 +1267,90 @@ public class SolverBA extends NetworkSolver {
                     }
                 }
             }
+        }
+        return "";
+    }
+
+    /**
+     * The open ABA/BJB bounds read a Source rate and the queueing demands of a
+     * single-class open network, so they need exactly that: one Source and
+     * stations that are queues or delays, and, for BJB, the Poisson arrivals its
+     * product-form derivation assumes. ABA needs no arrival law: R &gt;= D holds
+     * for any. Mirrors ba_open_aba_bjb_refusal in ba_method_refusal.m.
+     */
+    private static String openAbaBjbRefusal(NetworkStruct sn, String resolved) {
+        for (int ind = 0; ind < sn.nnodes; ind++) {
+            NodeType nt = sn.nodetype.get(ind);
+            if (nt != NodeType.Source && nt != NodeType.Sink && nt != NodeType.Queue
+                    && nt != NodeType.Delay && nt != NodeType.Router) {
+                return "Method '" + resolved + "' on an open network supports Source, Sink, Queue,"
+                        + " Delay and Router nodes only; node " + (ind + 1) + " is a " + nt + ".";
+            }
+        }
+        int src = -1;
+        int nsrc = 0;
+        for (int i = 0; i < sn.nstations; i++) {
+            if (sn.nodetype.get((int) sn.stationToNode.get(i)) == NodeType.Source) {
+                nsrc++;
+                src = i;
+            }
+        }
+        if (nsrc != 1) {
+            return "Method '" + resolved + "' on an open network needs exactly one Source.";
+        }
+        if (resolved.startsWith("bjb")) {
+            ProcessType pid = sn.procid.get(sn.stations.get(src)).get(sn.jobclasses.get(0));
+            if (pid != ProcessType.EXP) {
+                return "Method '" + resolved + "' on an open network assumes Poisson arrivals (BJB is"
+                        + " derived from the product-form residence time D_k/(1-lambda*D_k)); the Source"
+                        + " emits " + ProcessType.toText(pid) + " interarrivals. 'aba.lower' holds for"
+                        + " any arrival process.";
+            }
+        }
+        return "";
+    }
+
+    /**
+     * An open model past saturation has no finite response-time bound, and the
+     * open ABA upper side has none at any load (Lazowska et al. 1984, Table
+     * 5.1): both run when named and are kept out of the listing. Mirrors
+     * ba_open_aba_bjb_degenerate in ba_method_degenerate.m.
+     */
+    private static String openAbaBjbDegenerate(NetworkStruct sn, String method) {
+        if (!methodRefusal(sn, method).isEmpty()) {
+            return "";
+        }
+        if ("aba.upper".equals(method)) {
+            return "Method 'aba.upper' on an open network is vacuous: asymptotic bounds give no"
+                    + " pessimistic response time for a transaction workload, so every queue length and"
+                    + " response time it reports is infinite. Use 'bjb.upper'.";
+        }
+        int src = -1;
+        for (int i = 0; i < sn.nstations; i++) {
+            if (sn.nodetype.get((int) sn.stationToNode.get(i)) == NodeType.Source) {
+                src = i;
+                break;
+            }
+        }
+        double lambda = sn.rates.get(src, 0);
+        Matrix V = sn.visits.get(0);
+        boolean any = false;
+        double Dmax = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i < sn.nstations; i++) {
+            if (i == src || sn.sched.get(sn.stations.get(i)) == SchedStrategy.INF) {
+                continue;
+            }
+            double d = V.get((int) sn.stationToStateful.get(i), 0) / sn.rates.get(i, 0);
+            if (Double.isNaN(d) || Double.isInfinite(d)) {
+                d = 0.0;
+            }
+            any = true;
+            Dmax = Math.max(Dmax, d);
+        }
+        if (any && lambda * Dmax >= 1) {
+            return String.format("Method '%s' does not apply here: the open workload saturates the"
+                    + " bottleneck (lambda*Dmax = %s >= 1), so there is no finite bound.", method,
+                    Solver_ba_open_aba_bjb_analyzer.g4(lambda * Dmax));
         }
         return "";
     }
@@ -1182,7 +1386,14 @@ public class SolverBA extends NetworkSolver {
      * @return the reason the bound says nothing here, or "" when it does
      */
     public static String methodDegenerate(NetworkStruct sn, String method) {
-        if (sn == null || !"ldac.lower".equals(resolveMethod(method))) {
+        if (sn == null) {
+            return "";
+        }
+        String resolvedMethod = resolveMethod(method);
+        if (Solver_ba_open_aba_bjb_analyzer.appliesTo(sn, resolvedMethod)) {
+            return openAbaBjbDegenerate(sn, resolvedMethod);
+        }
+        if (!"ldac.lower".equals(resolvedMethod)) {
             return "";
         }
         // The applicability rules come first and are not restated: a model this
@@ -1257,12 +1468,13 @@ public class SolverBA extends NetworkSolver {
      * 'default' carries the envelope of the gb.upper it runs as.
      *
      * <p>DELAY STATIONS. 'sb' and 'lr' reject an infinite-server station
-     * outright, and 'harel', 'sib' and 'scb' reject a nonzero think time, which
-     * on these models is the same station: harel extrapolates the exact
-     * normalizing constant of a delay-free network, SIB Section 3.2 is the
-     * extension that would carry Z and is not implemented, and SCB Theorem 3
-     * rests on the delay-free balanced-network throughput. The three OPEN
-     * families reject one too, each being derived for one server per station.
+     * outright, and 'harel' and 'scb' reject a nonzero think time, which on
+     * these models is the same station: harel extrapolates the exact
+     * normalizing constant of a delay-free network, and SCB Theorem 3 rests on
+     * the delay-free balanced-network throughput. 'sib' accepts one through its
+     * Section-3.2 substitution for terminal-driven systems (rho~_m =
+     * L_m/(Z+L)). The three OPEN families reject one too, each being derived
+     * for one server per station.
      *
      * <p>CLASS TYPES. The three OPEN families drop ClosedClass, which is the
      * whole of their class premise. The MIRROR delta -- dropping OpenClass from
@@ -1310,9 +1522,9 @@ public class SolverBA extends NetworkSolver {
                 // it lives in methodRefusal instead.
                 featSupported.setFalse(new String[]{
                         "APH", "Coxian", "Cox2", "Erlang", "HyperExp", "PH",
-                        "Det", "Lognormal", "Pareto", "Uniform", "Weibull"});
+                        "Det", "Lognormal", "Pareto", "Uniform", "Weibull", "LogLogistic", "MassAtOrigin"});
             }
-        } else if ("sb".equals(fam) || "harel".equals(fam) || "sib".equals(fam)
+        } else if ("sb".equals(fam) || "harel".equals(fam)
                 || "scb".equals(fam) || "lr".equals(fam)) {
             featSupported.setFalse(new String[]{
                     "Delay", "DelayStation", "SchedStrategy_INF"});
@@ -1344,11 +1556,25 @@ public class SolverBA extends NetworkSolver {
         // QRF arms refuse a c-server station through SnToQrfAlpha and the open
         // families through their own refusal. What carries the count is granted
         // here: 'ssd' (the multiserver bound), 'ldac' (its fixed-rate form runs
-        // on the c-server rate law), 'auto' (which picks among them) and the two
-        // load-dependent QRF arms, whose alpha(i,n) IS min(n,c).
-        if ("ssd".equals(fam) || "ldac".equals(fam) || "auto".equals(fam)
+        // on the c-server rate law), 'auto' (which picks among them), 'ldsy'
+        // (whose rate function carries min(n,c)) and the two load-dependent QRF
+        // arms, whose alpha(i,n) IS min(n,c).
+        if ("ssd".equals(fam) || "ldac".equals(fam) || "auto".equals(fam) || "ldsy".equals(fam)
                 || "qrf.mmi.ld".equals(resolved) || "qrf.mmi.linear".equals(resolved)) {
             featSupported.setTrue(new String[]{"MultiServer"});
+        }
+        // LOAD DEPENDENCE. The two load-dependent QRF arms read sn.lldscaling
+        // through SnToQrfAlpha (alpha(i,n) IS the rate law of limited load
+        // dependence, composed with the delay and multiserver ones), so they are
+        // two of the bound methods a model declaring setLoadDependence has.
+        // 'ldsy' (Shanthikumar-Yao 1988) is derived for an ARBITRARY
+        // queue-dependent rate function and reads mu(n) = lldscaling(n)*min(n,c)
+        // through the analyzer's ld scaling, so it is granted the feature too.
+        // Nothing else here reads lldscaling: every other family would bound the
+        // unscaled network under the caller's label. Mirrors the MATLAB SolverBA
+        // delta.
+        if ("ldsy".equals(fam) || "qrf.mmi.ld".equals(resolved) || "qrf.mmi.linear".equals(resolved)) {
+            featSupported.setTrue(new String[]{"LoadDependence"});
         }
         // FINITECAPACITY (registry name): only the QRF blocking
         // bounds carry the buffer (the MM, MM1, ZZ, ZM, BB, F tables), which is
@@ -1686,7 +1912,7 @@ public class SolverBA extends NetworkSolver {
                 // renewal service laws: the bounds need the mean, the QRF
                 // reduction needs the PH form, and sn.proc carries both
                 "APH", "Coxian", "Cox2", "Erlang", "Exp", "HyperExp", "PH",
-                "Det", "Lognormal", "Pareto", "Uniform", "Weibull",
+                "Det", "Lognormal", "Pareto", "Uniform", "Weibull", "LogLogistic", "MassAtOrigin",
                 // modulated service, for mapamva/qrf/snc; see the note above
                 "MAP", "MMPP2",
                 "SchedStrategy_INF", "SchedStrategy_PS",

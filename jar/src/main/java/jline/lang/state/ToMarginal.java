@@ -315,6 +315,7 @@ public class ToMarginal implements Serializable {
                 break;
             case FCFSPI:
             case FCFSPR:
+            case RR:
             case FCFSPIPRIO:
             case FCFSPRPRIO:
             case LCFSPI:
@@ -652,6 +653,7 @@ public class ToMarginal implements Serializable {
             case FCFSPI:
             case FCFSPIPRIO:
             case FCFSPR:
+            case RR:
             case FCFSPRPRIO:
             case LCFSPI:
             case LCFSPIPRIO:

@@ -111,12 +111,84 @@ if M==2 && all(isinf(N))
     else
         RD = cell(M,K);
 
-        if is_ps
+        if is_ps && sn.nservers(idx_q) ~= 1
+            % Both laws below are those of ONE egalitarian server; a c-server
+            % PS station shares min(n,c) servers and is a different queue
+            line_error('LINE:unsupported:Structure', mfilename, ...
+                sprintf('getCdfRespT on a PS queue needs a single server; this station has %d.', sn.nservers(idx_q)));
+        end
+        ps_poisson = is_ps && size(A{1},1) == 1;
+        ps_mapm1 = is_ps && all(cellfun(@(Sk) size(Sk,1) == 1, S));
+        if ps_mapm1 && K > 1
+            mu_vec = cellfun(@(Sk) -Sk(1,1), S);
+            ps_mapm1 = all(abs(mu_vec - mu_vec(1)) <= GlobalConstants.FineTol);
+        end
+        if ps_poisson && ~ps_mapm1
+            % M/PH/1-PS with a multiclass Poisson stream: the station is one
+            % M/G/1-PS queue whose requirement is the rate-weighted mix of the
+            % class laws. A job of requirement x has the sojourn V(x) of Ott
+            % (1984) whatever its class, and by PASTA its class is independent
+            % of the state it finds, so class k's law is V(x) averaged over its
+            % OWN requirement law: exact, with general phase-type service and
+            % class-dependent rates. MAP/M/1 below keeps the exponential cases
+            % it already solves exactly.
+            lam_k = zeros(1,K);
+            for k=1:K
+                lam_k(k) = A{2+k}(1,1);
+            end
+            lam = sum(lam_k);
+            act = find(lam_k > 0);
+            alpha_mix = [];
+            T_mix = [];
+            blk = cell(1,K);
+            for k=act
+                nk = size(S{k},1);
+                blk{k} = numel(alpha_mix) + (1:nk);
+                alpha_mix = [alpha_mix, (lam_k(k)/lam) * pie{k}(:)']; %#ok<AGROW>
+                T_mix = blkdiag(T_mix, S{k});
+            end
+            for k=1:K
+                RD{idx_arv,k} = [];
+                RD{idx_q,k} = [];
+            end
+            for k=act
+                talpha = zeros(1, numel(alpha_mix));
+                talpha(blk{k}) = pie{k}(:)';
+                mom = qsys_mg1_ps(lam, alpha_mix, T_mix, 'tagalpha', talpha);
+                % A PS sojourn is far from Gaussian when a service phase is
+                % slow, so the support is grown until it holds 1 - FineTol,
+                % as the FCFS branch grows its own, from candidate ends
+                % mean + n*sigma tabulated in one call
+                nsig = 10 * 2.^(0:7);
+                x_end = mom.meanUncond + nsig * sqrt(max(mom.varUncond, 0));
+                tail = qsys_mg1_ps(lam, alpha_mix, T_mix, 'tagalpha', talpha, 't', x_end);
+                ipos = find(1 - tail.cdfUncond <= GlobalConstants.FineTol, 1);
+                if isempty(ipos)
+                    ipos = numel(x_end);
+                    line_warning(mfilename, 'The PS response time CDF of class %d holds only %.6f of its mass on the computed support.\n', ...
+                        k, tail.cdfUncond(end));
+                end
+                x_max = x_end(ipos);
+                if ipos == 1
+                    x_vals = linspace(0, x_max, n_cdf_pts);
+                else
+                    % linear over the bulk, logarithmic over the slow tail, so
+                    % that a long support does not leave the bulk unresolved
+                    nlin = ceil(n_cdf_pts/2);
+                    x_vals = [linspace(0, x_end(1), nlin), ...
+                        logspace(log10(x_end(1)), log10(x_max), n_cdf_pts - nlin + 1)];
+                    x_vals(nlin+1) = [];
+                end
+                res = qsys_mg1_ps(lam, alpha_mix, T_mix, 'tagalpha', talpha, 't', x_vals(2:end));
+                F = [0, res.cdfUncond];
+                RD{idx_q,k} = [F(:), x_vals(:)];
+            end
+        elseif is_ps
             % MAP/M/1-PS queue: use specialized sojourn time distribution algorithm
             % Check that service processes are exponential (M)
             for k=1:K
                 if size(S{k},1) ~= 1
-                    line_error('LINE:unsupported:Distribution', mfilename,'PS queue requires exponential (Markovian) service times');
+                    line_error('LINE:unsupported:Distribution', mfilename,'A PS queue fed by a non-Poisson MAP requires exponential service times; with Poisson arrivals any phase-type service is solved exactly.');
                 end
             end
 
@@ -158,7 +230,7 @@ if M==2 && all(isinf(N))
 
                 % Check if all service rates are equal (required for current implementation)
                 if any(abs(mu_vec - mu_vec(1)) > GlobalConstants.FineTol)
-                    line_error('LINE:unsupported:SchedStrategy_PS', mfilename,'Multi-class PS currently requires identical service rates');
+                    line_error('LINE:unsupported:SchedStrategy_PS', mfilename,'A multiclass PS queue fed by a non-Poisson MAP requires identical exponential service rates; with Poisson arrivals class-dependent rates are solved exactly.');
                 end
                 mu = mu_vec(1);
 

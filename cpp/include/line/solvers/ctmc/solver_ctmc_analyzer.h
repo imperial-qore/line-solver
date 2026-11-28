@@ -36,10 +36,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "line/api/mc/ctmc_memory_gate.h"
@@ -117,6 +119,14 @@ struct CtmcOptions {
     bool keep_filtration = false;
     double cutoff = -1.0;                  ///< < 0 = not given
     std::vector<std::size_t> cutoff_vec;   ///< per-class override, or empty
+    /**
+     * The internal collect sink of the LAL Network embedding (python
+     * `SolverCTMC._lal_collect`). Not an `options.config` key, so it has no
+     * schema row: `line::lal::EmbeddedNetwork` sets it on its own options. When
+     * set, the chain's per-event arcs are collected after the vanishing-row
+     * purge and, with `stop`, the solve returns before the complement.
+     */
+    std::shared_ptr<LalCollect> lal_collect;
     /**
      * `options.cutoff` AS A (station x class) MATRIX, or empty.
      *
@@ -227,6 +237,15 @@ struct CtmcOptions {
      * caller built; see `solver_ctmc_fes_aggregation`.
      */
     std::vector<std::size_t> fes_stations;
+    /**
+     * `options.config.fes_solver`: how the collapsed subnetwork is solved,
+     * 'mva' (default, product form), or 'ctmc', 'ssa', 'jmt' or 'ldes', which
+     * solve it as built so a non-product-form subsystem enters the FES with its
+     * own rates and conditional queue lengths (Lazowska et al. 1984, 8.5).
+     */
+    std::string fes_solver = "mva";
+    /** `options.seed`, passed to a simulating `fes_solver`. */
+    long seed = 23000;
 };
 
 /**
@@ -268,6 +287,23 @@ struct CtmcSolution {
     /** Set when the chain is a reducible mixture solved from an invented seed. */
     std::string warning;
 };
+
+/**
+ * A caller-supplied STATIONARY SOLVER, the optional third argument of
+ * `solver_ctmc_analyzer.m` (`stationaryFcn(InfGen, StateSpace, StateSpaceAggr,
+ * sn)`). It receives the generator exactly as the default path would solve it
+ * (vanishing states eliminated, restricted to the weak component of the initial
+ * state), the state of every row, the per-(station, class) job counts of every
+ * row (`ctmc_state_space_aggr`, column `(ist-1)*K + k`) and the struct the
+ * chain was built on, and returns a stationary vector over those rows. Only the
+ * solve is replaced: the clamp, the renormalization and every metric are the
+ * shared extraction of `solver_ctmc_avg_from_pi`. SolverMAM 'censor'
+ * (`solver_mam_censor.h`) is the caller.
+ */
+template <class T>
+using CtmcStationaryHook = std::function<std::vector<T>(
+    const Matrix<T>& Q, const std::vector<NetState<T>>& space, const Matrix<T>& space_aggr,
+    const NetworkStruct<T>& sn)>;
 
 /**
  * Port of `SolverCTMC.listValidMethods`.
@@ -375,6 +411,39 @@ template <class T>
 void ctmc_check_support(const NetworkStruct<T>& sn) {
     const std::string impatience = qn::state_impatience_unsupported(sn, "SolverCTMC");
     if (!impatience.empty()) throw UnsupportedError(ErrorKind{"Impatience"}, impatience);
+    // A BMAP is declared for its ARRIVAL use: a Source emitting batches, which
+    // `batch_arrival_arcs` expands. As a SERVICE it is a bulk server (BMSP),
+    // completing several jobs per firing, which the state machinery does not
+    // represent (python solver_ctmc_state_supports).
+    bool bmap_source = false;
+    for (std::size_t ist = 0; ist < sn.stations.size() && ist < sn.service.size(); ++ist)
+        for (std::size_t r = 0; r < sn.service[ist].size(); ++r) {
+            if (sn.service[ist][r].type != lang::ProcessType::BMAP) continue;
+            if (sn.stations[ist].nodetype == lang::NodeType::Source) {
+                bmap_source = true;
+                continue;
+            }
+            throw UnsupportedError(ErrorKind{"Structure"},
+                "SolverCTMC does not model a BMAP service (a bulk server completing a batch per firing) at " +
+                    sn.stations[ist].name + ". Use SolverLDES.");
+        }
+    // Only the lattice generator lands a batch. The WAITQ walk emits one job per
+    // Source epoch, a DROP region censors the space the batch builder lands in
+    // (a batch that overflows the region would vanish rather than lose its
+    // excess jobs one by one), and the reachable walk a fork-join model or a
+    // Petri net forces discovers states one arrival at a time. Refused by name
+    // rather than answered as a model whose batches collapse to one job.
+    // Setup/delay-off and server parallelism are walked by reachability too.
+    bool reach_blocks = false;
+    for (std::size_t ind = 1; bmap_source && ind <= sn.nodes.size() && !reach_blocks; ++ind)
+        reach_blocks = (sn.nodes[ind - 1].station != 0 && sn.setupparam.count(sn.nodes[ind - 1].station)) ||
+                       !qn::parallelism_of(sn, ind).empty();
+    if (bmap_source && (!sn.regions.empty() || sn.has_fork() || !sn.fj.empty() || !sn.transparam.empty() ||
+                        reach_blocks))
+        throw UnsupportedError(ErrorKind{"BMAP"},
+            "SolverCTMC does not combine BMAP (batch) arrivals with a finite capacity region, fork-join, "
+            "Petri-net transitions, setup/delay-off or server parallelism: those generators admit one "
+            "arriving job per transition. Use SolverLDES.");
     // Server breakdowns are MODELLED (2026-09-23): `refresh_local_vars` reserves
     // the trailing status column, `append_local_vars` enumerates it, and
     // `after_event_station` fires FAILURE and REPAIR against it and suspends or
@@ -401,10 +470,12 @@ void ctmc_check_support(const NetworkStruct<T>& sn) {
     // BAS / BBS / RSRD are SOLVED, not refused, and the two tiers are the
     // reference's, not a shortcut here:
     //
-    //   BAS gets the blocked marker. `refresh_bas_blocking` reserves the column,
-    //   the generator emits the become-blocked edge, the departure handler clears
-    //   it at 1e7 and `solver_ctmc_avg_from_pi` moves the held job to its
-    //   destination. The chain is exact.
+    //   BAS gets the held-job block, one counter per target code (BUG-110).
+    //   `refresh_bas_blocking` sizes it, the generator emits the become-blocked
+    //   edge (one more job held for that target), splits each departure into the
+    //   1e7 transfer of a held job and a fresh completion scaled by the free
+    //   share of the class in service, and `solver_ctmc_avg_from_pi` moves each
+    //   held job to its destination. The chain is exact.
     //
     //   BBS and RSRD get the DISABLED DEPARTURE only -- `arrival_is_lost` returns
     //   false, so the completion that would move the job is simply not generated
@@ -419,6 +490,23 @@ void ctmc_check_support(const NetworkStruct<T>& sn) {
 }
 
 namespace analyzer_detail {
+
+/**
+ * The tag pool `fj_tag` truncates an open chain's (or a quorum join's)
+ * fork-join section at: the largest finite cutoff, as python passes
+ * `int(max finite options.cutoff)`. An unset cutoff is the solver default
+ * (`CTMC_DEFAULT_CUTOFF`, python's options.cutoff = 10); an infinite one gives
+ * 0, i.e. no truncation, and the open chain is refused.
+ */
+inline std::size_t fj_tag_pool(const CtmcOptions& opt) {
+    std::size_t pool = 0;
+    if (opt.cutoff > 0 && std::isfinite(opt.cutoff)) pool = static_cast<std::size_t>(opt.cutoff);
+    else if (opt.cutoff < 0 && opt.cutoff_vec.empty() && opt.cutoff_mat.empty()) pool = CTMC_DEFAULT_CUTOFF;
+    for (std::size_t k = 0; k < opt.cutoff_vec.size(); ++k) pool = std::max(pool, opt.cutoff_vec[k]);
+    for (std::size_t i = 0; i < opt.cutoff_mat.size(); ++i)
+        for (std::size_t k = 0; k < opt.cutoff_mat[i].size(); ++k) pool = std::max(pool, opt.cutoff_mat[i][k]);
+    return pool;
+}
 
 /**
  * The per-class cutoff of `@@SolverCTMC/runAnalyzer.m`.
@@ -1160,7 +1248,8 @@ CtmcResult<T> restrict_to(const CtmcResult<T>& r, const std::vector<std::size_t>
  */
 template <class T>
 CtmcSolution<T> solve_struct(const NetworkStruct<T>& sn_arg, const CtmcOptions& opt,
-                             const std::vector<qn::FjSync<T>>& fjsync) {
+                             const std::vector<qn::FjSync<T>>& fjsync,
+                             const CtmcStationaryHook<T>& stationary = CtmcStationaryHook<T>()) {
     CtmcSolution<T> out;
     // Heterogeneous server pools are rewritten into exact per-pool phase blocks
     // (`solver_ctmc_pools`); everything below enumerates and solves the rewritten copy.
@@ -1171,8 +1260,16 @@ CtmcSolution<T> solve_struct(const NetworkStruct<T>& sn_arg, const CtmcOptions& 
     // LDES (`solver_ctmc_mapc`); it widens the server block, so readers need the copy too.
     NetworkStruct<T> sn_mapc;
     const bool mapc = ctmc_mapc(sn_pl, sn_mapc);
-    const NetworkStruct<T>& sn_in = mapc ? sn_mapc : sn_pl;
-    if (pooled || mapc) out.solved_sn = std::make_shared<const NetworkStruct<T>>(sn_in);
+    const NetworkStruct<T>& sn_mp = mapc ? sn_mapc : sn_pl;
+    // Setup/delay-off and finite-attempt stations carry a block of their own at
+    // the end of the station row, and setup or server parallelism lets jobs wait
+    // next to idle servers, which only the reachable walk enumerates
+    // (qn::ctmc_station_blocks, python `_ctmc_sync_space`).
+    NetworkStruct<T> sn_blk;
+    bool blk_reach = false;
+    const bool blk = qn::ctmc_station_blocks(sn_mp, sn_blk, blk_reach);
+    const NetworkStruct<T>& sn_in = blk ? sn_blk : sn_mp;
+    if (pooled || mapc || blk) out.solved_sn = std::make_shared<const NetworkStruct<T>>(sn_in);
     out.cutoff = analyzer_detail::resolve_cutoff(sn_in, opt);
     // A delayed-hit cache is enumerated under a declared merge truncation, and
     // the events are held to the same one; every other model walks `sn_in`.
@@ -1219,7 +1316,7 @@ CtmcSolution<T> solve_struct(const NetworkStruct<T>& sn_arg, const CtmcOptions& 
     // gives population 0. The reference sets
     // `options.config.state_space_gen = 'reachable'` on every fork-join model.
     std::vector<NetState<T>> space;
-    if (!gsync.empty() || !fjsync.empty()) {
+    if (!gsync.empty() || !fjsync.empty() || blk_reach) {
         NetState<T> init;
         if (!analyzer_detail::default_init_state(sn, init))
             throw UnsupportedError(ErrorKind{"Model"},
@@ -1241,7 +1338,22 @@ CtmcSolution<T> solve_struct(const NetworkStruct<T>& sn_arg, const CtmcOptions& 
     // the censored chain. WAITQ and the blocking rules augment the state
     // instead and are refused by name inside.
     space = ctmc_filter_regions(sn, space);
-    CtmcResult<T> r = solver_ctmc(sn, space, sync, gsync, opt.keep_filtration, fjsync);
+    CtmcResult<T> r = solver_ctmc(sn, space, sync, gsync, opt.keep_filtration, fjsync,
+                                  std::is_same<T, double>::value ? opt.lal_collect.get() : nullptr);
+    if constexpr (std::is_same<T, double>::value) {
+        if (opt.lal_collect) {
+            LalCollect& c = *opt.lal_collect;
+            c.sn = std::make_shared<const NetworkStruct<double>>(sn);
+            c.space = r.space;
+            c.buf.clear();
+            c.sync = sync;
+            c.gsync = gsync;
+            c.fjsync = fjsync;
+            c.initial_index = analyzer_detail::init_state_index(sn, r.space);
+            c.filled = true;
+            if (c.stop) return out;
+        }
+    }
     // ELIMINATE THE VANISHING STATES, `solver_ctmc.m:812`. Until this ran the
     // port returned the UNREDUCED chain: a Router or Fork pass-through, a firable
     // Join and an immediate SPN mode all kept their GlobalConstants::Immediate
@@ -1296,11 +1408,23 @@ CtmcSolution<T> solve_struct(const NetworkStruct<T>& sn_arg, const CtmcOptions& 
     // which is not the answer the declared initial state selects.
     line::util::LineConsole::step("infinitesimal generator built: %zu states",
                                   static_cast<std::size_t>(r.Q.rows()));
-    line::util::LineConsole::step("solving for the stationary distribution");
-    const CtmcStationaryResult<T> st = ctmc_stationary(r.Q, init);
+    if (stationary) {
+        // A caller-supplied solver over the same chain (SolverMAM 'censor'); the
+        // metric extraction below is shared, clamp and renormalization included.
+        line::util::LineConsole::step(
+            "solving for the stationary distribution (caller-supplied solver)");
+        out.pi = stationary(r.Q, r.space, ctmc_state_space_aggr(sn, r.space), sn);
+        if (out.pi.size() != r.Q.rows())
+            throw NumericError("SolverCTMC: the caller-supplied stationary solver returned " +
+                               std::to_string(out.pi.size()) + " entries for " +
+                               std::to_string(r.Q.rows()) + " states");
+    } else {
+        line::util::LineConsole::step("solving for the stationary distribution");
+        const CtmcStationaryResult<T> st = ctmc_stationary(r.Q, init);
+        out.pi = st.pi;
+        out.warning = st.warning;
+    }
     line::util::LineConsole::step("stationary distribution obtained, computing the mean metrics");
-    out.pi = st.pi;
-    out.warning = st.warning;
     out.avg = solver_ctmc_avg_from_pi(sn, r, out.pi);
     out.cache = analyzer_detail::cache_metrics(sn, r, out.pi, out.avg.QN);
     out.chain = r;
@@ -1318,9 +1442,18 @@ CtmcSolution<T> solve_struct(const NetworkStruct<T>& sn_arg, const CtmcOptions& 
  * AUGMENTED ones, as the reference's `result.space` is: they are indexed by a
  * class set the caller did not declare, which is why `fjclassmap` comes back with
  * them rather than being discarded.
+ *
+ * `stationary`, when given, replaces the stationary solve and nothing else (see
+ * `CtmcStationaryHook`). Its caller is another solver that reaches this analyzer
+ * below SolverCTMC's own run checks, as `solver_mam_censor.m` calls
+ * `solver_ctmc_analyzer.m` directly, so SolverCTMC's feature gate is then left
+ * to that caller's (SolverMAM's 'censor' featset has already been applied); the
+ * method check and the declaration checks of `ctmc_check_support` still run.
  */
 template <class T>
-CtmcSolution<T> solver_ctmc_analyzer(const NetworkStruct<T>& sn_in, const CtmcOptions& opt) {
+CtmcSolution<T> solver_ctmc_analyzer(const NetworkStruct<T>& sn_in, const CtmcOptions& opt,
+                                     const CtmcStationaryHook<T>& stationary =
+                                         CtmcStationaryHook<T>()) {
     check_method(opt.method);
 
     // `@@SolverCTMC/runAnalyzer.m:126` converts the non-Markovian service laws
@@ -1328,21 +1461,12 @@ CtmcSolution<T> solver_ctmc_analyzer(const NetworkStruct<T>& sn_in, const CtmcOp
     // runs before the support check, because what the check must see is the
     // struct the generator will actually be built from.
     //
-    // THE PH FIT IS FORCED HERE, where the reference takes its CME default.
-    // MATLAB's CTMC assembles a RATIONAL generator and can carry a matrix
-    // exponential; this port assembles an ordinary one, and an ME's D0 has
-    // off-diagonal entries that are not rates, so the chain it builds is not a
-    // Markov chain. Measured on a closed Delay + Gamma(4, 0.5) FCFS model with
-    // two jobs: the CME fit gives Util 1.075 -- IMPOSSIBLE for one server --
-    // and a throughput of 0.538 at the delay against 0.400 at the queue, i.e.
-    // flow that does not balance around a cycle. The PH fit gives Util 0.950,
-    // balanced throughput 0.475 and QLen 1.525, against MATLAB's 0.954, 0.477
-    // and 1.523.
-    //
-    // The residual 0.4% IS the divergence from the reference, and it is the
-    // price of the honest fit: MATLAB matches two moments exactly with its ME
-    // (scv 0.25) where the Bernstein PH lands at scv 0.323. Closing it needs
-    // the CTMC to handle a rational generator, which is a separate change.
+    // THE FIT IS THE REFERENCE'S CME DEFAULT (`phfit = 'cme'`): below SCV 1 the
+    // surrogate is a concentrated matrix exponential matching two moments
+    // exactly, tagged ME, and the generator then carries its signed entries
+    // (`ctmc_all_phasetype` turns the clamp off). Forcing the Bernstein PH here
+    // instead left M/Gamma/1 and M/Uniform/1 2% away from MATLAB, the JAR and
+    // native Python (RespT 2.18638 against 2.14569 at rho 0.7, cutoff 5).
     NetworkStruct<T> converted;
     const NetworkStruct<T>* snp = &sn_in;
     if constexpr (num_traits<T>::has_transcendental) {
@@ -1350,7 +1474,6 @@ CtmcSolution<T> solver_ctmc_analyzer(const NetworkStruct<T>& sn_in, const CtmcOp
             converted = sn_in;
             api::NonmarkovOptions no;
             no.order = opt.nonmkv_order;
-            no.phfit = api::PhFit::Ph;
             api::sn_nonmarkov_toph(converted, no);
             snp = &converted;
         }
@@ -1362,13 +1485,17 @@ CtmcSolution<T> solver_ctmc_analyzer(const NetworkStruct<T>& sn_in, const CtmcOp
     // runAnalyzerChecks' universal feature gate, AFTER ctmc_check_support so the
     // declaration-defect messages, which the declared set also withholds, still
     // win over the gate's generic one.
-    qn::feature_gate("SolverCTMC", qn::ctmc_feature_set(opt.method), sn);
+    if (!stationary) qn::feature_gate("SolverCTMC", qn::ctmc_feature_set(opt.method), sn);
 
     if (!tr::has_fork_join(sn))
-        return solve_struct(sn, opt, std::vector<qn::FjSync<T>>());
+        return solve_struct(sn, opt, std::vector<qn::FjSync<T>>(), stationary);
 
-    const qn::FjTagged<T> fjt = qn::fj_tag(sn);
-    CtmcSolution<T> out = solve_struct(fjt.V, opt, fjt.fjsync);
+    // An open chain through a Fork, and a quorum join, are truncated at the
+    // cutoff: that many fork-join jobs in progress at once (`fj_tag`).
+    const qn::FjTagged<T> fjt = qn::fj_tag(sn, analyzer_detail::fj_tag_pool(opt));
+    CtmcSolution<T> out = solve_struct(fjt.V, opt, fjt.fjsync, stationary);
+    // the LAL embedding stops at the collected arcs, before any metric
+    if (opt.lal_collect && opt.lal_collect->filled && opt.lal_collect->stop) return out;
     tr::fj_foldback(sn, out.avg, fjt.fjclassmap, fjt.korig);
     out.fjclassmap = fjt.fjclassmap;
     return out;
@@ -1518,7 +1645,12 @@ mva::AvgResult<T> solver_ctmc_fes_aggregation(const NetworkStruct<T>& sn,
             throw InputError("options.config.fes_stations must be 1-based station indices in 1.." +
                              std::to_string(M) + ".");
 
-    fes::FesAggregateResult<T> agg = fes::fes_aggregate(sn, subset);
+    fes::FesOptions fesopts;
+    if (!opt.fes_solver.empty()) {
+        fesopts.solver = opt.fes_solver;
+        fesopts.seed = opt.seed;
+    }
+    fes::FesAggregateResult<T> agg = fes::fes_aggregate(sn, subset, fesopts);
     const fes::FesDeaggInfo<T>& info = agg.deagg;
     const NetworkStruct<T>& snRed = agg.model.get_struct();
 
@@ -1543,8 +1675,17 @@ mva::AvgResult<T> solver_ctmc_fes_aggregation(const NetworkStruct<T>& sn,
             r < red.pi.size() ? num_traits<T>::to_double(red.pi[r]) : 0.0;
     }
 
-    const fes::FesConditionalMetrics<T> cm = fes::fes_compute_metrics(
-        info.isolatedDemands, info.isolatedServers, info.isolatedIsDelay, info.cutoffs);
+    // The isolated subnetwork's metrics at every population it can hold: from
+    // the solve that produced the FES rates when it was not the product-form
+    // one, so the conditional sum and the rates describe the same subnetwork.
+    fes::FesConditionalMetrics<T> cm;
+    if (!info.isolatedQtable.empty()) {
+        cm.QN = info.isolatedQtable;
+        cm.UN = info.isolatedUtable;
+    } else {
+        cm = fes::fes_compute_metrics(info.isolatedDemands, info.isolatedServers,
+                                      info.isolatedIsDelay, info.cutoffs);
+    }
 
     const T zero = num_traits<T>::from_int(0);
     mva::AvgResult<T> out;
@@ -1620,5 +1761,9 @@ mva::AvgResult<T> solver_ctmc_run_analyzer(const NetworkStruct<T>& sn, const Ctm
 
 }  // namespace ctmc
 }  // namespace line
+
+// fes_aggregate.h skips the definition of fes::fes_solved_tables while this
+// header is being read, since it calls the analyzer above; it is complete now.
+#include "line/api/fes/fes_solved_tables.h"
 
 #endif  // LINE_SOLVERS_CTMC_SOLVER_CTMC_ANALYZER_H

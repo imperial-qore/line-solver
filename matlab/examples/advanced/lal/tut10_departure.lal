@@ -1,0 +1,10 @@
+# gallery_merl1 model used by tut10_dep_process_analysis.m
+network "M/E/1"
+node mySource source
+node myQueue queue FCFS
+node mySink sink
+class myClass open
+arrival mySource myClass exp 1
+service myQueue myClass erlang_mean_order 0.5 2
+route myClass myClass mySource myQueue 1
+route myClass myClass myQueue mySink 1

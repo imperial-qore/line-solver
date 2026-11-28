@@ -24,8 +24,10 @@ import java.util.List;
  * </ol>
  *
  * <p>Step 3 verifies identity through {@code /api/v1/info} rather than trusting
- * the port: every imperialqore line-*-rest service listens on 8080 by
- * convention, so a health probe alone would happily accept the LQNS service.</p>
+ * the port: every imperialqore line-*-rest service listens on 8080 inside its
+ * container and was published on host port 8080 before the allocation in
+ * {@link jline.io.LinePorts}, so a health probe alone would happily accept the
+ * LQNS service.</p>
  *
  * <p>The container started in step 4 is reused for the life of the JVM and
  * stopped by a shutdown hook. It is bound to an ephemeral host port, so
@@ -43,8 +45,13 @@ public class SymEngines {
             "imperialqore/line-sage-rest:latest", "imperialqore/line-sage-rest"};
     /** Environment variable naming a service to use. */
     public static final String URL_ENV = "LINE_SAGE_URL";
-    /** Ports probed for an already running service, in order. */
-    public static final int[] PROBE_PORTS = {8085, 8080};
+    /**
+     * Ports probed for an already running service, in order: the allocated host
+     * port ({@link jline.io.LinePorts#SAGE_PORT}) first; 8085 (the old
+     * test-harness port) and the legacy 8080 stay so a service started by an
+     * older release or by hand is still found.
+     */
+    public static final int[] PROBE_PORTS = {jline.io.LinePorts.SAGE_PORT, 8085, jline.io.LinePorts.LEGACY_PORT};
     /** Seconds to wait for a container to report healthy. */
     public static final int STARTUP_TIMEOUT_SECONDS = 120;
 

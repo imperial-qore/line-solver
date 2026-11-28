@@ -83,6 +83,17 @@ classdef SolverMVA < NetworkSolver
             if ~sn_is_bas_model(sn) || ~isempty(mvablo_scope_reason(sn))
                 drop = [drop, {'mvablo'}];
             end
+            % debeMVA (de Nitto Persone-Di Lonardo, pfqn_debemva): offered on a
+            % BAS model inside its scope, which debemva_scope_reason states.
+            if ~sn_is_bas_model(sn) || ~isempty(debemva_scope_reason(sn))
+                drop = [drop, {'debemva'}];
+            end
+            % OQNRC (Buitenhek-van Houtum-Zijm, pfqn_oqnrc): offered on an open
+            % network inside one finite capacity region, which
+            % oqnrc_scope_reason states.
+            if ~isempty(oqnrc_scope_reason(sn))
+                drop = [drop, {'oqnrc'}];
+            end
             % MVAC (exact mean value analysis by chain, pfqn_mvac): closed
             % single-server product-form networks only; rejects open/mixed and
             % multiserver at solve time.
@@ -118,7 +129,7 @@ classdef SolverMVA < NetworkSolver
             % queue; the two abandonment methods only when the station actually
             % reneges, since they have nothing to say about a queue nobody walks
             % away from.
-            qsys = {'mm1','mmk','mg1','mgi1','gm1','gig1','gim1','gig1.kingman', ...
+            qsys = {'mm1','mmk','mg1','mgi1','gm1','gig1','gim1','gimc','gig1.kingman', ...
                 'gigk','gigk.kingman_approx', ...
                 'gig1.gelenbe','gig1.heyman','gig1.kimura','gig1.allen', ...
                 'gig1.kobayashi','gig1.klb','gig1.marchal', ...
@@ -131,6 +142,13 @@ classdef SolverMVA < NetworkSolver
                     drop = [drop, {'erlanga','mgisrgi'}];
                 elseif ~isempty(sn_patience_exp_refusal(sn, queue_ist, 1))
                     drop = [drop, {'erlanga'}];  % Erlang A needs an exponential patience
+                end
+            end
+            % finite-source closed forms: offered only on the Delay + FCFS
+            % Queue cycle whose laws they read (FINITESOURCEVARIANT)
+            for fs = {'mg1kk','ddckk','mmckk'}
+                if isempty(SolverMVA.finiteSourceVariant(sn, fs{1}))
+                    drop = [drop, fs]; %#ok<AGROW>
                 end
             end
             allMethods = allMethods(~ismember(allMethods, drop));
@@ -147,7 +165,11 @@ classdef SolverMVA < NetworkSolver
             method = options.method;
             if strcmp(options.method, 'default')
                 sn = self.model.getStruct();
-                if (sn.nclasses == 1) && all(isinf(sn.njobs)) && sn_has_bursty_arrival(sn)
+                if isfield(sn,'nregions') && sn.nregions > 0 && isempty(oqnrc_scope_reason(sn))
+                    % an open network inside one finite capacity region is
+                    % OQNRC's model; no other MVA arm honours the region
+                    method = 'oqnrc';
+                elseif (sn.nclasses == 1) && all(isinf(sn.njobs)) && sn_has_bursty_arrival(sn)
                     method = 'rqna';
                 elseif (sn.nclasses == 1) && all(isinf(sn.njobs)) && sn.nstations == 2
                     % A single-class open station customers ABANDON is a
@@ -213,7 +235,7 @@ classdef SolverMVA < NetworkSolver
             end
             if any(strcmp(method, [SolverMVA.closedPopulationMethods(), ...
                     {'sum','esum','mvac','qli','fli','gflin','egflin','qna','rqna','rqt', ...
-                    'priomva','sqd','mvablo','marie','sjn.mva','sjn.amva'}]))
+                    'priomva','sqd','mvablo','debemva','marie','sjn.mva','sjn.amva'}]))
                 featSupported.setFalse({'LoadDependence','ClassDependence','JointDependence'});
             elseif any(strcmp(method, {'mva','exact'}))
                 featSupported.setFalse({'ClassDependence','JointDependence'});
@@ -297,6 +319,12 @@ classdef SolverMVA < NetworkSolver
                         'SchedStrategy_PS','SchedStrategy_SIRO','SchedStrategy_LCFSPR', ...
                         'SchedStrategy_SRPT','SchedStrategy_PSJF','SchedStrategy_FB','SchedStrategy_LRPT', ...
                         'SchedStrategy_SETF','SchedStrategy_OI','SchedStrategy_PAS'}, SolverMVA.nonBcmpSchedFeatures()]);
+                case 'gimc'
+                    % GI/M/c reads the interarrival LST and the service mean;
+                    % the exponential-service and renewal premises are checked
+                    % by SUPPORTSQUEUEINGSYSTEM. The MX/M/1 branch would preempt
+                    % it on a BMAP source.
+                    featSupported.setFalse({'BMAP'});
                 case 'rqt'
                     % robust queueing theory: single-class open networks, the
                     % primitives entering the uncertainty sets are two moments
@@ -371,11 +399,30 @@ classdef SolverMVA < NetworkSolver
             % name on that shape (it ORs sn_is_mm1k_loss into the single-station
             % test), 'exact' excepted since the branch is exact at scv=1 only;
             % that grant is judged on the model because no name can carry it.
-            if any(strcmp(method, {'default','sqd','mvablo'}))
+            if any(strcmp(method, {'default','sqd','mvablo','debemva'}))
                 featSupported.setTrue({'FiniteCapacity'});
             elseif ~strcmp(method, 'exact') && isa(self.model, 'Network') ...
                     && sn_is_mm1k_loss(self.model.getStruct())
                 featSupported.setTrue({'FiniteCapacity'});
+            elseif strcmp(method, 'exact') && isa(self.model, 'Network') ...
+                    && sn_is_oi_loss(self.model.getStruct())
+                % the isolated OI loss queue: qsys_oi_loss is exact
+                featSupported.setTrue({'FiniteCapacity'});
+            end
+            % BREAKDOWN is NOT in the base envelope either: no recursion knows a
+            % server that fails. 'default' and 'exact' reach the M/G/1 FCFS
+            % closed form with exponential failures and repairs of
+            % solver_mva_qsys_analyzer (qsys_mg1_breakdown) on the single-class
+            % Source -> Queue -> Sink shape, and SUPPORTSBREAKDOWN keeps the shape
+            % half of the rule.
+            if any(strcmp(method, {'default','exact'}))
+                featSupported.setTrue({'Breakdown'});
+            end
+            % REGION: OQNRC is the one MVA method that honours a finite capacity
+            % region; oqnrc_scope_reason keeps the shape half of the rule.
+            if strcmp(method, 'oqnrc')
+                featSupported.setTrue({'Region'});
+                featSupported.setFalse({'LoadDependence','ClassDependence','JointDependence'});
             end
         end
 
@@ -406,13 +453,27 @@ classdef SolverMVA < NetworkSolver
             % reneging" for a model the run solves.
             if strcmp(method, 'default') && isa(self.model, 'Network')
                 resolved = self.resolveMethod(struct('method', 'default'));
-                if any(strcmp(resolved, {'erlanga','mgisrgi'}))
+                if any(strcmp(resolved, {'erlanga','mgisrgi','oqnrc'}))
                     [bool, reason] = self.supportsModelMethod(resolved);
                     return
                 end
             end
             if strcmp(method, 'mvablo') && isa(self.model, 'Network')
                 [bool, reason] = SolverMVA.supportsMvablo(self.model.getStruct(), method);
+                if ~bool
+                    return
+                end
+            end
+            if strcmp(method, 'debemva') && isa(self.model, 'Network')
+                reason = debemva_scope_reason(self.model.getStruct());
+                bool = isempty(reason);
+                if ~bool
+                    return
+                end
+            end
+            if strcmp(method, 'oqnrc') && isa(self.model, 'Network')
+                reason = oqnrc_scope_reason(self.model.getStruct());
+                bool = isempty(reason);
                 if ~bool
                     return
                 end
@@ -461,6 +522,9 @@ classdef SolverMVA < NetworkSolver
                     [bool, reason] = SolverMVA.supportsQueueingSystem(sn, method);
                 end
                 if bool
+                    [bool, reason] = SolverMVA.supportsBreakdown(sn, method);
+                end
+                if bool
                     [bool, reason] = SolverMVA.supportsPreemptivePriority(sn, method);
                 end
                 if bool
@@ -502,7 +566,7 @@ classdef SolverMVA < NetworkSolver
             % registry cannot tell an arrival law from a service law, and an
             % M/M formula reads only the means of either.
             names = {'APH','Coxian','Erlang','HyperExp','BMAP','MMAP','MPH', ...
-                'Pareto','Weibull','Lognormal','Uniform','Det','Replayer'};
+                'Pareto','Weibull','LogLogistic','MassAtOrigin','Lognormal','Uniform','Det','Replayer'};
         end
 
         function names = nonBcmpSchedFeatures()
@@ -826,9 +890,21 @@ classdef SolverMVA < NetworkSolver
             base = regexprep(method, '^amva\.', '');
             bool = false;
             if any(isinf(sn.njobs))
-                reason = ['SolverMVA supports shortest-job-next (SJF) scheduling only in closed models, ' ...
-                    'the conditional waiting time equation being a population recursion. Use SolverLDES, ' ...
-                    'or SolverMVA with SRPT or PSJF for the preemptive size-based open queue.'];
+                % open: only the M/G/1 non-preemptive SJF queue (qsys_mg1_sjf),
+                % one server fed by Poisson sources on Source -> Queue -> Sink
+                if sn.nclosedjobs == 0 && numel(sn.nodetype) == 3 && ...
+                        all(sort(sn.nodetype(:))' == sort([NodeType.Source, NodeType.Queue, NodeType.Sink]))
+                    queue_ist = sn.nodeToStation(sn.nodetype == NodeType.Queue);
+                    source_ist = sn.nodeToStation(sn.nodetype == NodeType.Source);
+                    ca2 = sn.scv(source_ist, :);
+                    if sn.nservers(queue_ist) == 1 && all(abs(ca2 - 1) < 1e-6 | ~isfinite(ca2))
+                        bool = true;
+                        return
+                    end
+                end
+                reason = ['SolverMVA supports shortest-job-next (SJF) scheduling in closed models (a population ' ...
+                    'recursion) and in the open single-server M/G/1 system with Poisson sources ' ...
+                    '(Source -> Queue -> Sink). Use SolverLDES for this model.'];
                 return
             end
             if ~any(strcmp(base, {'default','exact','mva','amva','sjn.mva','sjn.amva'}))
@@ -890,33 +966,39 @@ classdef SolverMVA < NetworkSolver
             if ~any(strcmp(base, {'default','exact'}))
                 reason = sprintf(['SolverMVA supports order-independent (OI) and pass-and-swap (PAS) stations only\n' ...
                     'through its exact order-independent analyzer, which requires method ''default'' or ''exact''\n' ...
-                    '(got ''%s''), an empty/zero swap graph at every OI/PAS station, a closed model, and every\n' ...
+                    '(got ''%s''), an empty/zero swap graph at every OI/PAS station, a closed or fully open model, and every\n' ...
                     'other station to be product-form (INF, PS, LCFS-PR, SIRO, or class-independent-rate FCFS).\n' ...
                     'Use SolverCTMC or SolverLDES for this model.'], base);
                 return
             end
+            if any(isinf(sn.njobs)) && ~all(isinf(sn.njobs))
+                % decision D1 of the former LINE_OI_PLAN.md (git a71816249b): the mixed OI route is a normalizing-
+                % constant construction (closed-lattice tables with the open
+                % classes summed out), so it lives in SolverNC alone
+                reason = ['the order-independent analyzer of SolverMVA serves closed and open networks; ' ...
+                    'a mixed network with an OI station is solved exactly by SolverNC (method ''default'' or ''exact'').'];
+                return
+            end
             hasRateFun = false;
-            if ~any(isinf(sn.njobs))
-                for ist = 1:sn.nstations
-                    if sn.sched(ist) ~= SchedStrategy.PAS && sn.sched(ist) ~= SchedStrategy.OI
-                        continue
-                    end
-                    ind = sn.stationToNode(ist);
-                    if ind < 1 || ind > numel(sn.nodeparam) || ~isstruct(sn.nodeparam{ind}) ...
-                            || ~isfield(sn.nodeparam{ind}, 'swapGraph') ...
-                            || ~isfield(sn.nodeparam{ind}, 'svcRateFun') || isempty(sn.nodeparam{ind}.svcRateFun)
-                        continue
-                    end
-                    sg = sn.nodeparam{ind}.swapGraph;
-                    if isempty(sg) || any(sg(:) ~= 0)
-                        continue
-                    end
-                    hasRateFun = true;
-                    break
+            for ist = 1:sn.nstations
+                if sn.sched(ist) ~= SchedStrategy.PAS && sn.sched(ist) ~= SchedStrategy.OI
+                    continue
                 end
+                ind = sn.stationToNode(ist);
+                if ind < 1 || ind > numel(sn.nodeparam) || ~isstruct(sn.nodeparam{ind}) ...
+                        || ~isfield(sn.nodeparam{ind}, 'swapGraph') ...
+                        || ~isfield(sn.nodeparam{ind}, 'svcRateFun') || isempty(sn.nodeparam{ind}.svcRateFun)
+                    continue
+                end
+                sg = sn.nodeparam{ind}.swapGraph;
+                if isempty(sg) || any(sg(:) ~= 0)
+                    continue
+                end
+                hasRateFun = true;
+                break
             end
             if ~hasRateFun || ~nc_is_oi_model(sn)
-                reason = ['the order-independent analyzer requires a closed model, a zero swap graph and a ' ...
+                reason = ['the order-independent analyzer requires a closed or fully open model, a zero swap graph and a ' ...
                     'service-rate function at every OI/PAS station, and every other station to be product-form ' ...
                     '(INF, PS, LCFS-PR, SIRO, or class-independent-rate FCFS). Use SolverCTMC or SolverLDES for this model.'];
                 return
@@ -924,6 +1006,15 @@ classdef SolverMVA < NetworkSolver
             for c = 1:sn.nchains
                 if numel(sn.inchain{c}) > 1
                     reason = 'the order-independent analyzer requires one class per chain (no class switching).';
+                    return
+                end
+            end
+            if all(isinf(sn.njobs))
+                % the open route is SOLVER_OI_OPEN_ANALYZER, shared with SolverNC;
+                % its premises (no finite buffer at an OI station, ...) are the
+                % ones NC_OI_REFUSAL states
+                reason = nc_oi_refusal(sn, 'oi');
+                if ~isempty(reason)
                     return
                 end
             end
@@ -939,7 +1030,8 @@ classdef SolverMVA < NetworkSolver
             % no polling arm and left its wait at zero. The analyzer answers
             % 'default' and 'exact' (exhaustive or gated, Poisson arrivals, one
             % server) and refuses every other name. MVADISPATCH and the analyzer
-            % call this same predicate.
+            % call this same predicate. The station must have one server: the
+            % formulas are those of a single cyclic server.
             bool = true;
             reason = '';
             if ~any(sn.sched == SchedStrategy.POLLING)
@@ -969,18 +1061,58 @@ classdef SolverMVA < NetworkSolver
                 end
             end
             ptype = ptype(~isnan(ptype));
+            if sn.nservers(queue_ist) ~= 1
+                % The station-time formulas (Takagi 1988) are those of a single
+                % cyclic server; a second server is not an approximation of them.
+                reason = 'the polling analyzer models a single cyclic server; this station has more than one server.';
+                return
+            end
             if isempty(ptype) || any(ptype ~= ptype(1))
                 reason = 'the polling analyzer requires one polling type, declared for every class the station serves.';
                 return
             end
-            if ptype(1) == PollingType.KLIMITED && isfield(sn.nodeparam{ind}{1}, 'pollingPar') ...
-                    && ~isempty(sn.nodeparam{ind}{1}.pollingPar) && sn.nodeparam{ind}{1}.pollingPar ~= 1
-                reason = 'MVA method unavailable for K-limited polling with K>1.';
+            npq = [];
+            for r = 1:sn.nclasses
+                if ~isnan(sn.rates(queue_ist, r)) && isstruct(sn.nodeparam{ind}{r})
+                    npq = sn.nodeparam{ind}{r};
+                    break
+                end
+            end
+            if isfield(npq, 'pollingOrder') && PollingOrder.toId(npq.pollingOrder) ~= PollingOrder.CYCLIC
+                reason = 'the polling analyzer has no load-dependent polling order (PollingOrder); use SolverCTMC, SolverSSA or SolverLDES.';
+                return
+            end
+            if isfield(npq, 'pollingTimerScope') && PollingTimer.toId(npq.pollingTimerScope) ~= PollingTimer.NONE
+                reason = 'the polling analyzer has no time-limited visits (PollingTimer); use SolverCTMC, SolverSSA or SolverLDES.';
+                return
+            end
+            hasTable = isfield(npq, 'pollingTable') && ~isempty(npq.pollingTable);
+            if hasTable
+                % Exact buffer-occupancy recursion over the table (Eisenberg
+                % 1972): exhaustive or gated service with Poisson arrivals.
+                ca = sqrt(sn.scv(source_ist, ~isnan(sn.rates(queue_ist, :))));
+                if ~(ptype(1) == PollingType.EXHAUSTIVE || ptype(1) == PollingType.GATED) || any(abs(ca - 1) > 1e-8)
+                    reason = 'the polling-table analyzer requires exhaustive or gated service and Poisson arrivals.';
+                    return
+                end
+            end
+            if ptype(1) == PollingType.GLIMITED && isfield(npq, 'pollingPar') ...
+                    && ~isempty(npq.pollingPar) && round(npq.pollingPar) ~= 1
+                % G-limited with K=1 is 1-limited; for K>1 there is no
+                % station-time formula, and the K-limited one does not apply
+                % since arrivals during the visit are not eligible.
+                reason = 'the polling analyzer has no formula for G-limited polling with K>1 (only K=1, which is 1-limited); use SolverCTMC, SolverSSA or SolverLDES.';
+                return
+            end
+            if strcmp(base, 'exact') && ptype(1) == PollingType.KLIMITED && isfield(npq, 'pollingPar') ...
+                    && ~isempty(npq.pollingPar) && round(npq.pollingPar) ~= 1
+                % polling_qsys_klimited is Fuhrmann's approximation, not exact
+                reason = 'MVA exact method unavailable for K-limited polling with K>1 (only the approximation in method default).';
                 return
             end
             if strcmp(base, 'exact')
-                ca = sqrt(sn.scv(source_ist, :));
-                if ~(all(ca == 1) && sn.nservers(queue_ist) == 1 && ...
+                ca = sqrt(sn.scv(source_ist, ~isnan(sn.rates(queue_ist, :)))); % polled classes only
+                if ~(all(ca == 1) && ...
                         (ptype(1) == PollingType.EXHAUSTIVE || ptype(1) == PollingType.GATED))
                     reason = 'MVA exact method unavailable for this model.';
                     return
@@ -1094,13 +1226,223 @@ classdef SolverMVA < NetworkSolver
             % branch on a batch Poisson source) and has nothing for a G/G/k, or
             % a G/G/1 with both laws non-exponential.
             batchPoisson = sn.procid(source_ist, 1) == ProcessType.BMAP && serviceExp;
+            % An order-1 BMAP is a batch Poisson stream: with one FCFS server
+            % and a general service law it is the M^X/G/1 queue (qsys_mxg1).
+            % Its source scv is not that of the job stream, so a BMAP of higher
+            % order with non-exponential service has no exact closed form here.
+            if strcmp(method, 'exact') && sn.procid(source_ist, 1) == ProcessType.BMAP && ~serviceExp
+                if ~SolverMVA.isMxg1System(sn)
+                    reason = ['MVA exact method unavailable for this model: the M^X/G/1 closed form needs a ' ...
+                        'batch Poisson source (an order-1 BMAP) feeding one FCFS server; use SolverCTMC'];
+                    return
+                end
+                batchPoisson = true;
+            end
+            % GI/M/c: exponential servers fed by a renewal stream (qsys_gimc)
+            renewalExpK = cs == 1 && serviceExp && ~isempty(sn_renewal_lst(sn, source_ist));
+            if strcmp(method, 'gimc') && ~renewalExpK
+                reason = ['the ''gimc'' closed form needs exponential servers and renewal arrivals ' ...
+                    '(a PH source with rank-one D1, or a source with an LST); use ''gigk'''];
+                return
+            end
             if strcmp(method, 'exact') && ~batchPoisson && ...
-                    ~((ca == 1 && cs == 1) || (ca == 1 && k == 1) || (cs == 1 && k == 1))
-                reason = ['MVA exact method unavailable for this model: no exact closed form for a G/G/k, ' ...
-                    'or a G/G/1 with both laws non-exponential; use ''default'''];
+                    ~((ca == 1 && cs == 1) || (ca == 1 && k == 1) || (cs == 1 && k == 1) || renewalExpK)
+                reason = ['MVA exact method unavailable for this model: no exact closed form for a G/G/k ' ...
+                    'with non-exponential service or correlated arrivals, or a G/G/1 with both laws ' ...
+                    'non-exponential; use ''default'''];
                 return
             end
             bool = true;
+        end
+
+        function variant = finiteSourceVariant(sn, method)
+            % VARIANT = FINITESOURCEVARIANT(SN, METHOD)
+            % The finite-source closed form solver_mva_finite_source_analyzer
+            % answers under METHOD on a closed single-class model of N jobs
+            % cycling between a Delay and one FCFS Queue (one visit each), or
+            % '' when there is none:
+            %   'mg1kk' - exponential Delay, one server with a renewal service
+            %             law (PH with rank-one D1, or a law with an LST);
+            %             under 'default'/'exact' only when the service is not
+            %             exponential (product form covers that case)
+            %   'ddckk' - deterministic Delay and service, c servers
+            %   'mmckk' - exponential Delay and service, c servers (by name)
+            variant = '';
+            if ~any(strcmp(method, {'default','exact','mg1kk','ddckk','mmckk'}))
+                return
+            end
+            if ~(sn.nclasses == 1 && sn.nstations == 2 && sn.nclosedjobs > 0 && numel(sn.nodetype) == 2 && ...
+                    all(sort(sn.nodetype(:))' == sort([NodeType.Delay, NodeType.Queue])))
+                return
+            end
+            delay_ist = find(sn.sched == SchedStrategy.INF, 1);
+            queue_ist = find(sn.sched == SchedStrategy.FCFS, 1);
+            if isempty(delay_ist) || isempty(queue_ist) || ~isempty(sn.lldscaling) || ...
+                    ~isempty(sn.cdscaling) || ~isempty(sn.jdscaling) || ~isfinite(sn.nservers(queue_ist)) || ...
+                    sn.cap(queue_ist) < sn.njobs(1) || ~isempty(sn_patience_handles(sn, queue_ist, 1))
+                return
+            end
+            V = sn.visits{1}(sn.stationToStateful([delay_ist, queue_ist]), 1);
+            if any(V <= 0) || abs(V(1) - V(2)) > 1e-10 * V(1)
+                return
+            end
+            dexp = sn.procid(delay_ist, 1) == ProcessType.EXP;
+            qexp = sn.procid(queue_ist, 1) == ProcessType.EXP;
+            ddet = sn.procid(delay_ist, 1) == ProcessType.DET;
+            qdet = sn.procid(queue_ist, 1) == ProcessType.DET;
+            single = sn.nservers(queue_ist) == 1 || sn.njobs(1) == 1;
+            renewal = ~isempty(sn_renewal_lst(sn, queue_ist));
+            switch method
+                case {'default','exact'}
+                    if dexp && single && ~qexp && renewal
+                        variant = 'mg1kk';
+                    elseif ddet && qdet
+                        variant = 'ddckk';
+                    end
+                case 'mg1kk'
+                    if dexp && single && renewal
+                        variant = 'mg1kk';
+                    end
+                case 'ddckk'
+                    if ddet && qdet
+                        variant = 'ddckk';
+                    end
+                case 'mmckk'
+                    if dexp && qexp
+                        variant = 'mmckk';
+                    end
+            end
+        end
+
+        function variant = qsysPrioVariant(sn)
+            % VARIANT = QSYSPRIOVARIANT(SN)
+            % The exact priority closed form solver_mva_qsys_prio_analyzer
+            % answers on a multiclass open Source -> Queue -> Sink model with
+            % Poisson sources, or '' when there is none:
+            %   'mg1.prio'    - HOL, one server (Cobham; qsys_mg1_prio)
+            %   'mg1.prio.pr' - FCFSPRPRIO, one server (qsys_mg1_prio_pr)
+            %   'mmc.prio'    - HOL, c > 1 servers, exponential service with a
+            %                   common rate for every class (qsys_mmc_prio)
+            variant = '';
+            if ~(sn.nclasses > 1 && sn.nclosedjobs == 0 && numel(sn.nodetype) == 3 && ...
+                    all(sort(sn.nodetype(:))' == sort([NodeType.Source, NodeType.Queue, NodeType.Sink])))
+                return
+            end
+            queue_ist = sn.nodeToStation(sn.nodetype == NodeType.Queue);
+            source_ist = sn.nodeToStation(sn.nodetype == NodeType.Source);
+            ca2 = sn.scv(source_ist, :);
+            if ~all(abs(ca2 - 1) < 1e-6 | ~isfinite(ca2)) || ~isempty(sn.lldscaling) || ...
+                    ~isempty(sn.cdscaling) || ~isempty(sn.jdscaling) || ~isinf(sn.cap(queue_ist))
+                return
+            end
+            k = sn.nservers(queue_ist);
+            switch sn.sched(queue_ist)
+                case SchedStrategy.HOL
+                    if k == 1
+                        variant = 'mg1.prio';
+                    elseif isfinite(k)
+                        active = sn.rates(source_ist, :) > 0;
+                        muq = sn.rates(queue_ist, active);
+                        if all(sn.procid(queue_ist, active) == ProcessType.EXP) && ...
+                                all(abs(muq - muq(1)) <= 1e-12 * muq(1))
+                            variant = 'mmc.prio';
+                        end
+                    end
+                case SchedStrategy.FCFSPRPRIO
+                    if k == 1
+                        variant = 'mg1.prio.pr';
+                    end
+            end
+        end
+
+        function bool = isMxg1System(sn)
+            % BOOL = ISMXG1SYSTEM(SN)
+            % True on the single-class Source -> Queue -> Sink shape whose source
+            % is a batch Poisson stream (a BMAP of order 1) and whose queue is
+            % one FCFS server with a non-exponential service law and no state
+            % dependence: the M^X/G/1 queue that solver_mva_qsys_analyzer solves
+            % with qsys_mxg1 (Haverkort 1998, eq. 5.31).
+            bool = false;
+            if ~(sn.nclasses == 1 && sn.nclosedjobs == 0 && numel(sn.nodetype) == 3 && ...
+                    all(sort(sn.nodetype(:))' == sort([NodeType.Source, NodeType.Queue, NodeType.Sink])))
+                return
+            end
+            queue_ist = sn.nodeToStation(sn.nodetype == NodeType.Queue);
+            source_ist = sn.nodeToStation(sn.nodetype == NodeType.Source);
+            if sn.procid(source_ist, 1) ~= ProcessType.BMAP || sn.procid(queue_ist, 1) == ProcessType.EXP
+                return
+            end
+            proc_src = sn.proc{source_ist};
+            if iscell(proc_src) && ~isempty(proc_src) && iscell(proc_src{1})
+                proc_src = proc_src{1};
+            end
+            if ~iscell(proc_src) || numel(proc_src) < 3 || size(proc_src{1}, 1) ~= 1
+                return
+            end
+            bool = sn.nservers(queue_ist) == 1 && sn.sched(queue_ist) == SchedStrategy.FCFS && ...
+                isinf(sn.cap(queue_ist)) && isempty(sn.lldscaling) && isempty(sn.cdscaling) && ...
+                isempty(sn.jdscaling) && isempty(sn_patience_handles(sn, queue_ist, 1));
+        end
+
+        function [bool, reason] = supportsBreakdown(sn, method)
+            % [BOOL, REASON] = SUPPORTSBREAKDOWN(SN, METHOD)
+            % A station with Queue.setBreakdown is served by one arm: the M/G/1
+            % FCFS closed form of solver_mva_qsys_analyzer (qsys_mg1_breakdown;
+            % Gaver 1962, Avi-Itzhak and Naor 1963, Welch 1964), under
+            % 'default' or 'exact', on the single-class Source -> Queue -> Sink
+            % shape with a Poisson source, one FCFS server of infinite capacity,
+            % exponential failures that also strike an idle server, exponential
+            % repairs and no service while down. getMethodFeatureSet grants
+            % 'Breakdown' to those two names; this predicate keeps the shape
+            % half, and mvaDispatch and the analyzer call it too.
+            bool = true;
+            reason = '';
+            if ~isfield(sn, 'hasbreakdown') || isempty(sn.hasbreakdown) || ~any(sn.hasbreakdown)
+                return
+            end
+            bool = false;
+            if ~any(strcmp(method, {'default','exact'}))
+                reason = sprintf(['a station with breakdowns is solved by the M/G/1 breakdown closed form under ' ...
+                    'method ''default'' or ''exact'' only, not ''%s''; use SolverCTMC for any other model'], method);
+                return
+            end
+            if ~(sn.nclasses == 1 && sn.nclosedjobs == 0 && numel(sn.nodetype) == 3 && ...
+                    all(sort(sn.nodetype(:))' == sort([NodeType.Source, NodeType.Queue, NodeType.Sink])))
+                reason = ['SolverMVA solves breakdowns only on a single-class open Source -> Queue -> Sink model ' ...
+                    '(the M/G/1 breakdown closed form); use SolverCTMC'];
+                return
+            end
+            queue_ist = sn.nodeToStation(sn.nodetype == NodeType.Queue);
+            source_ist = sn.nodeToStation(sn.nodetype == NodeType.Source);
+            why = '';
+            if sn.procid(source_ist, 1) ~= ProcessType.EXP
+                why = 'a Poisson source';
+            elseif sn.nservers(queue_ist) ~= 1
+                why = 'a single server';
+            elseif sn.sched(queue_ist) ~= SchedStrategy.FCFS
+                why = 'FCFS scheduling';
+            elseif ~isinf(sn.cap(queue_ist))
+                why = 'an infinite buffer';
+            elseif ~isempty(sn.lldscaling) || ~isempty(sn.cdscaling) || ~isempty(sn.jdscaling)
+                why = 'a load-independent server';
+            elseif ~isempty(sn_patience_handles(sn, queue_ist, 1))
+                why = 'no reneging';
+            elseif ~isempty(sn.downServiceRates) && any(sn.downServiceRates(queue_ist, :) ~= 0)
+                why = 'no service while the server is down';
+            elseif ~SolverMVA.isOrderOneProc(sn.breakdownProc{queue_ist}) || ~SolverMVA.isOrderOneProc(sn.repairProc{queue_ist})
+                why = 'exponential failure and repair times';
+            end
+            if ~isempty(why)
+                reason = sprintf(['the M/G/1 breakdown closed form needs %s at the breakdown station; ' ...
+                    'use SolverCTMC'], why);
+                return
+            end
+            bool = true;
+        end
+
+        function bool = isOrderOneProc(proc)
+            % BOOL = ISORDERONEPROC(PROC): PROC is a {D0,D1} pair of order 1.
+            bool = iscell(proc) && numel(proc) >= 2 && isequal(size(proc{1}), [1 1]);
         end
 
         function [bool, reason] = supportsPreemptivePriority(sn, method) %#ok<INUSD>
@@ -1145,6 +1487,10 @@ classdef SolverMVA < NetworkSolver
             if any(sn.sched == SchedStrategy.OI | sn.sched == SchedStrategy.PAS)
                 return
             end
+            % the closed Delay + FCFS Queue cycle: M/G/1/K/K and D/D/c/K/K
+            if ~isempty(SolverMVA.finiteSourceVariant(sn, method))
+                return
+            end
             isSingleStation = sn.nclosedjobs == 0 && length(sn.nodetype)==3;
             if isSingleStation && all(sort(sn.nodetype)' == sort([NodeType.Source,NodeType.Cache,NodeType.Sink]))
                 return
@@ -1164,11 +1510,13 @@ classdef SolverMVA < NetworkSolver
                 scvs = sn.scv(queue_ist, :);
                 poissonArrivals = all(abs(scva - 1) < 1e-6 | ~isfinite(scva));
                 expService = all(abs(scvs - 1) < 1e-6 | ~isfinite(scvs));
-                sizeBased = [SchedStrategy.SRPT, SchedStrategy.PSJF, SchedStrategy.FB, SchedStrategy.LRPT, SchedStrategy.SETF];
+                sizeBased = [SchedStrategy.SRPT, SchedStrategy.PSJF, SchedStrategy.FB, SchedStrategy.LRPT, ...
+                    SchedStrategy.SETF, SchedStrategy.SJF];
                 if sn.nclasses == 1 || any(qsched == sizeBased) || qsched == SchedStrategy.POLLING
                     return
                 end
-                if qsched == SchedStrategy.HOL && sn.nservers(queue_ist) == 1 && poissonArrivals
+                % HOL M/G/1, preemptive-resume M/G/1 and HOL M/M/c (common rate)
+                if ~isempty(SolverMVA.qsysPrioVariant(sn))
                     return
                 end
                 if qsched == SchedStrategy.DPS && sn.nclasses <= 3 && sn.nservers(queue_ist) == 1 ...
@@ -1211,7 +1559,7 @@ classdef SolverMVA < NetworkSolver
             end
             % MVABLO honours BAS buffers on its own scope, which supportsMvablo
             % has already enforced with its own refusal.
-            if strcmp(method, 'mvablo')
+            if any(strcmp(method, {'mvablo','debemva'}))
                 return
             end
             % Single-station M/M/1/K with tail drop is handled by the
@@ -1220,6 +1568,12 @@ classdef SolverMVA < NetworkSolver
             % approximation in general, so method='exact' is NOT exempted (it
             % must reject); every other method is.
             if ~strcmp(method, 'exact') && sn_is_mm1k_loss(model.getStruct())
+                return
+            end
+            % The isolated order-independent loss queue is solved EXACTLY
+            % (qsys_oi_loss through solver_mva_oi_analyzer) under 'default' and
+            % 'exact', the two names the OI route answers.
+            if any(strcmp(method, {'default','exact'})) && sn_is_oi_loss(model.getStruct())
                 return
             end
             [bool, reason] = NetworkSolver.checkBindingCapacity(model, 'SolverMVA');
@@ -1232,7 +1586,7 @@ classdef SolverMVA < NetworkSolver
             featSupported.setTrue({'Sink','Source',...
                 'ClassSwitch','Delay','DelayStation','Queue',...
                 'APH','Coxian','Erlang','Exp','HyperExp','BMAP',...
-                'Pareto','Weibull','Lognormal','Uniform','Det', ...
+                'Pareto','Weibull','LogLogistic','MassAtOrigin','Lognormal','Uniform','Det', ...
                 'StatelessClassSwitcher','InfiniteServer','SharedServer','Buffer','Dispatcher',...
                 'CacheClassSwitcher','Cache', ...
                 'CacheRetrieval', ...
@@ -1240,6 +1594,9 @@ classdef SolverMVA < NetworkSolver
                 'SchedStrategy_INF','SchedStrategy_PS','SchedStrategy_FCFSPRPRIO',...
                 'SchedStrategy_DPS','SchedStrategy_FCFS','SchedStrategy_SIRO','SchedStrategy_HOL',...
                 'SchedStrategy_LCFS','SchedStrategy_LCFSPR','SchedStrategy_POLLING',...
+                ...% polling tables: exact for exhaustive/gated (polling_qsys_table);
+                ...% PollingOrder and PollingTimer are not declared, so refused
+                'PollingTable',...
                 ...% size-based M/G/1 disciplines, served by solver_mva_qsys_sizebased_analyzer
                 ...% (Wierman and Harchol-Balter, SIGMETRICS 2003). Listed only now that the
                 ...% analyzer runs: it read sn.visits by STATION index where sn.visits is

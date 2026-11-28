@@ -105,6 +105,26 @@ def _node_name(nodetype):
     return getattr(nodetype, 'name', None)
 
 
+def _mna_closed_lambda_ub(V, S, rates, nservers, N, K, M):
+    """Upper end of the per-class throughput bisection (bottleneck bound).
+
+    lambda_ub[k] = min over finite-server i with V_ik > 0 of c_i mu_ik / V_ik.
+    With unit visits this is the former min(rates); it differs only where a
+    class visits a station more than once per cycle, which the former ignored.
+    """
+    ub = np.zeros(K)
+    for k in range(K):
+        best = np.inf
+        for i in range(M):
+            v = V[i, k]
+            if not (v > 0) or not np.isfinite(rates[i, k]) or not (rates[i, k] > 0):
+                continue
+            if np.isfinite(nservers[i]):
+                best = min(best, nservers[i] * rates[i, k] / v)
+        ub[k] = best if np.isfinite(best) else 0.0
+    return ub
+
+
 def solver_mna_closed(sn, options=None) -> MAMResult:
     """QNA traffic equations closed by a bisection on the per-class throughput."""
     from ....api.da import da_fpi
@@ -169,16 +189,15 @@ def solver_mna_closed(sn, options=None) -> MAMResult:
                 D0[(ist, k)] = D0k
 
     QNc = N.copy()
-    # the bracket: a class cannot be served faster than the slowest rate it
-    # meets at a station that has finitely many servers
+    # the bracket: lambda is the throughput at the reference station, so the
+    # class saturates a finite-server station i at nservers_i*rate_i/V_i.
+    # The bare min(rates) used before ignored the visits: a class visiting a
+    # station 3.3 times per cycle started the bisection at U = 3.3 there, the
+    # PS geometric term U - U^(N+1) went NEGATIVE, the bisection read that as
+    # "too few jobs" and never left the infeasible bound.
     lambda_lb = np.zeros(K)
-    lambda_ub = np.zeros(K)
-    finite = np.where(np.isfinite(nservers))[0]
-    for k in range(K):
-        if finite.size:
-            col = rates[finite, k]
-            col = col[np.isfinite(col)]
-            lambda_ub[k] = np.min(col) if col.size else 0.0
+    lambda_ub = _mna_closed_lambda_ub(V, S, rates, nservers, N, K, M)
+    lambda_ub0 = lambda_ub.copy()
 
     lam = np.zeros(max(K, C))
     QN = np.zeros(K)
@@ -252,7 +271,8 @@ def solver_mna_closed(sn, options=None) -> MAMResult:
                     for k in np.asarray(inchain[c], dtype=int).ravel():
                         T[ist, k] = a1[ist, k]
                         U[ist, k] = S[ist, k] * T[ist, k]
-                        Q[ist, k] = T[ist, k] * S[ist, k] * V[ist, k]
+                        # T is already the visit-weighted station throughput
+                        Q[ist, k] = T[ist, k] * S[ist, k]
                         R[ist, k] = Q[ist, k] / T[ist, k] if T[ist, k] > 0 else 0.0
             elif schedI == 'PS':
                 for c in range(C):
@@ -263,8 +283,15 @@ def solver_mna_closed(sn, options=None) -> MAMResult:
                     Uden = min(1 - GlobalConstants.FineTol, np.sum(U[ist, :]))
                     Nc = np.sum(N[classes_c])
                     for k in classes_c:
-                        # geometric-bound approximation truncated at the chain population
-                        Q[ist, k] = (U[ist, k] - U[ist, k] ** (Nc + 1)) / (1 - Uden)
+                        # geometric approximation truncated at the chain
+                        # population: the station's total queue
+                        # Uden (1 - Uden^Nc)/(1 - Uden) split in proportion to
+                        # U_k. It equals (U - U^(Nc+1))/(1 - U) for one class.
+                        # The former per-class numerator U_k - U_k^(Nc+1) is
+                        # zero at U_k = 1, negative above it and, with several
+                        # classes, not monotone in U_k, so the throughput
+                        # bisection stalled at saturation or never converged
+                        Q[ist, k] = U[ist, k] * (1 - Uden ** Nc) / (1 - Uden)
                         R[ist, k] = Q[ist, k] / T[ist, k] if T[ist, k] > 0 else 0.0
             elif schedI == 'FCFS':
                 mu_ist = rates[ist, :K].copy()
@@ -315,6 +342,18 @@ def solver_mna_closed(sn, options=None) -> MAMResult:
                     lambda_lb[k] = lam[k]
                 else:
                     lambda_ub[k] = lam[k]
+                # the classes share stations, so a bracket end set while the
+                # other classes' throughputs were still far off can go stale:
+                # once the bracket has collapsed with the population target
+                # still missed, reopen the side that was crossed, else the
+                # class freezes at the stale end and the run ends at max_iter
+                # with QN != N
+                if lambda_ub[k] - lambda_lb[k] <= GlobalConstants.FineTol * lambda_ub0[k] \
+                        and abs(QN[k] - QNc[k]) > tol:
+                    if QN[k] < QNc[k]:
+                        lambda_ub[k] = lambda_ub0[k]
+                    else:
+                        lambda_lb[k] = 0.0
                 lam[k] = (lambda_ub[k] + lambda_lb[k]) / 2
         else:
             lam[:K] = lambda_ub

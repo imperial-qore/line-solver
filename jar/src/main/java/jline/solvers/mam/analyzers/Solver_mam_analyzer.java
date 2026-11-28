@@ -34,6 +34,7 @@ import jline.solvers.mam.handlers.Solver_mam_bgchain;
 import jline.solvers.mam.handlers.Solver_mam_ldqbd;
 import jline.solvers.mam.handlers.Solver_mam_retrial;
 import jline.solvers.mam.handlers.Solver_mam_sync;
+import jline.solvers.mam.handlers.Solver_mam_censor;
 import jline.solvers.mam.handlers.Solver_mna_closed;
 import jline.solvers.mam.handlers.Solver_mna_open;
 
@@ -261,6 +262,13 @@ public final class Solver_mam_analyzer {
             }
         }
 
+        // LCFS-PR: the background chain serves every non-PS queue in arrival order
+        for (int i = 0; i < sn.nstations; i++) {
+            if (sn.sched.get(sn.stations.get(i)) == SchedStrategy.LCFSPR) {
+                return false;
+            }
+        }
+
         if (SnHasForkJoin.snHasForkJoin(sn)) {
             return false;
         }
@@ -376,7 +384,9 @@ public final class Solver_mam_analyzer {
         if (given != null) {
             return given.booleanValue();
         }
-        return !"bgchain".equalsIgnoreCase(options.method);
+        // 'censor' solves SolverCTMC's chain of the network, which expands a Det
+        // into phases there too, so it is fitted rather than preserved as well
+        return !"bgchain".equalsIgnoreCase(options.method) && !"censor".equalsIgnoreCase(options.method);
     }
 
     public static MAMResult solver_mam_analyzer(NetworkStruct snInput, SolverOptions options) {
@@ -413,7 +423,11 @@ public final class Solver_mam_analyzer {
         // see _kb/06-solver-catalog.md for rationale; the sync methods name a model of their own,
         // the synchronized M/G/c/K, so they are not short-circuited by the exact M/M/c/K
         boolean isSync = "sync.faster".equals(options.method) || "sync.slower".equals(options.method);
-        MAMResult exactMmck = isSync ? null : Solver_mam_mmck_exact.solver_mam_mmck_exact(snInput);
+        // 'censor' answers on SolverCTMC's truncated chain, as MATLAB does, so the
+        // closed-form M/M/c/K (whose Source throughput is the offered rate) does not
+        // stand in for it either
+        boolean isCensor = "censor".equals(options.method);
+        MAMResult exactMmck = (isSync || isCensor) ? null : Solver_mam_mmck_exact.solver_mam_mmck_exact(snInput);
         if (exactMmck != null) {
             exactMmck.runtime = (System.nanoTime() - start) / 1e9;
             return exactMmck;
@@ -466,6 +480,12 @@ public final class Solver_mam_analyzer {
             }
             InputOutput.line_debug(options.verbose, "Using " + options.method + " method, calling solver_mam_sync");
             result = Solver_mam_sync.solver_mam_sync(snInput, options);
+        } else if (isCensor) {
+            // The network CTMC read as connected level-dependent QBDs and solved by
+            // successive censoring (Baer et al. 2022, LdqbdCensor); the chain and the
+            // metric extraction are SolverCTMC's, see Solver_mam_censor.
+            InputOutput.line_debug(options.verbose, "Using censor method, calling solver_mam_censor");
+            result = Solver_mam_censor.solver_mam_censor(sn, options);
         } else if ("dec.source.mmap".equals(options.method)) {
             InputOutput.line_debug(options.verbose, "Using dec.source.mmap method, calling solver_mam_basic_mmap");
             result = Solver_mam_basic_mmap.solver_mam_basic_mmap(sn, options);
@@ -599,10 +619,14 @@ public final class Solver_mam_analyzer {
             throw new LineUnsupportedException(ErrorId.unsupported("Method"), "Unknown method");
         }
 
-        for (int i = 0; i < sn.nstations; i++) {
-            if (sn.sched.get(sn.stations.get(i)) == SchedStrategy.EXT) {
-                for (int j = 0; j < result.TN.getNumCols(); j++) {
-                    result.TN.set(i, j, sn.rates.get(i, j));
+        // The censor method answers on SolverCTMC's truncated chain, whose Source
+        // throughput is the admitted rate; the nominal rate would not balance it.
+        if (!isCensor) {
+            for (int i = 0; i < sn.nstations; i++) {
+                if (sn.sched.get(sn.stations.get(i)) == SchedStrategy.EXT) {
+                    for (int j = 0; j < result.TN.getNumCols(); j++) {
+                        result.TN.set(i, j, sn.rates.get(i, j));
+                    }
                 }
             }
         }

@@ -84,9 +84,14 @@ B1 = kron(RAPa{1},eye(ns));
 % Theorem 7 of Bean and Nielsen (2010), in qbd_rap.m: G from the quadratic
 % matrix equation, U = L + F*G, R = F*inv(-U), and pi0 from the boundary
 % equation pi0*(B1 + R*B) = 0 normalised by pi0*inv(I-R)*e = 1.
-[~,~,R,G,~,eta,~,pi0] = qbd_rap(F, L, B, F, B1, 0);
+% QN is the exact matrix-geometric mean pi0*R*(I-R)^-2*e returned by
+% qbd_rap. It must not be read off the truncated pqueue below: at a
+% spectral radius near 1 the first 100 levels can hold well under 99% of
+% the mass, and the dropped tail biased QN low (e.g. 11.58 against 16.16).
+[~,QN,R,G,~,eta,~,pi0] = qbd_rap(F, L, B, F, B1, 0);
 
-% see _kb/03-api-layer.md (QBD boundary conventions) for rationale
+% pqueue is the level distribution truncated at maxNumComp levels or at
+% mass 1-1e-10; see _kb/03-api-layer.md (QBD boundary conventions)
 maxNumComp = 100;
 pqueue = pi0;
 sumpi = sum(pi0);
@@ -96,10 +101,6 @@ while sumpi < 1-1e-10 && numit < 1+maxNumComp
     numit = numit+1;
     sumpi = sumpi + sum(pqueue(numit,:));
 end
-
-numLevels = size(pqueue,1);
-levelProb = sum(pqueue,2);
-QN = (0:(numLevels-1))*levelProb;
 
 if na == 1 && ns == 1
     UN = 1 - pqueue(1);

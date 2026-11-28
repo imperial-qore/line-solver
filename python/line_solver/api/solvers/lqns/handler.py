@@ -310,7 +310,7 @@ def solver_lqns(
             "Alternatively, point LINE at a host that already runs LQNS:\n"
             "     options = SolverOptions()\n"
             "     options.config.remote = True\n"
-            "     options.config.remote_url = 'http://localhost:8080'\n"
+            "     options.config.remote_url = 'http://localhost:29202'\n"
             "     solver = SolverLQNS(model, options)"
         , error_id='LINE:external:LQNS')
 
@@ -339,25 +339,27 @@ def solver_lqns(
     if options.verbose:
         print(f"LQNS command: {cmd}")
 
-    # Execute command. Wall-clock budget: options.timeout (seconds) when finite,
-    # else the 300s safety cap to avoid an unbounded hang.
-    import math as _math
-    _tmo = float(getattr(options, 'timeout', float('inf')))
-    _sub_timeout = _tmo if _math.isfinite(_tmo) and _tmo > 0 else 300
+    # Execute command, bounded by options.timeout: the remaining armed budget
+    # plus a grace, and no bound without a budget (the former fixed 300 s cut
+    # off long lqsim runs with a misleading external error). lqns has no
+    # cooperative stop, so a killed run has no result to return.
+    from line_solver import _timeutil
     try:
-        result = subprocess.run(
-            cmd.split(),
-            capture_output=True,
-            timeout=_sub_timeout
-        )
+        with _timeutil.arm(_timeutil.budget_of(options)):
+            result = subprocess.run(
+                cmd.split(),
+                capture_output=True,
+                timeout=_timeutil.kill_bound()
+            )
 
         if result.returncode != 0:
             stderr = result.stderr.decode('utf-8', errors='ignore')
             if stderr:
                 raise LineExternalError(f"LQNS failed: {stderr}", error_id='LINE:external:LQNS')
     except subprocess.TimeoutExpired:
-        raise LineExternalError(
-            "LQNS exceeded the wall-clock time budget (timeout=%gs) and was terminated." % _sub_timeout, error_id='LINE:external:LQNS')
+        _timeutil.raise_timeout(
+            "The LQNS binary overran the wall-clock time budget (options.timeout) "
+            "and was killed; it wrote no results.")
 
     # Parse results
     result_path = lqnx_path.replace('.lqnx', '.lqxo')

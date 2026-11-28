@@ -25,6 +25,7 @@ if nargin < 4
 end
 
 sn = self.getStruct;
+solver_mam_ispn_refuse(sn, 'getProbMarg');
 if isa(ist, 'Node') % accept a station object, as getProbMarg of MVA and NC do
     ist = sn.nodeToStation(ist.index);
 end

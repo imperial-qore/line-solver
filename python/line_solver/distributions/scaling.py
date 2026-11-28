@@ -91,11 +91,40 @@ def dist_scale_rate(distrib, factor):
     elif name == 'Lognormal':
         # X/factor is lognormal with mu - log(factor) and the same sigma.
         return Lognormal(distrib.mu - np.log(factor), distrib.sigma)
+    elif name == 'LogLogistic':
+        # LogLogistic(shape, scale): the shape is dimensionless.
+        from .continuous import LogLogistic
+        return LogLogistic(distrib.shape, distrib.scale / factor)
+    elif name == 'MassAtOrigin':
+        # The atom at zero is unchanged by a time rescaling; only the inner law scales.
+        from .continuous import MassAtOrigin
+        return MassAtOrigin(dist_scale_rate(distrib.getInner(), factor), distrib.getP0())
+    elif name == 'Defective':
+        # The mass at infinity is unchanged by a time rescaling.
+        from .continuous import Defective
+        return Defective(dist_scale_rate(distrib.getInner(), factor), distrib.getPInf())
     elif name == 'NHPP':
         # see _kb/03-api-layer.md (dist_scale_rate) for rationale
         from .continuous import NHPP
         return NHPP(distrib.getBreakpoints() / factor,
                     distrib.getRates() * factor, distrib.isCyclic())
+    elif name == 'NNPP':
+        # X/factor: lambda'(t) = factor*lambda(factor*t) on [0, S/factor]. The
+        # dispersion ratio is a count ratio, so it is unchanged, as are Q and
+        # the cyclic flag. EPTMP: alpha_i -> alpha_i*factor^i, alpha_0 gains
+        # log(factor), omega_k -> omega_k*factor.
+        from .continuous import NNPP
+        rp = distrib.get_rate_params()
+        if distrib.get_kind() == 'eptmp':
+            alpha = [a * factor ** i for i, a in enumerate(rp['alpha'])]
+            alpha[0] += float(np.log(factor))
+            return NNPP.eptmp(alpha, rp['gamma'], [w * factor for w in rp['omega']],
+                              rp['phi'], distrib.get_horizon() / factor,
+                              distrib.get_dispersion(), distrib.is_cyclic(), distrib.get_Q())
+        return NNPP.piecewise_linear([t / factor for t in rp['times']],
+                                     [r * factor for r in rp['rates']],
+                                     distrib.get_dispersion(), distrib.is_cyclic(),
+                                     distrib.get_Q())
     elif name == 'MAPt':
         # Speeding a MAP_t by `factor` compresses the schedule and scales both
         # matrices, exactly as for NHPP; the phase structure is unchanged.
@@ -126,7 +155,8 @@ def dist_scale_rate(distrib, factor):
         raise ValueError(
             "Rate scaling is not defined for a %s process. Supported: Exp, "
             "Erlang, HyperExp, Coxian, Cox2, APH, PH, MAP, MMPP2, Det, "
-            "Uniform, Gamma, Pareto, Weibull, Lognormal, NHPP, MAPt, PHt, "
+            "Uniform, Gamma, Pareto, Weibull, Lognormal, LogLogistic, "
+            "MassAtOrigin, Defective, NHPP, NNPP, MAPt, PHt, "
             "Replayer, "
             "Immediate." % name)
 

@@ -171,7 +171,7 @@ switch sn.nodetype(ind)
                     kstate = State.cartesian(kstate,init);
                 end
                 space = [repmat(mi_buf,size(kstate,1),1), kstate];
-            case {SchedStrategy.FCFSPR, SchedStrategy.FCFSPI, SchedStrategy.FCFSPRPRIO, SchedStrategy.FCFSPIPRIO, SchedStrategy.LCFSPR, SchedStrategy.LCFSPI, SchedStrategy.LCFSPRPRIO, SchedStrategy.LCFSPIPRIO, SchedStrategy.EDF}
+            case {SchedStrategy.FCFSPR, SchedStrategy.FCFSPI, SchedStrategy.FCFSPRPRIO, SchedStrategy.FCFSPIPRIO, SchedStrategy.LCFSPR, SchedStrategy.LCFSPI, SchedStrategy.LCFSPRPRIO, SchedStrategy.LCFSPIPRIO, SchedStrategy.EDF, SchedStrategy.RR}
                 %% TODO
                 if sum(n) == 0
                     % Preempt-resume buffer is (class,phase) pairs, must be even-width -- see _kb/04-networkstruct.md
@@ -218,7 +218,16 @@ switch sn.nodetype(ind)
                 % PAS/OI: local state is the ordered class-index list; "started" counts s are immaterial -- see _kb/04-networkstruct.md
                 W = sn.cap(ist);
                 if isinf(W)
-                    line_error(mfilename,'PAS stations require finite capacity for state-space generation.');
+                    % An uncapped OI station has no fixed-width ordered list, so it
+                    % has no state space; an EMPTY one still has a state, the empty
+                    % list, which is all the analytical routes (open OI networks,
+                    % SOLVER_OI_OPEN_ANALYZER) need from the default initial state.
+                    % Any state-space solver that tries to fill it is refused here or
+                    % in AFTEREVENTSTATIONPAS.
+                    if sum(n) > 0
+                        line_error(mfilename,'PAS stations require finite capacity for state-space generation.');
+                    end
+                    W = 1;    % the empty list, one zero-padded slot (a 1x0 row would read as no state)
                 end
                 if sum(n) == 0
                     space = zeros(1, W);
@@ -258,7 +267,8 @@ switch sn.nodetype(ind)
         % destination-declared BAS. Mirrors State.fromMarginal. See BUG-83.
         if ~isempty(sn.isbasblocking) && numel(sn.isbasblocking) >= ind ...
                 && sn.isbasblocking(ind) == 1 && ~isempty(space)
-            space = State.cartesian(space, 0);
+            % one zero counter per target code (BUG-110)
+            space = State.cartesian(space, zeros(1, sn.nvars(ind, 2*sn.nclasses+1)));
         end
     case NodeType.Cache
         switch sn.sched(ist)

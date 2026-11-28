@@ -66,6 +66,13 @@ public class AUTOptions extends SolverOptions {
         this.stiff = options.stiff;
         this.config = options.config;
         this.odesolvers = options.odesolvers;
+        // the wall-clock budget and the fields the base copy() carries
+        this.timeout = options.timeout;
+        this.ctmc_max_states = options.ctmc_max_states;
+        this.confint = options.confint;
+        this.events = options.events;
+        this.tranpoints = options.tranpoints;
+        this.timestep = options.timestep;
     }
 
     public SolverOptions copy() {
@@ -93,6 +100,12 @@ public class AUTOptions extends SolverOptions {
         copy.stiff = baseClone.stiff;
         copy.config = baseClone.config;
         copy.odesolvers = baseClone.odesolvers;
+        copy.timeout = baseClone.timeout;
+        copy.ctmc_max_states = baseClone.ctmc_max_states;
+        copy.confint = baseClone.confint;
+        copy.events = baseClone.events;
+        copy.tranpoints = baseClone.tranpoints;
+        copy.timestep = baseClone.timestep;
 
         // Copy AUTO-specific options
         copy.selectionMethod = this.selectionMethod;

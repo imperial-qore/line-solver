@@ -255,6 +255,10 @@ def jmt_polling_refusal(sn):
                         'rate on a stable station. Use SolverMVA, SolverLDES or SolverSSA; JMT '
                         'simulates GATED polling correctly.'
                         % ('EXHAUSTIVE' if int(pv) == int(PollingType.EXHAUSTIVE.value) else 'K-LIMITED'))
+            if pv is not None and int(pv) in (int(PollingType.DECREMENTING.value), int(PollingType.GLIMITED.value)):
+                return ('SolverJMT does not support %s polling: JMT has no polling server for this '
+                        'discipline. Use SolverLDES, SolverSSA or SolverCTMC.'
+                        % ('DECREMENTING' if int(pv) == int(PollingType.DECREMENTING.value) else 'G-LIMITED'))
     return ''
 
 
@@ -421,6 +425,15 @@ def jmt_structural_refusal_id(sn, reason):
             if why and why in reason:
                 return 'LINE:unsupported:Cache'
     return 'LINE:unsupported:Structure'
+
+
+def _jmt150_refusal_for(sn, method, options=None):
+    """jmt150_refusal against the JMT.jar a local run would use: ('', '') for a
+    release before 1.5.0, an unknown one, a missing jar or a REST backend."""
+    from ....api.solvers.jmt.handler import jmt150_refusal, jmt_version, jmt_find_path
+    if options is not None and getattr(options, 'rest_url', None):
+        return '', ''
+    return jmt150_refusal(sn, method, jmt_version(jmt_find_path()))
 
 
 class SolverJMT(NetworkSolver):
@@ -660,6 +673,11 @@ class SolverJMT(NetworkSolver):
         structural = jmt_method_refusal(self._sn, self.options.method, self.options)
         if structural:
             raise LineUnsupportedError(structural, error_id=jmt_structural_refusal_id(self._sn, structural))
+        # JMT >= 1.5.0 takes its own code path; empty for an earlier release.
+        why150, id150 = _jmt150_refusal_for(self._sn, self.options.method, self.options)
+        if why150:
+            raise LineUnsupportedError("This model contains features not supported by the solver. " + why150,
+                                       error_id=id150)
 
         method = self.options.method
         if method == 'default' and np.isfinite(float(self.options.max_simulated_time)):
@@ -847,10 +865,16 @@ class SolverJMT(NetworkSolver):
                                        np.nan)
             df = append_ci_columns(df, station_names, list(classnames), ci)
 
-        if not getattr(self, '_table_silent', False):
-            print(df.to_string(index=False))
+        # IndexedTable, as every other solver returns: a bare DataFrame printed
+        # by a caller wraps its last columns onto a second block, which the
+        # parity reader takes for a table without Tput (init_state_ps).
+        from line_solver.indexed_table import IndexedTable
+        result = IndexedTable(df, copy=False)
 
-        return df
+        if not getattr(self, '_table_silent', False):
+            print(result)
+
+        return result
 
     def getAvgQLen(self) -> np.ndarray:
         """Get average queue lengths (M x K matrix)."""
@@ -1399,6 +1423,9 @@ class SolverJMT(NetworkSolver):
             structural = jmt_method_refusal(model.getStruct(), method, self.options)
             if structural:
                 return False, structural
+            why150, _ = _jmt150_refusal_for(model.getStruct(), method, self.options)
+            if why150:
+                return False, why150
         lld = model.getStruct().lldscaling if isinstance(model, Network) else None
         if lld is not None:
             lld = np.atleast_2d(np.asarray(lld, dtype=float))
@@ -1424,6 +1451,9 @@ class SolverJMT(NetworkSolver):
         """A cache refusal keeps the id the JSIM writer throws for it; else the base rule."""
         if jmt_structural_refusal_id(self._sn, reason) == 'LINE:unsupported:Cache':
             return 'LINE:unsupported:Cache'
+        why150, id150 = _jmt150_refusal_for(self._sn, method, self.options)
+        if why150 and reason == why150:
+            return id150
         return super().unsupported_refusal_id(method, reason)
 
     @staticmethod
@@ -1441,7 +1471,8 @@ class SolverJMT(NetworkSolver):
         # The structural rules the analyzer refuses for the default (JSIM) method, so a
         # model this answers True for is one JMT will run (MATLAB SolverJMT.supports).
         if isinstance(model, Network):
-            return not jmt_method_refusal(model.getStruct(), 'default', SolverJMT.defaultOptions())
+            return (not jmt_method_refusal(model.getStruct(), 'default', SolverJMT.defaultOptions())
+                    and not _jmt150_refusal_for(model.getStruct(), 'default')[0])
         return True
 
     @staticmethod
@@ -1602,6 +1633,9 @@ class SolverJMT(NetworkSolver):
             max_rel_err=self.options.max_rel_err,
             max_events=self.maxEvents,
         )
+        # the writer emits the JMT >= 1.5.0 forms only for such a jar
+        from ....api.solvers.jmt.handler import jmt_version, jmt_find_path
+        handler_options.jmt_version = jmt_version(jmt_find_path())
         _write_jsim_file(sn, outputFileName, handler_options, model=self.model)
         return outputFileName
 

@@ -2,9 +2,13 @@ function tranSysState = sampleSys(self, numEvents, markActivePassive)
 % TRANSYSSTATE = SAMPLESYS(NUMSAMPLES)
 
 
+lal_ssa_refuse_path(self);
 options = self.getOptions;
 if strcmp(options.method,'mlmc')
-    error('LINE:MLMC:Getter','SSA MLMC estimates rewards; use getTranReward.');
+    error('LINE:unsupported:Analysis','SSA MLMC estimates rewards; use getTranReward.');
+end
+if strcmp(options.method,'tstep')
+    line_error('LINE:unsupported:Method', mfilename, 'SSA ''tstep'' returns steady-state averages only; it records no sample path.');
 end
 
 if GlobalConstants.DummyMode
@@ -28,38 +32,15 @@ end
 if ~served
 switch options.method
     case {'default','serial'}
-        options.method = 'serial'; % nrm does not support tran*
-        if ~isfield(options.config, 'warmupfrac') || isempty(options.config.warmupfrac)
-            options.config.warmupfrac = 0; % a sample path keeps its initial transient (ssa_warmupfrac)
-        end
-        [tranSystemState, tranSync] = self.trajectory(options);
-
+        % the sample* contract (_kb/07): numEvents rows for every node, the
+        % whole run's events, PHASE/DROP filled (ssa_sample_path)
+        [t, blocks, ev] = ssa_sample_path(self, options, numEvents);
         tranSysState = struct();
         tranSysState.handle = self.model.getStatefulNodes';
-        tranSysState.t = tranSystemState{1};
-        tranSysState.state = {tranSystemState{2:end}};
-        tranSysState.event = tranSync;
-        event = tranSysState.event;
-        
-        for i=1:size(tranSysState.state,2)
-            if size(tranSysState.state{i},1) > numEvents
-                tranSysState.t = tranSystemState(1:numEvents);
-                tranSysState.state = tranSysState.state{i}(1:numEvents,:);
-            end
-        end
-        sn = self.getStruct;
-        tranSysState.event = {};
-        for e = 1:length(event)
-            for a=1:length(sn.sync{event(e)}.active)
-                tranSysState.event{end+1} = sn.sync{event(e)}.active{a};
-                tranSysState.event{end}.t = tranSysState.t(e);
-            end
-            for p=1:length(sn.sync{event(e)}.passive)
-                tranSysState.event{end+1} = sn.sync{event(e)}.passive{p};
-                tranSysState.event{end}.t = tranSysState.t(e);
-            end
-        end
-        tranSysState.isaggregate = false;                
+        tranSysState.t = t;
+        tranSysState.state = blocks;
+        tranSysState.event = ev;
+        tranSysState.isaggregate = false;
     otherwise
         line_error('LINE:unsupported:Analysis', mfilename,'sampleSys is not available in SolverSSA with the chosen method.');
 end

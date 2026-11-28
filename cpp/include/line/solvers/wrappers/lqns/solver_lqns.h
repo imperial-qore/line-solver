@@ -64,11 +64,14 @@
 #include <unistd.h>
 
 #include "json.hpp"
+#include "line/io/line_ports.h"
 #include "line/lang/lqn/lqn_reader.h"
 #include "line/lang/lqn/lqn_writer.h"
 #include "line/solvers/wrappers/lqns/lqns_probe.h"
 #include "line/util/error.h"
 #include "line/util/http.h"
+#include "line/util/line_timeout.h"
+#include "line/util/matrix.h"
 #include "line/util/subprocess.h"
 #include "line/util/tempdir.h"
 #include "line/util/xml.h"
@@ -98,7 +101,9 @@ struct LqnsOptions {
     int timeout_seconds = 0;
     /** Solve on a host running lqns-rest instead of on this machine. */
     bool remote = false;
-    std::string remote_url = "http://localhost:8080";
+    /** lqns-rest at its allocated host port (line/io/line_ports.h); a verified
+     *  lqns-rest on the legacy 8080 is used when nothing answers there. */
+    std::string remote_url = ports::lqns_default_url();
 };
 
 /**
@@ -434,6 +439,19 @@ public:
         return s;
     }
 
+    /**
+     * `getAvgTard()`, inherited by the reference from NetworkSolver: mean class
+     * tardiness against the JobClass deadlines, as {Tard, SysTard}. The method
+     * solves first when no result is held, as `getAvgTard.m` calls `getAvg`, and
+     * then returns what the result carries. Neither lqns nor lqsim reports a
+     * tardiness (parseXMLResults.m fills no `Avg.Tard` or `Avg.SysTard`), so
+     * both matrices are empty, exactly as the reference returns `[]` for them.
+     */
+    std::vector<Matrix<T>> get_avg_tard() {
+        run_analyzer_once();
+        return {Matrix<T>(), Matrix<T>()};
+    }
+
 private:
     void run_analyzer_once() {
         if (!solved_) run_analyzer();
@@ -504,7 +522,9 @@ private:
             std::fprintf(stderr, "SolverLQNS command: %s\n", cmd.c_str());
         }
         line::util::LineConsole::step("running the lqns binary as a subprocess");
-        const util::ProcResult r = util::capture(argv, opt_.timeout_seconds, true);
+        const util::ProcResult r =
+            util::capture(argv, util::timeout_kill_bound(opt_.timeout_seconds), true);
+        if (r.timedOut) util::timeout_raise_if_killed_on_budget("SolverLQNS: " + argv[0]);
         if (r.timedOut)
             throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: " + argv[0] + " did not finish within " +
                         std::to_string(opt_.timeout_seconds) + "s and was killed");
@@ -538,7 +558,9 @@ private:
             content.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         }
         const bool sim = is_stochastic_method(opt_.method);
-        std::string base = opt_.remote_url;
+        // The default URL resolves to the allocated host port, or to a verified
+        // lqns-rest on the legacy 8080; an explicit URL is kept as given.
+        std::string base = ports::resolve_lqns_url(opt_.remote_url);
         while (!base.empty() && base[base.size() - 1] == '/') base.erase(base.size() - 1);
         const std::string url = base + (sim ? "/api/v1/solve/lqsim" : "/api/v1/solve/lqns");
 
@@ -561,9 +583,17 @@ private:
                 req["options"]["pragmas"]["mva"] = "exact";
         }
 
-        const int timeout_ms =
-            (opt_.timeout_seconds > 0 ? opt_.timeout_seconds : 300) * 1000;
-        const http::Response resp = http::post_json(url, req.dump(), timeout_ms);
+        // Read timeout: the explicit bound, else the armed budget plus grace,
+        // else none (an unbudgeted remote solve waits as a local one does).
+        const int timeout_s = util::timeout_kill_bound(opt_.timeout_seconds);
+        const int timeout_ms = timeout_s > 0 && timeout_s < 2000000 ? timeout_s * 1000 : 0;
+        http::Response resp;
+        try {
+            resp = http::post_json(url, req.dump(), timeout_ms);
+        } catch (const http::HttpError&) {
+            util::timeout_raise_if_killed_on_budget("SolverLQNS: remote LQNS at " + url);
+            throw;
+        }
         if (resp.status < 200 || resp.status >= 300)
             throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: remote LQNS at " + url + " returned HTTP " +
                         std::to_string(resp.status) + ": " + resp.body);

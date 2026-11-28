@@ -20,6 +20,9 @@ from ...api.pfqn.bound_hierarchies import (
     pfqn_pbh, pfqn_cbh, pfqn_bjbk, pfqn_ssd, pfqn_mcub,
     pfqn_sib, pfqn_ldbcmp, pfqn_scb, pfqn_looping,
 )
+from ...api.pfqn.throughput_bounds import (
+    pfqn_kriz_bounds, pfqn_ibjb_bounds, pfqn_ldsy_bounds,
+)
 
 
 def _inf_mask(s):
@@ -381,6 +384,169 @@ def _asym_bounds(s, method):
     raise LineUnsupportedValueError("Unknown asymptotic bound '%s'" % method, error_id='LINE:unsupported:Method')
 
 
+BA_OPEN_ASYM = ('aba.upper', 'aba.lower', 'bjb.upper', 'bjb.lower')
+
+
+def _is_single_class_open(sn):
+    """Whether SN is a single-class, fully open network."""
+    return int(sn.nclasses) == 1 and bool(np.all(np.isinf(np.asarray(sn.njobs, dtype=float))))
+
+
+def _open_station_split(sn):
+    """(isSource, V, D) of a single-class open network, station-indexed: the
+    Source flags, the visit ratios (0 at the Source) and the queueing-station
+    demands D_k = V_k/mu_k (0 at the Source and at INF stations)."""
+    from ...api.sn.network_struct import NodeType, SchedStrategy
+    M = int(sn.nstations)
+    s2n = np.asarray(sn.stationToNode, dtype=int).ravel()
+    isSource = np.array([sn.nodetype[int(s2n[i])] == NodeType.SOURCE for i in range(M)], dtype=bool)
+    visits_stateful = np.asarray(sn.visits[0], dtype=float)
+    visits_stateful = visits_stateful[:, 0] if visits_stateful.ndim == 2 else visits_stateful.ravel()
+    s2sf = np.asarray(sn.stationToStateful, dtype=int).ravel()
+    V = np.array([visits_stateful[s2sf[i]] for i in range(M)], dtype=float)
+    V[isSource] = 0.0
+    isInf = np.array([sn.sched[i] == SchedStrategy.INF for i in range(M)], dtype=bool) & ~isSource
+    isQ = ~isInf & ~isSource
+    return isSource, isInf, isQ, V
+
+
+def ba_open_aba_bjb(sn, method):
+    """Asymptotic (ABA) and balanced job (BJB) bounds for a single-class OPEN
+    (transaction) workload, Lazowska et al. (1984), Tables 5.1 and 5.2; the
+    balanced bounds are Zahorjan et al. (1982).
+
+    With arrival rate lambda, queueing-station demands D_k = V_k/mu_k, their sum
+    D, their maximum Dmax and the mean Davg = D/K+ over the K+ stations with
+    positive demand:
+
+      throughput   X = lambda, exact, for lambda < 1/Dmax (lambda_sat = 1/Dmax)
+      ABA          R >= D, and no finite pessimistic bound exists
+      BJB          D/(1-lambda*Davg) <= R <= D/(1-lambda*Dmax)
+
+    The BJB pair follows from R = sum_k D_k/(1-lambda*D_k) on a separable
+    single-server network: each term is at most D_k/(1-lambda*Dmax), and
+    x/(1-lambda*x) is convex, so Jensen over the K+ loaded stations gives the
+    balanced lower bound. Delay stations add their demand Z to both sides.
+
+    Per station, T = lambda*V and U = lambda*D are exact on both sides. The
+    per-visit residence time is bracketed by 1/mu <= R_k <= (1/mu)/(1-lambda*Dmax)
+    under BJB (the balanced lower bound holds for the sum, not station by
+    station, so the per-station lower side stays the ABA one), and by
+    1/mu <= R_k <= Inf under ABA. C is the system response time.
+
+    Mirrors matlab/src/solvers/BA/ba_open_aba_bjb.m.
+    """
+    M = int(sn.nstations)
+    Q = np.zeros(M); U = np.zeros(M); R = np.zeros(M); T = np.zeros(M)
+    isSource, isInf, isQ, V = _open_station_split(sn)
+    src = np.where(isSource)[0]
+    if src.size == 0:
+        raise LineUnsupportedValueError(
+            "Method '%s' on an open network needs a Source station." % method,
+            error_id='LINE:unsupported:ClosedClass')
+    src = int(src[0])
+    rates = np.asarray(sn.rates, dtype=float)[:, 0]
+    lam = float(rates[src])
+
+    S = np.zeros(M)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        S[~isSource] = 1.0 / rates[~isSource]
+    S[~np.isfinite(S)] = 0.0
+    Dk = V * S
+
+    Z = float(np.sum(Dk[isInf]))
+    Dq = float(np.sum(Dk[isQ]))
+    Dmax = float(np.max(np.concatenate([Dk[isQ], [0.0]])))
+    Kplus = int(np.sum(Dk[isQ] > 0))
+
+    if lam * Dmax >= 1:
+        raise LineNumericalValueError(
+            "Method '%s': the open workload saturates the bottleneck (lambda*Dmax = %.4g >= 1, "
+            "lambda_sat = 1/Dmax = %.4g), so no finite response-time bound exists."
+            % (method, lam * Dmax, 1.0 / Dmax), error_id='LINE:numerical:Instability')
+
+    T[~isSource] = lam * V[~isSource]
+    T[src] = lam
+    U[isQ] = lam * Dk[isQ]
+    X = lam
+
+    R[isInf] = S[isInf]
+    if method == 'aba.lower':
+        R[isQ] = S[isQ]
+        C = Z + Dq
+    elif method == 'aba.upper':
+        R[isQ] = np.inf
+        C = np.inf
+    elif method == 'bjb.lower':
+        R[isQ] = S[isQ]
+        C = Z + Dq / (1.0 - lam * Dq / Kplus) if Kplus > 0 else Z
+    elif method == 'bjb.upper':
+        R[isQ] = S[isQ] / (1.0 - lam * Dmax)
+        C = Z + Dq / (1.0 - lam * Dmax)
+    else:
+        raise LineUnsupportedValueError("Method '%s' has no open-network form." % method,
+                                        error_id='LINE:unsupported:Method')
+    # a station the class never visits holds nothing, whatever its bound on R
+    with np.errstate(invalid='ignore'):
+        Q = T * R
+    Q[T == 0] = 0.0
+    R[(T == 0) & ~isSource] = 0.0
+    U[isInf] = Q[isInf]
+    return (Q.reshape(-1, 1), U.reshape(-1, 1), R.reshape(-1, 1), T.reshape(-1, 1),
+            np.array([[float(C)]]), np.array([float(X)]))
+
+
+def _ba_open_aba_bjb_refusal(sn, resolved):
+    """The open ABA/BJB bounds read a Source rate and the queueing demands of a
+    single-class open network, so they need exactly that: one Source and
+    stations that are queues or delays, and, for BJB, the Poisson arrivals its
+    product-form derivation assumes. ABA needs no arrival law: R >= D holds for
+    any. Mirrors ba_open_aba_bjb_refusal in matlab/src/solvers/BA/ba_method_refusal.m."""
+    from ...api.sn.network_struct import NodeType
+    from ...constants import ProcessType
+    allowed = (NodeType.SOURCE, NodeType.SINK, NodeType.QUEUE, NodeType.DELAY, NodeType.ROUTER)
+    for ind in range(int(sn.nnodes)):
+        nt = sn.nodetype[ind]
+        if nt not in allowed:
+            return ("Method '%s' on an open network supports Source, Sink, Queue, Delay and "
+                    "Router nodes only; node %d is a %s."
+                    % (resolved, ind + 1, getattr(nt, 'name', str(nt))))
+    s2n = np.asarray(sn.stationToNode, dtype=int).ravel()
+    src = [i for i in range(int(sn.nstations)) if sn.nodetype[int(s2n[i])] == NodeType.SOURCE]
+    if len(src) != 1:
+        return "Method '%s' on an open network needs exactly one Source." % resolved
+    if resolved.startswith('bjb') and sn.procid[src[0], 0] != ProcessType.EXP:
+        pid = sn.procid[src[0], 0]
+        return ("Method '%s' on an open network assumes Poisson arrivals (BJB is derived from "
+                "the product-form residence time D_k/(1-lambda*D_k)); the Source emits %s "
+                "interarrivals. 'aba.lower' holds for any arrival process."
+                % (resolved, getattr(pid, 'name', str(pid))))
+    return ''
+
+
+def _ba_open_aba_bjb_degenerate(sn, method):
+    """An open model past saturation has no finite response-time bound, and the
+    open ABA upper side has none at any load (Lazowska et al. 1984, Table 5.1):
+    both run when named and are kept out of the listing. Mirrors
+    ba_open_aba_bjb_degenerate in matlab/src/solvers/BA/ba_method_degenerate.m."""
+    if ba_method_refusal(sn, method):
+        return ''
+    if method == 'aba.upper':
+        return ("Method 'aba.upper' on an open network is vacuous: asymptotic bounds give no "
+                "pessimistic response time for a transaction workload, so every queue length and "
+                "response time it reports is infinite. Use 'bjb.upper'.")
+    isSource, _isInf, isQ, V = _open_station_split(sn)
+    rates = np.asarray(sn.rates, dtype=float)[:, 0]
+    lam = float(rates[np.where(isSource)[0][0]])
+    with np.errstate(divide='ignore', invalid='ignore'):
+        D = V[isQ] / rates[isQ]
+    D[~np.isfinite(D)] = 0.0
+    if D.size > 0 and lam * np.max(D) >= 1:
+        return ("Method '%s' does not apply here: the open workload saturates the bottleneck "
+                "(lambda*Dmax = %.4g >= 1), so there is no finite bound." % (method, lam * np.max(D)))
+    return ''
+
+
 def _chain_bound(s, method):
     """mw.* and cub.upper/mbjb.lower (multiclass, chain-based)."""
     from ...api.sn.demands import sn_get_demands_chain
@@ -468,7 +634,7 @@ def _mwrbb_disc_code(sv):
 
 
 def _hier_bound(s, method, options):
-    """Level-parameterized single-class hierarchies + ssd/sib/ldac."""
+    """Level-parameterized single-class hierarchies + ssd/sib/kriz/ibjb/ldsy/ldac."""
     V, rates, inf, D, Z, N = _sc_setup(s, method)
     lvl = _level(options)
     fam = method.split('.')[0]
@@ -483,11 +649,23 @@ def _hier_bound(s, method, options):
         nsv = np.asarray(s.nservers)[~inf]
         Xlo, Xhi = pfqn_ssd(D, N, Z, nsv)
     elif fam == 'sib':
-        if Z > 0:
-            raise LineUnsupportedValueError(
-                "Method '%s' supports Z=0 (no delay station) only; delay needs "
-                "the SIB Section-3.2 extension." % method, error_id='LINE:unsupported:Delay')
-        Xlo, Xhi = pfqn_sib(D, N, 0.0, lvl)[:2]
+        # A delay station enters through the Section-3.2 substitution for
+        # terminal-driven systems (rho~_m = L_m/(Z+L)), inside pfqn_sib.
+        Xlo, Xhi = pfqn_sib(D, N, Z, lvl)[:2]
+    elif fam == 'kriz':
+        # Kriz (1984): square-root (Thm 5.1, 5.2) and exponentiation (Thm 4.2)
+        # closed forms, plus the Theorem-3.2 balanced hierarchy at the level.
+        Xlo, Xhi = pfqn_kriz_bounds(D, N, Z, lvl)[:2]
+    elif fam == 'ibjb':
+        # Dallery (1987) improved balanced job bounds, Theorems 1 and 2.
+        Xlo, Xhi = pfqn_ibjb_bounds(D, N, Z)
+    elif fam == 'ldsy':
+        # Shanthikumar-Yao (1988): throughput bounds for arbitrary
+        # queue-dependent rates, mu(i,n) = lldscaling(i,n) * min(n, c_i).
+        mu = _ld_scaling(s, inf, N)
+        Xlo, Xhi = pfqn_ldsy_bounds(D, N, Z, mu)[:2]
+        Xval = float(Xhi) if up else float(Xlo)
+        return _ba_ld_fill(s, V, rates, inf, N, Xval, Z, mu, up)
     elif fam == 'scb':
         # Single-class bounds of Dowdy et al. (1992). THE BRACKETED OBJECT IS
         # NOT THIS MODEL: scb brackets the multiclass system that this
@@ -512,6 +690,55 @@ def _hier_bound(s, method, options):
         raise LineUnsupportedValueError("Unknown hierarchy bound '%s'" % method, error_id='LINE:unsupported:Method')
     Xval = float(Xhi) if up else float(Xlo)
     return _ba_fill(s, V, rates, inf, N, Xval, Z, D, up)
+
+
+def _ld_scaling(s, inf, N):
+    """The queueing stations' rate scaling for the load-dependent families:
+    mu[k, n-1] = lldscaling(i, n) * min(n, c_i) for n = 1..N, with a limited
+    lldscaling row held at its last column, as the exact LD MVA reads it.
+    Mirrors ba_sc_ld_demands in MATLAB solver_ba_analyzer."""
+    qst = np.flatnonzero(~inf)
+    nvec = np.arange(1, N + 1, dtype=float)
+    lld = getattr(s, 'lldscaling', None)
+    lld = None if lld is None else np.atleast_2d(np.asarray(lld, dtype=float))
+    nsrv = np.asarray(s.nservers, dtype=float).ravel()
+    mu = np.ones((qst.size, N))
+    for k, i in enumerate(qst):
+        row = np.ones(N)
+        if lld is not None and lld.size > 0 and lld.shape[0] > i and lld.shape[1] >= 1:
+            w = lld.shape[1]
+            row = lld[i, np.minimum(np.arange(N), w - 1)]
+        mu[k, :] = row * np.minimum(nvec, nsrv[i])
+    return mu
+
+
+def _ba_ld_fill(s, V, rates, inf, N, X, Z, mu, is_upper):
+    """Per-station [Q,U,R,T,C] for a throughput bound X of a network with
+    queue-dependent rates. Station i completes jobs at rate rate_i*mu_i(n) with
+    n jobs present, so X*V_i = rate_i*E[mu_i(n_i)], while E[n_i] = X*V_i*R_i by
+    Little's law. E[n_i] and E[mu_i(n_i)] weigh n and mu_i(n), n >= 1, with the
+    same probabilities, so the per-visit residence R_i lies between the smallest
+    and the largest of n/mu_i(n) over n = 1..N, divided by rate_i, whatever X
+    is. The queue length on the declared side follows from the throughput bound
+    of that side (capped at N above). For a fixed-rate station this is R in
+    [1/rate, N/rate], the _ba_fill convention. Mirrors MATLAB ba_ld_fill."""
+    M = s.nstations
+    qst = np.flatnonzero(~inf)
+    nvec = np.arange(1, N + 1, dtype=float)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        R = (1.0 / rates).reshape(-1, 1).copy()
+        for k, i in enumerate(qst):
+            ratio = nvec / mu[k, :]
+            R[i, 0] = (np.max(ratio) if is_upper else np.min(ratio)) / rates[i]
+        T = (V * X).reshape(-1, 1)
+        Q = T * R
+        if is_upper:
+            Q[qst, 0] = np.minimum(Q[qst, 0], N)
+        C = Z + float(np.sum(V[qst] * R[qst, 0]))
+        srv = np.maximum(1.0, np.asarray(s.nservers, dtype=float).ravel())
+        U = (T[:, 0] / (srv * rates)).reshape(-1, 1)
+    U[inf, 0] = Q[inf, 0]
+    return Q, U, R, T, np.array([[float(C)]]), np.array([X])
 
 
 # Candidate list for the AUTO composite. Noniterative families only: the
@@ -953,7 +1180,9 @@ def _bgt_bound(s, method):
 BA_HIER = {'pbh.upper', 'pbh.lower', 'cbh.upper', 'cbh.lower',
            'bjbh.upper', 'bjbh.lower',
            'ssd.upper', 'ssd.lower', 'sib.upper', 'sib.lower',
-           'scb.upper', 'scb.lower', 'ldac.lower'}
+           'scb.upper', 'scb.lower', 'ldac.lower',
+           'kriz.upper', 'kriz.lower', 'ibjb.upper', 'ibjb.lower',
+           'ldsy.upper', 'ldsy.lower'}
 
 
 def _harel_bound(s, method):
@@ -1022,16 +1251,18 @@ def ba_resolve_method(method):
 # index at all -- but the premise it fails on is the same one.
 BA_SINGLE_CLASS_FAMS = ('auto', 'aba', 'bjb', 'pb', 'sb', 'gb', 'harel', 'lr',
                         'pbh', 'bjbh', 'cbh', 'ssd', 'sib', 'scb',
-                        'ldac', 'mapamva', 'qrf')
+                        'ldac', 'mapamva', 'qrf', 'kriz', 'ibjb', 'ldsy')
 # The multiclass families: they take a per-chain demand MATRIX and a population
 # VECTOR, so several classes are fine and an infinite population is not.
 BA_FULLY_CLOSED_FAMS = ('mw', 'cub', 'mbjb', 'looping')
 # Single-server families whose alternative on a multiserver model IS 'ssd',
 # which is why the reason names it. ssd is the multiserver bound itself,
 # ldac is parameterized by the limiting demand of a load-dependent station,
-# and auto composes whichever candidates survive, so all three are absent.
+# ldsy reads the whole rate function mu(n) = lldscaling(n)*min(n,c), and auto
+# composes whichever candidates survive, so all four are absent.
 BA_SINGLE_SERVER_FAMS = ('aba', 'bjb', 'pb', 'sb', 'gb', 'harel', 'lr',
-                         'pbh', 'bjbh', 'cbh', 'sib', 'scb', 'mapamva')
+                         'pbh', 'bjbh', 'cbh', 'sib', 'scb', 'mapamva',
+                         'kriz', 'ibjb')
 
 
 def ba_method_refusal(sn, method):
@@ -1085,7 +1316,38 @@ def ba_method_refusal(sn, method):
     fam = resolved.split('.')[0]
     njobs = np.asarray(sn.njobs, dtype=float).ravel()
     nclosedjobs = float(np.sum(njobs[np.isfinite(njobs)]))
-    if fam in BA_SINGLE_CLASS_FAMS:
+    if fam in ('aba', 'bjb') and _is_single_class_open(sn):
+        # the open (transaction) forms of Lazowska et al. (1984), Tables 5.1-5.2
+        reason = _ba_open_aba_bjb_refusal(sn, resolved)
+        if reason:
+            return reason
+        # MATLAB's product-form gate (FCFS needs exponential service), applied
+        # here to the open forms only: the Python closed path has no such gate
+        # yet, and adding it there would change closed-model offers.
+        from ...api.sn.network_struct import SchedStrategy as _SS
+        from ...constants import ProcessType
+        rates_o = np.asarray(sn.rates, dtype=float)
+        for i in range(int(sn.nstations)):
+            if sn.sched.get(i) != _SS.FCFS:
+                continue
+            for r in range(int(sn.nclasses)):
+                mu = rates_o[i, r]
+                if not np.isfinite(mu) or mu <= 0:
+                    continue
+                pid = sn.procid[i, r]
+                if pid != ProcessType.EXP:
+                    return ("Method '%s' is derived for a product-form network and reads "
+                            "the service mean alone: station %d class %d serves FCFS with %s "
+                            "service, so the bound would bracket the exponential network "
+                            "instead. Use PS or LCFSPR at that station, exponential service, "
+                            "or the QRF family ('qr', 'qrf.mmi'), whose chain carries the "
+                            "phase-type law." % (resolved, i + 1, r + 1,
+                                                 getattr(pid, 'name', str(pid)).capitalize()))
+    elif fam in ('aba', 'bjb'):
+        if int(sn.nclasses) != 1 or not (nclosedjobs > 0):
+            return ("Method '%s' supports single-class networks only, either closed "
+                    "or open." % resolved)
+    elif fam in BA_SINGLE_CLASS_FAMS:
         if int(sn.nclasses) != 1 or not (nclosedjobs > 0):
             return ("Method '%s' supports single-class closed networks only."
                     % resolved)
@@ -1129,6 +1391,22 @@ def ba_method_refusal(sn, method):
                 if sn.procid[i, r] != ProcessType.EXP:
                     return ("Method '%s' requires exponential service: station %d "
                             "class %d is %s." % (resolved, i + 1, r + 1, sn.procid[i, r]))
+
+    # The QRF rate law (MATLAB ba_method_refusal, phase-type chains). It has to
+    # be decided HERE and not only in the analyzer: SolverBA.runAnalyzer asks
+    # this predicate before the feature envelope, so a multiserver or
+    # load-dependent model asked for an alpha-free arm is told which arms serve
+    # it rather than which feature it has.
+    if fam == 'qrf':
+        from ...api.sn.sn_to_qrf_alpha import sn_to_qrf_alpha
+        _alpha, alpha_msg, is_ld, _peak = sn_to_qrf_alpha(sn)
+        if is_ld and resolved not in ('qrf.mmi.ld', 'qrf.mmi.linear'):
+            return ("the '%s' method models every station as a single server: its "
+                    "transition rates carry no population index, so it has nowhere to "
+                    "put the rate of a delay, a multiserver or a load-dependent "
+                    "station. Use 'qrf.mmi.ld' or 'qrf.mmi.linear', which do." % resolved)
+        if alpha_msg:
+            return "The '%s' method cannot be applied: %s" % (resolved, alpha_msg)
     return ''
 
 
@@ -1168,7 +1446,10 @@ def ba_method_degenerate(sn, method):
     """
     from ...api.sn.network_struct import SchedStrategy
 
-    if ba_resolve_method(method) != 'ldac.lower':
+    resolved_method = ba_resolve_method(method)
+    if resolved_method in BA_OPEN_ASYM and _is_single_class_open(sn):
+        return _ba_open_aba_bjb_degenerate(sn, resolved_method)
+    if resolved_method != 'ldac.lower':
         return ''
     # The applicability rules come first and are not restated: a model this
     # method is outside the domain of has no bound to be degenerate about.
@@ -1350,7 +1631,11 @@ def solver_ba_analyzer(s, method, options):
             "'spnlp1.upper'/'spnlp1.lower' pair on this model." % method,
             error_id='LINE:unsupported:Structure')
 
-    if method in BA_QRF_LP or method in BA_QRF_NLP:
+    if method in BA_OPEN_ASYM and _is_single_class_open(s._sn):
+        # The open (transaction) forms of ABA and BJB, Lazowska et al. (1984)
+        # Tables 5.1-5.2: same method names, a single-class open network.
+        QN, UN, RN, TN, CN, XN = ba_open_aba_bjb(s._sn, method)
+    elif method in BA_QRF_LP or method in BA_QRF_NLP:
         QN, UN, RN, TN, CN, XN = _qrf_lp_bounds(s, method, options)
     elif method.startswith('qrf'):
         raise LineUnsupportedValueError(

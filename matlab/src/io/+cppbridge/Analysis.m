@@ -1270,6 +1270,26 @@ classdef Analysis
                     args = [args, {'--tspan', sprintf('%.17g:%.17g', ts(1), ts(2))}];
                 end
             end
+            % THE OUTER FIXED POINT'S STOPPING RULE. Where it stops is part of
+            % the answer: renv_fourstages_repairmen states iter_tol=0.05, which
+            % stops after 4 sweeps at Queue1 Tput 1.00048, while the engine's own
+            % 1e-4 takes 7 and lands on 1.00001, a 4.7e-4 miss on a 3e-4
+            % allowance. Both are always resolved here, so both always cross.
+            if isstruct(options) && isfield(options, 'iter_tol') && ~isempty(options.iter_tol)
+                args = [args, {'--iter_tol', sprintf('%.17g', options.iter_tol)}];
+            end
+            if isstruct(options) && isfield(options, 'iter_max') && ~isempty(options.iter_max) && ...
+                    isfinite(options.iter_max) && options.iter_max > 0
+                args = [args, {'--iter_max', sprintf('%d', round(options.iter_max))}];
+            end
+            % THE CTMC STAGES' TRANSIENT INTEGRATOR, sent only when every stage
+            % states stiff=false (the engine default is stiff): on
+            % renv_threestages_repairmen the stiff path moves Queue2 Tput from
+            % 1.474747 to 1.474214.
+            if isstruct(options) && isfield(options, 'stagestiff') && ~isempty(options.stagestiff) && ...
+                    ~options.stagestiff
+                args = [args, {'--stiff', 'false'}];
+            end
             args = [args, CPPLINE.configFlags(options, 'ENV', {})];
             results = CPPLINE.runLineCli(binary, args);
             sn = refModel.getStruct();

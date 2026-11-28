@@ -44,6 +44,10 @@ public final class CtmcSignalLossy {
             if (!issignal[r] || arvRateByClass[r] <= 0) {
                 continue;
             }
+            if (sn.signaltype != null && r < sn.signaltype.size()
+                    && sn.signaltype.get(r) == jline.lang.constant.SignalType.REPLY) {
+                continue; // a REPLY completes a synchronous call and removes nobody
+            }
             // sn.signaltarget is 0-based in the JAR; -1 means untargeted.
             int tgt = -1;
             if (sn.signaltarget != null && r < sn.signaltarget.length()) {

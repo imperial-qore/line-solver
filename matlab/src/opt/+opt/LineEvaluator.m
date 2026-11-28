@@ -16,6 +16,9 @@ classdef LineEvaluator < handle
         totalDimension
         varOffsets
         isLayered = false;
+        % SolverLN options struct for the LQN path, set by LineOptSolver from
+        % its lqnSolverOptions ([]: SolverLN's defaults, quiet).
+        lqnSolverOptions = [];
     end
 
     methods
@@ -38,6 +41,13 @@ classdef LineEvaluator < handle
         end
 
         function n = getEvaluationCount(obj), n = obj.evaluationCount; end
+
+        function setLqnSolverOptions(obj, lnOptions)
+            % SETLQNSOLVEROPTIONS(OBJ, LNOPTIONS) Set the SolverLN options the
+            % LQN path solves with (see opt.Layered.makeSolver); [] restores
+            % SolverLN's defaults.
+            obj.lqnSolverOptions = lnOptions;
+        end
 
         function b = getBounds(obj)
             b = [];
@@ -87,7 +97,7 @@ classdef LineEvaluator < handle
                     % are read (the base is never solved, so a cached struct
                     % would only appear via a deep-copied lsn).
                     model.lsn = [];
-                    [~, avgTable] = opt.Layered.solveAvg(model);
+                    [~, avgTable] = opt.Layered.solveAvg(model, obj.lqnSolverOptions);
                     result.feasible = true;
                     result.solverUsed = 'SolverLN';
                     obj.extractLayeredMetrics(avgTable, result);
@@ -256,7 +266,7 @@ classdef LineEvaluator < handle
                 end
                 obj.applyVariables(model, values);
                 model.lsn = [];
-                solver = opt.Layered.makeSolver(model);
+                solver = opt.Layered.makeSolver(model, obj.lqnSolverOptions);
                 sens = opt.Layered.computeSensitivities(solver);
             catch
                 sens = [];

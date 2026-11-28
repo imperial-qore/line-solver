@@ -69,7 +69,7 @@ public class Transition extends ServiceNode {
         this.enablingConditions = new HashMap<>();
         this.inhibitingConditions = new HashMap<>();
         this.modes = new ArrayList<>();
-        this.modeNames = new HashMap<>();
+        this.modeNames = new java.util.LinkedHashMap<>();
         this.distributions = new HashMap<>();
         this.firingOutcomes = new HashMap<>();
         this.firingRateDependence = new HashMap<>();
@@ -148,8 +148,17 @@ public class Transition extends ServiceNode {
         return distributions.get(m);
     }
 
+    /**
+     * Mode names in declaration order, as MATLAB's {@code modeNames} cell and
+     * Python's {@code _mode_names} list hold them: the order of
+     * {@link #getModes()}, with any rename from {@link #setModeNames} applied.
+     */
     public List<String> getModeNames() {
-        return new ArrayList<>(modeNames.values());
+        List<String> names = new ArrayList<>(modes.size());
+        for (Mode m : modes) {
+            names.add(modeNames.get(m));
+        }
+        return names;
     }
 
     public List<Mode> getModes() {

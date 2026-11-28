@@ -37,6 +37,13 @@ public final class Qsys_gigk_approx_whitt {
         double ca2 = ca * ca;
         double cs2 = cs * cs;
         double rho = lambda / (k * mu);
+        if (rho >= 1.0) { // saturated: no steady state, the mean response time is unbounded
+            result.put("L", Double.POSITIVE_INFINITY);
+            result.put("W", Double.POSITIVE_INFINITY);
+            result.put("Q", Double.POSITIVE_INFINITY);
+            result.put("U", rho);
+            return result;
+        }
 
         // Exact M/M/k baseline (Erlang-C based)
         Qsys_mmk.qsys_mmk(lambda, mu, k);

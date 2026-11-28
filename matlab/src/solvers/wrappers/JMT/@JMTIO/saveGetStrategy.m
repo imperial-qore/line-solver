@@ -27,6 +27,9 @@ if sn.nodetype(ind) == NodeType.Queue && sn.sched(ist) == SchedStrategy.POLLING
         case PollingType.DECREMENTING
             line_error('LINE:unsupported:SchedStrategy_POLLING', mfilename,['JMT does not support the decrementing ' ...
                 '(semiexhaustive) polling discipline; use the LDES solver.']);
+        case PollingType.GLIMITED
+            line_error('LINE:unsupported:SchedStrategy_POLLING', mfilename,['JMT does not support the G-limited ' ...
+                'polling discipline; use the LDES solver.']);
     end
     queueGetStrategyNode.setAttribute('name', 'FCFSstrategy');
     section.appendChild(queueGetStrategyNode);

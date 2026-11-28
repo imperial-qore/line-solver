@@ -121,7 +121,7 @@ public final class Qsys_mapg1 {
                 // Deterministic or near-deterministic: Erlang approximation (MATLAB rounds)
                 return createErlangPH(m1, Math.max(1, (int) Math.round(1.0 / Math.max(cv2, 0.01))));
             } else if (cv2 < 1.0) {
-                return createErlang2PH(m1, cv2);
+                return createErlangMixturePH(m1, cv2);
             } else if (cv2 == 1.0) {
                 return createExponentialPH(m1);
             } else {
@@ -154,9 +154,29 @@ public final class Qsys_mapg1 {
         return new Matrix[] { alpha, A };
     }
 
-    private static Matrix[] createErlang2PH(double mean, double cv2) {
-        int k = Math.max(2, (int) Math.round(1.0 / cv2)); // MATLAB: max(2, round(1/cv2))
-        return createErlangPH(mean, k);
+    /**
+     * Moment-exact PH for 0 &lt; cv2 &lt; 1 (Tijms 2003, Sec. 2.4): with
+     * k = ceil(1/cv2), Erlang(k-1, a) with probability p and Erlang(k, a)
+     * otherwise, p = (k cv2 - sqrt(k(1+cv2) - k^2 cv2)) / (1+cv2),
+     * a = (k-p)/mean. As a PH on k phases in series a job enters phase 2
+     * with probability p. Same fit as MATLAB createErlangMixturePH.
+     */
+    private static Matrix[] createErlangMixturePH(double mean, double cv2) {
+        int k = (int) Math.ceil(1.0 / cv2);
+        double p = (k * cv2 - Math.sqrt(k * (1.0 + cv2) - (double) k * k * cv2)) / (1.0 + cv2);
+        p = Math.min(Math.max(p, 0.0), 1.0);
+        double a = (k - p) / mean;
+        Matrix alpha = new Matrix(1, k);
+        alpha.set(0, 0, 1.0 - p);
+        alpha.set(0, 1, p);
+        Matrix A = new Matrix(k, k);
+        for (int i = 0; i < k; i++) {
+            A.set(i, i, -a);
+            if (i < k - 1) {
+                A.set(i, i + 1, a);
+            }
+        }
+        return new Matrix[] { alpha, A };
     }
 
     private static Matrix[] createHyperexp2PH(double mean, double cv2) {

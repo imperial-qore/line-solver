@@ -2,7 +2,7 @@ function [QN, UN, RN, TN, xvec_it, QNt, UNt, TNt, xvec_t, t, iters, runtime, mom
 % [QN, UN, RN, TN, XVEC_IT, QNT, UNT, TNT, XVEC_T, T, ITERS, RUNTIME, MOMENTS] = SOLVER_FLUID_MOMENTS(SN, OPTIONS)
 %
 % Second-order moment-closure fluid analysis, backing options.method
-% 'minnormal' and 'refined'.
+% 'minnormal' and 'mnrefined'.
 %
 % The default fluid methods close the moment hierarchy at first order: the
 % drift of the mean depends on E[min(X_i,c_i)], which they replace by
@@ -17,8 +17,9 @@ function [QN, UN, RN, TN, xvec_it, QNt, UNt, TNt, xvec_t, t, iters, runtime, mom
 %              corrects the mean, most visibly near rho = 1 where the
 %              first-order closure is worst.
 %
-%   'refined'  Refined mean field (Gast). Adds the O(1/N) correction term of
-%              the mean-field expansion to the MEAN-FIELD fixed point (not to
+%   'mnrefined' Refined mean field (Gast) of the closure. Adds the O(1/N)
+%              correction term of the mean-field expansion to the MEAN-FIELD
+%              fixed point (not to
 %              the 'minnormal' one, which already resums it), computed by
 %              FLUID_REFINE_MEANFIELD.
 %
@@ -33,7 +34,7 @@ function [QN, UN, RN, TN, xvec_it, QNt, UNt, TNt, xvec_t, t, iters, runtime, mom
 % Returns:
 %   as SOLVER_FLUID_CLOSING, plus MOMENTS with fields Sigma (state-level
 %   covariance), QVar (station-class queue-length variance), QStd, sigma2
-%   (per-station population variance), refinement (1/N correction, 'refined'
+%   (per-station population variance), refinement (1/N correction, 'mnrefined'
 %   only), outerIters
 %
 % See also FLUID_MOMENT_TERMS, FLUID_LYAPUNOV, FLUID_REFINE_MEANFIELD.
@@ -251,7 +252,7 @@ sigma2drift = sigma2solve;
 covdrift = covsolve;
 
 refinement = [];
-if any(strcmp(method, {'refined','fld.refined'}))
+if any(strcmp(method, {'mnrefined','fld.mnrefined'}))
     % The refinement is a truncated expansion about the MEAN-FIELD fixed
     % point, not about the Gaussian one. Adding it to the 'minnormal' fixed
     % point would count the same O(1/N) term twice: the Gaussian closure

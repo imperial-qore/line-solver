@@ -6,6 +6,8 @@ function candidateFailed(self, ME, candidateName) %#ok<INUSL>
 %   - unsupported, external: a refusal or a missing tool, move on quietly;
 %   - numerical: move on, but report it, since the candidate did run;
 %   - input, internal: rethrow, since no other solver fixes a malformed model or a bug;
+%   - LINE:numerical:Timeout: rethrow, since the candidates share ONE wall-clock
+%     budget (options.timeout) and the next one would start with none left;
 %   - unclassified (LINE:Error or a foreign exception): move on, but warn with the
 %     candidate's name and the message, since it may be a crash rather than a refusal.
 % A candidate lacking the requested method (MATLAB:noSuchMethodOrField) is a refusal.
@@ -14,7 +16,8 @@ function candidateFailed(self, ME, candidateName) %#ok<INUSL>
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
-if line_error_is(ME, 'input') || line_error_is(ME, 'internal')
+if line_error_is(ME, 'input') || line_error_is(ME, 'internal') ...
+        || strcmp(ME.identifier, 'LINE:numerical:Timeout')
     rethrow(ME);
 end
 if line_error_is(ME, 'unsupported') || line_error_is(ME, 'external') ...

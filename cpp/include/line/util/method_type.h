@@ -54,9 +54,15 @@ inline const std::map<std::string, std::string>& method_type_registry() {
             {"exact,deterministic",
              "exact mva mvac recal conv ca comom comomld gld clw gleint mmint2 rgf "
              "ger "
-             "lcfsqn.ca nc.oi.exact mm1 mmk mxm1 mm1k mg1 gm1 mapm1ps pas mg1.prio mg1.fb "
+             "lcfsqn.ca nc.oi.exact mm1 mmk mxm1 mxg1 mm1k mg1 gm1 mapm1ps pas mg1.prio mg1.breakdown mg1.fb "
              "mg1.srpt mg1.psjf mg1.setf mg1.lrpt mm1.dps ctmc sync flat fd "
-             "uniformization exact.mapmap1 jmva jmva.mva jmva.recal jmva.comom lossn.exact "
+             "gimc mg1kk ddckk mmckk mg1.prio.pr mmc.prio mg1.sjf "
+             // the isolated order-independent loss queue: the OI law renormalized
+             // over a finite admissible set (qsys_oi_loss), summed exactly
+             "oi.loss "
+             "uniformization exact.mapmap1 ispn jmva jmva.mva jmva.recal jmva.comom lossn.exact "
+             // successive censoring: exact on SolverCTMC's (truncated) chain
+             "censor "
              // Krzesinski state-dependent routing: eq. (16) by enumeration, and
              // its Section 4 MVA and convolution
              "sdr sdr.mva "
@@ -77,9 +83,12 @@ inline const std::map<std::string, std::string>& method_type_registry() {
             {"approximate,deterministic",
              "amva bs aql qsa lin gflin egflin dmlin qd qdlin qdaql qli fli ab schmidt "
              "schmidt-ext schmidtext sqni sum esum cl chandy-lakshmi shadow seidmann "
-             "linearizerms conway rolia zhou suri reiser.ms chow marie sqd mvablo mapqn interp highvar "
+             "linearizerms conway rolia zhou suri reiser.ms chow marie sqd mvablo debemva mapqn oqnrc interp highvar "
              "balanced qna rqna rqt gig1 gigk klb kraemer mg1k mm1k.approx rd nrp nrl nre le ble dir aghq cub kt bkt lekt nc.pana "
-             "panald mem mem.blocking gm erlangfp propfair fpi spm ttl oi "
+             "panald mem mem.blocking gm erlangfp nc.asy lossn.asy propfair fpi spm ttl oi "
+             // an open OI rate that never saturates: the saturation recursion on a
+             // rate frozen at a doubling cutoff, stopped at a relative tolerance
+             "oi.trunc "
              "balancedfairness stationtime fld fluid matrix closing statedep softmin pnorm "
              "mfq rmf tbi minnormal refined kp "
              "mam dec mna inap inaprc inapinf ldqbd qbd qiu cdf "
@@ -93,14 +102,16 @@ inline const std::map<std::string, std::string>& method_type_registry() {
             // spelt out because their tails 'cub' and 'mem' are NC method names
             {"bound,deterministic",
              "ba aba bjb mbjb gb pb sb mw mw.upper mw.lower pbh bjbh cbh ssd sib scb "
-             "ldac qr lr qrf harel bpt bgt cub.upper qrf.mem qrf.bas.mem spnlp1 spnlp2"},
+             "ldac kriz ibjb ldsy qr lr qrf harel bpt bgt cub.upper qrf.mem qrf.bas.mem spnlp1 spnlp2"},
             // discrete-event simulation, Monte Carlo normalizing constants, and the
             // sampler that stops before coalescence
             {"approximate,randomized",
              "ssa ldes serial para pana parallel nrm jsim jmt lqsim sim uq mci imci "
              "amci lhsmci ls is sampling lossn.mci cftp.approx diffusion "
              // Markov chain Monte Carlo on the regularized network (Chen-O'Cinneide)
-             "mcmc nc.mcmc"},
+             "mcmc nc.mcmc "
+             // fixed-increment time-stepped simulation (SSA 'tstep', WanSH23)
+             "tstep"},
             // per-solver default for a method with no entry of its own; '#' keeps the
             // solver name out of the method namespace, since 'mva' is also a method
             {"exact,deterministic", "#ctmc"},

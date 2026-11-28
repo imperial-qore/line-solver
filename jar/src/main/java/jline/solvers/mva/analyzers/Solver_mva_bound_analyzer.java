@@ -17,6 +17,9 @@ import jline.api.pfqn.mva.Pfqn_cbh;
 import jline.api.pfqn.mva.Pfqn_bjbk;
 import jline.api.pfqn.mva.Pfqn_ssd;
 import jline.api.pfqn.mva.Pfqn_sib;
+import jline.api.pfqn.mva.Pfqn_kriz_bounds;
+import jline.api.pfqn.mva.Pfqn_ibjb_bounds;
+import jline.api.pfqn.mva.Pfqn_ldsy_bounds;
 import jline.api.pfqn.mva.Pfqn_ldbcmp;
 import jline.api.pfqn.mva.Pfqn_scb;
 import jline.api.pfqn.mva.Pfqn_mcub;
@@ -1172,6 +1175,7 @@ public final class Solver_mva_bound_analyzer {
             int level = options.level;
             boolean up = method.endsWith(".upper");
             double X;
+            Matrix[] ldFill = null;
             if (method.startsWith("ssd")) {
                 Matrix cvec = baQueueServers(sn, D.getNumRows());
                 double[] xb = Pfqn_ssd.pfqn_ssd(D, N, Zt, cvec);
@@ -1182,6 +1186,13 @@ public final class Solver_mva_bound_analyzer {
                     throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), String.format("Method '%s' requires the asymptotic regime N >= Qhat (Qhat=%.4f > N=%d).", method, xb[2], (int) N));
                 }
                 X = xb[0]; up = false;
+            } else if (method.startsWith("ldsy")) {
+                // Shanthikumar-Yao (1988): throughput bounds for arbitrary
+                // queue-dependent rates, mu(i,n) = lldscaling(i,n) * min(n, c_i).
+                Matrix mu = baQueueLdScaling(sn, (int) N);
+                Pfqn_ldsy_bounds.Result lb = Pfqn_ldsy_bounds.pfqn_ldsy_bounds(D, (int) N, Zt, mu);
+                X = up ? lb.Xhi : lb.Xlo;
+                ldFill = baLdFill(sn, V, N, X, Zt, mu, up);
             } else if (method.startsWith("scb")) {
                 // Single-class bounds of Dowdy et al. (1992). THE BRACKETED OBJECT IS
                 // NOT THIS MODEL: scb brackets the multiclass system that this
@@ -1205,15 +1216,23 @@ public final class Solver_mva_bound_analyzer {
                     xb = Pfqn_cbh.pfqn_cbh(D, N, Zt, level);
                 } else if (method.startsWith("bjbh")) {
                     xb = Pfqn_bjbk.pfqn_bjbk(D, N, Zt, level);
+                } else if (method.startsWith("kriz")) {
+                    // Kriz (1984): square-root (Thm 5.1, 5.2) and exponentiation
+                    // (Thm 4.2) closed forms, plus the Theorem-3.2 balanced
+                    // hierarchy at options.level.
+                    Pfqn_kriz_bounds.Result kb = Pfqn_kriz_bounds.pfqn_kriz_bounds(D, N, Zt, level);
+                    xb = new double[]{kb.Xlo, kb.Xhi};
+                } else if (method.startsWith("ibjb")) {
+                    // Dallery (1987) improved balanced job bounds, Theorems 1 and 2.
+                    xb = Pfqn_ibjb_bounds.pfqn_ibjb_bounds(D, N, Zt);
                 } else { // sib
-                    if (Zt > 0) {
-                        throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Delay"), "Method '" + method + "' supports Z=0 (no delay station) only; delay needs the SIB Section-3.2 extension.");
-                    }
-                    xb = Pfqn_sib.pfqn_sib(D, N, 0.0, level);
+                    // A delay station enters through the Section-3.2 substitution
+                    // for terminal-driven systems (rho~_m = L_m/(Z+L)), inside Pfqn_sib.
+                    xb = Pfqn_sib.pfqn_sib(D, N, Zt, level);
                 }
                 X = up ? xb[1] : xb[0];
             }
-            Matrix[] fill = baFill(sn, V, N, X, Zt, D, up);
+            Matrix[] fill = (ldFill != null) ? ldFill : baFill(sn, V, N, X, Zt, D, up);
             QN = fill[0]; UN = fill[1]; RN = fill[2]; TN = fill[3]; CN = fill[4];
             XN = new Matrix(1, 1);
             XN.set(0, 0, X);
@@ -1478,7 +1497,81 @@ public final class Solver_mva_bound_analyzer {
     private static boolean isScHierMethod(String m) {
         return m.startsWith("pbh") || m.startsWith("bjbh") || m.startsWith("cbh")
                 || m.startsWith("ssd") || m.startsWith("sib")
-                || m.startsWith("scb") || m.startsWith("ldac");
+                || m.startsWith("scb") || m.startsWith("ldac")
+                || m.startsWith("kriz") || m.startsWith("ibjb") || m.startsWith("ldsy");
+    }
+
+    // The queueing stations' rate scaling for the load-dependent families:
+    // mu(k,n) = lldscaling(i,n) * min(n, c_i) for n = 1..N, with a limited
+    // lldscaling row held at its last column, as solver_mvald reads it.
+    // Mirrors ba_sc_ld_demands in solver_ba_analyzer.m.
+    private static Matrix baQueueLdScaling(NetworkStruct sn, int N) {
+        int nq = 0;
+        for (int i = 0; i < sn.nstations; i++) {
+            if (sn.sched.get(sn.stations.get(i)) != SchedStrategy.INF) nq++;
+        }
+        Matrix mu = new Matrix(nq, N);
+        int k = 0;
+        int w = (sn.lldscaling == null) ? 0 : sn.lldscaling.getNumCols();
+        for (int i = 0; i < sn.nstations; i++) {
+            if (sn.sched.get(sn.stations.get(i)) == SchedStrategy.INF) continue;
+            boolean hasRow = w >= 1 && sn.lldscaling.getNumRows() > i;
+            for (int n = 1; n <= N; n++) {
+                double s = hasRow ? sn.lldscaling.get(i, Math.min(n, w) - 1) : 1.0;
+                mu.set(k, n - 1, s * Math.min((double) n, sn.nservers.get(i)));
+            }
+            k++;
+        }
+        return mu;
+    }
+
+    // Per-station {Q,U,R,T,C} for a throughput bound X of a network with
+    // queue-dependent rates. Station i completes jobs at rate rate_i*mu_i(n)
+    // with n jobs present, so X*V_i = rate_i*E[mu_i(n_i)], while E[n_i] =
+    // X*V_i*R_i by Little's law; the per-visit residence R_i therefore lies
+    // between the smallest and the largest of n/mu_i(n) over n = 1..N, divided
+    // by rate_i, whatever X is. The queue length on the declared side follows
+    // from the throughput bound of that side (capped at N above). For a
+    // fixed-rate station this is R in [1/rate, N/rate], the baFill convention.
+    // Mirrors ba_ld_fill in solver_ba_analyzer.m.
+    private static Matrix[] baLdFill(NetworkStruct sn, Matrix V, double N, double X, double Zt, Matrix mu, boolean isUpper) {
+        int M = V.getNumRows();
+        Matrix TN = new Matrix(M, 1);
+        Matrix RN = new Matrix(M, 1);
+        Matrix QN = new Matrix(M, 1);
+        Matrix UN = new Matrix(M, 1);
+        double C = Zt;
+        int k = 0;
+        for (int i = 0; i < M; i++) {
+            boolean isINF = sn.sched.get(sn.stations.get(i)) == SchedStrategy.INF;
+            double rate = sn.rates.get(i);
+            double r = 1.0 / rate;
+            if (!isINF) {
+                double ext = isUpper ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
+                for (int n = 1; n <= (int) N; n++) {
+                    double ratio = n / mu.get(k, n - 1);
+                    ext = isUpper ? Math.max(ext, ratio) : Math.min(ext, ratio);
+                }
+                r = ext / rate;
+                k++;
+            }
+            double t = V.get(i) * X;
+            TN.set(i, 0, t);
+            RN.set(i, 0, r);
+            double q = t * r;
+            if (isUpper && !isINF) {
+                q = Math.min(q, N);
+            }
+            QN.set(i, 0, q);
+            double c = Math.max(1.0, sn.nservers.get(i));
+            UN.set(i, 0, isINF ? q : (t / (c * rate)));
+            if (!isINF) {
+                C += V.get(i) * r;
+            }
+        }
+        Matrix CN = new Matrix(1, 1);
+        CN.set(0, 0, C);
+        return new Matrix[]{QN, UN, RN, TN, CN};
     }
 
     // Aggregate think time: sum over infinite-server (delay) stations of V/rate.

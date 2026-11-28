@@ -48,7 +48,9 @@
 #include "line/api/sn/sn_node_metrics.h"
 #include "line/api/sn/sn_pn_firing_rates.h"
 #include "line/api/sn/sn_patience_handles.h"
+#include "line/api/sn/sn_reducible_chain.h"
 #include "line/solvers/cache_metrics.h"
+#include "line/solvers/lossn_info.h"
 #include "line/solvers/mva/mva_dispatch.h"
 #include "line/solvers/method_registry.h"
 #include <set>
@@ -67,6 +69,8 @@ struct AvgResult {
     Matrix<T> WN;   ///< residence time, per job
     std::vector<T> CN;  ///< system response time per class
     std::vector<T> XN;  ///< system throughput per class
+    /** Finite capacity region row (1 x K each), filled by method 'oqnrc' alone, EMPTY otherwise. */
+    std::vector<T> QNfcr, TNfcr, RNfcr, DropRateNfcr;
     std::string method;      ///< the method asked for
     std::string actualmethod;///< the algorithm that ran
     /**
@@ -136,6 +140,11 @@ struct AvgResult {
      * EMPTY for every other solver and every model without a Fork/Join pair.
      */
     solvers::FjMetrics<T> fj;
+    /**
+     * `self.result.LossN`: the loss-network inputs SolverNC keeps for
+     * `getAvgLinkTable`, EMPTY for every other solver and model.
+     */
+    solvers::LossnInfo lossn;
 };
 
 /**
@@ -173,6 +182,8 @@ std::vector<std::string> list_valid_methods(const qn::NetworkStruct<T>& L) {
             if (dr == static_cast<int>(lang::DropStrategy::BAS)) has_bas = true;
     if (!(L.nclasses == 1 && !open && has_bas)) drop.insert("sqd");
     if (!(sn_is_bas_model(L) && mvablo_scope_reason(L).first.empty())) drop.insert("mvablo");
+    if (!(sn_is_bas_model(L) && debemva_scope_reason(L).first.empty())) drop.insert("debemva");
+    if (!oqnrc_scope_reason(L).first.empty()) drop.insert("oqnrc");
 
     bool any_open_class = false;
     for (const qn::JobClass& c : L.classes)
@@ -203,7 +214,7 @@ std::vector<std::string> list_valid_methods(const qn::NetworkStruct<T>& L) {
     if (!has_prio) drop.insert({"priomva", "amva.priomva"});
     if (!mva_mapqn_reason(L, "mapqn").empty()) drop.insert("amva.mapqn");
 
-    const std::set<std::string> qsys = {"mm1", "mmk", "mg1", "mgi1", "gm1", "gig1", "gim1",
+    const std::set<std::string> qsys = {"mm1", "mmk", "mg1", "mgi1", "gm1", "gig1", "gim1", "gimc",
                                         "gig1.kingman", "gigk", "gigk.kingman_approx",
                                         "gig1.gelenbe", "gig1.heyman", "gig1.kimura", "gig1.allen",
                                         "gig1.kobayashi", "gig1.klb", "gig1.marchal",
@@ -219,6 +230,10 @@ std::vector<std::string> list_valid_methods(const qn::NetworkStruct<T>& L) {
             drop.insert("erlanga");  // Erlang A needs an exponential patience
         }
     }
+    // finite-source closed forms: offered only on the Delay + FCFS Queue cycle
+    // whose laws they read (SolverMVA.finiteSourceVariant)
+    for (const char* fs : {"mg1kk", "ddckk", "mmckk"})
+        if (mva_finite_source_variant(L, fs).empty()) drop.insert(fs);
     {
         std::vector<std::string> kept;
         kept.reserve(m.size());
@@ -244,6 +259,7 @@ std::vector<std::string> list_valid_methods(const qn::NetworkStruct<T>& L) {
         if (!mva_single_class_open_reason(L, name).empty()) continue;
         if (!mva_mvac_reason(L, name).empty()) continue;
         if (!mva_mapqn_reason(L, name).empty()) continue;
+        if (!mva_breakdown_reason(L, name).empty()) continue;
         if (qn::mva_base_method(name) == "schmidt-ext") {
             if (!sx_ready) {
                 const ChainDemands<T> cd = sn_get_demands_chain(L);
@@ -275,6 +291,15 @@ void check_method(const qn::NetworkStruct<T>& L, const std::string& method) {
         const std::pair<std::string, std::string> why = mvablo_scope_reason(L);
         if (!why.first.empty()) throw UnsupportedError(ErrorKind{"Method"}, "SolverMVA: " + why.first);
     }
+    if (method == "debemva") {
+        const std::pair<std::string, std::string> why = debemva_scope_reason(L);
+        if (!why.first.empty()) throw UnsupportedError(ErrorKind{"Method"}, "SolverMVA: " + why.first);
+    }
+    // SolverMVA.supportsOqnrc: the refusal names the construct and its kind
+    if (method == "oqnrc") {
+        const std::pair<std::string, std::string> why = oqnrc_scope_reason(L);
+        if (!why.first.empty()) throw UnsupportedError(ErrorKind{why.second}, "SolverMVA: " + why.first);
+    }
     // 'erlanga' is dropped from the list on a non-exponential patience: name the law, not the list
     if (method == "erlanga") {
         const std::string why = mva_erlanga_patience_reason(L);
@@ -302,6 +327,9 @@ void check_method(const qn::NetworkStruct<T>& L, const std::string& method) {
  */
 template <class T>
 std::string resolve_method(const qn::NetworkStruct<T>& L, const std::string& method) {
+    // an open network inside one finite capacity region resolves to OQNRC
+    if (method == "default" && !L.regions.empty() && oqnrc_scope_reason(L).first.empty())
+        return std::string("oqnrc");
     if (method != "default" || L.nclasses != 1) return method;
     // JobClass::population is a plain double, as mva_dispatch.h:854 reads it; a
     // num_traits<T> round trip would throw on an infinite one at T = Rational.
@@ -786,6 +814,14 @@ bool cap_unstable_open_stations(const qn::NetworkStruct<T>& L, Matrix<T>& QN, Ma
             if (!std::isfinite(c) || c <= 0.0) continue;  // delay / infinite server
             if (nt == qn::NodeType::Source || nt == qn::NodeType::Sink) continue;
             if (sch == qn::SchedStrategy::INF || sch == qn::SchedStrategy::EXT) continue;
+            // AN ORDER-INDEPENDENT STATION IS NOT JUDGED BY sn.rates (getAvg.m).
+            // Its rate is the whole function mu(n); sn.rates holds only the
+            // single-job rate mu([r]), so T/(c*rate) calls an OI M/M/3
+            // (mu(n) = min(|n|,3), one nominal server) saturated at a load of 2.
+            // Whoever solved the station decided its stability from mu itself
+            // (the analytical OI route reports Inf there; CTMC/LDES cap it with
+            // a buffer).
+            if (sch == qn::SchedStrategy::OI || sch == qn::SchedStrategy::PAS) continue;
 
             bool bounded = (i < L.cap.size() && std::isfinite(L.cap[i]));
             if (!bounded && i < L.classcap.size())
@@ -867,6 +903,10 @@ template <class T>
 void mva_check_finite_capacity(const qn::NetworkStruct<T>& L, const std::string& method) {
     if (sn_is_bas_model(L)) return;
     if (method != "exact" && sn_is_mm1k_loss(L)) return;
+    // The isolated order-independent loss queue is solved EXACTLY (qsys_oi_loss
+    // through solver_mva_oi_analyzer) under 'default' and 'exact', the two names
+    // the OI route answers (SolverMVA.supportsFiniteCapacity).
+    if ((method == "default" || method == "exact") && qn::is_oi_loss(L)) return;
     qn::check_binding_capacity("SolverMVA", L);
 }
 
@@ -887,15 +927,39 @@ AvgResult<T> solver_mva_run_analyzer(const qn::NetworkStruct<T>& L, const MvaOpt
         const std::string patWhy = api::sn_patience_refusal(L);
         if (!patWhy.empty()) throw UnsupportedError(ErrorKind{"Structure"}, "SolverMVA: " + patWhy);
     }
+    // a closed chain whose (station,class) routing has several closed sets would be
+    // normalized over all of them at once; see sn_reducible_chain.h
+    {
+        const std::string redWhy = api::sn_reducible_chain_refusal(L);
+        if (!redWhy.empty()) throw UnsupportedError(ErrorKind{"Structure"}, "SolverMVA: " + redWhy);
+    }
+    // Port of SolverMVA.supportsBreakdown, read ahead of the method list so the
+    // refusal names the construct: a breakdown station is served by the M/G/1
+    // breakdown closed form alone, under 'default' or 'exact'.
+    {
+        const std::string bdWhy = mva_breakdown_reason(L, opt_in.method);
+        if (!bdWhy.empty()) throw UnsupportedError(ErrorKind{"Structure"}, "SolverMVA: " + bdWhy);
+    }
     check_method(L, opt_in.method);
+    // A POLLING station is answered by the station-time analyzer alone; any
+    // other shape, method or discipline mix would reach the AMVA core, which
+    // has no polling arm and leaves the wait at zero. Port of
+    // SolverMVA.supportsPolling, read ahead of the feature gate as the
+    // reference's supportsModelMethod does.
+    {
+        const std::string pollWhy = polling_reason(L, opt_in.method);
+        if (!pollWhy.empty()) throw UnsupportedError(ErrorKind{"Structure"}, "SolverMVA: " + pollWhy);
+    }
 
     // Finite Capacity Region: MVA does not enforce the aggregate per-region job
     // limit and would otherwise silently return the unconstrained product-form
-    // answer. Port of `runAnalyzer.m:21-25`.
-    if (!L.regions.empty())
+    // answer. Port of `runAnalyzer.m:21-35`: method 'oqnrc' (or 'default'
+    // resolved to it) is the one exception, solved by solver_oqnrc below.
+    if (!L.regions.empty() && resolve_method(L, opt_in.method) != "oqnrc")
         throw UnsupportedError(ErrorKind{"Region"},
-            "SolverMVA: this model uses a Finite Capacity Region (addRegion), which is not "
-            "supported by SolverMVA. Use SolverCTMC, SolverSSA, SolverLDES or SolverJMT, or setCapacity for a single-station limit.");
+            "SolverMVA: this model uses a Finite Capacity Region (addRegion), which SolverMVA supports only "
+            "through method 'oqnrc' (an open network whose stations all sit in one region). Use SolverCTMC, "
+            "SolverSSA, SolverLDES or SolverJMT, or setCapacity for a single-station limit.");
 
     // resolveMethod (SolverMVA.resolveMethod) computes the bursty default->rqna
     // upgrade only for the feature gate; the reference never writes it back to
@@ -939,7 +1003,10 @@ AvgResult<T> solver_mva_run_analyzer(const qn::NetworkStruct<T>& L, const MvaOpt
                 "SolverMVA: method 'exact' requires a product-form solution; use 'mva' for the "
                 "approximation based on the exact MVA algorithm");
     }
-    if (L.has_fork()) {
+    if (rm == "oqnrc") {
+        s = solver_oqnrc(L, opt);
+        actualmethod = "oqnrc";
+    } else if (L.has_fork()) {
         // The transform turns the fork into a router, the join into a delay and
         // the branches into auxiliary open classes; the driver iterates the
         // auxiliary arrival rates to their fixed point and merges the auxiliary
@@ -1035,6 +1102,10 @@ AvgResult<T> solver_mva_run_analyzer(const qn::NetworkStruct<T>& L, const MvaOpt
     out.iter = s.iter;
     out.converged = s.converged;
     out.fj = s.fj;  // fork-join section metrics, see getAvgFJ
+    out.QNfcr = s.QNfcr;  // region row, solver_oqnrc only
+    out.TNfcr = s.TNfcr;
+    out.RNfcr = s.RNfcr;
+    out.DropRateNfcr = s.DropRateNfcr;
     return out;
 }
 

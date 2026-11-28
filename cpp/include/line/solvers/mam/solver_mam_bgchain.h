@@ -113,6 +113,7 @@
 #include "line/solvers/mva/mva_types.h"
 #include "line/solvers/mva/sn_chain.h"
 #include "line/util/error.h"
+#include "line/util/line_timeout.h"
 #include "line/util/linalg.h"
 #include "line/util/matrix.h"
 
@@ -1051,6 +1052,9 @@ mva::MvaSolution<T> solver_mam_bgchain(const qn::NetworkStruct<T>& L, const MamO
     };
 
     while (maxdiff(sol.Tp, TNprev) > opt.tol && totiter < opt.iter_max) {
+        // Wall-clock budget (options.timeout): the last completed pass is the
+        // interim solution, as the reference's `if it>0 && lineTimeoutExceeded`.
+        if (totiter > 0 && util::timeout_exceeded()) break;
         ++totiter;
         TNprev = sol.Tp;
 

@@ -70,6 +70,7 @@ import time
 from typing import Optional, Tuple
 
 import numpy as np
+from line_solver import _timeutil
 
 from . import MAMAlgorithm, MAMResult
 from ....api.mam import LdqbdOptions
@@ -670,6 +671,10 @@ class BgchainAlgorithm(MAMAlgorithm):
             return False, ('The bgchain method does not support class priorities: it aggregates '
                            'the open classes into one phase-type mixture per station, which cannot '
                            'express a priority order. Use the dec.source method.')
+        if any(_sched_name(sn, i) == 'LCFSPR' for i in range(sn.nstations)):
+            return False, ('The bgchain method does not support LCFS-PR stations: it serves '
+                           'every non-PS queue in arrival order. Use the dec.source method, which '
+                           'solves an LCFS-PR station by its matrix product form.')
         from ....api.sn.predicates import sn_has_fork_join
         if sn_has_fork_join(sn):
             return False, ('The bgchain method does not support fork-join: the background chain '
@@ -819,6 +824,8 @@ class BgchainAlgorithm(MAMAlgorithm):
         relax = 0.5
 
         while np.max(np.abs(TN - TN_prev)) > tol and totiter < iter_max:
+            if totiter > 0 and _timeutil.exceeded():
+                break  # wall-clock budget: keep the last outer iterate
             totiter += 1
             TN_prev = TN.copy()
 

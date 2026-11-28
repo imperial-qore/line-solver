@@ -153,6 +153,14 @@ SN_CONTRACT = {
         'absent': None,
         'doc': 'pair-form MAP service rewrite on SolverCTMCs own copy (solver_ctmc_mapc)',
     },
+    'ctmcstate': {
+        'group': 'derived',
+        'python': None,
+        'types': (),
+        'shapes': (),
+        'absent': 'kept as private attributes of the CTMC copy (_setup_info, _attempts_info, _parallel_info), set per solve by api/state/{setup_delayoff,retrial_attempts,server_parallelism}.py',
+        'doc': 'SolverCTMC station extensions on its own copy: setup/delay-off server block, finite retrial attempt levels, server parallelism (solver_ctmc_setup/attempts/parallelism)',
+    },
     'downServiceRates': {
         'group': 'required',
         'python': 'downServiceRates',
@@ -593,6 +601,14 @@ SN_CONTRACT = {
         'absent': None,
         'doc': 'patience law of a job waiting in the retrial orbit of (i,r)',
     },
+    'orbitJoinProb': {
+        'group': 'required',
+        'python': 'orbitJoinProb',
+        'types': ('ndarray',),
+        'shapes': ('MxK',),
+        'absent': None,
+        'doc': 'Probability that a fresh arrival finding all servers busy joins the retrial orbit (else it is lost); 1 = persistent',
+    },
     'orbitMaxJobs': {
         'group': 'required',
         'python': 'orbitMaxJobs',
@@ -600,6 +616,22 @@ SN_CONTRACT = {
         'shapes': ('MxK',),
         'absent': None,
         'doc': 'Orbit capacity; -1 = unbounded',
+    },
+    'orbitPersistProb': {
+        'group': 'required',
+        'python': 'orbitPersistProb',
+        'types': ('ndarray',),
+        'shapes': ('MxK',),
+        'absent': None,
+        'doc': 'Probability that a job whose retrial finds all servers busy returns to the orbit (else it abandons); 1 = persistent',
+    },
+    'orbitSearchProb': {
+        'group': 'required',
+        'python': 'orbitSearchProb',
+        'types': ('ndarray',),
+        'shapes': ('MxK',),
+        'absent': None,
+        'doc': 'Orbital search probability: on a service completion the freed server takes a class-r orbit job; 0 = none',
     },
     'patienceProc': {
         'group': 'required',
@@ -928,6 +960,14 @@ SN_CONTRACT = {
         'shapes': ('K',),
         'absent': None,
         'doc': 'Class whose jobs signal r removes; -1 = untargeted (every non-signal class...',
+    },
+    'signaltrigger': {
+        'group': 'required',
+        'python': None,
+        'types': (),
+        'shapes': (),
+        'absent': 'MATLAB-only prototype of triggered customer movement (SignalType.TRIGGER); not yet ported',
+        'doc': 'TRIGGER signal r: (M x M) probability that a job it removes at station i moves to station k; empty otherwise',
     },
     'signaltype': {
         'group': 'required',

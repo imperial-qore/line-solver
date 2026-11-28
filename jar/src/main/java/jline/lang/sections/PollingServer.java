@@ -77,7 +77,7 @@ public class PollingServer extends ServiceSection implements Serializable {
      */
     public void setPollingType(PollingType pollingType, int k) {
         this.pollingType = pollingType;
-        if (pollingType == PollingType.KLIMITED) {
+        if (pollingType == PollingType.KLIMITED || pollingType == PollingType.GLIMITED) {
             this.pollingK = k;
         }
     }

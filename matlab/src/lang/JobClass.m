@@ -109,7 +109,10 @@ classdef JobClass < NetworkElement
             % @param replyClass Signal object with SignalType.REPLY that will unblock the server
             % @return self The modified JobClass instance
 
-            if ~isa(replyClass, 'Signal')
+            % ClosedSignal and OpenSignal derive from ClosedClass and OpenClass,
+            % not from Signal, so all three are accepted (linemodel_load links a
+            % closed reply model through here and refused every one of them)
+            if ~(isa(replyClass, 'Signal') || isa(replyClass, 'ClosedSignal') || isa(replyClass, 'OpenSignal'))
                 line_error(mfilename, 'Reply class must be a Signal.');
             end
             if replyClass.signalType ~= SignalType.REPLY
@@ -195,6 +198,12 @@ classdef JobClass < NetworkElement
                     || isa(distribution, 'MMAPt') || isa(distribution, 'MPHt') || isa(distribution, 'BMMAPt')
                 line_error('LINE:unsupported:Reneging', mfilename, ['Modulated processes (BMAP, MAP, MMPP2) and schedule-bearing ones ' ...
                     '(MAPt, PHt, MMAPt, MPHt, BMMAPt) are not supported for patience distributions.']);
+            end
+
+            if isa(distribution, 'Defective')
+                line_error('LINE:unsupported:Reneging', mfilename, ['Defective patience is not supported: the law never fires ' ...
+                    'with probability pInf, and no solver models an infinite patience. Give the patient fraction its own ' ...
+                    'class without patience, or set the inner law as the patience.']);
             end
 
             % Validate impatience type

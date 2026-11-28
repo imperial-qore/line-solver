@@ -43,6 +43,8 @@ _LAZY_SUBMODULES = {
     # sens_mom
     'pfqn_sens_mom': '.sens_mom',
     'PfqnSensMom': '.sens_mom',
+    # sens_momldmx
+    'pfqn_sens_momldmx': '.sens_momldmx',
     # sens_respt
     'pfqn_sens_respt': '.sens_respt',
     'PfqnSensRespt': '.sens_respt',
@@ -78,6 +80,8 @@ _LAZY_SUBMODULES = {
     'pfqn_lcp': '.lcp',
     'pfqn_chow': '.chow',
     'pfqn_mvablo': '.mvablo',
+    'pfqn_debemva': '.debemva',
+    'pfqn_oqnrc': '.oqnrc',
     'pfqn_pam': '.pam',
     'pfqn_clust': '.clust',
     'pfqn_dmlin': '.dmlin',
@@ -92,6 +96,7 @@ _LAZY_SUBMODULES = {
     'pfqn_mvald': '.mvald',
     'pfqn_mvams': '.mvald',
     'pfqn_mvams_ilock': '.mvald',
+    'pfqn_mvams_closed': '.mvams_closed',
     # mixed
     'pfqn_mvamx': '.mixed',
     # bounds
@@ -119,6 +124,10 @@ _LAZY_SUBMODULES = {
     'pfqn_scbgap': '.bound_hierarchies',
     'pfqn_usumbound': '.bound_hierarchies',
     'pfqn_minclasses': '.bound_hierarchies',
+    # throughput_bounds (Kriz 1984, Dallery 1987, Shanthikumar-Yao 1988)
+    'pfqn_kriz_bounds': '.throughput_bounds',
+    'pfqn_ibjb_bounds': '.throughput_bounds',
+    'pfqn_ldsy_bounds': '.throughput_bounds',
     # explicit / rgf / gerasimov / nonintegral / interval / tay / scat / robustness / sjn / marie
     'pfqn_explicit': '.explicit',
     'pfqn_explicit_ld': '.explicit_ld',
@@ -170,6 +179,9 @@ _LAZY_SUBMODULES = {
     'pfqn_ncjd': '.oi',
     'pfqn_oi_fnc': '.oi',
     'pfqn_oi_insvc': '.oi',
+    'pfqn_oi_mixed': '.oi',
+    'pfqn_oi_open': '.oi',
+    'pfqn_oi_respt': '.oi',
     'pfqn_mvaoi': '.oi',
     'pfqn_mvajd': '.oi',
     'pfqn_mvaoi_marg': '.oi',
@@ -316,6 +328,8 @@ __all__ = [
     'pfqn_lcp',
     'pfqn_chow',
     'pfqn_mvablo',
+    'pfqn_debemva',
+    'pfqn_oqnrc',
     'pfqn_looping',
     'pfqn_pam',
     'pfqn_clust',
@@ -338,6 +352,7 @@ __all__ = [
     # Strelen higher-moment analysis (up to order three)
     'pfqn_sens_mom',
     'PfqnSensMom',
+    'pfqn_sens_momldmx',
     'pfqn_sens_respt',
     'pfqn_busyp',
     'pfqn_busyp_multiclass',
@@ -352,6 +367,7 @@ __all__ = [
     'pfqn_mvald',
     'pfqn_mvams',
     'pfqn_mvams_ilock',
+    'pfqn_mvams_closed',
     # Mixed MVA
     'pfqn_mvamx',
     # Bounds
@@ -374,6 +390,9 @@ __all__ = [
     'pfqn_mcub',
     'pfqn_ssd',
     'pfqn_sib',
+    'pfqn_kriz_bounds',
+    'pfqn_ibjb_bounds',
+    'pfqn_ldsy_bounds',
     'pfqn_ldbcmp',
     'pfqn_scb',
     'pfqn_scbgap',
@@ -425,6 +444,9 @@ __all__ = [
     'pfqn_clwjd',
     'pfqn_oi_fnc',
     'pfqn_oi_insvc',
+    'pfqn_oi_mixed',
+    'pfqn_oi_open',
+    'pfqn_oi_respt',
     'pfqn_pas_is',
     'pfqn_oi_is',
     'pfqn_pas_nc',

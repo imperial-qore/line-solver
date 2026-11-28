@@ -170,25 +170,31 @@ std::vector<T> drift(const std::vector<T>& x, const std::vector<T>& p, const std
 /**
  * dF/dx at x (rmf_jacobian.m).
  *
- * REFERENCE DEFECT, reproduced deliberately. This is a transcription of
- * rmf_jacobian in cache_miss_rmf.m, and that function is NOT the derivative of
- * the rmf_drift it accompanies. Differentiating the drift
+ * NOT A DEFECT, although it differs from a central difference of drift().
+ * This transcribes rmf_jacobian in cache_miss_rmf.m, which is the exact
+ * derivative of the PAIRWISE (per-transition) drift of the density-dependent
+ * population process, in which item i at list k swaps with an explicitly
+ * chosen item j of list k+1 at rate p(i) x(i,k) x(j,k+1) / m(k+1). drift()
+ * implements the AGGREGATED form
  *
  *   flow(i,k) = p(i) x(i,k) - hit(k) x(i,k+1) / m(k+1),  hit(k) = sum_j p(j) x(j,k)
  *
- * gives d flow / d x(j,k+1) = -hit(k)/m(k+1) for j = i and ZERO for j != i,
- * whereas rmf_jacobian adds a further -p(i) x(i,k)/m(k+1) for EVERY j.
- * Those extra entries belong to the pairwise form of the drift, in which the
- * demoted item is chosen explicitly, not to the aggregated form that rmf_drift
- * implements. The discrepancy is real and reproducible: a central difference of
- * rmf_drift disagrees with rmf_jacobian at those entries by about 10 percent
- * (see the test, which pins the reference's values rather than the derivative).
+ * obtained by summing over j with sum_j x(j,k+1) = m(k+1). The two drifts agree
+ * on that conserved manifold, so they share every trajectory and fixed point,
+ * but their derivatives differ in the directions that leave it: the pairwise
+ * form contributes a further -p(i) x(i,k)/m(k+1) to d flow(i,k) / d x(j,k+1)
+ * for EVERY j, which is what the test pins against central differences of
+ * drift() (about 10 percent at those entries).
  *
- * The port keeps the reference's formula because the refined mean-field
- * correction is DEFINED by it in the reference and changing it would change the
- * ported answer. It is not used as an integration Jacobian anywhere here: the
- * fixed point is integrated with a numeric Jacobian, which is what the
- * reference's own ode15s call does.
+ * The refined mean-field correction (Gast and Van Houdt) is built from the
+ * first and second derivatives of the transition-level drift, so the pairwise
+ * derivatives are the right ones here, and hessian() is the matching second
+ * derivative. Checked numerically (2026-11-14): jacobian() matches central
+ * differences of the pairwise drift to 5.7e-12 at the fixed point, and
+ * replacing it and hessian() by derivatives of the aggregated drift moves the
+ * refined miss ratio AWAY from the exact RANDOM(m) product form. It is not used
+ * as an integration Jacobian: the fixed point is integrated with a numeric
+ * Jacobian, as the reference's own ode15s call does.
  */
 template <class T>
 Matrix<T> jacobian(const std::vector<T>& x, const std::vector<T>& p, const std::vector<T>& m,

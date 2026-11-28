@@ -25,9 +25,12 @@ function [QN,UN,RN,TN,CN,XN] = ctmcFesAggregation(self, sn, options)
 % routing, T_i = X * V_i, and an exact reduction leaves X unchanged.
 %
 % WHAT IS EXACT AND WHAT IS NOT. The decomposition is EXACT when the collapsed
-% subnetwork is product-form, which is the condition aggregateFES already
-% imposes. It is an approximation when it is not, and the state-space saving is
-% the reason to accept that.
+% subnetwork is product-form. It is an approximation when it is not, and the
+% state-space saving is the reason to accept that. options.config.fes_solver
+% picks how the subnetwork is solved: 'mva' (default) assumes product form;
+% 'ctmc', 'ssa', 'jmt' or 'ldes' solve the subnetwork as built, so a priority or
+% non-exponential FCFS subsystem enters the FES with its own rates and its own
+% conditional queue lengths (Lazowska et al. 1984, 8.5).
 %
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
@@ -53,7 +56,12 @@ stationSubset = cell(1, numel(subsetIdx));
 for a = 1:numel(subsetIdx)
     stationSubset{a} = self.model.stations{subsetIdx(a)};
 end
-[fesModel, ~, info] = ModelAdapter.aggregateFES(self.model, stationSubset);
+fesopts = struct();
+if isfield(options.config, 'fes_solver') && ~isempty(options.config.fes_solver)
+    fesopts.solver = options.config.fes_solver;
+    fesopts.solverOptions = struct('verbose', false, 'seed', options.seed);
+end
+[fesModel, ~, info] = ModelAdapter.aggregateFES(self.model, stationSubset, fesopts);
 
 % The reduced solve. solver_ctmc_analyzer returns the generator and both state
 % spaces alongside the metrics, so the stationary law below costs no second
@@ -78,9 +86,16 @@ for s = 1:size(SSq,1)
     Pn(idx) = Pn(idx) + piRed(s);
 end
 
-% The isolated subnetwork's metrics at every population it can hold.
-[Qtab, Utab] = fes_compute_metrics(info.isolatedDemands, info.isolatedServers, ...
-    info.isolatedIsDelay, cutoffs, struct('verbose', false));
+% The isolated subnetwork's metrics at every population it can hold: from the
+% solve that produced the FES rates when it was not the product-form one, so
+% the conditional sum and the rates describe the same subnetwork.
+if ~isempty(info.isolatedQtable)
+    Qtab = info.isolatedQtable;
+    Utab = info.isolatedUtable;
+else
+    [Qtab, Utab] = fes_compute_metrics(info.isolatedDemands, info.isolatedServers, ...
+        info.isolatedIsDelay, cutoffs, struct('verbose', false));
+end
 
 QN = zeros(M,K); UN = zeros(M,K); RN = zeros(M,K); TN = zeros(M,K);
 

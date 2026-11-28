@@ -28,11 +28,20 @@
  * position. Measured on 400 replications of an Erlang-4 renewal process, the CU
  * test rejects at its own size while the Lewis test rejects essentially always.
  *
+ * TESTING A GIVEN RATE. Tt is the time-transformation test of Nelson and
+ * Leemis (2020, Section 5): the arrivals are mapped to Lambda(T_i) - Lambda(T0),
+ * a rate-1 Poisson process under the null, and their gaps are KS-tested against
+ * the unit exponential. It tests the rate itself, and needs a cumRate obtained
+ * from other data: the same paper shows Poissonness cannot be tested from one
+ * path when the rate is fitted to that path.
+ *
  * ARITHMETIC. exp and sqrt in the p-value: transcendental only.
  *
  * Reference: S.-H. Kim, W. Whitt (2014). Are call center and hospital arrivals
  * well modeled by nonhomogeneous Poisson processes? M&SOM 16(3), 464-480;
- * J. Durbin (1961), Biometrika 48, 41-55; P. A. W. Lewis (1965), JRSS B 27.
+ * J. Durbin (1961), Biometrika 48, 41-55; P. A. W. Lewis (1965), JRSS B 27;
+ * B. L. Nelson, L. M. Leemis (2020), Proc. Winter Simulation Conference,
+ * 266-276 (the Tt test).
  */
 
 #include <algorithm>
@@ -49,7 +58,7 @@ namespace line {
 namespace infer {
 
 /** Which test to run on the conditional-uniform data. */
-enum class NhppKsMethod { Cu, Lewis };
+enum class NhppKsMethod { Cu, Lewis, Tt };
 
 /** Outcome of the KS test. */
 template <class T>
@@ -58,7 +67,7 @@ struct NhppKsResult {
     T pvalue;                   ///< asymptotic p-value
     std::size_t n = 0;          ///< number of arrivals used
     std::vector<T> uniforms;    ///< after the conditional-uniform transformation
-    std::vector<T> transformed; ///< after the Durbin step, for the Lewis test
+    std::vector<T> transformed; ///< after the Durbin step (Lewis), or 1-exp(-gap) (Tt)
 };
 
 namespace detail {
@@ -113,7 +122,8 @@ T nhpp_ks_pvalue(const T& d, std::size_t n) {
  * @param times   the arrival times, within [T0,T]
  * @param T       the right end of the observation interval
  * @param cumRate the cumulative rate Lambda(t); a constant rate when empty
- * @param method  Cu for the plain test, Lewis for the Durbin-transformed one
+ * @param method  Cu for the plain test, Lewis for the Durbin-transformed one,
+ *                Tt for the time-transformation test of a given cumRate
  * @param T0      the left end of the observation interval
  */
 template <class Tv>
@@ -131,6 +141,8 @@ NhppKsResult<Tv> infer_nhpp_ks(const std::vector<Tv>& times, const Tv& T,
     std::sort(t.begin(), t.end());
     const std::size_t n = t.size();
     if (n < 2) throw InputError("infer_nhpp_ks: at least two arrivals are needed to test");
+    if (method == NhppKsMethod::Tt && !cumRate)
+        throw InputError("infer_nhpp_ks: method 'tt' tests a given rate and needs cumRate");
 
     std::vector<Tv> u(n);
     if (!cumRate) {
@@ -151,6 +163,21 @@ NhppKsResult<Tv> infer_nhpp_ks(const std::vector<Tv>& times, const Tv& T,
     r.uniforms = u;
     if (method == NhppKsMethod::Cu) {
         r.transformed = u;
+    } else if (method == NhppKsMethod::Tt) {
+        // Time transformation: under the null Lambda(T_i) - Lambda(T0) are the
+        // epochs of a rate-1 Poisson process, so their gaps are iid Exp(1).
+        using std::exp;
+        const Tv base = cumRate(T0);
+        r.transformed.resize(n);
+        Tv prev = zero;
+        for (std::size_t i = 0; i < n; ++i) {
+            const Tv lam = cumRate(t[i]) - base;
+            const Tv gap = lam - prev;
+            if (gap < zero)
+                throw InputError("infer_nhpp_ks: the cumulative rate must be non-decreasing");
+            r.transformed[i] = one - exp(-gap);
+            prev = lam;
+        }
     } else {
         // The Durbin (1961) transformation: gaps, sorted ascending, each
         // rescaled by how many gaps remain, then cumulated.

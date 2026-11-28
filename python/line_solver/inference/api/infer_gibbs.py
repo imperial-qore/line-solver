@@ -3,7 +3,7 @@ import numpy as np
 from line_solver.api.pfqn.mva import pfqn_bs
 
 
-def infer_gibbs(data, nb_cores, tol=1e-3):
+def infer_gibbs(data, nb_cores, tol=1e-3, rng=None):
     """Gibbs sampling demand estimation from trace data.
 
     Args:
@@ -12,6 +12,9 @@ def infer_gibbs(data, nb_cores, tol=1e-3):
               data[5][k] = throughput
         nb_cores: number of server cores
         tol: convergence tolerance
+        rng: optional numpy Generator every draw is taken from, so a seeded
+             generator makes the estimate reproducible; None draws from the
+             global numpy stream (MATLAB's infer_gibbs ``rs`` argument)
 
     Returns:
         demand: 1-D array of estimated demands
@@ -19,6 +22,7 @@ def infer_gibbs(data, nb_cores, tol=1e-3):
     Copyright (c) 2012-2026, Imperial College London
     All rights reserved.
     """
+    draw = np.random.rand if rng is None else rng.random
     data_needed = 200000
     likelihood_sample = 5000
     nb_samples = 2000
@@ -49,7 +53,7 @@ def infer_gibbs(data, nb_cores, tol=1e-3):
     cum_prob = np.cumsum(prob[:, nb_classes * nb_nodes])
     testset = np.zeros((likelihood_sample, nb_classes * nb_nodes))
     for k in range(likelihood_sample):
-        uni_value = np.random.rand()
+        uni_value = draw()
         index = np.searchsorted(cum_prob, uni_value)
         if index >= prob.shape[0]:
             index = prob.shape[0] - 1
@@ -80,7 +84,7 @@ def infer_gibbs(data, nb_cores, tol=1e-3):
 
                 smpl[sample_index, h], log_g_initial, rs_dim = _gibbs_sampler_simple(
                     think_time, theta, testset, h, nb_nodes, nb_classes,
-                    nb_jobs, log_g_initial, tol, range_size[h], LV, sum_a)
+                    nb_jobs, log_g_initial, tol, range_size[h], LV, sum_a, draw)
                 range_size[h] = rs_dim * 2
 
             sample_index += 1
@@ -192,7 +196,7 @@ def _analyse_data(data, nb_jobs, nb_classes, nb_nodes, data_needed):
 
 def _gibbs_sampler_simple(think_time, theta, testset, index, nb_nodes,
                           nb_classes, nb_jobs, log_g_initial, interval,
-                          range_size, LV, sum_a):
+                          range_size, LV, sum_a, draw):
     steps = np.arange(0, range_size + interval, interval)
     N_steps = len(steps)
 
@@ -245,7 +249,7 @@ def _gibbs_sampler_simple(think_time, theta, testset, index, nb_nodes,
     prob /= np.sum(prob)
 
     cum_prob = np.cumsum(prob)
-    rand_var = np.random.rand()
+    rand_var = draw()
     index_prob = np.searchsorted(cum_prob, rand_var)
 
     range_size_dim = np.searchsorted(cum_prob, 1 - 1e-10)

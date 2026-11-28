@@ -69,6 +69,7 @@ function sampleNodeState = sample(self, node, numEvents, markActivePassive)
 
 
 
+lal_ssa_refuse_path(self);
 if GlobalConstants.DummyMode
     sampleNodeState = NaN;
     return
@@ -76,7 +77,10 @@ end
 
 options = self.getOptions;
 if strcmp(options.method,'mlmc')
-    error('LINE:MLMC:Getter','SSA MLMC estimates rewards; use getTranReward.');
+    error('LINE:unsupported:Analysis','SSA MLMC estimates rewards; use getTranReward.');
+end
+if strcmp(options.method,'tstep')
+    line_error('LINE:unsupported:Method', mfilename, 'SSA ''tstep'' returns steady-state averages only; it records no sample path.');
 end
 
 if nargin<4
@@ -94,49 +98,16 @@ end
 if ~served
 switch options.method
     case {'default','serial'}
-        options.method = 'serial'; % nrm does not support tran*
-        if ~isfield(options.config, 'warmupfrac') || isempty(options.config.warmupfrac)
-            options.config.warmupfrac = 0; % a sample path keeps its initial transient (ssa_warmupfrac)
-        end
-        [tranSystemState, tranSync, startTag, preemptTag] = self.trajectory(options);
-        event = tranSync;
+        % the sample* contract (_kb/07): numEvents rows, the node's own events,
+        % PHASE/DROP filled from the successor state (ssa_sample_path)
         sn = self.getStruct;
         isf = sn.nodeToStateful(node.index);
+        [t, blocks, ev] = ssa_sample_path(self, options, numEvents);
         sampleNodeState = struct();
         sampleNodeState.handle = node;
-        sampleNodeState.t = tranSystemState{1};
-        sampleNodeState.state = tranSystemState{1+isf};
-        
-        sn = self.getStruct;
-        % startTag/preemptTag: derived tags of each step, recorded by solver_ssa: sn.sync carries
-        % none, so START and PREEMPT can only come from there.
-        sampleNodeState.event = {};
-        for e = 1:length(event)
-            for a=1:length(sn.sync{event(e)}.active)
-                sampleNodeState.event{end+1} = sn.sync{event(e)}.active{a};
-                sampleNodeState.event{end}.t = sampleNodeState.t(e);
-            end
-            for p=1:length(sn.sync{event(e)}.passive)
-                sampleNodeState.event{end+1} = sn.sync{event(e)}.passive{p};
-                sampleNodeState.event{end}.t = sampleNodeState.t(e);
-            end
-            % PREEMPT before START at the same instant: the victim leaves the
-            % server before the job that displaced it takes it.
-            if e <= numel(preemptTag) && ~isempty(preemptTag{e})
-                for j = 1:size(preemptTag{e},1)
-                    sampleNodeState.event{end+1} = Event(EventType.PREEMPT, ...
-                        sn.statefulToNode(preemptTag{e}(j,1)), preemptTag{e}(j,2));
-                    sampleNodeState.event{end}.t = sampleNodeState.t(e);
-                end
-            end
-            if e <= numel(startTag) && ~isempty(startTag{e})
-                for j = 1:size(startTag{e},1)
-                    sampleNodeState.event{end+1} = Event(EventType.START, ...
-                        sn.statefulToNode(startTag{e}(j,1)), startTag{e}(j,2));
-                    sampleNodeState.event{end}.t = sampleNodeState.t(e);
-                end
-            end
-        end
+        sampleNodeState.t = t;
+        sampleNodeState.state = blocks{isf};
+        sampleNodeState.event = ev(cellfun(@(e) e.node == node.index, ev));
         sampleNodeState.isaggregate = false;
 
     otherwise

@@ -33,6 +33,33 @@ def _served(proc_ir):
     return first.size > 0 and not np.any(np.isnan(first))
 
 
+def _finite_attempts_refusal(sn, finite, solver_name):
+    """Why a finite-attempt retrial cannot be served, or '' (see retrial_attempts.py)."""
+    if solver_name != 'SolverCTMC':
+        return ('%s supports only unlimited retrials (maxAttempts=-1). Use SolverCTMC or SolverLDES '
+                'for a finite maxAttempts.' % solver_name)
+    from ....lang.base import RetrialPolicy
+    njobs = np.asarray(sn.njobs, dtype=float).ravel()
+    rpol = getattr(sn, 'retrialPolicy', None)
+    persist = getattr(sn, 'orbitPersistProb', None)
+    search = getattr(sn, 'orbitSearchProb', None)
+    for ist, r in zip(*np.where(finite)):
+        name = sn.nodenames[int(sn.stationToNode[ist])]
+        if np.isfinite(njobs[r]):
+            return ('%s cannot lose closed-class jobs after their last retrial at %s: the chain would '
+                    'empty. A finite maxAttempts needs an open class.' % (solver_name, name))
+        if rpol is not None and int(np.asarray(rpol)[ist, r]) == int(RetrialPolicy.CONSTANT):
+            return ('%s serves a finite maxAttempts only under the LINEAR retrial policy at %s: the '
+                    'CONSTANT policy retries the oldest orbiting job. Use SolverLDES.' % (solver_name, name))
+        if persist is not None and float(np.asarray(persist)[ist, r]) < 1:
+            return ('%s does not combine a finite maxAttempts with non-persistent customers at %s. '
+                    'Use SolverLDES.' % (solver_name, name))
+        if search is not None and np.size(search) > 0 and float(np.asarray(search)[ist, r]) > 0:
+            return ('%s does not combine a finite maxAttempts with orbital search at %s. Use SolverLDES.'
+                    % (solver_name, name))
+    return ''
+
+
 def solver_ctmc_state_supports(sn, solver_name='SolverCTMC'):
     """Return (ok, reason); reason is '' when ok.
 
@@ -53,6 +80,22 @@ def solver_ctmc_state_supports(sn, solver_name='SolverCTMC'):
         if np.any((balk != 0) & (balk != int(BalkingStrategy.QUEUE_LENGTH))):
             return False, ('%s supports only QUEUE_LENGTH balking. '
                            'Use SolverLDES or SolverJMT for wait-time-based balking.' % solver_name)
+    # A BMAP is declared for its ARRIVAL use (a Source emitting batches). As a
+    # SERVICE it is a bulk server (BMSP), which completes several jobs per
+    # firing and which the state machinery does not represent.
+    procid = getattr(sn, 'procid', None)
+    if procid is not None and np.size(procid) > 0:
+        pid = np.asarray(procid, dtype=object)
+        from ....constants import NodeType
+        for ist in range(pid.shape[0]):
+            nt = sn.nodetype[int(sn.stationToNode[ist])]
+            if int(getattr(nt, 'value', nt)) == int(NodeType.SOURCE.value):
+                continue
+            for r in range(pid.shape[1]):
+                if pid[ist, r] == ProcessType.BMAP:
+                    return False, ('%s does not model a BMAP service (a bulk server completing a batch '
+                                   'per firing) at %s. Use SolverLDES.'
+                                   % (solver_name, sn.nodenames[int(sn.stationToNode[ist])]))
     rproc = getattr(sn, 'retrialProc', None)
     if rproc is not None and len(rproc) > 0:
         M = len(rproc)
@@ -64,9 +107,14 @@ def solver_ctmc_state_supports(sn, solver_name='SolverCTMC'):
                 return False, ('%s supports only exponential (memoryless) retrial delay. '
                                'Use SolverLDES for a non-exponential retrial delay (SolverMAM requires an exponential one too).' % solver_name)
             rmax = np.asarray(getattr(sn, 'retrialMaxAttempts', -np.ones((M, K))))
-            if np.any(has & (rmax >= 0)):
-                return False, ('%s supports only unlimited retrials (maxAttempts=-1). '
-                               'Use SolverLDES for finite max-attempts.' % solver_name)
+            finite = has & (rmax > 0)
+            if np.any(finite):
+                # A finite maxAttempts is an attempt-level block of the CTMC
+                # (state/retrial_attempts.py), served for an OPEN class under
+                # the LINEAR policy with persistent customers and no orbital search.
+                why = _finite_attempts_refusal(sn, finite, solver_name)
+                if why:
+                    return False, why
             # The state machinery has no orbit-abandonment event, so an orbit
             # impatience would be dropped and the plain retrial queue answered.
             oimp = getattr(sn, 'orbitImpatience', None)

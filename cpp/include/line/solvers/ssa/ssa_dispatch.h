@@ -27,6 +27,9 @@
  * path, the per-replica tables or their standard errors calls the engine's own
  * entry. The mlmc method uses the dedicated finite-horizon
  * solver_ssa_get_tran_reward getter; the metric analyzer refuses them.
+ * The tstep method (`ssa_tstep.h`, Wang-Song-Hong WSC 2023) is a fixed-step
+ * approximation of its own: it answers the metric table only, records no
+ * sample path and carries no batch-means CI.
  *
  * WITHIN `nrm` THERE ARE TWO ENGINES, and both are reached from here. The
  * reference picks between them on `options.config.state_space_gen`
@@ -60,7 +63,8 @@
  *                      JSQ and SQ are NOT here: the NRM resolves all four at
  *                      firing time (`resolve_state_dependent_dest`).
  *   REFUSED IN EVERY CODEBASE'S NRM   Fork/Join, the blocking region rules
- *                      BAS / BBS / RSRD, and global (Whittle) dependence; the
+ *                      BAS / BBS / RSRD, a true-BAS station (`ssa_check_bas`),
+ *                      and global (Whittle) dependence; the
  *                      reference's `isNrmEligible` excludes the same set.
  *                      Reneging, balking and retrial orbits are refused by
  *                      `ssa_check_impatience`, and G-network signals
@@ -89,6 +93,7 @@
 #include <string>
 #include <vector>
 
+#include "line/api/sn/sn_nonmarkov_toph.h"
 #include "line/api/sn/sn_pn_firing_rates.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/cache_metrics.h"
@@ -97,8 +102,10 @@
 #include "line/solvers/ssa/solver_ssa_nrm_spn.h"
 #include "line/solvers/ssa/solver_ssa_parallel.h"
 #include "line/solvers/ssa/solver_ssa_serial.h"
+#include "line/api/sn/sn_polling_extension.h"
 #include "line/solvers/ssa/ssa_types.h"
 #include "line/solvers/ssa/ssa_mlmc_network.h"
+#include "line/solvers/ssa/ssa_tstep.h"
 #include "line/util/error.h"
 #include "line/solvers/method_registry.h"
 #include "line/solvers/mva/solver_mva_runner.h"
@@ -122,6 +129,21 @@ namespace detail {
  * caller of `method='nrm'` reads and the predicate `default` and `parallel`
  * branch on can never disagree.
  */
+/**
+ * The polling-extension guard of `solver_ssa_analyzer_nrm.m`: refuses with
+ * LINE:unsupported:<name> when a POLLING station carries a table, a
+ * load-dependent order or a visit timer (`sn_polling_extension`).
+ */
+template <class T>
+bool ssa_check_pollext(const qn::NetworkStruct<T>& sn, bool raise = true) {
+    const std::string pext = api::sn_polling_extension(sn);
+    if (pext.empty()) return true;
+    if (!raise) return false;
+    throw UnsupportedError(ErrorKind{pext},
+                           "The NRM method has no form for the " + pext +
+                               " polling extension; use options.method='serial'.");
+}
+
 template <class T>
 bool ssa_check_scheduling(const qn::NetworkStruct<T>& sn, bool raise = true) {
     using lang::SchedStrategy;
@@ -160,7 +182,11 @@ bool ssa_check_scheduling(const qn::NetworkStruct<T>& sn, bool raise = true) {
                                        "' is not supported by the NRM in any codebase");
         }
     }
-    return true;
+    // A polling table, load-dependent order or visit timer has no reaction
+    // form: the NRM's polling controller is the plain cyclic one. Folded into
+    // the scheduling test, as ssa_nrm_guards.m folds `pollext` into `sched`,
+    // so `default` falls back to the serial engine the same way.
+    return ssa_check_pollext(sn, raise);
 }
 
 /**
@@ -340,6 +366,31 @@ bool ssa_check_regions(const qn::NetworkStruct<T>& sn, bool raise = true) {
 }
 
 /**
+ * True Blocking-After-Service, `ssa_nrm_guards.bas`: refused by the NRM in every codebase.
+ *
+ * A completion at a BAS station whose destination is full is HELD: the job stays
+ * on the server, counted in the station's held-job block (`sn.isbasblocking`, one
+ * counter per target code, BUG-110), and transfers once room frees. The NRM's
+ * reactions see per-class counts only, so it cannot hold a completed job, and on
+ * the BUG-110 model it lets the upstream Delay keep serving: X Tput 1.218 against
+ * the exact 0.834. `default` and `parallel` therefore take the serial engine,
+ * which carries the block. An explicit `nrm` is refused by name, because this
+ * port's NRM has no fallback arm for it.
+ */
+template <class T>
+bool ssa_check_bas(const qn::NetworkStruct<T>& sn, bool raise = true) {
+    for (std::size_t ind = 0; ind < sn.isbasblocking.size(); ++ind) {
+        if (!sn.isbasblocking[ind]) continue;
+        if (!raise) return false;
+        throw UnsupportedError(ErrorKind{"BAS"},
+            "SolverSSA(method='nrm'): node '" + sn.nodes[ind].name + "' blocks after service "
+            "(BAS). The NRM has no held-job counter for a completed job waiting for room "
+            "downstream; use method='serial'");
+    }
+    return true;
+}
+
+/**
  * Synchronous calls (REPLY signals), `ssa_nrm_guards.reply`: refused by the NRM in every codebase.
  *
  * A calling job leaves its caller and keeps the server there until the reply returns. The
@@ -418,7 +469,7 @@ bool ssa_nrm_eligible(const qn::NetworkStruct<T>& sn) {
     return ssa_check_nodes(sn, false) && ssa_check_scheduling(sn, false) &&
            ssa_check_routing(sn, false) && ssa_check_phases(sn, false) &&
            ssa_check_cdscaling(sn, false) && ssa_check_regions(sn, false) &&
-           ssa_check_reply(sn, false) && ssa_check_impatience(sn, false) &&
+           ssa_check_bas(sn, false) && ssa_check_reply(sn, false) && ssa_check_impatience(sn, false) &&
            spn_nrm_supported(sn, false);
 }
 
@@ -441,6 +492,7 @@ std::string ssa_nrm_supports(const qn::NetworkStruct<T>& sn) {
         ssa_check_phases(sn, true);
         ssa_check_cdscaling(sn, true);
         ssa_check_regions(sn, true);
+        ssa_check_bas(sn, true);
         ssa_check_reply(sn, true);
         ssa_check_impatience(sn, true);
         spn_nrm_supported(sn, true);
@@ -565,6 +617,7 @@ SsaSolution ssa_pn_token_rates(const qn::NetworkStruct<T>& sn, const SsaSolution
  * is the ladder `solver_ssa` walks -- the NRM when it can run the model and the
  * serial engine when it cannot. The reward method mlmc is
  * dispatched by solver_ssa_get_tran_reward; solver_ssa below refuses them.
+ * The time-stepped approximation tstep is dispatched by solver_ssa_engine.
  */
 inline std::vector<std::string> list_valid_methods() {
     // the names and their order are this solver's row of the method registry (doc/line-methods.json)
@@ -601,6 +654,7 @@ SsaSolution solver_ssa_nrm_analyzer(const qn::NetworkStruct<T>& sn, const SsaOpt
         detail::ssa_check_phases(sn);
         detail::ssa_check_cdscaling(sn);
         detail::ssa_check_regions(sn);
+        detail::ssa_check_bas(sn);
         detail::ssa_check_reply(sn);
         detail::ssa_check_impatience(sn);
         detail::spn_nrm_supported(sn);
@@ -701,6 +755,16 @@ SsaSolution solver_ssa_engine(const qn::NetworkStruct<T>& sn, const SsaOptions& 
                       << std::endl;
     }
     const std::string& m = opt.method;
+    if (qn::ssa_method_is_tstep(m)) {
+        // `solver_ssa_analyzer.m`'s 'tstep' arm: its own engine, no sample path, no batch-means CI; the
+        // Immediate-station balance `solver_ssa` applies afterwards is the reference's, too.
+        if constexpr (!std::is_same<T, double>::value) {
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
+                "SolverSSA(method='tstep') draws binomial and Poisson variates; rerun with --arith double");
+        } else {
+            return solver_ssa_analyzer_tstep(sn, opt);
+        }
+    }
     if (m == "default") {
         // The reference's ladder: the NRM when it can run the model, the serial
         // engine when it cannot, and the NRM's own refusal -- which names the
@@ -733,8 +797,8 @@ SsaSolution solver_ssa_engine(const qn::NetworkStruct<T>& sn, const SsaOptions& 
     }
     throw UnsupportedError(ErrorKind{"Method"}, "SolverSSA: '" + m +
                            "' is not a valid method; the reference offers 'default', 'ssa', "
-                           "'serial', 'para', 'parallel' and 'nrm', all of which this port "
-                           "implements");
+                           "'serial', 'para', 'parallel', 'nrm' and 'tstep', all of which this "
+                           "port implements");
 }
 
 /**
@@ -762,6 +826,23 @@ SsaSolution solver_ssa(const qn::NetworkStruct<T>& sn, const SsaOptions& opt,
     // The Immediate-station balance needs the measured cache split even when the caller does not ask for it.
     std::vector<SsaCacheRatio> local;
     std::vector<SsaCacheRatio>* cr = cache ? cache : &local;
+    // `solver_ssa_analyzer.m:25`: a non-Markovian law (Gamma, Lognormal,
+    // Weibull, LogLogistic, MassAtOrigin, ...) is replaced by a fitted
+    // phase-type before the path is drawn, and a GENUINE one (`phfit = 'ph'`),
+    // since the sample path walks the phases. Without it the engine read the
+    // refresh-time placeholder, which above SCV 1 is an exponential of the same
+    // mean: M/Lognormal/1 at SCV 5/3 came out as M/M/1 (1.296 against 1.527).
+    if constexpr (std::is_same<T, double>::value) {
+        if (api::sn_has_nonmarkov(sn, false)) {
+            qn::NetworkStruct<T> converted = sn;
+            api::NonmarkovOptions no;
+            no.phfit = api::PhFit::Ph;
+            api::sn_nonmarkov_toph(converted, no);
+            const SsaSolution raw = solver_ssa_engine(converted, opt, cr);
+            return detail::ssa_pn_token_rates(
+                converted, ssa_imm_tput_balance(sn_with_ssa_cache_split<T>(converted, *cr), raw));
+        }
+    }
     const SsaSolution raw = solver_ssa_engine(sn, opt, cr);
     // solver_ssa_analyzer.m / solver_ssa_analyzer_nrm.m apply ssa_imm_tput_balance before runAnalyzer's token rates.
     return detail::ssa_pn_token_rates(sn, ssa_imm_tput_balance(sn_with_ssa_cache_split<T>(sn, *cr), raw));

@@ -49,6 +49,9 @@ classdef LineOptSolver < handle
                 w(i+1) = scen{i}{2};
             end
             obj.scenarioWeights = w;
+            for i = 1:numel(obj.evaluators)
+                obj.evaluators{i}.setLqnSolverOptions(options.lqnSolverOptions);
+            end
             obj.lqnSensCache = configureDictionary('string', 'cell');
         end
 

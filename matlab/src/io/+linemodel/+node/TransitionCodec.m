@@ -61,27 +61,19 @@ classdef TransitionCodec < linemodel.NodeCodecBase
                     mj{'firingWeight'} = node.firingWeights(mi);
                 end
                 % Marking-dependent firing-rate multiplier g_m(marking), materialized
-                % over the enabling (place,class) box lattice (cannot cross JSON as a
-                % handle). Timed modes only; empty handle => omitted (unit multiplier).
+                % over the box lattice of EVERY class of every input place of the
+                % mode (cannot cross JSON as a handle), which is the domain
+                % setFiringRateDependence documents: g reads the input-place marking,
+                % so a class-A mode may be scaled by the class-B count of its input
+                % place. Tabulating only the enabling (place,class) slots dropped
+                % such a g to a flat table at g(0). Timed modes only; empty handle
+                % => omitted (unit multiplier).
                 if ~isImmediateMode && mi <= length(node.firingRateDependence) ...
                         && ~isempty(node.firingRateDependence{mi})
                     g = node.firingRateDependence{mi};
                     ecMat = node.enablingConditions{mi};
-                    slots = {}; slotIdx = []; caps = [];
-                    for ni = 1:size(ecMat, 1)
-                        for ci = 1:size(ecMat, 2)
-                            if ecMat(ni, ci) > 0
-                                sm = configureDictionary('string','cell');
-                                sm{'node'} = allNodes{ni}.name;
-                                sm{'class'} = classes{ci}.name;
-                                slots{end+1} = sm; %#ok<AGROW>
-                                slotIdx(end+1,:) = [ni, ci]; %#ok<AGROW>
-                                pcap = allNodes{ni}.cap;
-                                if ~isfinite(pcap), pcap = 10; end % open-place saturation cutoff
-                                caps(end+1) = round(pcap); %#ok<AGROW>
-                            end
-                        end
-                    end
+                    [slots, slotIdx, caps] = linemodel.node.TransitionCodec.markingSlots( ...
+                        allNodes, classes, find(any(ecMat > 0, 2)).');
                     if ~isempty(slots)
                         frm = configureDictionary('string','cell');
                         frm{'slots'} = slots;

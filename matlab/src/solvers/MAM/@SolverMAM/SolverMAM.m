@@ -5,6 +5,19 @@ classdef SolverMAM < NetworkSolver
     %
     % Copyright (c) 2012-2026, Imperial College London
     % All rights reserved.
+
+    methods (Access = protected)
+        AvgTable = getCompositionAvgTable(self);
+    end
+
+    properties (Hidden)
+        % A LAL Composition embedding a LINE network is lowered to the level
+        % and source agents the LAL methods recognize (lal_mam_lower): the
+        % composition the user gave, and the reason a lowering was refused
+        % (supportsModelMethod reports it; empty when lowered or not needed).
+        lalOriginal_ = []
+        lalLoweringReason_ = ''
+    end
     
     methods
         function self = SolverMAM(model,varargin)
@@ -17,6 +30,37 @@ classdef SolverMAM < NetworkSolver
             
             self@NetworkSolver(model, mfilename);
             self.setOptions(Solver.parseOptions(varargin, self.defaultOptions));
+            if isa(model,'Composition')
+                % A LAL composition is solved natively in MATLAB (finite,
+                % infinite or network QBD lowerings); no language backend.
+                % timespan/cutoff feed only the SolverENV state-vector
+                % backend of a Network and no LAL lowering reads them, so
+                % they are refused here rather than at the first analysis.
+                opts = self.getOptions();
+                defaults = self.defaultOptions();
+                unknown = {};
+                if ~isequal(opts.cutoff, defaults.cutoff), unknown{end+1} = 'cutoff'; end
+                if ~isequal(opts.timespan, defaults.timespan), unknown{end+1} = 'timespan'; end
+                if ~isempty(unknown)
+                    line_error('LINE:unsupported:Option', mfilename, ...
+                        'Unsupported LAL MAM option(s): %s', strjoin(unknown, ', '));
+                end
+                if ~isempty(model.embedded)
+                    % embedded LINE networks are lowered to the level and
+                    % source agents the LAL methods recognize; a network
+                    % outside that structure is refused by supportsModelMethod
+                    self.lalOriginal_ = model;
+                    try
+                        self.model = lal_mam_lower(model);
+                    catch err
+                        if ~startsWith(err.identifier, 'LINE:unsupported')
+                            rethrow(err);
+                        end
+                        self.lalLoweringReason_ = err.message;
+                    end
+                end
+                return
+            end
             self.setLang();
         end
                 
@@ -24,6 +68,10 @@ classdef SolverMAM < NetworkSolver
             % QN = GETSTRUCT()
             
             % Get data structure summarizing the model
+            if isa(self.model,'Composition')
+                sn = self.model.getStruct();
+                return
+            end
             sn = self.model.getStruct(true);
         end
         
@@ -121,6 +169,25 @@ classdef SolverMAM < NetworkSolver
                     % nominal rate. Every other method keeps refusing.
                     featSupported.setTrue({'LoadDependence'});
                     featSupported.setFalse([{'SetupDelayOff'}, fjNames]);
+                case 'censor'
+                    % SOLVER_MAM_CENSOR solves SolverCTMC's chain of the network
+                    % (SOLVER_CTMC), so it reads sn.lldscaling as that chain
+                    % does; the chain has no setup/delay-off clock, and the
+                    % prototype stays off fork-join. Whether the chain is a
+                    % system of connected LDQBDs is structural and decided by
+                    % the analyzer, which refuses by name.
+                    featSupported.setTrue({'LoadDependence'});
+                    featSupported.setFalse([{'SetupDelayOff'}, fjNames]);
+            end
+            % STOCHASTIC PETRI NETS are SOLVER_MAM_ISPN's alone, which
+            % 'default' routes a net to: a net with one unbounded place is a
+            % QBD whose level is that place (Haverkort 1998, ch. 17). No
+            % queueing analyzer reads sn.nodeparam, so every other method keeps
+            % refusing the names; the iSPN requirements are structural and are
+            % checked by SPN_ISPN itself.
+            if any(strcmp(method, {'default','ispn'}))
+                featSupported.setTrue({'Place','Transition','Linkage','Enabling', ...
+                    'Inhibiting','Timing','Firing','Storage'});
             end
             % RETRIAL (recorded since 2026-09-05) is served by solver_mam_retrial
             % alone, which 'default' and 'dec.source' route to on the BMAP/PH/N/N
@@ -144,6 +211,13 @@ classdef SolverMAM < NetworkSolver
             if any(strcmp(method, {'ldqbd','bgchain'}))
                 featSupported.setFalse({'FiniteCapacity'});
             end
+            % LCFS-PR is solved by solver_mam_basic alone (Takine's matrix
+            % product form), which 'default', 'dec.source' and 'dec.poisson'
+            % reach; every other algorithm would serve the station FCFS or
+            % refuse it, so the base grant is withdrawn there.
+            if ~any(strcmp(method, {'default','dec.source','dec.poisson'}))
+                featSupported.setFalse({'SchedStrategy_LCFSPR'});
+            end
         end
 
         function reason = unsupportedMethodReason(self, method) %#ok<INUSL>
@@ -162,6 +236,21 @@ classdef SolverMAM < NetworkSolver
             end
         end
 
+        function errId = unsupportedRefusalId(self, method, reason)
+            % ERRID = UNSUPPORTEDREFUSALID(METHOD, REASON)
+            % The censor size screen (mam_censor_applicable) refuses with
+            % LINE:unsupported:StateSpace, the id the analyzer raises for the
+            % same cap on the generated chain; any other refusal is the base rule.
+            if nargin < 3
+                reason = '';
+            end
+            if strcmp(method, 'censor') && contains(reason, 'censor_states_max')
+                errId = 'LINE:unsupported:StateSpace';
+                return
+            end
+            errId = unsupportedRefusalId@NetworkSolver(self, method, reason);
+        end
+
         function [bool, reason] = supportsModelMethod(self, method)
             % Method-aware gate for the genuine per-method restrictions of the
             % MAM analyzer (mirrors the inline guards in solver_mam_analyzer):
@@ -170,6 +259,22 @@ classdef SolverMAM < NetworkSolver
             % coarse MAM feature set and the analyzer's topology-based routing
             % (e.g. a Fork-Join model on 'default'/'dec.source' is routed to the
             % FJ solver, not rejected).
+            % A LAL Composition has its own method set (finiteqbd,
+            % reachableqbd, infiniteqbd and the network lowerings).
+            if isa(self.model, 'Composition')
+                if ~isempty(self.lalLoweringReason_)
+                    bool = false;
+                    reason = self.lalLoweringReason_;
+                    return
+                end
+                [bool, reason] = lal_mam_supports(self.model.getModel(), method, self.getOptions());
+                return
+            end
+            if any(strcmpi(char(method), {'finiteqbd', 'reachableqbd', 'infiniteqbd', 'jackson', 'parallelqbd', 'marked.thinning'}))
+                bool = false;
+                reason = 'This MAM method requires a LAL Composition.';
+                return
+            end
             sn = self.model.getStruct();
             % The RCAT methods moved to SolverAG. Name them here rather than
             % letting listValidMethods report an unknown method, so a caller
@@ -255,7 +360,53 @@ classdef SolverMAM < NetworkSolver
                     end
                 end
             end
+            % A BMAP SOURCE with batches larger than one is read by the batch
+            % blocks only on the BMAP/PH/N/N retrial route. Every other route
+            % took it as the MAP of its batch epochs, one job per batch, and
+            % answered the batch rate as the throughput (0.6 for a 1.02 jobs/s
+            % stream). sn.proc holds {D0, D1_total, D_1, ..., D_B}, so B > 1
+            % iff it has more than three blocks.
+            onRetrialRoute = any(strcmp(method, {'default','dec.source','retrial'})) ...
+                && mam_has_retrial(sn) && qsys_is_retrial(sn);
+            if ~onRetrialRoute
+                for ist = find(sn.sched(:)' == SchedStrategy.EXT)
+                    for r = 1:sn.nclasses
+                        if (sn.procid(ist,r) == ProcessType.BMAP || sn.procid(ist,r) == ProcessType.BMMAPT) ...
+                                && iscell(sn.proc{ist}{r}) && numel(sn.proc{ist}{r}) > 3
+                            bool = false;
+                            reason = sprintf(['Source %s emits class %s as batches (BMAP). SolverMAM reads ' ...
+                                'the batch blocks only on the BMAP/PH/N/N retrial route; elsewhere it ' ...
+                                'would count one job per batch. Use SolverMVA (M^X/G/1, ''mxg1''), ' ...
+                                'SolverLDES, or SolverJMT.'], sn.nodenames{sn.stationToNode(ist)}, sn.classnames{r});
+                            return;
+                        end
+                    end
+                end
+            end
             hasSetup = isfield(sn, 'hassetup') && any(sn.hassetup);
+            % A net reaches the ispn analyzer only, and holds Places,
+            % Transitions, Sources and Sinks only (SOLVER_MAM_ISPN refuses
+            % anything else by name); the 'ispn' method needs a net.
+            hasPlace = any(sn.nodetype == NodeType.Place);
+            if strcmp(method, 'ispn') && ~hasPlace
+                bool = false;
+                reason = ['The ispn method solves stochastic Petri nets with one unbounded ' ...
+                    'place; this model holds no Place.'];
+                return;
+            end
+            if hasPlace && any(strcmp(method, {'default','ispn'}))
+                other = sn.nodetype ~= NodeType.Place & sn.nodetype ~= NodeType.Transition ...
+                    & sn.nodetype ~= NodeType.Source & sn.nodetype ~= NodeType.Sink;
+                if any(other)
+                    bool = false;
+                    reason = ['SolverMAM solves a stochastic Petri net with the ispn method, ' ...
+                        'which needs a pure net of Places, Transitions, a Source and a Sink; ' ...
+                        'this model mixes in queueing nodes. Use SolverCTMC or SolverJMT.'];
+                    return;
+                end
+                [bool, reason] = supportsModelMethod@NetworkSolver(self, method);
+                return;
+            end
             switch method
                 case 'default'
                     % getMethodFeatureSet declares LoadDependence for 'default'
@@ -377,6 +528,16 @@ classdef SolverMAM < NetworkSolver
                         reason = bgWhy;
                         return;
                     end
+                case 'censor'
+                    % dense level blocks: refuse a chain whose worst-case
+                    % size is above options.config.censor_states_max, the
+                    % cap solver_mam_censor applies to the generated chain
+                    [cOk, cWhy] = mam_censor_applicable(sn, self.getOptions());
+                    if ~cOk
+                        bool = false;
+                        reason = cWhy;
+                        return;
+                    end
             end
             [bool, reason] = supportsModelMethod@NetworkSolver(self, method);
         end
@@ -393,7 +554,7 @@ end
                 'Fork','Join','Forker','Joiner',... % Fork-Join support (via FJ_codes)
                 'Delay','DelayStation','Queue',...
                 'APH','Coxian','Erlang','Exp','HyperExp','MMPP2','MAP','MMAP','MPH','DMAP','ME','RAP',...
-                'Det','Gamma','Lognormal','Pareto','Uniform','Weibull',...
+                'Det','Gamma','Lognormal','Pareto','Uniform','Weibull','LogLogistic','MassAtOrigin',...
                 'StatelessClassSwitcher','InfiniteServer',...
                 'ClassSwitch', ...
                 'SharedServer','Buffer','Dispatcher',...
@@ -401,6 +562,7 @@ end
                 'SchedStrategy_INF','SchedStrategy_PS','SchedStrategy_HOL',...
                 'SchedStrategy_FCFSPRPRIO',... % solver_mam_basic: MMAPPH1PRPR
                 'SchedStrategy_FCFS',...
+                'SchedStrategy_LCFSPR',... % solver_mam_basic: Takine's MMAP[K]/G[K]/1 LCFS-PR
                 'RoutingStrategy_PROB','RoutingStrategy_RAND',...
                 'ClosedClass','SelfLoopingClass',...
                 'OpenClass'});
@@ -428,7 +590,11 @@ end
         
         function [bool, featSupported] = supports(model)
             % [BOOL, FEATSUPPORTED] = SUPPORTS(MODEL)
-            
+            if isa(model, 'Composition')
+                % LAL compositions are gated per method by supportsModelMethod.
+                bool = true; featSupported = [];
+                return
+            end
             featUsed = model.getUsedLangFeatures();
             featSupported = SolverMAM.getFeatureSet();
             bool = SolverFeatureSet.supports(featSupported, featUsed);
@@ -437,6 +603,27 @@ end
         function options = defaultOptions()
             % OPTIONS = DEFAULTOPTIONS()
             options = SolverOptions('MAM');
+            % LAL Composition options (lal_mam_run): the phase and state
+            % limits of the exact QBD, the level agent (empty = the unique
+            % agent with states n_0..n_K), the offered-traffic method
+            % ('auto', 'exact', 'compress' or 'interpos'), the compression
+            % of a fitted marked process, and the time horizon and relative
+            % tolerance of the traffic count-covariance fit.
+            options.lal_max_phases = 64;
+            options.lal_max_states = 50000;
+            options.lal_level_agent = [];
+            options.lal_traffic_method = 'auto';
+            options.lal_compress_method = 'exponential';
+            options.lal_fit_time = 1.0;
+            options.lal_fit_tolerance = 0.05;
+        end
+
+        function methods = listLALMethods()
+            % METHODS = LISTLALMETHODS()
+            % Methods available for a LAL Composition: 'default' selects
+            % among the seven lowerings below.
+            methods = {'default', 'finiteqbd', 'reachableqbd', 'infiniteqbd', ...
+                'jackson', 'dec.source', 'parallelqbd', 'marked.thinning'};
         end
 
         function libs = getLibrariesUsed(sn, options)

@@ -2,6 +2,8 @@ package jline.solvers.mam.handlers;
 
 import jline.io.LineUnsupportedException;
 import jline.io.ErrorId;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -23,6 +25,8 @@ import jline.lang.NetworkStruct;
 import jline.lang.constant.NodeType;
 import jline.lang.constant.SchedStrategy;
 import jline.lib.butools.MMAPPH1FCFS;
+import jline.lib.butools.MMAPPH1NPPR;
+import jline.lib.butools.MMAPPH1PRPR;
 import jline.solvers.SolverOptions;
 import jline.solvers.mam.MAMResult;
 import jline.api.da.Da_fpi;
@@ -133,7 +137,7 @@ public final class Solver_mam {
                     }
                 } else if (sn.sched.get(sn.stations.get(ist)) == SchedStrategy.FCFS
                         || sn.sched.get(sn.stations.get(ist)) == SchedStrategy.HOL
-                        || sn.sched.get(sn.stations.get(ist)) == SchedStrategy.FCFSPRIO) {
+                        || sn.sched.get(sn.stations.get(ist)) == SchedStrategy.FCFSPRPRIO) {
                     for (int k = 0; k < K; k++) {
                         @SuppressWarnings("unchecked")
                         Map<Object, MatrixCell> stationMap = (Map<Object, MatrixCell>) PH.get(sn.stations.get(ist));
@@ -223,7 +227,7 @@ public final class Solver_mam {
                             ARV.put(Integer.valueOf(ind), compressedCell);
                         }
                         SchedStrategy sched = sn.sched.get(sn.stations.get(ist));
-                        if (sched == SchedStrategy.FCFS || sched == SchedStrategy.HOL || sched == SchedStrategy.FCFSPRIO) {
+                        if (sched == SchedStrategy.FCFS || sched == SchedStrategy.HOL || sched == SchedStrategy.FCFSPRPRIO) {
                             // see _kb/06-solver-catalog.md for rationale
                             MatrixCell D = new MatrixCell();
                             MatrixCell arvCell = ARV.get(Integer.valueOf(ind));
@@ -239,12 +243,64 @@ public final class Solver_mam {
                             for (int kk = 0; kk < D0.get(Integer.valueOf(ist)).size(); kk++) {
                                 D0Map.put(Integer.valueOf(kk), D0.get(Integer.valueOf(ist)).get(kk));
                             }
-                            Map<String, Map<Integer, Matrix>> mmapResult = MMAPPH1FCFS.MMAPPH1FCFS(D,
-                                    pieMap, D0Map, Integer.valueOf(1), Integer.valueOf(2),
-                                    null, null, false, false, null, null);
-                            Map<Integer, Matrix> Qret = mmapResult.get("ncMoms");
-                            for (int k = 0; k < K; k++) {
-                                QN.set(ist, k, Qret.get(Integer.valueOf(k)).elementSum());
+                            boolean prioDiffer = false;
+                            for (int k = 1; k < K; k++) {
+                                if (sn.classprio.get(k) != sn.classprio.get(0)) {
+                                    prioDiffer = true;
+                                }
+                            }
+                            if (sched != SchedStrategy.FCFS && K > 1 && prioDiffer) {
+                                // HOL and FCFSPRPRIO with non-identical priorities are
+                                // MMAP[K]/PH[K]/1 priority queues, as in Solver_mam_basic.
+                                // MMAPPH1FCFS here served every class in arrival order and
+                                // reported that as the priority answer (until 2026-11-10).
+                                // BUTools: D1 = lowest priority; LINE: lower value = higher priority.
+                                final Integer[] iK = new Integer[K];
+                                for (int k = 0; k < K; k++) {
+                                    iK[k] = Integer.valueOf(k);
+                                }
+                                final NetworkStruct snf = sn;
+                                Arrays.sort(iK, new Comparator<Integer>() {
+                                    @Override
+                                    public int compare(Integer a, Integer b) {
+                                        return Double.compare(snf.classprio.get(b.intValue()), snf.classprio.get(a.intValue()));
+                                    }
+                                });
+                                for (int k = 1; k < K; k++) {
+                                    if (sn.classprio.get(iK[k].intValue()) == sn.classprio.get(iK[k - 1].intValue())) {
+                                        throw new LineUnsupportedException(ErrorId.unsupported("Structure"),
+                                                "Solver MAM requires either identical priorities or all distinct priorities");
+                                    }
+                                }
+                                MatrixCell Dpr = new MatrixCell();
+                                MatrixCell piePr = new MatrixCell();
+                                MatrixCell D0Pr = new MatrixCell();
+                                Dpr.set(0, arvCell.get(0));
+                                for (int i = 0; i < K; i++) {
+                                    Dpr.set(1 + i, arvCell.get(2 + iK[i].intValue()));
+                                    piePr.set(i, pieMap.get(iK[i]));
+                                    D0Pr.set(i, D0Map.get(iK[i]));
+                                }
+                                Map<String, Map<Integer, Matrix>> prioResult;
+                                if (sched == SchedStrategy.FCFSPRPRIO) {
+                                    prioResult = MMAPPH1PRPR.MMAPPH1PRPR(Dpr, piePr, D0Pr,
+                                            1, null, null, null, null, null, null);
+                                } else {
+                                    prioResult = MMAPPH1NPPR.MMAPPH1NPPR(Dpr, piePr, D0Pr,
+                                            1, null, null, null, null, null, null);
+                                }
+                                Map<Integer, Matrix> prioMoms = prioResult.get("ncMoms");
+                                for (int i = 0; i < K; i++) {
+                                    QN.set(ist, iK[i].intValue(), prioMoms.get(Integer.valueOf(i)).elementSum());
+                                }
+                            } else {
+                                Map<String, Map<Integer, Matrix>> mmapResult = MMAPPH1FCFS.MMAPPH1FCFS(D,
+                                        pieMap, D0Map, Integer.valueOf(1), Integer.valueOf(2),
+                                        null, null, false, false, null, null);
+                                Map<Integer, Matrix> Qret = mmapResult.get("ncMoms");
+                                for (int k = 0; k < K; k++) {
+                                    QN.set(ist, k, Qret.get(Integer.valueOf(k)).elementSum());
+                                }
                             }
                         } else if (sched == SchedStrategy.PS) {
                             for (int k = 0; k < K; k++) {
@@ -312,7 +368,7 @@ public final class Solver_mam {
                                 try {
                                     SchedStrategy sched = sn.sched.get(sn.stations.get(ist));
                                     if (sched == SchedStrategy.FCFS || sched == SchedStrategy.HOL
-                                            || sched == SchedStrategy.FCFSPRIO) {
+                                            || sched == SchedStrategy.FCFSPRPRIO) {
                                         MatrixCell dep = Qbd_depproc_etaqa.qbd_depproc_etaqa(A, S_r, etaqa_n);
                                         DEP.get(Integer.valueOf(ist)).put(Integer.valueOf(r),
                                                 Map_normalize.map_normalize(dep.get(0), dep.get(1)));

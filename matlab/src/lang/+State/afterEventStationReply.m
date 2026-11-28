@@ -77,7 +77,18 @@ Seff = S(ist) - nb;
 sp = [];
 pr = [];
 st = 0; % class starting service on these rows, 0 = the reply queues
-if sum(srv) < Seff
+fits = sum(srv) < Seff;
+if isfield(sn,'ctmcstate') && numel(sn.ctmcstate) >= ind && isstruct(sn.ctmcstate{ind}) ...
+        && isfield(sn.ctmcstate{ind},'parallel') && ~isempty(sn.ctmcstate{ind}.parallel)
+    % server parallelism: count SERVERS, n_r per job in service and per call held
+    info = sn.ctmcstate{ind}.parallel;
+    busy = 0;
+    for r = 1:numel(K)
+        busy = busy + info.par(r) * sum(srv(Ks(r)+1:Ks(r)+K(r)));
+    end
+    fits = busy + State.ctmcHeldServers(sn, ind, var) + info.par(class) <= info.c;
+end
+if fits
     pentry = pie{ist}{class};
     for kentry = 1:K(class)
         if pentry(kentry) <= 0

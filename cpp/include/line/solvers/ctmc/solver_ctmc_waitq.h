@@ -56,7 +56,10 @@
 #include <cstddef>
 #include <deque>
 #include <map>
+#include <memory>
 #include <string>
+#include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -360,7 +363,25 @@ std::size_t max_row_width(const NetworkStruct<T>& sn, std::size_t ind,
         }
         if (left > 0) continue;  // this total does not fit the per-class bounds
         const std::vector<std::vector<T>> rows = qn::from_marginal_node(sn, ind, n, ph);
-        if (!rows.empty()) return rows[0].size();
+        if (rows.empty()) continue;
+        // A setup/delay-off or server-parallelism station can hold EVERY job
+        // waiting -- servers OFF or setting up, or too few free for the head --
+        // so its ordered buffer needs a slot per job, not per job beyond the
+        // servers (`reachable_seed_widen`, python `_widen_ordered_buffer`).
+        const lang::SchedStrategy sched = sn.stations[ist - 1].sched;
+        const std::size_t percol = qn::state_detail::buffer_is_class_tag(sched) ? 1
+                                   : qn::state_detail::buffer_is_tag_phase_pairs(sched) ? 2 : 0;
+        const bool holds_idle = (sn.setupparam.count(ist) && qn::ctmc_tail_width(sn, ind) > 0) ||
+                                !qn::parallelism_of(sn, ind).empty();
+        if (holds_idle && percol > 0) {
+            std::size_t srvw = 0;
+            for (std::size_t r = 0; r < R; ++r) srvw += ph[r];
+            const std::size_t fixed = srvw + sn.nvars_of(ind);
+            const std::size_t bufw = rows[0].size() > fixed ? rows[0].size() - fixed : 0;
+            const std::size_t want = std::max<std::size_t>(t, 1) * percol;
+            if (want > bufw) return rows[0].size() + (want - bufw);
+        }
+        return rows[0].size();
     }
     throw UnsupportedError(ErrorKind{"Model"}, "SolverCTMC: station '" + sn.stations[ist - 1].name +
                            "' admits no state at all, so the WAITQ walk cannot start");
@@ -409,6 +430,8 @@ struct Emission {
     std::size_t pf = 0;                                    ///< deferred re-entry region, 1-based
     std::size_t pcls = 0, pdest = 0;
     bool pwaitq = false;
+    /// False when the region parked (WAITQ) or destroyed (DROP) the action's passive arrival
+    bool admitted = true;
 };
 
 /** One item of the release cascade: a tentative state and how it got there. */
@@ -421,6 +444,8 @@ struct Work {
     std::size_t dep_isf = 0, dep_cls = 0;
     std::size_t pf = 0, pcls = 0, pdest = 0;
     bool pwaitq = false;
+    bool admitted = true;
+    std::vector<std::pair<std::size_t, std::size_t>> rel;  ///< (node, class) of each released job, 1-based
 };
 
 /**
@@ -439,6 +464,15 @@ struct Successor {
     T w = num_traits<T>::from_int(0);
     std::vector<std::pair<std::size_t, std::size_t>> arv;  ///< (stateful, class), 1-based
     std::size_t dep_isf = 0, dep_cls = 0;                  ///< 0 when nothing departed
+    /**
+     * The events that happened on this arc, for the LAL embedding: whether the
+     * action's passive arrival entered its node (false when the region parked
+     * it under WAITQ or destroyed it under DROP, so it arrived nowhere), and the
+     * (destination node, class), 1-based, of every head-of-line job the release
+     * cascade let into the region, each an arrival there.
+     */
+    bool admitted = true;
+    std::vector<std::pair<std::size_t, std::size_t>> rel;
 };
 
 /**
@@ -501,6 +535,7 @@ void waitq_successors(const NetworkStruct<T>& sn, const std::vector<Sync<T>>& sy
         w0.pcls = e.pcls;
         w0.pdest = e.pdest;
         w0.pwaitq = e.pwaitq;
+        w0.admitted = e.admitted;
         work.push_back(w0);
 
         while (!work.empty()) {
@@ -530,6 +565,7 @@ void waitq_successors(const NetworkStruct<T>& sn, const std::vector<Sync<T>>& sy
                     nx.buf[f].erase(nx.buf[f].begin());
                     nx.prob = T(it.prob * od.prob[id]);
                     nx.arv.push_back(std::make_pair(isf_d, r));
+                    nx.rel.push_back(std::make_pair(dest, r));
                     work.push_back(nx);
                 }
                 progressed = true;
@@ -545,6 +581,7 @@ void waitq_successors(const NetworkStruct<T>& sn, const std::vector<Sync<T>>& sy
                 x[it.pcls - 1] += 1.0;
                 Work<T> nx = it;
                 nx.pf = 0;
+                nx.admitted = false;  // re-set below on the branches that admit it
                 if (violates(caps[f], x)) {
                     // A DROP class loses the switching job outright; a WAITQ one
                     // joins the tail.
@@ -566,6 +603,7 @@ void waitq_successors(const NetworkStruct<T>& sn, const std::vector<Sync<T>>& sy
                         ny.net.local[isf_d - 1] = od.space[id];
                         ny.prob = T(it.prob * od.prob[id]);
                         ny.arv.push_back(std::make_pair(isf_d, it.pcls));
+                        ny.admitted = true;
                         work.push_back(ny);
                         admitted = true;
                     }
@@ -591,6 +629,8 @@ void waitq_successors(const NetworkStruct<T>& sn, const std::vector<Sync<T>>& sy
             s.arv = it.arv;
             s.dep_isf = it.dep_isf;
             s.dep_cls = it.dep_cls;
+            s.admitted = it.admitted;
+            s.rel = it.rel;
             out.push_back(s);
         }
     };
@@ -679,6 +719,7 @@ void waitq_successors(const NetworkStruct<T>& sn, const std::vector<Sync<T>>& sy
                 e.w = w;
                 e.dep_isf = dep_isf;
                 e.dep_cls = cls_a;
+                e.admitted = false;
                 emit(a, e);
                 continue;
             }
@@ -724,6 +765,7 @@ void waitq_successors(const NetworkStruct<T>& sn, const std::vector<Sync<T>>& sy
                 e.w = w;
                 e.dep_isf = dep_isf;
                 e.dep_cls = cls_a;
+                e.admitted = false;
                 emit(a, e);
                 continue;
             }
@@ -779,6 +821,21 @@ void ctmc_check_waitq_support(const NetworkStruct<T>& sn) {
             "SolverCTMC: a WAITQ finite capacity region is not supported together with stochastic "
             "Petri net transitions; a firing is atomic across its arcs and has no single "
             "destination to park a refused token against");
+    // The station blocks of ctmc_blocks.h (setup/delay-off, attempt levels) are
+    // served here as on the lattice path, through the same handlers, but only on
+    // the struct `qn::ctmc_station_blocks` prepared (`solver_ctmc_waitq_analyzer`
+    // does): a station that declares one without its block column would be
+    // walked as a plain queue. Server parallelism needs no block, and this walk
+    // is a reachability walk, which is what it needs.
+    for (std::size_t ind = 1; ind <= sn.nodes.size(); ++ind) {
+        std::string what;
+        if (qn::setup_layout(sn, ind).valid) what = "setup and delay-off";
+        else if (qn::attempts_layout(sn, ind).valid) what = "a finite retrial maxAttempts";
+        if (!what.empty() && qn::ctmc_tail_width(sn, ind) == 0)
+            throw InputError("SolverCTMC: the WAITQ walk was handed station '" + sn.nodes[ind - 1].name +
+                             "', which declares " + what + ", without its CTMC station block; prepare "
+                             "the struct with qn::ctmc_station_blocks first");
+    }
     if (sn.has_fork() || !sn.fj.empty())
         throw UnsupportedError(ErrorKind{"Region"},
             "SolverCTMC: a WAITQ finite capacity region is not supported together with fork-join; "
@@ -883,6 +940,11 @@ WaitqResult<T> solver_ctmc_waitq(const NetworkStruct<T>& sn, const CtmcOptions& 
     // every doubling.
     std::vector<std::size_t> ta, ti, tj;
     std::vector<T> tv;
+    // The events each arc carries, kept only for the LAL collect (see `Successor`).
+    LalCollect* collect = nullptr;
+    if constexpr (std::is_same<T, double>::value) collect = opt.lal_collect.get();
+    std::vector<bool> tadm;
+    std::vector<std::vector<std::pair<std::size_t, std::size_t>>> trel;
     std::vector<std::vector<std::vector<T>>> arv, dep;
     arv.push_back(std::vector<std::vector<T>>(NF, std::vector<T>(K, zero)));
     dep.push_back(std::vector<std::vector<T>>(NF, std::vector<T>(K, zero)));
@@ -924,6 +986,10 @@ WaitqResult<T> solver_ctmc_waitq(const NetworkStruct<T>& sn, const CtmcOptions& 
             ti.push_back(s);
             tj.push_back(dst);
             tv.push_back(su.w);
+            if (collect) {
+                tadm.push_back(su.admitted);
+                trel.push_back(su.rel);
+            }
             if (su.dep_isf != 0) dep[s][su.dep_isf - 1][su.dep_cls - 1] += su.w;
             for (std::size_t q = 0; q < su.arv.size(); ++q)
                 arv[s][su.arv[q].first - 1][su.arv[q].second - 1] += su.w;
@@ -945,6 +1011,49 @@ WaitqResult<T> solver_ctmc_waitq(const NetworkStruct<T>& sn, const CtmcOptions& 
     for (std::size_t e = 0; e < tv.size(); ++e) {
         res.chain.Q(ti[e], tj[e]) += tv[e];
         if (opt.keep_filtration) res.chain.filt[ta[e]](ti[e], tj[e]) += tv[e];
+    }
+    // THE LAL COLLECTION (python `_build_fcr_waitq_ssg(..., collect=)`): one
+    // event per (action, outcome), so each arc carries the events that actually
+    // happened on it. A refused passive is PARKED (it crossed the routing path
+    // but arrived nowhere) and every job the release cascade let in is a
+    // RELEASED arrival at its destination. This walk has no vanishing states:
+    // it refuses fork-join and Petri-net transitions, and an immediate Router
+    // departure is an ordinary (fast) arc of it, as in the chain it solves.
+    if constexpr (std::is_same<T, double>::value) {
+        if (collect) {
+            std::map<std::tuple<std::size_t, bool, std::vector<std::pair<std::size_t, std::size_t>>>, std::size_t>
+                group;
+            collect->events.clear();
+            collect->vanishing.clear();
+            const std::size_t local = sn.nodes.size() + 1;
+            for (std::size_t e = 0; e < tv.size(); ++e) {
+                if (!(tv[e] > 0)) continue;
+                const std::size_t a = ta[e];
+                // admitted is meaningful only for a passive that is a node
+                const bool parked = !tadm[e] && sync[a].passive.node != local;
+                const auto key = std::make_tuple(a, parked, trel[e]);
+                auto it = group.find(key);
+                if (it == group.end()) {
+                    LalCollectedEvent ev;
+                    ev.kind = LalCollectedEvent::Kind::Sync;
+                    ev.index = a;
+                    ev.immediate = false;
+                    ev.parked = parked;
+                    ev.released = trel[e];
+                    collect->events.push_back(ev);
+                    it = group.emplace(key, collect->events.size() - 1).first;
+                }
+                collect->events[it->second].arcs.push_back(std::make_tuple(ti[e], tj[e], tv[e]));
+            }
+            collect->sn = std::make_shared<const NetworkStruct<double>>(sn);
+            collect->space = res.chain.space;
+            collect->buf = res.buf;
+            collect->sync = sync;
+            collect->gsync.clear();
+            collect->fjsync.clear();
+            collect->initial_index = 0;  // the walk stores the initial state as row 0
+            collect->filled = true;
+        }
     }
     // A refused arrival that leaves every node unchanged is a self-loop, and the
     // diagonal has to cancel it exactly as it does in the default generator.
@@ -996,16 +1105,27 @@ template <class T>
 WaitqSolution<T> solver_ctmc_waitq_analyzer(const NetworkStruct<T>& sn, const CtmcOptions& opt) {
     check_method(opt.method);
     WaitqSolution<T> out;
-    const WaitqResult<T> r = solver_ctmc_waitq(sn, opt);
-    out.sol.cutoff = analyzer_detail::resolve_cutoff(sn, opt);
+    // THE STATION BLOCKS FIRST, as `solve_struct` prepares them for the lattice
+    // and reachable paths (python builds the region walk after `ctmc_setup` and
+    // `ctmc_retrial_attempts`): setup/delay-off and attempt-level stations walk
+    // and decode on the widened rows of `sn_blk`.
+    NetworkStruct<T> sn_blk;
+    bool blk_reach = false;
+    const bool blk = qn::ctmc_station_blocks(sn, sn_blk, blk_reach);
+    const NetworkStruct<T>& sw = blk ? sn_blk : sn;
+    if (blk) out.sol.solved_sn = std::make_shared<const NetworkStruct<T>>(sn_blk);
+    const WaitqResult<T> r = solver_ctmc_waitq(sw, opt);
+    out.sol.cutoff = analyzer_detail::resolve_cutoff(sw, opt);
+    // the LAL embedding stops at the collected arcs, before any solve
+    if (opt.lal_collect && opt.lal_collect->filled && opt.lal_collect->stop) return out;
     // Seeded from the initial state, which the walk stores as row 0: a reducible chain (a synchronous-call deadlock,
     // say) has several closed classes, and only the one the model starts in is its answer, as in MATLAB ctmc_stationary.
     out.sol.pi = ctmc_stationary(r.chain.Q, 0).pi;
-    out.sol.avg = solver_ctmc_avg_from_pi(sn, r.chain, out.sol.pi);
+    out.sol.avg = solver_ctmc_avg_from_pi(sw, r.chain, out.sol.pi);
     out.sol.chain = r.chain;
     out.sol.actualmethod = opt.method;
     out.buf = r.buf;
-    out.parked = ctmc_waitq_parked(sn, r, out.sol.pi);
+    out.parked = ctmc_waitq_parked(sw, r, out.sol.pi);
     return out;
 }
 
@@ -1073,5 +1193,10 @@ mva::AvgResult<T> solver_ctmc_run_analyzer_any(const NetworkStruct<T>& sn, const
 
 }  // namespace ctmc
 }  // namespace line
+
+// Complete: fes_solved_tables.h, skipped if it was reached while this header
+// was open (see its top), can now be read.
+#define LINE_SOLVERS_CTMC_SOLVER_CTMC_WAITQ_DONE
+#include "line/api/fes/fes_solved_tables.h"
 
 #endif  // LINE_SOLVERS_CTMC_SOLVER_CTMC_WAITQ_H

@@ -12,6 +12,19 @@ elseif nargin<2
     options = self.getOptions;
 end
 
+if isa(self.model, 'Composition')
+    % LAL composition: the explicit generator, one event filter per action
+    % (in getEventLabels order) and the action labels.
+    lal = lal_ctmc_ensure(self);
+    if strcmp(lal.method, 'mdd')
+        line_error('LINE:unsupported:Metric', mfilename, 'MDD aggregation does not construct a joint generator.');
+    end
+    infGen = lal.infGen;
+    eventFilt = lal.eventFilt;
+    ev = lal.eventLabels;
+    return
+end
+
 if self.isChainSolver()
     % Chain mode: the generator is the user-supplied one (P-I for a DTMC).
     % There is no event filtration, since transitions carry no event labels.

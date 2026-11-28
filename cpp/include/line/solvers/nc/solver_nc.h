@@ -57,6 +57,7 @@
 #include "line/solvers/nc/nc_types.h"
 #include "line/solvers/nc/solver_nc_sdr.h"
 #include "line/util/error.h"
+#include "line/util/line_timeout.h"
 #include "line/util/matrix.h"
 
 namespace line {
@@ -260,6 +261,9 @@ NcSolution<T> solver_nc(const qn::NetworkStruct<T>& sn, const NcSolverOptions& o
         mva::ClassResults<T> cls;
 
         while (it < iter_max) {
+            // Wall-clock budget (options.timeout): the last completed pass is the
+            // interim solution, as the reference's `if it>0 && lineTimeoutExceeded`.
+            if (it > 0 && util::timeout_exceeded()) break;
             {  // the reference's max(abs(1 - eta./eta_1)) > iter_tol test
                 double dev = 0.0;
                 for (std::size_t i = 0; i < M; ++i) {

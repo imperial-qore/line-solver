@@ -2451,12 +2451,10 @@ def gim1_qlen_etaqa(B: np.ndarray, A: np.ndarray, R: np.ndarray,
     n-th moment of the level of a GI/M/1-type chain from the ETAQA aggregates.
     Port of GIM1_qlen_ETAQA.m.
 
-    REPRODUCED REFERENCE DEFECT: the accumulator starts at `A(3)`, a SCALAR at
-    column-major linear index 3 of the stacked A where the third BLOCK is meant,
-    which MATLAB then broadcasts. It corrupts the last column of the moment
-    system whenever m > 1 and can make the reported mean NEGATIVE. The port
-    reproduces value and broadcast, including the case where the loop that would
-    turn the scalar into a matrix never runs.
+    The accumulator starts from the third block A_2. The MATLAB reference used
+    to start it from `A(3)`, a SCALAR at column-major linear index 3, which
+    corrupted the moment system for m > 1 and could make the mean NEGATIVE;
+    fixed in every codebase on 2026-11-14.
     """
     B = np.asarray(B, dtype=float).copy()
     A = np.asarray(A, dtype=float).copy()
@@ -2488,9 +2486,6 @@ def gim1_qlen_etaqa(B: np.ndarray, A: np.ndarray, R: np.ndarray,
     if n == 0:
         return 1.0
 
-    # The scalar of the reproduced defect, at column-major linear index 3.
-    a3 = float(A[2 % A.shape[0], 2 // A.shape[0]])
-
     Btop = B[:mb, :].copy()
     test = Btop + B0m
     if abs(float(np.sum(np.sum(test, axis=1) - 1.0))) < 1e-10:
@@ -2510,18 +2505,15 @@ def gim1_qlen_etaqa(B: np.ndarray, A: np.ndarray, R: np.ndarray,
 
     leftr = np.zeros(m)
     if degb >= 2 and dega >= 2:
-        loop_runs = dega >= 3
-        part1 = np.full((m, m), a3)
+        # leftr_part1 starts from the third block A_2.
+        part1 = Ab[2].copy()
         part2 = np.zeros((m, m))
         Rpower = R.copy()
         for i in range(1, dega - 1):
             part1 = part1 + Rpower @ Ab[i + 2]
             part2 = part2 + i * (Rpower @ Ab[i + 2])
             Rpower = R @ Rpower
-        if loop_runs:
-            leftr = np.sum(part1, axis=1) + np.sum(part2, axis=1) - np.sum(Ab[0], axis=1)
-        else:
-            leftr = a3 * np.ones(m) - np.sum(Ab[0], axis=1)
+        leftr = np.sum(part1, axis=1) + np.sum(part2, axis=1) - np.sum(Ab[0], axis=1)
     elif degb == 1 and dega != 1:
         acc = np.zeros((m, m))
         Rpower = np.eye(m)

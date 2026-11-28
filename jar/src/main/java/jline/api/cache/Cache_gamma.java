@@ -32,7 +32,8 @@ public final class Cache_gamma {
                 MatrixCell RMatrixCell = (MatrixCell) (Object) R.get(0);
                 Matrix graph = RMatrixCell.get(i);
 
-                List<Integer> Pj = findShortestPath(graph, 0, j);
+                // list j is node j+1, node 0 being the miss node (as in cache_gamma_lp)
+                List<Integer> Pj = findShortestPath(graph, 0, j + 1);
 
                 if (Pj.isEmpty()) {
                     gamma.set(i, j, 0.0);

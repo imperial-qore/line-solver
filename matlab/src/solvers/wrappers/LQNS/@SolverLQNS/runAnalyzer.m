@@ -6,6 +6,10 @@ if nargin<2
     options = self.getOptions;
 end
 analyzer = [];
+% lqns, lqsim and qnsolver have no cooperative stop, so the budget only bounds
+% the subprocess (lineTimeoutKillPrefix), and a killed run raises
+% LINE:numerical:Timeout: there is no interim solution to return.
+timeoutGuard = lineTimeoutArm(options); %#ok<NASGU> disarms options.timeout on return
 if ~isa(self.model, 'LayeredNetwork')
     if nargout > 1
         [runtime, analyzer] = runAnalyzerNetwork(self, options);
@@ -171,6 +175,9 @@ end
 
 % Check for remote execution
 if useRemote
+    % The default URL resolves to the allocated host port, or to a verified
+    % lqns-rest on the legacy 8080; an explicit URL is kept as given.
+    options.config.remote_url = line_lqns_url(options.config.remote_url);
     line_debug(options, 'LQNS: using remote execution at %s', options.config.remote_url);
     if options.verbose
         line_printf('\nUsing remote LQNS at: %s\n', options.config.remote_url);
@@ -186,7 +193,12 @@ else
     if ~endsWith(cmd, '2>&1')
         cmd = [cmd, ' 2>&1'];
     end
-    [status, out] = system(cmd);
+    killPrefix = lineTimeoutKillPrefix();
+    [status, out] = system([killPrefix, cmd]);
+    if lineTimeoutKilled(status, killPrefix)
+        line_error('LINE:numerical:Timeout', mfilename, ['The LQNS binary overran the wall-clock ' ...
+            'time budget (options.timeout) and was killed; it wrote no results.']);
+    end
     if options.verbose && ~isempty(out)
         line_printf('%s', out);
     end

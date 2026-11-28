@@ -39,13 +39,14 @@ import tempfile
 
 import numpy as np
 
-from .jar_dispatch import (_JavaAvgResult, _extract_json_object, _forward_if_overridden,
+from .jar_dispatch import (_JavaAvgResult, _extract_json_object, _note_timed_out, _forward_if_overridden,
                            _get_model, _resolve_struct, avg_matrices_from_results,
                            _LN_COLS, _NATIVE_DEFAULT_ITER_MAX, _NATIVE_DEFAULT_ITER_TOL,
                            _NATIVE_DEFAULT_TOL, station_col_ranges_from_widths,
                            node_space_width_from_widths)
 from line_solver.api.io.errors import LineExternalError, LineUnsupportedError
 from line_solver.api.io.error_bridge import foreign_line_error
+from line_solver import _timeutil
 
 
 class LineCliNotAvailable(RuntimeError):
@@ -463,9 +464,23 @@ def _run_line_cli(binary, cmd, timeout=None):
     THE SEAM AN IN-PROCESS BINDING WOULD REPLACE. Everything above this call
     works on the parsed object and does not know a process was involved.
     """
+    # The armed wall-clock budget travels as --timeout (what is LEFT of it, so
+    # a delegated solve never restarts the clock), and bounds the subprocess by
+    # that plus a grace. A run killed on it has no result: LINE:numerical:Timeout.
+    rem = _timeutil.remaining()
+    if rem != float('inf'):
+        cmd = list(cmd) + ['--timeout', '%.10g' % max(rem, 1e-3)]
+    bound = _timeutil.kill_bound()
+    sub = timeout if bound is None else (bound if timeout is None else min(timeout, bound))
     try:
         proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              timeout=timeout)
+                              timeout=sub)
+    except subprocess.TimeoutExpired:
+        if bound is None:
+            raise
+        _timeutil.raise_timeout(
+            "line-cli overran the wall-clock time budget (options.timeout) and was "
+            "killed; it wrote no results.")
     except OSError as e:
         # An unrunnable binary is the platform failure lang='cpp' may degrade
         # from; a solver refusal below is not.
@@ -496,7 +511,9 @@ def _run_line_cli(binary, cmd, timeout=None):
         import warnings
         warnings.warn("line-cli: %s" % stderr.strip())
     try:
-        return _extract_json_object(stdout)
+        # A solve the budget cut short says so as a top-level "timedOut": trip
+        # this side's frame so the solver flags the interim result.
+        return _note_timed_out(_extract_json_object(stdout))
     except Exception as e:
         # THE SECOND STALE-BINARY SIGNATURE, and it is silent where the one above
         # is loud: `-s ssa` and `-s fluid` used to ACCEPT `-o json` and print the
@@ -568,9 +585,9 @@ _CPP_CONFIG = {
     'pstar': (lambda t, a, m: t in ('fluid', 'fld'), _scalar_pstar),
     # the C++ analyzers that run sn_nonmarkov_toph; auto passes it on to the chosen one that does
     'nonmkv': (lambda t, a, m: t in ('ctmc', 'mam', 'fluid', 'fld', 'ag', 'auto'), lambda v: ['--nonmkv', str(v)]),
-    'slotted': (lambda t, a, m: t == 'nc', lambda v: ['--slotted'] if v else []),
+    'slotted': (lambda t, a, m: t in ('nc', 'mam'), lambda v: ['--slotted'] if v else []),
     'slotlength': (lambda t, a, m: t in ('nc', 'mam'), lambda v: ['--slotlength', repr(float(v))]),
-    'timescale': (lambda t, a, m: t == 'mam', lambda v: ['--timescale', str(v)]),
+    'timescale': (lambda t, a, m: t in ('nc', 'mam'), lambda v: ['--timescale', str(v)]),
     'fj_accuracy': (lambda t, a, m: t == 'mam', lambda v: ['--fj-accuracy', str(int(v))]),
     'fj_tmode': (lambda t, a, m: t == 'mam', lambda v: ['--fj-tmode', str(v)]),
     'sync_phases': (lambda t, a, m: t == 'mam' and str(m).startswith('sync.'),
@@ -848,7 +865,8 @@ def solve_via_cpp(solver, analysis='avg', timeout=None, arith=None, flags=None):
             cmd += ['--cutoff', repr(float(cutoff))]
         if flags:
             cmd += [str(f) for f in flags]
-        return _run_line_cli(binary, cmd, timeout=timeout)
+        with _timeutil.arm(_timeutil.budget_of(opts)):
+            return _run_line_cli(binary, cmd, timeout=timeout)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -903,6 +921,46 @@ def _env_stage_cutoff(solver):
             continue
         cuts.add(float(c))
     return cuts.pop() if len(cuts) == 1 else None
+
+
+def _env_stage_stiff(solver):
+    """
+    `--stiff false` when every stage solver states `options.stiff = False`, else None.
+
+    The stage integrator is part of the coupled answer: on
+    renv_threestages_repairmen, whose CTMC stages state stiff=False, the stiff
+    path moves Queue2 Tput from 1.474747 to 1.474214. Only an explicit False
+    crosses; the engines' own default is stiff, so True needs no flag.
+    """
+    vals = set()
+    for s in list(getattr(solver, '_solvers', []) or []):
+        if s is None:
+            continue
+        vals.add(getattr(getattr(s, 'options', None), 'stiff', True) is False)
+    return ['--stiff', 'false'] if vals == {True} else []
+
+
+def _env_iter_args(solver):
+    """
+    `--iter_tol` / `--iter_max` of the ENSEMBLE's fixed point, always stated.
+
+    The coupled answer depends on where the outer iteration stops:
+    renv_fourstages_repairmen states iter_tol=0.05, which stops the fixed point
+    after 4 sweeps at Queue1 Tput 1.00048, while running to the engines' own
+    1e-4 takes 7 and lands on 1.00001, a 4.7e-4 miss on a 3e-4 allowance. The
+    native ENV always resolves both (defaults 1e-4 and 100), so both cross and
+    the remote engine answers the question the native one would.
+    """
+    opts = getattr(solver, 'options', None) or {}
+    get = opts.get if isinstance(opts, dict) else (lambda k, d=None: getattr(opts, k, d))
+    out = []
+    tol = get('iter_tol', None)
+    if tol is not None:
+        out += ['--iter_tol', repr(float(tol))]
+    im = get('iter_max', None)
+    if im is not None and int(im) > 0:
+        out += ['--iter_max', str(int(im))]
+    return out
 
 
 def env_avg_via_cpp(solver, timeout=None, arith=None):
@@ -977,9 +1035,12 @@ def env_avg_via_cpp(solver, timeout=None, arith=None):
             cut = _env_stage_cutoff(solver)
             if cut is not None:
                 cmd += ['--cutoff', repr(cut)]
+        cmd += _env_stage_stiff(solver)
+        cmd += _env_iter_args(solver)
         if arith:
             cmd += ['--arith', str(arith)]
-        results = _run_line_cli(binary, cmd, timeout=timeout)
+        with _timeutil.arm(_timeutil.budget_of(opts)):
+            results = _run_line_cli(binary, cmd, timeout=timeout)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -1172,10 +1233,13 @@ def populate_cpp_result(solver, timeout=None):
 # undoing: `line-cli` sends a generator as triplets because a dense generator is
 # quadratic on the wire, and sends 0-based indices because the consumer is code.
 #
-# WHAT IS *NOT* HERE IS AS DELIBERATE AS WHAT IS. There is no adapter for the
-# CTMC per-state `getProb` family or for `getTranAvg`: the port has no such
-# function, and the only way to return a number would be to compute it natively
-# and label it C++. Those getters refuse, by name, through `cpp_unsupported`.
+# WHAT IS *NOT* HERE IS AS DELIBERATE AS WHAT IS. A getter the port has no
+# function for gets no adapter: the only way to return a number would be to
+# compute it natively and label it C++, so it refuses, by name, through
+# `cpp_unsupported`. The `getProb` family (`prob_aggr_via_cpp`,
+# `prob_sys_via_cpp`, `prob_marg_via_cpp`, `tran_prob_via_cpp`) and
+# `getTranAvg` (`tran_avg_via_cpp`) were once in that position and now have
+# adapters below.
 
 
 def _dense_from_triplets(payload, n, key_from='From', key_to='To', key_rate='Rate'):
@@ -2271,7 +2335,8 @@ def solve_lqn_via_cpp(solver, timeout=None, arith=None):
         cmd += _ln_knobs(solver)
         if layer_solver in ('ssa', 'ldes', 'jmt'):
             cmd += _ln_sim_flags(solver)
-        return _run_line_cli(binary, cmd, timeout=timeout)
+        with _timeutil.arm(_timeutil.budget_of(opts)):
+            return _run_line_cli(binary, cmd, timeout=timeout)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 

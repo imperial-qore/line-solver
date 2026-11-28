@@ -13,4 +13,5 @@ try
     assert(max(max(abs(ATPr-ATPrEx)))<TOL,sprintf('%s changed on ATPrEx.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(ATPr),mat2str(ATPrEx))
+    rethrow(me)
 end

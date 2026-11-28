@@ -29,6 +29,11 @@ public class SSAValues {
     public Map<Integer, Matrix> startRates;
     /** Derived PREEMPT rates, laid out like startRates. */
     public Map<Integer, Matrix> preemptRates;
+    /**
+     * Per-step tags of the sampled path, keyed like tranSync, as [statefulIndex, class, kind]
+     * rows with kind 0 = START and 1 = PREEMPT. Null when the engine did not record them.
+     */
+    public Map<Integer, int[][]> tranTags;
 
     public SSAValues(Matrix pi, Matrix SSq, Map<Integer, Matrix> arvRates, Map<Integer, Matrix> depRates,
                      Map<Integer, Matrix> tranSysState, Matrix tranSync, NetworkStruct sn) {

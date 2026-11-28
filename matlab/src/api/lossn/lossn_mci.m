@@ -42,7 +42,8 @@
  % <tr><td>options<td>struct with optional fields: samples (default 1e5),
  %                    gamma (1xR importance params, default Sec. 3.4
  %                    heuristic), seed (rng seed), alpha (CI level,
- %                    default 0.05)
+ %                    default 0.05), revenue (1xR revenue per call and
+ %                    unit time; adds the revenue sensitivity to ci)
  % </table>
  %
  % @par Returns:
@@ -53,7 +54,10 @@
  % <tr><td>lG<td>Log of the estimated normalization constant g(C)
  % <tr><td>ci<td>struct with confidence intervals and point estimates:
  %              .accept (Rx2), .loss (Rx2), .acceptPoint (1xR),
- %              .lossPoint (1xR), .level (1-alpha)
+ %              .lossPoint (1xR), .level (1-alpha), .linkLossPoint
+ %              (JxR blocking of route r on link j alone); with
+ %              options.revenue also .revenue (W), .revsens (1xR dW/dnu),
+ %              .revsensCI (Rx2), .impliedCost (1xR), .linkImpliedCost (JxR)
  % <tr><td>nsamples<td>Number of Monte Carlo samples used
  % </table>
 %}
@@ -187,6 +191,87 @@ ci.loss = [1 - acceptCI(:,2), 1 - acceptCI(:,1)];
 ci.acceptPoint = accept;
 ci.lossPoint = Loss;
 ci.level = 1 - alpha;
+
+% Per-link blocking from the same samples: link j alone blocks a route-r
+% call when fewer than A(j,r) of its units are free,
+% E(j,r) = 1 - g(C - A(j,r) e_j)/g(C). Omega(C - a e_j) is a subset of
+% Omega(C), so its indicator is the in-Omega samples with room on link j.
+linkInd = cell(J, 1);   % linkInd{j}{m}: indicator for the m-th distinct A(j,:) > 0
+linkLoss = zeros(J, R);
+for j = 1:J
+    avals = unique(A(j, A(j,:) > 0));
+    linkInd{j} = cell(1, numel(avals));
+    for m = 1:numel(avals)
+        ind = inOmega & (AV(:, j) <= C(j) - avals(m));
+        linkInd{j}{m} = ind;
+        cols = A(j,:) == avals(m);
+        if meanZ <= 0
+            linkLoss(j, cols) = NaN;
+        else
+            linkLoss(j, cols) = min(1, max(0, 1 - mean(w .* ind) / meanZ));
+        end
+    end
+end
+ci.linkLossPoint = linkLoss;
+
+% Revenue sensitivity (Ross 1995, Sec. 6.3): with revenue rate
+% W = sum_k w_k E[X_k], the product form gives dW/dnu_l = Cov(X_l, r(X))/nu_l,
+% r(n) = sum_k w_k n_k. Each moment is a ratio estimator over the same
+% weighted samples; the interval is the delta method over the four means.
+wrev = getfielddef(options, 'revenue', []);
+if ~isempty(wrev)
+    wrev = wrev(:)';
+    if numel(wrev) ~= R
+        line_error(mfilename, sprintf('options.revenue must have %d entries.', R));
+    end
+    rv = V * wrev';                     % S x 1 revenue rate of each sample
+    Mv = Z .* rv;
+    Wpt = mean(Mv) / meanZ;
+    dW = zeros(1, R);
+    dWCI = zeros(R, 2);
+    for l = 1:R
+        Bv = Z .* V(:, l);
+        Av = Bv .* rv;
+        mA = mean(Av); mB = mean(Bv); mM = mean(Mv);
+        if meanZ <= 0 || nu(l) <= 0
+            dW(l) = NaN; dWCI(l,:) = [NaN NaN];
+            continue
+        end
+        dW(l) = (mA / meanZ - (mB / meanZ) * (mM / meanZ)) / nu(l);
+        grad = [1 / meanZ, -mM / meanZ^2, -mB / meanZ^2, ...
+            -mA / meanZ^2 + 2 * mB * mM / meanZ^3] / nu(l);
+        Sig = cov([Av, Bv, Mv, Z]);
+        half = crit * sqrt(max(grad * Sig * grad', 0) / S);
+        dWCI(l, :) = [dW(l) - half, dW(l) + half];
+    end
+    % Implied costs: revenue lost by removing a call's units, W(C) - W(C - a)
+    cRoute = NaN(1, R);
+    for k = 1:R
+        den = sum(w .* inOmegaK(:, k));
+        if den > 0
+            cRoute(k) = Wpt - sum(w .* inOmegaK(:, k) .* rv) / den;
+        end
+    end
+    cLink = zeros(J, R);
+    for j = 1:J
+        avals = unique(A(j, A(j,:) > 0));
+        for m = 1:numel(avals)
+            ind = linkInd{j}{m};
+            den = sum(w .* ind);
+            cols = A(j,:) == avals(m);
+            if den > 0
+                cLink(j, cols) = Wpt - sum(w .* ind .* rv) / den;
+            else
+                cLink(j, cols) = NaN;
+            end
+        end
+    end
+    ci.revenue = Wpt;
+    ci.revsens = dW;
+    ci.revsensCI = dWCI;
+    ci.impliedCost = cRoute;
+    ci.linkImpliedCost = cLink;
+end
 end
 
 function s = logsumexp(x)

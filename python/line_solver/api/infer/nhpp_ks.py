@@ -69,24 +69,35 @@ def infer_nhpp_ks(times: Sequence[float], T: float,
         T: the right end of the observation interval
         cumRate: the cumulative rate Lambda(t); a constant rate when absent
         method: ``'cu'`` for the plain conditional-uniform KS test, ``'lewis'``
-            for the Durbin-transformed one
+            for the Durbin-transformed one, ``'tt'`` for the time-transformation
+            test of a GIVEN rate (Nelson and Leemis 2020, Section 5), which
+            needs ``cumRate``: the arrivals are mapped to
+            ``Lambda(T_i) - Lambda(T0)``, a rate-1 Poisson process under the
+            null, and their gaps are KS-tested against the unit exponential.
+            The same paper shows that Poissonness cannot be tested from one path
+            when the rate is fitted to it, so ``cumRate`` must come from other
+            data.
         T0: the left end of the observation interval
 
     Returns:
         Dict with ``statistic``, ``pvalue``, ``n``, ``uniforms`` (after the CU
-        transformation) and ``transformed`` (after the Durbin step).
+        transformation) and ``transformed`` (after the Durbin step; for
+        ``'tt'``, ``1 - exp(-gap)`` of the transformed gaps).
 
     References:
         S.-H. Kim, W. Whitt (2014). Are call center and hospital arrivals well
         modeled by nonhomogeneous Poisson processes? Manufacturing and Service
         Operations Management 16(3), 464-480; J. Durbin (1961), Biometrika 48,
-        41-55; P. A. W. Lewis (1965), JRSS B 27, 417-432.
+        41-55; P. A. W. Lewis (1965), JRSS B 27, 417-432; B. L. Nelson,
+        L. M. Leemis (2020), Proc. Winter Simulation Conference, 266-276.
     """
     t = np.sort(np.asarray(times, dtype=float))
     t = t[(t >= T0) & (t <= T)]
     n = t.size
     if n < 2:
         raise ValueError('At least two arrivals are needed to test.')
+    if method.lower() == 'tt' and cumRate is None:
+        raise ValueError("method 'tt' tests a given rate and needs cumRate.")
     if cumRate is None:
         u = (t - T0) / (T - T0)
     else:
@@ -102,8 +113,20 @@ def infer_nhpp_ks(times: Sequence[float], T: float,
         stat = _ks_statistic(u)
         return {'statistic': stat, 'pvalue': _ks_pvalue(stat, n), 'n': n, 'uniforms': u,
                 'transformed': u}
+    if m == 'tt':
+        # Time transformation: under the null Lambda(T_i) - Lambda(T0) are the
+        # epochs of a rate-1 Poisson process, so their gaps are iid Exp(1).
+        base = float(cumRate(T0))
+        lam = np.array([float(cumRate(float(x))) - base for x in t])
+        gaps = np.diff(np.concatenate([[0.0], lam]))
+        if np.any(gaps < 0):
+            raise ValueError('The cumulative rate must be non-decreasing.')
+        s = 1.0 - np.exp(-gaps)
+        stat = _ks_statistic(s)
+        return {'statistic': stat, 'pvalue': _ks_pvalue(stat, n), 'n': n, 'uniforms': u,
+                'transformed': s}
     if m != 'lewis':
-        raise ValueError("method must be 'cu' or 'lewis'")
+        raise ValueError("method must be 'cu', 'lewis' or 'tt'")
 
     # The Durbin (1961) transformation: gaps, sorted ascending, each rescaled by
     # how many gaps remain, then cumulated. Under the null the partial sums are

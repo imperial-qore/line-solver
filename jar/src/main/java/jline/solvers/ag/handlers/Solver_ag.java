@@ -98,6 +98,10 @@ public final class Solver_ag {
             if (exec != null) exec.close();
         }
 
+        // Closed chains: reversed rates from the traffic equations and marginals
+        // conditioned on the chain population (see Solver_ag_closed).
+        inapResult = Solver_ag_closed.condition(sn, inapResult, rcat, tol, maxiter);
+
         MetricsResult metrics = Solver_ag_metrics.solver_ag_metrics(sn, inapResult, rcat);
 
         AGResult result = new AGResult();
@@ -108,7 +112,8 @@ public final class Solver_ag {
         result.CN = metrics.CN;
         result.XN = metrics.XN;
         result.iter = inapResult.iter;
-        result.method = method;
+        // 'exact' ran as inap above; report what ran.
+        result.method = "exact".equals(method) ? "inap" : method;
         result.actionRates = inapResult.x;
         result.equilibrium = inapResult.pi;
         result.generators = inapResult.Q;

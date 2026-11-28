@@ -67,6 +67,9 @@ end
 markovianTypes = [ProcessType.EXP, ProcessType.ERLANG, ProcessType.HYPEREXP, ...
                   ProcessType.PH, ProcessType.APH, ProcessType.MAP, ...
                   ProcessType.DMAP, ProcessType.MMAP, ProcessType.MPH, ...
+                  ... % a BMAP is Markovian (batch blocks over one modulating
+                  ... % chain); refitting it to a PH collapsed every batch to one job
+                  ProcessType.BMAP, ...
                   ProcessType.ME, ProcessType.RAP, ...
                   ProcessType.COXIAN, ProcessType.COX2, ProcessType.MMPP2, ...
                   ProcessType.IMMEDIATE, ProcessType.DISABLED];
@@ -90,7 +93,7 @@ for ist = 1:M
 
         % see _kb/04-networkstruct.md (api/sn derived-field helpers) for rationale
         if procType == ProcessType.NHPP || procType == ProcessType.MAPT || procType == ProcessType.PHT ...
-                || ProcessType.isMarkedSchedule(procType)
+                || procType == ProcessType.NNPP || ProcessType.isMarkedSchedule(procType)
             continue;
         end
 
@@ -112,6 +115,19 @@ for ist = 1:M
         % Get PDF based on distribution type and stored parameters
         origProc = sn.proc{ist}{r};
         ccdf_func = [];   % set only by the families with a closed-form tail
+        if iscell(origProc) && ~isempty(origProc)
+            % refreshProcessRepresentations has already replaced the raw
+            % parameters with the Erlang carrier of convertToMAP, so the shape
+            % parameters are gone from sn.proc. Every two-parameter family below
+            % is pinned down by its mean and SCV, which sn keeps, so the
+            % parameters are rebuilt from them in the getProcess order the
+            % switch reads. This is done WHATEVER the size of the carrier: at
+            % SCV >= 1 convertToMAP returns ONE phase, {-lambda, lambda}, and a
+            % test on ~isscalar let that pair through as shape and scale, so a
+            % Weibull or Pareto of SCV 2 was fitted from a pdf of negative shape
+            % and came back as a 20-phase surrogate of SCV 0.05.
+            origProc = rawParamsFromMoments(procType, targetMean, sn.scv(ist,r), origProc);
+        end
 
         switch procType
             case ProcessType.GAMMA
@@ -131,6 +147,35 @@ for ist = 1:M
                 sigma = origProc{2};
                 pdf_func = @(x) lognpdf(x, mu, sigma);
                 ccdf_func = @(x) 1 - logncdf(x, mu, sigma);
+
+            case ProcessType.LOGLOGISTIC
+                % Stored order matches LogLogistic.getProcess: {beta, alpha}
+                betaLL = origProc{1};
+                alphaLL = origProc{2};
+                pdf_func = @(x) (betaLL/alphaLL) .* (x/alphaLL).^(betaLL-1) ./ (1 + (x/alphaLL).^betaLL).^2;
+                ccdf_func = @(x) 1 ./ (1 + (max(x,0)/alphaLL).^betaLL);
+                % A Bernstein fit of 20 phases cannot carry the power-law tail:
+                % at beta 2.5 (SCV 1.45) it lost a quarter of the M/G/1 queue
+                % (CTMC 0.533, SSA 0.523 against Pollaczek-Khinchine 0.715). With
+                % a finite SCV >= 1 a two-moment APH (a genuine phase type, so
+                % SSA can walk it) matches mean and SCV exactly and hence the
+                % P-K mean; with an infinite SCV (beta <= 2) the long-tail
+                % hyperexponential fit of the closed-form ccdf is used.
+                scvLL = sn.scv(ist,r);
+                if isfinite(targetMean) && targetMean > 0 && ~strcmp(phfit,'hyperexp')
+                    if isfinite(scvLL) && scvLL >= 1
+                        fitted = APH.fitMeanAndSCV(targetMean, scvLL);
+                        MAP = fitted.getProcess();
+                        sn = updateSnForMAP(sn, ist, r, MAP, size(MAP{1},1));
+                        continue;
+                    elseif ~isfinite(scvLL)
+                        [MAP, actualPh] = fitLongTailSurrogate(ccdf_func, targetMean);
+                        if ~isempty(MAP)
+                            sn = updateSnForMAP(sn, ist, r, MAP, actualPh);
+                            continue;
+                        end
+                    end
+                end
 
             case ProcessType.PARETO
                 shape_param = origProc{1};  % alpha
@@ -157,6 +202,17 @@ for ist = 1:M
                 % Moment fidelity is worthless if the process is not legal.
                 [MAP, actualPh] = deal(map_erlang(targetMean, nPhases), nPhases);
                 sn = updateSnForMAP(sn, ist, r, MAP, actualPh);
+                continue;
+
+            case ProcessType.MASSATORIGIN
+                % An atom at zero has no density for the Bernstein fit to read,
+                % and its SCV is above one whenever the inner law is not too
+                % concentrated, where the Erlang of the generic fallback cannot
+                % follow. A two-moment APH matches mean and SCV exactly, so it
+                % reproduces the Pollaczek-Khinchine mean that MVA and MAM use.
+                fitted = APH.fitMeanAndSCV(targetMean, sn.scv(ist,r));
+                MAP = fitted.getProcess();
+                sn = updateSnForMAP(sn, ist, r, MAP, size(MAP{1},1));
                 continue;
 
             otherwise
@@ -261,6 +317,15 @@ if isfield(sn, 'nodeparam') && ~isempty(sn.nodeparam)
                     muL = origProc{1}; sigmaL = origProc{2};
                     targetMean_t = exp(muL + sigmaL^2/2);
                     pdf_func = @(x) lognpdf(x, muL, sigmaL);
+                case ProcessType.LOGLOGISTIC
+                    % Stored order matches LogLogistic.getProcess: {beta, alpha}
+                    betaLL = origProc{1}; alphaLL = origProc{2};
+                    if betaLL > 1
+                        targetMean_t = alphaLL * (pi/betaLL) / sin(pi/betaLL);
+                    else
+                        targetMean_t = NaN;
+                    end
+                    pdf_func = @(x) (betaLL/alphaLL) .* (x/alphaLL).^(betaLL-1) ./ (1 + (x/alphaLL).^betaLL).^2;
                 case ProcessType.PARETO
                     alphaP = origProc{1}; kP = origProc{2};
                     if alphaP > 1
@@ -362,11 +427,15 @@ sn.phi{ist}{r} = D1_rowsum ./ D0_diag;
 sn.pie{ist}{r} = map_pie(MAP);
 
 % Expand the server-phase columns of any pre-initialized state (renewal PH:
-% no local-variable column is added, skip for Sources which have no local state)
+% no local-variable column is added). A SOURCE IS EXPANDED TOO: its state is
+% [Inf | one phase column per class phase], and the skip it used to get dated
+% from when the conversion added a local-variable column, which a Source does
+% not have. With the skip the Source kept a 1-phase state under a 20-phase
+% process, and State.toMarginal indexed before column 1 for any solver that
+% reads the pre-initialized state (SolverFLD: MATLAB:badsubscript on every
+% model with a Weibull, Pareto, Lognormal, ... arrival process).
 ind = sn.stationToNode(ist);
-if sn.sched(ist) ~= SchedStrategy.EXT
-    sn = expandStateForMAP(sn, ind, r, oldPhases, nPhases);
-end
+sn = expandStateForMAP(sn, ind, r, oldPhases, nPhases);
 
 % Add PHASE sync event if phases > 1 and not already present
 if nPhases > 1
@@ -557,6 +626,48 @@ D0 = -diag(lambda);
 D1 = diag(lambda) * repmat(p, n, 1);
 MAP = map_scale({D0, D1}, targetMean);
 nPh = n;
+end
+
+function proc = rawParamsFromMoments(procType, m, scv, proc)
+% PROC = RAWPARAMSFROMMOMENTS(PROCTYPE, M, SCV, PROC) raw getProcess
+% parameters of a two-parameter family with mean M and SCV, or PROC unchanged
+% when the family is not one of them or the moments do not fix it.
+if ~(m > 0) || ~isfinite(m) || ~(scv > 0) || ~isfinite(scv)
+    return
+end
+try
+    switch procType
+        case ProcessType.GAMMA
+            proc = Gamma.fitMeanAndSCV(m, scv).getProcess();
+        case ProcessType.WEIBULL
+            % Weibull.fitMeanAndSCV inverts the SCV by the Justus power law,
+            % which is good to a few percent in the shape. That is a fitting
+            % rule, not the parameters the user declared: at SCV 2.24 it turned
+            % a G/M/1 queue length of 2.466 into 2.523. The SCV is monotone in
+            % the shape, so the declared shape is recovered exactly by solving
+            % gamma(1+2/r)/gamma(1+1/r)^2 - 1 = SCV from the Justus start.
+            r0 = sqrt(scv)^(-1.086);
+            g = @(lr) gammaln(1+2*exp(-lr)) - 2*gammaln(1+exp(-lr)) - log1p(scv);
+            rr = exp(fzero(g, log(r0), optimset('TolX', 1e-14)));
+            if ~(rr > 0) || ~isfinite(rr)
+                rr = r0;
+            end
+            proc = {rr, m / gamma(1+1/rr)};
+        case ProcessType.LOGNORMAL
+            proc = Lognormal.fitMeanAndSCV(m, scv).getProcess();
+        case ProcessType.PARETO
+            proc = Pareto.fitMeanAndSCV(m, scv).getProcess();
+        case ProcessType.LOGLOGISTIC
+            proc = LogLogistic.fitMeanAndSCV(m, scv).getProcess();
+        case ProcessType.UNIFORM
+            h = m * sqrt(3 * scv);
+            if h <= m
+                proc = {m - h, m + h};
+            end
+    end
+catch
+    % leave PROC as it was; the switch then falls back on its own terms
+end
 end
 
 function [MAP, nPh] = fitConcentratedSurrogate(targetMean, targetSCV, nPhases, phfit)

@@ -34,6 +34,7 @@
 
 #include "line/num/number.h"
 #include "line/util/error.h"
+#include "line/util/line_timeout.h"
 #include "line/util/matrix.h"
 #include "line/util/population.h"
 
@@ -113,7 +114,13 @@ MvaResult<T> pfqn_mva(const Matrix<T>& L, const std::vector<int>& N, const Matri
 
     std::vector<int> n(R, 0);
     bool more = true;
+    std::size_t visited = 0;
     while (more) {
+        // Wall-clock budget, read every 1024 populations. A recursion cut short
+        // holds the metrics of a smaller population only, which is no answer to
+        // this one, so it raises instead of returning an interim result.
+        if ((++visited & 1023u) == 0)
+            util::timeout_check("Exact MVA (use an approximate method or raise the budget)");
         int npop = 0;
         for (int v : n) npop += v;
         if (npop > 0) {
@@ -269,7 +276,13 @@ MvaResult<T> pfqn_mva_ilock(const Matrix<T>& L, const std::vector<int>& N, const
 
     std::vector<int> n(R, 0);
     bool more = true;
+    std::size_t visited = 0;
     while (more) {
+        // Wall-clock budget, read every 1024 populations. A recursion cut short
+        // holds the metrics of a smaller population only, which is no answer to
+        // this one, so it raises instead of returning an interim result.
+        if ((++visited & 1023u) == 0)
+            util::timeout_check("Exact MVA (use an approximate method or raise the budget)");
         int npop = 0;
         for (int v : n) npop += v;
         if (npop > 0) {

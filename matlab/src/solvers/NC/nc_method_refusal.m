@@ -60,9 +60,7 @@ end
 % continuous-time queueing network. What it does not decide is the NAME:
 % SOLVER_NC_DT_ANALYZER evaluates DPFQN_NC / DQSYS_BERNOULLI1 whatever the
 % method says, so only the two names that mean "the exact route" have one.
-if isstruct(options) && isfield(options,'config') && isstruct(options.config) ...
-        && isfield(options.config,'slotted') && ~isempty(options.config.slotted) ...
-        && logical(options.config.slotted)
+if isstruct(options) && strcmp(line_slotted_request(options), 'discrete')
     if ~any(strcmpi(method,{'default','exact'}))
         reason = sprintf(['Method ''%s'' has no route on the discrete-time (slotted) product ' ...
             'form: solver_nc_dt_analyzer evaluates dpfqn_nc / dqsys_bernoulli1 whatever the ' ...
@@ -289,12 +287,12 @@ end
 % -- loss networks and finite capacity regions ---------------------------
 [isLossn, hasLossnShape] = nc_is_lossn_model(sn);
 if isLossn
-    % SOLVER_NC_LOSSN_ANALYZER switches on its six method names and answers any other
+    % SOLVER_NC_LOSSN_ANALYZER switches on its seven method names and answers any other
     % name with the residue transform ('exact') under that name.
-    if ~any(strcmpi(method,{'default','exact','ms','erlangfp','rec','mci'}))
+    if ~any(strcmpi(method,{'default','exact','ms','erlangfp','asy','rec','mci'}))
         reason = sprintf(['Method ''%s'' has no route on a loss network, which ' ...
             'solver_nc_lossn_analyzer would answer with the residue transform under that name. ' ...
-            'Use ''default'', ''exact'' (or ''ms''), ''rec'', ''erlangfp'' or ''mci''.'], method);
+            'Use ''default'', ''exact'' (or ''ms''), ''rec'', ''erlangfp'', ''asy'' or ''mci''.'], method);
     end
     return
 end
@@ -303,7 +301,7 @@ if hasLossnShape
         '(blocking) policy. Use DROP policy instead.'];
     return
 end
-if any(strcmpi(method,{'ms','erlangfp'}))
+if any(strcmpi(method,{'ms','erlangfp','asy'}))
     reason = sprintf(['Method %s is admissible only on a loss network (open model, one DROP ' ...
         'region holding a single Delay).'], method);
     return
@@ -370,7 +368,8 @@ if any(strcmpi(method,{'pana','panald'})) && ~sn_has_open_classes(sn)
     divertedToConv = ~isempty(sn.cdscaling) || ~isempty(sn.jdscaling);
     reachesLdKernel = strcmpi(method,'panald') || ~isempty(sn.lldscaling);
     if ~divertedToConv && reachesLdKernel && ~nc_is_normal_usage(sn)
-        reason = ['The model is not in normal usage, so the ''panald'' asymptotic expansion ' ...
+        reason = ['The model is not in normal usage, or the retained terms of the ''panald'' ' ...
+            'asymptotic series do not decrease at this population, so the expansion ' ...
             'does not apply. Use ''exact'', ''clw'' or an approximate load-dependent method instead.'];
         if strcmpi(method,'pana')
             reason = ['Method ''pana'' reaches the load-dependent kernel on this model, ' ...
@@ -387,6 +386,43 @@ if any(strcmpi(method,{'pana','panald'})) && ~sn_has_open_classes(sn)
             'does not apply (pfqn_panacea returns NaN and the analyzer an empty table). Use ' ...
             '''exact'', ''clw'' or ''default'' instead.'];
         return
+    end
+end
+
+% -- Birman-Kogan load concealment ----------------------------------------
+% PFQN_BKLC solves each chain as a single-chain network on the RESIDUAL
+% capacity 1 - (sum of the other chains' utilizations) of every station. A
+% closed chain whose whole demand sits at ONE queueing station with no think
+% demand (a SelfLoopingClass, or a chain routed only there) keeps that station
+% busy all the time, so its single-chain MVA takes X = A/L and the residual
+% left to every other chain sharing the station is zero. The concealment then
+% has nothing to conceal: those chains collapse to X ~ FineTol and R ~ 1e7
+% (R = 6.7e7 against an exact 2.0 on a repairman model with a two-job
+% SelfLoopingClass at its queue). That is a structural limit of the
+% approximation, not a numerical failure, so the method is refused on both
+% paths rather than handing back the collapsed table.
+if any(strcmpi(method,{'lc','lc.ue'}))
+    [Lchain,~,~,~,Nchain] = sn_get_demands_chain(sn);
+    Nchain = Nchain(:)';
+    isISst = isinf(sn.nservers(:))';
+    popd = isfinite(Nchain) & Nchain > 0;
+    Lq = Lchain(~isISst,:);
+    Lz = sum(Lchain(isISst,:), 1);
+    if isempty(Lz)
+        Lz = zeros(1, numel(Nchain));
+    end
+    for jr = find(popd)
+        at = find(Lq(:,jr) > 0);
+        others = popd;
+        others(jr) = false;
+        if numel(at) == 1 && ~(Lz(jr) > 0) && any(Lq(at, others) > 0)
+            reason = sprintf(['Method ''%s'' (Birman-Kogan load concealment) does not apply: ' ...
+                'a closed chain with no think time is confined to a single queueing station ' ...
+                'shared with other chains, so that station is always busy and the residual ' ...
+                'capacity the concealment hands the other chains is zero. Use ''exact'', ' ...
+                '''default'' or another approximate method instead.'], method);
+            return
+        end
     end
 end
 
@@ -454,9 +490,16 @@ end
 if strcmpi(method,'exact')
     nservers = sn.nservers;
     hasMultiserver = any(nservers(isfinite(nservers)) > 1);
-    if hasMultiserver && any(isinf(sn.njobs))
+    % An open or mixed multiserver model IS served exactly: the 'exact' arm of
+    % runAnalyzer represents each c-server station as mu(n)=min(n,c)
+    % (NC_LLD_FROM_NSERVERS) and SOLVER_NCLD's mixed route solves it. Only
+    % config.multiserver='seidmann' keeps the surrogate on this arm, and the
+    % surrogate is not exact.
+    if hasMultiserver && any(isinf(sn.njobs)) && nargin >= 3 && ~isempty(options) ...
+            && strcmp(nc_multiserver_policy(options), 'seidmann')
         reason = ['NC solver cannot provide exact solutions for open or mixed queueing ' ...
-            'networks. Remove the ''exact'' option.'];
+            'networks under config.multiserver=''seidmann''. Remove the ''exact'' option ' ...
+            'or the config.multiserver setting.'];
         return
     end
     if hasMultiserver && any(sn.nodetype == NodeType.Fork)

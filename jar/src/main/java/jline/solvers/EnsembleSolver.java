@@ -184,8 +184,15 @@ public abstract class EnsembleSolver extends Solver {
         // NetworkSolver.getAvg, so it opens its own run here; the finally in
         // the caller-visible exit below closes it.
         jline.io.LineConsole.beginRun(this, this.options);
-        try {
+        // One budget frame for the whole outer iteration: every inner layer or
+        // stage solve arms a nested frame, so it draws on this budget instead
+        // of restarting it, and its stop trips this frame when it pops.
+        try (jline.util.LineTimeout.Scope tmo = armTimeout()) {
             iterateBody();
+            if (tmo.tripped() && this.result == null) {
+                this.result = new SolverResult();
+            }
+            flagTimeout(tmo);
         } finally {
             jline.io.LineConsole.closeRun(this);
         }
@@ -204,21 +211,34 @@ public abstract class EnsembleSolver extends Solver {
         init();
 
         while (!converged(it) && it < options.iter_max) {
+            // Wall-clock budget checkpoint between outer iterations: keep the
+            // last complete iterate and let finish() publish it, flagged.
+            if (it > 0 && jline.util.LineTimeout.exceeded()) {
+                break;
+            }
             it++; // Starts at Iteration 1
             pre(it);
             long solveStartTime = System.nanoTime();
             if (Objects.equals(options.method, "parallel")) {
                 // Parallel execution following SSA solver pattern
                 Map<Integer, SolverResult> parallelResults = new ConcurrentHashMap<>();
+                // Worker threads do not see this thread's deadline stack: hand
+                // each task the deadline and collect whether any stopped on it.
+                final jline.util.LineTimeout.Deadline deadline = jline.util.LineTimeout.current();
+                final java.util.concurrent.atomic.AtomicBoolean workerTripped =
+                        new java.util.concurrent.atomic.AtomicBoolean(false);
                 
                 for (int e = 0; e < E; e++) {
                     final int ensembleIndex = e;
                     final int iteration = it;
                     
                     threadPool.submit(() -> {
-                        try {
+                        try (jline.util.LineTimeout.Scope wtmo = jline.util.LineTimeout.arm(deadline)) {
                             SolverResult result = analyze(iteration, ensembleIndex);
                             parallelResults.put(ensembleIndex, result);
+                            if (wtmo.tripped()) {
+                                workerTripped.set(true);
+                            }
                         } catch (Exception ex) {
                             // Log error but don't break the entire parallel execution
                             line_warning("EnsembleSolver.runAnalyzer", "Error analyzing ensemble model %d at iteration %d: %s", ensembleIndex, iteration, ex.getMessage());
@@ -229,10 +249,30 @@ public abstract class EnsembleSolver extends Solver {
                 // Wait for all tasks to complete
                 threadPool.shutdown();
                 try {
-                    // Wait up to 10 minutes for completion, following SSA pattern
-                    threadPool.awaitTermination(600, TimeUnit.SECONDS);
+                    // No hard cap without a budget: a layer solve that takes
+                    // longer than any fixed bound is still a valid solve. With
+                    // a budget the tasks stop cooperatively on the deadline they
+                    // were handed; the wait allows them a 30 s grace to return.
+                    double remaining = jline.util.LineTimeout.remaining();
+                    boolean done;
+                    if (Double.isInfinite(remaining)) {
+                        done = threadPool.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
+                    } else {
+                        long waitMs = (long) Math.ceil(Math.max(0.0, remaining + 30.0) * 1000.0);
+                        done = threadPool.awaitTermination(waitMs, TimeUnit.MILLISECONDS);
+                    }
+                    if (!done) {
+                        threadPool.shutdownNow();
+                        this.threadPool = Executors.newFixedThreadPool(numThreads);
+                        throw jline.util.LineTimeout.timeoutError("EnsembleSolver: the parallel ensemble solves "
+                                + "overran the wall-clock time budget (options.timeout) and were cancelled; "
+                                + "iteration " + it + " has no complete result.");
+                    }
                 } catch (InterruptedException ex) {
                     throw new RuntimeException("Parallel execution interrupted", ex);
+                }
+                if (workerTripped.get()) {
+                    jline.util.LineTimeout.trip();
                 }
                 
                 // Recreate thread pool for next iteration

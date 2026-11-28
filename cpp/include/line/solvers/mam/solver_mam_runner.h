@@ -116,6 +116,20 @@ inline bool rcat_moved_to_ag(const std::string& method, std::string& why) {
     return true;
 }
 
+/**
+ * True for the methods that lower a LAL Composition (`lal::SolverMAM`) and have
+ * no counterpart on a LINE Network. They are listed in `list_valid_methods`, so
+ * that they are discoverable, and refused by `check_model_method` with the
+ * message of `@SolverMAM/runAnalyzer.m`.
+ */
+inline bool lal_only_method(const std::string& method) {
+    static const char* const names[] = {"finiteqbd", "reachableqbd", "infiniteqbd",
+                                        "jackson", "parallelqbd", "marked.thinning"};
+    for (const char* n : names)
+        if (method == n) return true;
+    return false;
+}
+
 /** An unlisted method is refused; one that MOVED is redirected by name. */
 inline void check_method(const std::string& method) {
     const std::vector<std::string> valid = list_valid_methods();
@@ -140,7 +154,7 @@ namespace runner_detail {
  * refusal below exists.
  */
 template <class T>
-void check_processes(const qn::NetworkStruct<T>& L, bool is_discrete) {
+void check_processes(const qn::NetworkStruct<T>& L, bool is_discrete, bool batch_gated = false) {
     using lang::ProcessType;
     if (is_discrete) return;
     for (std::size_t i = 0; i < L.nstations; ++i)
@@ -148,6 +162,19 @@ void check_processes(const qn::NetworkStruct<T>& L, bool is_discrete) {
             if (L.disabled[i][r]) continue;
             const ProcessType p = L.service[i][r].type;
             if (basic_detail::is_markovian_type(p) || p == ProcessType::DET) continue;
+            // A stationary BMAP is a Markovian family, not a schedule. On the
+            // steady-state entry the dispatch's node gate owns it by name: a
+            // bulk server and a batch-emitting source are refused there, and a
+            // source whose only batch block has size 1 is the MAP it reduces
+            // to, which the reference solves. Refusing it here preempted both
+            // messages with the schedule one and refused the solvable case.
+            if (p == ProcessType::BMAP) {
+                if (batch_gated) continue;
+                throw UnsupportedError(ErrorKind{"BMAP"},
+                    std::string("SolverMAM: station '") + L.stations[i].name + "' class '" +
+                    L.classes[r].name + "' uses a batch (BMAP) process, which this SolverMAM "
+                    "entry does not analyse. Use SolverLDES");
+            }
             throw UnsupportedError(ErrorKind{"Distribution"},
                 std::string("SolverMAM: station '") + L.stations[i].name + "' class '" +
                 L.classes[r].name + "' uses a " + lang::process_to_text(p) +
@@ -176,6 +203,49 @@ bool has_signal_class(const qn::NetworkStruct<T>& L) {
     for (std::size_t r = 0; r < L.issignal.size(); ++r)
         if (L.issignal[r]) return true;
     return false;
+}
+
+/**
+ * `mam_buffer_refusal.m`: why no MAM method can answer a model whose finite
+ * buffer a CLOSED class can fill, or "" when every binding buffer is reached by
+ * open classes only.
+ *
+ * A MAM analyzer represents a finite buffer as a LOSS buffer (M/M/c/K,
+ * MMAP[K]/G/1/K, truncate-and-renormalize). That is the right model for an OPEN
+ * class, whose refused arrival is lost. A closed job that finds no room BLOCKS
+ * instead, and no MAM analyzer blocks: the loss formulas answer a different
+ * system, and the closed routes of 'default' (solver_mam_ldqbd,
+ * solver_mam_bgchain, solver_mna_closed) read no cap or classcap at all, so
+ * they would answer the model with the buffer removed.
+ *
+ * Only a buffer that can BIND counts, which is what `buffer_size`
+ * (sn_get_buffer_size) decides: refresh_capacity derives a finite classcap (the
+ * chain population) at every station of every closed model, so a plain
+ * finiteness test would refuse every closed model. A Cache builds its own
+ * capped retrieval queues and is exempt, as in `has_blocking`.
+ */
+template <class T>
+std::string mam_buffer_refusal(const qn::NetworkStruct<T>& L) {
+    for (const qn::NodeDef& nd : L.nodes)
+        if (nd.nodetype == qn::NodeType::Cache) return std::string();
+    if (L.classcap.empty()) return std::string();
+    for (std::size_t ist = 1; ist <= L.nstations && ist <= L.classcap.size(); ++ist) {
+        if (!std::isfinite(L.buffer_size(ist))) continue;
+        for (std::size_t r = 0; r < L.nclasses; ++r) {
+            if (!std::isfinite(L.classes[r].population)) continue;  // open class
+            if (!(L.classcap[ist - 1][r] > 0.0)) continue;          // not served here
+            return "Station " + L.stations[ist - 1].name +
+                   " carries a finite capacity that binds for the closed class " +
+                   L.classes[r].name +
+                   ". SolverMAM represents a finite buffer as a LOSS buffer (M/M/c/K, "
+                   "MMAP[K]/G/1/K, truncate-and-renormalize), which is the open-class model: a "
+                   "closed job that finds no room blocks instead, and no MAM analyzer blocks, "
+                   "while the closed routes of the default method (ldqbd, bgchain, mna) read no "
+                   "capacity at all. Use SolverCTMC, SolverSSA or SolverLDES, or SolverMVA with "
+                   "method 'sqd' for blocking after service.";
+        }
+    }
+    return std::string();
 }
 
 /**
@@ -228,6 +298,16 @@ void check_model_method(const qn::NetworkStruct<T>& L, const std::string& method
         std::string why;
         if (rcat_moved_to_ag(method, why)) throw UnsupportedError(ErrorKind{"Method"}, why);
     }
+    // The LAL lowerings read agents and synchronisations, which a Network has not.
+    if (lal_only_method(method))
+        throw UnsupportedError(ErrorKind{"Method"}, "This MAM method requires a LAL Composition.");
+    // A stochastic Petri net goes to the iSPN analyzer (solver_mam_ispn.h), and
+    // 'ispn' needs one; the queueing gates below read no Place field.
+    {
+        const std::string why = ispn_refusal(L, method);
+        if (!why.empty()) throw UnsupportedError(ErrorKind{"Structure"}, why);
+        if (ispn_has_place(L)) return;
+    }
     // G-network signals belong to the RCAT analyzer alone: no MAM algorithm
     // reads issignal, so every one of them would solve the model with the
     // signals turned into ordinary customers and report that as the answer.
@@ -237,6 +317,13 @@ void check_model_method(const qn::NetworkStruct<T>& L, const std::string& method
             "algorithm reads issignal, so this method would solve the model with every signal "
             "turned into an ordinary customer. Use SolverAG (-s ag), whose RCAT methods are "
             "the only ones that model signals");
+    }
+    // A finite buffer a closed class can fill: no MAM analyzer blocks, so every
+    // method refuses it (the open loss case is the one the envelope declares).
+    // Same place as SolverMAM.supportsModelMethod, after the signal gate.
+    {
+        const std::string bufferWhy = mam_buffer_refusal(L);
+        if (!bufferWhy.empty()) throw UnsupportedError(ErrorKind{"Structure"}, bufferWhy);
     }
     if (method == "mna") {
         bool open = false, closed = false;
@@ -374,6 +461,13 @@ template <class T>
 MamSolution<T> solver_mam_solve(const qn::NetworkStruct<T>& L, const MamOptions& opt) {
     check_method(opt.method);
     runner_detail::check_model_method(L, opt.method, false, opt.sync_phases);
+    // A stochastic Petri net under 'default' or 'ispn' (check_model_method
+    // refused every other method): the iSPN analyzer, ahead of the phase-type
+    // conversion and the queueing feature gate, neither of which reads a Place.
+    if (ispn_has_place(L)) {
+        MamSolution<T> out = solver_mam_ispn(L, opt);
+        return finish_dispatch(L, out);
+    }
     // Whether the slotted path will claim the model, which decides both the
     // process gate below and branch -1 of the dispatch. Asking here keeps the
     // two answers from diverging.
@@ -381,6 +475,7 @@ MamSolution<T> solver_mam_solve(const qn::NetworkStruct<T>& L, const MamOptions&
     if constexpr (num_traits<T>::has_transcendental) {
         api::DiscreteTimeOptions dtopt;
         dtopt.timescale = opt.timescale;
+        dtopt.slotted = opt.slotted;
         dtopt.slotlength = opt.slotlength;
         double slot = 1.0;
         api::DiscreteTimeInfo dtinfo;
@@ -414,7 +509,7 @@ MamSolution<T> solver_mam_solve(const qn::NetworkStruct<T>& L, const MamOptions&
     }
     const qn::NetworkStruct<T>& Lc = *Lp;
 
-    runner_detail::check_processes(Lc, is_discrete);
+    runner_detail::check_processes(Lc, is_discrete, true);
     // runAnalyzerChecks' universal feature gate, AFTER the three structural
     // checks so their specific messages (map_bernstein, single-class ldqbd,
     // single-server inap, and the load-dependence shape check just above)
@@ -490,6 +585,7 @@ mva::AvgResult<T> solver_mam_run_analyzer(const qn::NetworkStruct<T>& L, const M
 template <class T>
 ProbTable<T> solver_mam_get_prob(const qn::NetworkStruct<T>& L, const MamOptions& opt,
                                  std::size_t node, const mva::AvgResult<T>& avg) {
+    ispn_refuse_entry(L, "getProb");
     return solver_mam_getprob(L, opt, node, avg);
 }
 
@@ -498,12 +594,14 @@ template <class T>
 std::vector<T> solver_mam_get_prob_marg(const qn::NetworkStruct<T>& L, const MamOptions& opt,
                                         std::size_t ist, std::size_t jobclass,
                                         const mva::AvgResult<T>& avg) {
+    ispn_refuse_entry(L, "getProbMarg");
     return solver_mam_getprobmarg(L, opt, ist, jobclass, avg);
 }
 
 /** `@@SolverMAM/getMAMResult.m`: the M/G/1-type internals of a single queue. */
 template <class T>
 qsys::BmapM1Result<T> solver_mam_get_mam_result(const qn::NetworkStruct<T>& L) {
+    ispn_refuse_entry(L, "getMAMResult");
     return solver_mam_getmamresult(L);
 }
 
@@ -519,6 +617,7 @@ template <class T>
 std::vector<RespTCdf<T>> solver_mam_get_cdf_respt(const qn::NetworkStruct<T>& L,
                                                   const MamOptions& opt) {
     check_method(opt.method);
+    ispn_refuse_entry(L, "getCdfRespT");
     runner_detail::check_model_method(L, opt.method);
     // The same non-Markovian conversion the steady-state entry runs. NOT
     // exempted for a slotted model: solver_mam_passage_time reads the CONTINUOUS
@@ -588,6 +687,7 @@ template <class T>
 std::vector<std::vector<T>> solver_mam_get_perct_respt(const qn::NetworkStruct<T>& L,
                                                        const MamOptions& opt,
                                                        const std::vector<double>& percentiles) {
+    ispn_refuse_entry(L, "getPerctRespT");
     if (mam_has_fj_percentiles(L, opt))
         return solver_mam_fj_percentiles(L, opt, percentiles);
     // A fork-join off the homogeneous FJ_codes topology was solved by dec.source.mmap, which yields means only, and
@@ -626,6 +726,7 @@ std::vector<std::vector<T>> solver_mam_get_perct_respt(const qn::NetworkStruct<T
  */
 template <class T>
 TranResult<T> solver_mam_get_tran_avg(const qn::NetworkStruct<T>& L, const MamOptions& opt_in) {
+    ispn_refuse_entry(L, "getTranAvg");
     MamOptions opt = opt_in;
     opt.method = "ldqbd";
     runner_detail::check_model_method(L, opt.method, true);

@@ -492,7 +492,7 @@ detail::json environment_to_json(const env::Environment<T>& e) {
         for (std::size_t b = 0; b < E; ++b) {
             const env::EnvArc<T>& arc = e.arc(a, b);
             if (!arc.enabled || arc.dist.type == lang::ProcessType::DISABLED) continue;
-            if ((arc.reset || arc.reset_rates) && !failure_stage[a] && !failure_stage[b])
+            if ((arc.reset || arc.reset_rates || arc.reset_state) && !failure_stage[a] && !failure_stage[b])
                 std::cerr << "[LINE] Warning: linemodel_save: the transition " << e.stage(a).name
                           << " -> " << e.stage(b).name
                           << " carries a reset function, which cannot be serialized to JSON; the "

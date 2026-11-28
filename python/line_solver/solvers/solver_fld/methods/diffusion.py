@@ -174,13 +174,19 @@ class DiffusionMethod:
             for i in range(M):
                 Vst[i, :] = V[isf[i], :K]
             cl = np.nonzero(np.asarray(sn.chains)[c, :K] > 0)[0]
-            # a single server outranks every INF station: its rate is bounded by mu, so the
-            # boundary distorts it least, and only there does TN = X*V keep sum_r U <= 1
+            # the reference is the coordinate holding the MOST MEAN MASS. The transfers
+            # are clipped at the boundary, which inflates the mean of a coordinate that
+            # sits near zero, so E[phi] is not flow-balanced across stations and the
+            # chain rate can be read at one station only. Reading it where the mass is
+            # largest reads it where clipping bites least; an INF station read this way
+            # keeps R = 1/mu exactly (phi is linear there), which the former rule (the
+            # single server with the largest V/mu) broke whenever that server held
+            # little mass: T exceeded mu*Q at the delay
             best, key = None, None
             for i in range(M):
                 for r in cl:
                     if served[i, r] and Vst[i, r] > 0:
-                        k = (np.isfinite(nservers[i]), Vst[i, r] / mu[i, r])
+                        k = QN[i, r]
                         if key is None or k > key:
                             best, key = (i, r), k
             if best is None:

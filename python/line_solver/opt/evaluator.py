@@ -74,6 +74,9 @@ class LineEvaluator:
         # SolverAUTO and the per-station table (see opt/layered.py).
         from .layered import is_layered
         self._is_layered = is_layered(model)
+        # SolverLN options for the LQN path, set by LineOptSolver from its
+        # 'lqn_solver_options' (None: SolverLN's defaults, quiet).
+        self._lqn_solver_options: Optional[dict] = None
 
         # Cache dimension info
         self._total_dimension = sum(v.getDimension() for v in variables)
@@ -227,7 +230,7 @@ class LineEvaluator:
             if self._is_layered:
                 # LQN path: solve with SolverLN, read the per-node LQN table.
                 from .layered import solve_lqn_avg
-                _solver, df = solve_lqn_avg(model)
+                _solver, df = solve_lqn_avg(model, self._lqn_solver_options)
                 result.feasible = True
                 result.solver_used = 'SolverLN'
                 self._extractLayeredMetrics(df, result)
@@ -521,13 +524,23 @@ class LineEvaluator:
             for var, fixed_value in self._fixed_variables:
                 var.apply(model, fixed_value)
             self.applyVariables(model, values)
-            solver = make_lqn_solver(model)
+            solver = make_lqn_solver(model, self._lqn_solver_options)
             return compute_lqn_sensitivities(solver)
         except Exception as e:  # noqa: BLE001 - logged; None makes the optimizer use finite differences
             logger.debug("LQN sensitivity evaluation failed: %s", e)
             return None
 
+    def setLqnSolverOptions(self, options: Optional[dict]) -> None:
+        """Set the SolverLN keyword options the LQN path solves with.
+
+        A dict of ``SolverLN`` keyword arguments, e.g.
+        ``{'config': {'warmstart': 'mol'}}``; ``verbose`` defaults to False
+        when the dict does not set it. None restores SolverLN's defaults.
+        """
+        self._lqn_solver_options = dict(options) if options else None
+
     evaluate_layered_sensitivities = evaluateLayeredSensitivities
+    set_lqn_solver_options = setLqnSolverOptions
 
     @property
     def is_layered(self) -> bool:

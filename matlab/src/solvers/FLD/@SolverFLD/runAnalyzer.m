@@ -7,10 +7,7 @@ iter = NaN;
 if nargin<2
     options = self.getOptions;
 end
-% Wall-clock time-budget launch marker (see options.timeout / lineTimeoutExceeded)
-options.timeout_tic = T0;
-
-[pyHandled, options, pyRuntime] = self.runAnalyzerPreamble(options, 'FLD');
+[pyHandled, options, pyRuntime, timeoutGuard] = self.runAnalyzerPreamble(options, 'FLD'); %#ok<ASGLU> disarms options.timeout on return
 if pyHandled
     runtime = pyRuntime;
     return
@@ -68,6 +65,18 @@ end
 % of 2) -- live in FLUID_METHOD_REFUSAL, which SUPPORTSMODELMETHOD asks too.
 % One predicate, two callers: what the report offers, this run accepts, and
 % with enableChecks off this is the only place the rules are still applied.
+% 'ddpp' refuses with the identifier of the feature that blocks it (open
+% class, discipline, load dependence, transient), which the generic message
+% below would lose; FLUID_METHOD_REFUSAL asks the same predicate for a report.
+if strcmp(SolverFLD.canonicalMethod(options.method), 'ddpp')
+    [okDdpp, whyDdpp, idDdpp] = fluid_ddpp_admits(sn, options);
+    if okDdpp
+        [okDdpp, whyDdpp, idDdpp] = fluid_ddpp_hyperbolic(sn, options);
+    end
+    if ~okDdpp
+        line_error(idDdpp, mfilename, whyDdpp);
+    end
+end
 [okMethod, whyMethod] = fluid_method_refusal(sn, options.method, options, self.model);
 if ~okMethod
     line_error(mfilename, whyMethod);
@@ -141,7 +150,7 @@ switch options.lang
                 if any(sn.nodetype == NodeType.Cache)
                     line_error('LINE:unsupported:Cache', mfilename,'The tbi method does not support caching stations. Use options.method=''rmf'' instead.');
                 end
-            case {'minnormal','fld.minnormal','refined','fld.refined'}
+            case {'minnormal','fld.minnormal','mnrefined','fld.mnrefined'}
                 line_debug(options, 'FLD method: moment closure (%s)', options.method);
                 % Open and mixed models are supported by projecting the EXT
                 % source pool out of the covariance (see FLUID_MOMENT_TERMS);
@@ -151,11 +160,11 @@ switch options.lang
                 % FLUID_REFINE_MEANFIELD still solves its correction on
                 % orth(D) over the FULL state and would add a perturbation to
                 % the source pool mass, a normalisation constant rather than a
-                % population. Only minnormal was validated open, so refined
+                % population. Only minnormal was validated open, so mnrefined
                 % keeps the closed-model restriction instead of being declared
                 % on an untested path.
-                if hasOpenClasses && any(strcmp(options.method,{'refined','fld.refined'}))
-                    line_error('LINE:unsupported:OpenClass', mfilename,'The refined method supports closed models only: its 1/N correction is solved over the full state, including the source pool. Use options.method=''minnormal'' for open or mixed models.');
+                if hasOpenClasses && any(strcmp(options.method,{'mnrefined','fld.mnrefined'}))
+                    line_error('LINE:unsupported:OpenClass', mfilename,'The mnrefined method supports closed models only: its 1/N correction is solved over the full state, including the source pool. Use options.method=''minnormal'' for open or mixed models.');
                 end
             case {'dae','fld.dae'}
                 line_debug(options, 'FLD method: min-normal closure as a DAE');
@@ -204,6 +213,11 @@ switch options.lang
                 line_debug(options, 'FLD method: refined mean field (cache analysis)');
                 % Refined mean field method for multi-list cache analysis
                 % Uses DDPP framework with 1/N correction
+            case {'ddpp','fld.ddpp'}
+                options.method = 'ddpp';
+                line_debug(options, 'FLD method: refined mean field of the matrix drift (ddpp)');
+                % FLUID_DDPP_ADMITS has already refused what the method cannot
+                % answer, above, with the identifier of the blocking feature.
             otherwise
                 line_error('LINE:unsupported:Method', mfilename,sprintf('The ''%s'' method is unsupported by this solver.',options.method));
         end
@@ -226,9 +240,9 @@ end
 % the answer for alpha == 1. Refuse explicitly instead.
 if isfield(sn,'lldscaling') && ~isempty(sn.lldscaling) && any(abs(sn.lldscaling(:)-1) > GlobalConstants.Zero) ...
         && ~any(strcmp(options.method, {'closing','fld.closing', ...
-            'minnormal','fld.minnormal','refined','fld.refined'}))
+            'minnormal','fld.minnormal','mnrefined','fld.mnrefined'}))
     line_error('LINE:unsupported:LoadDependence', mfilename,sprintf(['This model uses load dependence (setLoadDependence), which the ''%s'' method ' ...
-        'does not evaluate. Use options.method=''closing'' for the mean-field answer, or ''minnormal''/''refined'' ' ...
+        'does not evaluate. Use options.method=''closing'' for the mean-field answer, or ''minnormal''/''mnrefined'' ' ...
         'for the moment-closure correction.'], options.method));
 end
 
@@ -292,10 +306,7 @@ if self.model.hasFork
     end
     self.setAvgResults(QN,UN,RN,TN,AN,WN,CN,XN,runtime,fjLabel,iter);
     self.result.FJ = fjres.FJ; % fork-join section metrics, see getAvgFJ
-    if lineTimeoutExceeded(options)
-        self.result.Avg.timedOut = true;
-        line_warning(mfilename,'Solver stopped after the wall-clock time budget (options.timeout=%gs) was exceeded; returning the interim solution.\n', options.timeout);
-    end
+    self.flagTimeout(options);
     return
 end
 
@@ -377,7 +388,10 @@ while s0_id>=0 % for all possible initial states
         try
             [Qfull, Ufull, Rfull, Tfull, Cfull, Xfull, t, Qfull_t, Ufull_t, Tfull_t, lastSol, iter, aoiResults] = solver_fluid_analyzer(sn, options);
         catch ME
-            if ~strcmp(ME.identifier,'LINE:numerical:FluidNonHyperbolic')
+            % 'ddpp' IS NOT ON THE LADDER: a kink or an unstable fixed point
+            % means the 1/N expansion does not exist, and answering with
+            % another method under the 'ddpp' label would hide that.
+            if ~strcmp(ME.identifier,'LINE:numerical:FluidNonHyperbolic') || strcmp(options.method,'ddpp')
                 rethrow(ME);
             end
             solved = false;
@@ -405,11 +419,28 @@ while s0_id>=0 % for all possible initial states
                 end
             end
             if ~solved
+                fbOptions = options;
                 if sn_has_dps(sn)
-                    options.method = 'closing';
+                    fbOptions.method = 'closing';
                 else
-                    options.method = 'matrix';
+                    fbOptions.method = 'matrix';
                 end
+                % THE RUNG MUST PASS THE GATE THE CALLER WOULD HAVE MET. The
+                % first-order methods have a narrower feature set than the
+                % closure that just declined (they model no finite capacity),
+                % and runAnalyzerChecks only ever saw the method resolved
+                % before the ladder. Stepping down unchecked ran 'matrix' on a
+                % model the same solver refuses 'matrix' for by name: a
+                % two-class open queue of capacity 3 at load 1.1, whose loss
+                % boundary is a drift kink, came back with QLen 219/182. The
+                % ports stop at the Lyapunov refusal there; so does this.
+                if self.enableChecks
+                    fbOk = self.supportsResolvedMethod(fbOptions);
+                    if ~fbOk
+                        rethrow(ME);
+                    end
+                end
+                options.method = fbOptions.method;
                 line_debug(options, 'FLD moment closure declined at the Lyapunov step (%s); falling back to %s', ...
                     ME.message, options.method);
                 [Qfull, Ufull, Rfull, Tfull, Cfull, Xfull, t, Qfull_t, Ufull_t, Tfull_t, lastSol, iter, aoiResults] = solver_fluid_analyzer(sn, options);
@@ -534,6 +565,12 @@ end
 
 % Compute average arrival rate at steady-state
 AN = sn_get_arvr_from_tput(sn, TN, self.getAvgTputHandles());
+% An overloaded open station has no steady state: what the integration holds
+% there is the end of its horizon. Only a steady-state request is marked; a
+% finite timespan asks for the state at that time, which is what it gets.
+if isinf(options.timespan(2))
+    [QN, RN, CN] = fluid_mark_overloaded(sn, QN, UN, RN, TN, AN, CN);
+end
 if strcmp(orig_method,'default') && ~strcmp(options.method,'default')
     self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,['default/',options.method],iter);
 elseif ~isempty(reportedMethod)
@@ -543,8 +580,5 @@ else
 end
 Rt={}; Xt={}; Ct={};
 self.setTranAvgResults(Qt,Ut,Rt,Tt,Ct,Xt,runtime);
-if lineTimeoutExceeded(options)
-    self.result.Avg.timedOut = true;
-    line_warning(mfilename,'Solver stopped after the wall-clock time budget (options.timeout=%gs) was exceeded; returning the interim solution.\n', options.timeout);
-end
+self.flagTimeout(options);
 end

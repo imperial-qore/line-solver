@@ -3286,7 +3286,9 @@ public class DaeAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
                         emitRequested(xold, xcur, dns);
                         ts.add(xcur);
                         zs.add(y.clone());
-                        return 0;
+                        // Wall-clock budget: a halt leaves no event, so the loop below
+                        // keeps the path integrated so far and stops, as at the horizon.
+                        return jline.util.LineTimeout.exceeded() ? -1 : 0;
                     }
                     // arm a staged release only once its room has really filled, or
                     // the release would fire at the activation instant, where the room
@@ -3318,7 +3320,7 @@ public class DaeAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
                         emitRequested(xold, xcur, dns);
                         ts.add(xcur);
                         zs.add(y.clone());
-                        return 0;
+                        return jline.util.LineTimeout.exceeded() ? -1 : 0;   // budget halt, as above
                     }
                     // BISECT ON THE INTERPOLANT rather than on the integration: RODAS
                     // carries a third-order interpolant over the step just accepted,
@@ -3374,7 +3376,8 @@ public class DaeAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
             try {
                 Rodas.Result res = Rodas.integrate(nz, fcn, tcur, z, t1v, 1e-6,
                         new double[]{rtol}, new double[]{atol}, 0, ro);
-                if (res.idid != Rodas.IDID_SUCCESS && hitIdx[0] < 0) {
+                if (res.idid != Rodas.IDID_SUCCESS && hitIdx[0] < 0
+                        && !(res.idid == Rodas.IDID_SOLOUT_STOP && jline.util.LineTimeout.tripped())) {
                     throw new RuntimeException("RODAS returned idid=" + res.idid);
                 }
             } catch (RuntimeException e) {

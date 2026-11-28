@@ -19,30 +19,36 @@ if isempty(pinfo)
 end
 R = sn.nclasses;
 
+c = zeros(1, 5 + R);
+if pinfo.tmode == PollingTimer.GLOBAL
+    % every rotation timer starts fresh, in its first entry phase
+    for r = find(pinfo.polled)
+        c(5+r) = find(pinfo.tpie{r} > 0, 1, 'first');
+    end
+end
 if srvclass > 0
     % A visit to srvclass is under way. Take it to have started with the whole
     % class present, which is the state reached by a server that has just
     % arrived at a buffer holding nbuf(srvclass)+1 jobs and pulled one of them
     % into service.
-    pos = srvclass;
-    swk = 0;
-    ctr = State.pollingBudget(pinfo, nbuf(srvclass)+1);
+    c(1) = pinfo.posOf(srvclass);
+    c(3) = State.pollingBudget(pinfo, nbuf(srvclass)+1);
+    if pinfo.tmode ~= PollingTimer.NONE
+        c(5) = find(pinfo.tpie{srvclass} > 0, 1, 'first');
+    end
 else
     % The facility is empty: let the server walk from a canonical position and
     % settle wherever the discipline puts it. With work waiting this cannot
     % return a visit, because initialization always fills the single server of
     % a non-empty station (see initDefault), so only a switchover or a park is
     % reachable here.
-    [q, mode] = State.pollingNext(pinfo, 1, nbuf, R, true);
-    pos = q;
-    ctr = 0;
-    switch mode
-        case 2
-            swk = find(pinfo.swpie{q} > 0, 1, 'first');
-        otherwise
-            swk = 0;
+    c(1) = 1;
+    if pinfo.ld
+        c(1) = pinfo.canonPos; % a load-dependent server waits at a polled buffer
     end
+    Bi = State.pollingAdvance(pinfo, c, nbuf, true);
+    c = Bi.C(1,:);
 end
 
-block = State.pollingProject(pinfo, [pos, swk, ctr]);
+block = State.pollingProject(pinfo, c);
 end

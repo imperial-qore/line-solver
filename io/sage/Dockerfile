@@ -12,7 +12,7 @@
 # image already carries a complete, working Sage, and nothing is compiled here.
 #
 # Build:  docker build -t imperialqore/line-sage-rest:latest sage/
-# Serve:  docker run --rm -p 8080:8080 imperialqore/line-sage-rest:latest
+# Serve:  docker run --rm -p 29204:8080 imperialqore/line-sage-rest:latest   (29204 = LINE's allocated host port)
 # CLI:    docker run --rm -v "$PWD:/data" -w /data imperialqore/line-sage-rest \
 #             sage -c 'print(factor(2^67-1))'
 

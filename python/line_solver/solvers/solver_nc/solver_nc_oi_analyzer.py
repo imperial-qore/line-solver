@@ -23,6 +23,12 @@ functional-server (FNC) identity pfqn_oi_fnc (Casale, QEST 2006):
 General per-class visits at the OI stations are supported: they enter the
 v-weighted balanced-fairness balance Phi^v(n)=(1/mu(n)) sum_r v_r Phi^v(n-e_r).
 BCMP-station visits are arbitrary (folded into the demand).
+
+Open and mixed networks are delegated after nc_oi_refusal: a fully open model
+to solver_oi_open_analyzer (pfqn_oi_open per station, or qsys_oi_loss on an
+isolated Source -> OI -> Sink loss queue), a mixed one to solver_nc_oi_mixed
+(pfqn_oi_mixed closed-lattice tables). OI queues are quasi-reversible
+(Berezner, Kriel, Krzesinski 1995), which is what makes both product form.
 """
 
 import time
@@ -54,17 +60,19 @@ def _fcfs_rate_ok(sn, ist):
 
 
 def nc_is_oi_model(sn) -> bool:
-    """True when the model is a closed queueing network that contains at least
-    one order-independent (OI) station and every other station is a BCMP
-    product-form station: infinite server (delay), PS, LCFS-PR, SIRO, or
-    class-independent-rate FCFS. The OI requirement keeps pure-BCMP networks on
-    the standard (faster) normalizing-constant path."""
-    if np.any(np.isinf(np.asarray(sn.njobs, dtype=float))):
-        return False
+    """True when the model is a closed, open or mixed queueing network
+    containing at least one order-independent (OI) station and every other
+    station is a BCMP product-form station: infinite server (delay), PS,
+    LCFS-PR, SIRO, or class-independent-rate FCFS (plus the Source of an open
+    or mixed model). Such models are solved exactly by solver_nc_oi_analyzer
+    (closed: pfqn_ncoi; open: solver_oi_open_analyzer and pfqn_oi_open; mixed:
+    solver_nc_oi_mixed and pfqn_oi_mixed). The OI requirement keeps pure-BCMP
+    networks on the standard (faster) paths."""
+    from ...api.sn.network_struct import NodeType
     has_oi = False
     for ist in range(sn.nstations):
         name = _sched_name(sn, ist)
-        if name == 'INF':
+        if name == 'INF' or int(sn.nodetype[int(sn.stationToNode[ist])]) == int(NodeType.SOURCE):
             continue
         elif name == 'PAS' or name == 'OI':
             ind = int(sn.stationToNode[ist])
@@ -83,6 +91,101 @@ def nc_is_oi_model(sn) -> bool:
     return has_oi
 
 
+def _is_oi_sched(sn, ist) -> bool:
+    return _sched_name(sn, ist) in ('OI', 'PAS')
+
+
+def nc_oi_refusal(sn, route: str = 'oi') -> str:
+    """May the order-independent route ROUTE run on this model? '' when it may,
+    otherwise the reason it may not, in the words the analyzer refuses with.
+
+    ROUTE 'oi' is the exact OI route (solver_nc_oi_analyzer: closed pfqn_ncoi,
+    open solver_oi_open_analyzer, mixed solver_nc_oi_mixed); ROUTE 'pas' the
+    importance sampler of the two-station pass-and-swap tandem.
+
+    Native Python port of matlab/src/solvers/NC/nc_oi_refusal.m. The rank rate
+    of an OI station is a function of the RAW classes present, so a chain that
+    switches class has no rank rate; the sampler places a fixed population and
+    needs a closed network; a finite buffer at an open OI station makes it a
+    loss queue, which is not quasi-reversible, so only the isolated
+    Source -> OI -> Sink loss queue (sn_is_oi_loss) is solved exactly; and the
+    routes build every BCMP station table from the server count alone, so a
+    rate lattice or a fork-join image would be silently dropped.
+    """
+    from ...api.sn.network_struct import NodeType
+    from ...api.sn.predicates import sn_is_oi_loss
+    route = (route or 'oi').lower()
+    who = 'solver_nc_pas_is' if route == 'pas' else 'solver_nc_oi'
+    for c in range(sn.nchains):
+        if len(np.atleast_1d(sn.inchain[c])) > 1:
+            return '%s requires one class per chain (no class switching).' % who
+    njobs = np.asarray(sn.njobs, dtype=float).ravel()
+    isOpen = np.isinf(njobs)
+    if np.any(isOpen):
+        if route == 'pas':
+            return '%s requires a closed queueing network.' % who
+        # Only the total cap and the OPEN classes' caps count: a closed class's
+        # class cap defaults to its population and binds nothing.
+        if not sn_is_oi_loss(sn):
+            cap = np.asarray(sn.cap, dtype=float).ravel()
+            classcap = np.atleast_2d(np.asarray(sn.classcap, dtype=float))
+            for ist in range(sn.nstations):
+                if _is_oi_sched(sn, ist) and (np.isfinite(cap[ist])
+                                              or np.any(np.isfinite(classcap[ist, isOpen]))):
+                    return ('%s: open OI station %d has a finite buffer, which makes it a loss '
+                            'queue rather than a quasi-reversible OI station; only an isolated '
+                            'Source -> OI -> Sink loss queue is solved exactly. Remove the cap or '
+                            'use SolverCTMC/SolverLDES.' % (who, ist + 1))
+    if any(int(t) == int(NodeType.FORK) for t in sn.nodetype):
+        return ('%s cannot serve a fork-join model: the fork-join transformation carries the '
+                'parallelism as open auxiliary classes, and the order-independent routes are stated '
+                'for a closed network.' % who)
+    lld = getattr(sn, 'lldscaling', None)
+    if (lld is not None and np.size(lld) > 0) or getattr(sn, 'cdscaling', None) \
+            or getattr(sn, 'jdscaling', None):
+        return ('%s builds every BCMP station table from the server count and reads no load-, '
+                'class- or joint-dependent rate; declare the dependence through the OI rank rate '
+                'instead.' % who)
+    M = sn.nstations
+    for ist in range(M):
+        if not _is_oi_sched(sn, ist):
+            continue
+        ind = int(sn.stationToNode[ist])
+        npar = sn.nodeparam.get(ind) if isinstance(sn.nodeparam, dict) else None
+        if not isinstance(npar, dict) or npar.get('svcRateFun') is None:
+            return ('OI station %d has no service rate function; set it via '
+                    'setService(lambda c: ...).' % (ist + 1))
+    if route == 'pas':
+        if M != 2:
+            return '%s models a two-station pass-and-swap tandem (got %d stations).' % (who, M)
+        K = sn.nclasses
+        N = np.round(njobs)
+        V = _oi_visits(sn)
+        for ist in range(M):
+            for r in range(K):
+                if N[r] > 0 and abs(V[ist, r] - 1) > 1e-9:
+                    return ('%s requires unit per-class visits (station %d, class %d, V=%g).'
+                            % (who, ist + 1, r + 1, V[ist, r]))
+    return ''
+
+
+def _oi_visits(sn):
+    """Per-class visits (chain == class) normalized to the reference station."""
+    M = sn.nstations
+    K = sn.nclasses
+    V = np.zeros((M, K))
+    chains = np.asarray(sn.chains)
+    for r in range(K):
+        c = int(np.flatnonzero(chains[:, r])[0])
+        vis = np.asarray(sn.visits[c], dtype=float)
+        for ist in range(M):
+            V[ist, r] = vis[int(sn.stationToStateful[ist]), r]
+        vref = V[int(sn.refstat[r]), r]
+        if vref > 0:
+            V[:, r] = V[:, r] / vref
+    return V
+
+
 def solver_nc_oi_analyzer(sn, options):
     """Return (Q, U, R, T, C, X, lG, runtime, iter, method)."""
     t_start = time.time()
@@ -92,12 +195,23 @@ def solver_nc_oi_analyzer(sn, options):
     M = sn.nstations
     K = sn.nclasses
 
-    # ---- reject class switching (OI rank rates are per raw class) ----------
-    for c in range(sn.nchains):
-        if len(np.atleast_1d(sn.inchain[c])) > 1:
-            raise LineUnsupportedError('solver_nc_oi requires one class per chain (no class switching).', error_id='LINE:unsupported:ClassSwitch')
-    if np.any(np.isinf(np.asarray(sn.njobs, dtype=float))):
-        raise LineUnsupportedError('solver_nc_oi requires a closed queueing network.', error_id='LINE:unsupported:OpenClass')
+    # ---- the route's own premises (class switching, a finite buffer at an
+    # open OI station, a rate lattice, a fork, a missing rank rate) are decided
+    # by nc_oi_refusal, as in MATLAB solver_nc_oi_analyzer.m ----------------
+    oi_reason = nc_oi_refusal(sn, 'oi')
+    if oi_reason:
+        if 'class switching' in oi_reason:
+            raise LineUnsupportedError(oi_reason, error_id='LINE:unsupported:ClassSwitch')
+        raise LineUnsupportedError(oi_reason, error_id='LINE:unsupported:Structure')
+    njobs = np.asarray(sn.njobs, dtype=float).ravel()
+    if np.all(np.isinf(njobs)):
+        # open network: station-by-station product form, shared with SolverMVA
+        from .solver_oi_open_analyzer import solver_oi_open_analyzer
+        return solver_oi_open_analyzer(sn, options)
+    elif np.any(np.isinf(njobs)):
+        # mixed network: open classes summed out into closed-lattice station tables
+        from .solver_nc_oi_mixed import solver_nc_oi_mixed
+        return solver_nc_oi_mixed(sn, options)
     N = np.round(np.asarray(sn.njobs, dtype=float)).astype(int).ravel()
 
     # OI: rank-rate balanced-fairness station. INF: aggregated into delay Z.

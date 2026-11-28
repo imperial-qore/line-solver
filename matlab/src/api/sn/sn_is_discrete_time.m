@@ -10,11 +10,20 @@
  % @details
  % A model is discrete-time when every enabled interarrival and service law is
  % lattice-valued on a common slot length d, and at least one of them is
- % intrinsically discrete. The lattice families are Geometric (support
- % {1,2,...} slots), DMAP, DiscreteUniform with integral bounds, and Det whose
- % value is a positive integral number of slots. Immediate is deliberately not
- % a lattice law: a zero interval is not a point of {d,2d,...}, which is the
- % same refusal the LDES slotted engine makes in slotSnap.
+ % intrinsically discrete. The slot length is the LATTICE UNIT: a law keeps the
+ % meaning it has in every other solver, and is admitted when each of its
+ % samples is a positive multiple of d, which is the rule the LDES slotted
+ % engine enforces in slotSnap. Geometric (support {1,2,...}), DMAP and
+ % DiscreteUniform (integral bounds) step in whole time units, so they are on
+ % the lattice exactly when 1/d is an integer; Det(v) is on it when v/d is a
+ % positive integer. Immediate is deliberately not a lattice law: a zero
+ % interval is not a point of {d,2d,...}.
+ %
+ % Under timescale 'auto' a model whose laws are all Det is NOT discrete-time,
+ % even when every value is a whole number of slots: D/D/c is a continuous-time
+ % model with a continuous-time answer, and only a Geometric, DiscreteUniform
+ % or DMAP says that the model was written per slot. An explicit
+ % timescale='discrete' (or slotted=true) still admits it.
  %
  % The test runs on sn.procid, sn.rates and sn.scv rather than on sn.proc,
  % because refreshProcessRepresentations already replaced a Geometric by a
@@ -33,9 +42,10 @@
  % <table>
  % <tr><th>Name<th>Description
  % <tr><td>sn<td>Network structure
- % <tr><td>options<td>(Optional) solver options; reads config.timescale
- %                    ('auto' default, 'discrete', 'continuous') and
- %                    config.slotlength (default 1)
+ % <tr><td>options<td>(Optional) solver options; reads config.slotted,
+ %                    config.timescale ('auto' default, 'discrete',
+ %                    'continuous') and config.slotlength (default 1)
+ %                    through LINE_SLOTTED_REQUEST
  % </table>
  %
  % @par Returns:
@@ -44,7 +54,7 @@
  % <tr><td>bool<td>True when the model is discrete-time on slotLength
  % <tr><td>slotLength<td>Slot length in model time units
  % <tr><td>info<td>Struct with fields hasLattice, hasContinuous, mixed,
- %                 hasDmap and reason (empty when bool is true)
+ %                 hasDmap, hasIntrinsic and reason (empty when bool is true)
  % </table>
 %}
 function [bool, slotLength, info] = sn_is_discrete_time(sn, options)
@@ -53,26 +63,10 @@ if nargin < 2
     options = struct();
 end
 
-timescale = 'auto';
-slotLength = 1;
-if isfield(options, 'config') && ~isempty(options.config)
-    if isfield(options.config, 'timescale') && ~isempty(options.config.timescale)
-        timescale = lower(char(options.config.timescale));
-    end
-    if isfield(options.config, 'slotlength') && ~isempty(options.config.slotlength)
-        slotLength = options.config.slotlength;
-    end
-end
-
-if ~any(strcmp(timescale, {'auto','discrete','continuous'}))
-    line_error(mfilename, 'options.config.timescale must be ''auto'', ''discrete'' or ''continuous''.');
-end
-if ~isnumeric(slotLength) || ~isscalar(slotLength) || ~isfinite(slotLength) || slotLength <= 0
-    line_error(mfilename, 'options.config.slotlength must be a positive finite scalar.');
-end
+[timescale, slotLength] = line_slotted_request(options);
 
 info = struct('hasLattice', false, 'hasContinuous', false, 'mixed', false, ...
-    'hasDmap', false, 'reason', '');
+    'hasDmap', false, 'hasIntrinsic', false, 'reason', '');
 
 if strcmp(timescale, 'continuous')
     bool = false;
@@ -82,6 +76,10 @@ end
 M = sn.nstations;
 K = sn.nclasses;
 tol = GlobalConstants.FineTol;
+% Geometric, DiscreteUniform and DMAP step in whole time units: they are on the
+% lattice {d,2d,...} exactly when one time unit is a whole number of slots.
+unitSlots = 1 / slotLength;
+unitOnLattice = round(unitSlots) >= 1 && abs(unitSlots - round(unitSlots)) <= tol * max(1, unitSlots);
 
 for ist = 1:M
     for r = 1:K
@@ -94,26 +92,40 @@ for ist = 1:M
             % a disabled or absent class carries no interval law
             continue;
         end
-        meanSlots = 1 / (rate * slotLength);
+        meanTime = 1 / rate;
+        meanSlots = meanTime / slotLength;
         switch procType
             case ProcessType.GEOMETRIC
-                % mean 1/p slots; p in (0,1] is recovered exactly from the mean
+                % mean 1/p time units; p in (0,1] is recovered exactly from the mean
                 info.hasLattice = true;
-                if meanSlots < 1 - tol
+                info.hasIntrinsic = true;
+                if meanTime < 1 - tol
                     info.hasContinuous = true;
-                    info.reason = sprintf(['Geometric at station %d class %d has mean %g slots, ' ...
-                        'below the one-slot minimum of its support {1,2,...}.'], ist, r, meanSlots);
+                    info.reason = sprintf(['Geometric at station %d class %d has mean %g, ' ...
+                        'below the minimum of its support {1,2,...}.'], ist, r, meanTime);
+                elseif ~unitOnLattice
+                    info.hasContinuous = true;
+                    info.reason = off_lattice_reason('Geometric', ist, r, slotLength);
                 end
             case ProcessType.DMAP
                 info.hasLattice = true;
                 info.hasDmap = true;
+                info.hasIntrinsic = true;
+                if ~unitOnLattice
+                    info.hasContinuous = true;
+                    info.reason = off_lattice_reason('DMAP', ist, r, slotLength);
+                end
             case ProcessType.DUNIFORM
                 info.hasLattice = true;
-                [lo, hi] = duniform_bounds(meanSlots, sn.scv(ist, r));
+                info.hasIntrinsic = true;
+                [lo, hi] = duniform_bounds(meanTime, sn.scv(ist, r));
                 if isnan(lo) || lo < 1 - tol
                     info.hasContinuous = true;
-                    info.reason = sprintf(['DiscreteUniform at station %d class %d spans [%g,%g] slots, ' ...
+                    info.reason = sprintf(['DiscreteUniform at station %d class %d spans [%g,%g], ' ...
                         'which is not contained in {1,2,...}.'], ist, r, lo, hi);
+                elseif ~unitOnLattice
+                    info.hasContinuous = true;
+                    info.reason = off_lattice_reason('DiscreteUniform', ist, r, slotLength);
                 end
             case ProcessType.DET
                 if abs(meanSlots - round(meanSlots)) <= tol * max(1, meanSlots) && round(meanSlots) >= 1
@@ -121,6 +133,8 @@ for ist = 1:M
                 else
                     % a Det off the lattice is what makes the model continuous
                     info.hasContinuous = true;
+                    info.reason = sprintf(['Det at station %d class %d is %g, which is not a ' ...
+                        'positive multiple of the slot length %g.'], ist, r, meanTime, slotLength);
                 end
             otherwise
                 info.hasContinuous = true;
@@ -132,18 +146,20 @@ info.mixed = info.hasLattice && info.hasContinuous;
 
 if strcmp(timescale, 'discrete')
     if info.mixed
-        line_error(mfilename, ['options.config.timescale=''discrete'' was requested but the model ' ...
+        line_error(mfilename, ['A discrete time scale was requested (options.config.slotted or timescale=''discrete'') but the model ' ...
             'mixes lattice and non-lattice laws. %s'], info.reason);
     end
     if ~info.hasLattice
-        line_error(mfilename, ['options.config.timescale=''discrete'' was requested but no ' ...
-            'interarrival or service law is lattice-valued on a slot of %g.'], slotLength);
+        line_error(mfilename, ['A discrete time scale was requested (options.config.slotted or timescale=''discrete'') but no ' ...
+            'interarrival or service law is lattice-valued on a slot of %g. %s'], slotLength, info.reason);
     end
     bool = true;
     return;
 end
 
-bool = info.hasLattice && ~info.hasContinuous;
+% A model of Det laws alone is a continuous-time model (D/D/c) unless the
+% caller says otherwise: auto needs a law that was written per slot.
+bool = info.hasLattice && ~info.hasContinuous && info.hasIntrinsic;
 
 if ~bool && info.hasDmap
     % A DMAP has no continuous-time reading: its (D0,D1) are probability
@@ -157,6 +173,13 @@ if ~bool && isempty(info.reason) && info.mixed
     info.reason = 'the model mixes lattice-valued and continuous laws';
 end
 
+end
+
+%% Reason for a whole-time-unit law on a lattice that does not divide one unit
+function reason = off_lattice_reason(family, ist, r, slotLength)
+reason = sprintf(['%s at station %d class %d steps in whole time units, which are not ' ...
+    'multiples of the slot length %g. A slot length d admits it only when 1/d is an integer.'], ...
+    family, ist, r, slotLength);
 end
 
 %% Recovers the integral bounds of a DiscreteUniform from its mean and SCV

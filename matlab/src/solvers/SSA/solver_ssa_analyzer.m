@@ -152,6 +152,18 @@ switch options.method
             line_warning(mfilename, 'NRM does not support a global dependence (setGlobalDependence); falling back to the serial method.');
             options.method = 'serial';
             sn.method = 'default/serial';
+        elseif ~nrmGuards.orbitext
+            % Non-persistent retrial customers and orbital search have no
+            % reaction form; State.afterEventStation carries them.
+            line_warning(mfilename, 'NRM does not support non-persistent retrial customers or orbital search; falling back to the serial method.');
+            options.method = 'serial';
+            sn.method = 'default/serial';
+        elseif ~nrmGuards.bas
+            % True BAS holds a refused job at the blocking station, in the
+            % held-job block only the serial engine walks (BUG-110).
+            line_warning(mfilename, 'NRM has no held-job arcs for true BAS blocking; falling back to the serial method.');
+            options.method = 'serial';
+            sn.method = 'default/serial';
         elseif ~nrmGuards.reply
             % A synchronous call holds the caller's server until its REPLY
             % returns; the reaction network has no counter for the hold.
@@ -188,6 +200,17 @@ switch options.method
             runtime = toc(Tstart);
             return
         end
+    case 'tstep'
+        % Fixed-increment time-stepped approximation (WanSH23): its own engine,
+        % no sample path, so no batch-means CI; see solver_ssa_analyzer_tstep.
+        line_debug('Using tstep method, calling solver_ssa_analyzer_tstep');
+        [XN,UN,QN,RN,TN,CN] = solver_ssa_analyzer_tstep(sn, options);
+        tranSysState = {};
+        tranSync = [];
+        method = 'tstep';
+        [TN, RN, CN, XN] = ssa_imm_tput_balance(sn, QN, RN, TN, CN, XN);
+        runtime = toc(Tstart);
+        return
     case 'ssa'                      % alias for serial path below
         line_debug('Using ssa alias, redirecting to serial method');
         options.method = 'serial';

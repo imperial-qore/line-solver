@@ -59,7 +59,8 @@ from line_solver.api.io.errors import LineNumericalError
 __all__ = ["qsys_mg1_ps"]
 
 
-def qsys_mg1_ps(lam, svc, svcparam, x=None, s=None, t=None, nterms=41, pdf=None):
+def qsys_mg1_ps(lam, svc, svcparam, x=None, s=None, t=None, nterms=41, pdf=None,
+                tag_alpha=None):
     """Sojourn time distribution of the M/G/1-PS queue.
 
     Parameters
@@ -84,6 +85,15 @@ def qsys_mg1_ps(lam, svc, svcparam, x=None, s=None, t=None, nterms=41, pdf=None)
     pdf : callable, optional
         Service density, needed to remove the conditioning when ``svc`` is a
         callable. Filled in automatically on the phase-type path.
+    tag_alpha : array_like (n,), optional
+        Initial vector of the TAGGED job's requirement, ``PH(tag_alpha, T)``,
+        on the phase-type path only (default: ``alpha``). The arrival stream
+        still mixes requirements as ``PH(alpha, T)``, which fixes ``rho`` and
+        ``V(x)``; the unconditional outputs then remove the conditioning
+        against the tagged law. A multiclass Poisson stream at one PS server
+        is this queue with ``alpha`` the rate-weighted mix of the class
+        blocks, and one class's block as ``tag_alpha`` gives that class's
+        exact law. ``m1``/``m2`` are then the tagged moments.
 
     Returns
     -------
@@ -133,17 +143,40 @@ def qsys_mg1_ps(lam, svc, svcparam, x=None, s=None, t=None, nterms=41, pdf=None)
             TM = T @ Mk
             db[k] = -np.trace(TM) / k
             Mk = TM + db[k] * np.eye(n)
+        # the arrival mix fixes the load and the denominator; a tagged job of
+        # a different requirement law only changes what the conditioning is
+        # removed against
+        m1mix = m1
+        bhat_tag = bhat
+        if tag_alpha is not None:
+            talpha = np.asarray(tag_alpha, dtype=float).flatten()
+            if talpha.size != n:
+                raise ValueError("tag_alpha must have %d entries to match T" % n)
+            if abs(talpha.sum() - 1.0) > 1e-8 or np.any(talpha < -1e-12):
+                raise ValueError("tag_alpha must be a probability vector")
+            m1 = float(talpha @ negTinv @ np.ones(n))
+            m2 = float(2.0 * talpha @ negTinv @ negTinv @ np.ones(n))
+
+            def bhat_tag(tau):
+                return complex(talpha @ np.linalg.solve(tau * np.eye(n) - T, exitrate))
+
+            def bpdf(y):
+                return float(talpha @ expm(T * y) @ exitrate)
     else:
+        if tag_alpha is not None:
+            raise ValueError("tag_alpha needs phase-type service")
         bhat = svc
+        bhat_tag = svc
         m1 = float(svcparam)
         if not np.isfinite(m1) or m1 <= 0:
             raise ValueError("the mean service time must be a finite positive scalar")
+        m1mix = m1
         m2 = float("nan")
         bpdf = pdf
         db = None
         nb = None
 
-    rho = lam * m1
+    rho = lam * m1mix
     if rho >= 1:
         raise ValueError("system is unstable: utilization %.6f >= 1" % rho)
 
@@ -153,7 +186,7 @@ def qsys_mg1_ps(lam, svc, svcparam, x=None, s=None, t=None, nterms=41, pdf=None)
     if is_ph:
         def denom(sv, xv):
             return _denom_ph(sv, xv, lam, rho, db, nb)
-        ymax = max(40.0 * m1, 40.0 / np.min(-np.real(np.linalg.eigvals(T))))
+        ymax = max(40.0 * max(m1, m1mix), 40.0 / np.min(-np.real(np.linalg.eigvals(T))))
     else:
         shift = 0.25 * (1.0 - rho) / m1
 
@@ -193,7 +226,7 @@ def qsys_mg1_ps(lam, svc, svcparam, x=None, s=None, t=None, nterms=41, pdf=None)
         "lstUncond": lst_uncond,
         "dominantRoot": rootfun,
         "meanUncond": mean_uncond,
-        "atomUncond": (1.0 - rho) * float(np.real(bhat(lam))),
+        "atomUncond": (1.0 - rho) * float(np.real(bhat_tag(lam))),
         "x": x,
         "s": s,
         "t": t,
@@ -353,21 +386,15 @@ def _f(tau, s, lam, rho, bhat):
 
 def _ilt(fun, t, nterms):
     """Abate-Whitt Euler inversion, symmetrized so that complex-valued time
-    functions are handled as well as real-valued ones."""
-    ne = (nterms - 1) // 2
-    eta = np.zeros(2 * ne + 1)
-    eta[0] = 0.5
-    eta[1:ne + 1] = 1.0
-    eta[2 * ne] = 2.0 ** (-ne)
-    from math import lgamma, log
-    for k in range(1, ne):
-        eta[2 * ne - k] = eta[2 * ne - k + 1] + np.exp(
-            lgamma(ne + 1) - ne * log(2.0) - lgamma(k + 1) - lgamma(ne - k + 1))
-    k = np.arange(2 * ne + 1)
-    beta = ne * np.log(10.0) / 3.0 + 1j * np.pi * k
-    eta = 10.0 ** (ne / 3.0) * (1 - (k % 2) * 2) * eta
+    functions are handled as well as real-valued ones. The nodes and weights
+    are the shared ``api.lti`` Euler ones; only the symmetrized sum
+    (F(beta) + F(conj beta))/2, in place of Re F(beta), is specific here."""
+    from ..lti import euler_get_alpha, euler_get_omega
+    n = 2 * ((nterms - 1) // 2) + 1
+    beta = euler_get_alpha(n)
+    eta = euler_get_omega(n)
     g = 0.0 + 0j
-    for j in range(k.size):
+    for j in range(n):
         bj = beta[j] / t
         g += 0.5 * eta[j] * (fun(bj) + fun(np.conj(bj)))
     return g / t

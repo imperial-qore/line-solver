@@ -16,6 +16,9 @@ public final class Qsys_gig1_approx_heyman {
      */
     public static Ret.qsys qsys_gig1_approx_heyman(double lambda, double mu, double ca, double cs) {
         double rho = lambda / mu;
+        if (rho >= 1.0) { // saturated: no steady state, the mean response time is unbounded
+            return new Ret.qsys(Double.POSITIVE_INFINITY, 1.0);
+        }
         double W = rho / (1 - rho) / mu * (ca * ca + cs * cs) / 2 + 1.0 / mu;
         double rhohat = W * lambda / (1 + W * lambda);
         return new Ret.qsys(W, rhohat);

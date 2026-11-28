@@ -2,6 +2,7 @@ function RD = getCdfRespT(self, R)
 % RD = GETCDFRESPT(R)
 
 
+solver_mam_ispn_refuse(self.getStruct, 'getCdfRespT');
 [served, RD] = LineBackend.serve(self, 'mamGetCdfRespT');
 if served
     return

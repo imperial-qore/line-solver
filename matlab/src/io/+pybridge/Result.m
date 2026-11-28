@@ -57,7 +57,7 @@ classdef Result
             end
         end
 
-        function [QN, UN, RN, TN, AN, WN, runtime, method] = getAvg(solverName, model, options)
+        function [QN, UN, RN, TN, AN, WN, runtime, method, timedOut] = getAvg(solverName, model, options)
             % GETAVG  Build the native model+solver, run getAvg(), marshal back.
             % METHOD is the method the native solver reports in its result
             % (a dict for SolverMVA, an object elsewhere), empty if none.
@@ -149,6 +149,9 @@ classdef Result
             if isa(pym, 'py.str')
                 method = char(pym);
             end
+            % TIMEDOUT: the native solver stopped on its options.timeout and
+            % returned the interim solution (NetworkSolver.timed_out).
+            timedOut = logical(py.builtins.bool(py.builtins.getattr(pysolver, 'timed_out', false)));
         end
 
         function p = stateProb(solverName, model, options, kind, node)

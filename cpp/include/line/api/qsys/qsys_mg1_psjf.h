@@ -23,10 +23,10 @@
  *
  * As in qsys_mg1_fb, MATLAB has an exponential path -- closed-form truncated
  * moments of the mixture, class mean by quadrature over [0, 20/mu_k] -- and a
- * general path that sorts the classes by increasing mean size and evaluates
- * the same expression at x = 1/mu_k with the truncated moments replaced by the
- * per-class second moments of the classes at least as fast. Both are
- * reproduced.
+ * general path that integrates exactly over the two-moment fit of each class
+ * size law (qsys_sizequad.h), using the left/right limits rho-(x), rho+(x) so
+ * an atom is served as a preemptive priority class. The former general path
+ * ranked whole classes by their mean size, which is not PSJF.
  *
  * ARITHMETIC. exp and the adaptive quadrature make this transcendental.
  */
@@ -38,6 +38,7 @@
 
 #include "line/api/qsys/qsys_mg1_setf.h"
 #include "line/api/qsys/qsys_quadrature.h"
+#include "line/api/qsys/qsys_sizequad.h"
 #include "line/api/qsys/qsys_types.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
@@ -111,27 +112,16 @@ Mg1DisciplineResult<T> qsys_mg1_psjf(const std::vector<T>& lambda, const std::ve
                 zero, x_max, reltol, abstol);
         }
     } else {
-        // Classes sorted by increasing mean service time; MATLAB's sort is
-        // stable, so ties keep the original class order.
-        std::vector<std::size_t> idx(K);
-        std::iota(idx.begin(), idx.end(), std::size_t(0));
-        std::stable_sort(idx.begin(), idx.end(),
-                         [&](std::size_t i, std::size_t j) { return one / mu[i] < one / mu[j]; });
-        T rho_cum = zero;
-        for (std::size_t pos = 0; pos < K; ++pos) {
-            const std::size_t k = idx[pos];
-            const T x = one / mu[k];
-            rho_cum += lambda[k] / mu[k];
-            T m2_x = zero;
-            for (std::size_t q = 0; q <= pos; ++q) {
-                const std::size_t i = idx[q];
-                m2_x += lambda[i] * (one + cs[i] * cs[i]) / (mu[i] * mu[i]);
-            }
-            if (rho_cum >= one)
-                throw NumericError(ErrorKind{"Instability"},
-                    "qsys_mg1_psjf: truncated load reaches one, the mean is infinite");
-            r.W[k] = m2_x / (two * (one - rho_cum) * (one - rho_cum)) + x / (one - rho_cum);
+        // General service: exact over the two-moment fit of each class size
+        // law (MATLAB private/qsys_mg1_sizequad.m), evaluated in double.
+        std::vector<double> l(K), m(K), c(K);
+        for (std::size_t i = 0; i < K; ++i) {
+            l[i] = num_traits<T>::to_double(lambda[i]);
+            m[i] = num_traits<T>::to_double(mu[i]);
+            c[i] = num_traits<T>::to_double(cs[i]);
         }
+        const std::vector<double> Wd = sizequad::solve(l, m, c, false);
+        for (std::size_t k = 0; k < K; ++k) r.W[k] = T(num_traits<T>::from_double(Wd[k]));
     }
     r.rhohat = detail::mg1_discipline_rhohat(lambda, r.W);
     return r;

@@ -305,14 +305,20 @@ public class RandomEnvExamplesTest {
         // Re-recorded against it 2026-08-11, with the sojourn-weighted stage
         // handoff: QLen[0] is now 0.0076% off MATLAB, where the golden it
         // replaces was 0.28% off.
+        // Re-pinned 2026-11-15 to the MATLAB reference re-measured that day,
+        // QLen=[0.432500328624393, 29.5674996713756], Util=[0.432500328624393, 1],
+        // RespT=[0.43229260898597, 29.5674996713756], Tput=[1.00048050703182, 1].
+        // The basis is flow balance: the repair loop's two stations must carry
+        // the same throughput, and the old Queue1 Tput of 0.9716 broke it by 2.8%
+        // where the current answer is within 0.05%. Not yet measured on the JAR.
         // Order: Queue1(Class1), Queue2(Class1)
-        double[] expectedQLen = {0.43981813634160316, 29.560181863658520};
-        double[] expectedUtil = {0.43981813634160316, 1.0};
-        double[] expectedRespT = {0.45265641920570404, 29.560181863658520};
+        double[] expectedQLen = {0.432500328624393, 29.5674996713756};
+        double[] expectedUtil = {0.432500328624393, 1.0};
+        double[] expectedRespT = {0.43229260898597, 29.5674996713756};
         // ENV computes neither ResidT nor ArvR and reports NaN, as MATLAB getEnsembleAvg does
         double[] expectedResidT = {Double.NaN, Double.NaN};
         double[] expectedArvR = {Double.NaN, Double.NaN};
-        double[] expectedTput = {0.97163790831326600, 1.0};
+        double[] expectedTput = {1.00048050703182, 1.0};
         
         // Verify table size
         assertEquals(2, avgTable.getQLen().size(), 

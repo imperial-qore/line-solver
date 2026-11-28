@@ -322,7 +322,9 @@ def refresh_sync(sn) -> List[SyncAction]:
             if sn.isstation[ind]:
                 ist = int(sn.nodeToStation[ind])
                 if hasattr(sn, 'phasessz') and sn.phasessz is not None:
-                    if sn.phasessz[ist, r] > 1:
+                    # an RR station has PHASE events even with an Exp service:
+                    # the quantum phases move and expire (round_robin.py)
+                    if sn.phasessz[ist, r] > 1 or getattr(sn.sched[ist], 'name', None) == 'RR':
                         sync.append(SyncAction(
                             active=SyncEvent(EventType.PHASE, ind, r, float('nan')),
                             passive=SyncEvent(EventType.LOCAL, local, r, 1.0)
@@ -356,11 +358,25 @@ def refresh_sync(sn) -> List[SyncAction]:
                         active=SyncEvent(EventType.REPAIR, ind, r, float('nan')),
                         passive=SyncEvent(EventType.LOCAL, local, r, 1.0)
                     ))
+                # Setup and delay-off clocks (state/setup_delayoff.py): one local
+                # action per class whose setup or delay-off law the block holds.
+                _sinfo = getattr(sn, '_setup_info', None)
+                if _sinfo and ind in _sinfo:
+                    if r in _sinfo[ind]['setup']:
+                        sync.append(SyncAction(
+                            active=SyncEvent(EventType.SETUP, ind, r, float('nan')),
+                            passive=SyncEvent(EventType.LOCAL, local, r, 1.0)
+                        ))
+                    if r in _sinfo[ind]['delay']:
+                        sync.append(SyncAction(
+                            active=SyncEvent(EventType.DELAYOFF, ind, r, float('nan')),
+                            passive=SyncEvent(EventType.LOCAL, local, r, 1.0)
+                        ))
                 # see _kb/04-networkstruct.md (refreshGlobalSync / refreshSync) for rationale
                 if sn.sched[ist] == SchedStrategy.POLLING:
                     from ..api.state.polling import polling_info
                     _pinfo = polling_info(sn, ind)
-                    if _pinfo is not None and bool(_pinfo['has_sw'][r]):
+                    if _pinfo is not None and bool(_pinfo['swclass'][r]):
                         sync.append(SyncAction(
                             active=SyncEvent(EventType.SWITCH, ind, r, float('nan')),
                             passive=SyncEvent(EventType.LOCAL, local, r, 1.0)
@@ -495,37 +511,10 @@ def refresh_sync(sn) -> List[SyncAction]:
                                         passive=SyncEvent(EventType.ARV, jnd, s, prob)
                                     ))
 
-                # see _kb/04-networkstruct.md (refreshGlobalSync / refreshSync) for rationale
-                if not sn.isstateful[ind]:
-                    continue
-                # see _kb/04-networkstruct.md (refreshGlobalSync / refreshSync) for rationale
-                _is_cache_read_class = False
-                if (hasattr(sn, 'nodeparam') and sn.nodeparam is not None
-                        and ind in sn.nodeparam):
-                    _np = sn.nodeparam[ind]
-                    _pread = _np.get('pread', None) if isinstance(_np, dict) else getattr(_np, 'pread', None)
-                    if _pread is not None and r < len(_pread):
-                        _pr = _pread[r]
-                        if _pr is not None and not (np.isscalar(_pr) and isinstance(_pr, float) and np.isnan(_pr)):
-                            _is_cache_read_class = True
-                if _is_cache_read_class:
-                    continue
-                rt_full = np.asarray(sn.rt)
-                row_idx = isf * nclasses + r
-                if row_idx < rt_full.shape[0]:
-                    stateful_mass = 0.0
-                    for jnd in range(nnodes):
-                        if sn.isstateful[jnd]:
-                            jsf = int(sn.nodeToStateful[jnd])
-                            for s in range(nclasses):
-                                col_idx = jsf * nclasses + s
-                                if col_idx < rt_full.shape[1]:
-                                    stateful_mass += float(rt_full[row_idx, col_idx])
-                    exit_prob = 1.0 - stateful_mass
-                    if exit_prob > 1e-9:
-                        sync.append(SyncAction(
-                            active=SyncEvent(EventType.DEP, ind, r, float('nan')),
-                            passive=SyncEvent(EventType.LOCAL, local, r, exit_prob)
-                        ))
+                # No "exit" action for routing mass that reaches no stateful
+                # node: rt is pseudo-closed (the Sink feeds the Source), so a
+                # well-posed row is stochastic over the stateful nodes and a
+                # sub-stochastic row emits nothing, as MATLAB refreshSync.m.
+                # See _kb/07-cross-language-parity.md (differential battery).
 
     return sync

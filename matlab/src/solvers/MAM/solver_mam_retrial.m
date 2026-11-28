@@ -77,16 +77,12 @@ if isempty(beta) || isempty(S)
     line_error('LINE:unsupported:Distribution', mfilename, 'Could not extract PH parameters from service process.');
 end
 
-% Extract retrial rate alpha from the canonical sn.retrialProc {D0,D1} field
-alpha = 0.1;  % Default retrial rate
-if isfield(sn, 'retrialProc') && ~isempty(sn.retrialProc)
-    if size(sn.retrialProc, 1) >= queueIdx && size(sn.retrialProc, 2) >= classIdx
-        retrialDist = sn.retrialProc{queueIdx, classIdx};
-        if ~isempty(retrialDist) && iscell(retrialDist)
-            % For Exp(alpha), D0 = -alpha
-            alpha = -retrialDist{1}(1,1);
-        end
-    end
+% Retrial rate alpha: qsys_is_retrial reads it from sn.retrialMu and refuses
+% a station without an exponential retrial delay, so there is no default.
+alpha = retInfo.alpha;
+if isempty(alpha) || ~isfinite(alpha) || alpha <= 0
+    line_error('LINE:unsupported:Retrial', mfilename, ...
+        'The retrial station has no exponential retrial delay; configure one with setRetrial or setOrbit.');
 end
 
 % Extract orbit impatience gamma (default 0)
@@ -221,7 +217,7 @@ if size(sn.procid, 1) < ist || size(sn.procid, 2) < r
 end
 switch sn.procid(ist, r)
     case {ProcessType.DET, ProcessType.REPLAYER, ProcessType.UNIFORM, ...
-            ProcessType.GAMMA, ProcessType.PARETO, ProcessType.WEIBULL, ...
+            ProcessType.GAMMA, ProcessType.PARETO, ProcessType.WEIBULL, ProcessType.LOGLOGISTIC, ProcessType.MASSATORIGIN, ...
             ProcessType.LOGNORMAL}
         stationName = sn.nodenames{sn.stationToNode(ist)};
         line_warning(mfilename, sprintf(['Service distribution %s at station ''%s'' is not phase-type. ' ...

@@ -70,7 +70,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # that parks the build behind unrelated jobs. A distributed tree builds in its
 # own cpp/build, locks inside that directory, and never queues. The line is its
 # own statement with no leading whitespace so the substitution is exact.
-distributed=0
+distributed=1
 if [ "$distributed" = 1 ]; then
     build="${LINE_MP_BUILD_DIR:-${here}/build}"
 else
@@ -80,6 +80,9 @@ common="$(cd "${here}/.." && pwd)/common"
 jobs="${LINE_MP_JOBS:-4}"
 
 force=0
+# -r re-runs the configure step IN PLACE: the globs are re-evaluated (a test
+# file added or removed is picked up) and every object already built is kept.
+reconf=0
 tests=OFF
 # `-t` means BUILD the doctest binary; whether to RUN it is a separate question,
 # which `-n` answers. The suite driver splits the C++ work into a BUILD phase and
@@ -103,7 +106,7 @@ run_tests=1
 # ships, and a silently unoptimized release binary is the one failure this
 # default could otherwise cause. The line is its own statement with no leading
 # whitespace so the release-time substitution is exact.
-quick_default=1
+quick_default=0
 quick="$quick_default"
 # The third mode is never a default, in a released tree either, and since the
 # -O2 link failure of 2026-09-07 nothing asks for it by name either.
@@ -156,6 +159,7 @@ EOF
 while [ $# -gt 0 ]; do
     case "$1" in
         -f|--fresh)  force=1 ;;
+        -r|--reconfigure) reconf=1 ;;
         -t|--tests)  tests=ON ;;
         -n|--no-run) run_tests=0 ;;
         -I|--no-install) install_common=0 ;;
@@ -165,8 +169,10 @@ while [ $# -gt 0 ]; do
         -P|--portable) quick=0; o2=0; portable=1 ;;
         -h|--help)
             if [ "$distributed" = 1 ]; then usage_distributed; exit 0; fi
-            echo "usage: $0 [-f|--fresh] [-t|--tests] [-n|--no-run] [-I|--no-install] [-q|--quick] [-2|--o2] [-O|--optimized] [-P|--portable]"
-            echo "  -f  reconfigure from scratch (needed when tests/ gains a file)"
+            echo "usage: $0 [-f|--fresh] [-r|--reconfigure] [-t|--tests] [-n|--no-run] [-I|--no-install] [-q|--quick] [-2|--o2] [-O|--optimized] [-P|--portable]"
+            echo "  -f  reconfigure from scratch (deletes the build directory)"
+            echo "  -r  re-run cmake in place: picks up a file tests/ gained or lost"
+            echo "      and keeps every object already compiled"
             echo "  -t  build and run the doctest suite as well"
             echo "  -n  with -t, BUILD the doctest binary but do not run it. This is"
             echo "      what the suite driver's C++ BUILD phase uses: it compiles"
@@ -356,7 +362,7 @@ fi
 # system. TargetDirectories.txt is written only once generation completes (for
 # both Makefiles and Ninja), so require it as well or every retry degrades into
 # the unrelated "No rule to make target 'Makefile'" error.
-if [ ! -f "${build}/CMakeCache.txt" ] || [ ! -f "${build}/CMakeFiles/TargetDirectories.txt" ]; then
+if [ "$reconf" = 1 ] || [ ! -f "${build}/CMakeCache.txt" ] || [ ! -f "${build}/CMakeFiles/TargetDirectories.txt" ]; then
     queue_cmake flock "$cmakelock" "$cmake_bin" -S "$here" -B "$build" \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_CXX_FLAGS_RELEASE="$cxxflags" \

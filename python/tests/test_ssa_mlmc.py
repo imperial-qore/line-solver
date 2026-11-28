@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from line_solver import Network, Source, Sink, Delay, Queue, OpenClass, ClosedClass, Exp, SchedStrategy
 from line_solver.solvers.solver_ssa.solver_ssa import SolverSSA
+from line_solver.api.io.errors import LineUnsupportedError
 from line_solver.api.solvers.ssa.mlmc import JumpProcess, estimate, network_problem
 
 
@@ -79,7 +80,7 @@ def test_network_getters_and_method_refusals():
     assert abs(e['estimate'][0]-2.5*(1-math.exp(-2))) < 5*e['standardError'][0]
     assert e['names'] == ['jobs']
     assert solver.getTranReward('jobs',times=[0])[0]['estimate'][0] == 0
-    with pytest.raises(ValueError,match='finite-horizon'):
+    with pytest.raises(LineUnsupportedError,match='finite-horizon'):
         solver.runAnalyzer()
     with pytest.raises(ValueError,match='Unknown reward'):
         solver.getTranReward('absent')

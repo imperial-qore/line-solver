@@ -75,6 +75,9 @@ struct JmtWriteOptions {
     double max_simulated_time = std::numeric_limits<double>::infinity();
     double sim_conf_int = 0.99;
     double sim_max_rel_err = 0.03;
+    /// JMT 1.5.0 or later runs the document: its Server takes a switchover
+    /// argument ahead of delayOff/setUp, so the delay-off form gains it.
+    bool jmt150 = false;
 };
 
 /**
@@ -248,6 +251,12 @@ JmtSections<T> jmt_sections(const qn::NetworkStruct<T>& sn, std::size_t ind) {
                 case SchedStrategy::LPS:
                     s.server = "SharedServer";
                     break;
+                // SRPTStrategy, like every put strategy below, implements
+                // QueuePutStrategies.PreemptiveStrategy, so JMT's Queue.process
+                // casts the server section to PreemptiveServer and a plain
+                // Server aborts the run with a ClassCastException.
+                case SchedStrategy::SRPT:
+                case SchedStrategy::SRPTPRIO:
                 case SchedStrategy::LCFSPR:
                 case SchedStrategy::LCFSPRPRIO:
                 case SchedStrategy::FCFSPR:
@@ -265,6 +274,12 @@ JmtSections<T> jmt_sections(const qn::NetworkStruct<T>& sn, std::size_t ind) {
                 case SchedStrategy::POLLING:
                     s.server = "PollingServer";
                     break;
+                case SchedStrategy::RR:
+                    // JSIM has no time-slice (quantum) server section; writing the
+                    // station as FCFS would drop the preemptions silently.
+                    throw UnsupportedError(ErrorKind{"SchedStrategy_RR"},
+                        "SolverJMT: station uses round-robin (RR) scheduling with a quantum, "
+                        "which JSIM does not simulate; use SolverLDES or SolverCTMC");
                 default:
                     s.server = "Server";
                     break;
@@ -800,7 +815,7 @@ private:
         }
     }
 
-    /** JMT's polling server class, by discipline; DECREMENTING has none. */
+    /** JMT's polling server class, by discipline; DECREMENTING and GLIMITED have none. */
     const char* polling_server_class(std::size_t ind) const {
         const std::size_t ist = sn_.nodes[ind - 1].station;
         const typename qn::NetworkStruct<T>::PollingParam pp = sn_.effective_polling(ist);
@@ -812,6 +827,10 @@ private:
                 throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"},
                     "SolverJMT: JMT does not support the decrementing (semiexhaustive) polling "
                     "discipline; use the LDES solver");
+            case PollingType::GLIMITED:
+                throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"},
+                    "SolverJMT: JMT does not support the G-limited polling discipline; use the "
+                    "LDES solver");
         }
         throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"}, "SolverJMT: unknown polling discipline");
     }
@@ -1098,6 +1117,10 @@ private:
                 throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"},
                     "SolverJMT: JMT does not support the decrementing (semiexhaustive) polling "
                     "discipline; use the LDES solver");
+            case PollingType::GLIMITED:
+                throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"},
+                    "SolverJMT: JMT does not support the G-limited polling discipline; use the "
+                    "LDES solver");
         }
         p.set_attr("name", "FCFSstrategy");
     }
@@ -1491,6 +1514,13 @@ private:
             if (!s.disabled) any = true;
         if (!any) return;
 
+        // JMT >= 1.5.0 binds the 6-argument Server constructor positionally:
+        // (..., switchoverStrategies, delayOffTime, setUpTime). Earlier releases
+        // take the 5-argument form, so the null switchover is written only there.
+        if (opt_.jmt150) {
+            xml::Element& sw = jmt_param(section, "java.lang.Object", "switchoverStrategies", true);
+            sw.add_text_child("value", "null");
+        }
         const char* names[2] = {"delayOffTime", "setUpTime"};
         for (int which = 0; which < 2; ++which) {
             const std::vector<lang::Distrib<T>>& tab = which == 0 ? sp.delayoff : sp.setup;

@@ -48,6 +48,9 @@
  * numQLProbs = 100 cutoff is not visible. The slower-decaying instances in
  * qsys_mapph1.h expose the reference's truncation floor instead.
  *
+ * SATURATION. At rho >= 1 there is no steady state: the three means are Inf,
+ * utilization is rho and the vectors are empty, as in MATLAB and python.
+ *
  * ARITHMETIC. Gated on num_traits<T>::has_transcendental, inherited from
  * qsys_mapmap1 and ultimately from the cyclic reduction that produces R; see
  * qbd_r.h. The two PH-to-MAP conversions are exact matrix algebra.
@@ -58,6 +61,7 @@
 
 #include "line/api/qsys/qsys_mapmap1.h"
 #include "line/api/qsys/qsys_mapph1.h"
+#include "line/api/qsys/qsys_types.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
 #include "line/util/matrix.h"
@@ -80,7 +84,19 @@ MapMap1Result<T> qsys_phph1(const std::vector<T>& alpha, const Matrix<T>& Tm,
                             std::size_t dist_size) {
     static_assert(num_traits<T>::has_transcendental,
                   "qsys_phph1 requires transcendental arithmetic");
-    return qsys_mapmap1(detail::ph_to_map(alpha, Tm), detail::ph_to_map(beta, S), dist_size);
+    const mam::Map<T> arrival = detail::ph_to_map(alpha, Tm);
+    const mam::Map<T> service = detail::ph_to_map(beta, S);
+    const T rho = T(mam::map_lambda(arrival) / mam::map_lambda(service));
+    if (detail::saturated(rho, "qsys_phph1")) {
+        // saturated: no steady state, the mean queue length and times are unbounded
+        MapMap1Result<T> r;
+        r.meanQueueLength = detail::num_inf<T>();
+        r.meanWaitingTime = detail::num_inf<T>();
+        r.meanSojournTime = detail::num_inf<T>();
+        r.utilization = rho;
+        return r;
+    }
+    return qsys_mapmap1(arrival, service, dist_size);
 }
 
 /** qsys_phph1 with 100 materialized levels, the reference's numQLProbs. */

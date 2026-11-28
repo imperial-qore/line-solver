@@ -18,8 +18,9 @@
  * with exactly the `jacobian` and `noise_matrix` that `cache_miss_rmf.h`
  * already uses for the 1/N mean correction, so the mean and the covariance
  * linearise about the IDENTICAL drift. Reusing those two rather than restating
- * them is deliberate: the reference's `rmf_jacobian` is documented there as NOT
- * being the derivative of `rmf_drift` at every entry, and a second transcription
+ * them is deliberate: the reference's `rmf_jacobian` differentiates the PAIRWISE
+ * drift, which agrees with the aggregated `rmf_drift` on the conserved manifold
+ * but not off it (see the note on `jacobian` there), and a second transcription
  * would silently pick the other one.
  *
  * THE SUBSPACE IS THE POINT, AND THE REASON THE SOLVE IS POSSIBLE AT ALL. The

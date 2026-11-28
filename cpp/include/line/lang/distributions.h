@@ -30,6 +30,7 @@
  * directly for the multiprecision paths.
  */
 
+#include <cmath>
 #include <cstddef>
 #include <fstream>
 #include <string>
@@ -148,6 +149,13 @@ LINE_DIST_CTOR(MAP) {
     }
 };
 
+/** `MMPP(Q, lambda)`: the MAP with D0 = Q - diag(lambda), D1 = diag(lambda). */
+LINE_DIST_CTOR(MMPP) {
+    MMPP(const Matrix<double>& Q, const std::vector<double>& lambda) {
+        static_cast<lang::Distrib<double>&>(*this) = lang::Distrib<double>::mmpp(Q, lambda);
+    }
+};
+
 /** `Det(t)`: the deterministic law. */
 LINE_DIST_CTOR(Det) {
     explicit Det(double t) { static_cast<lang::Distrib<double>&>(*this) = lang::Distrib<double>::det(t); }
@@ -189,6 +197,47 @@ LINE_DIST_CTOR(Gamma) {
 /** `Weibull(scale, shape)`. */
 LINE_DIST_CTOR(Weibull) {
     Weibull(double scale, double shape) { static_cast<lang::Distrib<double>&>(*this) = lang::Distrib<double>::weibull(scale, shape); }
+};
+
+/** `LogLogistic(shape, scale)`, stored as getParam {alpha = scale, beta = shape}. */
+LINE_DIST_CTOR(LogLogistic) {
+    LogLogistic(double shape, double scale) {
+        static_cast<lang::Distrib<double>&>(*this) = lang::Distrib<double>::loglogistic(shape, scale);
+    }
+    /**
+     * `LogLogistic.fitMeanAndSCV(mean, scv)`: tan(b)/b - 1 rises monotonically
+     * from 0 to Inf on b in (0, pi/2), so b = pi/beta is bracketed and bisected
+     * and the scale follows from the mean, alpha = mean sin(b)/b.
+     */
+    static lang::Distrib<double> fit_mean_and_scv(double m, double scv) {
+        if (!(m > 0.0) || !(scv > 0.0) || !std::isfinite(scv))
+            throw InputError("LogLogistic.fitMeanAndSCV requires a positive mean and a positive finite SCV");
+        const double pi = 3.14159265358979323846;
+        double lo = 1e-8, hi = pi / 2.0 * (1.0 - 2.220446049250313e-16);
+        for (int i = 0; i < 200 && hi - lo > 1e-15 * hi; ++i) {
+            const double mid = 0.5 * (lo + hi);
+            if (std::tan(mid) / mid - 1.0 < scv) lo = mid; else hi = mid;
+        }
+        const double b = 0.5 * (lo + hi);
+        return lang::Distrib<double>::loglogistic(pi / b, m * std::sin(b) / b);
+    }
+};
+
+/** `MassAtOrigin(inner, p0)`: zero with probability p0, else `inner`. */
+LINE_DIST_CTOR(MassAtOrigin) {
+    MassAtOrigin(const lang::Distrib<double>& inner, double p0) {
+        static_cast<lang::Distrib<double>&>(*this) = lang::Distrib<double>::mass_at_origin(inner, p0);
+    }
+};
+
+/**
+ * `Defective(inner, pInf)`: infinite with probability pInf, else `inner`. A
+ * lifetime law only: its mean is Inf, so no station accepts it.
+ */
+LINE_DIST_CTOR(Defective) {
+    Defective(const lang::Distrib<double>& inner, double pInf) {
+        static_cast<lang::Distrib<double>&>(*this) = lang::Distrib<double>::defective(inner, pInf);
+    }
 };
 
 /** `Lognormal(logmean, logsigma)`. */

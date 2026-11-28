@@ -27,7 +27,13 @@
 
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <map>
+#include <memory>
+#include <set>
+#include <tuple>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "line/lang/qn/network_struct.h"
@@ -36,6 +42,7 @@
 #include "line/lang/qn/state_events.h"
 #include "line/api/mc/dtmc_solve.h"
 #include "line/util/error.h"
+#include "line/util/line_timeout.h"
 #include "line/util/line_console.h"
 #include "line/util/lu.h"
 #include "line/util/matrix.h"
@@ -329,6 +336,10 @@ void make_infgen(Matrix<T>& Q) {
 template <class T>
 Matrix<T> ctmc_state_space_aggr(const NetworkStruct<T>& sn, const std::vector<NetState<T>>& space);
 
+// Defined in solver_ctmc_fcr.h, which is included at the foot of this header.
+template <class T>
+bool ctmc_region_admissible(const NetworkStruct<T>& sn, const std::vector<T>& nir);
+
 /**
  * Tabulates the globally state-dependent rate scaling phi(n) declared through
  * `set_global_dependence`, ONE evaluation per state.
@@ -399,10 +410,29 @@ Matrix<T> ctmc_gd_factor(const NetworkStruct<T>& sn, const std::vector<NetState<
 template <class T>
 std::vector<std::size_t> ctmc_find_vanishing_states(
     const NetworkStruct<T>& sn, const std::vector<NetState<T>>& space,
-    const std::vector<qn::GlobalSync<T>>& gsync, bool isfjaug) {
+    const std::vector<qn::GlobalSync<T>>& gsync, bool isfjaug,
+    const std::vector<qn::FjSync<T>>& fjsync = std::vector<qn::FjSync<T>>()) {
     const std::size_t n = space.size();
     const std::size_t R = sn.nclasses;
     std::vector<bool> mark(n, false);
+
+    // A Fork's parents MAY WAIT for a tag when an open chain or a quorum join
+    // runs through it (`fj_tag`): the tag pool is then a truncation, not the
+    // population, and with every tag in use no firing is enabled and time
+    // passes. Only a Fork-occupied state with an enabled firing is vanishing
+    // there (python `_fork_may_wait` / `_fork_fires`).
+    bool fork_may_wait = false;
+    if (isfjaug) {
+        const std::vector<double> nj = sn.njobs();
+        for (typename std::map<std::size_t, qn::FjJoinParam>::const_iterator jt = sn.fjjoinparam.begin();
+             jt != sn.fjjoinparam.end() && !fork_may_wait; ++jt) {
+            if (jt->second.debtwidth > 0) fork_may_wait = true;
+            for (std::size_t x = 0; x < jt->second.origclasses.size(); ++x) {
+                const std::size_t r = jt->second.origclasses[x];
+                if (r >= 1 && r <= nj.size() && !std::isfinite(nj[r - 1])) fork_may_wait = true;
+            }
+        }
+    }
 
     // Router / Fork pass-through occupancy.
     for (std::size_t ind = 1; ind <= sn.nodes.size(); ++ind) {
@@ -411,17 +441,28 @@ std::vector<std::size_t> ctmc_find_vanishing_states(
         if (sn.nodes[ind - 1].station != 0) continue;  // stateful and NOT a station
         const std::size_t isf = sn.stateful_index(ind);
         if (isf == 0) continue;
+        const bool fj_check = fork_may_wait && nt == NodeType::Fork;
         for (std::size_t s = 0; s < n; ++s) {
             if (mark[s]) continue;
             const std::pair<T, std::vector<T>> mg =
                 qn::to_marginal_aggr(sn, ind, space[s].local[isf - 1]);
+            bool held = false;
             for (std::size_t r = 0; r < R && r < mg.second.size(); ++r) {
                 const double v = num_traits<T>::to_double(mg.second[r]);
                 if (std::isfinite(v) && v > 0.0) {
-                    mark[s] = true;
+                    held = true;
                     break;
                 }
             }
+            if (!held) continue;
+            if (fj_check) {
+                bool fires = false;
+                for (std::size_t k = 0; k < fjsync.size() && !fires; ++k)
+                    if (fjsync[k].fork == ind && !qn::after_fj_event(sn, fjsync[k], space[s]).space.empty())
+                        fires = true;
+                if (!fires) continue;
+            }
+            mark[s] = true;
         }
     }
 
@@ -489,6 +530,360 @@ std::vector<std::size_t> ctmc_find_vanishing_states(
 }
 
 /**
+ * One per-event arc set collected for the LAL embedding of a Network.
+ *
+ * `kind` says which list `index` points into: a synchronization of `sync`, a
+ * global (SPN) synchronization of `gsync`, a fork firing of `fjsync`, or the
+ * true-BAS become-blocked arcs, which carry no event of their own. `arcs`
+ * holds the positive `(state, successor, rate)` entries AFTER the
+ * vanishing-row purge, so a timed event leaves no arc in a vanishing state.
+ */
+struct LalCollectedEvent {
+    enum class Kind { Sync, Bas, Global, Fork, Batch };
+    Kind kind = Kind::Sync;
+    std::size_t index = 0;
+    bool immediate = false;
+    std::vector<std::tuple<std::size_t, std::size_t, double>> arcs;
+    /**
+     * Region records of a Sync event built by the WAITQ region walk
+     * (`solver_ctmc_waitq`, python `RegionArrival`). `parked`: the region
+     * refused the action's passive arrival (parked it under WAITQ, destroyed it
+     * under DROP), so the job crossed its routing path but arrived nowhere.
+     * `released`: the (destination node, class), 1-based, of each head-of-line
+     * job the release cascade let in on this arc, each an arrival there.
+     */
+    bool parked = false;
+    std::vector<std::pair<std::size_t, std::size_t>> released;
+    /**
+     * A BMAP batch emission (Kind::Batch): `index` is the sync of the Source
+     * departure, and `jobs` has one entry per job of the batch, `(sync, lost)`:
+     * the sync whose passive half the job takes (its routing destination), and
+     * whether that destination refused it (a lost job arrives nowhere). The
+     * batch departs the Source once per job.
+     */
+    std::vector<std::pair<std::size_t, bool>> jobs;
+};
+
+/**
+ * The internal collect sink of the LAL embedding (python `options.collect`).
+ *
+ * It is NOT an `options.config` key: `line::lal::EmbeddedNetwork` sets it on
+ * its own CtmcOptions. `solver_ctmc` fills `events` and `vanishing` (every
+ * vanishing row, the ones the purge could not restate included) after the
+ * purge and before the stochastic complement; `solve_struct` adds the struct
+ * the chain was built on, its state space and the initial state index, and
+ * returns early when `stop` is set. Only the `double` instantiation collects.
+ */
+struct LalCollect {
+    bool stop = true;
+    bool filled = false;
+    std::vector<LalCollectedEvent> events;
+    std::vector<std::size_t> vanishing;
+    std::vector<qn::Sync<double>> sync;
+    std::vector<qn::GlobalSync<double>> gsync;
+    std::vector<qn::FjSync<double>> fjsync;
+    std::shared_ptr<const qn::NetworkStruct<double>> sn;
+    std::vector<qn::NetState<double>> space;
+    /**
+     * The region FIFOs of each state, per region (`WaitqState::buf`), when the
+     * chain is the WAITQ region walk's; empty otherwise. Several states of that
+     * walk share one network state and differ only here.
+     */
+    std::vector<std::vector<std::vector<std::size_t>>> buf;
+    std::size_t initial_index = static_cast<std::size_t>(-1);
+};
+
+namespace ctmc_detail {
+
+/** The positive entries of a dense matrix, with the rows in `drop` cleared. */
+template <class T>
+std::vector<std::tuple<std::size_t, std::size_t, double>> lal_arcs(const Matrix<T>& m,
+                                                                   const std::vector<bool>* drop) {
+    std::vector<std::tuple<std::size_t, std::size_t, double>> out;
+    for (std::size_t i = 0; i < m.rows(); ++i) {
+        if (drop && (*drop)[i]) continue;
+        for (std::size_t j = 0; j < m.cols(); ++j) {
+            const double v = num_traits<T>::to_double(m(i, j));
+            if (v > 0) out.push_back(std::make_tuple(i, j, v));
+        }
+    }
+    return out;
+}
+
+/**
+ * The BMAP Source classes (python `_bmap_source_groups`):
+ * `{(source node, class) -> [sync, ...]}`, each listed synchronization pairing
+ * the class's Source departure with one routing destination.
+ *
+ * A BMAP emits a BATCH of jobs per epoch, each routed independently, which one
+ * (active, passive) pair cannot express, so these departures are left out of
+ * the per-synchronization loop and expanded by `batch_arrival_arcs`. A
+ * state-dependent route out of such a Source (SDR, JSQ, SQ, and the
+ * round-robin pointer, which advances per departure) is refused by name: it is
+ * decided per departure from the pre-event state, which a batch of several jobs
+ * leaving at once does not define.
+ */
+template <class T>
+std::map<std::pair<std::size_t, std::size_t>, std::vector<std::size_t>> bmap_source_groups(
+    const NetworkStruct<T>& sn, const std::vector<Sync<T>>& sync) {
+    std::map<std::pair<std::size_t, std::size_t>, std::vector<std::size_t>> groups;
+    const std::size_t local = sn.nodes.size() + 1;
+    for (std::size_t a = 0; a < sync.size(); ++a) {
+        const Sync<T>& sy = sync[a];
+        if (sy.active.event != EventType::DEP) continue;
+        const std::size_t na = sy.active.node, r = sy.active.cls;
+        if (na == 0 || na > sn.nodes.size() || sn.nodes[na - 1].nodetype != NodeType::Source) continue;
+        const std::size_t ist = sn.nodes[na - 1].station;
+        if (ist == 0 || ist > sn.service.size() || r == 0 || r > sn.service[ist - 1].size()) continue;
+        if (sn.service[ist - 1][r - 1].type != lang::ProcessType::BMAP) continue;
+        if (sy.passive.node == local || sy.passive.node == 0 || sy.passive.node > sn.nodes.size()) continue;
+        if (sy.passive.statedep || sn.rr_var_slot(na, r) != 0)
+            throw UnsupportedError(ErrorKind{"Routing"},
+                "SolverCTMC cannot route the BMAP arrivals of class '" + sn.classes[r - 1].name +
+                    "' by a state-dependent rule at '" + sn.nodes[na - 1].name +
+                    "': a batch leaves at once, so a per-departure rule does not define where its "
+                    "jobs go. Use PROB or RAND routing.");
+        groups[std::make_pair(na, r)].push_back(a);
+    }
+    return groups;
+}
+
+/**
+ * The arcs of one BMAP emission outcome (python `_batch_arrival_arcs` group):
+ * a (Source class, batch size, accepted and lost counts per destination).
+ */
+template <class T>
+struct BatchGroup {
+    std::size_t isf_src = 0, cls = 0, b = 0;
+    std::vector<std::size_t> acts;  ///< one sync per routing destination, in routing order
+    std::vector<std::pair<std::size_t, std::size_t>> outcome;  ///< (accepted, lost) per destination
+    std::vector<std::tuple<std::size_t, std::size_t, double>> arcs;  ///< for the LAL collect
+};
+
+/**
+ * Expand the BMAP Source emissions into the generator (python
+ * `_batch_arrival_arcs`).
+ *
+ * From each state, an emission of `b` jobs that moves the Source's modulating
+ * phase from `k` to `j` fires at rate `D_b(k, j)`. Its jobs are allocated to
+ * the Source's routing destinations by the multinomial law of the routing
+ * probabilities (each job routed on its own) and are then landed ONE AT A
+ * TIME, each through the destination's own arrival handler. A job its
+ * destination refuses -- no successor row within the destination's enumerated
+ * local space -- is lost, while the emission and its phase move still happen,
+ * as for a single arrival lost at a full station. Every arc is added to Q
+ * once; the Source departs `b` jobs on it and each destination receives its
+ * accepted ones, so the rates count jobs and not epochs. The START/PREEMPT tags
+ * of every accepted arrival are carried as for an ordinary arrival.
+ *
+ * The arcs are NOT added to any `filt[a]`: a batch is no single
+ * synchronization, and the LAL collect reads it as an event of its own.
+ */
+template <class T>
+std::vector<BatchGroup<T>> batch_arrival_arcs(
+    const NetworkStruct<T>& sn, const std::vector<NetState<T>>& space,
+    const std::map<std::vector<double>, std::size_t>& index, const std::vector<Sync<T>>& sync,
+    const std::map<std::pair<std::size_t, std::size_t>, std::vector<std::size_t>>& groups, const Matrix<T>& gd,
+    bool want_filtration, bool collect, CtmcResult<T>& res) {
+    std::vector<BatchGroup<T>> out;
+    if (groups.empty()) return out;
+    const T one = num_traits<T>::from_int(1);
+    const std::size_t n = space.size(), NF = sn.stateful_nodes.size(), R = sn.nclasses;
+    // The enumerated local rows of each stateful node: a job whose successor row
+    // falls outside them is a truncation (the cutoff) and is lost, as python
+    // tests the local space hash.
+    std::vector<std::set<std::vector<double>>> local_rows(NF);
+    for (std::size_t s = 0; s < n; ++s)
+        for (std::size_t f = 0; f < NF && f < space[s].local.size(); ++f) {
+            std::vector<double> k(space[s].local[f].size());
+            for (std::size_t c = 0; c < k.size(); ++c) k[c] = num_traits<T>::to_double(space[s].local[f][c]);
+            local_rows[f].insert(k);
+        }
+    const auto in_local = [&](std::size_t isf, const std::vector<T>& row) {
+        std::vector<double> k(row.size());
+        for (std::size_t c = 0; c < k.size(); ++c) k[c] = num_traits<T>::to_double(row[c]);
+        return local_rows[isf - 1].count(k) != 0;
+    };
+    // One START/PREEMPT tag of an accepted arrival: (node, start classes, preempt classes).
+    typedef std::tuple<std::size_t, std::vector<std::size_t>, std::vector<std::size_t>> Tag;
+    struct Leaf {
+        NetState<T> st;
+        T w;
+        std::vector<std::size_t> acc, lost;
+        std::vector<Tag> tags;
+    };
+    std::map<std::tuple<std::size_t, std::size_t, std::vector<std::pair<std::size_t, std::size_t>>>, std::size_t>
+        gindex;
+
+    for (const auto& kv : groups) {
+        const std::size_t node_src = kv.first.first, r = kv.first.second;
+        const std::vector<std::size_t>& acts = kv.second;
+        const std::size_t isf_src = sn.stateful_index(node_src);
+        const std::size_t ist = sn.nodes[node_src - 1].station;
+        if (isf_src == 0) continue;
+        const lang::Distrib<T>& d = sn.service[ist - 1][r - 1];
+        const std::size_t B = d.Dmark.size();
+        const std::size_t ndest = acts.size();
+        std::vector<T> probs(ndest);
+        std::vector<std::size_t> dnode(ndest), disf(ndest), dcls(ndest);
+        for (std::size_t i = 0; i < ndest; ++i) {
+            const Sync<T>& sy = sync[acts[i]];
+            probs[i] = sy.passive.prob;
+            dnode[i] = sy.passive.node;
+            disf[i] = sn.stateful_index(sy.passive.node);
+            dcls[i] = sy.passive.cls;
+        }
+        // The multinomial allocations of b independent jobs over the destinations.
+        std::vector<std::vector<std::vector<std::size_t>>> alloc(B + 1);
+        std::vector<std::vector<T>> palloc(B + 1);
+        for (std::size_t b = 1; b <= B; ++b) {
+            std::vector<std::size_t> counts(ndest, 0);
+            std::function<void(std::size_t, std::size_t)> rec = [&](std::size_t i, std::size_t left) {
+                if (i + 1 == ndest) {
+                    counts[i] = left;
+                    // b! / prod(c!) * prod(p^c), built in exact integer steps
+                    T p = one;
+                    std::size_t done = 0;
+                    for (std::size_t q = 0; q < ndest; ++q)
+                        for (std::size_t c = 1; c <= counts[q]; ++c) {
+                            ++done;
+                            p = T(p * num_traits<T>::from_int(static_cast<long>(done)) /
+                                  num_traits<T>::from_int(static_cast<long>(c)) * probs[q]);
+                        }
+                    if (num_traits<T>::to_double(p) > 0) {
+                        alloc[b].push_back(counts);
+                        palloc[b].push_back(p);
+                    }
+                    return;
+                }
+                for (std::size_t c = left + 1; c-- > 0;) {
+                    counts[i] = c;
+                    rec(i + 1, left - c);
+                }
+            };
+            if (ndest > 0) rec(0, b);
+        }
+        for (std::size_t s = 0; s < n; ++s) {
+            const std::vector<T>& row = space[s].local[isf_src - 1];
+            const qn::RowLayout<T> L = qn::row_layout(sn, node_src, row.size());
+            const std::size_t base = L.bufw + L.Ks[r - 1];
+            const std::size_t K = L.K[r - 1];
+            for (std::size_t k = 0; k < K; ++k) {
+                if (num_traits<T>::to_double(row[base + k]) <= 0) continue;
+                for (std::size_t b = 1; b <= B; ++b) {
+                    const Matrix<T>& Db = d.Dmark[b - 1];
+                    for (std::size_t j = 0; j < K && j < Db.cols(); ++j) {
+                        T rate = Db(k, j);
+                        if (num_traits<T>::to_double(rate) <= 0) continue;
+                        // phi(n), as the single-arrival Source departure is scaled
+                        if (gd.rows() != 0) rate = T(rate * gd(s, (ist - 1) * R + (r - 1)));
+                        std::vector<T> nsrc = row;
+                        nsrc[base + k] -= one;
+                        nsrc[base + j] += one;
+                        if (!in_local(isf_src, nsrc)) continue;
+                        for (std::size_t ia = 0; ia < alloc[b].size(); ++ia) {
+                            const std::vector<std::size_t>& counts = alloc[b][ia];
+                            std::vector<std::size_t> jobs;
+                            for (std::size_t q = 0; q < ndest; ++q)
+                                for (std::size_t c = 0; c < counts[q]; ++c) jobs.push_back(q);
+                            // land the jobs one at a time
+                            std::vector<Leaf> leaves;
+                            Leaf l0;
+                            l0.st = space[s];
+                            l0.st.local[isf_src - 1] = nsrc;
+                            l0.w = one;
+                            l0.acc.assign(ndest, 0);
+                            l0.lost.assign(ndest, 0);
+                            std::function<void(std::size_t, const Leaf&)> land = [&](std::size_t i, const Leaf& cur) {
+                                if (i == jobs.size()) {
+                                    leaves.push_back(cur);
+                                    return;
+                                }
+                                const std::size_t q = jobs[i];
+                                const std::size_t isf_p = disf[q];
+                                qn::EventOutcome<T> op;
+                                if (isf_p != 0)
+                                    op = qn::after_event(sn, dnode[q], cur.st.local[isf_p - 1], EventType::ARV, dcls[q]);
+                                std::vector<std::size_t> nxt;
+                                for (std::size_t ip = 0; ip < op.space.size(); ++ip)
+                                    if (in_local(isf_p, op.space[ip])) nxt.push_back(ip);
+                                if (nxt.empty()) {
+                                    Leaf lx = cur;
+                                    ++lx.lost[q];
+                                    land(i + 1, lx);
+                                    return;
+                                }
+                                for (std::size_t ip : nxt) {
+                                    const T p = ip < op.prob.size() ? op.prob[ip] : one;
+                                    if (num_traits<T>::to_double(p) <= 0) continue;
+                                    Leaf lx = cur;
+                                    lx.st.local[isf_p - 1] = op.space[ip];
+                                    lx.w = T(cur.w * p);
+                                    ++lx.acc[q];
+                                    lx.tags.push_back(Tag(dnode[q],
+                                                          ip < op.start.size() ? op.start[ip] : std::vector<std::size_t>(),
+                                                          ip < op.preempt.size() ? op.preempt[ip] : std::vector<std::size_t>()));
+                                    land(i + 1, lx);
+                                }
+                            };
+                            land(0, l0);
+                            for (const Leaf& lf : leaves) {
+                                const typename std::map<std::vector<double>, std::size_t>::const_iterator it =
+                                    index.find(state_key(lf.st));
+                                if (it == index.end()) continue;
+                                const std::size_t ns = it->second;
+                                const T eff = T(rate * palloc[b][ia] * lf.w);
+                                if (num_traits<T>::to_double(eff) == 0) continue;
+                                std::vector<std::pair<std::size_t, std::size_t>> oc(ndest);
+                                for (std::size_t q = 0; q < ndest; ++q) oc[q] = std::make_pair(lf.acc[q], lf.lost[q]);
+                                const auto gk = std::make_tuple(isf_src * (R + 1) + r, b, oc);
+                                typename std::map<std::tuple<std::size_t, std::size_t,
+                                                             std::vector<std::pair<std::size_t, std::size_t>>>,
+                                                  std::size_t>::iterator g = gindex.find(gk);
+                                if (g == gindex.end()) {
+                                    BatchGroup<T> bg;
+                                    bg.isf_src = isf_src;
+                                    bg.cls = r;
+                                    bg.b = b;
+                                    bg.acts = acts;
+                                    bg.outcome = oc;
+                                    out.push_back(bg);
+                                    g = gindex.emplace(gk, out.size() - 1).first;
+                                }
+                                res.Q(s, ns) += eff;
+                                res.dep_rates[s][isf_src - 1][r - 1] +=
+                                    T(num_traits<T>::from_int(static_cast<long>(b)) * eff);
+                                for (std::size_t q = 0; q < ndest; ++q)
+                                    if (lf.acc[q] > 0 && disf[q] != 0)
+                                        res.arv_rates[s][disf[q] - 1][dcls[q] - 1] +=
+                                            T(num_traits<T>::from_int(static_cast<long>(lf.acc[q])) * eff);
+                                if (want_filtration)
+                                    for (const Tag& tg : lf.tags) {
+                                        const std::size_t ist_p = sn.nodes[std::get<0>(tg) - 1].station;
+                                        if (ist_p == 0 || ist_p > res.start_filt.size()) continue;
+                                        for (std::size_t c : std::get<1>(tg))
+                                            if (c >= 1 && c <= res.start_filt[ist_p - 1].size())
+                                                res.start_filt[ist_p - 1][c - 1](s, ns) += eff;
+                                        for (std::size_t c : std::get<2>(tg))
+                                            if (c >= 1 && c <= res.preempt_filt[ist_p - 1].size())
+                                                res.preempt_filt[ist_p - 1][c - 1](s, ns) += eff;
+                                    }
+                                if (collect)
+                                    out[g->second].arcs.push_back(
+                                        std::make_tuple(s, ns, num_traits<T>::to_double(eff)));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return out;
+}
+
+}  // namespace ctmc_detail
+
+/**
  * Port of the generator assembly of `solver_ctmc.m`.
  *
  * @param sn     the network struct
@@ -497,6 +892,7 @@ std::vector<std::size_t> ctmc_find_vanishing_states(
  * @param gsync  the SPN global synchronizations, from `refresh_gsync`
  * @param fjsync the fork firing list, from `fj_tag`
  * @param want_filtration also return the per-synchronisation rate matrices (the filtration), which sampling and reward paths need
+ * @param collect when non-null, filled with the per-event arcs for the LAL embedding (see `LalCollect`)
  */
 template <class T>
 CtmcResult<T> solver_ctmc(const NetworkStruct<T>& sn, const std::vector<NetState<T>>& space,
@@ -505,7 +901,11 @@ CtmcResult<T> solver_ctmc(const NetworkStruct<T>& sn, const std::vector<NetState
                               std::vector<qn::GlobalSync<T>>(),
                           bool want_filtration = false,
                           const std::vector<qn::FjSync<T>>& fjsync =
-                              std::vector<qn::FjSync<T>>()) {
+                              std::vector<qn::FjSync<T>>(),
+                          LalCollect* collect = nullptr) {
+    if (!std::is_same<T, double>::value) collect = nullptr;
+    want_filtration = want_filtration || collect != nullptr;
+    if (collect) collect->vanishing.clear();
     const std::size_t n = space.size();
     const std::size_t local = sn.nodes.size() + 1;  // the dummy passive node
     const T zero = num_traits<T>::from_int(0);
@@ -583,11 +983,19 @@ CtmcResult<T> solver_ctmc(const NetworkStruct<T>& sn, const std::vector<NetState
         for (std::size_t s = 0; s < n; ++s) rt_by_state.push_back(qn::rt_state(sn, space[s].local));
     }
 
+    // BMAP Source classes emit a batch of jobs per epoch, routed independently,
+    // which one (active, passive) pair cannot express: their departures are left
+    // out of the per-synchronization loop and expanded by `batch_arrival_arcs`.
+    const std::map<std::pair<std::size_t, std::size_t>, std::vector<std::size_t>> bmap_groups =
+        ctmc_detail::bmap_source_groups(sn, sync);
+
     for (std::size_t a = 0; a < sync.size(); ++a) {
         const Sync<T>& sy = sync[a];
         const std::size_t node_a = sy.active.node;
         const std::size_t isf_a = sn.stateful_index(node_a);
         if (isf_a == 0) continue;  // a stateless node schedules nothing
+        if (sy.active.event == EventType::DEP && bmap_groups.count(std::make_pair(node_a, sy.active.cls)))
+            continue;  // a BMAP Source emission, see batch_arrival_arcs
         const std::size_t node_p = sy.passive.node;
         const std::size_t isf_p = node_p == local ? 0 : sn.stateful_index(node_p);
         if (node_p != local && isf_p == 0) continue;
@@ -607,13 +1015,118 @@ CtmcResult<T> solver_ctmc(const NetworkStruct<T>& sn, const std::vector<NetState
         // not promote a waiting job, so the fed-back arrival finds the server it
         // just left free. See qn::immfeed_self_loop.
         const bool immfeed_a = qn::immfeed_self_loop(sn, sy);
+        // TRUE BAS (BUG-110). The trailing block of a blocking station counts
+        // the held jobs per target code (class, destination station, arriving
+        // class), so whether this DEP is a held job's TRANSFER or a completion
+        // still in service depends on the passive side of the synchronization.
+        // `bas_tgt` is 1 + the block position of this sync's target code, 0 when
+        // the target never refuses (it has no code).
+        const bool bas_a = sy.active.event == EventType::DEP && node_p != local &&
+                           node_a <= sn.isbasblocking.size() && sn.isbasblocking[node_a - 1] &&
+                           sn.nodes[node_a - 1].station != 0;
+        std::vector<std::size_t> bas_codes_a;
+        std::size_t bas_nc = 0, bas_tgt = 0;
+        bool bas_single = false;
+        std::vector<std::size_t> bas_ph, bas_shift;
+        if (bas_a) {
+            bas_codes_a = sn.bas_marker_codes(node_a);
+            bas_nc = qn::NetworkStruct<T>::bas_ncols(bas_codes_a);
+            const std::size_t ist_a = sn.nodes[node_a - 1].station;
+            bas_single = sn.bas_single_server(ist_a);
+            const std::size_t jst_p = sn.nodes[node_p - 1].station;
+            if (jst_p != 0) {
+                const std::size_t code = sn.bas_code(sy.active.cls, jst_p, sy.passive.cls);
+                for (std::size_t k = 0; k < bas_codes_a.size(); ++k)
+                    if (bas_codes_a[k] == code) bas_tgt = k + 1;
+            }
+            std::size_t w = 0;
+            for (std::size_t k = 1; k <= sn.nclasses; ++k) {
+                bas_ph.push_back(sn.phasessz_of(ist_a, k));
+                bas_shift.push_back(w);
+                w += bas_ph.back();
+            }
+        }
         for (std::size_t s = 0; s < n; ++s) {
             const NetState<T>& st = space[s];
             T fired = zero;  // the rate this synchronization contributes here
-            const EventOutcome<T> oa = qn::after_event(sn, node_a, st.local[isf_a - 1],
-                                                       sy.active.event, sy.active.cls, immfeed_a);
+            // One (outcome, is-transfer) pair per variant of the active half.
+            // Outside true BAS there is exactly one, the event's own outcome.
+            std::vector<std::pair<EventOutcome<T>, bool>> variants;
+            // Pre-event held vector, the class's jobs in service and its held
+            // jobs, read once per state for the become-blocked edge below.
+            std::vector<long> bas_held;
+            long bas_nr = 0, bas_heldr = 0;
+            bool bas_any = false;
+            if (!bas_a) {
+                variants.push_back(std::make_pair(
+                    qn::after_event(sn, node_a, st.local[isf_a - 1], sy.active.event,
+                                    sy.active.cls, immfeed_a),
+                    false));
+            } else {
+                const std::vector<T>& cur = st.local[isf_a - 1];
+                const std::size_t w0 = cur.size() - bas_nc;
+                bas_held.assign(bas_nc, 0);
+                for (std::size_t k = 0; k < bas_nc; ++k) {
+                    bas_held[k] = static_cast<long>(std::llround(num_traits<T>::to_double(cur[w0 + k])));
+                    if (bas_held[k] > 0) bas_any = true;
+                }
+                for (std::size_t k = 0; k < bas_codes_a.size(); ++k) {
+                    std::size_t r = 0, jj = 0, ss = 0;
+                    sn.bas_decode(bas_codes_a[k], r, jj, ss);
+                    if (r == sy.active.cls) bas_heldr += bas_held[k];
+                }
+                const qn::Marginal<T> mg = qn::to_marginal(sn, sn.nodes[node_a - 1].station, cur,
+                                                           bas_ph, bas_shift, sn.nvars_of(node_a));
+                bas_nr = static_cast<long>(
+                    std::llround(num_traits<T>::to_double(mg.sir[sy.active.cls - 1])));
+                // A held row fires as the same row with its block cleared: the
+                // block rides through the event layer, and each variant then
+                // writes the block its outcome carries.
+                std::vector<T> zrow = cur;
+                for (std::size_t k = 0; k < bas_nc; ++k) zrow[w0 + k] = zero;
+                const EventOutcome<T> base = qn::after_event(sn, node_a, zrow, sy.active.event,
+                                                             sy.active.cls, immfeed_a);
+                if (!base.space.empty()) {
+                    // TRANSFER: a held job for exactly this target enters it, at
+                    // 1e7 VERBATIM (not GlobalConstants::Immediate, 1e8): large but
+                    // finite, so the held states keep the share of mass the
+                    // queue-length attribution reads.
+                    if (bas_any && bas_tgt != 0 && bas_held[bas_tgt - 1] > 0) {
+                        EventOutcome<T> tr = base;
+                        for (std::size_t i = 0; i < tr.space.size(); ++i) {
+                            for (std::size_t k = 0; k < bas_nc; ++k)
+                                tr.space[i][tr.space[i].size() - bas_nc + k] =
+                                    num_traits<T>::from_int(bas_held[k] - (k + 1 == bas_tgt ? 1 : 0));
+                            tr.rate[i] = num_traits<T>::from_double(1e7);
+                        }
+                        variants.push_back(std::make_pair(tr, true));
+                    }
+                    // FRESH COMPLETION of a job still in service: held jobs are
+                    // not being served, so the class's rate is scaled by its free
+                    // share. A single server holding a job is blocked outright.
+                    if (!bas_any) {
+                        variants.push_back(std::make_pair(base, false));
+                    } else if (!bas_single && bas_nr > 0 && bas_nr - bas_heldr > 0) {
+                        EventOutcome<T> fr = base;
+                        const T f = T(num_traits<T>::from_int(bas_nr - bas_heldr) /
+                                      num_traits<T>::from_int(bas_nr));
+                        for (std::size_t i = 0; i < fr.space.size(); ++i) {
+                            for (std::size_t k = 0; k < bas_nc; ++k)
+                                fr.space[i][fr.space[i].size() - bas_nc + k] =
+                                    num_traits<T>::from_int(bas_held[k]);
+                            fr.rate[i] = T(fr.rate[i] * f);
+                        }
+                        variants.push_back(std::make_pair(fr, false));
+                    }
+                }
+            }
+            for (std::size_t vi = 0; vi < variants.size(); ++vi) {
+            const EventOutcome<T>& oa = variants[vi].first;
+            const bool bas_transfer = variants[vi].second;
             for (std::size_t ia = 0; ia < oa.space.size(); ++ia) {
-                const T rate = gd_here ? T(oa.rate[ia] * gd(s, gd_col)) : oa.rate[ia];
+                // A BAS transfer is immediate and is not scaled by phi(n).
+                const T rate = (gd_here && !bas_transfer) ? T(oa.rate[ia] * gd(s, gd_col))
+                                                          : T(oa.rate[ia]);
                 // A zero-rate successor is a state the reference still emits so
                 // that the event exists; it contributes nothing to the balance
                 // equations, so skip it here rather than adding a zero.
@@ -673,6 +1186,8 @@ CtmcResult<T> solver_ctmc(const NetworkStruct<T>& sn, const std::vector<NetState
                                  ? num_traits<T>::from_int(1)
                                  : zero;
                 }
+                // A held job's route was drawn when it blocked.
+                if (bas_transfer) proute = num_traits<T>::from_int(1);
                 bool placed = false;
                 for (std::size_t ip = 0; ip < op.space.size(); ++ip) {
                     NetState<T> nsx = st;
@@ -706,32 +1221,72 @@ CtmcResult<T> solver_ctmc(const NetworkStruct<T>& sn, const std::vector<NetState
                     }
                     fired += w;
                 }
+                // AN ARRIVAL A DROP REGION REFUSES IS STILL A DEPARTURE OF THE
+                // SOURCE. The region's states are absent from the space (the
+                // enumeration stops at the region cap and `ctmc_filter_regions`
+                // removes the rest), so the refusal reaches this loop as a
+                // successor that was never placed -- the event layer returns no
+                // row, because to it the bound is a truncation and not a
+                // declared buffer -- and the event used to vanish from the rate
+                // arrays: on gallery_fcr (lambda 0.8, region cap 3) the Source
+                // reported the CARRIED 0.661 where the reference reports the
+                // OFFERED 0.8, as it does for a finite station capacity. The
+                // lost job is a self-loop: it adds nothing to Q and is counted
+                // in `fired` alone. The test is the REGION's, on the state with
+                // the job admitted, so a plain cutoff truncation stays silent.
+                if (!placed && !sn.regions.empty() && sy.active.event == EventType::DEP &&
+                    sn.nodes[node_a - 1].nodetype == NodeType::Source &&
+                    sn.nodes[node_p - 1].station != 0) {
+                    const std::size_t ist_p = sn.nodes[node_p - 1].station;
+                    bool drop_rule = false;
+                    for (std::size_t f = 0; f < sn.regions.size() && !drop_rule; ++f)
+                        drop_rule = ist_p - 1 < sn.regions[f].members.size() &&
+                                    sn.regions[f].members[ist_p - 1] &&
+                                    sy.passive.cls - 1 < sn.regions[f].rule.size() &&
+                                    sn.regions[f].rule[sy.passive.cls - 1] ==
+                                        lang::DropStrategy::DROP;
+                    if (drop_rule) {
+                        const Matrix<T> A =
+                            ctmc_state_space_aggr(sn, std::vector<NetState<T>>(1, st));
+                        std::vector<T> nir(A.cols());
+                        for (std::size_t c = 0; c < A.cols(); ++c) nir[c] = A(0, c);
+                        const std::size_t col = (ist_p - 1) * sn.nclasses + (sy.passive.cls - 1);
+                        if (col < nir.size()) {
+                            nir[col] = T(nir[col] + num_traits<T>::from_int(1));
+                            if (!ctmc_region_admissible(sn, nir))
+                                fired += T(rate * oa.prob[ia] * proute);
+                        }
+                    }
+                }
                 // TRUE BAS, the become-blocked half. The passive arrival was
                 // refused at every outcome, so the completing job cannot leave.
                 // Only the generator can emit this edge: the event layer sees one
                 // node at a time and cannot know the destination is full.
                 //
-                // The successor is the CURRENT state with the marker set, not the
-                // post-departure one: the job stays in the server it completed in,
-                // which is the whole content of blocking after service. It is
-                // accumulated separately from Q and folded in below because it is
-                // NOT a departure -- counting it in `dep_rates` would inflate
-                // throughput by the blocked transitions.
-                if (!placed && sy.active.event == EventType::DEP &&
-                    node_a <= sn.isbasblocking.size() && sn.isbasblocking[node_a - 1] &&
-                    !st.local[isf_a - 1].empty() &&
-                    num_traits<T>::to_double(st.local[isf_a - 1].back()) == 0) {
+                // The successor is the CURRENT state with one more job held for
+                // THIS target code, not the post-departure one: the job stays in
+                // the server it completed in, which is the whole content of
+                // blocking after service. It is accumulated separately from Q and
+                // folded in below because it is NOT a departure -- counting it in
+                // `dep_rates` would inflate throughput by the blocked transitions.
+                //
+                // The weight carries the routing probability to this target
+                // (BUG-110): before, the edge added the bare rate once per refused
+                // destination, which over-counted blocking at a station with
+                // several destinations. `rate` already holds the free share of
+                // the class in service and phi(n).
+                if (!placed && bas_a && !bas_transfer && bas_tgt != 0 &&
+                    !(bas_single && bas_any) && bas_nr > 0 && bas_nr - bas_heldr > 0 &&
+                    num_traits<T>::to_double(proute) > 0) {
                     NetState<T> nsb = st;
-                    nsb.local[isf_a - 1].back() = num_traits<T>::from_int(1);
+                    std::vector<T>& brow = nsb.local[isf_a - 1];
+                    brow[brow.size() - bas_nc + (bas_tgt - 1)] =
+                        num_traits<T>::from_int(bas_held[bas_tgt - 1] + 1);
                     const typename std::map<std::vector<double>, std::size_t>::const_iterator ib =
                         index.find(ctmc_detail::state_key(nsb));
-                    // THE ROUTING PROBABILITY IS NOT APPLIED, verbatim from
-                    // `solver_ctmc.m:361`, which adds `rate_a(ia)` alone. It makes
-                    // no difference where the blocked destination is the only one,
-                    // and `solver_ctmc_avg_from_pi` declines to shift queue lengths
-                    // at a station with several destinations anyway.
-                    if (ib != index.end()) bas_block(s, ib->second) += rate;
+                    if (ib != index.end()) bas_block(s, ib->second) += T(rate * oa.prob[ia] * proute);
                 }
+            }
             }
             // A DEP synchronization is one job LEAVING the active node and
             // ENTERING the passive one, so the same accumulated rate is both a
@@ -753,6 +1308,11 @@ CtmcResult<T> solver_ctmc(const NetworkStruct<T>& sn, const std::vector<NetState
         }
     }
 
+    // BMAP batch emissions: one arc per (state, batch, entry phase, allocation
+    // outcome), grouped per outcome so the rates count jobs, not epochs.
+    const std::vector<ctmc_detail::BatchGroup<T>> batch_groups = ctmc_detail::batch_arrival_arcs(
+        sn, space, index, sync, bmap_groups, gd, want_filtration, collect != nullptr, res);
+
     // SPN global synchronizations. A firing is ATOMIC across all its arcs, so
     // unlike an ordinary sync it rewrites several nodes in one transition and
     // cannot be decomposed into per-node halves.
@@ -770,6 +1330,10 @@ CtmcResult<T> solver_ctmc(const NetworkStruct<T>& sn, const std::vector<NetState
     // records and what the reference's `is_comp` gates `Dfilt_gsync_comp` on. A
     // FIRE outcome that merely starts a firing phase moves no token, and an
     // ENABLE outcome never does, so neither is a flow.
+    // The LAL embedding reads each global synchronization and fork firing as an
+    // event of its own, so their contributions are also kept apart.
+    std::vector<Matrix<T>> lal_gfilt(collect ? gsync.size() : 0, Matrix<T>(collect ? n : 0, collect ? n : 0, zero));
+    std::vector<Matrix<T>> lal_fjfilt(collect ? fjsync.size() : 0, Matrix<T>(collect ? n : 0, collect ? n : 0, zero));
     for (std::size_t g = 0; g < gsync.size(); ++g) {
         const bool is_fire = gsync[g].active.event == EventType::FIRE;
         for (std::size_t s = 0; s < n; ++s) {
@@ -782,6 +1346,7 @@ CtmcResult<T> solver_ctmc(const NetworkStruct<T>& sn, const std::vector<NetState
                     index.find(ctmc_detail::state_key(go.space[io]));
                 if (it == index.end()) continue;
                 res.Q(s, it->second) += contrib;
+                if (collect) lal_gfilt[g](s, it->second) += contrib;
                 if (imm_gsync[g]) res.Qimm(s, it->second) += contrib;
                 if (is_fire && io < go.completion.size() && go.completion[io]) completed += contrib;
             }
@@ -839,6 +1404,7 @@ CtmcResult<T> solver_ctmc(const NetworkStruct<T>& sn, const std::vector<NetState
                 if (it == index.end()) continue;
                 res.Q(s, it->second) += contrib;
                 res.Qimm(s, it->second) += contrib;
+                if (collect) lal_fjfilt[k](s, it->second) += contrib;
                 fired += contrib;
             }
             if (num_traits<T>::to_double(fired) == 0) continue;
@@ -864,7 +1430,7 @@ CtmcResult<T> solver_ctmc(const NetworkStruct<T>& sn, const std::vector<NetState
     // complement below the elimination of the immediate transitions rather than
     // a censoring of a chain that still contains them.
     if (has_imm) {
-        res.vanishing = ctmc_find_vanishing_states(sn, space, gsync, isfjaug);
+        res.vanishing = ctmc_find_vanishing_states(sn, space, gsync, isfjaug, fjsync);
         // A vanishing state with NO immediate exit is a disagreement between the
         // predicate and the arc tagging, not a model: purging it would leave an
         // absorbing row and complementing it out would make the censored block
@@ -888,6 +1454,7 @@ CtmcResult<T> solver_ctmc(const NetworkStruct<T>& sn, const std::vector<NetState
                 "predicate and the immediate-arc tagging disagree, so those rows keep their "
                 "timed arcs",
                 gap);
+        if (collect) collect->vanishing = res.vanishing;
         res.vanishing.swap(keep_van);
         for (std::size_t x = 0; x < res.vanishing.size(); ++x) {
             const std::size_t s = res.vanishing[x];
@@ -897,6 +1464,64 @@ CtmcResult<T> solver_ctmc(const NetworkStruct<T>& sn, const std::vector<NetState
             for (std::size_t a = 0; a < res.filt.size(); ++a)
                 if (!imm_action[a])
                     for (std::size_t j = 0; j < n; ++j) res.filt[a](s, j) = zero;
+        }
+    }
+
+    // THE LAL COLLECTION (python `_build_generator_sync(..., collect=)`): the
+    // per-event arcs after the purge, before any complementation. A timed event
+    // keeps no arc in a purged (vanishing) row; an immediate one keeps all.
+    if (collect) {
+        std::vector<bool> purged(n, false);
+        for (std::size_t x = 0; x < res.vanishing.size(); ++x) purged[res.vanishing[x]] = true;
+        collect->events.clear();
+        for (std::size_t a = 0; a < sync.size(); ++a) {
+            const std::size_t na = sync[a].active.node;
+            if (na == 0 || na > sn.nodes.size() || sn.stateful_index(na) == 0) continue;
+            LalCollectedEvent ev;
+            ev.kind = LalCollectedEvent::Kind::Sync;
+            ev.index = a;
+            ev.immediate = imm_action[a];
+            ev.arcs = ctmc_detail::lal_arcs(res.filt[a], nullptr);
+            collect->events.push_back(std::move(ev));
+        }
+        if (any_bas) {
+            LalCollectedEvent ev;
+            ev.kind = LalCollectedEvent::Kind::Bas;
+            ev.arcs = ctmc_detail::lal_arcs(bas_block, &purged);
+            collect->events.push_back(std::move(ev));
+        }
+        for (std::size_t g = 0; g < gsync.size(); ++g) {
+            LalCollectedEvent ev;
+            ev.kind = LalCollectedEvent::Kind::Global;
+            ev.index = g;
+            ev.immediate = imm_gsync[g];
+            ev.arcs = ctmc_detail::lal_arcs(lal_gfilt[g], imm_gsync[g] ? nullptr : &purged);
+            collect->events.push_back(std::move(ev));
+        }
+        for (std::size_t k = 0; k < fjsync.size(); ++k) {
+            LalCollectedEvent ev;
+            ev.kind = LalCollectedEvent::Kind::Fork;
+            ev.index = k;
+            ev.immediate = true;
+            ev.arcs = ctmc_detail::lal_arcs(lal_fjfilt[k], nullptr);
+            collect->events.push_back(std::move(ev));
+        }
+        // A batch arc departs b jobs and lands each accepted one where it was
+        // routed: one record per job, the destination's passive half, or a lost
+        // job's record (it arrived nowhere). A timed event, so a purged
+        // (vanishing) row keeps no arc.
+        for (const ctmc_detail::BatchGroup<T>& bg : batch_groups) {
+            LalCollectedEvent ev;
+            ev.kind = LalCollectedEvent::Kind::Batch;
+            ev.index = bg.acts.front();
+            ev.immediate = false;
+            for (std::size_t q = 0; q < bg.acts.size(); ++q) {
+                for (std::size_t c = 0; c < bg.outcome[q].first; ++c) ev.jobs.push_back(std::make_pair(bg.acts[q], false));
+                for (std::size_t c = 0; c < bg.outcome[q].second; ++c) ev.jobs.push_back(std::make_pair(bg.acts[q], true));
+            }
+            for (const auto& arc : bg.arcs)
+                if (!purged[std::get<0>(arc)]) ev.arcs.push_back(arc);
+            collect->events.push_back(std::move(ev));
         }
     }
 
@@ -1065,7 +1690,14 @@ NetState<T> reachable_seed_widen(const NetworkStruct<T>& sn, const NetState<T>& 
         const std::size_t nvar = sn.nvars_of(ind);
         if (out.local[isf].size() <= srvw + nvar) continue;
         const std::size_t bufw = out.local[isf].size() - srvw - nvar;
-        const long slots = static_cast<long>(capi) - static_cast<long>(S);
+        // A setup/delay-off or server-parallelism station can hold EVERY job
+        // waiting -- servers OFF or setting up, or too few free for the head --
+        // so it needs a slot per job, not per job beyond S (python
+        // `_widen_ordered_buffer`).
+        const bool holds_idle = (sn.setupparam.count(ist) && qn::ctmc_tail_width(sn, ind) > 0) ||
+                                !qn::parallelism_of(sn, ind).empty();
+        const long slots = holds_idle ? static_cast<long>(capi)
+                                      : static_cast<long>(capi) - static_cast<long>(S);
         const std::size_t want = static_cast<std::size_t>(slots > 1 ? slots : 1) * percol;
         if (want <= bufw) continue;
         std::vector<T> row(want - bufw, num_traits<T>::from_int(0));
@@ -1154,7 +1786,12 @@ std::vector<NetState<T>> reachable_space_generator(
     out.push_back(seed);
     stack.push_back(0);
 
+    std::size_t expanded = 0;
     while (!stack.empty()) {
+        // Wall-clock budget (options.timeout), read every 1024 expanded states.
+        // A state space cut short has no valid partial solution, so it raises.
+        if ((++expanded & 1023u) == 0)
+            util::timeout_check("CTMC state-space generation (lower the cutoff or raise the budget)");
         const std::size_t si = stack.back();
         stack.pop_back();
         const NetState<T> st = out[si];  // by value: `out` grows inside the loop
@@ -1323,6 +1960,8 @@ std::vector<bool> ctmc_signal_lossy(const NetworkStruct<T>& sn, const CtmcResult
 
     for (std::size_t r2 = 1; r2 <= K; ++r2) {
         if (sn.issignal.size() < r2 || !sn.issignal[r2 - 1]) continue;
+        // a REPLY completes a synchronous call and removes nobody
+        if (sn.signaltype.size() >= r2 && sn.signaltype[r2 - 1] == lang::SignalType::REPLY) continue;
         T arv = num_traits<T>::from_int(0);
         for (std::size_t s = 0; s < r.space.size(); ++s)
             arv += T(p[s] * r.arv_rates[s][isf - 1][r2 - 1]);
@@ -1656,10 +2295,16 @@ CtmcAvg<T> solver_ctmc_avg_from_pi(const NetworkStruct<T>& sn, const CtmcResult<
                 const bool reneging = qn::station_renege_mu(sn, ist, k) > zero;
                 const bool balking = k <= stk.balking.size() &&
                                      stk.balking[k - 1].strategy != lang::BalkingStrategy::NONE;
+                // A job that fails its last allowed retry leaves the orbit unserved
+                // (retrial with a finite maxAttempts, ctmc_blocks.h), so the class is
+                // measured on its carried rate too.
+                const qn::AttemptsLayout att = qn::attempts_layout(sn, ind);
+                const bool retrial_loss = att.valid && att.cls == k;
                 const bool can_drop =
                     (!std::isfinite(sn.njobs()[k - 1]) &&
                      (std::isfinite(sn.cap[ist - 1]) ||
-                      std::isfinite(sn.classcap[ist - 1][k - 1]) || in_drop || balking)) ||
+                      std::isfinite(sn.classcap[ist - 1][k - 1]) || in_drop || balking ||
+                      retrial_loss)) ||
                     reneging || lossy[k - 1];
                 const lang::Distrib<T>& d = sn.service[ist - 1][k - 1];
                 if (d.disabled || d.D0.rows() == 0) continue;
@@ -1686,6 +2331,11 @@ CtmcAvg<T> solver_ctmc_avg_from_pi(const NetworkStruct<T>& sn, const CtmcResult<
                     num_traits<T>::to_double(u_arv) > num_traits<T>::to_double(u_dep) ? u_arv
                                                                                      : u_dep;
             }
+            // A job holding n servers keeps n of them busy (server parallelism,
+            // python `_compute_metrics_sync`): T*E[S]*n_k/c.
+            const std::vector<double> par = qn::parallelism_of(sn, ind);
+            for (std::size_t k = 0; k < par.size() && k < R; ++k)
+                a.UN(ist - 1, k) = T(a.UN(ist - 1, k) * num_traits<T>::from_double(par[k]));
             // For a lossy class the carried rate is still not exact unless the
             // service is exponential, so the in-service occupancy read off the
             // state space REPLACES it -- see `ctmc_signal_busy`.
@@ -1699,46 +2349,39 @@ CtmcAvg<T> solver_ctmc_avg_from_pi(const NetworkStruct<T>& sn, const CtmcResult<
         }
     }
 
-    // TRUE BAS: the held job is counted at its DESTINATION, not where it sits.
+    // TRUE BAS: a held job is counted at its DESTINATION, in the class it
+    // enters as, not where it sits.
     //
-    // The state has it at the blocking station -- that is what the marker means --
-    // but it has FINISHED service there and is on its way out, so reporting it in
-    // the upstream queue length would double-count the time it spends waiting for
-    // room. The reference moves it, and only when the destination is unambiguous:
-    // with several downstream stations there is no single place to move it to, so
-    // it is left where it sits rather than assigned arbitrarily.
+    // The state has it at the blocking station -- that is what the held-job
+    // block means -- but it has FINISHED service there and is on its way out, so
+    // reporting it in the upstream queue length would double-count the time it
+    // spends waiting for room. The block counts the held jobs per target code
+    // (BUG-110), so the mean count of each code moves from (ist, r) to (jst, s);
+    // a delay's utilization is its queue length, so it loses the same share. The
+    // former single marker said only THAT a job was held, so the shift was capped
+    // at one job and made only where the destination was unique.
     for (std::size_t ist = 1; ist <= M && !sn.isbasblocking.empty(); ++ist) {
         const std::size_t ind = sn.node_of_station(ist);
         const std::size_t isf = sn.stateful_of_station(ist);
         if (ind == 0 || isf == 0 || ind > sn.isbasblocking.size()) continue;
         if (!sn.isbasblocking[ind - 1]) continue;
-        const std::vector<std::size_t> dests = sn.downstream_stations(ind);
-        if (dests.size() != 1) continue;
-        const std::size_t jst = sn.nodes[dests[0] - 1].station;
-        if (jst == 0) continue;
-        std::vector<std::size_t> ph2(R, 1), sh2(R, 0);
-        std::size_t w2 = 0;
-        for (std::size_t k = 0; k < R; ++k) {
-            ph2[k] = sn.phasessz_of(ist, k + 1);
-            sh2[k] = w2;
-            w2 += ph2[k];
-        }
-        const std::size_t nv2 = sn.nvars_of(ind);
-        for (std::size_t s = 0; s < n; ++s) {
-            if (num_traits<T>::to_double(p[s]) == 0) continue;
-            const std::vector<T>& row = r.space[s].local[isf - 1];
-            if (row.empty() || num_traits<T>::to_double(row.back()) != 1) continue;
-            const qn::Marginal<T> m = qn::to_marginal(sn, ist, row, ph2, sh2, nv2);
-            for (std::size_t k = 0; k < R; ++k) {
-                // A blocked state holds EXACTLY ONE completed job, so the count
-                // is capped at 1: the rest of the queue has not finished and
-                // stays where it is.
-                const double nk = num_traits<T>::to_double(m.nir[k]);
-                if (!(nk > 0)) continue;
-                const T shift = T(p[s] * num_traits<T>::from_double(std::min(nk, 1.0)));
-                a.QN(ist - 1, k) -= shift;
-                a.QN(jst - 1, k) += shift;
+        const std::vector<std::size_t> codes = sn.bas_marker_codes(ind);
+        if (codes.empty()) continue;
+        const std::size_t nc = qn::NetworkStruct<T>::bas_ncols(codes);
+        const bool inf = sn.stations[ist - 1].sched == SchedStrategy::INF;
+        for (std::size_t kk = 0; kk < codes.size(); ++kk) {
+            std::size_t rr = 0, jst = 0, ss = 0;
+            sn.bas_decode(codes[kk], rr, jst, ss);
+            T shift = zero;
+            for (std::size_t s = 0; s < n; ++s) {
+                const std::vector<T>& row = r.space[s].local[isf - 1];
+                if (row.size() < nc) continue;
+                shift += T(p[s] * row[row.size() - nc + kk]);
             }
+            if (!(num_traits<T>::to_double(shift) > 0)) continue;
+            a.QN(ist - 1, rr - 1) -= shift;
+            a.QN(jst - 1, ss - 1) += shift;
+            if (inf) a.UN(ist - 1, rr - 1) -= shift;
         }
     }
 
@@ -1816,20 +2459,30 @@ CtmcAvg<T> solver_ctmc_avg_from_pi(const NetworkStruct<T>& sn, const CtmcResult<
             const qn::ReplyBlockInfo info = qn::reply_block_info(sn, ind);
             if (info.width == 0) continue;
             const double S2 = sn.stations[ist - 1].nservers;
-            // The counters are the LAST columns of the local row, one per
-            // calling class, in the order `reply_block_info` lists them.
+            // One counter per calling class, in the order `reply_block_info`
+            // lists them, at its slot inside the local-variable block. They are
+            // the LAST columns of the row unless a CTMC station block
+            // (setup/delay-off, attempt levels; ctmc_blocks.h) trails them, so
+            // the column is read from the slot, not from the right-hand end.
+            const std::size_t vw = sn.nvars_of(ind);
             for (std::size_t s = 0; s < n; ++s) {
                 if (num_traits<T>::to_double(p[s]) == 0) continue;
                 const std::vector<T>& row = r.space[s].local[isf - 1];
+                if (row.size() < vw) continue;
                 for (std::size_t pos = 0; pos < info.classes.size(); ++pos) {
-                    const std::size_t col = row.size() - info.width + pos;
                     const std::size_t cls = info.classes[pos];
+                    const std::size_t col = row.size() - vw + info.slot[cls - 1];
                     qn_blocked(ist - 1, cls - 1) += T(p[s] * row[col]);
                 }
             }
+            // under server parallelism a pending call holds the n_r servers its
+            // job seized (`qn::reply_held_servers`), not one
+            const std::vector<double> parU = qn::parallelism_of(sn, ind);
             for (std::size_t k = 0; k < R; ++k) {
                 a.QN(ist - 1, k) += qn_blocked(ist - 1, k);
-                a.UN(ist - 1, k) += T(qn_blocked(ist - 1, k) / num_traits<T>::from_double(S2));
+                const double nk = k < parU.size() ? parU[k] : 1.0;
+                a.UN(ist - 1, k) += T(qn_blocked(ist - 1, k) * num_traits<T>::from_double(nk) /
+                                      num_traits<T>::from_double(S2));
             }
         }
     }
@@ -1852,5 +2505,10 @@ CtmcAvg<T> solver_ctmc_avg_from_pi(const NetworkStruct<T>& sn, const CtmcResult<
 
 }  // namespace ctmc
 }  // namespace line
+
+// The DROP-region admissibility test the synchronization loop above calls.
+// Included here, after every declaration it needs, because that header
+// includes this one.
+#include "line/solvers/ctmc/solver_ctmc_fcr.h"
 
 #endif  // LINE_SOLVERS_CTMC_SOLVER_CTMC_H

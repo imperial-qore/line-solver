@@ -29,6 +29,19 @@ public class AfterEventFork implements Serializable {
 
         if (event == EventType.ARV) {
             Matrix srv = spaceSrv.copy();
+            // An OPEN chain's fork-join section is truncated at its tag pool: a parent
+            // arriving while that many already wait for a tag is not held (the CTMC
+            // cutoff, ModelAdapter.fjtag)
+            if (Double.isInfinite(sn.njobs.get(jobClass))) {
+                int T = tagPool(sn, ind, jobClass);
+                if (T >= 0) {
+                    for (int row = 0; row < srv.getNumRows(); row++) {
+                        if (srv.get(row, jobClass) >= T) {
+                            return new Ret.EventResult(outspace, outrate, outprob);
+                        }
+                    }
+                }
+            }
             for (int row = 0; row < srv.getNumRows(); row++) {
                 srv.set(row, jobClass, srv.get(row, jobClass) + 1);
             }
@@ -41,5 +54,19 @@ public class AfterEventFork implements Serializable {
         }
         // DEP from a Fork occurs only through sn.fjsync firings (see refreshSync)
         return new Ret.EventResult(outspace, outrate, outprob);
+    }
+
+    /** Tag-pool size of class {@code jobClass} at Fork {@code ind}, or -1 when it has none. */
+    private static int tagPool(NetworkStruct sn, int ind, int jobClass) {
+        Object p = sn.nodeparam == null ? null : sn.nodeparam.get(sn.nodes.get(ind));
+        if (!(p instanceof jline.lang.nodeparam.ForkNodeParam)) {
+            return -1;
+        }
+        jline.lang.nodeparam.ForkNodeParam fnp = (jline.lang.nodeparam.ForkNodeParam) p;
+        if (fnp.fjAuxmatrix == null || fnp.fjClasses == null || !fnp.fjClasses.contains(jobClass)) {
+            return -1;
+        }
+        Matrix aux = fnp.fjAuxmatrix.get(jobClass);
+        return aux == null ? -1 : aux.getNumCols();
     }
 }

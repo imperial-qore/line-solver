@@ -96,6 +96,11 @@ classdef NetworkSolver < Solver
             if isa(model,'LayeredNetwork')
                 return
             end
+            % A LAL Composition reports state and action tables, not
+            % station-class averages, so it has no metric handles either.
+            if isa(model,'Composition')
+                return
+            end
 
             if isempty(model.obj) % not a Java object
                 initHandles(self)
@@ -106,6 +111,11 @@ classdef NetworkSolver < Solver
             % ASSERTNOTCHAINMODEL(CALLERNAME)
             % Guard for the average-metric entry points: a solver built from a
             % MarkovProcess or a MarkovChain has no stations and no classes.
+            % Nor does a LAL Composition, which reports state and action tables.
+            if isa(self.model,'Composition')
+                line_error('LINE:unsupported:Metric', mfilename, ['%s requires queueing-network station and class metrics; ', ...
+                    'a general LAL composition provides state and action tables instead.'], callerName);
+            end
             if isa(self.model,'MarkovProcess') || isa(self.model,'MarkovChain')
                 line_error('LINE:unsupported:Structure', mfilename,['%s requires a Network model. This solver was built from a %s, ', ...
                     'which has no stations or classes: use getProbSys, getGenerator, getStateSpace, ', ...
@@ -492,6 +502,9 @@ classdef NetworkSolver < Solver
         end
 
         function [Q,U,R,T,A,W] = getAvgHandles(self)
+            if isa(self.model,'Composition')
+                self.assertNotChainModel('getAvg');
+            end
             if isempty(self.handles)
                 self.handles.Q = [];
                 self.handles.U = [];
@@ -591,6 +604,23 @@ classdef NetworkSolver < Solver
                 bool = isfield(self.result.Distribution,'C');
             end
         end
+
+        function AvgTable = getCompositionAvgTable(self)
+            % AVGTABLE = GETCOMPOSITIONAVGTABLE()
+            % State table (Agent, State, Probability) of a LAL Composition.
+            % getAvgTable is sealed, so it dispatches a Composition here; a
+            % solver that analyses compositions overrides this method.
+            line_error('LINE:unsupported:Model', mfilename, ...
+                '%s does not analyse LAL compositions.', class(self));
+            AvgTable = [];
+        end
+
+        function assertNetworkQuery(self, caller) %#ok<INUSD>
+            % ASSERTNETWORKQUERY(CALLER) hook run first by getAvgChain,
+            % getAvgNode and getTranAvg; getAvgChain and getAvgNode are
+            % sealed, so a solver that refuses them on some model overrides
+            % this method instead. Accepts every model by default.
+        end
     end
 
     methods (Sealed)
@@ -663,6 +693,14 @@ classdef NetworkSolver < Solver
 
             % Compute average arrival rate at steady-state
             TH = getAvgTputHandles(self);
+            if isfield(sn, 'signaltrigger') && any(~cellfun(@isempty, sn.signaltrigger))
+                % Jobs moved by TRIGGER signals arrive outside the routing
+                % matrix, so throughputs and routing cannot rebuild their
+                % arrival rate: return the solver's own (SolverCTMC adds the
+                % moved flow in runAnalyzer; no other solver accepts TRIGGER).
+                [~,~,~,~,AN] = self.getAvg([],[],[],TH,getAvgArvRHandles(self),[]);
+                return
+            end
             [~,~,~,TN] = self.getAvg([],[],[],TH,[],[]);
             AN = sn_get_arvr_from_tput(sn, TN, TH);
         end
@@ -744,11 +782,11 @@ classdef NetworkSolver < Solver
                     self.result.DropRateJoin = sn_join_droprate(snfj, real(T), real(A));
                 end
             end
-            if ~isfield(self.result.Avg,'timedOut')
-                % Wall-clock time-budget flag; solvers that stop early on
-                % options.timeout overwrite this with true after calling setAvgResults.
-                self.result.Avg.timedOut = false;
-            end
+            % Wall-clock time-budget flag, reset on EVERY run so that a rerun
+            % (options.cache=false) cannot inherit an earlier run's true; a
+            % solver that stopped early on options.timeout sets it afterwards
+            % through flagTimeout.
+            self.result.Avg.timedOut = false;
             if getOptions(self).verbose
                 % with the console on this line is held until after DONE
                 solvername = erase(self.result.solver,'Solver');

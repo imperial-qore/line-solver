@@ -13,6 +13,7 @@ end
 
 function ProbSysAggr = getProbSysAggr_impl(self)
 % GETPROBSYSAGGR_IMPL Implementation of GETPROBSYSAGGR; see the wrapper above.
+lal_ssa_refuse_states(self, 'getProbSysAggr');
 
 
 % lang='cpp' answers from -a prob and lang='python' from the native solver's

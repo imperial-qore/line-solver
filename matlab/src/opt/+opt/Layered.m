@@ -168,16 +168,36 @@ classdef Layered
             tf = strcmpi(s, 'ref') || strcmpi(s, 'reference');
         end
 
-        function solver = makeSolver(model)
+        function solver = makeSolver(model, lnOptions)
             % Construct a quiet SolverLN for a per-evaluation LQN model copy.
-            solver = SolverLN(model, 'verbose', false);
+            % LNOPTIONS (optional) is a struct of SolverLN options laid over
+            % SolverLN.defaultOptions, e.g. struct('config',struct('warmstart','mol'));
+            % its config fields merge into the default config rather than
+            % replace it, and verbose stays false unless LNOPTIONS sets it.
+            opts = SolverLN.defaultOptions();
+            opts.verbose = false;
+            if nargin >= 2 && ~isempty(lnOptions)
+                fn = fieldnames(lnOptions);
+                for i = 1:numel(fn)
+                    if strcmp(fn{i}, 'config') && isstruct(lnOptions.config)
+                        cf = fieldnames(lnOptions.config);
+                        for j = 1:numel(cf)
+                            opts.config.(cf{j}) = lnOptions.config.(cf{j});
+                        end
+                    else
+                        opts.(fn{i}) = lnOptions.(fn{i});
+                    end
+                end
+            end
+            solver = SolverLN(model, opts);
         end
 
-        function [solver, avgTable] = solveAvg(model)
+        function [solver, avgTable] = solveAvg(model, lnOptions)
             % Solve an LQN and return (solver, avgTable). The table has one row
             % per LQN node with columns Node, NodeType, QLen, Util, RespT,
-            % ResidT, ArvR, Tput.
-            solver = opt.Layered.makeSolver(model);
+            % ResidT, ArvR, Tput. LNOPTIONS as in makeSolver.
+            if nargin < 2, lnOptions = []; end
+            solver = opt.Layered.makeSolver(model, lnOptions);
             avgTable = solver.getAvgTable();
         end
 

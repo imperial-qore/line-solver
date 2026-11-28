@@ -42,17 +42,20 @@ try
     assert(max(max(abs(spaceRunning-spaceRunningsaved)))<TOL,sprintf('%s changed on spaceRunning.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(spaceRunning),mat2str(spaceRunningsaved))
+    rethrow(me)
 end
 
 try
     assert(max(max(abs(spaceStarted-spaceStartedsaved)))<TOL,sprintf('%s changed on spaceStarted.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(spaceStarted),mat2str(spaceStartedsaved))
+    rethrow(me)
 end
 
 try
     assert(max(max(abs(space-spacesaved)))<TOL,sprintf('%s changed on space.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(space),mat2str(spacesaved))
+    rethrow(me)
 end
 

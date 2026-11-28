@@ -243,12 +243,11 @@ public final class Me_oqn {
                             // Saturated server: departures follow the service process
                             Cd.set(j, r, Cs_eff.get(j, r));
                         } else if (cj == 1.0) {
-                            // Eq. (3.6) on the class-r virtual queue, with the
-                            // marginal utilization rhohat_r of eq. (3.3)
-                            double rhohat = rho.get(j, r) * L.get(j, r)
-                                    / (L.get(j, r) + rho_j - rho.get(j, r));
-                            Cd.set(j, r, 2 * L.get(j, r) * (1 - rhohat)
-                                    + Ca.get(j, r) * (1 - 2 * rhohat));
+                            // Eq. (3.6) on the class-r virtual queue, at the
+                            // utilization where the single-class GE/GE/1 mql
+                            // equals L_r (see geVirtualCd); a Poisson class
+                            // leaving an exponential server stays Poisson.
+                            Cd.set(j, r, geVirtualCd(L.get(j, r), Ca.get(j, r), Cs_eff.get(j, r)));
                         } else {
                             // GE/GE/c interdeparture scv (Section 4.2)
                             Cd.set(j, r, rho_j * (1 - rho_j) + (1 - rho_j) * Ca.get(j, r)
@@ -319,6 +318,18 @@ public final class Me_oqn {
         }
 
         return new MeOqnResult(L, W, Ca, Cd, lambda, rho, iters);
+    }
+
+    /**
+     * Interdeparture scv of the class-r virtual GE/GE/1 queue, eq. (3.6), at the
+     * utilization rhohat that reproduces the class mean queue length L: the root in
+     * [0,1) of (Cs-1)x^2 + (Ca+1+2L)x - 2L = 0, written without cancellation. A
+     * Poisson class leaving an exponential server stays Poisson (Cd = 1, Burke).
+     */
+    static double geVirtualCd(double L, double Ca, double Cs) {
+        double b = Ca + 1 + 2 * L;
+        double rhohat = 4 * L / (b + Math.sqrt(b * b + 8 * L * (Cs - 1)));
+        return 2 * L * (1 - rhohat) + Ca * (1 - 2 * rhohat);
     }
 
     /**

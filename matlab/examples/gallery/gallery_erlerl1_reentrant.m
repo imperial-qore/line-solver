@@ -15,7 +15,7 @@ queue.setService(oclass2, Exp(10));
 %% Block 3: topology
 P = model.initRoutingMatrix;
 P{oclass1,oclass1}(source,queue)=1;
-P{oclass1,oclass2}(queue,queue)=0.5;
-P{oclass2,oclass2}(queue,sink)=0.5;
+P{oclass1,oclass2}(queue,queue)=1;
+P{oclass2,oclass2}(queue,sink)=1;
 model.link(P);
 end

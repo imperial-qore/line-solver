@@ -384,6 +384,9 @@ class ParamEstimator:
             'tol': 1e-3,
             'solver': SolverMVA,
             'openPopulation': 100,
+            # seed of the stream drawn by the sampling estimators ('gibbs');
+            # None draws from the global numpy stream, as before
+            'seed': None,
         }
 
     @staticmethod

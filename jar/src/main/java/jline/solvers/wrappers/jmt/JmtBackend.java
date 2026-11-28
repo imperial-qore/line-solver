@@ -105,8 +105,48 @@ public class JmtBackend {
         // Quoted: the launcher, the jar and the model all sit under paths with
         // spaces on a default Windows install, and SysUtils.system keeps a
         // quoted span whole.
-        return String.format("\"%s\" %s -cp \"%s\" jmt.commandline.Jmt %s \"%s\" -seed %s --illegal-access=permit",
-                SysUtils.javaLauncher(), privateTmpDirFlag(modelPath), jmtPath, mode, modelPath, seed);
+        return String.format("\"%s\" %s -cp \"%s\" jmt.commandline.Jmt %s \"%s\" -seed %s%s --illegal-access=permit",
+                SysUtils.javaLauncher(), privateTmpDirFlag(modelPath), jmtPath, mode, modelPath, seed,
+                maxTimeFlag(mode));
+    }
+
+    /** Grace, in seconds, a JMT subprocess may overrun the remaining budget before it is killed. */
+    public static final long HARD_GRACE_SECONDS = 30;
+
+    /**
+     * The remaining armed wall-clock budget for a JSIM run, in whole seconds
+     * rounded UP (JMT parses an integer), or -1 when no budget is armed or the
+     * mode is JMVA, which has no such switch. JSIM aborts every measure at that
+     * time and still writes its result file, so the run returns interim estimates.
+     */
+    public static long maxTimeSeconds(String mode) {
+        if (!"sim".equals(mode)) {
+            return -1;
+        }
+        return jline.util.LineTimeout.remainingCeilSeconds();
+    }
+
+    private static String maxTimeFlag(String mode) {
+        long secs = maxTimeSeconds(mode);
+        return secs > 0 ? (" -maxtime " + secs) : "";
+    }
+
+    /**
+     * Hard bound on a JMT subprocess: the remaining budget plus
+     * {@link #HARD_GRACE_SECONDS}, or 0 (no bound) when no budget is armed.
+     */
+    public static long killSeconds() {
+        double remaining = jline.util.LineTimeout.remaining();
+        if (Double.isInfinite(remaining)) {
+            return 0;
+        }
+        return (long) Math.ceil(Math.max(remaining, 0.0) + HARD_GRACE_SECONDS);
+    }
+
+    /** The error a budget kill raises: the subprocess wrote no result to return. */
+    public static RuntimeException killedError(String mode) {
+        return jline.util.LineTimeout.timeoutError("JMT (" + mode + ") overran the wall-clock time budget "
+                + "(options.timeout) and was killed; no result was written.");
     }
 
     /**
@@ -306,14 +346,42 @@ public class JmtBackend {
             String uid = readAll(new ProcessBuilder("id", "-u").start().getInputStream()).trim();
             String gid = readAll(new ProcessBuilder("id", "-g").start().getInputStream()).trim();
 
-            ProcessBuilder pb = new ProcessBuilder("docker", "run", "--rm",
+            // A NAMED container, so that a budget kill can remove it: killing the
+            // `docker run` client alone would leave the container running.
+            String cname = "line-" + workdir.getFileName().toString().replaceAll("[^A-Za-z0-9_.-]", "-");
+            java.util.List<String> argv = new java.util.ArrayList<String>(java.util.Arrays.asList(
+                    "docker", "run", "--rm", "--name", cname,
                     "--user", uid + ":" + gid,
                     "-v", workdir + ":" + workdir, "-w", workdir.toString(),
-                    image, mode, base, "-seed", String.valueOf(seed));
+                    image, mode, base, "-seed", String.valueOf(seed)));
+            long maxTime = maxTimeSeconds(mode);
+            if (maxTime > 0) {
+                argv.add("-maxtime");
+                argv.add(String.valueOf(maxTime));
+            }
+            ProcessBuilder pb = new ProcessBuilder(argv);
             pb.redirectErrorStream(true);
+            pb.redirectOutput(workdir.resolve("docker.log").toFile());
             Process p = pb.start();
-            String out = readAll(p.getInputStream());
-            p.waitFor();
+            long kill = killSeconds();
+            boolean finished;
+            if (kill > 0) {
+                finished = p.waitFor(kill, java.util.concurrent.TimeUnit.SECONDS);
+            } else {
+                p.waitFor();
+                finished = true;
+            }
+            if (!finished) {
+                p.destroyForcibly();
+                try {
+                    new ProcessBuilder("docker", "rm", "-f", cname).redirectErrorStream(true).start()
+                            .waitFor(30, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (IOException e) {
+                    // the container may already be gone; the timeout below is the answer either way
+                }
+                throw killedError(mode);
+            }
+            String out = new String(Files.readAllBytes(workdir.resolve("docker.log")), StandardCharsets.UTF_8);
 
             Path stagedResult = Paths.get(resultPath(staged.toString(), mode));
             if (!Files.exists(stagedResult)) {
@@ -338,7 +406,7 @@ public class JmtBackend {
      * response carries the same result document the CLI writes, so a fixed seed
      * gives the same numbers as the local backend.
      *
-     * @param restUrl   base URL of the server, e.g. "http://localhost:8080"
+     * @param restUrl   base URL of the server, e.g. "http://localhost:29201"
      * @param mode      "sim" or "mva"
      * @param modelPath path of the model file
      * @param seed      simulation seed, sent only for the simulation route
@@ -369,7 +437,17 @@ public class JmtBackend {
                 request.add("options", opts);
             }
 
-            JsonObject response = postJson(url, request.toString(), timeoutMillis(options));
+            int readTimeout = timeoutMillis();
+            JsonObject response;
+            try {
+                response = postJson(url, request.toString(), readTimeout);
+            } catch (java.net.SocketTimeoutException e) {
+                if (readTimeout > 0) {
+                    throw jline.util.LineTimeout.timeoutError("JMT REST request to " + url + " did not answer "
+                            + "within the wall-clock time budget (options.timeout): " + e.getMessage());
+                }
+                throw e;
+            }
             String status = response.has("status") ? response.get("status").getAsString() : "";
             if (!"completed".equals(status)) {
                 String message = (response.has("error") && !response.get("error").isJsonNull())
@@ -391,12 +469,18 @@ public class JmtBackend {
         }
     }
 
-    private static int timeoutMillis(SolverOptions options) {
-        double t = (options != null) ? options.timeout : Double.POSITIVE_INFINITY;
-        if (Double.isFinite(t) && t > 0) {
-            return (int) Math.min(Integer.MAX_VALUE, (t + 30.0) * 1000.0);
+    /**
+     * Read timeout for a REST solve: the REMAINING armed budget plus the grace
+     * for the round trip, or 0 (no deadline: HttpURLConnection reads 0 as
+     * infinite) without a budget, since the request may legitimately run for hours.
+     */
+    private static int timeoutMillis() {
+        double remaining = jline.util.LineTimeout.remaining();
+        if (Double.isInfinite(remaining)) {
+            return 0;
         }
-        return 3600 * 1000;
+        return (int) Math.max(1, Math.min(Integer.MAX_VALUE,
+                (Math.max(remaining, 0.0) + HARD_GRACE_SECONDS) * 1000.0));
     }
 
     private static JsonObject postJson(String url, String body, int timeoutMs) throws IOException {

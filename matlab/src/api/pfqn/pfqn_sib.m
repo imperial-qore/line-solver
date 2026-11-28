@@ -20,9 +20,14 @@ function [Xlo,Xhi,Wlo,Whi] = pfqn_sib(L,N,Z,level)
  %        monotonically toward exact. Bounds are always at least as tight as the
  %        Balanced Job Bounds. O(M) to compute; level n needs S_2..S_{n+2}.
  % @fn pfqn_sib(L, N, Z, level)
+ %        Think time is handled by the Section-3.2 substitution for
+ %        terminal-driven systems: eq. (3.24) has the form of eq. (2.5) once
+ %        rho_m = L_m/L is replaced by rho~_m = L_m/(Z+L) and the power sums by
+ %        S~_i = sum rho~_m^i, so every bound applies unchanged and the cycle
+ %        time is (Z+L)(1+phi~(N-1)).
  % @param L Fixed-rate service demand vector (M x 1). Delay demand goes in Z.
- % @param N Total population (scalar, N>=2).
- % @param Z Think time (scalar; added to the cycle-time bracket).
+ % @param N Total population (scalar, N>=1).
+ % @param Z Total think time (scalar, >= 0; default 0).
  % @param level Bound level (>=1, default 3). Higher = tighter, more S_i terms.
  % @return Xlo Lower bound on throughput X(N).
  % @return Xhi Upper bound on throughput X(N).
@@ -38,12 +43,13 @@ if nargin < 4 || isempty(level), level = 3; end
 level = max(1, round(level));
 
 % see _kb/03-api-layer.md (pfqn/ family: scaling, log-domain switches, dispatch gates)
-if Z > 0
-    error('pfqn_sib:delayUnsupported', ...
-        'pfqn_sib supports Z=0 only (delay needs the Section-3.2 demand substitution, not yet implemented).');
+if Z < 0
+    error('pfqn_sib:negativeThinkTime', 'pfqn_sib needs a nonnegative think time Z.');
 end
 
-Lsum = sum(L);
+% Section 3.2: W(N) = (Z+L)(1+phi~(N-1)) with rho~_m = L_m/(Z+L), so Lsum
+% below is the total loading Z+L and the S_i are the S~_i of the paper.
+Lsum = sum(L) + Z;
 rho = L/Lsum;
 rho_u = max(rho);
 % Power sums S_i, i=1..level+3 (S_1=1).
@@ -148,9 +154,9 @@ if phi_hi < phi_lo
     phi_hi = phi_lo;
 end
 
-% Cycle time and throughput. Delay Z adds to the cycle time.
-Wlo = Lsum*(1 + phi_lo) + Z;
-Whi = Lsum*(1 + phi_hi) + Z;
+% Cycle time (residence plus think time) and throughput.
+Wlo = Lsum*(1 + phi_lo);
+Whi = Lsum*(1 + phi_hi);
 Xlo = N/Whi;      % larger cycle time -> lower throughput
 Xhi = N/Wlo;
 end

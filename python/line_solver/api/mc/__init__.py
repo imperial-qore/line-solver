@@ -15,10 +15,18 @@ Key algorithms:
     ctmc_fau: Fast adaptive uniformization for transient analysis
     ctmc_gmres: Restarted GMRES with ILUT preconditioning
     ctmc_bicgstab: BiCGSTAB with the same ILUT preconditioner
+    ctmc_power / ctmc_jacobi / ctmc_gaussseidel / ctmc_sor: classical stationary iterations
+    ctmc_gth / dtmc_gth: stationary vector by GTH elimination (high relative accuracy)
+    ctmc_cesaro / dtmc_cesaro: limit matrix of any finite chain (reducible, periodic)
+    ctmc_ssd / dtmc_ssd: stochastically stable distribution of a perturbed chain
+    ctmc_accumulated: accumulated occupancy, the integral of pi(s) over [0,t], by uniformisation
     ctmc_saddlepoint: Pr{N(t)=k} of a MAP counting process by saddlepoint
     ctmc_stochcomp: Stochastic complementation
     dtmc_solve: DTMC steady-state distribution
+    ctmc_hitting_dist: regenerative-simulation estimators of the hitting-time distribution to a rare set
+    ctmc_cosimla / dtmc_cosimla: stationary expectations of large or infinite chains by COSIMLA (simulation + linear algebra)
     smp_stage_cif / smp_stage_quad: cumulative incidence, jump chain and mean holding time of a semi-Markov stage
+    ctmc_stmonotone / dtmc_stmonotone: st-monotone upper bound of a chain (Abu-Amsha and Vincent 1998)
 """
 
 import importlib as _importlib
@@ -32,6 +40,7 @@ _LAZY_SUBMODULES = {
     'ctmc_makeinfgen': '.ctmc',
     'ctmc_transient': '.ctmc',
     'ctmc_timeaverage': '.ctmc',
+    'ctmc_accumulated': '.ctmc',
     'ctmc_uniformization': '.ctmc',
     'ctmc_randomization': '.ctmc',
     'ctmc_stochcomp': '.ctmc',
@@ -51,6 +60,16 @@ _LAZY_SUBMODULES = {
     'ctmc_gmres_multi': '.gmres',
     'ctmc_bicgstab': '.bicgstab',
     'ctmc_bicgstab_multi': '.bicgstab',
+    'ctmc_power': '.classical',
+    'ctmc_jacobi': '.classical',
+    'ctmc_gaussseidel': '.classical',
+    'ctmc_sor': '.classical',
+    'ctmc_gth': '.gth',
+    'dtmc_gth': '.gth',
+    'ctmc_cesaro': '.gth',
+    'dtmc_cesaro': '.gth',
+    'ctmc_ssd': '.gth',
+    'dtmc_ssd': '.gth',
     'dtmc_solve': '.dtmc',
     'dtmc_solve_reducible': '.dtmc',
     'dtmc_makestochastic': '.dtmc',
@@ -76,6 +95,7 @@ _LAZY_SUBMODULES = {
     'ctmc_passage_taboo': '.passage',
     'ctmc_passage_taboo_moments': '.passage',
     'ctmc_hitting_time': '.passage',
+    'ctmc_hitting_dist': '.hitting_dist',
     'smp_passage_lst': '.passage',
     'smp_passage_moments': '.passage',
     'smp_passage_time': '.passage',
@@ -83,6 +103,10 @@ _LAZY_SUBMODULES = {
     'K2_MIN': '.saddlepoint',
     'smp_stage_cif': '.smp_stage',
     'smp_stage_quad': '.smp_stage',
+    'ctmc_cosimla': '.cosimla',
+    'dtmc_cosimla': '.cosimla',
+    'ctmc_stmonotone': '.stmonotone',
+    'dtmc_stmonotone': '.stmonotone',
 }
 
 
@@ -106,6 +130,7 @@ __all__ = [
     'ctmc_makeinfgen',
     'ctmc_transient',
     'ctmc_timeaverage',
+    'ctmc_accumulated',
     'ctmc_uniformization',
     'ctmc_foxglynn',
     'ctmc_foxglynn_weights',
@@ -115,6 +140,16 @@ __all__ = [
     'ctmc_gmres_multi',
     'ctmc_bicgstab',
     'ctmc_bicgstab_multi',
+    'ctmc_power',
+    'ctmc_jacobi',
+    'ctmc_gaussseidel',
+    'ctmc_sor',
+    'ctmc_gth',
+    'dtmc_gth',
+    'ctmc_cesaro',
+    'dtmc_cesaro',
+    'ctmc_ssd',
+    'dtmc_ssd',
     'ctmc_randomization',
     'ctmc_stochcomp',
     'ctmc_timereverse',
@@ -145,6 +180,7 @@ __all__ = [
     'ctmc_passage_taboo',
     'ctmc_passage_taboo_moments',
     'ctmc_hitting_time',
+    'ctmc_hitting_dist',
     'smp_passage_lst',
     'smp_passage_moments',
     'smp_passage_time',
@@ -162,4 +198,10 @@ __all__ = [
     # Semi-Markov stage laws (Asanjarani, Liquet, Nazarathy 2020)
     'smp_stage_cif',
     'smp_stage_quad',
+    # COSIMLA with a general regeneration set (Glynn and Zheng 2023)
+    'ctmc_cosimla',
+    'dtmc_cosimla',
+    # St-monotone upper bounds (Abu-Amsha and Vincent 1998)
+    'ctmc_stmonotone',
+    'dtmc_stmonotone',
 ]

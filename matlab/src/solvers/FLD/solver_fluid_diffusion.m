@@ -13,9 +13,9 @@ function [QN,UN,RN,TN,xvec_it,QNt,UNt,TNt,xvec_t,t,iters,runtime] = solver_fluid
 %
 % QN is the time average over the second half of the trajectory (the first is
 % discarded as warm-up). TN is X_c * V(i,r) per chain, with X_c the mean
-% departure rate E[phi]/V at the chain's bottleneck (largest V/mu, single
-% servers before INF stations), so the throughputs are flow-balanced by
-% construction; UN is TN/mu at a single server and QN at an INF station.
+% departure rate E[phi]/V at the chain's reference coordinate (the one holding
+% the most mean mass), so the throughputs are flow-balanced by construction; UN
+% is TN/mu at a single server and QN at an INF station.
 %
 % Supported models:
 %   - Closed multiclass queueing networks only
@@ -167,14 +167,16 @@ for c = 1:sn.nchains
     if ~any(cand(:))
         continue
     end
-    % a single server outranks every INF station: its rate is bounded by mu, so
-    % the boundary distorts it least, and only there does TN = X*V keep sum U <= 1
+    % the reference is the coordinate holding the MOST MEAN MASS. The transfers
+    % are clipped at the boundary, which inflates the mean of a coordinate that
+    % sits near zero, so E[phi] is not flow-balanced across stations and the
+    % chain rate can be read at one station only. Reading it where the mass is
+    % largest reads it where clipping bites least; an INF station read this way
+    % keeps R = 1/mu exactly (phi is linear there), which the former rule (the
+    % single server with the largest V/mu) broke whenever that server held
+    % little mass: T exceeded mu*Q at the delay
     D = -Inf(M, K);
-    D(cand) = V(cand) ./ mu(cand);
-    fin = cand & repmat(~isInf, 1, K);
-    if any(fin(:))
-        D(~fin) = -Inf;
-    end
+    D(cand) = QN(cand);
     [~, best] = max(D(:));
     Xc = Fbar(best) / V(best);
     sel = served;

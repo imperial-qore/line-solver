@@ -15,8 +15,13 @@ function [W, rho_total] = qsys_mg1_lrpt(lambda, mu, cs)
 %   E[S(x)]^LRPT = 1/(1-rho) + lambda*E[X^2]/(2*x*(1-rho)^2)
 %   E[T(x)]^LRPT = x * E[S(x)]^LRPT
 %
-% For exponential service, the expected response time for class k is computed
-% by integrating E[T(x)] over the exponential distribution of class k sizes.
+% E[T(x)] depends on the size law only through E[X^2], so integrating it over
+% class k sizes gives the exact closed form for ANY service distribution:
+%
+%   E[T_k]^LRPT = E[S_k]/(1-rho) + lambda*E[X^2]/(2*(1-rho)^2)
+%
+% with E[X^2] = sum_i (lambda_i/lambda) (1+cs_i^2)/mu_i^2. Since
+% 1/(1-rho)^2 > 1/(1-rho), LRPT is never below FCFS.
 %
 % CLASSIFICATION (Wierman-Harchol-Balter 2003):
 %   LRPT is "Always Unfair" - it favors large jobs at the expense of
@@ -66,93 +71,17 @@ if rho_total >= 1
         sprintf('System is unstable: utilization rho = %g >= 1', rho_total));
 end
 
-% Check if all classes are exponential (cs = 1)
-if all(abs(cs - 1) < 1e-6)
-    % Use specialized formula for exponential service
-    W = qsys_mg1_lrpt_exp(lambda, mu);
-else
-    % General case: use class-based approximation
-    W = qsys_mg1_lrpt_general(lambda, mu, cs);
-end
+% Exact closed form for any size law. The former exponential branch integrated
+% the same expression numerically up to 20/mu_k only (relative error ~4e-8),
+% and the former general branch was a class-based preemptive priority formula
+% that ignored cs and could return values below FCFS (cs = [2 0.5] gave
+% W = [1.25 1.0288] against the exact [2.8328 2.0636]).
+lambda_total = sum(lambda);
+E_X2 = sum((lambda / lambda_total) .* (1 + cs.^2) ./ mu.^2);
+W = (1 ./ mu) / (1 - rho_total) + lambda_total * E_X2 / (2 * (1 - rho_total)^2);
 
 % Compute rhohat = Q/(1+Q) to match qsys convention
 Q = sum(lambda .* W);
 rho_total = Q / (1 + Q);
-
-end
-
-function W = qsys_mg1_lrpt_exp(lambda, mu)
-% Specialized LRPT formula for exponential service times
-%
-% Uses the Wierman-Harchol-Balter formula:
-%   E[S(x)]^LRPT = 1/(1-rho) + lambda*E[X^2]/(2*x*(1-rho)^2)
-%   E[T(x)]^LRPT = x/(1-rho) + lambda*E[X^2]/(2*(1-rho)^2)
-%
-% For exponential service, integrate over the job size distribution:
-%   E[T_k] = integral_0^inf E[T(x)] * f_k(x) dx
-
-K = length(lambda);
-lambda_total = sum(lambda);
-rho_total = sum(lambda ./ mu);
-p = lambda / lambda_total;  % mixing probabilities
-
-% Compute E[X^2] for the mixture distribution
-% E[X^2] = sum_i p_i * E[S_i^2] = sum_i p_i * 2/mu_i^2
-E_X2 = sum(p .* 2 ./ (mu.^2));
-
-W = zeros(K, 1);
-
-for k = 1:K
-    mu_k = mu(k);
-
-    % Upper limit for integration: 20 mean service times
-    x_max = 20 / mu_k;
-
-    % LRPT response time for a job of size x
-    T_of_x = @(x) x / (1 - rho_total) + lambda_total * E_X2 / (2 * (1 - rho_total)^2);
-
-    % Exponential density for class k
-    f_k = @(x) mu_k * exp(-mu_k * x);
-
-    % Integrand: E[T(x)] * f_k(x)
-    integrand = @(x) T_of_x(x) .* f_k(x);
-
-    % Numerical integration
-    W(k) = integral(integrand, 0, x_max, 'RelTol', 1e-8, 'AbsTol', 1e-10);
-end
-
-end
-
-function W = qsys_mg1_lrpt_general(lambda, mu, cs)
-% General LRPT formula using class-based preemptive priority approximation
-
-K = length(lambda);
-mean_service = 1 ./ mu;
-
-% Sort classes by mean service time DESCENDING for LRPT priority
-[~, sort_idx] = sort(mean_service, 'descend');
-
-lambda_sorted = lambda(sort_idx);
-mu_sorted = mu(sort_idx);
-
-rho_i = lambda_sorted ./ mu_sorted;
-
-W_sorted = zeros(K, 1);
-
-for k = 1:K
-    if k == 1
-        rho_prev = 0;
-    else
-        rho_prev = sum(rho_i(1:k-1));
-    end
-
-    rho_curr = sum(rho_i(1:k));
-    E_R_k = sum(lambda_sorted(1:k) ./ (mu_sorted(1:k).^2));
-    W_q = E_R_k / ((1 - rho_prev) * (1 - rho_curr));
-    W_sorted(k) = W_q + 1 / mu_sorted(k);
-end
-
-[~, unsort_idx] = sort(sort_idx);
-W = W_sorted(unsort_idx);
 
 end

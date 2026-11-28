@@ -662,13 +662,24 @@ public class CdfRespTExamplesTest {
         double q95_q2c2 = getPercentile(cdf_queue2_class2, 0.95);
         double q99_q2c2 = getPercentile(cdf_queue2_class2, 0.99);
 
-        // Expected values from MATLAB Fluid solver (RDfluid)
-        // Note: Queue1 Class1 has convergence issues (0% mass), so we check for 0 or skip
-        // RDfluid{2,1}: Convergence issue - only 0.000 percent of the total mass computed
-        if (cdf_queue1_class1 != null && cdf_queue1_class1.getNumRows() > 0) {
-            // If CDF was computed but with convergence issues, values might be near 0
-            assertTrue(mean_q1c1 >= 0, "Queue1 Class1 mean should be non-negative");
-        }
+        // Queue1 Class1. This block used to accept ANY non-negative mean, after
+        // an old MATLAB run returned "only 0.000 percent of the total mass" for
+        // RDfluid{2,1}. That no longer happens: the CDF reaches mass 1.0 here
+        // with mean 1.5013, the same as Queue1 Class2 (checked 2026-11-14). The
+        // two classes have identical arrival and service laws and mirror-image
+        // routing, so their passage-time laws at Queue1 are the SAME law, and the
+        // Queue1 Class2 pins below apply to Class1 as they stand.
+        assertNotNull(cdf_queue1_class1, "Queue1 Class1 CDF");
+        assertTrue(cdf_queue1_class1.getNumRows() > 0, "Queue1 Class1 CDF should not be empty");
+        assertEquals(1.0, cdf_queue1_class1.get(cdf_queue1_class1.getNumRows() - 1, 0), 0.005,
+                "Queue1 Class1 CDF should reach the whole mass");
+        assertEqualsRel(1.50952855234241, mean_q1c1, "Queue1 Class1 mean");
+        assertEqualsRel(2.25977695597360, var_q1c1, "Queue1 Class1 variance");
+        assertEqualsRel(0.439272059653034, q25_q1c1, "Queue1 Class1 Q25");
+        assertEqualsRel(1.04790334920056, median_q1c1, "Queue1 Class1 median");
+        assertEqualsRel(2.09751444249245, q75_q1c1, "Queue1 Class1 Q75");
+        assertEqualsRel(4.50358206384728, q95_q1c1, "Queue1 Class1 Q95");
+        assertEqualsRel(6.94862277279892, q99_q1c1, "Queue1 Class1 Q99");
 
         // Re-recorded 2026-08-05, when the passage-time ODE started closing its
         // capacity term at the variance the mean solve converged to (see

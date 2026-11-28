@@ -11,6 +11,10 @@ function [W,rhohat]=qsys_gig1_approx_gelenbe(lambda,mu,ca,cs)
 % Journal of the ACM 22(2), 261-269.
 
 rho=lambda/mu;
+if rho >= 1 % saturated: no steady state, the mean response time is unbounded
+    W = Inf; rhohat = 1;
+    return
+end
 rhat=exp(-2*(1-rho)/(rho*ca^2+cs^2));
 W=1/(mu*(1-rhat));
 rhohat = W*lambda/(1+W*lambda); % so that M/M/1 formulas still hold

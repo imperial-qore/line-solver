@@ -23,17 +23,32 @@ function result = infer_nhpp_ks(times, T, varargin)
 % Erlang-4 renewal process, the CU test rejects at its own size while the Lewis
 % test rejects essentially always.
 %
+% TESTING A GIVEN RATE. With 'method','tt' the test is the time-transformation
+% test of Nelson and Leemis (2020, Section 5): it needs the hypothesised
+% cumulative rate, maps the arrivals to Lambda(T_i) - Lambda(T0), which form a
+% rate-1 stationary Poisson process if the hypothesised NHPP is correct, and
+% applies the one-sample KS test with all parameters known to their gaps
+% against the unit exponential. Unlike the CU and Lewis tests it tests the rate
+% itself, not only Poissonness given the count. The same paper shows that the
+% Poisson assumption CANNOT be tested from one path when the rate is fitted to
+% that same path (fit-then-transform and split-then-test both fail), so pass a
+% cumRate obtained from other data, never one fitted to TIMES.
+%
 % Options: 'cumRate' (the cumulative rate Lambda(t)), 'method' ('lewis' by
-% default, 'cu' for the plain test), 'T0' (the left end, default 0).
+% default, 'cu' for the plain test, 'tt' for the time-transformation test,
+% which requires cumRate), 'T0' (the left end, default 0).
 %
 % Returns a struct with fields statistic, pvalue, n, uniforms and transformed.
+% For 'tt', transformed holds 1 - exp(-gap) of the transformed gaps, which are
+% uniform under the null.
 %
 % Reference: S.-H. Kim, W. Whitt (2014). Are call center and hospital arrivals
 % well modeled by nonhomogeneous Poisson processes? Manufacturing and Service
 % Operations Management 16(3), 464-480; J. Durbin (1961), Biometrika 48, 41-55;
-% P. A. W. Lewis (1965), JRSS B 27, 417-432.
+% P. A. W. Lewis (1965), JRSS B 27, 417-432; B. L. Nelson, L. M. Leemis (2020),
+% Proc. Winter Simulation Conference, 266-276 (the 'tt' test).
 %
-% See also TRACE_IDI, MAP_FIT.
+% See also TRACE_IDI, MAP_FIT, INFER_NHPP_LEEMIS, INFER_NHPP_POWERLAW.
 
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
@@ -56,6 +71,9 @@ n = numel(t);
 if n < 2
     line_error(mfilename, 'At least two arrivals are needed to test.');
 end
+if strcmpi(options.method, 'tt') && isempty(options.cumrate)
+    line_error(mfilename, 'method ''tt'' tests a given rate and needs the cumRate option.');
+end
 if isempty(options.cumrate)
     u = (t - options.t0)/(T - options.t0);
 else
@@ -71,6 +89,15 @@ u = min(max(u, 0), 1);
 switch lower(options.method)
     case 'cu'
         s = u;
+    case 'tt'
+        % Time transformation: under the null Lambda(T_i) - Lambda(T0) are the
+        % epochs of a rate-1 Poisson process, so their gaps are iid Exp(1).
+        lam = arrayfun(options.cumrate, t) - options.cumrate(options.t0);
+        gaps = diff([0, lam]);
+        if any(gaps < 0)
+            line_error(mfilename, 'The cumulative rate must be non-decreasing.');
+        end
+        s = 1 - exp(-gaps);
     case 'lewis'
         % The Durbin (1961) transformation: gaps, sorted ascending, each
         % rescaled by how many gaps remain, then cumulated. Under the null the
@@ -88,7 +115,7 @@ switch lower(options.method)
         cs = cumsum(c);
         s = min(max(cs(1:n), 0), 1);
     otherwise
-        line_error(mfilename, 'method must be ''cu'' or ''lewis''');
+        line_error(mfilename, 'method must be ''cu'', ''lewis'' or ''tt''');
 end
 
 result.statistic = infer_nhpp_ks_stat(s);

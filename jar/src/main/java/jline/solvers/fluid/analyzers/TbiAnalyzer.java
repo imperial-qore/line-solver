@@ -150,15 +150,14 @@ public class TbiAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
 
         // Wall-clock budget (options.timeout, seconds; Inf = none), as MATLAB
         // solver_fluid_tbi_iteration.m guards both the segment loop and the sweep loop
-        double maxTime = (Double.isFinite(options.timeout) && options.timeout > 0) ? options.timeout
-                : GlobalConstants.Inf;
-        long startNanos = System.nanoTime();
+        // The budget itself is armed by SolverFluid.runAnalyzer (jline.util.LineTimeout);
+        // the first window always runs, so an expired budget still returns a solution.
 
         while ((Double.isFinite(options.timespan[1]) && T < options.timespan[1])
                 || (goon && iter < options.iter_max)) {
             iter++;
 
-            if ((System.nanoTime() - startNanos) / 1e9 > maxTime) {
+            if (iter > 1 && jline.util.LineTimeout.exceeded()) {
                 goon = false;
                 break;
             }
@@ -230,7 +229,7 @@ public class TbiAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
 
                 frozenT = tgrid;
                 frozenY = Ynew;
-                if (delta < tbiTol || (System.nanoTime() - startNanos) / 1e9 > maxTime) {
+                if (delta < tbiTol || jline.util.LineTimeout.exceeded()) {
                     break;
                 }
             }
@@ -456,6 +455,7 @@ public class TbiAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
         if (options.stiff) {
             LSODA solver = options.odesolvers.stiffIntegratorFor(t0, t1, options.tol,
                     options.tol > GlobalConstants.CoarseTol);
+            solver.setStopCondition(jline.solvers.fluid.FluidTimeoutStop.chain(null));
             try {
                 solver.integrate(ode, t0, y0c, t1, next);
             } catch (RuntimeException firstFailure) {
@@ -484,6 +484,8 @@ public class TbiAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
         solver.clearStepHandlers();
         TransientDataHandler handler = new TransientDataHandler(d);
         solver.addStepHandler(handler);
+        solver.clearEventHandlers();
+        jline.solvers.fluid.FluidTimeoutStop.attach(solver, t0, t1);
 
         boolean usedStiffFallback = false;
         try {
@@ -512,6 +514,7 @@ public class TbiAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
         if (usedStiffFallback) {
             LSODA stiffSolver = options.odesolvers.stiffIntegratorFor(t0, t1, options.tol,
                     options.tol > GlobalConstants.CoarseTol);
+            stiffSolver.setStopCondition(jline.solvers.fluid.FluidTimeoutStop.chain(null));
             stiffSolver.integrate(ode, t0, y0c, t1, next);
             return fromLsoda(stiffSolver, d);
         }

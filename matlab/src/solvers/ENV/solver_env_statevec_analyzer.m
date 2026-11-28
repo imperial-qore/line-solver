@@ -8,25 +8,30 @@ function varargout = solver_env_statevec_analyzer(self, phase, it, e)
 % CTMC transient (matrix-exponential action) on the per-stage generator.
 %
 % For each stage e with infinitesimal generator Q_e (supplied by a SolverCTMC
-% inner solver) and entry distribution pi_enter{e}, one iteration computes the
-% transient pi(t) = pi_enter{e} * exp(Q_e t) over the stage time span, then:
-%   - the exit distribution toward each destination h, pi_exit{e}{h}, as the
-%     expectation of pi(t) at the (random) e->h transition time, weighted by the
-%     increments of the e->h transition CDF proc{e}{h};
-%   - the sojourn-end distribution pi_timeavg{e}, weighted by the overall stage
-%     holding-time CDF holdTime{e}, used in the environment-averaged blend.
+% inner solver) and entry distribution pi_enter{e}, one iteration solves the
+% sojourn in closed form on the joint chain of the stage state and the phase of
+% the holding-time MMAP holdTime{e} (resolvent for an exponential sojourn,
+% Kronecker solve for a PH/Erlang one, ctmc_timeaverage for a deterministic
+% one), giving:
+%   - the exit distribution toward each destination h, pi_exit{e}{h}: the law
+%     at the switch epoch, conditioned on the switch going to h;
+%   - the sojourn time-average distribution pi_timeavg{e}, used in the
+%     environment-averaged blend.
+% No inner-solver timespan is read.
 % Entry distributions are chained as
 %   pi_enter{e} = sum_h probOrig(h,e) * resetStateFun{h,e}(pi_exit{h}{e}),
 % renormalised, and iterated to an L1 fixed point. The blend reuses the
 % discipline-aware CTMC marginal mapping (solver_ctmc_avg_from_pi).
 %
-% This weighting scheme is identical to solver_env_meanfield_analyzer; the sole
-% difference is that the full joint distribution is propagated and chained
-% rather than its marginal means, so the two agree when the marginal collapse
-% is exact and differ when inter-class/inter-station correlations matter.
+% With a Markovian environment this coupling is exact: it is the stationary
+% equation of the joint (stage, sojourn phase, state) chain. It is what
+% options.method='default' resolves to when every stage is a flat Network
+% solved by SolverCTMC (SolverENV.init, see _kb/06-solver-catalog.md), because
+% the mean-field coupling has to round each entry marginal to an integer state
+% for such a stage and loses mass between stages.
 %
-% Backend: requires a SolverCTMC inner solver (an explicit enumerated generator
-% and state space). MAM/LDQBD backends are not yet supported.
+% Backend: a SolverCTMC inner solver (explicit enumerated generator and state
+% space), or SolverMAM (level-dependent QBD blocks flattened to a generator).
 %
 % Phase dispatch (called by the SolverENV EnsembleSolver hooks):
 %   'pre'       pre_(self,it)            -> []
@@ -73,9 +78,12 @@ self.piTimeAvg   = cell(1, E);
 for e = 1:E
     solver_e = self.solvers{e};
     opts_e = solver_e.getOptions;
-    if ~isfield(opts_e, 'timespan') || ~isfinite(opts_e.timespan(2))
-        line_error('LINE:input:Option', mfilename, sprintf(['The statevec analyzer requires a finite inner-solver timespan ' ...
-            'for stage %d, e.g. CTMC(model,''timespan'',[0,T]).'], e));
+    % No horizon is needed: every sojourn is solved in closed form in analyze_
+    % (resolvent, Kronecker solve or fixed-time exponential), so the inner
+    % solver's timespan is not read and [0,Inf] is as good as [0,T].
+    if self.envObj.isSemiMarkovStage(e) || self.envObj.isAbsorbingStage(e)
+        line_error('LINE:unsupported:SemiMarkov', mfilename, sprintf(['The statevec analyzer needs a ' ...
+            'Markovian (MAP) holding time at stage %d; a semi-Markov stage is solved by method=''smp''.'], e));
     end
     if isa(solver_e, 'SolverCTMC')
         % CTMC backend: explicit enumerated generator + state space.
@@ -171,11 +179,8 @@ T0 = tic;
 E = self.getNumberOfModels;
 Q  = self.Qgen{e};
 data = self.statevecData{e};
-opts = data.options;
 
 pi0 = self.piEnter{e}(:)';
-t0 = opts.timespan(1);
-t1 = opts.timespan(2);
 
 % Deterministic sojourn option (off by default): exit is pi0*exp(Q*d_e), same
 % toward every destination. see _kb/06-solver-catalog.md for rationale
@@ -227,37 +232,45 @@ if expSojourn
     return
 end
 
-% General Markovian (PH/Erlang) sojourn: transient pi(t) = pi0 * exp(Q t) on the
-% adaptive ode23 grid, averaged over the random holding-time / transition CDFs.
-[pit, t] = ctmc_transient(Q, pi0, t0, t1);
-t = t(:);
-
-% Per-destination exit distributions: E[ pi(T_{e->h}) ] weighted by the
-% increments of the e->h transition CDF proc{e}{h}.
+% General Markovian (PH/Erlang) sojourn, solved EXACTLY on the joint chain of
+% the stage state and the phase of the holding-time MMAP
+% holdTime{e} = {D0h, D1h, D1h_1, ..., D1h_E} (mark h = switch to stage h).
+% While in stage e the joint generator is Q (+) D0h, entered at pi0 (x) alpha,
+% alpha the phase law a fresh sojourn starts in. Then
+%   x = (pi0 (x) alpha) * (-(Q (+) D0h))^-1
+% is the expected time spent in each joint state over one sojourn, so
+%   time average   = x (I (x) 1)         / E[sojourn]
+%   exit toward h  = x (I (x) D1h_h 1)   / P(next stage is h).
+% The time average is the law the stage REPORTS: a sojourn-weighted mean, not
+% the law at the exit epoch, which an exit-CDF weight gives (the two agree only
+% for an exponential sojourn). The exit law per destination is what post_
+% hands on, conditioned on the mark, so competing non-exponential clocks are
+% exact as well. see _kb/06-solver-catalog.md for rationale
+H = self.envObj.holdTime{e};
+D0h = full(H{1});
+D1h = full(H{2});
+p = size(D0h, 1);
+alpha = map_pie({D0h, D1h});
+alpha = alpha(:)';
+d = size(Q, 1);
+A = -(kron(sparse(Q), speye(p)) + kron(speye(d), sparse(D0h)));
+x = kron(pi0, alpha) / A;
+X = reshape(x, p, d)';                   % X(i,j): state i, phase j
+self.piTimeAvg{e} = normalizePi_(sum(X, 2)');
 piExit_e = cell(1, E);
 for h = 1:E
-    proc_eh = self.envObj.proc{e}{h};
-    dF = map_cdf(proc_eh, t(2:end)) - map_cdf(proc_eh, t(1:end-1));
-    w = [0; dF(:)];
-    sw = sum(w);
-    if sw > 0 && all(~isnan(w))
-        piExit_e{h} = (w' * pit) / sw;
+    if self.E0(e, h) > 0
+        exit_h = (X * (full(H{2+h}) * ones(p, 1)))';
+        if sum(exit_h) > 0
+            piExit_e{h} = normalizePi_(exit_h);
+        else
+            piExit_e{h} = [];
+        end
     else
         piExit_e{h} = [];
     end
 end
 self.piExitDest{e} = piExit_e;
-
-% Sojourn-end distribution: E[ pi(T_sojourn) ] weighted by holdTime{e}.
-holdT = self.envObj.holdTime{e};
-dFh = map_cdf(holdT, t(2:end)) - map_cdf(holdT, t(1:end-1));
-wh = [0; dFh(:)];
-swh = sum(wh);
-if swh > 0 && all(~isnan(wh))
-    self.piTimeAvg{e} = (wh' * pit) / swh;
-else
-    self.piTimeAvg{e} = pit(end, :); % degenerate: use the terminal distribution
-end
 
 results_e.statevec.ok = true;
 runtime = toc(T0);

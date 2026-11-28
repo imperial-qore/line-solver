@@ -146,7 +146,8 @@ public class SolverOptions {
     public String remote_endpoint;
 
     /**
-     * Base URL of a solver REST server, e.g. "http://localhost:8080". Empty or
+     * Base URL of a solver REST server, e.g. "http://localhost:29201" for jmt-rest
+     * at its allocated host port ({@link jline.io.LinePorts}). Empty or
      * null means the solver runs its tool locally. Used by SolverLDES (through
      * LDESOptions.restUrl) and by SolverJMT, whose backend dispatch is
      * described in {@link jline.solvers.wrappers.jmt.JmtBackend}.
@@ -1264,9 +1265,11 @@ public class SolverOptions {
 
         /**
          * URL of lqns-rest server for remote execution (LQNS-specific).
-         * <p>Default: "http://localhost:8080"</p>
+         * <p>Default: "http://localhost:29202", the service's allocated host port
+         * ({@link jline.io.LinePorts}); when nothing answers there, a verified
+         * lqns-rest on the legacy 8080 is used instead.</p>
          */
-        public String remote_url = "http://localhost:8080";
+        public String remote_url = jline.io.LinePorts.LQNS_DEFAULT_URL;
 
         /**
          * Computer algebra backend for symbolic analysis: "auto" searches for a

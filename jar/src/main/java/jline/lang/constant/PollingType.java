@@ -16,13 +16,16 @@ package jline.lang.constant;
  * <li>KLIMITED - Serves at most K jobs per polling cycle</li>
  * <li>DECREMENTING - (semiexhaustive) Serves until the number of queued jobs
  *     drops to one less than that found at the polling instant</li>
+ * <li>GLIMITED - Serves at most K of the jobs found at the polling instant
+ *     (G-limited: arrivals during the visit are not eligible)</li>
  * </ul>
  */
 public enum PollingType {
     GATED(0),
     EXHAUSTIVE(1),
     KLIMITED(2),
-    DECREMENTING(3);
+    DECREMENTING(3),
+    GLIMITED(4);
 
     private final int value;
 
@@ -56,6 +59,8 @@ public enum PollingType {
                 return KLIMITED;
             case 3:
                 return DECREMENTING;
+            case 4:
+                return GLIMITED;
             default:
                 throw new RuntimeException("Unable to return a PollingType for value: " + value);
         }
@@ -77,6 +82,8 @@ public enum PollingType {
                 return "K-Limited";
             case DECREMENTING:
                 return "Decrementing";
+            case GLIMITED:
+                return "G-Limited";
             default:
                 return "";
         }

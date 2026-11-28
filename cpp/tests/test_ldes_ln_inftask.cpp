@@ -12,7 +12,8 @@
  * multiplicity; the JAR engine allocated per-thread setup state that long and
  * ran out of memory, while this engine never did. An independent reference task
  * (one user cycling through Exp(1) work on a delay processor) is there because
- * this engine refuses a model with no reference task.
+ * this engine used to refuse a model with no reference task; since 2026-11-14
+ * open arrivals drive a model on their own, as in the JAR.
  *
  * Twin of the JAR jline.solvers.ldes.LDESLayeredINFTaskTest and the Python
  * python/tests/test_ldes_ln_inftask.py.

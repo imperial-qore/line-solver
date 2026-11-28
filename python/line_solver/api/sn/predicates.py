@@ -547,6 +547,52 @@ def sn_has_polling(sn: NetworkStruct) -> bool:
     return any(s == SchedStrategy.POLLING for s in sn.sched.values())
 
 
+
+def sn_polling_extension(sn: NetworkStruct) -> str:
+    """
+    The first polling extension a POLLING station of the network carries.
+
+    The three settings come from Queue.set_polling_table, set_polling_order and
+    set_polling_timer and live in sn.nodeparam (refresh writes them only when
+    set). Engines that read pollingType alone (the SSA NRM, the JMT writer) ask
+    this predicate to refuse instead of answering the cyclic system. Mirrors
+    MATLAB sn_polling_extension.
+
+    Args:
+        sn: NetworkStruct object
+
+    Returns:
+        'PollingTable', 'PollingOrder' or 'PollingTimer', or '' when every
+        polling station is a plain cyclic one
+    """
+    from ...constants import PollingOrder, PollingTimer
+    if sn.sched is None or len(sn.sched) == 0 or sn.nodeparam is None:
+        return ''
+    items = sn.sched.items() if isinstance(sn.sched, dict) else enumerate(sn.sched)
+    for ist, s in items:
+        if s != SchedStrategy.POLLING:
+            continue
+        ind = int(np.ravel(sn.stationToNode)[ist]) if sn.stationToNode is not None else ist
+        if isinstance(sn.nodeparam, dict):
+            npi = sn.nodeparam.get(ind)
+        else:
+            npi = sn.nodeparam[ind] if ind < len(sn.nodeparam) else None
+        if not isinstance(npi, dict):
+            continue
+        for npr in npi.values():
+            if not isinstance(npr, dict):
+                continue
+            tab = npr.get('pollingTable')
+            if tab is not None and len(np.ravel(tab)) > 0:
+                return 'PollingTable'
+            order = npr.get('pollingOrder')
+            if order is not None and PollingOrder.to_id(order) != PollingOrder.CYCLIC:
+                return 'PollingOrder'
+            scope = npr.get('pollingTimerScope')
+            if scope is not None and PollingTimer.to_id(scope) != PollingTimer.NONE:
+                return 'PollingTimer'
+    return ''
+
 def sn_has_homogeneous_scheduling(sn: NetworkStruct, strategy: int) -> bool:
     """
     Check if the network uses an identical scheduling strategy at every station.
@@ -1124,6 +1170,94 @@ def sn_is_mm1k_loss(sn: NetworkStruct) -> bool:
     return True
 
 
+def sn_is_oi_loss(sn: NetworkStruct, return_station: bool = False):
+    """
+    Check if the network is a single order-independent loss queue.
+
+    True for an open Source -> Queue -> Sink system (any number of classes,
+    each visiting the queue once) whose queue is an order-independent station
+    (SchedStrategy.OI, or PAS with an all-zero swap graph, with a service-rate
+    function) holding a finite total capacity or a finite per-class capacity
+    for some open class, with arrivals beyond it lost (DropStrategy.DROP, or
+    the WAITQ default of a class-cap-only station, which a Source-fed queue
+    cannot honour and every state-space solver drops). This is the regime of
+    qsys_oi_loss (Berezner, Krzesinski 1996): the loss queue is exact only in
+    isolation, since truncation destroys quasi-reversibility.
+
+    Native Python port of matlab/src/api/sn/sn_is_oi_loss.m.
+
+    Args:
+        sn: NetworkStruct object
+
+        return_station: when True, return the pair (bool, qist) of MATLAB's
+            two outputs instead of the bool alone.
+
+    Returns:
+        Whether the model is such a loss queue; with return_station, the pair
+        (bool, qist), qist the queue's 0-based station index (-1 when False).
+        The default is a plain bool ON PURPOSE: a tuple is always truthy, so
+        ``if sn_is_oi_loss(sn)`` would otherwise accept every model.
+    """
+    from .network_struct import NodeType
+    from ...constants import DropStrategy
+
+    _no = (False, -1) if return_station else False
+    if sn is None or sn.nodetype is None:
+        return _no
+    njobs = np.asarray(sn.njobs, dtype=float).ravel()
+    if int(getattr(sn, 'nclosedjobs', 0) or 0) != 0 or np.any(np.isfinite(njobs)) \
+            or len(sn.nodetype) != 3:
+        return _no
+    nt = [int(t) for t in sn.nodetype]
+    if sorted(nt) != sorted([int(NodeType.SOURCE), int(NodeType.QUEUE), int(NodeType.SINK)]):
+        return _no
+    qnode = nt.index(int(NodeType.QUEUE))
+    snode = nt.index(int(NodeType.SOURCE))
+    q = int(sn.nodeToStation[qnode])
+    src = int(sn.nodeToStation[snode])
+    if q < 0 or src < 0:
+        return _no
+    sched = sn.sched.get(q) if isinstance(sn.sched, dict) else sn.sched[q]
+    if getattr(sched, 'name', None) not in ('OI', 'PAS'):
+        return _no
+    ind = int(sn.stationToNode[q])
+    nodeparam = getattr(sn, 'nodeparam', None)
+    npar = None
+    if isinstance(nodeparam, dict):
+        npar = nodeparam.get(ind)
+    elif nodeparam is not None and 0 <= ind < len(nodeparam):
+        npar = nodeparam[ind]
+    if not isinstance(npar, dict) or 'swapGraph' not in npar or npar.get('svcRateFun') is None:
+        return _no
+    sg = npar.get('swapGraph')
+    if sg is None or np.size(sg) == 0 or np.any(np.asarray(sg, dtype=float) != 0):
+        return _no
+    cap = np.asarray(sn.cap, dtype=float).ravel()
+    classcap = np.atleast_2d(np.asarray(sn.classcap, dtype=float))
+    if not (np.isfinite(cap[q]) or np.any(np.isfinite(classcap[q, :]))):
+        return _no
+    lld = getattr(sn, 'lldscaling', None)
+    if (lld is not None and np.size(lld) > 0) or getattr(sn, 'cdscaling', None) \
+            or getattr(sn, 'jdscaling', None):
+        return _no
+    rates = np.asarray(sn.rates, dtype=float)
+    droprule = getattr(sn, 'droprule', None)
+    droprule = None if droprule is None or np.size(droprule) == 0 else np.atleast_2d(np.asarray(droprule))
+    chains = np.asarray(sn.chains)
+    for r in range(int(sn.nclasses)):
+        if not (rates[src, r] > 0):
+            continue
+        if droprule is not None and int(droprule[q, r]) not in (int(DropStrategy.DROP), int(DropStrategy.WAITQ)):
+            return _no
+        c = int(np.flatnonzero(chains[:, r])[0])
+        vis = np.asarray(sn.visits[c], dtype=float)
+        vs = vis[int(sn.stationToStateful[src]), r]
+        vq = vis[int(sn.stationToStateful[q]), r]
+        if not (vs > 0) or abs(vq / vs - 1) > 1e-9:
+            return _no   # feedback or bypass: not a single-visit loss queue
+    return (True, q) if return_station else True
+
+
 def sn_has_blocking(sn: NetworkStruct) -> bool:
     """
     Check if the network holds jobs back at a finite buffer or region.
@@ -1403,7 +1537,7 @@ def qsys_serves_method(method: str) -> bool:
               'mm1', 'mmk', 'mg1', 'mgi1', 'gigk', 'gigk.kingman_approx', 'gigk.whitt',
               'gig1', 'gig1.allen', 'gig1.kingman', 'gig1.heyman', 'gig1.kobayashi',
               'gig1.klb', 'gig1.marchal', 'gig1.gelenbe', 'gig1.kimura', 'gig1.extremal',
-              'qed', 'rqna', 'rqt', 'gm1', 'gim1'}
+              'qed', 'rqna', 'rqt', 'gm1', 'gim1', 'gimc'}
     return method in served
 
 
@@ -1411,12 +1545,20 @@ def sn_is_discrete_time(sn: NetworkStruct, options=None):
     """Decide whether a model lives on a discrete (slotted) time scale.
 
     A model is discrete-time when every enabled interarrival and service law is
-    lattice-valued on a common slot length and at least one of them is
-    intrinsically discrete. The lattice families are Geometric (support
-    {1,2,...} slots), DMAP, DiscreteUniform with integral bounds, and Det whose
-    value is a positive integral number of slots. Immediate is deliberately not
-    one: a zero interval is not a point of {d,2d,...}, the same refusal the LDES
-    slotted engine makes.
+    lattice-valued on a common slot length d and at least one of them is
+    intrinsically discrete. The slot length is the LATTICE UNIT: a law keeps the
+    meaning it has in every other solver and is admitted when each of its
+    samples is a positive multiple of d, the rule the LDES slotted engine
+    enforces. Geometric (support {1,2,...}), DMAP and DiscreteUniform (integral
+    bounds) step in whole time units, so they are on the lattice exactly when
+    1/d is an integer; Det(v) is on it when v/d is a positive integer. Immediate
+    is deliberately not a lattice law: a zero interval is not a point of
+    {d,2d,...}.
+
+    Under timescale 'auto' a model whose laws are all Det is NOT discrete-time:
+    D/D/c is a continuous-time model with a continuous-time answer, and only a
+    Geometric, DiscreteUniform or DMAP says that the model was written per slot.
+    An explicit timescale='discrete' (or slotted=True) still admits it.
 
     The test reads procid, rates and scv rather than proc, because the struct
     refresh may already have replaced a lattice law by a continuous surrogate.
@@ -1427,27 +1569,16 @@ def sn_is_discrete_time(sn: NetworkStruct, options=None):
 
     Returns:
         (is_discrete_time, slot_length, info) with info a dict carrying
-        has_lattice, has_continuous, has_dmap and reason
+        has_lattice, has_continuous, has_dmap, has_intrinsic and reason
     """
     from ...constants import ProcessType
+    from ...solvers.slotted_request import slotted_request
 
     tol = 1e-8
-    timescale = 'auto'
-    slot_length = 1.0
-    config = getattr(options, 'config', None) if options is not None else None
-    if isinstance(config, dict):
-        timescale = str(config.get('timescale', 'auto')).lower()
-        slot_length = float(config.get('slotlength', 1.0))
-    elif options is not None:
-        timescale = str(getattr(options, 'timescale', 'auto')).lower()
-        slot_length = float(getattr(options, 'slotlength', 1.0))
+    timescale, slot_length = slotted_request(options)
 
-    if timescale not in ('auto', 'discrete', 'continuous'):
-        raise ValueError("config.timescale must be 'auto', 'discrete' or 'continuous'.")
-    if not np.isfinite(slot_length) or slot_length <= 0:
-        raise ValueError("config.slotlength must be a positive finite scalar.")
-
-    info = {'has_lattice': False, 'has_continuous': False, 'has_dmap': False, 'reason': ''}
+    info = {'has_lattice': False, 'has_continuous': False, 'has_dmap': False,
+            'has_intrinsic': False, 'reason': ''}
     if timescale == 'continuous':
         return False, slot_length, info
 
@@ -1457,6 +1588,17 @@ def sn_is_discrete_time(sn: NetworkStruct, options=None):
     if procid is None or rates is None:
         return False, slot_length, info
 
+    # Geometric, DiscreteUniform and DMAP step in whole time units: they are on
+    # the lattice {d,2d,...} exactly when one time unit is a whole number of slots.
+    unit_slots = 1.0 / slot_length
+    unit_on_lattice = round(unit_slots) >= 1 and \
+        abs(unit_slots - round(unit_slots)) <= tol * max(1.0, unit_slots)
+
+    def off_lattice(family, ist, r):
+        return (f"{family} at station {ist} class {r} steps in whole time units, which are not "
+                f"multiples of the slot length {slot_length}. A slot length d admits it only "
+                "when 1/d is an integer.")
+
     for ist in range(sn.nstations):
         for r in range(sn.nclasses):
             proc_type = procid[ist, r]
@@ -1465,26 +1607,39 @@ def sn_is_discrete_time(sn: NetworkStruct, options=None):
             rate = float(rates[ist, r])
             if np.isnan(rate) or rate <= 0:
                 continue
-            mean_slots = 1.0 / (rate * slot_length)
+            mean_time = 1.0 / rate
+            mean_slots = mean_time / slot_length
 
             if proc_type == ProcessType.GEOMETRIC:
                 info['has_lattice'] = True
-                if mean_slots < 1 - tol:
+                info['has_intrinsic'] = True
+                if mean_time < 1 - tol:
                     info['has_continuous'] = True
                     info['reason'] = (f"Geometric at station {ist} class {r} has mean "
-                                      f"{mean_slots} slots, below the one-slot minimum.")
+                                      f"{mean_time}, below the minimum of its support {{1,2,...}}.")
+                elif not unit_on_lattice:
+                    info['has_continuous'] = True
+                    info['reason'] = off_lattice('Geometric', ist, r)
             elif proc_type == ProcessType.DMAP:
                 info['has_lattice'] = True
                 info['has_dmap'] = True
+                info['has_intrinsic'] = True
+                if not unit_on_lattice:
+                    info['has_continuous'] = True
+                    info['reason'] = off_lattice('DMAP', ist, r)
             elif proc_type == ProcessType.DUNIFORM:
                 info['has_lattice'] = True
-                var_slots = float(scv[ist, r]) * mean_slots ** 2 if scv is not None else 0.0
-                width = np.sqrt(max(0.0, 12 * var_slots + 1)) - 1
-                lo = int(round(mean_slots - width / 2))
+                info['has_intrinsic'] = True
+                var_time = float(scv[ist, r]) * mean_time ** 2 if scv is not None else 0.0
+                width = np.sqrt(max(0.0, 12 * var_time + 1)) - 1
+                lo = int(round(mean_time - width / 2))
                 if lo < 1:
                     info['has_continuous'] = True
                     info['reason'] = (f"DiscreteUniform at station {ist} class {r} "
                                       "is not contained in {1,2,...}.")
+                elif not unit_on_lattice:
+                    info['has_continuous'] = True
+                    info['reason'] = off_lattice('DiscreteUniform', ist, r)
             elif proc_type == ProcessType.DET:
                 if abs(mean_slots - round(mean_slots)) <= tol * max(1.0, mean_slots) \
                         and round(mean_slots) >= 1:
@@ -1492,19 +1647,26 @@ def sn_is_discrete_time(sn: NetworkStruct, options=None):
                 else:
                     # a Det off the lattice is what makes the model continuous
                     info['has_continuous'] = True
+                    info['reason'] = (f"Det at station {ist} class {r} is {mean_time}, which is "
+                                      f"not a positive multiple of the slot length {slot_length}.")
             else:
                 info['has_continuous'] = True
 
     if timescale == 'discrete':
         if info['has_lattice'] and info['has_continuous']:
-            raise LineInputError("config.timescale='discrete' was requested but the model mixes "
-                               f"lattice and non-lattice laws. {info['reason']}", error_id='LINE:input:Model')
+            raise LineInputError("A discrete time scale was requested (config.slotted or "
+                                 "timescale='discrete') but the model mixes lattice and "
+                                 f"non-lattice laws. {info['reason']}", error_id='LINE:input:Model')
         if not info['has_lattice']:
-            raise LineInputError("config.timescale='discrete' was requested but no interarrival "
-                               f"or service law is lattice-valued on a slot of {slot_length}.", error_id='LINE:input:Model')
+            raise LineInputError("A discrete time scale was requested (config.slotted or "
+                                 "timescale='discrete') but no interarrival or service law is "
+                                 f"lattice-valued on a slot of {slot_length}. {info['reason']}",
+                                 error_id='LINE:input:Model')
         return True, slot_length, info
 
-    is_dt = info['has_lattice'] and not info['has_continuous']
+    # A model of Det laws alone is a continuous-time model (D/D/c) unless the
+    # caller says otherwise: auto needs a law that was written per slot.
+    is_dt = info['has_lattice'] and not info['has_continuous'] and info['has_intrinsic']
 
     if not is_dt and info['has_dmap']:
         # A DMAP has no continuous-time reading: its (D0,D1) are probability

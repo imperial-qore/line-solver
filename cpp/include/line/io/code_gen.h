@@ -1138,6 +1138,9 @@ std::string m_dist(const lang::Distrib<T>& d) {
         case ProcessType::BINOMIAL: return "Binomial(" + par(0) + ", " + par(1) + ")";
         case ProcessType::DUNIFORM: return "DiscreteUniform(" + par(0) + ", " + par(1) + ")";
         case ProcessType::WEIBULL: return "Weibull(" + par(1) + ", " + par(0) + ")";  // stored (scale, shape)
+        case ProcessType::LOGLOGISTIC: return "LogLogistic(" + par(1) + ", " + par(0) + ")";  // stored (scale, shape)
+        case ProcessType::MASSATORIGIN: return "MassAtOrigin(" + m_dist(*d.inner) + ", " + par(0) + ")";
+        case ProcessType::DEFECTIVE: return "Defective(" + m_dist(*d.inner) + ", " + par(0) + ")";
         case ProcessType::GEOMETRIC: return "Geometric(" + par(0) + ")";
         case ProcessType::POISSON: return "Poisson(" + par(0) + ")";
         case ProcessType::BERNOULLI: return "Bernoulli(" + par(0) + ")";

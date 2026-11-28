@@ -81,7 +81,17 @@ for i = 1:sn.nstations
                     w = zeros(1,sn.nclasses);
                     for k = 1:sn.nclasses
                         idx = sum(sum(phases(1:i-1,:))) + sum( phases(i,1:k-1) );
-                        wi(k) = map_mean(sn.proc{i}{k});
+                        % A CLASS NOT SERVED HERE HAS NO SERVICE PROCESS: its
+                        % proc is NaN, and map_mean(NaN) made wni NaN for every
+                        % class at the station (a self-looping class parked at a
+                        % delay emptied the FCFS queue of the other class). It
+                        % holds no mass here and takes no weight, as in the ODE
+                        % (ode_statedep only weighs enabled classes).
+                        if sn.rates(i,k) > 0
+                            wi(k) = map_mean(sn.proc{i}{k});
+                        else
+                            wi(k) = 0;
+                        end
                         wni = wni + wi(k)*sum(QN((idx+1):(idx+phases(i,k))));
                     end
                     wni_t = 0*QNt{i,1};

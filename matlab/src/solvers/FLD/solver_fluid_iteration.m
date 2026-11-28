@@ -1,5 +1,5 @@
-function [xvec_it, xvec_t, t, iter, imm_tput] = solver_fluid_iteration(sn, N, Mu, Phi, PH, P, S, xvec_it, ydefault, slowrate, Tstart, max_time, options)
-% [XVEC_IT, XVEC_T, T, ITER, IMM_TPUT] = SOLVER_FLUID_ITERATION(QN, N, MU, PHI, PH, P, S, YMEAN, YDEFAULT, SLOWRATE, TSTART, MAX_TIME, OPTIONS)
+function [xvec_it, xvec_t, t, iter, imm_tput] = solver_fluid_iteration(sn, N, Mu, Phi, PH, P, S, xvec_it, ydefault, slowrate, options)
+% [XVEC_IT, XVEC_T, T, ITER, IMM_TPUT] = SOLVER_FLUID_ITERATION(QN, N, MU, PHI, PH, P, S, YMEAN, YDEFAULT, SLOWRATE, OPTIONS)
 
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
@@ -109,7 +109,9 @@ end
 T = 0;
 while (isfinite(timespan(2)) && T < timespan(2)) || (goon && iter < iter_max)
     iter = iter + 1;
-    if toc(Tstart) > max_time
+    % Never before the first window: it is the only iterate the caller can be
+    % handed, and the OutputFcn already cuts that window short on the budget.
+    if iter > 1 && lineTimeoutExceeded()
         goon = false;
         break;
     end

@@ -71,6 +71,9 @@ have_good = false;
 bisect_tol = max(options.iter_tol, 1e-3);
 
 while max(abs(QN_chain - QNc)) > bisect_tol && it_out < options.iter_max
+    if it_out > 0 && lineTimeoutExceeded()
+        break % wall-clock budget: keep the last outer iterate
+    end
     it_out = it_out + 1;
     if it_out > 1
         bracket_collapsed = true;

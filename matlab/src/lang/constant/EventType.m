@@ -24,6 +24,9 @@ classdef EventType < Copyable
         REPAIR = 14; % the server of a station is repaired (goes from down to up)
         START = 15; % a job begins or resumes holding a server (tag on an ARV/DEP arc)
         PREEMPT = 16; % a job holding a server is pushed back into the buffer (tag on an ARV arc)
+        DROP = 17; % an arriving job is lost (full buffer or region, balking); simulation event logs only
+        SETUP = 18; % a station server's setup clock moves a phase or completes (Queue.setDelayOff)
+        DELAYOFF = 19; % a station server's delay-off clock moves a phase or expires, turning it OFF
     end
     % START and PREEMPT are instantaneous tags on the arc of the transition
     % that causes them, never the active half of an sn.sync entry: they carry
@@ -71,6 +74,12 @@ classdef EventType < Copyable
                     text = 'START';
                 case EventType.PREEMPT
                     text = 'PREEMPT';
+                case EventType.DROP
+                    text = 'DROP';
+                case EventType.SETUP
+                    text = 'SETUP';
+                case EventType.DELAYOFF
+                    text = 'DELAYOFF';
             end
         end        
     end

@@ -266,8 +266,8 @@ public class Gallery {
         RoutingMatrix routingMatrix = model.initRoutingMatrix();
 
         routingMatrix.set(jobclass1, jobclass1, node1, node2, 1.00); // (Source,Class1) -> (Queue,Class1)
-        routingMatrix.set(jobclass1, jobclass2, node2, node2, 0.50); // (CS_Queue_to_Queue,Class1) -> (Queue,Class2)
-        routingMatrix.set(jobclass2, jobclass2, node2, node3, 0.50); // (Queue,Class2) -> (Sink,Class2)
+        routingMatrix.set(jobclass1, jobclass2, node2, node2, 1.00); // (CS_Queue_to_Queue,Class1) -> (Queue,Class2)
+        routingMatrix.set(jobclass2, jobclass2, node2, node3, 1.00); // (Queue,Class2) -> (Sink,Class2)
 
         model.link(routingMatrix);
 

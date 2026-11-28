@@ -400,7 +400,7 @@ QbdRapResult<T> qbd_rap(const Matrix<T>& A0, const Matrix<T>& A1, const Matrix<T
 template <class T>
 struct QbdRapRap1Result {
     T XN;              ///< throughput, the arrival rate of the RAP
-    T QN;              ///< mean queue length from the TRUNCATED level series
+    T QN;              ///< exact mean queue length pi0 R (I-R)^-2 e (core.QN)
     T UN;              ///< utilization, 1 - P(level 0)
     Matrix<T> pqueue;  ///< level vectors, one row per level kept
     Matrix<T> R, G;
@@ -419,10 +419,11 @@ struct QbdRapRap1Result {
  *
  * The truncation rule of the level series is the one of QBD_pi with
  * MaxNumComp 100: accumulate until the mass reaches 1 - 1e-10, capped at 101
- * level vectors. qbd_rap returns the exact mean queue length in closed form,
- * but QN here is deliberately the TRUNCATED sum, because that is the
- * documented return value and the JAR and Python ports must cut the tail at
- * the same point; core.QN carries the closed form for comparison.
+ * level vectors. That truncation applies to pqueue only: QN is the exact
+ * matrix-geometric mean pi0 R (I-R)^-2 e returned by qbd_rap. Near a spectral
+ * radius of 1 the first 100 levels can hold well under 99% of the mass, and
+ * reading QN off the truncated series biased it low (11.58 against an exact
+ * 16.16 on a correlated RAP/RAP/1).
  *
  * @param util if positive, the service RAP is rescaled to mean util/lambda_a
  * @param arrival the arrival RAP
@@ -463,15 +464,9 @@ QbdRapRap1Result<T> qbd_raprap1(const Map<T>& arrival, const Map<T>& service_in,
     }
 
     out.pqueue = Matrix<T>(levels.size(), m);
-    out.QN = num_traits<T>::from_int(0);
-    for (std::size_t n = 0; n < levels.size(); ++n) {
-        T lp = num_traits<T>::from_int(0);
-        for (std::size_t j = 0; j < m; ++j) {
-            out.pqueue(n, j) = levels[n][j];
-            lp += levels[n][j];
-        }
-        out.QN += num_traits<T>::from_int(static_cast<long>(n)) * lp;
-    }
+    for (std::size_t n = 0; n < levels.size(); ++n)
+        for (std::size_t j = 0; j < m; ++j) out.pqueue(n, j) = levels[n][j];
+    out.QN = out.core.QN;
 
     T p0 = num_traits<T>::from_int(0);
     for (std::size_t j = 0; j < m; ++j) p0 += out.pqueue(0, j);

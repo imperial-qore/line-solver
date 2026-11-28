@@ -48,10 +48,16 @@
 #include "line/solvers/avg_table.h"
 #include "line/solvers/cache_metrics.h"
 #include "line/solvers/fj_metrics.h"
+#include "line/solvers/lossn_info.h"
 #include "line/solvers/solver_options.h"
 #include "line/util/matrix.h"
 
 namespace line {
+
+namespace lqn {
+template <class T>
+struct LqnStruct;
+}
 
 /** `Network` as a user names it: the `double` model, Python's `Network`. */
 typedef qn::Network<double> Network;
@@ -115,6 +121,18 @@ struct FirstPassageMoments {
 };
 
 /**
+ * `getAccReward(name)`: the reward accumulated over [t0, t], one row per reward.
+ * `metric[r][i]` is E[int_{t0}^{t[i]} r(X(s)) ds] and `avg[r][i]` its time average
+ * over [t0, t[i]], E[r(X(t0))] at t[i] = t0 (MATLAB `Rt.metric`/`Rt.avg`).
+ */
+struct AccReward {
+    std::vector<std::string> names;          ///< the reward names, in declaration order
+    std::vector<double> t;                   ///< the absolute time grid, t[0] = t0
+    std::vector<std::vector<double> > metric;  ///< (nrewards x nt) accumulated reward
+    std::vector<std::vector<double> > avg;     ///< (nrewards x nt) time-averaged reward
+};
+
+/**
  * The shared surface of every solver, Python's `NetworkSolver`.
  *
  * The solve is performed on first demand and cached, which is what
@@ -166,12 +184,18 @@ class NetworkSolver {
     std::vector<std::string> list_valid_methods() const;
     /** `isSolved()` / `hasResults()`: whether a solve has been performed. */
     bool is_solved() const { return solved_; }
+    /**
+     * `timedOut`: whether the last solve stopped early on `options.timeout`
+     * (the metrics are then the interim solution). Forces the solve.
+     */
+    bool timed_out() { return avg_table().timed_out; }
     /** `reset()`: discard the cached solve. */
     void reset() {
         solved_ = false;
         table_ = AvgTable();
         cache_ = solvers::CacheMetrics<double>();
         fj_ = solvers::FjMetrics<double>();
+        lossn_ = solvers::LossnInfo();
     }
     /** `getMethodUsed()`: the method the solve actually resolved to. */
     std::string method_used();
@@ -201,6 +225,12 @@ class NetworkSolver {
     AvgFJTable avg_fj_table();
     AvgFJTable avg_fjt() { return avg_fj_table(); }
     AvgFJTable fj_avg_t() { return avg_fj_table(); }
+    /**
+     * `getAvgTard()`: mean class tardiness E[(R - D)^+] against the JobClass deadlines, as
+     * {Tard (stations x classes), SysTard (1 x classes)}. Computed exactly by MVA on a single-station
+     * priority M/M/c queue (Hafizoglu, Gel and Keskinocak 2013); both empty otherwise.
+     */
+    std::vector<Matrix<double>> avg_tard();
 
   protected:
     NetworkSolver(Network& m, const std::string& name, const SolverOptions& o)
@@ -212,6 +242,7 @@ class NetworkSolver {
     AvgTable table_;
     solvers::CacheMetrics<double> cache_;
     solvers::FjMetrics<double> fj_;
+    solvers::LossnInfo lossn_;  ///< `result.LossN`: loss-network inputs of the last NC solve, else empty
     bool solved_ = false;
 };
 
@@ -229,12 +260,33 @@ class NetworkSolver {
     }
 
 LINE_DECLARE_SOLVER(SolverMVA, "MVA");
-LINE_DECLARE_SOLVER(SolverNC, "NC");
 LINE_DECLARE_SOLVER(SolverMAM, "MAM");
 LINE_DECLARE_SOLVER(SolverSSA, "SSA");
 
 #undef LINE_DECLARE_SOLVER
 
+/**
+ * `SolverNC`: the normalizing-constant solver. Beyond the averages it answers
+ * `getAvgLinkTable` on a loss network, which no other solver does.
+ */
+class SolverNC : public NetworkSolver {
+  public:
+    explicit SolverNC(Network& m, const SolverOptions& o = SolverOptions())
+        : NetworkSolver(m, "NC", o) {}
+    SolverNC(Network& m, const std::string& method)
+        : NetworkSolver(m, "NC", SolverOptions().set_method(method)) {}
+
+    /**
+     * The loss-network inputs (nu, A, C, link names, method) of the last solve, the reference's
+     * `result.LossN`. Forces the solve; empty unless the model is a loss network.
+     */
+    const solvers::LossnInfo& lossn_info();
+    /**
+     * `getAvgLinkTable()`: per-link Capacity, Demand, Occupancy, LinkBlocking and RouteLoss of a
+     * loss network, by `lossn_links` with the method of the last run. Empty on any other model.
+     */
+    AvgLinkTable avg_link_table();
+};
 /**
  * `SolverJMT`: the Java Modelling Tools client, which also answers a
  * transient, a response-time law, a state probability and a trajectory.
@@ -351,11 +403,54 @@ class SolverCTMC : public NetworkSolver {
      */
     SymbolicSolution symbolic_solution();
 
+    /**
+     * `getAccReward(name)`: the reward accumulated over [0, options.timespan_end]
+     * by uniformisation (mc::ctmc_accumulated; Haverkort 1998, sec. 15.2.4), from
+     * the model's initial state. `options.timestep > 0` sets the grid step,
+     * otherwise 51 equally spaced points. An empty name returns every reward;
+     * an unknown one throws. Requires a finite positive `timespan_end`.
+     */
+    AccReward acc_reward(const std::string& name = std::string());
+    /** As above over an explicit horizon [t0, t1]. */
+    AccReward acc_reward(const std::string& name, double t0, double t1);
+
     /** `CTMC.printInfGen(Q, SS)`: the generator beside the state it belongs to. */
     static void print_inf_gen(const Matrix<double>& Q, const Matrix<double>& space);
 };
 
+/**
+ * One (station, class) row of `SolverLDES::perct_respt`: steady-state response-time
+ * percentiles with confidence intervals (FQUEST on one path, FIRQUEST over replications).
+ * Per-percentile vectors follow `percentiles`; NaN limits mark a pair too short for the procedure.
+ */
+struct PerctRespTCI {
+    std::string station, job_class;
+    std::vector<double> percentiles, values, lower, upper, halfwidth;
+    std::vector<bool> heuristic;
+    double level = 0.95;
+    std::string method;
+    std::size_t samples = 0;
+};
+
 /** `SolverLDES`: the discrete-event simulator, which also answers the empirical response-time law. */
+/**
+ * `getAvgBusyPeriod`: the measured busy periods, one row per target and one column per order.
+ * `mean(t, j)` is NaN where `count(t, j)` is zero, since a mean over no busy period is not an
+ * observation. `names` are the engine's target names (a station, a station-class pair, a set).
+ */
+struct BusyPeriodTable {
+    std::vector<std::string> names;
+    std::vector<std::size_t> orders;  ///< the busy period order of each column, 1-based
+    Matrix<double> mean, count;
+};
+
+/** `getTranReward(name)`: each reward evaluated along the sampled state path, one row per reward. */
+struct TranReward {
+    std::vector<std::string> names;              ///< the reward names, in declaration order
+    std::vector<double> t;                       ///< the time of each path point
+    std::vector<std::vector<double> > metric;    ///< (nrewards x nt) the reward at each point
+};
+
 class SolverLDES : public NetworkSolver {
   public:
     explicit SolverLDES(Network& m, const SolverOptions& o = SolverOptions())
@@ -370,6 +465,38 @@ class SolverLDES : public NetworkSolver {
 
     /** `getCdfRespT()`: the EMPIRICAL response-time CDF per (station, class), from the per-job samples. */
     std::vector<std::vector<CdfCurve> > cdf_respt();
+
+    /**
+     * `getPerctRespT(percentiles, jobclass, method)`: steady-state response-time percentiles with
+     * confidence intervals, one row per (station, class) with samples. `percentiles` are fractions in
+     * (0,1) or percentages (empty: 10,25,50,75,90,95,99 percent). `method` "" / "default" picks
+     * 'fquest' when `options().replications <= 1` and 'firquest' when it is >= 2; naming the other
+     * one is `LINE:input:Method`. `job_class` is a 0-based index, -1 for every class. The level is
+     * `options().confint` when set, else 0.95.
+     */
+    std::vector<PerctRespTCI> perct_respt(const std::vector<double>& percentiles = std::vector<double>(),
+                                          long job_class = -1, const std::string& method = std::string());
+    /** The same, restricted to the class with this name. */
+    std::vector<PerctRespTCI> perct_respt(const std::vector<double>& percentiles, const std::string& job_class,
+                                          const std::string& method = std::string());
+    /** `lastPerctMethod`: the procedure the last `perct_respt` actually used ('fquest' / 'firquest'). */
+    const std::string& last_perct_method() const { return last_perct_method_; }
+
+    /**
+     * `sample(node, events)`: the EXACT sample path of one stateful node (1-based
+     * `node`), from one unaveraged run stopped after `events` rows (`--sample-path`).
+     * Row k is the LINE State occupied until `t[k]`, as in SolverSSA, and `event`
+     * holds the node's events with persistent job ids and service phases. Refused
+     * by name (`LINE:unsupported:SamplePath`) at a node whose detailed state the
+     * engine cannot encode; `sample_aggr` still answers there.
+     */
+    SamplePath sample(std::size_t node, std::size_t events);
+    /** `sampleAggr(node, events)`: the same path as per-class job counts. */
+    SamplePath sample_aggr(std::size_t node, std::size_t events);
+    /** `sampleSys(events)`: the LINE State of every stateful node per step, and every event. */
+    SamplePath sample_sys(std::size_t events);
+    /** `sampleSysAggr(events)`: the per-class counts of every stateful node per step. */
+    SamplePath sample_sys_aggr(std::size_t events);
 
     /**
      * `initFromSolver(initSolver)`: warm-start from an auxiliary solver's steady state.
@@ -406,11 +533,85 @@ class SolverLDES : public NetworkSolver {
     /** The [id, station, class, time] of every departure of a tagged job, from the same run. */
     const Matrix<double>& job_departures();
 
+    // ---- state probabilities, all read off the joint-state residence-time histogram ----------
+    /**
+     * `getProb(node, state)`: the probability of a DETAILED state of one station node (1-based
+     * `node`), one row per state. Each row is aggregated to its per-class counts (`toMarginal`)
+     * before it is matched, since the engine's histogram records counts and not buffer order or
+     * phases; several rows sum, all against ONE run. An empty `state` takes the model's current
+     * (declared, else default) state. A node that is not a station is `LINE:input:Argument`.
+     */
+    double prob(std::size_t node, const Matrix<double>& state = Matrix<double>());
+    /** `getProbAggr(node, counts)`: the probability of per-class `counts` at a station node. */
+    double prob_aggr(std::size_t node, const std::vector<double>& counts = std::vector<double>());
+    /**
+     * `getProbSys()`: the joint probability that every station holds its current-state counts.
+     * A Source takes no part in the match (it holds no jobs and its columns are zero).
+     */
+    double prob_sys();
+    /** `getProbSysAggr()`: the same quantity, the histogram being aggregate already. */
+    double prob_sys_aggr();
+
+    /** `getTranCdfRespT()`: the empirical passage law, which is the same ECDF as `cdf_respt`. */
+    std::vector<std::vector<CdfCurve> > tran_cdf_respt();
+    /** `getTranCdfPassT()`: the same measurement under the name the reference gives it. */
+    std::vector<std::vector<CdfCurve> > tran_cdf_passt();
+
+    /**
+     * `getTranAvg()`: the transient E[N](t) per (station, class) over [0, options.timespan_end],
+     * as INTERVAL MEANS of the queue length (`--timespan` with `--trajectory`). A finite positive
+     * `timespan_end` is required.
+     */
+    TranAvg tran_avg();
+
+    /**
+     * `getAvgReward()`: E[r] for every declared reward, exact on the joint-state histogram, so a
+     * nonlinear reward is answered correctly. `names` (when given) receives the reward names.
+     */
+    std::vector<double> avg_reward(std::vector<std::string>* names = 0);
+    /** `getTranReward(name)`: the rewards along the sampled path; an empty name gives all of them. */
+    TranReward tran_reward(const std::string& name = std::string());
+
+    /**
+     * `getAvgBusyPeriod(stations, jobclass, n)`: the mean busy periods of the given orders.
+     * `stations` are 1-based station indexes; empty returns EVERY target the engine measured,
+     * otherwise the one whose station set and class match (a set of two or more is declared
+     * with `--busyperiod-subnet`), and `LINE:input:Argument` when none does. `job_class` is
+     * 0-based, -1 for every class. `orders` defaults to {1}.
+     */
+    BusyPeriodTable avg_busy_period(const std::vector<std::size_t>& stations = std::vector<std::size_t>(),
+                                    long job_class = -1,
+                                    const std::vector<std::size_t>& orders = std::vector<std::size_t>());
+
+    /** `getStruct()`: the model's struct, after the named refusal of an uncapped PAS buffer. */
+    const qn::NetworkStruct<double>& get_struct();
+
+    // ---- layered models and feature sets -----------------------------------------------------
+    /**
+     * `getCdfRespTLN()`: the empirical response-time CDF of every entry of a layered model, in
+     * entry order, empty where the run observed nothing. Static because this facade holds a
+     * Network: the layered model is passed in, and is simulated by the in-process LN engine.
+     */
+    static std::vector<CdfCurve> cdf_respt_ln(const lqn::LqnStruct<double>& lsn,
+                                              const SolverOptions& o = SolverOptions());
+    /** `getFeatureSet()`: the features the LDES engine declares for a Network. */
+    static std::vector<std::string> feature_set();
+    /** `getLNFeatureSet()`: the features the layered LDES engine accepts. */
+    static std::vector<std::string> ln_feature_set();
+    /** `supports(model)`: whether the Network uses only features the engine declares. */
+    static bool supports(Network& model);
+    /**
+     * `supports(model)` for a layered model: false when a host or task declares a load-, class-
+     * or joint-dependent rate, which the layered engine would serve at its nominal rate.
+     */
+    static bool supports(const lqn::LqnStruct<double>& lsn);
+
   private:
     void run_tracked();
     Matrix<double> final_jobs_;
     Matrix<double> job_departures_;
     bool jobs_ready_ = false;
+    std::string last_perct_method_;
 };
 
 /** `SolverFLD`: the fluid solver, which also answers a transient. */

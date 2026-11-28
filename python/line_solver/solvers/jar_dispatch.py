@@ -31,6 +31,48 @@ import tempfile
 import numpy as np
 from line_solver.api.io.errors import LineExternalError, LineInternalError, LineUnsupportedError
 from line_solver.api.io.error_bridge import foreign_line_error
+from line_solver import _timeutil
+
+
+def _run_budgeted(cmd, timeout, solver, what):
+    """Run a bridge subprocess under the solver's armed wall-clock budget.
+
+    The solver's options.timeout is armed (a nested frame draws on the caller's
+    budget, so a delegated solve never restarts the clock) and bounds the
+    subprocess by the remaining budget plus a grace. A run killed on it has no
+    result, so it raises LINE:numerical:Timeout, as MATLAB's bridges do. An
+    explicit ``timeout`` argument still applies, the tighter of the two winning.
+    """
+    with _timeutil.arm(_timeutil.budget_of(getattr(solver, 'options', None))):
+        # What is LEFT of the budget travels as LineCLI --timeout, so the JAR
+        # stops itself and returns its interim answer flagged timedOut, as
+        # cpp_dispatch does for line-cli; the kill bound only reaps an overrun.
+        rem = _timeutil.remaining()
+        if rem != float('inf'):
+            cmd = list(cmd) + ['--timeout', '%.10g' % max(rem, 1e-3)]
+        bound = _timeutil.kill_bound()
+        sub = timeout if bound is None else (bound if timeout is None else min(timeout, bound))
+        try:
+            return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  timeout=sub)
+        except subprocess.TimeoutExpired:
+            if bound is None:
+                raise
+            _timeutil.raise_timeout(
+                "%s overran the wall-clock time budget (options.timeout) and was "
+                "killed; it wrote no results." % what)
+
+
+def _note_timed_out(doc):
+    """Trip the armed budget when a bridged engine reports ``timedOut``.
+
+    The engine stopped on the budget it was handed and returned its interim
+    solution; tripping this side's frame lets the solver flag the result and an
+    enclosing composite (AUTO, LN, ENV) see the stop.
+    """
+    if isinstance(doc, dict) and doc.get('timedOut'):
+        _timeutil.trip()
+    return doc
 
 
 # Map a native solver's getName() to the CLI solver method name accepted by
@@ -758,8 +800,7 @@ def solve_via_jar(solver, analysis='avg', timeout=None, node=None, jclass=None,
             cmd += ['--state',
                     ';'.join(','.join(str(int(v)) for v in row) for row in rows)]
 
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              timeout=timeout)
+        proc = _run_budgeted(cmd, timeout, solver, "jline.jar (solver '%s')" % token)
         stdout = proc.stdout.decode('utf-8', errors='replace')
         stderr = proc.stderr.decode('utf-8', errors='replace')
         if proc.returncode != 0:
@@ -768,7 +809,7 @@ def solve_via_jar(solver, analysis='avg', timeout=None, node=None, jclass=None,
                 % (proc.returncode, token, stderr.strip()), stderr, 'Java')
         _relay_jar_logs(stdout, stderr)
         try:
-            return _extract_json_object(stdout)
+            return _note_timed_out(_extract_json_object(stdout))
         except Exception as e:
             raise LineExternalError(
                 "could not parse jline.jar JSON output for solver '%s': %s\n"
@@ -915,7 +956,7 @@ def env_avg_via_jar(solver, timeout=None):
     timespan = solver.stage_timespan()
     _check_java_config(solver, opts)
 
-    from .cpp_dispatch import _env_stage_solver, _env_occupation_args
+    from .cpp_dispatch import _env_stage_solver, _env_occupation_args, _env_stage_stiff, _env_iter_args
     tmpdir = tempfile.mkdtemp(prefix='line_jar_env_')
     model_path = os.path.join(tmpdir, 'model.json')
     try:
@@ -951,8 +992,9 @@ def env_avg_via_jar(solver, timeout=None):
         st = _env_stage_solver(solver)
         if st is not None:
             cmd += ['--stage-solver', st]
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              timeout=timeout)
+        cmd += _env_stage_stiff(solver)
+        cmd += _env_iter_args(solver)
+        proc = _run_budgeted(cmd, timeout, solver, "jline.jar (solver 'env')")
         stdout = proc.stdout.decode('utf-8', errors='replace')
         stderr = proc.stderr.decode('utf-8', errors='replace')
         if proc.returncode != 0:
@@ -1800,7 +1842,7 @@ def _inject_cache_delayed_hit_qlen_via_jar(solver, timeout=None):
 
 def sample_via_jar(solver, node, num_events=None, timeout=None):
     """
-    Delegate SSA sample() to jline.jar. Returns a SamplePath with the ARV/DEP
+    Delegate SSA sample() to jline.jar. Returns a SamplePath with the node's
     event trace (and t/state), matching the native contract. Node is the native
     1-based node argument; the JAR CLI -n is a 0-based stateful-node index.
     """
@@ -1837,14 +1879,18 @@ def sample_via_jar(solver, node, num_events=None, timeout=None):
         sp.t = np.asarray(sns.get('t', []), dtype=float)
         sp.state = np.asarray(sns.get('state', []), dtype=float)
         sp.isaggregate = bool(sns.get('isaggregate', False))
+        # every event the JAR names (ARV, DEP, PHASE, START, PREEMPT, DROP, ...),
+        # with jobId and phase: the sample* contract (_kb/07). Keeping only
+        # ARV/DEP here dropped the rest of the path the JAR reported.
         events = []
         for e in sns.get('event', []) or []:
-            et = e.get('event')
-            if et in ('ARV', 'DEP'):
-                events.append(SampleEvent(t=float(e['t']),
-                                          node=int(e['node']) + 1,
-                                          class_idx=int(e['jobclass']) + 1,
-                                          event=et))
+            jid = e.get('jobId', -1)
+            events.append(SampleEvent(t=float(e['t']),
+                                      node=int(e['node']) + 1,
+                                      class_idx=int(e['jobclass']) + 1,
+                                      event=str(e.get('event')),
+                                      job=int(jid) if jid is not None and np.isfinite(jid) else -1,
+                                      phase=int(e.get('phase', 0) or 0)))
         sp.event = events
     return sp
 

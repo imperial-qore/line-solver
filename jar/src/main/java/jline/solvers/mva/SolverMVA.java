@@ -12,6 +12,7 @@ import jline.io.ErrorId;
 import jline.GlobalConstants;
 import jline.api.sn.SnHasBurstyArrival;
 import jline.api.sn.SnIsMm1kLoss;
+import jline.api.sn.SnIsOiLoss;
 import jline.api.sn.SnPatienceHandles;
 import jline.lang.FeatureSet;
 import jline.lang.Network;
@@ -24,6 +25,8 @@ import jline.solvers.Solver;
 import jline.solvers.SolverOptions;
 import jline.io.Ret.ProbabilityResult;
 import jline.solvers.mva.handlers.Solver_mvablo;
+import jline.solvers.mva.handlers.Solver_debemva;
+import jline.solvers.mva.handlers.Solver_oqnrc;
 import jline.solvers.mva.handlers.MVARunner;
 import jline.solvers.mva.handlers.Solver_mapqn;
 import jline.solvers.mva.analyzers.Solver_mva_analyzer;
@@ -193,20 +196,23 @@ public class SolverMVA extends NetworkSolver {
                 "Sink", "Source",
                 "ClassSwitch", "Delay", "DelayStation", "Queue",
                 "APH", "Coxian", "Erlang", "Exp", "HyperExp", "BMAP",
-                "Pareto", "Weibull", "Lognormal", "Uniform", "Det",
+                "Pareto", "Weibull", "Lognormal", "Uniform", "Det", "LogLogistic", "MassAtOrigin",
                 "StatelessClassSwitcher", "InfiniteServer", "SharedServer", "Buffer", "Dispatcher",
                 "CacheClassSwitcher", "Cache", "CacheRetrieval",
                 "Server", "JobSink", "RandomSource", "ServiceTunnel",
                 "SchedStrategy_INF", "SchedStrategy_PS", "SchedStrategy_FCFSPRPRIO",
                 "SchedStrategy_DPS", "SchedStrategy_FCFS", "SchedStrategy_SIRO", "SchedStrategy_HOL",
                 "SchedStrategy_LCFS", "SchedStrategy_LCFSPR", "SchedStrategy_POLLING",
+                // polling tables: exact for exhaustive/gated (Polling_qsys_table);
+                // PollingOrder and PollingTimer are not declared, so refused
+                "PollingTable",
                 "SchedStrategy_OI", "SchedStrategy_PAS",
                 // size-based M/G/1 disciplines, served by
                 // Solver_mva_qsys_sizebased_analyzer (Wierman and
                 // Harchol-Balter, SIGMETRICS 2003)
                 "SchedStrategy_SRPT", "SchedStrategy_PSJF", "SchedStrategy_FB",
                 "SchedStrategy_LRPT", "SchedStrategy_SETF",
-                "SchedStrategy_SJF", // closed models only (Solver_mva_sjn_analyzer)
+                "SchedStrategy_SJF", // closed models (Solver_mva_sjn_analyzer) and the open M/G/1 (Qsys_mg1_sjf)
                 "Fork", "Forker", "Join", "Joiner",
                 // quorum join: the MMT fixed point charges the k-th branch completion (fj_ordstat_exp)
                 "JoinPartial",
@@ -272,7 +278,7 @@ public class SolverMVA extends NetworkSolver {
         }
         List<String> ldRefused = new ArrayList<String>(CLOSED_POPULATION_METHODS);
         ldRefused.addAll(Arrays.asList("sum", "esum", "mvac", "qli", "fli",
-                "gflin", "egflin", "qna", "rqna", "rqt", "mvablo"));
+                "gflin", "egflin", "qna", "rqna", "rqt", "mvablo", "debemva"));
         if (ldRefused.contains(method)) {
             featSupported.setFalse(new String[]{"LoadDependence", "ClassDependence", "JointDependence"});
         } else if ("mva".equals(method) || "exact".equals(method)) {
@@ -345,6 +351,11 @@ public class SolverMVA extends NetworkSolver {
                     "SchedStrategy_PSJF", "SchedStrategy_FB", "SchedStrategy_LRPT", "SchedStrategy_SETF",
                     "SchedStrategy_OI", "SchedStrategy_PAS"});
             featSupported.setFalse(NON_BCMP_SCHED_FEATURES);
+        } else if ("gimc".equals(method)) {
+            // GI/M/c reads the interarrival LST and the service mean; the
+            // exponential-service and renewal premises are checked by the qsys
+            // analyzer. The MX/M/1 branch would preempt it on a BMAP source.
+            featSupported.setFalse(new String[]{"BMAP"});
         } else if ("rqt".equals(method)) {
             // robust queueing theory: single-class open networks, the primitives
             // entering the uncertainty sets are two moments
@@ -392,8 +403,21 @@ public class SolverMVA extends NetworkSolver {
         // granted it here, and the structural predicate keeps the shape half of
         // each rule: "default" and "sqd" reach Solver_sqd, the one
         // Blocking-After-Service arm.
-        if ("default".equals(method) || "sqd".equals(method) || "mvablo".equals(method)) {
+        if ("default".equals(method) || "sqd".equals(method) || "mvablo".equals(method)
+                || "debemva".equals(method)) {
             featSupported.setTrue(new String[]{"FiniteCapacity"});
+        }
+        // BREAKDOWN is NOT in the base envelope either: 'default' and 'exact'
+        // reach the M/G/1 breakdown closed form of Solver_mva_qsys_analyzer, and
+        // breakdownReason keeps the shape half of the rule.
+        if ("default".equals(method) || "exact".equals(method)) {
+            featSupported.setTrue(new String[]{"Breakdown"});
+        }
+        // OQNRC (Buitenhek-van Houtum-Zijm): the one MVA name that honours a
+        // finite capacity region; Solver_oqnrc.scopeReason keeps the shape half
+        if ("oqnrc".equals(method)) {
+            featSupported.setTrue(new String[]{"Region"});
+            featSupported.setFalse(new String[]{"LoadDependence", "ClassDependence", "JointDependence"});
         }
         return featSupported;
     }
@@ -435,6 +459,9 @@ public class SolverMVA extends NetworkSolver {
     public static FeatureSet methodFeatureSet(NetworkStruct sn, String method) {
         FeatureSet featSupported = SolverMVA.methodFeatureSet(method);
         if (sn != null && !"exact".equals(baseMethod(method)) && SnIsMm1kLoss.snIsMm1kLoss(sn)) {
+            featSupported.setTrue(new String[]{"FiniteCapacity"});
+        } else if (sn != null && "exact".equals(baseMethod(method)) && SnIsOiLoss.snIsOiLoss(sn)) {
+            // the isolated OI loss queue: Qsys_oi_loss is exact
             featSupported.setTrue(new String[]{"FiniteCapacity"});
         }
         return featSupported;
@@ -478,6 +505,9 @@ public class SolverMVA extends NetworkSolver {
     public static String resolveMethodForStruct(NetworkStruct sn, String method) {
         if (sn == null || !"default".equals(method)) {
             return method;
+        }
+        if (sn.nregions > 0 && Solver_oqnrc.scopeReason(sn) == null) {
+            return "oqnrc";
         }
         boolean allOpen = true;
         for (int r = 0; r < sn.nclasses; r++) {
@@ -554,6 +584,15 @@ public class SolverMVA extends NetworkSolver {
      */
     @Override
     public void runAnalyzer() throws IllegalAccessException {
+        // One frame on the per-thread deadline stack for the whole solve:
+        // nested solves draw on it, and the result flag comes from its latch.
+        try (jline.util.LineTimeout.Scope tmo = armTimeout()) {
+            runAnalyzerUnderBudget();
+            flagTimeout(tmo);
+        }
+    }
+
+    private void runAnalyzerUnderBudget() throws IllegalAccessException {
         if (this.options == null)
             this.options = new SolverOptions(SolverType.MVA);
         // Propagate solver verbose level to global
@@ -562,16 +601,28 @@ public class SolverMVA extends NetworkSolver {
             this.sn = this.model.getStruct(false);
 
         // see _kb/06-solver-catalog.md for rationale
+        // The one exception is method 'oqnrc' (or 'default' resolved to it), the
+        // Buitenhek-van Houtum-Zijm approximate MVA for an open network inside one region.
         if (sn.nregions > 0) {
-            throw new LineUnsupportedException(ErrorId.unsupported("Region"), "This model uses a Finite Capacity Region (addRegion), "
-                    + "which is not supported by SolverMVA (the region's aggregate job limit "
-                    + "would be silently ignored). Use SolverCTMC, SolverSSA, SolverLDES or SolverJMT, or setCapacity for a "
-                    + "single-station limit.");
+            if (!"oqnrc".equals(resolveMethodForStruct(sn, options.method))) {
+                throw new LineUnsupportedException(ErrorId.unsupported("Region"), "This model uses a Finite Capacity Region (addRegion), "
+                        + "which SolverMVA supports only through method 'oqnrc' (an open network whose stations all sit "
+                        + "in one region). Use SolverCTMC, SolverSSA, SolverLDES or SolverJMT, or setCapacity for a "
+                        + "single-station limit.");
+            }
+            runOqnrc();
+            return;
         }
         // a non-Markovian reneging patience is refused by name, also with checks off
         String patWhy = SnPatienceHandles.refusal(sn);
         if (!patWhy.isEmpty()) {
             throw new LineUnsupportedException(ErrorId.unsupported("Structure"), patWhy);
+        }
+        // a closed chain whose (station,class) routing has several closed sets would
+        // be normalized over all of them at once; see SnReducibleChain
+        String redWhy = jline.api.sn.SnReducibleChain.refusal(sn);
+        if (!redWhy.isEmpty()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), redWhy);
         }
 
         // see _kb/06-solver-catalog.md for rationale
@@ -614,6 +665,8 @@ public class SolverMVA extends NetworkSolver {
         line_debug(options.verbose, String.format("MVA solver completed: method=%s, iter=%d", resultMethod, ret.iter));
         this.setAvgResults(ret.QN, ret.UN, ret.RN, ret.TN, ret.AN, ret.WN, ret.CN, ret.XN, ret.runtime, resultMethod, ret.iter);
         this.result.fj = ret.fj; // fork-join section metrics, see getAvgFJ
+        this.result.TardN = ret.TardN; // exact priority-queue tardiness, see getAvgTard
+        this.result.SysTardN = ret.SysTardN;
         // setAvgResults copies only the metrics the base container declares, so the
         // MVA-specific fields have to be carried over explicitly: this.result is a
         // DIFFERENT MVAResult from the analyzer's. Without this the convergence flag
@@ -625,6 +678,33 @@ public class SolverMVA extends NetworkSolver {
             MVAResult mvaResult = (MVAResult) this.result;
             mvaResult.converged = ret.converged;
             mvaResult.logNormConstAggr = ret.logNormConstAggr;
+        }
+    }
+
+    /**
+     * Solves a finite capacity region model by OQNRC (Solver_oqnrc) and stores the
+     * station rows plus the region row (QNfcr, TNfcr, RNfcr, WNfcr, DropRateNfcr).
+     */
+    private void runOqnrc() {
+        Solver_oqnrc.Out out = Solver_oqnrc.solver_oqnrc(sn, this.options);
+        MVAResult ret = out.ret;
+        ret.AN = jline.api.sn.SnGetArvRFromTput.snGetArvRFromTput(sn, ret.TN, this.avgHandles == null ? null : this.avgHandles.T);
+        ret.WN = jline.api.sn.SnGetResidTFromRespT.snGetResidTFromRespT(sn, ret.RN, this.avgHandles == null ? null : this.avgHandles.W);
+        String m = "default".equals(this.options.method) ? "default/oqnrc" : "oqnrc";
+        this.setAvgResults(ret.QN, ret.UN, ret.RN, ret.TN, ret.AN, ret.WN, ret.CN, ret.XN, ret.runtime, m, ret.iter);
+        int K = sn.nclasses;
+        Matrix nan = new Matrix(1, K);
+        nan.fill(Double.NaN);
+        this.result.QNfcr = out.QNfcr;
+        this.result.UNfcr = nan.copy();
+        this.result.RNfcr = out.RNfcr;
+        this.result.WNfcr = out.RNfcr.copy();
+        this.result.TNfcr = out.TNfcr;
+        this.result.ANfcr = nan.copy();
+        this.result.DropRateNfcr = out.DropRateNfcr;
+        if (this.result instanceof MVAResult) {
+            ((MVAResult) this.result).converged = Boolean.TRUE;
+            ((MVAResult) this.result).logNormConstAggr = Double.NaN;
         }
     }
 
@@ -694,12 +774,33 @@ public class SolverMVA extends NetworkSolver {
                 return why[0];
             }
         }
+        if ("debemva".equals(method) && this.model instanceof Network) {
+            String[] why = Solver_debemva.scopeReason(((Network) this.model).getStruct(false));
+            if (why != null) {
+                return why[0];
+            }
+        }
+        if ("oqnrc".equals(method) && this.model instanceof Network) {
+            String[] why = Solver_oqnrc.scopeReason(((Network) this.model).getStruct(false));
+            if (why != null) {
+                return why[0];
+            }
+        }
+        if ("default".equals(method) && this.model instanceof Network
+                && "oqnrc".equals(resolveMethodForStruct(((Network) this.model).getStruct(false), method))) {
+            return supportsModelMethod("oqnrc");
+        }
         String reason = super.supportsModelMethod(method);
         if (!reason.isEmpty()) {
             return reason;
         }
         if (!(this.model instanceof Network)) {
             return "";
+        }
+        reason = jline.solvers.mva.analyzers.Solver_mva_polling_analyzer
+                .pollingReason(((Network) this.model).getStruct(false), method);
+        if (!reason.isEmpty()) {
+            return reason;
         }
         reason = exactnessReason((Network) this.model, method);
         if (!reason.isEmpty()) {
@@ -728,6 +829,22 @@ public class SolverMVA extends NetworkSolver {
             return reason;
         }
         reason = mvacReason(s, method);
+        if (!reason.isEmpty()) {
+            return reason;
+        }
+        reason = lcfsReason(s, method);
+        if (!reason.isEmpty()) {
+            return reason;
+        }
+        reason = sizeBasedReason(s, method);
+        if (!reason.isEmpty()) {
+            return reason;
+        }
+        reason = breakdownReason(s, method);
+        if (!reason.isEmpty()) {
+            return reason;
+        }
+        reason = orderIndependentReason(s, method);
         if (!reason.isEmpty()) {
             return reason;
         }
@@ -958,6 +1075,452 @@ public class SolverMVA extends NetworkSolver {
                 + "method for multiclass models.";
     }
 
+    /** Station index of the first node of the given type, or -1. */
+    private static int firstStationOfType(NetworkStruct sn, NodeType type) {
+        for (int i = 0; i < sn.nodetype.size(); i++) {
+            if (sn.nodetype.get(i) == type) {
+                return (int) sn.nodeToStation.get(i);
+            }
+        }
+        return -1;
+    }
+
+    /** True on the single-class open Source -> Queue -> Sink shape. */
+    private static boolean isSingleClassOpenQsys(NetworkStruct sn) {
+        if (sn == null || sn.nodetype == null || sn.nclasses != 1 || sn.nclosedjobs != 0
+                || sn.nodetype.size() != 3) {
+            return false;
+        }
+        boolean src = false, que = false, snk = false;
+        for (NodeType nt : sn.nodetype) {
+            src |= nt == NodeType.Source;
+            que |= nt == NodeType.Queue;
+            snk |= nt == NodeType.Sink;
+        }
+        return src && que && snk;
+    }
+
+    private static boolean hasStateDependence(NetworkStruct sn) {
+        return (sn.lldscaling != null && !sn.lldscaling.isEmpty())
+                || (sn.cdscaling != null && !sn.cdscaling.isEmpty())
+                || (sn.jdscaling != null && !sn.jdscaling.isEmpty());
+    }
+
+    private static jline.lang.constant.ProcessType procType(NetworkStruct sn, int ist) {
+        if (sn.procid == null) {
+            return null;
+        }
+        Map<jline.lang.JobClass, jline.lang.constant.ProcessType> inner = sn.procid.get(sn.stations.get(ist));
+        return inner == null ? null : inner.get(sn.jobclasses.get(0));
+    }
+
+    private static boolean isOrderOneProc(jline.util.matrix.MatrixCell proc) {
+        return proc != null && proc.size() >= 2 && proc.get(0) != null
+                && proc.get(0).getNumRows() == 1 && proc.get(0).getNumCols() == 1;
+    }
+
+    /**
+     * True on the M^X/G/1 queue that Solver_mva_qsys_analyzer answers with
+     * Qsys_mxg1 (Haverkort 1998, eq. 5.31): the single-class Source -> Queue ->
+     * Sink shape whose source is a batch Poisson stream (a BMAP of order 1) and
+     * whose queue is one FCFS server of infinite capacity with a non-exponential
+     * service law and no state dependence. Mirrors MATLAB SolverMVA.isMxg1System.
+     *
+     * @param sn the network struct
+     * @return whether the model is that queue
+     */
+    public static boolean isMxg1System(NetworkStruct sn) {
+        if (!isSingleClassOpenQsys(sn)) {
+            return false;
+        }
+        int source_ist = firstStationOfType(sn, NodeType.Source);
+        int queue_ist = firstStationOfType(sn, NodeType.Queue);
+        if (procType(sn, source_ist) != jline.lang.constant.ProcessType.BMAP
+                || procType(sn, queue_ist) == jline.lang.constant.ProcessType.EXP) {
+            return false;
+        }
+        jline.util.matrix.MatrixCell proc = null;
+        if (sn.proc != null && sn.proc.get(sn.stations.get(source_ist)) != null) {
+            proc = sn.proc.get(sn.stations.get(source_ist)).get(sn.jobclasses.get(0));
+        }
+        if (proc == null || proc.size() < 3 || proc.get(0).getNumRows() != 1) {
+            return false;
+        }
+        double cap = sn.cap != null ? sn.cap.get(queue_ist) : Double.POSITIVE_INFINITY;
+        boolean unbounded = !Double.isFinite(cap) || cap >= Integer.MAX_VALUE;
+        return sn.nservers.get(queue_ist) == 1
+                && sn.sched.get(sn.stations.get(queue_ist)) == SchedStrategy.FCFS
+                && unbounded && !hasStateDependence(sn)
+                && SnPatienceHandles.snPatienceHandles(sn, queue_ist, 0) == null;
+    }
+
+    /**
+     * Why SolverMVA cannot solve this model's non-preemptive LCFS station under
+     * METHOD, or "". Such a station is served by one arm alone, the two-station
+     * LCFS/LCFS-PR recursion (Solver_mva_lcfsqn) reached under 'exact', 'mva' and
+     * the default ladder. No AMVA kernel and no open closed form has an LCFS arm:
+     * anywhere else the station kept a zero wait and the table was returned.
+     * MVARunner and supportsModelMethod call this same predicate. Mirrors MATLAB
+     * SolverMVA.supportsLcfs, rule for rule and in its order.
+     *
+     * @param sn     the network struct
+     * @param method the requested method name
+     * @return empty string if supported, else the refusal reason
+     */
+    public static String lcfsReason(NetworkStruct sn, String method) {
+        if (sn == null || sn.sched == null) {
+            return "";
+        }
+        int lcfs = -1, lcfspr = -1, nlcfs = 0, nlcfspr = 0;
+        for (int i = 0; i < sn.nstations; i++) {
+            SchedStrategy ss = sn.sched.get(sn.stations.get(i));
+            if (ss == SchedStrategy.LCFS) {
+                lcfs = i;
+                nlcfs++;
+            } else if (ss == SchedStrategy.LCFSPR) {
+                lcfspr = i;
+                nlcfspr++;
+            }
+        }
+        if (nlcfs == 0) {
+            return "";
+        }
+        String base = baseMethod(method);
+        if (!"default".equals(base) && !"exact".equals(base) && !"mva".equals(base)) {
+            return "an LCFS station is served by the exact LCFS/LCFS-PR recursion alone, which the '"
+                    + base + "' method does not reach; use 'default', 'exact' or 'mva'";
+        }
+        if (nlcfs != 1 || nlcfspr != 1 || sn.nstations != 2) {
+            return "LCFS MVA requires exactly one LCFS and one LCFS-PR station and no other station.";
+        }
+        for (int r = 0; r < sn.njobs.length(); r++) {
+            if (Double.isInfinite(sn.njobs.get(r))) {
+                return "LCFS MVA requires a closed queueing network.";
+            }
+        }
+        if (sn.nservers.get(lcfs) != 1 || sn.nservers.get(lcfspr) != 1) {
+            return "LCFS MVA is a single-server recursion at both stations.";
+        }
+        if (hasStateDependence(sn)) {
+            return "LCFS MVA carries no load-, class- or joint-dependent scaling.";
+        }
+        if ("default".equals(base) && !snHasProductForm(sn)) {
+            return "the LCFS recursion is the exact one and this model has no product-form "
+                    + "solution; use 'mva' to run it as an approximation";
+        }
+        int K = sn.nclasses;
+        int[] pair = new int[]{lcfs, lcfspr};
+        for (int ist : pair) {
+            int isf = (int) sn.stationToStateful.get(ist);
+            for (int r = 0; r < K; r++) {
+                if (sn.rt.get(isf * K + r, isf * K + r) > 0) {
+                    return "LCFS MVA does not support self-loops at stations.";
+                }
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Why SolverMVA cannot solve this model's size-based station, or "". SRPT,
+     * PSJF, FB, LRPT and SETF are served by Solver_mva_qsys_sizebased_analyzer
+     * alone, the M/GI/1 formulas of Wierman and Harchol-Balter for an open
+     * single-station system (Source -> Queue -> Sink) with Poisson arrivals and
+     * one server, claimed by shape under every method name. Anywhere else such a
+     * station reached the AMVA core, which has no size-based arm and left its
+     * wait at zero. MVARunner and supportsModelMethod call this same predicate.
+     * Mirrors MATLAB SolverMVA.supportsSizeBased.
+     *
+     * @param sn     the network struct
+     * @param method the requested method name (unused: the rule is the shape)
+     * @return empty string if supported, else the refusal reason
+     */
+    public static String sizeBasedReason(NetworkStruct sn, String method) {
+        if (sn == null || sn.sched == null) {
+            return "";
+        }
+        boolean sized = false;
+        for (int i = 0; i < sn.nstations; i++) {
+            SchedStrategy ss = sn.sched.get(sn.stations.get(i));
+            sized |= ss == SchedStrategy.SRPT || ss == SchedStrategy.PSJF || ss == SchedStrategy.FB
+                    || ss == SchedStrategy.LRPT || ss == SchedStrategy.SETF;
+        }
+        if (!sized) {
+            return "";
+        }
+        boolean src = false, que = false, snk = false;
+        for (NodeType nt : sn.nodetype) {
+            src |= nt == NodeType.Source;
+            que |= nt == NodeType.Queue;
+            snk |= nt == NodeType.Sink;
+        }
+        if (!(sn.nclosedjobs == 0 && sn.nodetype.size() == 3 && src && que && snk)) {
+            return "SolverMVA serves the size-based disciplines (SRPT, PSJF, FB, LRPT, SETF) only as "
+                    + "an open single-station M/G/1 system (Source -> Queue -> Sink); use SolverLDES or "
+                    + "SolverJMT for this model.";
+        }
+        int source_ist = firstStationOfType(sn, NodeType.Source);
+        int queue_ist = firstStationOfType(sn, NodeType.Queue);
+        if (sn.nservers.get(queue_ist) != 1) {
+            return "the size-based M/G/1 formulas are single-server ones; use SolverLDES or SolverJMT "
+                    + "for a multiserver station.";
+        }
+        for (int r = 0; r < sn.nclasses; r++) {
+            double ca2 = sn.scv.get(source_ist, r);
+            if (!(Math.abs(ca2 - 1.0) < 1e-6 || Double.isNaN(ca2) || Double.isInfinite(ca2))) {
+                return "the size-based M/G/1 formulas need Poisson arrivals; use SolverLDES or SolverJMT "
+                        + "for a non-Poisson source.";
+            }
+        }
+        return "";
+    }
+
+    /** Process type of station ist, class r, or null. */
+    private static jline.lang.constant.ProcessType procType(NetworkStruct sn, int ist, int r) {
+        if (sn.procid == null) {
+            return null;
+        }
+        Map<jline.lang.JobClass, jline.lang.constant.ProcessType> inner = sn.procid.get(sn.stations.get(ist));
+        return inner == null ? null : inner.get(sn.jobclasses.get(r));
+    }
+
+    /** True when the node types are exactly the given multiset. */
+    private static boolean nodeTypesAre(NetworkStruct sn, NodeType... types) {
+        if (sn.nodetype == null || sn.nodetype.size() != types.length) {
+            return false;
+        }
+        List<NodeType> a = new ArrayList<NodeType>(sn.nodetype);
+        for (NodeType t : types) {
+            if (!a.remove(t)) {
+                return false;
+            }
+        }
+        return a.isEmpty();
+    }
+
+    /**
+     * The finite-source closed form Solver_mva_finite_source_analyzer answers
+     * under METHOD on a closed single-class model of N jobs cycling between a
+     * Delay and one FCFS Queue (one visit each), or "" when there is none:
+     * "mg1kk" (exponential Delay, one server with a renewal service law; under
+     * 'default'/'exact' only when the service is not exponential), "ddckk"
+     * (deterministic Delay and service, c servers) and "mmckk" (exponential
+     * Delay and service, c servers, by name). Mirrors MATLAB
+     * SolverMVA.finiteSourceVariant.
+     *
+     * @param sn     the network struct
+     * @param method the requested method name
+     * @return the variant name, or ""
+     */
+    public static String finiteSourceVariant(NetworkStruct sn, String method) {
+        if (sn == null || method == null || !Arrays.asList("default", "exact", "mg1kk", "ddckk", "mmckk").contains(method)) {
+            return "";
+        }
+        if (!(sn.nclasses == 1 && sn.nstations == 2 && sn.nclosedjobs > 0
+                && nodeTypesAre(sn, NodeType.Delay, NodeType.Queue))) {
+            return "";
+        }
+        int delay_ist = -1, queue_ist = -1;
+        for (int i = 0; i < sn.nstations; i++) {
+            SchedStrategy ss = sn.sched.get(sn.stations.get(i));
+            if (ss == SchedStrategy.INF && delay_ist < 0) {
+                delay_ist = i;
+            } else if (ss == SchedStrategy.FCFS && queue_ist < 0) {
+                queue_ist = i;
+            }
+        }
+        if (delay_ist < 0 || queue_ist < 0 || hasStateDependence(sn)
+                || Double.isInfinite(sn.nservers.get(queue_ist))
+                || sn.cap.get(queue_ist) < sn.njobs.get(0)
+                || SnPatienceHandles.snPatienceHandles(sn, queue_ist, 0) != null) {
+            return "";
+        }
+        Matrix V = sn.visits == null ? null : sn.visits.get(0);
+        if (V == null) {
+            return "";
+        }
+        double V1 = V.get((int) sn.stationToStateful.get(delay_ist), 0);
+        double V2 = V.get((int) sn.stationToStateful.get(queue_ist), 0);
+        if (V1 <= 0 || V2 <= 0 || Math.abs(V1 - V2) > 1e-10 * V1) {
+            return "";
+        }
+        jline.lang.constant.ProcessType pd = procType(sn, delay_ist, 0);
+        jline.lang.constant.ProcessType pq = procType(sn, queue_ist, 0);
+        boolean dexp = pd == jline.lang.constant.ProcessType.EXP;
+        boolean qexp = pq == jline.lang.constant.ProcessType.EXP;
+        boolean ddet = pd == jline.lang.constant.ProcessType.DET;
+        boolean qdet = pq == jline.lang.constant.ProcessType.DET;
+        boolean single = sn.nservers.get(queue_ist) == 1 || sn.njobs.get(0) == 1;
+        boolean renewal = jline.api.sn.SnRenewalLst.snRenewalLst(sn, queue_ist) != null;
+        switch (method) {
+            case "default":
+            case "exact":
+                if (dexp && single && !qexp && renewal) {
+                    return "mg1kk";
+                } else if (ddet && qdet) {
+                    return "ddckk";
+                }
+                return "";
+            case "mg1kk":
+                return dexp && single && renewal ? "mg1kk" : "";
+            case "ddckk":
+                return ddet && qdet ? "ddckk" : "";
+            case "mmckk":
+                return dexp && qexp ? "mmckk" : "";
+            default:
+                return "";
+        }
+    }
+
+    /**
+     * The exact priority closed form Solver_mva_qsys_prio_analyzer answers on a
+     * multiclass open Source -> Queue -> Sink model with Poisson sources, or ""
+     * when there is none: "mg1.prio" (HOL, one server; Cobham), "mg1.prio.pr"
+     * (FCFSPRPRIO, one server) and "mmc.prio" (HOL, c > 1 servers, exponential
+     * service with a common rate for every class). Mirrors MATLAB
+     * SolverMVA.qsysPrioVariant.
+     *
+     * @param sn the network struct
+     * @return the variant name, or ""
+     */
+    public static String qsysPrioVariant(NetworkStruct sn) {
+        if (sn == null || !(sn.nclasses > 1 && sn.nclosedjobs == 0
+                && nodeTypesAre(sn, NodeType.Source, NodeType.Queue, NodeType.Sink))) {
+            return "";
+        }
+        int queue_ist = firstStationOfType(sn, NodeType.Queue);
+        int source_ist = firstStationOfType(sn, NodeType.Source);
+        for (int r = 0; r < sn.nclasses; r++) {
+            double ca2 = sn.scv.get(source_ist, r);
+            if (!(Math.abs(ca2 - 1) < 1e-6 || !Double.isFinite(ca2))) {
+                return "";
+            }
+        }
+        double capq = sn.cap.get(queue_ist);
+        if (hasStateDependence(sn) || !(Double.isInfinite(capq) || capq >= Integer.MAX_VALUE)) {
+            return "";
+        }
+        double k = sn.nservers.get(queue_ist);
+        SchedStrategy ss = sn.sched.get(sn.stations.get(queue_ist));
+        if (ss == SchedStrategy.HOL) {
+            if (k == 1) {
+                return "mg1.prio";
+            } else if (Double.isFinite(k)) {
+                double mu1 = Double.NaN;
+                for (int r = 0; r < sn.nclasses; r++) {
+                    if (!(sn.rates.get(source_ist, r) > 0)) {
+                        continue;
+                    }
+                    if (procType(sn, queue_ist, r) != jline.lang.constant.ProcessType.EXP) {
+                        return "";
+                    }
+                    double mu = sn.rates.get(queue_ist, r);
+                    if (Double.isNaN(mu1)) {
+                        mu1 = mu;
+                    } else if (!(Math.abs(mu - mu1) <= 1e-12 * mu1)) {
+                        return "";
+                    }
+                }
+                return "mmc.prio";
+            }
+        } else if (ss == SchedStrategy.FCFSPRPRIO && k == 1) {
+            return "mg1.prio.pr";
+        }
+        return "";
+    }
+
+    /**
+     * The open shortest-job-next system SolverMVA admits, or "" when admitted:
+     * an open SJF station is served only as the M/G/1 non-preemptive SJF queue
+     * (Qsys_mg1_sjf), one server fed by Poisson sources on Source -> Queue ->
+     * Sink. Mirrors the open branch of MATLAB SolverMVA.supportsSjn.
+     *
+     * @param sn the network struct
+     * @return empty string if admitted, else the refusal reason
+     */
+    public static String sjnOpenReason(NetworkStruct sn) {
+        if (sn.nclosedjobs == 0 && nodeTypesAre(sn, NodeType.Source, NodeType.Queue, NodeType.Sink)) {
+            int queue_ist = firstStationOfType(sn, NodeType.Queue);
+            int source_ist = firstStationOfType(sn, NodeType.Source);
+            boolean poisson = true;
+            for (int r = 0; r < sn.nclasses; r++) {
+                double ca2 = sn.scv.get(source_ist, r);
+                poisson &= Math.abs(ca2 - 1) < 1e-6 || !Double.isFinite(ca2);
+            }
+            if (sn.nservers.get(queue_ist) == 1 && poisson) {
+                return "";
+            }
+        }
+        return "SolverMVA supports shortest-job-next (SJF) scheduling in closed models (a population "
+                + "recursion) and in the open single-server M/G/1 system with Poisson sources "
+                + "(Source -> Queue -> Sink). Use SolverLDES for this model.";
+    }
+
+    /**
+     * Why SolverMVA cannot solve this model's server breakdowns under METHOD, or
+     * "". A station with Queue.setBreakdown is served by one arm: the M/G/1 FCFS
+     * closed form of Solver_mva_qsys_analyzer (Qsys_mg1_breakdown; Gaver 1962,
+     * Avi-Itzhak and Naor 1963, Welch 1964) under 'default' or 'exact', on the
+     * single-class Source -> Queue -> Sink shape with a Poisson source, one FCFS
+     * server of infinite capacity, exponential failures that also strike an idle
+     * server, exponential repairs and no service while down. methodFeatureSet
+     * grants 'Breakdown' to those two names; this predicate keeps the shape half.
+     * Mirrors MATLAB SolverMVA.supportsBreakdown.
+     *
+     * @param sn     the network struct
+     * @param method the requested method name
+     * @return empty string if supported, else the refusal reason
+     */
+    public static String breakdownReason(NetworkStruct sn, String method) {
+        if (sn == null || sn.hasbreakdown == null || sn.hasbreakdown.isEmpty()
+                || sn.hasbreakdown.elementSum() == 0) {
+            return "";
+        }
+        if (!"default".equals(method) && !"exact".equals(method)) {
+            return "a station with breakdowns is solved by the M/G/1 breakdown closed form under "
+                    + "method 'default' or 'exact' only, not '" + method + "'; use SolverCTMC for "
+                    + "any other model";
+        }
+        if (!isSingleClassOpenQsys(sn)) {
+            return "SolverMVA solves breakdowns only on a single-class open Source -> Queue -> Sink "
+                    + "model (the M/G/1 breakdown closed form); use SolverCTMC";
+        }
+        int source_ist = firstStationOfType(sn, NodeType.Source);
+        int queue_ist = firstStationOfType(sn, NodeType.Queue);
+        Station qst = sn.stations.get(queue_ist);
+        double cap = sn.cap != null ? sn.cap.get(queue_ist) : Double.POSITIVE_INFINITY;
+        boolean downService = false;
+        if (sn.downServiceRates != null && !sn.downServiceRates.isEmpty()) {
+            for (int r = 0; r < sn.downServiceRates.getNumCols(); r++) {
+                downService |= sn.downServiceRates.get(queue_ist, r) != 0;
+            }
+        }
+        String why = "";
+        if (procType(sn, source_ist) != jline.lang.constant.ProcessType.EXP) {
+            why = "a Poisson source";
+        } else if (sn.nservers.get(queue_ist) != 1) {
+            why = "a single server";
+        } else if (sn.sched.get(qst) != SchedStrategy.FCFS) {
+            why = "FCFS scheduling";
+        } else if (Double.isFinite(cap) && cap < Integer.MAX_VALUE) {
+            why = "an infinite buffer";
+        } else if (hasStateDependence(sn)) {
+            why = "a load-independent server";
+        } else if (SnPatienceHandles.snPatienceHandles(sn, queue_ist, 0) != null) {
+            why = "no reneging";
+        } else if (downService) {
+            why = "no service while the server is down";
+        } else if (sn.breakdownProc == null || sn.repairProc == null
+                || !isOrderOneProc(sn.breakdownProc.get(qst)) || !isOrderOneProc(sn.repairProc.get(qst))) {
+            why = "exponential failure and repair times";
+        }
+        if (!why.isEmpty()) {
+            return "the M/G/1 breakdown closed form needs " + why + " at the breakdown station; "
+                    + "use SolverCTMC";
+        }
+        return "";
+    }
+
     /**
      * Refusal reason for MVAC, empty when the method may run.
      *
@@ -1031,6 +1594,94 @@ public class SolverMVA extends NetworkSolver {
     }
 
     /**
+     * Why the order-independent analyzer cannot serve this model under METHOD,
+     * or "" when it can or when the model has no OI/PAS station. Port of MATLAB
+     * {@code SolverMVA.supportsOrderIndependent}. An order-independent (OI) or
+     * pass-and-swap (PAS) station is served by the exact OI analyzer alone
+     * (SolverMVAOIAnalyzer for a closed model, Solver_oi_open_analyzer for an
+     * open one), which MVARunner reaches under 'default' and 'exact'. A MIXED
+     * model is refused by name and pointed to SolverNC, whose closed-lattice
+     * tables with the open classes summed out are a normalizing-constant
+     * construction. MVARunner and supportsModelMethod call this same predicate.
+     *
+     * @param sn     the network structure
+     * @param method the concrete method name
+     * @return empty string if supported, else the refusal
+     */
+    public static String orderIndependentReason(NetworkStruct sn, String method) {
+        boolean hasOIorPAS = false;
+        for (int ist = 0; ist < sn.nstations; ist++) {
+            SchedStrategy s = sn.sched.get(sn.stations.get(ist));
+            if (s == SchedStrategy.OI || s == SchedStrategy.PAS) {
+                hasOIorPAS = true;
+                break;
+            }
+        }
+        if (!hasOIorPAS) {
+            return "";
+        }
+        String base = baseMethod(method);
+        if (!"default".equals(base) && !"exact".equals(base)) {
+            return String.format("SolverMVA supports order-independent (OI) and pass-and-swap (PAS) stations only%n"
+                    + "through its exact order-independent analyzer, which requires method 'default' or 'exact'%n"
+                    + "(got '%s'), an empty/zero swap graph at every OI/PAS station, a closed or fully open model, and every%n"
+                    + "other station to be product-form (INF, PS, LCFS-PR, SIRO, or class-independent-rate FCFS).%n"
+                    + "Use SolverCTMC or SolverLDES for this model.", base);
+        }
+        boolean anyOpen = false;
+        boolean allOpen = true;
+        for (int r = 0; r < sn.njobs.getNumElements(); r++) {
+            boolean open = Double.isInfinite(sn.njobs.get(r));
+            anyOpen |= open;
+            allOpen &= open;
+        }
+        if (anyOpen && !allOpen) {
+            // the mixed OI route is a normalizing-constant construction
+            // (closed-lattice tables with the open classes summed out), so it
+            // lives in SolverNC alone
+            return "the order-independent analyzer of SolverMVA serves closed and open networks; "
+                    + "a mixed network with an OI station is solved exactly by SolverNC (method 'default' or 'exact').";
+        }
+        boolean hasRateFun = false;
+        for (int ist = 0; ist < sn.nstations && !hasRateFun; ist++) {
+            SchedStrategy s = sn.sched.get(sn.stations.get(ist));
+            if (s != SchedStrategy.OI && s != SchedStrategy.PAS) {
+                continue;
+            }
+            jline.lang.NodeParam np = sn.nodeparam != null
+                    ? sn.nodeparam.get(sn.nodes.get((int) sn.stationToNode.get(ist))) : null;
+            if (!(np instanceof jline.lang.nodeparam.QueueNodeParam)) {
+                continue;
+            }
+            jline.lang.nodeparam.QueueNodeParam qp = (jline.lang.nodeparam.QueueNodeParam) np;
+            if (qp.svcRateFun == null || qp.swapGraph == null || qp.swapGraph.isEmpty()) {
+                continue;
+            }
+            if (qp.swapGraph.elementMaxAbs() != 0) {
+                continue;
+            }
+            hasRateFun = true;
+        }
+        if (!hasRateFun || !jline.solvers.nc.handlers.Solver_nc_oi.nc_is_oi_model(sn)) {
+            return "the order-independent analyzer requires a closed or fully open model, a zero swap graph and a "
+                    + "service-rate function at every OI/PAS station, and every other station to be product-form "
+                    + "(INF, PS, LCFS-PR, SIRO, or class-independent-rate FCFS). Use SolverCTMC or SolverLDES for this model.";
+        }
+        for (int c = 0; c < sn.nchains; c++) {
+            if (sn.inchain.get(c).getNumElements() > 1) {
+                return "the order-independent analyzer requires one class per chain (no class switching).";
+            }
+        }
+        if (allOpen) {
+            // the open route is Solver_oi_open_analyzer, shared with SolverNC; its
+            // premises (no finite buffer at an OI station, ...) are the ones
+            // nc_oi_refusal states
+            return jline.solvers.nc.handlers.Solver_nc_oi.nc_oi_refusal(sn);
+        }
+        return "";
+    }
+
+    /**
      * Product-form precondition of method "exact", the same rule MVARunner
      * enforces at solve time. Order-independent and pass-and-swap stations are
      * exempt: Solver_mva_oi_analyzer is exact for them regardless of the
@@ -1051,6 +1702,14 @@ public class SolverMVA extends NetworkSolver {
                     return "";
                 }
             }
+        }
+        // the closed Delay + FCFS Queue cycle: M/G/1/K/K and D/D/c/K/K
+        if (!finiteSourceVariant(s, method).isEmpty()) {
+            return "";
+        }
+        // HOL M/G/1, preemptive-resume M/G/1 and HOL M/M/c (common rate)
+        if (!qsysPrioVariant(s).isEmpty()) {
+            return "";
         }
         return "method 'exact' requires a product-form solution; use 'mva' for "
                 + "the approximation based on the exact MVA algorithm";
@@ -1093,12 +1752,21 @@ public class SolverMVA extends NetworkSolver {
         if ("mvablo".equals(m) && Solver_mvablo.scopeReason(sn) == null) {
             return null;
         }
+        if ("debemva".equals(m) && Solver_debemva.scopeReason(sn) == null) {
+            return null;
+        }
         // Single-station M/M/1/K with tail drop is answered by the moment-based
         // (MacGregor Smith) Qsys_mg1k_loss_mgs branch of
         // Solver_mva_qsys_analyzer, exact only at scv=1. It is an approximation
         // in general, so "exact" is NOT exempted (it must refuse); every other
         // method is.
         if (!"exact".equals(m) && SnIsMm1kLoss.snIsMm1kLoss(sn)) {
+            return null;
+        }
+        // The isolated order-independent loss queue is solved EXACTLY
+        // (Qsys_oi_loss through Solver_oi_open_analyzer) under 'default' and
+        // 'exact', the two names the OI route answers.
+        if (("default".equals(m) || "exact".equals(m)) && SnIsOiLoss.snIsOiLoss(sn)) {
             return null;
         }
         return NetworkSolver.bindingCapacityReason(model, sn, "SolverMVA");
@@ -1471,6 +2139,14 @@ public class SolverMVA extends NetworkSolver {
         if (!Solver_mva_analyzer.isBasModel(this.sn) || Solver_mvablo.scopeReason(this.sn) != null) {
             drop.add("mvablo");
         }
+        // debeMVA: offered on a BAS model inside its scope (Solver_debemva.scopeReason)
+        if (!Solver_mva_analyzer.isBasModel(this.sn) || Solver_debemva.scopeReason(this.sn) != null) {
+            drop.add("debemva");
+        }
+        // OQNRC: offered on an open model inside one finite capacity region (Solver_oqnrc.scopeReason)
+        if (Solver_oqnrc.scopeReason(this.sn) != null) {
+            drop.add("oqnrc");
+        }
 
         if (snIsOpenModel(this.sn) || snHasClassdepRouting(this.sn)) {
             drop.addAll(Arrays.asList("marie", "amva.marie"));
@@ -1485,7 +2161,7 @@ public class SolverMVA extends NetworkSolver {
         }
 
         List<String> qsys = Arrays.asList(
-                "mm1", "mmk", "mg1", "mgi1", "gm1", "gig1", "gim1", "gig1.kingman",
+                "mm1", "mmk", "mg1", "mgi1", "gm1", "gig1", "gim1", "gimc", "gig1.kingman",
                 "gigk", "gigk.kingman_approx",
                 "gig1.gelenbe", "gig1.heyman", "gig1.kimura", "gig1.allen",
                 "gig1.kobayashi", "gig1.klb", "gig1.marchal",
@@ -1499,6 +2175,13 @@ public class SolverMVA extends NetworkSolver {
                 drop.addAll(Arrays.asList("erlanga", "mgisrgi"));
             } else if (!erlangaPatienceReason(this.sn).isEmpty()) {
                 drop.add("erlanga"); // Erlang A needs an exponential patience
+            }
+        }
+        // finite-source closed forms: offered only on the Delay + FCFS Queue
+        // cycle whose laws they read (finiteSourceVariant)
+        for (String fs : new String[]{"mg1kk", "ddckk", "mmckk"}) {
+            if (finiteSourceVariant(this.sn, fs).isEmpty()) {
+                drop.add(fs);
             }
         }
 

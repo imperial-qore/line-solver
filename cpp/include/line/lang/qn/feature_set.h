@@ -123,6 +123,9 @@ namespace qn {
     X(Trace)                        \
     X(Uniform)                      \
     X(Weibull)                      \
+    X(LogLogistic)                  \
+    X(MassAtOrigin)                 \
+    X(Defective)                    \
     X(Bernoulli)                    \
     X(Binomial)                     \
     X(Geometric)                    \
@@ -290,7 +293,27 @@ namespace qn {
     /* Marked + scheduled + BATCHED; see process_is_batch. */ \
     X(BMMAPt)                       \
     /* An FSPN fluid place or fluid arc; appended at the tail so every earlier id stays pinned. */ \
-    X(FluidPlace)
+    X(FluidPlace)                   \
+    /* Polling extensions (Haverkort ch. 9, 16.2), appended at the tail in all
+       four codebases. PollingTable: a visit table that repeats or reorders
+       classes (set_polling_table). PollingOrder: a load-dependent next queue,
+       skip-empty, longest-queue-first or threshold (set_polling_order).
+       PollingTimer: time-limited visits, a local holding timer or a global
+       timed token (set_polling_timer). */ \
+    X(PollingTable)                 \
+    X(PollingOrder)                 \
+    X(PollingTimer)                 \
+    /* Round robin with a finite quantum (Haverkort 1998, Sect. 6.4),
+       appended at the tail so every earlier id stays pinned. */ \
+    X(SchedStrategy_RR)             \
+    /* NNPP, the nonstationary non-Poisson arrival process (thinning + SCIATA),
+       appended at the tail so every earlier id stays pinned. LDES only. */ \
+    X(NNPP)                         \
+    /* Non-persistent retrial customers (join / persistence probabilities)
+       and orbital search, appended at the tail so every earlier id stays
+       pinned. MATLAB lists them after Retrial. CTMC and SSA only. */ \
+    X(RetrialNonPersistent)         \
+    X(OrbitalSearch)
 
 /** One language feature. COUNT is the registry size and is not a feature. */
 enum class Feature : int {
@@ -348,7 +371,12 @@ inline std::string feature_phrase(Feature f) {
         case Feature::Transition: return "an SPN Transition";
         case Feature::Inhibiting: return "an SPN inhibitor arc";
         case Feature::FluidPlace: return "an FSPN fluid place or fluid arc";
+        case Feature::PollingTable: return "a polling table (Queue.setPollingTable)";
+        case Feature::PollingOrder: return "a load-dependent polling order (Queue.setPollingOrder)";
+        case Feature::PollingTimer: return "a time-limited polling visit (Queue.setPollingTimer)";
         case Feature::Retrial: return "a retrial orbit";
+        case Feature::RetrialNonPersistent: return "non-persistent retrial customers (set_orbit_persistence)";
+        case Feature::OrbitalSearch: return "orbital search at a retrial station (set_orbital_search)";
         case Feature::Balking: return "job balking";
         case Feature::Reneging: return "job reneging";
         case Feature::Breakdown: return "server breakdowns";
@@ -540,6 +568,9 @@ inline Feature feature_of_process(ProcessType p) {
         case ProcessType::REPLAYER: return Feature::Replayer;
         case ProcessType::COX2: return Feature::Cox2;
         case ProcessType::WEIBULL: return Feature::Weibull;
+        case ProcessType::LOGLOGISTIC: return Feature::LogLogistic;
+        case ProcessType::MASSATORIGIN: return Feature::MassAtOrigin;
+        case ProcessType::DEFECTIVE: return Feature::Defective;
         case ProcessType::LOGNORMAL: return Feature::Lognormal;
         case ProcessType::DUNIFORM: return Feature::DiscreteUniform;
         case ProcessType::BERNOULLI: return Feature::Bernoulli;
@@ -559,6 +590,7 @@ inline Feature feature_of_process(ProcessType p) {
         // lowering the epistemic mixture to a rate and answering with it.
         case ProcessType::PRIOR: return Feature::Prior;
         case ProcessType::NHPP: return Feature::NHPP;
+        case ProcessType::NNPP: return Feature::NNPP;
         case ProcessType::MAPT: return Feature::MAPt;
         case ProcessType::PHT: return Feature::PHt;
         case ProcessType::MPH: return Feature::MPH;
@@ -600,6 +632,9 @@ inline Feature feature_of_sched(SchedStrategy s) {
         case SchedStrategy::FSP: return Feature::SchedStrategy_FSP;
         case SchedStrategy::PAS: return Feature::SchedStrategy_PAS;
         case SchedStrategy::OI: return Feature::SchedStrategy_OI;
+        // Round robin (finite quantum): set by the CTMC, SSA and LDES feature sets
+        // (solver_feature_sets.h); every other solver refuses it BY NAME.
+        case SchedStrategy::RR: return Feature::SchedStrategy_RR;
         case SchedStrategy::PS: return Feature::SchedStrategy_PS;
         case SchedStrategy::DPS: return Feature::SchedStrategy_DPS;
         case SchedStrategy::GPS: return Feature::SchedStrategy_GPS;
@@ -813,6 +848,15 @@ FeatureSet used_lang_features(const NetworkStruct<T>& sn) {
                                                                                : Feature::Reneging);
                     if (r < st.orbit_impatience.size() && !st.orbit_impatience[r].disabled)
                         u.set(Feature::Reneging);
+                    // Non-persistent retrial customers and orbital search change
+                    // the retrial dynamics; a solver that only knows the classical
+                    // orbit would answer the persistent model, so each is gated by
+                    // name (MATLAB getUsedLangFeatures).
+                    if (st.orbit_join_of(r) < num_traits<T>::from_int(1) ||
+                        st.orbit_persist_of(r) < num_traits<T>::from_int(1))
+                        u.set(Feature::RetrialNonPersistent);
+                    if (st.orbit_search_of(r) > num_traits<T>::from_int(0))
+                        u.set(Feature::OrbitalSearch);
                     if (r < st.balking.size() &&
                         st.balking[r].strategy != lang::BalkingStrategy::NONE)
                         u.set(Feature::Balking);
@@ -977,6 +1021,14 @@ FeatureSet used_lang_features(const NetworkStruct<T>& sn) {
     // tests: the single-server recursions answered a c-server station as one
     // server of the same rate, and only a structural predicate could say so.
     if (sn.has_multi_server()) u.set(Feature::MultiServer);
+    // Polling extensions: a solver that reads only the polling type would
+    // answer the plain cyclic system, so each one has its own registry name.
+    for (const Station<T>& st : sn.stations) {
+        if (st.sched != SchedStrategy::POLLING) continue;
+        if (!st.polling_table.empty()) u.set(Feature::PollingTable);
+        if (st.polling_order != lang::PollingOrder::CYCLIC) u.set(Feature::PollingOrder);
+        if (st.polling_timer_scope != lang::PollingTimer::NONE) u.set(Feature::PollingTimer);
+    }
     // A station or per-class buffer that can BIND: the one predicate
     // `check_binding_capacity` refuses on (station caps against the class
     // populations, open classes always bind, Cache models exempt), asked here so

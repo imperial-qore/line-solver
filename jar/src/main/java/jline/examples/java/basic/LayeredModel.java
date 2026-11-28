@@ -979,9 +979,10 @@ public class LayeredModel {
      * External references: lqns 6.2.28 (valid) gives Client throughput 0.413391,
      * Server task throughput 0.513391, OE throughput 0.1 with open-wait 1.22917;
      * lqsim (T=5e5, seed 1234) gives 0.4154, 0.52242 and open-wait 1.10546.
-     * SolverLN refuses the combination: the fork-join transform mints its own
-     * Source and collides with the Source the open stream is routed through. The
-     * flat counterpart that IS solved is ForkJoinModel.fj_mixed_openclosed().
+     * SolverLN gives Client throughput 0.411165, Server 0.511165, OE 0.1 (flow
+     * balance exact); an explicit CTMC gives Client 0.41932926, so the ~2% gap is
+     * the layered MVA approximation. The flat counterpart is
+     * ForkJoinModel.fj_mixed_openclosed().
      *
      * @return configured layered network model
      * @throws Exception if model creation fails

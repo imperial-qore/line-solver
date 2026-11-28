@@ -15,6 +15,9 @@ line_ack('JMT', options.verbose);
 line_debug(options, 'JMT analyzer starting: lang=%s, samples=%d, seed=%d', options.lang, options.samples, options.seed);
 
 verboseGuard = self.runAnalyzerChecks(options); %#ok<NASGU> restores the caller verbosity on return
+% jmtRun hands JSIM the remaining budget as -maxtime and marks it tripped when
+% the run reached it; flagTimeout after setAvgResults turns that into the flag.
+timeoutGuard = lineTimeoutArm(options); %#ok<NASGU> disarms options.timeout on return
 
 sn = self.getStruct();
 % The structural rules of the gate, asked again for a caller running with
@@ -24,6 +27,18 @@ structural = jmtMethodRefusal(sn, options.method, options);
 if ~isempty(structural)
     line_error(jmtStructuralRefusalId(sn, structural), mfilename, structural);
 end
+% JMT 1.5.0 and later: refuse what that release simulates wrongly. Every
+% release before 1.5.0 takes the legacy path unchanged (jmt150 false).
+jmtVer = '';
+if ~(isfield(options, 'rest_url') && ~isempty(options.rest_url)) && ~isempty(self.jmtPath)
+    jmtVer = jmtVersion(fullfile(self.jmtPath, 'JMT.jar'));
+end
+jmt150 = jmtIsAtLeast150(jmtVer);
+[v150, v150Id] = jmt150Refusal(sn, options.method, jmtVer);
+if ~isempty(v150)
+    line_error(v150Id, mfilename, v150);
+end
+self.xmlParser.jmt150 = jmt150;
 
 Solver.resetRandomGeneratorSeed(options.seed);
 
@@ -157,7 +172,15 @@ switch options.lang
                 %if options.verbose
                 %    line_printf('\nJMT analysis (seed: %d) completed. Runtime: %f seconds.\n',options.seed,runtime);
                 %end
+                if jmt150 && ~isempty(self.result.Avg.T)
+                    % JMT 1.5.0 counts a job's arrival twice at a station inside a
+                    % finite capacity region, so its Arrival Rate measure is not the
+                    % station's: derive it by flow balance, as the jmva arm does.
+                    ANst = sn_get_arvr_from_tput(sn, self.result.Avg.T(1:sn.nstations,:), getAvgTputHandles(self));
+                    self.result.Avg.A(1:sn.nstations,:) = ANst(1:sn.nstations,:);
+                end
                 self.setAvgResults(self.result.Avg.Q,self.result.Avg.U,self.result.Avg.R,self.result.Avg.T,self.result.Avg.A,self.result.Avg.W,[],[],runtime,options.method,1);
+                self.flagTimeout(options);
 
                 % Set cache hit/miss ratios from JMT Cache Hit Rate metric
                 for ind = 1:sn.nnodes

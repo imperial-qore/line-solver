@@ -58,6 +58,12 @@ public final class Solver_mam_dt {
         Matrix CN = new Matrix(1, K);
         Matrix XN = new Matrix(1, K);
 
+        // Solve on the coarsest lattice every law lies on. No event can fall
+        // between its points, so the sample path is the same, and stretching
+        // every law by a common factor would only make the joint chain periodic
+        // (and reducible).
+        slotLength = coarsestSlot(sn, slotLength);
+
         MatrixCell[] law = new MatrixCell[M];
         for (int ist = 0; ist < M; ist++) {
             law[ist] = stationLaw(sn, ist, 0, slotLength);
@@ -153,22 +159,92 @@ public final class Solver_mam_dt {
         }
     }
 
-    /** Discrete-time law of a station, expressed in slots. */
+    /**
+     * Discrete-time law of a station, expressed in slots.
+     *
+     * <p>The slot length d is the lattice unit and never rescales a law. Det(v)
+     * becomes a deterministic chain of v/d slots; Geometric, DiscreteUniform and
+     * DMAP step in whole time units, so each unit is stretched into 1/d slots
+     * (SnIsDiscreteTime has checked that 1/d is an integer).
+     */
     private static MatrixCell stationLaw(NetworkStruct sn, int ist, int r, double slotLength) {
         Station station = sn.stations.get(ist);
         ProcessType procType = sn.procid.get(station).get(sn.jobclasses.get(r));
-        double meanSlots = 1.0 / (sn.rates.get(ist, r) * slotLength);
+        double meanTime = 1.0 / sn.rates.get(ist, r);
+        int unitSlots = (int) Math.round(1.0 / slotLength);
 
         if (procType == ProcessType.DMAP) {
-            if (slotLength != 1.0) {
-                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("DMAP"), "A DMAP is defined on its own slot, so it cannot be "
-                        + "combined with config.slotlength=" + slotLength + ".");
-            }
             MatrixCell proc = sn.proc.get(station).get(sn.jobclasses.get(r));
-            return new MatrixCell(proc.get(0).copy(), proc.get(1).copy());
+            return dmapStretch(new MatrixCell(proc.get(0).copy(), proc.get(1).copy()), unitSlots);
         }
-        Pair<Matrix, Matrix> dph = Dph_from_dist.dph_from_dist(procType, meanSlots, sn.scv.get(ist, r));
-        return Dph_to_dmap.dph_to_dmap(dph.getLeft(), dph.getRight());
+        if (procType == ProcessType.DET) {
+            Pair<Matrix, Matrix> dph = Dph_from_dist.dph_from_dist(procType, meanTime / slotLength, sn.scv.get(ist, r));
+            return Dph_to_dmap.dph_to_dmap(dph.getLeft(), dph.getRight());
+        }
+        Pair<Matrix, Matrix> dph = Dph_from_dist.dph_from_dist(procType, meanTime, sn.scv.get(ist, r));
+        return dmapStretch(Dph_to_dmap.dph_to_dmap(dph.getLeft(), dph.getRight()), unitSlots);
+    }
+
+    /**
+     * Coarsest lattice g*d holding every law: g is the gcd of the per-law slot
+     * counts, 1/d for the laws stepping in whole time units and v/d for Det(v).
+     */
+    private static double coarsestSlot(NetworkStruct sn, double slotLength) {
+        long g = 0;
+        for (int ist = 0; ist < sn.nstations; ist++) {
+            Station station = sn.stations.get(ist);
+            for (int r = 0; r < sn.nclasses; r++) {
+                ProcessType procType = sn.procid.containsKey(station)
+                        ? sn.procid.get(station).get(sn.jobclasses.get(r)) : null;
+                double rate = sn.rates.get(ist, r);
+                if (procType == null || procType == ProcessType.DISABLED || Double.isNaN(rate) || rate <= 0) {
+                    continue;
+                }
+                long k = procType == ProcessType.DET
+                        ? Math.round(1.0 / (rate * slotLength))
+                        : Math.round(1.0 / slotLength);
+                g = gcd(g, k);
+            }
+        }
+        return g > 1 ? slotLength * g : slotLength;
+    }
+
+    private static long gcd(long a, long b) {
+        while (b != 0) {
+            long t = a % b;
+            a = b;
+            b = t;
+        }
+        return Math.abs(a);
+    }
+
+    /**
+     * Refine a DMAP on unit steps into one on steps of 1/m. Each phase becomes a
+     * chain of m sub-phases: the first m-1 advance with probability one, and the
+     * last carries the original D0/D1 transitions into sub-phase 1 of the target
+     * phase. An interval of k unit steps becomes one of k*m slots, and a renewal
+     * DMAP stays renewal. m = 1 returns D unchanged.
+     */
+    private static MatrixCell dmapStretch(MatrixCell D, int m) {
+        if (m == 1) {
+            return D;
+        }
+        Matrix D0 = D.get(0);
+        Matrix D1 = D.get(1);
+        int n = D0.getNumRows();
+        Matrix E0 = new Matrix(n * m, n * m);
+        Matrix E1 = new Matrix(n * m, n * m);
+        for (int i = 0; i < n; i++) {
+            int base = i * m;
+            for (int s = 0; s < m - 1; s++) {
+                E0.set(base + s, base + s + 1, 1.0);
+            }
+            for (int j = 0; j < n; j++) {
+                E0.set(base + m - 1, j * m, D0.get(i, j));
+                E1.set(base + m - 1, j * m, D1.get(i, j));
+            }
+        }
+        return new MatrixCell(E0, E1);
     }
 
     /** Exact single-station analysis through the Q-MAM discrete-time queues. */

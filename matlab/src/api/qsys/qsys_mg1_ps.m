@@ -58,10 +58,19 @@ function result = qsys_mg1_ps(lambda, svc, svcparam, varargin)
 %   'pdf'     - service density handle, needed to remove the conditioning
 %               when svc is a function handle (default [], filled in
 %               automatically on the phase-type path)
+%   'tagalpha' - initial vector of the TAGGED job's requirement, PH(tagalpha,T)
+%               on the phase-type path only (default [], meaning alpha). The
+%               arrival stream still mixes requirements as PH(alpha,T), which
+%               fixes RHO and V(x); the unconditional outputs then remove the
+%               conditioning against the tagged law instead. A multiclass
+%               Poisson stream at one PS server is exactly this queue with
+%               alpha the rate-weighted mix of the class blocks, and passing
+%               one class's block as tagalpha gives that class's exact law.
 %
 % Output (struct):
-%   rho          - utilization LAMBDA*M1
-%   m1, m2       - first two moments of the service requirement (m2 is NaN
+%   rho          - utilization LAMBDA*M1, M1 the mean of the arrival mix
+%   m1, m2       - first two moments of the tagged job's service requirement
+%                  (the arrival mix's unless tagalpha is given; m2 is NaN
 %                  when only a transform handle is supplied)
 %   lstCond      - handle (s,x) -> E[exp(-s V(x))]
 %   lstExcess    - handle (s,x) -> E[exp(-s (V(x)-x))], bounded at large s
@@ -98,14 +107,14 @@ function result = qsys_mg1_ps(lambda, svc, svcparam, varargin)
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
-opts = struct('x', [], 's', [], 't', [], 'nterms', 41, 'pdf', []);
+opts = struct('x', [], 's', [], 't', [], 'nterms', 41, 'pdf', [], 'tagalpha', []);
 if mod(numel(varargin), 2) ~= 0
     line_error(mfilename, 'optional arguments must be name-value pairs');
 end
 for i = 1:2:numel(varargin)
     name = varargin{i};
     if ~ischar(name) || ~isfield(opts, name)
-        line_error(mfilename, 'unknown option, expected one of x, s, t, nterms, pdf');
+        line_error(mfilename, 'unknown option, expected one of x, s, t, nterms, pdf, tagalpha');
     end
     opts.(name) = varargin{i+1};
 end
@@ -147,9 +156,32 @@ if isPH
         db(k+1) = -trace(TM) / k;
         Mk = TM + db(k+1) * eye(n);
     end
+    % the arrival mix fixes the load and the denominator; a tagged job of a
+    % different requirement law only changes what the conditioning is removed
+    % against
+    m1mix = m1;
+    bhatTag = bhat;
+    if ~isempty(opts.tagalpha)
+        talpha = opts.tagalpha(:)';
+        if numel(talpha) ~= n
+            line_error(mfilename, 'tagalpha must have %d entries to match T', n);
+        end
+        if abs(sum(talpha) - 1) > 1e-8 || any(talpha < -1e-12)
+            line_error(mfilename, 'tagalpha must be a probability vector');
+        end
+        m1 = talpha * ((-T) \ ones(n, 1));
+        m2 = 2 * talpha * ((-T) \ ((-T) \ ones(n, 1)));
+        bhatTag = @(tau) talpha * ((tau * eye(n) - T) \ exitrate);
+        bpdf = @(y) talpha * expm(T * y) * exitrate;
+    end
 else
+    if ~isempty(opts.tagalpha)
+        line_error(mfilename, 'tagalpha needs phase-type service');
+    end
     bhat = svc;
+    bhatTag = svc;
     m1 = svcparam;
+    m1mix = m1;
     if ~isscalar(m1) || ~isfinite(m1) || m1 <= 0
         line_error(mfilename, 'the mean service time must be a finite positive scalar');
     end
@@ -159,7 +191,7 @@ else
     nb = [];
 end
 
-rho = lambda * m1;
+rho = lambda * m1mix;
 if rho >= 1
     line_error('LINE:numerical:Instability', mfilename, sprintf('system is unstable: utilization %.6f >= 1', rho));
 end
@@ -167,7 +199,7 @@ end
 rootfun = @(s) local_root(s, lambda, bhat, rho);
 if isPH
     denom = @(s, x) local_denom_ph(s, x, lambda, rho, db, nb);
-    ymax = max(40 * m1, 40 / min(-real(eig(T))));
+    ymax = max(40 * max(m1, m1mix), 40 / min(-real(eig(T))));
 else
     shift = 0.25 * (1 - rho) / m1;
     denom = @(s, x) local_denom_gen(s, x, lambda, rho, bhat, rootfun, shift, nterms);
@@ -196,7 +228,7 @@ result.lstExcess = lstExcess;
 result.lstUncond = lstUncond;
 result.dominantRoot = rootfun;
 result.meanUncond = m1 / (1 - rho);
-result.atomUncond = (1 - rho) * bhat(lambda);
+result.atomUncond = (1 - rho) * bhatTag(lambda);
 
 x = opts.x(:)';
 s = opts.s(:)';
@@ -368,18 +400,14 @@ end
 
 function g = local_ilt(fun, t, nterms)
 % Abate-Whitt Euler inversion, symmetrized so that complex-valued time
-% functions are handled as well as real-valued ones
-ne = floor((nterms - 1) / 2);
-eta = [0.5, ones(1, ne), zeros(1, ne - 1), 2^(-ne)];
-for k = 1:ne-1
-    eta(2 * ne - k + 1) = eta(2 * ne - k + 2) + ...
-        exp(gammaln(ne + 1) - ne * log(2) - gammaln(k + 1) - gammaln(ne - k + 1));
-end
-k = 0:2 * ne;
-beta = ne * log(10) / 3 + 1i * pi * k;
-eta = 10^(ne / 3) * (1 - mod(k, 2) * 2) .* eta;
+% functions are handled as well as real-valued ones. The nodes and weights are
+% the shared api/lti Euler ones; only the symmetrized sum
+% (F(beta) + F(conj(beta)))/2, in place of real(F(beta)), is specific here.
+n = 2 * floor((nterms - 1) / 2) + 1;
+beta = euler_get_alpha(n);
+eta = euler_get_omega(n);
 g = 0;
-for j = 1:numel(k)
+for j = 1:n
     bj = beta(j) / t;
     g = g + 0.5 * eta(j) * (fun(bj) + fun(conj(bj)));
 end

@@ -35,6 +35,10 @@ import static jline.io.InputOutput.line_error;
  * memoized over (item subset, capacity vector). The recursion bottoms out at the
  * empty item set and at any capacity able to hold every remaining item, where
  * the items are permanently cached: hit probability one, no miss and no fetch.
+ * When that happens at the top level (sum(m) == n) the hit is split across the
+ * lists by the exact product form of {@link #saturatedPhit}; until 2026-11-14
+ * it was left unattributed and phit came back all zeros. sum(m) > n admits no
+ * placement in this model and is refused.
  *
  * <p>Cost is O(2^n n^2 h r prod_j (1+m_j)) in time and memory, so this is a
  * small-case ORACLE; use {@link Retrieval_fpi} beyond that.
@@ -80,6 +84,15 @@ public final class Retrieval_mva {
         }
         if (n > 30) {
             line_error("retrieval_mva", "too many items for a bitmask subset enumeration: " + n);
+        }
+        long msum = 0;
+        for (int j = 0; j < h; j++) {
+            msum += m[j];
+        }
+        if (msum > n) {
+            line_error("retrieval_mva", "the lists hold " + msum + " slots but there are only " + n
+                    + " items. Every list is full in this model, so it admits no placement"
+                    + " (retrieval_nc returns 0).");
         }
         return new Solver(m, lambda, eta, gamma).run();
     }
@@ -142,6 +155,15 @@ public final class Retrieval_mva {
                 for (int j = 0; j < h; j++) {
                     out.phit.set(j, i, pij[((full * ncap + ci) * n + i) * h + j]);
                 }
+            }
+            long msum = 0;
+            for (int j = 0; j < h; j++) {
+                msum += m[j];
+            }
+            if (msum == n) {
+                out.phit = saturatedPhit(m, gamma);
+            }
+            for (int i = 0; i < n; i++) {
                 for (int s = 0; s <= r; s++) {
                     out.pdh.set(s, i, phi[((full * ncap + ci) * n + i) * (r + 1) + s]);
                 }
@@ -192,7 +214,9 @@ public final class Retrieval_mva {
             }
             if (csum >= active.size()) {
                 // The cache holds every active item, so all of them are cached
-                // permanently: no miss, no fetch, hit probability one.
+                // permanently: no miss, no fetch, hit probability one. The
+                // recursion reads only pihit and phi here, never pij; the top
+                // level splits the hit across the lists in saturatedPhit.
                 for (int idx = 0; idx < active.size(); idx++) {
                     int i = active.get(idx).intValue();
                     pihit[(mask * ncap + ci) * n + i] = 1.0;
@@ -305,5 +329,89 @@ public final class Retrieval_mva {
 
             done[mask * ncap + ci] = true;
         }
+    }
+
+    /**
+     * Hit ratios pi_ij when the lists hold exactly every item (sum(m) == n).
+     *
+     * <p>No item is ever outside the cache, so the retrieval system is idle and
+     * the state is a placement of the n items with exactly m_j of them in list
+     * j. Its stationary law is the product form prod_i gamma(i, j_i), which is
+     * what retrieval_nc reduces to at sum(m) == n (every eta branch vanishes).
+     * With E(S, c) = sum_j c_j gamma(k, j) E(S minus k, c - 1_j) the gamma-only
+     * constant over the items S,
+     * pi_ij = m_j gamma(i, j) E(items minus i, m - 1_j) / E(items, m),
+     * exactly as {@link Retrieval_metrics}, and sum_j pi_ij = 1 by expanding
+     * E(items, m) on item i.
+     */
+    static Matrix saturatedPhit(int[] m, Matrix gamma) {
+        int n = gamma.getNumRows();
+        int h = m.length;
+        int[] all = new int[n];
+        for (int i = 0; i < n; i++) {
+            all[i] = i;
+        }
+        double E = saturatedConst(all, m, gamma);
+        Matrix phit = new Matrix(h, n);
+        int[] others = new int[n - 1];
+        for (int i = 0; i < n; i++) {
+            int o = 0;
+            for (int k = 0; k < n; k++) {
+                if (k != i) {
+                    others[o++] = k;
+                }
+            }
+            for (int j = 0; j < h; j++) {
+                if (m[j] > 0) {
+                    int[] mp = m.clone();
+                    mp[j] -= 1;
+                    phit.set(j, i, m[j] * gamma.get(i, j) * saturatedConst(others, mp, gamma) / E);
+                }
+            }
+        }
+        return phit;
+    }
+
+    /** E(items, c) for sum(c) == items.length, memoized over (prefix length, c). */
+    private static double saturatedConst(int[] items, int[] c, Matrix gamma) {
+        int h = c.length;
+        int[] radix = new int[h];
+        int ncap = 1;
+        for (int j = 0; j < h; j++) {
+            radix[j] = c[j] + 1;
+            ncap *= radix[j];
+        }
+        double[] memo = new double[(items.length + 1) * ncap];
+        boolean[] known = new boolean[memo.length];
+        return saturatedRec(items, items.length, c.clone(), gamma, radix, ncap, memo, known);
+    }
+
+    private static double saturatedRec(int[] items, int k, int[] c, Matrix gamma, int[] radix,
+                                       int ncap, double[] memo, boolean[] known) {
+        if (k == 0) {
+            return 1.0;
+        }
+        int idx = 0;
+        int mul = 1;
+        for (int j = 0; j < c.length; j++) {
+            idx += c[j] * mul;
+            mul *= radix[j];
+        }
+        int key = k * ncap + idx;
+        if (known[key]) {
+            return memo[key];
+        }
+        int it = items[k - 1];
+        double acc = 0.0;
+        for (int j = 0; j < c.length; j++) {
+            if (c[j] > 0) {
+                c[j] -= 1;
+                acc += (c[j] + 1) * gamma.get(it, j) * saturatedRec(items, k - 1, c, gamma, radix, ncap, memo, known);
+                c[j] += 1;
+            }
+        }
+        memo[key] = acc;
+        known[key] = true;
+        return acc;
     }
 }

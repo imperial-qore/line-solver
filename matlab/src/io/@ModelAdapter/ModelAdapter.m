@@ -27,7 +27,7 @@ classdef ModelAdapter < Copyable
         [nonfjmodel, fjclassmap, fjforkmap, fanout, prov] = mmt(model, forkLambda);
         ok = refreshServicesFromBase(nonfjmodel, prov);
         [nonfjmodel, fjclassmap, fjforkmap, fj_auxiliary_delays] = ht(model);
-        [fjmodel, fjsn, fjclassmap, fjforkmap, fjjoinmap, fjbranchmap, fjtagmap] = fjtag(model);
+        [fjmodel, fjsn, fjclassmap, fjforkmap, fjjoinmap, fjbranchmap, fjtagmap] = fjtag(model, tagPool);
     end
 
     % The converters live on the path in matlab/src/io, not in this class folder, so a bare

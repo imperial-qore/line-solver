@@ -11,67 +11,48 @@
  * The MAP/MAP/1 FCFS queue: mean number in system, waiting time, sojourn time,
  * utilization and the queue-length distribution.
  *
- * ALGORITHM, AND HOW IT DIFFERS FROM THE MATLAB REFERENCE.
- * matlab/src/api/qsys/qsys_mapmap1.m obtains these quantities by calling
- * BUTools' MMAPPH1FCFS, which is not transcribed here; this port computes the
- * SAME quantities from the port's own
- * quasi-birth-death machinery (line/api/mam/qbd_mapmap1.h), which solves the
- * level-independent QBD whose level is the number in system and whose phase is
- * the pair (arrival phase, service phase). The algorithm is therefore
- * different, the quantity is the same.
+ * ALGORITHM. matlab/src/api/qsys/qsys_mapmap1.m calls BUTools' MAPMAP1, which
+ * solves the level-independent QBD whose level is the number in system and
+ * whose phase is the pair (arrival phase, service phase), with the service
+ * phase frozen while the server is idle. This port solves the same QBD with
+ * its own machinery (line/api/mam/qbd_mapmap1.h) and takes the queue-length
+ * moments in closed form from pi_0 and R (qbd_qlen_moment). The sojourn-time
+ * moments come from BUTools' matrix-exponential law of the age at departure,
+ *     U = L + R B,  Rh = (-U)^-1 F,  T = I_na (x) D0 + Rh B,
+ *     eta = pi_0 F (I - Rh)^-1 / (pi_0 F (I - Rh)^-1 e),
+ *     E[W^k] = k! eta (-T)^-k e.
  *
- * THE SERVICE MAP IS COLLAPSED TO A PHASE-TYPE LAW, as the reference does.
- * Before calling BUTools, qsys_mapmap1.m replaces the service MAP (D0,D1) by
- *     sigma = theta D1 / (theta D1 e),   S = D0,   theta (D0+D1) = 0,
- * i.e. by the stationary marginal of a service time (its mapToPh). That
- * embedded PH keeps the service-time MARGINAL exactly but DISCARDS the serial
- * correlation between consecutive service times, so the reference solves a
- * MAP/PH/1 queue in place of the MAP/MAP/1 queue it names. This port
- * follows the reference: the service MAP is collapsed the same way and the
- * resulting MAP/PH/1 queue is solved as a QBD, so the two agree also on a
- * correlated service MAP (case 3 below). A caller who wants the genuine
- * MAP/MAP/1 answer, with the service correlation honoured, has it in
- * line::mam::qbd_mapmap1 (line/api/mam/qbd_mapmap1.h).
+ * THE SERVICE MAP IS USED AS A MAP. Until 2026-11 every codebase replaced the
+ * service MAP (D0,D1) by its stationary marginal PH, sigma = theta D1 /
+ * (theta D1 e), S = D0 (the old mapToPh), and solved MAP/PH/1 through
+ * MMAPPH1FCFS. That keeps the service-time marginal but discards the serial
+ * correlation between consecutive service times, so the function named
+ * MAP/MAP/1 answered a different queue: on the correlated case below it gave
+ * 2.0305355320573 against the true 2.5475575. A renewal service (any PH, as
+ * used by qsys_mapph1, qsys_phph1 and qsys_mapg1) is unaffected, since its
+ * MAP and its marginal PH are the same process.
  *
- * The higher moments the reference obtains from MMAPPH1FCFS are returned too:
- * queueLengthMoments (numQLMoms raw moments of the number in system, from
- * pi_0 and R in closed form, qbd_qlen_moment) and sojournTimeMoments
- * (numSTMoms raw moments, from the phase-type sojourn-time law of
- * mmapph1fcfs_stdistr_ph, the same age-process construction BUTools uses).
- *
- * MEASURED AGREEMENT (MATLAB R2025a, T = double). Metric order is
- * meanQueueLength / meanWaitingTime / meanSojournTime / utilization. Arrival
- * MAPs used below:
+ * MEASURED AGREEMENT (T = double). Metric order is meanQueueLength /
+ * meanWaitingTime / meanSojournTime / utilization. Arrival MAPs used below:
  *   P(2) = Poisson, D0 = [-2], D1 = [2]
  *   C    = correlated MMPP2, D0 = [-2.5 0.2; 0.1 -0.7], D1 = diag(2.3, 0.6),
  *          lambda = 7/6
  *
- * 1. M/M/1 collapse, qsys_mapmap1(P(2), service D0 = [-3], D1 = [3]). MATLAB
- *    1.999999999999999 / 0.6666666666666656 / 0.9999999999999989 /
- *    0.6666666666666666; port 2 / 0.666666666666668 / 1 / 0.666666666666667,
- *    the textbook values. Relative differences 5e-16, 1.8e-15, 1.1e-15.
+ * 1. M/M/1, qsys_mapmap1(P(2), service D0 = [-3], D1 = [3]): 2 / 2/3 / 1 / 2/3,
+ *    the textbook values.
  *
- * 2. Renewal service, where the reference's PH reduction is exact. Arrival C,
- *    service the Erlang-2 renewal MAP D0 = [-6 6; 0 -6], D1 = [0 0; 6 0].
- *    MATLAB 0.8364637529649164 / 0.3836355977794533 / 0.7169689311127866 /
- *    0.3888888888888888; port 0.836463752964917 / 0.383635597779453 /
- *    0.716968931112786 / 0.388888888888889. Relative differences below 1e-15
- *    on every metric: with a renewal service the two model the same system and
- *    the port reproduces the reference to machine precision.
+ * 2. Renewal service. Arrival C, service the Erlang-2 renewal MAP
+ *    D0 = [-6 6; 0 -6], D1 = [0 0; 6 0]: 0.836463752964917 /
+ *    0.383635597779453 / 0.716968931112786 / 0.388888888888889, unchanged
+ *    from the MAP/PH/1 route.
  *
- * 3. Correlated service, where the reference's PH reduction is NOT exact.
- *    Arrival C, service MAP D0 = [-5 0.4; 0.2 -1.4], D1 = diag(4.6, 1.2)
- *    (lambda_s = 7/3, so rho = 1/2). MATLAB qsys_mapmap1 reports
- *    2.0305355320573 / 1.311887598906254 / 1.740459027477683 / 0.5. With the
- *    service collapsed to its PH marginal as the reference does, the port
- *    returns the same MAP/PH/1 answer. The genuine MAP/MAP/1 value, which
- *    LINE's own MATLAB qbd_mapmap1 gives as QN = 2.547554867631855, RN =
- *    2.183618457970162, is 20% away: that gap is the service correlation the
- *    reference's PH reduction throws away, and it is available through
- *    line::mam::qbd_mapmap1.
+ * 3. Correlated service. Arrival C, service MAP D0 = [-5 0.4; 0.2 -1.4],
+ *    D1 = diag(4.6, 1.2) (lambda_s = 7/3, rho = 1/2). meanQueueLength
+ *    2.5475575348, meanSojournTime 2.1836207441 (= QN / lambda by Little),
+ *    the values of BUTools MAPMAP1 and of a truncated CTMC of the queue
+ *    (3000 levels, 2.5475575).
  * meanWaitingTime is meanSojournTime minus the mean service time 1/lambda_s,
- * and utilization is lambda_a/lambda_s, both matching the reference's own
- * definitions.
+ * and utilization is lambda_a/lambda_s.
  *
  * ARITHMETIC. The function is gated on num_traits<T>::has_transcendental
  * because qbd_mapmap1 reaches R by cyclic reduction, a fixed-point iteration
@@ -116,30 +97,6 @@ struct MapMap1Result {
 
 namespace detail {
 
-/**
- * The reference's mapToPh: the stationary marginal of a service time of the
- * MAP (D0, D1) as the PH (sigma, S) with sigma = theta D1 / (theta D1 e) and
- * S = D0; uniform sigma when the MAP never fires.
- */
-template <class T>
-void mapmap1_map_to_ph(const mam::Map<T>& service, std::vector<T>& sigma, Matrix<T>& S) {
-    const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
-    const std::size_t m = service.D0.rows();
-    Matrix<T> Q(m, m, zero);
-    for (std::size_t i = 0; i < m; ++i)
-        for (std::size_t j = 0; j < m; ++j) Q(i, j) = service.D0(i, j) + service.D1(i, j);
-    const std::vector<T> theta = mc::ctmc_solve(Q);
-    sigma = vecmul(theta, service.D1);
-    T total = zero;
-    for (std::size_t j = 0; j < m; ++j) total += sigma[j];
-    if (total > zero) {
-        for (std::size_t j = 0; j < m; ++j) sigma[j] = sigma[j] / total;
-    } else {
-        sigma.assign(m, T(one / num_traits<T>::from_int(static_cast<long>(m))));
-    }
-    S = service.D0;
-}
-
 /** Raw moments k! alpha (-A)^-k e, k = 1..n, of the PH (alpha, A). */
 template <class T>
 std::vector<T> mapmap1_ph_moments(const std::vector<T>& alpha, const Matrix<T>& A, std::size_t n) {
@@ -163,11 +120,9 @@ std::vector<T> mapmap1_ph_moments(const std::vector<T>& alpha, const Matrix<T>& 
 }  // namespace detail
 
 /**
- * MAP/MAP/1 as the reference solves it: the service MAP collapsed to its PH
- * marginal (mapToPh), then the MAP/PH/1 queue by the exact QBD solution.
+ * MAP/MAP/1 FCFS queue with the service MAP honoured, correlation included.
  * @param arrival    arrival MAP (C0, C1)
- * @param service    service MAP (D0, D1); its correlation is discarded, as in
- *                   the reference (see the file comment)
+ * @param service    service MAP (D0, D1)
  * @param dist_size  how many entries of queueLengthDist to materialize
  *                   (the reference's numQLProbs)
  * @param numQLMoms  how many raw queue-length moments to return
@@ -180,31 +135,14 @@ MapMap1Result<T> qsys_mapmap1(const mam::Map<T>& arrival, const mam::Map<T>& ser
     static_assert(num_traits<T>::has_transcendental,
                   "qsys_mapmap1 requires transcendental arithmetic");
     if (dist_size == 0) throw InputError("qsys_mapmap1: dist_size must be positive");
-    const T zero = num_traits<T>::from_int(0);
+    const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
 
-    // mapToPh, then the PH as its renewal MAP {S, (-S e) sigma}
-    std::vector<T> sigma;
-    Matrix<T> S;
-    detail::mapmap1_map_to_ph(service, sigma, S);
-    const std::size_t m = S.rows();
-    mam::Map<T> service_ph;
-    service_ph.D0 = S;
-    service_ph.D1 = Matrix<T>(m, m, zero);
-    for (std::size_t i = 0; i < m; ++i) {
-        T exit = zero;
-        for (std::size_t j = 0; j < m; ++j) exit -= S(i, j);
-        for (std::size_t j = 0; j < m; ++j) service_ph.D1(i, j) = exit * sigma[j];
-    }
-
-    const mam::QbdMapMap1Result<T> q = mam::qbd_mapmap1(arrival, service_ph, T(zero), dist_size);
+    const mam::QbdMapMap1Result<T> q = mam::qbd_mapmap1(arrival, service, T(zero), dist_size);
 
     // utilization from the arrival and service rates, rho = lambda / mu
     const T lambda_a = mam::map_lambda(arrival);
     const T mu = mam::map_lambda(service);
-
-    // mean service time from the PH, sigma (-S)^-1 e
-    const std::vector<T> svcMoms = detail::mapmap1_ph_moments(sigma, S, 1);
-    const T mean_service = svcMoms[0];
+    const T mean_service = one / mu;
 
     MapMap1Result<T> r;
     r.queueLengthMoments.clear();
@@ -212,15 +150,27 @@ MapMap1Result<T> qsys_mapmap1(const mam::Map<T>& arrival, const mam::Map<T>& ser
         r.queueLengthMoments.push_back(mam::qbd_qlen_moment(q.pi0, q.R, static_cast<unsigned>(k)));
     r.sojournTimeMoments.clear();
     if (numSTMoms > 0) {
-        mam::Mmap<T> mm;
-        mm.D0 = arrival.D0;
-        mm.D1 = arrival.D1;
-        mm.Dc.assign(1, arrival.D1);
-        std::vector<mam::PhService<T>> svc(1);
-        svc[0].sigma = sigma;
-        svc[0].S = S;
-        const std::vector<mam::StDistrPh<T>> st = mam::mmapph1fcfs_stdistr_ph(mm, svc);
-        r.sojournTimeMoments = detail::mapmap1_ph_moments(st[0].alpha, st[0].A, numSTMoms);
+        // BUTools MAPMAP1: matrix-exponential law (eta, Tst) of the sojourn time
+        const std::size_t N = q.R.rows();
+        const std::size_t na = arrival.order();
+        Matrix<T> negU(N, N);
+        for (std::size_t i = 0; i < N; ++i)
+            for (std::size_t j = 0; j < N; ++j) negU(i, j) = -q.U(i, j);
+        const Matrix<T> Rh = matmul(inverse(negU), q.F);
+        const Matrix<T> RhB = matmul(Rh, q.B);
+        const Matrix<T> K = mam::kron(eye<T>(na), service.D0);
+        Matrix<T> Tst(N, N);
+        Matrix<T> ImRh(N, N);
+        for (std::size_t i = 0; i < N; ++i)
+            for (std::size_t j = 0; j < N; ++j) {
+                Tst(i, j) = K(i, j) + RhB(i, j);
+                ImRh(i, j) = (i == j ? one : zero) - Rh(i, j);
+            }
+        std::vector<T> eta = vecmul(vecmul(q.pi0, q.F), inverse(ImRh));
+        T etaSum = zero;
+        for (std::size_t j = 0; j < N; ++j) etaSum += eta[j];
+        for (std::size_t j = 0; j < N; ++j) eta[j] = eta[j] / etaSum;
+        r.sojournTimeMoments = detail::mapmap1_ph_moments(eta, Tst, numSTMoms);
     }
 
     // meanQL = ncMoms(1), meanST = stMoms(1), each 0 when not requested

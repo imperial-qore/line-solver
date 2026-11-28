@@ -1,6 +1,11 @@
 function varargout = delegate(self, method, nretout, varargin)
 this_model = self.model;
 lastError = [];
+% One wall-clock budget for every candidate tried below: each candidate arms
+% options.timeout inside this frame, so it draws on what is left instead of
+% restarting the clock, and a candidate that runs out ends the call
+% (candidateFailed rethrows LINE:numerical:Timeout). See lineTimeoutArm.
+timeoutGuard = lineTimeoutArm(self.options); %#ok<NASGU> disarms on return
 
 switch class(this_model)
     case 'Network'
@@ -16,7 +21,7 @@ switch class(this_model)
             LineConsole.substep('chose %s (supports this model: %d)', ...
                 class(chosenSolver), chosenSolver.supports(self.model));
             line_debug('AUTO solver analysis: chosen=%s, supports_model=%d', class(chosenSolver), chosenSolver.supports(self.model));
-            if chosenSolver.supports(self.model)
+            if chosenSolver.supports(self.model) || (isa(chosenSolver, 'SolverMAM') && self.ispnPreferred())
                 proposedSolvers = {chosenSolver, self.candidates{:}}; %#ok<CCAT>
             else
                 proposedSolvers = self.candidates;

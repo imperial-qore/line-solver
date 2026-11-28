@@ -153,13 +153,11 @@ public class PollingDecrementingTest {
     /**
      * Validates the LDES decrementing discipline against the exact analysis.
      * <p>
-     * LINE's LDES polling server uses a parking (non-roving) convention: it does not
-     * incur a switchover when it would have to cycle back to a lone non-empty queue,
-     * whereas Takagi's closed forms assume a continuously roving server. This produces
-     * a small, discipline-independent negative offset in the LDES mean waits (the LDES
-     * exhaustive value shows the same offset against Takagi eq. 14). The offset cancels
-     * in the decrementing-to-exhaustive ratio, which isolates the discipline logic; that
-     * ratio must match the analytic ratio, and the raw ordering must hold.
+     * LINE's LDES polling server roves one buffer at a time, paying each leg's
+     * switchover, as Takagi's closed forms assume, so the raw waits agree with them
+     * within simulation error. The test still compares the decrementing-to-exhaustive
+     * ratio, which isolates the discipline logic from the common simulation noise;
+     * that ratio must match the analytic ratio, and the raw ordering must hold.
      */
     @Test
     public void testLdesDecrementingDiscipline() {

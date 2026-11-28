@@ -115,7 +115,7 @@ leftr_part1 = zeros(m,m);
 leftr_part2 = zeros(m,m);
 if degb >= 2 && dega >= 2
     Rpower = R;
-    leftr_part1 = A(3);
+    leftr_part1 = A(2*m+1:3*m,:); % third block A_2 (was A(3), a scalar)
     for i = 1:dega-2
         leftr_part1 = leftr_part1 + Rpower*A((i+2)*m+1:(i+3)*m,:);
         leftr_part2 = leftr_part2 + i*Rpower*A((i+2)*m+1:(i+3)*m,:);

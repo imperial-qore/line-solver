@@ -1,0 +1,18 @@
+network Model
+node Client delay
+node Cache cache 1000 50 LRU
+node CacheDelay delay
+class ClientClass closed 1 Client
+class HitClass closed 0 Client
+class MissClass closed 0 Client
+service Client ClientClass immediate now
+service CacheDelay HitClass exp 5
+service CacheDelay MissClass exp 1
+cache_read_zipf Cache ClientClass 1.4 1000
+cache_hit Cache ClientClass HitClass
+cache_miss Cache ClientClass MissClass
+route ClientClass ClientClass Client Cache 1
+route HitClass HitClass Cache CacheDelay 1
+route MissClass MissClass Cache CacheDelay 1
+route HitClass ClientClass CacheDelay Client 1
+route MissClass ClientClass CacheDelay Client 1

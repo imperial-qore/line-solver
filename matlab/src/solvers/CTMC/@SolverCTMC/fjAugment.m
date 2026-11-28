@@ -19,7 +19,7 @@ isFJ = any(sn.nodetype == NodeType.Fork) || any(sn.nodetype == NodeType.Join);
 if ~isFJ
     return
 end
-[~, fjsn] = ModelAdapter.fjtag(self.model);
+[~, fjsn] = ModelAdapter.fjtag(self.model, SolverCTMC.fjTagPool(options));
 sn = fjsn;
 options.config.state_space_gen = 'reachable';
 end

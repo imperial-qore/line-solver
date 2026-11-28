@@ -70,9 +70,11 @@ def nc_lld_from_nservers(sn, nservers, lattice_max=None):
     """Exact ``mu(n)=min(n,c)`` lattice for a closed model's multiserver stations.
 
     Returns ``None`` when the conversion does not apply -- no finite multiserver
-    station, an open or mixed model, an lldscaling already installed, or a
-    per-chain population lattice above ``lattice_max`` -- in which case the
-    caller keeps Seidmann's approximation.
+    station, an open or mixed model with a ``lattice_max`` given, an lldscaling
+    already installed, or a per-chain population lattice above ``lattice_max``
+    -- in which case the caller keeps Seidmann's approximation. Without a
+    ``lattice_max`` (the 'exact' arm) an open or mixed model gets a row of width
+    max(closed population, largest finite c), as in nc_lld_from_nservers.m.
     """
     existing = getattr(sn, 'lldscaling', None)
     if existing is not None and getattr(existing, 'size', 0) > 0:
@@ -82,7 +84,16 @@ def nc_lld_from_nservers(sn, nservers, lattice_max=None):
 
     njobs = sn.njobs.flatten() if sn.njobs is not None else np.zeros(sn.nclasses)
     if any(np.isinf(njobs)):
-        return None
+        if lattice_max is not None:
+            return None
+        cfin = [int(s) for s in nservers if np.isfinite(s)]
+        width = int(max([1, int(np.sum(njobs[np.isfinite(njobs)]))] + cfin))
+        lldscaling = np.ones((sn.nstations, width))
+        for i in range(sn.nstations):
+            if nservers[i] > 1 and np.isfinite(nservers[i]):
+                for j in range(width):
+                    lldscaling[i, j] = min(j + 1, nservers[i])
+        return lldscaling
     Nt = int(np.sum(njobs[np.isfinite(njobs)]))
     if Nt < 1:
         return None

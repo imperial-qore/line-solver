@@ -35,11 +35,6 @@ public final class Qsys_phph1 {
         Map<Integer, Matrix> sMap = new HashMap<Integer, Matrix>();
         sMap.put(0, S);
 
-        Map<String, Map<Integer, Matrix>> result = MMAPPH1FCFS.MMAPPH1FCFS(
-                D, sigmaMap, sMap,
-                numQLMoms, numQLProbs, numSTMoms,
-                null, false, false, null, null);
-
         Matrix negTinv = T.scale(-1.0).inv();
         Matrix ones = Matrix.ones(T.getNumRows(), 1);
         double meanInterarrival = alpha.mult(negTinv).mult(ones).get(0, 0);
@@ -50,6 +45,23 @@ public final class Qsys_phph1 {
         double meanService = beta.mult(negSinv).mult(onesS).get(0, 0);
         double mu = 1.0 / meanService;
         double rho = lambda / mu;
+
+        if (rho >= 1.0) { // saturated: no steady state, the mean queue length and times are unbounded
+            return new QsysMapPhResult(
+                    Double.POSITIVE_INFINITY,
+                    Double.POSITIVE_INFINITY,
+                    Double.POSITIVE_INFINITY,
+                    rho,
+                    null,
+                    null,
+                    null,
+                    "native:unstable");
+        }
+
+        Map<String, Map<Integer, Matrix>> result = MMAPPH1FCFS.MMAPPH1FCFS(
+                D, sigmaMap, sMap,
+                numQLMoms, numQLProbs, numSTMoms,
+                null, false, false, null, null);
 
         Matrix ncMoms = null;
         if (result.get("ncMoms") != null) {

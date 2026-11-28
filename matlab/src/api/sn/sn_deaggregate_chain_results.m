@@ -108,7 +108,14 @@ for c=1:sn.nchains
                 Q(i,k) = 0;
             end
         end
-        C(k) = sn.njobs(k) / X(k);
+        if isinf(sn.njobs(k))
+            % an open class has no population to divide: Little's law over the
+            % whole network, jobs of class k in the system over their throughput
+            % (njobs/X returned Inf, which the guard below then zeroed)
+            C(k) = sum(Q(:,k)) / X(k);
+        else
+            C(k) = sn.njobs(k) / X(k);
+        end
     end
 end
 

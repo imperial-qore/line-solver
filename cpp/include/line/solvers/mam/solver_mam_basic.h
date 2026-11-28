@@ -90,6 +90,7 @@
 #include "line/api/qsys/qsys_mapmc.h"
 #include "line/api/qsys/qsys_mapphc.h"
 #include "line/api/qsys/qsys_mmapgk1.h"
+#include "line/api/qsys/qsys_mmapgk1_lcfspr.h"
 #include "line/api/qsys/qsys_mmapmap1.h"
 #include "line/api/qsys/qsys_mmapg1k.h"
 #include "line/api/qsys/qsys_mmck.h"
@@ -99,6 +100,7 @@
 #include "line/solvers/mam/mam_types.h"
 #include "line/solvers/mva/sn_chain.h"
 #include "line/util/error.h"
+#include "line/util/line_timeout.h"
 #include "line/util/matrix.h"
 
 namespace line {
@@ -174,6 +176,7 @@ bool mam_gk1_applicable(const qn::NetworkStruct<T>& L, std::size_t i0, std::size
         if (t == lang::ProcessType::DET || t == lang::ProcessType::UNIFORM ||
             t == lang::ProcessType::GAMMA || t == lang::ProcessType::PARETO ||
             t == lang::ProcessType::WEIBULL || t == lang::ProcessType::LOGNORMAL ||
+            t == lang::ProcessType::LOGLOGISTIC || t == lang::ProcessType::MASSATORIGIN ||
             t == lang::ProcessType::ME) {
             return true;
         }
@@ -279,6 +282,7 @@ void warn_carried(const qn::NetworkStruct<T>& L, std::size_t i0, const std::vect
                     (pt == ProcessType::DET || pt == ProcessType::UNIFORM ||
                      pt == ProcessType::GAMMA || pt == ProcessType::PARETO ||
                      pt == ProcessType::WEIBULL || pt == ProcessType::LOGNORMAL ||
+                     pt == ProcessType::LOGLOGISTIC || pt == ProcessType::MASSATORIGIN ||
                      pt == ProcessType::ME);
         anyFitted = anyFitted || fitted[r];
     }
@@ -688,47 +692,21 @@ void mam_setup_closed(const qn::NetworkStruct<T>& L, std::size_t ist,
 }
 
 /**
- * One FCFS / HOL / FCFSPRPRIO station of the decomposition, the inner body of
- * the reference's `case {SchedStrategy.FCFS, HOL, FCFSPRPRIO}` branch.
- *
- * The arrival stream reaching the station is assembled here, chain by chain, in
- * the reference's order: mark the chain stream by the per-class visit shares,
- * retarget the per-class mean inter-arrival times, then superpose across
- * chains. Chain 1 is COLLAPSED to a single mark on the way in -- the reference
- * writes `{aggr{1} aggr{2} aggr{2}}` after superposing with a zero-rate
- * exponential -- so the number of marks reaching the queue solver is
- * 1 + sum_{c>=2} |chain c|, not K. That equals K exactly when chain 1 holds one
- * class; when it does not, MATLAB itself fails (the utilization line divides a
- * 1 x R vector by a 1 x K one, and the queue solve requests K outputs from an
- * R-class analyzer), so the mismatch is refused BY NAME here rather than
- * answered with a silently different model.
+ * The marked arrival stream at station i0 (0-based) of the source decomposition:
+ * every chain's system arrivals thinned to the classes visiting i0, scaled to
+ * their visit rates, superposed, and permuted into class order. `rates[c][r]`
+ * returns the visit rate of class r of chain c at the station. Shared by the
+ * FCFS and LCFS-PR stations, which read the same stream.
  */
 template <class T>
-void solve_fcfs_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, std::size_t ist,
-                        const std::vector<T>& lambda, const Matrix<T>& V, const Matrix<T>& S,
-                        const std::vector<std::vector<bool>>& Sknown,
-                        const std::vector<std::vector<Map<T>>>& PH,
-                        const std::vector<std::vector<bool>>& PHset,
-                        const std::vector<std::vector<PhService<T>>>& svc,
+Mmap<T> station_arrival(const qn::NetworkStruct<T>& L, const MamOptions& opt, std::size_t i0,
+                        const std::vector<T>& lambda, const Matrix<T>& V,
                         const std::vector<Mmap<T>>& chainSysArrivals,
-                        const std::vector<T>& ztchain, Matrix<T>& QN, Matrix<T>& UN,
-                        Matrix<T>& RN, Matrix<T>& TN, std::vector<bool>& exact_station,
-                        std::vector<bool>& car_warned) {
+                        std::vector<std::vector<T>>& rates) {
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
-    const std::size_t M = L.nstations, K = L.nclasses, C = L.nchains;
-    const double ns = L.stations[ist - 1].nservers;
-    const std::size_t i0 = ist - 1;
-
-    // Distinct class priorities under HOL (FCFSPRPRIO) select BUTools' MMAPPH1NPPR
-    // (MMAPPH1PRPR), mmapph1prio.h; identical priorities fall through to FCFS.
-    const SchedStrategy sched_i = L.stations[i0].sched;
-    bool prio_distinct = false;
-    if (sched_i == SchedStrategy::HOL || sched_i == SchedStrategy::FCFSPRPRIO)
-        for (std::size_t r = 1; r < K; ++r)
-            if (L.classes[r].prio != L.classes[0].prio) prio_distinct = true;
-
+    const std::size_t K = L.nclasses, C = L.nchains;
     // rates(ist,:) per chain: the visit rate of every class at this station.
-    std::vector<std::vector<T>> rates(C, std::vector<T>(K, zero));
+    rates.assign(C, std::vector<T>(K, zero));
     for (std::size_t c = 0; c < C; ++c)
         for (std::size_t r = 0; r < K; ++r) rates[c][r] = T(V(i0, r) * lambda[c]);
 
@@ -784,6 +762,233 @@ void solve_fcfs_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, st
             aggr.Dc.swap(reordered);
         }
     }
+
+    return aggr;
+}
+
+/**
+ * Port of `mam_basic_lcfspr`: per-class means at the LCFS-PR station `ist`
+ * (1-based) from Takine's matrix product form, qsys_mmapgk1_lcfspr, fed by the
+ * same marked arrival stream as an FCFS station. The result is exact for the
+ * station in isolation, so no surrogate delay is added and the station is
+ * flagged exact, which exempts it from the response-time floor. An open or
+ * mixed model takes the means directly; an all-closed one truncates each
+ * class's marginal distribution at its population and renormalizes, as the
+ * FCFS branch does with MMAPPH1FCFS.
+ */
+template <class T>
+void solve_lcfspr_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, std::size_t ist,
+                          const std::vector<T>& lambda, const Matrix<T>& V, const Matrix<T>& S,
+                          const std::vector<std::vector<bool>>& Sknown,
+                          const std::vector<std::vector<Map<T>>>& PH,
+                          const std::vector<std::vector<bool>>& PHset,
+                          const std::vector<Mmap<T>>& chainSysArrivals, Matrix<T>& QN,
+                          Matrix<T>& UN, Matrix<T>& RN, Matrix<T>& TN,
+                          std::vector<bool>& exact_station, std::vector<bool>& car_warned) {
+    const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
+    const std::size_t K = L.nclasses, C = L.nchains, i0 = ist - 1;
+    const std::string stname = L.stations[i0].name;
+    if (L.stations[i0].nservers != 1.0)
+        throw UnsupportedError(ErrorKind{"Structure"},
+            "solver_mam_basic: Station " + stname + " is LCFS-PR with " +
+            std::to_string(L.stations[i0].nservers) + " servers. The MAM analysis of LCFS-PR "
+            "(Takine 2002) is a single-server result; use SolverCTMC or SolverJMT.");
+    if (std::isfinite(sn::sn_get_buffer_size(L, ist)))
+        throw UnsupportedError(ErrorKind{"Structure"},
+            "solver_mam_basic: Station " + stname + " is LCFS-PR with a finite capacity, which "
+            "the MAM analysis of LCFS-PR does not cover; use SolverCTMC or SolverJMT.");
+    lang::Distrib<T> setup_dist, delayoff_dist;
+    if (station_setup_pair(L, ist, setup_dist, delayoff_dist))
+        throw UnsupportedError(ErrorKind{"Structure"},
+            "solver_mam_basic: Station " + stname + " is LCFS-PR with setup times, which the "
+            "MAM analysis of LCFS-PR does not cover; use SolverCTMC or SolverJMT.");
+
+    std::vector<std::vector<T>> rates;
+    const Mmap<T> aggr = station_arrival(L, opt, i0, lambda, V, chainSysArrivals, rates);
+    if (aggr.classes() != K)
+        throw UnsupportedError(ErrorKind{"Structure"},
+            "solver_mam_basic: The arrival process at station " + stname + " carries " +
+            std::to_string(aggr.classes()) + " marks for " + std::to_string(K) + " classes.");
+
+    std::vector<T> lamK(K, zero);
+    for (std::size_t r = 0; r < K; ++r) {
+        for (std::size_t c = 0; c < C; ++c)
+            if (L.chains[c][r]) {
+                lamK[r] = rates[c][r];
+                break;
+            }
+        if (!std::isfinite(num_traits<T>::to_double(lamK[r]))) lamK[r] = zero;
+    }
+
+    const std::vector<bool> corrSvc = corr_service_classes(L, i0, PH[i0], PHset[i0]);
+    if (std::find(corrSvc.begin(), corrSvc.end(), true) != corrSvc.end() && !car_warned[i0]) {
+        car_warned[i0] = true;
+        std::cerr << "[LINE] Warning: Station " << stname << " has a correlated MAP service (class "
+                  << class_names(L, corrSvc) << ") under LCFS-PR. The matrix product form reads "
+                  << "it through its renewal marginal, which discards the autocorrelation; "
+                  << "SolverCTMC carries it exactly.\n";
+    }
+
+    // Service laws. A class that DECLARES a law with no exact phase-type form is
+    // read through that original law's transform, as in MMAP[K]/G[K]/1 FCFS;
+    // every other one through its phase-type representation, already scaled to S.
+    // Should S differ from the declared mean (an inflated S), the law enters as
+    // the transform of a*X, a = S / E[X], with mean S: the reference's
+    // struct('lst', @(s) base(a*s), 'moments', S).
+    typedef qsys::MmapGk1Service<T> Svc;
+    qsys::MmapGk1Transform<T> noLoadT;
+    noLoadT.lst = [](std::complex<double>) { return std::complex<double>(1.0, 0.0); };
+    noLoadT.moments = {zero, zero};
+    const Svc noLoad(noLoadT);
+    std::vector<Svc> laws;
+    for (std::size_t r = 0; r < K; ++r) {
+        const double Sr = num_traits<T>::to_double(S(i0, r));
+        if (!(lamK[r] > zero) || !Sknown[i0][r] || !std::isfinite(Sr) || Sr <= 0.0) {
+            laws.push_back(noLoad);
+            if (lamK[r] < zero) lamK[r] = zero;
+            continue;
+        }
+        const lang::Distrib<T>& decl = mam_declared_law(L.service[i0][r]);
+        const lang::ProcessType t = decl.type;
+        const bool nonPh =
+            t == lang::ProcessType::DET || t == lang::ProcessType::UNIFORM ||
+            t == lang::ProcessType::GAMMA || t == lang::ProcessType::PARETO ||
+            t == lang::ProcessType::WEIBULL || t == lang::ProcessType::LOGLOGISTIC ||
+            t == lang::ProcessType::MASSATORIGIN || t == lang::ProcessType::LOGNORMAL ||
+            t == lang::ProcessType::ME;
+        if (nonPh) {
+            double dm = std::numeric_limits<double>::quiet_NaN();
+            try {
+                dm = num_traits<T>::to_double(lang::dist_moment(decl, 1u));
+            } catch (const std::exception&) {
+            }
+            if (std::isfinite(dm) && std::fabs(dm / Sr - 1.0) < 1e-9) {
+                laws.push_back(Svc(decl));
+                continue;
+            }
+            if (std::isfinite(dm) && dm > 0.0) {
+                const double a = Sr / dm;
+                qsys::MmapGk1Transform<T> scaled;
+                scaled.lst = [decl, a](std::complex<double> s) { return lang::dist_lst(decl, a * s); };
+                scaled.moments = {S(i0, r)};
+                laws.push_back(Svc(scaled));
+                continue;
+            }
+        }
+        if (!PHset[i0][r] || PH[i0][r].D0.rows() == 0)
+            laws.push_back(Svc(map_scale(lang::dist_to_map(L.service[i0][r]), S(i0, r))));
+        else
+            laws.push_back(Svc(PH[i0][r]));
+    }
+
+    T rho = zero;
+    for (std::size_t r = 0; r < K; ++r)
+        if (Sknown[i0][r]) rho += lamK[r] * S(i0, r);
+    std::vector<T> Qk(K, zero), Rk(K, zero);
+    bool anyOpen = false;
+    long nMax = 0;
+    for (std::size_t r = 0; r < K; ++r) {
+        const double n = L.classes[r].population;
+        if (std::isinf(n)) anyOpen = true;
+        else nMax = std::max(nMax, static_cast<long>(std::llround(n)));
+    }
+    if (num_traits<T>::to_double(rho) >= 1.0 - GlobalConstants::FineTol) {
+        // Saturated: the reference reports each class's whole population.
+        for (std::size_t r = 0; r < K; ++r) {
+            Qk[r] = num_traits<T>::from_double(L.classes[r].population);
+            if (lamK[r] > zero) Rk[r] = T(Qk[r] / lamK[r]);
+        }
+    } else {
+        std::vector<Matrix<T>> MM;
+        MM.push_back(aggr.D0);
+        Matrix<T> D1sum(aggr.D0.rows(), aggr.D0.cols(), zero);
+        for (std::size_t r = 0; r < K; ++r)
+            for (std::size_t a = 0; a < D1sum.rows(); ++a)
+                for (std::size_t b = 0; b < D1sum.cols(); ++b) D1sum(a, b) += aggr.Dc[r](a, b);
+        MM.push_back(D1sum);
+        for (std::size_t r = 0; r < K; ++r) MM.push_back(aggr.Dc[r]);
+        qsys::MmapGk1LcfsprOptions<T> lopt;
+        if (!anyOpen) lopt.nMax = nMax;
+        const qsys::MmapGk1LcfsprResult<T> res = qsys::qsys_mmapgk1_lcfspr(MM, laws, lopt);
+        for (std::size_t r = 0; r < K; ++r) {
+            if (anyOpen) {
+                Qk[r] = res.classMeanQueueLength[r];
+                Rk[r] = res.meanSojournTime[r];
+                continue;
+            }
+            if (!(lamK[r] > zero)) continue;
+            const std::size_t Nk = static_cast<std::size_t>(std::llround(L.classes[r].population));
+            std::vector<T> p(Nk + 1, zero);
+            T acc = zero;
+            for (std::size_t n = 0; n < Nk; ++n) {
+                p[n] = res.classQueueLengthDistr[r][n];
+                acc += p[n];
+            }
+            p[Nk] = num_abs(T(one - acc));
+            T mass = zero;
+            for (std::size_t n = 0; n <= Nk; ++n) mass += p[n];
+            T m = zero;
+            if (mass > zero)
+                for (std::size_t n = 0; n <= Nk; ++n)
+                    m += num_traits<T>::from_int((int)n) * T(p[n] / mass);
+            if (m < zero) m = zero;
+            if (num_traits<T>::to_double(m) > static_cast<double>(Nk))
+                m = num_traits<T>::from_int((int)Nk);
+            Qk[r] = m;
+            Rk[r] = T(m / lamK[r]);
+        }
+    }
+    for (std::size_t r = 0; r < K; ++r) {
+        TN(i0, r) = lamK[r];
+        UN(i0, r) = Sknown[i0][r] ? T(TN(i0, r) * S(i0, r)) : zero;
+        QN(i0, r) = Qk[r];
+        RN(i0, r) = Rk[r];
+    }
+    exact_station[i0] = true;
+}
+
+/**
+ * One FCFS / HOL / FCFSPRPRIO station of the decomposition, the inner body of
+ * the reference's `case {SchedStrategy.FCFS, HOL, FCFSPRPRIO}` branch.
+ *
+ * The arrival stream reaching the station is assembled here, chain by chain, in
+ * the reference's order: mark the chain stream by the per-class visit shares,
+ * retarget the per-class mean inter-arrival times, then superpose across
+ * chains. Chain 1 is COLLAPSED to a single mark on the way in -- the reference
+ * writes `{aggr{1} aggr{2} aggr{2}}` after superposing with a zero-rate
+ * exponential -- so the number of marks reaching the queue solver is
+ * 1 + sum_{c>=2} |chain c|, not K. That equals K exactly when chain 1 holds one
+ * class; when it does not, MATLAB itself fails (the utilization line divides a
+ * 1 x R vector by a 1 x K one, and the queue solve requests K outputs from an
+ * R-class analyzer), so the mismatch is refused BY NAME here rather than
+ * answered with a silently different model.
+ */
+template <class T>
+void solve_fcfs_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, std::size_t ist,
+                        const std::vector<T>& lambda, const Matrix<T>& V, const Matrix<T>& S,
+                        const std::vector<std::vector<bool>>& Sknown,
+                        const std::vector<std::vector<Map<T>>>& PH,
+                        const std::vector<std::vector<bool>>& PHset,
+                        const std::vector<std::vector<PhService<T>>>& svc,
+                        const std::vector<Mmap<T>>& chainSysArrivals,
+                        const std::vector<T>& ztchain, Matrix<T>& QN, Matrix<T>& UN,
+                        Matrix<T>& RN, Matrix<T>& TN, std::vector<bool>& exact_station,
+                        std::vector<bool>& car_warned) {
+    const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
+    const std::size_t M = L.nstations, K = L.nclasses, C = L.nchains;
+    const double ns = L.stations[ist - 1].nservers;
+    const std::size_t i0 = ist - 1;
+
+    // Distinct class priorities under HOL (FCFSPRPRIO) select BUTools' MMAPPH1NPPR
+    // (MMAPPH1PRPR), mmapph1prio.h; identical priorities fall through to FCFS.
+    const SchedStrategy sched_i = L.stations[i0].sched;
+    bool prio_distinct = false;
+    if (sched_i == SchedStrategy::HOL || sched_i == SchedStrategy::FCFSPRPRIO)
+        for (std::size_t r = 1; r < K; ++r)
+            if (L.classes[r].prio != L.classes[0].prio) prio_distinct = true;
+
+    std::vector<std::vector<T>> rates;
+    Mmap<T> aggr = station_arrival(L, opt, i0, lambda, V, chainSysArrivals, rates);
 
     const std::size_t R = aggr.classes();
     lang::Distrib<T> setup_dist, delayoff_dist;
@@ -1413,7 +1618,8 @@ mva::MvaSolution<T> solver_mam_basic(const qn::NetworkStruct<T>& L, const MamOpt
     for (std::size_t i = 0; i < M; ++i) {
         const SchedStrategy sc = L.stations[i].sched;
         if (!(sc == SchedStrategy::FCFS || sc == SchedStrategy::HOL ||
-              sc == SchedStrategy::FCFSPRPRIO || sc == SchedStrategy::PS))
+              sc == SchedStrategy::FCFSPRPRIO || sc == SchedStrategy::PS ||
+              sc == SchedStrategy::LCFSPR))
             continue;
         for (std::size_t r = 0; r < K; ++r) {
             if (L.service[i][r].type == ProcessType::DET && opt.preserve_det_resolved()) continue;
@@ -1505,6 +1711,10 @@ mva::MvaSolution<T> solver_mam_basic(const qn::NetworkStruct<T>& L, const MamOpt
         ismixed = anyc && anyo;
     }
     const double Ulim = 1.0 - GlobalConstants::CoarseTol;
+    // A non-mixed closed model keeps its iterate strictly inside the stability region
+    // (solver_mam_basic.m, _kb/06-solver-catalog.md "Closed-model stability cap").
+    bool closedCap = false;
+    for (std::size_t c = 0; c < C; ++c) closedCap = closedCap || isclosedchain[c];
 
     // Floor R at one full service time and restate Q = R*T; see _kb/06-solver-catalog.md (MAM closed-chain population)
     std::vector<std::size_t> all_classes(K);
@@ -1534,6 +1744,9 @@ mva::MvaSolution<T> solver_mam_basic(const qn::NetworkStruct<T>& L, const MamOpt
     double delta = std::numeric_limits<double>::infinity();
     int it = 0;
     while (delta > tol && it <= opt.iter_max) {
+        // Wall-clock budget (options.timeout): the last completed pass is the
+        // interim solution, as the reference's `if it>0 && lineTimeoutExceeded`.
+        if (it > 0 && util::timeout_exceeded()) break;
         ++it;
         TN_1 = TN;
         double Umax = 0.0;
@@ -1588,6 +1801,22 @@ mva::MvaSolution<T> solver_mam_basic(const qn::NetworkStruct<T>& L, const MamOpt
                 for (std::size_t c = 0; c < C; ++c)
                     if (isclosedchain[c])
                         lambda[c] = T(lambda[c] * num_traits<T>::from_double(std::max(0.0, theta)));
+        } else if (closedCap) {
+            // The first iterate N/L is a per-chain bound whose SUM can overload a shared station
+            // while Umax still reads 0, 1/Umax lands on 1-2e-16, and on multi-class FCFS the
+            // recomputed Umax rounds to 1.0 or 1-eps (a coin flip): cap the per-server
+            // utilisation the iterate implies at Ulim instead.
+            double Uimpl = 0.0;
+            for (std::size_t i = 0; i < M; ++i) {
+                if (!finite_srv[i]) continue;
+                double u = 0.0;
+                for (std::size_t c = 0; c < C; ++c)
+                    u += num_traits<T>::to_double(dem.Lchain(i, c)) * num_traits<T>::to_double(lambda[c]);
+                Uimpl = std::max(Uimpl, u / L.stations[i].nservers);
+            }
+            if (Uimpl > Ulim)
+                for (std::size_t c = 0; c < C; ++c)
+                    lambda[c] = T(lambda[c] * num_traits<T>::from_double(Ulim / Uimpl));
         } else if (Umax >= 1.0) {
             for (std::size_t c = 0; c < C; ++c)
                 lambda[c] = T(lambda[c] / num_traits<T>::from_double(Umax));
@@ -1677,6 +1906,9 @@ mva::MvaSolution<T> solver_mam_basic(const qn::NetworkStruct<T>& L, const MamOpt
                 solve_fcfs_station(L, opt, ist, lambda, V, S, Sknown, PH, PHset, svc,
                                    chainSysArrivals, ztchain, QN, UN, RN, TN, exact_station,
                                    car_warned);
+            } else if (sched == SchedStrategy::LCFSPR) {
+                solve_lcfspr_station(L, opt, ist, lambda, V, S, Sknown, PH, PHset,
+                                     chainSysArrivals, QN, UN, RN, TN, exact_station, car_warned);
             } else if (sched != SchedStrategy::EXT) {
                 // The Source is skipped: it has no queue of its own, and the
                 // dispatch overwrites its throughput with sn.rates afterwards.
@@ -1687,7 +1919,7 @@ mva::MvaSolution<T> solver_mam_basic(const qn::NetworkStruct<T>& L, const MamOpt
                     std::string("solver_mam_basic: station '") + L.stations[ist - 1].name +
                     "' uses the " + lang::sched_to_text(sched) +
                     " discipline, which the dec.source decomposition does not model (it solves "
-                    "INF, PS, FCFS and HOL stations only)");
+                    "INF, PS, FCFS, HOL and LCFS-PR stations only)");
             }
         }
 
@@ -1704,6 +1936,7 @@ mva::MvaSolution<T> solver_mam_basic(const qn::NetworkStruct<T>& L, const MamOpt
     // ---- the two rescaling passes ----------------------------------------
     for (std::size_t i = 0; i < M; ++i)
         for (std::size_t r = 0; r < K; ++r) QN(i, r) = num_abs(QN(i, r));
+    const Matrix<T> QN0 = QN;  // fixed-point queue lengths before the population rescaling
     for (int pass = 0; pass < 2; ++pass) {
         for (std::size_t c = 0; c < C; ++c) {
             double Nc = 0.0;
@@ -1729,6 +1962,61 @@ mva::MvaSolution<T> solver_mam_basic(const qn::NetworkStruct<T>& L, const MamOpt
                         QN(i, r - 1) = UN(i, r - 1) = RN(i, r - 1) = TN(i, r - 1) = zero;
                     }
                 for (std::size_t r : L.inchain[c]) CN[r - 1] = XN[r - 1] = zero;
+            }
+        }
+    }
+
+    // Open classes at a PS station shared with closed chains take the mixed
+    // product-form relation Q_r = U_r/(1-U_open)*(1+Q_closed). The in-loop
+    // surrogate U_r/(1-U_tot) is that relation with Q_closed = U_c/(1-U_tot),
+    // sound off the closed bottleneck but U_c/(1-Ulim) on it, so the open class
+    // inherited R = D/(1-Ulim) (1000 on mqn_singleserver_ps against 142.28
+    // exact). Q_closed is the fixed-point closed queue, with each closed chain's
+    // population filled into its stations in increasing order of that queue, so
+    // the bottleneck takes what the other stations leave of N. Mirrors
+    // solver_mam_basic.m.
+    if (ismixed) {
+        std::vector<double> Qcl(M, 0.0);
+        for (std::size_t c = 0; c < C; ++c) {
+            if (!isclosedchain[c]) continue;
+            std::vector<double> qc(M, 0.0);
+            double Nc = 0.0;
+            for (std::size_t r : L.inchain[c]) {
+                const std::size_t k = r - 1;
+                Nc += L.classes[k].population;
+                for (std::size_t i = 0; i < M; ++i) {
+                    const double q = num_traits<T>::to_double(QN0(i, k));
+                    if (std::isnan(q) || !(V(i, k) > zero)) continue;
+                    qc[i] += q;
+                }
+            }
+            std::vector<std::size_t> ord(M);
+            for (std::size_t i = 0; i < M; ++i) ord[i] = i;
+            std::stable_sort(ord.begin(), ord.end(),
+                             [&](std::size_t a, std::size_t b) { return qc[a] < qc[b]; });
+            double left = Nc;
+            for (std::size_t j = 0; j < M; ++j) {
+                const double take = std::min(qc[ord[j]], std::max(0.0, left));
+                Qcl[ord[j]] += take;
+                left -= take;
+            }
+        }
+        for (std::size_t i = 0; i < M; ++i) {
+            if (L.stations[i].sched != SchedStrategy::PS) continue;
+            double Uopen = 0.0;
+            for (std::size_t c = 0; c < C; ++c)
+                if (isopenchain[c])
+                    for (std::size_t r : L.inchain[c])
+                        Uopen += num_traits<T>::to_double(UN(i, r - 1));
+            Uopen = std::min(1.0 - GlobalConstants::FineTol, Uopen);
+            for (std::size_t c = 0; c < C; ++c) {
+                if (!isopenchain[c]) continue;
+                for (std::size_t r : L.inchain[c]) {
+                    const std::size_t k = r - 1;
+                    if (!(V(i, k) > zero)) continue;
+                    QN(i, k) = T(UN(i, k) * num_traits<T>::from_double((1.0 + Qcl[i]) / (1.0 - Uopen)));
+                    RN(i, k) = (TN(i, k) > zero) ? T(QN(i, k) / TN(i, k)) : zero;
+                }
             }
         }
     }

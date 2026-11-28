@@ -22,7 +22,10 @@ function out = mvaDispatch(self, sn, options)
             isQsys = sn.nclosedjobs == 0 && length(sn.nodetype)==3 && ...
                 (all(sort(sn.nodetype)' == sort([NodeType.Source,NodeType.Queue,NodeType.Sink])) || ...
                  all(sort(sn.nodetype)' == sort([NodeType.Source,NodeType.Cache,NodeType.Sink])));
-            if strcmp(options.method,'exact')  && ~self.model.hasProductFormSolution && ~hasOIorPAS && ~isQsys
+            % the closed Delay + FCFS Queue cycle has finite-source closed forms
+            % (M/G/1/K/K, D/D/c/K/K) that hold outside product form too
+            isFiniteSource = ~isempty(SolverMVA.finiteSourceVariant(sn, options.method));
+            if strcmp(options.method,'exact')  && ~self.model.hasProductFormSolution && ~hasOIorPAS && ~isQsys && ~isFiniteSource
                 line_error('LINE:unsupported:Structure', mfilename,'The exact method requires the model to have a product-form solution. This model does not have one.\nYou can use Network.hasProductFormSolution() to check before running the solver.\n Run the ''mva'' method to obtain an approximation based on the exact MVA algorithm.\n');
             end
             if strcmp(options.method,'mva') && ~self.model.hasProductFormSolution && ~isQsys
@@ -55,6 +58,10 @@ function out = mvaDispatch(self, sn, options)
             if ~sbOk
                 line_error('LINE:unsupported:Structure', mfilename, sbReason);
             end
+            [bdOk, bdReason] = SolverMVA.supportsBreakdown(sn, options.method);
+            if ~bdOk
+                line_error('LINE:unsupported:Structure', mfilename, bdReason);
+            end
             % past the predicate a size-based station means the open
             % Source-Queue-Sink shape, so the first queue is the only one
             isSizeBasedPolicy = any(ismember(sn.sched, [SchedStrategy.SRPT, SchedStrategy.PSJF, ...
@@ -70,6 +77,14 @@ function out = mvaDispatch(self, sn, options)
             % closed models with shortest-job-next stations go to the Kant
             % recursion; SUPPORTSSJN has already refused the open ones
             hasSJN = any(sn.sched == SchedStrategy.SJF);
+            % an OPEN SJF station is the M/G/1 non-preemptive SJF queue that
+            % SUPPORTSSJN admitted on the Source-Queue-Sink shape: the size-based
+            % analyzer answers it with qsys_mg1_sjf (Phipps 1956)
+            if hasSJN && sn.nclosedjobs == 0
+                hasSJN = false;
+                isSizeBasedPolicy = true;
+                schedType = SchedStrategy.SJF;
+            end
 
             ci_cache = find(sn.nodetype == NodeType.Cache, 1);
             hasRetrieval = ~isempty(ci_cache) && isfield(sn.nodeparam{ci_cache}, 'retrievalSystemCapacity') ...
@@ -148,15 +163,22 @@ function out = mvaDispatch(self, sn, options)
             elseif any(sn.sched == SchedStrategy.POLLING) % the open multiclass polling system SUPPORTSPOLLING admitted above
                 line_debug(options, 'Multiclass open polling system, routing to polling_analyzer');
                 [QN,UN,RN,TN,CN,XN,lG,runtime,lastiter,actualmethod] = solver_mva_polling_analyzer(sn, options);
-            elseif sn.nclasses>1 && sn.nclosedjobs == 0 && length(sn.nodetype)==3 && all(sort(sn.nodetype)' == sort([NodeType.Source,NodeType.Queue,NodeType.Sink])) && sn.sched(find(sn.nodetype==NodeType.Queue)) == SchedStrategy.HOL && sn.nservers(sn.nodeToStation(sn.nodetype==NodeType.Queue)) == 1 && all(abs(sn.scv(sn.nodeToStation(sn.nodetype==NodeType.Source),:) - 1) < 1e-6 | ~isfinite(sn.scv(sn.nodeToStation(sn.nodetype==NodeType.Source),:)))
-                % Multiclass open HOL (non-preemptive priority) M/G/1: exact Cobham
-                % formula; the AMVA path applies the preemptive shadow-server formula.
-                line_debug(options, 'Multiclass open HOL priority queue, routing to qsys_prio_analyzer');
+            elseif isFiniteSource
+                line_debug(options, 'Closed Delay + FCFS Queue cycle, routing to finite_source_analyzer');
+                [QN,UN,RN,TN,CN,XN,lG,runtime,lastiter,actualmethod] = solver_mva_finite_source_analyzer(sn, options);
+            elseif ~isempty(SolverMVA.qsysPrioVariant(sn))
+                % Multiclass open priority queue with Poisson sources: exact Cobham
+                % formula for HOL M/G/1 ('mg1.prio'), preemptive-resume M/G/1
+                % ('mg1.prio.pr') and HOL M/M/c with a common rate ('mmc.prio');
+                % the AMVA path applies the shadow-server approximation.
+                line_debug(options, 'Multiclass open priority queue, routing to qsys_prio_analyzer');
                 [QN,UN,RN,TN,CN,XN,lG,runtime,lastiter,actualmethod] = solver_mva_qsys_prio_analyzer(sn, options);
-            elseif sn.nclasses>1 && sn.nclasses<=3 && sn.nclosedjobs == 0 && length(sn.nodetype)==3 && all(sort(sn.nodetype)' == sort([NodeType.Source,NodeType.Queue,NodeType.Sink])) && sn.sched(find(sn.nodetype==NodeType.Queue)) == SchedStrategy.DPS && sn.nservers(sn.nodeToStation(sn.nodetype==NodeType.Queue)) == 1 && all(abs(sn.scv(sn.nodeToStation(sn.nodetype==NodeType.Source),:) - 1) < 1e-6 | ~isfinite(sn.scv(sn.nodeToStation(sn.nodetype==NodeType.Source),:))) && all(abs(sn.scv(sn.nodeToStation(sn.nodetype==NodeType.Queue),:) - 1) < 1e-6 | ~isfinite(sn.scv(sn.nodeToStation(sn.nodetype==NodeType.Queue),:)))
+            elseif sn.nclasses>1 && sn.nclasses<=3 && ~hasStateDependentRates && sn.nclosedjobs == 0 && length(sn.nodetype)==3 && all(sort(sn.nodetype)' == sort([NodeType.Source,NodeType.Queue,NodeType.Sink])) && sn.sched(find(sn.nodetype==NodeType.Queue)) == SchedStrategy.DPS && sn.nservers(sn.nodeToStation(sn.nodetype==NodeType.Queue)) == 1 && all(abs(sn.scv(sn.nodeToStation(sn.nodetype==NodeType.Source),:) - 1) < 1e-6 | ~isfinite(sn.scv(sn.nodeToStation(sn.nodetype==NodeType.Source),:))) && all(abs(sn.scv(sn.nodeToStation(sn.nodetype==NodeType.Queue),:) - 1) < 1e-6 | ~isfinite(sn.scv(sn.nodeToStation(sn.nodetype==NodeType.Queue),:)))
                 % Single open M/M/1-DPS queue: numerically exact DPS via the
                 % truncated multiclass CTMC (qsys_mm1_dps). The AMVA-DPS cross-term
-                % correction violates the equal-rate conservation law.
+                % correction violates the equal-rate conservation law. qsys_mm1_dps
+                % reads one rate per class, so a station declaring a state
+                % dependence stands aside for SOLVER_MVALD_ANALYZER below.
                 line_debug(options, 'Multiclass open M/M/1-DPS queue, routing to exact qsys_mm1_dps');
                 T0dps = tic;
                 src_dps = sn.nodeToStation(sn.nodetype==NodeType.Source);

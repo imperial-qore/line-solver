@@ -3,6 +3,10 @@ function [W,rhohat]=qsys_gig1_approx_klb(lambda,mu,ca,cs)
 
 % kramer-langenbach-belz formula
 rho=lambda/mu;
+if rho >= 1 % saturated: no steady state, the mean response time is unbounded
+    W = Inf; rhohat = 1;
+    return
+end
 if ca<=1
     g=exp(-2*(1-rho)*(1-ca^2)^2/(3*rho*(ca^2+cs^2)));
 else

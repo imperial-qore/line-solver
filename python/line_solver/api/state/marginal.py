@@ -490,7 +490,15 @@ def fromMarginal(sn, ind: int, n: Union[np.ndarray, list], options: dict = None,
     if sched == SchedStrategy.PAS:
         W = sn.cap[ist]
         if not np.isfinite(W):
-            raise ValueError('PAS stations require finite capacity for state-space generation.')
+            # An uncapped OI station has no fixed-width ordered list, so it has
+            # no state space; an EMPTY one still has a state, the empty list,
+            # which is all the analytical routes (open OI networks,
+            # solver_oi_open_analyzer) need from the default initial state. Any
+            # state-space solver that tries to fill it is refused here or in
+            # after_event_station_pas.
+            if np.sum(n) > 0:
+                raise ValueError('PAS stations require finite capacity for state-space generation.')
+            W = 1    # the empty list, one zero-padded slot (a 1x0 row would read as no state)
         W = int(W)
         total = int(np.sum(n))
         if total == 0:
@@ -582,6 +590,12 @@ def _from_marginal_reply(sn, ind: int, n, options) -> np.ndarray:
     snb = _copy.copy(sn)
     snb.replyblock = np.asarray(sn.replyblock).copy()
     snb.replyblock[ind, :] = 0
+    if getattr(sn, 'nvars', None) is not None:
+        # the recursion builds the row WITHOUT the block, so it must not
+        # declare its columns either (MATLAB clears nvars(ind, 2R+2:3R+1))
+        R_ = int(sn.nclasses)
+        snb.nvars = np.asarray(sn.nvars).copy()
+        snb.nvars[ind, 2 * R_ + 1:3 * R_ + 1] = 0
     snb.nservers = np.asarray(sn.nservers, dtype=float).copy()
 
     subspaces = []
@@ -607,7 +621,12 @@ def _from_marginal_reply(sn, ind: int, n, options) -> np.ndarray:
         return np.array([])
     space = np.vstack(rows)
     space = np.unique(space, axis=0)[::-1]
-    return space
+    # Rows with fewer held servers first, so the first row (the default initial
+    # state) holds none: a marginal places no job at a callee, and a server held
+    # for a call nobody is serving is never released (every arrival then waits
+    # forever, and the reachable generator explores only that dead end).
+    order = np.argsort(space[:, space.shape[1] - len(rclasses):].sum(axis=1), kind='stable')
+    return space[order]
 
 
 def _generate_state_space_for_sched(sched: int, S: int, n: np.ndarray, phases: np.ndarray, R: int, is_retrial: bool = False,
@@ -1435,11 +1454,12 @@ def _from_marginal_and_started(sn, ind: int, n: Union[np.ndarray, list],
     else:
         ist = ind
 
-    # Get number of servers
+    # Get number of servers. Kept as a float, as MATLAB does: a Delay has
+    # nservers = Inf, which int() cannot represent, and S only bounds sum(s).
     if hasattr(sn, 'nservers'):
-        S = int(sn.nservers[ist])
+        S = float(sn.nservers[ist])
     else:
-        S = 1
+        S = 1.0
 
     # Get phase information
     phases = np.zeros(R, dtype=int)
@@ -1479,7 +1499,15 @@ def _from_marginal_and_started(sn, ind: int, n: Union[np.ndarray, list],
     if sched == SchedStrategy.PAS:
         W = sn.cap[ist]
         if not np.isfinite(W):
-            raise ValueError('PAS stations require finite capacity for state-space generation.')
+            # An uncapped OI station has no fixed-width ordered list, so it has
+            # no state space; an EMPTY one still has a state, the empty list,
+            # which is all the analytical routes (open OI networks,
+            # solver_oi_open_analyzer) need from the default initial state. Any
+            # state-space solver that tries to fill it is refused here or in
+            # after_event_station_pas.
+            if np.sum(n) > 0:
+                raise ValueError('PAS stations require finite capacity for state-space generation.')
+            W = 1    # the empty list, one zero-padded slot (a 1x0 row would read as no state)
         W = int(W)
         total = int(np.sum(n))
         if total == 0:

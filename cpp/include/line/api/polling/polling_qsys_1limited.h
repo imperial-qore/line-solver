@@ -8,10 +8,11 @@
 /**
  * @file
  * @ingroup api_polling
- * Mean waiting times in polling systems: 1-limited and decrementing service.
+ * Mean waiting times in polling systems: 1-limited and decrementing service,
+ * and the pseudo-conservation law.
  *
- * Templated port of matlab/src/api/polling/polling_qsys_1limited.m and
- * polling_qsys_decrementing.m. The MATLAB versions take MAP descriptors and
+ * Templated port of matlab/src/api/polling/polling_qsys_1limited.m,
+ * polling_qsys_decrementing.m and polling_pcl.m. The MATLAB versions take MAP descriptors and
  * reduce them to the first two moments of the arrival, service and switchover
  * processes; this port takes those moments directly, so the MAP reduction stays
  * in line::mam (map_lambda, map_mean, map_moment, map_var) and the waiting-time
@@ -25,8 +26,12 @@
  * shows the pole.
  */
 
+#include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <limits>
+#include <string>
 #include <vector>
 
 #include "line/num/number.h"
@@ -61,7 +66,10 @@ struct PollingMoments {
  *
  * W_i = (1-rho+rho_i)/(1-rho-lambda_i R) * (1-rho)/((1-rho)rho + sum rho_j^2)
  *       * (rho/(2(1-rho)) sum_j lambda_j b2_j + rho sum_j delta2_j/(2R)
- *          + R/(2(1-rho)) rho_i (1+rho_i))
+ *          + R/(2(1-rho)) sum_j rho_j (1+rho_j))
+ *
+ * Boxma-Meister approximation, exact for symmetric systems. The last term
+ * sums over ALL queues (pseudo-conservation law), not over queue i alone.
  */
 template <class T>
 std::vector<T> polling_qsys_1limited(const PollingMoments<T>& m) {
@@ -71,7 +79,7 @@ std::vector<T> polling_qsys_1limited(const PollingMoments<T>& m) {
     const T two = num_traits<T>::from_int(2);
 
     std::vector<T> rho1(n);
-    T rho = zero, R = zero, sumLb2 = zero, sumDelta2 = zero, sumRho2 = zero;
+    T rho = zero, R = zero, sumLb2 = zero, sumDelta2 = zero, sumRho2 = zero, sumRho1pRho = zero;
     for (std::size_t i = 0; i < n; ++i) {
         rho1[i] = m.lambda[i] * m.b[i];
         rho += rho1[i];
@@ -79,6 +87,7 @@ std::vector<T> polling_qsys_1limited(const PollingMoments<T>& m) {
         sumLb2 += m.lambda[i] * m.b2[i];
         sumDelta2 += m.delta2[i];
         sumRho2 += rho1[i] * rho1[i];
+        sumRho1pRho += rho1[i] * (one + rho1[i]);
     }
     if (rho >= one) throw NumericError(ErrorKind{"Instability"}, "polling_qsys_1limited: unstable system, rho >= 1");
     if (R == zero) throw InputError("polling_qsys_1limited: zero total switchover time");
@@ -110,31 +119,139 @@ std::vector<T> polling_qsys_1limited(const PollingMoments<T>& m) {
         T w = (one - rho + rho1[i]) / den1;
         w *= (one - rho) / den2;
         w *= rho / (two * (one - rho)) * sumLb2 + rho * sumDelta2 / (two * R) +
-             R / (two * (one - rho)) * (rho1[i] * (one + rho1[i]));
+             R / (two * (one - rho)) * sumRho1pRho;
         W[i] = w;
     }
     return W;
 }
 
+/** Weights and right-hand side of the pseudo-conservation law. */
+template <class T>
+struct PollingPcl {
+    std::vector<T> w;  ///< weight of E[W_i]
+    T rhs;             ///< right-hand side
+    T pcl;             ///< rhs / sum(w)
+};
+
 /**
- * Decrementing service, symmetric systems only (the MATLAB version rejects
- * asymmetric parameters with a 1e-6 relative tolerance; here the check is
- * exact, which is the right test in an exact field and a stricter one in
- * double).
+ * Pseudo-conservation law SUM_i w_i E[W_i] = rhs of a cyclic polling system
+ * with Poisson arrivals (Takagi 1988, eq (10); MATLAB polling_pcl.m). code[i]
+ * is 'E' (exhaustive), 'G' (gated), 'L' (1-limited) or 'D' (decrementing).
+ *
+ *   w_i = rho_i (E, G);  rho_i (1 - lambda_i R/(1-rho)) (L);
+ *         rho_i (1 - lambda_i (1-rho_i) R/(1-rho)) (D)
+ *   rhs = rho SUM lambda_i b2_i/(2(1-rho)) + rho Delta2/(2R)
+ *       + R (rho - SUM rho_i^2)/(2(1-rho)) + R/(1-rho) SUM_{G,L} rho_i^2
+ *       - R/(2(1-rho)) SUM_D rho_i lambda_i^2 b2_i
+ */
+template <class T>
+PollingPcl<T> polling_pcl(const PollingMoments<T>& m, const std::string& code) {
+    m.validate("polling_pcl");
+    const std::size_t n = m.size();
+    if (code.size() != n) throw InputError("polling_pcl: one discipline per queue is required");
+    const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
+    const T two = num_traits<T>::from_int(2);
+    T rho = zero, R = zero, D2 = zero, sumsq = zero, sumlb2 = zero;
+    std::vector<T> rhoi(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        rhoi[i] = m.lambda[i] * m.b[i];
+        rho = rho + rhoi[i];
+        R = R + m.r[i];
+        D2 = D2 + m.delta2[i];
+        sumsq = sumsq + rhoi[i] * rhoi[i];
+        sumlb2 = sumlb2 + m.lambda[i] * m.b2[i];
+    }
+    PollingPcl<T> out;
+    out.w.resize(n);
+    T sumGL = zero, sumD = zero, sumw = zero;
+    for (std::size_t i = 0; i < n; ++i) {
+        switch (std::toupper(static_cast<unsigned char>(code[i]))) {
+            case 'E': out.w[i] = rhoi[i]; break;
+            case 'G': out.w[i] = rhoi[i]; sumGL = sumGL + rhoi[i] * rhoi[i]; break;
+            case 'L':
+                out.w[i] = rhoi[i] * (one - m.lambda[i] * R / (one - rho));
+                sumGL = sumGL + rhoi[i] * rhoi[i];
+                break;
+            case 'D':
+                out.w[i] = rhoi[i] * (one - m.lambda[i] * (one - rhoi[i]) * R / (one - rho));
+                sumD = sumD + rhoi[i] * m.lambda[i] * m.lambda[i] * m.b2[i];
+                break;
+            default:
+                throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"},
+                                       "polling_pcl: unsupported discipline");
+        }
+        sumw = sumw + out.w[i];
+    }
+    const T resid = (R > zero) ? rho * D2 / (two * R) : zero;
+    out.rhs = rho * sumlb2 / (two * (one - rho)) + resid + R * (rho - sumsq) / (two * (one - rho)) +
+              R / (one - rho) * sumGL - R / (two * (one - rho)) * sumD;
+    out.pcl = out.rhs / sumw;
+    return out;
+}
+
+/**
+ * Decrementing service. Parameters are compared with the 1e-6 relative
+ * tolerance of the MATLAB, JAR and Python versions in floating point, and
+ * exactly in an exact field. A symmetric system has the exact closed form
  *
  * W = delta2/(2r) + (N lambda b2 (1 - lambda r) + (r + lambda delta2)(N - rho))
  *                   / (2 (1 - rho - lambda r (N - rho)))
+ *
+ * and an asymmetric one the approximation W_i = c f_i with
+ * f_i = (1-rho_i)/(1-rho-lambda_i(1-rho_i)R), c fixed by the exact
+ * pseudo-conservation law (polling_pcl); within about 15% of the exact CTMC
+ * on two- and three-queue exponential systems.
  */
+/** PCL-scaled approximation of an asymmetric decrementing system. */
+template <class T>
+std::vector<T> polling_qsys_decrementing_asymmetric(const PollingMoments<T>& m) {
+    const std::size_t n = m.size();
+    const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
+    T rho = zero, R = zero;
+    for (std::size_t i = 0; i < n; ++i) {
+        rho = rho + m.lambda[i] * m.b[i];
+        R = R + m.r[i];
+    }
+    bool unstable = (one - rho <= zero);
+    std::vector<T> f(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const T rhoi = m.lambda[i] * m.b[i];
+        const T den = one - rho - m.lambda[i] * (one - rhoi) * R;
+        if (den <= zero) {
+            unstable = true;
+            break;
+        }
+        f[i] = (one - rhoi) / den;
+    }
+    if (unstable)
+        throw NumericError(ErrorKind{"Instability"},
+            "polling_qsys_decrementing: unstable system, rho + lambda_i (1 - rho_i) R >= 1 for some queue");
+    const PollingPcl<T> p = polling_pcl(m, std::string(n, 'D'));
+    T wf = zero;
+    for (std::size_t i = 0; i < n; ++i) wf = wf + p.w[i] * f[i];
+    const T c = p.rhs / wf;
+    for (std::size_t i = 0; i < n; ++i) f[i] = c * f[i];
+    return f;
+}
+
 template <class T>
 std::vector<T> polling_qsys_decrementing(const PollingMoments<T>& m) {
     m.validate("polling_qsys_decrementing");
     const std::size_t n = m.size();
+    const auto differs = [](const T& a, const T& c) {
+        if constexpr (num_traits<T>::is_exact) {
+            return a != c;
+        } else {
+            const double x = num_traits<T>::to_double(a), y = num_traits<T>::to_double(c);
+            const double scale = std::max(std::fabs(x), std::fabs(y));
+            return scale > 0.0 && std::fabs(x - y) / scale > 1e-6;
+        }
+    };
     for (std::size_t i = 1; i < n; ++i)
-        if (m.lambda[i] != m.lambda[0] || m.b[i] != m.b[0] || m.b2[i] != m.b2[0] ||
-            m.r[i] != m.r[0] || m.delta2[i] != m.delta2[0])
-            throw InputError(
-                "polling_qsys_decrementing: only symmetric systems are supported (identical "
-                "arrival, service and switchover parameters across all queues)");
+        if (differs(m.lambda[i], m.lambda[0]) || differs(m.b[i], m.b[0]) ||
+            differs(m.b2[i], m.b2[0]) || differs(m.r[i], m.r[0]) ||
+            differs(m.delta2[i], m.delta2[0]))
+            return polling_qsys_decrementing_asymmetric(m);
 
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     const T two = num_traits<T>::from_int(2);

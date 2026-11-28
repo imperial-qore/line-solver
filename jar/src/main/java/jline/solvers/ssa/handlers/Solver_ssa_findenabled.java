@@ -9,6 +9,7 @@ import jline.lang.Sync;
 import jline.lang.constant.EventType;
 import jline.lang.constant.NodeType;
 import jline.lang.state.AfterEventContext;
+import jline.lang.state.BasBlock;
 import jline.lang.state.EventCache;
 import jline.lang.state.State;
 import jline.lang.state.ToMarginal;
@@ -50,6 +51,7 @@ public final class Solver_ssa_findenabled {
                                               Map<Integer, Double> enabled_rates,
                                               Map<Integer, Integer> enabled_sync,
                                               Map<Integer, int[]> enabled_fcr,
+                                              Map<Integer, Map<Integer, Matrix>> enabled_next,
                                               SolverSSA solverSSA,
                                               AfterEventContext aectx) {
         // The two halves' annotations are kept per action so the tag rates can be
@@ -180,6 +182,19 @@ public final class Solver_ssa_findenabled {
                 rate_a.put(act, scaled);
             }
 
+            // True BAS (BUG-110): the departure arcs of a blocking station are handled
+            // apart, since one action then has several outcomes at different rates.
+            if (event_a.get(act) == EventType.DEP && BasBlock.isBlocking(sn, node_a.get(act))
+                    && !node_p.get(act).equals(local) && !noPromote
+                    && sn.isstateful.get(node_p.get(act), 0) == 1.0) {
+                basEnabled(sn, act, eventCache, isSimulation, aectx, stateCell, node_a.get(act),
+                        class_a.get(act), node_p.get(act), event_p.get(act), class_p.get(act),
+                        resultA.get(act), rate_a.get(act), outprob_a.get(act), sync.get(act),
+                        startRatesSamples, preemptRatesSamples, enabled_tags, depRatesSamples, arvRatesSamples,
+                        samples_collected, enabled_rates, enabled_sync, enabled_next);
+                continue;
+            }
+
             // see _kb/06-solver-catalog.md for rationale
             int numRowsA = next_state.get(act).get(isf_a).getNumRows();
             for (int ia = 0; ia < numRowsA; ia++) {
@@ -221,7 +236,6 @@ public final class Solver_ssa_findenabled {
                 }
 
                 // boolean update_cond = true;
-                boolean becomeBlocked = false;   // true BAS: this DEP holds a completed job (not a departure)
                 if (rate_a.get(act).get(ia) > 0) {
                     if (!node_p.get(act).equals(local)) {
                         isf_p = (int) sn.nodeToStateful.get(node_p.get(act));
@@ -302,22 +316,6 @@ public final class Solver_ssa_findenabled {
                             }
                         } else {
                             prob_sync_p.put(act, 0.0);
-                            // see _kb/06-solver-catalog.md for rationale
-                            int Rc = sn.nclasses;
-                            if (event_a.get(act) == EventType.DEP
-                                    && sn.nvars != null && sn.nvars.getNumCols() > 2 * Rc
-                                    && sn.nvars.get(node_a.get(act), 2 * Rc) == 1) {
-                                Matrix curA = stateCell.get(isf_a);
-                                int bcol = curA.getNumCols() - 1;
-                                if (curA.get(0, bcol) == 0.0) {
-                                    Matrix blockedA = curA.copy();
-                                    blockedA.set(0, bcol, 1.0);
-                                    next_state.get(act).put(isf_a, blockedA);
-                                    next_state.get(act).put(isf_p, stateCell.get(isf_p).copy());
-                                    prob_sync_p.put(act, 1.0);
-                                    becomeBlocked = true;
-                                }
-                            }
                         }
                     }
                     if (next_state.get(act).containsKey(isf_a)) {
@@ -393,7 +391,7 @@ public final class Solver_ssa_findenabled {
                                 }
                                 // A true-BAS become-blocked outcome holds the job at the
                                 // active station, so it is not a departure either.
-                                if (event_a.get(act) == EventType.DEP && !blockFCR && !becomeBlocked) {
+                                if (event_a.get(act) == EventType.DEP && !blockFCR) {
                                     isf_p = (int) sn.nodeToStateful.get(node_p.get(act));
                                     node_a_sf.put(act, isf_a);
                                     node_p_sf.put(act, isf_p);
@@ -469,6 +467,147 @@ public final class Solver_ssa_findenabled {
                 }
             }
         }
+    }
+
+    /**
+     * The enabled transitions of a DEP at a true-BAS blocking station (BUG-110), as in the
+     * CTMC generator: per departure arc of the held block (BasBlock.depArcs), a held job's
+     * transfer into exactly this target at the immediate rate without routing probability
+     * (the route was drawn when it blocked), or a completion still in service at the DEP
+     * rate times free/in-service of its class; and, when the destination refuses such a
+     * completion, the become-blocked move that holds one more job for this target, at the
+     * completion rate times the probability of routing here. The DEP fires on the row with
+     * its block, which the state machine carries through, and each outcome sets its own
+     * block. A become-blocked move is not a departure, so it adds no DEP/ARV rate.
+     */
+    private static void basEnabled(NetworkStruct sn, int act, EventCache eventCache, boolean isSimulation,
+                                   AfterEventContext aectx, Map<Integer, Matrix> stateCell,
+                                   int na, int ca, int npn, EventType ep, int cp,
+                                   jline.io.Ret.EventResult resA, Matrix ra, Double outprobA, Sync syncAct,
+                                   Map<Integer, Matrix> startRatesSamples, Map<Integer, Matrix> preemptRatesSamples,
+                                   Map<Integer, int[][]> enabled_tags, Map<Integer, Matrix> depRatesSamples,
+                                   Map<Integer, Matrix> arvRatesSamples, int samples_collected,
+                                   Map<Integer, Double> enabled_rates, Map<Integer, Integer> enabled_sync,
+                                   Map<Integer, Map<Integer, Matrix>> enabled_next) {
+        int isfA = (int) sn.nodeToStateful.get(na);
+        int isfP = (int) sn.nodeToStateful.get(npn);
+        int[] codes = BasBlock.codes(sn, na);
+        Matrix cur = stateCell.get(isfA);
+        int[] h = BasBlock.held(codes, cur);
+        Matrix oa = resA.outspace;
+        double pa = outprobA != null ? outprobA : 1.0;
+        boolean sdr = na < sn.nnodes && sn.isstatedep.get(na, 2) == 1.0;
+        for (BasBlock.DepArc arc : BasBlock.depArcs(sn, na, codes, cur, ca, npn, cp)) {
+            int[] hh = arc.transfer ? arc.heldAfter : h;
+            for (int k = 0; k < oa.getNumRows(); k++) {
+                boolean valid = false;
+                for (int col = 0; col < oa.getNumCols(); col++) {
+                    if (oa.get(k, col) != -1.0) {
+                        valid = true;
+                        break;
+                    }
+                }
+                if (!valid) {
+                    continue;
+                }
+                double rate = arc.transfer ? BasBlock.TRANSFER_RATE
+                        : (k < ra.length() ? ra.get(k) : 0.0) * arc.factor;
+                if (Double.isNaN(rate) || rate <= 0) {
+                    continue;
+                }
+                Matrix rowA = BasBlock.withHeld(oa.getRow(k), codes, hh);
+                Matrix pin = (npn == na) ? rowA : stateCell.get(isfP);
+                jline.io.Ret.EventResult resP = State.afterEvent(sn, npn, pin, ep, cp, isSimulation, eventCache, aectx);
+                if (resP.outspace == null || resP.outspace.isEmpty()) {
+                    if (arc.transfer) {
+                        continue;
+                    }
+                    BasBlock.BlockArc blk = BasBlock.blockArc(sn, na, codes, cur, ca, npn, cp);
+                    if (blk == null) {
+                        continue;
+                    }
+                    Map<Integer, Matrix> after = copyCell(stateCell);
+                    after.put(isfA, rowA);
+                    double ps = sdr ? sdrProb(sn, syncAct, stateCell, after) : syncAct.passive.get(0).getProb();
+                    if (rate * ps <= 0) {
+                        continue;
+                    }
+                    Map<Integer, Matrix> next = copyCell(stateCell);
+                    next.put(isfA, blk.row);
+                    int ctr = enabled_rates.size();
+                    enabled_rates.put(ctr, rate * ps);
+                    enabled_sync.put(ctr, act);
+                    enabled_next.put(ctr, next);
+                    if (enabled_tags != null) {
+                        enabled_tags.put(ctr, new int[0][]);
+                    }
+                    continue;
+                }
+                for (int ip = 0; ip < resP.outspace.getNumRows(); ip++) {
+                    Matrix rowP = resP.outspace.getRow(ip);
+                    Map<Integer, Matrix> next = copyCell(stateCell);
+                    next.put(isfA, rowA);
+                    next.put(isfP, rowP);
+                    double ps;
+                    if (arc.transfer) {
+                        ps = 1.0;
+                    } else if (sdr) {
+                        ps = sdrProb(sn, syncAct, stateCell, next);
+                    } else {
+                        ps = syncAct.passive.get(0).getProb();
+                    }
+                    double pp = (resP.outprob != null && ip < resP.outprob.length()) ? resP.outprob.get(ip) : 1.0;
+                    double eff = rate * ps;
+                    if (eff * pp <= 0) {
+                        continue;
+                    }
+                    double added = pa * pp * eff;
+                    Matrix dm = depRatesSamples.get(samples_collected - 1);
+                    dm.set(ca, isfA, dm.get(ca, isfA) + added);
+                    Matrix am = arvRatesSamples.get(samples_collected - 1);
+                    am.set(cp, isfP, am.get(cp, isfP) + added);
+                    int ctr = enabled_rates.size();
+                    enabled_rates.put(ctr, eff);
+                    enabled_sync.put(ctr, act);
+                    enabled_next.put(ctr, next);
+                    java.util.List<int[]> tagsHere = new java.util.ArrayList<int[]>();
+                    accumulateTags(sn, startRatesSamples, preemptRatesSamples, samples_collected - 1,
+                            isfA, resA, k, eff, tagsHere);
+                    accumulateTags(sn, startRatesSamples, preemptRatesSamples, samples_collected - 1,
+                            isfP, resP, ip, eff, tagsHere);
+                    if (enabled_tags != null) {
+                        enabled_tags.put(ctr, tagsHere.toArray(new int[tagsHere.size()][]));
+                    }
+                }
+            }
+        }
+    }
+
+    private static Map<Integer, Matrix> copyCell(Map<Integer, Matrix> cell) {
+        Map<Integer, Matrix> out = new HashMap<Integer, Matrix>();
+        for (Map.Entry<Integer, Matrix> e : cell.entrySet()) {
+            out.put(e.getKey(), e.getValue() != null ? e.getValue().copy() : null);
+        }
+        return out;
+    }
+
+    /** The passive routing probability of a state-dependent route, before and after. */
+    private static double sdrProb(NetworkStruct sn, Sync syncAct, Map<Integer, Matrix> before,
+                                  Map<Integer, Matrix> after) {
+        Map<jline.lang.nodes.Node, Matrix> b = new HashMap<jline.lang.nodes.Node, Matrix>();
+        Map<jline.lang.nodes.Node, Matrix> a = new HashMap<jline.lang.nodes.Node, Matrix>();
+        for (Map.Entry<Integer, Matrix> e : before.entrySet()) {
+            if (e.getKey() != null && e.getKey() < sn.stateful.size()) {
+                b.put(sn.stateful.get(e.getKey()), e.getValue());
+            }
+        }
+        for (Map.Entry<Integer, Matrix> e : after.entrySet()) {
+            if (e.getKey() != null && e.getKey() < sn.stateful.size()) {
+                a.put(sn.stateful.get(e.getKey()), e.getValue());
+            }
+        }
+        return syncAct.passive.get(0).getProb(
+                new jline.util.Pair<Map<jline.lang.nodes.Node, Matrix>, Map<jline.lang.nodes.Node, Matrix>>(b, a));
     }
 
     /**

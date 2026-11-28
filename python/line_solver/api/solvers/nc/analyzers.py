@@ -66,6 +66,9 @@ class NCResult:
     method: str = ""
     solver: str = "NC"
     prob: NCResultProb = field(default_factory=NCResultProb)
+    # Inputs of a loss network solved by solver_nc_lossn_analyzer (nu, A, C,
+    # links, method, options), read by SolverNC.getAvgLinkTable; None otherwise
+    lossnInfo: Optional[dict] = None
 
 
 def solver_nc_analyzer(
@@ -213,18 +216,11 @@ def solver_ncld_analyzer(
     if options is None:
         options = SolverOptions()
 
-    # Check for multiserver with exact method and open classes
-    nservers = sn.nservers
-    if nservers is not None:
-        nservers_finite = nservers.copy()
-        nservers_finite = nservers_finite[np.isfinite(nservers_finite)]
-        has_infinite_jobs = sn.njobs is not None and np.any(np.isinf(sn.njobs))
-        if (len(nservers_finite) > 0 and np.max(nservers_finite) > 1 and
-                has_infinite_jobs and options.method == 'exact'):
-            raise LineUnsupportedError(
-                "NC solver cannot provide exact solutions for open or mixed queueing networks. "
-                "Remove the 'exact' option."
-            , error_id='LINE:unsupported:OpenClass')
+    # No open-multiserver refusal here (solver_ncld_analyzer.m): a model that
+    # reaches this analyzer carries its server counts in sn.lldscaling, either
+    # converted by the 'exact' arm or folded by solver_ncld, and the mixed route
+    # is exact on both. solver_nc_analyzer keeps the refusal, since the Seidmann
+    # surrogate it would use is not.
 
     # Create floor/ceiling copies for non-integer populations
     njobs = sn.njobs
@@ -367,6 +363,35 @@ def _lossn_region_constraints(sn: NetworkStruct, f: int, station_idx: int,
     return np.vstack(rows), np.asarray(rhs, dtype=float)
 
 
+def _lossn_region_linknames(sn: NetworkStruct, f: int, station_idx: int, K: int) -> list:
+    """
+    Names of the rows of _lossn_region_constraints, in the same order.
+
+    Reference: solver_nc_lossn_analyzer.m, subfunction lossn_region_linknames.
+    """
+    region_matrix = np.asarray(sn.region[f], dtype=float)
+    names = []
+    if region_matrix.shape[1] > K and region_matrix[station_idx, K] >= 0:
+        names.append('GlobalMaxJobs')
+    maxmem_all = getattr(sn, 'regionmaxmem', None)
+    if maxmem_all is not None and len(maxmem_all) > f and maxmem_all[f] is not None:
+        memvec = np.asarray(maxmem_all[f], dtype=float).ravel()
+        if station_idx < memvec.size and memvec[station_idx] >= 0:
+            names.append('GlobalMaxMemory')
+    classnames = getattr(sn, 'classnames', None)
+    classnames = [] if classnames is None else list(classnames)
+    for r in range(K):
+        if region_matrix[station_idx, r] >= 0:
+            cname = classnames[r] if r < len(classnames) else 'Class%d' % (r + 1)
+            names.append('ClassMaxJobs:' + str(cname))
+    lincon = getattr(sn, 'regionlincon', None)
+    if lincon is not None and len(lincon) > f and lincon[f] is not None:
+        linA = np.atleast_2d(np.asarray(lincon[f][0], dtype=float))
+        for k in range(linA.shape[0]):
+            names.append('Constraint%d' % (k + 1))
+    return names
+
+
 def solver_nc_lossn_analyzer(
     sn: NetworkStruct,
     options: Optional[SolverOptions] = None
@@ -393,6 +418,10 @@ def solver_nc_lossn_analyzer(
                             multidimensional contour integral evaluated by
                             residues. Requires integer A and C.
         'erlangfp'        - Erlang fixed-point (reduced-load) approximation.
+        'asy'             - Large-capacity (Kelly) limit (lossn_asy): link
+                            blocking from a convex dual problem, no state
+                            summation; accurate in heavy traffic and for large
+                            capacities, zero loss on underloaded links.
         'mci'             - Monte Carlo importance-sampling summation
                             (Ross-Wang 1992): estimates the normalization
                             constant g(C) and class blocking with confidence
@@ -409,12 +438,14 @@ def solver_nc_lossn_analyzer(
         options: Solver options
 
     Returns:
-        NCResult with all performance metrics
+        NCResult with all performance metrics; its lossnInfo dict keeps the
+        loss network inputs (nu, A, C, links, method, options) for
+        SolverNC.getAvgLinkTable
 
     Reference:
         MATLAB: solver_nc_lossn_analyzer.m
     """
-    from ...lossn import lossn_erlangfp, lossn_mci, lossn_manjunath, lossn_rec
+    from ...lossn import lossn_erlangfp, lossn_mci, lossn_manjunath, lossn_rec, lossn_asy
 
     start_time = time.time()
 
@@ -489,6 +520,8 @@ def solver_nc_lossn_analyzer(
         chosen = 'mci'
     elif 'erlangfp' in tokens:
         chosen = 'erlangfp'
+    elif 'asy' in tokens:
+        chosen = 'asy'
     elif 'rec' in tokens:
         chosen = 'rec'
     elif 'exact' in tokens or 'manjunath' in tokens or 'ms' in tokens:
@@ -498,13 +531,15 @@ def solver_nc_lossn_analyzer(
         chosen = 'exact' if is_integral else 'rec'
 
     lG = np.nan  # normalization constant (finite for exact and mci)
+    mciopt = {}
     if chosen == 'mci':
         samples = getattr(options, 'samples', None)
-        if samples is None or np.isinf(samples):
-            samples = 100000
+        if samples is not None and not np.isinf(samples):
+            mciopt['samples'] = int(samples)
         seed = getattr(options, 'seed', None)
-        qlen, loss, lG, _ci, niter = lossn_mci(nu, A, C_vec,
-                                               samples=int(samples), seed=seed)
+        if seed is not None:
+            mciopt['seed'] = seed
+        qlen, loss, lG, _ci, niter = lossn_mci(nu, A, C_vec, **mciopt)
         actual_method = 'lossn.mci'
     elif chosen == 'rec':
         qlen, loss, lG, niter = lossn_rec(nu, A, C_vec)
@@ -512,6 +547,9 @@ def solver_nc_lossn_analyzer(
     elif chosen == 'exact':
         qlen, loss, lG, niter = lossn_manjunath(nu, A, C_vec)
         actual_method = 'lossn.exact'
+    elif chosen == 'asy':
+        qlen, loss, _a, niter = lossn_asy(nu, A, C_vec)
+        actual_method = 'lossn.asy'
     else:
         qlen, loss, _E, niter = lossn_erlangfp(nu, A, C_vec)
         actual_method = 'lossn.erlangfp'
@@ -548,6 +586,13 @@ def solver_nc_lossn_analyzer(
     result.lG = lG
     result.it = niter
     result.method = actual_method
+    # Inputs of the loss network, kept so that getAvgLinkTable can report the
+    # per-link measures with the same method without rebuilding the constraints
+    result.lossnInfo = {
+        'nu': nu, 'A': A, 'C': C_vec,
+        'links': _lossn_region_linknames(sn, 0, delay_idx, K),
+        'method': chosen, 'options': mciopt,
+    }
     result.runtime = time.time() - start_time
     result.solver = "NC"
 

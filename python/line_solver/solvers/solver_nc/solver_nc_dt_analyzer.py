@@ -15,8 +15,16 @@ H. Daduna, Queueing Networks with Discrete Time Scale, LNCS 2046, Springer,
     chapter 3  a closed cycle of Bernoulli servers (theorem 3.2,
                corollary 3.4).
 
-Every metric is on the slot lattice: a rate is a per-slot probability and a
-time is a number of slots.
+Every metric is on the slot lattice, which nc_is_dt_model requires to be the
+unit one: a Geometric(p) is the same law in every solver, so its per-slot
+probability is p only on a slot of length 1 (see slotted_request). Rates are
+therefore per-slot probabilities and times are numbers of slots, which are also
+model time units.
+
+Metrics are SLOT-BOUNDARY values (late arrival with delayed access): the state
+is read after the arrivals of a slot and before its departures, the stationary
+law phi of Chao, Miyazawa and Pinedo (1999), example 12.10. The slot-inside law
+psi gives a smaller queue and a response time one slot shorter.
 """
 
 import math
@@ -41,29 +49,11 @@ def is_slotted(options) -> bool:
 
     Never inferred from the model: a Geometric service time is an ordinary
     continuous-time model unless the caller declares the slot lattice with
-    ``options.config['slotted']``.
+    ``options.config['slotted']`` or ``options.config['timescale']='discrete'``,
+    read through the resolver NC, MAM and LDES share.
     """
-    cfg = getattr(options, 'config', None)
-    if isinstance(cfg, dict):
-        return bool(cfg.get('slotted', False))
-    if cfg is not None and hasattr(cfg, 'slotted'):
-        return bool(getattr(cfg, 'slotted') or False)
-    return False
-
-
-def _slot_length(options) -> float:
-    cfg = getattr(options, 'config', None)
-    d = 1.0
-    if isinstance(cfg, dict):
-        d = cfg.get('slotlength', cfg.get('slot_length', 1.0))
-    elif cfg is not None and hasattr(cfg, 'slotlength'):
-        d = getattr(cfg, 'slotlength')
-    if d is None:
-        d = 1.0
-    d = float(d)
-    if not math.isfinite(d) or d <= 0:
-        raise ValueError('options.config slotlength must be a positive finite scalar')
-    return d
+    from ..slotted_request import slotted_request
+    return slotted_request(options)[0] == 'discrete'
 
 
 def nc_is_dt_model(sn, options=None) -> Dict[str, Any]:
@@ -92,6 +82,16 @@ def nc_is_dt_model(sn, options=None) -> Dict[str, Any]:
 
     M = int(sn.nstations)
     R = int(sn.nclasses)
+
+    from ..slotted_request import slotted_request
+    slot_length = slotted_request(options)[1]
+    if abs(slot_length - 1.0) > 1e-8:  # GlobalConstants.FineTol, as in MATLAB
+        dt['reason'] = ('the slot length is %g, but a Bernoulli server needs the unit slot: a '
+                        'Geometric steps in whole time units, so on any other lattice it is not a '
+                        'one-slot geometric server (SolverMAM and SolverLDES accept other lattices)'
+                        % slot_length)
+        return dt
+
     rates = np.asarray(sn.rates, dtype=float).reshape(M, R)
     procid = np.asarray(sn.procid, dtype=object).reshape(M, R)
 
@@ -368,15 +368,9 @@ def solver_nc_dt_analyzer(sn, options):
             method = 'dt.cycleld'
         Q, U, R, T, C, X, lG = _dt_cycle(sn, dt, method)
     else:
-        raise LineUnsupportedError('options.config slotted was requested but the model is not a '
+        raise LineUnsupportedError('a discrete time scale was requested but the model is not a '
                            'discrete-time product-form model: %s' % dt['reason'], error_id='LINE:unsupported:Structure')
 
-    d = _slot_length(options)
-    if d != 1.0:
-        T = T / d
-        X = X / d
-        R = R * d
-        C = C * d
     return Q, U, R, T, C, X, lG, time.time() - tstart, 1, method
 
 

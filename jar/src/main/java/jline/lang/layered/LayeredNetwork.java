@@ -4162,6 +4162,11 @@ public class LayeredNetwork extends Ensemble implements Copyable {
         if (scheduling == SchedStrategy.FCFSPRPRIO) {
             return "pri";
         }
+        if (scheduling == SchedStrategy.RR) {
+            // The LQN schema has no round-robin time-slice discipline (its quantum attribute is the PS quantum).
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("SchedStrategy_RR"),
+                    "Round-robin (RR) scheduling cannot be written to LQNX: the LQN schema has no RR discipline.");
+        }
         return SchedStrategy.toText(scheduling);
     }
 

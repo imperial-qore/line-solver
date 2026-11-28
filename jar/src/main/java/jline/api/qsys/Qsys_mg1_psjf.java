@@ -5,8 +5,6 @@
  */
 package jline.api.qsys;
 
-import java.util.Arrays;
-import java.util.Comparator;
 
 import jline.io.Ret;
 import jline.util.matrix.Matrix;
@@ -75,68 +73,19 @@ public final class Qsys_mg1_psjf {
             return new Ret.qsys_prio(new Matrix(W), Qexp / (1.0 + Qexp));
         }
 
-        // Sort classes by mean service time (ascending)
-        final double[] meanService = new double[K];
-        for (int i = 0; i < K; i++) {
-            meanService[i] = 1.0 / muArr[i];
-        }
-        Integer[] sortIdxObj = new Integer[K];
-        for (int i = 0; i < K; i++) sortIdxObj[i] = i;
-        Arrays.sort(sortIdxObj, new Comparator<Integer>() {
-            @Override
-            public int compare(Integer a, Integer b) {
-                return Double.compare(meanService[a], meanService[b]);
-            }
-        });
-        int[] sortIdx = new int[K];
-        for (int i = 0; i < K; i++) sortIdx[i] = sortIdxObj[i];
-
-        double[] lambdaSorted = new double[K];
-        double[] muSorted = new double[K];
-        double[] csSorted = new double[K];
-        for (int i = 0; i < K; i++) {
-            lambdaSorted[i] = lambdaArr[sortIdx[i]];
-            muSorted[i] = muArr[sortIdx[i]];
-            csSorted[i] = csArr[sortIdx[i]];
-        }
-
-        double[] rhoI = new double[K];
         double rhoTotal = 0.0;
         for (int i = 0; i < K; i++) {
-            rhoI[i] = lambdaSorted[i] / muSorted[i];
-            rhoTotal += rhoI[i];
+            rhoTotal += lambdaArr[i] / muArr[i];
         }
         if (rhoTotal >= 1.0) {
             throw new LineNumericalException(ErrorId.numerical("Instability"), "System is unstable: utilization rho = " + rhoTotal + " >= 1");
         }
 
-        double[] WSorted = new double[K];
-        for (int k = 0; k < K; k++) {
-            double x = 1.0 / muSorted[k];
-            double rhoX = 0.0;
-            for (int i = 0; i <= k; i++) rhoX += rhoI[i];
-            double m2X = 0.0;
-            for (int i = 0; i <= k; i++) {
-                double ES2i = (1.0 + csSorted[i] * csSorted[i]) / (muSorted[i] * muSorted[i]);
-                m2X += lambdaSorted[i] * ES2i;
-            }
-            if (rhoX >= 1.0) {
-                WSorted[k] = Double.POSITIVE_INFINITY;
-            } else {
-                double waitingTerm = m2X / (2.0 * (1.0 - rhoX) * (1.0 - rhoX));
-                double serviceTerm = x / (1.0 - rhoX);
-                WSorted[k] = waitingTerm + serviceTerm;
-            }
-        }
-
-        int[] unsortIdx = new int[K];
-        for (int i = 0; i < K; i++) {
-            unsortIdx[sortIdx[i]] = i;
-        }
-        double[] WArr = new double[K];
-        for (int i = 0; i < K; i++) {
-            WArr[i] = WSorted[unsortIdx[i]];
-        }
+        // General service: exact over the two-moment fit of each class size
+        // law (MATLAB qsys_mg1_psjf_general -> private/qsys_mg1_sizequad). The
+        // former branch ranked whole classes by their MEAN size, which is not
+        // PSJF once a class has size variability.
+        double[] WArr = QsysSizeQuad.solve(lambdaArr, muArr, csArr, "psjf");
 
         double Q = 0.0;
         for (int i = 0; i < K; i++) {

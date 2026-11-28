@@ -53,6 +53,22 @@ if isfield(sn,'balkingStrategy') && ~isempty(sn.balkingStrategy)
         return
     end
 end
+% A BMAP is declared for its ARRIVAL use (a Source emitting batches,
+% solver_ctmc_bmap_batches). As a SERVICE it is a bulk server (BMSP), which
+% completes several jobs per firing and which the state machinery does not
+% represent.
+if isfield(sn,'procid') && ~isempty(sn.procid)
+    for ii = 1:size(sn.procid,1)
+        if sn.nodetype(sn.stationToNode(ii)) == NodeType.Source
+            continue
+        end
+        if any(sn.procid(ii,:) == ProcessType.BMAP)
+            reason = sprintf(['%s does not model a BMAP service (a bulk server completing a batch ' ...
+                'per firing) at %s. Use SolverLDES.'], solverName, sn.nodenames{sn.stationToNode(ii)});
+            return
+        end
+    end
+end
 if isfield(sn,'retrialProc') && ~isempty(sn.retrialProc)
     hasRetrial = ~cellfun(@isempty, sn.retrialProc);
     if any(hasRetrial(:))
@@ -60,9 +76,16 @@ if isfield(sn,'retrialProc') && ~isempty(sn.retrialProc)
             reason = sprintf('%s supports only exponential (memoryless) retrial delay. Use SolverLDES for a non-exponential retrial delay (SolverMAM requires an exponential one too).', solverName);
             return
         end
-        if any(hasRetrial(:) & (sn.retrialMaxAttempts(:)>=0))
-            reason = sprintf('%s supports only unlimited retrials (maxAttempts=-1). Use SolverLDES for finite max-attempts.', solverName);
-            return
+        % A finite maxAttempts (> 0; 0 and -1 mean unlimited, as in LDES) is an
+        % attempt-level block of the CTMC (solver_ctmc_attempts), served for an
+        % OPEN class under the LINEAR policy with persistent customers and no
+        % orbital search. SolverSSA keeps refusing it.
+        finite = hasRetrial & (sn.retrialMaxAttempts > 0);
+        if any(finite(:))
+            reason = sub_finite_attempts_refusal(sn, finite, solverName);
+            if ~isempty(reason)
+                return
+            end
         end
         % The state machinery has no orbit-abandonment event, so an orbit
         % impatience would be dropped and the plain retrial queue answered.
@@ -89,4 +112,40 @@ if isfield(sn,'retrialProc') && ~isempty(sn.retrialProc)
 end
 bool = true;
 reason = '';
+end
+
+function reason = sub_finite_attempts_refusal(sn, finite, solverName)
+% Why a finite-attempt retrial cannot be served, or '' (solver_ctmc_attempts)
+reason = '';
+if ~strcmp(solverName, 'SolverCTMC')
+    reason = sprintf(['%s supports only unlimited retrials (maxAttempts=-1). Use SolverCTMC or SolverLDES ' ...
+        'for a finite maxAttempts.'], solverName);
+    return
+end
+[ists, rs] = find(finite);
+for q = 1:numel(ists)
+    ist = ists(q); r = rs(q);
+    name = sn.nodenames{sn.stationToNode(ist)};
+    if isfinite(sn.njobs(r))
+        reason = sprintf(['%s cannot lose closed-class jobs after their last retrial at %s: the chain would ' ...
+            'empty. A finite maxAttempts needs an open class.'], solverName, name);
+        return
+    end
+    if isfield(sn,'retrialPolicy') && ~isempty(sn.retrialPolicy) && size(sn.retrialPolicy,1) >= ist ...
+            && size(sn.retrialPolicy,2) >= r && sn.retrialPolicy(ist,r) == RetrialPolicy.CONSTANT
+        reason = sprintf(['%s serves a finite maxAttempts only under the LINEAR retrial policy at %s: the ' ...
+            'CONSTANT policy retries the oldest orbiting job. Use SolverLDES.'], solverName, name);
+        return
+    end
+    if isfield(sn,'orbitPersistProb') && ~isempty(sn.orbitPersistProb) && sn.orbitPersistProb(ist,r) < 1
+        reason = sprintf(['%s does not combine a finite maxAttempts with non-persistent customers at %s. ' ...
+            'Use SolverLDES.'], solverName, name);
+        return
+    end
+    if isfield(sn,'orbitSearchProb') && ~isempty(sn.orbitSearchProb) && sn.orbitSearchProb(ist,r) > 0
+        reason = sprintf('%s does not combine a finite maxAttempts with orbital search at %s. Use SolverLDES.', ...
+            solverName, name);
+        return
+    end
+end
 end

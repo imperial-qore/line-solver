@@ -120,6 +120,8 @@ QsysResult<T> qsys_gg1(const T& lambda, const T& mu, const T& ca2, const T& cs2)
                   "qsys_gg1 requires transcendental arithmetic");
     const T one = num_traits<T>::from_int(1);
     const T tol = T(num_traits<T>::from_double(1e-8));
+    const T rho = lambda / mu;
+    if (detail::saturated(rho, "qsys_gg1")) return {detail::num_inf<T>(), one};
     const bool ca_markov = num_abs(T(ca2 - one)) < tol;
     const bool cs_markov = num_abs(T(cs2 - one)) < tol;
 

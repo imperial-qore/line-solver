@@ -91,20 +91,62 @@ def pfqn_mmint2(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
         return 1.0, 0.0
 
     order = 12
+    Lr = L[nnzClasses]
+    Nr = N[nnzClasses]
+    Zr = Z[nnzClasses]
+
+    # Integrate over [0, inf). The integrand exp(g(u)), with
+    # g(u) = -u + sum_r N_r log(Z_r + L_r u), is log-concave, so it is unimodal
+    # and its mass sits around the mode u*, which grows with sum(N). A fixed
+    # cutoff (the old 1-1e-12 quantile of the unit exponential, u = 27.6) drops
+    # that mass at large populations. The cutoff is placed where g has fallen
+    # K below its peak: by concavity the dropped tail is then at most
+    # exp(-K)/(1-exp(-K)) of the integral, and K = order*log(10)+log(2) keeps
+    # it below 10^-order. The integrand is scaled by exp(-g(u*)).
+    def g(u):
+        with np.errstate(divide='ignore'):
+            return -u + float(np.sum(Nr * np.log(Zr + Lr * u)))
+
+    def dg(u):
+        with np.errstate(divide='ignore'):
+            return -1.0 + float(np.sum(Nr * Lr / (Zr + Lr * u)))
+
+    if dg(0.0) <= 0:
+        ustar = 0.0
+    else:
+        a, b = 0.0, float(np.sum(Nr))
+        for _ in range(200):
+            c = 0.5 * (a + b)
+            if dg(c) > 0:
+                a = c
+            else:
+                b = c
+            if b - a <= 1e-14 * max(1.0, b):
+                break
+        ustar = 0.5 * (a + b)
+    gstar = g(ustar)
+    K = order * np.log(10.0) + np.log(2.0)
+    width = max(ustar, 1.0)
+    while g(ustar + width) > gstar - K:
+        width *= 2.0
+    a, b = ustar, ustar + width
+    for _ in range(200):
+        c = 0.5 * (a + b)
+        if g(c) > gstar - K:
+            a = c
+        else:
+            b = c
+        if b - a <= 1e-12 * max(1.0, b):
+            break
+    uhi = b
 
     def f(u):
-        """Integrand function."""
-        terms = Z[nnzClasses] + L[nnzClasses] * u
-        terms = np.maximum(terms, 1e-300)  # Avoid log(0)
-        return np.exp(-u) * np.prod(np.power(terms, N[nnzClasses]))
+        return np.exp(g(u) - gstar)
 
-    # Cutoff for exponential term (99.999...% percentile)
-    p = 1 - 10**(-order)
-    exp1prctile = -np.log(1 - p)
-
-    # Perform integration
-    result, _ = integrate.quad(f, 0, exp1prctile, limit=500)
-    lG = np.log(max(result, 1e-300)) - np.sum(factln_vec(N))
+    pts = [ustar] if 0.0 < ustar < uhi else None
+    result, _ = integrate.quad(f, 0.0, uhi, epsabs=10.0 ** (-order),
+                               epsrel=10.0 ** (-order), limit=500, points=pts)
+    lG = gstar + np.log(result) - np.sum(factln_vec(N))
 
     G = np.exp(lG) if lG > -700 else 0.0
 

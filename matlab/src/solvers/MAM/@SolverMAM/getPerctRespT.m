@@ -33,6 +33,8 @@ function [PercRT, PercTable] = getPerctRespT(self, percentiles, jobclass, method
 % those, so doing it here keeps one implementation of the interpolation rule
 % rather than trusting two to round the same way.
 
+solver_mam_ispn_refuse(self.getStruct, 'getPerctRespT');
+
 if nargin >= 4 && ~isempty(method) && ~strcmpi(method, 'default')
     if nargin < 3
         jobclass = [];

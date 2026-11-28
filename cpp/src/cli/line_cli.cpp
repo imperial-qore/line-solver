@@ -16,6 +16,7 @@
  * CLI has always taken both from one entry point.
  */
 #include <algorithm>
+#include <exception>
 #include <chrono>
 #include <cctype>
 #include <cmath>
@@ -27,6 +28,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -53,6 +55,7 @@
 #include "line/reg/api_dispatch.h"
 #include "line/reg/registry.h"
 #include "line/util/method_type.h"
+#include "line/util/line_timeout.h"
 #include "line/solvers/auto/auto_methods.h"
 #include "line/solvers/auto/solver_auto.h"
 #include "line/solvers/ba/solver_ba_runner.h"
@@ -105,7 +108,7 @@ namespace {
 // different versions depending on which entry point is asked. It sat at 0.1.0
 // while everything else said 3.0.8, because `release/post-release.sh` bumped a
 // list this file was not on; it is on that list now, and on its straggler scan.
-const char* kVersion = "3.0.9";
+const char* kVersion = "3.0.10";
 
 /**
  * Whether `-a avg` prints its table as JSON, i.e. `-o json`.
@@ -207,6 +210,11 @@ void finitize_document(line::reg::Json& j) {
  */
 std::string dump_document(line::reg::Json j, int indent = -1) {
     finitize_document(j);
+    // --timeout: a solve the budget cut short says so at the TOP LEVEL of every
+    // document it emits, `"timedOut": true`, read from the budget's tripped
+    // latch. Absent otherwise, so an unbudgeted document is byte-identical to
+    // what it always was.
+    if (j.is_object() && line::util::timeout_tripped()) j["timedOut"] = true;
     return indent < 0 ? j.dump() : j.dump(indent);
 }
 
@@ -225,6 +233,9 @@ struct Knobs {
     double tol = -1.0;         // < 0 = not given
     double iter_tol = -1.0;
     int iter_max = -1;
+    // --stiff, `options.stiff` of a CTMC transient (and of the CTMC stages of
+    // -s env): < 0 = not given, 0 = false (ode23), 1 = true (the default).
+    int stiff = -1;
     // --max-states, `options.config.maxStates`: the truncation level of an OPEN
     // agent's queue-length dimension in SolverAG. < 0 = not given, so AgOptions
     // keeps its own 100. It is a TRUNCATION and therefore part of the ANSWER,
@@ -270,6 +281,17 @@ struct Knobs {
     // --sync-phases, `options.config.sync_phases` of the MAM 'sync.faster' /
     // 'sync.slower' methods: the synchronous phase expansion, 0 = none.
     int sync_phases = -1;      // -1 = not given
+    // --ispn-place / --ispn-maxlevel, `options.config.ispn_place` and
+    // `ispn_maxlevel` of the MAM 'ispn' method (also reached by 'default' on a
+    // stochastic Petri net): the unbounded level and the level-window cap.
+    std::string ispn_place;    // empty = not given
+    int ispn_maxlevel = -1;    // -1 = not given
+    // --censor-level, `options.config.censor_level` of the MAM 'censor' method:
+    // the level station, by name or as a 1-based station index. A value that
+    // reads wholly as a number is the index (kept as written, so the solver
+    // refuses a non-integer or out-of-range one as the reference does).
+    std::string censor_level;               // empty = not given
+    std::optional<double> censor_level_index;  // unset = not given
     // --mapmsg-quantization, `options.config.mapmsg_quantization` of the MAM
     // MAP/M/s+G reneging analyzer: the regime count of the patience CDF.
     int mapmsg_quantization = -1;  // -1 = not given
@@ -475,7 +497,9 @@ struct Knobs {
     bool verbose = false;
     bool remote = false;
     std::string remote_url;   // empty = not given, i.e. the wrapper's default
-    int timeout_seconds = 0;  // 0 = not given, i.e. no deadline
+    // `options.timeout`, the wall-clock budget of the whole solve, any solver;
+    // 0 = not given, +Inf = given as no budget. Armed in run_invocation.
+    double timeout_seconds = 0.0;
     // ---- the simulator's own knobs, all `--ldes-*` -------------------------
     // They are PREFIXED rather than folded into the shared names because they
     // are an external engine's settings and not this port's: --ldes-tranfilter
@@ -1976,6 +2000,10 @@ line::mam::MamOptions mam_options(const Knobs& k) {
     if (k.fj_accuracy > 0) opt.fj_accuracy = static_cast<std::size_t>(k.fj_accuracy);
     if (!k.fj_tmode.empty()) opt.fj_tmode = k.fj_tmode;
     if (k.sync_phases >= 0) opt.sync_phases = static_cast<std::size_t>(k.sync_phases);
+    if (!k.ispn_place.empty()) opt.ispn_place = k.ispn_place;
+    if (k.ispn_maxlevel >= 0) opt.ispn_maxlevel = static_cast<std::size_t>(k.ispn_maxlevel);
+    if (!k.censor_level.empty()) opt.censor_level = k.censor_level;
+    if (k.censor_level_index.has_value()) opt.censor_level_index = k.censor_level_index;
     if (k.mapmsg_quantization >= 0)
         opt.mapmsg_quantization = static_cast<std::size_t>(k.mapmsg_quantization);
     if (!k.timescale.empty()) opt.timescale = k.timescale;
@@ -2556,7 +2584,6 @@ int solve_model_lqns_network(const std::string& file, const Knobs& k) {
     // JMVA document as `maxSamples`, which is JMT's Monte Carlo cap and which
     // qnsolver reads past. The shared knob ladder below refuses it for every
     // solver that draws nothing, and this path is one of them.
-    opt.timeout = k.timeout_seconds;
     opt.keep = k.keep;
     const line::mva::AvgResult<T> r = line::lqns::solve_network_run_analyzer(net.get_struct(), opt);
     const line::qn::NetworkStruct<T>& sn = net.get_struct();
@@ -2658,7 +2685,6 @@ int solve_model_lqns_network_cdf(const std::string& file, const Knobs& k) {
     line::lqns::QnsOptions opt;
     if (!k.method.empty()) opt.method = k.method;
     if (!k.multiserver.empty()) opt.multiserver = k.multiserver;
-    opt.timeout = k.timeout_seconds;
     opt.keep = k.keep;
     const line::mva::AvgResult<double> r =
         line::lqns::solve_network_run_analyzer(net.get_struct(), opt);
@@ -4149,6 +4175,7 @@ int solve_model_ctmc(const std::string& file, const Knobs& k, const std::string&
     opt.force = k.force;
     if (!k.nonmkv.empty()) opt.nonmkv = k.nonmkv;
     if (k.timestep > 0.0) opt.timestep = k.timestep;  // `--timestep`, the fixed output grid
+    if (k.stiff >= 0) opt.stiff = k.stiff == 1;       // `--stiff`, the transient integrator
     // `--transient-method` and its two tolerances, `options.config` of the
     // reference's transient analyzer. The analyzer validates the name.
     if (!k.transient_method.empty()) opt.transient_method = k.transient_method;
@@ -4397,6 +4424,7 @@ int solve_model_ssa(const std::string& file, const Knobs& k) {
     if (k.seed) opt.seed = k.seed;
     if (k.warmupfrac >= 0.0) opt.warmupfrac = k.warmupfrac;
     if (k.cutoff >= 0.0) opt.cutoff = k.cutoff;
+    if (k.timestep > 0.0) opt.timestep = k.timestep;  // `--timestep`, the fixed step of -m tstep
     // The cache write-back is COLLECTED HERE, not only on the `-a node` path:
     // the realized hit and miss shares are what the sample path measured, and
     // `-a avg` is the arm MATLAB's lang='cpp' bridge calls. Without it
@@ -4729,13 +4757,11 @@ inline line::env::EnvAnalyzerSolution<double> env_run(line::env::Environment<dou
  * Solve an ENVIRONMENT model.json with SolverENV and print the same average
  * table every other arm prints.
  *
- * THE COLUMNS ARE THE REFERENCE'S, INCLUDING THE TWO IT LEAVES EMPTY.
- * `@@SolverENV/getEnsembleAvg` returns Q, U and T from the coupling, sets
- * `WNclass = QNclass ./ TNclass` and returns `RNclass` and `ANclass` as NaN --
- * ENV blends per-stage metrics over the environment process and computes no
- * response time or arrival rate at all. Printing Q/T under RespT here would
- * invent a number the reference declines to give, so RespT and ArvR are NaN and
- * ResidT carries the Little's-law ratio, exactly as MATLAB's table does.
+ * Q, U and T come from the coupling. RespT and ResidT are both the Little's-law
+ * ratio Q/T of the environment-averaged metrics (since 2026-11-15; RespT was
+ * NaN before, which left `getAvgTable` hosts with an empty column where every
+ * other codebase's ENV table reports Q/T). ArvR stays NaN: the coupling blends
+ * no arrival rate.
  *
  * The station and class names come from stage 1. The mean-field coupling
  * already refuses an environment whose stages disagree on the station or class
@@ -4745,7 +4771,11 @@ template <class T>
 int solve_model_env(const std::string& file, const Knobs& k) {
     line::env::Environment<T> e = read_env_model<T>(file);
     line::env::EnvOptions opt;
-    if (!k.method.empty() && k.method != "default") opt.method = k.method;
+    // `default` is passed through rather than folded into `meanfield`: on an
+    // all-CTMC ensemble with no resets it RESOLVES to the exact state-vector
+    // coupling (env_default_resolves_to_statevec), and `meanfield` by name never
+    // does. Otherwise SolverEnv reads `default` as the mean-field coupling.
+    opt.method = k.method.empty() ? "default" : k.method;
     if (k.iter_tol >= 0.0) opt.iter_tol = k.iter_tol;
     if (k.iter_max >= 0) opt.iter_max = k.iter_max;
     if (k.t1 >= 0.0) opt.timespan_end = k.t1;
@@ -4770,6 +4800,9 @@ int solve_model_env(const std::string& file, const Knobs& k) {
     // hosts refused lang='cpp' for.
     if (!k.stage_solver.empty()) opt.stage_solver = k.stage_solver;
     if (k.cutoff >= 0.0) opt.stage_cutoff = k.cutoff;
+    // `--stiff`: the CTMC stages' transient integrator. It is part of the
+    // answer: renv_threestages_repairmen states stiff = false on its stages.
+    if (k.stiff >= 0) opt.stage_stiff = k.stiff == 1;
     // Method 'occupation' reads SolverENV's OWN timespan, unbounded unless
     // --tspan names a horizon, and its initial stage law.
     if (k.t1 >= 0.0) {
@@ -4806,8 +4839,10 @@ int solve_model_env(const std::string& file, const Knobs& k) {
                     env_vector_text(r.limit.occupation).c_str(),
                     env_vector_text(r.limit.occupation_weight).c_str());
     else if (r.method == "statevec")
-        std::printf("SolverENV arith=%s method=%s stages=%zu horizon=%.6g iters=%d%s\n",
-                    line::num_traits<T>::name(), r.method.c_str(), e.nstages(), opt.timespan_end,
+        // No horizon either: the state-vector sojourn is solved in closed form
+        // on the product of the stage chain and its holding-time MMAP.
+        std::printf("SolverENV arith=%s method=%s stages=%zu iters=%d%s\n",
+                    line::num_traits<T>::name(), r.method.c_str(), e.nstages(),
                     r.iterations, r.converged ? "" : " (NOT CONVERGED)");
     else
         // Every remaining method -- meanfield, and the smp and statedep runs of
@@ -4834,7 +4869,7 @@ int solve_model_env(const std::string& file, const Knobs& k) {
             row.q = line::num_traits<T>::to_double(r.QN(i, c));
             row.u = line::num_traits<T>::to_double(r.UN(i, c));
             row.t = line::num_traits<T>::to_double(r.TN(i, c));
-            row.r = std::numeric_limits<double>::quiet_NaN();
+            row.r = row.q / row.t;
             row.a = std::numeric_limits<double>::quiet_NaN();
             row.w = row.q / row.t;
             return row;
@@ -4848,7 +4883,7 @@ int solve_model_env(const std::string& file, const Knobs& k) {
  * `-a var`: the SECOND moment of the queue length, which only the fluid solver
  * has and only through two of its methods.
  *
- * `minnormal` and `refined` report the STATIONARY covariance of the linear noise
+ * `minnormal` and `mnrefined` report the STATIONARY covariance of the linear noise
  * approximation (`@@SolverFLD/getMoments`), `kp` the covariance integrated along
  * the trajectory (`@@SolverFLD/getTranAvgVar`); this prints the per-station,
  * per-class variance and its standard deviation, plus, on the JSON path, the full
@@ -4864,7 +4899,7 @@ int solve_model_fluid_var(const std::string& file, const Knobs& k) {
     const line::fluid::FluidSolution r = line::fluid::solver_fluid_run_analyzer(sn, opt);
     if (!r.has_moments)
         throw line::UnsupportedError(line::ErrorKind{"Analysis"},
-            "-a var needs a fluid method that computes a second moment: 'minnormal', 'refined' or "
+            "-a var needs a fluid method that computes a second moment: 'minnormal', 'mnrefined' or "
             "'dae' for the stationary covariance, 'kp' for the covariance along the trajectory. "
             "The '" +
             r.method + "' method integrates the mean only");
@@ -5025,7 +5060,7 @@ int solve_model_fluid_jacobian(const std::string& file, const Knobs& k) {
  * along the trajectory, plus the full state covariance at each time point.
  *
  * NOT `-a var`, which reports the STATIONARY covariance of `minnormal` /
- * `refined` -- one number per (station, class) at the fixed point. This is the
+ * `mnrefined` -- one number per (station, class) at the fixed point. This is the
  * diffusion limit of Ko and Pender integrated alongside the fluid limit, so it
  * has a value at every t, and only `--method kp` produces it. Asking any other
  * method for it is an error rather than a misleading zero, which is the header's
@@ -6222,20 +6257,18 @@ inline double ldes_at(const line::Matrix<double>& M, std::size_t i, std::size_t 
 /**
  * One LDES run.
  *
- * A HARD TIMEOUT IS A REFUSAL HERE, not an empty result. The two other clients
- * return an empty result flagged `timedOut` and warn, which suits a caller that
- * can inspect the flag; a CLI's caller reads a table, and a table of zeros that
- * means "the run was killed" is the silent-wrong-number outcome this CLI refuses
- * everywhere else.
+ * A HARD TIMEOUT IS A REFUSAL, not an empty result: a run killed before it
+ * wrote a result raises LINE:numerical:Timeout, since a table of zeros that
+ * means "the run was killed" is the silent-wrong-number outcome this CLI
+ * refuses everywhere else.
  */
 inline line::ldes::LdesResult ldes_run(const std::string& file,
                                       const line::ldes::LdesOptions& o,
                                       const std::vector<std::string>& extra) {
+    // A run KILLED on the hard bound raises LINE:numerical:Timeout inside the
+    // wrapper; one that stopped on its --maxtime returns its interim result
+    // with `timed_out` set and the budget latched, which run_invocation reports.
     const line::ldes::LdesResult r = line::ldes::solver_ldes_text(ldes_document(file), o, extra);
-    if (r.timed_out)
-        throw line::ExternalError(line::ErrorKind{"LDES"},
-            "SolverLDES exceeded its wall-clock budget (--ldes-maxtime) and was terminated before "
-            "it wrote a result; raise the budget or lower --samples");
     if (r.station_names.empty())
         throw line::ExternalError(line::ErrorKind{"LDES"},
             "SolverLDES: the engine reported no station names, so its metrics cannot be labelled; "
@@ -6593,6 +6626,74 @@ int solve_model_ldes_cdf(const std::string& file, const Knobs& k, const char* ke
 }
 
 /**
+ * `-s ldes -a perct-respt`: `@SolverLDES/getPerctRespT`, steady-state response-time
+ * percentiles WITH confidence intervals.
+ *
+ * The run is the `-a cdf` one (`--respt-samples`), and the procedure follows the
+ * replication count: FQUEST on one path, FIRQUEST over `--ldes-replications` >= 2
+ * (or `--method parallel`), each fed the raw departure-ordered samples, warmup
+ * included, since both detect and delete it themselves. `--percentiles` names the
+ * levels, defaulting to {10, 25, 50, 75, 90, 95, 99} percent as the reference does.
+ */
+int solve_model_ldes_perct(const std::string& file, const Knobs& k) {
+    const line::ldes::LdesOptions o = ldes_options(k);
+    const int R = line::ldes::ldes_replications(o);
+    const std::string method = line::ldes::ldes_perct_method(R, std::string());
+    std::vector<std::string> extra;
+    extra.push_back("--respt-samples");
+    const line::ldes::LdesResult r = ldes_run(file, o, extra);
+    const std::vector<line::ldes::LdesPercentileResult> rows =
+        line::ldes::ldes_perct_respt(r, k.percentiles, R, method, line::ldes::ldes_perct_level(o));
+
+    if (g_json_output) {
+        line::reg::Json p = line::reg::Json::object();
+        p["type"] = "PerctRespT";
+        p["indexBase"] = 0;
+        p["algorithm"] = method;
+        line::reg::Json arr = line::reg::Json::array();
+        for (std::size_t n = 0; n < rows.size(); ++n) {
+            const line::ldes::LdesPercentileResult& e = rows[n];
+            line::reg::Json j = line::reg::Json::object();
+            j["Station"] = e.station;
+            j["JobClass"] = e.job_class;
+            j["station"] = e.station_index;
+            j["jobclass"] = e.class_index;
+            j["percentileLevels"] = e.percentiles;
+            j["percentiles"] = vector_json(e.values);
+            j["lower"] = vector_json(e.lower);
+            j["upper"] = vector_json(e.upper);
+            j["halfwidth"] = vector_json(e.halfwidth);
+            line::reg::Json h = line::reg::Json::array();
+            for (std::size_t q = 0; q < e.heuristic.size(); ++q) h.push_back(static_cast<bool>(e.heuristic[q]));
+            j["heuristic"] = h;
+            j["level"] = e.level;
+            j["method"] = e.method;
+            j["samples"] = e.samples;
+            arr.push_back(j);
+        }
+        p["respt"] = arr;
+        const line::reg::Json env = ldes_envelope(r, o);
+        for (line::reg::Json::const_iterator it = env.begin(); it != env.end(); ++it)
+            p[it.key()] = it.value();
+        emit_analysis<double>("perct", p, r.method);
+        return 0;
+    }
+    ldes_banner(r, o);
+    std::printf("# getPerctRespT: method=%s replications=%d level=%.6g\n", method.c_str(), R,
+                rows.empty() ? line::ldes::ldes_perct_level(o) : rows[0].level);
+    std::printf("%-16s %-14s %10s %14s %14s %14s %9s %10s\n", "Station", "JobClass", "Percentile",
+                "ResponseTime", "Lower", "Upper", "Heuristic", "Samples");
+    for (std::size_t n = 0; n < rows.size(); ++n) {
+        const line::ldes::LdesPercentileResult& e = rows[n];
+        for (std::size_t q = 0; q < e.percentiles.size(); ++q)
+            std::printf("%-16s %-14s %10.4g %14.8g %14.8g %14.8g %9s %10zu\n", e.station.c_str(),
+                        e.job_class.c_str(), e.percentiles[q], e.values[q], e.lower[q], e.upper[q],
+                        e.heuristic[q] ? "true" : "false", e.samples);
+    }
+    return 0;
+}
+
+/**
  * `-s ldes -a sample`: `sampleSys` / `sampleSysAggr`, one simulated trajectory.
  *
  * The horizon is `[0, --samples]`, which is `runTransientJson`'s: the event budget
@@ -6888,6 +6989,7 @@ int solve_model_ldes(const std::string& file, const Knobs& k, const std::string&
     // apart, and the payload's `type` says which question it answers.
     if (analysis == "cdf") return solve_model_ldes_cdf(file, k, "cdf", "CdfRespT");
     if (analysis == "cdfpasst") return solve_model_ldes_cdf(file, k, "cdfpasst", "CdfPassT");
+    if (analysis == "perct") return solve_model_ldes_perct(file, k);
     if (analysis == "trancdf") return solve_model_ldes_cdf(file, k, "trancdf", "TranCdfRespT");
     if (analysis == "trancdfpasst")
         return solve_model_ldes_cdf(file, k, "trancdfpasst", "TranCdfPassT");
@@ -6898,7 +7000,8 @@ int solve_model_ldes(const std::string& file, const Knobs& k, const std::string&
         "SolverLDES ports -a avg (getAvg) and its four views -a node, -a sys, -a chain and "
         "-a nodechain, -a tran (getTranAvg), -a cdf / cdf-passt / "
         "tran-cdf-respt / tran-cdf-passt (the empirical passage law, one measurement under the "
-        "four names the reference gives it), -a sample (sampleSys), -a reward "
+        "four names the reference gives it), -a perct-respt (getPerctRespT with FQUEST / FIRQUEST "
+        "confidence intervals), -a sample (sampleSys), -a reward "
         "(getAvgReward) and -a prob (getProb, getProbAggr, getProbSys, getProbSysAggr); got '" +
         analysis + "'");
 }
@@ -7740,7 +7843,6 @@ int run_lqns(const std::string& file, const std::string& output, const Knobs& k)
     opt.keep = k.keep;
     opt.remote = k.remote;
     if (!k.remote_url.empty()) opt.remote_url = k.remote_url;
-    opt.timeout_seconds = k.timeout_seconds;
 
     lqns::SolverLQNS<T> solver(model, opt);
     const lqns::LqnsSolution<T> sol = solver.get_ensemble_avg();
@@ -7887,8 +7989,8 @@ int solve_lqn_dispatch(const std::string& arith, const std::string& solver,
 
     // ---- the wrapper, BEFORE the SolverLN knob ladder ---------------------
     // It is a wrapper, not a layer engine: --samples is the lqsim run length
-    // rather than a simulated LAYER's, and --keep, --remote and --timeout
-    // describe a child process no SolverLN run has. Asking the ladder below
+    // rather than a simulated LAYER's, and --keep and --remote describe a
+    // child process no SolverLN run has. Asking the ladder below
     // about them would answer for the wrong solver.
     if (engine == "lqns") {
         if (analysis != "avg")
@@ -7943,9 +8045,9 @@ int solve_lqn_dispatch(const std::string& arith, const std::string& solver,
                 "reports every LQN element");
         return run_lqns<double>(file, output, kk);
     }
-    if (k.keep || k.verbose || k.remote || !k.remote_url.empty() || k.timeout_seconds)
+    if (k.keep || k.verbose || k.remote || !k.remote_url.empty())
         throw line::UnsupportedError(line::ErrorKind{"Option"},
-            "--keep, --verbose, --remote, --remote-url and --timeout describe the child process "
+            "--keep, --verbose, --remote and --remote-url describe the child process "
             "of an external solver and apply to -s lqns only");
     // ---- the native LN simulator, BEFORE the SolverLN knob ladder ----------
     // It solves no LAYERS, so the ladder below asks its questions of a
@@ -8279,6 +8381,7 @@ line::mva::AvgResult<T> run_avg_engine(const line::qn::NetworkStruct<T>& sn, con
                 if (k.samples) opt.samples = k.samples;
                 if (k.seed) opt.seed = k.seed;
                 if (k.cutoff >= 0.0) opt.cutoff = k.cutoff;
+                if (k.timestep > 0.0) opt.timestep = k.timestep;  // the fixed step of -m tstep
                 // The cache write-back rides beside the metric table, for the
                 // reason `node_metrics` states: the realized hit and miss shares
                 // are what the simulation MEASURED, and without them the node
@@ -9088,10 +9191,6 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
             "external solver; on this path -s jmt and -s lqns run one and take --keep, -s ldes "
             "runs one and takes --verbose (which echoes the resolved engine command line), and "
             "no path takes --remote or --remote-url");
-    if (k.timeout_seconds && s != "lqns")
-        throw line::UnsupportedError(line::ErrorKind{"Option"},
-            "--timeout is the deadline of an external solver's child process; on this path only "
-            "-s lqns runs one");
     // --fork-join names an arm of the fork-join FIXED POINT, which only the
     // mean-value arms drive: a simulator walks the fork on its sample path and
     // a CTMC enumerates it, so neither has a transform to choose. Refused by
@@ -9435,6 +9534,10 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
             throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--notation, --symbolic and --equilibria describe an exported ODE document; LDES "
                 "integrates no ODE");
+        if (!k.percentiles.empty() && analysis != "perct")
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
+                "--percentiles names the levels getPerctRespT is read at and applies to -s ldes -a "
+                "perct-respt; '" + analysis + "' reads no percentile");
         if (!k.cdf_algorithm.empty())
             throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--cdf-algorithm selects between the two sojourn-time INVERSIONS of -s nc; the "
@@ -9704,10 +9807,12 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
             "name ('" + s + " / " + analysis + "')");
     if (k.timestep > 0.0 &&
         !(s == "ctmc" &&
-          (analysis == "tran" || analysis == "tranprob" || analysis == "tranreward")))
+          (analysis == "tran" || analysis == "tranprob" || analysis == "tranreward")) &&
+        !(s == "ssa" && k.method == "tstep" && (analysis == "avg" || is_avg_view(analysis))))
         throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--timestep is the fixed output grid of a transient CTMC solve, `options.timestep` of "
-            "ctmc_transient.m, and applies to -s ctmc -a tran, -a tranprob and -a tranreward; the "
+            "ctmc_transient.m, and applies to -s ctmc -a tran, -a tranprob and -a tranreward (and, as "
+            "the fixed simulation step, to -s ssa -m tstep -a avg); the "
             "fluid "
             "and simulated transients report the points their own integrator or engine produced "
             "('" + s + " / " + analysis + "')");
@@ -9895,6 +10000,21 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--sync-phases sets the synchronous phase expansion of -s mam --method sync.faster or "
             "sync.slower; it is not read by '" + s + (k.method.empty() ? "" : "." + k.method) + "'");
+    // --ispn-place and --ispn-maxlevel configure the iSPN analyzer, i.e. -s mam
+    // with method ispn or default (which routes a Petri net there).
+    if ((!k.ispn_place.empty() || k.ispn_maxlevel >= 0) &&
+        (s != "mam" || (!k.method.empty() && k.method != "default" && k.method != "ispn")))
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
+            "--ispn-place and --ispn-maxlevel configure the infinite-state SPN analyzer of -s mam "
+            "--method ispn (or default on a Petri net); they are not read by '" + s +
+            (k.method.empty() ? "" : "." + k.method) + "'");
+    // --censor-level configures the successive censoring analyzer, -s mam
+    // --method censor alone (no other method routes there).
+    if ((!k.censor_level.empty() || k.censor_level_index.has_value()) &&
+        (s != "mam" || k.method != "censor"))
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
+            "--censor-level sets the level station of -s mam --method censor; it is not read by '" +
+            s + (k.method.empty() ? "" : "." + k.method) + "'");
     // --mapmsg-quantization configures the MAP/M/s+G reneging analyzer of -s mam
     // alone ('default' or 'retrial' reach it on a reneging queue).
     if (k.mapmsg_quantization >= 0 && s != "mam")
@@ -10092,6 +10212,11 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         if (analysis != "avg" && analysis != "prob" && analysis != "sample")
             throw line::UnsupportedError(line::ErrorKind{"Analysis"}, "the SSA solver ports -a avg, -a prob and -a sample (got '" +
                                          analysis + "')");
+        // `tstep` advances aggregate counts on a fixed grid and draws no event path (@SolverSSA/sample*.m).
+        if (k.method == "tstep" && analysis != "avg")
+            throw line::UnsupportedError(line::ErrorKind{"Method"},
+                "SSA 'tstep' returns steady-state averages only; it records no sample path (use another SSA "
+                "method for -a " + analysis + ")");
         if (arith != "double")
             throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
                 "an SSA sample path is generated from exponential clocks, which are "
@@ -10409,6 +10534,12 @@ void print_brief_help() {
         "      --method <name>    algorithm within the chosen solver\n"
         "      --samples <n>      simulation run length (ssa, ldes); default 10000\n"
         "      --seed <n>         random seed; default 23000\n"
+        "      --timeout <s>      wall-clock budget of the whole solve, any solver\n"
+        "                         (seconds, fractional allowed; inf = none, the\n"
+        "                         default). A solve it cuts short returns its\n"
+        "                         interim metrics, warns, and -o json adds\n"
+        "                         \"timedOut\": true at the top level; one with no\n"
+        "                         valid partial result fails LINE:numerical:Timeout\n"
         "  -v, --verbosity <lvl>  silent | standard | debug; debug turns on\n"
         "                         the solver console, a running progress log\n"
         "      --find-solver [m]  which solvers and methods can analyze this model,\n"
@@ -10556,6 +10687,9 @@ void print_help() {
         "      --tol <x>           convergence tolerance (mva, nc, mam, ag, fluid)\n"
         "      --iter_tol <x>      outer-loop tolerance (mva, nc, fluid)\n"
         "      --iter_max <n>      iteration cap (mva, nc, mam, ag, fluid)\n"
+        "      --stiff <true|false> options.stiff of a ctmc transient and of the\n"
+        "                          ctmc stages of env: false is ode23 at RelTol\n"
+        "                          1e-3, true (default) the stiff integrator\n"
         "      --max-states <n>    truncation level of an OPEN agent's queue-length\n"
         "                          dimension (ag), options.config.maxStates;\n"
         "                          default 100. A closed class is bounded by its\n"
@@ -10584,6 +10718,14 @@ void print_help() {
         "                          --method sync.faster|sync.slower; 0 (default)\n"
         "                          solves without expansion, n >= 1 needs a\n"
         "                          deterministic service and tightens both bounds\n"
+        "      --ispn-place <p>    unbounded place of mam --method ispn (a place\n"
+        "                          name, or place.class); default: the one level\n"
+        "                          no S-invariant covers\n"
+        "      --ispn-maxlevel <n> largest level window mam --method ispn explores\n"
+        "                          before refusing the net (default 200)\n"
+        "      --censor-level <s>  level station of mam --method censor, a station\n"
+        "                          name or a 1-based station index; default: each\n"
+        "                          station by decreasing job-count range\n"
         "      --mapmsg-quantization <n>\n"
         "                          patience regimes of the mam MAP/M/s+G reneging\n"
         "                          analyzer; default 81, at least 2\n"
@@ -10672,9 +10814,10 @@ void print_help() {
         "                          piecewise-linear schedule, held at its end values\n"
         "                          outside tgrid (options.config.rate_sched)\n"
         "      --ctmc-tv-ngrid <n> grid size of the --rate-sched propagator (100)\n"
-        "      --percentiles <p,..>  levels getPerctRespT is read at (-s mam),\n"
+        "      --percentiles <p,..>  levels getPerctRespT is read at (-s mam, ldes),\n"
         "                          as fractions (0.9) or percents (90); default\n"
         "                          0.50,0.90,0.95,0.99, the reference's pers_stored\n"
+        "                          (-s ldes: 10,25,50,75,90,95,99 percent)\n"
         "      --reward-name <nm>  which declared reward -a reward-value returns\n"
         "                          the value function of. REQUIRED there and never\n"
         "                          defaulted: two rewards have different value\n"
@@ -10796,8 +10939,8 @@ void print_help() {
         "                          (= rolia), the -Pmultiserver= pragma. Not\n"
         "                          passed to lqsim, which has no MVA to configure\n"
         "      --samples <n>       lqsim run length (-A); default 10000\n"
-        "      --timeout <s>       kill the child after s seconds; without it the\n"
-        "                          wrapper waits\n"
+        "      --timeout <s>       the wall-clock budget (see the general options);\n"
+        "                          the child is killed 30 s after it runs out\n"
         "      --keep              keep the working directory with model.lqnx and\n"
         "                          model.lqxo instead of removing it\n"
         "      --verbose           echo the command line and the binary's output\n"
@@ -10822,8 +10965,8 @@ void print_help() {
         "                          qnsolver branch refuses them by name\n"
         "      --multiserver <p>   the same choice under its config spelling;\n"
         "                          --method wins when it names one\n"
-        "      --timeout <s>       kill the child after s seconds; without it the\n"
-        "                          wrapper waits\n"
+        "      --timeout <s>       the wall-clock budget (see the general options);\n"
+        "                          the child is killed 30 s after it runs out\n"
         "      --keep              keep the working directory with model.jmva and\n"
         "                          result.jmva instead of removing it\n"
         "  -a takes avg only. The model is marshalled to the JMVA interchange\n"
@@ -10934,7 +11077,11 @@ void print_help() {
         "\n"
         "Additions specific to this port:\n"
         "      --arith <mode>      double (default) | exact | real:<digits>\n"
-        "      --list-api          list the API functions ported so far\n"
+        "      --list-api          list the API functions ported so far, each\n"
+        "                          with its access: api (callable by --api),\n"
+        "                          library (no named-JSON form; reason given\n"
+        "                          with -o json) or model (sn/lqn, reached via\n"
+        "                          -f and -a). -o json emits one document\n"
         "      --generate <spec>   draw a random model and print it, solving\n"
         "                          nothing. <spec> is a JSON object inline, a\n"
         "                          path to one, or `-` for standard input.\n"
@@ -11156,13 +11303,13 @@ bool install_check() {
                          "cannot start. It is the only computer algebra system this edition "
                          "reaches and is required by the symbolic methods of "
                          "SolverCTMC/SolverFluid. Install Docker, then run: "
-                         "docker run -d -p 8080:8080 ") + line::sym::SYM_DOCKER_IMAGE);
+                         "docker run -d -p 29204:8080 ") + line::sym::SYM_DOCKER_IMAGE);
     else {
         const std::string image = line::sym::sym_find_image();
         if (image.empty())
             warn(std::string("WARNING: the line-sage-rest image is not present locally, this may be "
                              "required by some LINE methods. Pull it with: "
-                             "docker run -d -p 8080:8080 ") + line::sym::SYM_DOCKER_IMAGE);
+                             "docker run -d -p 29204:8080 ") + line::sym::SYM_DOCKER_IMAGE);
         else
             std::printf("  %s (present locally)\n", image.c_str());  // as the JAR's check reports it
     }
@@ -11174,17 +11321,62 @@ bool install_check() {
     return !has_warnings;
 }
 
-void list_api() {
+/**
+ * The registry, with how each function is reached from outside the library.
+ *
+ * THE ACCESS COLUMN IS THE POINT. A ported function is "api" when --api (and
+ * every host binding over it, R's api_invoke among them) can call it with named
+ * JSON arguments, "library" when it can never be carried that way (a callable
+ * argument, a generator passed by reference), with the reason beside it, and
+ * "model" when it belongs to the sn/lqn domains, which operate on a model and
+ * are reached through -f and -a rather than through --api; anything else is
+ * "unwired", a gap the tests keep empty. Without the column a
+ * host could list a function, call it, and only then learn it was never
+ * callable.
+ */
+void list_api(const std::string& output) {
+    if (output != "readable" && output != "json")
+        throw line::InputError("unknown -o '" + output + "'; --list-api reports as: readable, json");
     const auto& reg = line::api_registry();
-    std::printf("%-24s %-8s %-24s %s\n", "function", "domain", "arithmetic", "ported from");
+    const std::map<std::string, std::string> libonly = line::reg::api_library_only_functions();
+    auto access_of = [&](const line::ApiEntry& e) -> std::string {
+        if (line::reg::api_is_exposed(e.name)) return "api";
+        if (libonly.count(e.name)) return "library";
+        if (e.domain == "sn" || e.domain == "lqn") return "model";
+        // Named rather than folded into "model": a registered function outside
+        // every partition is a wiring gap, and test_cli_api holds it at zero.
+        return "unwired";
+    };
+    if (output == "json") {
+        line::reg::Json rows = line::reg::Json::array();
+        for (const auto& e : reg) {
+            line::reg::Json r;
+            r["function"] = e.name;
+            r["domain"] = e.domain;
+            line::reg::Json modes = line::reg::Json::array();
+            for (std::size_t k = 0; k < e.arith.size(); ++k) modes.push_back(line::arith_name(e.arith[k]));
+            r["arithmetic"] = modes;
+            r["access"] = access_of(e);
+            const auto it = libonly.find(e.name);
+            r["reason"] = it == libonly.end() ? line::reg::Json(nullptr) : line::reg::Json(it->second);
+            r["reference"] = e.reference;
+            rows.push_back(r);
+        }
+        line::reg::Json doc;
+        doc["listApi"] = rows;
+        emit_document(doc.dump());
+        return;
+    }
+    std::printf("%-24s %-8s %-24s %-8s %s\n", "function", "domain", "arithmetic", "access",
+                "ported from");
     for (const auto& e : reg) {
         std::string modes;
         for (std::size_t k = 0; k < e.arith.size(); ++k) {
             if (k) modes += ",";
             modes += line::arith_name(e.arith[k]);
         }
-        std::printf("%-24s %-8s %-24s %s\n", e.name.c_str(), e.domain.c_str(), modes.c_str(),
-                    e.reference.c_str());
+        std::printf("%-24s %-8s %-24s %-8s %s\n", e.name.c_str(), e.domain.c_str(), modes.c_str(),
+                    access_of(e).c_str(), e.reference.c_str());
     }
     std::printf("\n%zu of ~480 API functions ported.\n", reg.size());
 }
@@ -11625,6 +11817,12 @@ Options parse_args(int argc, char** argv) {
         } else if (a == "--tol") o.knobs.tol = std::atof(next("--tol").c_str());
         else if (a == "--iter_tol") o.knobs.iter_tol = std::atof(next("--iter_tol").c_str());
         else if (a == "--iter_max") o.knobs.iter_max = std::atoi(next("--iter_max").c_str());
+        else if (a == "--stiff") {
+            const std::string v = next("--stiff");
+            if (v == "true") o.knobs.stiff = 1;
+            else if (v == "false") o.knobs.stiff = 0;
+            else throw line::InputError("--stiff takes true or false (got '" + v + "')");
+        }
         else if (a == "--max-states") {
             const std::string v = next("--max-states");
             const long long n = std::atoll(v.c_str());
@@ -11685,6 +11883,33 @@ Options parse_args(int argc, char** argv) {
                     "--sync-phases is the number of phases of the synchronous phase expansion and "
                     "must be a non-negative integer (got '" + v + "')");
             o.knobs.sync_phases = static_cast<int>(n);
+        } else if (a == "--ispn-place") {
+            o.knobs.ispn_place = next("--ispn-place");
+            if (o.knobs.ispn_place.empty())
+                throw line::InputError("--ispn-place needs a place name");
+        } else if (a == "--ispn-maxlevel") {
+            const std::string v = next("--ispn-maxlevel");
+            char* end = nullptr;
+            const long n = std::strtol(v.c_str(), &end, 10);
+            if (v.empty() || end == nullptr || *end != '\0' || n < 1)
+                throw line::InputError(
+                    "--ispn-maxlevel is the largest explored level window of the ispn method and "
+                    "must be a positive integer (got '" + v + "')");
+            o.knobs.ispn_maxlevel = static_cast<int>(n);
+        } else if (a == "--censor-level") {
+            const std::string v = next("--censor-level");
+            if (v.empty())
+                throw line::InputError(line::ErrorKind{"Argument"},
+                    "--censor-level needs a station name or a 1-based station index");
+            char* end = nullptr;
+            const double x = std::strtod(v.c_str(), &end);
+            if (end != nullptr && *end == '\0') {
+                o.knobs.censor_level_index = x;
+                o.knobs.censor_level.clear();
+            } else {
+                o.knobs.censor_level = v;
+                o.knobs.censor_level_index.reset();
+            }
         } else if (a == "--mapmsg-quantization") {
             const std::string v = next("--mapmsg-quantization");
             char* end = nullptr;
@@ -11976,12 +12201,15 @@ Options parse_args(int argc, char** argv) {
             o.knobs.remote = true;
         }
         else if (a == "--timeout") {
+            // options.timeout, any solver: seconds, fractional allowed, and
+            // `inf` is an explicit "no budget" (what the bridges send for Inf).
             const std::string v = next("--timeout");
-            const long s = std::atol(v.c_str());
-            if (s < 1)
-                throw line::InputError("--timeout is a deadline in seconds and must be positive "
-                                       "(got '" + v + "')");
-            o.knobs.timeout_seconds = static_cast<int>(s);
+            char* end = nullptr;
+            const double s = std::strtod(v.c_str(), &end);
+            if (end == v.c_str() || *end != '\0' || !(s > 0.0))
+                throw line::InputError("--timeout is a wall-clock budget in seconds and must be "
+                                       "positive, or inf for none (got '" + v + "')");
+            o.knobs.timeout_seconds = s;
         }
         else if (a == "--repeat") {
             const std::string v = next("--repeat");
@@ -12201,7 +12429,33 @@ int find_solver_report(const Options& o) {
  * shell -- the failure this avoids is a server that answers slightly differently
  * from the CLI it is supposed to BE.
  */
+/**
+ * `--timeout`: the warning a solve cut short by the budget prints once, on
+ * stderr, after its output. Not on an error: a run that raised Timeout said so
+ * in its error line.
+ */
+struct CliTimeoutReport {
+    std::string solver;
+    double budget;
+    int uncaught;
+    CliTimeoutReport(const std::string& s, double b)
+        : solver(s), budget(b), uncaught(std::uncaught_exceptions()) {}
+    ~CliTimeoutReport() {
+        if (std::uncaught_exceptions() == uncaught && line::util::timeout_tripped()) {
+            std::string name = solver;
+            std::transform(name.begin(), name.end(), name.begin(), ::toupper);
+            line::util::timeout_warn("Solver" + name, budget);
+        }
+    }
+};
+
 int run_invocation(Options o) {
+        // --timeout, options.timeout: ONE budget for everything this invocation
+        // solves, whichever solver; every checkpoint, wrapper and child process
+        // below reads it off this thread's deadline stack. Declared in this
+        // order so the report reads the latch before the frame pops.
+        line::util::TimeoutScope cli_budget = line::util::timeout_arm(o.knobs.timeout_seconds);
+        const CliTimeoutReport cli_timeout_report(o.solver, o.knobs.timeout_seconds);
         // Validated on every path, not only --api: an unrecognised --arith is a
         // caller error whatever else the invocation asks for.
         line::reg::parse_arith(o.arith);
@@ -12698,7 +12952,7 @@ int dispatch(const Options& in, bool allow_server, bool no_args) {
             return 0;
         }
         if (o.list) {
-            list_api();
+            list_api(o.output);
             return 0;
         }
         // BEFORE the model-reading path, and not inside it: --generate PRODUCES

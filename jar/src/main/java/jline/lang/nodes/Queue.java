@@ -6,6 +6,7 @@
 package jline.lang.nodes;
 
 import jline.io.ErrorId;
+import jline.io.LineException;
 import jline.io.LineUnsupportedException;
 import jline.lang.JobClass;
 import jline.lang.Network;
@@ -15,11 +16,15 @@ import jline.lang.ServiceBinding;
 import jline.lang.constant.ServerType;
 import jline.lang.nodeparam.QueueNodeParam;
 import jline.lang.constant.HeteroSchedPolicy;
+import jline.lang.constant.PollingOrder;
+import jline.lang.constant.PollingTimer;
 import jline.lang.constant.PollingType;
 import jline.lang.constant.SchedStrategy;
 import jline.lang.constant.SchedStrategyType;
 import jline.lang.processes.Distribution;
 import jline.lang.processes.Exp;
+import jline.lang.processes.Immediate;
+import jline.lang.processes.Disabled;
 import jline.lang.sections.*;
 import jline.util.SerializableFunction;
 import jline.util.matrix.Matrix;
@@ -118,6 +123,11 @@ public class Queue extends ServiceStation implements Serializable {
      * class-s job (order-independent swap). Undirected; self-loops allowed.
      */
     private Matrix swapGraph = null;
+
+    /**
+     * Per-class time slice (quantum) of a round-robin (SchedStrategy.RR) queue.
+     */
+    private Map<JobClass, Distribution> quantum = new HashMap<JobClass, Distribution>();
 
     /**
      * Pass-and-swap (PAS) total service rate function mu(c): maps the ordered
@@ -227,6 +237,7 @@ public class Queue extends ServiceStation implements Serializable {
             case FB:
             case PSJF:
             case LRPT:
+            case RR:
                 this.server = new PreemptiveServer(model.getClasses());
                 break;
             case LCFSPI:
@@ -1053,6 +1064,52 @@ public class Queue extends ServiceStation implements Serializable {
     }
 
     /**
+     * Sets the time slice (quantum) of a round-robin (SchedStrategy.RR) queue for
+     * every job class. The job in service runs until its service completes or its
+     * quantum expires; on expiry it is preempted (preemptive resume) and rejoins
+     * the tail of the queue, and every entry into service draws a fresh quantum
+     * (Haverkort 1998, Sect. 6.4). A phase-type quantum (Exp, Erlang, HyperExp,
+     * APH, Coxian, PH) is solved exactly by CTMC and SSA; a Det quantum is
+     * simulation only (LDES).
+     *
+     * @param distrib the quantum distribution
+     */
+    public void setQuantum(Distribution distrib) {
+        for (JobClass jc : this.model.getClasses()) {
+            setQuantum(jc, distrib);
+        }
+    }
+
+    /**
+     * Sets the time slice (quantum) of a round-robin queue for one job class.
+     *
+     * @param jobclass the job class
+     * @param distrib  the quantum distribution
+     */
+    public void setQuantum(JobClass jobclass, Distribution distrib) {
+        if (this.schedStrategy != SchedStrategy.RR) {
+            throw new jline.io.LineInputException(ErrorId.input("Argument"),
+                    "setQuantum() applies only to queues with SchedStrategy.RR, station " + this.getName() + " is " + this.schedStrategy + ".");
+        }
+        if (distrib == null || distrib instanceof jline.lang.processes.Disabled || distrib instanceof jline.lang.processes.Immediate) {
+            throw new jline.io.LineInputException(ErrorId.input("Argument"),
+                    "The quantum of a round-robin queue must be a proper time distribution.");
+        }
+        this.quantum.put(jobclass, distrib);
+        invalidateStruct();
+    }
+
+    /**
+     * Returns the quantum of a job class at a round-robin queue, or null if unset.
+     *
+     * @param jobclass the job class
+     * @return the quantum distribution, or null
+     */
+    public Distribution getQuantum(JobClass jobclass) {
+        return this.quantum.get(jobclass);
+    }
+
+    /**
      * Sets the polling type for this queue (only valid for POLLING scheduling strategy).
      *
      * @param pollingType the polling type (GATED, EXHAUSTIVE, or KLIMITED)
@@ -1128,6 +1185,274 @@ public class Queue extends ServiceStation implements Serializable {
         invalidateStructAfterPollingChange();
     }
 
+    // Polling table, load-dependent order and visit timers (twins of MATLAB
+    // Queue.setPollingTable/setPollingOrder/setPollingTimer). Node-level
+    // settings copied into QueueNodeParam by Network.refreshStruct.
+    private List<JobClass> pollingTable = null;
+    private List<Distribution> pollingTableSw = null;
+    private PollingOrder pollingOrder = PollingOrder.CYCLIC;
+    private JobClass pollingOrderClass = null;
+    private Integer pollingOrderThreshold = null;
+    private Map<JobClass, Distribution> pollingTimer = null;
+    private PollingTimer pollingTimerScope = PollingTimer.NONE;
+    private boolean pollingTimerPreempt = false;
+
+    private void requirePollingSched(String fn) {
+        if (this.schedStrategy != SchedStrategy.POLLING) {
+            throw LineException.create(ErrorId.input("Model"),
+                    fn + " can only be invoked on queues with SchedStrategy.POLLING.", null);
+        }
+    }
+
+    /**
+     * Visits the buffers in the order of the polling table (Haverkort section
+     * 9.1.2), walked cyclically. A class may appear several times. The leg
+     * switchovers are those declared with setSwitchover for the class at each
+     * position, so a table [1 2 ... R] reproduces the cyclic order.
+     *
+     * @param table the visit sequence
+     */
+    public void setPollingTable(List<JobClass> table) {
+        setPollingTable(table, null);
+    }
+
+    /**
+     * Visits the buffers in the order of the polling table, with one switchover
+     * per table position: entry i is the leg from position i to position i+1
+     * (the last one closing the cycle). A null entry falls back to the
+     * switchover declared with setSwitchover for the class at position i.
+     *
+     * @param table the visit sequence
+     * @param swlegs per-position leg switchovers (null for none)
+     */
+    public void setPollingTable(List<JobClass> table, List<Distribution> swlegs) {
+        requirePollingSched("setPollingTable");
+        int R = this.model.getNumberOfClasses();
+        if (table == null || table.isEmpty()) {
+            throw LineException.create(ErrorId.input("Argument"),
+                    String.format("The polling table must list class indices between 1 and %d.", R), null);
+        }
+        for (JobClass c : table) {
+            if (c == null || !this.model.getClasses().contains(c)) {
+                throw LineException.create(ErrorId.input("Argument"),
+                        String.format("The polling table must list class indices between 1 and %d.", R), null);
+            }
+        }
+        if (this.pollingOrder != null && this.pollingOrder != PollingOrder.CYCLIC) {
+            throw LineException.create(ErrorId.input("Model"),
+                    "A polling table cannot be combined with a load-dependent polling order.", null);
+        }
+        List<Distribution> legs = new ArrayList<Distribution>();
+        if (swlegs == null || swlegs.isEmpty()) {
+            for (int i = 0; i < table.size(); i++) {
+                legs.add(null);
+            }
+        } else {
+            if (swlegs.size() != table.size()) {
+                throw LineException.create(ErrorId.input("Argument"),
+                        String.format("setPollingTable needs one switchover entry per table position (%d).", table.size()), null);
+            }
+            legs.addAll(swlegs);
+        }
+        this.pollingTable = new ArrayList<JobClass>(table);
+        this.pollingTableSw = legs;
+        invalidateStructAfterPollingChange();
+    }
+
+    /**
+     * Polling table given as 0-based class indices.
+     *
+     * @param table the visit sequence as 0-based class indices
+     */
+    public void setPollingTable(int[] table) {
+        setPollingTable(table, null);
+    }
+
+    /**
+     * Polling table given as 0-based class indices, with per-position legs.
+     *
+     * @param table the visit sequence as 0-based class indices
+     * @param swlegs per-position leg switchovers (null for none)
+     */
+    public void setPollingTable(int[] table, List<Distribution> swlegs) {
+        requirePollingSched("setPollingTable");
+        int R = this.model.getNumberOfClasses();
+        if (table == null || table.length == 0) {
+            throw LineException.create(ErrorId.input("Argument"),
+                    String.format("The polling table must list class indices between 1 and %d.", R), null);
+        }
+        List<JobClass> tab = new ArrayList<JobClass>();
+        for (int c : table) {
+            if (c < 0 || c >= R) {
+                throw LineException.create(ErrorId.input("Argument"),
+                        String.format("The polling table must list class indices between 1 and %d.", R), null);
+            }
+            tab.add(this.model.getClassByIndex(c));
+        }
+        setPollingTable(tab, swlegs);
+    }
+
+    /**
+     * Load-dependent visit ordering (Haverkort section 16.2.4). SKIPEMPTY
+     * picks the next non-empty buffer in cyclic order and LQF the longest
+     * queue; CYCLIC restores the plain cyclic order. THRESHOLD needs
+     * {@link #setPollingOrder(PollingOrder, JobClass, int)}.
+     *
+     * @param order the polling order
+     */
+    public void setPollingOrder(PollingOrder order) {
+        requirePollingSched("setPollingOrder");
+        if (order == PollingOrder.THRESHOLD) {
+            throw LineException.create(ErrorId.input("Argument"),
+                    "The THRESHOLD polling order needs the priority class and the threshold L, e.g. setPollingOrder(PollingOrder.THRESHOLD, rtclass, 3).", null);
+        }
+        setPollingOrderInternal(order, null, null);
+    }
+
+    /**
+     * THRESHOLD polling order: the server picks the priority class when its
+     * buffer holds more than {@code threshold} jobs, SKIPEMPTY otherwise.
+     *
+     * @param order the polling order (THRESHOLD; other orders ignore the extra arguments)
+     * @param prioClass the priority class
+     * @param threshold the queue-length threshold L (non-negative)
+     */
+    public void setPollingOrder(PollingOrder order, JobClass prioClass, int threshold) {
+        requirePollingSched("setPollingOrder");
+        if (order == PollingOrder.THRESHOLD) {
+            if (prioClass == null) {
+                throw LineException.create(ErrorId.input("Argument"),
+                        "The THRESHOLD polling order needs the priority class and the threshold L, e.g. setPollingOrder(PollingOrder.THRESHOLD, rtclass, 3).", null);
+            }
+            if (threshold < 0) {
+                throw LineException.create(ErrorId.input("Argument"),
+                        "The polling threshold L must be a non-negative integer.", null);
+            }
+            setPollingOrderInternal(order, prioClass, threshold);
+        } else {
+            setPollingOrderInternal(order, null, null);
+        }
+    }
+
+    private void setPollingOrderInternal(PollingOrder order, JobClass pc, Integer thr) {
+        if (order == null) {
+            order = PollingOrder.CYCLIC;
+        }
+        if (order != PollingOrder.CYCLIC && this.pollingTable != null) {
+            throw LineException.create(ErrorId.input("Model"),
+                    "A load-dependent polling order cannot be combined with a polling table.", null);
+        }
+        this.pollingOrder = order;
+        this.pollingOrderClass = pc;
+        this.pollingOrderThreshold = thr;
+        invalidateStructAfterPollingChange();
+    }
+
+    /** Local holding timer DIST at every buffer. */
+    public void setPollingTimer(Distribution dist) {
+        setPollingTimer(dist, PollingTimer.LOCAL, false);
+    }
+
+    /** Timer DIST at every buffer with the given scope, non-preemptive. */
+    public void setPollingTimer(Distribution dist, PollingTimer scope) {
+        setPollingTimer(dist, scope, false);
+    }
+
+    /**
+     * Time-limited visits (Haverkort sections 9.5, 9.6 and 16.2.2), the same
+     * timer law at every buffer. LOCAL: DIST is the holding time of each visit.
+     * GLOBAL: timed token, DIST is the target token rotation time. PREEMPTIVE
+     * selects whether the job in service on expiry returns to the head of its
+     * buffer (true) or completes before the visit ends (false).
+     */
+    public void setPollingTimer(Distribution dist, PollingTimer scope, boolean preemptive) {
+        requirePollingSched("setPollingTimer");
+        Map<JobClass, Distribution> m = new HashMap<JobClass, Distribution>();
+        for (JobClass c : this.model.getClasses()) {
+            m.put(c, dist);
+        }
+        setPollingTimerInternal(m, scope, preemptive);
+    }
+
+    /** Local holding timer with one law per class. */
+    public void setPollingTimer(Map<JobClass, Distribution> dists) {
+        setPollingTimer(dists, PollingTimer.LOCAL, false);
+    }
+
+    /** One timer law per class with the given scope, non-preemptive. */
+    public void setPollingTimer(Map<JobClass, Distribution> dists, PollingTimer scope) {
+        setPollingTimer(dists, scope, false);
+    }
+
+    /** One timer law per class (every class must have one). */
+    public void setPollingTimer(Map<JobClass, Distribution> dists, PollingTimer scope, boolean preemptive) {
+        requirePollingSched("setPollingTimer");
+        int R = this.model.getNumberOfClasses();
+        if (dists == null) {
+            throw LineException.create(ErrorId.input("Argument"),
+                    String.format("setPollingTimer needs one distribution per class (%d).", R), null);
+        }
+        for (JobClass c : this.model.getClasses()) {
+            if (dists.get(c) == null) {
+                throw LineException.create(ErrorId.input("Argument"),
+                        String.format("setPollingTimer needs one distribution per class (%d).", R), null);
+            }
+        }
+        setPollingTimerInternal(new HashMap<JobClass, Distribution>(dists), scope, preemptive);
+    }
+
+    private void setPollingTimerInternal(Map<JobClass, Distribution> m, PollingTimer scope, boolean preemptive) {
+        if (scope == null) {
+            scope = PollingTimer.LOCAL;
+        }
+        if (scope == PollingTimer.NONE) {
+            m = null;
+        } else {
+            for (Distribution d : m.values()) {
+                if (d == null || d instanceof Immediate || d instanceof Disabled) {
+                    throw LineException.create(ErrorId.input("Argument"),
+                            "A polling timer must be a strictly positive distribution.", null);
+                }
+            }
+        }
+        this.pollingTimer = m;
+        this.pollingTimerScope = scope;
+        this.pollingTimerPreempt = preemptive;
+        invalidateStructAfterPollingChange();
+    }
+
+    public List<JobClass> getPollingTable() {
+        return this.pollingTable;
+    }
+
+    public List<Distribution> getPollingTableSw() {
+        return this.pollingTableSw;
+    }
+
+    public PollingOrder getPollingOrder() {
+        return this.pollingOrder;
+    }
+
+    public JobClass getPollingOrderClass() {
+        return this.pollingOrderClass;
+    }
+
+    public Integer getPollingOrderThreshold() {
+        return this.pollingOrderThreshold;
+    }
+
+    public Map<JobClass, Distribution> getPollingTimer() {
+        return this.pollingTimer;
+    }
+
+    public PollingTimer getPollingTimerScope() {
+        return this.pollingTimerScope;
+    }
+
+    public boolean getPollingTimerPreempt() {
+        return this.pollingTimerPreempt;
+    }
+
     /**
      * Invalidates any cached network struct after a polling parameter change.
      * <p>
@@ -1174,19 +1499,16 @@ public class Queue extends ServiceStation implements Serializable {
             throw new IllegalArgumentException("toClass is not part of this network");
         }
         
-        // For POLLING strategy, delegate to PollingServer but still store in general storage
+        // A polling server walks a fixed cyclic order, so the only leg out of a
+        // buffer is the one to the next polled buffer: the switchover is declared
+        // per buffer. This form used to drop toClass here and was read back as a
+        // different leg by each codebase, so it is refused as in MATLAB.
         if (this.schedStrategy == SchedStrategy.POLLING) {
-            if (this.server instanceof PollingServer) {
-                // For polling, set the switchover time for the fromClass (ignoring toClass)
-                ((PollingServer) this.server).setSwitchover(fromClass, switchoverTime);
-            }
+            throw new RuntimeException("setSwitchover(from, to, distrib) is not available at a POLLING queue; declare the switchover out of each buffer with setSwitchover(jobclass, distrib).");
         }
-        
+
         // Store in general switchover time storage for all scheduling strategies
         this.setSwitchoverTime(fromClass, toClass, switchoverTime);
-        // The POLLING arm above wrote the PollingServer, whose switchover times
-        // refreshLocalVars copies into QueueNodeParam; the two-argument setSwitchover
-        // already invalidates for exactly that reason.
         invalidateStruct();
     }
 
@@ -1574,6 +1896,8 @@ public class Queue extends ServiceStation implements Serializable {
      */
     public void setImmediateFeedback(JobClass jobClass) {
         if (jobClass != null) {
+            // The set holds 1-based JobClass.getIndex() values, which is also
+            // what hasImmediateFeedback(int) takes (see there).
             this.immediateFeedbackClasses.add(jobClass.getIndex());
             // refreshStruct folds hasImmediateFeedback(c) into sn.immfeed
             invalidateStruct();
@@ -1589,7 +1913,7 @@ public class Queue extends ServiceStation implements Serializable {
         if (jobClasses != null) {
             for (JobClass jc : jobClasses) {
                 if (jc != null) {
-                    this.immediateFeedbackClasses.add(jc.getIndex());
+                    this.immediateFeedbackClasses.add(jc.getIndex());  // 1-based, see above
                 }
             }
             // refreshStruct folds hasImmediateFeedback(c) into sn.immfeed
@@ -1609,7 +1933,11 @@ public class Queue extends ServiceStation implements Serializable {
     /**
      * Checks if immediate feedback is enabled for a specific class at this queue.
      *
-     * @param classId the class index (0-based)
+     * @param classId the 1-based class index, as {@link JobClass#getIndex()}
+     *                returns it. This was documented as 0-based while the setters
+     *                stored the 1-based index, and refreshStruct passed a 0-based
+     *                one, so a per-class flag landed on the class BEFORE the one
+     *                declared (and on no class for class 1) until 2026-11-14.
      * @return true if immediate feedback is enabled for the specified class
      */
     public boolean hasImmediateFeedback(int classId) {
@@ -1619,7 +1947,8 @@ public class Queue extends ServiceStation implements Serializable {
     /**
      * Gets the set of class indices with immediate feedback enabled.
      *
-     * @return set of class indices, or null if none are set
+     * @return set of 1-based class indices (JobClass.getIndex()), or null when
+     *         enabled for all classes
      */
     public java.util.Set<Integer> getImmediateFeedbackClasses() {
         if (this.immediateFeedbackAll) {

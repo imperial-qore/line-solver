@@ -23,6 +23,9 @@ if nargin < 3 || isempty(extraFlags)
     extraFlags = {};
 end
 data = [];
+% Arm options.timeout (or draw on the caller's armed budget): the engine is
+% handed what is LEFT of it, never the whole budget again.
+timeoutGuard = lineTimeoutArm(struct('timeout', ldesOpt(options, 'timeout', Inf))); %#ok<NASGU> disarms on return
 % The shaded Java engine is the safe default: it is what the REST server hosts
 % and what every fallback lands on.
 engine = 'java';
@@ -76,14 +79,17 @@ end
 % the Java one, so the old rule ("a flag the AOT image predates is IGNORED by
 % it, so send it to the jar") no longer describes the risk. The C++ binary
 % REFUSES what it cannot honour, by name and with a non-zero exit, so a
-% misrouted run fails loudly instead of answering about a different model. What
-% remains is coverage: two result blocks and one node kind the C++ engine does
-% not fill or simulate, where the jar must run instead.
+% misrouted run fails loudly instead of answering about a different model.
+% The jar preference below was introduced for coverage: the response-time
+% sample block and server breakdowns were once missing from the C++ engine.
+% Both are now supported natively (commit 38e4cab462: `--respt-samples` in
+% cpp/src/cli/ldes_cli.cpp, EV_BREAKDOWN in ldes_engine.h), so that reason no
+% longer holds. The preference is kept unchanged for now and is a candidate to
+% revisit (dropping it would send these runs to the C++ engine).
 if numel(runners) > 1
     preferJar = false;
-    % Result blocks the C++ engine does not fill. It refuses these flags, so
-    % without this the run would fail rather than silently differ; the reorder
-    % is what keeps the feature working.
+    % Result blocks once missing from the C++ engine. --respt-samples is now
+    % honoured natively as well, so this reorder is retained, not required.
     % --trajectory came off this list on 2026-08-02: the C++ engine fills the
     % transient block and the state path now, verified against the jar.
     for fi = 1:numel(extraFlags)
@@ -92,11 +98,12 @@ if numel(runners) > 1
             break;
         end
     end
-    if ~preferJar
+    if ~preferJar && isa(self.model, 'Network') % a LayeredNetwork has no nodes
         for ni = 1:numel(self.model.nodes)
             nd = self.model.nodes{ni};
-            % Server breakdowns have no field in the C++ NetworkStruct, so the
-            % C++ engine cannot represent them at all.
+            % Server breakdowns: the C++ NetworkStruct now carries them
+            % (breakdownparam) and the C++ engine simulates them (EV_BREAKDOWN);
+            % the jar preference is retained, not required.
             if isa(nd, 'Station') && isprop(nd, 'breakdown') && ~isempty(nd.breakdown)
                 preferJar = true;
                 break;
@@ -137,7 +144,10 @@ end
 % Discrete-time (slotted) mode. --slotlength implies --slotted on the CLI side,
 % but both are emitted when the length is non-default so the command line states
 % the intent explicitly.
-slottedOn = logical(ldesOpt(options, 'slotted', false));
+% The config spelling goes through LINE_SLOTTED_REQUEST, the reading SolverNC
+% and SolverMAM share, so slotted=true and timescale='discrete' both reach the
+% engine; timescale='auto' is continuous here, as in NC.
+slottedOn = logical(ldesOpt(options, 'slotted', false)) || strcmp(line_slotted_request(options), 'discrete');
 if slottedOn
     flags = sprintf('%s --slotted', flags);
     slotLen = ldesOpt(options, 'slotlength', 1);
@@ -225,11 +235,9 @@ end
 % solver_ssa_analyzer_parallel.m uses for config.nreplicas. Without this the
 % name was advertised and inert, which is what it was in the JAR. 'para' is
 % the short spelling of 'parallel', as in SolverSSA.
-reps = ldesOpt(options, 'replications', 1);
-if isfield(options, 'method') && ischar(options.method) ...
-        && any(strcmpi(options.method, {'para','parallel'})) && ~(isnumeric(reps) && isscalar(reps) && reps > 1)
-    reps = ldesOpt(options, 'nreplicas', 8);
-end
+% The count is resolved in private/ldesReplications.m, which getPerctRespT
+% also reads to choose FQUEST (one run) or FIRQUEST (R >= 2).
+reps = ldesReplications(options);
 if isnumeric(reps) && isscalar(reps) && reps > 1 && ~hasFlag(extraFlags, '--replications')
     flags = sprintf('%s --replications %d', flags, round(reps));
     nthreads = ldesOpt(options, 'numthreads', []);
@@ -238,12 +246,14 @@ if isnumeric(reps) && isscalar(reps) && reps > 1 && ~hasFlag(extraFlags, '--repl
         flags = sprintf('%s --numthreads %d', flags, round(nthreads));
     end
 end
-% Cooperative wall-clock budget. The SSJ event loop checks it and stops early
-% with stoppingReason='max_time'; the subprocess timeout remains the hard bound.
-timeout = ldesOpt(options, 'timeout', Inf);
-if isnumeric(timeout) && isscalar(timeout) && isfinite(timeout) && timeout > 0 ...
-        && ~hasFlag(extraFlags, '--maxtime')
-    flags = sprintf('%s --maxtime %.10g', flags, timeout);
+% Cooperative wall-clock budget: the REMAINING time of the armed budget. The
+% engine's event loop checks it and stops early with stoppingReason='max_time',
+% returning the interim estimates; the hard bound is lineTimeoutKillPrefix
+% below, which kills the subprocess only when it overruns that by a grace.
+remaining = lineTimeoutRemaining();
+if isfinite(remaining) && ~hasFlag(extraFlags, '--maxtime')
+    % At least 1 ms: a zero --maxtime is read as "no limit" by the engine.
+    flags = sprintf('%s --maxtime %.10g', flags, max(remaining, 1e-3));
 end
 for i = 1:numel(extraFlags)
     flags = sprintf('%s %s', flags, extraFlags{i});
@@ -251,24 +261,35 @@ end
 
 % Remote engine: POST the same model.json and flags the CLI would have used.
 if ~isempty(restUrl)
-    data = solveRest(restUrl, modelPath, flags, options);
+    data = solveRest(restUrl, modelPath, flags, remaining);
     raiseEngineWarnings(data);
+    tripOnMaxTime(data);
     return;
 end
 
 % Try each runner in order; the native binary may lack some reflective features
 % (e.g. fork-join MMT serialization), so fall through to the JVM jar on failure.
 lastOut = '';
+% A refusal by name (LINE:unsupported:*) from any runner is the answer: a later
+% runner failing for another reason must not hide it behind a generic id.
+refusalId = '';
+refusalOut = '';
 for ri = 1:numel(runners)
     if exist(resultPath, 'file') == 2
         delete(resultPath);
     end
-    cmd = sprintf('%s solve "%s" -o "%s" %s', runners{ri}, modelPath, resultPath, flags);
+    killPrefix = lineTimeoutKillPrefix(HARD_GRACE);
+    cmd = sprintf('%s%s solve "%s" -o "%s" %s', killPrefix, runners{ri}, modelPath, resultPath, flags);
     if ~contains(runners{ri}, '-jar')
         cmd = withoutMatlabLibs(cmd);
     end
     [status, cmdout] = system(cmd);
     lastOut = cmdout;
+    if lineTimeoutKilled(status, killPrefix)
+        % No result document exists, so there is no interim answer to return.
+        line_error('LINE:numerical:Timeout', mfilename, sprintf(['The LDES engine overran the ' ...
+            'wall-clock time budget (options.timeout) by more than %ds and was killed.'], HARD_GRACE));
+    end
     if status == 0 && exist(resultPath, 'file') == 2
         % `-jar` is what distinguishes the JVM runner; the native binary is
         % invoked as a bare path.
@@ -286,7 +307,19 @@ for ri = 1:numel(runners)
             line_error(ldesErrorId(data, ''), mfilename, sprintf('LDES engine error: %s', data.error));
         end
         raiseEngineWarnings(data);
+        tripOnMaxTime(data);
         return;
+    end
+    rid = ldesErrorId(struct(), cmdout);
+    % A timeout is final: the runner spent the wall-clock budget, so the next
+    % one would start with none left (the layered engine raises it when the
+    % clock stopped the run before anything was measured past the warmup).
+    if strcmp(rid, 'LINE:numerical:Timeout')
+        line_error(rid, mfilename, sprintf('LDES engine stopped on the wall-clock budget: %s', strtrim(cmdout)));
+    end
+    if isempty(refusalId) && strncmp(rid, 'LINE:unsupported:', 17)
+        refusalId = rid;
+        refusalOut = strtrim(cmdout);
     end
     % A fallback is not a detail: the two engines consume the routing stream
     % differently, so answering from the next runner silently changes a seeded
@@ -296,6 +329,9 @@ for ri = 1:numel(runners)
         'golden recorded against the first.'], ri, numel(runners), status, strtrim(cmdout)));
 end
 
+if ~isempty(refusalId)
+    line_error(refusalId, mfilename, sprintf('LDES engine refused the model: %s', refusalOut));
+end
 line_error(ldesErrorId(struct(), lastOut), mfilename, sprintf('LDES engine failed on all %d runner(s): %s', ...
     numel(runners), lastOut));
 end
@@ -317,7 +353,7 @@ if isempty(id)
 end
 end
 
-function data = solveRest(restUrl, modelPath, flags, options)
+function data = solveRest(restUrl, modelPath, flags, remaining)
 % DATA = SOLVEREST(RESTURL, MODELPATH, FLAGS, OPTIONS)
 %
 % Solve through an LDES REST server (the imperialqore/ldes container). The wire
@@ -338,9 +374,11 @@ tokens = strsplit(strtrim(flags));
 tokens = tokens(~cellfun(@isempty, tokens));
 req.flags = tokens;
 
-timeout = 3600;
-if isfield(options, 'timeout') && ~isempty(options.timeout) && isfinite(options.timeout)
-    timeout = options.timeout;
+% The server stops the engine itself at --maxtime; the HTTP timeout only has to
+% outlast that by the grace. Without a budget there is no deadline at all.
+timeout = Inf;
+if isfinite(remaining)
+    timeout = remaining + HARD_GRACE;
 end
 wopts = weboptions('MediaType', 'application/json', 'ContentType', 'json', ...
     'RequestMethod', 'post', 'Timeout', timeout);
@@ -369,6 +407,20 @@ end
 data = resp.result;
 if isstruct(data) && isfield(data, 'error')
     line_error(ldesErrorId(data, ''), mfilename, sprintf('LDES engine error: %s', data.error));
+end
+end
+
+function g = HARD_GRACE()
+% Seconds a subprocess may overrun its --maxtime (serialization, JVM start,
+% writing result.json) before it is killed as unresponsive.
+g = 30;
+end
+
+function tripOnMaxTime(data)
+% An engine that stopped on --maxtime returned interim estimates: mark the
+% armed budget tripped so the analyzer flags Avg.timedOut (flagTimeout).
+if isstruct(data) && isfield(data, 'stoppingReason') && strcmp(data.stoppingReason, 'max_time')
+    lineTimeoutTrip();
 end
 end
 

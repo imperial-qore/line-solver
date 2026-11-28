@@ -95,8 +95,12 @@ end
 beta(isnan(beta))=Inf;
 
 if (all(beta==Inf))
+    % every station's populated rates 1..sum(N) are constant, so the model is
+    % load-independent with demands y = L/mu(:,s). The LI fold above tests the
+    % WHOLE row, which misses a station whose rates differ only past sum(N),
+    % so L may still be unscaled here and y is the demand to use.
     options.method='default';
-    lGN = pfqn_nc(lambda,L,N,Z,options);
+    lGN = pfqn_nc(lambda,y,N,Z,options);
     return
 else
     Cgamma=0;

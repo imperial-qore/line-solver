@@ -684,10 +684,9 @@ void lqn_open_arrival() {
 /**
  * An AND fork/join on a task that ALSO takes an entry-level open arrival.
  *
- * SolverLN is expected to refuse the combination: the fork-join transform mints
- * its own Source and collides with the Source the open stream is routed
- * through. The refusal is the reference's own output, so it is caught and
- * printed rather than allowed to fail the example.
+ * SolverLN gives Client throughput 0.411165, Server 0.511165, OE 0.1 (flow
+ * balance exact); an explicit CTMC gives Client 0.41932926, so the ~2% gap is
+ * the layered MVA approximation.
  */
 void lqn_fork_open_arrival() {
     Lqn b;
@@ -724,11 +723,7 @@ void lqn_fork_open_arrival() {
     b.and_join({"OA2", "OA3"}, "OA4");
     const LqnS l = b.build();
 
-    try {
-        solve_ln(l);
-    } catch (const std::exception& e) {
-        std::printf("LN refuses this model: %s\n", e.what());
-    }
+    solve_ln(l);
 }
 
 /**

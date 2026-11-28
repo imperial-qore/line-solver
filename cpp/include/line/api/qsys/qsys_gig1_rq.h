@@ -42,11 +42,12 @@
  * stream I_a is the constant c_a^2.
  *
  * At rho <= 0 all four measures are zero, as in MATLAB. At rho >= 1 MATLAB
- * returns Inf; the port raises instead, since the exact instantiations have no
- * infinity and a silent Inf propagates into whatever consumes the result.
+ * returns Inf, and so does every instantiation with an IEEE infinity (double,
+ * Real50); a type without one (Rational) raises instead.
  */
 
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 #include "line/api/qsys/qsys_types.h"
@@ -84,8 +85,14 @@ Gig1RqResult<T> qsys_gig1_rq(const T& rho, const T& mu, const T& cs2, IaFun&& Ia
         r.Z = r.W = r.Q = r.X = zero;
         return r;
     }
-    if (rho >= one)
-        throw InputError("qsys_gig1_rq: rho must be strictly less than 1 for a finite workload");
+    if (rho >= one) {
+        if constexpr (std::numeric_limits<T>::has_infinity) {
+            r.Z = r.W = r.Q = r.X = std::numeric_limits<T>::infinity();
+            return r;
+        } else {
+            throw InputError("qsys_gig1_rq: rho >= 1 has an infinite workload, which this type cannot represent");
+        }
+    }
     const T lambda = rho * mu;
 
     // f(x) = -(1-rho) x + sqrt(2 rho x (I_a(x) + c_s^2)/mu), and f(x<=0) = 0.

@@ -153,6 +153,41 @@ classdef Result
             sn.nstateful = jsn.nstateful;
             sn.nchains = jsn.nchains;
 
+            % Finite capacity regions, laid out as MATLAB refreshRegions does.
+            % Leaving nregions at the NetworkStruct default [] broke every
+            % scalar test on it (e.g. oqnrc_scope_reason's `nregions == 0`
+            % inside ||), so a JNetwork-built sn must carry it like any other.
+            % DropStrategy ids agree across the two codebases (WAITQ=-1, DROP=1).
+            F = double(jsn.nregions);
+            sn.nregions = F;
+            sn.region = cell(F, 1);
+            sn.regionmaxmem = cell(F, 1);
+            sn.regionmembers = cell(F, 1);
+            sn.regionlincon = cell(F, 2);
+            if F > 0
+                sn.regionrule = JLINE.from_jline_matrix(jsn.regionrule);
+                sn.regionweight = JLINE.from_jline_matrix(jsn.regionweight);
+                sn.regionsz = JLINE.from_jline_matrix(jsn.regionsz);
+                for f = 1:F
+                    sn.region{f} = JLINE.from_jline_matrix(jsn.region.get(f-1));
+                    sn.regionmaxmem{f} = JLINE.from_jline_matrix(jsn.regionmaxmem.get(f-1));
+                    sn.regionmembers{f} = logical(JLINE.from_jline_matrix(jsn.regionmembers.get(f-1)));
+                    if ~isempty(jsn.regionlincon) && jsn.regionlincon.containsKey(java.lang.Integer(f-1))
+                        jlc = jsn.regionlincon.get(java.lang.Integer(f-1));
+                        sn.regionlincon{f, 1} = JLINE.from_jline_matrix(jlc.get(0));
+                        sn.regionlincon{f, 2} = JLINE.from_jline_matrix(jlc.get(1));
+                    end
+                end
+            else
+                sn.region = {};
+                sn.regionrule = [];
+                sn.regionweight = [];
+                sn.regionsz = [];
+                sn.regionlincon = {};
+                sn.regionmaxmem = {};
+                sn.regionmembers = {};
+            end
+
             sn.refstat = JLINE.from_jline_matrix(jsn.refstat) + 1;
             sn.njobs = JLINE.from_jline_matrix(jsn.njobs);
             sn.nservers = JLINE.from_jline_matrix(jsn.nservers);
@@ -183,6 +218,7 @@ classdef Result
             sn.rates = JLINE.from_jline_matrix(jsn.rates);
             sn.fj = JLINE.from_jline_matrix(jsn.fj);
             sn.classprio = JLINE.from_jline_matrix(jsn.classprio);
+            sn.classdeadline = JLINE.from_jline_matrix(jsn.classdeadline);
             sn.phases = JLINE.from_jline_matrix(jsn.phases);
             sn.phasessz = JLINE.from_jline_matrix(jsn.phasessz);
             sn.phaseshift = JLINE.from_jline_matrix(jsn.phaseshift);
@@ -917,6 +953,9 @@ classdef Result
                 case 'REPAIR',  et = EventType.REPAIR;
                 case 'START',   et = EventType.START;
                 case 'PREEMPT', et = EventType.PREEMPT;
+                case 'DROP',    et = EventType.DROP;
+                case 'SETUP',   et = EventType.SETUP;
+                case 'DELAYOFF', et = EventType.DELAYOFF;
                 otherwise
                     line_error('LINE:external:Java', 'JLINE', sprintf(['The JAR declares event type ''%s'', which this bridge cannot map ' ...
                         'to a MATLAB EventType. Add it to JLINE.eventFromJava rather than letting the ' ...
@@ -947,30 +986,71 @@ classdef Result
         end
 
         function result = convertSampleResult(jresult)
-            % CONVERTSAMPLERESULT Convert Java sample result to MATLAB struct
+            % CONVERTSAMPLERESULT Convert a Java sample result to a MATLAB struct
             %
-            % @brief Converts Java SampleNodeState to MATLAB structure
+            % @brief Converts jline.io.Ret.SampleResult (SolverSSA/SolverCTMC/
+            % SolverLDES sample*) or jline.solvers.ssa.SampleNodeState to the
+            % struct the MATLAB sample* getters return.
             %
-            % @param jresult Java SampleNodeState object
-            % @return result MATLAB struct with fields: t, state, isaggregate
+            % A SampleResult carries its events as a 6-column matrix
+            % [t, node, code, class, jobId, phase] with 0-based node and class,
+            % jobId -1 when untracked and phase 0 when not applicable; the code
+            % is the wire code, which IS the MATLAB EventType value (2026-11-14).
+            % A SampleNodeState carries jline.lang.Event objects, mapped by name.
+            %
+            % @param jresult Java SampleResult or SampleNodeState object
+            % @return result struct with fields t, state, event, isaggregate
+            %         (plus nodeIndex and numEvents for a SampleResult)
 
             result = struct();
-
-            % Convert time matrix
             if ~isempty(jresult.t)
                 result.t = JLINE.from_jline_matrix(jresult.t);
             else
                 result.t = [];
             end
-
-            % Convert state matrix
-            if ~isempty(jresult.state) && isa(jresult.state, 'jline.util.matrix.Matrix')
-                result.state = JLINE.from_jline_matrix(jresult.state);
+            result.event = {};
+            if isa(jresult, 'jline.io.Ret$SampleResult')
+                st = jresult.state;
+                if isempty(st)
+                    result.state = [];
+                elseif isa(st, 'jline.util.matrix.Matrix')
+                    result.state = JLINE.from_jline_matrix(st);
+                else % List<Matrix>, one block per stateful node
+                    result.state = cell(1, st.size);
+                    for b = 1:st.size
+                        result.state{b} = JLINE.from_jline_matrix(st.get(b-1));
+                    end
+                end
+                if ~isempty(jresult.event)
+                    E = JLINE.from_jline_matrix(jresult.event);
+                    result.event = cell(size(E,1), 1);
+                    for k = 1:size(E,1)
+                        job = E(k,5); if job < 0, job = NaN; end
+                        ph = E(k,6); if ph <= 0, ph = NaN; end
+                        result.event{k} = Event(E(k,3), E(k,2)+1, E(k,4)+1, NaN, [], E(k,1), job, ph);
+                    end
+                end
+                result.isaggregate = jresult.isAggregate;
+                if isempty(jresult.nodeIndex)
+                    result.nodeIndex = [];
+                else
+                    result.nodeIndex = double(jresult.nodeIndex) + 1;
+                end
+                result.numEvents = double(jresult.numEvents);
             else
-                result.state = [];
+                if ~isempty(jresult.state)
+                    result.state = JLINE.from_jline_matrix(jresult.state);
+                else
+                    result.state = [];
+                end
+                if ~isempty(jresult.event)
+                    result.event = cell(jresult.event.size, 1);
+                    for k = 1:jresult.event.size
+                        result.event{k} = JLINE.eventFromJava(jresult.event.get(k-1));
+                    end
+                end
+                result.isaggregate = jresult.isaggregate;
             end
-
-            result.isaggregate = jresult.isaggregate;
         end
 
     end

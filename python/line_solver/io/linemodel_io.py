@@ -52,7 +52,8 @@ def _dist_to_json(dist) -> Optional[Dict[str, Any]]:
 
     from ..distributions.continuous import (
         Exp, Det, Erlang, HyperExp, Gamma, Lognormal, Uniform, Immediate, Disabled, Pareto,
-        Weibull, Normal, Expolynomial, NHPP, MAPt, PHt, MMAPt, MPHt, BMMAPt
+        Weibull, Normal, Expolynomial, NHPP, NNPP, MAPt, PHt, MMAPt, MPHt, BMMAPt,
+        LogLogistic, MassAtOrigin, Defective
     )
     from ..distributions.discrete import (
         Zipf, DiscreteSampler, Replayer, Geometric, Binomial, Poisson, Bernoulli,
@@ -62,6 +63,21 @@ def _dist_to_json(dist) -> Optional[Dict[str, Any]]:
         PH, APH, Coxian, MAP, MMPP2, ME, RAP, DMAP, MMDP2, MarkedMMPP
     )
 
+    if isinstance(dist, NNPP):
+        # The rate block names the family; the horizon is written for both,
+        # though for pwlinear it is redundant with the last knot (the reader
+        # checks that the two agree).
+        rp = dist.get_rate_params()
+        rate = {"kind": dist.get_kind()}
+        for key in (("alpha", "gamma", "omega", "phi") if dist.get_kind() == "eptmp"
+                    else ("times", "rates")):
+            rate[key] = [float(x) for x in rp[key]]
+        return {"type": "NNPP", "params": {
+                "rate": rate,
+                "horizon": float(dist.get_horizon()),
+                "dispersion": float(dist.get_dispersion()),
+                "cyclic": bool(dist.is_cyclic()),
+                "Q": int(dist.get_Q())}}
     if isinstance(dist, NHPP):
         return {"type": "NHPP", "params": {
             "breakpoints": _to_list(dist.breakpoints),
@@ -144,6 +160,12 @@ def _dist_to_json(dist) -> Optional[Dict[str, Any]]:
         return {"type": "Pareto", "params": {"alpha": dist._alpha, "scale": dist._scale}}
     if isinstance(dist, Weibull):
         return {"type": "Weibull", "params": {"alpha": dist._scale, "beta": dist._shape}}
+    if isinstance(dist, LogLogistic):
+        return {"type": "LogLogistic", "params": {"alpha": dist._scale, "beta": dist._shape}}
+    if isinstance(dist, MassAtOrigin):
+        return {"type": "MassAtOrigin", "params": {"p0": dist._p0}, "dist": _dist_to_json(dist._inner)}
+    if isinstance(dist, Defective):
+        return {"type": "Defective", "params": {"pInf": dist._pinf}, "dist": _dist_to_json(dist._inner)}
     if isinstance(dist, Normal):
         return {"type": "Normal", "params": {"mu": dist._mean_val, "sigma": dist._std}}
     if isinstance(dist, Geometric):
@@ -366,7 +388,8 @@ def _json_to_dist(d: Dict[str, Any]):
     """Convert a JSON dist dict back to a LINE distribution object."""
     from ..distributions.continuous import (
         Exp, Det, Erlang, HyperExp, Gamma, Lognormal, Uniform, Immediate, Disabled, Pareto,
-        Weibull, Normal, Expolynomial, NHPP, MAPt, PHt, MMAPt, MPHt, BMMAPt
+        Weibull, Normal, Expolynomial, NHPP, NNPP, MAPt, PHt, MMAPt, MPHt, BMMAPt,
+        LogLogistic, MassAtOrigin, Defective
     )
     from ..distributions.discrete import (
         Zipf, DiscreteSampler, Replayer, Geometric, Binomial, Poisson, Bernoulli,
@@ -386,6 +409,25 @@ def _json_to_dist(d: Dict[str, Any]):
         ep = d.get("expolynomial", {})
         lft = float('inf') if ep.get("lft") == "Inf" else float(ep["lft"])
         return Expolynomial(ep["density"], float(ep["eft"]), lft)
+
+    if dtype == "NNPP":
+        # Fields live in "params" (NHPP convention); top-level fields are
+        # read only when "params" is absent, and are never written.
+        d = d["params"] if isinstance(d.get("params"), dict) else d
+        rate = d["rate"]
+        kind = rate["kind"]
+        # Absent dispersion/cyclic/Q mean the constructor defaults.
+        if kind == "eptmp":
+            return NNPP.eptmp(rate["alpha"], rate.get("gamma", []), rate.get("omega", []),
+                              rate.get("phi", []), d["horizon"],
+                              d.get("dispersion", 1.0), d.get("cyclic", True),
+                              d.get("Q", 200))
+        if kind == "pwlinear":
+            # NNPP checks a written horizon against the last knot.
+            return NNPP(NNPP.KIND_PWLINEAR, {"times": rate["times"], "rates": rate["rates"]},
+                        d.get("horizon"), d.get("dispersion", 1.0), d.get("cyclic", True),
+                        d.get("Q", 200))
+        raise ValueError("NNPP: unknown rate kind '%s' in the model document" % kind)
 
     if dtype == "Disabled":
         return Disabled.getInstance()
@@ -459,6 +501,12 @@ def _json_to_dist(d: Dict[str, Any]):
             return Pareto(params["alpha"], params["scale"])
         if dtype == "Weibull":
             return Weibull(params["beta"], params["alpha"])  # constructor: Weibull(shape, scale)
+        if dtype == "LogLogistic":
+            return LogLogistic(params["beta"], params["alpha"])  # constructor: LogLogistic(shape, scale)
+        if dtype == "MassAtOrigin":
+            return MassAtOrigin(_json_to_dist(d["dist"]), params["p0"])
+        if dtype == "Defective":
+            return Defective(_json_to_dist(d["dist"]), params["pInf"])
         if dtype == "Normal":
             return Normal(params["mu"], params["sigma"])
         if dtype == "Geometric":
@@ -832,6 +880,19 @@ def _network_to_json(model) -> Dict[str, Any]:
             if dd:
                 nj["departureDiscipline"] = dd
 
+        # Round robin: the per-class time slice (quantum), {className: distribution}
+        # (Haverkort 1998, Sect. 6.4); mirrors MATLAB linemodel_save.m.
+        if isinstance(node, Queue) and getattr(node.get_sched_strategy(), 'name', None) == 'RR':
+            qj = {}
+            for jc in classes:
+                qd = node.get_quantum(jc)
+                if qd is not None:
+                    dj = _dist_to_json(qd)
+                    if dj is not None:
+                        qj[jc.name] = dj
+            if qj:
+                nj["quantum"] = qj
+
         # PAS/OI queue: serialize the swap graph and a macrostate rate table for mu(c); see _kb/12-interfaces-and-docs.md linemodel_io.py section.
         if isinstance(node, Queue) and not isinstance(node, Delay):
             mu_fun = getattr(node, '_svc_rate_fun', None)
@@ -1087,8 +1148,8 @@ def _network_to_json(model) -> Dict[str, Any]:
             polling_type = getattr(node, '_polling_type', None)
             if polling_type is not None:
                 nj["pollingType"] = polling_type.name
-                if polling_type == PollingType.KLIMITED:
-                    nj["pollingPar"] = int(getattr(node, '_polling_k', 1))
+                if polling_type in (PollingType.KLIMITED, PollingType.GLIMITED):
+                    nj["pollingPar"] = int(round(float(getattr(node, '_polling_k', 1) or 1)))  # round, as MATLAB/JAR/C++ do
 
             # under POLLING the switchover key is the departing class alone; otherwise it is the (from,to) pair.
             so_dict = getattr(node, '_switchover', None)
@@ -1112,6 +1173,45 @@ def _network_to_json(model) -> Dict[str, Any]:
                         })
                 if so_list:
                     nj["switchoverTimes"] = so_list
+
+            # Polling table, load-dependent order and visit timers, classes by
+            # name (MATLAB linemodel_save).
+            if polling_type is not None:
+                from ..constants import PollingOrder, PollingTimer
+                cls_all = list(model.get_classes())
+                ptab = getattr(node, '_polling_table', None)
+                if ptab:
+                    legs = getattr(node, '_polling_table_sw', None) or [None] * len(ptab)
+                    tab_arr = []
+                    for t, c in enumerate(ptab):
+                        te = {"class": cls_all[int(c)].name}
+                        if t < len(legs) and legs[t] is not None:
+                            dj = _dist_to_json(legs[t])
+                            if dj is not None:
+                                te["switchover"] = dj
+                        tab_arr.append(te)
+                    nj["pollingTable"] = tab_arr
+                porder = int(getattr(node, '_polling_order', 0) or 0)
+                if porder != PollingOrder.CYCLIC:
+                    nj["pollingOrder"] = PollingOrder(porder).to_name()
+                    if porder == PollingOrder.THRESHOLD:
+                        ppar = node._polling_order_par
+                        nj["pollingOrderClass"] = cls_all[int(ppar[0])].name
+                        nj["pollingOrderThreshold"] = int(ppar[1])
+                pscope = int(getattr(node, '_polling_timer_scope', 0) or 0)
+                if pscope != PollingTimer.NONE:
+                    td_arr = []
+                    for r, d in enumerate(getattr(node, '_polling_timer', None) or []):
+                        if d is None or r >= len(cls_all):
+                            continue
+                        dj = _dist_to_json(d)
+                        if dj is not None:
+                            td_arr.append({"class": cls_all[r].name, "distribution": dj})
+                    nj["pollingTimer"] = {
+                        "scope": PollingTimer(pscope).to_name(),
+                        "preemptive": bool(getattr(node, '_polling_timer_preempt', False)),
+                        "distributions": td_arr,
+                    }
 
         # Heterogeneous server types
         if isinstance(node, Queue) and hasattr(node, 'is_heterogeneous') and node.is_heterogeneous():
@@ -1182,6 +1282,16 @@ def _network_to_json(model) -> Dict[str, Any]:
                             rjc["policy"] = RetrialPolicy.to_text(policy)
                         if int(max_orbit) >= 0:
                             rjc["maxOrbit"] = int(max_orbit)
+                    # non-persistence (p, q) and orbital search, only when not default
+                    if hasattr(node, 'get_orbit_persistence'):
+                        join_prob, persist_prob = node.get_orbit_persistence(jc)
+                        if join_prob < 1:
+                            rjc["joinProb"] = float(join_prob)
+                        if persist_prob < 1:
+                            rjc["persistProb"] = float(persist_prob)
+                        search_prob = node.get_orbital_search(jc)
+                        if search_prob > 0:
+                            rjc["searchProb"] = float(search_prob)
                     ret_json[jc.name] = rjc
             if ret_json:
                 nj["retrial"] = ret_json
@@ -1325,7 +1435,7 @@ def _network_to_json(model) -> Dict[str, Any]:
                 if mi_idx < len(node._firing_weights) and node._firing_weights[mi_idx] != 1.0:
                     mj["firingWeight"] = float(node._firing_weights[mi_idx])
                 # Marking-dependent firing-rate multiplier g_mode(marking),
-                # materialized over the enabling (place,class) box lattice. Timed
+                # materialized over the input-place (place,class) box lattice. Timed
                 # modes only; None handle => omitted (unit multiplier).
                 frm_list = getattr(node, '_firing_rate_dependence', None)
                 is_immediate = (mi_idx < len(node._timing_strategies)
@@ -1335,41 +1445,16 @@ def _network_to_json(model) -> Dict[str, Any]:
                         and frm_list[mi_idx] is not None and not is_immediate):
                     g = frm_list[mi_idx]
                     ec_mat = node._enabling_conditions[mi_idx]
-                    slot_idx = []
-                    slots = []
-                    caps = []
-                    for ni in range(ec_mat.shape[0]):
-                        for ci in range(ec_mat.shape[1]):
-                            if ec_mat[ni, ci] > 0:
-                                pcap = getattr(all_nodes[ni], '_capacity', np.inf)
-                                cap = int(round(pcap)) if np.isfinite(pcap) else 10
-                                slot_idx.append((ni, ci))
-                                caps.append(cap)
-                                slots.append({"node": all_nodes[ni].name, "class": classes[ci].name})
+                    # Every class of every input place of the mode: g reads the input-place marking (the documented
+                    # domain), so a class-A mode may be scaled by the class-B count of its input place. Tabulating only
+                    # the enabling (place, class) slots flattened such a g to g(0). Mirrors linemodel_save.m.
+                    read = [int(i) for i in np.flatnonzero(np.any(np.asarray(ec_mat) > 0, axis=1))]
+                    slots, slot_idx, caps = _marking_slots(all_nodes, classes, read)
                     if slot_idx:
-                        nnodes_all = len(all_nodes)
-                        nclasses_all = len(classes)
-                        scaling = {}
-                        total = 1
-                        for cap in caps:
-                            total *= (cap + 1)
-                        for li in range(total):
-                            rem = li
-                            counts = []
-                            for cap in caps:
-                                counts.append(rem % (cap + 1))
-                                rem //= (cap + 1)
-                            mm = np.zeros((nnodes_all, nclasses_all))
-                            for s, (ni, ci) in enumerate(slot_idx):
-                                mm[ni, ci] = counts[s]
-                            v = float(g(mm))
-                            if not np.isfinite(v):
-                                v = 0.0
-                            scaling[",".join(str(c) for c in counts)] = v
                         mj["firingRateDependence"] = {
                             "slots": slots,
                             "cutoffs": [int(c) for c in caps],
-                            "scaling": scaling,
+                            "scaling": _marking_scaling_table(g, slot_idx, caps, len(all_nodes), len(classes)),
                         }
                 # Enabling conditions
                 if mi_idx < len(node._enabling_conditions):
@@ -2569,6 +2654,11 @@ def _json_to_network(data: Dict[str, Any]):
                                        int(rjc.get("maxOrbit", -1)))
                     else:
                         node.set_retrial(jc, delay_dist, max_attempts)
+                    if ("joinProb" in rjc or "persistProb" in rjc) and hasattr(node, 'set_orbit_persistence'):
+                        node.set_orbit_persistence(jc, float(rjc.get("joinProb", 1.0)),
+                                                   float(rjc.get("persistProb", 1.0)))
+                    if "searchProb" in rjc and hasattr(node, 'set_orbital_search'):
+                        node.set_orbital_search(jc, float(rjc["searchProb"]))
 
         # Patience
         pat_data = nd.get("patience")
@@ -2585,6 +2675,18 @@ def _json_to_network(data: Dict[str, Any]):
                     imp_type = ImpatienceType.from_text(imp_str)
                 if pat_dist is not None:
                     node.set_patience(jc, pat_dist, imp_type)
+
+        # Round robin: the per-class time slice (quantum)
+        q_data = nd.get("quantum")
+        if q_data and isinstance(node, Queue) \
+                and getattr(node.get_sched_strategy(), 'name', None) == 'RR':
+            for cname, dist_json in q_data.items():
+                jc = class_map.get(cname)
+                if jc is None:
+                    continue
+                qd = _json_to_dist(dist_json)
+                if qd is not None:
+                    node.set_quantum(jc, qd)
 
         # Orbit impatience
         orb_data = nd.get("orbitImpatience")
@@ -3024,10 +3126,43 @@ def _json_to_network(data: Dict[str, Any]):
             from ..constants import PollingType
             polling_type = PollingType.fromString(pt_name)
             if polling_type is not None:
-                if polling_type == PollingType.KLIMITED:
-                    node.set_polling_type(polling_type, int(nd_data.get("pollingPar", 1)))
+                if polling_type in (PollingType.KLIMITED, PollingType.GLIMITED):
+                    node.set_polling_type(polling_type, int(round(float(nd_data.get("pollingPar", 1)))))
                 else:
                     node.set_polling_type(polling_type)
+
+        # Polling table, load-dependent order and visit timers (classes by
+        # name, MATLAB linemodel_load).
+        tab_arr = nd_data.get("pollingTable")
+        if tab_arr:
+            tab, swl = [], []
+            for te in tab_arr:
+                tab.append(class_map[te["class"]])
+                sj = te.get("switchover")
+                swl.append(_json_to_dist(sj) if sj else None)
+            node.set_polling_table(tab, swl)
+        po_name = nd_data.get("pollingOrder")
+        if po_name:
+            from ..constants import PollingOrder
+            po = PollingOrder.from_name(po_name)
+            if po == PollingOrder.THRESHOLD:
+                node.set_polling_order(po, class_map[nd_data["pollingOrderClass"]],
+                                       int(nd_data["pollingOrderThreshold"]))
+            else:
+                node.set_polling_order(po)
+        tm = nd_data.get("pollingTimer")
+        if tm:
+            from ..constants import PollingTimer
+            cls_all = list(model.get_classes())
+            tlist = [None] * len(cls_all)
+            for td in tm.get("distributions", []) or []:
+                tlist[cls_all.index(class_map[td["class"]])] = _json_to_dist(td["distribution"])
+            # classes the station does not serve carry no timer; any positive
+            # placeholder keeps set_polling_timer's per-class contract
+            first = next((d for d in tlist if d is not None), None)
+            tlist = [d if d is not None else first for d in tlist]
+            node.set_polling_timer(tlist, PollingTimer.from_name(tm["scope"]),
+                                   bool(tm.get("preemptive", False)))
 
         # Switchover times: entries without "to" carry the per-class polling
         # form, entries with "to" the (from, to) pair form.
@@ -4362,7 +4497,7 @@ def _firingdep_table_to_handle(frm, node_map, class_map):
     """
     Rebuild a marking-dependent firing-rate dependence callable g(M) from the
     materialized lattice written by the transition-mode serializer. M is the
-    node-indexed marking matrix; the enabling (place,class) slots are read off,
+    node-indexed marking matrix; the tabulated (input place,class) slots are read off,
     clamped to the cutoffs, and the tabulated scalar multiplier is looked up
     (default 1 outside the tabulated range). Mirrors firingdep_table_to_handle
     in linemodel_load.m and the JAR reader.

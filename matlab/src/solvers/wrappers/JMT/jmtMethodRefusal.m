@@ -168,6 +168,11 @@ if askedByJmt
                         'arrival rate on a stable station. Use SolverMVA, SolverLDES or SolverSSA; JMT ' ...
                         'simulates GATED polling correctly.'], names{1 + (pt == PollingType.KLIMITED)});
                     return
+                elseif pt == PollingType.DECREMENTING || pt == PollingType.GLIMITED
+                    reason = sprintf(['SolverJMT does not support %s polling: JMT has no polling ' ...
+                        'server for this discipline. Use SolverLDES, SolverSSA or SolverCTMC.'], ...
+                        upper(PollingType.toText(pt)));
+                    return
                 end
             end
         end

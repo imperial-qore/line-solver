@@ -26,11 +26,12 @@
  *   all cs_i = 1 (within 1e-6): the mixture is a mixture of exponentials, the
  *     two truncated integrals are closed forms, and the class mean is
  *     E[T_k] = int_0^{20/mu_k} E[T(x)] mu_k e^{-mu_k x} dx by quadrature;
- *   otherwise: the class is collapsed onto its mean size x = 1/mu_k and the
- *     non-exponential truncated integrals are replaced by the bounded
- *     surrogates min(x, 1/mu_i) and min(x^2/2, 1/mu_i^2).
+ *   otherwise: the exact integral over the two-moment fit of each class size
+ *     law (qsys_sizequad.h). The former path collapsed each class onto its
+ *     mean size x = 1/mu_k and treated non-exponential classes as
+ *     deterministic, which is not FB.
  *
- * Both paths are reproduced verbatim, including the truncation of the outer
+ * The exponential path is reproduced verbatim, including the truncation of the outer
  * integral at 20 mean service times, which is not an implementation detail:
  * it biases the class mean low by the tail beyond 20 e-foldings, of relative
  * order 1e-8, and a port that integrated to infinity would not reproduce the
@@ -44,6 +45,7 @@
 
 #include "line/api/qsys/qsys_mg1_setf.h"
 #include "line/api/qsys/qsys_quadrature.h"
+#include "line/api/qsys/qsys_sizequad.h"
 #include "line/api/qsys/qsys_types.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
@@ -114,26 +116,16 @@ Mg1DisciplineResult<T> qsys_mg1_fb(const std::vector<T>& lambda, const std::vect
                 zero, x_max, reltol, abstol);
         }
     } else {
-        for (std::size_t k = 0; k < K; ++k) {
-            const T x = one / mu[k];
-            T rho_x = zero, numer = zero;
-            for (std::size_t i = 0; i < K; ++i) {
-                T int_Fbar, int_tFbar;
-                if (num_abs(T(cs[i] - one)) < cs_tol) {
-                    const T e = detail::num_exp(T(-mu[i] * x));
-                    int_Fbar = (one - e) / mu[i];
-                    int_tFbar = (one - e * (one + mu[i] * x)) / (mu[i] * mu[i]);
-                } else {
-                    int_Fbar = detail::num_min(x, T(one / mu[i]));
-                    int_tFbar = detail::num_min(T(x * x / two), T(one / (mu[i] * mu[i])));
-                }
-                rho_x += lambda[i] * int_Fbar;
-                numer += lambda[i] * int_tFbar;
-            }
-            if (rho_x >= one)
-                throw NumericError(ErrorKind{"Instability"}, "qsys_mg1_fb: truncated load reaches one, the mean is infinite");
-            r.W[k] = numer / ((one - rho_x) * (one - rho_x)) + x / (one - rho_x);
+        // General service: exact over the two-moment fit of each class size
+        // law (MATLAB private/qsys_mg1_sizequad.m), evaluated in double.
+        std::vector<double> l(K), m(K), c(K);
+        for (std::size_t i = 0; i < K; ++i) {
+            l[i] = num_traits<T>::to_double(lambda[i]);
+            m[i] = num_traits<T>::to_double(mu[i]);
+            c[i] = num_traits<T>::to_double(cs[i]);
         }
+        const std::vector<double> Wd = sizequad::solve(l, m, c, true);
+        for (std::size_t k = 0; k < K; ++k) r.W[k] = T(num_traits<T>::from_double(Wd[k]));
     }
     r.rhohat = detail::mg1_discipline_rhohat(lambda, r.W);
     return r;

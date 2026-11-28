@@ -11,6 +11,7 @@ try
     assert(max(max(abs(QN-Qsaved)))<TOL,sprintf('%s changed on QN (JMT).',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(QN),mat2str(Qsaved))
+    rethrow(me)
 end
 
 UN = AvgTable{1}.Util(:);
@@ -21,6 +22,7 @@ try
     assert(max(max(abs(UN-Usaved)))<TOL,sprintf('%s changed on UN (JMT).',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(UN),mat2str(Usaved))
+    rethrow(me)
 end
 
 RN = AvgTable{1}.RespT(:);
@@ -31,6 +33,7 @@ try
     assert(max(max(abs(RN-Rsaved)))<TOL,sprintf('%s changed on RN (JMT).',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(RN),mat2str(Rsaved))
+    rethrow(me)
 end
 
 TN = AvgTable{1}.Tput(:);
@@ -41,6 +44,7 @@ try
     assert(max(max(abs(TN-Tsaved)))<TOL,sprintf('%s changed on TN (JMT).',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(TN),mat2str(Tsaved))
+    rethrow(me)
 end
 
 %% Test AvgTable{2} (DES)
@@ -52,6 +56,7 @@ try
     assert(max(max(abs(QN-Qsaved)))<TOL,sprintf('%s changed on QN (DES).',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(QN),mat2str(Qsaved))
+    rethrow(me)
 end
 
 UN = AvgTable{2}.Util(:);
@@ -62,6 +67,7 @@ try
     assert(max(max(abs(UN-Usaved)))<TOL,sprintf('%s changed on UN (DES).',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(UN),mat2str(Usaved))
+    rethrow(me)
 end
 
 RN = AvgTable{2}.RespT(:);
@@ -72,6 +78,7 @@ try
     assert(max(max(abs(RN-Rsaved)))<TOL,sprintf('%s changed on RN (DES).',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(RN),mat2str(Rsaved))
+    rethrow(me)
 end
 
 TN = AvgTable{2}.Tput(:);
@@ -82,4 +89,5 @@ try
     assert(max(max(abs(TN-Tsaved)))<TOL,sprintf('%s changed on TN (DES).',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(TN),mat2str(Tsaved))
+    rethrow(me)
 end

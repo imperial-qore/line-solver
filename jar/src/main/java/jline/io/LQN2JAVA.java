@@ -283,6 +283,9 @@ public final class LQN2JAVA {
             case "ME":
             case "RAP":
                 return "new " + cls + "(" + jmat(matrix(d, 1)) + ", " + jmat(matrix(d, 2)) + ")";
+            case "MMPP":
+                // MMPP(Q, lambda) IS the MAP (Q - diag(lambda), diag(lambda)) and stores those matrices
+                return "new MAP(" + jmat(matrix(d, 1)) + ", " + jmat(matrix(d, 2)) + ")";
             case "MMPP2":
                 return "new MMPP2(" + jnum(scalar(d, 1)) + ", " + jnum(scalar(d, 2)) + ", " + jnum(scalar(d, 3)) + ", "
                         + jnum(scalar(d, 4)) + ")";

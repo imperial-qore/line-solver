@@ -14,7 +14,7 @@
  %
  % @par Syntax:
  % @code
- % [L, mi, visits, isDelay] = fes_build_isolated(sn, subsetIndices, stochCompS)
+ % [L, mi, visits, isDelay, Pk] = fes_build_isolated(sn, subsetIndices, stochCompS)
  % @endcode
  %
  % @par Parameters:
@@ -32,9 +32,11 @@
  % <tr><td>mi<td>Number of servers per station (1 x M_sub), Inf for Delay nodes
  % <tr><td>visits<td>Visit ratios matrix (M_sub x K) from stochastic complement
  % <tr><td>isDelay<td>Boolean array (1 x M_sub), true if station is a Delay node
+ % <tr><td>Pk<td>Cell array {class} of the row-stochastic (M_sub x M_sub) routing
+ % matrices of the isolated subnetwork, the ones whose stationary vector is visits
  % </table>
 %}
-function [L, mi, visits, isDelay] = fes_build_isolated(sn, subsetIndices, stochCompS)
+function [L, mi, visits, isDelay, Pk] = fes_build_isolated(sn, subsetIndices, stochCompS)
 
 K = sn.nclasses;
 M_sub = length(subsetIndices);
@@ -68,6 +70,7 @@ end
 % stochCompS is indexed by (station-1)*K + class
 % Solve pi * S = pi for stationary distribution (by class)
 visits = zeros(M_sub, K);
+Pk = cell(1, K);
 
 for k = 1:K
     % Extract routing sub-matrix for class k within subset
@@ -120,6 +123,7 @@ for k = 1:K
     end
 
     visits(:, k) = pi_k(:);
+    Pk{k} = P_k;
 end
 
 % Compute service demands: L(i,k) = visits(i,k) * service_time(i,k)

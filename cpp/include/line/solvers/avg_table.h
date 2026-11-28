@@ -50,6 +50,12 @@ struct AvgTable {
     /** The reference's own warning text, empty when it did not warn. */
     std::string warning;
     /**
+     * Whether the solve stopped early on `SolverOptions::timeout`, read from the
+     * budget's TRIPPED latch (line/util/line_timeout.h); the metrics are then the
+     * interim solution. Reset by every solve.
+     */
+    bool timed_out = false;
+    /**
      * Confidence half-widths of the six metric columns, row for row; EMPTY unless
      * `SolverOptions::confint` asked for them and the engine reports them (JMT, LDES).
      */
@@ -171,6 +177,27 @@ struct AvgFJTable {
 
 std::ostream& operator<<(std::ostream& out, const AvgFJTable& table);
 
+/**
+ * `SolverNC.getAvgLinkTable()`: the per-link measures of a loss network (an open model whose single
+ * Delay sits in one DROP finite capacity region), one row per link j and class r with A(j,r) > 0.
+ * Each row of the admission rule A n <= C is a link (GlobalMaxJobs, GlobalMaxMemory,
+ * ClassMaxJobs:<class>, Constraint<k>). Capacity is C_j, Demand A(j,r), Occupancy the mean busy
+ * units of link j over all classes, LinkBlocking the probability that link j alone lacks room for a
+ * class-r job, RouteLoss the probability that the region drops a class-r job. Computed by
+ * `lossn_links` with the method of the last run. Empty on any other model.
+ */
+struct AvgLinkTable {
+    std::vector<std::string> Link, JobClass;
+    std::vector<double> Capacity, Demand, Occupancy, LinkBlocking, RouteLoss;
+    /** Print the labelled link-class table. */
+    void print(std::ostream& out) const;
+    void print() const;
+    std::size_t size() const { return Link.size(); }
+    bool empty() const { return Link.empty(); }
+};
+
+std::ostream& operator<<(std::ostream& out, const AvgLinkTable& table);
+
 /** `SolverBA(model, method).getBoundsTable()`. */
 struct BoundsTable {
     std::vector<std::string> Station, JobClass;
@@ -219,6 +246,19 @@ struct SamplePath {
     std::vector<double> t;                      ///< event times, ascending
     std::vector<std::vector<double> > state;    ///< [step][column]
     std::vector<std::string> label;             ///< what each column counts
+    /**
+     * The events of the path, one row each, [time, node, type, class, jobId,
+     * phase]: node and class 1-based, type an `EventType` value (ARV 1, DEP 2,
+     * PHASE 3, START 15, PREEMPT 16, DROP 17), jobId -1 when untracked, phase
+     * 1-based with 0 = none. Several events can share one step, so this is not
+     * one row per step. Filled by SolverLDES; empty from SolverJMT, whose log
+     * carries no events.
+     */
+    std::vector<std::vector<double> > event;
+    /** The 1-based node each column of `state` belongs to (SolverLDES only). */
+    std::vector<std::size_t> column_node;
+    /** Per-class counts (true) or LINE State rows (false, SolverLDES `sample`/`sample_sys`). */
+    bool aggregate = true;
 };
 
 }  // namespace line

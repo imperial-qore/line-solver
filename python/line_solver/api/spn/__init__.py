@@ -15,6 +15,19 @@ Key algorithms:
     spn_lpbnd: moment-relaxation linear program bounding the mean marking and
         the throughputs, without building the reachable set
     spn_conv: normalising constant by convolution over the load vector
+    spn_tinvariants: minimal-support T-invariants (Farkas)
+    spn_siphons: minimal siphons and Commoner's property
+    spn_traps: minimal traps
+    spn_structprops: LP structural boundedness, conservativeness,
+        consistency, repetitiveness and the net classes
+    spn_reachgraph: GSPN reachability graph (inhibitors, priorities,
+        immediate precedence honoured)
+    spn_reachprops: boundedness, deadlocks, L4 liveness and reversibility on
+        the reachability graph
+    spn_properties: all of the above in one call
+    spn_ispn: matrix-geometric steady state of an infinite-state SPN with one
+        unbounded place (Haverkort 1998, ch. 17); spn_ispn_covered finds the
+        places a non-negative S-invariant bounds
 
 References:
     A.S. Miner, G. Ciardo, "Efficient Reachability Set Generation and Storage
@@ -28,6 +41,8 @@ References:
     Z. Liu, "Performance Analysis of Stochastic Timed Petri Nets Using Linear
     Programming Approach", IEEE Trans. Software Engineering 24(11), 1998,
     1014-1030.
+    T. Murata, "Petri nets: properties, analysis and applications", Proc. IEEE
+    77(4), 1989, 541-580.
 """
 
 from .mdd import spn_mdd
@@ -37,6 +52,14 @@ from .metrics import spn_metrics
 from .sinvariants import spn_sinvariants
 from .lpbnd import spn_lpbnd
 from .conv import spn_conv
+from .tinvariants import spn_tinvariants
+from .siphons import spn_siphons
+from .traps import spn_traps
+from .structprops import spn_structprops
+from .reachgraph import spn_reachgraph
+from .reachprops import spn_reachprops
+from .properties import spn_properties
+from .ispn import spn_ispn, spn_ispn_covered
 
 __all__ = [
     'spn_mdd',
@@ -46,4 +69,13 @@ __all__ = [
     'spn_sinvariants',
     'spn_lpbnd',
     'spn_conv',
+    'spn_tinvariants',
+    'spn_siphons',
+    'spn_traps',
+    'spn_structprops',
+    'spn_reachgraph',
+    'spn_reachprops',
+    'spn_properties',
+    'spn_ispn',
+    'spn_ispn_covered',
 ]

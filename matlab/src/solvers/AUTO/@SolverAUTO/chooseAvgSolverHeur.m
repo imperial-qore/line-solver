@@ -10,6 +10,17 @@ function solver = chooseAvgSolverHeur(self)
 
 switch class(self.model)
     case 'Network'
+        % A stochastic Petri net with an open class goes to the iSPN analyzer
+        % of SolverMAM, the one exact solver of an unbounded net (see
+        % ispnPreferred); a net breaking an iSPN requirement is refused and
+        % delegate() moves on to the next candidate.
+        if self.ispnPreferred() && ~isempty(self.solvers{self.CANDIDATE_MAM})
+            solver = self.solvers{self.CANDIDATE_MAM};
+            opts = solver.getOptions();
+            opts.method = 'ispn';
+            solver.setOptions(opts);
+            return
+        end
         traits = self.solverTraits();
         % Small populations: an approximation buys nothing there, so take an
         % exact solver whenever one is available, preferring MVA over NC over

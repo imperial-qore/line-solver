@@ -20,6 +20,64 @@ from line_solver.lib.thirdparty.aoi import (
 )
 
 
+def _stationary(Q: np.ndarray) -> np.ndarray:
+    """Stationary row vector of an irreducible generator Q."""
+    A = Q.copy()
+    A[:, 0] = 1.0
+    b = np.zeros(Q.shape[0])
+    b[0] = 1.0
+    return np.linalg.solve(A.T, b)
+
+
+def _aoi_queue_metrics(aoi_info: dict, aoi_params: dict) -> dict:
+    """
+    Exact metrics of the finite-capacity AoI queue from its explicit CTMC.
+
+    Until 2026-11-14 these were the infinite-buffer M/M/1 rho/(1-rho), which
+    gave QN = 1 at a capacity-1 station with UN = 0.5. X is the DELIVERED
+    throughput and the caller reports RN = Q/X, the convention the fluid
+    analyzer imposes on every branch (solver_fluid_analyzer.m). Under FCFS that
+    is the sojourn of an accepted update; under preemption or replacement it is
+    the queue time per DELIVERED update.
+    """
+    sigma = np.atleast_2d(np.asarray(aoi_params['sigma'], dtype=float)).reshape(1, -1)
+    S = np.atleast_2d(np.asarray(aoi_params['S'], dtype=float))
+    l = S.shape[0]
+    nu = -S @ np.ones((l, 1))
+    if aoi_info['systemType'] == 'bufferless':
+        # PH/PH/1/1 with preemption p: idle arrival phases, then the busy
+        # (arrival, service) pairs, arrival-major (Q11/Q33 of solveBufferless).
+        tau = np.atleast_2d(np.asarray(aoi_params['tau'], dtype=float)).reshape(1, -1)
+        T = np.atleast_2d(np.asarray(aoi_params['T'], dtype=float))
+        p = float(aoi_params['p'])
+        ka = T.shape[0]
+        kappa = -T @ np.ones((ka, 1))
+        Q00 = T
+        Q01 = np.kron(kappa @ tau, sigma)
+        Q10 = np.kron(np.eye(ka), nu)
+        Q11 = (np.kron(T, np.eye(l)) + np.kron(np.eye(ka), S)
+               + (1.0 - p) * np.kron(kappa @ tau, np.eye(l))
+               + p * np.kron(kappa @ tau, np.ones((l, 1)) @ sigma))
+        pi = _stationary(np.block([[Q00, Q01], [Q10, Q11]]))
+        pbusy = pi[ka:]
+        U = float(pbusy.sum())
+        X = float(pbusy @ np.kron(np.ones((ka, 1)), nu).ravel())
+        return {'U': U, 'Q': U, 'X': X}
+    # Single-buffer M/PH/1/2 with replacement r: a replacement swaps the
+    # waiting update for the fresh one and leaves the queue length unchanged.
+    lam = float(aoi_params['lambda_rate'])
+    Q = np.block([
+        [np.array([[-lam]]), lam * sigma, np.zeros((1, l))],
+        [nu, S - lam * np.eye(l), lam * np.eye(l)],
+        [np.zeros((l, 1)), nu @ sigma, S],
+    ])
+    pi = _stationary(Q)
+    p1 = float(pi[1:l + 1].sum())
+    p2 = float(pi[l + 1:].sum())
+    X = float((pi[1:l + 1] + pi[l + 1:]) @ nu.ravel())
+    return {'U': p1 + p2, 'Q': p1 + 2.0 * p2, 'X': X}
+
+
 class AoIMethod:
     """Age of Information solver method for single-queue systems."""
 
@@ -83,13 +141,7 @@ class AoIMethod:
             k = int(self.sn.nclasses)
 
             lambda_arr = self._get_rate(source_station, class_idx, fallback=0.5)
-            mean_service_time = float(
-                np.real_if_close(
-                    -aoi_params['sigma'] @ np.linalg.inv(aoi_params['S']) @ np.ones((aoi_params['S'].shape[0], 1))
-                ).item()
-            )
-            mu = 1.0 / mean_service_time if mean_service_time > 0 else 0.0
-            rho = lambda_arr / mu if mu > 0 else np.inf
+            metrics = _aoi_queue_metrics(aoi_info, aoi_params)
 
             QN = np.zeros((m, k))
             UN = np.zeros((m, k))
@@ -98,18 +150,14 @@ class AoIMethod:
             CN = np.zeros((1, k))
             XN = np.zeros((1, k))
 
-            UN[queue_station, class_idx] = min(1.0, rho) if np.isfinite(rho) else 1.0
-            TN[queue_station, class_idx] = lambda_arr if rho < 1.0 else mu
+            UN[queue_station, class_idx] = metrics['U']
+            TN[queue_station, class_idx] = metrics['X']
             if 0 <= source_station < m:
-                TN[source_station, class_idx] = TN[queue_station, class_idx]
-            if rho < 1.0:
-                QN[queue_station, class_idx] = rho / (1.0 - rho)
-                RN[queue_station, class_idx] = 1.0 / (mu - lambda_arr)
-            else:
-                QN[queue_station, class_idx] = np.inf
-                RN[queue_station, class_idx] = np.inf
+                TN[source_station, class_idx] = lambda_arr
+            QN[queue_station, class_idx] = metrics['Q']
+            RN[queue_station, class_idx] = metrics['Q'] / metrics['X']
             CN[0, class_idx] = RN[queue_station, class_idx]
-            XN[0, class_idx] = TN[queue_station, class_idx]
+            XN[0, class_idx] = lambda_arr  # TN at the reference station, as MATLAB
 
             # Step 5: Package results
             runtime = time.time() - start_time

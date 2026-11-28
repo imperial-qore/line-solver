@@ -710,11 +710,16 @@ class Network {
      * The policy and bound of `Queue.setOrbit(class, dist, policy, maxOrbit)`
      * on a class already declared by set_retrial: policy 1 = LINEAR (every
      * orbiting job retries at its own rate), 2 = CONSTANT (the orbit retries as
-     * a whole); max_orbit = -1 leaves the orbit unbounded. The capacity is NOT
-     * set here: the reference sets it to nservers + maxOrbit, and the document
-     * carries it on its own.
+     * a whole); max_orbit = -1 leaves the orbit unbounded.
+     *
+     * As the reference does, the orbit lives in the station buffer: the
+     * capacity becomes nservers + max_orbit, or Inf for an unbounded orbit,
+     * and a station with no finite server count gets one server. The JSON
+     * reader passes `size_buffer = false`, since the document carries its own
+     * `buffer` and that value is authoritative.
      */
-    void set_orbit_policy(std::size_t node, std::size_t cls, int policy, int max_orbit) {
+    void set_orbit_policy(std::size_t node, std::size_t cls, int policy, int max_orbit,
+                          bool size_buffer = true) {
         if (node == 0 || node > sn_.nodes.size())
             throw InputError("set_orbit_policy: node index is out of range");
         const std::size_t ist = sn_.nodes[node - 1].station;
@@ -728,6 +733,12 @@ class Network {
             throw InputError("set_orbit_policy: max_orbit must be -1 (unbounded) or non-negative");
         it->second.policy[cls - 1] = policy;
         it->second.max_orbit[cls - 1] = max_orbit;
+        if (size_buffer) {
+            Station<T>& st = sn_.stations[ist - 1];
+            if (!std::isfinite(st.nservers) || st.nservers < 1.0) set_number_of_servers(node, 1.0);
+            st.cap = max_orbit < 0 ? std::numeric_limits<double>::infinity()
+                                   : st.nservers + double(max_orbit);
+        }
     }
 
     /**
@@ -737,6 +748,7 @@ class Network {
     void set_patience(std::size_t node, std::size_t cls, const Distrib<T>& dist,
                       lang::ImpatienceType kind = lang::ImpatienceType::RENEGING) {
         Station<T>& st = station_ref(node, cls, "set_patience");
+        refuse_defective_patience(dist);
         if (kind == lang::ImpatienceType::RENEGING && std::isfinite(sn_.classes[cls - 1].population))
             closed_reneging_refusal(sn_.classes[cls - 1].name, " at queue \"" + sn_.nodes[node - 1].name + "\"");
         grow_class_slot(st.patience, cls, Distrib<T>::disabled_dist());
@@ -757,6 +769,55 @@ class Network {
         Station<T>& st = station_ref(node, cls, "set_batch_reject");
         grow_class_slot(st.batch_reject, cls, num_traits<T>::from_int(0));
         st.batch_reject[cls - 1] = p;
+    }
+
+    /**
+     * `Queue.setOrbitPersistence(class, joinProb, persistProb)`: non-persistent
+     * retrial customers (Phung-Duc 2019, Sec. 2). A fresh arrival that finds
+     * every server busy joins the orbit with probability `join_prob` and is
+     * lost otherwise; a retrial that finds every server busy returns to the
+     * orbit with probability `persist_prob` and leaves the system otherwise.
+     * Both default to 1. A closed class cannot leave the network, so p < 1 or
+     * q < 1 on one is refused (LINE:unsupported:Retrial).
+     */
+    void set_orbit_persistence(std::size_t node, std::size_t cls, const T& join_prob,
+                               const T& persist_prob = num_traits<T>::from_int(1)) {
+        Station<T>& st = station_ref(node, cls, "set_orbit_persistence");
+        const double p = num_traits<T>::to_double(join_prob);
+        const double q = num_traits<T>::to_double(persist_prob);
+        if (!std::isfinite(p) || p < 0.0 || p > 1.0)
+            throw InputError("Orbit join probability must be in [0, 1].");
+        if (!std::isfinite(q) || q < 0.0 || q > 1.0)
+            throw InputError("Orbit persistence probability must be in [0, 1].");
+        if ((p < 1.0 || q < 1.0) && std::isfinite(sn_.classes[cls - 1].population))
+            throw UnsupportedError(ErrorKind{"Retrial"},
+                "Non-persistent retrial customers leave the network, which a closed class cannot do; "
+                "use an open class.");
+        grow_class_slot(st.orbit_join, cls, num_traits<T>::from_int(1));
+        grow_class_slot(st.orbit_persist, cls, num_traits<T>::from_int(1));
+        st.orbit_join[cls - 1] = join_prob;
+        st.orbit_persist[cls - 1] = persist_prob;
+    }
+
+    /**
+     * `Queue.setOrbitalSearch(class, prob)`: orbital search (Artalejo, Joshua
+     * and Krishnamoorthy 2002). On each service completion at this retrial
+     * station the freed server takes a class-`cls` orbiting job with
+     * probability `prob` instead of staying idle. Default 0; the probabilities
+     * over the classes must sum to at most 1.
+     */
+    void set_orbital_search(std::size_t node, std::size_t cls, const T& prob) {
+        Station<T>& st = station_ref(node, cls, "set_orbital_search");
+        const double th = num_traits<T>::to_double(prob);
+        if (!std::isfinite(th) || th < 0.0 || th > 1.0)
+            throw InputError("Orbital search probability must be in [0, 1].");
+        double total = th;
+        for (std::size_t r = 0; r < st.orbit_search.size(); ++r)
+            if (r != cls - 1) total += num_traits<T>::to_double(st.orbit_search[r]);
+        if (total > 1.0 + 1e-12)
+            throw InputError("Orbital search probabilities over the classes must sum to at most 1.");
+        grow_class_slot(st.orbit_search, cls, num_traits<T>::from_int(0));
+        st.orbit_search[cls - 1] = prob;
     }
 
     /**
@@ -1404,6 +1465,7 @@ class Network {
                             lang::ImpatienceType kind = lang::ImpatienceType::RENEGING) {
         const std::size_t K = sn_.classes.size();
         if (cls == 0 || cls > K) throw InputError("set_class_patience: class index out of range");
+        refuse_defective_patience(dist);
         if (kind == lang::ImpatienceType::RENEGING && std::isfinite(sn_.classes[cls - 1].population))
             closed_reneging_refusal(sn_.classes[cls - 1].name, "");
         for (std::size_t ist = 0; ist < sn_.stations.size(); ++ist) {
@@ -1445,6 +1507,30 @@ class Network {
     // -----------------------------------------------------------------------
 
     /**
+     * MATLAB `setPatience`: a Defective patience (never abandons w.p. pInf) is
+     * refused by name with `LINE:unsupported:Reneging`.
+     */
+    static void refuse_defective_patience(const Distrib<T>& d) {
+        if (d.type == lang::ProcessType::DEFECTIVE)
+            throw UnsupportedError(ErrorKind{"Reneging"},
+                "Defective patience is not supported: the law never fires with probability "
+                "pInf, and no solver models an infinite patience. Give the patient fraction its "
+                "own class without patience, or set the inner law as the patience.");
+    }
+
+    /**
+     * MATLAB `Queue.setService` / `Source.setArrival`: a Defective law has an
+     * infinite mean, so it is refused at the station with `LINE:input:Argument`.
+     */
+    static void refuse_defective(const Distrib<T>& d, const char* what) {
+        if (d.type == lang::ProcessType::DEFECTIVE)
+            throw InputError(ErrorKind{"Argument"},
+                std::string("A Defective law is infinite with probability pInf, so its mean is Inf "
+                            "and it cannot be a ") + what + " time. Use it as a lifetime or failure "
+                "law, or MassAtOrigin for an atom at zero.");
+    }
+
+    /**
      * `station.setService(class, dist)`.
      *
      * A Prior gets its MIXTURE moments here, where a Markovian family gets the
@@ -1453,6 +1539,7 @@ class Network {
      * struct dump read as an Immediate.
      */
     void set_service(std::size_t node, std::size_t cls, const Distrib<T>& d) {
+        refuse_defective(d, "service");
         Distrib<T> dd = d;
         if (dd.is_prior())
             lang::prior_refresh_moments(dd);
@@ -1466,6 +1553,7 @@ class Network {
         const std::size_t ist = station_of(node, "setArrival");
         if (sn_.stations[ist - 1].nodetype != NodeType::Source)
             throw InputError("setArrival: node '" + sn_.nodes[node - 1].name + "' is not a Source");
+        refuse_defective(d, "interarrival");
         Distrib<T> dd = d;
         if (dd.is_prior())
             lang::prior_refresh_moments(dd);
@@ -1581,16 +1669,108 @@ class Network {
     /**
      * `Queue.setPollingType(rule, par)`: the polling discipline of a POLLING
      * station, identical across all class buffers as the reference assumes. Only
-     * K-limited carries a parameter; every other rule ignores it.
+     * K-limited and G-limited carry a parameter; every other rule ignores it.
      */
     void set_polling_type(std::size_t node, lang::PollingType rule, int par = 0) {
         Station<T>& st = sn_.stations[station_of(node, "setPollingType") - 1];
         if (st.sched != SchedStrategy::POLLING)
             throw InputError("setPollingType is only applicable to a POLLING station");
-        if (rule == lang::PollingType::KLIMITED && par < 1)
-            throw InputError("K-limited polling requires a parameter K >= 1");
+        const bool limited = rule == lang::PollingType::KLIMITED || rule == lang::PollingType::GLIMITED;
+        if (limited && par < 1)
+            throw InputError(rule == lang::PollingType::KLIMITED
+                                 ? "K-limited polling requires a parameter K >= 1"
+                                 : "G-limited polling requires a parameter K >= 1");
         st.polling_type.assign(sn_.classes.size(), rule);
-        st.polling_par = (rule == lang::PollingType::KLIMITED) ? par : 0;
+        st.polling_par = limited ? par : 0;
+    }
+
+    /**
+     * `Queue.setPollingTable(table, swlegs)`: the visit sequence of a POLLING
+     * station (1-based classes, repeats allowed) and, optionally, the walk out
+     * of each table position (a disabled entry falls back to the class
+     * switchover of that entry). Refused with a load-dependent order.
+     */
+    void set_polling_table(std::size_t node, const std::vector<std::size_t>& table,
+                           const std::vector<Distrib<T>>& swlegs = std::vector<Distrib<T>>()) {
+        Station<T>& st = sn_.stations[station_of(node, "setPollingTable") - 1];
+        if (st.sched != SchedStrategy::POLLING)
+            throw InputError(ErrorKind{"Model"},
+                             "setPollingTable can only be invoked on queues with SchedStrategy.POLLING.");
+        const std::size_t R = sn_.classes.size();
+        if (table.empty())
+            throw InputError(ErrorKind{"Argument"}, "The polling table must list class indices between 1 and " +
+                                                        std::to_string(R) + ".");
+        for (std::size_t c : table)
+            if (c < 1 || c > R)
+                throw InputError(ErrorKind{"Argument"},
+                                 "The polling table must list class indices between 1 and " +
+                                     std::to_string(R) + ".");
+        if (st.polling_order != lang::PollingOrder::CYCLIC)
+            throw InputError(ErrorKind{"Model"},
+                             "A polling table cannot be combined with a load-dependent polling order.");
+        if (!swlegs.empty() && swlegs.size() != table.size())
+            throw InputError(ErrorKind{"Argument"},
+                             "setPollingTable needs one switchover entry per table position (" +
+                                 std::to_string(table.size()) + ").");
+        st.polling_table = table;
+        st.polling_table_sw = swlegs;
+        st.polling_table_sw.resize(table.size(), Distrib<T>::disabled_dist());
+    }
+
+    /**
+     * `Queue.setPollingOrder(order, prioclass, L)`: the visit-order rule. Under
+     * THRESHOLD the server goes to `prioclass` (1-based) whenever its buffer
+     * holds more than `threshold` jobs at a visit end, else SKIPEMPTY.
+     */
+    void set_polling_order(std::size_t node, lang::PollingOrder order, std::size_t prioclass = 0,
+                           long threshold = -1) {
+        Station<T>& st = sn_.stations[station_of(node, "setPollingOrder") - 1];
+        if (st.sched != SchedStrategy::POLLING)
+            throw InputError(ErrorKind{"Model"},
+                             "setPollingOrder can only be invoked on queues with SchedStrategy.POLLING.");
+        if (order != lang::PollingOrder::CYCLIC && !st.polling_table.empty())
+            throw InputError(ErrorKind{"Model"},
+                             "A load-dependent polling order cannot be combined with a polling table.");
+        st.polling_order_class = 0;
+        st.polling_order_threshold = 0;
+        if (order == lang::PollingOrder::THRESHOLD) {
+            if (prioclass == 0)
+                throw InputError(ErrorKind{"Argument"},
+                                 "The THRESHOLD polling order needs the priority class and the threshold L.");
+            if (threshold < 0)
+                throw InputError(ErrorKind{"Argument"}, "The polling threshold L must be a non-negative integer.");
+            st.polling_order_class = prioclass;
+            st.polling_order_threshold = threshold;
+        }
+        st.polling_order = order;
+    }
+
+    /**
+     * `Queue.setPollingTimer(dist, scope, preemptive)`: a visit timer per class
+     * (one law for all classes, or one per class). NONE clears it.
+     */
+    void set_polling_timer(std::size_t node, const std::vector<Distrib<T>>& dists,
+                           lang::PollingTimer scope = lang::PollingTimer::LOCAL, bool preemptive = false) {
+        Station<T>& st = sn_.stations[station_of(node, "setPollingTimer") - 1];
+        if (st.sched != SchedStrategy::POLLING)
+            throw InputError(ErrorKind{"Model"},
+                             "setPollingTimer can only be invoked on queues with SchedStrategy.POLLING.");
+        const std::size_t R = sn_.classes.size();
+        std::vector<Distrib<T>> tl;
+        if (dists.size() == 1)
+            tl.assign(R, dists[0]);
+        else if (dists.size() == R)
+            tl = dists;
+        else
+            throw InputError(ErrorKind{"Argument"},
+                             "setPollingTimer needs one distribution per class (" + std::to_string(R) + ").");
+        if (scope == lang::PollingTimer::NONE) tl.clear();
+        for (const Distrib<T>& d : tl)
+            if (d.disabled || d.type == lang::ProcessType::IMMEDIATE || d.type == lang::ProcessType::DISABLED)
+                throw InputError(ErrorKind{"Argument"}, "A polling timer must be a strictly positive distribution.");
+        st.polling_timer = tl;
+        st.polling_timer_scope = scope;
+        st.polling_timer_preempt = preemptive;
     }
 
     /** `Queue.setSwitchover(jobclass, distrib)`: the switchover time of a class. */
@@ -1613,9 +1793,9 @@ class Network {
      * round-trips a document unchanged.
      *
      * Refused at a POLLING station, where a switchover is the walk out of one
-     * BUFFER and is declared per class by the overload above. The reference
-     * accepts the call there and then drops the extra rows when it serializes,
-     * which is a silently different model.
+     * BUFFER and is declared per class by the overload above. MATLAB, the JAR
+     * and python refuse it there too: each used to accept it and read back a
+     * different leg.
      */
     void set_switchover(std::size_t node, std::size_t from_cls, std::size_t to_cls,
                         const Distrib<T>& so) {
@@ -1633,6 +1813,34 @@ class Network {
         st.switchover_pair[from_cls - 1][to_cls - 1] = so;
     }
 
+    /**
+     * `Queue.setQuantum(jobclass, distrib)`: the time slice of a class at a
+     * round-robin station. Refused at any other station and for a Disabled or
+     * Immediate law, as MATLAB refuses them (LINE:input:Argument). A Det
+     * quantum is accepted here and refused by the state-space solvers, which
+     * need a phase-type slice.
+     */
+    void set_quantum(std::size_t node, std::size_t cls, const Distrib<T>& q) {
+        Station<T>& st = sn_.stations[station_of(node, "setQuantum") - 1];
+        if (st.sched != SchedStrategy::RR)
+            throw InputError(ErrorKind{"Argument"}, "setQuantum can only be invoked on queues with SchedStrategy.RR.");
+        if (q.disabled || q.type == lang::ProcessType::IMMEDIATE)
+            throw InputError(ErrorKind{"Argument"},
+                             "The RR quantum must be a non-degenerate time distribution (Exp, Erlang, "
+                             "HyperExp, APH, Coxian, PH, or Det for simulation).");
+        const std::size_t K = sn_.classes.size();
+        if (cls == 0 || cls > K) throw InputError(ErrorKind{"Argument"}, "setQuantum: class index is out of range");
+        Distrib<T> qq = q;
+        lang::dist_refresh_moments(qq);
+        if (st.quantum.size() < K) st.quantum.resize(K, Distrib<T>::disabled_dist());
+        st.quantum[cls - 1] = qq;
+    }
+
+    /** `Queue.setQuantum(distrib)`: the same time slice for every class. */
+    void set_quantum(std::size_t node, const Distrib<T>& q) {
+        for (std::size_t r = 1; r <= sn_.classes.size(); ++r) set_quantum(node, r, q);
+    }
+
     /** The DPS / GPS weight of a class at a station. */
     void set_sched_param(std::size_t node, std::size_t cls, const T& weight) {
         Station<T>& st = sn_.stations[station_of(node, "setSchedParam") - 1];
@@ -1646,6 +1854,27 @@ class Network {
      * is, so entry 0 is the multiplier of a station holding one job.
      */
     void set_load_dependence(std::size_t node, const std::vector<T>& alpha) {
+        // `Queue.setLoadDependence` admits PS, DPS and FCFS only and refuses
+        // every other discipline by name, in the reference and in the JAR. This
+        // port accepted any station, so a model the reference refuses to BUILD
+        // (a load-dependent SIRO, LCFS, HOL or INF station) was solved here.
+        const lang::SchedStrategy sched =
+            sn_.stations[station_of(node, "setLoadDependence") - 1].sched;
+        if (sched != lang::SchedStrategy::PS && sched != lang::SchedStrategy::DPS &&
+            sched != lang::SchedStrategy::FCFS)
+            throw UnsupportedError(ErrorKind{"LoadDependence"},
+                "Load-dependence supported only for processor sharing (PS), discriminatory "
+                "processor sharing (DPS) and first-come first-serve (FCFS) stations.");
+        set_limited_load_dependence(node, alpha);
+    }
+
+    /**
+     * `Station.setLimitedLoadDependence(alpha)`: the same setter with no
+     * discipline gate. It is what a model TRANSFORMATION calls (the FES
+     * aggregation builds stations the user-facing gate would refuse), exactly
+     * as `aggregateFES.m` and the LN layer builder do in the reference.
+     */
+    void set_limited_load_dependence(std::size_t node, const std::vector<T>& alpha) {
         if (alpha.empty()) throw InputError("setLoadDependence: the scaling vector is empty");
         sn_.stations[station_of(node, "setLoadDependence") - 1].lldscaling = alpha;
     }

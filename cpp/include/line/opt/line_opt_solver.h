@@ -42,6 +42,7 @@
 
 #include "line/opt/de/differential_evolution.h"
 #include "line/opt/problem.h"
+#include "line/solvers/ln/solver_ln.h"
 #include "line/util/error.h"
 
 namespace line {
@@ -67,6 +68,14 @@ struct LineOptSolverOptions {
     std::string lqn_gradient = "fd";
     std::size_t fd_refresh = 5;
     std::vector<std::string> frozen_layers;
+    /**
+     * SolverLN options for every LayeredNetwork evaluation (for example
+     * `warmstart = "mol"`); unset solves with SolverLN's defaults. A warm start
+     * lets SolverLN stop at its own tolerance instead of iterating to its
+     * iter_min floor (ceil(iter_max/4) passes), which is most of a cold solve's
+     * cost.
+     */
+    std::optional<ln::LnOptions> lqn_solver_options;
 
     LineOptSolverOptions& set_strategy(std::string value) {
         strategy = std::move(value);
@@ -147,6 +156,10 @@ struct LineOptSolverOptions {
         frozen_layers = std::move(value);
         return *this;
     }
+    LineOptSolverOptions& set_lqn_solver_options(ln::LnOptions value) {
+        lqn_solver_options = std::move(value);
+        return *this;
+    }
 };
 
 class LineOptSolver {
@@ -168,6 +181,9 @@ public:
             evaluators_.emplace_back(scenario.model, free_variables_, fixed_variables_, solve_);
             scenario_weights_.push_back(scenario.weight);
         }
+        if (options_.lqn_solver_options)
+            for (LineEvaluator& evaluator : evaluators_)
+                evaluator.set_lqn_solver_options(*options_.lqn_solver_options);
         caches_.resize(evaluators_.size());
     }
 

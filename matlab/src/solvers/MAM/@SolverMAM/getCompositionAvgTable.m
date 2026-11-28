@@ -1,0 +1,8 @@
+function AvgTable = getCompositionAvgTable(self)
+% AVGTABLE = GETCOMPOSITIONAVGTABLE(SELF)
+% Marginal state table (Agent, State, Probability) of a LAL Composition,
+% reached through getAvgTable; Properties.UserData carries the provenance
+% (method, exact, truncated, fallback_reason).
+lal = lal_mam_ensure(self);
+AvgTable = lal.state_table;
+end

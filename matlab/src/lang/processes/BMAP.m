@@ -166,6 +166,18 @@ classdef BMAP < MarkedMAP
             name = 'BMAP';
         end
 
+        function featName = getFeatureName(self) %#ok<MANU>
+            % FEATNAME = GETFEATURENAME()
+            %
+            % self.name is inherited as 'MarkedMAP', which setUsedLangFeature
+            % folds into 'MMAP'. Solvers that declare MMAP but not BMAP (CTMC,
+            % SSA) then accepted a batch source and served it one job per
+            % batch: CTMC refit it to a PH and reported the batch rate as the
+            % throughput (0.6 instead of 1.02 jobs/s). Marking 'BMAP' makes
+            % them refuse it, as JAR (BMAP.getName) and Python already do.
+            featName = 'BMAP';
+        end
+
         % Sample from BMAP (returns inter-arrival times and batch sizes)
         function [X, B] = sample(self, n)
             % [X, B] = SAMPLE(N)

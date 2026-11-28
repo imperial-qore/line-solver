@@ -17,11 +17,12 @@
  %
  %   gamma(i,j) = (sum_v lambda(v,i,1)) prod_{edges (a,b)} sum_v lambda(v,i,a) R{v,i}(a,b)
  %
- % THREE DIVERGENCES FROM cache_gamma_lp, all of which change the number, so
+ % Column j walks to node 1+j, node 1 being the miss node, as in
+ % cache_gamma_lp. (Before 2026-11-14 it walked to node j, so column 1 was the
+ % trivial one-node path to the miss node and list h had no column.)
+ %
+ % TWO DIVERGENCES FROM cache_gamma_lp, both of which change the number, so
  % the two are not substitutes:
- %   - the destination of column j is node j, not node 1+j: column 1 therefore
- %     has the trivial one-node path and carries no edge factor, where the tree
- %     version carries the miss-to-first-list edge;
  %   - the leading factor is the aggregate miss-node request rate, whereas the
  %     tree version starts the product at one;
  %   - each edge factor reads lambda at the source node a alone, whereas the
@@ -63,7 +64,7 @@ gamma=zeros(n,h);
 for i = 1:n
     graph = R{1,i}; % the adjacency comes from the first user alone
     for j = 1:h
-        Pij = bfs_path(graph, 1, j);
+        Pij = bfs_path(graph, 1, 1+j); % list j is node 1+j, node 1 being the miss node
         if isempty(Pij)
             gamma(i,j) = 0;
         else

@@ -1,0 +1,17 @@
+# First routing variant; change RAND to RROBIN for second variant.
+network RRLB
+node Source source
+node LB router
+node Queue1 queue PS
+node Queue2 queue PS
+node Sink sink
+class Class1 open
+arrival Source Class1 exp 1
+service Queue1 Class1 exp 2
+service Queue2 Class1 exp 2
+link Source LB
+link LB Queue1
+link LB Queue2
+link Queue1 Sink
+link Queue2 Sink
+dispatch LB Class1 RAND

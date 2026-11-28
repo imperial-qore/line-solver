@@ -66,6 +66,14 @@ inline std::string resolve_method(const std::string& method) {
     return method;
 }
 
+namespace detail {
+/** Whether METHOD names a side of the 'aba'/'bjb' pair, which also has an open (transaction) form. */
+inline bool ba_is_open_aba_bjb_name(const std::string& method) {
+    const std::string m = resolve_method(method);
+    return m == "aba.upper" || m == "aba.lower" || m == "bjb.upper" || m == "bjb.lower";
+}
+}  // namespace detail
+
 /**
  * Whether METHOD bounds a model as if its buffers were unbounded.
  *
@@ -296,6 +304,18 @@ std::vector<std::string> list_valid_methods(const qn::NetworkStruct<T>& L) {
                 if (std::find(all.begin(), all.end(), std::string(nm)) != all.end())
                     keep.push_back(nm);
         }
+        // ... and the open (transaction) forms of ABA and BJB (Lazowska et al.
+        // 1984, Tables 5.1-5.2), whose own refusal and degeneracy checks have
+        // already run above: 'aba.upper' is vacuous on an open network and the
+        // pair is withheld past saturation, so neither survives to here then.
+        const char* const open_aba_bjb[] = {"aba.upper", "aba.lower", "bjb.upper", "bjb.lower"};
+        for (const char* nm : open_aba_bjb)
+            if (std::find(all.begin(), all.end(), std::string(nm)) != all.end())
+                keep.push_back(nm);
+        // in the listing's own order, as the reference's logical mask keeps them
+        std::stable_sort(keep.begin(), keep.end(), [&all](const std::string& a, const std::string& b) {
+            return std::find(all.begin(), all.end(), a) < std::find(all.begin(), all.end(), b);
+        });
     } else {
         for (std::size_t i = 0; i < all.size(); ++i) {
             const std::string& m = all[i];
@@ -360,13 +380,16 @@ template <class T>
 mva::AvgResult<T> solver_ba_run_analyzer(const qn::NetworkStruct<T>& L, const BaOptions& opt_in) {
     // Every bound family here is parameterized by demands and a closed
     // population, except the three OPEN-network families 'bpt', 'bgt' and
-    // 'snc', which are refused on a closed model instead.
+    // 'snc', which are refused on a closed model instead, and the 'aba' and
+    // 'bjb' pairs, which also have an open (transaction) form for a
+    // single-class open network (Lazowska et al. 1984, Tables 5.1-5.2) that
+    // `method_refusal` admits.
     // ... and the 'spnlp' family, which is parameterized by a MARKING: whether
     // that marking is bounded is a question about the P-invariants of the net
     // and not about nclosedjobs, so `spn_lpbnd` decides it rather than this gate.
     if (!(L.nclosedjobs() > 0.0) && opt_in.method.compare(0, 3, "bpt") != 0 &&
         opt_in.method.compare(0, 3, "bgt") != 0 && opt_in.method.compare(0, 3, "snc") != 0 &&
-        !is_spnlp_method(opt_in.method))
+        !is_spnlp_method(opt_in.method) && !detail::ba_is_open_aba_bjb_name(opt_in.method))
         throw UnsupportedError(ErrorKind{"OpenClass"}, "SolverBA: supports closed queueing networks only");
     check_method(opt_in.method);
     BaOptions opt = opt_in;
@@ -403,12 +426,22 @@ mva::AvgResult<T> solver_ba_run_analyzer(const qn::NetworkStruct<T>& L, const Ba
                  ? std::string()
                  : ". The QRF blocking bounds do not apply here either: " + blocking_why));
 
-    // The STRUCTURAL premises -- single-class closed, fully closed,
-    // single-server -- are NOT re-asked here: `solver_ba_analyzer` asks
-    // `method_refusal` on the way in and throws it, so a second ask would only
-    // duplicate the throw one frame earlier and lose the analyzer's own prefix.
-    // The report is gated by `list_valid_methods(L)`, which projects the same
-    // predicate plus `method_degenerate`.
+    // THE RUN-TIME GATE, the same one the report applies (MATLAB
+    // @SolverBA/runAnalyzer, supportsModelMethod(method, true)): structural
+    // predicate FIRST, feature envelope of the RESOLVED method second, and no
+    // `method_degenerate` (a vacuous bound is withheld from the report but
+    // published when named). Until this was here the envelope was report-only:
+    // a load-dependent model was bounded by gb/kriz/sib/ibjb/aba/bjb/pb/mw on
+    // its BASE rates when the method was asked for by name.
+    //
+    // The STRUCTURAL refusal itself is still thrown by `solver_ba_analyzer`,
+    // which asks `method_refusal` on the way in, with its own prefix; asking it
+    // here only keeps the reference's order, so a model outside both gates is
+    // refused with the structural sentence rather than with a feature list.
+    // Placed after the aliases and the blocking route, so 'default' is judged
+    // as the gb.upper (or qrf.bas) it runs as and the message names it.
+    if (method_refusal(L, opt.method).empty())
+        qn::feature_gate("SolverBA", qn::ba_feature_set(opt.method), L, opt_in.method, opt.method);
 
     const bool qrf = detail::is_qrf_noblo_method(opt.method) ||
                      detail::is_qrf_lp_method(opt.method) ||

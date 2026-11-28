@@ -99,6 +99,12 @@ class LineOptSolver:
             # or task layers) whose variables are held at the model's current
             # value instead of being optimized. None freezes nothing.
             'frozen_layers': None,
+            # SolverLN keyword options for every LayeredNetwork evaluation, a
+            # dict such as {'config': {'warmstart': 'mol'}}. None solves with
+            # SolverLN's defaults (quiet). A warm start lets SolverLN stop at
+            # its own tolerance instead of iterating to its iter_min floor
+            # (ceil(iter_max/4) passes), which is most of a cold solve's cost.
+            'lqn_solver_options': None,
         }
 
     # Decision-variable types that are continuous and therefore differentiable.
@@ -143,6 +149,8 @@ class LineOptSolver:
                 self._evaluators.append(LineEvaluator(
                     scenario_model, free_vars, fixed))
                 self._scenario_weights.append(weight)
+        for ev in self._evaluators:
+            ev.setLqnSolverOptions(self._options.get('lqn_solver_options'))
 
         # Tracking variables
         self._iterations = 0
@@ -922,6 +930,15 @@ class LineOptSolverOptions:
         self._options['frozen_layers'] = list(layers) if layers else None
         return self
 
+    def setLqnSolverOptions(self, options) -> 'LineOptSolverOptions':
+        """Set the SolverLN keyword options for LayeredNetwork evaluations.
+
+        A dict such as ``{'config': {'warmstart': 'mol'}}``; None (the
+        default) solves with SolverLN's defaults.
+        """
+        self._options['lqn_solver_options'] = dict(options) if options else None
+        return self
+
     def toDict(self) -> dict:
         """Convert to dictionary for solver initialization."""
         return dict(self._options)
@@ -942,6 +959,7 @@ class LineOptSolverOptions:
     set_lqn_gradient = setLqnGradient
     set_fd_refresh = setFdRefresh
     set_frozen_layers = setFrozenLayers
+    set_lqn_solver_options = setLqnSolverOptions
     to_dict = toDict
 
 

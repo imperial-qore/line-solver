@@ -385,6 +385,10 @@ def solver_mva_analyzer(
         ret = solver_mvablo(sn, tol=getattr(options, 'tol', 1e-4) if options is not None else 1e-4,
                             iter_max=getattr(options, 'iter_max', 1000) if options is not None else 1000)
 
+    elif method == 'debemva':
+        from .debemva import solver_debemva
+        ret = solver_debemva(sn, iter_max=getattr(options, 'iter_max', 1000) if options is not None else 1000)
+
     elif method == 'qna':
         # QNA for general networks
         ret = solver_qna(sn, options)
@@ -1350,196 +1354,256 @@ def solver_qna(
     # Extract parameters from network. sn.rt and sn.visits are indexed by
     # stateful node: project them onto stations.
     rt, V = sn_rt_stations(sn)
-    S = 1.0 / (sn.rates + 1e-10)  # Service times (M, K)
-    scv = sn.scv.copy() if sn.scv is not None else np.ones((M, K))
+    rt = np.asarray(rt, dtype=float)
+    V = np.asarray(V, dtype=float)
+    rates = np.asarray(sn.rates, dtype=float)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        S = 1.0 / rates  # Service times (M, K)
+    scv = np.asarray(sn.scv, dtype=float).copy() if sn.scv is not None else np.ones((M, K))
     scv[np.isnan(scv)] = 0
+    njobs = np.asarray(sn.njobs, dtype=float).ravel()
+    nservers = np.asarray(sn.nservers, dtype=float).ravel()
+    refstat = np.asarray(sn.refstat).ravel().astype(int)
+    isslc = (np.asarray(sn.isslc, dtype=bool).ravel() if getattr(sn, 'isslc', None) is not None
+             else np.zeros(K, dtype=bool))
+    sched_dict = sn.sched if sn.sched else {}
+    sched = [sched_dict.get(i, SchedStrategy.FCFS) for i in range(M)]
+    station_nodetype = [sn.nodetype[int(sn.stationToNode[i])] for i in range(M)]
+    is_source = [nt == NodeType.SOURCE for nt in station_nodetype]
+    sat_tol = options.tol if hasattr(options, 'tol') else 1e-6
+    fine_tol = 1e-8  # GlobalConstants.FineTol
 
-    # Initialize results
+    tol = options.iter_tol if hasattr(options, 'iter_tol') else 1e-6
+    max_iter = options.iter_max if hasattr(options, 'iter_max') else 1000
+
+    # Chain bookkeeping. A closed chain's throughput is not an input: it is the
+    # rate at which the decomposed stations hold exactly the chain's population
+    # (see closed_rate below). Self-looping chains never leave their reference
+    # station and are written in closed form after the iteration.
+    inchain = [np.asarray(sn.inchain[c]).ravel().astype(int) for c in range(C)]
+    chain_of = -np.ones(K, dtype=int)
+    is_closed_chain = np.zeros(C, dtype=bool)
+    is_slc_chain = np.zeros(C, dtype=bool)
+    for c in range(C):
+        chain_of[inchain[c]] = c
+        is_closed_chain[c] = bool(np.all(np.isfinite(njobs[inchain[c]])))
+        is_slc_chain[c] = bool(np.any(isslc[inchain[c]]))
+    closed_idx = [c for c in range(C) if is_closed_chain[c] and not is_slc_chain[c]]
+    open_idx = [c for c in range(C) if not is_closed_chain[c]]
+
+    from ...da import da_fpi, da_traffic_superpos
+
+    # Compute departure process at source
+    lam = np.zeros(C)
+    d2 = np.ones(M)  # departure SCV of each station; the stations update it each sweep
+    d2c = np.zeros(C)
+    for c in open_idx:
+        ref = refstat[inchain[c][0]]
+        lam_in = rates[ref, inchain[c]]
+        lam[c] = float(np.sum(lam_in[np.isfinite(lam_in)]))
+        d2c[c] = da_traffic_superpos(lam_in, scv[ref, inchain[c]])
+    if open_idx and np.sum(lam[open_idx]) > 0:
+        seed = float(np.dot(d2c[open_idx], lam[open_idx]) / np.sum(lam[open_idx]))
+        for c in open_idx:
+            d2[refstat[inchain[c][0]]] = seed
+
+    # deterministic (round-robin) split degrees, k=1 where the split is Markovian
+    kRR = np.asarray(npfqn_traffic_split_rr(sn), dtype=float)
+    # scv of each flow pair (i,r) -> (j,s), from the departure SCVs, so the
+    # Source SCV enters the very first sweep
+    f2 = np.zeros((M * K, M * K))
+    not_to_source = np.ones(M * K, dtype=bool)
+    for j in range(M):
+        if is_source[j]:
+            not_to_source[j * K:(j + 1) * K] = False
+    split_mask = (rt > 0) & not_to_source[np.newaxis, :]
+    d2_rows = np.repeat(np.arange(M), K)
+    kRR_rows = kRR.reshape(M * K)
+
+    def qna_split(d2v):
+        # k-fold convolution then Bernoulli thinning at q=k*p: C^2 = (q/k)*d2+1-q
+        upd = 1.0 + rt * (d2v[d2_rows] - kRR_rows)[:, np.newaxis]
+        f2[split_mask] = upd[split_mask]
+
+    qna_split(d2)
+
+    def qna_eval(lamv):
+        """One decomposition at chain throughputs lamv: superpose the flows into
+        every station, then solve each station in isolation."""
+        Qe = np.zeros((M, K))
+        Ue = np.zeros((M, K))
+        Re = np.zeros((M, K))
+        Te = np.zeros((M, K))
+        d2e = d2.copy()
+        sat = np.zeros(M, dtype=bool)
+        for k in range(K):
+            if chain_of[k] >= 0:
+                Te[:, k] = V[:, k] * lamv[chain_of[k]]
+        # superposition
+        Tvec = Te.reshape(M * K)
+        a1 = (Tvec @ rt).reshape(M, K)
+        a2 = (Tvec @ (f2 * rt)).reshape(M, K)
+        for j in range(M):
+            lam_j = np.sum(Te[j, :])
+            a2[j, :] = a2[j, :] / lam_j if lam_j > 0 else 0.0
+
+        for ist in range(M):
+            if station_nodetype[ist] == NodeType.JOIN:
+                continue
+            ss = sched[ist]
+            if ss == SchedStrategy.INF:
+                # an infinite server passes its input SCV through
+                d2e[ist] = np.sum(a2[ist, :])
+                for k in range(K):
+                    if a1[ist, k] > 0:
+                        Te[ist, k] = a1[ist, k]
+                        Qe[ist, k] = Te[ist, k] * S[ist, k]
+                        Ue[ist, k] = Qe[ist, k]
+                        Re[ist, k] = S[ist, k]
+                    else:
+                        Te[ist, k] = 0.0
+            elif ss == SchedStrategy.PS:
+                for k in range(K):
+                    if a1[ist, k] > 0:
+                        Te[ist, k] = a1[ist, k]
+                        Ue[ist, k] = S[ist, k] * Te[ist, k]
+                    else:
+                        Te[ist, k] = 0.0
+                usum = np.sum(Ue[ist, :])
+                sat[ist] = usum >= 1 - sat_tol
+                Uden = min(1 - sat_tol, usum)
+                for k in range(K):
+                    if Te[ist, k] > 0:
+                        Nk = float(np.sum(njobs[inchain[chain_of[k]]]))  # chain population, inf if open
+                        Qe[ist, k] = (Ue[ist, k] - Ue[ist, k] ** (Nk + 1)) / (1 - Uden)  # geometric bound type approximation
+                        Re[ist, k] = Qe[ist, k] / Te[ist, k]
+                # PS is quasi-reversible and insensitive to the service law, so
+                # the departure SCV interpolates between the input SCV and the
+                # Poisson value 1
+                d2e[ist] = 1 + (1 - usum ** 2) * (np.sum(a2[ist, :]) - 1) if not sat[ist] else 1.0
+            elif ss == SchedStrategy.FCFS:
+                mu_ist = rates[ist, :].copy()
+                mu_ist[np.isnan(mu_ist)] = 0
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    rho_cls = a1[ist, :] / (fine_tol + rates[ist, :])
+                rho_cls[np.isnan(rho_cls)] = 0
+                lambda_ist = np.sum(a1[ist, :])
+                mi = nservers[ist]
+                rho_ist = np.sum(rho_cls) / mi
+                if lambda_ist <= 0:
+                    d2e[ist] = 1.0
+                elif rho_ist < 1 - sat_tol:
+                    if rho_ist > 0.7:
+                        alpha_mi = (rho_ist ** mi + rho_ist) / 2.0
+                    else:
+                        alpha_mi = rho_ist ** ((mi + 1) / 2.0)
+                    mubar = lambda_ist / rho_ist
+                    c2 = -1.0
+                    for r in range(K):
+                        if mu_ist[r] > 0:
+                            c2 += a1[ist, r] / lambda_ist * (mubar / mi / mu_ist[r]) ** 2 * (scv[ist, r] + 1)
+                    a2sum = np.sum(a2[ist, :])
+                    Wiq = (alpha_mi / mubar) * 1.0 / (1 - rho_ist) * (a2sum + c2) / 2.0
+                    for k in range(K):
+                        if a1[ist, k] > 0 and mu_ist[k] > 0:
+                            Qe[ist, k] = a1[ist, k] / mu_ist[k] + a1[ist, k] * Wiq
+                    d2e[ist] = 1 + rho_ist ** 2 * (c2 - 1) / np.sqrt(mi) + (1 - rho_ist ** 2) * (a2sum - 1)
+                else:
+                    sat[ist] = True
+                    Qe[ist, :] = njobs
+                    d2e[ist] = 1.0
+                for k in range(K):
+                    Te[ist, k] = a1[ist, k]
+                    if Te[ist, k] > 0:
+                        Ue[ist, k] = Te[ist, k] * S[ist, k] / mi
+                        Re[ist, k] = Qe[ist, k] / Te[ist, k]
+        return Qe, Ue, Re, Te, d2e, sat
+
+    def chain_pop(c, x):
+        lamtry = lam.copy()
+        lamtry[c] = x
+        Qe, _, _, _, _, sat = qna_eval(lamtry)
+        visits = np.any(V[:, inchain[c]] > 0, axis=1)
+        if np.any(sat & visits):
+            return np.inf
+        return float(np.sum(Qe[:, inchain[c]]))
+
+    def closed_rate(c):
+        # Throughput of closed chain c at which the stations, solved in
+        # isolation with the current flow SCVs, hold exactly N_c jobs. The
+        # population is increasing in the rate and diverges as a station the
+        # chain visits saturates, so it is bracketed by the first saturation
+        # and found by bisection.
+        Nc = float(np.sum(njobs[inchain[c]]))
+        hi = np.inf
+        for j in range(M):
+            if sched[j] in (SchedStrategy.FCFS, SchedStrategy.PS):
+                Dj = 0.0
+                for k in inchain[c]:
+                    if V[j, k] > 0 and np.isfinite(S[j, k]):
+                        Dj += V[j, k] * S[j, k]
+                if Dj > 0:
+                    cap = 1.0 if sched[j] == SchedStrategy.PS else nservers[j]
+                    hi = min(hi, cap / Dj)
+        if not np.isfinite(hi):  # only infinite servers: the population is linear in the rate
+            hi = 1.0
+            while chain_pop(c, hi) < Nc:
+                hi *= 2.0
+        lo = 0.0
+        for _ in range(200):
+            mid = (lo + hi) / 2.0
+            if chain_pop(c, mid) < Nc:
+                lo = mid
+            else:
+                hi = mid
+            if hi - lo <= 4 * np.spacing(hi):
+                break
+        return lo
+
     Q = np.zeros((M, K))
     U = np.zeros((M, K))
     R = np.zeros((M, K))
     T = np.zeros((M, K))
     X = np.zeros((1, K))
-
-    # Chain information
-    lambda_chain = np.zeros(C)
-    inchain = sn.inchain if sn.inchain else {}
-
-    tol = options.iter_tol if hasattr(options, 'iter_tol') else 1e-6
-    max_iter = options.iter_max if hasattr(options, 'iter_max') else 1000
-
-    # Compute departure process at source
-    a1 = np.zeros((M, K))  # Arrival rates
-    a2 = np.zeros((M, K))  # SCVs of arrivals
-    d2 = np.zeros(M)  # SCVs of departure processes
-    f2 = np.ones((M * K, M * K))  # SCV of each flow pair
-
-    # deterministic (round-robin) split degrees, k=1 where the split is Markovian
-    kRR = npfqn_traffic_split_rr(sn)
-    for ist in range(M):
-        for r in range(K):
-            if kRR[ist, r] <= 1:
-                continue
-            for jst in range(M):
-                for s in range(K):
-                    idx_from = ist * K + r
-                    idx_to = jst * K + s
-                    if idx_from < rt.shape[0] and idx_to < rt.shape[1] and rt[idx_from, idx_to] > 0:
-                        f2[idx_from, idx_to] = 1 + rt[idx_from, idx_to] * (1 - kRR[ist, r])
-
-    # Initialize throughputs at source
-    for c in range(C):
-        if c in inchain:
-            classes_c = inchain[c]
-            refstat = int(sn.refstat.flatten()[classes_c[0]])
-            if refstat < M:
-                for k in classes_c:
-                    k = int(k)
-                    if k < K and sn.njobs[k] == np.inf:  # Open class
-                        T[refstat, k] = sn.rates[refstat, k]
-                        lambda_chain[c] += sn.rates[refstat, k]
-
-    # Compute initial SCVs at source
-    for c in range(C):
-        if c in inchain:
-            classes_c = inchain[c]
-            refstat = int(sn.refstat.flatten()[classes_c[0]])
-            if refstat < M and lambda_chain[c] > 0:
-                d2_c = 0
-                for k in classes_c:
-                    k = int(k)
-                    if k < K and sn.njobs[k] == np.inf:
-                        d2_c += scv[refstat, k] * sn.rates[refstat, k]
-                d2[refstat] = d2_c / lambda_chain[c]
+    state = {'Q': Q, 'U': U, 'R': R, 'T': T}
 
     # Main QNA iteration: flow fixed point on the queue lengths, driven by
     # the generic DA successive-substitution driver
-    from ...da import da_fpi
-
     def qna_sweep(x, itnum):
-        xref = Q.copy()
+        nonlocal d2
+        xref = np.asarray(x, dtype=float).copy()
+        # closed chains: Gauss-Seidel over the chains, each one's throughput
+        # solved for its population given the others' current throughputs
+        if closed_idx:
+            for _ in range(int(max_iter)):
+                for c in closed_idx:
+                    lam[c] = closed_rate(c)
+                Qp = qna_eval(lam)[0]
+                poperr = 0.0
+                for c in closed_idx:
+                    Ncc = float(np.sum(njobs[inchain[c]]))
+                    poperr = max(poperr, abs(float(np.sum(Qp[:, inchain[c]])) - Ncc) / Ncc)
+                if len(closed_idx) == 1 or poperr < fine_tol:
+                    break
+        Qe, Ue, Re, Te, d2e, _ = qna_eval(lam)
+        state['Q'], state['U'], state['R'], state['T'] = Qe, Ue, Re, Te
+        d2 = d2e
+        qna_split(d2)
+        return Qe.copy(), xref
 
-        # Normalize queue lengths for closed classes
-        for c in range(C):
-            if c in inchain:
-                classes_c = inchain[c]
-                njobs_c = np.sum([sn.njobs[int(k)] for k in classes_c if int(k) < K])
-                if np.isfinite(njobs_c) and njobs_c > 0:
-                    Q_sum = np.sum(Q[:, [int(k) for k in classes_c if int(k) < K]])
-                    if Q_sum > 0:
-                        Q[:, [int(k) for k in classes_c if int(k) < K]] *= njobs_c / Q_sum
+    # the legacy while-loop executed one extra sweep at the cap; a saturated
+    # open station gives an Inf queue, hence a NaN measure that stops the loop
+    _, iteration, _ = da_fpi(qna_sweep, Q.copy(), int(max_iter) + 1, tol, nanstop=True)
+    Q, U, R, T = state['Q'].copy(), state['U'].copy(), state['R'].copy(), state['T'].copy()
 
-        # Update throughputs
-        if itnum == 1:
-            for c in range(C):
-                if c in inchain:
-                    classes_c = inchain[c]
-                    if lambda_chain[c] > 0:
-                        for m in range(M):
-                            for k in classes_c:
-                                k = int(k)
-                                if k < K:
-                                    T[m, k] = V[m, k] * lambda_chain[c]
-
-        # Superposition: compute arrival process parameters at each station
-        for ist in range(M):
-            a1[ist, :] = 0
-            a2[ist, :] = 0
-            lambda_i = np.sum(T[ist, :])
-
-            for jst in range(M):
-                for r in range(K):
-                    for s in range(K):
-                        idx_from = (jst) * K + r
-                        idx_to = (ist) * K + s
-                        if idx_from < rt.shape[0] and idx_to < rt.shape[1] and rt[idx_from, idx_to] > 0:
-                            a1[ist, s] += T[jst, r] * rt[idx_from, idx_to]
-                            if lambda_i > 0:
-                                a2[ist, s] += (1.0 / lambda_i) * f2[idx_from, idx_to] * T[jst, r] * rt[idx_from, idx_to]
-
-        # Handle different scheduling strategies
-        sched_dict = sn.sched if sn.sched else {}
-        for ist in range(M):
-            station_sched = sched_dict.get(ist, SchedStrategy.FCFS)
-
-            if station_sched == SchedStrategy.INF:  # Delay station
-                for k in range(K):
-                    T[ist, k] = a1[ist, k]
-                    Q[ist, k] = T[ist, k] * S[ist, k] * V[ist, k]
-                    U[ist, k] = Q[ist, k]
-                    R[ist, k] = S[ist, k] * V[ist, k]
-                d2[ist] = np.sum(a2[ist, :]) / np.sum(a1[ist, :]) if np.sum(a1[ist, :]) > 0 else 1
-
-            elif station_sched == SchedStrategy.PS:  # Processor Sharing
-                for c in range(C):
-                    if c in inchain:
-                        classes_c = inchain[c]
-                        for k in classes_c:
-                            k = int(k)
-                            if k < K and lambda_chain[c] > 0:
-                                T[ist, k] = lambda_chain[c] * V[ist, k]
-                                U[ist, k] = S[ist, k] * T[ist, k]
-
-                        # Compute queue length using approximation
-                        Nc = np.sum([sn.njobs[int(k)] for k in classes_c if int(k) < K and np.isfinite(sn.njobs[int(k)])])
-                        Uden = min(1.0 - options.tol if hasattr(options, 'tol') else 1e-6, np.sum(U[ist, :]))
-
-                        for k in classes_c:
-                            k = int(k)
-                            if k < K:
-                                if Uden < 1.0:
-                                    Q[ist, k] = (U[ist, k] - U[ist, k] ** (Nc + 1)) / (1.0 - Uden)
-                                else:
-                                    Q[ist, k] = sn.njobs[k] if np.isfinite(sn.njobs[k]) else 1
-                                R[ist, k] = Q[ist, k] / (T[ist, k] + 1e-10)
-
-            elif station_sched == SchedStrategy.FCFS:  # FCFS queue
-                mu_ist = sn.rates[ist, :]
-                rho_ist_class = a1[ist, :] / (1e-10 + mu_ist)
-                lambda_ist = np.sum(a1[ist, :])
-                mi = sn.nservers[ist] if ist < len(sn.nservers) else 1
-                rho_ist = np.sum(rho_ist_class) / mi
-
-                if rho_ist < 1.0 - (options.tol if hasattr(options, 'tol') else 1e-6):
-                    # Compute waiting time using diffusion approximation
-                    mubar = lambda_ist / (rho_ist + 1e-10)
-                    alpha_mi = (rho_ist ** mi + rho_ist) / 2.0 if rho_ist > 0.7 else rho_ist ** ((mi + 1) / 2.0)
-                    c2 = -1
-
-                    for r in range(K):
-                        if mu_ist[r] > 0:
-                            c2 += (a1[ist, r] / (lambda_ist + 1e-10)) * (mubar / (mi * mu_ist[r])) ** 2 * (scv[ist, r] + 1)
-
-                    Wiq = (alpha_mi / mubar) * (1.0 / (1.0 - rho_ist + 1e-10)) * (np.sum(a2[ist, :]) + c2) / 2.0
-
-                    for k in range(K):
-                        Q[ist, k] = a1[ist, k] / (mu_ist[k] + 1e-10) + a1[ist, k] * Wiq
-                        T[ist, k] = a1[ist, k]
-                        U[ist, k] = T[ist, k] * S[ist, k] / mi
-                        R[ist, k] = Q[ist, k] / (T[ist, k] + 1e-10)
-
-                    d2[ist] = 1 + rho_ist ** 2 * (c2 - 1) / np.sqrt(mi) + (1 - rho_ist ** 2) * (np.sum(a2[ist, :]) - 1)
-                else:
-                    # System overloaded
-                    for k in range(K):
-                        Q[ist, k] = sn.njobs[k] if np.isfinite(sn.njobs[k]) else 1
-                    d2[ist] = 1
-
-        # Update flow SCVs for splitting
-        for ist in range(M):
-            for jst in range(M):
-                for r in range(K):
-                    for s in range(K):
-                        idx_from = ist * K + r
-                        idx_to = jst * K + s
-                        if idx_from < rt.shape[0] and idx_to < rt.shape[1] and rt[idx_from, idx_to] > 0:
-                            # k-fold convolution then Bernoulli thinning at q=k*p: C^2 = (q/k)*d2+1-q
-                            f2[idx_from, idx_to] = 1 + rt[idx_from, idx_to] * (d2[ist] - kRR[ist, r])
-
-        return Q.copy(), xref
-
-    _, iteration, _ = da_fpi(qna_sweep, Q.copy(), max_iter, tol, nanstop=True)
-
+    for k in range(K):
+        if isslc[k]:
+            Q[:, k] = 0
+            ist = refstat[k]
+            Q[ist, k] = njobs[k]
+            T[ist, k] = njobs[k] * rates[ist, k]
+            R[ist, k] = Q[ist, k] / T[ist, k]
+            U[ist, k] = S[ist, k] * T[ist, k]
     # Final cleanup and normalization
     Q = np.abs(Q)
     Q[np.isnan(Q)] = 0

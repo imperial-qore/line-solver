@@ -28,6 +28,7 @@ import jline.lang.nodeparam.TransitionNodeParam;
 import jline.lang.nodes.Node;
 import jline.lang.state.AfterGlobalEvent;
 import jline.lang.state.EventCache;
+import jline.lang.state.BasBlock;
 import jline.lang.state.State;
 import jline.solvers.SolverOptions;
 import jline.solvers.ctmc.ResultCTMC;
@@ -46,6 +47,17 @@ public class Solver_ctmc {
     }
 
     public static ResultCTMC solver_ctmc(NetworkStruct snIn, SolverOptions options) {
+        return solver_ctmc(snIn, options, null);
+    }
+
+    /**
+     * {@link #solver_ctmc(NetworkStruct, SolverOptions)} that also fills the
+     * internal LAL sink {@code collect} with the per-event arcs of the
+     * sync-action generator after the vanishing-row purge (see {@link LalCollect});
+     * with {@code collect.stop} set it then throws {@link LalCollectedException}.
+     * A null sink changes nothing.
+     */
+    public static ResultCTMC solver_ctmc(NetworkStruct snIn, SolverOptions options, LalCollect collect) {
         // One body with supportsModelMethod (MATLAB solver_ctmc.m), so the report and this run cannot differ.
         String stateWhy = jline.solvers.ctmc.CtmcStateSupports.reason(snIn, "SolverCTMC");
         if (!stateWhy.isEmpty()) {
@@ -56,6 +68,31 @@ public class Solver_ctmc {
         NetworkStruct sn = Solver_ctmc_pools.apply(snIn);
         // Multiserver MAP service: pair phases carrying the landing phase of each draw (Solver_ctmc_mapc)
         sn = Solver_ctmc_mapc.apply(sn);
+        // Station blocks declared per solve (Solver_ctmc_extras): setup/delay-off and server
+        // parallelism need the reachable generator; a finite-attempt retrial block is declared
+        // before the walk on that path and appended to the lattice otherwise.
+        boolean extrasReachable = Solver_ctmc_extras.needsReachable(sn);
+        List<Integer> attemptNodes = Solver_ctmc_extras.attemptStations(sn);
+        if (options.config.state_space_gen == null) {
+            options.config.state_space_gen = "default";
+        }
+        boolean latticePath = !extrasReachable && !"reachable".equals(options.config.state_space_gen)
+                && !(sn.fjsync != null && !sn.fjsync.isEmpty()) && !spnBreaksConservation(sn)
+                && !(sn.gsync != null && !sn.gsync.isEmpty() && "reachable".equals(options.config.state_space_gen));
+        // BMAP batch arcs are built only on the population lattice by the plain generator:
+        // the region builder and the reachable walk emit one job per epoch and would
+        // collapse every batch silently, so a BMAP Source is refused by name there.
+        if ((sn.nregions > 0 || !latticePath) && Solver_ctmc_bmap.hasBmapSource(sn)) {
+            throw new jline.io.LineUnsupportedException(ErrorId.unsupported("BMAP"),
+                    "SolverCTMC builds BMAP batch arrivals only on the population lattice: a finite capacity "
+                            + "region, a fork-join, setup/delay-off, server parallelism or the reachable state-space "
+                            + "generator would collapse each batch to one job. Use SolverLDES.");
+        }
+        sn = Solver_ctmc_extras.prepare(sn, !latticePath);
+        boolean attemptsPending = latticePath && !attemptNodes.isEmpty();
+        if (attemptsPending) {
+            sn = sn.shallowCopy(); // expandAttempts rewrites nvars, state and space on this copy
+        }
         int nstateful = sn.nstateful;
         int nclasses = sn.nclasses;
         java.util.Map<Integer, jline.lang.Sync> sync = sn.sync;
@@ -92,9 +129,15 @@ public class Solver_ctmc {
         Matrix stateSpace;
         Matrix stateSpaceAggr;
         Matrix stateSpaceHashed;
-        if (sn.fjsync != null && !sn.fjsync.isEmpty()) {
+        boolean hasGsync = sn.gsync != null && !sn.gsync.isEmpty();
+        if ((sn.fjsync != null && !sn.fjsync.isEmpty()) || spnBreaksConservation(sn)
+                || (hasGsync && "reachable".equals(options.config.state_space_gen)) || extrasReachable) {
             // fork firings break per-chain population conservation, so the
-            // population-lattice enumeration cannot generate FJ state spaces
+            // population-lattice enumeration cannot generate FJ state spaces;
+            // a closed Petri net whose modes do not conserve a chain's tokens
+            // (a fork transition) breaks it the same way. Ctmc_ssg_fj is also
+            // the reachable walk that explores Petri-net firings (sn.gsync):
+            // State.reachableSpaceGenerator does not, and dies on a Place sync
             jline.api.mc.CtmcSsgReachabilityResult ssgResult = jline.api.mc.Ctmc_ssg_fj.ctmc_ssg_fj(sn, options);
             stateSpace = ssgResult.getStateSpace();
             stateSpaceAggr = ssgResult.getStateSpaceAggr();
@@ -115,9 +158,21 @@ public class Solver_ctmc {
         } else {
             throw new LineInputException(ErrorId.input("Option"), "Unknown state space generation method: " + options.config.state_space_gen);
         }
+        if (attemptsPending) {
+            Solver_ctmc_extras.Expanded ex = Solver_ctmc_extras.expandAttempts(sn, attemptNodes, stateSpaceHashed,
+                    stateSpaceAggr);
+            stateSpace = ex.stateSpace;
+            stateSpaceAggr = ex.stateSpaceAggr;
+            stateSpaceHashed = ex.stateSpaceHashed;
+        }
 
         // see _kb/06-solver-catalog.md for rationale
         boolean fcrWaitq = sn.nregions > 0;
+        // A network with a finite capacity region is built by Solver_ctmc_fcr_waitq,
+        // whose arcs carry their outcome, so the LAL collect reads them below too.
+        Solver_ctmc_fcr_waitq.Result wq = null;
+        // BMAP Source emissions (Solver_ctmc_bmap): one group per batch outcome
+        List<Solver_ctmc_bmap.Group> batchGroups = new ArrayList<Solver_ctmc_bmap.Group>();
 
         // Global (Whittle) dependence: phi(n) reads the FULL population matrix, so
         // within a state it is a constant that factors out of every rate at that
@@ -143,7 +198,7 @@ public class Solver_ctmc {
         int local = sn.nnodes + 1;
         if (fcrWaitq) {
             // see _kb/06-solver-catalog.md for rationale
-            Solver_ctmc_fcr_waitq.Result wq = Solver_ctmc_fcr_waitq.build(sn, options);
+            wq = Solver_ctmc_fcr_waitq.build(sn, options);
             stateSpace = wq.stateSpace;
             stateSpaceAggr = wq.stateSpaceAggr;
             stateSpaceHashed = wq.stateSpaceHashed;
@@ -161,10 +216,22 @@ public class Solver_ctmc {
                 DfiltPreempt[i][r] = new Matrix(sizeGen, sizeGen);
             }
         }
+        // BMAP Source classes emit a batch of jobs per epoch, routed independently,
+        // which one (active, passive) pair cannot express: their departure actions
+        // are left out of the per-action loop and expanded by Solver_ctmc_bmap.
+        Map<List<Integer>, List<Integer>> bmapGroups = Solver_ctmc_bmap.sourceGroups(sn, sync);
         for (int a = 0; a < A; a++) {
+            jline.lang.Event actBmap = ((jline.lang.Sync) sync.get(a)).active.get(0);
+            if (actBmap.getEvent() == EventType.DEP && bmapGroups.containsKey(
+                    java.util.Arrays.asList(actBmap.getNode(), actBmap.getJobClass()))) {
+                continue;
+            }
             MatrixCell stateCell = new MatrixCell();
 
             for (int s = 0; s < stateSpaceHashed.getNumRows(); s++) {
+                // A generator built for part of the state space has no valid use,
+                // so the budget raises LINE:numerical:Timeout here.
+                jline.util.LineTimeout.checkpoint("CTMC generator construction");
                 Matrix state = stateSpaceHashed.getRow(s);
 
                 for (int ind = 0; ind < sn.nnodes; ind++) {
@@ -195,6 +262,11 @@ public class Solver_ctmc {
                 Matrix rate_a;
                 Matrix rawspace_a = null;
                 Ret.EventResult eventResult;
+                boolean basA = false;
+                int[] basCodesA = null;
+                int[] basHeldA = null;
+                Matrix basSpaceA = null;
+                Matrix basCurA = null;
                 if (immfeed_a) {
                     // IMMEDIATE FEEDBACK. The departure runs with noPromote and so
                     // leaves the server idle with jobs still waiting -- a state the
@@ -213,7 +285,25 @@ public class Solver_ctmc {
                     // write the same slot of new_state, and the passive one wins
                     new_state_a = new Matrix(rawspace_a.getNumRows(), 1);
                 } else {
-                    eventResult = State.afterEventHashed(sn, node_a, state_a, event_a, class_a);
+                    // True BAS (BUG-110): a row holding jobs fires as the same row with the
+                    // held block cleared; the block of each outcome is set below.
+                    basA = event_a == EventType.DEP && BasBlock.isBlocking(sn, node_a)
+                            && syncA.passive.get(0).getNode() + 1 != local;
+                    double stateEv_a = state_a;
+                    if (basA) {
+                        basCodesA = BasBlock.codes(sn, node_a);
+                        basSpaceA = sn.space.get(sn.stateful.get((int) sn.nodeToStateful.get(node_a)));
+                        basCurA = basSpaceA.getRow((int) state_a);
+                        basHeldA = BasBlock.held(basCodesA, basCurA);
+                        if (BasBlock.anyHeld(basHeldA)) {
+                            stateEv_a = Matrix.matchrow(basSpaceA,
+                                    BasBlock.withHeld(basCurA, basCodesA, new int[basHeldA.length]));
+                            if (stateEv_a < 0) {
+                                continue;
+                            }
+                        }
+                    }
+                    eventResult = State.afterEventHashed(sn, node_a, stateEv_a, event_a, class_a);
                     new_state_a = eventResult.outspace;
                     rate_a = eventResult.outrate;
                 }
@@ -238,6 +328,46 @@ public class Solver_ctmc {
                 }
                 if (allInvalid) {
                     continue;
+                }
+
+                // True BAS (BUG-110): one variant per departure arc of the held block, each
+                // outcome remapped with its block reattached. A transfer of a held job fires
+                // at the immediate rate and carries no routing probability (the route was
+                // drawn when it blocked); a completion in service fires at the DEP rate
+                // times free/in-service of its class. auxIdx maps a variant row back to the
+                // eventResult row for the start/preempt tags.
+                int nOut = new_state_a.length();
+                boolean[] basTransfer = new boolean[nOut];
+                int[] auxIdx = new int[nOut];
+                for (int k = 0; k < nOut; k++) {
+                    auxIdx[k] = k;
+                }
+                if (basA) {
+                    List<BasBlock.DepArc> arcs = BasBlock.depArcs(sn, node_a, basCodesA, basCurA, class_a,
+                            syncA.passive.get(0).getNode(), syncA.passive.get(0).getJobClass());
+                    nOut = arcs.size() * new_state_a.length();
+                    Matrix vNew = new Matrix(nOut, 1);
+                    Matrix vRate = new Matrix(nOut, 1);
+                    basTransfer = new boolean[nOut];
+                    auxIdx = new int[nOut];
+                    int v = 0;
+                    for (BasBlock.DepArc arc : arcs) {
+                        int[] hh = arc.transfer ? arc.heldAfter : basHeldA;
+                        for (int k = 0; k < new_state_a.length(); k++) {
+                            double idx = -1;
+                            if (new_state_a.get(k) >= 0) {
+                                idx = Matrix.matchrow(basSpaceA, BasBlock.withHeld(
+                                        basSpaceA.getRow((int) new_state_a.get(k)), basCodesA, hh));
+                            }
+                            vNew.set(v, 0, idx);
+                            vRate.set(v, 0, arc.transfer ? BasBlock.TRANSFER_RATE : rate_a.get(k) * arc.factor);
+                            basTransfer[v] = arc.transfer;
+                            auxIdx[v] = k;
+                            v++;
+                        }
+                    }
+                    new_state_a = vNew;
+                    rate_a = vRate;
                 }
 
                 for (int ia = 0; ia < new_state_a.length(); ia++) {
@@ -349,6 +479,10 @@ public class Solver_ctmc {
                                     }
                                 }
 
+                                if (basTransfer[ia]) {
+                                    prob_sync_p = outprob_ip; // route already drawn when the job blocked
+                                }
+
                                 Matrix new_state = null;
                                 if (!Double.isNaN(new_state_a.get(ia))) {
                                     if (node_p + 1 == local) {
@@ -385,38 +519,48 @@ public class Solver_ctmc {
                                             // Both halves of the synchronization are tagged: a DEP
                                             // promotes at the sender while the paired ARV starts or
                                             // preempts at the receiver.
-                                            addAuxFilt(DfiltStart, DfiltPreempt, sn, node_a, s, ns, finalRate, eventResult, ia);
+                                            addAuxFilt(DfiltStart, DfiltPreempt, sn, node_a, s, ns, finalRate, eventResult, auxIdx[ia]);
                                             addAuxFilt(DfiltStart, DfiltPreempt, sn, node_p, s, ns, finalRate, afterEventResult, ip);
                                         }
                                     }
                                 }
                             }
-                            // see _kb/06-solver-catalog.md for rationale
-                            if (event_a == EventType.DEP && rate_a.get(ia) > 0
-                                    && sn.nvars != null && sn.nvars.getNumCols() > 2 * sn.nclasses
-                                    && sn.isbasblocking != null && node_a < sn.isbasblocking.length()
-                                    && sn.isbasblocking.get(node_a) == 1) {
-                                boolean destFull = new_state_p.isEmpty();
-                                if (!destFull) {
-                                    destFull = true;
-                                    for (int ipc = 0; ipc < new_state_p.length(); ipc++) {
-                                        if (new_state_p.get(ipc) != -1.0) { destFull = false; break; }
-                                    }
+                            // True BAS become-blocked arc (BUG-110): the destination refused, so
+                            // the completed job is held, one more for its target (class,
+                            // destination, arriving class), at this completion's rate times the
+                            // probability of routing to THIS target. In basBlockQ only, not Dfilt:
+                            // it is not a departure. See _kb/06-solver-catalog.md True BAS blocking.
+                            if (basA && !basTransfer[ia] && rate_a.get(ia) > 0) {
+                                boolean destFull = true;
+                                for (int ipc = 0; ipc < new_state_p.length(); ipc++) {
+                                    if (new_state_p.get(ipc) != -1.0) { destFull = false; break; }
                                 }
-                                int isfA = (int) sn.nodeToStateful.get(node_a);
-                                Matrix curVecA = sn.space.get(sn.stateful.get(isfA)).getRow((int) state.get(isfA));
-                                int bcolA = curVecA.getNumCols() - 1;
-                                if (destFull && curVecA.get(0, bcolA) == 0.0) {
-                                    Matrix blockedVec = curVecA.copy();
-                                    blockedVec.set(0, bcolA, 1.0);
-                                    int blockedIdx = Matrix.matchrow(sn.space.get(sn.stateful.get(isfA)), blockedVec);
-                                    if (blockedIdx >= 0) {
-                                        Matrix new_state_b = state.copy();
-                                        new_state_b.set(isfA, (double) blockedIdx);
-                                        int nsb = Matrix.matchrow(stateSpaceHashed, new_state_b);
-                                        if (nsb >= 0) {
-                                            basBlockQ.set(s, nsb, basBlockQ.get(s, nsb) + rate_a.get(ia));
+                                BasBlock.BlockArc blk = destFull ? BasBlock.blockArc(sn, node_a, basCodesA, basCurA,
+                                        class_a, node_p, class_p) : null;
+                                int blockedIdx = blk != null ? Matrix.matchrow(basSpaceA, blk.row) : -1;
+                                if (blockedIdx >= 0) {
+                                    double pblk;
+                                    if (sn.isstatedep.get(node_a, 2) != 0.0 && syncA.passive.get(0).getProbFun() != null
+                                            && new_state_a.get(ia) >= 0) {
+                                        Map<Node, Matrix> sb = new HashMap<Node, Matrix>();
+                                        for (Map.Entry<Integer, Matrix> entry : stateCell.toMap().entrySet()) {
+                                            Node nd = sn.stateful.get(entry.getKey());
+                                            if (nd != null && !sb.containsKey(nd)) {
+                                                sb.put(nd, entry.getValue());
+                                            }
                                         }
+                                        Map<Node, Matrix> sa = new HashMap<Node, Matrix>(sb);
+                                        sa.put(sn.stateful.get((int) sn.nodeToStateful.get(node_a)),
+                                                basSpaceA.getRow((int) new_state_a.get(ia)));
+                                        pblk = syncA.passive.get(0).getProb(new Pair<Map<Node, Matrix>, Map<Node, Matrix>>(sb, sa));
+                                    } else {
+                                        pblk = syncA.passive.get(0).getProb();
+                                    }
+                                    Matrix new_state_b = state.copy();
+                                    new_state_b.set((int) sn.nodeToStateful.get(node_a), (double) blockedIdx);
+                                    int nsb = Matrix.matchrow(stateSpaceHashed, new_state_b);
+                                    if (nsb >= 0 && pblk > 0) {
+                                        basBlockQ.set(s, nsb, basBlockQ.get(s, nsb) + rate_a.get(ia) * pblk);
                                     }
                                 }
                             }
@@ -445,6 +589,12 @@ public class Solver_ctmc {
             }
         }
 
+        // BMAP batch emissions: one arc per (state, batch, entry phase, allocation
+        // outcome), kept per outcome so the rates count jobs, not epochs.
+        if (!bmapGroups.isEmpty()) {
+            batchGroups = Solver_ctmc_bmap.arcs(sn, sync, bmapGroups, stateSpaceHashed, DfiltStart, DfiltPreempt);
+        }
+
         } // if fcrWaitq
 
         int size = stateSpaceHashed.getNumRows();
@@ -466,6 +616,9 @@ public class Solver_ctmc {
                 Qimm = Qimm.add(1.0, Dfilt.get(a));
             }
         }
+        for (Solver_ctmc_bmap.Group bg : batchGroups) {
+            Q = Q.add(1.0, bg.arcs);
+        }
         // Fold in true-BAS become-blocked transitions (not counted as departures).
         if (basBlockQ != null) {
             Q = Q.add(1.0, basBlockQ);
@@ -476,6 +629,9 @@ public class Solver_ctmc {
         int G = (gsyncEvents != null) ? gsyncEvents.size() : 0;
         Matrix[] DfiltGsyncComp = new Matrix[G];
         for (int g = 0; g < G; g++) DfiltGsyncComp[g] = new Matrix(size, size);
+        // every firing of each gsync, for the LAL sink only (DfiltGsyncComp keeps completions)
+        Matrix[] DfiltGsync = collect != null ? new Matrix[G] : null;
+        if (DfiltGsync != null) for (int g = 0; g < G; g++) DfiltGsync[g] = new Matrix(size, size);
         // ENABLE phase moves and firings of a TimingStrategy.IMMEDIATE mode are the
         // two gsync sources emitted at the GlobalConstants.Immediate scale.
         boolean[] immGsync = new boolean[G];
@@ -564,6 +720,9 @@ public class Solver_ctmc {
                             }
                             double rate_val = outrate.get(io) * prob_val;
                             Q.set(s, ns, Q.get(s, ns) + rate_val);
+                            if (DfiltGsync != null) {
+                                DfiltGsync[g].set(s, ns, DfiltGsync[g].get(s, ns) + rate_val);
+                            }
                             if (immGsync[g]) {
                                 Qimm.set(s, ns, Qimm.get(s, ns) + rate_val);
                             }
@@ -630,6 +789,7 @@ public class Solver_ctmc {
 
         // see _kb/06-solver-catalog.md for rationale
         List<Double> immPurged = null;
+        Set<Integer> lalPurged = new HashSet<Integer>();
         if (options.config.hide_immediate) {
             immPurged = ctmcFindVanishingStates(sn, stateSpaceHashed, nclasses, nstateful, FJ, gsyncEvents, G);
             // see _kb/06-solver-catalog.md for rationale
@@ -654,6 +814,7 @@ public class Solver_ctmc {
             for (int i = 0; i < immRows.size(); i++) {
                 immRowSet.add(Integer.valueOf(immRows.get(i).intValue()));
             }
+            lalPurged.addAll(immRowSet);
             zeroRows(Q, immRowSet);
             Iterator<MatrixEntry> qimmIt = Qimm.nonZeroIterator();
             while (qimmIt.hasNext()) {
@@ -669,6 +830,79 @@ public class Solver_ctmc {
             for (int g = 0; g < G; g++) {
                 if (immGsync[g]) continue;
                 zeroRows(DfiltGsyncComp[g], immRowSet);
+            }
+            for (Solver_ctmc_bmap.Group bg : batchGroups) {
+                zeroRows(bg.arcs, immRowSet);
+            }
+        }
+
+        if (collect != null) {
+            // LAL embedding (jline.lang.lal.EmbeddedNetwork): the per-event arcs after the
+            // purge, exactly the generator the stochastic complement below reads
+            if (wq != null) {
+                // The region generator: one event per (action, outcome), so each arc
+                // carries the events that happened on it (RegionArrival). Its
+                // true-BAS become-blocked arcs are the action -1 group.
+                for (Solver_ctmc_fcr_waitq.RegionEvent re : wq.lalEvents) {
+                    Matrix mat = re.arcs.copy();
+                    if (re.action < 0 || !immAction[re.action]) zeroRows(mat, lalPurged);
+                    collect.events.add(new LalCollect.EventArcs(mat, re.actives(sync), re.passives(sync, sn.nnodes),
+                            re.action >= 0 && immAction[re.action]));
+                }
+            }
+            for (int a = 0; a < A && wq == null; a++) {
+                jline.lang.Sync syncA = (jline.lang.Sync) sync.get(a);
+                jline.lang.Event act = syncA.active.get(0);
+                if (sn.isstateful.get(act.getNode(), 0) != 1.0) continue;
+                List<Object> actives = new ArrayList<Object>();
+                actives.add(act);
+                List<Object> passives = new ArrayList<Object>();
+                jline.lang.Event pas = syncA.passive == null ? null : syncA.passive.get(0);
+                if (pas != null && pas.getNode() < sn.nnodes) passives.add(pas);
+                collect.events.add(new LalCollect.EventArcs(Dfilt.get(a).copy(), actives, passives, immAction[a]));
+            }
+            // A batch arc departs b jobs and lands each accepted one where it was
+            // routed, so it repeats the DEP once per job and carries one passive
+            // record per job (a lost job's record parked: it arrived nowhere).
+            for (Solver_ctmc_bmap.Group bg : batchGroups) {
+                List<Object> actives = new ArrayList<Object>();
+                for (int k = 0; k < bg.b; k++) actives.add(bg.active);
+                collect.events.add(new LalCollect.EventArcs(bg.arcs.copy(), actives,
+                        new ArrayList<Object>(bg.passives), false));
+            }
+            // true-BAS become-blocked arcs carry no event of their own
+            if (basBlockQ != null && wq == null) {
+                Matrix blk = basBlockQ.copy();
+                zeroRows(blk, lalPurged);
+                collect.events.add(new LalCollect.EventArcs(blk, new ArrayList<Object>(), new ArrayList<Object>(), false));
+            }
+            for (int g = 0; g < G; g++) {
+                Object globj = gsyncEvents.get(g);
+                if (globj == null) continue;
+                jline.lang.GlobalSync glevent = (jline.lang.GlobalSync) globj;
+                if (glevent.active == null || glevent.active.isEmpty()) continue;
+                Matrix mat = DfiltGsync[g].copy();
+                if (!immGsync[g]) zeroRows(mat, lalPurged);
+                List<Object> actives = new ArrayList<Object>(glevent.active);
+                List<Object> passives = glevent.passive == null ? new ArrayList<Object>() : new ArrayList<Object>(glevent.passive);
+                collect.events.add(new LalCollect.EventArcs(mat, actives, passives, immGsync[g]));
+            }
+            for (int k = 0; k < FJ; k++) {
+                List<Object> actives = new ArrayList<Object>();
+                actives.add(sn.fjsync.get(k));
+                collect.events.add(new LalCollect.EventArcs(DfiltFjsync[k].copy(), actives, new ArrayList<Object>(), true));
+            }
+            // complemented set, as recomputed below (gap rows included)
+            List<Double> vanishingRows = immPurged != null ? immPurged
+                    : ctmcFindVanishingStates(sn, stateSpaceHashed, nclasses, nstateful, FJ, gsyncEvents, G);
+            for (Double v : vanishingRows) collect.vanishing.add(Integer.valueOf(v.intValue()));
+            collect.sn = sn;
+            collect.stateSpace = stateSpace;
+            collect.stateSpaceHashed = stateSpaceHashed;
+            collect.initialIndex = lalInitialIndex(sn, nstateful, stateSpaceHashed);
+            collect.filled = true;
+            if (collect.stop) {
+                throw new LalCollectedException();
             }
         }
 
@@ -697,6 +931,19 @@ public class Solver_ctmc {
                     double rate = rowSums.get(s, 0);
                     depRates[s][node_a_sf][class_a] += rate;
                     arvRates[s][node_p_sf][class_p] += rate;
+                }
+            }
+        }
+        // Batch arcs count every job: b departures at the Source and one arrival per
+        // accepted job at its destination.
+        for (Solver_ctmc_bmap.Group bg : batchGroups) {
+            Matrix rowSums = bg.arcs.sumRows();
+            for (int s = 0; s < stateSpaceHashed.getNumRows(); s++) {
+                double rate = rowSums.get(s, 0);
+                if (rate == 0) continue;
+                depRates[s][bg.isfSrc][bg.classSrc] += bg.b * rate;
+                for (int[] acc : bg.accepted) {
+                    arvRates[s][acc[0]][acc[1]] += acc[2] * rate;
                 }
             }
         }
@@ -1254,7 +1501,7 @@ public class Solver_ctmc {
      * caller added to Dfilt, so the filtration integrates rate * count and
      * pi*F*e is a rate of starts (or of preemptions) per unit time.
      */
-    private static void addAuxFilt(Matrix[][] startFilt, Matrix[][] preemptFilt, NetworkStruct sn,
+    static void addAuxFilt(Matrix[][] startFilt, Matrix[][] preemptFilt, NetworkStruct sn,
                                    int node, int s, int ns, double w, Ret.EventResult res, int row) {
         if (w == 0 || res == null || node < 0 || node >= sn.nnodes || sn.isstation.get(node, 0) != 1.0) {
             return;
@@ -1281,6 +1528,148 @@ public class Solver_ctmc {
      * server-phase and local-variable tail stays aligned) before matching; without this the
      * lookup fails silently. Mirrors MATLAB solver_ctmc.m.
      */
+    /**
+     * True when a closed Petri net has a mode that changes the token count of a
+     * chain. The population lattice of Ctmc_ssg holds only the states whose
+     * closed chains sum to their populations, so such a net (a fork transition,
+     * 1 token in and 2 out) leaves it at its first firing: the initial state was
+     * absorbing and every throughput came out 0. Restricted to models whose
+     * classes are all closed, since the reachability generator has no cutoff for
+     * an open class. Mirrors MATLAB ctmc_spn_breaks_conservation.
+     */
+    static boolean spnBreaksConservation(NetworkStruct sn) {
+        if (sn.njobs == null || sn.njobs.isEmpty()) {
+            return false;
+        }
+        for (int r = 0; r < sn.njobs.length(); r++) {
+            if (Double.isInfinite(sn.njobs.get(r)) || Double.isNaN(sn.njobs.get(r))) {
+                return false;
+            }
+        }
+        int R = sn.nclasses;
+        for (int ind = 0; ind < sn.nnodes; ind++) {
+            if (sn.nodetype.get(ind) != NodeType.Transition) {
+                continue;
+            }
+            Object npObj = sn.nodeparam.get(sn.nodes.get(ind));
+            if (!(npObj instanceof TransitionNodeParam)) {
+                continue;
+            }
+            TransitionNodeParam tp = (TransitionNodeParam) npObj;
+            if (tp.enabling == null || tp.firing == null) {
+                continue;
+            }
+            for (int m = 0; m < Math.min(tp.enabling.size(), tp.firing.size()); m++) {
+                Matrix en = tp.enabling.get(m);
+                Matrix fi = tp.firing.get(m);
+                if (en == null || fi == null) {
+                    continue;
+                }
+                double[] d = new double[R];
+                for (int r = 0; r < R; r++) {
+                    for (int i = 0; i < fi.getNumRows() && r < fi.getNumCols(); i++) {
+                        d[r] += fi.get(i, r);
+                    }
+                    for (int i = 0; i < en.getNumRows() && r < en.getNumCols(); i++) {
+                        d[r] -= en.get(i, r);
+                    }
+                }
+                for (int c = 0; c < sn.chains.getNumRows(); c++) {
+                    double tot = 0;
+                    for (int r = 0; r < R; r++) {
+                        tot += sn.chains.get(c, r) * d[r];
+                    }
+                    if (Math.abs(tot) > 0) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Global index of the initial state in the HASHED space, for the LAL collect
+     * sink (Python {@code _initial_state_index}, MATLAB lalInit in solver_ctmc):
+     * each node's initial row is left-padded to its local space width and looked
+     * up there, then the hashed row with those per-node indices and every extra
+     * (FCR buffer) column empty is returned. A Source takes the canonical state
+     * of the space generator, since the stored sn.state row may omit the Inf pool
+     * marker or the arrival phase (e.g. after a Disabled arrival is replaced by
+     * the embedding placeholder). Returns -1 when the state is not enumerated.
+     */
+    /**
+     * A declared row WIDER than the enumerated local space by leading zeros carries
+     * empty buffer slots the space does not (the declared initial row of an open
+     * retrial station is sized for its capacity, its lattice rows for the cutoff):
+     * those slots are dropped, as the narrower case is left-padded. A row whose
+     * excess columns are not all zero is returned unchanged (and then not found).
+     */
+    private static Matrix trimEmptySlots(Matrix row, int w) {
+        int extra = row.getNumCols() - w;
+        if (extra <= 0) {
+            return row;
+        }
+        for (int c = 0; c < extra; c++) {
+            if (row.get(0, c) != 0) {
+                return row;
+            }
+        }
+        return Matrix.extract(row, 0, 1, extra, row.getNumCols());
+    }
+
+    private static int lalInitialIndex(NetworkStruct sn, int nstateful, Matrix stateSpaceHashed) {
+        if (sn.state == null || sn.state.isEmpty() || nstateful > stateSpaceHashed.getNumCols()) {
+            return -1;
+        }
+        int[] h0 = new int[nstateful];
+        for (int isf = 0; isf < nstateful; isf++) {
+            int ind = (int) sn.statefulToNode.get(isf);
+            Matrix space_isf = sn.space.get(sn.stateful.get(isf));
+            if (space_isf == null || space_isf.getNumRows() == 0) {
+                return -1;
+            }
+            Matrix row;
+            if (sn.nodetype.get(ind) == NodeType.Source) {
+                row = jline.lang.state.FromMarginal.fromMarginal(sn, ind, new Matrix(1, sn.nclasses));
+            } else {
+                row = sn.state.get(sn.stateful.get(isf));
+            }
+            if (row == null || row.isEmpty()) {
+                return -1;
+            }
+            row = Matrix.extractRows(row, 0, 1, null);
+            int w = space_isf.getNumCols();
+            row = trimEmptySlots(row, w);
+            if (row.getNumCols() > w) {
+                return -1;
+            }
+            if (row.getNumCols() < w) {
+                Matrix pad = new Matrix(1, w - row.getNumCols());
+                pad.zero();
+                row = pad.concatCols(row);
+            }
+            int idx = Matrix.matchrow(space_isf, row);
+            if (idx < 0) {
+                return -1;
+            }
+            h0[isf] = idx;
+        }
+        for (int s = 0; s < stateSpaceHashed.getNumRows(); s++) {
+            boolean ok = true;
+            for (int j = 0; j < nstateful && ok; j++) {
+                ok = (int) stateSpaceHashed.get(s, j) == h0[j];
+            }
+            for (int j = nstateful; j < stateSpaceHashed.getNumCols() && ok; j++) {
+                ok = stateSpaceHashed.get(s, j) < 0;
+            }
+            if (ok) {
+                return s;
+            }
+        }
+        return -1;
+    }
+
     private static int initialStateIndex(NetworkStruct sn, int nstateful, Matrix stateSpace) {
         if (sn.state == null || sn.state.isEmpty()) {
             return -1;
@@ -1294,6 +1683,7 @@ public class Solver_ctmc {
             row_isf = Matrix.extractRows(row_isf, 0, 1, null);
             Matrix space_isf = sn.space.get(sn.stateful.get(isf));
             int w_isf = space_isf == null ? row_isf.getNumCols() : space_isf.getNumCols();
+            row_isf = trimEmptySlots(row_isf, w_isf);
             if (row_isf.getNumCols() < w_isf) {
                 Matrix pad = new Matrix(1, w_isf - row_isf.getNumCols());
                 pad.zero();
@@ -1339,6 +1729,46 @@ public class Solver_ctmc {
      * stochastic complementation. Mirrors the MATLAB local function
      * ctmc_find_vanishing_states in matlab/src/solvers/CTMC/solver_ctmc.m.
      */
+    /**
+     * True when a Fork's parents may wait for a tag (ModelAdapter.fjtag): an open
+     * chain through a Fork, or a quorum join, whose stragglers keep their tag
+     * after the parent has left; in both the tag pool is a truncation.
+     */
+    static boolean forkMayWait(NetworkStruct sn) {
+        if (sn.nodeparam == null) return false;
+        for (Object p : sn.nodeparam.values()) {
+            if (p instanceof jline.lang.nodeparam.ForkNodeParam) {
+                jline.lang.nodeparam.ForkNodeParam fnp = (jline.lang.nodeparam.ForkNodeParam) p;
+                if (fnp.fjClasses != null) {
+                    for (int r : fnp.fjClasses) {
+                        if (Double.isInfinite(sn.njobs.get(r))) return true;
+                    }
+                }
+            } else if (p instanceof jline.lang.nodeparam.JoinNodeParam
+                    && ((jline.lang.nodeparam.JoinNodeParam) p).fjDebtwidth > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** True when some fork firing of Fork {@code ind} is enabled in global state {@code s}. */
+    static boolean forkFires(NetworkStruct sn, int ind, Matrix stateSpaceHashed, int s, int nstateful) {
+        if (sn.fjsync == null) return false;
+        List<Matrix> glspace = new ArrayList<Matrix>(nstateful);
+        for (int isf = 0; isf < nstateful; isf++) {
+            glspace.add(sn.space.get(sn.stateful.get(isf)).getRow((int) stateSpaceHashed.get(s, isf)));
+        }
+        jline.lang.state.EventCache cache = new jline.lang.state.EventCache(false, false);
+        for (jline.lang.FJSync entry : sn.fjsync.values()) {
+            if (entry.fork != ind) continue;
+            jline.lang.state.AfterFJEvent.AfterFJEventResult res =
+                    jline.lang.state.AfterFJEvent.afterFJEvent(sn, entry, glspace, false, cache);
+            if (!res.outGlobalStates.isEmpty()) return true;
+        }
+        return false;
+    }
+
     private static List<Double> ctmcFindVanishingStates(NetworkStruct sn, Matrix stateSpaceHashed,
             int nclasses, int nstateful, int FJ, Map<Integer, jline.lang.GlobalSync> gsyncEvents, int G) {
         List<Double> imm_list = new ArrayList<Double>();
@@ -1365,6 +1795,11 @@ public class Solver_ctmc {
                     }
                 }
 
+                // An OPEN chain's Fork (or a quorum join's) may hold a parent while
+                // every tag is in use (ModelAdapter.fjtag): no firing is enabled, time
+                // passes, and the state is tangible. Only a state with an enabled firing
+                // is vanishing then.
+                boolean fjCheck = nt == NodeType.Fork && sn.isfjaugmented && forkMayWait(sn);
                 for (int s = 0; s < stateSpaceHashed.getNumRows(); s++) {
                     double hashValue = stateSpaceHashed.get(s, isf);
                     boolean anyMatch = false;
@@ -1373,6 +1808,9 @@ public class Solver_ctmc {
                             anyMatch = true;
                             break;
                         }
+                    }
+                    if (anyMatch && fjCheck && !forkFires(sn, ind, stateSpaceHashed, s, nstateful)) {
+                        anyMatch = false;
                     }
                     if (anyMatch) {
                         imm_list.add((double) s);

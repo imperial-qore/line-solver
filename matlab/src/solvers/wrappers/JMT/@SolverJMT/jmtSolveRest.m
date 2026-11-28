@@ -35,9 +35,12 @@ if strcmp(mode, 'sim')
     req.options = struct('seed', seed);
 end
 
-timeout = 3600;
-if isfield(options, 'timeout') && ~isempty(options.timeout) && isfinite(options.timeout)
-    timeout = options.timeout;
+% The remaining armed budget plus a grace for the round trip; no deadline at
+% all without a budget (the request may legitimately run for hours).
+timeout = Inf;
+remaining = lineTimeoutRemaining();
+if isfinite(remaining)
+    timeout = remaining + 30;
 end
 wopts = weboptions('MediaType', 'application/json', 'ContentType', 'json', ...
     'RequestMethod', 'post', 'Timeout', timeout);
@@ -49,6 +52,10 @@ end
 try
     resp = webwrite(url, req, wopts);
 catch ME
+    if lineTimeoutExceeded()
+        line_error('LINE:numerical:Timeout', mfilename, sprintf(['JMT REST request to %s did not ' ...
+            'answer within the wall-clock time budget (options.timeout): %s'], url, ME.message));
+    end
     line_error('LINE:external:JMT', mfilename, sprintf('JMT REST request to %s failed: %s', url, ME.message));
 end
 

@@ -16,6 +16,7 @@ from numpy.linalg import LinAlgError
 from typing import Tuple, Optional, Dict, Any, Union
 from math import log, ceil
 
+from line_solver import _timeutil
 from .replicas import pfqn_unique, pfqn_expand, pfqn_combine_mi
 
 
@@ -277,6 +278,14 @@ def pfqn_mva(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
     ctr = totpop  # Process all populations including empty state indexing
 
     while ctr > 0:
+        # Wall-clock budget, read every 1024 populations. A recursion cut short
+        # holds the metrics of a smaller population only, which is no answer to
+        # this one, so it raises instead of returning an interim result.
+        if ctr % _timeutil.STRIDE == 0 and _timeutil.exceeded():
+            _timeutil.raise_timeout(
+                'Exact MVA overran the wall-clock time budget (options.timeout) after %d of %d '
+                'populations; a partial recursion has no valid result. Use an approximate '
+                'method or raise the budget.' % (totpop - ctr, totpop))
         Q_curr = Q[currentpop]
         for s in range(R):
             ns = n[s]

@@ -200,7 +200,10 @@ public class LoadDependentExamplesTest {
         // Expected values from MVA (theoretical)
         // Order: Delay(Class1,Class2), Queue1(Class1,Class2)
         double[] expectedQLen = {0.897502, 0.511574, 3.102498, 1.488426};
-        double[] expectedUtil = {0.897502, 0.511574, 0.677206, 0.321434};
+        // Queue1 U RE-PINNED 2026-11-14 from 0.677206/0.321434, which broke
+        // U = T*S/c against the pinned T; exact CTMC and NC exact give
+        // 0.673126/0.319734 (= 0.897502*1.5/2, 0.255787*2.5/2).
+        double[] expectedUtil = {0.897502, 0.511574, 0.673126, 0.319734};
         double[] expectedRespT = {1.000000, 2.000000, 3.456815, 5.819003};
         double[] expectedResidT = {1.000000, 2.000000, 3.456815, 5.819003};
         double[] expectedArvR = {0.897502, 0.255787, 0.897502, 0.255787};
@@ -265,7 +268,10 @@ public class LoadDependentExamplesTest {
         // Order: Delay(Class1,Class2), Queue1(Class1,Class2)
         // Note: JMT simulation results may vary slightly
         double[] expectedQLen = {0.897502, 0.511574, 3.102498, 1.488426};
-        double[] expectedUtil = {0.897502, 0.511574, 0.677206, 0.321434};
+        // Queue1 U RE-PINNED 2026-11-14 from 0.677206/0.321434, which broke
+        // U = T*S/c against the pinned T; exact CTMC and NC exact give
+        // 0.673126/0.319734 (= 0.897502*1.5/2, 0.255787*2.5/2).
+        double[] expectedUtil = {0.897502, 0.511574, 0.673126, 0.319734};
         double[] expectedRespT = {1.000000, 2.000000, 3.456815, 5.819003};
         double[] expectedResidT = {1.000000, 2.000000, 3.456815, 5.819003};
         double[] expectedArvR = {0.897502, 0.255787, 0.897502, 0.255787};

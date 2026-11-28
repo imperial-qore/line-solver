@@ -117,9 +117,8 @@ public class ClosingAndStateDepMethodsAnalyzer implements FluidAnalyzer {
         Matrix xvecInit = this.xvec_it.copy();
 
         // Wall-clock budget (options.timeout, seconds; Inf = none), as MATLAB solver_fluid.m
-        double maxTime = (Double.isFinite(options.timeout) && options.timeout > 0) ? options.timeout
-                : GlobalConstants.Inf;
-        long startNanos = System.nanoTime();
+        // The budget itself is armed by SolverFluid.runAnalyzer (jline.util.LineTimeout);
+        // the first window always runs, so an expired budget still returns a solution.
 
         // ARM THE CONSERVATION GUARD ONLY WHERE THE MOMENT CLOSURE IS ACTIVE.
         // MinNormalAnalyzer runs its first pass at sigma2 = 0 -- that pass IS the
@@ -163,7 +162,7 @@ public class ClosingAndStateDepMethodsAnalyzer implements FluidAnalyzer {
         while ((Double.isFinite(options.timespan[1]) && T < options.timespan[1]) || (goon && iter < options.iter_max)) {
             iter++;
 
-            if ((System.nanoTime() - startNanos) / 1e9 > maxTime) {
+            if (iter > 1 && jline.util.LineTimeout.exceeded()) {
                 goon = false;
                 break;
             }
@@ -265,7 +264,7 @@ public class ClosingAndStateDepMethodsAnalyzer implements FluidAnalyzer {
                 odeSolver.setOutputTimes(windowOutputTimes(options.tranpoints, tRange[0], tRange[1]));
                 // Set per window for the same reason, and to null when unarmed:
                 // a condition left over from a previous window would apply here.
-                odeSolver.setStopCondition(fpStop);
+                odeSolver.setStopCondition(jline.solvers.fluid.FluidTimeoutStop.chain(fpStop));
 
                 try {
                     odeSolver.integrate(ode, tRange[0], initialState, tRange[1], nextState);
@@ -342,6 +341,9 @@ public class ClosingAndStateDepMethodsAnalyzer implements FluidAnalyzer {
                                     Double.MIN_NORMAL),
                             100);
                 }
+                // Wall-clock budget: halts the window at the first step past the
+                // deadline, keeping the path integrated so far.
+                jline.solvers.fluid.FluidTimeoutStop.attach(odeSolver, tRange[0], tRange[1]);
 
                 boolean usedStiffFallback = false;
                 try {
@@ -374,7 +376,7 @@ public class ClosingAndStateDepMethodsAnalyzer implements FluidAnalyzer {
                     // This arm reaches LSODA too, so it carries the same
                     // per-step stop; without it a window that settles here
                     // stalls exactly as the main stiff branch would.
-                    stiffSolver.setStopCondition(fpStop);
+                    stiffSolver.setStopCondition(jline.solvers.fluid.FluidTimeoutStop.chain(fpStop));
                     stiffSolver.integrate(ode, tRange[0], initialState, tRange[1], nextState);
                     java.util.ArrayList<Double> tHistory = stiffSolver.getTvec();
                     java.util.ArrayList<Double[]> yHistory = stiffSolver.getYvec();
@@ -885,6 +887,13 @@ public class ClosingAndStateDepMethodsAnalyzer implements FluidAnalyzer {
                         for (int k = 0; k < K; k++) {
                             int idx = (int) sn.phases.sumSubMatrix(0, i, 0, K)
                                     + (int) sn.phases.sumSubMatrix(i, i + 1, 0, k);
+                            // a class not served here has no service process (NaN), and its
+                            // map_mean made wni NaN for every class at the station; it holds no
+                            // mass here and takes no weight, as in the ODE (enabled classes only)
+                            if (!(sn.rates.get(i, k) > 0)) {
+                                wi.set(0, k, 0.0);
+                                continue;
+                            }
                             Matrix D0 = sn.proc.get(sn.stations.get(i)).get(sn.jobclasses.get(k)).get(0);
                             Matrix D1 = sn.proc.get(sn.stations.get(i)).get(sn.jobclasses.get(k)).get(1);
                             wi.set(0, k, Map_mean.map_mean(D0, D1));
@@ -1013,7 +1022,8 @@ public class ClosingAndStateDepMethodsAnalyzer implements FluidAnalyzer {
                                                     * FastMath.min(xi, sn.nservers.get(i, 0))));
                                     Xservice[i][k].set(f, 0,
                                             lambdaIKF / xi * FastMath.min(xi, sn.nservers.get(i, 0)) * xvec_it.get(0, idx + f));
-                                    break;
+                                    // no break: the reference switch sits INSIDE the phase loop, and a break
+                                    // here left the loop after phase 1, dropping every later phase from TN and UN
                                 } else if ("statedep".equals(options.method)) {
                                     result.TN.set(i, k, result.TN.get(i, k)
                                             + (((lambdaIKF * phiIKF * wi.get(0, k)) / wni)

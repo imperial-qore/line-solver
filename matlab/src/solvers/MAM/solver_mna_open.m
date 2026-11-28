@@ -134,7 +134,7 @@ fpopts.config.da_nanstop = true; % legacy while-loop exited on NaN convergence m
                                 for k=inchain
                                     T(ist,k) = a1(ist,k);
                                     U(ist,k) = S(ist,k)*T(ist,k);
-                                    Q(ist,k) = T(ist,k).*S(ist,k)*V(ist,k);
+                                    Q(ist,k) = T(ist,k).*S(ist,k); % T is already visit-weighted
                                     R(ist,k) = Q(ist,k)/T(ist,k);
                                 end
                             end

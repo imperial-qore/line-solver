@@ -9,7 +9,7 @@
  * @file
  * @ingroup line_solvers
  * Port of `solver_ctmc_reward.m` and the `@@SolverCTMC` reward surface
- * (`runRewardAnalyzer`, `getAvgReward`, `getTranReward`).
+ * (`runRewardAnalyzer`, `getAvgReward`, `getTranReward`, `getAccReward`).
  *
  * TWO DIFFERENT QUANTITIES SHARE THE WORD "REWARD", and conflating them is the
  * trap this file exists to avoid:
@@ -35,6 +35,7 @@
 #include <string>
 #include <vector>
 
+#include "line/api/mc/ctmc_accumulated.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/ctmc/solver_ctmc_analyzer.h"
 #include "line/solvers/ctmc/solver_ctmc_transient.h"
@@ -193,6 +194,93 @@ std::vector<std::vector<T>> solver_ctmc_tran_reward(const NetworkStruct<T>& sn,
         for (std::size_t i = 0; i < nt; ++i)
             for (std::size_t s = 0; s < n; ++s) out[r][i] += T(tr.pit(i, s) * R(r, s));
     if (tout) *tout = tr.t;
+    return out;
+}
+
+/** What `solver_ctmc_acc_reward` produces. */
+template <class T>
+struct CtmcAccReward {
+    std::vector<std::string> names;
+    std::vector<T> t;                    ///< absolute time points, t[0] = t0
+    std::vector<std::vector<T>> metric;  ///< metric[r][i] = E[int_{t0}^{t_i} r(X(s)) ds]
+    std::vector<std::vector<T>> avg;     ///< metric / (t_i - t0); E[r(X(t0))] at t_i = t0
+};
+
+/**
+ * Port of `@@SolverCTMC/getAccReward`: the reward ACCUMULATED over [t0, t],
+ * E[int_{t0}^t r(X(s)) ds] = L(t - t0) r with L(h) = int_0^h pi0 exp(Q s) ds
+ * computed by uniformisation (mc::ctmc_accumulated; Haverkort 1998, 15.2.4),
+ * and its time average over the interval. The chain starts at t0 from the
+ * model's initial distribution, as for `solver_ctmc_tran_reward`.
+ *
+ * Unlike the value function `V` of `solver_ctmc_reward`, which counts
+ * uniformised STEPS, this is a continuous-time integral: its time average
+ * converges to the steady-state E[r] as t grows.
+ *
+ * The time grid follows the reference: `opt.timestep > 0` gives
+ * t0, t0 + ts, ... up to t1 with t1 appended if it is not on the grid;
+ * otherwise 51 equally spaced points.
+ */
+template <class T>
+CtmcAccReward<T> solver_ctmc_acc_reward(const NetworkStruct<T>& sn_arg, const CtmcOptions& opt,
+                                        const T& t0, const T& t1) {
+    static_assert(num_traits<T>::has_transcendental,
+                  "solver_ctmc_acc_reward uses Poisson weights exp(-q t); use --arith double or real");
+    if (sn_arg.reward.empty())
+        throw InputError(
+            "solver_ctmc_acc_reward: no rewards are defined; declare one with "
+            "set_reward(name, fn) before asking for an accumulated reward");
+    const double t0d = num_traits<T>::to_double(t0), t1d = num_traits<T>::to_double(t1);
+    if (!std::isfinite(t0d) || !std::isfinite(t1d) || t1d < t0d)
+        throw InputError(
+            "solver_ctmc_acc_reward: a finite timespan [t0, t1] with t1 >= t0 is required");
+
+    const CtmcSolution<T> chain = solver_ctmc_analyzer(sn_arg, opt);
+    const NetworkStruct<T>& sn = chain.solved_sn ? *chain.solved_sn : sn_arg;
+    std::vector<T> pi0;
+    if (!analyzer_detail::init_state_distribution(sn, chain.chain.space, pi0))
+        throw InputError(
+            "solver_ctmc_acc_reward: the initial state is not contained in the state space");
+
+    CtmcAccReward<T> out;
+    if (opt.timestep > 0.0) {
+        const long K = static_cast<long>(std::floor((t1d - t0d) / opt.timestep + 1e-9));
+        for (long i = 0; i <= K; ++i) {
+            const T ti = T(t0 + num_traits<T>::from_double(opt.timestep * static_cast<double>(i)));
+            if (ti <= t1) out.t.push_back(ti);
+        }
+        if (out.t.empty() || out.t.back() < t1) out.t.push_back(t1);
+    } else {
+        for (long i = 0; i <= 50; ++i)
+            out.t.push_back(T(t0 + (t1 - t0) * num_traits<T>::from_int(i) / num_traits<T>::from_int(50)));
+        out.t.back() = t1;
+    }
+    std::vector<T> h(out.t.size());
+    for (std::size_t i = 0; i < h.size(); ++i) h[i] = T(out.t[i] - t0);
+    const mc::AccumulatedResult<T> acc = mc::ctmc_accumulated(pi0, chain.chain.Q, h);
+
+    const Matrix<T> A = ctmc_state_space_aggr(sn, chain.chain.space);
+    const std::size_t n = chain.chain.space.size(), nr = sn_arg.reward.size(), nt = out.t.size();
+    const T zero = num_traits<T>::from_int(0);
+    out.metric.assign(nr, std::vector<T>(nt, zero));
+    out.avg.assign(nr, std::vector<T>(nt, zero));
+    for (std::size_t r = 0; r < nr; ++r) {
+        out.names.push_back(sn_arg.reward[r].name);
+        std::vector<T> R(n);
+        T r0 = zero;
+        for (std::size_t s = 0; s < n; ++s) {
+            std::vector<T> row(A.cols());
+            for (std::size_t c = 0; c < row.size(); ++c) row[c] = A(s, c);
+            R[s] = sn_arg.reward[r].fn(row);
+            r0 += T(pi0[s] * R[s]);
+        }
+        for (std::size_t i = 0; i < nt; ++i) {
+            T m = zero;
+            for (std::size_t s = 0; s < n; ++s) m += T(acc.L(i, s) * R[s]);
+            out.metric[r][i] = m;
+            out.avg[r][i] = h[i] > zero ? T(m / h[i]) : r0;
+        }
+    }
     return out;
 }
 

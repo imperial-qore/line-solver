@@ -70,6 +70,7 @@ public enum SchedStrategyType {
             case FB:
             case LRPT:
             case FSP:
+            case RR:
                 return PR;
             case FCFSPI:
             case LCFSPI:

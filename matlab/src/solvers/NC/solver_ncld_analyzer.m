@@ -8,10 +8,11 @@ method = options.method;
 
 line_debug('NC load-dependent analyzer starting: method=%s, nstations=%d, nclasses=%d, njobs=%s', method, sn.nstations, sn.nclasses, mat2str(sn.njobs));
 
-nservers = sn.nservers;
-if max(nservers(nservers<Inf))>1 & any(isinf(sn.njobs)) & strcmpi(options.method,'exact') %#ok<AND2>
-    line_error('LINE:unsupported:OpenClass', mfilename,'NC solver cannot provide exact solutions for open or mixed queueing networks. Remove the ''exact'' option.');
-end
+% No open-multiserver refusal here: a model that reaches this analyzer carries
+% its server counts in sn.lldscaling, either converted by runAnalyzer's 'exact'
+% arm or folded by SOLVER_NCLD (ncld_fold_servers), and the mixed route
+% (pfqn_ncldmx) is exact on both. SOLVER_NC_ANALYZER keeps the refusal, since
+% the Seidmann surrogate it would use is not.
 
 eta = abs(sn.njobs - floor(sn.njobs));
 if any(eta>GlobalConstants.FineTol)

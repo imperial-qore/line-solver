@@ -53,7 +53,7 @@ public final class MMAPPH1NPPR {
         for (int i = 0; i < K; i++) {
             Matrix neg_si = S.get(i).copy();
             neg_si.scaleEq(-1.0);
-            s.put(i, neg_si.sumCols());
+            s.put(i, neg_si.sumRows());
             M.set(i, M.get(i) + sigma.get(i).length());
         }
         Matrix QWMM = D0.copy();
@@ -207,8 +207,8 @@ public final class MMAPPH1NPPR {
                 Matrix V1 = Matrix.extractRows(Qwzpk, vix, vix + bs, null);
                 Matrix a = sDk.kron(Matrix.eye((int) M.get(ii)));
                 a.scaleEq(-1.0);
-                a.add(-1.0, I.kron(S.get(ii)));
-                Ak.put(ii, I.kron(sigma.get(ii)).mult(a.pinv()).mult(I.kron(s.get(ii))).add(1.0, V1.mult(Psiw.get(k + 1))));
+                a = a.add(-1.0, I.kron(S.get(ii)));
+                Ak.put(ii, I.kron(sigma.get(ii)).mult(a.pinv()).mult(I.kron(s.get(ii)).add(1.0, V1.mult(Psiw.get(k + 1)))));
                 vix = vix + bs;
             }
             Matrix Qwmpk = Qwmp.get(k + 1);

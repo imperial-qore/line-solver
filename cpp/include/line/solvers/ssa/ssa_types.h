@@ -112,6 +112,13 @@ struct SsaOptions {
      * boundary and read a throughput of 0.744 where the exact one is 0.8.
      */
     double cutoff = -1.0;
+    /**
+     * `options.timestep`: the fixed step h of method `tstep` (`ssa_tstep.h`).
+     * NEGATIVE = UNSET, the sentinel `SolverOptions::timestep` uses, and the
+     * engine then picks its default step; any other value must be finite and
+     * positive, else `tstep` refuses it. Every other SSA method ignores it.
+     */
+    double timestep = -1.0;
 };
 
 /**

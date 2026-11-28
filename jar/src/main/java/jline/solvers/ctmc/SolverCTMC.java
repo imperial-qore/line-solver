@@ -177,6 +177,439 @@ public class SolverCTMC extends NetworkSolver {
         this.result = new CTMCResult();
     }
 
+    /** LAL composition analyzed by this solver, null for a Network or a chain. */
+    private jline.lang.lal.Composition lalComposition;
+
+    /**
+     * Internal LAL sink, set only by the LAL embedding of a Network
+     * ({@code jline.lang.lal.EmbeddedNetwork}); mirrors Python {@code _lal_collect}.
+     */
+    private jline.solvers.ctmc.handlers.LalCollect lalCollect;
+
+    /**
+     * Internal: make the next generator construction fill {@code sink} with the
+     * per-event arcs of the sync-action builder (and stop when {@code sink.stop}
+     * is set). Used by the LAL embedding only; it is not a solver option.
+     */
+    public void setLalCollect(jline.solvers.ctmc.handlers.LalCollect sink) {
+        this.lalCollect = sink;
+    }
+
+    /** Last LAL solution, null until analyzed or after {@link #reset()}. */
+    private LalSolution lalResult;
+
+    /** Cache key of {@link #lalResult}: snapshot, truncation and the relevant options. */
+    private String lalSignature;
+
+    /** Solution of a LAL composition, exact CTMC ({@code method = "ctmc"}) or MDD aggregation. */
+    private static final class LalSolution {
+        String method;
+        boolean exact;
+        boolean truncated;
+        double[] pi;
+        double[][] infgen;
+        List<String[]> space;
+        List<int[]> spaceIndices;
+        List<String> eventLabels;
+        List<double[][]> eventFilt;
+        double[] initialDistribution;
+        jline.lang.lal.LalTable stateTable;
+        jline.lang.lal.LalTable actionTable;
+        jline.lang.lal.LalMdd.Result mdd;
+        Map<String, Double> rewards;
+        boolean discrete;
+    }
+
+    /**
+     * Solves a LAL composition: exact enumeration of its finite CTMC (methods
+     * {@code default} and {@code exact}) or MDD aggregation ({@code mdd}).
+     * Options are key-value pairs with the usual names; {@code ctmc_max_states}
+     * bounds the enumeration and {@code default} falls back to {@code mdd} when
+     * the bound is exceeded and the composition admits it. Results are read with
+     * {@link #getLALAvgTable()}, {@link #getActTable()}, {@link #getGenerator()},
+     * {@link #getStateSpace()}, {@link #getProbSys()} and
+     * {@link #getTranProbSys(double)}.
+     *
+     * @param model the composition
+     * @param args  solver options in key-value form
+     */
+    public SolverCTMC(jline.lang.lal.Composition model, Object... args) {
+        super(null, "SolverCTMC", Solver.parseOptions(new SolverOptions(SolverType.CTMC), args));
+        if (model == null) {
+            throw new LineInputException(ErrorId.input("Model"), "SolverCTMC requires a non-null LAL composition.");
+        }
+        this.lalComposition = model;
+        this.result = new CTMCResult();
+    }
+
+    /** @return true when the solver was built from a LAL composition */
+    public boolean isLALComposition() {
+        return this.lalComposition != null;
+    }
+
+    /** Every finite LAL composition is accepted; method support is checked by {@link #supportsModelMethod}. */
+    public boolean supports(jline.lang.lal.Composition model) {
+        return model != null;
+    }
+
+    private String lalCacheKey(jline.lang.lal.LalModel snapshot, boolean truncated) {
+        SolverOptions o = this.options;
+        return snapshot.signature() + "|" + truncated + "|" + String.valueOf(o.method).toLowerCase()
+                + "|" + o.ctmc_max_states + "|" + o.lang + "|" + Arrays.toString(o.timespan)
+                + "|" + jline.lang.lal.LalSolverSupport.optionsKey(lalInitSolOnly(o));
+    }
+
+    /** A blank options record carrying only init_sol and config, so the key renders exactly those. */
+    private static SolverOptions lalInitSolOnly(SolverOptions o) {
+        SolverOptions k = new SolverOptions(SolverType.CTMC);
+        k.init_sol = o.init_sol;
+        k.config = o.config;
+        return k;
+    }
+
+    private void lalEnsureAnalyzed() {
+        jline.lang.lal.LalModel snapshot = this.lalComposition.getModel();
+        String signature = lalCacheKey(snapshot, jline.lang.lal.LalSolverSupport.truncated(this.lalComposition));
+        if (this.lalResult == null || !signature.equals(this.lalSignature)) {
+            lalRunAnalyzer();
+        }
+    }
+
+    private void lalRunAnalyzer() {
+        long T0 = System.nanoTime();
+        String method = String.valueOf(this.options.method).toLowerCase();
+        String reason = supportsModelMethod(method);
+        if (!reason.isEmpty()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), reason);
+        }
+        if (this.options.lang != null && !"java".equals(this.options.lang)) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Language"),
+                    "LAL compositions require lang=\"java\" for the JAR SolverCTMC.");
+        }
+        boolean timespanSet = this.options.timespan != null && !(this.options.timespan.length == 2
+                && Double.isInfinite(this.options.timespan[0]) && this.options.timespan[0] > 0
+                && Double.isInfinite(this.options.timespan[1]) && this.options.timespan[1] > 0);
+        boolean initSolSet = this.options.init_sol != null && !this.options.init_sol.isEmpty();
+        if (timespanSet || initSolSet || jline.lang.lal.LalSolverSupport.configIsSet(this.options, SolverType.CTMC, null)) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Option"),
+                    "LAL SolverCTMC does not support timespan, init_sol or config options; "
+                            + "use the composition initial distribution and getTranProbSys(t).");
+        }
+        jline.lang.lal.LalModel snapshot = this.lalComposition.getModel();
+        boolean truncated = jline.lang.lal.LalSolverSupport.truncated(this.lalComposition);
+        String fallbackReason = null;
+        jline.lang.lal.LalCtmc.Result solved = null;
+        long maxStates = (long) this.options.ctmc_max_states;
+        if (!"mdd".equals(method)) {
+            try {
+                solved = jline.lang.lal.LalCtmc.solveComposition(snapshot, maxStates,
+                        jline.lang.lal.LalCtmc.DEFAULT_MAX_DENSE_BYTES);
+            } catch (LineUnsupportedException exc) {
+                if (!"default".equals(method) || !ErrorId.unsupported("StateSpace").equals(exc.getErrorId())) {
+                    throw exc;
+                }
+                if (!supportsModelMethod("mdd").isEmpty()) {
+                    throw exc;
+                }
+                fallbackReason = exc.getMessage();
+                method = "mdd";
+            }
+        }
+        LalSolution sol = new LalSolution();
+        sol.truncated = truncated;
+        if ("mdd".equals(method)) {
+            jline.lang.lal.LalMdd.Result info = jline.lang.lal.LalMdd.solve(snapshot, Math.min(maxStates, 100000L));
+            boolean exact = info.isNoAggregation() && !truncated;
+            info.table.setAttr("method", "mdd");
+            info.table.setAttr("exact", exact);
+            info.table.setAttr("truncated", truncated);
+            info.table.setAttr("approximation", exact ? null : "MDD level aggregation");
+            info.table.setAttr("fallback_reason", fallbackReason);
+            sol.method = "mdd";
+            sol.exact = exact;
+            sol.stateTable = info.table;
+            sol.mdd = info;
+        } else {
+            jline.lang.lal.LalCompiled compiled = solved.compiled;
+            for (jline.lang.lal.LalTable table : new jline.lang.lal.LalTable[]{solved.stateTable, solved.actionTable}) {
+                table.setAttr("method", "ctmc");
+                table.setAttr("exact", !truncated);
+                table.setAttr("truncated", truncated);
+            }
+            sol.method = "ctmc";
+            sol.exact = !truncated;
+            sol.pi = solved.probabilities.clone();
+            sol.infgen = compiled.generatorArray();
+            sol.space = new ArrayList<String[]>(compiled.getStates());
+            sol.spaceIndices = new ArrayList<int[]>(compiled.getStateIndices());
+            sol.eventLabels = compiled.getEventLabels();
+            sol.eventFilt = new ArrayList<double[][]>(compiled.eventArrays().values());
+            sol.initialDistribution = compiled.initialDistributionArray().clone();
+            sol.stateTable = solved.stateTable;
+            sol.actionTable = solved.actionTable;
+            sol.rewards = new java.util.LinkedHashMap<String, Double>(solved.rewards);
+            sol.discrete = snapshot.hasDiscreteAgent();
+        }
+        this.lalResult = sol;
+        this.lalSignature = lalCacheKey(snapshot, truncated);
+        this.result.runtime = (System.nanoTime() - T0) / 1000000000.0;
+    }
+
+    private void assertLALComposition(String caller) {
+        if (!isLALComposition()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Model"), caller + " requires a LAL composition.");
+        }
+    }
+
+    private LalSolution lalSolution(String mddRefusal) {
+        lalEnsureAnalyzed();
+        if (mddRefusal != null && "mdd".equals(this.lalResult.method)) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Metric"), mddRefusal);
+        }
+        return this.lalResult;
+    }
+
+    /**
+     * State table of a LAL composition (Python {@code getAvgTable} on a
+     * composition): one row per agent and local state with its probability.
+     * Its attributes record the method, exactness and truncation.
+     */
+    public jline.lang.lal.LalTable getLALAvgTable() {
+        assertLALComposition("getLALAvgTable");
+        return lalSolution(null).stateTable.copy();
+    }
+
+    /** Labelled action throughputs of a LAL composition (exact CTMC only). */
+    public jline.lang.lal.LalTable getActTable() {
+        assertLALComposition("getActTable");
+        return lalSolution("LAL MDD does not yet calculate action throughputs.").actionTable.copy();
+    }
+
+    /** Alias of {@link #getActTable()} (MATLAB and Python {@code getActT}). */
+    public jline.lang.lal.LalTable getActT() {
+        return getActTable();
+    }
+
+    /**
+     * Throughput of one LAL action of a composition. Name it by label (a
+     * trailing {@code [*]} sums a family), by {@code agent.action("x")}, by
+     * {@code composition.action(...)}, or by {@code node, EventType[, jobclass]}
+     * for a node of an embedded LINE model; an open class sums the family.
+     */
+    public double getAvgAct(Object... action) {
+        assertLALComposition("getAvgAct");
+        return jline.lang.lal.LalTables.actValue(this.lalComposition, getActTable(), null, action);
+    }
+
+    /** Throughput of a Petri-net mode action {@code (transition, ENABLE|FIRE, mode)} of an embedded model. */
+    public double getAvgActMode(Object node, jline.lang.constant.EventType event, String mode) {
+        assertLALComposition("getAvgAct");
+        return jline.lang.lal.LalTables.actValue(this.lalComposition, getActTable(), mode, node, event);
+    }
+
+    /** Throughputs of several actions, each a name or an {@code Object[]} of {@link #getAvgAct} arguments. */
+    public List<Double> getActAvg(List<?> actions) {
+        assertLALComposition("getActAvg");
+        return jline.lang.lal.LalTables.actValues(this.lalComposition, getActTable(), actions);
+    }
+
+    /** Alias of {@link #getActTable()} (MATLAB and Python {@code actT}). */
+    public jline.lang.lal.LalTable actT() {
+        return getActTable();
+    }
+
+    /** Alias of {@link #getActTable()} (MATLAB and Python {@code getActionTable}). */
+    public jline.lang.lal.LalTable getActionTable() {
+        return getActTable();
+    }
+
+    /** LAL action names, in the order of the event filters of {@link #getGenerator()}. */
+    public List<String> getEventLabels() {
+        assertLALComposition("getEventLabels");
+        return new ArrayList<String>(lalSolution("LAL MDD does not expose event filters.").eventLabels);
+    }
+
+    /**
+     * Stationary vector of a Network over {@link #getStateSpace()} (Python
+     * {@code getSteadyState}); for a chain, the vector returned by
+     * {@link #getProbSys()}. A LAL composition reads its joint law from
+     * {@link #getProbSys()}, as in MATLAB, so it is refused here.
+     */
+    public Matrix getSteadyState() {
+        if (isLALComposition()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Metric"),
+                    "getSteadyState requires a LINE Network model; "
+                    + "use getStateSpace and getProbSys for a LAL composition.");
+        }
+        if (isChainSolver()) {
+            return getProbSys().probability;
+        }
+        if (this.result == null || ((CTMCResult) this.result).pi == null) {
+            getAvg();
+        }
+        Matrix pi = ((CTMCResult) this.result).pi;
+        return pi == null ? new Matrix(0, 0) : pi.copy();
+    }
+
+    /** Joint states of a LAL composition as tuples of local state names, in agent declaration order. */
+    public List<String[]> getLALStateSpace() {
+        assertLALComposition("getLALStateSpace");
+        List<String[]> out = new ArrayList<String[]>();
+        for (String[] s : lalSolution("MDD aggregation does not return the joint state space.").space) {
+            out.add(s.clone());
+        }
+        return out;
+    }
+
+    /**
+     * Transient joint-state distribution {@code pi0 * expm(Q t)} of a LAL
+     * composition at time {@code t}, from its initial distribution.
+     *
+     * @param t finite, nonnegative time
+     */
+    public Matrix getTranProbSys(double t) {
+        assertLALComposition("getTranProbSys(t)");
+        if (Double.isNaN(t) || Double.isInfinite(t) || t < 0) {
+            throw new LineInputException(ErrorId.input("Argument"), "t must be finite and nonnegative.");
+        }
+        LalSolution sol = lalSolution("LAL MDD does not provide transient probabilities.");
+        if (sol.discrete) {
+            // a MarkovChain part: infgen is P - I, and t counts steps
+            if (Math.abs(t - Math.rint(t)) > 1e-12) {
+                throw new LineInputException(ErrorId.input("Argument"), "a discrete-time composition advances one step "
+                        + "per unit of time, so getTranProbSys requires a nonnegative integer number of steps.");
+            }
+            Matrix p = new Matrix(sol.infgen);
+            for (int i = 0; i < p.getNumRows(); i++) p.set(i, i, p.get(i, i) + 1.0);
+            Matrix pi = rowVector(sol.initialDistribution);
+            long steps = Math.round(t);
+            for (long k = 0; k < steps; k++) pi = pi.mult(p);
+            return pi;
+        }
+        Matrix q = new Matrix(sol.infgen);
+        q.scaleEq(t);
+        return rowVector(sol.initialDistribution).mult(q.expm());
+    }
+
+    private static Matrix rowVector(double[] v) {
+        Matrix m = new Matrix(1, v.length);
+        for (int i = 0; i < v.length; i++) {
+            m.set(0, i, v[i]);
+        }
+        return m;
+    }
+
+    private generatorResult lalGenerator() {
+        LalSolution sol = lalSolution("MDD aggregation does not construct a joint generator.");
+        MatrixCell filt = new MatrixCell(sol.eventFilt.size());
+        for (int e = 0; e < sol.eventFilt.size(); e++) {
+            filt.set(e, new Matrix(sol.eventFilt.get(e)));
+        }
+        return new generatorResult(new Matrix(sol.infgen), filt, new HashMap<Integer, Sync>());
+    }
+
+    private StateSpace lalStateSpace() {
+        LalSolution sol = lalSolution("MDD aggregation does not return the joint state space.");
+        int n = sol.spaceIndices.size();
+        int k = n == 0 ? this.lalComposition.getModel().getAgents().size() : sol.spaceIndices.get(0).length;
+        Matrix space = new Matrix(n, k);
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < k; j++) {
+                space.set(i, j, sol.spaceIndices.get(i)[j]);
+            }
+        }
+        MatrixCell local = new MatrixCell(k);
+        for (int j = 0; j < k; j++) {
+            local.set(j, Matrix.extractColumn(space, j, null));
+        }
+        return new StateSpace(space, local);
+    }
+
+    /**
+     * pi(0) of a Network model over the rows of {@link #getStateSpace()}: the
+     * point mass on the model's initial state, each node block left-padded with
+     * zeros to that node's widest local encoding, or {@code options.init_sol},
+     * normalized, when it has one entry per state. Used by
+     * test fixtures that flatten a LINE CTMC into one LAL agent.
+     *
+     * @return a 1 x n row vector
+     */
+    public Matrix networkInitDistribution() {
+        if (isLALComposition() || isChainSolver()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Model"),
+                    "networkInitDistribution requires a Network model.");
+        }
+        Matrix space = getStateSpace().stateSpace;
+        int n = space.getNumRows();
+        Matrix init = this.options.init_sol;
+        if (init != null && init.getNumElements() == n && n > 0) {
+            Matrix pi0 = new Matrix(1, n);
+            double total = 0;
+            for (int i = 0; i < n; i++) {
+                total += init.get(i);
+            }
+            for (int i = 0; i < n; i++) {
+                pi0.set(0, i, init.get(i) / total);
+            }
+            return pi0;
+        }
+        NetworkStruct sn = this.model.getStruct();
+        Map<jline.lang.nodes.StatefulNode, Matrix> widths = ((CTMCResult) this.result).nodeSpace;
+        List<Double> rows = new ArrayList<Double>();
+        for (jline.lang.nodes.StatefulNode node : this.model.getStatefulNodes()) {
+            Matrix st = sn.state == null ? null : sn.state.get(node);
+            if (st == null) {
+                continue;
+            }
+            int w = (widths != null && widths.get(node) != null) ? widths.get(node).getNumCols() : st.getNumCols();
+            for (int j = 0; j < w - st.getNumCols(); j++) {
+                rows.add(0.0);
+            }
+            for (int j = 0; j < st.getNumCols(); j++) {
+                rows.add(st.get(0, j));
+            }
+        }
+        Matrix pi0 = new Matrix(1, n);
+        if (rows.size() == space.getNumCols()) {
+            for (int i = 0; i < n; i++) {
+                boolean hit = true;
+                for (int j = 0; j < rows.size() && hit; j++) {
+                    double a = space.get(i, j);
+                    double b = rows.get(j);
+                    // a == b first, as numpy isclose: an open Source holds Infinity,
+                    // and Inf - Inf is NaN, which no tolerance accepts
+                    hit = a == b || Math.abs(a - b) <= 1e-8 + 1e-5 * Math.abs(b);
+                }
+                if (hit) {
+                    pi0.set(0, i, 1.0);
+                    return pi0;
+                }
+            }
+        }
+        StringBuilder s0 = new StringBuilder("[");
+        for (int j = 0; j < rows.size(); j++) {
+            s0.append(j == 0 ? "" : " ").append(rows.get(j));
+        }
+        s0.append(']');
+        throw new LineInputException(ErrorId.input("Model"), "the model's initial state " + s0
+                + " is not a row of the enumerated state space (" + n + " x " + space.getNumCols()
+                + "), so pi(0) cannot be placed; set options.init_sol to name the distribution explicitly");
+    }
+
+    /**
+     * Clears the cached solution. In Composition mode the next query solves
+     * the composition again; otherwise as {@link Solver#reset()}.
+     */
+    @Override
+    public void reset() {
+        if (isLALComposition()) {
+            this.lalResult = null;
+            this.lalSignature = null;
+            return;
+        }
+        super.reset();
+    }
+
     /**
      * @return true when the solver was built from a MarkovProcess or a MarkovChain
      */
@@ -207,6 +640,11 @@ public class SolverCTMC extends NetworkSolver {
      * @param caller name of the calling method, used in the error message
      */
     private void assertNotChainModel(String caller) {
+        if (isLALComposition()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Metric"), caller
+                    + " requires queueing-network station and class metrics; "
+                    + "a general LAL composition provides state and action tables instead.");
+        }
         if (isChainSolver()) {
             throw new RuntimeException(caller + " requires a Network model. This solver was built from a "
                     + (isDiscreteChain() ? "MarkovChain" : "MarkovProcess")
@@ -309,6 +747,7 @@ public class SolverCTMC extends NetworkSolver {
      * @return the stationary probability of that state
      */
     public double getProb(Matrix state) {
+        assertNetworkStateMapping("getProb");
         if (!isChainSolver()) {
             throw new RuntimeException("getProb(Matrix) requires a SolverCTMC built from a MarkovProcess or a MarkovChain.");
         }
@@ -437,6 +876,10 @@ public class SolverCTMC extends NetworkSolver {
 
     @Override
     public jline.solvers.NetworkAvgTable getAvgTable() {
+        if (isLALComposition()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Metric"), "getAvgTable requires queueing-network "
+                    + "station and class metrics; use getLALAvgTable() for the state table of a LAL composition.");
+        }
         assertNotChainModel("getAvgTable");
         return super.getAvgTable();
     }
@@ -555,6 +998,7 @@ public class SolverCTMC extends NetworkSolver {
                     "Fork", "Join", "Forker", "Joiner", "JoinPartial", "ForkFanoutVector",
                     "Router",
                     "Balking", "Reneging", "Retrial", "Breakdown",
+                    "RetrialNonPersistent", "OrbitalSearch",
                     "Cache", "CacheClassSwitcher", "CacheRetrieval",
                     "ReplacementStrategy_RR", "ReplacementStrategy_FIFO", "ReplacementStrategy_SFIFO",
                     "ReplacementStrategy_LRU", "ReplacementStrategy_HLRU",
@@ -563,11 +1007,14 @@ public class SolverCTMC extends NetworkSolver {
                     "LoadDependence", "ClassDependence", "JointDependence", "GlobalDependence",
                     "OpenSignal", "ClosedSignal", "SignalType_NEGATIVE", "SignalType_REPLY",
                     "SignalType_CATASTROPHE", "SignalBatchRemoval", "SignalRemovalPolicy",
-                    "SchedStrategy_POLLING", "SchedStrategy_PAS", "SchedStrategy_OI",
+                    "SchedStrategy_POLLING", "SchedStrategy_PAS", "SchedStrategy_OI", "SchedStrategy_RR",
+                    "PollingTable", "PollingOrder", "PollingTimer",
                     // the pools live in the explicit generator's state handlers
                     "HeteroServers",
                     // the level decomposition reads rates, servers and phases and no sn.cap/classcap
-                    "FiniteCapacity"});
+                    "FiniteCapacity",
+                    // the explicit generator's station blocks
+                    "SetupDelayOff", "ServerParallelism"});
         }
         return featSupported;
     }
@@ -597,6 +1044,40 @@ public class SolverCTMC extends NetworkSolver {
      */
     @Override
     public String supportsModelMethod(String method) {
+        if (isLALComposition()) {
+            String m = String.valueOf(method).toLowerCase();
+            if ("default".equals(m) || "exact".equals(m)) {
+                return "";
+            }
+            if ("mdd".equals(m)) {
+                jline.lang.lal.LalModel snapshot = this.lalComposition.getModel();
+                java.util.SortedSet<String> features = jline.lang.lal.LalCore.modelFeatures(snapshot);
+                if (!features.isEmpty()) {
+                    return "LAL MDD supports timed hand-declared agents only; the composition uses "
+                            + jline.lang.lal.LalCore.joinFeatures(features) + " actions.";
+                }
+                if (!snapshot.getMinSyncs().isEmpty()) {
+                    return "LAL MDD does not support minimum-rate synchronization.";
+                }
+                for (jline.lang.lal.AgentRecord a : snapshot.getAgents().values()) {
+                    double[] d = a.getInitialDistribution();
+                    if (d == null) {
+                        continue;
+                    }
+                    int nz = 0;
+                    for (double v : d) {
+                        if (v != 0) {
+                            nz++;
+                        }
+                    }
+                    if (nz != 1) {
+                        return "LAL MDD requires deterministic initial states.";
+                    }
+                }
+                return "";
+            }
+            return "LAL compositions support exact finite CTMC enumeration and restricted MDD aggregation.";
+        }
         boolean isMdd = "mdd".equals(method);
         if (this.model != null) {
             NetworkStruct snGate = this.model.getStruct(false);
@@ -610,7 +1091,8 @@ public class SolverCTMC extends NetworkSolver {
             // tag augmentation runs before the state space and the decision
             // diagram alike, so a model fjValidate refuses is refused
             // whichever name was asked for.
-            String fjReason = ModelAdapter.fjSupportsReason(snGate);
+            // the CTMC truncates an open chain's fork-join section at its cutoff
+            String fjReason = ModelAdapter.fjSupportsReason(snGate, fjTagPool(this.options));
             if (!fjReason.isEmpty()) {
                 return fjReason;
             }
@@ -641,7 +1123,15 @@ public class SolverCTMC extends NetworkSolver {
                 "Source", "Sink",
                 "ClassSwitch", "Delay", "DelayStation", "Queue", "Router",
                 "MAP", "APH", "MMPP2", "MMAP", "MPH", "PH", "Coxian", "Erlang", "Exp", "HyperExp", "ME",
-                "Det", "Gamma", "Weibull", "Lognormal", "Pareto", "Uniform",
+                // BMAP ARRIVALS: a Source emission of b jobs routed independently
+                // (Solver_ctmc_bmap). A BMAP SERVICE is a bulk server and is refused
+                // by name in CtmcStateSupports.
+                "BMAP",
+                // server setup and delay-off at an FCFS station (jline.lang.state.SetupDelayOff)
+                "SetupDelayOff",
+                // a job seizing several servers of an FCFS station (jline.lang.state.ServerParallelism)
+                "ServerParallelism",
+                "Det", "Gamma", "Weibull", "Lognormal", "Pareto", "Uniform", "LogLogistic", "MassAtOrigin",
                 "StatelessClassSwitcher", "InfiniteServer", "SharedServer", "Buffer", "Dispatcher",
                 // Finite capacity regions: CTMC represents them exactly (the
                 // blocked-job overflow buffer is part of the chain).
@@ -661,7 +1151,8 @@ public class SolverCTMC extends NetworkSolver {
                 "SchedStrategy_LCFSPIPRIO", "SchedStrategy_FCFSPIPRIO",
                 "SchedStrategy_PSPRIO", "SchedStrategy_DPSPRIO", "SchedStrategy_GPSPRIO",
                 "SchedStrategy_LPS",
-                "SchedStrategy_PAS", "SchedStrategy_OI", "SchedStrategy_POLLING",
+                "SchedStrategy_PAS", "SchedStrategy_OI", "SchedStrategy_POLLING", "SchedStrategy_RR",
+                "PollingTable", "PollingOrder", "PollingTimer",
                 "RoutingStrategy_RROBIN",
                 "RoutingStrategy_WRROBIN",
                 "RoutingStrategy_JSQ",
@@ -676,7 +1167,11 @@ public class SolverCTMC extends NetworkSolver {
                 "SignalBatchRemoval", "SignalRemovalPolicy",
                 "Place", "Transition", "Linkage", "Enabling", "Inhibiting", "Timing", "Firing", "Storage",
                 "Fork", "Join", "Forker", "Joiner",
+                // a quorum join: the first k siblings of a tag fire it, the stragglers
+                // are discarded on arrival (ModelAdapter.fjtag debt counters)
+                "JoinPartial",
                 "Balking", "Reneging", "Retrial", "Breakdown",
+                "RetrialNonPersistent", "OrbitalSearch",
                 "LoadDependence", "ClassDependence", "JointDependence", "GlobalDependence",
                 // c-server stations and binding buffers are both State constructs
                 // (State.fromMarginal / afterEventStation): served by the explicit
@@ -740,6 +1235,7 @@ public class SolverCTMC extends NetworkSolver {
      * @return Matrix containing CDF values
      */
     public Matrix getCdfRespT(Matrix R) {
+        assertNetworkModel("getCdfRespT");
         if (GlobalConstants.DummyMode) {
             return new Matrix(0, 0);
         }
@@ -1031,6 +1527,7 @@ public class SolverCTMC extends NetworkSolver {
      */
     @Override
     public Ret.DistributionResult getCdfRespT(AvgHandle R) {
+        assertNetworkModel("getCdfRespT");
         NetworkStruct sn = this.getStruct(this);
         getCdfRespT(new Matrix(sn.nstations, sn.nclasses));
         Ret.DistributionResult out =
@@ -1070,6 +1567,7 @@ public class SolverCTMC extends NetworkSolver {
      * because a cycle time is longer and its tail matters more.
      */
     public List<Matrix> getCdfSysRespT() {
+        assertNetworkModel("getCdfSysRespT");
         NetworkStruct sn = this.getStruct(this);
         List<Matrix> RD = new ArrayList<Matrix>();
         if (GlobalConstants.DummyMode) {
@@ -1678,7 +2176,24 @@ public class SolverCTMC extends NetworkSolver {
         if (!isForkJoinModel(sn)) {
             return null;
         }
-        return jline.lang.ModelAdapter.fjtag(this.model);
+        return jline.lang.ModelAdapter.fjtag(this.model, fjTagPool(this.options));
+    }
+
+    /**
+     * The tag pool an open chain through a Fork (or a quorum join) is truncated at:
+     * the largest finite cutoff, that many fork-join jobs in progress at once
+     * (ModelAdapter.fjtag); null when the cutoff is not finite.
+     */
+    static Integer fjTagPool(SolverOptions options) {
+        if (options == null || options.cutoff == null || options.cutoff.isEmpty()) {
+            return null;
+        }
+        double mx = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i < options.cutoff.getNumElements(); i++) {
+            double v = options.cutoff.get(i);
+            if (!Double.isInfinite(v) && !Double.isNaN(v)) mx = Math.max(mx, v);
+        }
+        return mx == Double.NEGATIVE_INFINITY ? null : Integer.valueOf((int) mx);
     }
 
     /**
@@ -1755,6 +2270,18 @@ public class SolverCTMC extends NetworkSolver {
     }
 
     public generatorResult getGenerator(SolverOptions options) {
+        if (isLALComposition()) {
+            return lalGenerator();
+        }
+        // A direct call is a top-level solve too: it arms options.timeout, so the
+        // state-space and generator checkpoints are bounded outside runAnalyzer.
+        try (jline.util.LineTimeout.Scope tmo = jline.util.LineTimeout.arm(options != null ? options.timeout
+                : (this.options != null ? this.options.timeout : Double.POSITIVE_INFINITY))) {
+            return getGeneratorUnderBudget(options);
+        }
+    }
+
+    private generatorResult getGeneratorUnderBudget(SolverOptions options) {
         if (options == null) {
             options = this.options;
         }
@@ -1772,7 +2299,7 @@ public class SolverCTMC extends NetworkSolver {
             this.fjBlockOwners = fjRet.fjmodel.getStatefulNodes();
         }
         if ((this.result) == null || ((CTMCResult) this.result).infGen == null) {
-            ResultCTMC solverCTMCResult = Solver_ctmc.solver_ctmc(sn, options);
+            ResultCTMC solverCTMCResult = Solver_ctmc.solver_ctmc(sn, options, this.lalCollect);
             if (solverCTMCResult.getQ() == null || solverCTMCResult.getQ().getNumRows() == 0) {
                 throw new RuntimeException("SolverCTMC generated an EMPTY infinitesimal generator for this "
                         + "model. A 0x0 generator is a solver limitation, not a valid chain: every caller that "
@@ -1781,7 +2308,11 @@ public class SolverCTMC extends NetworkSolver {
             ((CTMCResult) this.result).infGen = solverCTMCResult.getQ();
             ((CTMCResult) this.result).space = solverCTMCResult.getStateSpace();
             ((CTMCResult) this.result).spaceAggr = solverCTMCResult.getStateSpaceAggr();
-            ((CTMCResult) this.result).nodeSpace = sn.space;
+            // a snapshot of the enumerated per-node spaces: the map is the model's live
+            // sn.space, which the next model.getStruct() refresh overwrites in place with
+            // the declared initial states, too narrow for the pi(0) padding
+            ((CTMCResult) this.result).nodeSpace =
+                    new HashMap<jline.lang.nodes.StatefulNode, Matrix>(solverCTMCResult.getSn().space);
             ((CTMCResult) this.result).eventFilt = solverCTMCResult.getDfilt();
         }
         Matrix infGen = ((CTMCResult) this.result).infGen;
@@ -1915,6 +2446,11 @@ public class SolverCTMC extends NetworkSolver {
      * @param what name of the query, used in the error message
      */
     protected void assertPhaseTypeStates(String what) {
+        if (isLALComposition()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Metric"), what
+                    + " requires network-specific state mappings; "
+                    + "use getStateSpace and getProbSys for a LAL composition.");
+        }
         NetworkStruct sn = this.model.getStruct();
         if (sn.isph == null) {
             return;
@@ -1955,7 +2491,7 @@ public class SolverCTMC extends NetworkSolver {
         if (engine == null) {
             throw new LineExternalException(ErrorId.external("Sage"),
                     "No symbolic backend is available. Start one with "
-                            + "'docker run -d -p 8080:8080 " + SymEngines.DOCKER_IMAGE
+                            + "'docker run -d -p 29204:8080 " + SymEngines.DOCKER_IMAGE
                             + "', point " + SymEngines.URL_ENV + " at a running service, or "
                             + "set options.config.symbolic to its URL.");
         }
@@ -2068,6 +2604,7 @@ public class SolverCTMC extends NetworkSolver {
      */
     public sensitivityResult getSensitivity(SensitivityParameter param, Matrix reward,
                                             String method) {
+        assertNetworkModel("getSensitivity");
         if (param == null || param.setter == null) {
             throw new IllegalArgumentException(
                     "param must carry a value and a setter");
@@ -2188,6 +2725,7 @@ public class SolverCTMC extends NetworkSolver {
      */
     public SensitivityRankingTable getSensitivityRanking(List<SensitivityParameter> params,
                                                          Matrix reward, String method) {
+        assertNetworkModel("getSensitivityRanking");
         if (params == null) {
             throw new LineInputException(ErrorId.input("Argument"),
                     "params must be a list of sensitivity parameters");
@@ -2285,7 +2823,7 @@ public class SolverCTMC extends NetworkSolver {
         if (engine == null) {
             throw new LineExternalException(ErrorId.external("Sage"),
                     "No symbolic backend is available. Start one with "
-                            + "'docker run -d -p 8080:8080 " + SymEngines.DOCKER_IMAGE
+                            + "'docker run -d -p 29204:8080 " + SymEngines.DOCKER_IMAGE
                             + "', point " + SymEngines.URL_ENV + " at a running service, or "
                             + "set options.config.symbolic to its URL.");
         }
@@ -2503,6 +3041,7 @@ public class SolverCTMC extends NetworkSolver {
     }
 
     public ProbabilityResult getProb(StatefulNode node, Matrix state) {
+        assertNetworkStateMapping("getProb");
         if (node == null) {
             throw new IllegalArgumentException(
                     "getProb requires to pass a parameter the station of interest.");
@@ -2571,6 +3110,7 @@ public class SolverCTMC extends NetworkSolver {
     }
 
     public ProbabilityResult getProbAggr(StatefulNode node, Matrix state_a) {
+        assertNetworkStateMapping("getProbAggr");
         if (node == null) {
             throw new IllegalArgumentException(
                     "getProbAggr requires to pass a parameter the station of interest.");
@@ -2583,6 +3123,7 @@ public class SolverCTMC extends NetworkSolver {
     }
 
     public ProbabilityResult getProbAggr(jline.lang.nodes.Node node, Matrix state_a) {
+        assertNetworkStateMapping("getProbAggr");
         if (node == null) {
             throw new IllegalArgumentException(
                     "getProbAggr requires to pass a parameter the station of interest.");
@@ -2596,6 +3137,11 @@ public class SolverCTMC extends NetworkSolver {
 
     @Override
     public ProbabilityResult getProbSys() {
+        if (isLALComposition()) {
+            // the joint stationary law over getLALStateSpace, as MATLAB returns it
+            return new ProbabilityResult(rowVector(
+                    lalSolution("MDD aggregation does not return a joint stationary distribution.").pi));
+        }
         if (isChainSolver()) {
             // Chain mode: the stationary vector of the user-supplied chain.
             chainEnsureAnalyzed();
@@ -2636,6 +3182,7 @@ public class SolverCTMC extends NetworkSolver {
      *                 model's own state
      */
     public ProbabilityResult getProbSysAggr(Matrix sysState) {
+        assertNetworkStateMapping("getProbSysAggr");
         if (sysState != null) {
             setSystemState(sysState);
         }
@@ -2644,6 +3191,7 @@ public class SolverCTMC extends NetworkSolver {
 
     /** {@link #getProbSysAggr(Matrix)} for the joint (non-aggregated) getter. */
     public ProbabilityResult getProbSys(Matrix sysState) {
+        assertNetworkStateMapping("getProbSys");
         if (sysState != null) {
             setSystemState(sysState);
         }
@@ -2702,6 +3250,7 @@ public class SolverCTMC extends NetworkSolver {
      * <p>An accessor, not a MetricType: it adds no getAvgTable column.</p>
      */
     public Matrix getStartRate() {
+        assertNetworkModel("getStartRate");
         if (this.result == null || ((CTMCResult) this.result).startRate == null) {
             runAnalyzerChecked();
         }
@@ -2720,6 +3269,7 @@ public class SolverCTMC extends NetworkSolver {
      * property of how often it is displaced.
      */
     public Matrix getPreemptRate() {
+        assertNetworkModel("getPreemptRate");
         if (this.result == null || ((CTMCResult) this.result).preemptRate == null) {
             runAnalyzerChecked();
         }
@@ -2742,6 +3292,7 @@ public class SolverCTMC extends NetworkSolver {
      * as D1) and are kept here instead.</p>
      */
     public Matrix[][] getEventFiltration(EventType eventType) {
+        assertNetworkModel("getEventFiltration");
         if (eventType != EventType.START && eventType != EventType.PREEMPT) {
             throw new IllegalArgumentException("getEventFiltration serves the derived events only (START, PREEMPT); "
                     + eventType + " is a synchronization and its filtration is the one getGenerator returns.");
@@ -2781,6 +3332,18 @@ public class SolverCTMC extends NetworkSolver {
     }
 
     public StateSpace getStateSpace(SolverOptions options) {
+        if (isLALComposition()) {
+            return lalStateSpace();
+        }
+        // A direct call is a top-level solve too: it arms options.timeout, so the
+        // state-space and generator checkpoints are bounded outside runAnalyzer.
+        try (jline.util.LineTimeout.Scope tmo = jline.util.LineTimeout.arm(options != null ? options.timeout
+                : (this.options != null ? this.options.timeout : Double.POSITIVE_INFINITY))) {
+            return getStateSpaceUnderBudget(options);
+        }
+    }
+
+    private StateSpace getStateSpaceUnderBudget(SolverOptions options) {
         if (options == null) {
             options = this.options;
         }
@@ -2824,7 +3387,10 @@ public class SolverCTMC extends NetworkSolver {
                         + "augmentation does not).");
             }
             ((CTMCResult) this.result).space = stateSpaceGeneratorResult.SS;
-            ((CTMCResult) this.result).nodeSpace = stateSpaceGeneratorResult.ST.space;
+            // a snapshot, as in getGeneratorUnderBudget: a model.getStruct() refresh
+            // overwrites the live sn.space in place
+            ((CTMCResult) this.result).nodeSpace =
+                    new HashMap<jline.lang.nodes.StatefulNode, Matrix>(stateSpaceGeneratorResult.ST.space);
         }
         Matrix stateSpace = ((CTMCResult) this.result).space;
         // The stateful nodes the local blocks belong to: the augmented copy owns
@@ -2850,6 +3416,7 @@ public class SolverCTMC extends NetworkSolver {
     }
 
     public Matrix getStateSpaceAggr() {
+        assertNetworkStateMapping("getStateSpaceAggr");
         if (isChainSolver()) {
             // Chain mode: no phases, so the aggregate space is the state space.
             chainEnsureAnalyzed();
@@ -2872,12 +3439,21 @@ public class SolverCTMC extends NetworkSolver {
     }
 
     public NetworkStruct getStruct(SolverCTMC solverCTMC) {
+        assertNetworkModel("getStruct");
         //    return new NetworkStruct();
         return this.model.getStruct(true);
     }
 
 
     public ProbabilityResult getTranProb(StatefulNode node) {
+        // A direct call is a top-level solve too: it arms options.timeout, so the
+        // state-space and generator checkpoints are bounded outside runAnalyzer.
+        try (jline.util.LineTimeout.Scope tmo = armTimeout()) {
+            return getTranProbUnderBudget(node);
+        }
+    }
+
+    private ProbabilityResult getTranProbUnderBudget(StatefulNode node) {
         assertPhaseTypeStates("getTranProb");
         if (this.options.timespan == null || !Double.isFinite(this.options.timespan[1])) {
             throw new RuntimeException("getTranProb in SolverCTMC requires to specify a finite timespan T, e.g., SolverCTMC(model, options.timespan([0,T])).");
@@ -2925,6 +3501,14 @@ public class SolverCTMC extends NetworkSolver {
      *         counts at the station in each CTMC state (one row per column of pi_t)
      */
     public jline.solvers.TransientProbabilityResult getTranProbAggr(StatefulNode node) {
+        // A direct call is a top-level solve too: it arms options.timeout, so the
+        // state-space and generator checkpoints are bounded outside runAnalyzer.
+        try (jline.util.LineTimeout.Scope tmo = armTimeout()) {
+            return getTranProbAggrUnderBudget(node);
+        }
+    }
+
+    private jline.solvers.TransientProbabilityResult getTranProbAggrUnderBudget(StatefulNode node) {
         assertPhaseTypeStates("getTranProbAggr");
         if (this.options.timespan == null || !Double.isFinite(this.options.timespan[1])) {
             throw new LineInputException(ErrorId.input("Option"), "getTranProbAggr in SolverCTMC requires to specify a finite timespan T, e.g., SolverCTMC(model, options.timespan([0,T])).");
@@ -2974,6 +3558,14 @@ public class SolverCTMC extends NetworkSolver {
     }
 
     public ProbabilityResult getTranProbSys() {
+        // A direct call is a top-level solve too: it arms options.timeout, so the
+        // state-space and generator checkpoints are bounded outside runAnalyzer.
+        try (jline.util.LineTimeout.Scope tmo = armTimeout()) {
+            return getTranProbSysUnderBudget();
+        }
+    }
+
+    private ProbabilityResult getTranProbSysUnderBudget() {
         if (isChainSolver()) {
             // Chain mode: integrate (CTMC) or iterate (DTMC) from options.init_sol,
             // defaulting to the uniform distribution.
@@ -3025,6 +3617,14 @@ public class SolverCTMC extends NetworkSolver {
     }
 
     public ProbabilityResult getTranProbSysAggr() {
+        // A direct call is a top-level solve too: it arms options.timeout, so the
+        // state-space and generator checkpoints are bounded outside runAnalyzer.
+        try (jline.util.LineTimeout.Scope tmo = armTimeout()) {
+            return getTranProbSysAggrUnderBudget();
+        }
+    }
+
+    private ProbabilityResult getTranProbSysAggrUnderBudget() {
         assertPhaseTypeStates("getTranProbSysAggr");
         if (this.options.timespan == null || !Double.isFinite(this.options.timespan[1])) {
             throw new RuntimeException("getTranProbSysAggr in SolverCTMC requires to specify a finite timespan T, e.g., SolverCTMC(model, options.timespan([0,T])).");
@@ -3073,12 +3673,16 @@ public class SolverCTMC extends NetworkSolver {
     @Override
     public void runAnalyzer()
             throws IllegalAccessException, ParserConfigurationException, IOException {
+        if (isLALComposition()) {
+            lalRunAnalyzer();
+            return;
+        }
         // see _kb/06-solver-catalog.md for rationale
-        jline.util.LineTimeout.set(this.getOptions().timeout);
-        try {
+        // One frame on the per-thread deadline stack: a nested inner solve
+        // (chain aggregation, FES) draws on this budget instead of re-arming it.
+        try (jline.util.LineTimeout.Scope tmo = armTimeout()) {
             runAnalyzerBody();
-        } finally {
-            jline.util.LineTimeout.clear();
+            flagTimeout(tmo);
         }
     }
 
@@ -3209,8 +3813,17 @@ public class SolverCTMC extends NetworkSolver {
             }
             stationSubset.add(this.model.getStations().get(i));
         }
+        // options.config.fes_solver: 'mva' (default) takes the FES rates from the
+        // product-form recursion; 'ctmc', 'ssa', 'jmt' or 'ldes' solve the
+        // collapsed subsystem as built, once per population state, for a
+        // subsystem that is not product-form. Mirrors ctmcFesAggregation.m.
+        Object fesSolverCfg = options.config.get("fes_solver");
+        String fesSolver = (fesSolverCfg == null || fesSolverCfg.toString().isEmpty())
+                ? "mva" : fesSolverCfg.toString();
+        jline.api.fes.FESOptions fesopts = new jline.api.fes.FESOptions(fesSolver, null, false,
+                new Object[]{"verbose", false, "seed", options.seed}, null);
         jline.api.fes.FESResult fes =
-                jline.api.fes.FESAggregator.aggregateFES(this.model, stationSubset);
+                jline.api.fes.FESAggregator.aggregateFES(this.model, stationSubset, fesopts);
         jline.api.fes.FESDeaggInfo info = fes.getDeaggInfo();
 
         SolverOptions sub = options.copy();
@@ -3239,8 +3852,19 @@ public class SolverCTMC extends NetworkSolver {
             Pn[jline.api.pfqn.ld.Ljd.ljd_linearize(nvec, cutoffs)] += pi.get(r);
         }
 
-        jline.api.fes.FESAggregator.ConditionalMetrics cm =
-                jline.api.fes.FESAggregator.computeConditionalMetrics(info.isolatedModel, cutoffs);
+        // the conditional per-population metrics: from the subsystem solve when
+        // the rates came from one, else by MVA on the isolated demands
+        java.util.List<Matrix> condQ;
+        java.util.List<Matrix> condU;
+        if (info.isolatedQtable != null && !info.isolatedQtable.isEmpty()) {
+            condQ = info.isolatedQtable;
+            condU = info.isolatedUtable;
+        } else {
+            jline.api.fes.FESAggregator.ConditionalMetrics cm =
+                    jline.api.fes.FESAggregator.computeConditionalMetrics(info.isolatedModel, cutoffs);
+            condQ = cm.QN;
+            condU = cm.UN;
+        }
 
         Matrix QN = new Matrix(M, K);
         Matrix UN = new Matrix(M, K);
@@ -3258,8 +3882,8 @@ public class SolverCTMC extends NetworkSolver {
         double[][] Usub = new double[Msub][K];
         for (int idx = 0; idx < tableSize; idx++) {
             if (Pn[idx] <= 0) continue;
-            Matrix q = cm.QN.get(idx);
-            Matrix u = cm.UN.get(idx);
+            Matrix q = condQ.get(idx);
+            Matrix u = condU.get(idx);
             for (int a = 0; a < Msub && a < q.getNumRows(); a++)
                 for (int k = 0; k < K && k < q.getNumCols(); k++) {
                     Qsub[a][k] += Pn[idx] * q.get(a, k);
@@ -3421,7 +4045,8 @@ public class SolverCTMC extends NetworkSolver {
                 line_warning(mfilename(new Object(){}), "The qrf method does not support fork-join models, switching to the default method.");
                 options.method = "default";
             }
-            fjctx = jline.solvers.tr.FJTagTransform.expand(this.model, sn, options.verbose, "CTMC");
+            fjctx = jline.solvers.tr.FJTagTransform.expand(this.model, sn, options.verbose, "CTMC",
+                    fjTagPool(options));
             sn = fjctx.fjsn;
         }
 
@@ -4070,8 +4695,8 @@ public class SolverCTMC extends NetworkSolver {
                 Event e = eventList.get(i);
                 event.set(i, 0, e.getT());
                 event.set(i, 1, e.getNode());
-                event.set(i, 2, e.getEvent() == null ? -1
-                        : jline.io.Ret.SampleResult.codeOf(e.getEvent()));
+                // no null branch: -1 is the wire code of INIT, so a sentinel would read back as one
+                event.set(i, 2, jline.io.Ret.SampleResult.codeOf(e.getEvent()));
                 event.set(i, 3, e.getJobClass());
             }
 
@@ -4092,20 +4717,12 @@ public class SolverCTMC extends NetworkSolver {
         }
     }
 
-    private TransientResult solver_ctmc_transient_analyzer(NetworkStruct sn, SolverOptions options) {
-        long startTime = System.nanoTime();
-
-        // Get the infinitesimal generator and state space
-        ResultCTMC solverCTMCResult = Solver_ctmc.solver_ctmc(sn, options);
-        if (solverCTMCResult.getSn() != null && solverCTMCResult.getSn().ctmcpool != null) {
-            sn = solverCTMCResult.getSn(); // server pools: the state layout of the rewritten struct
-        }
-        Matrix infGen = solverCTMCResult.getQ();
-        Matrix stateSpace = solverCTMCResult.getStateSpace();
-        Matrix stateSpaceAggr = solverCTMCResult.getStateSpaceAggr();
-        MatrixCell eventFiltration = solverCTMCResult.getDfilt();
-        double[][][] depRates = solverCTMCResult.getDepRates(); // Get depRates from solver_ctmc (MATLAB line 17)
-
+    /**
+     * Initial distribution of the transient analysis: the point mass on the model's initial
+     * state, or the first-entry distribution carried by solver_ctmc when that state is
+     * vanishing. Shared by solver_ctmc_transient_analyzer and getAccReward.
+     */
+    private Matrix ctmcTransientPi0(NetworkStruct sn, ResultCTMC solverCTMCResult, Matrix infGen, Matrix stateSpace) {
         // Build initial state vector (MATLAB lines 26-32)
         // MATLAB: state = []; for ist=1:sn.nnodes if sn.isstateful(ist) ...
         List<Double> stateList = new ArrayList<Double>();
@@ -4157,6 +4774,24 @@ public class SolverCTMC extends NetworkSolver {
             }
             pi0.set(0, state0, 1.0);
         }
+        return pi0;
+    }
+
+    private TransientResult solver_ctmc_transient_analyzer(NetworkStruct sn, SolverOptions options) {
+        long startTime = System.nanoTime();
+
+        // Get the infinitesimal generator and state space
+        ResultCTMC solverCTMCResult = Solver_ctmc.solver_ctmc(sn, options);
+        if (solverCTMCResult.getSn() != null && solverCTMCResult.getSn().ctmcpool != null) {
+            sn = solverCTMCResult.getSn(); // server pools: the state layout of the rewritten struct
+        }
+        Matrix infGen = solverCTMCResult.getQ();
+        Matrix stateSpace = solverCTMCResult.getStateSpace();
+        Matrix stateSpaceAggr = solverCTMCResult.getStateSpaceAggr();
+        MatrixCell eventFiltration = solverCTMCResult.getDfilt();
+        double[][][] depRates = solverCTMCResult.getDepRates(); // Get depRates from solver_ctmc (MATLAB line 17)
+
+        Matrix pi0 = ctmcTransientPi0(sn, solverCTMCResult, infGen, stateSpace);
 
         // Perform transient analysis
         Matrix t;
@@ -4185,10 +4820,11 @@ public class SolverCTMC extends NetworkSolver {
                         + options.config.transient_method + "'; use 'ode' or 'fau'.");
             }
             try {
-                // MATLAB line 50: [pit,t] = ctmc_transient(InfGen,pi0,options.timespan(1),options.timespan(2),options.stiff);
-                // Note: Java ctmc_transient API doesn't have stiff parameter, use direct call
+                // MATLAB: [pit,t] = ctmc_transient(InfGen,pi0,options.timespan(1),options.timespan(2),options.stiff,[],options.timestep);
+                // stiff false is the reference's ode23, reproduced step for step;
+                // stiff true integrates with LSODA where MATLAB uses ode15s.
                 Pair<double[], java.util.List<double[]>> transientResult =
-                        ctmc_transient(infGen, pi0, options.timespan[0], options.timespan[1], options.timestep);
+                        ctmc_transient(infGen, pi0, options.timespan[0], options.timespan[1], options.timestep, options.stiff);
 
                 double[] timeArray = transientResult.getLeft();
                 java.util.List<double[]> probArray = transientResult.getRight();
@@ -5263,6 +5899,7 @@ public class SolverCTMC extends NetworkSolver {
     }
 
     public jline.io.Ret.SampleResult sampleSysAggr(int numEvents) {
+        assertNetworkStateMapping("sampleSysAggr");
         // Collapse each stateful node's block as sampleSysAggr.m does; the JAR keeps the
         // joint matrix shape rather than MATLAB's per-node cells, see _kb/07-cross-language-parity.md
         jline.io.Ret.SampleResult result = sampleSys(numEvents);
@@ -5394,6 +6031,7 @@ public class SolverCTMC extends NetworkSolver {
      * @throws IllegalStateException if no rewards are defined on the model
      */
     public RewardResult getRewardResult() {
+        assertNetworkModel("getRewardResult");
         if (this.rewardResult == null) {
             NetworkStruct sn = this.model.getStruct(true);
             if (sn.reward == null || sn.reward.isEmpty()) {
@@ -5436,6 +6074,12 @@ public class SolverCTMC extends NetworkSolver {
      * @return Map from reward name to expected reward value
      */
     public Map<String, Double> getAvgReward() {
+        if (isLALComposition()) {
+            // rewards declared with Composition.setReward, evaluated on the
+            // stationary law of the composition
+            LalSolution sol = lalSolution("LAL MDD does not evaluate rewards.");
+            return new java.util.LinkedHashMap<String, Double>(sol.rewards);
+        }
         return getRewardResult().getSteadyState();
     }
 
@@ -5477,6 +6121,7 @@ public class SolverCTMC extends NetworkSolver {
      * @return RewardResult containing value functions, time vector, names, and steady-state rewards
      */
     public RewardResult runRewardAnalyzer() {
+        assertNetworkModel("runRewardAnalyzer");
         NetworkStruct sn = this.model.getStruct(true);
         if (sn.reward == null || sn.reward.isEmpty()) {
             throw new IllegalStateException(
@@ -5537,6 +6182,7 @@ public class SolverCTMC extends NetworkSolver {
      *         The time points are returned by {@link #getTranRewardTime()} after this call.
      */
     public Map<String, double[]> getTranReward(String rewardName) {
+        assertNetworkModel("getTranReward");
         if (this.options.timespan == null || !Double.isFinite(this.options.timespan[1])) {
             throw new RuntimeException(
                 "getTranReward requires a finite timespan. Use SolverCTMC(model, options.timespan([0,T])).");
@@ -5625,6 +6271,132 @@ public class SolverCTMC extends NetworkSolver {
      */
     public Map<String, double[]> getTranReward() {
         return getTranReward(null);
+    }
+
+    /**
+     * Get the expected accumulated reward E[\int_{t0}^{t} r(X(s)) ds] over time.
+     *
+     * With timespan [t0, t1], X starts at t0 from the model's initial state, as in
+     * {@link #getTranReward(String)}, and the accumulated reward at t is L(t-t0)*r with
+     * L(h) = \int_0^h pi0*exp(Q*s) ds computed by uniformisation with horizon splitting
+     * ({@link jline.api.mc.Ctmc_accumulated}; Haverkort 1998, sec. 15.2.4). The time
+     * average, accumulated/(t-t0), is returned by {@link #getAccRewardAvg()}; for the
+     * indicator of the up states it is the interval availability, and at t = t0 it is its
+     * limit E[r(X(t0))].
+     *
+     * Time points: t0 + k*timestep while not above t1 when options.timestep > 0, otherwise
+     * 51 equally spaced points; t1 is always the last point. They are returned by
+     * {@link #getAccRewardTime()} after this call. Mirrors MATLAB getAccReward.
+     *
+     * @param rewardName Optional reward name to filter. If null, returns all rewards.
+     * @return Map from reward name to the accumulated reward at each time point
+     */
+    public Map<String, double[]> getAccReward(String rewardName) {
+        assertNetworkModel("getAccReward");
+        if (this.options.timespan == null || !Double.isFinite(this.options.timespan[0])
+                || !Double.isFinite(this.options.timespan[1])) {
+            throw new RuntimeException(
+                "getAccReward requires a finite timespan. Use SolverCTMC(model, options.timespan([0,T])).");
+        }
+        NetworkStruct sn = this.model.getStruct(true);
+        if (sn.reward == null || sn.reward.isEmpty()) {
+            throw new IllegalStateException(
+                "No rewards defined. Use model.setReward(name, rewardFn) before calling getAccReward.");
+        }
+        if (rewardName != null && !sn.reward.containsKey(rewardName)) {
+            throw new IllegalArgumentException("Reward \"" + rewardName + "\" not found. Available rewards: "
+                    + String.join(", ", sn.reward.keySet()));
+        }
+        ResultCTMC ctmc = Solver_ctmc.solver_ctmc(sn, this.options);
+        if (ctmc.getSn() != null && ctmc.getSn().ctmcpool != null) {
+            sn = ctmc.getSn();
+        }
+        Matrix infGen = ctmc.getQ();
+        Matrix stateSpaceAggr = ctmc.getStateSpaceAggr();
+        Matrix pi0 = ctmcTransientPi0(sn, ctmc, infGen, ctmc.getStateSpace());
+        int nstates = infGen.getNumRows();
+
+        double t0 = this.options.timespan[0];
+        double t1 = this.options.timespan[1];
+        List<Double> grid = new ArrayList<Double>();
+        if (this.options.timestep != null && this.options.timestep > 0) {
+            double ts = this.options.timestep;
+            long K = (long) Math.floor((t1 - t0) / ts + 1e-9);
+            for (long k = 0; k <= K; k++) {
+                double tk = t0 + ts * k;
+                if (tk <= t1) grid.add(tk);
+            }
+            if (grid.isEmpty() || grid.get(grid.size() - 1) < t1) grid.add(t1);
+        } else {
+            for (int k = 0; k < 51; k++) {
+                grid.add(k == 50 ? t1 : t0 + (t1 - t0) * k / 50.0);
+            }
+        }
+        int nt = grid.size();
+        double[] h = new double[nt];
+        this.accRewardTime = new double[nt];
+        for (int k = 0; k < nt; k++) {
+            this.accRewardTime[k] = grid.get(k);
+            h[k] = grid.get(k) - t0;
+        }
+        Matrix L = jline.api.mc.Ctmc_accumulated.ctmc_accumulated(pi0, infGen, h).L;
+
+        Map<String, double[]> result = new HashMap<String, double[]>();
+        this.accRewardAvg = new HashMap<String, double[]>();
+        for (Map.Entry<String, jline.lang.reward.RewardFunction> entry : sn.reward.entrySet()) {
+            String name = entry.getKey();
+            if (rewardName != null && !rewardName.equals(name)) {
+                continue;
+            }
+            double[] rv = new double[nstates];
+            for (int s = 0; s < nstates; s++) {
+                rv[s] = entry.getValue().compute(stateSpaceAggr.getRow(s), sn);
+            }
+            double r0 = 0.0;
+            for (int s = 0; s < nstates; s++) r0 += pi0.get(0, s) * rv[s];
+            double[] acc = new double[nt];
+            double[] avg = new double[nt];
+            for (int k = 0; k < nt; k++) {
+                double sum = 0.0;
+                for (int s = 0; s < nstates; s++) sum += L.get(k, s) * rv[s];
+                acc[k] = sum;
+                avg[k] = h[k] > 0 ? sum / h[k] : r0;
+            }
+            result.put(name, acc);
+            this.accRewardAvg.put(name, avg);
+        }
+        return result;
+    }
+
+    /**
+     * Expected accumulated reward for all rewards.
+     *
+     * @return Map from reward name to accumulated reward time series
+     */
+    public Map<String, double[]> getAccReward() {
+        return getAccReward(null);
+    }
+
+    // time points and time averages of the last getAccReward call
+    private double[] accRewardTime;
+    private Map<String, double[]> accRewardAvg;
+
+    /**
+     * Time points of the series returned by the last {@link #getAccReward(String)} call.
+     *
+     * @return the time points, or null before getAccReward has been called
+     */
+    public double[] getAccRewardTime() {
+        return accRewardTime;
+    }
+
+    /**
+     * Time averages accumulated/(t-t0) of the last {@link #getAccReward(String)} call.
+     *
+     * @return Map from reward name to time-averaged reward, or null before getAccReward
+     */
+    public Map<String, double[]> getAccRewardAvg() {
+        return accRewardAvg;
     }
 
 

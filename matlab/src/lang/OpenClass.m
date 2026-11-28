@@ -68,9 +68,6 @@ classdef OpenClass < JobClass
                 if isempty(model.getSource)
                     line_error(mfilename,'The model requires a Source prior to instantiating open classes.');
                 end
-                if isempty(model.getSink)
-                    line_error(mfilename,'The model requires a Sink prior to instantiating open classes.');
-                end
                 if nargin >= 3 && isa(prio,'Source')
                     % user error, source passed as ref station
                     prio = 0;

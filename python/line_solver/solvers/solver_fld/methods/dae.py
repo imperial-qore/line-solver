@@ -93,6 +93,7 @@ from ..ode.rodas import rodas
 from .minnormal import (FluidNonHyperbolicError, MinNormalSolver,
                         fluid_lyapunov)
 from line_solver.constants import GlobalConstants
+from line_solver import _timeutil
 from ..utils.metrics import fluid_visited_pairs
 from line_solver.api.io.errors import LineNumericalError
 
@@ -985,7 +986,8 @@ class DaeSolver(MinNormalSolver):
                     continue
                 iters += nit
                 clamped = use_clamp
-                if converged:
+                # a spent options.timeout ends the pass: no clamped retry on its clock
+                if converged or _timeutil.tripped():
                     break
             if nohyp is not None:
                 # THE UNCONSTRAINED FIXED POINT NEED NOT EXIST. An overloaded open
@@ -1062,6 +1064,8 @@ class DaeSolver(MinNormalSolver):
                 if not released:
                     break
             if violated.size == 0 and not released:
+                break
+            if _timeutil.tripped():  # options.timeout spent: keep this pass, try no further set
                 break
             nxt = sorted((set(active.tolist()) | set(violated.tolist())) - set(released))
             active = np.asarray(nxt, dtype=int)
@@ -1495,6 +1499,11 @@ class DaeSolver(MinNormalSolver):
         converged = resnorm < tol
         it = 0
         while not converged and it < maxit:
+            # Wall-clock checkpoint (options.timeout): never before the first
+            # step, so the caller always gets a point; on exceed the last iterate
+            # is reported as non-converged, as the no-descent exit below does.
+            if it > 0 and _timeutil.exceeded():
+                break
             it += 1
             J = self._fdjac(ctx, u, G)
             try:
@@ -2221,6 +2230,13 @@ class DaeSolver(MinNormalSolver):
                     UN[i, k] = QN[i, k]
                 else:
                     UN[i, k] = float(np.sum(gfac[blk])) / Seff[i]
+                    # solver_fluid_analyzer.m then bounds it by QN/Seff
+                    # (UN = min([1, QN/Seff, share])). Without load dependence
+                    # the bound never binds (U <= Q/c); with it Seff exceeds c
+                    # and it does: an open PS station with alpha up to 2.4
+                    # reported 0.125 where the reference reports QN/Seff = 0.0989.
+                    if terms.sched[i] != SchedStrategy.EXT and Seff[i] > 0:
+                        UN[i, k] = min(1.0, UN[i, k], QN[i, k] / Seff[i])
                 # Summed over ORIGINAL events through Emap, as minnormal does: the
                 # events are classified before ode_eliminate_immediate and the rates
                 # are of the reduced set, so a plain mask over r mismatched in length

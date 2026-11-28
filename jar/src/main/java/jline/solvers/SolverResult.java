@@ -149,6 +149,15 @@ public class SolverResult {
     public Matrix DropRateJoin;
 
     /**
+     * Station-class cells [stations x classes] a solver left NaN ON PURPOSE: an
+     * unconverged estimate (SolverJMT's recurrence test on a recurrent closed class),
+     * not a disabled metric. NetworkSolver.getAvg zeroes every other NaN as a disabled
+     * handle and restores these. 1 = unmeasured; null when nothing was flagged.
+     * Mirrors MATLAB result.Avg.Unmeasured and Python's `unmeasured` mask.
+     */
+    public Matrix Unmeasured;
+
+    /**
      * Fork-join section metrics (FJQLen, FJRespT, FJTput) of every Fork/Join pair,
      * or null when the model has no pair or the solver does not compute them. See
      * {@link FJResult} and {@link NetworkSolver#getAvgFJ()}.
@@ -255,6 +264,7 @@ public class SolverResult {
         clone.MemOccNfcr = this.MemOccNfcr == null ? null : this.MemOccNfcr.copy();
         clone.DropRateNfcr = this.DropRateNfcr == null ? null : this.DropRateNfcr.copy();
         clone.DropRateJoin = this.DropRateJoin == null ? null : this.DropRateJoin.copy();
+        clone.Unmeasured = this.Unmeasured == null ? null : this.Unmeasured.copy();
         clone.fj = this.fj == null ? null : this.fj.deepCopy();
 
         if (this.QNt == null && this.UNt == null && this.TNt == null) {
@@ -318,6 +328,7 @@ public class SolverResult {
         this.WeightNfcr = null;
         this.MemOccNfcr = null;
         this.DropRateJoin = null;
+        this.Unmeasured = null;
         this.fj = null;
 
         this.QNt = null;

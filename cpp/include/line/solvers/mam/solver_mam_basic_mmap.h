@@ -94,6 +94,7 @@
 #include "line/solvers/mam/solver_mam_bmap.h"  // mam_detect_mmck
 #include "line/solvers/mam/solver_mam_traffic.h"
 #include "line/util/error.h"
+#include "line/util/line_timeout.h"
 #include "line/util/matrix.h"
 
 namespace line {
@@ -747,6 +748,9 @@ mva::MvaSolution<T> solver_mam_basic_mmap_closed(const qn::NetworkStruct<T>& L,
         for (std::size_t r = 0; r < K; ++r)
             gap = std::max(gap, std::fabs(num_traits<T>::to_double(T(QN_chain[r] - QNc[r]))));
         if (!(gap > bisect_tol) || it_out >= opt.iter_max) break;
+        // Wall-clock budget (options.timeout): the last completed pass is the
+        // interim solution, as the reference's `if it>0 && lineTimeoutExceeded`.
+        if (it_out > 0 && util::timeout_exceeded()) break;
         ++it_out;
         if (it_out > 1) {
             bool bracket_collapsed = true;

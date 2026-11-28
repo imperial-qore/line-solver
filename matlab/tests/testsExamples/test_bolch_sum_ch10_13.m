@@ -34,4 +34,5 @@ try
     end
 catch me
     fprintf('Assertion failed in %s.\n%s\n', exampleName, me.message);
+    rethrow(me)
 end

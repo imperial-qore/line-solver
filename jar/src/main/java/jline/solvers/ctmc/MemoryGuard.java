@@ -409,7 +409,74 @@ public final class MemoryGuard {
             }
         }
         logNstates += cacheContentLogSize(sn, K);
+        // TRUNCATED FORK-JOIN. An open chain through a Fork, or a quorum join, is
+        // solved over T = cutoff sibling tags (ModelAdapter.fjtag), and every tag can
+        // sit at every station of its branch: the reachable space carries the set
+        // (sharing station) or the sequence (ordered station) of tags held there,
+        // which the placement count above never sees.
+        logNstates += fjTagLogSize(sn, cutoffScalar);
         return logNstates;
+    }
+
+    /** Log of the tag configurations of the truncated fork-join sections of {@code sn} (Python _fj_tag_log_size). */
+    static double fjTagLogSize(NetworkStruct sn, double cutoff) {
+        if (sn.fj == null || sn.fj.isEmpty() || sn.rtnodes == null || sn.rtnodes.isEmpty()
+                || Double.isInfinite(cutoff)) {
+            return 0.0;
+        }
+        int K = sn.nclasses;
+        int I = sn.nnodes;
+        double total = 0.0;
+        for (int f = 0; f < Math.min(I, sn.fj.getNumRows()); f++) {
+            int j = -1;
+            for (int c = 0; c < sn.fj.getNumCols(); c++) {
+                if (sn.fj.get(f, c) != 0) {
+                    j = c;
+                    break;
+                }
+            }
+            if (j < 0) continue;
+            for (int r = 0; r < K; r++) {
+                java.util.List<Integer> heads = new java.util.ArrayList<Integer>();
+                for (int n = 0; n < I; n++) {
+                    if (sn.rtnodes.get(f * K + r, n * K + r) > 0) heads.add(n);
+                }
+                if (heads.size() < 2) continue;
+                boolean quorum = jline.api.sn.SnJoinQuorum.snJoinQuorum(sn, sn.nodes.get(j), sn.jobclasses.get(r),
+                        heads.size()) < heads.size();
+                double nr = sn.njobs.get(r);
+                boolean open = Double.isInfinite(nr);
+                if (!open && !quorum) continue;
+                int T = (int) Math.max(cutoff, open ? 0 : nr);
+                java.util.Set<Integer> seen = new java.util.HashSet<Integer>();
+                java.util.Deque<Integer> frontier = new java.util.ArrayDeque<Integer>(heads);
+                while (!frontier.isEmpty()) {
+                    int n = frontier.pop();
+                    if (seen.contains(n) || n == j) continue;
+                    seen.add(n);
+                    for (int m = 0; m < I; m++) {
+                        if (sn.rtnodes.get(n * K + r, m * K + r) > 0) frontier.push(m);
+                    }
+                }
+                for (int n : seen) {
+                    if (sn.isstation.get(n, 0) != 1.0) continue;
+                    SchedStrategy sched = sn.sched.get(sn.stations.get((int) sn.nodeToStation.get(n)));
+                    if (isShareScheduling(sched)) {
+                        total += T * Math.log(2.0);
+                    } else {
+                        // sequences of distinct tags: sum_k T!/(T-k)!
+                        double acc = 0.0;
+                        double term = 1.0;
+                        for (int k = 0; k <= T; k++) {
+                            if (k > 0) term *= (T - k + 1);
+                            acc += term;
+                        }
+                        total += Math.log(acc);
+                    }
+                }
+            }
+        }
+        return total;
     }
 
     /** Model-level context of {@link #placementBlock}: the struct, admission flags, ordered-station count and population units. */
@@ -1059,7 +1126,8 @@ public final class MemoryGuard {
         return sched == SchedStrategy.FCFSPR || sched == SchedStrategy.FCFSPI
                 || sched == SchedStrategy.LCFSPR || sched == SchedStrategy.LCFSPI
                 || sched == SchedStrategy.FCFSPRPRIO || sched == SchedStrategy.FCFSPIPRIO
-                || sched == SchedStrategy.LCFSPRPRIO || sched == SchedStrategy.LCFSPIPRIO;
+                || sched == SchedStrategy.LCFSPRPRIO || sched == SchedStrategy.LCFSPIPRIO
+                || sched == SchedStrategy.RR;
     }
 
     /** FCFSPRIO and LCFSPRIO keep the buffer priority-canonical (FromMarginal.priorityCanonicalBuffers). */

@@ -977,10 +977,17 @@ public class MixedExamplesTest {
         // Expected values from MATLAB output (MAM solver)
         // Order: Queue1(ClosedClass, OpenClass), Queue2(ClosedClass, OpenClass), Queue3(ClosedClass, OpenClass), 
         //        Queue4(ClosedClass), Source(OpenClass)
-        double[] expectedQLen = {99.246945730511896, 300.00000000003303, 0.34950000000000009, 0.48391317564527525, 0.23300000000000004, 0.29169175273117137, 0.17475000000000004, 0.0};
+        // OpenClass at Queue1 (index 1 of QLen/RespT/ResidT) is pinned to the EXACT
+        // mixed product-form oracle (2026-11-14, F1 item 8): exact MVA on the closed
+        // chain with demands D/(1-U_open), then Q_open = U/(1-U_open)*(1+Q_closed),
+        // gives Q 42.683733271607, R 142.279110905356; the analyzer reproduces it to
+        // 3.2e-5. The old pin (Q 300, R 1000) was D/(1-Ulim), the closed chains'
+        // backoff to 1-CoarseTol leaking into the open class. The other entries are
+        // still the analyzer's own output, not an oracle.
+        double[] expectedQLen = {99.246945730511896, 42.683733271607, 0.34950000000000009, 0.48391317564527525, 0.23300000000000004, 0.29169175273117137, 0.17475000000000004, 0.0};
         double[] expectedUtil = {0.69900000000000018, 0.3, 0.34950000000000009, 0.21213203435596423, 0.23300000000000004, 0.17320508075688776, 0.17475000000000004, 0.0};
-        double[] expectedRespT = {141.98418559443758, 1000.0000000001102, 0.5, 1.6130439188175842, 0.33333333333333331, 0.97230584243723794, 0.25, 0.0};
-        double[] expectedResidT = {141.98418559443758, 1000.0000000001102, 0.5, 1.6130439188175842, 0.33333333333333331, 0.97230584243723794, 0.25, 0.0};
+        double[] expectedRespT = {141.98418559443758, 142.279110905356, 0.5, 1.6130439188175842, 0.33333333333333331, 0.97230584243723794, 0.25, 0.0};
+        double[] expectedResidT = {141.98418559443758, 142.279110905356, 0.5, 1.6130439188175842, 0.33333333333333331, 0.97230584243723794, 0.25, 0.0};
         double[] expectedArvR = {0.69900000000000018, 0.3, 0.69900000000000018, 0.3, 0.69900000000000018, 0.3, 0.69900000000000018, 0.0};
         double[] expectedTput = {0.69900000000000018, 0.3, 0.69900000000000018, 0.3, 0.69900000000000018, 0.3, 0.69900000000000018, 0.3};
         

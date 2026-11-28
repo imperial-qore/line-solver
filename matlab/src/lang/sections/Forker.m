@@ -41,7 +41,10 @@ classdef Forker < OutputSection
             % INITDISPATCHERJOBCLASSES(CUSTOMERCLASSES)
             
             for i = 1 : length(customerClasses)
-                self.outputStrategy{i} = {customerClasses{i}.name, RoutingStrategy.RAND};
+                % the TEXT name, as every other output section stores it:
+                % link() parses it with RoutingStrategy.fromText, and the bare
+                % enum failed there for any class the Fork does not route
+                self.outputStrategy{i} = {customerClasses{i}.name, RoutingStrategy.toText(RoutingStrategy.RAND)};
             end
         end
     end

@@ -1,0 +1,9 @@
+# python/examples/gettingstarted/tut08_respt_cdf.py (model only)
+network Model
+node Delay delay
+node Queue1 queue PS
+class Class1 closed 5 Delay
+service Delay Class1 exp 1
+service Queue1 Class1 exp 0.5
+route Class1 Class1 Delay Queue1 1
+route Class1 Class1 Queue1 Delay 1

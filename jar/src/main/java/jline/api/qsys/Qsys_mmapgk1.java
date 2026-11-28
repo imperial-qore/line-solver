@@ -215,7 +215,7 @@ public final class Qsys_mmapgk1 {
     }
 
     /** Left null vector of G normalized to sum one. */
-    private static Matrix statLeftNull(Matrix G) {
+    static Matrix statLeftNull(Matrix G) {
         final int n = G.getNumRows();
         final Matrix A = G.copy();
         for (int i = 0; i < n; i++) A.set(i, n - 1, 1.0);
@@ -225,7 +225,7 @@ public final class Qsys_mmapgk1 {
     }
 
     /** Mean of a service law in any of the three input forms (qsys_mmapgk1_mean). */
-    private static double meanOf(Object law) {
+    static double meanOf(Object law) {
         if (law instanceof LstLaw) {
             return ((LstLaw) law).moments[0];
         }
@@ -245,7 +245,7 @@ public final class Qsys_mmapgk1 {
      * and only a defective U (rcond(V) &lt;= 1e-12) or an evalLST that refuses the
      * complex argument falls through to the Riemann-Stieltjes sum.
      */
-    private static Matrix matrixLst(Object law, Matrix U, int quadNodes) {
+    static Matrix matrixLst(Object law, Matrix U, int quadNodes) {
         final int n = U.getNumRows();
         if (law instanceof LstLaw) {
             return eigRoute(law, U, false);
@@ -590,6 +590,38 @@ public final class Qsys_mmapgk1 {
         }
         F = u * F;
         return Math.min(Math.max(F, 0.0), 1.0);
+    }
+
+    /**
+     * The same Abate-Whitt Euler inversion for any transform: the CDF at t of the
+     * nonnegative variable whose Laplace-Stieltjes transform is {@code lst}
+     * (qsys_mmapgk1_invert), clamped to [0, 1].
+     */
+    static double eulerInvertLst(Function<Complex, Complex> lst, double t) {
+        if (t <= 0) {
+            return Math.min(Math.max(lst.apply(new Complex(1e12, 0.0)).getReal(), 0.0), 1.0);
+        }
+        final double A = 18.4;
+        final int nEuler = 15, mEuler = 11;
+        final double u = Math.exp(A / 2) / t;
+        final double x = A / (2 * t);
+        final double[] terms = new double[nEuler + mEuler + 1];
+        terms[0] = lst.apply(new Complex(x, 0.0)).getReal() / x / 2.0;
+        for (int j = 1; j <= nEuler + mEuler; j++) {
+            final Complex sj = new Complex(x, Math.PI * j / t);
+            terms[j] = ((j % 2 == 0) ? 1.0 : -1.0) * lst.apply(sj).divide(sj).getReal();
+        }
+        double run = 0.0;
+        final double[] partial = new double[terms.length];
+        for (int j = 0; j < terms.length; j++) {
+            run += terms[j];
+            partial[j] = run;
+        }
+        double F = 0.0;
+        for (int j = 0; j <= mEuler; j++) {
+            F += binom(mEuler, j) / Math.pow(2, mEuler) * partial[nEuler + j];
+        }
+        return Math.min(Math.max(u * F, 0.0), 1.0);
     }
 
     /** E[exp(-s Wk)] at a complex argument (qsys_mmapgk1_wlst). */

@@ -156,6 +156,12 @@ for c=1:C
 end
 % Mixed-network backoff differs from uniform 1/Umax; see _kb/06-solver-catalog.md for rationale
 ismixed = any(isclosedchain) && any(isopenchain);
+openK = false(1,K);    % classes of open chains
+closedK = false(1,K);  % classes of closed (non-SLC) chains
+for c=1:C
+    openK(sn.inchain{c}) = isopenchain(c);
+    closedK(sn.inchain{c}) = isclosedchain(c);
+end
 % Closed chains claim only the capacity open traffic leaves free; stay inside
 % the stability region (see _kb/06-solver-catalog.md for rationale)
 Ulim = 1 - GlobalConstants.CoarseTol;
@@ -167,6 +173,9 @@ meWarned = false(1, M);
 carWarned = false(1, M);
 
 while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
+    if it > 0 && lineTimeoutExceeded()
+        break % wall-clock budget: keep the last outer iterate
+    end
     it = it + 1;
     TN_1 = TN;
     Umax = max(sum(UN(sd,:),2));
@@ -197,6 +206,22 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
             if theta < 1
                 lambda(isclosedchain) = lambda(isclosedchain) * max(0, theta);
             end
+        end
+    elseif any(isclosedchain)
+        % A closed model keeps its iterate strictly inside the stability
+        % region, as the mixed branch does. Three things used to break
+        % without it. The first iterate N/L is a per-chain bound whose SUM
+        % can overload a shared station (2 + 0.71 against capacity gave
+        % utilisation 1.57 and a NaN in lyap under MMAPPH1NPPR/MMAPPH1PRPR,
+        % which have no saturation gate). The 1/Umax rescale lands on
+        % utilisation 1 - 2e-16, where the priority analyses return rounding
+        % noise of order 1e7. And on a multi-class FCFS station the recomputed
+        % Umax is 1 in exact arithmetic and 1.0 or 1-eps in double, so the
+        % loop left on a rounding coin flip and one ulp upstream moved QLen
+        % by 1-13% between codebases.
+        Uimpl = max(sum(Lchain(sd,:) .* lambda, 2) ./ sn.nservers(sd));  % per-server, as UN is
+        if Uimpl > Ulim
+            lambda = lambda * Ulim/Uimpl;
         end
     elseif Umax >= 1
         lambda = lambda * 1/Umax;
@@ -281,81 +306,27 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
                                     RN(ist,k) = QN(ist,k)/TN(ist,k);
                                 end
                             end
+                        case SchedStrategy.LCFSPR
+                            % MMAP[K]/G[K]/1 LCFS-PR, Takine's matrix product
+                            % form: exact for the station in isolation, so no
+                            % surrogate delay and no response-time floor.
+                            rates = cell(M,C);
+                            [aggrArrivalAtNode, rates(ist,:)] = mam_basic_station_arrival(sn, ist, V, lambda, chainSysArrivals, config);
+                            [Qlcfs, Rlcfs, lamK, carWarned(ist)] = mam_basic_lcfspr(sn, ist, S, Strue, PH, ...
+                                aggrArrivalAtNode, rates(ist,:), carWarned(ist), options);
+                            for k=1:K
+                                TN(ist,k) = lamK(k);
+                                UN(ist,k) = TN(ist,k) * S(ist,k);
+                                QN(ist,k) = Qlcfs(k);
+                                RN(ist,k) = Rlcfs(k);
+                            end
+                            mapdcStations(ist) = true;
                         case {SchedStrategy.FCFS, SchedStrategy.HOL, SchedStrategy.FCFSPRPRIO}
-                            chainArrivalAtNode = cell(1,C);
                             rates = cell(M,C);
                             mapdcUsed = false;  % Flag for exact MAP/D/c solver
                             finiteCapUsed = false;  % Flag for finite-capacity truncate-and-renormalize
                             finiteCapLossPerClass = [];  % per-class loss, exact MMAP/G/1/K branch only
-                            for c=1:C %for each chain
-                                rates{ist,c} = V(ist,:) .* lambda(c); % visits of classes within the chain
-                                inchain = find(sn.chains(c,:))';
-                                markProb = rates{ist,c}(inchain) / sum(rates{ist,c}(inchain));
-                                markProb(isnan(markProb)) = 0;
-                                chainArrivalAtNode{c} = mmap_mark(chainSysArrivals{c}, markProb);
-                                % Normalize only Markovian arrivals, not ME/RAP;
-                                % see _kb/06-solver-catalog.md for rationale
-                                if mam_chain_arrival_is_markovian(sn, c)
-                                    chainArrivalAtNode{c} = mmap_normalize(chainArrivalAtNode{c});
-                                end
-                                % mmap_scale targets marks 1:C; pass chain's own visit
-                                % rates, skip zero-rate SLC; see _kb/06-solver-catalog.md for rationale
-                                tgtrates = rates{ist,c}(inchain);
-                                if any(tgtrates > 0)
-                                    chainArrivalAtNode{c} = mmap_scale(chainArrivalAtNode{c}, 1./tgtrates, 0); % non-iterative approximation
-                                end
-                                chainIsMarkovian = mam_chain_arrival_is_markovian(sn, c);
-                                if c == 1
-                                    % CHAIN 1 KEEPS ITS OWN PER-CLASS MARKS. This
-                                    % used to superpose the chain with a zero-rate
-                                    % exponential and then take {D0, D1, D1}, which
-                                    % LUMPS every class of chain 1 into ONE mark,
-                                    % and then rescale that lump to the chain rate.
-                                    % Chains 2..C contribute their per-class marks,
-                                    % so the aggregate carried
-                                    % 1 + sum_{c>1}|inchain_c| marks instead of K
-                                    % and every downstream read indexed by class was
-                                    % off. It only agreed when chain 1 held exactly
-                                    % one class, which is why every model with a
-                                    % class-switching chain failed outright:
-                                    % cqn_multiserver raised "Arrays have
-                                    % incompatible sizes" at the aggrUtil division
-                                    % and a two-class single-chain model raised
-                                    % "varargout{2} not assigned" inside MMAPPH1FCFS.
-                                    %
-                                    % The dropped 1/lc rescale was the same
-                                    % asymmetry: chains 2..C never got one, and for a
-                                    % single-class chain it merely repeated the
-                                    % mmap_scale already applied above, which is why
-                                    % removing it leaves those models bit-identical.
-                                    aggrArrivalAtNode = chainArrivalAtNode{c};
-                                else
-                                    if ~chainIsMarkovian
-                                        % ME/RAP correlation only approximated under superposition;
-                                        % see _kb/06-solver-catalog.md for rationale
-                                        line_warning_always(mfilename, ...
-                                            'Chain %d has a matrix-exponential or rational arrival process, which the superposition of several chains at station %s cannot represent exactly. Its autocorrelation is approximated by the closest Markovian arrival process.', ...
-                                            c, sn.nodenames{sn.stationToNode(ist)});
-                                    end
-                                    aggrArrivalAtNode = mmap_super_safe({aggrArrivalAtNode, chainArrivalAtNode{c}}, config.space_max, 'default');
-                                end
-                            end
-                            % THE MARKS COME OUT CHAIN BY CHAIN, and every reader
-                            % below indexes them BY CLASS: mmap_lambda(aggr) is
-                            % divided by sn.rates(ist,1:K) and Qret{k} is a class
-                            % slot. The concatenation [inchain{1} ... inchain{C}]
-                            % equals 1:K only when the chains happen to partition
-                            % the classes into ascending contiguous blocks, so the
-                            % marks are permuted into class order here rather than
-                            % left to that coincidence.
-                            markorder = [];
-                            for c=1:C
-                                markorder = [markorder; sn.inchain{c}(:)]; %#ok<AGROW>
-                            end
-                            if numel(markorder) == numel(aggrArrivalAtNode)-2 && ~issorted(markorder)
-                                [~,perm] = sort(markorder);
-                                aggrArrivalAtNode = {aggrArrivalAtNode{1}, aggrArrivalAtNode{2}, aggrArrivalAtNode{2+perm}};
-                            end
+                            [aggrArrivalAtNode, rates(ist,:)] = mam_basic_station_arrival(sn, ist, V, lambda, chainSysArrivals, config);
                             Qret = cell(1,K);
                             if any(sn.classprio ~= sn.classprio(1)) && ~carWarned(ist) ...
                                     && (sn.sched(ist)==SchedStrategy.HOL || sn.sched(ist)==SchedStrategy.FCFSPRPRIO)
@@ -1083,6 +1054,7 @@ end
 totiter = it + 2;
 CN = sum(RN,1);
 QN = abs(QN);
+QN0 = QN; % fixed-point queue lengths before the population rescaling
 for it=1:2 % second pass to rescale again QN based on RN correction
     for c=1:C
         inchain = sn.inchain{c};
@@ -1108,6 +1080,49 @@ for it=1:2 % second pass to rescale again QN based on RN correction
             XN(inchain)=0;
         end
     end
+end
+
+% Open classes at a PS station shared with closed chains take the mixed
+% product-form relation Q_r = U_r/(1-U_open)*(1+Q_closed). The in-loop open
+% surrogate U_r/(1-U_tot) is this relation with Q_closed = U_c/(1-U_tot), the
+% open-network estimate of the closed queue, which is sound at a station the
+% closed chains do not saturate but not at their bottleneck: there the backoff
+% to Ulim makes it U_c/(1-Ulim), and the open class inherited R = D/(1-Ulim)
+% (1000 on mqn_singleserver_ps against 142.25 exact). Q_closed is therefore the
+% fixed-point closed queue at the station, with each closed chain's population
+% filled into its stations in increasing order of that queue: the stations the
+% chain does not saturate keep their estimate and the bottleneck takes what is
+% left of N (98.60 there against 98.595 exact). The population-rescaled QN
+% is not used: on that model it floors every non-bottleneck station at R = S
+% and would pull the open queues there below the exact value.
+% See _kb/06-solver-catalog.md.
+if ismixed
+    Qcl = zeros(M,1);
+    for c=find(isclosedchain)
+        inchain = sn.inchain{c};
+        q0 = QN0(:,inchain);
+        q0(isnan(q0) | V(:,inchain) <= 0) = 0;
+        qc = sum(q0,2);
+        Nc = sum(sn.njobs(inchain));
+        [qs, ord] = sort(qc);
+        left = Nc;
+        for j=1:M
+            take = min(qs(j), max(0, left));
+            Qcl(ord(j)) = Qcl(ord(j)) + take;
+            left = left - take;
+        end
+    end
+    for ist=1:M
+        if sn.sched(ist) ~= SchedStrategy.PS
+            continue
+        end
+        Uopen = min(1-GlobalConstants.FineTol, sum(UN(ist,openK)));
+        for k=find(openK & V(ist,:) > 0)
+            QN(ist,k) = UN(ist,k)/(1-Uopen)*(1+Qcl(ist));
+            RN(ist,k) = QN(ist,k)/TN(ist,k);
+        end
+    end
+    CN(openK) = sum(RN(:,openK),1);
 end
 
 % System throughput per class: the chain arrival rate; see _kb/06-solver-catalog.md
@@ -1207,4 +1222,191 @@ for ist=1:sn.nstations
         QN(ist,k) = RN(ist,k) .* TN(ist,k);
     end
 end
+end
+
+function [aggrArrivalAtNode, rates] = mam_basic_station_arrival(sn, ist, V, lambda, chainSysArrivals, config)
+% The marked arrival process at station IST, one mark per CLASS in class order,
+% built from the per-chain system arrivals thinned by the visit ratios. Shared by
+% the FCFS-family and LCFS-PR branches of SOLVER_MAM_BASIC. RATES{c} holds the
+% per-class arrival rates of chain c at the station.
+C = sn.nchains;
+rates = cell(1,C);
+chainArrivalAtNode = cell(1,C);
+for c=1:C %for each chain
+    rates{c} = V(ist,:) .* lambda(c); % visits of classes within the chain
+    inchain = find(sn.chains(c,:))';
+    markProb = rates{c}(inchain) / sum(rates{c}(inchain));
+    markProb(isnan(markProb)) = 0;
+    chainArrivalAtNode{c} = mmap_mark(chainSysArrivals{c}, markProb);
+    % Normalize only Markovian arrivals, not ME/RAP;
+    % see _kb/06-solver-catalog.md for rationale
+    if mam_chain_arrival_is_markovian(sn, c)
+        chainArrivalAtNode{c} = mmap_normalize(chainArrivalAtNode{c});
+    end
+    % mmap_scale targets marks 1:C; pass chain's own visit
+    % rates, skip zero-rate SLC; see _kb/06-solver-catalog.md for rationale
+    tgtrates = rates{c}(inchain);
+    if any(tgtrates > 0)
+        chainArrivalAtNode{c} = mmap_scale(chainArrivalAtNode{c}, 1./tgtrates, 0); % non-iterative approximation
+    end
+    chainIsMarkovian = mam_chain_arrival_is_markovian(sn, c);
+    if c == 1
+        % CHAIN 1 KEEPS ITS OWN PER-CLASS MARKS. This
+        % used to superpose the chain with a zero-rate
+        % exponential and then take {D0, D1, D1}, which
+        % LUMPS every class of chain 1 into ONE mark,
+        % and then rescale that lump to the chain rate.
+        % Chains 2..C contribute their per-class marks,
+        % so the aggregate carried
+        % 1 + sum_{c>1}|inchain_c| marks instead of K
+        % and every downstream read indexed by class was
+        % off. It only agreed when chain 1 held exactly
+        % one class, which is why every model with a
+        % class-switching chain failed outright:
+        % cqn_multiserver raised "Arrays have
+        % incompatible sizes" at the aggrUtil division
+        % and a two-class single-chain model raised
+        % "varargout{2} not assigned" inside MMAPPH1FCFS.
+        %
+        % The dropped 1/lc rescale was the same
+        % asymmetry: chains 2..C never got one, and for a
+        % single-class chain it merely repeated the
+        % mmap_scale already applied above, which is why
+        % removing it leaves those models bit-identical.
+        aggrArrivalAtNode = chainArrivalAtNode{c};
+    else
+        if ~chainIsMarkovian
+            % ME/RAP correlation only approximated under superposition;
+            % see _kb/06-solver-catalog.md for rationale
+            line_warning_always(mfilename, ...
+                'Chain %d has a matrix-exponential or rational arrival process, which the superposition of several chains at station %s cannot represent exactly. Its autocorrelation is approximated by the closest Markovian arrival process.', ...
+                c, sn.nodenames{sn.stationToNode(ist)});
+        end
+        aggrArrivalAtNode = mmap_super_safe({aggrArrivalAtNode, chainArrivalAtNode{c}}, config.space_max, 'default');
+    end
+end
+% THE MARKS COME OUT CHAIN BY CHAIN, and every reader
+% below indexes them BY CLASS: mmap_lambda(aggr) is
+% divided by sn.rates(ist,1:K) and Qret{k} is a class
+% slot. The concatenation [inchain{1} ... inchain{C}]
+% equals 1:K only when the chains happen to partition
+% the classes into ascending contiguous blocks, so the
+% marks are permuted into class order here rather than
+% left to that coincidence.
+markorder = [];
+for c=1:C
+    markorder = [markorder; sn.inchain{c}(:)]; %#ok<AGROW>
+end
+if numel(markorder) == numel(aggrArrivalAtNode)-2 && ~issorted(markorder)
+    [~,perm] = sort(markorder);
+    aggrArrivalAtNode = {aggrArrivalAtNode{1}, aggrArrivalAtNode{2}, aggrArrivalAtNode{2+perm}};
+end
+end
+
+function [Qk, Rk, lamK, warned] = mam_basic_lcfspr(sn, ist, S, Strue, PH, MMAP, ratesIst, warned, options)
+% Per-class mean number in system and sojourn time at the LCFS-PR station IST,
+% fed by the marked arrival process MMAP (one mark per class), from Takine's
+% matrix product form (QSYS_MMAPGK1_LCFSPR). An open model takes the means
+% directly; an all-closed one truncates each class's marginal distribution at
+% its population and renormalizes, as the FCFS branch does with MMAPPH1FCFS.
+K = sn.nclasses;
+N = sn.njobs';
+stname = sn.nodenames{sn.stationToNode(ist)};
+if sn.nservers(ist) ~= 1
+    line_error('LINE:unsupported:Structure', mfilename, sprintf(['Station %s is LCFS-PR with %g servers. ' ...
+        'The MAM analysis of LCFS-PR (Takine 2002) is a single-server result; use SolverCTMC or SolverJMT.'], ...
+        stname, sn.nservers(ist)));
+end
+if isfinite(sn_get_buffer_size(sn, ist))
+    line_error('LINE:unsupported:Structure', mfilename, sprintf(['Station %s is LCFS-PR with a finite capacity, ' ...
+        'which the MAM analysis of LCFS-PR does not cover; use SolverCTMC or SolverJMT.'], stname));
+end
+if sn.hassetup(ist)
+    line_error('LINE:unsupported:Structure', mfilename, sprintf(['Station %s is LCFS-PR with setup times, ' ...
+        'which the MAM analysis of LCFS-PR does not cover; use SolverCTMC or SolverJMT.'], stname));
+end
+if numel(MMAP) - 2 ~= K
+    line_error('LINE:unsupported:Structure', mfilename, sprintf(['The arrival process at station %s carries %d marks ' ...
+        'for %d classes.'], stname, numel(MMAP) - 2, K));
+end
+lamK = zeros(1, K);
+for k = 1:K
+    c = find(sn.chains(:, k), 1);
+    lamK(k) = ratesIst{c}(k);
+end
+lamK(~isfinite(lamK)) = 0;
+Qk = zeros(1, K);
+Rk = zeros(1, K);
+
+% Service laws. A class that DECLARES a law with no exact phase-type form is
+% read through its transform sn.lst, as in MMAP[K]/G[K]/1 FCFS; every other one
+% through its phase-type representation. S may be inflated over Strue by the
+% self-looping-class interference, and the law is scaled with it.
+nonPh = [ProcessType.DET, ProcessType.UNIFORM, ProcessType.GAMMA, ...
+    ProcessType.PARETO, ProcessType.WEIBULL, ProcessType.LOGLOGISTIC, ProcessType.MASSATORIGIN, ...
+    ProcessType.LOGNORMAL, ProcessType.ME];
+if isfield(sn, 'procidDeclared') && ~isempty(sn.procidDeclared)
+    procid = sn.procidDeclared;
+else
+    procid = sn.procid;
+end
+corrSvc = mam_corr_service_classes(sn, ist, PH, K);
+if any(corrSvc) && ~warned
+    warned = true;
+    line_warning_always(mfilename, ...
+        ['Station %s has a correlated MAP service (class %s) under LCFS-PR. The matrix product form ', ...
+        'reads it through its renewal marginal, which discards the autocorrelation; SolverCTMC carries it exactly.'], ...
+        stname, strjoin(sn.classnames(corrSvc), ', '));
+end
+svc = cell(1, K);
+noLoad = struct('lst', @(s) ones(size(s)), 'moments', [0, 0]);
+for k = 1:K
+    if lamK(k) <= 0 || ~isfinite(S(ist, k)) || S(ist, k) <= 0
+        svc{k} = noLoad;
+        lamK(k) = max(lamK(k), 0);
+        continue;
+    end
+    a = S(ist, k) / Strue(ist, k);
+    if ismember(procid(ist, k), nonPh) && ~isempty(sn.lst) && numel(sn.lst) >= ist ...
+            && numel(sn.lst{ist}) >= k && ~isempty(sn.lst{ist}{k})
+        base = sn.lst{ist}{k};
+        svc{k} = struct('lst', @(s) base(a * s), 'moments', S(ist, k));
+    elseif any(isnan(PH{ist}{k}{1}(:)))
+        svc{k} = noLoad;
+    elseif sn.procid(ist, k) == ProcessType.ME || sn.procid(ist, k) == ProcessType.RAP
+        ratio = map_mean(PH{ist}{k}) / S(ist, k);
+        svc{k} = {PH{ist}{k}{1} * ratio, PH{ist}{k}{2} * ratio};
+    else
+        svc{k} = map_scale(PH{ist}{k}, S(ist, k));
+    end
+end
+
+rho = sum(lamK .* S(ist, :), 'omitnan');
+if rho >= 1 - GlobalConstants.FineTol
+    for k = 1:K
+        Qk(k) = sn.njobs(k);
+        if lamK(k) > 0
+            Rk(k) = Qk(k) / lamK(k);
+        end
+    end
+    return;
+end
+if any(isinf(N))
+    res = qsys_mmapgk1_lcfspr(MMAP, svc);
+    Qk = res.classMeanQueueLength;
+    Rk = res.meanSojournTime;
+else
+    res = qsys_mmapgk1_lcfspr(MMAP, svc, 'nMax', max(N));
+    for k = 1:K
+        if lamK(k) <= 0
+            continue;
+        end
+        p = res.classQueueLengthDistr(k, 1:(N(k) + 1));
+        p(end) = abs(1 - sum(p(1:end-1)));
+        p = p / sum(p);
+        Qk(k) = max(0, min(N(k), (0:N(k)) * p(:)));
+        Rk(k) = Qk(k) / lamK(k);
+    end
+end
+line_debug(options, 'Using MMAP[%d]/G[%d]/1 LCFS-PR solver at station %s', K, K, stname);
 end

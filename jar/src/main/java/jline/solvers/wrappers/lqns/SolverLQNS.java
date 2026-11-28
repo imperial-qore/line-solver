@@ -118,7 +118,7 @@ public class SolverLQNS extends NetworkSolver {
                             "LINE ships no LQNS binary and does not redistribute one.\n\n" +
                             "Alternatively, point LINE at a host that already runs LQNS:\n" +
                             "     options.config.remote = true;\n" +
-                            "     options.config.remote_url = \"http://localhost:8080\";\n\n");
+                            "     options.config.remote_url = \"http://localhost:29202\";\n\n");
         }
     }
 
@@ -1144,7 +1144,20 @@ public class SolverLQNS extends NetworkSolver {
         return result;
     }
 
+    /** Grace, in seconds, an LQNS subprocess or REST call may overrun the remaining budget. */
+    private static final double HARD_GRACE_SECONDS = 30.0;
+
+    @Override
     public void runAnalyzer() throws IllegalAccessException, ParserConfigurationException {
+        // One frame on the per-thread deadline stack for the whole solve:
+        // nested solves draw on it, and the result flag comes from its latch.
+        try (jline.util.LineTimeout.Scope tmo = armTimeout()) {
+            runAnalyzerUnderBudget();
+            flagTimeout(tmo);
+        }
+    }
+
+    private void runAnalyzerUnderBudget() throws IllegalAccessException, ParserConfigurationException {
         runAnalyzer(this.options);
     }
 
@@ -1256,11 +1269,16 @@ public class SolverLQNS extends NetworkSolver {
         line_debug(options.verbose, String.format("LQNS: executing command: %s", cmd));
         // Check for remote execution
         if (options.config.remote) {
-            line_debug(options.verbose, String.format("LQNS: using remote execution at %s", options.config.remote_url));
+            // The default URL resolves to the allocated host port, or to a verified
+            // lqns-rest on the legacy 8080; an explicit URL is kept as given.
+            // Resolved into a local, not written back: the options object is the
+            // caller's, and the fallback must be re-checked on the next solve.
+            String remoteUrl = jline.io.LinePorts.resolveLqnsUrl(options.config.remote_url);
+            line_debug(options.verbose, String.format("LQNS: using remote execution at %s", remoteUrl));
             if (options.verbose == VerboseLevel.DEBUG) {
-                System.out.println("\nUsing remote LQNS at: " + options.config.remote_url);
+                System.out.println("\nUsing remote LQNS at: " + remoteUrl);
             }
-            runRemoteLQNS(fileName, options);
+            runRemoteLQNS(fileName, options, remoteUrl);
         } else {
             // Local execution
             try {
@@ -1269,10 +1287,14 @@ public class SolverLQNS extends NetworkSolver {
                 final Process p = pb.start();
 
                 // see _kb/12-interfaces-and-docs.md (Wrappers: JAR subprocess-bridge notes: LQNS/LQSIM watchdog)
+                // lqns/lqsim have no cooperative stop: the armed budget (what is
+                // left of it, plus a grace) only bounds the subprocess, and a kill
+                // raises LINE:numerical:Timeout since no .lqxo is written.
                 final boolean[] killedByTimeout = {false};
                 Thread watchdog = null;
-                if (options != null && Double.isFinite(options.timeout) && options.timeout > 0) {
-                    final long budgetMillis = (long) Math.ceil(options.timeout * 1000.0);
+                if (jline.util.LineTimeout.isArmed()) {
+                    final long budgetMillis = (long) Math.ceil(
+                            (Math.max(jline.util.LineTimeout.remaining(), 0.0) + HARD_GRACE_SECONDS) * 1000.0);
                     watchdog = new Thread(new Runnable() {
                         public void run() {
                             try {
@@ -1302,13 +1324,8 @@ public class SolverLQNS extends NetworkSolver {
                     watchdog.interrupt();
                 }
                 if (killedByTimeout[0]) {
-                    if (this.result != null) {
-                        this.result.timedOut = true;
-                    }
-                    line_warning(mfilename(new Object() {
-                            }),
-                            "LQNS/LQSIM exceeded the wall-clock time budget (options.timeout=" + options.timeout + "s) and was terminated; returning an empty result.");
-                    return;
+                    throw jline.util.LineTimeout.timeoutError("The LQNS binary overran the wall-clock time budget "
+                            + "(options.timeout) and was killed; it wrote no results.");
                 }
                 // a model lqns rejects may still exit 0 and leave no .lqxo; report lqns's own message either way
                 String lqxo = fileName.substring(0, fileName.lastIndexOf('.')) + ".lqxo";
@@ -1358,14 +1375,16 @@ public class SolverLQNS extends NetworkSolver {
      *
      * @param fileName Path to the LQNX model file
      * @param options Solver options containing remote configuration
+     * @param remoteUrl Base URL of the service, as resolved by
+     *                  {@link jline.io.LinePorts#resolveLqnsUrl(String)}
      */
-    private void runRemoteLQNS(String fileName, SolverOptions options) {
+    private void runRemoteLQNS(String fileName, SolverOptions options, String remoteUrl) {
         try {
             // Read LQNX model file
             String modelContent = new String(Files.readAllBytes(new File(fileName).toPath()), StandardCharsets.UTF_8);
 
             // Determine endpoint based on method
-            String baseUrl = options.config.remote_url;
+            String baseUrl = remoteUrl;
             if (!baseUrl.endsWith("/")) {
                 baseUrl += "/";
             }
@@ -1418,7 +1437,13 @@ public class SolverLQNS extends NetworkSolver {
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("Accept", "application/json");
             conn.setConnectTimeout(30000);  // 30 seconds
-            conn.setReadTimeout(300000);    // 5 minutes
+            // The remaining armed budget plus a grace bounds the request; with no
+            // budget there is no deadline (0 = infinite), since a fixed cap cut off
+            // long lqsim runs with a misleading external error.
+            double remainingBudget = jline.util.LineTimeout.remaining();
+            conn.setReadTimeout(Double.isInfinite(remainingBudget) ? 0
+                    : (int) Math.min(Integer.MAX_VALUE,
+                    Math.ceil((Math.max(remainingBudget, 0.0) + HARD_GRACE_SECONDS) * 1000.0)));
             conn.setDoOutput(true);
 
             try (OutputStream os = conn.getOutputStream()) {
@@ -1465,6 +1490,10 @@ public class SolverLQNS extends NetworkSolver {
             }
 
         } catch (IOException e) {
+            if (e instanceof java.net.SocketTimeoutException && jline.util.LineTimeout.exceeded()) {
+                throw jline.util.LineTimeout.timeoutError("Remote LQNS did not answer within the wall-clock "
+                        + "time budget (options.timeout): " + e.getMessage());
+            }
             throw new LineExternalException(ErrorId.external("LQNS"), "Remote LQNS execution failed: " + e.getMessage(), e);
         }
     }

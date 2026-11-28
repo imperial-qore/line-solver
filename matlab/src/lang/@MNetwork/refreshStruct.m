@@ -149,6 +149,28 @@ sn.nclosedjobs = sum(njobs(isfinite(njobs)));
 sn.nservers = numservers;
 sn.isstation = (nodetypes == NodeType.Source | nodetypes == NodeType.Delay | nodetypes == NodeType.Queue | nodetypes == NodeType.Join | nodetypes == NodeType.Place);
 sn.nstations = sum(sn.isstation);
+% TRIGGER signals (triggered customer movement, MATLAB-only prototype):
+% sn.signaltrigger{r}(i,k) is the probability that a job removed at station i
+% by signal r moves to station k; the row deficit leaves the network. Empty
+% for every class that is not a TRIGGER signal.
+sn.signaltrigger = cell(sn.nclasses, 1);
+for r=1:sn.nclasses
+    if (isa(self.classes{r}, 'Signal') || isa(self.classes{r}, 'OpenSignal') ...
+            || isa(self.classes{r}, 'ClosedSignal')) && self.classes{r}.signalType == SignalType.TRIGGER
+        trig = zeros(sn.nstations, sn.nstations);
+        for t = 1:numel(self.classes{r}.triggerRouting)
+            tr = self.classes{r}.triggerRouting(t);
+            trig(tr.from.stationIndex, tr.to.stationIndex) = tr.prob;
+        end
+        if any(sum(trig, 2) > 1 + GlobalConstants.FineTol)
+            line_error(mfilename, sprintf('Trigger routing of signal %s has a row summing above 1.', self.classes{r}.name));
+        end
+        if ~isempty(self.classes{r}.removalDistribution)
+            line_error(mfilename, sprintf('Signal %s: SignalType.TRIGGER supports single removals only.', self.classes{r}.name));
+        end
+        sn.signaltrigger{r} = trig;
+    end
+end
 sn.scv = ones(sn.nstations,sn.nclasses);
 sn.njobs = njobs(:)';
 sn.refstat = refstat;
@@ -323,6 +345,10 @@ for ist = 1:sn.nstations
                         sn.impatienceType(ist, r) = ProcessType.WEIBULL;
                     elseif isa(patienceDist, 'Lognormal')
                         sn.impatienceType(ist, r) = ProcessType.LOGNORMAL;
+                    elseif isa(patienceDist, 'LogLogistic')
+                        sn.impatienceType(ist, r) = ProcessType.LOGLOGISTIC;
+                    elseif isa(patienceDist, 'MassAtOrigin')
+                        sn.impatienceType(ist, r) = ProcessType.MASSATORIGIN;
                     elseif isa(patienceDist, 'Uniform')
                         sn.impatienceType(ist, r) = ProcessType.UNIFORM;
                     elseif isa(patienceDist, 'Coxian')
@@ -421,6 +447,9 @@ sn.retrialPolicy = RetrialPolicy.LINEAR * ones(sn.nstations, sn.nclasses);
 sn.orbitMaxJobs = -ones(sn.nstations, sn.nclasses);
 sn.orbitImpatience = cell(sn.nstations, sn.nclasses);
 sn.batchRejectProb = zeros(sn.nstations, sn.nclasses);
+sn.orbitJoinProb = ones(sn.nstations, sn.nclasses);
+sn.orbitPersistProb = ones(sn.nstations, sn.nclasses);
+sn.orbitSearchProb = zeros(sn.nstations, sn.nclasses);
 % Breakdown/repair rates are per STATION (server property); degraded service while down is per (station,class)
 sn.hasbreakdown = zeros(sn.nnodes, 1);
 sn.breakdownMu = zeros(sn.nstations, 1);
@@ -509,6 +538,8 @@ for ist = 1:sn.nstations
                     sn.retrialType(ist, r) = ProcessType.APH;
                 elseif isa(rDist, 'PH')
                     sn.retrialType(ist, r) = ProcessType.PH;
+                elseif isa(rDist, 'LogLogistic') || isa(rDist, 'MassAtOrigin') || isa(rDist, 'Defective')
+                    sn.retrialType(ist, r) = ProcessType.fromText(class(rDist));
                 else
                     sn.retrialType(ist, r) = ProcessType.PH;
                 end
@@ -538,6 +569,9 @@ for ist = 1:sn.nstations
             % Batch rejection probability (retrial queues: probability that an
             % arriving batch is rejected in full when it does not fit)
             sn.batchRejectProb(ist, r) = node.getBatchRejectProbability(self.classes{r});
+            % Non-persistent customers and orbital search
+            [sn.orbitJoinProb(ist, r), sn.orbitPersistProb(ist, r)] = node.getOrbitPersistence(self.classes{r});
+            sn.orbitSearchProb(ist, r) = node.getOrbitalSearch(self.classes{r});
         end
     end
 end

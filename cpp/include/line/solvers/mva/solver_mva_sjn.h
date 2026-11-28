@@ -135,9 +135,9 @@ SjnAnalyzerResult<T> solver_mva_sjn_analyzer(const qn::NetworkStruct<T>& L, cons
     for (std::size_t c = 0; c < C; ++c)
         if (std::isinf(d.Nchain[c]))
             throw UnsupportedError(ErrorKind{"OpenClass"},
-                "SolverMVA supports shortest-job-next (SJF) scheduling only in closed models, the "
-                "conditional waiting time equation being a population recursion. Use SolverLDES, "
-                "or SolverMVA with SRPT or PSJF for the preemptive size-based open queue");
+                "SolverMVA supports shortest-job-next (SJF) scheduling in closed models (a population "
+                "recursion) and in the open single-server M/G/1 system with Poisson sources "
+                "(Source -> Queue -> Sink). Use SolverLDES for this model");
 
     // rows: the queueing stations handed to the SJN recursion; infrows: the
     // delay stations, folded into the think time; sjnrows: positions of the SJN

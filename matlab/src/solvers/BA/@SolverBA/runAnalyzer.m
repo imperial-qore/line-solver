@@ -13,7 +13,7 @@ if nargin < 2
     options = self.getOptions;
 end
 
-[pyHandled, options, pyRuntime] = self.runAnalyzerPreamble(options, 'BA');
+[pyHandled, options, pyRuntime, timeoutGuard] = self.runAnalyzerPreamble(options, 'BA'); %#ok<ASGLU> disarms options.timeout on return
 if pyHandled
     runtime = pyRuntime;
     analyzer = [];
@@ -28,13 +28,17 @@ sn = self.getStruct;
 
 % Every bound family here is parameterized by demands and a closed population,
 % except the three OPEN-network families 'bpt', 'bgt' and 'snc', which are
-% derived for an open network and are refused on a closed one instead, and the
+% derived for an open network and are refused on a closed one instead, the
+% 'aba' and 'bjb' pairs, which also have an open (transaction) form for a
+% single-class open network (Lazowska et al. 1984, Tables 5.1-5.2) that
+% ba_method_refusal admits, and the
 % 'spnlp' family, which is parameterized by a MARKING: whether that marking is
 % bounded is a question about the P-invariants of the net and not about
 % sn.nclosedjobs, so spn_lpbnd decides it rather than this gate.
 if sn.nclosedjobs <= 0 && ~startsWith(options.method,'bpt') && ...
         ~startsWith(options.method,'bgt') && ~startsWith(options.method,'snc') && ...
-        ~startsWith(options.method,'spnlp')
+        ~startsWith(options.method,'spnlp') && ...
+        ~any(strcmp(ba_resolve_method(options.method), {'aba.upper','aba.lower','bjb.upper','bjb.lower'}))
     line_error('LINE:unsupported:OpenClass', mfilename, 'SolverBA supports closed queueing networks only.');
 end
 

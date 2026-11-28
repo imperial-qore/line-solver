@@ -8,6 +8,7 @@ classdef (Sealed) SignalType
         NEGATIVE = 1;     % Negative customer signal (removes jobs)
         REPLY = 0;        % Reply signal (triggers unblocking)
         CATASTROPHE = 2;  % Catastrophe signal (removes ALL jobs)
+        TRIGGER = 3;      % Triggered customer movement (moves one job to another station, Gelenbe 1993)
     end
 
     methods (Static)
@@ -20,6 +21,8 @@ classdef (Sealed) SignalType
                     text = 'reply';
                 case SignalType.CATASTROPHE
                     text = 'catastrophe';
+                case SignalType.TRIGGER
+                    text = 'trigger';
                 otherwise
                     line_error(mfilename, 'Unrecognized signal type.');
             end
@@ -37,6 +40,8 @@ classdef (Sealed) SignalType
                     type = SignalType.REPLY;
                 case 'catastrophe'
                     type = SignalType.CATASTROPHE;
+                case 'trigger'
+                    type = SignalType.TRIGGER;
                 otherwise
                     line_error(mfilename, 'Unrecognized signal type text.');
             end

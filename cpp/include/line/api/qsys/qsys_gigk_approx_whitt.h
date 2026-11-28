@@ -70,6 +70,7 @@ QsysResult<T> qsys_gigk_approx_whitt(const T& lambda, const T& mu, const T& ca, 
     const T ca2 = num_pow_int(ca, 2);
     const T cs2 = num_pow_int(cs, 2);
     const T rho = lambda / (kT * mu);
+    if (detail::saturated(rho, "qsys_gigk_approx_whitt")) return {detail::num_inf<T>(), one};
 
     const T Wq_mmk = qsys_mmk(lambda, mu, k).W - one / mu;
 

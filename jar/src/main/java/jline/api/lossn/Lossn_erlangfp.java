@@ -146,7 +146,7 @@ public final class Lossn_erlangfp {
      * Denominator of MATLAB's rat(x, tol): the nearest-integer continued fraction
      * of x is extended until |x - n/d| &lt; tol.
      */
-    private static long ratDen(double x, double tol) {
+    static long ratDen(double x, double tol) {
         if (Double.isNaN(x) || Double.isInfinite(x)) {
             throw new IllegalArgumentException("lossn_erlangfp: non-finite capacity requirement or capacity");
         }
@@ -169,7 +169,7 @@ public final class Lossn_erlangfp {
         return FastMath.abs(c21);
     }
 
-    private static long gcd(long a, long b) {
+    static long gcd(long a, long b) {
         while (b != 0) {
             long t = a % b;
             a = b;

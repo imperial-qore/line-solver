@@ -16,6 +16,13 @@ function [status, cmdout] = jmtRun(self, mode, fname, seed, options)
 %   3. no local JVM, but Docker is usable: ask the user once per session
 %      whether to pull and use the JMT image, and dispatch through it.
 %
+% TIME BUDGET. The remaining armed budget (lineTimeoutArm) goes to JMT as
+% `-maxtime`, whole seconds rounded UP: JSIM then aborts every measure and still
+% writes the result file, so the run returns interim estimates and the budget is
+% marked tripped. JMVA has no such switch. Either backend is also bounded by
+% lineTimeoutKillPrefix, and a run killed there wrote no result, so it raises
+% LINE:numerical:Timeout.
+%
 % see _kb/06-solver-catalog.md (Wrappers: three ways to reach an external binary)
 %
 % Copyright (c) 2012-2026, Imperial College London
@@ -33,12 +40,14 @@ end
 
 javaExe = line_java_exe();
 if ~isempty(javaExe)
-    cmd = ['"', javaExe, '" ', jmtPrivateTmpDirFlag(fname), ' -cp "', getJMTJarPath(self), filesep, 'JMT.jar" jmt.commandline.Jmt ', ...
-        mode, ' "', fname, '" -seed ', num2str(seed), ' --illegal-access=permit'];
+    killPrefix = lineTimeoutKillPrefix();
+    cmd = [killPrefix, '"', javaExe, '" ', jmtPrivateTmpDirFlag(fname), ' -cp "', getJMTJarPath(self), filesep, 'JMT.jar" jmt.commandline.Jmt ', ...
+        mode, ' "', fname, '" -seed ', num2str(seed), jmtMaxTimeFlag(mode), ' --illegal-access=permit'];
     if options.verbose == VerboseLevel.DEBUG
         line_printf('JMT command: %s\n', cmd);
     end
     [status, cmdout] = system(cmd);
+    jmtCheckBudget(status, killPrefix, mode);
     return;
 end
 
@@ -188,19 +197,55 @@ stagedPerms.Writable = true;
 [~, hostGid] = unix('id -g');
 hostUid = strtrim(hostUid);
 hostGid = strtrim(hostGid);
-cmd = ['docker run --rm --user ', hostUid, ':', hostGid, ...
+% A NAMED container, so that a budget kill can remove it: the kill prefix stops
+% only the `docker run` client, and the container would otherwise run on.
+killPrefix = lineTimeoutKillPrefix();
+[~, cname] = fileparts(workdir);
+cname = ['line-', regexprep(cname, '[^A-Za-z0-9_.-]', '-')];
+cmd = [killPrefix, 'docker run --rm --name ', cname, ' --user ', hostUid, ':', hostGid, ...
     ' -v ', workdir, ':', workdir, ' -w ', workdir, ' ', image, ' ', ...
-    mode, ' "', [base, ext], '" -seed ', num2str(seed)];
+    mode, ' "', [base, ext], '" -seed ', num2str(seed), jmtMaxTimeFlag(mode)];
 
 if options.verbose == VerboseLevel.DEBUG
     line_printf('JMT command: %s\n', cmd);
 end
 [status, cmdout] = system(cmd);
+if lineTimeoutKilled(status, killPrefix)
+    system(['docker rm -f ', cname, ' >/dev/null 2>&1']);
+end
+jmtCheckBudget(status, killPrefix, mode);
 
 resultName = [base, ext, '-result.', jmtResultExt(mode)];
 staged_result = fullfile(workdir, resultName);
 if exist(staged_result, 'file')
     copyfile(staged_result, [fname, '-result.', jmtResultExt(mode)]);
+end
+end
+
+
+function flag = jmtMaxTimeFlag(mode)
+% FLAG = JMTMAXTIMEFLAG(MODE)
+% ' -maxtime N' for a JSIM run under an armed budget, N the remaining seconds
+% rounded up (JMT parses a whole number), else ''. JMVA takes no such switch.
+flag = '';
+remaining = lineTimeoutRemaining();
+if strcmp(mode, 'sim') && isfinite(remaining)
+    flag = sprintf(' -maxtime %d', max(1, ceil(remaining)));
+end
+end
+
+
+function jmtCheckBudget(status, killPrefix, mode)
+% JMTCHECKBUDGET(STATUS, KILLPREFIX, MODE)
+% A run killed by the hard bound left no result: raise. A JSIM run that reached
+% the end of the budget was aborted by -maxtime and wrote interim results: mark
+% the budget tripped, which flagTimeout turns into Avg.timedOut.
+if lineTimeoutKilled(status, killPrefix)
+    line_error('LINE:numerical:Timeout', mfilename, sprintf(['JMT (%s) overran the wall-clock ' ...
+        'time budget (options.timeout) and was killed; no result was written.'], mode));
+end
+if strcmp(mode, 'sim')
+    lineTimeoutExceeded();
 end
 end
 

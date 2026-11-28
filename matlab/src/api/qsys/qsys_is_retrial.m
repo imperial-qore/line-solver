@@ -110,8 +110,13 @@ end
 % unlimited number of attempts. Anything else is a different model, not an
 % approximation of this one.
 r = retInfo.classIdx;
-if isfield(sn,'retrialProc') && size(sn.retrialProc,1) >= retrialStation ...
-        && ~isempty(sn.retrialProc{retrialStation, r})
+if ~isfield(sn,'retrialProc') || size(sn.retrialProc,1) < retrialStation ...
+        || isempty(sn.retrialProc{retrialStation, r})
+    % A RETRIAL drop rule without a retrial delay used to run with a hidden
+    % rate of 0.1; the rate is part of the model, so ask for it instead.
+    retInfo.errorMsg = 'The retrial station has no retrial delay; configure one with setRetrial or setOrbit.';
+    return;
+else
     if isfield(sn,'retrialType') && sn.retrialType(retrialStation, r) ~= ProcessType.EXP
         retInfo.errorMsg = 'BMAP/PH/N/N retrial solver requires an exponential retrial delay; use SolverLDES for a non-exponential one.';
         return;
@@ -125,6 +130,17 @@ if isfield(sn,'orbitImpatience') && ~isempty(sn.orbitImpatience) ...
         && size(sn.orbitImpatience,1) >= retrialStation && ~isempty(sn.orbitImpatience{retrialStation, r}) ...
         && numel(sn.orbitImpatience{retrialStation, r}{1}) > 1
     retInfo.errorMsg = 'BMAP/PH/N/N retrial solver requires an exponential orbit impatience; use SolverLDES for a non-exponential one.';
+    return;
+end
+% Non-persistent customers and orbital search are not part of the Dudin et
+% al. model (the orbit impatience gamma is its only exit from the orbit).
+if isfield(sn,'orbitJoinProb') && ~isempty(sn.orbitJoinProb) ...
+        && (sn.orbitJoinProb(retrialStation, r) < 1 || sn.orbitPersistProb(retrialStation, r) < 1)
+    retInfo.errorMsg = 'BMAP/PH/N/N retrial solver does not model non-persistent customers (setOrbitPersistence); use SolverCTMC or SolverSSA.';
+    return;
+end
+if isfield(sn,'orbitSearchProb') && ~isempty(sn.orbitSearchProb) && sn.orbitSearchProb(retrialStation, r) > 0
+    retInfo.errorMsg = 'BMAP/PH/N/N retrial solver does not model orbital search (setOrbitalSearch); use SolverCTMC or SolverSSA.';
     return;
 end
 
@@ -173,10 +189,8 @@ if isempty(serviceProc) || ~iscell(serviceProc) || length(serviceProc) < 2
     return;
 end
 
-% Extract retrial rate alpha from retrial delay distribution
-% In sn struct, we need to check for retrial configuration
-% For now, use default if not found - the Network/getStruct needs to export this
-retInfo.alpha = 0.1;  % Default, will be extracted from sn in solver
+% Retrial rate alpha of the exponential retrial delay (checked above)
+retInfo.alpha = sn.retrialMu(retrialStation, r);
 
 % Check for FCR containing this queue and extract admission threshold
 retInfo.R = retInfo.N - 1;  % Default: no admission control

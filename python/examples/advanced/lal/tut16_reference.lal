@@ -1,0 +1,9 @@
+# Tutorial 16's equivalent reference queueing network.
+network Reference
+node Think delay
+node CPU queue FCFS
+class Jobs closed 4 Think
+service Think Jobs exp 0.5
+service CPU Jobs exp 1.5
+route Jobs Jobs Think CPU 1
+route Jobs Jobs CPU Think 1
