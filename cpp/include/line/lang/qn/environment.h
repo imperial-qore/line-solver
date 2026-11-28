@@ -188,6 +188,20 @@ using ResetEnvRates =
     std::function<lang::Distrib<T>(const lang::Distrib<T>&, const Matrix<double>&,
                                    const Matrix<double>&, const Matrix<double>&)>;
 
+/**
+ * `resetStateFun{e,h}` of the reference: the state distribution of stage e at
+ * the e -> h switch, mapped onto the state space of stage h.
+ *
+ * This is NOT `ResetMarginal`, which acts on the (nstations x nclasses) mean
+ * queue lengths the mean-field coupling carries. The two coexist because the
+ * couplings carry different objects, and a policy expressed on means has no
+ * canonical lift to a joint distribution. The vectors are indexed by the
+ * TANGIBLE states of each stage's enumerated CTMC, in LINE's order; SolverENV
+ * method `statevec` reads it, and so does the LAL embedding of an Environment.
+ */
+template <class T>
+using ResetStateVec = std::function<std::vector<T>(const std::vector<T>&)>;
+
 /** One arc of the environment process. */
 template <class T>
 struct EnvArc {
@@ -195,6 +209,7 @@ struct EnvArc {
     lang::Distrib<T> dist;   ///< the e -> h transition time
     ResetMarginal reset;     ///< empty means the identity
     ResetEnvRates<T> reset_rates;  ///< empty means the rate does not depend on the state
+    ResetStateVec<T> reset_state;  ///< `resetStateFun{e,h}`; empty means the identity
 };
 
 /**
@@ -540,6 +555,23 @@ public:
                              stages_[h].name +
                              " is declared, so its rate cannot be made state dependent");
         arcs_[e][h].reset_rates = f;
+    }
+
+    /**
+     * `resetStateFun{e,h}`: map the exit state-probability vector of stage e
+     * onto the entry vector of stage h at the e -> h switch (the seventh
+     * argument of the reference's `addTransition`). `method = "statevec"`
+     * reads it, as does the LAL embedding of this environment; an empty
+     * function restores the identity.
+     */
+    void set_state_reset(std::size_t e, std::size_t h, const ResetStateVec<T>& f) {
+        check(e);
+        check(h);
+        if (!arcs_[e][h].enabled)
+            throw InputError("Environment: no transition " + stages_[e].name + " -> " +
+                             stages_[h].name +
+                             " is declared, so it cannot be given a state reset policy");
+        arcs_[e][h].reset_state = f;
     }
 
     /**

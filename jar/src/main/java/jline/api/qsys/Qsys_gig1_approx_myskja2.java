@@ -38,13 +38,19 @@ public final class Qsys_gig1_approx_myskja2 {
         double ra = (1.0 + ca * ca) / 2.0;
         double rs = (1.0 + cs * cs) / 2.0;
         double rho = lambda / mu;
+        if (rho >= 1.0) { // saturated: no steady state, the mean response time is unbounded
+            result.put("W", Double.POSITIVE_INFINITY);
+            result.put("rhohat", 1.0);
+            return result;
+        }
 
         double theta = (rho * (qa - ra) - (qa - ra * ra)) / (2.0 * rho * (ra - 1.0));
         double d = (1.0 + 1.0 / ra) * (1.0 - rs) * (1.0 - Math.pow(q0 / qa, 3.0)) * (1.0 - Math.pow(rho, 3.0));
         double D = Math.pow(rs - theta, 2.0) + (2.0 * rs - 1.0 + d) * (ra - 1.0);
         D = Math.max(D, 0.0); // guard small negative values due to round-off
 
-        double W = (rho / (1.0 - rho)) / lambda * (rs + (1.0 / rho) * (Math.sqrt(D) - (rs - theta)));
+        double Wq = (rho / (1.0 - rho)) / mu * (rs + (1.0 / rho) * (Math.sqrt(D) - (rs - theta)));
+        double W = Wq + 1.0 / mu;
         double rhohat = W * lambda / (1.0 + W * lambda);
 
         result.put("W", W);

@@ -25,6 +25,7 @@
  */
 
 #include <cstddef>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -111,8 +112,12 @@ struct SolverOptions {
     bool force = false;
     /** `options.timestep`: CTMC fixed transient output step, fluid diffusion step; <= 0 keeps the default. */
     double timestep = -1.0;
-    /** `options.timeout`, seconds: the cooperative wall-clock budget LDES polls; <= 0 keeps none. */
-    double timeout = -1.0;
+    /**
+     * `options.timeout`, seconds: the wall-clock budget of the whole top-level
+     * solve (line/util/line_timeout.h). +Inf, the default, and any value <= 0
+     * arm none.
+     */
+    double timeout = std::numeric_limits<double>::infinity();
     /** `options.events`: the SSA / LDES event budget, overriding `samples` when set; 0 = not given. */
     std::size_t events = 0;
     /**

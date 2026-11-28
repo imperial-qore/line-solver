@@ -37,6 +37,11 @@ public final class Solver_ssa_analyzer_nrm {
                 throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_" + schedPolicy.name()), "solver_ssa_analyzer_nrm:UnsupportedPolicy - the NRM method does not support the scheduling policy: " + schedPolicy);
             }
         }
+        String pext = jline.api.sn.SnPollingExtension.snPollingExtension(sn);
+        if (!pext.isEmpty()) {
+            throw new LineUnsupportedException(ErrorId.unsupported(pext),
+                    "The NRM method has no form for the " + pext + " polling extension; use options.method='serial'.");
+        }
         // see _kb/06-solver-catalog.md for rationale
         if (!Solver_ssa_analyzer.phaseNrmOK(sn)) {
             throw new LineUnsupportedException(ErrorId.unsupported("PhaseService"), "solver_ssa_analyzer_nrm:UnsupportedPhaseService - the NRM expands phase-type service only at INF/PS and non-preemptive buffered stations; use method='serial' for phase-type service at LCFSPR or POLLING stations and for MAP/MMPP2 service at FCFS stations.");

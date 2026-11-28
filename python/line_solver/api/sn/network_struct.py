@@ -363,6 +363,9 @@ class NetworkStruct:
     retrialPolicy: Optional[np.ndarray] = None       # (M, K) RetrialPolicy: LINEAR = per-customer rate n*nu, CONSTANT = orbit-wide rate nu
     orbitMaxJobs: Optional[np.ndarray] = None        # (M, K) orbit capacity (-1 = unbounded); a job finding the orbit full is lost
     orbitImpatience: Optional[List[List[Any]]] = None  # M x K list-of-lists; orbit abandonment (D0, D1) tuple or None
+    orbitJoinProb: Optional[np.ndarray] = None       # (M, K) prob. that a fresh arrival finding all servers busy joins the orbit (else lost)
+    orbitPersistProb: Optional[np.ndarray] = None    # (M, K) prob. that a job whose retrial fails stays in the orbit (else abandons)
+    orbitSearchProb: Optional[np.ndarray] = None     # (M, K) orbital search prob.: a freed server takes a class-r orbit job
 
     # Server breakdown / repair (populated from node objects during refresh_struct)
     hasbreakdown: Optional[np.ndarray] = None        # (nnodes,) 1 iff the node's server is subject to breakdowns

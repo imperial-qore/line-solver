@@ -89,6 +89,7 @@ public class LayeredSolverResult extends SolverResult {
         copy.PN = this.PN.copy();
         copy.SN = this.SN.copy();
         copy.runtime = this.runtime;
+        copy.timedOut = this.timedOut;
 
         // Copy raw metrics if present
         if (this.rawUtilization != null) {

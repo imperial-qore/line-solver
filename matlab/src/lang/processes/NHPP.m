@@ -248,4 +248,62 @@ classdef NHPP < ContinuousDistribution
             end
         end
     end
+
+    methods (Static)
+        function nhpp = fit(times, T, varargin)
+            % NHPP = NHPP.FIT(TIMES, T, ...) Fit an NHPP to ONE sample path.
+            %
+            % TIMES are the arrival EPOCHS (not inter-arrival times) observed
+            % on [0,T], distinct and in (0,T]. The result is an NHPP on
+            % [0,T], usable directly as a Source arrival process.
+            %
+            % Options:
+            %   'method'      : 'leemis' (default) or 'powerlaw'
+            %   'numSegments' : segments of the power-law schedule (default 100)
+            %   'cyclic'      : repeat the fitted schedule (default false)
+            %
+            % 'leemis' returns the piecewise-linear integrated rate estimator
+            % of Leemis (1991) exactly: its rate is constant on every gap
+            % between consecutive arrivals, so the NHPP schedule has the knots
+            % [0, TIMES, T] as breakpoints and N/((N+1) gap) as rates.
+            % 'powerlaw' fits Lambda(t) = (alpha t)^beta by maximum likelihood
+            % and returns the schedule on numSegments equal segments whose
+            % rates match the fitted Lambda exactly at every breakpoint.
+            %
+            % Only the RATE is identified by one path: Nelson and Leemis
+            % (2020) show that whether the process is Poisson at all cannot be
+            % tested from it. To see how much a conclusion leans on the
+            % Poisson assumption, rerun with an NNPP of the same rate and a
+            % dispersion ratio swept around 1 (see NNPP.piecewiseLinear).
+            %
+            % See also INFER_NHPP_LEEMIS, INFER_NHPP_POWERLAW.
+            options = struct('method', 'leemis', 'numsegments', 100, 'cyclic', false);
+            for i = 1:2:numel(varargin)
+                if i+1 > numel(varargin)
+                    line_error(mfilename, sprintf('NHPP.fit: option %s has no value', char(varargin{i})));
+                end
+                name = lower(char(varargin{i}));
+                if ~isfield(options, name)
+                    line_error(mfilename, sprintf('NHPP.fit: unknown option %s', char(varargin{i})));
+                end
+                options.(name) = varargin{i+1};
+            end
+            switch lower(char(options.method))
+                case 'leemis'
+                    est = infer_nhpp_leemis(times, T);
+                    nhpp = NHPP(est.knots, est.rates, options.cyclic);
+                case 'powerlaw'
+                    K = options.numsegments;
+                    if ~(isscalar(K) && K >= 1 && K == round(K))
+                        line_error(mfilename, 'NHPP.fit: numSegments must be a positive integer');
+                    end
+                    est = infer_nhpp_powerlaw(times, T);
+                    bp = (0:K) * (T / K);
+                    cum = (est.scale * bp).^est.shape;
+                    nhpp = NHPP(bp, diff(cum) ./ diff(bp), options.cyclic);
+                otherwise
+                    line_error(mfilename, 'NHPP.fit: method must be ''leemis'' or ''powerlaw''');
+            end
+        end
+    end
 end

@@ -182,8 +182,30 @@ public final class Mmap_sample {
 
         /** Draws one marked inter-event time, advancing (and retaining) the phase. */
         public MarkedSample next(Random random) {
+            return next(random, null);
+        }
+
+        /** Current modulating phase (0-based), or -1 before the first draw; 0 when exponential. */
+        public int getPhase() {
+            return exponential ? 0 : currentState;
+        }
+
+        /**
+         * As {@link #next(Random)}, additionally recording the sojourns of the
+         * walk into {@code trace} (cleared first). Same draws, same result.
+         *
+         * @param trace sojourn recorder, or null to record nothing
+         */
+        public MarkedSample next(Random random, PhaseTrace trace) {
+            if (trace != null) {
+                trace.clear();
+            }
             if (exponential) {
                 double time = -Math.log(random.nextDouble()) / lambda;
+                if (trace != null) {
+                    trace.add(0, time);
+                    trace.setExitPhase(0);
+                }
                 return new MarkedSample(time, sampleMark(0, 0, random));
             }
             if (currentState < 0) {
@@ -203,7 +225,11 @@ public final class Mmap_sample {
             double[] row = new double[2 * nphases];
             while (true) {
                 double rate = -D0.get(currentState, currentState);
-                sample += -Math.log(random.nextDouble()) / rate;
+                double holding = -Math.log(random.nextDouble()) / rate;
+                sample += holding;
+                if (trace != null) {
+                    trace.add(currentState, holding);
+                }
                 for (int k = 0; k < nphases; k++) {
                     row[k] = D0.get(currentState, k);
                     row[nphases + k] = D1.get(currentState, k);
@@ -223,6 +249,9 @@ public final class Mmap_sample {
                     int destPhase = nextState - nphases;
                     int mark = sampleMark(currentState, destPhase, random);
                     currentState = destPhase;
+                    if (trace != null) {
+                        trace.setExitPhase(destPhase);
+                    }
                     return new MarkedSample(sample, mark);
                 }
                 currentState = nextState;

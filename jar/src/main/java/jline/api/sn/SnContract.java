@@ -68,6 +68,7 @@ public final class SnContract {
         add(f, new Field("connmatrix", "required", "connmatrix", new Class<?>[]{jline.util.matrix.Matrix.class}, new String[]{"NxN"}, null, "True if node i routes to node j"));
         add(f, new Field("csmask", "required", "csmask", new Class<?>[]{jline.util.matrix.Matrix.class}, new String[]{"KxK"}, null, "True if class r can switch to s"));
         add(f, new Field("ctmcmapc", "derived", "ctmcmapc", new Class<?>[]{java.util.Map.class}, new String[]{}, null, "pair-form MAP service rewrite on SolverCTMCs own copy (solver_ctmc_mapc)"));
+        add(f, new Field("ctmcstate", "derived", null, new Class<?>[0], new String[0], "the station blocks are recorded as markers in the CTMC's private nvars copy (controller column, column 3R+1), not as a struct field", "SolverCTMC station extensions on its own copy: setup/delay-off server block, finite retrial attempt levels, server parallelism (solver_ctmc_setup/attempts/parallelism)"));
         add(f, new Field("downServiceRates", "required", "downServiceRates", new Class<?>[]{jline.util.matrix.Matrix.class}, new String[]{"MxK"}, null, "Service rate while the server is DOWN; 0 = no service at all while down..."));
         add(f, new Field("droprule", "required", "droprule", new Class<?>[]{java.util.Map.class}, new String[]{"MxK?"}, null, "Drop rule for class r at station i"));
         add(f, new Field("fj", "required", "fj", new Class<?>[]{jline.util.matrix.Matrix.class}, new String[]{"NxN"}, null, "True if fork f joins at node j"));
@@ -123,7 +124,10 @@ public final class SnContract {
         add(f, new Field("nstations", "required", "nstations", new Class<?>[]{java.lang.Integer.class}, new String[]{}, null, "Number of stations"));
         add(f, new Field("nvars", "required", "nvars", new Class<?>[]{jline.util.matrix.Matrix.class}, new String[]{"Nx3K+1"}, null, "Local state variables for node i"));
         add(f, new Field("orbitImpatience", "required", "orbitImpatience", new Class<?>[]{java.util.Map.class}, new String[]{"MxK?"}, null, "patience law of a job waiting in the retrial orbit of (i,r)"));
+        add(f, new Field("orbitJoinProb", "required", "orbitJoinProb", new Class<?>[]{java.util.Map.class}, new String[]{"MxK?"}, null, "Probability that a fresh arrival finding all servers busy joins the retrial orbit (else it is lost); 1 = persistent"));
         add(f, new Field("orbitMaxJobs", "required", "orbitMaxJobs", new Class<?>[]{java.util.Map.class}, new String[]{"MxK?"}, null, "Orbit capacity; -1 = unbounded"));
+        add(f, new Field("orbitPersistProb", "required", "orbitPersistProb", new Class<?>[]{java.util.Map.class}, new String[]{"MxK?"}, null, "Probability that a job whose retrial finds all servers busy returns to the orbit (else it abandons); 1 = persistent"));
+        add(f, new Field("orbitSearchProb", "required", "orbitSearchProb", new Class<?>[]{java.util.Map.class}, new String[]{"MxK?"}, null, "Orbital search probability: on a service completion the freed server takes a class-r orbit job; 0 = none"));
         add(f, new Field("patienceProc", "required", null, new Class<?>[0], new String[0], "alias of impatienceProc in MATLAB (the same cell is written to both); the JAR keeps only impatienceProc", "(D0,D1) representation of the patience law at (i,r); empty for a non-Markovian law, which impatienceType names"));
         add(f, new Field("phases", "required", "phases", new Class<?>[]{jline.util.matrix.Matrix.class}, new String[]{"MxK"}, null, "Number of service phases for class r at station i"));
         add(f, new Field("phaseshift", "required", "phaseshift", new Class<?>[]{jline.util.matrix.Matrix.class}, new String[]{"MxK+1"}, null, "Position shift to read phase in state"));
@@ -165,6 +169,7 @@ public final class SnContract {
         add(f, new Field("signalremdist", "required", "signalremdist", new Class<?>[]{java.util.List.class}, new String[]{"K"}, null, "Removal distribution (batch-size pmf) for signal class r; empty = remove..."));
         add(f, new Field("signalrempolicy", "required", "signalrempolicy", new Class<?>[]{java.util.List.class}, new String[]{"K"}, null, "Removal policy id for signal class r (RANDOM/FCFS/LCFS)"));
         add(f, new Field("signaltarget", "required", "signaltarget", new Class<?>[]{jline.util.matrix.Matrix.class}, new String[]{"Kx1"}, null, "Class whose jobs signal r removes; -1 = untargeted (every non-signal class..."));
+        add(f, new Field("signaltrigger", "required", null, new Class<?>[0], new String[0], "MATLAB-only prototype of triggered customer movement (SignalType.TRIGGER); not yet ported", "TRIGGER signal r: (M x M) probability that a job it removes at station i moves to station k; empty otherwise"));
         add(f, new Field("signaltype", "required", "signaltype", new Class<?>[]{java.util.List.class}, new String[]{"K"}, null, "Signal type for class r (NaN for non-signals)"));
         add(f, new Field("space", "required", "space", new Class<?>[]{java.util.Map.class}, new String[]{"S?"}, null, "Enumerated LOCAL state space of stateful node t, one row per local state"));
         add(f, new Field("state", "required", "state", new Class<?>[]{java.util.Map.class}, new String[]{"S?"}, null, "Current state of stateful node i"));

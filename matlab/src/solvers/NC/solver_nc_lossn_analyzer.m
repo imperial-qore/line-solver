@@ -1,4 +1,4 @@
-function [Q,U,R,T,C,X,lG,runtime,iter,method] = solver_nc_lossn_analyzer(sn, options)
+function [Q,U,R,T,C,X,lG,runtime,iter,method,lossnInfo] = solver_nc_lossn_analyzer(sn, options)
 % SOLVER_NC_LOSSN_ANALYZER Analyzes open loss networks with FCR
 %
 % This analyzer handles open queueing networks with a single multiclass
@@ -21,6 +21,10 @@ function [Q,U,R,T,C,X,lG,runtime,iter,method] = solver_nc_lossn_analyzer(sn, opt
 %                          memoised walk of the decision diagram holding it.
 %                          Places no integrality demand on A or C.
 %   'erlangfp'           - Erlang fixed-point (reduced-load) approximation.
+%   'asy'                - Large-capacity (Kelly) limit (lossn_asy): link
+%                          blocking from a convex dual problem, no state
+%                          summation; accurate in heavy traffic and for large
+%                          capacities, zero loss on underloaded links.
 %   'mci'                - Monte Carlo importance-sampling summation
 %                          (Ross-Wang 1992): estimates the normalization
 %                          constant g(C) and class blocking with confidence
@@ -75,6 +79,8 @@ if any(strcmp(tokens, 'mci'))
     chosen = 'mci';
 elseif any(strcmp(tokens, 'erlangfp'))
     chosen = 'erlangfp';
+elseif any(strcmp(tokens, 'asy'))
+    chosen = 'asy';
 elseif any(strcmp(tokens, 'rec'))
     chosen = 'rec';
 elseif any(strcmp(tokens, 'exact')) || any(strcmp(tokens, 'manjunath')) || any(strcmp(tokens, 'ms'))
@@ -88,9 +94,9 @@ else
 end
 
 lG = NaN;  % normalization constant (finite for exact and mci)
+mciopt = struct();
 switch chosen
     case 'mci'
-        mciopt = struct();
         if isfield(options, 'samples') && ~isempty(options.samples) && ~isinf(options.samples)
             mciopt.samples = options.samples;
         end
@@ -105,6 +111,9 @@ switch chosen
     case 'exact'
         [QLen, Loss, lG, niter] = lossn_manjunath(nu, A, C_vec);
         method = 'lossn.exact';
+    case 'asy'
+        [QLen, Loss, ~, niter] = lossn_asy(nu, A, C_vec);
+        method = 'lossn.asy';
     otherwise
         [QLen, Loss, ~, niter] = lossn_erlangfp(nu, A, C_vec);
         method = 'lossn.erlangfp';
@@ -137,7 +146,37 @@ end
 X = Xc;                 % system throughput per class (row vector)
 C = zeros(1, K);        % cycle time not applicable
 iter = niter;
+
+% Inputs of the loss network, kept so that getAvgLinkTable can report the
+% per-link measures with the same method without rebuilding the constraints
+lossnInfo = struct('nu', nu, 'A', A, 'C', C_vec, ...
+    'links', {lossn_region_linknames(sn, 1, delayIdx, K)}, ...
+    'method', chosen, 'options', mciopt);
 runtime = toc(Tstart);
+end
+
+
+function names = lossn_region_linknames(sn, f, stationIdx, K)
+% Names of the rows of LOSSN_REGION_CONSTRAINTS, in the same order
+regionMatrix = sn.region{f};
+names = {};
+if regionMatrix(stationIdx, K+1) >= 0
+    names{end+1, 1} = 'GlobalMaxJobs';
+end
+if isfield(sn, 'regionmaxmem') && numel(sn.regionmaxmem) >= f && ~isempty(sn.regionmaxmem{f}) ...
+        && sn.regionmaxmem{f}(stationIdx) >= 0
+    names{end+1, 1} = 'GlobalMaxMemory';
+end
+for r = 1:K
+    if regionMatrix(stationIdx, r) >= 0
+        names{end+1, 1} = ['ClassMaxJobs:' sn.classnames{r}]; %#ok<AGROW>
+    end
+end
+if isfield(sn, 'regionlincon') && size(sn.regionlincon, 1) >= f && ~isempty(sn.regionlincon{f,1})
+    for k = 1:size(sn.regionlincon{f,1}, 1)
+        names{end+1, 1} = sprintf('Constraint%d', k); %#ok<AGROW>
+    end
+end
 end
 
 % ------------------------------------------------------------------------

@@ -22,6 +22,15 @@ public final class Infer_gibbs {
     private Infer_gibbs() {}
 
     public static double[] infer_gibbs(double[][][] data, int nbCores, double tol) {
+        return infer_gibbs(data, nbCores, tol, new Random());
+    }
+
+    /**
+     * Gibbs demand estimation drawing from {@code rng}: both the test set and
+     * every coordinate update are sampled from it, so a seeded generator makes
+     * the estimate reproducible.
+     */
+    public static double[] infer_gibbs(double[][][] data, int nbCores, double tol, Random rng) {
         int datNeeded = 200000;
         int likelihoodSample = 5000;
         int nbSamples = 2000;
@@ -70,7 +79,6 @@ public final class Infer_gibbs {
             cumProb[k] = cumProb[k - 1] + prob.get(k, prob.getNumCols() - 1);
         }
 
-        Random rng = new Random();
         double[][] testset = new double[likelihoodSample][nbClasses * nbNodes];
         for (int k = 0; k < likelihoodSample; k++) {
             double uniValue = rng.nextDouble();

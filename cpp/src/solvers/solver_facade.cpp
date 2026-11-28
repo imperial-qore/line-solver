@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <iomanip>
 #include <iostream>
@@ -31,6 +32,7 @@
 #include <sstream>
 #include <utility>
 
+#include "line/api/lossn/lossn_links.h"
 #include "line/api/sn/sn_fj_nodevisits_mmt.h"
 #include "line/api/sn/sn_zero_capacity.h"
 #include "line/solvers/auto/auto_methods.h"
@@ -43,6 +45,7 @@
 #include "line/solvers/ctmc/solver_ctmc_getters.h"
 #include "line/solvers/ctmc/solver_ctmc_mdd_analyzer.h"
 #include "line/solvers/ctmc/solver_ctmc_prob.h"
+#include "line/solvers/ctmc/solver_ctmc_reward.h"
 #include "line/solvers/ctmc/solver_ctmc_symbolic.h"
 #include "line/solvers/ctmc/solver_ctmc_waitq.h"
 #include "line/solvers/fluid/fluid_runner.h"
@@ -52,6 +55,7 @@
 #include "line/solvers/method_registry.h"
 #include "line/solvers/mam/solver_mam_runner.h"
 #include "line/solvers/mva/solver_mva_runner.h"
+#include "line/solvers/mva/solver_mva_qsys_prio_tardiness.h"
 #include "line/solvers/nc/solver_nc_runner.h"
 #include "line/solvers/solver_chain_tables.h"
 #include "line/solvers/ssa/ssa_dispatch.h"
@@ -60,6 +64,10 @@
 #include "line/lang/qn/state.h"
 #include "line/solvers/wrappers/ldes/ldes_warm_start.h"
 #include "line/solvers/wrappers/ldes/solver_ldes.h"
+#include "line/solvers/ldes/ldes_ln_engine.h"
+#include "line/lang/lqn/lqn_struct.h"
+#include "line/api/sn/sn_state.h"
+#include "line/util/line_timeout.h"
 #include "line/solvers/wrappers/lqns/lqns_qnsolver.h"
 
 namespace line {
@@ -318,6 +326,33 @@ std::ostream& operator<<(std::ostream& out, const AvgFJTable& table) {
     return out;
 }
 
+void AvgLinkTable::print(std::ostream& out) const {
+    const std::ios::fmtflags flags = out.flags();
+    const std::streamsize precision = out.precision();
+    std::size_t wl = 6, wc = 10;
+    for (std::size_t i = 0; i < Link.size(); ++i) {
+        wl = std::max(wl, Link[i].size() + 2);
+        wc = std::max(wc, JobClass[i].size() + 2);
+    }
+    out << std::left << std::setw(int(wl)) << "Link" << std::setw(int(wc)) << "JobClass" << std::right
+        << std::setw(14) << "Capacity" << std::setw(14) << "Demand" << std::setw(14) << "Occupancy"
+        << std::setw(14) << "LinkBlocking" << std::setw(14) << "RouteLoss" << '\n';
+    out << std::setprecision(6);
+    for (std::size_t i = 0; i < Link.size(); ++i)
+        out << std::left << std::setw(int(wl)) << Link[i] << std::setw(int(wc)) << JobClass[i] << std::right
+            << std::setw(14) << Capacity[i] << std::setw(14) << Demand[i] << std::setw(14) << Occupancy[i]
+            << std::setw(14) << LinkBlocking[i] << std::setw(14) << RouteLoss[i] << '\n';
+    out.flags(flags);
+    out.precision(precision);
+}
+
+void AvgLinkTable::print() const { print(std::cout); }
+
+std::ostream& operator<<(std::ostream& out, const AvgLinkTable& table) {
+    table.print(out);
+    return out;
+}
+
 namespace {
 
 /** Fill the label columns and the per-class system metrics of a table. */
@@ -542,6 +577,9 @@ ldes::LdesOptions ldes_options(const SolverOptions& o) {
     if (o.events) opt.events = o.events;
     if (o.seed) opt.seed = static_cast<long>(o.seed);
     if (o.timeout > 0.0) opt.timeout = o.timeout;
+    // `options.replications` is the LDES replication count in the reference (solveCli.m emits
+    // --replications from it), so the facade forwards it rather than leaving it to JMT alone.
+    if (o.replications > 1) opt.replications = o.replications;
     if (o.confint > 0.0) opt.confint = o.confint;
     if (!o.cimethod.empty()) opt.cimethod = o.cimethod;
     if (o.ciminbatch >= 0) opt.ciminbatch = o.ciminbatch;
@@ -655,9 +693,11 @@ solvers::CacheMetrics<double> cache_metrics_of_ldes(const qn::NetworkStruct<doub
  */
 void solve_named(const std::string& name, const SolverOptions& o,
                  const qn::NetworkStruct<double>& sn, AvgTable& t,
-                 solvers::CacheMetrics<double>& cache, solvers::FjMetrics<double>* fj = nullptr) {
+                 solvers::CacheMetrics<double>& cache, solvers::FjMetrics<double>* fj = nullptr,
+                 solvers::LossnInfo* lossn = nullptr) {
     cache = solvers::CacheMetrics<double>();
     if (fj) *fj = solvers::FjMetrics<double>();
+    if (lossn) *lossn = solvers::LossnInfo();
     t.solver = name;
     if (o.confint < 0.0 || o.confint >= 1.0)
         throw InputError("SolverOptions: confint must be a confidence level in (0,1), or 0 to disable; got " +
@@ -703,6 +743,7 @@ void solve_named(const std::string& name, const SolverOptions& o,
         fill_table(t, sn, r);
         cache = r.cache;
         if (fj) *fj = r.fj;
+        if (lossn) *lossn = r.lossn;
     } else if (name == "CTMC") {
         const ctmc::CtmcOptions opt = ctmc_options(o);
         // `mdd` never forms the generator, so it has its own analyzer, as the CLI's `-s ctmc` arm routes it.
@@ -743,6 +784,7 @@ void solve_named(const std::string& name, const SolverOptions& o,
         if (o.seed) opt.seed = o.seed;
         if (o.cutoff > 0.0) opt.cutoff = o.cutoff;
         if (o.warmupfrac >= 0.0) opt.warmupfrac = o.warmupfrac;
+        if (o.timestep > 0.0) opt.timestep = o.timestep;  // the fixed step of method 'tstep'
         if (!o.state_space_gen.empty()) opt.state_space_gen = o.state_space_gen;
         opt.verbose = o.verbose;
         // The derived columns are taken on the MEASURED cache split, as the
@@ -865,6 +907,10 @@ void solve_auto(const SolverOptions& o, const qn::NetworkStruct<double>& sn, Avg
         } catch (const Error& e) {
             const std::string cat = e.category();
             if (cat == "input" || cat == "internal") throw;
+            // A candidate that ran out of the wall-clock budget is FINAL: the
+            // budget covers the whole top-level solve, so the next candidate
+            // would start with none of it left.
+            if (cat == "numerical" && e.kind() == "Timeout") throw;
             if (first_error.empty()) {
                 first_error = name + ": " + e.what();
                 first_category = cat;
@@ -912,20 +958,34 @@ const AvgTable& NetworkSolver::avg_table() {
             }
     solvers::CacheMetrics<double> cache;
     solvers::FjMetrics<double> fj;
+    solvers::LossnInfo lossn;
     // A closed chain visiting a station with zero servers is trapped there;
     // see sn_zero_capacity. This is `@NetworkSolver/getAvg`'s hook, ahead of the
     // map_env funnel each engine applies, so every Network solver takes it.
     const api::ZeroCapacity zc = api::sn_zero_capacity(sn);
     if (!zc.reason.empty()) throw UnsupportedError(ErrorKind{"Structure"}, zc.reason);
-    if (zc.any())
-        solve_zero_capacity(name_, opts_, sn, zc, t, cache, &fj);
-    else if (name_ == "AUTO")
-        solve_auto(opts_, sn, t, cache, &fj);
-    else
-        solve_named(name_, opts_, sn, t, cache, &fj);
+    {
+        // options.timeout: one budget for the whole solve, capped by any budget
+        // a caller already armed; the flag is the scope's TRIPPED latch, read
+        // before the scope pops, and is set afresh by every solve.
+        // An unbudgeted solve under a caller's budget reads the caller's frame,
+        // so a latch that frame already carried is not this solve's.
+        const bool tripped_before = util::timeout_tripped();
+        util::TimeoutScope budget = util::timeout_arm(opts_.timeout);
+        if (zc.any())
+            solve_zero_capacity(name_, opts_, sn, zc, t, cache, &fj);
+        else if (name_ == "AUTO")
+            solve_auto(opts_, sn, t, cache, &fj);
+        else
+            solve_named(name_, opts_, sn, t, cache, &fj, &lossn);
+        t.timed_out = util::timeout_tripped() && (budget.active() || !tripped_before);
+        // the caller that armed an outer budget (line-cli) warns with its own value
+        if (t.timed_out && budget.active()) util::timeout_warn("Solver" + name_, opts_.timeout);
+    }
     table_ = t;
     cache_ = cache;
     fj_ = fj;
+    lossn_ = lossn;
     solved_ = true;
     return table_;
 }
@@ -1134,6 +1194,14 @@ const solvers::FjMetrics<double>& NetworkSolver::avg_fj() {
     return fj_;
 }
 
+std::vector<Matrix<double>> NetworkSolver::avg_tard() {
+    const std::string used = method_used();
+    if (name_ != "MVA") return {Matrix<double>(), Matrix<double>()};
+    // the reference's runAnalyzer computes it after the solve from actualmethod
+    const mva::QsysPrioTardiness t = mva::solver_mva_qsys_prio_tardiness(model_->get_struct(), used);
+    return {t.Tard, t.SysTard};
+}
+
 AvgFJTable NetworkSolver::avg_fj_table() {
     const solvers::FjMetrics<double>& fj = avg_fj();
     AvgFJTable out;
@@ -1149,6 +1217,38 @@ AvgFJTable NetworkSolver::avg_fj_table() {
             out.FJQLen.push_back(q);
             out.FJRespT.push_back(rt);
             out.FJTput.push_back(x);
+        }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// SolverNC
+// ---------------------------------------------------------------------------
+
+const solvers::LossnInfo& SolverNC::lossn_info() {
+    avg_table();
+    return lossn_;
+}
+
+AvgLinkTable SolverNC::avg_link_table() {
+    const solvers::LossnInfo& info = lossn_info();
+    AvgLinkTable out;
+    if (info.empty()) return out;
+    lossn::LossnMciOptions<double> mciopt;
+    if (info.samples) mciopt.samples = info.samples;
+    const lossn::LossnLinksResult<double> lk =
+        lossn::lossn_links<double>(info.nu, info.A, info.C, info.method, mciopt, info.seed);
+    const qn::NetworkStruct<double>& sn = model_->get_struct();
+    for (std::size_t j = 0; j < info.A.rows(); ++j)
+        for (std::size_t r = 0; r < info.A.cols(); ++r) {
+            if (!(info.A(j, r) > 0.0)) continue;
+            out.Link.push_back(j < info.links.size() ? info.links[j] : std::string());
+            out.JobClass.push_back(sn.classes[r].name);
+            out.Capacity.push_back(info.C[j]);
+            out.Demand.push_back(info.A(j, r));
+            out.Occupancy.push_back(lk.Occ[j]);
+            out.LinkBlocking.push_back(lk.E(j, r));
+            out.RouteLoss.push_back(lk.Loss[r]);
         }
     return out;
 }
@@ -1272,6 +1372,27 @@ std::vector<std::vector<CdfCurve> > SolverCTMC::cdf_respt() {
             out[i][c].t = R[i][c].t;
             out[i][c].F = R[i][c].F;
         }
+    return out;
+}
+
+AccReward SolverCTMC::acc_reward(const std::string& name) {
+    if (!(opts_.timespan_end > 0.0) || !std::isfinite(opts_.timespan_end))
+        throw InputError("acc_reward: a finite positive options.timespan_end is required");
+    return acc_reward(name, 0.0, opts_.timespan_end);
+}
+
+AccReward SolverCTMC::acc_reward(const std::string& name, double t0, double t1) {
+    const qn::NetworkStruct<double>& sn = model_->get_struct();
+    const ctmc::CtmcAccReward<double> r = ctmc::solver_ctmc_acc_reward(sn, ctmc_options(opts_), t0, t1);
+    AccReward out;
+    out.t = r.t;
+    for (std::size_t i = 0; i < r.names.size(); ++i) {
+        if (!name.empty() && r.names[i] != name) continue;
+        out.names.push_back(r.names[i]);
+        out.metric.push_back(r.metric[i]);
+        out.avg.push_back(r.avg[i]);
+    }
+    if (out.names.empty()) throw InputError("acc_reward: no reward named '" + name + "'");
     return out;
 }
 
@@ -1488,6 +1609,40 @@ std::vector<std::vector<CdfCurve> > SolverLDES::cdf_respt() {
     return out;
 }
 
+std::vector<PerctRespTCI> SolverLDES::perct_respt(const std::vector<double>& percentiles, long job_class,
+                                                  const std::string& method) {
+    const qn::NetworkStruct<double>& sn = model_->get_struct();
+    const std::vector<ldes::LdesPercentileResult> rows =
+        ldes::ldes_perct_respt(sn, ldes_options(opts_), percentiles, method, job_class);
+    std::vector<PerctRespTCI> out;
+    out.reserve(rows.size());
+    for (std::size_t n = 0; n < rows.size(); ++n) {
+        PerctRespTCI e;
+        e.station = rows[n].station;
+        e.job_class = rows[n].job_class;
+        e.percentiles = rows[n].percentiles;
+        e.values = rows[n].values;
+        e.lower = rows[n].lower;
+        e.upper = rows[n].upper;
+        e.halfwidth = rows[n].halfwidth;
+        e.heuristic = rows[n].heuristic;
+        e.level = rows[n].level;
+        e.method = rows[n].method;
+        e.samples = rows[n].samples;
+        out.push_back(e);
+    }
+    last_perct_method_ = ldes::ldes_perct_method(ldes::ldes_replications(ldes_options(opts_)), method);
+    return out;
+}
+
+std::vector<PerctRespTCI> SolverLDES::perct_respt(const std::vector<double>& percentiles,
+                                                  const std::string& job_class, const std::string& method) {
+    const qn::NetworkStruct<double>& sn = model_->get_struct();
+    for (std::size_t c = 0; c < sn.nclasses; ++c)
+        if (sn.classes[c].name == job_class) return perct_respt(percentiles, static_cast<long>(c), method);
+    throw InputError("SolverLDES::perct_respt: no job class named '" + job_class + "'");
+}
+
 SolverLDES& SolverLDES::init_from_solver(NetworkSolver& aux) {
     const qn::NetworkStruct<double> sn = model_->get_struct();
     const std::size_t M = sn.nstations, K = sn.nclasses;
@@ -1563,6 +1718,394 @@ const Matrix<double>& SolverLDES::job_departures() {
     run_tracked();
     return job_departures_;
 }
+
+namespace {
+
+/** An engine sample as the facade's `SamplePath`: labelled columns, 1-based events. */
+SamplePath ldes_sample_path(const qn::NetworkStruct<double>& sn, const ldes::LdesSample& s) {
+    SamplePath out;
+    out.aggregate = s.aggregate;
+    out.t = s.t;
+    for (std::size_t b = 0; b < s.block.size(); ++b) {
+        const std::size_t ind = s.nodes[b];
+        const std::string& nm = sn.nodes[ind - 1].name;
+        for (std::size_t j = 0; j < s.block[b].cols(); ++j) {
+            out.column_node.push_back(ind);
+            out.label.push_back(s.aggregate && j < sn.nclasses
+                                    ? nm + "/" + sn.classes[j].name
+                                    : nm + "/" + std::to_string(j + 1));
+        }
+    }
+    out.state.assign(s.t.size(), std::vector<double>(s.state.cols(), 0.0));
+    for (std::size_t i = 0; i < s.t.size() && i < s.state.rows(); ++i)
+        for (std::size_t j = 0; j < s.state.cols(); ++j) out.state[i][j] = s.state(i, j);
+    for (std::size_t k = 0; k < s.event.rows(); ++k) {
+        std::vector<double> e(6);
+        for (std::size_t j = 0; j < 6; ++j) e[j] = s.event(k, j);
+        e[1] += 1.0;  // node, 0-based on the wire
+        e[3] += 1.0;  // class
+        out.event.push_back(e);
+    }
+    return out;
+}
+
+}  // namespace
+
+SamplePath SolverLDES::sample(std::size_t node, std::size_t events) {
+    const qn::NetworkStruct<double>& sn = model_->get_struct();
+    return ldes_sample_path(sn, ldes::ldes_sample(sn, ldes_options(opts_), node, events));
+}
+
+SamplePath SolverLDES::sample_aggr(std::size_t node, std::size_t events) {
+    const qn::NetworkStruct<double>& sn = model_->get_struct();
+    return ldes_sample_path(sn, ldes::ldes_sample_aggr(sn, ldes_options(opts_), node, events));
+}
+
+SamplePath SolverLDES::sample_sys(std::size_t events) {
+    const qn::NetworkStruct<double>& sn = model_->get_struct();
+    return ldes_sample_path(sn, ldes::ldes_sample_sys(sn, ldes_options(opts_), events));
+}
+
+SamplePath SolverLDES::sample_sys_aggr(std::size_t events) {
+    const qn::NetworkStruct<double>& sn = model_->get_struct();
+    return ldes_sample_path(sn, ldes::ldes_sample_sys_aggr(sn, ldes_options(opts_), events));
+}
+
+namespace {
+
+/** One `--export-histogram` run of the facade's model with its options; the histogram must be present. */
+ldes::LdesResult ldes_histogram_run(const qn::NetworkStruct<double>& sn, const SolverOptions& opts,
+                                    const char* who, bool trajectory = false) {
+    std::vector<std::string> flags(1, "--export-histogram");
+    if (trajectory) flags.push_back("--trajectory");
+    const ldes::LdesResult r = ldes::solver_ldes(sn, ldes_options(opts), flags);
+    if (r.histogram_space.rows() == 0 || r.histogram_time.rows() == 0)
+        throw UnsupportedError(ErrorKind{"Analysis"},
+            std::string("SolverLDES::") + who + ": the engine returned no state histogram, so no "
+            "state probability can be read from this run");
+    return r;
+}
+
+/** The 1-based station of a 1-based node, or `LINE:input:Argument` when it is none. */
+std::size_t ldes_station_of(const qn::NetworkStruct<double>& sn, std::size_t node, const char* who) {
+    if (node == 0 || node > sn.nodes.size())
+        throw InputError(ErrorKind{"Argument"}, std::string("SolverLDES::") + who + ": node index " +
+                                                    std::to_string(node) + " is out of range");
+    const std::size_t ist = sn.nodes[node - 1].station;
+    if (ist == 0)
+        throw InputError(ErrorKind{"Argument"},
+            std::string("SolverLDES::") + who + ": node " + sn.nodes[node - 1].name +
+            " is not a station; the LDES state histogram records station queue lengths only");
+    return ist;
+}
+
+/** The current (declared, else default) per-class counts of one 1-based station. */
+std::vector<double> ldes_current_counts(const qn::NetworkStruct<double>& sn, std::size_t ist) {
+    const Matrix<double> nir = api::sn_declared_marginal(sn);
+    std::vector<double> c(sn.nclasses, 0.0);
+    for (std::size_t k = 0; k < sn.nclasses && ist - 1 < nir.rows() && k < nir.cols(); ++k)
+        c[k] = nir(ist - 1, k);
+    return c;
+}
+
+/** A reward's value at one aggregate histogram row. */
+double ldes_reward_at(const qn::NetworkStruct<double>& sn, std::size_t l, const Matrix<double>& space,
+                      std::size_t s) {
+    std::vector<double> row(space.cols());
+    for (std::size_t c = 0; c < space.cols(); ++c) row[c] = space(s, c);
+    return sn.reward[l].fn(row);
+}
+
+}  // namespace
+
+double SolverLDES::prob(std::size_t node, const Matrix<double>& state) {
+    const qn::NetworkStruct<double>& sn = get_struct();
+    const std::size_t ist = ldes_station_of(sn, node, "prob");
+    std::vector<std::vector<double> > targets;
+    if (state.rows() == 0 || state.cols() == 0) {
+        targets.push_back(ldes_current_counts(sn, ist));
+    } else {
+        // State.toMarginal on each detailed row: the histogram resolves per-class counts only.
+        const std::size_t K = sn.nclasses;
+        std::vector<std::size_t> ph(K, 1), shift(K, 0);
+        std::size_t w = 0;
+        for (std::size_t k = 0; k < K; ++k) {
+            ph[k] = sn.phasessz_of(ist, k + 1);
+            shift[k] = w;
+            w += ph[k];
+        }
+        const std::size_t nvars = sn.nvars_of(sn.node_of_station(ist));
+        for (std::size_t r = 0; r < state.rows(); ++r) {
+            std::vector<double> row(state.cols());
+            for (std::size_t c = 0; c < state.cols(); ++c) row[c] = state(r, c);
+            const qn::Marginal<double> m = qn::to_marginal(sn, ist, row, ph, shift, nvars);
+            targets.push_back(m.nir);
+        }
+    }
+    const ldes::LdesResult res = ldes_histogram_run(sn, opts_, "prob");
+    double p = 0.0;
+    for (std::size_t t = 0; t < targets.size(); ++t) {
+        std::vector<ldes::LdesStateQuery> q(1);
+        q[0].station = ist;
+        q[0].counts = targets[t];
+        p += ldes::ldes_prob_from_histogram(res, sn.nclasses, q);
+    }
+    return p;
+}
+
+double SolverLDES::prob_aggr(std::size_t node, const std::vector<double>& counts) {
+    const qn::NetworkStruct<double>& sn = get_struct();
+    const std::size_t ist = ldes_station_of(sn, node, "prob_aggr");
+    std::vector<ldes::LdesStateQuery> q(1);
+    q[0].station = ist;
+    q[0].counts = counts.empty() ? ldes_current_counts(sn, ist) : counts;
+    const ldes::LdesResult res = ldes_histogram_run(sn, opts_, "prob_aggr");
+    return ldes::ldes_prob_from_histogram(res, sn.nclasses, q);
+}
+
+double SolverLDES::prob_sys() {
+    const qn::NetworkStruct<double>& sn = get_struct();
+    std::vector<ldes::LdesStateQuery> q;
+    for (std::size_t ist = 1; ist <= sn.nstations; ++ist) {
+        if (sn.stations[ist - 1].nodetype == lang::NodeType::Source) continue;
+        ldes::LdesStateQuery e;
+        e.station = ist;
+        e.counts = ldes_current_counts(sn, ist);
+        q.push_back(e);
+    }
+    if (q.empty()) return 0.0;
+    const ldes::LdesResult res = ldes_histogram_run(sn, opts_, "prob_sys");
+    return ldes::ldes_prob_from_histogram(res, sn.nclasses, q);
+}
+
+double SolverLDES::prob_sys_aggr() { return prob_sys(); }
+
+std::vector<std::vector<CdfCurve> > SolverLDES::tran_cdf_respt() { return cdf_respt(); }
+
+std::vector<std::vector<CdfCurve> > SolverLDES::tran_cdf_passt() { return cdf_respt(); }
+
+TranAvg SolverLDES::tran_avg() {
+    const qn::NetworkStruct<double>& sn = get_struct();
+    if (!(opts_.timespan_end > 0.0) || !std::isfinite(opts_.timespan_end))
+        throw InputError(ErrorKind{"Option"},
+            "SolverLDES::tran_avg needs a finite positive options.timespan_end: a transient mean "
+            "over an unstated horizon is not a quantity");
+    ldes::LdesOptions o = ldes_options(opts_);
+    o.has_timespan = true;
+    o.t0 = 0.0;
+    o.t1 = opts_.timespan_end;
+    const ldes::LdesResult r = ldes::solver_ldes(sn, o, std::vector<std::string>(1, "--trajectory"));
+    if (r.t.empty() || r.QNt.empty())
+        throw ExternalError(ErrorKind{"LDES"},
+            "SolverLDES::tran_avg: the engine ran but recorded no trajectory over [0, " +
+            ldes::detail::shortest(opts_.timespan_end) + "]");
+    TranAvg out;
+    for (std::size_t i = 0; i < sn.nstations; ++i)
+        for (std::size_t c = 0; c < sn.nclasses; ++c)
+            out.label.push_back(sn.stations[i].name + "/" + sn.classes[c].name);
+    out.t = r.t;
+    // QNt is indexed by STATION (BUG-95), each series (npoints x 2) as [value, time].
+    for (std::size_t g = 0; g < r.t.size(); ++g) {
+        std::vector<double> row;
+        for (std::size_t i = 0; i < sn.nstations; ++i)
+            for (std::size_t c = 0; c < sn.nclasses; ++c)
+                row.push_back(i < r.QNt.size() && c < r.QNt[i].size() && g < r.QNt[i][c].rows()
+                                  ? r.QNt[i][c](g, 0)
+                                  : 0.0);
+        out.QNt.push_back(row);
+    }
+    return out;
+}
+
+std::vector<double> SolverLDES::avg_reward(std::vector<std::string>* names) {
+    const qn::NetworkStruct<double>& sn = get_struct();
+    if (sn.reward.empty())
+        throw InputError(ErrorKind{"Argument"},
+            "No rewards defined. Use set_reward(name, fn) before calling avg_reward.");
+    std::vector<double> E(sn.reward.size(), 0.0);
+    if (names) {
+        names->clear();
+        for (std::size_t l = 0; l < sn.reward.size(); ++l) names->push_back(sn.reward[l].name);
+    }
+    std::vector<std::string> flags(1, "--export-histogram");
+    const ldes::LdesResult r = ldes::solver_ldes(sn, ldes_options(opts_), flags);
+    const Matrix<double>& space = r.histogram_space;
+    const Matrix<double>& tm = r.histogram_time;
+    double total = 0.0;
+    for (std::size_t s = 0; s < tm.rows(); ++s) total += tm(s, 0);
+    // No histogram, or no residence time: zeros, as the reference returns.
+    if (space.rows() == 0 || tm.rows() == 0 || !(total > 0.0)) return E;
+    for (std::size_t l = 0; l < sn.reward.size(); ++l)
+        for (std::size_t s = 0; s < space.rows() && s < tm.rows(); ++s)
+            E[l] += (tm(s, 0) / total) * ldes_reward_at(sn, l, space, s);
+    return E;
+}
+
+TranReward SolverLDES::tran_reward(const std::string& name) {
+    const qn::NetworkStruct<double>& sn = get_struct();
+    if (sn.reward.empty())
+        throw InputError(ErrorKind{"Argument"},
+            "No rewards defined. Use set_reward(name, fn) before calling tran_reward.");
+    std::vector<std::size_t> which;
+    for (std::size_t l = 0; l < sn.reward.size(); ++l)
+        if (name.empty() || sn.reward[l].name == name) {
+            which.push_back(l);
+            if (!name.empty()) break;
+        }
+    if (which.empty())
+        throw InputError(ErrorKind{"Argument"}, "Reward '" + name + "' not found.");
+    std::vector<std::string> flags(1, "--export-histogram");
+    flags.push_back("--trajectory");
+    const ldes::LdesResult r = ldes::solver_ldes(sn, ldes_options(opts_), flags);
+    TranReward out;
+    for (std::size_t s = 0; s < r.traj_time.rows(); ++s)
+        for (std::size_t c = 0; c < r.traj_time.cols(); ++c) out.t.push_back(r.traj_time(s, c));
+    const std::size_t np = r.traj_space.rows();
+    for (std::size_t w = 0; w < which.size(); ++w) {
+        out.names.push_back(sn.reward[which[w]].name);
+        std::vector<double> m(np, 0.0);
+        for (std::size_t s = 0; s < np; ++s) m[s] = ldes_reward_at(sn, which[w], r.traj_space, s);
+        out.metric.push_back(m);
+    }
+    return out;
+}
+
+BusyPeriodTable SolverLDES::avg_busy_period(const std::vector<std::size_t>& stations, long job_class,
+                                            const std::vector<std::size_t>& orders) {
+    const qn::NetworkStruct<double>& sn = model_->get_struct();
+    std::vector<std::size_t> ord = orders.empty() ? std::vector<std::size_t>(1, 1) : orders;
+    std::size_t nmax = 0;
+    for (std::size_t j = 0; j < ord.size(); ++j) {
+        if (ord[j] == 0)
+            throw InputError(ErrorKind{"Argument"},
+                             "SolverLDES::avg_busy_period: busy period orders are 1-based");
+        nmax = std::max(nmax, ord[j]);
+    }
+    for (std::size_t t = 0; t < stations.size(); ++t)
+        if (stations[t] == 0 || stations[t] > sn.nstations)
+            throw InputError(ErrorKind{"Argument"}, "SolverLDES::avg_busy_period: station index " +
+                                                        std::to_string(stations[t]) + " is out of range");
+    if (job_class >= static_cast<long>(sn.nclasses))
+        throw InputError(ErrorKind{"Argument"}, "SolverLDES::avg_busy_period: job class index " +
+                                                    std::to_string(job_class) + " is out of range");
+    const long cls = job_class < 0 ? -1 : job_class;
+
+    ldes::LdesOptions o = ldes_options(opts_);
+    o.busy_period_orders = static_cast<int>(nmax);
+    if (stations.size() > 1) {
+        std::vector<std::size_t> sub;
+        for (std::size_t t = 0; t < stations.size(); ++t) sub.push_back(stations[t] - 1);
+        o.busy_period_subnets.push_back(sub);
+    }
+    const ldes::LdesResult r = ldes::solver_ldes(sn, o);
+    if (r.busy_periods.empty())
+        throw ExternalError(ErrorKind{"LDES"}, "The LDES engine returned no busy period measurement.");
+
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    auto fill_row = [&](BusyPeriodTable& out, std::size_t row, const ldes::LdesResult::BusyPeriodTarget& tg,
+                        const std::vector<std::size_t>& cols) {
+        for (std::size_t j = 0; j < cols.size(); ++j) {
+            const std::size_t k = cols[j] - 1;
+            const double cnt = k < tg.count.size() ? tg.count[k] : 0.0;
+            out.count(row, j) = cnt;
+            out.mean(row, j) = cnt == 0.0 || k >= tg.mean.size() ? nan : tg.mean[k];
+        }
+    };
+
+    BusyPeriodTable out;
+    if (stations.empty()) {
+        // Every target, at every order 1..max(n), as the reference's no-station form returns.
+        for (std::size_t j = 1; j <= nmax; ++j) out.orders.push_back(j);
+        out.mean = Matrix<double>(r.busy_periods.size(), nmax);
+        out.count = Matrix<double>(r.busy_periods.size(), nmax);
+        for (std::size_t t = 0; t < r.busy_periods.size(); ++t) {
+            out.names.push_back(r.busy_periods[t].name);
+            fill_row(out, t, r.busy_periods[t], out.orders);
+        }
+        return out;
+    }
+    std::vector<std::size_t> wanted;
+    for (std::size_t t = 0; t < stations.size(); ++t) wanted.push_back(stations[t] - 1);
+    std::sort(wanted.begin(), wanted.end());
+    for (std::size_t t = 0; t < r.busy_periods.size(); ++t) {
+        const ldes::LdesResult::BusyPeriodTarget& tg = r.busy_periods[t];
+        std::vector<std::size_t> st = tg.stations;
+        std::sort(st.begin(), st.end());
+        if (st == wanted && static_cast<long>(tg.job_class) == cls) {
+            out.names.push_back(tg.name);
+            out.orders = ord;
+            out.mean = Matrix<double>(1, ord.size());
+            out.count = Matrix<double>(1, ord.size());
+            fill_row(out, 0, tg, ord);
+            return out;
+        }
+    }
+    throw InputError(ErrorKind{"Argument"},
+                     "No busy period target matches the requested stations and class.");
+}
+
+const qn::NetworkStruct<double>& SolverLDES::get_struct() {
+    const qn::NetworkStruct<double>& sn = model_->get_struct();
+    io::require_finite_pas_buffers(sn);
+    return sn;
+}
+
+std::vector<CdfCurve> SolverLDES::cdf_respt_ln(const lqn::LqnStruct<double>& lsn, const SolverOptions& o) {
+    const ldes::engine::LnResult r = ldes::ldes_ln_engine_solve(lsn, ldes_options(o));
+    const std::vector<ldes::engine::LnEntryCdf> c = ldes::engine::ldes_ln_cdf_respt(r, lsn.nentries);
+    std::vector<CdfCurve> out(c.size());
+    for (std::size_t e = 0; e < c.size(); ++e) {
+        out[e].F = c[e].F;
+        out[e].t = c[e].t;
+    }
+    return out;
+}
+
+std::vector<std::string> SolverLDES::feature_set() {
+    const std::vector<qn::Feature> fs = qn::ldes_feature_set("default").list();
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < fs.size(); ++i) out.push_back(qn::feature_name(fs[i]));
+    return out;
+}
+
+std::vector<std::string> SolverLDES::ln_feature_set() {
+    // The mirror of MATLAB's and the JAR's getLNFeatureSet, in their declaration order.
+    using qn::Feature;
+    static const Feature fs[] = {
+        Feature::Host, Feature::Processor, Feature::Task, Feature::Entry, Feature::Activity,
+        Feature::SyncCall, Feature::AsyncCall,
+        Feature::ActivityPrecedence_PRE_SEQ, Feature::ActivityPrecedence_POST_SEQ,
+        Feature::ActivityPrecedence_PRE_AND, Feature::ActivityPrecedence_POST_AND,
+        Feature::ActivityPrecedence_PRE_OR, Feature::ActivityPrecedence_POST_OR,
+        Feature::SchedStrategy_REF, Feature::SchedStrategy_FCFS, Feature::SchedStrategy_PS,
+        Feature::SchedStrategy_INF, Feature::SchedStrategy_LCFS, Feature::SchedStrategy_SIRO,
+        Feature::SchedStrategy_HOL,
+        Feature::SetupDelayOff, Feature::HeteroServers,
+        Feature::CacheTask, Feature::ItemEntry, Feature::Cache, Feature::ActivityPrecedence_POST_CACHE,
+        Feature::ReplacementStrategy_RR, Feature::ReplacementStrategy_FIFO,
+        Feature::ReplacementStrategy_SFIFO, Feature::ReplacementStrategy_LRU,
+        Feature::ReplacementStrategy_HLRU, Feature::ReplacementStrategy_CLIMB,
+        Feature::ReplacementStrategy_QLRU,
+        Feature::Exp, Feature::Erlang, Feature::HyperExp, Feature::PH, Feature::APH, Feature::Coxian,
+        Feature::Cox2, Feature::Det, Feature::Uniform, Feature::Gamma, Feature::Lognormal,
+        Feature::Weibull, Feature::LogLogistic, Feature::MassAtOrigin, Feature::Pareto,
+        Feature::Immediate,
+        Feature::Geometric, Feature::Bernoulli, Feature::Binomial, Feature::Poisson,
+        Feature::ME,
+        Feature::MAP, Feature::MMPP2, Feature::RAP,
+        Feature::Replayer, Feature::Trace};
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < sizeof(fs) / sizeof(*fs); ++i) out.push_back(qn::feature_name(fs[i]));
+    return out;
+}
+
+bool SolverLDES::supports(Network& model) {
+    return qn::feature_set_supports("SolverLDES", qn::ldes_feature_set("default"),
+                                    qn::used_lang_features(model.get_struct()))
+        .ok;
+}
+
+bool SolverLDES::supports(const lqn::LqnStruct<double>& lsn) { return ldes::ldes_ln_refusal(lsn).empty(); }
 
 // ---------------------------------------------------------------------------
 // SolverJMT
@@ -1755,6 +2298,7 @@ R auto_delegate(Network& model, const SolverOptions& o, const std::string& gette
         } catch (const Error& e) {
             const std::string cat = e.category();
             if (cat == "input" || cat == "internal") throw;
+            if (cat == "numerical" && e.kind() == "Timeout") throw;  // final, as in solve_auto
             last_error = tag + ": " + e.what();
             last_cat = cat;
             last_kind = e.kind();

@@ -331,11 +331,9 @@ class RetrialQueueAnalyzer:
         Returns:
             QueueType enum indicating retrial, reneging, or combination
         """
-        # Check for retrial nodes (orbit with retrial rate)
-        has_retrial = False
-        has_reneging = False
-
-        # see _kb/03-api-layer.md for rationale
+        # Same topology tests the MAM retrial and reneging solvers apply
+        has_retrial, _ = qsys_is_retrial(self.sn)
+        has_reneging, _ = detect_reneging_topology(self.sn)
 
         if has_retrial and has_reneging:
             return QueueType.RETRIAL_RENEGING
@@ -497,7 +495,7 @@ class RetrialQueueAnalyzer:
         """
         sn = self.sn
         params = {
-            'alpha': 0.1,  # Default retrial rate
+            'alpha': None,  # Retrial rate: from sn.retrialMu/retrialDelays, no default
             'gamma': 0.0,  # Default orbit impatience (no abandonment)
             'p': 0.0,      # Default batch rejection probability
             'R': 0,        # Default admission threshold
@@ -533,7 +531,7 @@ class RetrialQueueAnalyzer:
                     params['alpha'] = rate
             except (IndexError, TypeError):
                 pass
-        if 'alpha' not in params and hasattr(sn, 'retrialDelays') and sn.retrialDelays is not None:
+        if params['alpha'] is None and hasattr(sn, 'retrialDelays') and sn.retrialDelays is not None:
             try:
                 retrial_dist = sn.retrialDelays[queue_idx][class_idx]
                 if retrial_dist is not None and isinstance(retrial_dist, (list, tuple)):
@@ -557,6 +555,9 @@ class RetrialQueueAnalyzer:
                 params['p'] = float(sn.batchRejectProb[queue_idx, class_idx])
             except (IndexError, TypeError):
                 pass
+
+        if params['alpha'] is None:
+            return None  # no retrial delay: the retrial rate is part of the model
 
         # Set admission threshold R = N - 1 by default
         params['R'] = params['N'] - 1
@@ -590,7 +591,7 @@ class RetrialQueueAnalyzer:
         D1 = bmap.D_batch[0] if bmap.D_batch else np.zeros_like(D0)
         beta = ph_service.beta
         S = ph_service.S
-        alpha = retrial_params.get('alpha', 0.1)
+        alpha = retrial_params['alpha']
         gamma = retrial_params.get('gamma', 0.0)
         N = retrial_params.get('N', 1)
 
@@ -1665,7 +1666,7 @@ class RetrialInfo:
     class_idx: Optional[int] = None
     error_msg: str = ''
     N: Optional[int] = None  # Number of servers
-    alpha: float = 0.1  # Retrial rate (default)
+    alpha: Optional[float] = None  # Retrial rate, from sn.retrialMu (no default)
     gamma: float = 0.0  # Orbit impatience (default 0)
     p: float = 0.0  # Batch rejection prob (default 0)
     R: Optional[int] = None  # Admission threshold
@@ -1760,7 +1761,13 @@ def qsys_is_retrial(sn: Any) -> Tuple[bool, RetrialInfo]:
     # Mirrors MATLAB qsys_is_retrial.
     r0 = 0
     rproc = getattr(sn, 'retrialProc', None)
-    if rproc is not None and retrial_station < len(rproc) and rproc[retrial_station][r0] is not None:
+    if rproc is None or retrial_station >= len(rproc) or rproc[retrial_station][r0] is None:
+        # A RETRIAL drop rule without a retrial delay used to run with a hidden
+        # rate of 0.1; the rate is part of the model, so ask for it instead.
+        ret_info.error_msg = ('The retrial station has no retrial delay; configure one with '
+                              'set_retrial or set_orbit.')
+        return False, ret_info
+    else:
         from ...constants import ProcessType as _PT
         rtype = getattr(sn, 'retrialType', None)
         if rtype is not None and int(np.asarray(rtype)[retrial_station, r0]) != int(_PT.EXP.value):
@@ -1777,6 +1784,20 @@ def qsys_is_retrial(sn: Any) -> Tuple[bool, RetrialInfo]:
             and np.asarray(oimp[retrial_station][r0][0]).size > 1:
         ret_info.error_msg = ('BMAP/PH/N/N retrial solver requires an exponential orbit impatience; '
                               'use SolverLDES for a non-exponential one.')
+        return False, ret_info
+    # Non-persistent customers and orbital search are not part of the Dudin et
+    # al. model (the orbit impatience gamma is its only exit from the orbit).
+    ojp = getattr(sn, 'orbitJoinProb', None)
+    opp = getattr(sn, 'orbitPersistProb', None)
+    if (ojp is not None and np.asarray(ojp).size > 0 and np.asarray(ojp)[retrial_station, r0] < 1) or \
+            (opp is not None and np.asarray(opp).size > 0 and np.asarray(opp)[retrial_station, r0] < 1):
+        ret_info.error_msg = ('BMAP/PH/N/N retrial solver does not model non-persistent customers '
+                              '(set_orbit_persistence); use SolverCTMC or SolverSSA.')
+        return False, ret_info
+    osp = getattr(sn, 'orbitSearchProb', None)
+    if osp is not None and np.asarray(osp).size > 0 and np.asarray(osp)[retrial_station, r0] > 0:
+        ret_info.error_msg = ('BMAP/PH/N/N retrial solver does not model orbital search '
+                              '(set_orbital_search); use SolverCTMC or SolverSSA.')
         return False, ret_info
 
     ret_info.station_idx = retrial_station
@@ -1823,6 +1844,11 @@ def qsys_is_retrial(sn: Any) -> Tuple[bool, RetrialInfo]:
         except (IndexError, TypeError):
             ret_info.error_msg = 'Invalid service process at queue.'
             return False, ret_info
+
+    # Retrial rate alpha of the exponential retrial delay (checked above)
+    rmu = getattr(sn, 'retrialMu', None)
+    if rmu is not None and np.asarray(rmu).size > 0:
+        ret_info.alpha = float(np.asarray(rmu)[retrial_station, r0])
 
     # Set default admission threshold
     ret_info.R = ret_info.N - 1
@@ -2342,24 +2368,12 @@ def solver_mam_retrial(sn: Any, options: Optional[Dict] = None) -> Tuple[
     if beta is None or S is None:
         raise ValueError('Could not extract PH parameters from service process.')
 
-    # Extract retrial rate alpha from network configuration: prefer sn.retrialMu
-    alpha = 0.1  # default
-    if hasattr(sn, 'retrialMu') and sn.retrialMu is not None:
-        try:
-            rate = float(sn.retrialMu[queue_idx, class_idx])
-            if rate > 0:
-                alpha = rate
-        except (IndexError, TypeError):
-            pass
-    if alpha == 0.1 and hasattr(sn, 'retrialDelays') and sn.retrialDelays is not None:
-        try:
-            retrial_dist = sn.retrialDelays[queue_idx, class_idx] if hasattr(sn.retrialDelays, '__getitem__') else None
-            if retrial_dist is None:
-                retrial_dist = sn.retrialDelays[queue_idx][class_idx]
-            if retrial_dist is not None and isinstance(retrial_dist, (list, tuple)):
-                alpha = -float(np.atleast_2d(retrial_dist[1])[0, 0])
-        except (IndexError, TypeError, KeyError):
-            pass
+    # Retrial rate alpha: qsys_is_retrial reads it from sn.retrialMu and refuses
+    # a station without an exponential retrial delay, so there is no default.
+    alpha = ret_info.alpha
+    if alpha is None or not np.isfinite(alpha) or alpha <= 0:
+        raise ValueError('LINE:unsupported:Retrial: the retrial station has no exponential retrial '
+                         'delay; configure one with set_retrial or set_orbit.')
 
     # Extract orbit impatience gamma (default 0)
     gamma = ret_info.gamma
@@ -2528,7 +2542,7 @@ def _warn_if_approximated(sn: Any, ist: int, r: int) -> None:
     # codebases emit the same warning text.
     approximated = {ProcessType.DET: 'Det', ProcessType.REPLAYER: 'Replayer',
                     ProcessType.UNIFORM: 'Uniform', ProcessType.GAMMA: 'Gamma',
-                    ProcessType.PARETO: 'Pareto', ProcessType.WEIBULL: 'Weibull',
+                    ProcessType.PARETO: 'Pareto', ProcessType.WEIBULL: 'Weibull', ProcessType.LOGLOGISTIC: 'LogLogistic', ProcessType.MASSATORIGIN: 'MassAtOrigin',
                     ProcessType.LOGNORMAL: 'Lognormal'}
     proc_name = approximated.get(procid[ist, r], None)
     if proc_name is None:
@@ -2563,10 +2577,9 @@ def _solve_reneging(
     Builds the MRMFQ (Multi-Regime Markov Fluid Queue) matrices for the
     reneging queue and solves for steady-state metrics.
 
-    Note: The full MRMFQ solver (MRMFQSolver) requires a specialized numerical
-    engine. This implementation builds the MRMFQ matrices and performs the
-    steady-state analysis. If the MRMFQ solver is not available, a simplified
-    fluid approximation is used.
+    This implementation builds the MRMFQ matrices and solves them with the
+    in-module MRMFQ solver (_mrmfq_solver, a port of MRMFQSolver); there is no
+    fallback approximation.
 
     Args:
         sn: NetworkStruct object

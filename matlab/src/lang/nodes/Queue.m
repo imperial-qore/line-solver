@@ -10,6 +10,13 @@ classdef Queue < ServiceStation
         switchoverTime;
         pollingType;
         pollingPar;
+        pollingTable;             % Polling table (visit sequence of class indices), [] = cyclic order 1..R
+        pollingTableSw;           % Cell per table position: switchover of the leg out of that position ([] = per-class switchover)
+        pollingOrder;             % PollingOrder id (CYCLIC unless a load-dependent order is set)
+        pollingOrderPar;          % THRESHOLD: [priority class index, threshold L]
+        pollingTimer;             % Cell per class: visit-time limit distribution (LOCAL holding time or GLOBAL target rotation time)
+        pollingTimerScope;        % PollingTimer id (NONE, LOCAL, GLOBAL)
+        pollingTimerPreempt;      % true: on expiry the job in service returns to its buffer
         impatienceTypes;
         % Balking properties
         balkingStrategies;        % Cell array: per-class BalkingStrategy constant
@@ -21,6 +28,9 @@ classdef Queue < ServiceStation
         orbitMaxJobs;             % Array: per-class orbit capacity (-1 = unbounded)
         orbitImpatienceDistributions;  % Cell array: per-class orbit abandonment distributions
         batchRejectProb;               % Array: per-class batch rejection probability [0,1]
+        orbitJoinProb;                 % Array: per-class prob. that a blocked fresh arrival joins the orbit (default 1)
+        orbitPersistProb;              % Array: per-class prob. that a job whose retrial fails returns to the orbit (default 1)
+        orbitSearchProb;               % Array: per-class orbital search prob. on a service completion (default 0)
         % Server breakdown / repair properties
         breakdownFailure;         % Distribution: time to failure of the server (runs while up, busy or idle)
         breakdownRepair;          % Distribution: repair time of the server
@@ -35,6 +45,8 @@ classdef Queue < ServiceStation
         % Pass-and-swap properties
         swapGraph;                % (nclasses x nclasses) class-compatibility/swap graph for PAS scheduling
         svcRateFun;               % function handle mu(c): total service rate as a function of the ordered state vector c (PAS scheduling)
+        % Round-robin properties
+        quantum;                  % Cell array: per-class time-slice (quantum) distribution of an RR queue
     end
 
     methods
@@ -62,6 +74,13 @@ classdef Queue < ServiceStation
                 self.delayoffTime = {};
                 self.pollingType = {};
                 self.switchoverTime  = {};
+                self.pollingTable = [];
+                self.pollingTableSw = {};
+                self.pollingOrder = PollingOrder.CYCLIC;
+                self.pollingOrderPar = [];
+                self.pollingTimer = {};
+                self.pollingTimerScope = PollingTimer.NONE;
+                self.pollingTimerPreempt = false;
                 self.patienceDistributions = {};
                 self.impatienceTypes = {};
                 self.balkingStrategies = {};
@@ -70,6 +89,9 @@ classdef Queue < ServiceStation
                 self.retrialMaxAttempts = [];
                 self.orbitImpatienceDistributions = {};
                 self.batchRejectProb = [];
+                self.orbitJoinProb = [];
+                self.orbitPersistProb = [];
+                self.orbitSearchProb = [];
                 self.serverTypes = {};
                 self.heteroSchedPolicy = HeteroSchedPolicy.ORDER;
                 self.heteroServiceDistributions = configureDictionary('string','cell');
@@ -77,6 +99,7 @@ classdef Queue < ServiceStation
                 self.immediateFeedback = {};
                 self.swapGraph = [];
                 self.svcRateFun = [];
+                self.quantum = {};
 
                 if nargin>=3 %exist('schedStrategy','var')
                     self.schedStrategy = schedStrategy;
@@ -93,6 +116,9 @@ classdef Queue < ServiceStation
                         case SchedStrategy.OI
                             % Order-independent: pass-and-swap specialization; swap graph always zero (empty). Class order kept on completion; only rank rate mu(supp(c)) matters.
                             self.server = Server(classes);
+                        case SchedStrategy.RR
+                            % Round robin: FCFS with a time slice; an expired job is preempted (resume) to the queue tail.
+                            self.server = PreemptiveServer(classes);
                         case SchedStrategy.INF
                             self.server = InfiniteServer(classes);
                             self.numberOfServers = Inf;
@@ -174,6 +200,8 @@ classdef Queue < ServiceStation
                         self.obj = jline.lang.nodes.Queue(model.obj, name, jline.lang.constant.SchedStrategy.SETF);
                     case SchedStrategy.FSP
                         self.obj = jline.lang.nodes.Queue(model.obj, name, jline.lang.constant.SchedStrategy.FSP);
+                    case SchedStrategy.RR
+                        self.obj = jline.lang.nodes.Queue(model.obj, name, jline.lang.constant.SchedStrategy.RR);
                 end
                 self.obj.setNumberOfServers(1);
                 self.index = model.obj.getNodeIndex(self.obj);
@@ -637,6 +665,12 @@ classdef Queue < ServiceStation
                 return;
             end
 
+            if isa(distribution, 'Defective')
+                line_error('LINE:input:Argument', mfilename, ['A Defective law is infinite with ' ...
+                    'probability pInf, so its mean is Inf and it cannot be a %s time. Use it as a ' ...
+                    'lifetime or failure law, or MassAtOrigin for an atom at zero.'], 'service');
+            end
+
             if nargin<4 %~exist('weight','var')
                 weight=1.0;
             end
@@ -764,28 +798,221 @@ classdef Queue < ServiceStation
                 jobclass_from = varargin{1};
                 jobclass_to = varargin{2};
                 soTime = varargin{3};
+                if SchedStrategy.toId(self.schedStrategy) == SchedStrategy.POLLING
+                    % A polling server walks a fixed cyclic order, so the only leg
+                    % out of buffer i is the one to the next polled buffer: the
+                    % switchover is declared per buffer. The pairwise form wrote
+                    % into the per-buffer cell (row 1 IS that vector) and was read
+                    % back as a different leg by each codebase.
+                    line_error(mfilename,'setSwitchover(from, to, distrib) is not available at a POLLING queue; declare the switchover out of each buffer with setSwitchover(jobclass, distrib).\n');
+                end
                 f = jobclass_from.index;
                 t = jobclass_to.index;
                 self.switchoverTime{f,t} = soTime;
             end
         end
 
+        function setQuantum(self, varargin)
+            % SETQUANTUM(DISTRIB) or SETQUANTUM(JOBCLASS, DISTRIB)
+            %
+            % Sets the time slice (quantum) of a round-robin (SchedStrategy.RR)
+            % queue: the job in service runs until its service completes or its
+            % quantum expires, whichever comes first; on expiry it is preempted
+            % (preemptive-resume, its service phase is kept) and rejoins the
+            % TAIL of the queue, and a fresh quantum is drawn at every entry
+            % into service. DISTRIB is a Markovian distribution (Exp, Erlang,
+            % HyperExp, APH, Coxian, PH) or, for simulation only, Det. The
+            % one-argument form sets the quantum of every class in the model.
+            if SchedStrategy.toId(self.schedStrategy) ~= SchedStrategy.RR
+                line_error('LINE:input:Argument', mfilename, 'setQuantum can only be invoked on queues with SchedStrategy.RR.');
+            end
+            if length(varargin)==1
+                classes = self.model.getClasses();
+                targets = 1:length(classes);
+                qdist = varargin{1};
+            elseif length(varargin)==2
+                targets = varargin{1}.index;
+                qdist = varargin{2};
+            else
+                line_error('LINE:input:Argument', mfilename, 'setQuantum expects (distrib) or (jobclass, distrib).');
+            end
+            if ~isa(qdist, 'Distribution') || isa(qdist, 'Disabled') || isa(qdist, 'Immediate')
+                line_error('LINE:input:Argument', mfilename, 'The RR quantum must be a non-degenerate time distribution (Exp, Erlang, HyperExp, APH, Coxian, PH, or Det for simulation).');
+            end
+            for c = targets
+                self.quantum{1,c} = qdist;
+            end
+            % The quantum lives in sn.nodeparam and sizes the state block.
+            self.invalidateStruct();
+        end
+
+        function dist = getQuantum(self, jobclass)
+            % DIST = GETQUANTUM(JOBCLASS)
+            % Returns the RR quantum distribution of JOBCLASS, or [] if unset.
+            c = jobclass.index;
+            if c <= length(self.quantum) && ~isempty(self.quantum{1,c})
+                dist = self.quantum{1,c};
+            else
+                dist = [];
+            end
+        end
+
         function setPollingType(self, rule, par)
-            if PollingType.toId(rule) ~= PollingType.KLIMITED
+            isLimited = PollingType.toId(rule) == PollingType.KLIMITED || PollingType.toId(rule) == PollingType.GLIMITED;
+            if ~isLimited
                 par = [];
-            elseif PollingType.toId(rule) == PollingType.KLIMITED && nargin<3
-                line_error(mfilename,'K-Limited polling requires to specify the parameter K, e.g., setPollingType(PollingType.KLIMITED, 2).\n');
+            elseif nargin<3
+                line_error(mfilename,sprintf('%s polling requires to specify the parameter K, e.g., setPollingType(PollingType.%s, 2).\n', ...
+                    PollingType.toText(rule), PollingType.toName(rule)));
             end
             % support only identical polling type at each class buffer
             if SchedStrategy.toId(self.schedStrategy) ~= SchedStrategy.POLLING
                 line_error(mfilename,'setPollingType can only be invoked on queues with SchedStrategy.POLLING.\n');
             end
-            for r=1:length(self.model.getClasses())
+            % A buffer with no declared switchover gets an Immediate one; a
+            % switchover declared before the polling type is kept, so the two
+            % setters can be called in either order.
+            classes = self.model.getClasses();
+            for r=1:length(classes)
                 self.pollingType{1,r} = rule;
                 self.pollingPar = par;
-                classes = self.model.getClasses();
-                setSwitchover(self, classes{r}, Immediate());
+                if isempty(self.switchoverTime) || numel(self.switchoverTime) < r || isempty(self.switchoverTime{1,r})
+                    setSwitchover(self, classes{r}, Immediate());
+                end
             end
+        end
+
+        function setPollingTable(self, table, swlegs)
+            % SETPOLLINGTABLE(TABLE) - Visit the buffers in the order TABLE
+            % SETPOLLINGTABLE(TABLE, SWLEGS) - ... with per-leg switchovers
+            %
+            % TABLE is the polling table of Haverkort section 9.1.2: a row of
+            % class indices (or a cell array of JobClass objects), e.g. [1 2 1 3],
+            % walked cyclically. Every class served at this queue must appear
+            % at least once, and a class may appear several times. SWLEGS
+            % (optional) is a cell array with one entry per table position: the
+            % switchover time of the leg from position i to position i+1 (the
+            % last one closing the cycle). An empty entry falls back to the
+            % switchover declared with setSwitchover for the class at position
+            % i, so a table [1 2 ... R] reproduces the cyclic order exactly.
+            if SchedStrategy.toId(self.schedStrategy) ~= SchedStrategy.POLLING
+                line_error('LINE:input:Model', mfilename,'setPollingTable can only be invoked on queues with SchedStrategy.POLLING.\n');
+            end
+            if iscell(table)
+                tab = zeros(1,numel(table));
+                for i=1:numel(table)
+                    if isnumeric(table{i})
+                        tab(i) = table{i};
+                    else
+                        tab(i) = table{i}.index;
+                    end
+                end
+            else
+                tab = table(:)';
+            end
+            R = length(self.model.getClasses());
+            if isempty(tab) || any(tab < 1) || any(tab > R) || any(tab ~= round(tab))
+                line_error('LINE:input:Argument', mfilename,'The polling table must list class indices between 1 and %d.\n', R);
+            end
+            if self.pollingOrder ~= PollingOrder.CYCLIC
+                line_error('LINE:input:Model', mfilename,'A polling table cannot be combined with a load-dependent polling order.\n');
+            end
+            if nargin < 3 || isempty(swlegs)
+                swlegs = cell(1,numel(tab));
+            end
+            if ~iscell(swlegs) || numel(swlegs) ~= numel(tab)
+                line_error('LINE:input:Argument', mfilename,'setPollingTable needs one switchover entry per table position (%d).\n', numel(tab));
+            end
+            self.pollingTable = tab;
+            self.pollingTableSw = swlegs(:)';
+        end
+
+        function setPollingOrder(self, order, prioclass, threshold)
+            % SETPOLLINGORDER(ORDER) - Load-dependent visit ordering
+            % SETPOLLINGORDER(PollingOrder.THRESHOLD, CLASS, L)
+            %
+            % ORDER is a PollingOrder (Haverkort section 16.2.4). At the end of
+            % every visit the server picks the next buffer from the current
+            % queue lengths: SKIPEMPTY the next non-empty buffer in cyclic
+            % order, LQF the longest queue, THRESHOLD the priority CLASS when
+            % its buffer holds more than L jobs and SKIPEMPTY otherwise (the
+            % threshold priority policy). The switchover charged is the one
+            % declared with setSwitchover for the buffer just left; none is
+            % charged when the server stays at that buffer. With the station
+            % empty the server waits at the buffer it left.
+            if SchedStrategy.toId(self.schedStrategy) ~= SchedStrategy.POLLING
+                line_error('LINE:input:Model', mfilename,'setPollingOrder can only be invoked on queues with SchedStrategy.POLLING.\n');
+            end
+            order = PollingOrder.toId(order);
+            if order ~= PollingOrder.CYCLIC && ~isempty(self.pollingTable)
+                line_error('LINE:input:Model', mfilename,'A load-dependent polling order cannot be combined with a polling table.\n');
+            end
+            par = [];
+            if order == PollingOrder.THRESHOLD
+                if nargin < 4
+                    line_error('LINE:input:Argument', mfilename,'The THRESHOLD polling order needs the priority class and the threshold L, e.g. setPollingOrder(PollingOrder.THRESHOLD, rtclass, 3).\n');
+                end
+                if isnumeric(prioclass)
+                    pc = prioclass;
+                else
+                    pc = prioclass.index;
+                end
+                if threshold < 0 || threshold ~= round(threshold)
+                    line_error('LINE:input:Argument', mfilename,'The polling threshold L must be a non-negative integer.\n');
+                end
+                par = [pc, threshold];
+            end
+            self.pollingOrder = order;
+            self.pollingOrderPar = par;
+        end
+
+        function setPollingTimer(self, dist, scope, preemptive)
+            % SETPOLLINGTIMER(DIST) - Local holding timer per visit
+            % SETPOLLINGTIMER(DIST, SCOPE, PREEMPTIVE)
+            %
+            % Time-limited visits (Haverkort sections 9.5, 9.6 and 16.2.2).
+            % DIST is a Distribution applied to every buffer, or a cell array
+            % with one Distribution per class. SCOPE is PollingTimer.LOCAL
+            % (default: DIST is the holding time of each visit) or
+            % PollingTimer.GLOBAL (timed token: DIST is the target token
+            % rotation time, and a visit may last only what the rotation timer
+            % of its buffer has left). PREEMPTIVE (default false) selects what
+            % happens to the job in service on expiry: false lets it complete
+            % and then ends the visit (the token-ring THT rule); true returns it
+            % to the head of its buffer, where it restarts its service at the
+            % next visit. State-space solvers need phase-type timers; a Det
+            % timer is accepted by LDES and should be approximated by an Erlang
+            % for CTMC and SSA.
+            if SchedStrategy.toId(self.schedStrategy) ~= SchedStrategy.POLLING
+                line_error('LINE:input:Model', mfilename,'setPollingTimer can only be invoked on queues with SchedStrategy.POLLING.\n');
+            end
+            if nargin < 3 || isempty(scope)
+                scope = PollingTimer.LOCAL;
+            end
+            if nargin < 4 || isempty(preemptive)
+                preemptive = false;
+            end
+            R = length(self.model.getClasses());
+            if iscell(dist)
+                if numel(dist) ~= R
+                    line_error('LINE:input:Argument', mfilename,'setPollingTimer needs one distribution per class (%d).\n', R);
+                end
+                tlist = dist(:)';
+            else
+                tlist = repmat({dist}, 1, R);
+            end
+            scope = PollingTimer.toId(scope);
+            if scope == PollingTimer.NONE
+                tlist = {};
+            end
+            for r=1:numel(tlist)
+                if isa(tlist{r},'Immediate') || isa(tlist{r},'Disabled')
+                    line_error('LINE:input:Argument', mfilename,'A polling timer must be a strictly positive distribution.\n');
+                end
+            end
+            self.pollingTimer = tlist;
+            self.pollingTimerScope = scope;
+            self.pollingTimerPreempt = logical(preemptive);
         end
 
         function setPatience(self, class, varargin)
@@ -827,6 +1054,12 @@ classdef Queue < ServiceStation
                     || isa(distribution, 'MMAPt') || isa(distribution, 'MPHt') || isa(distribution, 'BMMAPt')
                 line_error('LINE:unsupported:Reneging', mfilename, ['Modulated processes (BMAP, MAP, DMAP, MMPP2) and schedule-bearing ones ' ...
                     '(MAPt, PHt, MMAPt, MPHt, BMMAPt) are not supported for patience distributions.']);
+            end
+
+            if isa(distribution, 'Defective')
+                line_error('LINE:unsupported:Reneging', mfilename, ['Defective patience is not supported: the law never fires ' ...
+                    'with probability pInf, and no solver models an infinite patience. Give the patient fraction its own ' ...
+                    'class without patience, or set the inner law as the patience.']);
             end
 
             % Validate impatience type
@@ -1484,6 +1717,108 @@ classdef Queue < ServiceStation
                 end
             else
                 p = self.obj.getBatchRejectProbability(class.obj);
+            end
+        end
+
+        function setOrbitPersistence(self, class, joinProb, persistProb)
+            % SETORBITPERSISTENCE(CLASS, JOINPROB, PERSISTPROB)
+            %
+            % Non-persistent retrial customers (Phung-Duc 2019 survey, Sec. 2;
+            % Falin and Templeton 1997, Sec. 1.7). A fresh arrival that finds
+            % every server busy joins the orbit with probability JOINPROB and
+            % is lost otherwise. A job in the orbit whose retrial finds every
+            % server busy returns to the orbit with probability PERSISTPROB
+            % and abandons otherwise. Both default to 1 (persistent orbit).
+            %
+            % Example:
+            %   queue.setOrbit(jobclass, Exp(0.5));
+            %   queue.setOrbitPersistence(jobclass, 0.9, 0.7);
+            if nargin < 4 || isempty(persistProb)
+                persistProb = 1;
+            end
+            if ~isscalar(joinProb) || ~isfinite(joinProb) || joinProb < 0 || joinProb > 1
+                line_error(mfilename, 'Orbit join probability must be in [0, 1].');
+            end
+            if ~isscalar(persistProb) || ~isfinite(persistProb) || persistProb < 0 || persistProb > 1
+                line_error(mfilename, 'Orbit persistence probability must be in [0, 1].');
+            end
+            if (joinProb < 1 || persistProb < 1) && isa(class, 'ClosedClass')
+                line_error('LINE:unsupported:Retrial', mfilename, ...
+                    'Non-persistent retrial customers leave the network, which a closed class cannot do; use an open class.');
+            end
+            if isempty(self.obj)
+                c = class.index;
+                if length(self.orbitJoinProb) < c
+                    self.orbitJoinProb(end+1:c) = 1;
+                end
+                if length(self.orbitPersistProb) < c
+                    self.orbitPersistProb(end+1:c) = 1;
+                end
+                self.orbitJoinProb(c) = joinProb;
+                self.orbitPersistProb(c) = persistProb;
+            else
+                self.obj.setOrbitPersistence(class.obj, joinProb, persistProb);
+            end
+        end
+
+        function [joinProb, persistProb] = getOrbitPersistence(self, class)
+            % [JOINPROB, PERSISTPROB] = GETORBITPERSISTENCE(CLASS)
+            %
+            % Returns the orbit join and persistence probabilities (1, 1 if unset).
+            if isempty(self.obj)
+                c = class.index;
+                joinProb = 1;
+                persistProb = 1;
+                if c <= length(self.orbitJoinProb)
+                    joinProb = self.orbitJoinProb(c);
+                end
+                if c <= length(self.orbitPersistProb)
+                    persistProb = self.orbitPersistProb(c);
+                end
+            else
+                joinProb = self.obj.getOrbitJoinProbability(class.obj);
+                persistProb = self.obj.getOrbitPersistProbability(class.obj);
+            end
+        end
+
+        function setOrbitalSearch(self, class, prob)
+            % SETORBITALSEARCH(CLASS, PROB)
+            %
+            % Orbital search (Artalejo, Joshua and Krishnamoorthy 2002;
+            % Phung-Duc 2019 survey, Sec. 2). On each service completion at
+            % this retrial queue, with probability PROB the freed server
+            % immediately takes a class-CLASS job from the orbit (if any is
+            % there) instead of staying idle. Default 0. The probabilities
+            % over the classes must sum to at most 1.
+            if ~isscalar(prob) || ~isfinite(prob) || prob < 0 || prob > 1
+                line_error(mfilename, 'Orbital search probability must be in [0, 1].');
+            end
+            if isempty(self.obj)
+                c = class.index;
+                if length(self.orbitSearchProb) < c
+                    self.orbitSearchProb(end+1:c) = 0;
+                end
+                self.orbitSearchProb(c) = prob;
+                if sum(self.orbitSearchProb) > 1 + 1e-12
+                    line_error(mfilename, 'Orbital search probabilities over the classes must sum to at most 1.');
+                end
+            else
+                self.obj.setOrbitalSearch(class.obj, prob);
+            end
+        end
+
+        function prob = getOrbitalSearch(self, class)
+            % PROB = GETORBITALSEARCH(CLASS)
+            %
+            % Returns the orbital search probability (0 if unset).
+            if isempty(self.obj)
+                c = class.index;
+                prob = 0;
+                if c <= length(self.orbitSearchProb)
+                    prob = self.orbitSearchProb(c);
+                end
+            else
+                prob = self.obj.getOrbitalSearch(class.obj);
             end
         end
 

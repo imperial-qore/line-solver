@@ -12,10 +12,16 @@
  *
  * Port of matlab/src/solvers/NC/nc_is_dt_model.m and
  * solver_nc_dt_analyzer.m. The route is requested with
- * `NcSolverOptions::slotted`, the same switch SolverLDES uses to run on a
- * discrete time scale, and is never auto-detected: a Geometric service time is
- * a perfectly ordinary continuous-time model unless the caller says the model
- * lives on a slot lattice.
+ * `NcSolverOptions::slotted` (or timescale "discrete"), read by
+ * `solvers::slotted_request` exactly as SolverMAM and SolverLDES read it, and
+ * is never auto-detected: a Geometric service time is a perfectly ordinary
+ * continuous-time model unless the caller says the model lives on a slot
+ * lattice.
+ *
+ * The slot must be the unit one. The slot length is the lattice unit, not a
+ * rescaling of the laws, and a Geometric(p) steps in whole time units: on a
+ * slot d > 1 it is off the lattice, and on d = 1/m it spends m slots per step,
+ * which is no longer the one-step Bernoulli server the product form needs.
  *
  * Two families are covered, both from Daduna (2001):
  *
@@ -44,13 +50,21 @@
  * continuous-time analyzer: the continuous-time answer to a slotted question is
  * a different number, not a worse one.
  *
- * Every metric is on the slot lattice: a rate is a per-slot probability and a
- * time is a number of slots. `NcSolverOptions::slotlength` rescales both to
- * model time units.
+ * Every metric is on the slot lattice, which `nc_is_dt_model` requires to be
+ * the unit one: a Geometric(p) is the same law in every solver, so its per-slot
+ * probability is p only on a slot of length 1. Rates are therefore per-slot
+ * probabilities and times are numbers of slots, which are also model time units.
+ *
+ * Metrics are SLOT-BOUNDARY values (late arrival with delayed access): the
+ * state is read after the arrivals of a slot and before its departures, the
+ * stationary law phi of Chao, Miyazawa and Pinedo (1999), example 12.10. The
+ * slot-inside law psi gives a smaller queue and a response time one slot
+ * shorter.
  */
 
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <limits>
 #include <string>
 #include <vector>
@@ -176,10 +190,22 @@ std::vector<std::size_t> dt_cycle_order(const qn::NetworkStruct<T>& sn) {
 
 }  // namespace detail
 
-/** Classify `sn` against the two discrete-time product-form families. */
+/**
+ * Classify `sn` against the two discrete-time product-form families.
+ * `slot_length` is the resolved lattice unit; anything but 1 is kind "none".
+ */
 template <class T>
-DtModel<T> nc_is_dt_model(const qn::NetworkStruct<T>& sn) {
+DtModel<T> nc_is_dt_model(const qn::NetworkStruct<T>& sn, double slot_length = 1.0) {
     DtModel<T> dt;
+    if (std::abs(slot_length - 1.0) > 1e-8) {  // GlobalConstants.FineTol, as in MATLAB
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "%g", slot_length);
+        dt.reason = std::string("the slot length is ") + buf +
+                    ", but a Bernoulli server needs the unit slot: a Geometric steps in whole "
+                    "time units, so on any other lattice it is not a one-slot geometric server "
+                    "(SolverMAM and SolverLDES accept other lattices)";
+        return dt;
+    }
     const std::size_t M = sn.nstations, R = sn.nclasses;
     const T zero = num_traits<T>::from_int(0);
     const T one = num_traits<T>::from_int(1);
@@ -362,7 +388,8 @@ DtModel<T> nc_is_dt_model(const qn::NetworkStruct<T>& sn) {
  */
 template <class T>
 NcSolution<T> solver_nc_dt(const qn::NetworkStruct<T>& sn, const NcSolverOptions& opt) {
-    const DtModel<T> dt = nc_is_dt_model(sn);
+    const DtModel<T> dt = nc_is_dt_model(
+        sn, solvers::slotted_request(opt.timescale, opt.slotted, opt.slotlength).slot_length);
     const std::size_t M = sn.nstations, K = sn.nclasses;
     const T zero = num_traits<T>::from_int(0);
     const T one = num_traits<T>::from_int(1);
@@ -475,24 +502,11 @@ NcSolution<T> solver_nc_dt(const qn::NetworkStruct<T>& sn, const NcSolverOptions
             }
         }
     } else {
-        throw InputError("solver_nc_dt: the slotted option was requested but the model is not a "
-                         "discrete-time product-form model: " + dt.reason);
+        throw InputError("solver_nc_dt: a discrete time scale was requested but the model is "
+                         "not a discrete-time product-form model: " + dt.reason);
     }
 
     out.actualmethod = out.sol.method;
-    if (opt.slotlength != 1.0) {
-        const T d = num_traits<T>::from_double(opt.slotlength);
-        for (std::size_t i = 0; i < M; ++i) {
-            for (std::size_t r = 0; r < K; ++r) {
-                out.sol.Tp(i, r) = out.sol.Tp(i, r) / d;
-                out.sol.R(i, r) = out.sol.R(i, r) * d;
-            }
-        }
-        for (std::size_t r = 0; r < K; ++r) {
-            out.sol.X[r] = out.sol.X[r] / d;
-            out.sol.C[r] = out.sol.C[r] * d;
-        }
-    }
     return out;
 }
 

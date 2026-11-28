@@ -224,15 +224,93 @@ def solver_mam_passage_time(sn, options=None):
 
     RD = []
 
+    if is_ps and nservers[idx_q] != 1:
+        # Both laws below are those of ONE egalitarian server; a c-server PS
+        # station shares min(n,c) servers and is a different queue
+        raise LineUnsupportedError('getCdfRespT on a PS queue needs a single server; this station has %d.'
+                                   % int(nservers[idx_q]), error_id='LINE:unsupported:Structure')
+    ps_poisson = is_ps and np.asarray(A[0]).shape[0] == 1
+    ps_mapm1 = is_ps and all(S[k].shape[0] == 1 for k in range(K))
+    if ps_mapm1 and K > 1:
+        mu_vec = np.array([-S[k][0, 0] for k in range(K)])
+        ps_mapm1 = bool(np.all(np.abs(mu_vec - mu_vec[0]) <= GlobalConstants.FineTol))
+    if ps_poisson and not ps_mapm1:
+        # M/PH/1-PS with a multiclass Poisson stream: one M/G/1-PS queue whose
+        # requirement is the rate-weighted mix of the class laws. A job of
+        # requirement x has the sojourn V(x) of Ott (1984) whatever its class,
+        # and by PASTA its class is independent of the state it finds, so
+        # class k's law is V(x) averaged over its OWN requirement law: exact,
+        # with general phase-type service and class-dependent rates
+        from ...api.qsys.mg1ps import qsys_mg1_ps
+        lam_k = np.array([float(np.asarray(A[2 + k], dtype=float).ravel()[0]) for k in range(K)])
+        lam = float(lam_k.sum())
+        act = [k for k in range(K) if lam_k[k] > 0]
+        blocks = {}
+        alpha_parts = []
+        off = 0
+        for k in act:
+            nk = S[k].shape[0]
+            blocks[k] = (off, off + nk)
+            alpha_parts.append((lam_k[k] / lam) * np.asarray(pies[k], dtype=float).ravel())
+            off += nk
+        alpha_mix = np.concatenate(alpha_parts)
+        T_mix = np.zeros((off, off))
+        for k in act:
+            a0, a1 = blocks[k]
+            T_mix[a0:a1, a0:a1] = S[k]
+        for k in act:
+            talpha = np.zeros(off)
+            a0, a1 = blocks[k]
+            talpha[a0:a1] = np.asarray(pies[k], dtype=float).ravel()
+            mom = qsys_mg1_ps(lam, alpha_mix, T_mix, tag_alpha=talpha)
+            # A PS sojourn is far from Gaussian when a service phase is slow,
+            # so the support is grown until it holds 1 - FineTol, as the FCFS
+            # branch grows its own, from candidate ends mean + n*sigma
+            # tabulated in one call
+            nsig = 10.0 * 2.0 ** np.arange(8)
+            x_end = mom['meanUncond'] + nsig * np.sqrt(max(mom['varUncond'], 0.0))
+            tail = np.asarray(qsys_mg1_ps(lam, alpha_mix, T_mix, t=x_end, tag_alpha=talpha)['cdfUncond'],
+                              dtype=float).ravel()
+            hit = np.nonzero(1.0 - tail <= GlobalConstants.FineTol)[0]
+            if hit.size == 0:
+                ipos = x_end.size - 1
+                warnings.warn('The PS response time CDF of class %d holds only %.6f of its mass on the '
+                              'computed support.' % (k + 1, tail[-1]))
+            else:
+                ipos = int(hit[0])
+            x_max = float(x_end[ipos])
+            if ipos == 0:
+                x_vals = np.linspace(0.0, x_max, n_cdf_pts)
+            else:
+                # linear over the bulk, logarithmic over the slow tail, so that
+                # a long support does not leave the bulk unresolved
+                nlin = int(np.ceil(n_cdf_pts / 2.0))
+                x_vals = np.concatenate((np.linspace(0.0, x_end[0], nlin),
+                                         np.logspace(np.log10(x_end[0]), np.log10(x_max),
+                                                     n_cdf_pts - nlin + 1)[1:]))
+            res = qsys_mg1_ps(lam, alpha_mix, T_mix, t=x_vals[1:], tag_alpha=talpha)
+            F = np.concatenate(([0.0], np.asarray(res['cdfUncond'], dtype=float).ravel()))
+            RD.append({
+                'station': idx_q + 1,
+                'class': k + 1,
+                't': x_vals.copy(),
+                'p': F,
+            })
+        return RD
+
     if is_ps:
         # MAP/M/1-PS: Masuyama-Takine sojourn time distribution, which needs
         # exponential service
         for k in range(K):
             if S[k].shape[0] != 1:
-                raise LineUnsupportedError('PS queue requires exponential (Markovian) service times', error_id='LINE:unsupported:NonExponential')
+                raise LineUnsupportedError('A PS queue fed by a non-Poisson MAP requires exponential service times; '
+                                           'with Poisson arrivals any phase-type service is solved exactly.',
+                                           error_id='LINE:unsupported:NonExponential')
         mu_vec = np.array([-S[k][0, 0] for k in range(K)])
         if np.any(np.abs(mu_vec - mu_vec[0]) > GlobalConstants.FineTol):
-            raise LineUnsupportedError('Multi-class PS currently requires identical service rates', error_id='LINE:unsupported:Structure')
+            raise LineUnsupportedError('A multiclass PS queue fed by a non-Poisson MAP requires identical exponential '
+                                       'service rates; with Poisson arrivals class-dependent rates are solved exactly.',
+                                       error_id='LINE:unsupported:Structure')
         mu = float(mu_vec[0])
 
         C_map = np.asarray(A[0], dtype=float)

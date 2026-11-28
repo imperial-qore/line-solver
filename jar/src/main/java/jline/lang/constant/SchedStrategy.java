@@ -143,7 +143,10 @@ public enum SchedStrategy {
     PAS,
 
     /** Order-independent - pass-and-swap specialization whose swap graph is always empty/zero */
-    OI;
+    OI,
+
+    /** Round robin with a finite time slice (quantum): FCFS service, preempted at quantum expiry (preemptive resume) to the queue tail (Haverkort 1998, Sect. 6.4) */
+    RR;
 
     /**
      * Converts a LINE string representation to a SchedStrategy enum value.
@@ -242,6 +245,8 @@ public enum SchedStrategy {
                 return PAS;
             case "oi":
                 return OI;
+            case "rr":
+                return RR;
             case "pri":
             case "pp":
                 // LQNS preemptive priority resume (SCHEDULE_PPR). lqns spells it
@@ -342,6 +347,8 @@ public enum SchedStrategy {
                 return "SchedStrategy_PAS";
             case OI:
                 return "SchedStrategy_OI";
+            case RR:
+                return "SchedStrategy_RR";
             default:
                 return "";
         }
@@ -433,6 +440,8 @@ public enum SchedStrategy {
                 return "pas";
             case OI:
                 return "oi";
+            case RR:
+                return "rr";
             default:
                 return "";
         }

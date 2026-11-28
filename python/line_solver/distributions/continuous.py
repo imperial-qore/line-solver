@@ -1474,6 +1474,308 @@ class Weibull(ContinuousDistribution):
 
 
 
+class LogLogistic(ContinuousDistribution):
+    """
+    Log-logistic (Fisk) distribution with scale alpha and shape beta,
+
+        F(t) = 1 / (1 + (t/alpha)^(-beta)),   t >= 0.
+
+    Its hazard rate is decreasing for beta <= 1 and unimodal for beta > 1, a
+    shape the Weibull and Gamma families cannot produce. See K. S. Trivedi,
+    A. Bobbio, "Reliability and Availability Engineering", Cambridge Univ.
+    Press, 2017, Sec. 3.2.7. Port of MATLAB LogLogistic.
+
+    Moment k exists only for k < beta: E[X^k] = alpha^k * b/sin(b), b = k*pi/beta.
+
+    Args:
+        shape: Shape parameter beta > 0.
+        scale: Scale parameter alpha > 0 (the median).
+    """
+
+    def __init__(self, shape: float, scale: float):
+        super().__init__()
+        self._name = 'LogLogistic'
+        if not shape > 0:
+            raise ValueError("shape parameter must be > 0.0")
+        if not scale > 0:
+            raise ValueError("scale parameter must be > 0.0")
+        self._shape = float(shape)
+        self._scale = float(scale)
+
+    @classmethod
+    def fit_mean_and_scv(cls, mean: float, scv: float) -> 'LogLogistic':
+        """Fit shape and scale to a mean and an SCV.
+
+        SCV = tan(b)/b - 1 with b = pi/beta rises monotonically from 0 to Inf on
+        (0, pi/2), so the shape is a bracketed root and the scale follows from
+        the mean, alpha = mean*sin(b)/b. Every positive finite SCV is reachable.
+        """
+        from scipy.optimize import brentq
+        if not (mean > 0) or not (scv > 0) or not np.isfinite(scv):
+            raise ValueError("fitMeanAndSCV requires a positive mean and a positive finite SCV")
+        f = lambda b: np.tan(b) / b - 1.0 - scv
+        hi = np.pi / 2 * (1 - np.finfo(float).eps)
+        b = brentq(f, 1e-8, hi, xtol=1e-15, rtol=4 * np.finfo(float).eps, maxiter=500)
+        return cls(np.pi / b, mean * np.sin(b) / b)
+
+    @classmethod
+    def fitMeanAndSCV(cls, mean: float, scv: float) -> 'LogLogistic':
+        """camelCase alias of fit_mean_and_scv (MATLAB/JAR spelling)."""
+        return cls.fit_mean_and_scv(mean, scv)
+
+    @property
+    def shape(self) -> float:
+        return self._shape
+
+    @property
+    def scale(self) -> float:
+        return self._scale
+
+    def getShape(self) -> float:
+        return self._shape
+
+    def getScale(self) -> float:
+        return self._scale
+
+    def getMoment(self, k: float) -> float:
+        """Raw moment E[X^k], Inf when k >= beta."""
+        if k == 0:
+            return 1.0
+        if k >= self._shape:
+            return float('inf')
+        b = k * np.pi / self._shape
+        return float(self._scale ** k * b / np.sin(b))
+
+    def getMean(self) -> float:
+        return self.getMoment(1)
+
+    def getVar(self) -> float:
+        if self._shape <= 2:
+            return float('inf')
+        return self.getMoment(2) - self.getMoment(1) ** 2
+
+    def getSCV(self) -> float:
+        if self._shape <= 2:
+            return float('inf')
+        b = np.pi / self._shape
+        return float(np.tan(b) / b - 1.0)
+
+    def evalCDF(self, x):
+        xv = np.asarray(x, dtype=float)
+        with np.errstate(over='ignore'):
+            z = (np.maximum(xv, 0.0) / self._scale) ** self._shape
+            F = np.where(np.isinf(z), 1.0, z / (1.0 + z))
+        F = np.where(xv < 0, 0.0, F)
+        return float(F) if F.ndim == 0 else F
+
+    def evalPDF(self, x):
+        xv = np.asarray(x, dtype=float)
+        a, bt = self._scale, self._shape
+        y = np.maximum(xv, 0.0) / a
+        with np.errstate(divide='ignore', over='ignore', invalid='ignore'):
+            f = (bt / a) * y ** (bt - 1) / (1.0 + y ** bt) ** 2
+        f = np.where(xv < 0, 0.0, np.nan_to_num(f, nan=0.0))
+        return float(f) if f.ndim == 0 else f
+
+    def evalLST(self, s):
+        """E[exp(-sX)] by quadrature over the quantile, L(s) = int_0^1 exp(-s Q(u)) du.
+
+        The integrand is bounded by 1 and vanishes at u = 1, so the power-law
+        tail needs no truncation and L(0) = 1 exactly (as MATLAB).
+        """
+        from scipy.integrate import quad
+        a, bt = self._scale, self._shape
+
+        def one(si):
+            if si == 0:
+                return 1.0
+            g = lambda u: np.exp(-si * a * (u / max(1.0 - u, np.finfo(float).tiny)) ** (1.0 / bt))
+            return quad(g, 0.0, 1.0, epsabs=1e-15, epsrel=1e-12, limit=200)[0]
+
+        sv = np.asarray(s, dtype=float)
+        if sv.ndim == 0:
+            return float(one(float(sv)))
+        return np.array([one(float(si)) for si in sv.ravel()]).reshape(sv.shape)
+
+    def sample(self, n: int = 1, rng: Optional[np.random.Generator] = None) -> np.ndarray:
+        """Inverse-CDF sampling, X = alpha*(U/(1-U))^(1/beta)."""
+        if rng is None:
+            rng = np.random.default_rng()
+        U = rng.random(n)
+        return self._scale * (U / (1.0 - U)) ** (1.0 / self._shape)
+
+    def getProcess(self):
+        """Raw parameters [beta, alpha], the same order as MATLAB LogLogistic.getProcess."""
+        return [self._shape, self._scale]
+
+
+def _check_atom_inner(dist, what):
+    from .base import Distribution as _Dist
+    if not isinstance(dist, _Dist) or not dist.isContinuous():
+        raise ValueError('the first argument must be a continuous distribution')
+    if dist.getSupport()[0] < 0:
+        raise ValueError('the distribution must be supported on [0,Inf)')
+
+
+class MassAtOrigin(ContinuousDistribution):
+    """
+    A law that is zero with probability p0 and otherwise distributed as DIST,
+
+        F(t) = p0 + (1 - p0) * G(t),   t >= 0.
+
+    Models failure on demand (a switch that does not close, a standby that does
+    not start) or, as a service time, a fraction p0 of jobs that need no work.
+    See Trivedi-Bobbio 2017, Sec. 3.2.10. Port of MATLAB MassAtOrigin.
+
+    E[X^k] = (1-p0) E[Y^k];  L(s) = p0 + (1-p0) L_Y(s).
+    """
+
+    def __init__(self, dist, p0: float):
+        super().__init__()
+        self._name = 'MassAtOrigin'
+        _check_atom_inner(dist, 'MassAtOrigin')
+        if isinstance(dist, Defective):
+            raise ValueError('nest MassAtOrigin inside Defective, not the other way round')
+        if not (0 <= p0 < 1):
+            raise ValueError('p0 must lie in [0,1)')
+        self._inner = dist
+        self._p0 = float(p0)
+
+    def getInner(self):
+        return self._inner
+
+    def getP0(self) -> float:
+        return self._p0
+
+    def getMoment(self, k: float) -> float:
+        if k == 0:
+            return 1.0
+        q = 1.0 - self._p0
+        if hasattr(self._inner, 'getMoment'):
+            return q * self._inner.getMoment(k)
+        if k == 1:
+            return q * self._inner.getMean()
+        if k == 2:
+            m = self._inner.getMean()
+            return q * (self._inner.getVar() + m * m)
+        raise NotImplementedError('moment of order %s of the inner law' % k)
+
+    def getMean(self) -> float:
+        return (1.0 - self._p0) * self._inner.getMean()
+
+    def getVar(self) -> float:
+        m = self.getMean()
+        return self.getMoment(2) - m * m
+
+    def getSCV(self) -> float:
+        # E[X^2] = (1-p0)(1+SCV_Y)E[Y]^2  =>  SCV = (1+SCV_Y)/(1-p0) - 1
+        return (1.0 + self._inner.getSCV()) / (1.0 - self._p0) - 1.0
+
+    def getSupport(self):
+        return (0.0, self._inner.getSupport()[1])
+
+    def sample(self, n: int = 1, rng: Optional[np.random.Generator] = None) -> np.ndarray:
+        if rng is None:
+            rng = np.random.default_rng()
+        X = np.asarray(self._inner.sample(n, rng=rng), dtype=float).ravel().copy()
+        X[rng.random(n) < self._p0] = 0.0
+        return X
+
+    def evalCDF(self, x):
+        xv = np.asarray(x, dtype=float)
+        G = np.asarray(_eval_vec(self._inner.evalCDF, xv), dtype=float)
+        F = np.where(xv < 0, 0.0, self._p0 + (1.0 - self._p0) * G)
+        return float(F) if F.ndim == 0 else F
+
+    def evalLST(self, s):
+        Li = 1.0 if s == 0 else self._inner.evalLST(s)
+        return self._p0 + (1.0 - self._p0) * Li
+
+    def getProcess(self):
+        """Raw parameters [p0, inner process], not a (D0,D1) pair."""
+        inner = self._inner.getProcess() if hasattr(self._inner, 'getProcess') else None
+        return [self._p0, inner]
+
+
+class Defective(ContinuousDistribution):
+    """
+    A law that is infinite with probability pInf and otherwise distributed as DIST,
+
+        F(t) = (1 - pInf) * G(t),   lim_{t->Inf} F(t) = 1 - pInf < 1.
+
+    Models a unit that never fails with probability pInf. See Trivedi-Bobbio
+    2017, Sec. 3.2.11. Port of MATLAB Defective. Its mean is Inf whenever
+    pInf > 0, so every solver refuses it as a service or interarrival time.
+    """
+
+    def __init__(self, dist, pInf: float):
+        super().__init__()
+        self._name = 'Defective'
+        _check_atom_inner(dist, 'Defective')
+        if isinstance(dist, Defective):
+            raise ValueError('nested Defective laws: combine them into one, pInf = 1-(1-p1)(1-p2)')
+        if not (0 <= pInf < 1):
+            raise ValueError('pInf must lie in [0,1)')
+        self._inner = dist
+        self._pinf = float(pInf)
+
+    def getInner(self):
+        return self._inner
+
+    def getPInf(self) -> float:
+        return self._pinf
+
+    def getMean(self) -> float:
+        return float('inf') if self._pinf > 0 else self._inner.getMean()
+
+    def getVar(self) -> float:
+        return float('inf') if self._pinf > 0 else self._inner.getVar()
+
+    def getSCV(self) -> float:
+        return float('inf') if self._pinf > 0 else self._inner.getSCV()
+
+    def getConditionalMean(self) -> float:
+        """E[X | X < Inf], the mean of the inner law."""
+        return self._inner.getMean()
+
+    def sample(self, n: int = 1, rng: Optional[np.random.Generator] = None) -> np.ndarray:
+        if rng is None:
+            rng = np.random.default_rng()
+        X = np.asarray(self._inner.sample(n, rng=rng), dtype=float).ravel().copy()
+        X[rng.random(n) < self._pinf] = np.inf
+        return X
+
+    def evalCDF(self, x):
+        xv = np.asarray(x, dtype=float)
+        G = np.asarray(_eval_vec(self._inner.evalCDF, xv), dtype=float)
+        F = np.where(xv < 0, 0.0, (1.0 - self._pinf) * G)
+        return float(F) if F.ndim == 0 else F
+
+    def evalLST(self, s):
+        """E[exp(-sX)] with exp(-s*Inf) = 0, so L(0) = 1 - pInf."""
+        # exact total mass: numerical inner transforms (Weibull) drift at s = 0
+        Li = 1.0 if s == 0 else self._inner.evalLST(s)
+        return (1.0 - self._pinf) * Li
+
+    def getProcess(self):
+        inner = self._inner.getProcess() if hasattr(self._inner, 'getProcess') else None
+        return [self._pinf, inner]
+
+
+def _eval_vec(fn, xv):
+    """Apply a possibly scalar-only CDF elementwise."""
+    if xv.ndim == 0:
+        v = fn(float(xv))
+        return float(np.asarray(v, dtype=float))
+    try:
+        v = np.asarray(fn(xv), dtype=float)
+        if v.shape == xv.shape:
+            return v
+    except (TypeError, ValueError):
+        pass
+    return np.array([float(fn(float(t))) for t in xv.ravel()]).reshape(xv.shape)
+
+
 class Normal(ContinuousDistribution):
     """
     Normal (Gaussian) distribution.
@@ -2254,6 +2556,751 @@ class NHPP(ContinuousDistribution):
                     return 0.0
                 idx = 0
             pos = self._breakpoints[idx]
+
+    @staticmethod
+    def fit(times, T: float, method: str = 'leemis', numSegments: int = 100,
+            cyclic: bool = False) -> 'NHPP':
+        """Fit an NHPP to ONE sample path of arrival epochs on [0, T].
+
+        ``times`` are the arrival EPOCHS (not inter-arrival times), distinct and
+        in (0, T]. The result is an NHPP on [0, T], usable directly as a Source
+        arrival process.
+
+        ``method='leemis'`` returns the piecewise-linear integrated rate
+        estimator of Leemis (1991) exactly: its rate is constant on every gap
+        between consecutive arrivals, so the schedule has the knots
+        [0, times, T] as breakpoints and N/((N+1) gap) as rates.
+        ``method='powerlaw'`` fits Lambda(t) = (a t)^b by maximum likelihood and
+        returns the schedule on ``numSegments`` equal segments whose rates match
+        the fitted Lambda exactly at every breakpoint.
+
+        Only the RATE is identified by one path: Nelson and Leemis (2020) show
+        that whether the process is Poisson at all cannot be tested from it. To
+        see how much a conclusion leans on the Poisson assumption, rerun with an
+        NNPP of the same rate and a dispersion ratio swept around 1 (see
+        ``NNPP.piecewiseLinear``).
+        """
+        from ..api.infer.nhpp_fit import infer_nhpp_leemis, infer_nhpp_powerlaw
+        m = str(method).lower()
+        if m == 'leemis':
+            est = infer_nhpp_leemis(times, T)
+            return NHPP(est['knots'], est['rates'], cyclic)
+        if m == 'powerlaw':
+            K = numSegments
+            if not (float(K) == int(K) and int(K) >= 1):
+                raise ValueError('NHPP.fit: numSegments must be a positive integer')
+            K = int(K)
+            est = infer_nhpp_powerlaw(times, T)
+            bp = np.arange(K + 1) * (float(T) / K)
+            cum = (est['scale'] * bp) ** est['shape']
+            return NHPP(bp, np.diff(cum) / np.diff(bp), cyclic)
+        raise ValueError("NHPP.fit: method must be 'leemis' or 'powerlaw'")
+
+
+class NNPP(ContinuousDistribution):
+    """
+    Nonstationary non-Poisson arrival process (NNPP) with a given rate function
+    lambda(t) on [0, S] and a constant asymptotic dispersion ratio C.
+
+    Generated by the simplified combined inversion-and-thinning algorithm
+    (SCIATA) of Liu, Kuhl, Liu and Wilson: a piecewise-constant majorizing rate
+    on Q equal subintervals of [0, S] is built, an equilibrium renewal process
+    with Weibull gaps of mean one and SCV C is mapped through the inverse of
+    the majorizing mean-value function, and each resulting epoch t is kept with
+    probability lambda(t) / majorizer(t). With C = 1 the renewal gaps are Exp(1)
+    and the method IS Lewis-Shedler thinning of the NHPP with rate lambda(t).
+
+    Two rate families (``kind``):
+      'eptmp'    : lambda(t) = exp(sum_i alpha_i t^i
+                                   + sum_k gamma_k sin(omega_k t + phi_k)),
+                   an exponential-polynomial-trigonometric function with
+                   multiple periodicities, on the horizon [0, S].
+      'pwlinear' : linear interpolation of rates[j] at the knots times[j],
+                   times[0] = 0, horizon S = times[-1].
+
+    Cyclic (default): lambda(t) = lambda(t mod S) and the underlying renewal
+    process continues across cycles. Non-cyclic: zero intensity past S.
+
+    Like NHPP this is NOT a renewal process, so getSCV, getSkewness, evalCDF and
+    evalLST return NaN; getMean is the Palm mean interval S / mu(S).
+
+    Solver support: SolverLDES only. Every other solver refuses it through the
+    standard unsupported-feature check, and LDES refuses it as a service process.
+
+    Build it with the factories :meth:`eptmp` and :meth:`piecewise_linear`.
+    """
+
+    KIND_EPTMP = 1
+    KIND_PWLINEAR = 2
+    _GOLDEN_DELTA = 1e-4
+    _BLOCK = 4096
+
+    def __init__(self, kind, params: dict, horizon=None, dispersion: float = 1.0,
+                 cyclic: bool = True, Q: int = 200):
+        super().__init__()
+        import math
+        import warnings
+        self._name = 'NNPP'
+        if isinstance(kind, str):
+            k = kind.lower()
+            if k == 'eptmp':
+                kind = NNPP.KIND_EPTMP
+            elif k in ('pwlinear', 'piecewiselinear', 'piecewise_linear'):
+                kind = NNPP.KIND_PWLINEAR
+            else:
+                raise ValueError("NNPP: unknown rate kind '%s' (eptmp or pwlinear)" % kind)
+        kind = int(kind)
+        if kind not in (NNPP.KIND_EPTMP, NNPP.KIND_PWLINEAR):
+            raise ValueError("NNPP: unknown rate kind code %d (1 eptmp, 2 pwlinear)" % kind)
+        self._kind = kind
+        if isinstance(Q, (bool, np.bool_)) or int(Q) != Q or int(Q) < 1:
+            raise ValueError("NNPP: Q must be a positive integer")
+        self._Q = int(Q)
+        dispersion = float(dispersion)
+        if not math.isfinite(dispersion) or dispersion <= 0.0:
+            raise ValueError("NNPP: the dispersion ratio must be finite and positive")
+        if dispersion > 2.0:
+            warnings.warn("NNPP: SCIATA is designed for dispersion ratios in (0, 2]; "
+                          "C = %g may converge slowly to the target dispersion" % dispersion)
+        self._dispersion = dispersion
+        self._cyclic = bool(cyclic)
+
+        if kind == NNPP.KIND_EPTMP:
+            alpha = [float(x) for x in np.asarray(params.get('alpha'), dtype=float).ravel()]
+            gamma = [float(x) for x in np.asarray(params.get('gamma', []), dtype=float).ravel()]
+            omega = [float(x) for x in np.asarray(params.get('omega', []), dtype=float).ravel()]
+            phi = [float(x) for x in np.asarray(params.get('phi', []), dtype=float).ravel()]
+            if len(alpha) < 1:
+                raise ValueError("NNPP: alpha must have at least one coefficient")
+            if not (len(gamma) == len(omega) == len(phi)):
+                raise ValueError("NNPP: gamma, omega and phi must have the same length")
+            if not all(math.isfinite(x) for x in alpha + gamma + omega + phi):
+                raise ValueError("NNPP: EPTMP coefficients must be finite")
+            if horizon is None:
+                raise ValueError("NNPP: an EPTMP rate function needs a horizon")
+            S = float(horizon)
+            if not math.isfinite(S) or S <= 0.0:
+                raise ValueError("NNPP: the horizon must be finite and positive")
+            self._alpha, self._gamma, self._omega, self._phi = alpha, gamma, omega, phi
+            self._times = None
+            self._rates = None
+        else:
+            times = [float(x) for x in np.asarray(params.get('times'), dtype=float).ravel()]
+            rates = [float(x) for x in np.asarray(params.get('rates'), dtype=float).ravel()]
+            if len(times) < 2 or len(rates) != len(times):
+                raise ValueError("NNPP: times and rates must have the same length, at least 2")
+            if times[0] != 0.0:
+                raise ValueError("NNPP: the first knot must be at time 0")
+            if any(times[j + 1] <= times[j] for j in range(len(times) - 1)):
+                raise ValueError("NNPP: knot times must be strictly increasing")
+            if not all(math.isfinite(x) for x in times):
+                raise ValueError("NNPP: knot times must be finite")
+            if any((not math.isfinite(r)) or r < 0.0 for r in rates):
+                raise ValueError("NNPP: rates must be finite and non-negative")
+            S = times[-1]
+            if horizon is not None:
+                h = float(horizon)
+                if abs(h - S) > 1e-12 * max(1.0, abs(S)):
+                    raise ValueError("NNPP: horizon %r is inconsistent with the last knot %r"
+                                     % (h, S))
+            self._times, self._rates = times, rates
+            self._alpha = self._gamma = self._omega = self._phi = None
+        self._S = S
+
+        self._build_majorizer()
+        self._mu_S = self._mean_value_within(S)
+        self._solve_weibull()
+        self.reset_sample_path()
+
+    # ------------------------------------------------------------------ factories
+
+    @staticmethod
+    def eptmp(alpha, gamma, omega, phi, horizon, dispersion: float = 1.0,
+              cyclic: bool = True, Q: int = 200) -> 'NNPP':
+        """NNPP with an EPTMP rate function on [0, horizon]."""
+        return NNPP(NNPP.KIND_EPTMP, {'alpha': alpha, 'gamma': gamma, 'omega': omega,
+                                      'phi': phi}, horizon, dispersion, cyclic, Q)
+
+    @staticmethod
+    def piecewise_linear(times, rates, dispersion: float = 1.0, cyclic: bool = True,
+                         Q: int = 200) -> 'NNPP':
+        """NNPP with a piecewise-linear rate function through (times[j], rates[j])."""
+        return NNPP(NNPP.KIND_PWLINEAR, {'times': times, 'rates': rates}, None,
+                    dispersion, cyclic, Q)
+
+    piecewiseLinear = piecewise_linear
+
+    # ------------------------------------------------------------- rate function
+
+    def _lambda(self, t: float) -> float:
+        """lambda(t) for t in [0, S] (no cyclic reduction)."""
+        import math
+        if self._kind == NNPP.KIND_EPTMP:
+            a = self._alpha
+            v = a[-1]
+            for i in range(len(a) - 2, -1, -1):
+                v = v * t + a[i]
+            for k in range(len(self._gamma)):
+                v += self._gamma[k] * math.sin(self._omega[k] * t + self._phi[k])
+            return math.exp(v)
+        times, rates = self._times, self._rates
+        n = len(times)
+        from bisect import bisect_right
+        j = bisect_right(times, t) - 1
+        if j < 0:
+            j = 0
+        elif j > n - 2:
+            j = n - 2
+        return rates[j] + (rates[j + 1] - rates[j]) * (t - times[j]) / (times[j + 1] - times[j])
+
+    def _lambda_vec(self, t: np.ndarray) -> np.ndarray:
+        t = np.asarray(t, dtype=float)
+        if self._kind == NNPP.KIND_EPTMP:
+            a = self._alpha
+            v = np.full(t.shape, a[-1])
+            for i in range(len(a) - 2, -1, -1):
+                v = v * t + a[i]
+            for k in range(len(self._gamma)):
+                v = v + self._gamma[k] * np.sin(self._omega[k] * t + self._phi[k])
+            return np.exp(v)
+        times = np.asarray(self._times)
+        rates = np.asarray(self._rates)
+        j = np.clip(np.searchsorted(times, t, side='right') - 1, 0, times.size - 2)
+        return rates[j] + (rates[j + 1] - rates[j]) * (t - times[j]) / (times[j + 1] - times[j])
+
+    def _reduce(self, t: float):
+        """(k, tc) with t = k*S + tc; None when t is past a non-cyclic horizon."""
+        import math
+        S = self._S
+        if self._cyclic:
+            k = math.floor(t / S)
+            tc = t - k * S
+            if tc < 0.0:
+                tc = 0.0
+            elif tc >= S:
+                tc = 0.0
+                k += 1
+            return k, tc
+        if t > S:
+            return None
+        return 0, t
+
+    def get_rate_at(self, t: float) -> float:
+        """lambda(t); zero before time 0 and past a non-cyclic horizon."""
+        t = float(t)
+        if t < 0.0:
+            return 0.0
+        red = self._reduce(t)
+        if red is None:
+            return 0.0
+        return self._lambda(red[1])
+
+    getRateAt = get_rate_at
+
+    # ------------------------------------------------------------------ majorizer
+
+    def _build_majorizer(self) -> None:
+        import math
+        S, Q = self._S, self._Q
+        z = [i * S / Q for i in range(Q + 1)]
+        lam_t = [0.0] * Q
+        if self._kind == NNPP.KIND_EPTMP:
+            f = self._lambda
+            phi = (1.0 + math.sqrt(5.0)) / 2.0
+            delta = NNPP._GOLDEN_DELTA
+            for i in range(1, Q + 1):
+                a = z[i - 1]
+                b = z[i]
+                best = max(f(a), f(b))
+                x1 = a + (2.0 - phi) * (b - a)
+                x2 = a + (phi - 1.0) * (b - a)
+                f1 = f(x1)
+                f2 = f(x2)
+                best = max(best, f1, f2)
+                while (b - a) >= delta:
+                    if f1 < f2:
+                        a = x1
+                        x1 = x2
+                        f1 = f2
+                        x2 = a + (phi - 1.0) * (b - a)
+                        f2 = f(x2)
+                        best = max(best, f2)
+                    else:
+                        b = x2
+                        x2 = x1
+                        f2 = f1
+                        x1 = a + (2.0 - phi) * (b - a)
+                        f1 = f(x1)
+                        best = max(best, f1)
+                lam_t[i - 1] = best
+        else:
+            times, rates = self._times, self._rates
+            for i in range(1, Q + 1):
+                lo, hi = z[i - 1], z[i]
+                best = max(self._lambda(lo), self._lambda(hi))
+                for j in range(len(times)):
+                    if lo < times[j] < hi:
+                        best = max(best, rates[j])
+                lam_t[i - 1] = best
+        M = [0.0] * (Q + 1)
+        for i in range(1, Q + 1):
+            M[i] = M[i - 1] + lam_t[i - 1] * (z[i] - z[i - 1])
+        self._z = z
+        self._maj_rates = lam_t
+        self._M = M
+        self._z_arr = np.asarray(z, dtype=float)
+        self._maj_arr = np.asarray(lam_t, dtype=float)
+        self._M_arr = np.asarray(M, dtype=float)
+        # next_pos[i] (0-based subinterval) = first subinterval >= i with a
+        # positive majorizer, Q when none: the inverse skips zero-rate runs.
+        nxt = [Q] * (Q + 1)
+        for i in range(Q - 1, -1, -1):
+            nxt[i] = i if lam_t[i] > 0.0 else nxt[i + 1]
+        self._next_pos = np.asarray(nxt, dtype=int)
+
+    def _maj_at(self, tc: float) -> float:
+        import math
+        h = self._S / self._Q
+        i = min(int(math.floor(tc / h)), self._Q - 1)
+        return self._maj_rates[i]
+
+    def _mu_tilde_within(self, t: float) -> float:
+        import math
+        h = self._S / self._Q
+        i = min(int(math.floor(t / h)), self._Q - 1)
+        return self._M[i] + self._maj_rates[i] * (t - self._z[i])
+
+    def get_mean_value_majorizer(self, t: Optional[float] = None) -> float:
+        """Majorizing mean-value function muTilde(t); muTilde(S) when t is omitted."""
+        if t is None:
+            return self._M[-1]
+        t = float(t)
+        if t <= 0.0:
+            return 0.0
+        red = self._reduce(t)
+        if red is None:
+            return self._M[-1]
+        return red[0] * self._M[-1] + self._mu_tilde_within(red[1])
+
+    getMeanValueMajorizer = get_mean_value_majorizer
+
+    def get_majorizer(self) -> dict:
+        """{'breakpoints': Q+1 subinterval ends, 'rates': Q majorizing rates}."""
+        return {'breakpoints': self._z_arr.copy(), 'rates': self._maj_arr.copy()}
+
+    getMajorizer = get_majorizer
+
+    def _mu_tilde_inv_within(self, u: float) -> float:
+        from bisect import bisect_left
+        M, Q = self._M, self._Q
+        i = bisect_left(M, u, 1, Q + 1)
+        if i > Q:
+            i = Q
+        i0 = int(self._next_pos[i - 1])
+        if i0 >= Q:
+            return float('inf')
+        i = i0 + 1
+        return self._z[i - 1] + (u - M[i - 1]) / self._maj_rates[i - 1]
+
+    def mu_tilde_inv(self, u: float) -> float:
+        """Inverse of the majorizing mean-value function (absolute time)."""
+        import math
+        MQ = self._M[-1]
+        if MQ <= 0.0:
+            return float('inf')
+        u = float(u)
+        if self._cyclic:
+            k = math.floor(u / MQ)
+            ur = u - k * MQ
+            if ur < 0.0:
+                ur = 0.0
+            elif ur > MQ:
+                ur = MQ
+            return self._mu_tilde_inv_within(ur) + k * self._S
+        if u > MQ:
+            return float('inf')
+        return self._mu_tilde_inv_within(u)
+
+    muTildeInv = mu_tilde_inv
+
+    def _mu_tilde_inv_vec(self, u: np.ndarray) -> np.ndarray:
+        MQ = self._M[-1]
+        Q = self._Q
+        if self._cyclic:
+            k = np.floor(u / MQ)
+            ur = np.clip(u - k * MQ, 0.0, MQ)
+        else:
+            k = np.zeros_like(u)
+            ur = u
+        i = np.searchsorted(self._M_arr[1:], ur, side='left') + 1
+        i = np.minimum(i, Q)
+        i0 = self._next_pos[i - 1]
+        bad = i0 >= Q
+        i0 = np.minimum(i0, Q - 1)
+        t = self._z_arr[i0] + (ur - self._M_arr[i0]) / np.where(bad, 1.0, self._maj_arr[i0])
+        t = t + k * self._S
+        t[bad] = np.inf
+        return t
+
+    # ---------------------------------------------------------- mean value mu(t)
+
+    def _mean_value_within(self, t: float) -> float:
+        import math
+        if t <= 0.0:
+            return 0.0
+        if self._kind == NNPP.KIND_PWLINEAR:
+            times, rates = self._times, self._rates
+            total = 0.0
+            for j in range(len(times) - 1):
+                if t >= times[j + 1]:
+                    total += 0.5 * (rates[j] + rates[j + 1]) * (times[j + 1] - times[j])
+                else:
+                    total += 0.5 * (rates[j] + self._lambda(t)) * (t - times[j])
+                    break
+            return total
+        S, Q = self._S, self._Q
+        if t == S:
+            N = 64 * Q
+        else:
+            N = max(2, 2 * int(math.ceil(32 * Q * t / S)))
+        f = self._lambda
+        s = f(0.0) + f(t)
+        for k in range(1, N):
+            s += (4.0 if (k % 2) == 1 else 2.0) * f(k * t / N)
+        return s * (t / N) / 3.0
+
+    def get_mean_value(self, t: float) -> float:
+        """Target mean-value function mu(t) = int_0^t lambda(s) ds."""
+        t = float(t)
+        if t <= 0.0:
+            return 0.0
+        red = self._reduce(t)
+        if red is None:
+            return self._mu_S
+        k, tc = red
+        return k * self._mu_S + (self._mean_value_within(tc) if tc > 0.0 else 0.0)
+
+    getMeanValue = get_mean_value
+
+    def get_time_average_rate(self) -> float:
+        """mu(S) / S."""
+        return self._mu_S / self._S
+
+    getTimeAverageRate = get_time_average_rate
+
+    def get_acceptance_rate(self) -> float:
+        """Long-run fraction of majorizing epochs kept: mu(S) / muTilde(S)."""
+        MQ = self._M[-1]
+        return self._mu_S / MQ if MQ > 0.0 else float('nan')
+
+    getAcceptanceRate = get_acceptance_rate
+
+    # -------------------------------------------------------------- Weibull gaps
+
+    def _solve_weibull(self) -> None:
+        import math
+        C = self._dispersion
+        if C == 1.0:
+            self._shape = 1.0
+            self._scale = 1.0
+            return
+
+        def g(x):
+            a = math.exp(x)
+            return math.exp(math.lgamma(1.0 + 2.0 / a) - 2.0 * math.lgamma(1.0 + 1.0 / a)) - 1.0 - C
+
+        lo = math.log(0.02)
+        hi = math.log(200.0)
+        if not (g(lo) > 0.0 and g(hi) <= 0.0):
+            raise ValueError("NNPP: no Weibull shape in [0.02, 200] gives SCV %g" % C)
+        for _ in range(200):
+            mid = 0.5 * (lo + hi)
+            if g(mid) > 0.0:
+                lo = mid
+            else:
+                hi = mid
+        a = math.exp(0.5 * (lo + hi))
+        self._shape = a
+        self._scale = math.exp(-math.lgamma(1.0 + 1.0 / a))
+
+    def get_weibull_shape(self) -> float:
+        return self._shape
+
+    getWeibullShape = get_weibull_shape
+
+    def get_weibull_scale(self) -> float:
+        return self._scale
+
+    getWeibullScale = get_weibull_scale
+
+    def get_method(self) -> str:
+        """'thinning' (Lewis-Shedler) when C == 1, otherwise 'sciata'."""
+        return 'thinning' if self._dispersion == 1.0 else 'sciata'
+
+    getMethod = get_method
+
+    # --------------------------------------------------------------- accessors
+
+    def get_kind(self) -> str:
+        return 'eptmp' if self._kind == NNPP.KIND_EPTMP else 'pwlinear'
+
+    getKind = get_kind
+
+    def get_kind_code(self) -> int:
+        return self._kind
+
+    getKindCode = get_kind_code
+
+    def get_dispersion(self) -> float:
+        return self._dispersion
+
+    getDispersion = get_dispersion
+
+    def is_cyclic(self) -> bool:
+        return self._cyclic
+
+    isCyclic = is_cyclic
+
+    @property
+    def cyclic(self) -> bool:
+        return self._cyclic
+
+    def get_horizon(self) -> float:
+        return self._S
+
+    getHorizon = get_horizon
+
+    def get_Q(self) -> int:
+        return self._Q
+
+    getQ = get_Q
+
+    def get_rate_params(self) -> dict:
+        """Rate-function parameters: alpha/gamma/omega/phi or times/rates."""
+        if self._kind == NNPP.KIND_EPTMP:
+            return {'alpha': list(self._alpha), 'gamma': list(self._gamma),
+                    'omega': list(self._omega), 'phi': list(self._phi)}
+        return {'times': list(self._times), 'rates': list(self._rates)}
+
+    getRateParams = get_rate_params
+
+    def get_params_row(self) -> np.ndarray:
+        """The flat params row of the sn.proc cell."""
+        if self._kind == NNPP.KIND_EPTMP:
+            row = [float(len(self._alpha)), float(len(self._gamma))]
+            row += self._alpha + self._gamma + self._omega + self._phi
+        else:
+            row = [float(len(self._times))] + self._times + self._rates
+        return np.asarray(row, dtype=float)
+
+    getParamsRow = get_params_row
+
+    def get_process(self):
+        """The sn.proc cell {majBreakpoints, majRates, cyclic, dispersion, kind,
+        params, horizon}."""
+        return [np.atleast_2d(self._z_arr.copy()), np.atleast_2d(self._maj_arr.copy()),
+                self._cyclic, self._dispersion, self._kind,
+                np.atleast_2d(self.get_params_row()), self._S]
+
+    getProcess = get_process
+
+    @staticmethod
+    def from_process(cell) -> 'NNPP':
+        """Rebuild an NNPP from its sn.proc cell (Q from the breakpoints)."""
+        bp = np.asarray(cell[0], dtype=float).ravel()
+        cyclic = bool(cell[2])
+        C = float(cell[3])
+        kind = int(cell[4])
+        p = [float(x) for x in np.asarray(cell[5], dtype=float).ravel()]
+        S = float(cell[6])
+        Q = bp.size - 1
+        if kind == NNPP.KIND_EPTMP:
+            m1, np_ = int(p[0]), int(p[1])
+            o = 2
+            alpha = p[o:o + m1]; o += m1
+            gamma = p[o:o + np_]; o += np_
+            omega = p[o:o + np_]; o += np_
+            phi = p[o:o + np_]
+            return NNPP.eptmp(alpha, gamma, omega, phi, S, C, cyclic, Q)
+        n = int(p[0])
+        return NNPP.piecewise_linear(p[1:1 + n], p[1 + n:1 + 2 * n], C, cyclic, Q)
+
+    fromProcess = from_process
+
+    # ------------------------------------------------- scalar summaries (Palm)
+
+    def get_mean(self) -> float:
+        """Palm mean interval S / mu(S); Inf when mu(S) = 0."""
+        return self._S / self._mu_S if self._mu_S > 0.0 else float('inf')
+
+    getMean = get_mean
+
+    def get_rate(self) -> float:
+        return self.get_time_average_rate()
+
+    getRate = get_rate
+
+    def get_var(self) -> float:
+        """NaN; see get_scv."""
+        return float('nan')
+
+    getVar = get_var
+
+    def get_scv(self) -> float:
+        """NaN: an NNPP is not a renewal process, so there is no i.i.d. interval
+        distribution for an SCV to summarise (as for NHPP)."""
+        return float('nan')
+
+    getSCV = get_scv
+
+    def get_skewness(self) -> float:
+        return float('nan')
+
+    getSkewness = get_skewness
+    getSkew = get_skewness
+    get_skew = get_skewness
+
+    def eval_cdf(self, x: float) -> float:
+        return float('nan')
+
+    evalCDF = eval_cdf
+
+    def eval_lst(self, s: float) -> float:
+        return float('nan')
+
+    evalLST = eval_lst
+
+    def __repr__(self) -> str:
+        return "line_solver.NNPP(%s, %s, C=%g, Q=%d, avgRate=%f)" % (
+            self.get_kind(), "cyclic" if self._cyclic else "non-cyclic",
+            self._dispersion, self._Q, self.get_time_average_rate())
+
+    # ------------------------------------------------------------------ sampling
+
+    def reset_sample_path(self) -> None:
+        """Restart the sample path at time 0 (u = 0, first gap from equilibrium)."""
+        self._u = 0.0
+        self._first = True
+        self._t_last = 0.0
+        self._exhausted = False
+        self._pending = None
+
+    resetSamplePath = reset_sample_path
+    resetSampleClock = reset_sample_path
+
+    def _gaps(self, rng, k: int) -> np.ndarray:
+        a, b = self._shape, self._scale
+        U = 1.0 - rng.random(k)  # in (0, 1]: no log(0)
+        X = b * np.power(-np.log(U), 1.0 / a)
+        if self._first and k > 0:
+            X[0] = b * float(rng.gamma(1.0 / a, 1.0)) ** (1.0 / a)
+            self._first = False
+        return X
+
+    def _accepted_epochs(self, rng, n: Optional[int] = None,
+                         t_end: Optional[float] = None) -> np.ndarray:
+        """Advance the path and return accepted absolute epochs: the next n of
+        them, or all of them up to t_end.
+
+        Candidates are generated in blocks (renewal gaps, inversion through
+        muTilde, thinning), which is the scalar algorithm applied to a batch:
+        the state (u, first, tLast) advances only over the candidates actually
+        consumed, and the unconsumed tail of a block is discarded, its draws
+        being independent of everything returned.
+        """
+        out = []
+        count = 0
+        if self._pending is not None:
+            if t_end is not None and self._pending > t_end:
+                return np.zeros(0)
+            out.append(np.array([self._pending]))
+            count = 1
+            self._t_last = self._pending
+            self._pending = None
+        if self._M[-1] <= 0.0:
+            self._exhausted = True
+        S, Q = self._S, self._Q
+        h = S / Q
+        while not self._exhausted and (n is None or count < n):
+            X = self._gaps(rng, NNPP._BLOCK)
+            u = self._u + np.cumsum(X)
+            if not self._cyclic:
+                over = np.nonzero(u > self._M[-1])[0]
+                if over.size:
+                    u = u[:over[0]]
+                    self._exhausted = True
+            if u.size == 0:
+                break
+            t = self._mu_tilde_inv_vec(u)
+            if self._cyclic:
+                tc = t - np.floor(t / S) * S
+                tc = np.where((tc < 0.0) | (tc >= S), 0.0, tc)
+            else:
+                tc = t
+            lam = self._lambda_vec(tc)
+            idx = np.minimum(np.floor(tc / h).astype(int), Q - 1)
+            maj = self._maj_arr[idx]
+            safe = np.where(maj > 0.0, maj, 1.0)
+            p = np.clip(np.where(maj > 0.0, lam / safe, 0.0), 0.0, 1.0)
+            acc = np.nonzero(rng.random(u.size) <= p)[0]
+            last = u.size - 1
+            stop = False
+            if n is not None and count + acc.size >= n:
+                acc = acc[:n - count]
+                last = int(acc[-1])
+                stop = True
+            if t_end is not None:
+                beyond = np.nonzero(t[acc] > t_end)[0]
+                if beyond.size:
+                    j = int(acc[beyond[0]])
+                    self._pending = float(t[j])
+                    acc = acc[:beyond[0]]
+                    last = j
+                    stop = True
+            self._u = float(u[last])
+            ep = t[acc]
+            if ep.size:
+                out.append(ep)
+                count += ep.size
+                self._t_last = float(ep[-1])
+            if stop:
+                break
+        return np.concatenate(out) if out else np.zeros(0)
+
+    def sample_arrival_times(self, n: int = 1, rng: Optional[np.random.Generator] = None) -> np.ndarray:
+        """Next n absolute arrival epochs along the current path (+Inf once a
+        non-cyclic horizon is exhausted)."""
+        if rng is None:
+            rng = np.random.default_rng()
+        ep = self._accepted_epochs(rng, n=int(n))
+        if ep.size < n:
+            ep = np.concatenate([ep, np.full(int(n) - ep.size, np.inf)])
+        return ep
+
+    sampleArrivalTimes = sample_arrival_times
+
+    def sample_arrivals_until(self, t_end: float, rng: Optional[np.random.Generator] = None) -> np.ndarray:
+        """All accepted absolute arrival epochs in (current position, t_end]."""
+        if rng is None:
+            rng = np.random.default_rng()
+        return self._accepted_epochs(rng, t_end=float(t_end))
+
+    sampleArrivalsUntil = sample_arrivals_until
+
+    def sample(self, n: int = 1, rng: Optional[np.random.Generator] = None) -> np.ndarray:
+        """Draw n successive INTERARRIVAL times along ONE sample path from time 0.
+
+        The path state (renewal epoch in majorizer time, first-gap flag, last
+        arrival) carries over between calls, as NHPP's sample clock does; use
+        reset_sample_path() to restart. Once a non-cyclic horizon is exhausted
+        the remaining intervals are +Inf (no further arrival).
+        """
+        t_prev = self._t_last
+        ep = self.sample_arrival_times(n, rng)
+        with np.errstate(invalid='ignore'):
+            gaps = np.diff(np.concatenate([[t_prev], ep]))
+        gaps[np.isinf(ep)] = np.inf   # Inf - Inf would give NaN
+        return gaps
 
 
 def _schedule_support(M: np.ndarray, ignore_diagonal: bool) -> np.ndarray:

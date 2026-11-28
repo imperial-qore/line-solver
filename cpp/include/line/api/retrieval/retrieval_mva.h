@@ -29,6 +29,10 @@
  * memoized over (item subset, capacity vector). The recursion bottoms out at
  * the empty item set and at any capacity able to hold every remaining item,
  * where the items are permanently cached (pihit = 1, no fetching at all).
+ * The recursion never assigns pi_ij at that boundary, so when sum(m) == n the
+ * hit ratios come from the gamma-only product form (saturated_phit below), and
+ * sum(m) > n is refused: every list is full in such a model, which admits no
+ * placement (retrieval_nc returns 0).
  * Cost is O(2^n n^2 h r prod_j (1+m_j)) time and memory, so it is a small-case
  * oracle: use retrieval_fpi beyond that.
  *
@@ -93,17 +97,81 @@ public:
         out.pmiss.assign(n_, num_traits<T>::from_int(0));
         out.phit = Matrix<T>(h_, n_, num_traits<T>::from_int(0));
         out.pdh = Matrix<T>(r_ + 1, n_, num_traits<T>::from_int(0));
+        long msum = 0;
+        for (int x : m_) msum += x;
+        const bool saturated = msum == static_cast<long>(n_);
         for (std::size_t i = 0; i < n_; ++i) {
             out.pmiss[i] = pi0_[(full * ncap_ + ci) * n_ + i];
-            for (std::size_t j = 0; j < h_; ++j)
-                out.phit(j, i) = pij_[((full * ncap_ + ci) * n_ + i) * h_ + j];
+            if (!saturated)
+                for (std::size_t j = 0; j < h_; ++j)
+                    out.phit(j, i) = pij_[((full * ncap_ + ci) * n_ + i) * h_ + j];
             for (std::size_t s = 0; s <= r_; ++s)
                 out.pdh(s, i) = phi_[((full * ncap_ + ci) * n_ + i) * (r_ + 1) + s];
         }
+        if (saturated) out.phit = saturated_phit();
         return out;
     }
 
 private:
+    /**
+     * Hit ratios pi_{i,j} when the lists hold exactly every item (sum(m) == n).
+     * No item is ever outside the cache, so the retrieval system is idle and
+     * the state is a placement of the n items with exactly m_j of them in list
+     * j. Its stationary law is the product form prod_i gamma(i, j_i), which is
+     * what retrieval_nc reduces to at sum(m) == n. With
+     * E(S, c) = sum_j c_j gamma(k, j) E(S minus k, c - 1_j) and E(empty) = 1,
+     *   pi_{i,j} = m_j gamma(i, j) E(items minus i, m - 1_j) / E(items, m),
+     * exactly as retrieval_metrics; sum_j pi_{i,j} = 1 by expanding E(items, m)
+     * on item i.
+     */
+    Matrix<T> saturated_phit() const {
+        Matrix<T> phit(h_, n_, num_traits<T>::from_int(0));
+        std::vector<std::size_t> all(n_);
+        for (std::size_t i = 0; i < n_; ++i) all[i] = i;
+        const T E = saturated_const(all, m_);
+        for (std::size_t i = 0; i < n_; ++i) {
+            std::vector<std::size_t> others;
+            for (std::size_t k = 0; k < n_; ++k)
+                if (k != i) others.push_back(k);
+            for (std::size_t j = 0; j < h_; ++j) {
+                if (m_[j] == 0) continue;
+                std::vector<int> mp = m_;
+                mp[j] -= 1;
+                phit(j, i) = num_traits<T>::from_int(static_cast<long>(m_[j])) * gamma_(i, j) *
+                             saturated_const(others, mp) / E;
+            }
+        }
+        return phit;
+    }
+
+    /** E(items, c) by a recursion over the item prefix, memoized on (k, c). */
+    T saturated_const(const std::vector<std::size_t>& items, const std::vector<int>& c) const {
+        const std::size_t K = items.size();
+        std::vector<T> memo((K + 1) * ncap_, num_traits<T>::from_int(0));
+        std::vector<bool> have((K + 1) * ncap_, false);
+        return saturated_rec(items, K, c, memo, have);
+    }
+
+    T saturated_rec(const std::vector<std::size_t>& items, std::size_t k, const std::vector<int>& cc,
+                    std::vector<T>& memo, std::vector<bool>& have) const {
+        if (k == 0) return num_traits<T>::from_int(1);
+        const std::size_t key = k * ncap_ + capidx(cc);
+        if (have[key]) return memo[key];
+        const std::size_t it = items[k - 1];
+        T acc = num_traits<T>::from_int(0);
+        for (std::size_t j = 0; j < h_; ++j) {
+            if (cc[j] > 0) {
+                std::vector<int> nc = cc;
+                nc[j] -= 1;
+                acc += num_traits<T>::from_int(static_cast<long>(cc[j])) * gamma_(it, j) *
+                       saturated_rec(items, k - 1, nc, memo, have);
+            }
+        }
+        memo[key] = acc;
+        have[key] = true;
+        return acc;
+    }
+
     std::size_t capidx(const std::vector<int>& c) const {
         std::size_t idx = 0, mul = 1;
         for (std::size_t j = 0; j < h_; ++j) {
@@ -141,7 +209,9 @@ private:
         for (int x : c) csum += x;
         if (csum >= static_cast<long>(active.size())) {
             // The cache holds every active item, so all of them are cached
-            // permanently: no miss, no fetch, hit probability one.
+            // permanently: no miss, no fetch, hit probability one. Only PIHIT
+            // and PHI are read here, never PIJ, so the split of that hit across
+            // the lists is left to saturated_phit, called by run() at sum(m) == n.
             for (std::size_t i : active) PIHIT(mask, ci, i) = num_traits<T>::from_int(1);
             done_[mask * ncap_ + ci] = true;
             return;
@@ -254,6 +324,11 @@ RetrievalMvaResult<T> retrieval_mva(const std::vector<int>& m, const std::vector
     if (eta.cols() == 0) throw InputError("retrieval_mva: eta has no columns");
     for (int x : m)
         if (x < 0) throw InputError("retrieval_mva: negative list capacity");
+    long msum = 0;
+    for (int x : m) msum += x;
+    if (msum > static_cast<long>(n))
+        throw InputError("retrieval_mva: the lists hold more slots than there are items. Every list is "
+                         "full in this model, so it admits no placement (retrieval_nc returns 0).");
     if (n > 8 * sizeof(std::size_t) - 1)
         throw UnsupportedError(ErrorKind{"StateSpace"}, "retrieval_mva: too many items for a bitmask subset enumeration");
     detail::RetrievalMvaSolver<T> solver(m, lambda, eta, gamma);

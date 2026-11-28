@@ -558,13 +558,15 @@ def mmap_compress(D0: np.ndarray, D_list: List[np.ndarray],
         D_list: [D1, D11, ..., D1C], the aggregate followed by the per-class
             marking matrices
         method: Compression method (same strings as mmap_compress.m). Options:
-                - "default", "mixture", "mixture.order1": order-1 mixture fitting
-                - "mixture.order2": order-2 mixture (mmap_mixture_fit_mmap)
-                - "mamap2": MAMAP(2,m) fit (mamap2m_fit_mmap)
-                - "mamap2.fb": MAMAP(2,m) forward/backward fit (mamap2m_fit_gamma_fb_mmap)
-                - "m3pp.approx_cov", "m3pp.approx_ag", "m3pp.exact_delta",
-                  "m3pp.approx_delta": M3PP(2,m) count fits (m3pp2m_fitc_theoretical)
-                - "exponential": Fit to single-state Poisson (Python-only extra)
+
+            - "default", "mixture", "mixture.order1": order-1 mixture fitting
+            - "mixture.order2": order-2 mixture (mmap_mixture_fit_mmap)
+            - "mamap2": MAMAP(2,m) fit (mamap2m_fit_mmap)
+            - "mamap2.fb": MAMAP(2,m) forward/backward fit (mamap2m_fit_gamma_fb_mmap)
+            - "m3pp.approx_cov", "m3pp.approx_ag", "m3pp.exact_delta",
+              "m3pp.approx_delta": M3PP(2,m) count fits (m3pp2m_fitc_theoretical)
+            - "exponential": Fit to single-state Poisson (Python-only extra)
+
         target_order: If given, skip compression when the MMAP order is already
                 at most this value. There is no implicit size guard: the
                 order-1 mixture is a lossy approximation with a contract (see
@@ -1431,7 +1433,7 @@ def mmap_max(mmap_a: List[np.ndarray], mmap_b: List[np.ndarray],
     Ia = np.eye(na)
     Ib = np.eye(nb)
 
-    A0B0 = np.kron(D0a, D0b)
+    A0B0 = np.kron(D0a, Ib) + np.kron(Ia, D0b)
     A1IB = np.kron(D1a, Ib)
     IAB1 = np.kron(Ia, D1b)
     IAB0 = np.kron(Ia, D0b)

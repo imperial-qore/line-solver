@@ -81,6 +81,22 @@ public final class Qsys_mg1_srpt {
             throw new LineNumericalException(ErrorId.numerical("Instability"), "System is unstable: utilization rho = " + rhoUtil + " >= 1");
         }
 
+        boolean anyDet = false;
+        for (int i = 0; i < K; i++) {
+            if (csArr[i] == 0.0) anyDet = true;
+        }
+        if (anyDet) {
+            // A deterministic class puts an atom in the size law, which the grid
+            // below cannot carry (the Tijms fit needs cs > 0, and the trapezoid
+            // rule smears the jump of rho(x)). Use the exact quadrature over the
+            // same two-moment laws plus the point mass, with rho-(x) and rho+(x)
+            // at an atom (equal sizes served FCFS), as MATLAB does.
+            double[] Wd = QsysSizeQuad.solve(lambdaArr, muArr, csArr, "srpt");
+            double Qd = 0.0;
+            for (int i = 0; i < K; i++) Qd += lambdaArr[i] * Wd[i];
+            return new Ret.qsys_prio(new Matrix(Wd), Qd / (1.0 + Qd));
+        }
+
         double[] pmix = new double[K];
         SizeFit[] fits = new SizeFit[K];
         double rateMin = Double.POSITIVE_INFINITY;
@@ -95,6 +111,14 @@ public final class Qsys_mg1_srpt {
         // Integration grid: 40 e-foldings of the slowest phase, at least 200
         // points per rate ratio to resolve the fastest phase.
         double xmax = 40.0 / rateMin;
+        for (int r = 0; r < K; r++) {
+            if (fits[r].type == 2) {
+                // An Erlang-k phase rate does not bound the law, whose mass sits
+                // near k/rate: also cover k + 15 sqrt(k) phases, or the grid ends
+                // before the mean once k > 40 (cs < 0.16 gave W ~ 0).
+                xmax = Math.max(xmax, (fits[r].k + 15.0 * Math.sqrt(fits[r].k)) / fits[r].rate);
+            }
+        }
         int N = (int) Math.min(2000000L,
                 Math.max(20000L, (long) Math.ceil(200.0 * rateMax / rateMin)));
         double dx = xmax / N;

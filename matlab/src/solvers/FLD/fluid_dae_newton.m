@@ -41,6 +41,12 @@ resnorm = norm(G, inf);
 converged = resnorm < tol;
 it = 0;
 while ~converged && it < maxit
+    % Wall-clock checkpoint (options.timeout): never before the first step, so
+    % the caller always gets a point; on exceed, report the last iterate as
+    % non-converged, as the no-descent exit below does.
+    if it > 0 && lineTimeoutExceeded()
+        break
+    end
     it = it + 1;
     J = fluid_dae_fdjac(resid, u, G);
     warnstate = warning('off','MATLAB:rankDeficientMatrix');

@@ -362,6 +362,11 @@ while (forkLoop && forkIter < options.iter_max)
                 iter = 10000;
                 break; % Exit forkLoop early
             end
+            % Wall-clock budget: the inner solve already returned its iterate;
+            % stop the fork loop on it (flagTimeout reports it as interim).
+            if forkLoop && lineTimeoutExceeded()
+                break;
+            end
         end
         % see _kb/05-solvers-overview.md for rationale (non-convergence now warns)
         if self.model.hasFork

@@ -1,7 +1,15 @@
-function demand = infer_gibbs(data,nbCores,tol)
+function demand = infer_gibbs(data,nbCores,tol,rs)
+% DEMAND = INFER_GIBBS(DATA, NBCORES, TOL, RS)
+% RS (optional) is a RandStream that every draw is taken from, so a seeded
+% stream makes the estimate reproducible; without it the global stream is used.
 
 if exist('tol','var') == 0
     tol = 10^-3;
+end
+if exist('rs','var') == 0 || isempty(rs)
+    draw = @() rand(1);
+else
+    draw = @() rand(rs,1);
 end
 
 alg = 'TE'; % or MCI
@@ -37,7 +45,7 @@ range_size = ones(1,nbClasses*(nbNodes-1));
 cum_prob = cumsum(prob(:,nbClasses*nbNodes+1));
 testset = zeros(likelihood_sample,nbClasses*nbNodes);
 for k = 1:likelihood_sample
-    uni_value = rand(1);
+    uni_value = draw();
     index = find(uni_value<cum_prob);
     testset(k,:) = prob(index(1),1:(nbClasses*nbNodes));
 end
@@ -71,7 +79,7 @@ for k = 1:round(nbSamples/50)
                 theta = [smpl(sample_index,1:h-1),smpl(sample_index-1,h:end)];
             end
             
-            [smpl(sample_index,h), logG_initial, range_size_dim]= gibbsSamplerSimple(alg,think_time,theta,testset,h,nbNodes,nbClasses,nbJobs,logG_initial,tol,range_size(h),LV,sumA);
+            [smpl(sample_index,h), logG_initial, range_size_dim]= gibbsSamplerSimple(alg,think_time,theta,testset,h,nbNodes,nbClasses,nbJobs,logG_initial,tol,range_size(h),LV,sumA,draw);
             
             range_size(h) = range_size_dim*2;
             
@@ -209,7 +217,7 @@ for i = 1:K
 end
 end
 
-function [value, logG_current, range_size_dim] = gibbsSamplerSimple(alg,think_time,theta,testset,index,nbNodes,nbClasses,nbJobs,logG_initial,interval,range_size,LV,sumA)
+function [value, logG_current, range_size_dim] = gibbsSamplerSimple(alg,think_time,theta,testset,index,nbNodes,nbClasses,nbJobs,logG_initial,interval,range_size,LV,sumA,draw)
 
 range = (0:interval:range_size);
 N = length(range);
@@ -274,7 +282,7 @@ prob = exp(log_prob);
 prob = prob/sum(prob);
 
 cum_prob = cumsum(prob);
-rand_variable = rand(1);
+rand_variable = draw();
 index_prob = find(rand_variable<cum_prob);
 
 %    if strcmp(alg,'TE')

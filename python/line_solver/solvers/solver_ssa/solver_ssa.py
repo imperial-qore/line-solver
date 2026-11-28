@@ -32,11 +32,24 @@ from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValue
 
 @dataclass
 class SampleEvent:
-    """A single event in an SSA sample path."""
-    t: float         # Event time
+    """A single event in a sample path (SolverSSA, SolverLDES).
+
+    `event` is the EventType NAME ('ARV', 'DEP', 'PHASE', 'START', 'PREEMPT',
+    'DROP'). Since 2026-11-14 EventType's values are the MATLAB / LDES wire /
+    JAR codes (ARV=1, DEP=2, ..., DROP=17), so `event_type.value` is the same
+    integer in every codebase; the name stays the stored form.
+    """
+    t: float          # Event time
     node: int         # Node index (1-based, matching MATLAB convention)
     class_idx: int    # Class index (1-based, matching MATLAB convention)
-    event: str        # 'ARV' or 'DEP'
+    event: str        # EventType name
+    job: int = -1     # Job id, -1 when the engine does not track it (MATLAB Event.job)
+    phase: int = 0    # Phase the event leads to, 1-based; 0 when not applicable
+
+    @property
+    def event_type(self):
+        from ...constants import EventType
+        return EventType[self.event]
 
 
 @dataclass
@@ -64,6 +77,27 @@ class SamplePath:
         return ('handle', 't', 'state', 'event', 'isaggregate')
 
 
+def sample_node_index0(node) -> int:
+    """The 0-based node index of a `sample`/`sampleAggr` node argument.
+
+    An int is the 1-based node index (MATLAB `node.index`, and what the java and
+    cpp dispatch paths of SolverSSA already read); a node object answers for
+    itself. Shared by SolverSSA and SolverLDES so the two read the same argument
+    the same way.
+    """
+    if isinstance(node, (int, np.integer)):
+        return int(node) - 1
+    for attr in ('get_index0', 'getIndex0'):
+        v = getattr(node, attr, None)
+        if v is not None:
+            return int(v() if callable(v) else v)
+    for attr in ('get_index', 'getIndex', 'index'):
+        v = getattr(node, attr, None)
+        if v is not None:
+            return int(v() if callable(v) else v) - 1
+    raise TypeError("sample: cannot resolve a node index from %r" % (node,))
+
+
 @dataclass
 class SolverSSAOptions:
     """Options for the native SSA solver."""
@@ -82,6 +116,7 @@ class SolverSSAOptions:
     record_events: bool = False  # Record per-event log for sample paths
     record_syspath: bool = False  # Record the raw system trajectory (sampleSys)
     timeout: float = float('inf')  # Wall-clock time budget in seconds (inf = no budget)
+    timestep: Optional[float] = None  # Fixed step h of method 'tstep' (None = min(0.1, 1/sqrt(c ln c))/mumax)
     # Per-method knobs, the twin of MATLAB options.config; 'nreplicas' sizes the parallel method's
     # replications. Validated against doc/line-config.schema.json at construction.
     config: Dict[str, Any] = field(default_factory=dict)
@@ -133,6 +168,9 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
                 kwargs.setdefault(f.name, getattr(src, f.name))
 
     def __init__(self, model, method_or_options=None, **kwargs):
+        from ...lal.builder import Composition
+        self._lal_composition = isinstance(model, Composition)
+        self._lal_signature = None
         self.model = model
         self._result = None
         self._sn = None
@@ -176,11 +214,97 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         if self.options.events:
             self.options.samples = int(self.options.events)
 
+        if self._lal_composition:
+            if init_solver is not None:
+                raise LineUnsupportedError('LAL SSA does not support solver warm starts.',
+                                           error_id='LINE:unsupported:Option')
+            return
+
         # Extract network structure
         self._extract_network_params()
 
         if init_solver is not None:
             self.initFromSolver(init_solver)
+
+    def _lal_cache_key(self, snapshot):
+        return (repr(snapshot), bool(getattr(self.model, 'source_truncated', False)),
+                repr(self.options))
+
+    def _ensureAvgResults(self):
+        if self._lal_composition:
+            if self._result is None or self._lal_signature != self._lal_cache_key(self.model._model()):
+                self.runAnalyzer()
+            return
+        return super()._ensureAvgResults()
+
+    def reset(self):
+        if self._lal_composition:
+            self._result = None
+            self._lal_signature = None
+            return self
+        return super().reset()
+
+    def _require_network_metrics(self, caller):
+        if self._lal_composition:
+            raise LineUnsupportedError(f'{caller} requires queueing-network station and class metrics; '
+                                       'use the LAL state and action tables.', error_id='LINE:unsupported:Metric')
+
+    def _require_network_states(self, caller):
+        # A per-station or system state probability reads the state set on the
+        # LINE stations (sn.stationToStateful, setState); a LAL composition has
+        # neither, as SolverCTMC._assert_phasetype_states refuses for it too.
+        if self._lal_composition:
+            raise LineUnsupportedError(f'{caller} requires network-specific state mappings; '
+                                       'use the LAL state table (getAvgTable) for a LAL composition.',
+                                       error_id='LINE:unsupported:Metric')
+
+    def _require_network_model(self, caller):
+        # A getter that reads chains, nodes or the transient station metrics
+        # of a LINE Network has no counterpart in a composition written in LAL,
+        # whose SSA reports the time-averaged state and action tables only.
+        if self._lal_composition:
+            raise LineUnsupportedError(f'{caller} requires a LINE Network model; SolverSSA on a LAL composition '
+                                       'reports the state and action tables (getAvgTable, getActTable).',
+                                       error_id='LINE:unsupported:Language')
+
+    def getAvg(self):
+        self._require_network_metrics('getAvg')
+        return super().getAvg()
+
+    def getActTable(self):
+        if not self._lal_composition:
+            raise LineUnsupportedError('getActTable requires a LAL composition.', error_id='LINE:unsupported:Model')
+        self._ensureAvgResults()
+        return self._result.action_table.copy()
+
+    get_act_table = getActTable
+    act_table = getActTable
+    GetActTable = getActTable
+    getActT = getActTable
+    actT = getActTable
+    getActionTable = getActTable
+
+    def getAvgAct(self, *action, mode=None):
+        """Throughput estimate of one LAL action (named as in SolverCTMC.getAvgAct)."""
+        from ...lal.tables import act_value
+        return act_value(self.model, self.getActTable(), *action, mode=mode)
+
+    def getActAvg(self, actions):
+        """Throughput estimates of several actions, each named as in ``getAvgAct``."""
+        return [self.getAvgAct(*(a if isinstance(a, tuple) else (a,))) for a in actions]
+
+    get_avg_act = getAvgAct
+    get_act_avg = getActAvg
+
+    def getAvgReward(self):
+        """Estimates of the rewards declared with ``Composition.setReward``: ``(R, names)``."""
+        if not self._lal_composition:
+            raise LineUnsupportedError('SolverSSA.getAvgReward evaluates LAL composition rewards; for a Network '
+                                       'use the reward of the CTMC solver.', error_id='LINE:unsupported:Metric')
+        self._ensureAvgResults()
+        rewards = self._result.rewards or {}
+        names = list(rewards)
+        return np.array([rewards[n] for n in names]), names
 
     def getTranReward(self, rewardName=None, times=None, **kwargs):
         """Pointwise reward estimates; each time includes full uncertainty metadata."""
@@ -246,8 +370,34 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
 
     def runAnalyzer(self) -> 'SolverSSA':
         """Run the SSA analysis."""
+        if self._lal_composition:
+            from ...lal.ssa import simulate
+            ok, reason = self.supportsModelMethod(self.options.method)
+            if not ok:
+                raise LineUnsupportedError(reason, error_id='LINE:unsupported:Method')
+            if self.options.lang != 'python':
+                raise LineUnsupportedError('LAL SSA requires lang="python".', error_id='LINE:unsupported:Language')
+            if (tuple(self.options.timespan) != (0.0, float('inf')) or self.options.config or
+                    self.options.timestep is not None or self.options.record_events or self.options.record_syspath or
+                    not np.isinf(self.options.timeout) or not np.isinf(self.options.cutoff)):
+                raise LineUnsupportedError('LAL SSA does not yet support finite timespan, config, timestep, '
+                                           'path recording, timeout or cutoff options.', error_id='LINE:unsupported:Option')
+            snapshot = self.model._model()
+            warmupfrac = 0 if self.options.warmupfrac is None else self.options.warmupfrac
+            count = self.options.events if self.options.events is not None else self.options.samples
+            method = str(self.options.method).lower().removeprefix('ssa.')
+            result = simulate(snapshot, events=count, seed=self.options.seed, warmupfrac=warmupfrac,
+                              method='nrm' if method == 'nrm' else 'ssa')
+            truncated = bool(getattr(self.model, 'source_truncated', False))
+            for table in (result.state_table, result.action_table):
+                table.attrs.update(method=result.method, statistical=True, exact=False, seed=self.options.seed,
+                                   events=result.events, duration=result.duration, absorbed=result.absorbed,
+                                   warmupfrac=warmupfrac, truncated=truncated)
+            self._result = result
+            self._lal_signature = self._lal_cache_key(snapshot)
+            return self
         if self.options.method == 'mlmc':
-            raise ValueError('SSA MLMC estimates finite-horizon rewards; use getTranReward')
+            raise LineUnsupportedError('SSA MLMC estimates finite-horizon rewards; use getTranReward', error_id='LINE:unsupported:Analysis')
         # see _kb/06-solver-catalog.md (Wrappers: "Python lang='java' opt-in JAR delegation")
         if getattr(self.options, 'lang', 'python') == 'java':
             from ..jar_dispatch import populate_java_result
@@ -425,6 +575,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             timeout=getattr(self.options, 'timeout', float('inf')),
             nreplicas=(self.options.config or {}).get('nreplicas'),
             state_space_gen=str((self.options.config or {}).get('state_space_gen', 'default')),
+            timestep=getattr(self.options, 'timestep', None),
         )
 
         # Run the solver - pass model for cache node details
@@ -643,6 +794,9 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
 
     def getAvgTable(self) -> pd.DataFrame:
         """Get performance metrics table."""
+        if self._lal_composition:
+            self._ensureAvgResults()
+            return self._result.state_table.copy()
         if self._result is None:
             self._ensureAvgResults()
 
@@ -868,18 +1022,21 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
 
     def getAvgQLen(self) -> np.ndarray:
         """Get average queue lengths."""
+        self._require_network_metrics('getAvgQLen')
         if self._result is None:
             self._ensureAvgResults()
         return self._result.Q.copy()
 
     def getAvgUtil(self) -> np.ndarray:
         """Get average utilizations."""
+        self._require_network_metrics('getAvgUtil')
         if self._result is None:
             self._ensureAvgResults()
         return self._result.U.copy()
 
     def getAvgRespT(self) -> np.ndarray:
         """Get average response times."""
+        self._require_network_metrics('getAvgRespT')
         if self._result is None:
             self._ensureAvgResults()
         return self._result.R.copy()
@@ -890,6 +1047,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         Residence time is computed from response time using visit ratios:
         WN[ist,k] = RN[ist,k] * V[ist,k] / V[refstat,refclass]
         """
+        self._require_network_metrics('getAvgResidT')
         if self._result is None:
             self._ensureAvgResults()
 
@@ -902,6 +1060,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
 
     def getAvgWaitT(self) -> np.ndarray:
         """Get average waiting times."""
+        self._require_network_metrics('getAvgWaitT')
         if self._result is None:
             self._ensureAvgResults()
 
@@ -918,6 +1077,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
 
     def getAvgTput(self) -> np.ndarray:
         """Get average throughputs."""
+        self._require_network_metrics('getAvgTput')
         if self._result is None:
             self._ensureAvgResults()
         return self._result.T.copy()
@@ -953,6 +1113,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
 
     def getAvgArvR(self) -> np.ndarray:
         """Get average arrival rates."""
+        self._require_network_metrics('getAvgArvR')
         if self._result is None:
             self._ensureAvgResults()
         if self._result.A is not None:
@@ -967,6 +1128,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             For closed networks: uses Little's Law C = N/X
             For open networks: sum of response times across all stations
         """
+        self._require_network_metrics('getAvgSysRespT')
         if self._result is None:
             self._ensureAvgResults()
 
@@ -991,6 +1153,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
 
     def getAvgSysTput(self) -> np.ndarray:
         """Get system throughputs."""
+        self._require_network_metrics('getAvgSysTput')
         if self._result is None:
             self._ensureAvgResults()
         return self._result.X.flatten()
@@ -1006,6 +1169,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         Returns:
             Dict with keys 'Q_ci', 'U_ci', 'R_ci', 'T_ci'
         """
+        self._require_network_model('getConfidenceIntervals')
         if self._result is None:
             self._ensureAvgResults()
 
@@ -1017,13 +1181,32 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         }
 
     def getTotalSimulatedTime(self) -> float:
-        """Get total simulated time."""
+        """Get total simulated time.
+
+        The simulated time the estimates average over, after the warmup
+        discard. On a LAL composition it is the measured duration of the LAL
+        run (the ``duration`` attribute of its tables), which is Inf when the
+        run reached an absorbing state, whose limiting occupation the tables
+        then report.
+        """
+        if self._lal_composition:
+            self._ensureAvgResults()
+            return float(self._result.duration)
         if self._result is None:
             self._ensureAvgResults()
         return self._result.total_time
 
     def getSampleCount(self) -> int:
-        """Get number of samples collected."""
+        """Get number of samples collected.
+
+        On a LAL composition, the number of events the LAL run fired after the
+        warmup discard (the ``events`` attribute of its tables): the budget
+        options.samples (or options.events) less floor(warmupfrac * budget),
+        and fewer when the run reached an absorbing state.
+        """
+        if self._lal_composition:
+            self._ensureAvgResults()
+            return int(self._result.events)
         if self._result is None:
             self._ensureAvgResults()
         return self._result.samples
@@ -1034,87 +1217,196 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
 
     def sample(self, node, numEvents: int = None) -> 'SamplePath':
         """
-        Generate a sample path with event traces at the given node.
+        The sample path of one stateful node, as MATLAB @SolverSSA/sample.
 
-        Runs SSA simulation with event logging and returns a SamplePath
-        object with event list matching MATLAB's sampleNodeState format.
+        A single serial run of `numEvents` steps (default `options.samples`)
+        whose `t` holds one entry per state step and whose `state` holds the
+        node's raw state rows, row k being the state occupied until `t[k]`.
+        `event` carries the events of the whole run, not only the node's: the
+        synchronizations that fired (active then passive half), then the
+        PREEMPT and START tags of the same step, as the reference expands
+        them. The previous average result is left in place.
 
         Args:
             node: Node object or node index (1-based)
-            numEvents: Number of events to simulate (default: solver's samples option)
+            numEvents: Number of steps to simulate (default: options.samples)
 
         Returns:
-            SamplePath with .event list of SampleEvent objects
+            SamplePath(handle=node, t, state, event, isaggregate=False)
         """
+        if self._lal_composition:
+            raise LineUnsupportedError('LAL SSA sample paths are not yet exposed.', error_id='LINE:unsupported:Analysis')
         if self.options.method == 'mlmc':
             raise ValueError('SSA MLMC estimates rewards; use getTranReward')
+        if self.options.method in ('tstep', 'ssa.tstep'):
+            raise LineUnsupportedError("SSA 'tstep' returns steady-state averages only; it records no sample path (use another SSA method for sample/sampleAggr/sampleSys/sampleSysAggr).", error_id='LINE:unsupported:Method')
         if getattr(self.options, 'lang', 'python') == 'java':
             from ..jar_dispatch import sample_via_jar
             return sample_via_jar(self, node, numEvents)
         if getattr(self.options, 'lang', 'python') == 'cpp':
             return self._sample_via_cpp(node, numEvents)
-        # Enable event logging
+        isf = self._stateful_of(node)
+        t, blocks, events = self._trajectory(numEvents)
+        ind1 = sample_node_index0(node) + 1
+        out = SamplePath()
+        out.handle = node
+        out.t = t
+        out.state = blocks[isf]
+        # a node's sample path carries that node's events only (the
+        # cross-codebase sample* contract, _kb/07)
+        out.event = [e for e in events if e.node == ind1]
+        out.isaggregate = False
+        return out
+
+    def _stateful_of(self, node) -> int:
+        """The stateful index of a node argument; a stateless node is refused."""
+        from line_solver.api.io.errors import LineInputError
+        sn = self._sn if self._sn is not None else self.model.get_struct()
+        ind = sample_node_index0(node)
+        isf = int(np.ravel(sn.nodeToStateful)[ind]) if ind < np.size(sn.nodeToStateful) else -1
+        if isf < 0:
+            raise LineInputError(
+                "sample: node %d is not a stateful node, so it has no sample path"
+                % (ind + 1), error_id='LINE:input:Argument')
+        return isf
+
+    def _trajectory(self, numEvents):
+        """One serial run with the system path and the event log recorded.
+
+        Returns `(t, blocks, events)`: the step times, one raw state block per
+        stateful node (EXACTLY `numEvents` rows unless a budget stopped the run
+        earlier) and the run's events. The run is drawn one step longer and
+        cut: the draws are sequential, so the first `numEvents` rows are those
+        of a run of that length, and the extra row is the successor state the
+        last step's PHASE and DROP fill reads (`_refine_events`). Every option
+        touched and the previous result are restored, so a later getAvg* reads
+        what it read before.
+        """
+        n = int(numEvents) if numEvents is not None else int(self.options.samples)
+        saved = {k: getattr(self.options, k, None)
+                 for k in ('samples', 'method', 'record_events', 'record_syspath')}
+        prev_result = self._result
+        # The next-reaction engine keeps no step log, so the trajectory is the
+        # serial engine's; the reference forces the same method (sample.m).
+        self.options.samples = n + 1
+        self.options.method = 'serial'
         self.options.record_events = True
-        if numEvents is not None:
-            self.options.samples = numEvents
-
-        # Clear previous result to force re-run with event logging
+        self.options.record_syspath = True
         self._result = None
-        self.runAnalyzer()
+        try:
+            self.runAnalyzer()
+            res = self._result
+        finally:
+            for k, v in saved.items():
+                setattr(self.options, k, v)
+            self._result = prev_result
 
-        # Get station-to-node mapping
+        path = getattr(res, 'tranSysState', None)
+        if not path:
+            raise LineUnsupportedError(
+                "SolverSSA did not record a system trajectory for this model.",
+                error_id='LINE:unsupported:SamplePath')
+        t_full = np.asarray(path[0], dtype=float).ravel()
+        full = [np.atleast_2d(np.asarray(path[1 + isf], dtype=float))
+                for isf in range(len(path) - 1)]
+        t = t_full[:n]
+        blocks = [b[:t.size] for b in full]
+        events = self._events_of(res, t[-1] if t.size else -np.inf)
+        self._refine_events(events, t, full)
+        return t, blocks, events
+
+    def _refine_events(self, events, t, full):
+        """Fill, from each step's successor state, what the sync alone does not say.
+
+        A PHASE event gets the 1-based phase whose occupancy of its class rose
+        over the step (0 when no single phase did). A passive ARV at a station
+        whose drop rule for the class is DROP, that leaves the station's count of
+        the class unchanged and is not a self-loop of the step's active node, was
+        a LOSS and is reported as DROP. Row k of a block is the state occupied
+        until t[k], so the step at t[k] goes from row k to row k+1. A step whose
+        successor row was not drawn (a budget stop) is left as the sync names it.
+        Same rule as the JAR SolverSSA and MATLAB @SolverSSA sample paths.
+        """
+        from ...api.state.marginal import toMarginal
+        from ...constants import DropStrategy
         sn = self._sn
-        station_to_node = None
-        if hasattr(sn, 'stationToNode') and sn.stationToNode is not None:
-            station_to_node = sn.stationToNode
-
-        # Build sample path from event log
-        sample_path = SamplePath()
-        sample_path.handle = node
-
-        if self._result.event_log is not None:
-            times = []
-            events = []
-            for (t, src_st, src_k, dst_st, dst_k) in self._result.event_log:
-                # Departure event
-                if src_st >= 0:
-                    node_idx = int(station_to_node[src_st]) + 1 if station_to_node is not None else src_st + 1
-                    events.append(SampleEvent(t=t, node=node_idx, class_idx=src_k + 1, event='DEP'))
-                    times.append(t)
-                # Arrival event
-                if dst_st >= 0:
-                    node_idx = int(station_to_node[dst_st]) + 1 if station_to_node is not None else dst_st + 1
-                    events.append(SampleEvent(t=t, node=node_idx, class_idx=dst_k + 1, event='ARV'))
-                    times.append(t)
-
-            # Derived tags of the sampled path, emitted at the same instant as
-            # the transition that carries them, PREEMPT before START (the victim
-            # leaves the server before the job that displaced it takes it).
-            tag_log = getattr(self._result, 'tag_log', None)
-            if tag_log:
-                for (t, st, cls_idx, kind) in tag_log:
-                    if st < 0:
+        n2s = np.ravel(np.asarray(sn.nodeToStateful))
+        n2st = np.ravel(np.asarray(sn.nodeToStation))
+        droprule = getattr(sn, 'droprule', None)
+        nrows = full[0].shape[0] if full else 0
+        step_of = {float(tk): k for k, tk in enumerate(np.ravel(t))}
+        i = 0
+        while i < len(events):
+            te = events[i].t
+            j = i
+            while j < len(events) and events[j].t == te:
+                j += 1
+            k = step_of.get(float(te), -1)
+            if 0 <= k and k + 1 < nrows:
+                active = next((e.node for e in events[i:j]
+                               if e.event not in ('ARV', 'START', 'PREEMPT')), -1)
+                for q in range(i, j):
+                    e = events[q]
+                    if e.event not in ('PHASE', 'ARV'):
                         continue
-                    node_idx = int(station_to_node[st]) + 1 if station_to_node is not None else st + 1
-                    events.append(SampleEvent(t=t, node=node_idx, class_idx=cls_idx + 1,
-                                              event='PREEMPT' if kind == 1 else 'START'))
-                    times.append(t)
-                order = np.argsort(np.asarray(times, dtype=float), kind='stable')
-                events = [events[i] for i in order]
-                times = [times[i] for i in order]
+                    ind = e.node - 1
+                    ist = int(n2st[ind]) if ind < n2st.size else -1
+                    isf = int(n2s[ind]) if ind < n2s.size else -1
+                    if ist < 0 or isf < 0:
+                        continue
+                    r = e.class_idx - 1
+                    pair = full[isf][k:k + 2, :]
+                    _ni, nir, _sir, kir = toMarginal(sn, ind, pair)
+                    if e.event == 'PHASE':
+                        kir = np.asarray(kir, dtype=float)
+                        rose = [h for h in range(kir.shape[2])
+                                if kir[1, r, h] > kir[0, r, h]] if kir.ndim == 3 else []
+                        e.phase = rose[0] + 1 if len(rose) == 1 else 0
+                    elif (e.node != active and droprule is not None
+                          and int(np.asarray(droprule)[ist, r]) == int(DropStrategy.DROP)):
+                        nir = np.asarray(nir, dtype=float)
+                        if nir[1, r] == nir[0, r]:
+                            e.event = 'DROP'
+            i = j
 
-            sample_path.event = events
-            sample_path.t = np.array(times) if times else np.array([])
+    def _events_of(self, res, t_end):
+        """The run's SampleEvents in MATLAB order, up to and including `t_end`.
 
-        if self._result.state_log is not None and len(self._result.state_log) > 0:
-            sample_path.state = np.array(self._result.state_log)
+        Each fired synchronization gives its active half then its passive half
+        (the sn.sync entry sample.m expands), and the step's PREEMPT then START
+        tags follow; nodes and classes are 1-based, the event a name.
+        """
+        from ...constants import EventType
+        sn = self._sn
+        sf2node = np.ravel(np.asarray(sn.statefulToNode, dtype=int))
 
-        # Disable event logging for subsequent runs
-        self.options.record_events = False
+        def _name(ev):
+            return ev.name if hasattr(ev, 'name') else EventType(int(ev)).name
 
-        return sample_path
+        keyed = []
+        seq = 0
+        for (t, _ss, src_k, _ds, dst_k, src_isf, dst_isf, ev_a, ev_p) in (res.event_log or []):
+            if t > t_end:
+                continue
+            for (isf, k, ev) in ((src_isf, src_k, ev_a), (dst_isf, dst_k, ev_p)):
+                if isf < 0 or ev is None:
+                    continue
+                keyed.append(((float(t), 0, seq),
+                              SampleEvent(t=float(t), node=int(sf2node[isf]) + 1,
+                                          class_idx=int(k) + 1, event=_name(ev))))
+                seq += 1
+        for (t, _st, cls_idx, kind, isf) in (getattr(res, 'tag_log', None) or []):
+            if t > t_end or isf < 0:
+                continue
+            keyed.append(((float(t), 1, seq),
+                          SampleEvent(t=float(t), node=int(sf2node[isf]) + 1,
+                                      class_idx=int(cls_idx) + 1,
+                                      event='PREEMPT' if kind == 1 else 'START')))
+            seq += 1
+        keyed.sort(key=lambda kv: kv[0])
+        return [e for _k, e in keyed]
 
-    def _sample_via_cpp(self, node, numEvents) -> 'SamplePath':
+    def _sample_via_cpp(self, node, numEvents, aggregate: bool = False) -> 'SamplePath':
         """
         `sample` under lang='cpp': the trajectory from `-s ssa -a sample`.
 
@@ -1137,7 +1429,8 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         path = SamplePath()
         path.handle = node
         path.t = p['t']
-        path.state = p.get('nodeState')
+        path.state = (np.atleast_2d(np.asarray(p.get('nodeAggr'), dtype=float)) if aggregate
+                      else p.get('nodeState'))
         sync = refresh_sync(sn)
         t = np.asarray(p['t'], dtype=float)
         events = []
@@ -1154,62 +1447,71 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
                                           class_idx=int(arm.job_class) + 1,
                                           event=arm.event.name))
         path.event = events
-        path.isaggregate = False
+        path.isaggregate = aggregate
         return path
 
-    def sampleAggr(self, node: int, numEvents: int) -> np.ndarray:
-        """Sample aggregated response times."""
-        return self.sample(node, numEvents)
+    def sampleAggr(self, node, numEvents: int = None) -> 'SamplePath':
+        """`sample` with the node's state as per-class job counts (MATLAB nir).
+
+        `state` is (rows x R): the per-class marginal of each raw row, which is
+        @SolverSSA/sampleAggr's State.toMarginal of the same path.
+        """
+        if self._lal_composition:
+            raise LineUnsupportedError('LAL SSA sample paths are not yet exposed.', error_id='LINE:unsupported:Analysis')
+        if self.options.method == 'mlmc':
+            raise ValueError('SSA MLMC estimates rewards; use getTranReward')
+        if self.options.method in ('tstep', 'ssa.tstep'):
+            raise LineUnsupportedError("SSA 'tstep' returns steady-state averages only; it records no sample path (use another SSA method for sample/sampleAggr/sampleSys/sampleSysAggr).", error_id='LINE:unsupported:Method')
+        lang = getattr(self.options, 'lang', 'python')
+        if lang == 'cpp':
+            return self._sample_via_cpp(node, numEvents, aggregate=True)
+        path = self.sample(node, numEvents)
+        ind = sample_node_index0(node)
+        if path.state is not None and np.size(path.state) > 0:
+            raw = np.atleast_2d(np.asarray(path.state, dtype=float))
+            path.state = np.vstack([self._marginal_of(ind, raw[k])
+                                    for k in range(raw.shape[0])])
+        path.isaggregate = True
+        return path
 
     def sampleSys(self, numEvents: int = None, aggregate: bool = False) -> 'SamplePath':
         """The system sample path: the state of EVERY stateful node over time.
 
-        `state` is a list with one block per stateful node, each block holding
-        that node's rows at the epochs in `t`, so the k-th row of every block is
-        one instant of the system. With `aggregate` the blocks carry per-class
-        job counts instead of the raw rows, which is `sampleSysAggr`.
-
-        This used to answer `np.random.exponential(mean(C), numEvents)`: draws
-        from a fitted exponential, returned under a getter whose contract is the
-        simulated trajectory. Nothing about them came from the run, they were not
-        even response times of the right model, and a caller could not tell.
+        `handle` lists the stateful nodes, `state` holds one block per stateful
+        node with that node's rows at the epochs in `t` (so the k-th row of every
+        block is one instant of the system, occupied until `t[k]`), and `event`
+        the run's events as in `sample`. At most `numEvents` rows. With
+        `aggregate` the blocks carry per-class job counts instead of the raw
+        rows, which is `sampleSysAggr`. The previous average result is kept.
         """
+        if self._lal_composition:
+            raise LineUnsupportedError('LAL SSA sample paths are not yet exposed.', error_id='LINE:unsupported:Analysis')
         if self.options.method == 'mlmc':
             raise ValueError('SSA MLMC estimates rewards; use getTranReward')
-        if numEvents is not None:
-            self.options.samples = numEvents
-        # The path is recorded only on request: it is one row per step per
-        # stateful node, so an unconditional recording would cost every solve.
-        self.options.record_syspath = True
-        # The next-reaction engine fires one reaction at a time and keeps no
-        # system-wide step log, so the trajectory is the serial engine's; the
-        # reference forces the same method for the same reason.
-        prev = getattr(self.options, 'method', 'default')
-        self.options.method = 'serial'
-        self._result = None
-        try:
-            self.runAnalyzer()
-        finally:
-            self.options.method = prev
-            self.options.record_syspath = False
-
-        path = getattr(self._result, 'tranSysState', None)
-        if not path:
-            raise RuntimeError(
-                "SolverSSA did not record a system trajectory for this model.")
+        if self.options.method in ('tstep', 'ssa.tstep'):
+            raise LineUnsupportedError("SSA 'tstep' returns steady-state averages only; it records no sample path (use another SSA method for sample/sampleAggr/sampleSys/sampleSysAggr).", error_id='LINE:unsupported:Method')
+        lang = getattr(self.options, 'lang', 'python')
+        if lang != 'python':
+            raise LineUnsupportedError(
+                "SolverSSA.sampleSys runs the native serial engine only; lang=%r "
+                "has no system sample path here" % lang,
+                error_id='LINE:unsupported:Analysis')
+        t, blocks, events = self._trajectory(numEvents)
         sn = self._sn
+        if aggregate:
+            blocks = [np.vstack([self._marginal_of(int(sn.statefulToNode[isf]), b[k])
+                                 for k in range(b.shape[0])]) if b.shape[0] else
+                      np.zeros((0, sn.nclasses))
+                      for isf, b in enumerate(blocks)]
         out = SamplePath()
-        out.handle = None
-        out.t = np.asarray(path[0], dtype=float).ravel()
-        blocks = []
-        for isf in range(len(path) - 1):
-            block = np.atleast_2d(np.asarray(path[1 + isf], dtype=float))
-            if aggregate:
-                ind = int(sn.statefulToNode[isf])
-                block = np.vstack([self._marginal_of(ind, block[k])
-                                   for k in range(block.shape[0])])
-            blocks.append(block)
+        # the node objects where the model has them; a node the solver added
+        # (fork-join expansion) is named by its 1-based index
+        nodes = self.model.get_nodes() if hasattr(self.model, 'get_nodes') else []
+        out.handle = [nodes[int(i)] if int(i) < len(nodes) else int(i) + 1
+                      for i in np.ravel(sn.statefulToNode)]
+        out.t = t
         out.state = blocks
+        out.event = events
         out.isaggregate = aggregate
         return out
 
@@ -1457,6 +1759,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         Returns:
             Probability (scalar float) for the specified state.
         """
+        self._require_network_states('getProb')
         if self._result is None:
             self._ensureAvgResults()
 
@@ -1485,6 +1788,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         Returns:
             Probability (scalar float) for the specified aggregated state.
         """
+        self._require_network_states('getProbAggr')
         if getattr(self.options, 'lang', 'python') == 'java':
             from ..jar_dispatch import prob_via_jar
             return prob_via_jar(self, 'prob-aggr', ist=station, kind='scalar')
@@ -1516,6 +1820,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         Returns:
             Joint probability (scalar float) for the system state.
         """
+        self._require_network_states('getProbSys')
         if getattr(self.options, 'lang', 'python') == 'java':
             from ..jar_dispatch import prob_via_jar
             return prob_via_jar(self, 'prob-sys', kind='scalar')
@@ -1534,6 +1839,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         Returns:
             Joint probability (scalar float) for the aggregated system state.
         """
+        self._require_network_states('getProbSysAggr')
         if getattr(self.options, 'lang', 'python') == 'java':
             from ..jar_dispatch import prob_via_jar
             return prob_via_jar(self, 'prob-sys-aggr', kind='scalar')
@@ -1706,6 +2012,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         Returns:
             Tuple of (QN, UN, RN, WN, AN, TN) aggregated by chain
         """
+        self._require_network_model('getAvgChain')
         QN = self.getAvgQLenChain()
         UN = self.getAvgUtilChain()
         RN = self.getAvgRespTChain()
@@ -1748,6 +2055,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         Returns:
             Tuple of (QNn, UNn, RNn, WNn, ANn, TNn) - node-level metrics
         """
+        self._require_network_model('getAvgNode')
         from ...api.sn.getters import sn_get_node_arvr_from_tput, sn_get_node_tput_from_tput
 
         if self._result is None:
@@ -1992,6 +2300,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         Returns:
             Tuple of (Q, U, T) transient queue lengths, utilizations, and throughputs
         """
+        self._require_network_model('getTranAvg')
         if self._result is None:
             self._ensureAvgResults()
 
@@ -2049,6 +2358,9 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         if method.lower().removeprefix('ssa.') == 'mlmc':
             from ...api.solvers.ssa.mlmc import ALLOWED
             return set(ALLOWED)
+        if method.lower().removeprefix('ssa.') == 'tstep':
+            from ...api.solvers.ssa.tstep import ssa_tstep_feature_set
+            return ssa_tstep_feature_set()
         return super().getMethodFeatureSet(method)
 
     get_method_feature_set = getMethodFeatureSet
@@ -2070,6 +2382,21 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         same predicate for the same reason. Mirrors MATLAB
         @SolverSSA/supportsModelMethod.
         """
+        if self._lal_composition:
+            name = str(method).lower().removeprefix('ssa.')
+            snapshot = self.model._model()
+            if any(a.discrete for a in snapshot.agents.values()):
+                return False, ('SolverSSA simulates continuous time; a discrete-time composition (MarkovChain) '
+                               'has no holding times to sample.')
+            if name == 'nrm':
+                from ...lal.core import model_features
+                features = model_features(snapshot)
+                if features:
+                    return False, ('the next-reaction method supports timed hand-declared agents only; the '
+                                   f'composition uses {", ".join(sorted(features))} actions (use serial).')
+            if name in ('default', 'serial', 'ssa', 'nrm'):
+                return True, None
+            return False, 'LAL compositions support serial SSA and NRM only.'
         if method.lower().removeprefix('ssa.') == 'mlmc':
             from ...api.solvers.ssa.mlmc import network_problem
             try:
@@ -2111,6 +2438,12 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         if ok and model is not None and hasattr(model, 'getStruct'):
             from ...api.solvers.ssa.nrm import ssa_fluid_refusal
             ok, reason = ssa_fluid_refusal(model.getStruct(), method.lower().removeprefix('ssa.'))
+        # The 'tstep' rules the featset cannot state (one class per FCFS/SIRO
+        # station, finite positive rates, finite servers): ssa_tstep_refusal.
+        if ok and model is not None and hasattr(model, 'getStruct') \
+                and method.lower().removeprefix('ssa.') == 'tstep':
+            from ...api.solvers.ssa.tstep import ssa_tstep_refusal
+            ok, reason = ssa_tstep_refusal(model.getStruct())
         return ok, reason
 
     supports_model_method = supportsModelMethod
@@ -2126,7 +2459,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             'Source', 'Sink',
             'ClassSwitch', 'Delay', 'DelayStation', 'Queue', 'Router',
             'MAP', 'APH', 'MMPP2', 'MMAP', 'MPH', 'PH', 'Coxian', 'Cox2', 'Erlang', 'Exp', 'HyperExp',
-            'Det', 'Gamma', 'Weibull', 'Lognormal', 'Pareto', 'Uniform',
+            'Det', 'Gamma', 'Weibull', 'LogLogistic', 'MassAtOrigin', 'Lognormal', 'Pareto', 'Uniform',
             'StatelessClassSwitcher', 'InfiniteServer', 'SharedServer', 'Buffer', 'Dispatcher',
             # see _kb/06-solver-catalog.md (SSA: "the NRM engine now supports
             # finite capacity regions directly")
@@ -2147,6 +2480,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             'SchedStrategy_PSPRIO', 'SchedStrategy_DPSPRIO', 'SchedStrategy_GPSPRIO',
             'SchedStrategy_PAS', 'SchedStrategy_OI', 'SchedStrategy_LPS', 'SchedStrategy_EXT',
             'SchedStrategy_POLLING',
+            'SchedStrategy_RR',  # serial engine only (round_robin.py); the NRM hands it over
             'RoutingStrategy_RROBIN', 'RoutingStrategy_WRROBIN',
             'RoutingStrategy_JSQ', 'RoutingStrategy_SQ', 'RoutingStrategy_SDR',
             'RoutingStrategy_PROB', 'RoutingStrategy_RAND',
@@ -2173,6 +2507,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             # supportsModelMethod, against sn_fj_validate's own body of rules.
             'Fork', 'Join', 'Forker', 'Joiner',
             'Balking', 'Reneging', 'Retrial',
+            'RetrialNonPersistent', 'OrbitalSearch',
             'LoadDependence',
             'ClassDependence',
             'JointDependence',
@@ -2181,6 +2516,9 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             # the sampler carries directly: a job that finds no room blocks in a
             # closed model and is dropped in an open one.
             'MultiServer', 'FiniteCapacity',
+            # polling extensions: the serial engine fires after_event_station
+            # with the api.state.polling controller; the nrm engine refuses them
+            'PollingTable', 'PollingOrder', 'PollingTimer',
         }
 
     @staticmethod
@@ -2193,6 +2531,9 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         features it used. Struct-like inputs without a feature registry fall
         back to a structural sanity check.
         """
+        from ...lal.builder import Composition
+        if isinstance(model, Composition):
+            return True
         if hasattr(model, 'get_used_lang_features') or hasattr(model, 'getUsedLangFeatures'):
             from ..base import SolverFeatureSet
             feat_used = (model.get_used_lang_features()
@@ -2231,7 +2572,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             'config': OptionsDict(),  # as every MATLAB/JAR options object: options.config['symbolic'] = ...
         })
 
-    GetAvg = NetworkSolver.getAvg
+    GetAvg = getAvg
     GetAvgTable = getAvgTable
     GetAvgQLen = getAvgQLen
     GetAvgUtil = getAvgUtil

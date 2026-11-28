@@ -166,6 +166,20 @@ class Distribution(ABC):
 
     eval_prob_interval = _late_alias('evalProbInterval')
 
+    def withMassAtOrigin(self, p0: float) -> 'Distribution':
+        """Shorthand for MassAtOrigin(self, p0): zero with probability p0, else this law."""
+        from .continuous import MassAtOrigin
+        return MassAtOrigin(self, p0)
+
+    with_mass_at_origin = _late_alias('withMassAtOrigin')
+
+    def withDefect(self, pInf: float) -> 'Distribution':
+        """Shorthand for Defective(self, pInf): infinite with probability pInf, else this law."""
+        from .continuous import Defective
+        return Defective(self, pInf)
+
+    with_defect = _late_alias('withDefect')
+
     def evalPDF(self, x: float) -> float:
         """Evaluate the probability density function at point x."""
         raise LineUnsupportedError("PDF not implemented for this distribution", error_id='LINE:unsupported:Analysis')

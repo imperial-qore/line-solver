@@ -114,7 +114,7 @@ classdef SolverFLD < NetworkSolver
         function moments = getMoments(self)
             % MOMENTS = GETMOMENTS()
             % Second-order results of the moment-closure methods
-            % ('minnormal', 'refined'): state-level covariance Sigma,
+            % ('minnormal', 'mnrefined'): state-level covariance Sigma,
             % station-class queue-length variance QVar and standard deviation
             % QStd, per-station population variance sigma2, and the 1/N
             % refinement. Empty for every first-order method, which computes
@@ -223,10 +223,10 @@ classdef SolverFLD < NetworkSolver
             end
             % A cache model is a DECOMPOSITION (SOLVER_FLD_CACHEQN_ANALYZER),
             % whose network step carries the closure for 'minnormal' and the
-            % first-order drift for 'rmf' and nothing else: 'refined' has no
+            % first-order drift for 'rmf' and nothing else: 'mnrefined' has no
             % single state to correct and 'dae' no single drift to constrain.
             % RUNANALYZER refused both by name; stated here so a report does.
-            if any(strcmp(m, {'refined','dae'}))
+            if any(strcmp(m, {'mnrefined','dae'}))
                 featSupported.setFalse({'Cache','CacheClassSwitcher', ...
                     'ReplacementStrategy_RR','ReplacementStrategy_FIFO','ReplacementStrategy_SFIFO'});
             end
@@ -243,7 +243,7 @@ classdef SolverFLD < NetworkSolver
                     'ReplacementStrategy_RR','ReplacementStrategy_FIFO', ...
                     'ReplacementStrategy_SFIFO'});
             end
-            if strcmp(m, 'refined')
+            if strcmp(m, 'mnrefined')
                 % CLOSED MODELS ONLY, which RUNANALYZER has always enforced by
                 % name and the featset never stated: FLUID_REFINE_MEANFIELD
                 % solves its 1/N correction on orth(D) over the FULL state, so
@@ -255,6 +255,21 @@ classdef SolverFLD < NetworkSolver
                 % a failure inside the MMT fixed point rather than as a refusal.
                 featSupported.setFalse({'OpenClass', ...
                     'Source','Sink','RandomSource','JobSink'});
+            end
+            if strcmp(m, 'ddpp')
+                % The refined mean field of the matrix drift (SOLVER_FLUID_DDPP)
+                % is defined for a CLOSED density-dependent family, N the total
+                % population, with INF, PS and FCFS stations and renewal PH
+                % service. FLUID_DDPP_ADMITS states the rest of the class (FCFS
+                % only exponential at one rate, steady state only).
+                featSupported.setFalse({'OpenClass', ...
+                    'Source','Sink','RandomSource','JobSink', ...
+                    'Cache','CacheClassSwitcher', ...
+                    'ReplacementStrategy_RR','ReplacementStrategy_FIFO','ReplacementStrategy_SFIFO', ...
+                    'Fork','Join','Forker','Joiner','JoinPartial', ...
+                    'SchedStrategy_DPS','SchedStrategy_SIRO', ...
+                    'SchedStrategy_LCFS','SchedStrategy_LCFSPR', ...
+                    'MAP','MMPP2','NHPP','MAPt','PHt','Replayer'});
             end
             if strcmp(m, 'diffusion')
                 % SOLVER_FLUID_DIFFUSION integrates a stochastic differential
@@ -297,7 +312,7 @@ classdef SolverFLD < NetworkSolver
             % matrix, pnorm, softmin, statedep, tbi, diffusion, mfq and rmf
             % paths build their drift independently and would silently ignore
             % alpha, so they must keep rejecting it.
-            if ~any(strcmp(m, {'closing','minnormal','refined','dae'}))
+            if ~any(strcmp(m, {'closing','minnormal','mnrefined','dae'}))
                 featSupported.setFalse({'LoadDependence'});
             end
             % Scheduling disciplines with no branch in the drift. A station
@@ -320,7 +335,7 @@ classdef SolverFLD < NetworkSolver
             % drift for every queueing station, which is the right aggregate
             % for any work-conserving discipline, and SOLVER_FLUID_DIFFUSION
             % lists SIRO explicitly.
-            if any(strcmp(m, {'closing','statedep','softmin','tbi','minnormal','refined','dae'}))
+            if any(strcmp(m, {'closing','statedep','softmin','tbi','minnormal','mnrefined','dae'}))
                 featSupported.setFalse({'SchedStrategy_SIRO', ...
                     'SchedStrategy_LCFS','SchedStrategy_LCFSPR'});
             end
@@ -366,7 +381,7 @@ classdef SolverFLD < NetworkSolver
             % class is always backlogged and the share collapses to the constant
             % w_k/sum_j w_j, the heavy-traffic limit, regardless of load. Only
             % `minnormal` supplies the P(X_k >= 1) that the closure needs.
-            % `refined` is excluded too: it reads its rates at the MEAN-FIELD
+            % `mnrefined` is excluded too: it reads its rates at the MEAN-FIELD
             % variance, which is exactly the degenerate case. matrix/pnorm build
             % a PS drift, and GPS is not PS -- equal-weight GPS gives each
             % backlogged CLASS an equal share, PS each JOB.
@@ -417,7 +432,7 @@ classdef SolverFLD < NetworkSolver
             % a CALLER sees them before running: the single-queue shape of
             % 'mfq', the single-station shape and horizon of the fluid limits,
             % a Cache node for 'rmf', the moment-closure applicability of
-            % 'minnormal', 'refined' and 'dae', the server count of
+            % 'minnormal', 'mnrefined' and 'dae', the server count of
             % 'diffusion', the fork-join route, and the binding buffer nothing
             % in the FLD tree but 'dae' reads. Every one of them is a
             % predicate FLUID_METHOD_REFUSAL delegates to and RUNANALYZER stops
@@ -461,6 +476,26 @@ classdef SolverFLD < NetworkSolver
             [bool, reason] = fluid_method_refusal(self.gateStruct(opts), m, opts, self.model);
         end
 
+        function errId = unsupportedRefusalId(self, method, reason)
+            % ERRID = UNSUPPORTEDREFUSALID(METHOD, REASON)
+            % A 'ddpp' refusal keeps the id FLUID_DDPP_ADMITS names (e.g.
+            % SchedStrategy_FCFS for class-dependent FCFS rates, a rule no
+            % lang feature expresses), as the JAR, Python and C++ ports do;
+            % any other refusal is the base rule.
+            if nargin < 3
+                reason = '';
+            end
+            if isa(self.model, 'Network') && strcmp(SolverFLD.canonicalMethod(method), 'ddpp')
+                opts = self.getOptions();
+                [okDdpp, ~, idDdpp] = fluid_ddpp_admits(self.gateStruct(opts), opts);
+                if ~okDdpp && ~isempty(idDdpp)
+                    errId = idDdpp;
+                    return
+                end
+            end
+            errId = unsupportedRefusalId@NetworkSolver(self, method, reason);
+        end
+
         function method = resolveMethod(self, options)
             % METHOD = RESOLVEMETHOD(OPTIONS)
             % The concrete method OPTIONS.METHOD runs as on this model, so
@@ -478,8 +513,9 @@ classdef SolverFLD < NetworkSolver
             %               pair is gated and labelled as the method that
             %               answers rather than refused, or offered as 'mfq'
             %   'rmf'/'refined'  aliases selected by model shape: the cache
-            %               decomposition for Cache models, otherwise the
-            %               generic refined mean-field correction
+            %               decomposition for Cache models, otherwise 'ddpp',
+            %               the refined mean field of the matrix drift (the
+            %               min-normal hybrid it used to name is 'mnrefined')
             method = options.method;
             if ~isa(self.model, 'Network')
                 return
@@ -498,7 +534,7 @@ classdef SolverFLD < NetworkSolver
                     if any(self.model.getStruct().nodetype == NodeType.Cache)
                         method = 'rmf';
                     else
-                        method = 'refined';
+                        method = 'ddpp';
                     end
             end
         end
@@ -568,7 +604,7 @@ classdef SolverFLD < NetworkSolver
                 'APH', 'Det','MAP','MMPP2','NHPP','MAPt','PHt',...
                 ... % Non-Markovian renewal distributions: converted to acyclic PH
                 ... % by sn_nonmarkov_toph in runAnalyzer, so the fluid ODE solves them.
-                'Gamma','Lognormal','Pareto','Uniform','Weibull',...
+                'Gamma','Lognormal','Pareto','Uniform','Weibull','LogLogistic','MassAtOrigin',...
                 'StatelessClassSwitcher','InfiniteServer','SharedServer','Buffer','Dispatcher',...
                 'Server','ServiceTunnel',...
                 'LoadDependence',... % closing family only, see getMethodFeatureSet

@@ -48,10 +48,6 @@ D = {D0, D1};
 betaCell = {beta};
 SCell = {S};
 
-% Call BUTools solver
-[ncMoms, ncDistr, stMoms] = MMAPPH1FCFS(D, betaCell, SCell, ...
-    'ncMoms', numQLMoms, 'ncDistr', numQLProbs, 'stMoms', numSTMoms);
-
 % Compute rates
 negTinv = inv(-T);
 meanInterarrival = alpha * negTinv * ones(size(T, 1), 1);
@@ -61,6 +57,23 @@ negSinv = inv(-S);
 meanService = beta * negSinv * ones(size(S, 1), 1);
 mu = 1.0 / meanService;
 rho = lambda / mu;
+
+if rho >= 1 % saturated: no steady state, the mean queue length and times are unbounded
+    result = struct();
+    result.meanQueueLength = Inf;
+    result.meanWaitingTime = Inf;
+    result.meanSojournTime = Inf;
+    result.utilization = rho;
+    result.queueLengthDist = [];
+    result.queueLengthMoments = [];
+    result.sojournTimeMoments = [];
+    result.analyzer = 'native:unstable';
+    return
+end
+
+% Call BUTools solver
+[ncMoms, ncDistr, stMoms] = MMAPPH1FCFS(D, betaCell, SCell, ...
+    'ncMoms', numQLMoms, 'ncDistr', numQLProbs, 'stMoms', numSTMoms);
 
 % Extract results
 if ~isempty(ncMoms)

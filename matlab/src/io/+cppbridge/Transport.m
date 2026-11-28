@@ -74,7 +74,10 @@ classdef Transport
             % MATLAB's own libstdc++ shadows the host one on LD_LIBRARY_PATH,
             % so a binary built against this toolchain fails to load; see
             % line_native_env.
-            cmd = [line_native_env() sprintf('"%s"', binary)];
+            % options.timeout: line-cli stops itself on --timeout (solveViaCpp);
+            % the kill bound only reaps a process that overran it by the grace.
+            killPrefix = lineTimeoutKillPrefix();
+            cmd = [killPrefix line_native_env() sprintf('"%s"', binary)];
             for k = 1:numel(args)
                 cmd = [cmd ' ' CPPLINE.shellQuote(args{k})]; %#ok<AGROW>
             end
@@ -84,6 +87,10 @@ classdef Transport
             errText = '';
             if exist(errFile, 'file') == 2
                 errText = strtrim(fileread(errFile));
+            end
+            if lineTimeoutKilled(status, killPrefix)
+                line_error('LINE:numerical:Timeout', 'CPPLINE', sprintf(['line-cli was killed on the ' ...
+                    'wall-clock time budget (options.timeout) and wrote no result.\nstderr:\n%s'], errText));
             end
             if status ~= 0
                 % A STALE BINARY IS THE FIRST THING TO RULE OUT: -o json on the
@@ -312,7 +319,25 @@ classdef Transport
             for k = 1:numel(flags)
                 args{end+1} = char(flags{k}); %#ok<AGROW>
             end
+            % THE BUDGET TRAVELS AS WHAT IS LEFT of the armed one (lineTimeoutArm),
+            % so line-cli neither restarts the clock nor outlives the caller's
+            % deadline; an unarmed getter sends its own finite options.timeout.
+            % line-cli takes --timeout for every solver.
+            budget = lineTimeoutRemaining();
+            if ~isfinite(budget) && isstruct(options) && isfield(options, 'timeout') ...
+                    && ~isempty(options.timeout) && isfinite(options.timeout)
+                budget = options.timeout;
+            end
+            if isfinite(budget)
+                args = [args, {'--timeout', CPPLINE.num2arg(max(budget, 1e-3))}];
+            end
             results = CPPLINE.runLineCli(binary, args);
+            % A run that stopped on that budget returns its interim answer and
+            % says so with a top-level "timedOut": the caller's frame is tripped
+            % so flagTimeout marks result.Avg.timedOut, as for any native solver.
+            if isstruct(results) && isfield(results, 'timedOut') && isequal(results.timedOut, true)
+                lineTimeoutTrip();
+            end
         end
 
         function rmdirQuiet(d)

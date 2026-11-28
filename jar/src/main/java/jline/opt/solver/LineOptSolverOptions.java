@@ -1,5 +1,7 @@
 package jline.opt.solver;
 
+import jline.solvers.SolverOptions;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -49,6 +51,14 @@ public class LineOptSolverOptions {
      * empty) freezes nothing.
      */
     public List<String> frozenLayers = null;
+    /**
+     * SolverLN options for every LayeredNetwork evaluation (for example
+     * {@code config.put("warmstart", "mol")}); null solves with SolverLN's
+     * defaults (quiet). A warm start lets SolverLN stop at its own tolerance
+     * instead of iterating to its iter_min floor (ceil(iter_max/4) passes),
+     * which is most of a cold solve's cost.
+     */
+    public SolverOptions lqnSolverOptions = null;
 
     public LineOptSolverOptions setStrategy(String v) {
         this.strategy = v;
@@ -148,6 +158,12 @@ public class LineOptSolverOptions {
     public LineOptSolverOptions setFrozenLayers(List<String> layers) {
         this.frozenLayers = (layers != null && !layers.isEmpty())
                 ? new ArrayList<String>(layers) : null;
+        return this;
+    }
+
+    /** Set the SolverLN options for LayeredNetwork evaluations (null: SolverLN defaults). */
+    public LineOptSolverOptions setLqnSolverOptions(SolverOptions options) {
+        this.lqnSolverOptions = options;
         return this;
     }
 }

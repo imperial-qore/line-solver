@@ -246,6 +246,104 @@ public final class SysUtils {
         return Files.isRegularFile(cached) ? cached.toString() : null;
     }
 
+    /** Per-path cache of {@link #jmtVersion(String)}, keyed by path, size and mtime. */
+    private static final java.util.Map<String, String> JMT_VERSION_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<String, String>();
+
+    /**
+     * The JMT release a {@code JMT.jar} declares, or the empty string when it
+     * declares none.
+     *
+     * <p>Read from the {@code jmt.version} line of
+     * {@code jmt/common/globalsettings.conf} inside the jar, which every JMT
+     * build carries (LINE's patched jar reports {@code 1.3.1-BETA2}, the stock
+     * 1.5.0 release {@code 1.5.0}). The jar's {@code version.properties} is
+     * pdfbox's and its maven {@code pom.properties} says {@code latest}, so
+     * neither can be used. Cached per path, size and modification time.</p>
+     *
+     * @param jarPath path of the JMT.jar to inspect
+     * @return the declared version string, or "" when unreadable
+     */
+    public static String jmtVersion(String jarPath) {
+        if (jarPath == null) {
+            return "";
+        }
+        File f = new File(jarPath);
+        if (!f.isFile()) {
+            return "";
+        }
+        String key = f.getAbsolutePath() + "|" + f.length() + "|" + f.lastModified();
+        String cached = JMT_VERSION_CACHE.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        String version = "";
+        java.util.zip.ZipFile zf = null;
+        try {
+            zf = new java.util.zip.ZipFile(f);
+            java.util.zip.ZipEntry e = zf.getEntry("jmt/common/globalsettings.conf");
+            if (e != null) {
+                BufferedReader br = new BufferedReader(new InputStreamReader(zf.getInputStream(e), "UTF-8"));
+                String line;
+                while ((line = br.readLine()) != null) {
+                    String t = line.trim();
+                    if (t.startsWith("jmt.version=")) {
+                        version = t.substring("jmt.version=".length()).trim();
+                        break;
+                    }
+                }
+                br.close();
+            }
+        } catch (IOException ex) {
+            version = "";
+        } finally {
+            if (zf != null) {
+                try {
+                    zf.close();
+                } catch (IOException ignored) {
+                    // nothing to release
+                }
+            }
+        }
+        JMT_VERSION_CACHE.put(key, version);
+        return version;
+    }
+
+    /**
+     * True when {@code version} is JMT 1.5.0 or later.
+     *
+     * <p>The numeric prefix is compared component by component, so
+     * {@code 1.3.1-BETA2} is 1.3.1 and {@code 1.10.0} is later than 1.5.0. An
+     * empty or unparseable version is treated as a release before 1.5.0, which
+     * keeps the legacy code path for LINE's own patched JMT.</p>
+     */
+    public static boolean jmtIsAtLeast150(String version) {
+        return jmtVersionCompare(version, new int[]{1, 5, 0}) >= 0;
+    }
+
+    /**
+     * Compares the numeric prefix of a JMT version with {@code ref}; an
+     * unparseable version compares as lower than any reference.
+     */
+    static int jmtVersionCompare(String version, int[] ref) {
+        if (version == null) {
+            return -1;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("^\\s*(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?").matcher(version);
+        if (!m.find()) {
+            return -1;
+        }
+        for (int i = 0; i < ref.length; i++) {
+            String g = (i + 1 <= m.groupCount()) ? m.group(i + 1) : null;
+            int v = (g == null) ? 0 : Integer.parseInt(g);
+            if (v != ref[i]) {
+                return v < ref[i] ? -1 : 1;
+            }
+        }
+        return 0;
+    }
+
     /** The working directory as an absolute path, falling back when unset. */
     private static Path workingDir() {
         String currentDir = System.getProperty("user.dir");

@@ -75,16 +75,26 @@ switch options.method
         request.options.pragmas.stop_on_message_loss = false;
 end
 
-% Set HTTP options
+% Set HTTP options. The remaining armed budget plus a grace bounds the request;
+% without a budget there is no deadline (the former fixed 300 s cut off long
+% lqsim runs with a misleading external error).
+httpTimeout = Inf;
+if isfinite(lineTimeoutRemaining())
+    httpTimeout = lineTimeoutRemaining() + 30;
+end
 webOpts = weboptions(...
     'MediaType', 'application/json', ...
-    'Timeout', 300, ...
+    'Timeout', httpTimeout, ...
     'ContentType', 'json');
 
 % Make HTTP request
 try
     response = webwrite(url, request, webOpts);
 catch ME
+    if lineTimeoutExceeded()
+        line_error('LINE:numerical:Timeout', mfilename, ['Remote LQNS did not answer within the ' ...
+            'wall-clock time budget (options.timeout): %s'], ME.message);
+    end
     line_error('LINE:external:LQNS', mfilename, 'Remote LQNS execution failed: %s', ME.message);
     result = struct('status', 'error', 'error', ME.message);
     return;

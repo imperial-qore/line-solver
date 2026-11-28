@@ -505,7 +505,11 @@ def qbd_raprap1(
     else:
         UN = 1.0 - np.sum(pqueue[0, :])
 
-    QN = float(np.arange(pqueue.shape[0]) @ np.sum(pqueue, axis=1))
+    # QN is the exact matrix-geometric mean pi0 R (I-R)^-2 e from qbd_rap, not
+    # a sum over the truncated pqueue: near Sp(R) = 1 the first 100 levels can
+    # hold well under 99% of the mass, and the dropped tail biased QN low
+    # (11.58 against an exact 16.16 on a correlated RAP/RAP/1).
+    QN = float(core.QN)
     XN = lambda_a
 
     # Return B, L, F using original naming convention
@@ -901,8 +905,9 @@ def _coxian_phase_subgen(rate: float, scv: float) -> np.ndarray:
     and an arrival to an off server must enter the setup at phase 1.
 
     THIS IS A HAND COPY OF THE REFERENCE AND MUST TRACK IT. MATLAB and the JAR
-    call the real fitter; native python has no ``Coxian.fit_mean_and_scv`` to
-    call, so these branches are transcribed from
+    call the real fitter. Native python now has ``Coxian.fit_mean_and_scv``
+    too (``line_solver.distributions.markovian``), but this function predates
+    it and does not call it: these branches are transcribed from
     ``matlab/src/lang/processes/Coxian.m`` and are only correct while that
     function is unchanged. Anything that edits the MATLAB fitter has to edit
     this too, and a divergence here is silent: it changes the phase, not the

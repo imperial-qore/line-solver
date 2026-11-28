@@ -16,8 +16,12 @@ function RD = getCdfRespTLN(self)
 % entry the run observed nothing at is left EMPTY rather than filled with a
 % guess.
 %
-% LayeredNetwork LDES runs on the Java ensemble backend (self.obj), not through
-% the JSON CLI, so the samples are read straight off that object.
+% The run is JSON-mediated like every LDES run (2026-11-14): runAnalyzer asks
+% the engine for --respt-samples, which the native C++ engine does not carry,
+% so solveCli hands it to ldes.jar, and the samples come back in the layered
+% ldes-result under entryRespTimeSamples. The ecdf is built here exactly as the
+% JAR's computeEmpiricalCDF builds it: sorted samples, F = k/n, ties collapsed
+% onto the largest F at each distinct time.
 %
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
@@ -34,19 +38,29 @@ if GlobalConstants.DummyMode
 end
 
 T0 = tic;
-if isempty(self.obj)
-    self.setLang();
+% The samples ride on the LN result, so the run has to have happened, and with
+% the samples asked for: a run made by getAvg did not retain them.
+if isempty(self.result) || ~isfield(self.result, 'LN') || isempty(self.result.LN) ...
+        || isempty(self.result.LN.entryRespTimeSamples)
+    options = self.getOptions;
+    options.respt_samples = true;
+    runAnalyzer(self, options);
 end
-% The samples ride on the LN result, so the run has to have happened.
-self.obj.getAvg();
-jcdf = self.obj.getCdfRespTLN();
+samples = self.result.LN.entryRespTimeSamples;
+if isempty(samples)
+    line_error('LINE:unsupported:Analysis', mfilename, ['The LDES run returned no entry response time samples, ' ...
+        'so an empirical CDF cannot be built. Increase options.samples, or shorten the warmup.']);
+end
 
-for e = 1:lsn.nentries
-    cell_e = jcdf.get(e-1); % java.util.List is 0-based
-    if isempty(cell_e)
+for e = 1:min(lsn.nentries, numel(samples))
+    x = sort(samples{e}(:));
+    n = numel(x);
+    if n == 0
         continue
     end
-    RD{e} = JLINE.from_jline_matrix(cell_e);
+    F = (1:n)' / n;
+    last = [x(1:end-1) ~= x(2:end); true]; % the last of each run of ties
+    RD{e} = [F(last), x(last)];
 end
 
 runtime = toc(T0);

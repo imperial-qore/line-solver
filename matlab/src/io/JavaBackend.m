@@ -57,7 +57,7 @@ classdef JavaBackend < LineBackend
             R = jmodel.getNumberOfClasses;
             ctor = JavaBackend.jlineConstructor(solver.name);
             try
-                jsolver = JLINE.(ctor)(jmodel, options);
+                jsolver = JLINE.(ctor)(jmodel, LineBackend.budgetOptions(options));
             catch ME
                 line_error_rethrow_foreign(ME); % a jline.io.LineException keeps its vocabulary id
             end
@@ -91,6 +91,7 @@ classdef JavaBackend < LineBackend
                 reshape(WN',R,M)', CN, XN, runtime, ...
                 LineBackend.resolvedMethod(options.method, char(jsolver.result.method)), NaN);
             res.bannerPrinted = true; % the JAR solver prints its own banner
+            res.timedOut = logical(jsolver.result.timedOut);
             res.lG = opt.LogNormConst;
             if opt.ConfInt
                 res.CI = JavaBackend.readConfInt(jsolver.result, M, R);
@@ -137,6 +138,8 @@ classdef JavaBackend < LineBackend
             if isMVA && solver.options.config.fj_warmstart && ~isempty(solver.fjForkLambda)
                 solver.obj.setForkWarmStart(JLINE.from_line_matrix(solver.fjForkLambda));
             end
+            budget = LineBackend.budgetOptions(struct('timeout', solver.options.timeout));
+            solver.obj.getOptions.timeout = budget.timeout;
             try
                 jres = solver.obj.getAvg();
             catch ME
@@ -150,6 +153,7 @@ classdef JavaBackend < LineBackend
                 JLINE.from_jline_matrix(jres.TN), JLINE.from_jline_matrix(jres.AN), ...
                 JLINE.from_jline_matrix(jres.WN), [], [], jres.runtime, jres.method, 1);
             res.bannerPrinted = true; % the JAR solver prints its own banner, as in getAvg
+            res.timedOut = logical(jres.timedOut);
             if JavaBackend.copyCacheResults(solver.model, solver.model.obj, 'hitclass+extras')
                 solver.model.refreshStruct(true);
             end
@@ -420,6 +424,12 @@ classdef JavaBackend < LineBackend
             % Copy cache results from the JAR nodes; true when any were copied.
             copied = false;
             if strcmp(mode, 'none')
+                return
+            end
+            % A JNetwork has no MATLAB node list: its nodes ARE the JAR nodes
+            % that already hold these results, so there is nothing to copy back.
+            % Reading model.nodes on it threw for every lang='java' solve.
+            if isa(model, 'JNetwork')
                 return
             end
             for ind = 1:numel(model.nodes)

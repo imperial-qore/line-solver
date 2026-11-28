@@ -332,6 +332,70 @@ public class NHPP extends ContinuousDistribution implements Serializable {
         }
     }
 
+    /**
+     * Fits a non-cyclic NHPP to ONE sample path by the Leemis (1991)
+     * piecewise-linear integrated rate estimator.
+     *
+     * @param times distinct arrival EPOCHS (not inter-arrival times) in (0,T]
+     * @param T     the observation horizon
+     * @return the fitted NHPP on [0,T]
+     */
+    public static NHPP fit(double[] times, double T) {
+        return fit(times, T, "leemis", 100, false);
+    }
+
+    /**
+     * Fits an NHPP to ONE sample path of arrival epochs observed on [0,T].
+     *
+     * <p>{@code "leemis"} returns the piecewise-linear integrated rate
+     * estimator of Leemis (1991) exactly: its rate is constant on every gap
+     * between consecutive arrivals, so the schedule has the knots
+     * [0, times, T] as breakpoints and N/((N+1) gap) as rates.
+     * {@code "powerlaw"} fits Lambda(t) = (a t)^b by maximum likelihood and
+     * returns the schedule on {@code numSegments} equal segments whose rates
+     * match the fitted Lambda exactly at every breakpoint.
+     *
+     * <p>Only the RATE is identified by one path: Nelson and Leemis (2020)
+     * show that whether the process is Poisson at all cannot be tested from it.
+     * To see how much a conclusion leans on the Poisson assumption, rerun with
+     * an {@link NNPP} of the same rate and a dispersion ratio swept around 1.
+     *
+     * @param times       distinct arrival epochs in (0,T]
+     * @param T           the observation horizon
+     * @param method      "leemis" or "powerlaw"
+     * @param numSegments segments of the power-law schedule
+     * @param cyclic      whether the fitted schedule repeats
+     * @return the fitted NHPP, usable as a Source arrival process
+     */
+    public static NHPP fit(double[] times, double T, String method, int numSegments, boolean cyclic) {
+        String m = method == null ? "leemis" : method.toLowerCase();
+        if ("leemis".equals(m)) {
+            jline.api.infer.InferNhppFit.LeemisResult est =
+                    jline.api.infer.InferNhppFit.infer_nhpp_leemis(times, T);
+            return new NHPP(est.knots, est.rates, cyclic);
+        }
+        if ("powerlaw".equals(m)) {
+            if (numSegments < 1) {
+                throw new IllegalArgumentException("NHPP.fit: numSegments must be a positive integer");
+            }
+            jline.api.infer.InferNhppFit.PowerLawResult est =
+                    jline.api.infer.InferNhppFit.infer_nhpp_powerlaw(times, T);
+            double[] bp = new double[numSegments + 1];
+            double[] rt = new double[numSegments];
+            for (int k = 0; k <= numSegments; k++) {
+                bp[k] = k * (T / numSegments);
+            }
+            bp[numSegments] = T;
+            for (int k = 0; k < numSegments; k++) {
+                double lo = Math.pow(est.scale * bp[k], est.shape);
+                double hi = Math.pow(est.scale * bp[k + 1], est.shape);
+                rt[k] = (hi - lo) / (bp[k + 1] - bp[k]);
+            }
+            return new NHPP(bp, rt, cyclic);
+        }
+        throw new IllegalArgumentException("NHPP.fit: method must be 'leemis' or 'powerlaw'");
+    }
+
     @Override
     public String toString() {
         return String.format("jline.NHPP(%d segments, %s, avgRate=%f)",

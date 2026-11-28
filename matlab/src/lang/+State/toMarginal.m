@@ -190,7 +190,7 @@ switch sn.sched(ist)
         for r=1:R
             nir(:,r) = sir(:,r) + sum(space_buf==r,2); % class-r jobs in station
         end
-    case {SchedStrategy.FCFSPI, SchedStrategy.FCFSPIPRIO, SchedStrategy.FCFSPR, SchedStrategy.FCFSPRPRIO, SchedStrategy.LCFSPI, SchedStrategy.LCFSPIPRIO, SchedStrategy.LCFSPR, SchedStrategy.LCFSPRPRIO}
+    case {SchedStrategy.FCFSPI, SchedStrategy.FCFSPIPRIO, SchedStrategy.FCFSPR, SchedStrategy.FCFSPRPRIO, SchedStrategy.LCFSPI, SchedStrategy.LCFSPIPRIO, SchedStrategy.LCFSPR, SchedStrategy.LCFSPRPRIO, SchedStrategy.RR}
         % buffer holds (class,phase) pairs: slice the class columns per row.
         % length()+linear indexing would flatten a multi-row state matrix.
         if size(space_buf,2)>1

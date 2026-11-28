@@ -23,7 +23,9 @@ public final class Qsys_mxm1 {
         double rho = lambda / mu;
 
         if (rho >= 1.0) {
-            return new Ret.qsys(Double.POSITIVE_INFINITY, rho);
+            // As MATLAB qsys_mxm1: an unstable queue is refused, not reported as Inf.
+            throw new jline.io.LineNumericalException(jline.io.ErrorId.numerical("Instability"),
+                    String.format("System is unstable: rho = %.6f >= 1", rho));
         }
 
         // Mean waiting time in queue for MX/M/1

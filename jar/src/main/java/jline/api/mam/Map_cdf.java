@@ -28,6 +28,26 @@ public final class Map_cdf {
      * @return a matrix containing the CDF values corresponding to the provided points
      */
     public static Matrix map_cdf(Matrix D0, Matrix D1, Matrix points) {
+        return map_cdf(D0, D1, points, DEFAULT_TOL);
+    }
+
+    /** Poisson tail-mass tolerance of the uniformization route when none is given. */
+    public static final double DEFAULT_TOL = 1e-12;
+
+    /**
+     * CDF of the MAP inter-arrival times with an explicit tolerance for the
+     * uniformization (Fox-Glynn) route: the Poisson mixture is truncated where
+     * its remaining tail mass falls below {@code tol}, which bounds the absolute
+     * error of each CDF value by about {@code tol}. The direct matrix-exponential
+     * route taken for a D0 that is not a sub-generator ignores it.
+     *
+     * @param D0     the hidden transition matrix of the MAP
+     * @param D1     the visible transition matrix of the MAP
+     * @param points a matrix containing the points at which to compute the CDF
+     * @param tol    Poisson tail-mass truncation tolerance (&gt; 0)
+     * @return a matrix containing the CDF values corresponding to the provided points
+     */
+    public static Matrix map_cdf(Matrix D0, Matrix D1, Matrix points, double tol) {
         Matrix CDFVals = new Matrix(1, points.length());
         Matrix pie = Map_pie.map_pie(D0, D1);
         Matrix e1 = Matrix.ones(D0.getNumRows(), 1);
@@ -52,7 +72,7 @@ public final class Map_cdf {
         double nanVal = 0.0;
         for (int t = 0; t < points.length(); t++) {
             Matrix output = isSubGenerator
-                    ? Ctmc_foxglynn.ctmc_foxglynn(pie, D0, points.get(t)).mult(e1)
+                    ? Ctmc_foxglynn.ctmc_foxglynn(pie, D0, points.get(t), tol, -1).mult(e1)
                     : pie.mult(D0.scale(points.get(t)).expm()).mult(e1);
             double val = 1 - output.value();
             if (Double.isNaN(val)) {
@@ -71,5 +91,13 @@ public final class Map_cdf {
      */
     public static Matrix map_cdf(MatrixCell MAP, Matrix points) {
         return map_cdf(MAP.get(0), MAP.get(1), points);
+    }
+
+    /**
+     * CDF of MAP inter-arrival times when MAP is a MatrixCell, with an explicit
+     * uniformization tolerance (see {@link #map_cdf(Matrix, Matrix, Matrix, double)}).
+     */
+    public static Matrix map_cdf(MatrixCell MAP, Matrix points, double tol) {
+        return map_cdf(MAP.get(0), MAP.get(1), points, tol);
     }
 }

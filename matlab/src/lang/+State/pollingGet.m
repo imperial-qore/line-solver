@@ -23,9 +23,9 @@ function [pos, swk, ctr] = pollingGet(pinfo, space_var, srvclass)
 if pinfo.ipos > 0
     pos = space_var(1, pinfo.ipos);
 elseif srvclass > 0
-    pos = srvclass;
+    pos = pinfo.posOf(srvclass);
 else
-    pos = 1;
+    pos = pinfo.canonPos;
 end
 if pinfo.iswk > 0
     swk = space_var(1, pinfo.iswk);

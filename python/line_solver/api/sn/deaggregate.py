@@ -194,8 +194,13 @@ def sn_deaggregate_chain_results(
                         R[i, k] = 0.0
                         Q[i, k] = 0.0
 
-                # Little's law: C = N / X
-                C[0, k] = N[k] / X[0, k]
+                # Little's law: C = N / X; an open class has no population, so
+                # its system time is the class-k jobs in the network over X
+                # (N/X gave Inf, which the cleanup below zeroed)
+                if np.isinf(N[k]):
+                    C[0, k] = np.sum(Q[:, k]) / X[0, k]
+                else:
+                    C[0, k] = N[k] / X[0, k]
 
     # Final cleanup: take absolute values and remove non-finite values
     Q = np.abs(Q)

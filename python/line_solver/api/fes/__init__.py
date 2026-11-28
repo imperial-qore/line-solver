@@ -57,23 +57,46 @@ def fes_aggregate(model, station_subset):
 
 
 def fes_aggregate_with_options(model, station_subset, solver='mva',
-                                cutoffs=None, verbose=False):
+                                cutoffs=None, verbose=False,
+                                solver_options=None, throughput_table=None):
     """
     Aggregate a station subset into a Flow-Equivalent Server with custom options.
+
+    The aggregation is exact when the isolated subnetwork is product-form. When
+    it is not (priority, or FCFS with non-exponential service, for instance)
+    the FES rates must come from a solver that does not assume product form
+    (``solver``) or from measurements (``throughput_table``), and the
+    decomposition is then an approximation (Lazowska et al. 1984, 8.5).
 
     Args:
         model: LINE Network model (Python native).
         station_subset: List of Station objects to aggregate.
-        solver (str): Solver for throughput computation. Default: 'mva'.
+        solver (str): Solver for the isolated subnetwork: 'mva' (default,
+            product-form recursion on the demands), or 'ctmc', 'ssa', 'jmt',
+            'ldes', which rebuild the subset as a closed Network with the
+            original scheduling, servers, service distributions and priorities
+            and solve it at every population state.
         cutoffs (numpy.ndarray or None): Per-class population cutoffs (1 x K).
             If None, uses the total population per class.
         verbose (bool): If True, print progress. Default: False.
+        solver_options (dict or None): Options passed to that solver (e.g. seed,
+            samples); ignored by 'mva'. 'verbose' defaults to False, since there
+            is one solve per population state.
+        throughput_table (list or None): Measured FES rates, K vectors of length
+            prod(cutoffs+1) indexed by ljd_linearize: entry [r][idx-1] is the
+            rate at which class-r jobs leave the subnetwork when it holds
+            population ljd_delinearize(idx, cutoffs). Used as given (it is the
+            FES rate, the same quantity deagg_info['throughput_table'] returns),
+            and overrides ``solver``.
 
     Returns:
         dict with keys:
             - fes_model: New Network with the FES station.
             - fes_station: Reference to the FES Queue station.
-            - deagg_info (dict): Deaggregation information.
+            - deagg_info (dict): Deaggregation information, including
+              'solver' (solver name or 'measured') and 'isolated_qtable' /
+              'isolated_utable' (per-state M_sub x K metrics of the isolated
+              subnetwork for the non-'mva' solvers, empty lists otherwise).
     """
     from ...lang.network import Network
     from ...lang.nodes import Queue, Delay
@@ -111,6 +134,13 @@ def fes_aggregate_with_options(model, station_subset, solver='mva',
     else:
         cutoffs = njobs.copy()
     cutoffs = cutoffs.astype(int)
+    solver = str(solver).lower()
+    if throughput_table is None and solver not in _FES_SOLVERS:
+        raise LineInputError(
+            "options.solver '%s' is not supported: use 'mva', 'ctmc', 'ssa', "
+            "'jmt' or 'ldes'." % solver, error_id='LINE:input:Option')
+    solver_options = dict(solver_options) if solver_options else {}
+    solver_options.setdefault('verbose', False)  # one solve per population state
 
     # Build rt index sets (0-based in Python native)
     rt = np.asarray(sn.rt)
@@ -128,6 +158,8 @@ def fes_aggregate_with_options(model, station_subset, solver='mva',
         for k in range(K):
             complement_rt_indices.append(isf * K + k)
 
+    rates_sn = np.asarray(sn.rates, dtype=float)
+
     # Compute stochastic complements
     stoch_comp_subset = dtmc_stochcomp(rt, np.array(subset_rt_indices, dtype=int))
     stoch_comp_complement = dtmc_stochcomp(rt, np.array(complement_rt_indices, dtype=int))
@@ -137,10 +169,49 @@ def fes_aggregate_with_options(model, station_subset, solver='mva',
         model, station_subset, subset_indices, stoch_comp_subset, sn
     )
 
-    # Compute throughputs for all population states
-    throughput_table = _compute_throughputs(
-        isolated_model, cutoffs, sn, solver, verbose
-    )
+    L_iso, mi_iso, visits_iso, isDelay_iso, P_iso = fes_build_isolated(
+        sn, subset_indices, stoch_comp_subset)
+
+    # Throughputs for all population states. Three sources, in order of
+    # precedence: a measured table, a non-product-form solve of the isolated
+    # subnetwork, or the product-form recursion on its demands.
+    Qtab_iso, Utab_iso = [], []
+    if throughput_table is not None:
+        throughput_table = _fes_measured_table(throughput_table, cutoffs, K)
+        fes_source = 'measured'
+    elif solver == 'mva':
+        throughput_table = _compute_throughputs(
+            isolated_model, cutoffs, sn, solver, verbose
+        )
+        fes_source = 'mva'
+    else:
+        throughput_table, Qtab_iso, Utab_iso = _fes_solved_tables(
+            model, subset_indices, P_iso, visits_iso, cutoffs, solver,
+            solver_options, verbose)
+        fes_source = solver
+
+    # NORTON ESCAPE FACTOR (MATLAB aggregateFES). The tables above are the
+    # subnetwork throughput per unit visit to its first station, which counts
+    # internal circulation; the FES rate is the rate at which jobs LEAVE the
+    # subnetwork, i.e. that throughput times escape(r) = sum_j V_jr * pexit_j.
+    # A measured table is already an exit rate, so it is not scaled again.
+    from ...constants import GlobalConstants as _GC
+    escape = np.zeros(K)
+    for r in range(K):
+        for a, j in enumerate(subset_indices):
+            Vjr = L_iso[a, r] * rates_sn[j, r] if np.isfinite(rates_sn[j, r]) else np.nan
+            isf_j = station_to_stateful[j]
+            pexit = 0.0
+            for i in complement_indices:
+                isf_i = station_to_stateful[i]
+                pexit += rt[isf_j * K + r, isf_i * K + r]
+            if np.isfinite(Vjr):
+                escape[r] += Vjr * pexit
+        if escape[r] > _GC.FineTol and fes_source != 'measured':
+            throughput_table[r] = np.asarray(throughput_table[r], dtype=float) * escape[r]
+
+    if verbose:
+        print(f"Norton escape factors per class: {np.array2string(escape, precision=4)}")
 
     # Create the FES model
     model_name = model.name
@@ -203,10 +274,10 @@ def fes_aggregate_with_options(model, station_subset, solver='mva',
         st_table = np.zeros(table_size)
         for idx in range(table_size):
             tput = throughput_table[k][idx]
-            if tput > 1e-10:
+            if tput >= _GC.FineTol:
                 st_table[idx] = tput
             else:
-                st_table[idx] = 1e-10  # Small positive value for zero throughput
+                st_table[idx] = _GC.FineTol  # Small positive value for zero throughput
         scaling_table.append(st_table)
 
     # Install the FES rates as a per-class class-dependence function
@@ -294,59 +365,26 @@ def fes_aggregate_with_options(model, station_subset, solver='mva',
                     if prob > 1e-10:
                         Pk[i_node, fes_node_idx] += prob
 
-        # 3. Routes from FES to complement: absorption matrix approach
-        # Build P_SS (subset→subset) and P_SC (subset→complement) for this class
-        P_SS = np.zeros((M_sub, M_sub))
-        P_SC = np.zeros((M_sub, M_comp))
-
-        for si, i in enumerate(subset_indices):
-            isf_i = station_to_stateful[i]
-            for sj, j in enumerate(subset_indices):
-                isf_j = station_to_stateful[j]
-                rt_idx_i = isf_i * K + k
-                rt_idx_j = isf_j * K + k
-                if rt_idx_i < rt.shape[0] and rt_idx_j < rt.shape[1]:
-                    P_SS[si, sj] = rt[rt_idx_i, rt_idx_j]
-
-            for cj, j in enumerate(complement_indices):
-                isf_j = station_to_stateful[j]
-                rt_idx_i = isf_i * K + k
-                rt_idx_j = isf_j * K + k
-                if rt_idx_i < rt.shape[0] and rt_idx_j < rt.shape[1]:
-                    P_SC[si, cj] = rt[rt_idx_i, rt_idx_j]
-
-        # Absorption matrix: B = (I - P_SS)^{-1} * P_SC
-        # B[i,j] = prob that starting at subset station i, job exits to complement station j
-        I_sub = np.eye(M_sub)
-        try:
-            fundamental = np.linalg.solve(I_sub - P_SS, P_SC)
-        except np.linalg.LinAlgError:
-            fundamental = np.linalg.lstsq(I_sub - P_SS, P_SC, rcond=None)[0]
-
-        # Entry weights: how much traffic enters each subset station from complement
-        entry_weights = np.zeros(M_sub)
-        for si, j in enumerate(subset_indices):
+        # 3. Routes from FES to complement, as MATLAB aggregateFES: the exit
+        # distribution weighted by the subset visit ratios,
+        # P(FES -> j) proportional to sum_i V_ik * rt(i, j). This is the flow
+        # leaving the subnetwork towards j, and with the Norton escape factor on
+        # the FES rate it reproduces the subnetwork's departure process.
+        visit_ratios = visits_iso[:, k]
+        for j in complement_indices:
+            if j not in complement_node_map:
+                continue
+            j_node = complement_node_map[j]
             isf_j = station_to_stateful[j]
-            for i in complement_indices:
+            prob_sum = 0.0
+            for si, i in enumerate(subset_indices):
                 isf_i = station_to_stateful[i]
                 rt_idx_i = isf_i * K + k
                 rt_idx_j = isf_j * K + k
                 if rt_idx_i < rt.shape[0] and rt_idx_j < rt.shape[1]:
-                    entry_weights[si] += rt[rt_idx_i, rt_idx_j]
-
-        total_entry = np.sum(entry_weights)
-        if total_entry > 1e-10:
-            entry_weights /= total_entry
-
-        # FES exit probability = weighted average of absorption probabilities
-        fes_exit = entry_weights @ fundamental  # (M_comp,)
-
-        for cj, j in enumerate(complement_indices):
-            if j not in complement_node_map:
-                continue
-            j_node = complement_node_map[j]
-            if fes_exit[cj] > 1e-10:
-                Pk[fes_node_idx, j_node] = fes_exit[cj]
+                    prob_sum += visit_ratios[si] * rt[rt_idx_i, rt_idx_j]
+            if prob_sum > _GC.FineTol:
+                Pk[fes_node_idx, j_node] = prob_sum
 
         # Normalize rows (should already sum to 1 but ensure numerical stability)
         for n in range(n_nodes):
@@ -366,12 +404,19 @@ def fes_aggregate_with_options(model, station_subset, solver='mva',
         'station_subset': station_subset,
         'subset_indices': subset_indices,
         'complement_indices': complement_indices,
-        'throughput_table': throughput_table,
+        'throughput_table': scaling_table,
         'cutoffs': cutoffs,
         'stoch_comp_subset': stoch_comp_subset,
         'stoch_comp_complement': stoch_comp_complement,
         'isolated_model': isolated_model,
+        'isolated_demands': L_iso,
+        'isolated_servers': mi_iso,
+        'isolated_visits': visits_iso,
+        'isolated_is_delay': isDelay_iso,
         'fes_node_idx': fes_node_idx,
+        'solver': fes_source,
+        'isolated_qtable': Qtab_iso,
+        'isolated_utable': Utab_iso,
     }
 
     return {
@@ -711,6 +756,205 @@ def _compute_table_size(cutoffs):
     return size
 
 
+_FES_SOLVERS = ('mva', 'ctmc', 'ssa', 'jmt', 'ldes')
+
+
+def _fes_measured_table(tab, cutoffs, K):
+    """Validate a user-supplied (measured) FES rate table.
+
+    Lazowska et al. (1984, 8.3) allow the FESC rates to come from measurement,
+    simulation or a special-purpose model as well as from a queueing solve;
+    this is that entry point. A wrong-sized or non-finite table is refused
+    rather than padded, since every beta_r(n) downstream reads it as a service
+    rate. Port of the local function in MATLAB aggregateFES.m.
+    """
+    cutoffs = np.asarray(cutoffs, dtype=int).ravel()
+    table_size = int(np.prod(cutoffs + 1))
+    if not isinstance(tab, (list, tuple)) or len(tab) != K:
+        raise LineInputError(
+            "options.throughputTable must be a cell array with one vector per "
+            "class (%d)." % K, error_id='LINE:input:Option')
+    scaling_table = []
+    for r in range(K):
+        v = np.asarray(tab[r], dtype=float).ravel().copy()
+        if v.size != table_size:
+            raise LineInputError(
+                "options.throughputTable{%d} has %d entries; the cutoffs %s need "
+                "prod(cutoffs+1) = %d, indexed by ljd_linearize."
+                % (r + 1, v.size, np.array2string(cutoffs), table_size),
+                error_id='LINE:input:Option')
+        if np.any(~np.isfinite(v)) or np.any(v < 0):
+            raise LineInputError(
+                "options.throughputTable{%d} must hold finite non-negative "
+                "throughputs." % (r + 1), error_id='LINE:input:Option')
+        # a class with no job in the subnetwork has no throughput there,
+        # whatever the measurement recorded
+        for idx in range(1, table_size + 1):
+            if _ljd_delinearize(idx, cutoffs)[r] == 0:
+                v[idx - 1] = 0.0
+        scaling_table.append(v)
+    return scaling_table
+
+
+def _fes_solved_tables(model, subset_indices, Pk, visits, cutoffs, solver,
+                       solver_options, verbose):
+    """FES rates from a non-product-form solve of the subnetwork.
+
+    The subset is rebuilt as a closed Network with its original stations (so a
+    priority or a non-exponential FCFS station keeps the behaviour that breaks
+    product form) and the stochastic-complement routing, and solved once per
+    population state. The rate is reported per unit visit with the
+    normalisation fes_build_isolated applies to the demands (visits relative to
+    the first subset station), so it is interchangeable with the 'mva' table
+    and the Norton escape factor applies to it unchanged.
+
+    Returns (scaling_table, Qtab, Utab), the last two lists over the 0-based
+    linearized population state of (M_sub x K) arrays.
+    """
+    from ... import SolverCTMC, SolverSSA, SolverJMT, SolverLDES
+
+    cutoffs = np.asarray(cutoffs, dtype=int).ravel()
+    K = len(cutoffs)
+    M_sub = len(subset_indices)
+    table_size = int(np.prod(cutoffs + 1))
+    visits = np.asarray(visits, dtype=float)
+    vnorm = visits.copy()
+    for k in range(K):
+        if visits[0, k] > 0:
+            vnorm[:, k] = visits[:, k] / visits[0, k]
+    scaling_table = [np.zeros(table_size) for _ in range(K)]
+    Qtab = [np.zeros((M_sub, K)) for _ in range(table_size)]
+    Utab = [np.zeros((M_sub, K)) for _ in range(table_size)]
+    solver_cls = {'ctmc': SolverCTMC, 'ssa': SolverSSA,
+                  'jmt': SolverJMT, 'ldes': SolverLDES}[solver]
+    for idx0 in range(table_size):
+        nvec = _ljd_delinearize(idx0 + 1, cutoffs)
+        if nvec.sum() == 0:
+            continue  # an empty subnetwork holds nothing and serves nothing
+        iso = _fes_isolated_network(model, subset_indices, Pk, visits, nvec)
+        avg = solver_cls(iso, **solver_options).getAvg()
+        Q, U, T = (np.array(avg[0], dtype=float), np.array(avg[1], dtype=float),
+                   np.array(avg[3], dtype=float))
+        Q = np.atleast_2d(Q).reshape(M_sub, K)
+        U = np.atleast_2d(U).reshape(M_sub, K)
+        T = np.atleast_2d(T).reshape(M_sub, K)
+        Q[~np.isfinite(Q)] = 0.0
+        U[~np.isfinite(U)] = 0.0
+        T[~np.isfinite(T)] = 0.0
+        Qtab[idx0] = Q
+        Utab[idx0] = U
+        for k in range(K):
+            if nvec[k] > 0 and np.sum(vnorm[:, k]) > 0:
+                scaling_table[k][idx0] = np.sum(T[:, k]) / np.sum(vnorm[:, k])
+        if verbose:
+            print("FES %s solve at population %s: X = %s"
+                  % (solver, nvec, [scaling_table[k][idx0] for k in range(K)]))
+    return scaling_table, Qtab, Utab
+
+
+def _fes_isolated_network(model, subset_indices, Pk, visits, nvec):
+    """The subset as a closed Network holding population nvec.
+
+    Every class is kept (a class with no job here has population zero), so
+    class indices, and with them any class- or joint-dependent rate handle,
+    carry over unchanged. A station feature that is not copied here is refused,
+    not dropped: dropping it would give the FES the rates of a different
+    subnetwork.
+    """
+    from ...lang.network import Network
+    from ...lang.nodes import Queue, Delay
+    from ...lang.classes import ClosedClass
+    from ...distributions.continuous import Disabled
+
+    stations = model.get_stations()
+    classes = model.get_classes()
+    K = len(classes)
+    M_sub = len(subset_indices)
+    iso = Network(f"{model.name}_FESsub")
+    nodes = []
+    for a in range(M_sub):
+        st = stations[int(subset_indices[a])]
+        _fes_check_copyable(st, classes)
+        if isinstance(st, Delay):
+            nodes.append(Delay(iso, st.name))
+        elif isinstance(st, Queue):
+            node = Queue(iso, st.name, st.get_sched_strategy())
+            nservers = st.getNumberOfServers()
+            if not np.isinf(nservers):
+                node.set_number_of_servers(nservers)
+            cap = st.get_capacity()
+            if cap is not None and np.isfinite(cap):
+                node.set_capacity(cap)
+            nodes.append(node)
+        else:
+            raise LineUnsupportedValueError(
+                f"Unsupported station type {type(st).__name__}.",
+                error_id='LINE:unsupported:Node')
+    iso_classes = []
+    for k in range(K):
+        ref = int(np.argmax(visits[:, k]))
+        iso_classes.append(ClosedClass(iso, classes[k].name, int(nvec[k]),
+                                       nodes[ref], classes[k].priority))
+    for a in range(M_sub):
+        st = stations[int(subset_indices[a])]
+        for k in range(K):
+            dist = st.get_service(classes[k])
+            if dist is None or isinstance(dist, Disabled):
+                nodes[a].set_service(iso_classes[k], Disabled())
+            elif isinstance(st, Delay):
+                nodes[a].set_service(iso_classes[k], dist)
+            else:
+                w = st._sched_param.get(classes[k])
+                if w is None or not np.isscalar(w) or not w > 0:
+                    w = 1.0
+                nodes[a].set_service(iso_classes[k], dist, w)
+        lld = st.get_load_dependence()
+        if lld is not None and np.size(lld) > 0:
+            nodes[a].set_limited_load_dependence(lld)
+        lcd = st.get_class_dependence()
+        if lcd is not None:
+            nodes[a].set_class_dependence(lcd, st.get_class_dependence_peak())
+        ljd = st.get_joint_dependence()
+        if ljd is not None:
+            nodes[a].set_joint_dependence(ljd, st.get_joint_dependence_peak())
+    P = iso.init_routing_matrix()
+    for k in range(K):
+        P.set(iso_classes[k], iso_classes[k], np.asarray(Pk[k], dtype=float))
+    iso.link(P)
+    return iso
+
+
+def _fes_check_copyable(st, classes):
+    """Refuse a station whose behaviour the isolated rebuild would not reproduce."""
+    bad = ''
+    if getattr(st.get_sched_strategy(), 'name', None) == 'POLLING':
+        bad = 'polling'
+    elif getattr(st, '_svc_rate_fun', None) is not None:
+        bad = 'a pass-and-swap service rate function'
+    elif st.is_heterogeneous():
+        bad = 'heterogeneous servers'
+    elif st.has_server_parallelism():
+        bad = 'server parallelism'
+    elif st.has_immediate_feedback():
+        bad = 'immediate feedback'
+    elif st.has_breakdown():
+        bad = 'breakdowns'
+    else:
+        for jc in classes:
+            if st.has_patience(jc) or st.has_balking(jc) or st.has_retrial(jc):
+                bad = 'impatience, balking or retrial'
+            elif st.get_setup_time(jc) is not None:
+                bad = 'setup times'
+            if bad:
+                break
+    if bad:
+        raise LineUnsupportedValueError(
+            "Station %s has %s, which the isolated subnetwork rebuilt for "
+            "options.solver does not carry; aggregate it with a measured "
+            "options.throughputTable instead." % (st.name, bad),
+            error_id='LINE:unsupported:Structure')
+
+
 def fes_validate(sn, subsetIndices=None):
     """
     Validate inputs for FES aggregation.
@@ -913,8 +1157,10 @@ def fes_build_isolated(sn, subsetIndices, stochCompS):
             ((M_sub*K) x (M_sub*K)), ordered station-major, class-minor
 
     Returns:
-        Tuple (L, mi, visits, isDelay): demands (M_sub x K), servers (M_sub,)
-        with inf for Delay, visit ratios (M_sub x K), Delay flags (M_sub,).
+        Tuple (L, mi, visits, isDelay, Pk): demands (M_sub x K), servers
+        (M_sub,) with inf for Delay, visit ratios (M_sub x K), Delay flags
+        (M_sub,), and the list over classes of the row-stochastic
+        (M_sub x M_sub) routing matrices of the isolated subnetwork.
     """
     from ...lang.base import NodeType
     from ...constants import GlobalConstants
@@ -947,6 +1193,7 @@ def fes_build_isolated(sn, subsetIndices, stochCompS):
                 mi[i] = 1.0
 
     visits = np.zeros((M_sub, K))
+    Pk = []
 
     for k in range(K):
         P_k = np.zeros((M_sub, M_sub))
@@ -980,6 +1227,7 @@ def fes_build_isolated(sn, subsetIndices, stochCompS):
             pi_k = np.ones(M_sub) / M_sub
 
         visits[:, k] = pi_k
+        Pk.append(P_k)
 
     for i in range(M_sub):
         origIdx = int(subsetIndices[i])
@@ -995,7 +1243,7 @@ def fes_build_isolated(sn, subsetIndices, stochCompS):
         if visits[0, k] > 0:
             L[:, k] = L[:, k] / visits[0, k]
 
-    return L, mi, visits, isDelay
+    return L, mi, visits, isDelay, Pk
 
 
 from .map_fes import (

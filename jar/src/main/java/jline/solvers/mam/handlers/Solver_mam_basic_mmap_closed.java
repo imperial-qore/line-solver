@@ -126,6 +126,9 @@ public final class Solver_mam_basic_mmap_closed {
         double bisect_tol = Math.max(options.iter_tol, 1e-3);
 
         while (maxAbsDiff(QN_chain, QNc) > bisect_tol && it_out < options.iter_max) {
+            if (it_out > 0 && jline.util.LineTimeout.exceeded()) {
+                break; // wall-clock budget: keep the last outer iterate
+            }
             it_out = it_out + 1;
             if (it_out > 1) {
                 boolean bracket_collapsed = true;

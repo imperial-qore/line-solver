@@ -139,6 +139,45 @@ def _dispatch_station_event(sn, ind, inspace, event, job_class, M, R, ist, S,
     down-server rescaling wrap every scheduling branch without any of them
     having to know about the server status."""
     if event == EventType.ARV:
+        # Non-persistent retrial arrivals branch on whether THIS row has every
+        # server busy and add a lost-arrival arc that keeps THIS row, so with
+        # several input rows each one is handled on its own
+        # (afterEventStation.m, ARV).
+        ojp = getattr(sn, 'orbitJoinProb', None)
+        _rows = np.atleast_2d(inspace)
+        if (ojp is not None and _rows.shape[0] > 1
+                and float(np.asarray(ojp)[ist, job_class]) < 1
+                and _is_retrial_station(sn, ist)):
+            def _row(a, j):
+                a2 = np.atleast_2d(a)
+                return a2[j:j + 1, :] if a2.shape[0] == _rows.shape[0] else a
+            parts = [_dispatch_station_event(
+                sn, ind, _rows[j:j + 1, :], event, job_class, M, R, ist, S,
+                K, Ks, hasOnlyExp, mu, phi, pie, proc, ismkvmodclass,
+                lldscaling, lldlimit, cdscaling, capacity, classcap, V, sched,
+                _row(space_buf, j), _row(space_srv, j), _row(space_var, j),
+                is_simulation, no_promote) for j in range(_rows.shape[0])]
+            parts = [pt for pt in parts if np.asarray(pt[0]).size > 0]
+            if not parts:
+                return _empty_result(sn)
+            w = max(np.atleast_2d(pt[0]).shape[1] for pt in parts)
+            def _padw(a):
+                a = np.atleast_2d(np.asarray(a, dtype=float))
+                return np.hstack([np.zeros((a.shape[0], w - a.shape[1])), a]) if a.shape[1] < w else a
+            def _col(a, n):
+                a = np.asarray(a, dtype=float).reshape(-1, 1)
+                return np.full((n, 1), float(a[0, 0])) if a.shape[0] == 1 and n > 1 else a
+            out_s = np.vstack([_padw(pt[0]) for pt in parts])
+            ns = [np.atleast_2d(pt[0]).shape[0] for pt in parts]
+            out_r = np.vstack([_col(pt[1], n) for pt, n in zip(parts, ns)])
+            out_p = np.vstack([_col(pt[2], n) for pt, n in zip(parts, ns)])
+            out_st = np.vstack([_tag_matrix(None, n, R) + np.asarray(pt[3]).reshape(n, R)
+                                if np.asarray(pt[3]).size else _tag_matrix(None, n, R)
+                                for pt, n in zip(parts, ns)])
+            out_pr = np.vstack([_tag_matrix(None, n, R) + np.asarray(pt[4]).reshape(n, R)
+                                if np.asarray(pt[4]).size else _tag_matrix(None, n, R)
+                                for pt, n in zip(parts, ns)])
+            return out_s, out_r, out_p, out_st, out_pr
         return _handle_arv(sn, ind, inspace, job_class, M, R, ist, S, K, Ks,
                            hasOnlyExp, mu, phi, pie, proc, ismkvmodclass,
                            lldscaling, lldlimit, cdscaling, capacity, classcap,
@@ -149,13 +188,22 @@ def _dispatch_station_event(sn, ind, inspace, event, job_class, M, R, ist, S,
             hasOnlyExp, mu, phi, pie, proc, ismkvmodclass,
             lldscaling, lldlimit, cdscaling, capacity, classcap,
             V, sched, space_buf, space_srv, space_var, no_promote)
-        # true-BAS transfer of already-blocked job at rate 1e7 clears successor's blocked marker; complementary become-blocked edge from CTMC/SSA generator.
-        _in = np.atleast_2d(inspace)
-        if (_is_bas_station_marker(sn, ist) and _in.size > 0 and _in.shape[1] > 0
-                and _in[0, -1] == 1 and np.asarray(outspace).size > 0):
-            outspace = np.atleast_2d(outspace).astype(float).copy()
-            outspace[:, -1] = 0
-            outrate = np.full((outspace.shape[0], 1), 1.0e7)
+        # Orbital search (Artalejo, Joshua and Krishnamoorthy 2002): at a
+        # retrial station the freed server takes an orbiting job with
+        # probability orbitSearchProb instead of staying idle.
+        osp = getattr(sn, 'orbitSearchProb', None)
+        if (osp is not None and not no_promote and np.asarray(outspace).size > 0
+                and np.any(np.asarray(osp)[ist, :] > 0) and _is_retrial_station(sn, ist)):
+            outspace, outrate, outprob, outstart, outpreempt = _orbital_search_split(
+                sn, ist, R, K, Ks, pie,
+                np.atleast_2d(space_buf).shape[1] if np.asarray(space_buf).size > 0 else 0,
+                np.atleast_2d(space_srv).shape[1],
+                outspace, outrate, outprob, outstart, outpreempt)
+        # A true-BAS held-job block rides through unchanged: whether this departure
+        # is a held job's transfer (1e7, that code's count decremented) or a fresh
+        # in-service completion depends on its DESTINATION, which only the
+        # synchronising caller knows. ctmc_ssg.bas_dep_variants splits it in the CTMC
+        # generator and ctmc_ssg.bas_dep_arcs in the serial SSA engine (BUG-110).
         return outspace, outrate, outprob, outstart, outpreempt
     elif event == EventType.PHASE:
         return _handle_phase(sn, ind, inspace, job_class, M, R, ist, S, K, Ks,
@@ -255,24 +303,6 @@ def _reply_call_slot(sn, ind, job_class):
     if rb[ind, job_class] <= 0:
         return -1
     return int(_reply_block_info(sn, ind).slot[job_class])
-
-
-def _is_bas_station_marker(sn, ist):
-    """True when station ist declares a blocked marker as the trailing state column.
-
-    This must agree exactly with the predicate that DECLARES the column when the
-    per-node state space is built (ctmc_ssg._is_bas_station: BAS on some class at a
-    finite-capacity station). Gating on a broader "is blocked by some rule" test
-    instead desynchronizes the reader from the declaration: BBS/RSRD stations never
-    get a marker column, so the trailing column is their last server phase slot, and
-    the transfer post-process below would clobber a job in service and fire the DEP at
-    the 1e7 immediate rate. MATLAB and the JAR get this for free by gating directly on
-    sn.nvars(ind,2R+1)==1 / sn.nvars(ind,2R)==1; the native Python sn.nvars is an
-    accumulated per-node width rather than a column-addressed layout, so the shared
-    predicate is what keeps reader and declarer in sync.
-    """
-    from .ctmc_ssg import _is_bas_station
-    return _is_bas_station(sn, ist)
 
 
 # ---------------------------------------------------------------------------
@@ -419,8 +449,9 @@ def _handle_arv(sn, ind, inspace, job_class, M, R, ist, S, K, Ks,
 
         elif sched == SchedStrategy.POLLING:
             # polling controller (not the arrival) picks who is served; only a parked server (empty station, immediate switchovers) visits the arrival at once.
-            from .polling import polling_info, polling_get, polling_set, polling_next
+            from .polling import polling_info, polling_get_full, polling_set_full, polling_advance, polling_require_ph
             pinfo_a = polling_info(sn, ind)
+            polling_require_ph(pinfo_a)
             for i in range(n_rows):
                 srvclass_a = -1
                 for ra in range(R):
@@ -428,15 +459,32 @@ def _handle_arv(sn, ind, inspace, job_class, M, R, ist, S, K, Ks,
                         srvclass_a = ra
                         break
                 var_row = space_var_k[i] if space_var_k.ndim >= 2 else space_var_k
-                _, swk_a, _ = polling_get(pinfo_a, var_row, srvclass_a)
-                if srvclass_a < 0 and swk_a == 0:
-                    # parked controller: the arriving job is the only work present, so it enters service directly in phase kentry rather than the buffer.
+                c_a = polling_get_full(pinfo_a, var_row, srvclass_a)
+                if srvclass_a < 0 and c_a[1] == 0 and valid[i]:
+                    # Parked: the arriving job is the only work present. In a
+                    # fixed visit order the walk resolves to a visit on its own
+                    # class, so it enters service in phase kentry and never
+                    # occupies the buffer. Under a load-dependent order the
+                    # server waits at the buffer it left, so a job of another
+                    # class may instead have to wait for the switchover out of
+                    # that buffer. Each outcome is its own successor.
                     nbuf_a = space_buf_k[i, :R].copy()
                     nbuf_a[job_class] += 1
-                    q_a, _, budget_a = polling_next(pinfo_a, job_class, nbuf_a, R, arrived=True)
-                    space_srv_k[i, int(Ks[job_class]) + kentry] += 1
-                    start_row[i] = job_class + 1  # a parked server takes it at once
-                    space_var_k[i] = polling_set(pinfo_a, var_row, q_a, 0, budget_a)
+                    B_a = polling_advance(pinfo_a, c_a, nbuf_a, True)
+                    for b_a in range(len(B_a['mode'])):
+                        buf_b = np.array(space_buf_k[i], dtype=float).copy()
+                        srv_b = np.array(space_srv_k[i], dtype=float).copy()
+                        if B_a['mode'][b_a] == 1:
+                            srv_b[int(Ks[job_class]) + kentry] += 1
+                        else:
+                            buf_b[job_class] += 1
+                        var_b = polling_set_full(pinfo_a, var_row, B_a['C'][b_a])
+                        out_states.append(_compose_state(buf_b, srv_b, var_b))
+                        out_rates.append(-1.0)  # Passive action
+                        out_probs.append(outprob_k[i] * B_a['prob'][b_a])
+                        if B_a['mode'][b_a] == 1:
+                            start_tags[len(out_states) - 1] = job_class + 1  # a parked server takes it at once
+                    valid[i] = False  # already emitted
                 else:
                     space_buf_k[i, job_class] += 1
 
@@ -460,6 +508,16 @@ def _handle_arv(sn, ind, inspace, job_class, M, R, ist, S, K, Ks,
             # Computed once for every row (a zero scalar, hence free, for every
             # model without reply signals).
             Seff_rows = S - _reply_held_rows(sn, ind, space_var_k)
+            # Setup and delay-off: a server OFF, setting up or in delay-off is
+            # not an idle server (the arrival's own wake-up is applied first,
+            # in setup_delayoff.setup_arrival_variants).
+            from .setup_delayoff import unavailable_servers
+            Seff_rows = Seff_rows - unavailable_servers(sn, ind, space_var_k)
+            # Server parallelism: the job starts only when nobody waits and its
+            # servers are free (state/server_parallelism.py).
+            from .server_parallelism import parallel_seff
+            Seff_rows = parallel_seff(sn, ind, space_buf_k, space_srv_k, job_class, Seff_rows,
+                                      space_var_k)
             for i in range(n_rows):
                 ni_val = ni[i]
                 # idle: server occupancy not total count; immediate-feedback self-loop (idle server, nonempty buffer) re-enters vacated server; afterEventStation.m.
@@ -616,10 +674,16 @@ def _handle_arv(sn, ind, inspace, job_class, M, R, ist, S, K, Ks,
                                         buf_k[b + 1] = stored_phase
                                         break
                                 else:
-                                    # no empty pair slot: simulation grows buffer on demand (prepend); CTMC pre-sizes to capacity so this only fires on the dynamically-growing SSA path.
-                                    if is_simulation:
-                                        buf_k = np.concatenate(
-                                            ([classpreempt + 1, stored_phase], buf_k))
+                                    # No empty pair slot. Grow the buffer when there is room (simulation
+                                    # always; otherwise by capacity, as MATLAB afterEventStation.m); a full
+                                    # pre-sized buffer emits NO successor. Emitting the row unwidened would
+                                    # drop the displaced job from the state: see _kb/07 (differential battery).
+                                    has_room = ((capacity is None or ni_val < capacity[ist])
+                                                and (classcap is None or nir[i, job_class] < classcap[ist, job_class]))
+                                    if not (is_simulation or has_room):
+                                        continue
+                                    buf_k = np.concatenate(
+                                        ([classpreempt + 1, stored_phase], buf_k))
                                 state_row = _compose_state(buf_k, srv_k, var_k)
                                 out_states.append(state_row)
                                 out_rates.append(-1.0)
@@ -710,6 +774,25 @@ def _handle_arv(sn, ind, inspace, job_class, M, R, ist, S, K, Ks,
             out_probs.append(balk_prob)
             # a balked job never joins: the arc carries no tag
 
+    # Non-persistent retrial customers (Phung-Duc 2019, Sec. 2): a fresh arrival
+    # that finds every server busy joins the orbit with probability
+    # orbitJoinProb and is lost otherwise (destination state unchanged), in the
+    # same form as the balking branch above.
+    ojp = getattr(sn, 'orbitJoinProb', None)
+    if (ojp is not None and len(out_states) > 0 and _is_retrial_station(sn, ist)
+            and float(ojp[ist, job_class]) < 1
+            and float(np.sum(np.atleast_2d(space_srv)[0, :])) >= S):
+        join_prob = float(ojp[ist, job_class])
+        out_probs = [p * join_prob for p in out_probs]
+        bw = max(len(s) for s in out_states)
+        inrow = np.ravel(np.atleast_2d(inspace)[0, :]).astype(float)
+        if bw > len(inrow):
+            inrow = np.concatenate([np.zeros(bw - len(inrow)), inrow])
+        out_states.append(inrow)
+        out_rates.append(-1.0)
+        out_probs.append(1.0 - join_prob)
+        # a lost arrival never joins: the arc carries no tag
+
     return _finalize(out_states, out_rates, out_probs, inspace,
                      start_tags, preempt_tags, R)
 
@@ -779,7 +862,9 @@ def _handle_arv_reply(sn, ind, ist, job_class, K, Ks, S, pie,
         # remaining servers are busy, at the tail of the right-aligned buffer.
         nb = float(_reply_blocked(sn, ind, var.reshape(1, -1))[1][0])
         Seff = S - nb
-        if float(np.sum(srv)) < Seff:
+        from .server_parallelism import parallel_fits
+        fits = parallel_fits(sn, ind, srv, var, job_class)
+        if fits if fits is not None else float(np.sum(srv)) < Seff:
             for kentry in range(int(K[job_class])):
                 if pentry[kentry] <= 0:
                     continue
@@ -853,10 +938,13 @@ def _handle_switch(sn, ind, inspace, job_class, ist, R, K, Ks, pie,
     (see lang/sync). It is therefore also emitted for a single-phase switchover,
     where it consists of the absorption alone.
     """
-    from .polling import polling_info, polling_get, polling_set, polling_next, polling_land
+    from .polling import (polling_info, polling_get_full, polling_set_full, polling_advance,
+                          polling_land_all, polling_require_ph, _srvclass_of)
+    from ...constants import PollingTimer
 
     pinfo = polling_info(sn, ind)
-    if pinfo is None or not bool(pinfo['has_sw'][job_class]):
+    polling_require_ph(pinfo)
+    if pinfo is None or not bool(pinfo['swclass'][job_class]):
         return _empty_result(sn)
 
     inspace = np.atleast_2d(inspace)
@@ -866,47 +954,117 @@ def _handle_switch(sn, ind, inspace, job_class, ist, R, K, Ks, pie,
 
     out_states, out_rates, out_probs = [], [], []
     start_tags = {}
-    D0 = pinfo['sw_d0'][job_class]
-    D1 = pinfo['sw_d1'][job_class]
+    preempt_tags = {}
+    cls = job_class
+
+    def _emit(buf, srv, var, rate):
+        out_states.append(np.concatenate([np.ravel(buf), np.ravel(srv), np.ravel(var)]))
+        out_rates.append(float(rate))
+        out_probs.append(1.0)
 
     for row in range(inspace.shape[0]):
-        pos, swk, _ = polling_get(pinfo, space_var[row], -1)
-        if pos != job_class or swk == 0:
-            continue  # the server is not inside the switchover into job_class
-
-        # internal transitions of the switchover phase-type
-        for kdest in range(int(pinfo['ksw'][job_class])):
-            if kdest == swk - 1 or D0[swk - 1, kdest] <= 0:
-                continue
-            var_k = polling_set(pinfo, space_var[row], job_class, kdest + 1, 0)
-            out_states.append(np.concatenate([space_buf[row], space_srv[row], var_k]))
-            out_rates.append(float(D0[swk - 1, kdest]))
-            out_probs.append(1.0)
-
-        # absorption: the server arrives at buffer job_class and either opens a
-        # visit there or walks on
-        rate = float(np.sum(D1[swk - 1, :]))
-        if rate <= 0:
-            continue
+        srvclass = _srvclass_of(space_srv[row], K, Ks, R)
+        c = polling_get_full(pinfo, space_var[row], srvclass)
         nbuf = space_buf[row, :R]
-        q, mode, budget = polling_next(pinfo, job_class, nbuf, R, arrived=True)
-        rows, probs = polling_land(pinfo, q, mode, budget, space_buf[row],
-                                   space_srv[row], space_var[row], K, Ks, pie, ist, R)
-        for j in range(len(rows)):
-            # switchover over empty buffer re-entering same phase of same switchover lands on departure state; self-loop suppressed, not inflating exit rate.
-            if np.array_equal(rows[j], np.ravel(inspace[row])):
-                continue
-            out_states.append(rows[j])
-            out_rates.append(rate * probs[j])
-            out_probs.append(1.0)
-            # A completed switchover that opens a visit pulls a waiting class-q
-            # job into the server, so it starts service just as an ARV or a DEP
-            # promotion does. This is the one service start a polling station
-            # reaches through neither, and leaving it untagged would break
-            # startRate == TN + preemptRate there for no reason other than the
-            # name of the carrier event.
-            if mode == 1:
-                _tag_start(start_tags, out_states, q)
+
+        # (a) the switchover into buffer job_class
+        if srvclass < 0 and c[1] > 0:
+            if pinfo['ld']:
+                dest, law = int(c[0]), int(c[3]) - 1
+            else:
+                dest, law = int(pinfo['ring'][c[0]]), int(c[0])
+            if dest == cls:
+                swk = int(c[1])
+                D0 = pinfo['sw_d0'][law]
+                D1 = pinfo['sw_d1'][law]
+                # internal transitions of the switchover phase-type
+                for kdest in range(int(pinfo['ksw'][law])):
+                    if kdest == swk - 1 or D0[swk - 1, kdest] <= 0:
+                        continue
+                    ck = c.copy()
+                    ck[1] = kdest + 1
+                    _emit(space_buf[row], space_srv[row],
+                          polling_set_full(pinfo, space_var[row], ck), D0[swk - 1, kdest])
+                # absorption: the server arrives at buffer job_class and either
+                # opens a visit there or walks on
+                rate = float(np.sum(D1[swk - 1, :]))
+                if rate > 0:
+                    B = polling_advance(pinfo, c, nbuf, True)
+                    rows, probs, starts = polling_land_all(pinfo, B, space_buf[row], space_srv[row],
+                                                           space_var[row], K, Ks, pie, ist)
+                    for j in range(len(rows)):
+                        # switchover over empty buffer re-entering same phase of same switchover lands on departure state; self-loop suppressed, not inflating exit rate.
+                        if np.array_equal(rows[j], np.ravel(inspace[row])):
+                            continue
+                        out_states.append(rows[j])
+                        out_rates.append(rate * probs[j])
+                        out_probs.append(1.0)
+                        # A completed switchover that opens a visit pulls a
+                        # waiting job into the server, so it starts service just
+                        # as an ARV or a DEP promotion does; untagged it would
+                        # break startRate == TN + preemptRate.
+                        if starts[j] >= 0:
+                            _tag_start(start_tags, out_states, starts[j])
+
+        # (b) the visit timer of a server serving buffer job_class
+        if pinfo['tmode'] != PollingTimer.NONE and srvclass == cls and c[4] > 0:
+            tht = int(c[4])
+            D0T = pinfo['tD0'][cls]
+            D1T = pinfo['tD1'][cls]
+            for kdest in range(int(pinfo['tK'][cls])):
+                if kdest == tht - 1 or D0T[tht - 1, kdest] <= 0:
+                    continue
+                ck = c.copy()
+                ck[4] = kdest + 1
+                _emit(space_buf[row], space_srv[row],
+                      polling_set_full(pinfo, space_var[row], ck), D0T[tht - 1, kdest])
+            rateT = float(np.sum(D1T[tht - 1, :]))
+            if rateT > 0:
+                cX = c.copy()
+                cX[4] = 0
+                if not pinfo['tpreempt']:
+                    # non-preemptive: the job in service completes and the visit
+                    # ends at that completion (see _dep_polling)
+                    _emit(space_buf[row], space_srv[row],
+                          polling_set_full(pinfo, space_var[row], cX), rateT)
+                else:
+                    # preemptive: the job in service returns to its buffer,
+                    # where it restarts its service at the next visit
+                    # (preemptive repeat, resampled phase), and the server
+                    # leaves at once
+                    srvX = np.array(space_srv[row], dtype=float).copy()
+                    srvX[int(Ks[cls]):int(Ks[cls]) + int(K[cls])] = 0
+                    bufX = np.array(space_buf[row], dtype=float).copy()
+                    bufX[cls] += 1
+                    BX = polling_advance(pinfo, cX, bufX[:R], False)
+                    rows, probs, starts = polling_land_all(pinfo, BX, bufX, srvX, space_var[row],
+                                                           K, Ks, pie, ist)
+                    for j in range(len(rows)):
+                        out_states.append(rows[j])
+                        out_rates.append(rateT * probs[j])
+                        out_probs.append(1.0)
+                        preempt_tags[len(out_states) - 1] = cls + 1
+                        if starts[j] >= 0:
+                            _tag_start(start_tags, out_states, starts[j])
+
+        # (c) the token rotation timer of buffer job_class (GLOBAL)
+        if pinfo['tmode'] == PollingTimer.GLOBAL and c[5 + cls] > 0:
+            trt = int(c[5 + cls])
+            D0T = pinfo['tD0'][cls]
+            D1T = pinfo['tD1'][cls]
+            for kdest in range(int(pinfo['tK'][cls])):
+                if kdest == trt - 1 or D0T[trt - 1, kdest] <= 0:
+                    continue
+                ck = c.copy()
+                ck[5 + cls] = kdest + 1
+                _emit(space_buf[row], space_srv[row],
+                      polling_set_full(pinfo, space_var[row], ck), D0T[trt - 1, kdest])
+            rateR = float(np.sum(D1T[trt - 1, :]))
+            if rateR > 0:
+                ck = c.copy()
+                ck[5 + cls] = 0  # the token will be late at job_class
+                _emit(space_buf[row], space_srv[row],
+                      polling_set_full(pinfo, space_var[row], ck), rateR)
 
     if not out_states:
         return _empty_result(sn)
@@ -914,7 +1072,7 @@ def _handle_switch(sn, ind, inspace, job_class, ist, R, K, Ks, pie,
             np.array(out_rates, dtype=float).reshape(-1, 1),
             np.array(out_probs, dtype=float).reshape(-1, 1),
             _tag_matrix(start_tags, len(out_states), R),
-            np.zeros((len(out_states), R)))
+            _tag_matrix(preempt_tags, len(out_states), R))
 
 
 def _is_retrial_station(sn, ist):
@@ -984,11 +1142,118 @@ def _handle_retry(sn, ind, inspace, job_class, ist, R, S, K, Ks, pie,
                 return (np.array(out_states[fc]).reshape(1, -1),
                         np.array([[tot]]), np.array([[1.0]]),
                         sampled, np.zeros((1, R)))
+    elif orbit > 0 and buf.size > 0 and getattr(sn, 'orbitPersistProb', None) is not None \
+            and float(sn.orbitPersistProb[ist, job_class]) < 1:
+        # Non-persistent orbit (Phung-Duc 2019, Sec. 2): a retrial that finds
+        # every server busy abandons with probability 1-orbitPersistProb, so one
+        # orbiting class-r job leaves the system at rate
+        # retrialRate*(1-orbitPersistProb). With probability orbitPersistProb it
+        # returns to the orbit, a self-loop that is not generated.
+        slot = -1
+        for c in range(len(buf)):
+            if int(round(buf[c])) == job_class + 1:
+                slot = c
+                break
+        if slot >= 0:
+            buf_k = np.concatenate([[0.0], np.delete(buf, slot)])
+            retrial_mu = float(sn.retrialMu[ist, job_class])
+            retrial_rate = orbit * retrial_mu
+            rpol = getattr(sn, 'retrialPolicy', None)
+            if rpol is not None:
+                from ...lang.base import RetrialPolicy as _RetrialPolicy
+                try:
+                    if int(rpol[ist, job_class]) == int(_RetrialPolicy.CONSTANT):
+                        retrial_rate = retrial_mu
+                except (IndexError, TypeError, ValueError):
+                    pass
+            srv = np.ravel(space_srv).astype(float)
+            var = np.ravel(space_var).astype(float) if space_var.size > 0 else np.array([])
+            out_states.append(np.concatenate([buf_k, srv, var]))
+            out_rates.append(retrial_rate * (1.0 - float(sn.orbitPersistProb[ist, job_class])))
+            out_probs.append(1.0)
     if len(out_states) == 0:
         return _empty_result(sn)
     return (np.array(out_states), np.array(out_rates).reshape(-1, 1),
             np.array(out_probs).reshape(-1, 1),
             _tag_matrix(start_tags, len(out_states), R), np.zeros((len(out_states), R)))
+
+
+def _orbital_search_split(sn, ist, R, K, Ks, pie, nbuf, nsrv,
+                          outspace, outrate, outprob, outstart, outpreempt):
+    """Orbital search split of the DEP successors of a retrial station. Each
+    successor frees one server (a retrial station never promotes from the
+    orbit). With probability orbitSearchProb[ist, s] the server immediately
+    takes a class-s orbiting job (entry phase drawn from pie), provided the
+    successor's class-s orbit is not empty; with the remaining probability it
+    stays idle. Rates are split, so the total DEP rate is unchanged. Mirrors
+    MATLAB orbitalSearchSplit in afterEventStation."""
+    theta = np.asarray(sn.orbitSearchProb, dtype=float)[ist, :]
+    outspace = np.atleast_2d(np.asarray(outspace, dtype=float))
+    nrows = outspace.shape[0]
+    if outspace.shape[1] < nbuf + nsrv:
+        raise ValueError(
+            "Orbital search at station '%s': a departure successor has %d columns, "
+            "fewer than the %d buffer and server columns."
+            % (sn.nodenames[int(sn.stationToNode[ist])], outspace.shape[1], nbuf + nsrv))
+    outrate = np.asarray(outrate, dtype=float).reshape(-1)
+    if outrate.size == 1 and nrows > 1:
+        outrate = outrate * np.ones(nrows)
+    outrate = outrate.copy()
+    outprob = np.asarray(outprob, dtype=float).reshape(-1)
+    if outprob.size == 1 and nrows > 1:
+        outprob = outprob * np.ones(nrows)
+    outstart = np.asarray(outstart, dtype=float).reshape(-1, R) if np.asarray(outstart).size > 0 \
+        else np.zeros((nrows, R))
+    outpreempt = np.asarray(outpreempt, dtype=float).reshape(-1, R) if np.asarray(outpreempt).size > 0 \
+        else np.zeros((nrows, R))
+    S = float(np.ravel(sn.nservers)[ist])
+    newspace, newrate, newprob, newstart, newpreempt = [], [], [], [], []
+    for j in range(nrows):
+        row = outspace[j, :]
+        buf = row[:nbuf]
+        busy = float(np.sum(row[nbuf:nbuf + nsrv]))
+        if busy >= S:
+            continue  # no free server in this successor
+        keep = 1.0
+        for sc in np.flatnonzero(theta > 0):
+            slots = np.flatnonzero(np.round(buf).astype(int) == sc + 1)
+            if slots.size == 0:
+                continue  # empty class-s orbit: the search finds nobody
+            keep -= theta[sc]
+            buf_k = np.concatenate([[0.0], np.delete(buf, slots[0])])
+            pentry = np.asarray(_get_pie(pie, ist, sc, K), dtype=float)
+            if pentry.size > 0 and np.all(np.isnan(pentry)):
+                pentry = np.ones(pentry.size) / pentry.size
+            for kentry in range(int(K[sc])):
+                if pentry[kentry] <= 0:
+                    continue
+                row_k = row.copy()
+                row_k[:nbuf] = buf_k
+                row_k[nbuf + int(Ks[sc]) + kentry] += 1
+                newspace.append(row_k)
+                newrate.append(outrate[j] * theta[sc] * pentry[kentry])
+                newprob.append(outprob[j])
+                st = outstart[j, :].copy()
+                st[sc] += 1
+                newstart.append(st)
+                newpreempt.append(outpreempt[j, :].copy())
+        outrate[j] = outrate[j] * keep
+    if newspace:
+        outspace = np.vstack([outspace, np.array(newspace)])
+        outrate = np.concatenate([outrate, np.array(newrate)])
+        outprob = np.concatenate([outprob, np.array(newprob)])
+        outstart = np.vstack([outstart, np.array(newstart)])
+        outpreempt = np.vstack([outpreempt, np.array(newpreempt)])
+    # drop arcs whose whole rate moved to the search branches (orbitSearchProb = 1)
+    live = outrate > 0
+    if not np.all(live):
+        outspace = outspace[live, :]
+        outrate = outrate[live]
+        outprob = outprob[live]
+        outstart = outstart[live, :]
+        outpreempt = outpreempt[live, :]
+    return (outspace, outrate.reshape(-1, 1), outprob.reshape(-1, 1),
+            outstart, outpreempt)
 
 
 # ---------------------------------------------------------------------------
@@ -1183,6 +1448,21 @@ def _handle_dep(sn, ind, inspace, job_class, M, R, ist, S, K, Ks,
                      start_tags, None, R)
 
 
+def _refuse_multiserver_sharing(S, family, text=None):
+    """Weighted sharing has no multi-server rate in the reference.
+
+    MATLAB State.afterEventStation raises LINE:unsupported:MultiServer in the
+    DPS, GPS, DPSPRIO and GPSPRIO departure cases (and the DPS and GPS phase
+    cases) whenever the station has more than one server, at exactly the points
+    where a rate would be computed; the ports refuse the same models there.
+    The messages are the reference's own, case by case.
+    """
+    if S > 1:
+        from ..io.errors import LineUnsupportedError
+        raise LineUnsupportedError(text or 'Multi-server %s stations are not supported yet.' % family,
+                                   error_id='LINE:unsupported:MultiServer')
+
+
 def _compute_dep_rate(sched, ist, S, job_class, k_phase, K, Ks,
                        mu, phi, proc, kir_val, ni_val, nir_row, sir_row,
                        lldscaling, lldlimit, cdscaling, R, sn):
@@ -1228,6 +1508,7 @@ def _compute_dep_rate(sched, ist, S, job_class, k_phase, K, Ks,
         # Discriminatory PS with priority.
         w = _get_sched_weights(sn, ist, R)
         if ni_val <= S:
+            _refuse_multiserver_sharing(S, 'DPS')
             w_sum = np.dot(w, nir_row)
             if w_sum > 0 and nir_row[job_class] > 0:
                 return mu_val * phi_val * (kir_val / nir_row[job_class]) \
@@ -1236,6 +1517,7 @@ def _compute_dep_rate(sched, ist, S, job_class, k_phase, K, Ks,
         eligible, nirprio = _priority_nir(sn, nir_row, job_class, R)
         if not eligible:
             return 0.0
+        _refuse_multiserver_sharing(S, 'DPS')
         w_sum = np.dot(w, nirprio)
         if w_sum > 0 and nirprio[job_class] > 0:
             return mu_val * phi_val * (kir_val / nirprio[job_class]) \
@@ -1246,6 +1528,7 @@ def _compute_dep_rate(sched, ist, S, job_class, k_phase, K, Ks,
         # Generalized PS with priority.
         w = _get_sched_weights(sn, ist, R)
         if ni_val <= S:
+            _refuse_multiserver_sharing(S, 'GPS')
             cir = np.minimum(nir_row, 1)
             w_cir = np.dot(w, cir)
             if w_cir > 0 and nir_row[job_class] > 0:
@@ -1255,6 +1538,8 @@ def _compute_dep_rate(sched, ist, S, job_class, k_phase, K, Ks,
         eligible, nirprio = _priority_nir(sn, nir_row, job_class, R)
         if not eligible:
             return 0.0
+        # the reference words this branch 'DPS' (afterEventStation.m, GPSPRIO case)
+        _refuse_multiserver_sharing(S, 'DPS')
         cir = np.minimum(nirprio, 1)
         w_cir = np.dot(w, cir)
         if w_cir > 0 and nirprio[job_class] > 0:
@@ -1282,6 +1567,7 @@ def _compute_dep_rate(sched, ist, S, job_class, k_phase, K, Ks,
 
     elif sched == SchedStrategy.DPS:
         # Discriminatory Processor Sharing
+        _refuse_multiserver_sharing(S, 'DPS')
         w = _get_sched_weights(sn, ist, R)
         w_sum = np.dot(w, nir_row)
         if w_sum > 0 and nir_row[job_class] > 0:
@@ -1290,6 +1576,7 @@ def _compute_dep_rate(sched, ist, S, job_class, k_phase, K, Ks,
 
     elif sched == SchedStrategy.GPS:
         # Generalized Processor Sharing
+        _refuse_multiserver_sharing(S, 'GPS')
         w = _get_sched_weights(sn, ist, R)
         cir = np.minimum(nir_row, 1)
         w_cir = np.dot(w, cir)
@@ -1578,13 +1865,16 @@ def _dep_polling(sn, ind, space_buf_k, space_srv_k, space_var_k,
     as-is rather than re-read from the input state.
     """
     from ...constants import PollingType
-    from .polling import polling_info, polling_get, polling_next, polling_land
+    from ...constants import PollingTimer
+    from .polling import polling_info, polling_get_full, polling_advance, polling_land_all, polling_require_ph
 
     pinfo = polling_info(sn, ind)
+    polling_require_ph(pinfo)
     if pinfo is None:
         return
 
-    _, swk, ctr = polling_get(pinfo, space_var_k, job_class)
+    c = polling_get_full(pinfo, space_var_k, job_class)
+    swk, ctr = int(c[1]), int(c[2])
     if swk != 0:
         return  # no job can complete while the server is walking
 
@@ -1593,7 +1883,7 @@ def _dep_polling(sn, ind, space_buf_k, space_srv_k, space_var_k,
     if ptype == PollingType.EXHAUSTIVE:
         ctrnext = 0
         goon = nbuf[job_class] > 0
-    elif ptype == PollingType.GATED:
+    elif ptype in (PollingType.GATED, PollingType.GLIMITED):
         ctrnext = ctr - 1  # one of the gated jobs completed
         goon = ctrnext > 0
     elif ptype == PollingType.KLIMITED:
@@ -1602,22 +1892,28 @@ def _dep_polling(sn, ind, space_buf_k, space_srv_k, space_var_k,
     else:  # DECREMENTING
         ctrnext = ctr  # the target level is fixed for the visit
         goon = nbuf[job_class] > ctr
+    if pinfo['tmode'] != PollingTimer.NONE and c[4] == 0:
+        # a non-preemptive visit timer expired during this service: the visit
+        # ends with it, whatever the discipline
+        goon = False
 
     if goon:
-        q, mode, budget = job_class, 1, ctrnext
+        cg = c.copy()
+        cg[2] = ctrnext
+        B = {'C': [cg], 'mode': [1], 'q': [job_class], 'prob': [1.0]}
     else:
-        q, mode, budget = polling_next(pinfo, job_class, nbuf, R, arrived=False)
+        B = polling_advance(pinfo, c, nbuf, False)
 
-    rows, probs = polling_land(pinfo, q, mode, budget, space_buf_k, space_srv_k,
-                               space_var_k, K, Ks, pie, ist, R)
+    rows, probs, starts = polling_land_all(pinfo, B, space_buf_k, space_srv_k,
+                                           space_var_k, K, Ks, pie, ist)
     for j in range(len(rows)):
         out_states.append(rows[j])
         out_rates.append(rate * probs[j])
         out_probs.append(1.0)
-        # mode 1 pulls a waiting class-q job into the server; a switchover or a
-        # park starts nobody
-        if mode == 1:
-            _tag_start(start_tags, out_states, q)
+        # a visit pulls a waiting job into the server; a switchover or a park
+        # starts nobody
+        if starts[j] >= 0:
+            _tag_start(start_tags, out_states, starts[j])
 
 
 def _dep_siro_promotion(space_buf_k, space_srv_k, space_var_k,
@@ -1880,6 +2176,7 @@ def _compute_phase_rate(sched, d0_rate, kir_val, ni_val, nir_row, S,
         return 0.0
 
     elif sched == SchedStrategy.DPS:
+        _refuse_multiserver_sharing(S, 'DPS', 'Multi-server DPS not supported yet')
         w = _get_sched_weights(sn, ist, R)
         w_sum = np.dot(w, nir_row)
         if w_sum > 0:
@@ -1902,6 +2199,7 @@ def _compute_phase_rate(sched, d0_rate, kir_val, ni_val, nir_row, S,
         return 0.0
 
     elif sched == SchedStrategy.GPS:
+        _refuse_multiserver_sharing(S, 'GPS', 'Multi-server GPS not supported yet')
         w = _get_sched_weights(sn, ist, R)
         cir = np.minimum(nir_row, 1)
         w_cir = np.dot(w, cir)
@@ -2352,6 +2650,8 @@ def after_event_station_pas(sn, ind, ist, inspace, event, job_class, R, V):
 
     n_cols = inspace.shape[1]
     W = n_cols - V
+    if not np.isfinite(float(sn.cap[ist])):
+        raise ValueError('PAS stations require finite capacity for state-space generation.')
     cap = int(sn.cap[ist])
     n_rows = inspace.shape[0]
     job_class_1 = job_class + 1   # 1-based departing class to match list encoding

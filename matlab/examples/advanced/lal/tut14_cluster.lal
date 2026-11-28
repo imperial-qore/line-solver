@@ -1,0 +1,21 @@
+# First cluster_ps variant; three equal PS servers and random routing.
+network OpenCluster
+node Source source
+node Dispatcher router
+node Station1 queue PS
+node Station2 queue PS
+node Station3 queue PS
+node Sink sink
+class Class1 open
+arrival Source Class1 exp 0.4
+service Station1 Class1 exp 1
+service Station2 Class1 exp 1
+service Station3 Class1 exp 1
+link Source Dispatcher
+link Dispatcher Station1
+link Dispatcher Station2
+link Dispatcher Station3
+link Station1 Sink
+link Station2 Sink
+link Station3 Sink
+dispatch Dispatcher Class1 RAND

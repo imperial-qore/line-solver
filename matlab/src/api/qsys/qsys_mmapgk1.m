@@ -228,16 +228,6 @@ for k = 1:K
 end
 end
 
-function m = qsys_mmapgk1_mean(law)
-if isstruct(law)
-    m = law.moments(1);
-elseif iscell(law)
-    m = map_mean(law);
-else
-    m = law.getMean();
-end
-end
-
 function g = qsys_mmapgk1_lst(law, s, quadNodes)
 % Scalar Laplace-Stieltjes transform of the service law at s.
 if isstruct(law)
@@ -255,102 +245,6 @@ end
 if ~isfinite(g)
     [x, w] = qsys_mmapgk1_quad(law, quadNodes);
     g = sum(w .* exp(-s * x));
-end
-end
-
-function F = qsys_mmapgk1_matlst(law, U, quadNodes)
-% Matrix transform int_0^inf exp(U t) dF(t).
-n = size(U, 1);
-if isstruct(law)
-    % The transform handle alone suffices: diagonalizing U turns the MATRIX
-    % transform into the SCALAR one at the eigenvalues, which is why sn.lst has
-    % to admit a complex argument.
-    [Vd, Dd] = eig(U);
-    uv = diag(Dd).';
-    gv = arrayfun(@(u) law.lst(-u), uv);
-    F = real(Vd * diag(gv) / Vd);
-    return;
-end
-if iscell(law)
-    % Phase-type service (beta, S). The density is the SCALAR beta exp(St) s0,
-    % so the integral is exact on the Kronecker sum: int exp(Ut) x exp(St) dt =
-    % -(U (+) S)^-1, and the transform is that sandwiched by beta and s0.
-    D0s = law{1};
-    ms = size(D0s, 1);
-    beta = map_pie(law);
-    s0 = -D0s * ones(ms, 1);
-    KS = kron(U, eye(ms)) + kron(eye(n), D0s);
-    F = kron(eye(n), beta) * (-(KS \ kron(eye(n), s0)));
-    return;
-end
-if isa(law, 'Markovian')
-    F = qsys_mmapgk1_matlst(law.getRepresentation(), U, quadNodes);
-    return;
-end
-if isa(law, 'Det')
-    F = expm(U * law.getMean());
-    return;
-end
-% A GENERAL service law needs no quadrature: diagonalizing U turns the matrix
-% transform into the SCALAR transform at the eigenvalues, F(U) = V g(-u) V^-1,
-% and every LINE distribution carries evalLST. Only a defective U or an evalLST
-% that refuses a complex argument falls through to the Stieltjes sum below.
-[Vd, Dd] = eig(U);
-uv = diag(Dd).';
-ok = rcond(Vd) > 1e-12;
-if ok
-    gv = zeros(1, n);
-    for i = 1:n
-        try
-            gv(i) = law.evalLST(-uv(i));
-        catch
-            ok = false;
-            break;
-        end
-    end
-    if ok && all(isfinite(gv))
-        F = real(Vd * diag(gv) / Vd);
-        return;
-    end
-end
-% Riemann-Stieltjes fallback: true probability weights from the CDF, midpoint
-% nodes, so it is a proper measure for any law including one with an atom.
-[x, w] = qsys_mmapgk1_quad(law, quadNodes);
-F = zeros(n, n);
-for i = 1:numel(x)
-    F = F + w(i) * expm(U * x(i));
-end
-end
-
-function [x, w] = qsys_mmapgk1_quad(law, quadNodes)
-% Gauss-Legendre nodes and dF weights over the support of the service law. A
-% law with bounded support is integrated over exactly that interval; otherwise
-% the tail is cut at twelve standard deviations and the weights renormalized, so
-% the quadrature still returns a proper transform.
-lo = 0;
-if isa(law, 'Uniform')
-    lo = law.getParam(1).paramValue;
-    hi = law.getParam(2).paramValue;
-else
-    hi = law.getMean() * 60;
-    try
-        hi = max(hi, law.getMean() + 12 * sqrt(law.getVar()));
-    catch
-    end
-end
-nGrid = max(quadNodes, 20) * 20;
-edges = linspace(lo, hi, nGrid + 1);
-x = 0.5 * (edges(1:end - 1) + edges(2:end));
-w = zeros(1, nGrid);
-Fprev = law.evalCDF(edges(1));
-for i = 1:nGrid
-    Fnext = law.evalCDF(edges(i + 1));
-    w(i) = Fnext - Fprev;
-    Fprev = Fnext;
-end
-mass = sum(w);
-if mass > 0
-    w = w / mass;
 end
 end
 
@@ -486,29 +380,3 @@ switch j
 end
 end
 
-function F = qsys_mmapgk1_invert(lstFun, t)
-% Euler summation inversion of a Laplace-Stieltjes transform, giving the CDF
-% P(W <= t) from E[exp(-s W)] / s.
-if t <= 0
-    F = real(lstFun(1e12));
-    return;
-end
-A = 18.4;
-nEuler = 15;
-mEuler = 11;
-u = exp(A / 2) / t;
-x = A / (2 * t);
-term = zeros(1, nEuler + mEuler + 1);
-term(1) = real(lstFun(x)) / x / 2;
-for kk = 1:(nEuler + mEuler)
-    sk = x + 1i * pi * kk / t;
-    term(kk + 1) = ((-1)^kk) * real(lstFun(sk) / sk);
-end
-partial = cumsum(term);
-w = zeros(1, mEuler + 1);
-for jj = 0:mEuler
-    w(jj + 1) = nchoosek(mEuler, jj) / 2^mEuler;
-end
-F = u * sum(w .* partial(nEuler + 1:nEuler + mEuler + 1));
-F = min(max(F, 0), 1);
-end

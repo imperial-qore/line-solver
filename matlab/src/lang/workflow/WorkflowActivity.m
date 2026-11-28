@@ -23,6 +23,12 @@ classdef WorkflowActivity < Element
         metadata;           % Optional struct for external metadata (e.g., WfCommons)
     end
 
+    properties (Constant)
+        % Order of the Erlang surrogate of a deterministic host demand, the
+        % default nonmkvorder of sn_nonmarkov_toph
+        DetPhases = 20;
+    end
+
     methods
         function obj = WorkflowActivity(workflow, name, hostDemand)
             % WORKFLOWACTIVITY Create a workflow activity
@@ -163,11 +169,20 @@ classdef WorkflowActivity < Element
                 mean_val = obj.hostDemandMean;
                 scv_val = obj.hostDemandSCV;
                 if scv_val < GlobalConstants.FineTol
-                    scv_val = 1.0;  % Default to exponential
+                    % A deterministic law has no finite PH representation
+                    % and a two-moment fit would need infinitely many
+                    % phases. It is replaced by the Erlang of order
+                    % WorkflowActivity.DetPhases, the surrogate
+                    % sn_nonmarkov_toph uses for Det (its default
+                    % nonmkvorder). It used to be an Exp of the same mean,
+                    % which made a fork-join of Det leaves the Exp fork-join
+                    % and got even the mean wrong.
+                    ph = Erlang.fitMeanAndOrder(mean_val, WorkflowActivity.DetPhases);
+                else
+                    ph = APH.fitMeanAndSCV(mean_val, scv_val);
                 end
-                aph = APH.fitMeanAndSCV(mean_val, scv_val);
-                alpha = aph.getInitProb();
-                T = aph.getSubgenerator();
+                alpha = ph.getInitProb();
+                T = ph.getSubgenerator();
             end
 
             % Ensure alpha is a row vector

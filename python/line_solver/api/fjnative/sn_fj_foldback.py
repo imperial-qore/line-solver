@@ -27,12 +27,20 @@ def sn_fj_foldback(QN, UN, RN, TN, CN, XN, fjclassmap, Korig):
 
     fjclassmap = np.asarray(fjclassmap).ravel()
     Kaug = len(fjclassmap)
+    # (station, class) cells that absorbed a sibling column: only there is the
+    # solver's own response time no longer the class's, and Little's law over
+    # the folded QN/TN is recomputed. Elsewhere the solver's value stands, which
+    # matters where it is NOT QN/TN: a station holding servers for synchronous
+    # calls counts the call in QN while the job is at the callee and excludes
+    # that time from RN.
+    folded = np.zeros(QN.shape, dtype=bool)
     for a in range(Kaug):
         r = int(fjclassmap[a])
         # fjclassmap stores the 0-based original class of each auxiliary
         # class, or -1 for original classes (python 0-based convention;
         # MATLAB uses 0 as the "original" sentinel over 1-based indices).
         if r >= 0:
+            folded[:, r] |= (QN[:, a] != 0) | (TN[:, a] != 0)
             QN[:, r] = QN[:, r] + QN[:, a]
             UN[:, r] = UN[:, r] + UN[:, a]
             TN[:, r] = TN[:, r] + TN[:, a]
@@ -40,10 +48,13 @@ def sn_fj_foldback(QN, UN, RN, TN, CN, XN, fjclassmap, Korig):
     QN = QN[:, :Korig]
     UN = UN[:, :Korig]
     TN = TN[:, :Korig]
+    RNin = RN
     RN = np.zeros_like(QN)
     for r in range(Korig):
         for ist in range(QN.shape[0]):
-            if TN[ist, r] > 0:
+            if not folded[ist, r] and ist < RNin.shape[0] and r < RNin.shape[1]:
+                RN[ist, r] = RNin[ist, r]
+            elif TN[ist, r] > 0:
                 RN[ist, r] = QN[ist, r] / TN[ist, r]
 
     # system metrics are measured on the original class columns only

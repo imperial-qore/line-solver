@@ -336,6 +336,18 @@ public class LineCLI {
         System.out.println("    Iteration convergence tolerance. Default: solver-specific.");
         System.out.println();
 
+        System.out.println("--stiff <true|false>");
+        System.out.println("    options.stiff of a CTMC transient, including the CTMC stages of -s env:");
+        System.out.println("    false integrates with the non-stiff ode23 at RelTol 1e-3, true (the");
+        System.out.println("    default) with the stiff integrator.");
+        System.out.println();
+
+        System.out.println("--timeout <seconds>");
+        System.out.println("    Wall-clock budget for the whole solve (options.timeout). On expiry the");
+        System.out.println("    solver returns its partial result, flagged as timed out, or fails with");
+        System.out.println("    LINE:numerical:Timeout when no valid partial result exists. Default: Inf.");
+        System.out.println();
+
         System.out.println("--iter_max <number>");
         System.out.println("--multiserver <rule>");
         System.out.println("    Maximum number of iterations. Default: solver-specific.");
@@ -1616,7 +1628,9 @@ public class LineCLI {
         String methodVal = null; // solution method (null = solver default)
         double tolVal = Double.NaN; // general tolerance (NaN = not set)
         double iterTolVal = Double.NaN; // iteration convergence tolerance (NaN = not set)
+        Boolean stiffVal = null; // options.stiff of a CTMC transient (null = leave the default)
         int iterMaxVal = -1; // maximum iterations (-1 = not set)
+        double timeoutVal = Double.NaN; // wall-clock budget, options.timeout (NaN = not set)
         int jmtReplicationsVal = -1; // JMT transient ensemble size, config.replications (-1 = not set)
         // SolverUQ computes nothing itself: it runs this engine at each design
         // point. Required by -s uq rather than defaulted, so the numbers are
@@ -1972,6 +1986,39 @@ public class LineCLI {
                         return null;
                     }
                     break;
+                case "--stiff":
+                    if (!validateParameter(varargin[v], varargin[v + 1])) {
+                        usageError = true;
+                        return null;
+                    }
+                    if ("true".equalsIgnoreCase(varargin[v + 1].trim())) {
+                        stiffVal = Boolean.TRUE;
+                    } else if ("false".equalsIgnoreCase(varargin[v + 1].trim())) {
+                        stiffVal = Boolean.FALSE;
+                    } else {
+                        System.err.println("Error: --stiff takes true or false.");
+                        usageError = true;
+                        return null;
+                    }
+                    break;
+                case "--timeout":
+                    if (!validateParameter(varargin[v], varargin[v + 1])) {
+                        usageError = true;
+                        return null;
+                    }
+                    try {
+                        String tv = varargin[v + 1].trim();
+                        timeoutVal = tv.equalsIgnoreCase("inf") ? Double.POSITIVE_INFINITY
+                                : Double.parseDouble(tv);
+                    } catch (NumberFormatException e) {
+                        timeoutVal = Double.NaN;
+                    }
+                    if (Double.isNaN(timeoutVal) || timeoutVal <= 0) {
+                        System.err.println("Error: --timeout requires a positive number of seconds (or Inf).");
+                        usageError = true;
+                        return null;
+                    }
+                    break;
                 case "--iter_max":
                     if (!validateParameter(varargin[v], varargin[v + 1])) {
                         usageError = true;
@@ -2300,6 +2347,17 @@ public class LineCLI {
             if (!Double.isNaN(iterTolVal)) {
                 opts.iter_tol = iterTolVal;
             }
+            // options.stiff picks the CTMC transient integrator, and the answer
+            // depends on it: on renv_threestages_repairmen, whose CTMC stages
+            // state stiff = false, the stiff path gives Queue2 Tput 1.474214
+            // against the 1.474747 of the reference's ode23. -s env hands these
+            // options to every stage, so the flag reaches the stages too.
+            if (stiffVal != null) {
+                opts.stiff = stiffVal;
+            }
+            if (!Double.isNaN(timeoutVal)) {
+                opts.timeout = timeoutVal;
+            }
             if (iterMaxVal > 0) {
                 opts.iter_max = iterMaxVal;
             }
@@ -2491,6 +2549,12 @@ public class LineCLI {
                     }
                 }
                 analysisResults.put("iter", Integer.valueOf(netRes.iter));
+                // options.timeout: a solve that stopped on --timeout returned its
+                // interim answer; the top-level "timedOut" key says so, as the C++
+                // line-cli writes it, and is absent otherwise. jar_dispatch reads it.
+                if (netRes.timedOut) {
+                    analysisResults.put("timedOut", Boolean.TRUE);
+                }
                 if (netRes instanceof jline.solvers.mva.MVAResult) {
                     Boolean conv = ((jline.solvers.mva.MVAResult) netRes).converged;
                     if (conv != null) {
@@ -3212,6 +3276,10 @@ public class LineCLI {
             return avgTableToJSON((AvgTable) obj);
         }
 
+        if (obj instanceof jline.io.Ret.SampleResult) {
+            return sampleResultToJSON((jline.io.Ret.SampleResult) obj);
+        }
+
         if (obj instanceof SampleNodeState) {
             return sampleNodeStateToJSON((SampleNodeState) obj);
         }
@@ -3273,6 +3341,47 @@ public class LineCLI {
         }
         json.append(",\"event\":").append(eventListToJSON(result.event));
         json.append("}");
+        return json.toString();
+    }
+
+    /**
+     * Convert a sample path ({@code Ret.SampleResult}, the {@code sample*} contract shared by
+     * SolverSSA and SolverLDES) to JSON: the same keys as a SampleNodeState, {@code state} a
+     * matrix for a node and a list of matrices for the system, and each event named, with its
+     * jobId (-1 = unknown) and phase (0 = n/a).
+     */
+    private static String sampleResultToJSON(jline.io.Ret.SampleResult result) {
+        StringBuilder json = new StringBuilder();
+        json.append("{\"type\":\"SampleResult\"");
+        json.append(",\"isaggregate\":").append(result.isAggregate);
+        if (result.t != null) {
+            json.append(",\"t\":").append(matrixToJSON(result.t));
+        }
+        if (result.state instanceof Matrix) {
+            json.append(",\"state\":").append(matrixToJSON((Matrix) result.state));
+        } else if (result.state instanceof java.util.List) {
+            json.append(",\"state\":[");
+            boolean first = true;
+            for (Object st : (java.util.List<?>) result.state) {
+                if (!first) json.append(",");
+                first = false;
+                json.append(matrixToJSON((Matrix) st));
+            }
+            json.append("]");
+        }
+        json.append(",\"event\":[");
+        for (int i = 0; i < result.getNumRows(); i++) {
+            jline.lang.Event e = result.getEvent(i);
+            if (i > 0) json.append(",");
+            json.append("{\"t\":").append(e.getT());
+            json.append(",\"node\":").append(e.getNode());
+            json.append(",\"jobclass\":").append(e.getJobClass());
+            json.append(",\"event\":\"").append(e.getEvent()).append("\"");
+            json.append(",\"jobId\":").append(result.getNumCols() > 4 ? result.event.get(i, 4) : -1);
+            json.append(",\"phase\":").append(result.getNumCols() > 5 ? result.event.get(i, 5) : 0);
+            json.append("}");
+        }
+        json.append("]}");
         return json.toString();
     }
 
@@ -3471,6 +3580,18 @@ public class LineCLI {
                     }
                 }
             }
+            return sb.toString();
+        }
+
+        if (obj instanceof jline.io.Ret.SampleResult) {
+            jline.io.Ret.SampleResult res = (jline.io.Ret.SampleResult) obj;
+            StringBuilder sb = new StringBuilder();
+            sb.append("Sample Path (aggregate: ").append(res.isAggregate).append(")");
+            sb.append(System.lineSeparator());
+            if (res.t != null) {
+                sb.append("Time points: ").append(res.t.length());
+            }
+            sb.append(System.lineSeparator()).append("Events: ").append(res.getNumRows());
             return sb.toString();
         }
 

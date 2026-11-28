@@ -192,7 +192,7 @@ classdef Model
                 'orbitImpatienceDistributions', 'patienceDistributions', ...
                 'breakdownFailure', 'breakdownRepair', 'serverTypes', ...
                 'serverParallelism', ...
-                'immediateFeedback', 'lcdScaling', 'arrivalBatch'};
+                'immediateFeedback', 'lcdScaling', 'arrivalBatch', 'quantum'};
             for n = 1:numel(line_nodes)
                 nd = line_nodes{n};
                 for p = 1:numel(props)
@@ -482,6 +482,12 @@ classdef Model
                 pydist = L.Pareto(line_dist.getParam(1).paramValue, line_dist.getParam(2).paramValue);
             elseif isa(line_dist, 'Weibull')
                 pydist = L.Weibull(line_dist.getParam(1).paramValue, line_dist.getParam(2).paramValue);
+            elseif isa(line_dist, 'LogLogistic')
+                pydist = L.LogLogistic(line_dist.getParam(2).paramValue, line_dist.getParam(1).paramValue);
+            elseif isa(line_dist, 'MassAtOrigin')
+                pydist = L.MassAtOrigin(pybridge.Model.from_line_distribution(line_dist.getInner(), L), line_dist.getP0());
+            elseif isa(line_dist, 'Defective')
+                pydist = L.Defective(pybridge.Model.from_line_distribution(line_dist.getInner(), L), line_dist.getPInf());
             elseif isa(line_dist, 'Lognormal')
                 pydist = L.Lognormal(line_dist.getParam(1).paramValue, line_dist.getParam(2).paramValue);
             elseif isa(line_dist, 'Uniform')
@@ -501,6 +507,15 @@ classdef Model
                 pydist = L.RAP(PYLINE.from_line_matrix(line_dist.getParam(1).paramValue), PYLINE.from_line_matrix(line_dist.getParam(2).paramValue));
             elseif isa(line_dist, 'NHPP')
                 pydist = L.NHPP(PYLINE.from_line_matrix(line_dist.getBreakpoints()), PYLINE.from_line_matrix(line_dist.getRates()), logical(line_dist.isCyclic()));
+            elseif isa(line_dist, 'NNPP')
+                if strcmp(line_dist.getKind(), 'eptmp')
+                    pydist = L.NNPP.eptmp(py.list(num2cell(line_dist.alpha)), py.list(num2cell(line_dist.gamma)), ...
+                        py.list(num2cell(line_dist.omega)), py.list(num2cell(line_dist.phi)), line_dist.getHorizon(), ...
+                        line_dist.getDispersion(), logical(line_dist.isCyclic()), py.int(line_dist.getQ()));
+                else
+                    pydist = L.NNPP.piecewise_linear(py.list(num2cell(line_dist.times)), py.list(num2cell(line_dist.rates)), ...
+                        line_dist.getDispersion(), logical(line_dist.isCyclic()), py.int(line_dist.getQ()));
+                end
             elseif isa(line_dist, 'BMMAPt')
                 % The BATCH marked schedule: mark-major, then batch, then segment.
                 % Only the blocks cross; the Python constructor derives the

@@ -17,10 +17,13 @@ After version 2.0.39, LINE has made extensive use of AI-assistance for its devel
 | [Java](jar/) | jar/                        | Java SE 8+               | Stable       | [PDF](https://line-solver.sourceforge.net/doc/LINE-user-java.pdf), [Primer](https://line-solver.sourceforge.net/doc/LINE-primer-java.pdf) | [Javadoc](https://line-solver.sourceforge.net/javadoc/index.html) |
 | [Python Native](python/) | python/ | Python 3.11+             | Stable                    | [PDF](https://line-solver.sourceforge.net/doc/LINE-user-python.pdf), [Primer](https://line-solver.sourceforge.net/doc/LINE-primer-python.pdf) | [Sphinx](https://line-solver.sourceforge.net/sphinx/index.html) |
 | [C++](cpp/) | cpp/ | C++17 compiler | Stable | [PDF](https://line-solver.sourceforge.net/doc/LINE-user-cpp.pdf), [Primer](https://line-solver.sourceforge.net/doc/LINE-primer-cpp.pdf) | [Doxygen](https://line-solver.sourceforge.net/doxygen-cpp/index.html) |
+| [R](https://sourceforge.net/projects/line-solver/files/) | source package `linesolver_<version>.0.tar.gz` | R 4.0+ (R6, jsonlite, BH); a C++17 compiler and CMake unless a prebuilt engine is given | Stable | [PDF](https://line-solver.sourceforge.net/doc/LINE-user-r.pdf), [Primer](https://line-solver.sourceforge.net/doc/LINE-primer-r.pdf) | [PDF](https://line-solver.sourceforge.net/doc/linesolver-manual.pdf) |
 
 The `jar/` folder contains the canonical Java implementation, building `common/jline.jar`. The JAR is callable from any JVM language and is the portable option: one self-contained file, no build step, any platform with a JVM. Native Python users should use the `python/` folder.
 
 The `cpp/` folder holds the C++ port (headers in `cpp/include/line/`, plus the `line_mp_api` library that programs link for the solver facade), the `line-cli` binary and the native LDES simulation engine. It is the fastest implementation and ships as source; build it with `cpp/make.sh -O` for an optimized build.
+
+The R package `linesolver` is a binding over the C++ engine rather than a fifth implementation: it builds models in R, reads and writes the same JSON model document, and hands every solve to the C++ engine. It is released as a source tarball, inside the integrated archive (`r/`) and on its own beside the zip archives on [SourceForge](https://sourceforge.net/projects/line-solver/files/), and installs with `install.packages("linesolver_<version>.0.tar.gz", repos = NULL, type = "source")`.
 
 ## Command-Line Interface
 

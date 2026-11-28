@@ -898,15 +898,19 @@ def solver_fld(
                 else:
                     # Queue station: check if it receives arrivals from any Source
                     arrival_rate_to_queue = 0.0
+                    # Summed over the SOURCE class s, not read at s = r: P is
+                    # the class-switching routing, so a job emitted in class s
+                    # may reach this queue in class r through a ClassSwitch
+                    # (or a Cache relabelled as one by the rmf decomposition).
                     for src_ist in range(M):
-                        if source_arrivals[src_ist, r] > 0:
-                            # Get routing probability from Source to this queue for this class
-                            # P is station-indexed (M*K x M*K)
-                            src_row = src_ist * K + r
-                            queue_col = ist * K + r
-                            if P is not None and src_row < P.shape[0] and queue_col < P.shape[1]:
-                                routing_prob = P[src_row, queue_col]
-                                arrival_rate_to_queue += source_arrivals[src_ist, r] * routing_prob
+                        for s in range(K):
+                            if source_arrivals[src_ist, s] > 0:
+                                # P is station-indexed (M*K x M*K)
+                                src_row = src_ist * K + s
+                                queue_col = ist * K + r
+                                if P is not None and src_row < P.shape[0] and queue_col < P.shape[1]:
+                                    routing_prob = P[src_row, queue_col]
+                                    arrival_rate_to_queue += source_arrivals[src_ist, s] * routing_prob
 
                     if arrival_rate_to_queue > 0:
                         # Apply arrivals according to entrance probability pie

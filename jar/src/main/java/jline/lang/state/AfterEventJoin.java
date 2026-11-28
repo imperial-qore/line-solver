@@ -41,19 +41,34 @@ public class AfterEventJoin implements Serializable {
         Matrix outprob = new Matrix(1, 1);
         outprob.set(0, 0, 1.0);
 
-        // per-class counts are the last R columns
+        // per-class counts are the last R columns; a quorum join prepends one debt
+        // counter per tag (stragglers of a fired tag still on the branches, see
+        // ModelAdapter.fjtag)
         Matrix n = new Matrix(nRows, R);
         for (int row = 0; row < nRows; row++) {
             for (int r = 0; r < R; r++) {
                 n.set(row, r, inspace.get(row, nCols - R + r));
             }
         }
+        int D = nCols - R;
+        double[][] debt = new double[nRows][D];
+        for (int row = 0; row < nRows; row++) {
+            for (int c = 0; c < D; c++) debt[row][c] = inspace.get(row, c);
+        }
+        JoinNodeParam jnp0 = sn.nodeparam == null ? null : (sn.nodeparam.get(sn.nodes.get(ind)) instanceof JoinNodeParam
+                ? (JoinNodeParam) sn.nodeparam.get(sn.nodes.get(ind)) : null);
 
         if (event == EventType.ARV) {
+            // a straggler of a tag whose quorum already fired is discarded here
+            int slot = debtSlot(jnp0, jobClass);
             for (int row = 0; row < nRows; row++) {
-                n.set(row, jobClass, n.get(row, jobClass) + 1);
+                if (slot >= 0 && slot < D && debt[row][slot] > 0) {
+                    debt[row][slot] -= 1;
+                } else {
+                    n.set(row, jobClass, n.get(row, jobClass) + 1);
+                }
             }
-            outspace = n;
+            outspace = withDebt(debt, n);
             outrate = new Matrix(nRows, 1);
             outrate.ones();
             outrate.scaleEq(-1); // passive action, rate is unspecified
@@ -86,10 +101,11 @@ public class AfterEventJoin implements Serializable {
                 for (int r = 0; r < R; r++) {
                     nrow[r] = n.get(row, r);
                 }
+                double[] drow = debt[row].clone();
                 if (nrow[jobClass] > 0) {
                     // plain (non-forked) job buffered in the departing class
                     nrow[jobClass] -= 1;
-                    outRows.add(nrow);
+                    outRows.add(concat(drow, nrow));
                 } else if (jnp != null && jnp.fjOrigclasses != null && jnp.fjOrigclasses.contains(jobClass)) {
                     Matrix auxm = jnp.fjAuxmatrix.get(jobClass); // B x T
                     Matrix req = jnp.fjRequired.get(jobClass);   // B x 1
@@ -98,32 +114,55 @@ public class AfterEventJoin implements Serializable {
                     }
                     int B = auxm.getNumRows();
                     int T = auxm.getNumCols();
+                    Integer kq = jnp.fjQuorum == null ? null : jnp.fjQuorum.get(jobClass);
+                    int doff = kq == null ? 0 : jnp.fjDebtoff.get(jobClass);
                     int tstar = -1;
                     for (int t = 0; t < T && tstar < 0; t++) {
-                        boolean complete = true;
-                        for (int b = 0; b < B; b++) {
-                            if (nrow[(int) auxm.get(b, t)] < req.get(b, 0)) {
-                                complete = false;
-                                break;
+                        boolean complete;
+                        if (kq == null) {
+                            complete = true;
+                            for (int b = 0; b < B; b++) {
+                                if (nrow[(int) auxm.get(b, t)] < req.get(b, 0)) {
+                                    complete = false;
+                                    break;
+                                }
                             }
+                        } else {
+                            // QUORUM: a fresh tag (no stragglers pending) holding k siblings
+                            double held = 0;
+                            for (int b = 0; b < B; b++) held += nrow[(int) auxm.get(b, t)];
+                            complete = held >= kq && drow[doff + t] == 0;
                         }
                         if (complete) {
                             tstar = t; // lowest complete tag, canonical consumption
                         }
                     }
                     if (tstar >= 0) {
-                        for (int b = 0; b < B; b++) {
-                            nrow[(int) auxm.get(b, tstar)] -= req.get(b, 0);
+                        if (kq == null) {
+                            for (int b = 0; b < B; b++) {
+                                nrow[(int) auxm.get(b, tstar)] -= req.get(b, 0);
+                            }
+                        } else {
+                            // the quorum is consumed; the rest are stragglers still on the branches
+                            double held = 0;
+                            double reqTot = 0;
+                            for (int b = 0; b < B; b++) {
+                                held += nrow[(int) auxm.get(b, tstar)];
+                                nrow[(int) auxm.get(b, tstar)] = 0;
+                                reqTot += req.get(b, 0);
+                            }
+                            drow[doff + tstar] = reqTot - held;
                         }
-                        outRows.add(nrow);
+                        outRows.add(concat(drow, nrow));
                     }
                 }
             }
             if (!outRows.isEmpty()) {
-                outspace = new Matrix(outRows.size(), R);
+                int W = outRows.get(0).length;
+                outspace = new Matrix(outRows.size(), W);
                 for (int i = 0; i < outRows.size(); i++) {
-                    for (int r = 0; r < R; r++) {
-                        outspace.set(i, r, outRows.get(i)[r]);
+                    for (int c = 0; c < W; c++) {
+                        outspace.set(i, c, outRows.get(i)[c]);
                     }
                 }
                 outrate = new Matrix(outRows.size(), 1);
@@ -134,5 +173,43 @@ public class AfterEventJoin implements Serializable {
         }
 
         return new Ret.EventResult(outspace, outrate, outprob);
+    }
+
+    private static double[] concat(double[] a, double[] b) {
+        double[] out = new double[a.length + b.length];
+        System.arraycopy(a, 0, out, 0, a.length);
+        System.arraycopy(b, 0, out, a.length, b.length);
+        return out;
+    }
+
+    private static Matrix withDebt(double[][] debt, Matrix n) {
+        int rows = n.getNumRows();
+        int D = rows > 0 ? debt[0].length : 0;
+        Matrix out = new Matrix(rows, D + n.getNumCols());
+        for (int i = 0; i < rows; i++) {
+            for (int c = 0; c < D; c++) out.set(i, c, debt[i][c]);
+            for (int c = 0; c < n.getNumCols(); c++) out.set(i, D + c, n.get(i, c));
+        }
+        return out;
+    }
+
+    /** Column of the debt prefix counting the stragglers of {@code auxClass}'s tag, or -1. */
+    private static int debtSlot(JoinNodeParam jnp, int auxClass) {
+        if (jnp == null || jnp.fjDebtwidth <= 0 || jnp.fjQuorum == null || jnp.fjOrigclasses == null) {
+            return -1;
+        }
+        for (int r : jnp.fjOrigclasses) {
+            if (!jnp.fjQuorum.containsKey(r)) continue;
+            Matrix auxm = jnp.fjAuxmatrix.get(r);
+            if (auxm == null) continue;
+            for (int b = 0; b < auxm.getNumRows(); b++) {
+                for (int t = 0; t < auxm.getNumCols(); t++) {
+                    if ((int) auxm.get(b, t) == auxClass) {
+                        return jnp.fjDebtoff.get(r) + t;
+                    }
+                }
+            }
+        }
+        return -1;
     }
 }

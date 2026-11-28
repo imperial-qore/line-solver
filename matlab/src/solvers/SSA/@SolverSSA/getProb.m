@@ -62,6 +62,7 @@ end
 
 function Prob = getProb_impl(self, node, state)
 % GETPROB_IMPL Implementation of GETPROB; see the wrapper above.
+lal_ssa_refuse_states(self, 'getProb');
 
 
 % lang='cpp' answers from -a prob and lang='python' from the native solver's

@@ -65,13 +65,15 @@
  * model is refused by name rather than reproduced. A Sink is not refused: it
  * genuinely has no departures.
  *
- * WHAT IS NOT PORTED. `sn_build_fj_sync_map` and `mmap_max` have no home in
- * this tree yet -- the first belongs in `line/api/fj/`, the second in
- * `line/api/mam/` next to the rest of the M3A MMAP algebra -- and the FJ
- * variant is unusable without both. They are transcribed here under their
- * MATLAB names, exactly as `npfqn_traffic_split_cs.h` inlines `mmap_normalize`
- * for the same reason, and should be lifted into their own headers when one is
- * added. Neither is re-derived: both are line-by-line transcriptions.
+ * WHAT IS NOT PORTED. `sn_build_fj_sync_map` has no home in this tree yet --
+ * it belongs in `line/api/fj/` -- and the FJ variant is unusable without it. It
+ * is transcribed here under its MATLAB name, exactly as
+ * `npfqn_traffic_split_cs.h` inlines `mmap_normalize` for the same reason, and
+ * should be lifted into its own header when one is added. It is a line-by-line
+ * transcription, not a re-derivation. `mmap_max` used to be transcribed here
+ * too; it now comes from `line/api/mam/map_max.h`, whose copy is block for
+ * block the same, because two definitions in `line::mam` made every call that
+ * saw both headers ambiguous.
  *
  * ARITHMETIC. The merge, the split and the synchronization are Kronecker
  * algebra and are exact in any field. Compression is not: `mmap_compress` fits
@@ -86,6 +88,7 @@
 #include <utility>
 #include <vector>
 
+#include "line/api/mam/map_max.h"
 #include "line/api/mam/map_moment.h"
 #include "line/api/mam/mmap_compress.h"
 #include "line/api/mam/mmap_lambda.h"
@@ -266,77 +269,6 @@ void reject_opaque_node(const qn::NetworkStruct<T>& sn, std::size_t a, bool fj_a
 }
 
 }  // namespace traffic_detail
-
-/**
- * `mmap_max(MMAPa, MMAPb, k)`: the synchronization of two flows through a join
- * with a queue of length k on each side.
- *
- * The phase space is (phase of a) x (phase of b) x (lead), with `lead` running
- * over 2k+1 blocks: block 0 is "both streams matched", the ODD blocks 1..2k-1
- * are "a is ahead by 1..k" and the EVEN blocks 2..2k are "b is ahead by 1..k".
- * A stream that is k ahead is BLOCKED, which is why the two extreme diagonal
- * blocks carry only the other stream's hidden generator. An arrival is emitted
- * exactly when the lagging stream catches up, i.e. on every transition that
- * moves the lead towards 0, so the join's throughput is bounded by the slower
- * of the two inputs and falls short of it by the blocking probability.
- *
- * Transcription of matlab/lib/m3a/m3a/mmap/mmap_max.m. It belongs in
- * `line/api/mam/`; see the header note on why it is here.
- */
-template <class T>
-Mmap<T> mmap_max(const Mmap<T>& a, const Mmap<T>& b, std::size_t k) {
-    if (k == 0) throw InputError("mmap_max: the synchronization queue must hold at least one job");
-    if (a.classes() != b.classes())
-        throw InputError("mmap_max: the two flows carry different numbers of classes");
-    const T zero = num_traits<T>::from_int(0);
-    const std::size_t na = a.order(), nbp = b.order(), n = na * nbp, nblk = 1 + 2 * k;
-    const Matrix<T> Ia = eye<T>(na), Ib = eye<T>(nbp);
-    const Matrix<T> A0B0 = krons(a.D0, b.D0);
-    const Matrix<T> A1IB = kron(a.D1, Ib);
-    const Matrix<T> IAB1 = kron(Ia, b.D1);
-    const Matrix<T> IAB0 = kron(Ia, b.D0);
-    const Matrix<T> A0IB = kron(a.D0, Ib);
-
-    auto put = [n](Matrix<T>& M, std::size_t rb, std::size_t cb, const Matrix<T>& B) {
-        for (std::size_t i = 0; i < B.rows(); ++i)
-            for (std::size_t j = 0; j < B.cols(); ++j) M(rb * n + i, cb * n + j) = B(i, j);
-    };
-
-    Matrix<T> M0(n * nblk, n * nblk, zero);
-    put(M0, 0, 0, A0B0);
-    put(M0, 0, 1, A1IB);
-    put(M0, 0, 2, IAB1);
-    for (std::size_t blk = 1; blk + 2 <= 2 * k; ++blk) put(M0, blk, blk, A0B0);
-    put(M0, 2 * k - 1, 2 * k - 1, IAB0);
-    put(M0, 2 * k, 2 * k, A0IB);
-    for (std::size_t i = 2; i <= k; ++i) {
-        const std::size_t rb = 1 + 2 * (i - 2), cb = 3 + 2 * (i - 2);
-        put(M0, rb, cb, A1IB);
-        put(M0, rb + 1, cb + 1, IAB1);
-    }
-
-    // The emission matrices all share one pattern; only the two operand blocks
-    // change, which is what makes sum_c Dc = D1 hold by linearity of kron.
-    auto emissions = [&](const Matrix<T>& bArr, const Matrix<T>& aArr) {
-        Matrix<T> M(n * nblk, n * nblk, zero);
-        put(M, 1, 0, bArr);
-        put(M, 2, 0, aArr);
-        for (std::size_t i = 2; i <= k; ++i) {
-            const std::size_t rb = 1 + 2 * (i - 1), cb = 1 + 2 * (i - 2);
-            put(M, rb, cb, bArr);
-            put(M, rb + 1, cb + 1, aArr);
-        }
-        return M;
-    };
-
-    Mmap<T> out;
-    out.D0 = M0;
-    out.D1 = emissions(IAB1, A1IB);
-    out.Dc.reserve(a.classes());
-    for (std::size_t c = 0; c < a.classes(); ++c)
-        out.Dc.push_back(emissions(kron(Ia, b.Dc[c]), kron(a.Dc[c], Ib)));
-    return out;
-}
 
 namespace traffic_detail {
 
@@ -574,7 +506,7 @@ std::vector<Mmap<T>> solver_mam_traffic_mmap(const qn::NetworkStruct<T>& sn, con
         for (const auto& g : groups) {
             Mmap<T> synced = g.second.front();
             for (std::size_t f = 1; f < g.second.size(); ++f) {
-                synced = mmap_normalize(mmap_max(synced, g.second[f], config.fj_sync_q_len));
+                synced = mmap_normalize(mmap_max(synced, g.second[f], static_cast<unsigned>(config.fj_sync_q_len)));
                 if (synced.order() > config.space_max) synced = td::compress_or_refuse(synced);
             }
             flows.push_back(synced);

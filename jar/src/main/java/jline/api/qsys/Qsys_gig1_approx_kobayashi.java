@@ -17,6 +17,9 @@ public final class Qsys_gig1_approx_kobayashi {
      */
     public static Ret.qsys qsys_gig1_approx_kobayashi(double lambda, double mu, double ca, double cs) {
         double rho = lambda / mu;
+        if (rho >= 1.0) { // saturated: no steady state, the mean response time is unbounded
+            return new Ret.qsys(Double.POSITIVE_INFINITY, 1.0);
+        }
         double rhohat = FastMath.exp(-2 * (1 - rho) / (rho * (ca * ca + cs * cs / rho)));
         double W = rhohat / (1 - rhohat) / lambda;
         return new Ret.qsys(W, rhohat);

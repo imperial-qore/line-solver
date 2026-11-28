@@ -31,7 +31,9 @@ import java.util.Map;
  * Kronecker sum into one joint chain modulating a (K,N) input-rate matrix, and that pair with the constant
  * drain rate d = mu is the fluid priority queue of G. Horvath, "Efficient analysis of the MMAP[K]/PH[K]/1
  * priority queue", EJOR 246(1):128-139, 2015 ({@link Mfq_prio_queue}). The fluid level of a class is read
- * as its queue length and its fluid sojourn as its response time.</p>
+ * as its BUFFER: the class's own service is added back, so QN = level + lambda/d and RN = sojourn + 1/d.
+ * Without it a class whose peak input never exceeds d (the top class, typically) read QN = UN = RN = 0
+ * while carrying throughput lambda.</p>
  *
  * <p>THE ROW ORDER IS INVERTED: LINE's classprio is a rank (smaller = higher priority) while
  * FluidPrioQueue takes the LAST row as the highest, so the open classes are sorted by classprio descending,
@@ -45,8 +47,8 @@ import java.util.Map;
  * <p>The values returned are the ones MATLAB's getAvg reports: the analyzer's post-processing
  * ({@code solver_fluid_analyzer.m}) is applied, so a class holding no fluid has no utilization or response
  * time, the others read UN = min(1, QN/c, their throughput-weighted share of the raw total) and RN = QN/TN.
- * A fluid level is not a job count: a class whose peak input (with the classes above it) never exceeds d
- * reports QN = 0 exactly.</p>
+ * With the service added back QN >= lambda/d &gt; 0 for every class, so the post-processing reads UN =
+ * lambda/d and RN = QN/TN = sojourn + 1/d.</p>
  */
 public class MFQPrioAnalyzer implements FluidAnalyzer {
 
@@ -221,11 +223,13 @@ public class MFQPrioAnalyzer implements FluidAnalyzer {
         Matrix TN = new Matrix(M, K);
         for (int i = 0; i < Kc; i++) {
             int k = ord.get(i);
-            QN.set(qi, k, fl.get(i)[0]);
-            RN0.set(qi, k, st.get(i)[0]);
+            // the fluid level is the BUFFER and the sojourn excludes service: add the class's own
+            // service back (QN = level + lambda/d, RN = sojourn + 1/d), as solver_mfq_prio.m does
+            UN0.set(qi, k, Math.min(1.0, lambda[i] / d));
+            QN.set(qi, k, fl.get(i)[0] + UN0.get(qi, k));
+            RN0.set(qi, k, st.get(i)[0] + 1.0 / d);
             TN.set(qi, k, lambda[i]);
             TN.set(si, k, lambda[i]);
-            UN0.set(qi, k, Math.min(1.0, lambda[i] / d));
         }
 
         // the analyzer post-processing (solver_fluid_analyzer.m), which is what getAvg reports

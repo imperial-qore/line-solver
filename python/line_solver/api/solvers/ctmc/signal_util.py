@@ -48,8 +48,12 @@ def signal_lossy_classes(sn, arv_by_class):
         return lossy
     target = getattr(sn, 'signaltarget', None)
     target = np.asarray(target).flatten() if target is not None else None
+    from ...state.reply_block import is_reply_class
     for r in range(K):
         if not issignal[r] or arv_by_class[r] <= 0:
+            continue
+        if is_reply_class(sn, r):
+            # a REPLY completes a synchronous call and removes nobody
             continue
         # sn.signaltarget is 0-based in native Python; -1 means untargeted.
         tgt = int(target[r]) if (target is not None and r < target.size) else -1

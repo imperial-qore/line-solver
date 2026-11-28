@@ -206,7 +206,8 @@ public final class Pfqn_linearizermx {
 
         for (int i = 0; i < M; i++) {
             for (int r : closedClasses) {
-                UN.set(i, r, XN.get(r) * LLocal.get(i, r));
+                // per-server utilization U = X*D/c, as in pfqn_linearizerms
+                UN.set(i, r, XN.get(r) * LLocal.get(i, r) / nservers.get(i));
             }
         }
 

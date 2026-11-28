@@ -40,9 +40,10 @@
  *    under gated service. The port satisfies it as an identity, so exhaustive
  *    and gated are cross-checked against one common invariant.
  *
- * A simulator is deliberately NOT used as an oracle: LINE's LDES polling server
- * parks at the last visited queue rather than roving, which puts a systematic
- * negative offset of a few percent on its waiting times relative to Takagi.
+ * The CTMC of the same station is the independent oracle in the tests. The
+ * LDES polling server roves through empty buffers, as Takagi's server does,
+ * and agrees with these formulas within simulation error (both engines
+ * after the 2026-11 switchover and feedback fixes; see _kb/09-ldes-and-cache.md).
  */
 
 #include <cstddef>

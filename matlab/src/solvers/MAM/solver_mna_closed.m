@@ -45,9 +45,26 @@ end
 QNc = sn.njobs;
 lambda_lb = zeros(1,K);
 lambda_ub = zeros(1,K);
+% The bracket is the bottleneck bound on the throughput at the reference
+% station: a finite-server station i saturates class k at
+% nservers(i)*rate(i,k)/V(i,k). With unit visits this is the former
+% min(rates); the former ignored the visits, so a class visiting a station 3.3
+% times per cycle started at U = 3.3 there, the PS geometric term U - U^(N+1)
+% went negative, the bisection read that as "too few jobs" and never left the
+% infeasible bound.
 for k=1:K
-    lambda_ub(k) = min(sn.rates(find(sn.nservers<Inf),k));
+    best = Inf;
+    for ist=1:M
+        vik = V(sn.stationToStateful(ist),k); % sn.visits rows are stateful nodes
+        if vik > 0 && isfinite(sn.rates(ist,k)) && sn.rates(ist,k) > 0 && isfinite(sn.nservers(ist))
+            best = min(best, sn.nservers(ist)*sn.rates(ist,k)/vik);
+        end
+    end
+    if isfinite(best)
+        lambda_ub(k) = best;
+    end
 end
+lambda_ub0 = lambda_ub;
 
 QN = zeros(1,K);
 mubar = [];
@@ -105,6 +122,18 @@ totiter = it_out;
                 lambda_lb(k) = lambda(k);
             else
                 lambda_ub(k) = lambda(k);
+            end
+            % the classes share stations, so a bracket end set while the other
+            % classes' throughputs were still far off can go stale: once the
+            % bracket has collapsed with the population target still missed,
+            % reopen the side that was crossed, else the class freezes at the
+            % stale end and the run ends at iter_max with QN ~= N
+            if lambda_ub(k) - lambda_lb(k) <= GlobalConstants.FineTol * lambda_ub0(k) && abs(QN(k) - QNc(k)) > options.iter_tol
+                if QN(k) < QNc(k)
+                    lambda_ub(k) = lambda_ub0(k);
+                else
+                    lambda_lb(k) = 0;
+                end
             end
             lambda(k) = (lambda_ub(k) + lambda_lb(k)) / 2;
         end
@@ -277,7 +306,7 @@ totiter = it_out;
                                     for k=inchain
                                         T(ist,k) = a1(ist,k);
                                         U(ist,k) = S(ist,k)*T(ist,k);
-                                        Q(ist,k) = T(ist,k).*S(ist,k)*V(ist,k);
+                                        Q(ist,k) = T(ist,k).*S(ist,k); % T is already visit-weighted
                                         R(ist,k) = Q(ist,k)/T(ist,k);
                                     end
                                 end
@@ -291,7 +320,13 @@ totiter = it_out;
                                     %Nc = sum(sn.njobs(inchain)); % closed population
                                     Uden = min([1-GlobalConstants.FineTol,sum(U(ist,:))]);
                                     for k=inchain
-                                        Q(ist,k) = (U(ist,k)-U(ist,k)^(sum(sn.njobs(inchain))+1))/(1-Uden); % geometric bound type approximation
+                                        % geometric approximation truncated at the chain population:
+                                        % the station's total queue Uden(1-Uden^Nc)/(1-Uden) split in
+                                        % proportion to U(ist,k); for one class it is (U-U^(Nc+1))/(1-U).
+                                        % The former per-class numerator U-U^(Nc+1) is zero at U = 1,
+                                        % negative above it and, with several classes, not monotone in
+                                        % U(ist,k), so the throughput bisection stalled or never converged
+                                        Q(ist,k) = U(ist,k)*(1-Uden^sum(sn.njobs(inchain)))/(1-Uden);
                                         %Q(ist,k) = UN(ist,k)/(1-Uden);
                                         R(ist,k) = Q(ist,k)/T(ist,k);
                                     end

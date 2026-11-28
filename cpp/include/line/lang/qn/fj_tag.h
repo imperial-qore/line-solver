@@ -60,6 +60,7 @@
 #include <string>
 #include <vector>
 
+#include "line/api/sn/sn_join_droprate.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/util/error.h"
 
@@ -103,7 +104,7 @@ std::vector<std::vector<double>> node_visit_sum(const NetworkStruct<T>& sn) {
  * traps) can only be asked during branch discovery and are raised there.
  */
 template <class T>
-void sn_fj_validate(const NetworkStruct<T>& sn) {
+void sn_fj_validate(const NetworkStruct<T>& sn, std::size_t tag_pool = 0) {
     const std::vector<std::vector<double>> Vn = fj_detail::node_visit_sum(sn);
     for (std::size_t f = 1; f <= sn.nodes.size(); ++f) {
         if (sn.nodes[f - 1].nodetype != NodeType::Fork) continue;
@@ -189,7 +190,10 @@ void sn_fj_validate(const NetworkStruct<T>& sn) {
             if (c != 0)
                 for (std::size_t s = 0; s < sn.nclasses; ++s)
                     if (sn.chains[c - 1][s] && !std::isfinite(sn.njobs()[s])) open = true;
-            if (open)
+            // An OPEN chain has no population to size the tag pool by; SolverCTMC
+            // sizes it by its cutoff (`tag_pool`) and truncates the fork-join
+            // section there, as it truncates every open station.
+            if (open && tag_pool == 0)
                 throw UnsupportedError(ErrorKind{"Fork"},
                     "sn_fj_validate: class '" + sn.classes[r - 1].name +
                     "' is routed through the Fork node '" + sn.nodes[f - 1].name +
@@ -277,15 +281,19 @@ void sn_fj_validate(const NetworkStruct<T>& sn) {
  *
  * @param sn the refreshed struct of the model
  * @return an empty string when the fork-join construction may run
+ *
+ * @param tag_pool the CTMC cutoff that truncates an open chain's fork-join
+ *        section, 0 for none (SolverSSA): an open chain through a Fork is then
+ *        refused, as before
  */
 template <class T>
-std::string sn_fj_supports(const NetworkStruct<T>& sn) {
+std::string sn_fj_supports(const NetworkStruct<T>& sn, std::size_t tag_pool = 0) {
     bool any_fj = sn.has_fork();
     for (std::size_t i = 0; i < sn.nodes.size() && !any_fj; ++i)
         if (sn.nodes[i].nodetype == NodeType::Join) any_fj = true;
     if (!any_fj) return std::string();
     try {
-        sn_fj_validate(sn);
+        sn_fj_validate(sn, tag_pool);
     } catch (const line::Error& e) {
         // the validator's own refusal, turned into an answer
         return std::string(e.what());
@@ -296,11 +304,22 @@ std::string sn_fj_supports(const NetworkStruct<T>& sn) {
 /**
  * Port of `ModelAdapter.fjtag`.
  *
+ * OPEN CHAINS AND QUORUM JOINS (python `fjtag(model, tag_pool)`). An open chain
+ * has no population to size the tag pool by, so it is sized by the caller's
+ * truncation: at most `tag_pool` fork-join jobs are in progress at once, and a
+ * parent finding every tag in use waits at the Fork (`after_event_fork` refuses
+ * one more once it holds `tag_pool`). A QUORUM join releases its parent before
+ * the stragglers finish, so a closed chain's sibling groups in progress are not
+ * bounded by its population either: its pool is max(N, tag_pool), and without a
+ * truncation the join is refused by name. SolverCTMC passes its cutoff;
+ * SolverSSA passes none.
+ *
  * @param sn a refreshed struct whose Fork nodes all have a matched Join
+ * @param tag_pool the truncation, 0 for none
  */
 template <class T>
-FjTagged<T> fj_tag(const NetworkStruct<T>& sn) {
-    sn_fj_validate(sn);
+FjTagged<T> fj_tag(const NetworkStruct<T>& sn, std::size_t tag_pool = 0) {
+    sn_fj_validate(sn, tag_pool);
 
     const std::size_t K = sn.nclasses;
     const std::size_t I = sn.nodes.size();
@@ -333,6 +352,8 @@ FjTagged<T> fj_tag(const NetworkStruct<T>& sn) {
         std::vector<std::size_t> branchheads;
         std::vector<std::vector<std::size_t>> branchsets;
         std::vector<std::vector<std::size_t>> auxmatrix;  // B x T
+        bool open = false;     ///< the chain is open
+        std::size_t quorum = 0;  ///< siblings a quorum join waits for, 0 = standard join
     };
     std::vector<ForkInfo> info;
 
@@ -470,7 +491,39 @@ FjTagged<T> fj_tag(const NetworkStruct<T>& sn) {
                 for (std::size_t s = 0; s < K; ++s)
                     if (sn.chains[c - 1][s]) tot += sn.njobs()[s];
             }
-            const std::size_t Tt = static_cast<std::size_t>(tot + 0.5);
+            // Siblings one firing emits, summed over the branches.
+            std::size_t emitted = 0;
+            for (std::size_t b = 0; b < B; ++b) emitted += fi.wlink.empty() ? fi.w : fi.wlink[b];
+            const std::size_t kq = ::line::sn::sn_join_quorum(sn, j, emitted);
+            fi.open = !std::isfinite(tot);
+            fi.quorum = kq < emitted ? kq : 0;
+            std::size_t Tt = 0;
+            if (fi.open) {
+                // the chain-open refusal is the validator's, when no pool is given
+                Tt = tag_pool;
+            } else if (fi.quorum > 0) {
+                if (tag_pool == 0)
+                    throw UnsupportedError(ErrorKind{"JoinPartial"},
+                        "A quorum (PARTIAL) join lets the stragglers of a fork outlive their parent, so "
+                        "the native CTMC needs a cutoff to bound the sibling groups in progress.");
+                Tt = std::max(static_cast<std::size_t>(tot + 0.5), tag_pool);
+            } else {
+                Tt = static_cast<std::size_t>(tot + 0.5);
+            }
+            // An auxiliary class is closed, so it needs a station of its own route
+            // as reference: an open class's is the Source.
+            std::size_t aux_ref = sn.classes[r - 1].refstat;
+            if (fi.open) {
+                bool found = false;
+                for (std::size_t b = 0; b < B && !found; ++b)
+                    for (std::size_t x = 0; x < fi.branchsets[b].size() && !found; ++x) {
+                        const std::size_t cn = fi.branchsets[b][x];
+                        if (sn.nodes[cn - 1].station != 0 && sn.nodes[cn - 1].nodetype != NodeType::Join) {
+                            aux_ref = sn.nodes[cn - 1].station;
+                            found = true;
+                        }
+                    }
+            }
             if (Tt == 0)
                 throw InputError("fj_tag: the chain of class '" + sn.classes[r - 1].name +
                                  "' routed through '" + sn.nodes[f - 1].name +
@@ -486,6 +539,7 @@ FjTagged<T> fj_tag(const NetworkStruct<T>& sn) {
                     ac.population = 0.0;
                     ac.completes = false;
                     ac.is_ref_class = false;
+                    ac.refstat = aux_ref;
                     const std::size_t a = V.add_class(ac);
                     fi.auxmatrix[b][t - 1] = a;
 
@@ -496,6 +550,34 @@ FjTagged<T> fj_tag(const NetworkStruct<T>& sn) {
                         const std::size_t ist = sn.nodes[cn - 1].station;
                         if (ist == 0 || sn.nodes[cn - 1].nodetype == NodeType::Join) continue;
                         V.set_service(ist, a, sn.service[ist - 1][r - 1]);
+                        // ...and under the parent's SERVER RULES: its setup and
+                        // delay-off laws and its server parallelism are per class
+                        // too, so a sibling that did not inherit them would be
+                        // refused at a setup station ("served without a setup and
+                        // delay-off law") and would seize one server where the
+                        // parent seizes n (python/JAR/MATLAB `fjtag`, 2026-11-24).
+                        typename std::map<std::size_t, SetupDelayOffParam<T>>::iterator sdp =
+                            V.setupparam.find(ist);
+                        if (sdp != V.setupparam.end()) {
+                            SetupDelayOffParam<T>& P = sdp->second;
+                            if (r - 1 < P.setup.size() && !P.setup[r - 1].disabled) {
+                                const lang::Distrib<T> law = P.setup[r - 1];
+                                if (P.setup.size() < a) P.setup.resize(a, lang::Distrib<T>::disabled_dist());
+                                P.setup[a - 1] = law;
+                            }
+                            if (r - 1 < P.delayoff.size() && !P.delayoff[r - 1].disabled) {
+                                const lang::Distrib<T> law = P.delayoff[r - 1];
+                                if (P.delayoff.size() < a)
+                                    P.delayoff.resize(a, lang::Distrib<T>::disabled_dist());
+                                P.delayoff[a - 1] = law;
+                            }
+                        }
+                        std::vector<std::size_t>& par = V.stations[ist - 1].server_parallelism;
+                        if (r - 1 < par.size() && par[r - 1] > 1) {
+                            const std::size_t deg = par[r - 1];
+                            if (par.size() < a) par.resize(a, 1);
+                            par[a - 1] = deg;
+                        }
                     }
                     // The sibling routing is the parent's, restricted to the
                     // branch. The auxiliary class TERMINATES at the join: it has
@@ -668,24 +750,49 @@ FjTagged<T> fj_tag(const NetworkStruct<T>& sn) {
         if (std::find(jp.origclasses.begin(), jp.origclasses.end(), fi.r) == jp.origclasses.end())
             jp.origclasses.push_back(fi.r);
         jp.auxmatrix[fi.r] = fi.auxmatrix;
-        // Siblings of branch b a firing consumes. Under STD it is the tasks that
-        // branch was sent -- the per-destination count when the fork declares
-        // one, the node-wide count otherwise. Under PARTIAL the Join's own
-        // quorum is what it waits for, so the quorum LOWERS this count rather
-        // than replacing the mechanism.
+        // Siblings of branch b a STANDARD firing consumes: the tasks that branch
+        // was sent -- the per-destination count when the fork declares one, the
+        // node-wide count otherwise.
         std::vector<std::size_t> reqb(fi.auxmatrix.size(), fi.w);
         if (!fi.wlink.empty())
             for (std::size_t b = 0; b < reqb.size() && b < fi.wlink.size(); ++b)
                 reqb[b] = fi.wlink[b];
-        typename std::map<std::size_t, typename NetworkStruct<T>::JoinDecl>::const_iterator jdq =
-            sn.joindecl.find(fi.j);
-        if (jdq != sn.joindecl.end() && jdq->second.strategy == lang::JoinStrategy::PARTIAL &&
-            jdq->second.quorum > 0.0) {
-            const std::size_t q = static_cast<std::size_t>(jdq->second.quorum + 0.5);
-            for (std::size_t b = 0; b < reqb.size(); ++b)
-                if (q < reqb[b]) reqb[b] = q;
-        }
         jp.required[fi.r] = reqb;
+        // QUORUM (JoinStrategy.PARTIAL): the join fires on the first k of the
+        // tag's siblings, whichever branches they come from, and the stragglers
+        // are discarded when they reach it (SolverLDES). One debt counter per
+        // tag, leading the Join row, says how many stragglers of a fired tag are
+        // still on the branches (`after_event_join`). Lowering the per-branch
+        // count instead, as this port did before, waits for k siblings on EVERY
+        // branch, which is a different join.
+        if (fi.quorum > 0) {
+            jp.quorum[fi.r] = fi.quorum;
+            jp.debtoff[fi.r] = jp.debtwidth;
+            jp.debtwidth += fi.auxmatrix.empty() ? 0 : fi.auxmatrix[0].size();
+        }
+        // An OPEN class never visits its branches (its siblings do), so its
+        // infinite class capacity there would leave the branch station unbounded
+        // and its ordered buffer at the width of the empty initial row: the
+        // station would hold at most S+1 siblings whatever the tag pool.
+        if (fi.open)
+            for (std::size_t b = 0; b < fi.branchsets.size(); ++b)
+                for (std::size_t x = 0; x < fi.branchsets[b].size(); ++x) {
+                    const std::size_t cn = fi.branchsets[b][x];
+                    if (sn.nodes[cn - 1].station != 0 && sn.nodes[cn - 1].nodetype != NodeType::Join)
+                        V.classcap[sn.nodes[cn - 1].station - 1][fi.r - 1] = 0.0;
+                }
+    }
+    // An open chain's branch station is bounded by its tags: with every class
+    // capacity finite, an unbounded station takes their sum (python fjtag).
+    for (std::size_t i = 0; i < V.stations.size() && i < V.cap.size(); ++i) {
+        if (std::isfinite(V.cap[i])) continue;
+        bool allfin = true;
+        double rowsum = 0.0;
+        for (std::size_t a = 0; a < V.classcap[i].size(); ++a) {
+            if (!std::isfinite(V.classcap[i][a])) allfin = false;
+            else rowsum += V.classcap[i][a];
+        }
+        if (allfin) V.cap[i] = rowsum;
     }
 
     // The firing list: one entry per (fork, class, tag).

@@ -68,8 +68,9 @@ public final class FJ_xmax {
             double outerSum = 0.0;
             for (int n = 1; n <= K; n++) {
                 double innerSum = 0.0;
-                for (int m = 1; m <= n; m++) {
-                    innerSum += Maths.binomialCoeff(n, m) * Maths.fact((double) m) / (2.0 * Math.pow((double) n, (double) (m + 1)));
+                // int_0^inf S(t)^n dt with S(t) = exp(-mu t)(1 + mu t)
+                for (int m = 0; m <= n; m++) {
+                    innerSum += Maths.binomialCoeff(n, m) * Maths.fact((double) m) / Math.pow((double) n, (double) (m + 1));
                 }
                 double sign = ((n - 1) % 2 == 0) ? 1.0 : -1.0;
                 outerSum += Maths.binomialCoeff(K, n) * sign * innerSum;
@@ -124,7 +125,7 @@ public final class FJ_xmax {
                 }
             }
             double sign = ((n + 1) % 2 == 0) ? 1.0 : -1.0;
-            Xmax += sign * innerSum;
+            Xmax += Maths.binomialCoeff(K, n) * sign * innerSum;
         }
         return Xmax;
     }

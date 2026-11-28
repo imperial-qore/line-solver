@@ -9,6 +9,7 @@ import jline.GlobalConstants;
 import jline.lang.Element;
 import jline.lang.processes.APH;
 import jline.lang.processes.Distribution;
+import jline.lang.processes.Erlang;
 import jline.lang.processes.DistributionScaling;
 import jline.lang.processes.Exp;
 import jline.lang.processes.Immediate;
@@ -30,6 +31,9 @@ import java.util.Map;
  * </p>
  */
 public class WorkflowActivity extends Element {
+
+    /** Order of the Erlang surrogate of a deterministic host demand (sn_nonmarkov_toph's default nonmkvorder). */
+    public static final int DET_PHASES = 20;
 
     private Distribution hostDemand;
     private double hostDemandMean;
@@ -154,12 +158,19 @@ public class WorkflowActivity extends Element {
 
         double mean = hostDemandMean;
         double scv = hostDemandSCV;
+        Markovian ph;
         if (scv < GlobalConstants.FineTol) {
-            scv = 1.0;
+            // A deterministic law has no finite PH representation and a
+            // two-moment fit would need infinitely many phases: use the Erlang
+            // of order DET_PHASES, the Det surrogate of sn_nonmarkov_toph. It
+            // used to be an Exp of the same mean, which got even the mean of a
+            // fork-join of Det leaves wrong.
+            ph = Erlang.fitMeanAndOrder(mean, DET_PHASES);
+        } else {
+            ph = APH.fitMeanAndSCV(mean, scv);
         }
-        APH aph = APH.fitMeanAndSCV(mean, scv);
-        Matrix alpha = aph.getInitProb();
-        Matrix T = aph.D(0);
+        Matrix alpha = ph.getInitProb();
+        Matrix T = ph.D(0);
 
         if (alpha.getNumRows() > 1 && alpha.getNumCols() == 1) {
             alpha = alpha.transpose();

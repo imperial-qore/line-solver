@@ -574,6 +574,12 @@ public class SolverJMT extends NetworkSolver {
                                 + "bound and a throughput below the arrival rate on a stable station. Use SolverMVA, "
                                 + "SolverLDES or SolverSSA; JMT simulates GATED polling correctly.";
                     }
+                    if (pt == jline.lang.constant.PollingType.DECREMENTING || pt == jline.lang.constant.PollingType.GLIMITED) {
+                        return "SolverJMT does not support "
+                                + (pt == jline.lang.constant.PollingType.DECREMENTING ? "DECREMENTING" : "G-LIMITED")
+                                + " polling: JMT has no polling server for this discipline. Use SolverLDES, "
+                                + "SolverSSA or SolverCTMC.";
+                    }
                 }
             }
         }
@@ -692,6 +698,99 @@ public class SolverJMT extends NetworkSolver {
             }
         }
         return "";
+    }
+
+    /**
+     * The disciplines LINE exports to JSIM as a {@code PreemptiveServer}: the
+     * preemptive-resume/repeat families, SRPT and EDF.
+     */
+    static boolean jmtIsPreemptiveServerSched(SchedStrategy sched) {
+        return sched == SchedStrategy.SRPT || sched == SchedStrategy.SRPTPRIO
+                || sched == SchedStrategy.LCFSPR || sched == SchedStrategy.LCFSPRPRIO
+                || sched == SchedStrategy.LCFSPI || sched == SchedStrategy.LCFSPIPRIO
+                || sched == SchedStrategy.FCFSPR || sched == SchedStrategy.FCFSPRPRIO
+                || sched == SchedStrategy.FCFSPI || sched == SchedStrategy.FCFSPIPRIO
+                || sched == SchedStrategy.EDF;
+    }
+
+    /**
+     * What a JSIM run cannot carry when the JMT.jar in use is release 1.5.0 or
+     * later; "" when the jar predates 1.5.0 (LINE's own patched JMT) or the
+     * model needs none of it.
+     *
+     * <p>Stock JMT 1.5.0 lacks the engine patches LINE's JMT carries, and two
+     * of the gaps change the answer rather than failing loudly:
+     * <ul>
+     *   <li>PREEMPTION. 1.5.0 has no {@code PreemptiveServer(Integer,
+     *   Integer[], ServiceStrategy[])} constructor, and when the station is
+     *   given the 4-argument form it accepts, it serves the jobs
+     *   non-preemptively: an M/M/1 SRPT queue reports E[N] 0.851 against the
+     *   0.717 of LINE's JMT, and a preemptive-priority class 0.847 against the
+     *   exact 0.600. The FCFS-PI and LCFS-PI strategy classes are absent.</li>
+     *   <li>CACHES. The cache hit/miss class switch is keyed on JobClass
+     *   instances that 1.5.0's XML loader does not share with the runtime, so
+     *   every hit class reports a zero hit rate and zero throughput, and a
+     *   closed cache model does not terminate.</li>
+     * </ul>
+     *
+     * @param sn      the model struct
+     * @param method  the concrete method name; JMVA methods are unaffected
+     * @param version the JMT version, as {@link SysUtils#jmtVersion(String)}
+     * @return empty string when supported, otherwise the refusal
+     */
+    public static String jmt150Refusal(NetworkStruct sn, String method, String version) {
+        if (sn == null || !SysUtils.jmtIsAtLeast150(version)) {
+            return "";
+        }
+        if (method != null && method.toLowerCase().startsWith("jmva")) {
+            return "";
+        }
+        if (sn.sched != null && sn.stations != null) {
+            for (int ist = 0; ist < sn.nstations; ist++) {
+                SchedStrategy sched = sn.sched.get(sn.stations.get(ist));
+                if (jmtIsPreemptiveServerSched(sched)) {
+                    return "Station " + sn.nodenames.get((int) sn.stationToNode.get(ist)) + " uses "
+                            + SchedStrategy.toText(sched) + " scheduling, which JMT " + version
+                            + " does not simulate correctly: its PreemptiveServer serves the jobs"
+                            + " non-preemptively (and the FCFS-PI/LCFS-PI strategies are missing),"
+                            + " so the result would describe a different discipline. Use the JMT.jar"
+                            + " shipped with LINE (LINE_JMT_JAR), or SolverSSA, SolverLDES or SolverCTMC.";
+                }
+            }
+        }
+        if (sn.nodetype != null) {
+            for (int ind = 0; ind < sn.nodetype.size(); ind++) {
+                if (sn.nodetype.get(ind) == NodeType.Cache) {
+                    return "Node " + sn.nodenames.get(ind) + " is a Cache, which JMT " + version
+                            + " does not simulate correctly: its cache never routes a job to the hit"
+                            + " class, so hit rates and hit/miss throughputs come back as zero, and a"
+                            + " closed cache model does not terminate. Use the JMT.jar shipped with"
+                            + " LINE (LINE_JMT_JAR), or SolverLDES, SolverSSA, SolverNC or SolverMVA.";
+                }
+            }
+        }
+        return "";
+    }
+
+    /** The FeatureSet-style refusal id of a {@link #jmt150Refusal} sentence. */
+    static ErrorId jmt150RefusalId(NetworkStruct sn, String reason) {
+        if (reason != null && reason.startsWith("Node ")) {
+            return ErrorId.unsupported("Cache");
+        }
+        if (sn != null && sn.sched != null && sn.stations != null) {
+            for (int ist = 0; ist < sn.nstations; ist++) {
+                SchedStrategy sched = sn.sched.get(sn.stations.get(ist));
+                if (jmtIsPreemptiveServerSched(sched)) {
+                    return ErrorId.unsupported("SchedStrategy_" + sched.name());
+                }
+            }
+        }
+        return ErrorId.unsupported("Structure");
+    }
+
+    /** The version of the JMT.jar this solver runs, "" when it declares none. */
+    public String getJmtVersion() {
+        return SysUtils.jmtVersion(this.jmtPath);
     }
 
     /**
@@ -1620,6 +1719,19 @@ public class SolverJMT extends NetworkSolver {
         return simulationTimeoutSeconds;
     }
 
+    /**
+     * The hard bound for one JMT subprocess: the remaining armed budget plus
+     * {@link JmtBackend#HARD_GRACE_SECONDS}, tightened by an explicit
+     * {@link #setSimulationTimeoutSeconds(long)}; 0 when neither is set.
+     */
+    private long subprocessKillSeconds() {
+        long kill = JmtBackend.killSeconds();
+        if (this.simulationTimeoutSeconds > 0) {
+            kill = kill > 0 ? Math.min(kill, this.simulationTimeoutSeconds) : this.simulationTimeoutSeconds;
+        }
+        return kill;
+    }
+
     public void setSimulationTimeoutSeconds(long timeoutSeconds) {
         this.simulationTimeoutSeconds = timeoutSeconds;
     }
@@ -1814,6 +1926,9 @@ public class SolverJMT extends NetworkSolver {
         solverResult.AN = new Matrix(sn.nstations, sn.nclasses);
         solverResult.WN = new Matrix(sn.nstations, sn.nclasses);
         solverResult.TardN = new Matrix(sn.nstations, sn.nclasses);
+        // Cells the recurrence test below leaves NaN, so that getAvg keeps them NaN
+        // instead of zeroing them as disabled handles (MATLAB result.Avg.Unmeasured)
+        solverResult.Unmeasured = new Matrix(sn.nstations, sn.nclasses);
         solverResult.SysTardN = new Matrix(1, sn.nclasses);
         solverResult.CN = new Matrix(1, sn.nchains);  // Mean system response times per chain
         solverResult.XN = new Matrix(1, sn.nchains);  // Mean system throughputs per chain
@@ -1846,6 +1961,34 @@ public class SolverJMT extends NetworkSolver {
         fjRespT.fill(Double.NaN);
         Matrix fjQLen = new Matrix(sn.nnodes, sn.nclasses);
         fjQLen.fill(Double.NaN);
+
+        // A (station, class) cell that NO measure ever sampled (analyzed + discarded = 0
+        // in every measure reported for it) never held a job of that class during the
+        // run, so an unmeasured cell there is exactly 0. sn.visits cannot see this under
+        // REDUCIBLE routing (test_CQN_Reduc_2: visits 0.5 in all four cells, yet from
+        // the initial state Class2 never reaches the Delay). A starved class that is
+        // PRESENT (prio_hol_closed HOLQueue Class2, QLen sampled) keeps NaN. Matches
+        // MATLAB getResults.m cellSampled (2026-11-16).
+        boolean[][] cellSampled = new boolean[sn.nstations][sn.nclasses];
+        for (int m = 0; m < this.jmtResult.metrics.size(); m++) {
+            Metric metric = this.jmtResult.metrics.get(m);
+            String sName = metric.getStationName();
+            String cName = metric.getClassName();
+            if (sName == null || cName == null) {
+                continue;
+            }
+            int nd = sn.nodenames.indexOf(sName);
+            int r = sn.classnames.indexOf(cName);
+            if (nd < 0 || r < 0) {
+                continue;
+            }
+            int ist = (int) sn.nodeToStation.get(nd);
+            if (ist < 0 || ist >= sn.nstations) {
+                continue;
+            }
+            long nsamp = (long) metric.getAnalyzedSamples() + (long) metric.getDiscardedSamples();
+            cellSampled[ist][r] = cellSampled[ist][r] || nsamp > 0;
+        }
 
         for (int m = 0; m < this.jmtResult.metrics.size(); m++) {
             Metric metric = this.jmtResult.metrics.get(m);
@@ -1979,51 +2122,69 @@ public class SolverJMT extends NetworkSolver {
                     open = false;
                 }
             }
-            int sumJobs = 0;
-            for (int r : rList) {
-                sumJobs += sn.njobs.get(r);
-            }
-            
             // Debug: check if rList is empty for JMVA
             if (rList.isEmpty()) {
                 line_warning("SolverJMT", "rList is empty for metric class: %s", metricClass);
             }
 
-            // For closed classes, filter metrics with insufficient analyzed samples (matches MATLAB getResults.m)
-            // A class is considered recurrent only if analyzedSamples > total jobs in its chain
-            if (!open && metric.getAnalyzedSamples() <= sumJobs) {
-                continue;  // Leave as 0 (starved class)
+            // RECURRENCE TEST FOR CLOSED CLASSES (matches MATLAB getResults.m). A measure
+            // with no more analyzed samples than the class's CHAIN holds jobs estimates
+            // nothing. The population compared against is the CHAIN's: it used to be the
+            // sum over rList, i.e. one class's population for a per-class measure. Such a
+            // cell is exactly 0 for a class with zero visits in its chain (structurally
+            // transient) and NaN otherwise: a recurrent but unconverged class (e.g. one
+            // starved behind higher priorities, prio_hol_closed) is not empty, and
+            // leaving the 0 the matrix was created with fabricated an empty station.
+            double value = metric.getMeanValue();
+            if (!open && !rList.isEmpty() && metric.getAnalyzedSamples() <= jmtChainPopulation(sn, rList.get(0))) {
+                int ist0 = istStations.isEmpty() ? -1 : istStations.get(0);
+                boolean neverSampled = ist0 >= 0 && ist0 < sn.nstations && !cellSampled[ist0][rList.get(0)];
+                value = (jmtClassTransient(sn, rList.get(0)) || jmtAbsentAtStation(sn, ist0, rList.get(0))
+                        || neverSampled) ? 0.0 : Double.NaN;
+                if (Double.isNaN(value) && !istStations.isEmpty() && istStations.get(0) >= 0) {
+                    switch (metric.getMetricType()) {
+                        case QLen:
+                        case Util:
+                        case RespT:
+                        case ArvR:
+                        case Tput:
+                            solverResult.Unmeasured = setValues(solverResult.Unmeasured, istStations, rList, 1.0);
+                            break;
+                        default:
+                            break;
+                    }
+                }
             }
 
             switch (metric.getMetricType()) {
                 case QLen:
-                    solverResult.QN = setValues(solverResult.QN, istStations, rList, metric.getMeanValue());
+                    solverResult.QN = setValues(solverResult.QN, istStations, rList, value);
                     break;
                 case Util:
-                    solverResult.UN = setValues(solverResult.UN, istStations, rList, metric.getMeanValue());
+                    solverResult.UN = setValues(solverResult.UN, istStations, rList, value);
                     break;
                 case RespT:
-                    solverResult.RN = setValues(solverResult.RN, istStations, rList, metric.getMeanValue());
+                    solverResult.RN = setValues(solverResult.RN, istStations, rList, value);
                     break;
                 case ResidT:
-                    solverResult.WN = setValues(solverResult.WN, istStations, rList, metric.getMeanValue());
+                    solverResult.WN = setValues(solverResult.WN, istStations, rList, value);
                     break;
                 case ArvR:
                     if (istStations.get(0) >= 0) {
                         // Regular station
-                        solverResult.AN = setValues(solverResult.AN, istStations, rList, metric.getMeanValue());
+                        solverResult.AN = setValues(solverResult.AN, istStations, rList, value);
                     } else {
                         // This is a cache node - store in nodeCacheAN using the actual node index
                         // Validate bounds before setting
                         if (!indList.isEmpty() && indList.get(0) < sn.nnodes) {
-                            nodeCacheAN = setValues(nodeCacheAN, indList, rList, metric.getMeanValue());
+                            nodeCacheAN = setValues(nodeCacheAN, indList, rList, value);
                         }
                     }
                     break;
                 case Tput:
                     if (istStations.get(0) >= 0) {
                         // Regular station
-                        solverResult.TN = setValues(solverResult.TN, istStations, rList, metric.getMeanValue());
+                        solverResult.TN = setValues(solverResult.TN, istStations, rList, value);
                     } else {
                         // This is a cache node - store in both cacheTN and nodeCacheTN
                         // Validate bounds before setting
@@ -2037,19 +2198,19 @@ public class SolverJMT extends NetworkSolver {
                             }
                             List<Integer> cacheIdxList = new ArrayList<>();
                             cacheIdxList.add(cacheIdx);
-                            cacheTN = setValues(cacheTN, cacheIdxList, rList, metric.getMeanValue());
+                            cacheTN = setValues(cacheTN, cacheIdxList, rList, value);
                             // Also store in node-indexed matrix using the actual node index
-                            nodeCacheTN = setValues(nodeCacheTN, indList, rList, metric.getMeanValue());
+                            nodeCacheTN = setValues(nodeCacheTN, indList, rList, value);
                         }
                     }
                     break;
                 case Tard:
-                    solverResult.TardN = setValues(solverResult.TardN, istStations, rList, metric.getMeanValue());
+                    solverResult.TardN = setValues(solverResult.TardN, istStations, rList, value);
                     break;
                 case SysTard:
                     // System tardiness is a 1 x classes metric (no station index)
                     for (int r : rList) {
-                        solverResult.SysTardN.set(0, r, metric.getMeanValue());
+                        solverResult.SysTardN.set(0, r, value);
                     }
                     break;
             }
@@ -3650,6 +3811,15 @@ public class SolverJMT extends NetworkSolver {
 
     @Override
     public void runAnalyzer() throws ParserConfigurationException {
+        // One frame on the per-thread deadline stack for the whole solve:
+        // nested solves draw on it, and the result flag comes from its latch.
+        try (jline.util.LineTimeout.Scope tmo = armTimeout()) {
+            runAnalyzerUnderBudget();
+            flagTimeout(tmo);
+        }
+    }
+
+    private void runAnalyzerUnderBudget() throws ParserConfigurationException {
         long startTime = java.lang.System.nanoTime();
 
         if (this.model == null)
@@ -3686,13 +3856,18 @@ public class SolverJMT extends NetworkSolver {
             line_error(jmtStructuralRefusalId(this.getStruct(), structural), mfilename(new Object() {
             }), "This model contains features not supported by the solver. " + structural);
         }
+        String v150 = jmt150Refusal(this.getStruct(),
+                this.options == null ? "default" : this.options.method, this.getJmtVersion());
+        if (!v150.isEmpty()) {
+            line_error(jmt150RefusalId(this.getStruct(), v150), mfilename(new Object() {
+            }), "This model contains features not supported by the solver. " + v150);
+        }
         if (this.options == null)
             this.options = new SolverOptions(SolverType.JMT);
-        // see _kb/12-interfaces-and-docs.md (Wrappers: JAR subprocess-bridge notes: subprocess timeout mapping)
-        if (this.simulationTimeoutSeconds <= 0
-                && Double.isFinite(options.timeout) && options.timeout > 0) {
-            this.simulationTimeoutSeconds = (long) Math.ceil(options.timeout);
-        }
+        // The wall-clock budget (options.timeout) is armed by runAnalyzer: JSIM is
+        // handed what is left of it as -maxtime (JmtBackend.localCommand), and the
+        // subprocess is killed past that plus a grace (subprocessKillSeconds). It is
+        // NOT written into simulationTimeoutSeconds, which would outlive this solve.
         if (options.verbose == null) {
             options.verbose = VerboseLevel.values()[0];
         }
@@ -3793,7 +3968,7 @@ public class SolverJMT extends NetworkSolver {
                 if (jmtRanRemotely) {
                     cmdOutput = "";
                 } else if (options.verbose == VerboseLevel.DEBUG) {
-                    cmdOutput = SysUtils.system(cmd, simulationTimeoutSeconds);
+                    cmdOutput = SysUtils.system(cmd, subprocessKillSeconds());
                 } else {
                     // Suppress system command output unless in DEBUG mode
                     java.io.ByteArrayOutputStream devNull = new java.io.ByteArrayOutputStream();
@@ -3804,7 +3979,7 @@ public class SolverJMT extends NetworkSolver {
                     try {
                         System.setOut(nullStream);
                         System.setErr(nullStream);
-                        cmdOutput = SysUtils.system(cmd, simulationTimeoutSeconds);
+                        cmdOutput = SysUtils.system(cmd, subprocessKillSeconds());
                     } finally {
                         System.setOut(originalOut);
                         System.setErr(originalErr);
@@ -3816,15 +3991,15 @@ public class SolverJMT extends NetworkSolver {
                 // Check for timeout: the simulation was killed and no result file
                 // exists, so return an empty result flagged as timed out.
                 if (cmdOutput.startsWith("TIMEOUT:")) {
-                    line_warning(mfilename(new Object(){}), "JMT simulation exceeded the wall-clock time budget (options.timeout) and was terminated; returning an empty result.");
-                    SolverResult emptyResult = new SolverResult();
-                    emptyResult.method = options.method;
-                    emptyResult.runtime = (java.lang.System.nanoTime() - startTime) / 1000000000.0;
-                    emptyResult.timedOut = true;
-                    this.result = emptyResult;
+                    // Killed by the hard bound: no result file exists, so there is no
+                    // interim answer to return.
                     cleanupTempDir();
-                    return;
+                    throw JmtBackend.killedError("sim");
                 }
+                // A JSIM run that reached the end of the budget was aborted by
+                // -maxtime and wrote interim results: mark the budget tripped, which
+                // flagTimeout turns into result.timedOut.
+                jline.util.LineTimeout.exceeded();
                 if (options.verbose != VerboseLevel.SILENT && !cmdOutput.isEmpty()) {
                     java.lang.System.out.println("JMT Command output: " + cmdOutput);
                 }
@@ -3886,7 +4061,7 @@ public class SolverJMT extends NetworkSolver {
                 if (jmvaRanRemotely) {
                     cmdOutput = "";
                 } else if (options.verbose == VerboseLevel.DEBUG) {
-                    cmdOutput = SysUtils.system(cmd, simulationTimeoutSeconds);
+                    cmdOutput = SysUtils.system(cmd, subprocessKillSeconds());
                 } else {
                     // Suppress system command output unless in DEBUG mode
                     java.io.ByteArrayOutputStream devNull = new java.io.ByteArrayOutputStream();
@@ -3897,7 +4072,7 @@ public class SolverJMT extends NetworkSolver {
                     try {
                         System.setOut(nullStream);
                         System.setErr(nullStream);
-                        cmdOutput = SysUtils.system(cmd, simulationTimeoutSeconds);
+                        cmdOutput = SysUtils.system(cmd, subprocessKillSeconds());
                     } finally {
                         System.setOut(originalOut);
                         System.setErr(originalErr);
@@ -3909,14 +4084,9 @@ public class SolverJMT extends NetworkSolver {
                 // Check for timeout: JMVA was killed and no result file exists,
                 // so return an empty result flagged as timed out.
                 if (cmdOutput.startsWith("TIMEOUT:")) {
-                    line_warning(mfilename(new Object(){}), "JMT JMVA exceeded the wall-clock time budget (options.timeout) and was terminated; returning an empty result.");
-                    SolverResult emptyResult = new SolverResult();
-                    emptyResult.method = options.method;
-                    emptyResult.runtime = (java.lang.System.nanoTime() - startTime) / 1000000000.0;
-                    emptyResult.timedOut = true;
-                    this.result = emptyResult;
+                    // Killed by the hard bound: JMVA wrote no result file.
                     cleanupTempDir();
-                    return;
+                    throw JmtBackend.killedError("mva");
                 }
                 if (options.verbose != VerboseLevel.SILENT && !cmdOutput.isEmpty()) {
                     java.lang.System.out.println("JMT Command output: " + cmdOutput);
@@ -4189,8 +4359,7 @@ public class SolverJMT extends NetworkSolver {
                 solverjmt.setMaxEvents(-1);
                 numEvents = this.options.samples;
             }
-            // Set a timeout for the sampling simulation (60 seconds by default)
-            solverjmt.setSimulationTimeoutSeconds(60);
+            // No hard cap: the sampling run draws on the caller's armed budget, if any.
             solverjmt.getAvg(); // log data
             
             Matrix[][][] logData = parseLogs(modelCopy, isNodeLogged, MetricType.QLen);
@@ -4462,9 +4631,7 @@ public class SolverJMT extends NetworkSolver {
             SolverJMT sampleSolver = new SolverJMT(modelCopy, copyOptions);
             // JSIM cannot cap events per node, so the budget scales by nodes and classes as in MATLAB sampleSysAggr
             sampleSolver.setMaxEvents(numEvents * sn.nnodes * sn.nclasses);
-            // Set a timeout for the sampling simulation (60 seconds by default)
-            // This prevents getProbAggr/getProbSysAggr from hanging indefinitely
-            sampleSolver.setSimulationTimeoutSeconds(60);
+            // No hard cap: the sampling run draws on the caller's armed budget, if any.
             sampleSolver.runAnalyzer(); // Generate log data
 
             // Process log data with efficient approach - parse all events together
@@ -5033,6 +5200,65 @@ public class SolverJMT extends NetworkSolver {
     // XML serialization methods have been moved to SaveHandlers class
     // Use getSaveHandlers().saveXxx() for all XML generation operations
 
+    /**
+     * Population of the closed chain holding class r, summed over its classes with a
+     * finite population. The recurrence test of a closed-class JMT measure compares
+     * analyzedSamples against this value.
+     */
+    private static double jmtChainPopulation(NetworkStruct sn, int r) {
+        for (int c = 0; c < sn.nchains; c++) {
+            if (sn.chains.get(c, r) > 0) {
+                double pop = 0.0;
+                for (int k = 0; k < sn.nclasses; k++) {
+                    double n = sn.njobs.get(k);
+                    if (sn.chains.get(c, k) > 0 && !Double.isInfinite(n) && !Double.isNaN(n)) {
+                        pop += n;
+                    }
+                }
+                return pop;
+            }
+        }
+        return sn.njobs.get(r);
+    }
+
+    /**
+     * True when class r has zero visits in its chain, so its steady-state measures
+     * are exactly zero (a class only the initial state holds).
+     */
+    private static boolean jmtClassTransient(NetworkStruct sn, int r) {
+        for (int c = 0; c < sn.nchains; c++) {
+            if (sn.chains.get(c, r) > 0) {
+                Matrix v = sn.visits.get(c);
+                double tot = 0.0;
+                for (int i = 0; i < v.getNumRows(); i++) {
+                    tot += v.get(i, r);
+                }
+                return tot == 0.0;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True when class r has zero visits AT station ist, so an unmeasured cell there is
+     * exactly zero even though the class circulates elsewhere (closed Class2 at the
+     * Source of test_OQN_1). Only a class that visits the station and went unconverged
+     * is NaN (matches MATLAB getResults.m unmeasuredCell, 2026-11-16). A negative ist
+     * (a measure with no station) falls back to the class-level rule.
+     */
+    private static boolean jmtAbsentAtStation(NetworkStruct sn, int ist, int r) {
+        if (ist < 0) {
+            return false;
+        }
+        for (int c = 0; c < sn.nchains; c++) {
+            if (sn.chains.get(c, r) > 0) {
+                Matrix v = sn.visits.get(c);
+                return ist < v.getNumRows() && v.get(ist, r) == 0.0;
+            }
+        }
+        return false;
+    }
+
     private Matrix setValues(Matrix matrix, List<Integer> istStations, List<Integer> rList, double value) {
         for (int i : istStations) {
             for (int r : rList) {
@@ -5049,13 +5275,18 @@ public class SolverJMT extends NetworkSolver {
         // The structural rules the default (JSIM) run refuses, so a model this answers true for is one JMT will run
         // (MATLAB SolverJMT.supports; a FIFO cache of capacity 2 used to pass here and die in the writer).
         return FeatureSet.supports(featSupported, featUsed)
-                && jmtMethodRefusal(model.getStruct(), "default", null).isEmpty();
+                && jmtMethodRefusal(model.getStruct(), "default", null).isEmpty()
+                && jmt150Refusal(model.getStruct(), "default", this.getJmtVersion()).isEmpty();
     }
 
     @Override
     public ErrorId unsupportedRefusalId(String method, String reason) {
         if (reason != null && jmtStructuralRefusalId(this.getStruct(), reason).equals(ErrorId.unsupported("Cache"))) {
             return ErrorId.unsupported("Cache");
+        }
+        if (reason != null && !reason.isEmpty()
+                && reason.equals(jmt150Refusal(this.getStruct(), method, this.getJmtVersion()))) {
+            return jmt150RefusalId(this.getStruct(), reason);
         }
         return super.unsupportedRefusalId(method, reason);
     }
@@ -5136,6 +5367,12 @@ public class SolverJMT extends NetworkSolver {
         String structural = jmtMethodRefusal(sn, method, this.options);
         if (!structural.isEmpty()) {
             return structural;
+        }
+        // JMT >= 1.5.0 runs a different code path (jmt150Refusal); releases
+        // before it are unaffected because the predicate is empty for them.
+        String v150 = jmt150Refusal(sn, method, this.getJmtVersion());
+        if (!v150.isEmpty()) {
+            return v150;
         }
         if (sn.lldscaling != null && !sn.lldscaling.isEmpty()) {
             int nrows = FastMath.min(sn.nstations, sn.lldscaling.getNumRows());
@@ -5222,6 +5459,7 @@ public class SolverJMT extends NetworkSolver {
      * @return the path to the JSIM file
      */
     public String writeJSIM(NetworkStruct sn, String outputFileName) throws ParserConfigurationException {
+        jline.io.QN2JSIMG.refuseRoundRobin(sn);
         // Update SaveHandlers with the current network structure
         getSaveHandlers().updateNetworkStruct(sn);
         
@@ -5250,12 +5488,7 @@ public class SolverJMT extends NetworkSolver {
                     if (currentSection.getClassName().equals("Server") && currentNode instanceof jline.lang.nodes.Queue) {
                         jline.lang.nodes.Queue queue = (jline.lang.nodes.Queue) currentNode;
                         SchedStrategy sched = queue.getSchedStrategy();
-                        if (sched == SchedStrategy.SRPT || sched == SchedStrategy.SRPTPRIO ||
-                            sched == SchedStrategy.LCFSPR || sched == SchedStrategy.LCFSPRPRIO ||
-                            sched == SchedStrategy.LCFSPI || sched == SchedStrategy.LCFSPIPRIO ||
-                            sched == SchedStrategy.FCFSPR || sched == SchedStrategy.FCFSPRPRIO ||
-                            sched == SchedStrategy.FCFSPI || sched == SchedStrategy.FCFSPIPRIO ||
-                            sched == SchedStrategy.EDF) {
+                        if (jmtIsPreemptiveServerSched(sched)) {
                             // EDF and not EDD: EDFStrategy implements PreemptiveStrategy, so JMT's
                             // Queue.process casts the server to PreemptiveServer and a plain Server aborts.
                             xml_section.setAttribute("className", "PreemptiveServer");

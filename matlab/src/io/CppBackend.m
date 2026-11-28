@@ -715,6 +715,19 @@ classdef CppBackend < LineBackend
                     isfinite(solver.solvers{1}.options.cutoff)
                 cppOptions.stagecutoff = solver.solvers{1}.options.cutoff;
             end
+            % The stage integrator, when every stage states stiff=false.
+            nonStiff = true; anyStage = false;
+            for si = 1:numel(solver.solvers)
+                if isempty(solver.solvers{si}), continue; end
+                anyStage = true;
+                so = solver.solvers{si}.options;
+                if ~(isfield(so,'stiff') && ~isempty(so.stiff) && ~so.stiff)
+                    nonStiff = false;
+                end
+            end
+            if anyStage && nonStiff
+                cppOptions.stagestiff = false;
+            end
             [QN, UN, TN] = CPPLINE.getEnvAvg(solver.envObj, solver.ensemble{1}, cppOptions);
         end
     end

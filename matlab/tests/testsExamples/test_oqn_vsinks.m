@@ -12,6 +12,7 @@ try
     assert(max(max(abs(QN-Qsaved)))<TOL,sprintf('%s changed on QN.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(QN),mat2str(Qsaved))
+    rethrow(me)
 end
 
 UN = AvgTable.Util(:);
@@ -24,6 +25,7 @@ try
     assert(max(max(abs(UN-Usaved)))<TOL,sprintf('%s changed on UN.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(UN),mat2str(Usaved))
+    rethrow(me)
 end
 
 RN = AvgTable.RespT(:);
@@ -36,6 +38,7 @@ try
     assert(max(max(abs(RN-Rsaved)))<TOL,sprintf('%s changed on RN.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(RN),mat2str(Rsaved))
+    rethrow(me)
 end
 
 TN = AvgTable.Tput(:);
@@ -48,6 +51,7 @@ try
     assert(max(max(abs(TN-Tsaved)))<TOL,sprintf('%s changed on TN.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(TN),mat2str(Tsaved))
+    rethrow(me)
 end
 
 QN = AvgNodeTable.QLen(:);
@@ -66,6 +70,7 @@ try
     assert(max(max(abs(QN-Qsaved)))<TOL,sprintf('%s changed on QN.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(QN),mat2str(Qsaved))
+    rethrow(me)
 end
 
 UN = AvgNodeTable.Util(:);
@@ -84,6 +89,7 @@ try
     assert(max(max(abs(UN-Usaved)))<TOL,sprintf('%s changed on UN.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(UN),mat2str(Usaved))
+    rethrow(me)
 end
 
 RN = AvgNodeTable.RespT(:);
@@ -102,6 +108,7 @@ try
     assert(max(max(abs(RN-Rsaved)))<TOL,sprintf('%s changed on RN.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(RN),mat2str(Rsaved))
+    rethrow(me)
 end
 
 TN = AvgNodeTable.Tput(:);
@@ -120,6 +127,7 @@ try
     assert(max(max(abs(TN-Tsaved)))<TOL,sprintf('%s changed on TN.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(TN),mat2str(Tsaved))
+    rethrow(me)
 end
 %%
 QN = AvgTableMAM.QLen(:);
@@ -128,6 +136,7 @@ try
       assert(max(max(abs(QN-Qsaved)))<TOL,sprintf('%s changed on QLen.',exampleName));
 catch me
       fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(QN),mat2str(Qsaved))
+      rethrow(me)
 end
 
 UN = AvgTableMAM.Util(:);
@@ -136,6 +145,7 @@ try
       assert(max(max(abs(UN-Usaved)))<TOL,sprintf('%s changed on Util.',exampleName));
 catch me
       fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(UN),mat2str(Usaved))
+      rethrow(me)
 end
 
 RN = AvgTableMAM.RespT(:);
@@ -144,6 +154,7 @@ try
       assert(max(max(abs(RN-Rsaved)))<TOL,sprintf('%s changed on RespT.',exampleName));
 catch me
       fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(RN),mat2str(Rsaved))
+      rethrow(me)
 end
 
 WN = AvgTableMAM.ResidT(:);
@@ -152,6 +163,7 @@ try
       assert(max(max(abs(WN-Wsaved)))<TOL,sprintf('%s changed on ResidT.',exampleName));
 catch me
       fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(WN),mat2str(Wsaved))
+      rethrow(me)
 end
 
 TN = AvgTableMAM.Tput(:);
@@ -160,6 +172,7 @@ try
       assert(max(max(abs(TN-Tsaved)))<TOL,sprintf('%s changed on Tput.',exampleName));
 catch me
       fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(TN),mat2str(Tsaved))
+      rethrow(me)
 end
 %%
 
@@ -169,6 +182,7 @@ try
       assert(max(max(abs(QN-Qsaved)))<TOL,sprintf('%s changed on QLen.',exampleName));
 catch me
       fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(QN),mat2str(Qsaved))
+      rethrow(me)
 end
 
 UN = AvgNodeTableMAM.Util(:);
@@ -177,6 +191,7 @@ try
       assert(max(max(abs(UN-Usaved)))<TOL,sprintf('%s changed on Util.',exampleName));
 catch me
       fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(UN),mat2str(Usaved))
+      rethrow(me)
 end
 
 RN = AvgNodeTableMAM.RespT(:);
@@ -185,6 +200,7 @@ try
       assert(max(max(abs(RN-Rsaved)))<TOL,sprintf('%s changed on RespT.',exampleName));
 catch me
       fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(RN),mat2str(Rsaved))
+      rethrow(me)
 end
 
 TN = AvgNodeTableMAM.Tput(:);
@@ -193,4 +209,5 @@ try
       assert(max(max(abs(TN-Tsaved)))<TOL,sprintf('%s changed on Tput.',exampleName));
 catch me
       fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(TN),mat2str(Tsaved))
+      rethrow(me)
 end

@@ -7,6 +7,7 @@ package jline.solvers.nc.analyzers;
 import java.util.ArrayList;
 import java.util.List;
 
+import jline.api.lossn.Lossn_asy;
 import jline.api.lossn.Lossn_erlangfp;
 import jline.api.lossn.Lossn_mci;
 import jline.api.lossn.Lossn_manjunath;
@@ -20,6 +21,36 @@ import jline.util.matrix.MatrixCell;
 
 public final class Solver_nc_lossn_analyzer {
     private Solver_nc_lossn_analyzer() {}
+
+    /**
+     * Inputs of the loss network solved by the analyzer, kept on the result so
+     * that SolverNC.getAvgLinkTable can report the per-link measures with the
+     * same method without rebuilding the constraints.
+     */
+    public static final class LossnInfo {
+        /** Offered load of route r (1xR). */
+        public Matrix nu;
+        /** Capacity requirement of link j for route r (JxR). */
+        public Matrix A;
+        /** Capacity of link j (Jx1). */
+        public Matrix C;
+        /** Name of every row of A: GlobalMaxJobs, GlobalMaxMemory, ClassMaxJobs:&lt;class&gt;, Constraint&lt;k&gt;. */
+        public List<String> links;
+        /** Method that answered: "exact", "rec", "erlangfp", "asy" or "mci". */
+        public String method;
+        /** Sampling options passed to Lossn_mci (defaults unless the method is "mci"). */
+        public Lossn_mci.Options options;
+
+        public LossnInfo(Matrix nu, Matrix A, Matrix C, List<String> links, String method,
+                         Lossn_mci.Options options) {
+            this.nu = nu;
+            this.A = A;
+            this.C = C;
+            this.links = links;
+            this.method = method;
+            this.options = options;
+        }
+    }
 
     /**
      * Analyzes open loss networks with FCR.
@@ -44,6 +75,10 @@ public final class Solver_nc_lossn_analyzer {
      *                       multidimensional contour integral evaluated by
      *                       residues. Requires integer A and C.
      *   "erlangfp"        - Erlang fixed-point (reduced-load) approximation.
+     *   "asy"             - Large-capacity (Kelly) limit (Lossn_asy): link
+     *                       blocking from a convex dual problem, no state
+     *                       summation; accurate in heavy traffic and for large
+     *                       capacities, zero loss on underloaded links.
      *   "mci"             - Monte Carlo importance-sampling summation
      *                       (Ross-Wang 1992): estimates the normalization
      *                       constant g(C) and class blocking with confidence
@@ -118,7 +153,8 @@ public final class Solver_nc_lossn_analyzer {
         // 3. Assemble the admission constraints A n <= C_vec of the region
         List<double[]> rows = new ArrayList<double[]>();
         List<Double> rhs = new ArrayList<Double>();
-        lossnRegionConstraints(sn, 0, delayIdx, K, rows, rhs);
+        List<String> linkNames = new ArrayList<String>();
+        lossnRegionConstraints(sn, 0, delayIdx, K, rows, rhs, linkNames);
         int J = rows.size();
         Matrix A = new Matrix(J, K);
         A.fill(0.0);
@@ -137,6 +173,7 @@ public final class Solver_nc_lossn_analyzer {
         // approximation under the name of an exact method.
         boolean hasMci = false;
         boolean hasErlangfp = false;
+        boolean hasAsy = false;
         boolean hasRec = false;
         boolean hasExact = false;
         if (options != null && options.method != null) {
@@ -146,6 +183,8 @@ public final class Solver_nc_lossn_analyzer {
                     hasMci = true;
                 } else if (tokens[t].equals("erlangfp")) {
                     hasErlangfp = true;
+                } else if (tokens[t].equals("asy")) {
+                    hasAsy = true;
                 } else if (tokens[t].equals("rec")) {
                     hasRec = true;
                 } else if (tokens[t].equals("exact") || tokens[t].equals("manjunath") || tokens[t].equals("ms")) {
@@ -170,6 +209,8 @@ public final class Solver_nc_lossn_analyzer {
             chosen = "mci";
         } else if (hasErlangfp) {
             chosen = "erlangfp";
+        } else if (hasAsy) {
+            chosen = "asy";
         } else if (hasRec) {
             chosen = "rec";
         } else if (hasExact) {
@@ -184,9 +225,12 @@ public final class Solver_nc_lossn_analyzer {
         int niter;
         double lG = Double.NaN;   // normalization constant (finite for exact and mci)
         String actualMethod;
+        Lossn_mci.Options mciopt = new Lossn_mci.Options();
         if (chosen.equals("mci")) {
             int nsamples = (options != null && options.samples > 0) ? options.samples : 100000;
             long seed = (options != null) ? (long) options.seed : -1L;
+            mciopt.samples = nsamples;
+            mciopt.seed = seed;
             Ret.lossnMCI mciResult = Lossn_mci.lossn_mci(new Matrix(nu), A, C_vec,
                     nsamples, null, seed, 0.05);
             QLen = mciResult.qLen;
@@ -212,6 +256,12 @@ public final class Solver_nc_lossn_analyzer {
             // The transform is direct, so the iteration count is 1 by definition.
             niter = msResult.niter;
             actualMethod = "lossn.exact";
+        } else if (chosen.equals("asy")) {
+            Lossn_asy.LossnAsyResult asyResult = Lossn_asy.lossn_asy(new Matrix(nu), A, C_vec);
+            QLen = asyResult.QLen;
+            Loss = asyResult.Loss;
+            niter = asyResult.niter;
+            actualMethod = "lossn.asy";
         } else {
             Ret.lossnErlangFP lossnResult = Lossn_erlangfp.lossn_erlangfp(new Matrix(nu), A, C_vec);
             QLen = lossnResult.qLen;
@@ -267,6 +317,9 @@ public final class Solver_nc_lossn_analyzer {
         res.it = niter;
         res.iter = niter;
         res.method = actualMethod;
+        // Inputs of the loss network, kept so that getAvgLinkTable can report the
+        // per-link measures with the same method without rebuilding the constraints
+        res.lossn = new LossnInfo(new Matrix(nu), A, C_vec, linkNames, chosen, mciopt);
         res.runtime = (double) (System.nanoTime() - Tstart) / 1000000000.0;
 
         return res;
@@ -282,10 +335,12 @@ public final class Solver_nc_lossn_analyzer {
      * rather than given a surrogate capacity: a 1e6 stand-in would silently turn
      * an unconstrained dimension into a truncation at 1e6 and make the exact
      * transform allocate a dimension of a million coefficients for a constraint
-     * that does not exist.
+     * that does not exist. The name of every row is appended to names, in the
+     * same order.
      */
     private static void lossnRegionConstraints(NetworkStruct sn, int f, int stationIdx, int K,
-                                               List<double[]> rows, List<Double> rhs) {
+                                               List<double[]> rows, List<Double> rhs,
+                                               List<String> names) {
         Matrix regionMatrix = sn.region.get(f);
 
         // Global job cap: sum_r n_r <= globalMaxJobs
@@ -298,6 +353,7 @@ public final class Solver_nc_lossn_analyzer {
                 }
                 rows.add(row);
                 rhs.add(Double.valueOf(globalMax));
+                names.add("GlobalMaxJobs");
             }
         }
 
@@ -315,6 +371,7 @@ public final class Solver_nc_lossn_analyzer {
                     }
                     rows.add(row);
                     rhs.add(Double.valueOf(maxmem));
+                    names.add("GlobalMaxMemory");
                 }
             }
         }
@@ -328,6 +385,7 @@ public final class Solver_nc_lossn_analyzer {
                 row[r] = 1.0;
                 rows.add(row);
                 rhs.add(Double.valueOf(classMax));
+                names.add("ClassMaxJobs:" + sn.classnames.get(r));
             }
         }
 
@@ -345,6 +403,7 @@ public final class Solver_nc_lossn_analyzer {
                         }
                         rows.add(row);
                         rhs.add(Double.valueOf(k < linB.getNumRows() ? linB.get(k, 0) : 0.0));
+                        names.add("Constraint" + (k + 1));
                     }
                 }
             }

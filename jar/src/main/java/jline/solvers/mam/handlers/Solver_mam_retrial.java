@@ -138,16 +138,12 @@ public final class Solver_mam_retrial {
             }
         }
 
-        double alpha = 0.1;
-        if (sn.retrialProc != null) {
-            java.util.Map<?, MatrixCell> retProcMap = sn.retrialProc.get(queueStation);
-            MatrixCell retrialDistCell = retProcMap == null ? null : retProcMap.get(jobClass);
-            if (retrialDistCell != null && retrialDistCell.size() >= 2) {
-                Matrix retrialD0 = retrialDistCell.get(0);
-                if (retrialD0 != null && retrialD0.getNumRows() >= 1 && retrialD0.getNumCols() >= 1) {
-                    alpha = -retrialD0.get(0, 0);
-                }
-            }
+        // Retrial rate alpha: qsys_is_retrial reads it from sn.retrialMu and refuses
+        // a station without an exponential retrial delay, so there is no default.
+        double alpha = retInfo.getAlpha();
+        if (!Double.isFinite(alpha) || alpha <= 0) {
+            throw new jline.io.LineUnsupportedException(ErrorId.unsupported("Retrial"),
+                    "The retrial station has no exponential retrial delay; configure one with setRetrial or setOrbit.");
         }
 
         double gamma = retInfo.getGamma();

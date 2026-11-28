@@ -64,14 +64,25 @@
 #include "line/api/qsys/qsys_gigk_approx_whitt.h"
 #include "line/api/qsys/qsys_gigk_rqt.h"
 #include "line/api/qsys/qsys_gigk_rqt_gamma.h"
+#include "line/api/qsys/qsys_gimc.h"
 #include "line/api/qsys/qsys_gm1.h"
 #include "line/api/qsys/qsys_mg1.h"
+#include "line/api/qsys/qsys_mg1_breakdown.h"
+#include "line/api/qsys/qsys_mxg1.h"
+#include "line/api/qsys/qsys_mxm1.h"
+#include "line/api/mc/ctmc_solve.h"
 #include "line/api/qsys/qsys_mg1k_loss_mgs.h"
 #include "line/api/qsys/qsys_mgisrgi_whitt.h"
 #include "line/api/qsys/qsys_mmk_qed.h"
 #include "line/api/qsys/qsys_mg1_fb.h"
 #include "line/api/qsys/qsys_mg1_lrpt.h"
 #include "line/api/qsys/qsys_mg1_prio.h"
+#include "line/api/qsys/qsys_ddckk.h"
+#include "line/api/qsys/qsys_mg1_prio_pr.h"
+#include "line/api/qsys/qsys_mg1_sjf.h"
+#include "line/api/qsys/qsys_mg1kk.h"
+#include "line/api/qsys/qsys_mmc_prio.h"
+#include "line/api/qsys/qsys_mmckk.h"
 #include "line/api/qsys/qsys_mg1_psjf.h"
 #include "line/api/qsys/qsys_mg1_setf.h"
 #include "line/api/qsys/qsys_mg1_srpt.h"
@@ -101,6 +112,7 @@
 #include "line/solvers/mva/solver_mapqn.h"
 #include "line/api/sn/sn_has_bursty_arrival.h"
 #include "line/api/sn/sn_patience_handles.h"
+#include "line/api/sn/sn_renewal_lst.h"
 
 namespace line {
 namespace mva {
@@ -259,7 +271,190 @@ bool row_is_exponential(const qn::NetworkStruct<T>& L, std::size_t ist) {
     return true;
 }
 
+/** A process of order one: an exponential law, or a (D0,D1) pair of one phase. */
+template <class T>
+bool is_order_one_proc(const lang::Distrib<T>& d) {
+    return d.type == lang::ProcessType::EXP || (d.has_map() && d.D0.rows() == 1);
+}
+
+/**
+ * The plain-server half shared by the M^X/G/1 and breakdown predicates: one
+ * FCFS server, infinite buffer, no state dependence, no reneging. Empty when
+ * it holds, otherwise the missing property.
+ */
+template <class T>
+std::string qsys_plain_server_reason(const qn::NetworkStruct<T>& L, std::size_t q) {
+    const qn::Station<T>& st = L.stations[q - 1];
+    if (st.nservers != 1.0) return "a single server";
+    if (st.sched != qn::SchedStrategy::FCFS) return "FCFS scheduling";
+    if (std::isfinite(L.cap[q - 1])) return "an infinite buffer";
+    if (has_state_dependent_rates(L)) return "a load-independent server";
+    if (api::sn_patience_handles(L, q - 1, 0).present) return "no reneging";
+    return "";
+}
+
 }  // namespace detail
+
+/**
+ * Port of `SolverMVA.finiteSourceVariant(sn, method)`: the finite-source closed
+ * form `solver_mva_finite_source_analyzer` answers under `method` on a closed
+ * single-class model of N jobs cycling between a Delay and one FCFS Queue (one
+ * visit each), or "" when there is none:
+ *   "mg1kk" - exponential Delay, one server with a renewal service law (PH
+ *             with rank-one D1, or a law with an LST); under default/exact only
+ *             when the service is not exponential (product form covers that)
+ *   "ddckk" - deterministic Delay and service, c servers
+ *   "mmckk" - exponential Delay and service, c servers (by name)
+ */
+template <class T>
+std::string mva_finite_source_variant(const qn::NetworkStruct<T>& L, const std::string& method) {
+    using qn::SchedStrategy;
+    using lang::ProcessType;
+    if (!(method == "default" || method == "exact" || method == "mg1kk" || method == "ddckk" ||
+          method == "mmckk"))
+        return "";
+    if (!(L.nclasses == 1 && L.nstations == 2 && L.nclosedjobs() > 0 && L.nof_nodes() == 2)) return "";
+    {
+        int nd = 0, nq = 0;
+        for (const qn::NodeDef& n : L.nodes) {
+            if (n.nodetype == qn::NodeType::Delay) ++nd;
+            else if (n.nodetype == qn::NodeType::Queue) ++nq;
+        }
+        if (nd != 1 || nq != 1) return "";
+    }
+    std::size_t d = 0, q = 0;  // 1-based
+    for (std::size_t i = 0; i < L.nstations; ++i) {
+        if (d == 0 && L.stations[i].sched == SchedStrategy::INF) d = i + 1;
+        if (q == 0 && L.stations[i].sched == SchedStrategy::FCFS) q = i + 1;
+    }
+    const double N = L.classes[0].population;
+    if (d == 0 || q == 0 || detail::has_state_dependent_rates(L) ||
+        !std::isfinite(L.stations[q - 1].nservers) || L.cap[q - 1] < N ||
+        api::sn_patience_handles(L, q - 1, 0).present)
+        return "";
+    if (L.visits.empty()) return "";
+    const double Vd = num_traits<T>::to_double(L.visits[0](L.stateful_of_station(d) - 1, 0));
+    const double Vq = num_traits<T>::to_double(L.visits[0](L.stateful_of_station(q) - 1, 0));
+    if (Vd <= 0.0 || Vq <= 0.0 || std::fabs(Vd - Vq) > 1e-10 * Vd) return "";
+    const bool dexp = L.procid(d, 1) == ProcessType::EXP;
+    const bool qexp = L.procid(q, 1) == ProcessType::EXP;
+    const bool ddet = L.procid(d, 1) == ProcessType::DET;
+    const bool qdet = L.procid(q, 1) == ProcessType::DET;
+    const bool single = L.stations[q - 1].nservers == 1.0 || N == 1.0;
+    const bool renewal = static_cast<bool>(api::sn_renewal_lst(L, q));
+    if (method == "default" || method == "exact") {
+        if (dexp && single && !qexp && renewal) return "mg1kk";
+        if (ddet && qdet) return "ddckk";
+    } else if (method == "mg1kk") {
+        if (dexp && single && renewal) return "mg1kk";
+    } else if (method == "ddckk") {
+        if (ddet && qdet) return "ddckk";
+    } else if (method == "mmckk") {
+        if (dexp && qexp) return "mmckk";
+    }
+    return "";
+}
+
+/**
+ * Port of `SolverMVA.qsysPrioVariant(sn)`: the exact priority closed form
+ * `solver_mva_qsys_prio_analyzer` answers on a multiclass open Source -> Queue
+ * -> Sink model with Poisson sources, or "" when there is none:
+ *   "mg1.prio"    - HOL, one server (Cobham; qsys_mg1_prio)
+ *   "mg1.prio.pr" - FCFSPRPRIO, one server (qsys_mg1_prio_pr)
+ *   "mmc.prio"    - HOL, c > 1 servers, exponential service with a common rate
+ *                   for every class (qsys_mmc_prio)
+ */
+template <class T>
+std::string mva_qsys_prio_variant(const qn::NetworkStruct<T>& L) {
+    using qn::SchedStrategy;
+    if (!(L.nclasses > 1 && detail::is_open_sqs(L))) return "";
+    const std::size_t q = detail::station_of_type(L, qn::NodeType::Queue);
+    const std::size_t src = detail::station_of_type(L, qn::NodeType::Source);
+    for (std::size_t r = 0; r < L.nclasses; ++r) {
+        const double v = num_traits<T>::to_double(L.scv(src - 1, r));
+        if (std::isfinite(v) && !(std::fabs(v - 1.0) < 1e-6)) return "";
+    }
+    if (detail::has_state_dependent_rates(L) || std::isfinite(L.cap[q - 1])) return "";
+    const double k = L.stations[q - 1].nservers;
+    const SchedStrategy sc = L.stations[q - 1].sched;
+    if (sc == SchedStrategy::HOL) {
+        if (k == 1.0) return "mg1.prio";
+        if (std::isfinite(k)) {
+            bool ok = true, first = true;
+            double mu1 = 0.0;
+            for (std::size_t r = 0; r < L.nclasses && ok; ++r) {
+                if (!(num_traits<T>::to_double(L.rates(src - 1, r)) > 0.0)) continue;
+                const double mu = num_traits<T>::to_double(L.rates(q - 1, r));
+                if (L.procid(q, r + 1) != lang::ProcessType::EXP) ok = false;
+                if (first) {
+                    mu1 = mu;
+                    first = false;
+                } else if (!(std::fabs(mu - mu1) <= 1e-12 * mu1)) {
+                    ok = false;
+                }
+            }
+            if (ok) return "mmc.prio";
+        }
+    } else if (sc == SchedStrategy::FCFSPRPRIO) {
+        if (k == 1.0) return "mg1.prio.pr";
+    }
+    return "";
+}
+
+/**
+ * Port of `SolverMVA.isMxg1System`: the single-class Source -> Queue -> Sink
+ * shape whose source is a batch Poisson stream (a BMAP of order one) and whose
+ * queue is one FCFS server with a non-exponential service law, the M^X/G/1
+ * queue that `solver_mva_qsys_analyzer` answers with `qsys_mxg1` (Haverkort
+ * 1998, eq. 5.31).
+ */
+template <class T>
+bool mva_is_mxg1_system(const qn::NetworkStruct<T>& L) {
+    if (!(detail::is_open_sqs(L) && L.nclasses == 1)) return false;
+    const std::size_t src = detail::station_of_type(L, qn::NodeType::Source);
+    const std::size_t q = detail::station_of_type(L, qn::NodeType::Queue);
+    if (src == 0 || q == 0) return false;
+    const lang::Distrib<T>& arv = L.service[src - 1][0];
+    if (arv.type != lang::ProcessType::BMAP || arv.D0.rows() != 1 || arv.Dmark.empty()) return false;
+    if (L.service[q - 1][0].type == lang::ProcessType::EXP) return false;
+    return detail::qsys_plain_server_reason(L, q).empty();
+}
+
+/**
+ * Port of `SolverMVA.supportsBreakdown`: a station with Queue.setBreakdown is
+ * served by one arm, the M/G/1 FCFS closed form `qsys_mg1_breakdown` (Gaver
+ * 1962; Avi-Itzhak and Naor 1963; Welch 1964), under 'default' or 'exact', on
+ * the single-class Source -> Queue -> Sink shape with a Poisson source, one
+ * FCFS server of infinite capacity, exponential failures that also strike an
+ * idle server, exponential repairs and no service while down. `mva_feature_set`
+ * grants Breakdown to those two names; this predicate keeps the shape half and
+ * the runner and the analyzer both call it. Empty when the model is served.
+ */
+template <class T>
+std::string mva_breakdown_reason(const qn::NetworkStruct<T>& L, const std::string& method) {
+    if (!L.has_breakdown()) return "";
+    const std::string base = qn::mva_base_method(method);
+    if (base != "default" && base != "exact")
+        return "a station with breakdowns is solved by the M/G/1 breakdown closed form under method "
+               "'default' or 'exact' only, not '" + method + "'; use SolverCTMC for any other model";
+    if (!(detail::is_open_sqs(L) && L.nclasses == 1))
+        return "SolverMVA solves breakdowns only on a single-class open Source -> Queue -> Sink model "
+               "(the M/G/1 breakdown closed form); use SolverCTMC";
+    const std::size_t src = detail::station_of_type(L, qn::NodeType::Source);
+    const std::size_t q = detail::station_of_type(L, qn::NodeType::Queue);
+    std::string need;
+    if (L.service[src - 1][0].type != lang::ProcessType::EXP) need = "a Poisson source";
+    else need = detail::qsys_plain_server_reason(L, q);
+    if (need.empty() && L.breakdownparam.find(q) != L.breakdownparam.end()) {
+        const qn::BreakdownParam<T>& bp = L.breakdownparam.at(q);
+        for (const T& v : bp.down_service_rates)
+            if (v != num_traits<T>::from_int(0)) need = "no service while the server is down";
+        if (need.empty() && !(detail::is_order_one_proc(bp.failure) && detail::is_order_one_proc(bp.repair)))
+            need = "exponential failure and repair times";
+    }
+    if (need.empty()) return "";
+    return "the M/G/1 breakdown closed form needs " + need + " at the breakdown station; use SolverCTMC";
+}
 
 /**
  * Port of `solver_mva_qsys_analyzer.m`: the closed forms for a single-class
@@ -308,6 +503,110 @@ DispatchResult<T> solver_mva_qsys_analyzer(const qn::NetworkStruct<T>& L, const 
                 qsched == qn::SchedStrategy::GPS || (qsched == qn::SchedStrategy::LCFSPR && k == 1)))
         cs = T(1);
     const bool cs1 = std::fabs(num_traits<T>::to_double(cs) - 1.0) < 1e-12;
+
+    // The common output layout of the closed-form arms below: per-visit R and Q
+    // at the queue, per-job cycle time and system throughput.
+    auto closed_form_out = [&](const T& Rv, const T& lam, const T& Uq, const T& Xsys,
+                               const char* label) {
+        DispatchResult<T> o;
+        MvaSolution<T>& so = o.sol;
+        so.Q = Matrix<T>(M, 1, zero);
+        so.U = Matrix<T>(M, 1, zero);
+        so.R = Matrix<T>(M, 1, zero);
+        so.Tp = Matrix<T>(M, 1, zero);
+        so.X.assign(1, zero);
+        so.C.assign(1, zero);
+        so.method = opt.method;
+        so.iter = 1;
+        so.R(q - 1, 0) = Rv;
+        so.C[0] = T(Rv * Vq);
+        so.X[0] = Xsys;
+        so.U(q - 1, 0) = Uq;
+        so.Tp(src - 1, 0) = Xsys;
+        so.Tp(q - 1, 0) = lam;
+        so.Q(q - 1, 0) = T(lam * Rv);
+        o.actualmethod = label;
+        return o;
+    };
+    const std::string method0 = amva_method_alias(opt.method);
+
+    // Server breakdowns (Queue.setBreakdown): exponential failures that also
+    // strike an idle server, exponential repairs, preemptive resume and no
+    // service while down. mva_breakdown_reason admits the shape (Poisson source,
+    // one FCFS server, 'default' or 'exact'), so this is the M/G/1 breakdown
+    // closed form of qsys_mg1_breakdown, exact for any service law.
+    if (L.has_breakdown()) {
+        const std::string why = mva_breakdown_reason(L, opt.method);
+        if (!why.empty()) throw UnsupportedError(ErrorKind{"Structure"}, "solver_mva_qsys_analyzer: " + why);
+        const qn::BreakdownParam<T>& bp = L.breakdownparam.at(q);
+        const T alpha = bp.failure_rate;  // failure rate of an up server
+        const T beta = bp.repair_rate;    // repair rate
+        const T two = num_traits<T>::from_int(2);
+        const T W = qsys::qsys_mg1_breakdown(lambda, mu, cs, alpha, T(one / beta), T(two / (beta * beta)),
+                                             T(beta / (lambda + beta)))
+                        .W;
+        // work utilization, as SolverCTMC reports it
+        return closed_form_out(W, lambda, T(lambda / mu), srcRate, "mg1.breakdown");
+    }
+
+    // BMAP source and one exponential server: the M^X/M/1 batch queue of
+    // qsys_mxm1, as solver_mva_qsys_analyzer.m's BMAP branch. The batch-size
+    // rates are weighted by the stationary vector of the BMAP's underlying CTMC
+    // (BMAP.getBatchRates), so a BMAP of any order is reduced to its batch law.
+    if (L.service[src - 1][0].type == lang::ProcessType::BMAP &&
+        L.service[q - 1][0].type == lang::ProcessType::EXP && ku == 1 && !L.service[src - 1][0].Dmark.empty()) {
+        const lang::Distrib<T>& arv = L.service[src - 1][0];
+        const std::size_t n = arv.D0.rows();
+        Matrix<T> gen = arv.D0;
+        for (const Matrix<T>& Dk : arv.Dmark)
+            for (std::size_t i = 0; i < n; ++i)
+                for (std::size_t j = 0; j < n; ++j) gen(i, j) += Dk(i, j);
+        const std::vector<T> pie = mc::ctmc_solve(gen);
+        T lambdaBatch = zero, m1 = zero, m2 = zero;
+        for (std::size_t b = 0; b < arv.Dmark.size(); ++b) {
+            T rb = zero;
+            for (std::size_t i = 0; i < n; ++i)
+                for (std::size_t j = 0; j < n; ++j) rb += T(pie[i] * arv.Dmark[b](i, j));
+            const T bs = num_traits<T>::from_int(static_cast<int>(b + 1));
+            lambdaBatch += rb;
+            m1 += T(bs * rb);
+            m2 += T(bs * bs * rb);
+        }
+        T EX = one, EX2 = one;
+        if (num_traits<T>::to_double(lambdaBatch) > 0.0) {
+            EX = T(m1 / lambdaBatch);
+            EX2 = T(m2 / lambdaBatch);
+        }
+        const qsys::MxM1Result<T> r = qsys::qsys_mxm1(lambdaBatch, mu, EX, EX2);
+        const T lamJobs = T(lambdaBatch * EX);  // job arrival rate
+        return closed_form_out(T(r.W * Vq), lamJobs, r.U, lamJobs, "mxm1");
+    }
+
+    // Batch Poisson source (order-1 BMAP) and one FCFS server with a general
+    // service law: the M^X/G/1 queue (Haverkort 1998, eq. 5.31). The source scv
+    // describes the BATCH epochs, not the job stream, so the G/G/1 ladder below
+    // would answer a Poisson stream of single jobs at the batch rate.
+    if (lang::process_is_batch(L.service[src - 1][0].type) && L.service[q - 1][0].type != lang::ProcessType::EXP) {
+        if ((method0 == "default" || method0 == "exact") && mva_is_mxg1_system(L)) {
+            const lang::Distrib<T>& arv = L.service[src - 1][0];
+            T lambdaBatch = zero, m1 = zero, m2 = zero;
+            for (std::size_t b = 0; b < arv.Dmark.size(); ++b) {
+                const T rb = arv.Dmark[b](0, 0);
+                const T bs = num_traits<T>::from_int(static_cast<int>(b + 1));
+                lambdaBatch += rb;
+                m1 += T(bs * rb);
+                m2 += T(bs * bs * rb);
+            }
+            const T EX = T(m1 / lambdaBatch), EX2 = T(m2 / lambdaBatch);
+            const qsys::MeanValueResult<T> r = qsys::qsys_mxg1(lambdaBatch, mu, cs, EX, EX2);
+            const T lamJobs = T(lambdaBatch * EX);  // job arrival rate
+            return closed_form_out(r.W, lamJobs, r.U, lamJobs, "mxg1");  // no feedback: Vq = 1
+        }
+        if (method0 == "exact")
+            throw UnsupportedError(ErrorKind{"Structure"},
+                "solver_mva_qsys_analyzer: MVA exact method unavailable for this model: the M^X/G/1 closed "
+                "form needs a batch Poisson source (an order-1 BMAP) feeding one FCFS server; use SolverCTMC");
+    }
 
     // Finite-capacity loss branch (M/M/1/K with tail drop), the ONE finite
     // buffer this solver honours: the moment-based MacGregor Smith loss
@@ -370,6 +669,7 @@ DispatchResult<T> solver_mva_qsys_analyzer(const qn::NetworkStruct<T>& L, const 
         else if (ca1 && cs1 && ku > 1) method = "mmk";
         else if (ca1 && ku == 1) method = "mg1";
         else if (cs1 && ku == 1) method = "gm1";
+        else if (cs1 && ku > 1 && api::sn_renewal_lst(L, src)) method = "gimc";
         else
             throw UnsupportedError(ErrorKind{"NonExponential"},
                 "solver_mva_qsys_analyzer: no exact closed form for this queueing system "
@@ -383,6 +683,7 @@ DispatchResult<T> solver_mva_qsys_analyzer(const qn::NetworkStruct<T>& L, const 
         else if (ca1 && cs1 && ku > 1) method = "mmk";
         else if (ca1 && ku == 1) method = "mg1";
         else if (cs1 && ku == 1) method = "gm1";
+        else if (cs1 && ku > 1 && api::sn_renewal_lst(L, src)) method = "gimc";
         else if (ku > 1) method = "gigk";
         else method = "gig1.klb";
     }
@@ -537,6 +838,23 @@ DispatchResult<T> solver_mva_qsys_analyzer(const qn::NetworkStruct<T>& L, const 
                 R = qsys::qsys_gg1(lambda, mu, T(ca * ca), one).W;
             }
         }
+    } else if (method == "gimc") {
+        // GI/M/c with renewal arrivals: the transform of the interarrival law
+        // (a rank-one PH/MAP source, or a law with an LST), solved in double.
+        const api::RenewalLst LA = api::sn_renewal_lst(L, src);
+        // SolverMVA.supportsQueueingSystem's 'gimc' premise, which has no gate
+        // of its own in this port: exponential servers fed by a renewal stream
+        if (!cs1 && opt.method == "gimc")
+            throw UnsupportedError(ErrorKind{"Structure"},
+                "SolverMVA: the 'gimc' closed form needs exponential servers and renewal arrivals "
+                "(a PH source with rank-one D1, or a source with an LST); use 'gigk'");
+        if (!LA)
+            throw UnsupportedError(ErrorKind{"Method"},
+                "solver_mva_qsys_analyzer: the GI/M/c closed form needs renewal arrivals (a PH source, "
+                "or a source with an LST) and the arrival process is correlated");
+        const qsys::QsysRes resgimc =
+            qsys::qsys_gimc(LA, num_traits<T>::to_double(lambda), num_traits<T>::to_double(mu), ku);
+        R = num_traits<T>::from_double(resgimc.scalar("meanSojournTime"));
     } else {
         throw UnsupportedError(ErrorKind{"Topology"}, "solver_mva_qsys_analyzer: method '" + method +
                                "' is not available for a model with one station and one class");
@@ -567,8 +885,11 @@ DispatchResult<T> solver_mva_qsys_analyzer(const qn::NetworkStruct<T>& L, const 
 }
 
 /**
- * Port of `solver_mva_qsys_prio_analyzer.m`: the exact Cobham formula for a
- * single open M/G/1 queue with non-preemptive priorities.
+ * Port of `solver_mva_qsys_prio_analyzer.m`: the exact priority closed form for
+ * a single open queue with Poisson per-class arrivals, in the variant
+ * `mva_qsys_prio_variant` names: the Cobham formula for HOL M/G/1
+ * (qsys_mg1_prio), the preemptive-resume M/G/1 formula (qsys_mg1_prio_pr) and
+ * HOL M/M/c with a common service rate (qsys_mmc_prio).
  *
  * The classes are handed to `qsys_mg1_prio` in PRIORITY order (lowest value
  * first), which is the order the formula's nested sums assume.
@@ -576,10 +897,15 @@ DispatchResult<T> solver_mva_qsys_analyzer(const qn::NetworkStruct<T>& L, const 
 template <class T>
 DispatchResult<T> solver_mva_qsys_prio_analyzer(const qn::NetworkStruct<T>& L,
                                                 const MvaOptions& opt) {
+    const std::string variant = mva_qsys_prio_variant(L);
+    if (variant.empty())
+        throw UnsupportedError(ErrorKind{"Structure"},
+                               "solver_mva_qsys_prio_analyzer: no exact priority closed form for this model");
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     const std::size_t M = L.nstations, K = L.nclasses;
     const std::size_t src = detail::station_of_type(L, qn::NodeType::Source);
     const std::size_t q = detail::station_of_type(L, qn::NodeType::Queue);
+    const double nsrv = L.stations[q - 1].nservers;
 
     std::vector<std::size_t> order(K);
     for (std::size_t r = 0; r < K; ++r) order[r] = r;
@@ -595,7 +921,21 @@ DispatchResult<T> solver_mva_qsys_prio_analyzer(const qn::NetworkStruct<T>& L,
         const double v = num_traits<T>::to_double(L.scv(q - 1, r));
         cs[j] = (std::isfinite(v) && v > 0.0) ? num_traits<T>::from_double(std::sqrt(v)) : one;
     }
-    const std::vector<T> W = qsys::qsys_mg1_prio(lam, mu, cs).W;
+    // the active classes only, as `W(act) = ...` in the reference
+    std::vector<T> la, ma, ca;
+    for (std::size_t j = 0; j < K; ++j)
+        if (lam[j] > zero && std::isfinite(num_traits<T>::to_double(mu[j]))) {
+            la.push_back(lam[j]);
+            ma.push_back(mu[j]);
+            ca.push_back(cs[j]);
+        }
+    std::vector<T> Wa;
+    if (variant == "mg1.prio") Wa = qsys::qsys_mg1_prio(la, ma, ca).W;
+    else if (variant == "mg1.prio.pr") Wa = qsys::qsys_mg1_prio_pr(la, ma, ca).W;
+    else if (!ma.empty()) Wa = qsys::qsys_mmc_prio(la, ma[0], static_cast<unsigned>(nsrv)).W;
+    std::vector<T> W(K, zero);
+    for (std::size_t j = 0, a = 0; j < K; ++j)
+        if (lam[j] > zero && std::isfinite(num_traits<T>::to_double(mu[j]))) W[j] = Wa[a++];
 
     DispatchResult<T> out;
     MvaSolution<T>& s = out.sol;
@@ -613,12 +953,94 @@ DispatchResult<T> solver_mva_qsys_prio_analyzer(const qn::NetworkStruct<T>& L,
         s.R(q - 1, r) = W[j];
         s.C[r] = W[j];
         s.X[r] = lam[j];
-        s.U(q - 1, r) = T(lam[j] / mu[j]);
+        s.U(q - 1, r) = T(lam[j] / mu[j] / num_traits<T>::from_double(nsrv));
         s.Tp(q - 1, r) = lam[j];
         s.Tp(src - 1, r) = lam[j];
         s.Q(q - 1, r) = T(lam[j] * W[j]);
     }
-    out.actualmethod = "mg1.prio";
+    out.actualmethod = variant;
+    return out;
+}
+
+/**
+ * Port of `solver_mva_finite_source_analyzer.m`: the finite-source (machine
+ * repair) closed forms for the closed single-class model of N jobs cycling
+ * between a Delay (the operating time of the sources) and one FCFS Queue, in
+ * the variant `mva_finite_source_variant` names: "mg1kk" (exponential think
+ * time, one server with a renewal service law; Takacs 1962), "ddckk"
+ * (deterministic think and service times, c servers) and "mmckk" (exponential
+ * think and service times, c servers).
+ *
+ * qsys_ddckk is pure field arithmetic and keeps the exact type; qsys_mg1kk and
+ * qsys_mmckk are double-precision closed forms and are refused under exact
+ * arithmetic, as the other transcendental analyzers are.
+ */
+template <class T>
+DispatchResult<T> solver_mva_finite_source_analyzer(const qn::NetworkStruct<T>& L, const MvaOptions& opt) {
+    using qn::SchedStrategy;
+    const std::string variant = mva_finite_source_variant(L, amva_method_alias(opt.method));
+    if (variant.empty())
+        throw UnsupportedError(ErrorKind{"Structure"},
+                               "solver_mva_finite_source_analyzer: no finite-source closed form for this model");
+    const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
+    const std::size_t M = L.nstations;
+    std::size_t d = 0, q = 0;  // 1-based
+    for (std::size_t i = 0; i < M; ++i) {
+        if (d == 0 && L.stations[i].sched == SchedStrategy::INF) d = i + 1;
+        if (q == 0 && L.stations[i].sched != SchedStrategy::INF) q = i + 1;
+    }
+    const double N = L.classes[0].population;
+    const double nsrv = L.stations[q - 1].nservers;
+    const unsigned c = static_cast<unsigned>(std::min(nsrv, N));
+    const unsigned K = static_cast<unsigned>(N);
+    const T EO = T(one / L.rates(d - 1, 0));
+    const T ES = T(one / L.rates(q - 1, 0));
+
+    T Xs = zero, Qq = zero, Rq = zero;
+    if (variant == "ddckk") {
+        const qsys::QsysResT<T> res = qsys::qsys_ddckk(EO, ES, c, K);
+        Xs = res.scalar("throughput");
+        Qq = res.scalar("meanQueueLength");
+        Rq = res.scalar("meanSojournTime");
+    } else {
+        if constexpr (!num_traits<T>::has_transcendental) {
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
+                "solver_mva_finite_source_analyzer: the " + variant + " closed form needs "
+                "transcendental arithmetic; rerun this model with --arith double or --arith real");
+        } else {
+            const double EOd = num_traits<T>::to_double(EO), ESd = num_traits<T>::to_double(ES);
+            qsys::QsysRes res;
+            if (variant == "mg1kk") res = qsys::qsys_mg1kk(1.0 / EOd, K, api::sn_renewal_lst(L, q), ESd);
+            else res = qsys::qsys_mmckk(1.0 / EOd, 1.0 / ESd, c, K);
+            Xs = num_traits<T>::from_double(res.scalar("throughput"));
+            Qq = num_traits<T>::from_double(res.scalar("meanQueueLength"));
+            Rq = num_traits<T>::from_double(res.scalar("meanSojournTime"));
+        }
+    }
+
+    DispatchResult<T> out;
+    MvaSolution<T>& s = out.sol;
+    s.Q = Matrix<T>(M, 1, zero);
+    s.U = Matrix<T>(M, 1, zero);
+    s.R = Matrix<T>(M, 1, zero);
+    s.Tp = Matrix<T>(M, 1, zero);
+    s.X.assign(1, zero);
+    s.C.assign(1, zero);
+    s.method = opt.method;
+    s.iter = 0;
+    const T Nt = num_traits<T>::from_double(N);
+    s.Q(q - 1, 0) = Qq;
+    s.R(q - 1, 0) = Rq;
+    s.Tp(q - 1, 0) = Xs;
+    s.U(q - 1, 0) = T(Xs * ES / num_traits<T>::from_double(nsrv));
+    s.Q(d - 1, 0) = T(Nt - Qq);
+    s.R(d - 1, 0) = EO;
+    s.Tp(d - 1, 0) = Xs;
+    s.U(d - 1, 0) = s.Q(d - 1, 0);
+    // one visit to each station per cycle, the reference station being the Delay
+    s.C[0] = T(Rq + EO);
+    s.X[0] = Xs;
+    out.actualmethod = variant;
     return out;
 }
 
@@ -823,6 +1245,21 @@ DispatchResult<T> solver_mva_qsys_sizebased_analyzer(const qn::NetworkStruct<T>&
             W = qsys::qsys_mg1_setf(lambda, mu, cs).W;
             actual = "mg1.setf";
             break;
+        case qn::SchedStrategy::SJF: {
+            // non-preemptive shortest job first (Phipps 1956), a double-precision
+            // closed form: its fitted size law is evaluated by quadrature
+            std::vector<double> ld(K), md(K), cd(K);
+            for (std::size_t r = 0; r < K; ++r) {
+                ld[r] = num_traits<T>::to_double(lambda[r]);
+                md[r] = num_traits<T>::to_double(mu[r]);
+                cd[r] = num_traits<T>::to_double(cs[r]);
+            }
+            const std::vector<double> Wd = qsys::qsys_mg1_sjf(ld, md, cd).W;
+            W.assign(K, zero);
+            for (std::size_t r = 0; r < K; ++r) W[r] = num_traits<T>::from_double(Wd[r]);
+            actual = "mg1.sjf";
+            break;
+        }
         default:
             throw UnsupportedError(ErrorKind{"SchedStrategy"}, std::string("solver_mva_qsys_sizebased_analyzer: ") +
                                    lang::sched_to_text(sched) + " is not a size-based discipline");
@@ -1006,11 +1443,26 @@ DispatchResult<T> mva_dispatch(const qn::NetworkStruct<T>& L, const MvaOptions& 
         bool open = false;
         for (const auto& c : L.classes)
             if (std::isinf(c.population)) open = true;
+        // An OPEN SJF station is the M/G/1 non-preemptive SJF queue (Phipps
+        // 1956) on the Source -> Queue -> Sink shape with one server and Poisson
+        // sources, which the size-based analyzer answers with qsys_mg1_sjf
+        // (MATLAB SolverMVA.supportsSjn and mvaDispatch).
+        if (open && detail::is_open_sqs(L)) {
+            const std::size_t sq = detail::station_of_type(L, NodeType::Queue);
+            const std::size_t ss = detail::station_of_type(L, NodeType::Source);
+            bool poisson = true;
+            for (std::size_t r = 0; r < L.nclasses; ++r) {
+                const double v = num_traits<T>::to_double(L.scv(ss - 1, r));
+                if (std::isfinite(v) && !(std::fabs(v - 1.0) < 1e-6)) poisson = false;
+            }
+            if (sq != 0 && L.stations[sq - 1].nservers == 1.0 && poisson)
+                return solver_mva_qsys_sizebased_analyzer(L, opt);
+        }
         if (open)
             throw UnsupportedError(ErrorKind{"OpenClass"},
-                "SolverMVA supports shortest-job-next (SJF) scheduling only in closed models, the "
-                "conditional waiting time equation being a population recursion. Use SolverLDES, "
-                "or SolverMVA with SRPT or PSJF for the preemptive size-based open queue");
+                "SolverMVA supports shortest-job-next (SJF) scheduling in closed models (a population "
+                "recursion) and in the open single-server M/G/1 system with Poisson sources "
+                "(Source -> Queue -> Sink). Use SolverLDES for this model");
         const SjnAnalyzerResult<T> sr = solver_mva_sjn_analyzer(L, opt);
         DispatchResult<T> sout;
         sout.sol = sr.sol;
@@ -1038,10 +1490,34 @@ DispatchResult<T> mva_dispatch(const qn::NetworkStruct<T>& L, const MvaOptions& 
                 return st.sched == SchedStrategy::OI || st.sched == SchedStrategy::PAS;
             });
         const bool exact_method = (opt.method == "default" || opt.method == "exact");
+        // SolverMVA.supportsOrderIndependent, in its order: the method, then a
+        // MIXED population (the mixed OI route is a normalizing-constant
+        // construction, closed-lattice tables with the open classes summed out,
+        // so it lives in SolverNC alone), then the shape, then one class per
+        // chain, then the open route's own premises (nc_oi_refusal).
+        bool anyOpen = false, allOpen = true;
+        for (const auto& c : L.classes) {
+            if (std::isinf(c.population)) anyOpen = true;
+            else allOpen = false;
+        }
+        if (has_oi_station && exact_method && anyOpen && !allOpen)
+            throw UnsupportedError(ErrorKind{"SchedStrategy_OI"},
+                "the order-independent analyzer of SolverMVA serves closed and open networks; a "
+                "mixed network with an OI station is solved exactly by SolverNC (method 'default' "
+                "or 'exact').");
         if (!find_oi_stations(L).empty() && nc_is_oi_model(L) && exact_method) {
+            for (std::size_t c = 0; c < L.nchains; ++c)
+                if (L.inchain[c].size() > 1)
+                    throw UnsupportedError(ErrorKind{"ClassSwitch"},
+                        "the order-independent analyzer requires one class per chain (no class "
+                        "switching).");
+            if (allOpen) {
+                const std::string why = nc::nc_oi_refusal(L, "oi");
+                if (!why.empty()) throw UnsupportedError(ErrorKind{"Structure"}, why);
+            }
             DispatchResult<T> oout;
             oout.sol = solver_mva_oi_analyzer(L, opt);
-            oout.actualmethod = "oi";
+            oout.actualmethod = oout.sol.method;
             return oout;
         }
         if (has_oi_station)
@@ -1049,8 +1525,8 @@ DispatchResult<T> mva_dispatch(const qn::NetworkStruct<T>& L, const MvaOptions& 
                 "SolverMVA supports order-independent (OI) and pass-and-swap (PAS) stations only "
                 "through its exact order-independent analyzer, which requires method 'default' or "
                 "'exact' (got '" + opt.method +
-                "'), an empty/zero swap graph at every OI/PAS station, a closed model, and every "
-                "other station to be product-form (INF, PS, LCFS-PR, SIRO, or "
+                "'), an empty/zero swap graph at every OI/PAS station, a closed or fully open "
+                "model, and every other station to be product-form (INF, PS, LCFS-PR, SIRO, or "
                 "class-independent-rate FCFS). Use SolverCTMC or SolverLDES for this model");
     }
 
@@ -1148,16 +1624,25 @@ DispatchResult<T> mva_dispatch(const qn::NetworkStruct<T>& L, const MvaOptions& 
         DispatchResult<T> pout;
         pout.sol = solver_mva_polling_analyzer(L, opt);
         pout.actualmethod = "stationtime";
+        if (opt.method == "default" || opt.method == "amva.default")
+            pout.warning = polling_poisson_warning(L);
         return pout;
     }
 
-    // 6. multiclass open HOL priority, single server, Poisson arrivals
-    if (sqs && L.nclasses > 1 && qsched == SchedStrategy::HOL &&
-        L.stations[qst - 1].nservers == 1.0 && detail::row_is_exponential(L, srcst))
-        return solver_mva_qsys_prio_analyzer(L, opt);
+    // 5b. the closed Delay + FCFS Queue cycle: finite-source closed forms
+    // (M/G/1/K/K, D/D/c/K/K, M/M/c/K/K) that hold outside product form too
+    // (MATLAB mvaDispatch, isFiniteSource)
+    if (!mva_finite_source_variant(L, method).empty()) return solver_mva_finite_source_analyzer(L, opt);
 
-    // 7. multiclass open DPS, at most three classes, exponential everywhere
+    // 6. multiclass open priority queue with Poisson sources: HOL M/G/1
+    // ('mg1.prio'), preemptive-resume M/G/1 ('mg1.prio.pr') and HOL M/M/c with
+    // a common rate ('mmc.prio'), as SolverMVA.qsysPrioVariant names them
+    if (!mva_qsys_prio_variant(L).empty()) return solver_mva_qsys_prio_analyzer(L, opt);
+
+    // 7. multiclass open DPS, at most three classes, exponential everywhere, and
+    // a constant rate: qsys_mm1_dps reads one rate per class
     if (sqs && L.nclasses > 1 && L.nclasses <= 3 && qsched == SchedStrategy::DPS &&
+        !detail::has_state_dependent_rates(L) &&
         L.stations[qst - 1].nservers == 1.0 && detail::row_is_exponential(L, srcst) &&
         detail::row_is_exponential(L, qst))
         return solver_mva_dps_exact(L, opt);

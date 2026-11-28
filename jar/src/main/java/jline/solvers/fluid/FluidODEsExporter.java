@@ -227,8 +227,11 @@ public class FluidODEsExporter {
                     } else {
                         double arrivalRateToQueue = 0.0;
                         for (int srcIst = 0; srcIst < M; srcIst++) {
-                            if (sourceArrivals.get(srcIst, r) > 0) {
-                                arrivalRateToQueue += sourceArrivals.get(srcIst, r) * P.get(srcIst * K + r, ist * K + r);
+                            // summed over the source class s: P carries class switching
+                            for (int s = 0; s < K; s++) {
+                                if (sourceArrivals.get(srcIst, s) > 0) {
+                                    arrivalRateToQueue += sourceArrivals.get(srcIst, s) * P.get(srcIst * K + s, ist * K + r);
+                                }
                             }
                         }
                         if (arrivalRateToQueue > 0) {

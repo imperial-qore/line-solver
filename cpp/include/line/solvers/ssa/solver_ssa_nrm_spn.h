@@ -92,6 +92,7 @@
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/ssa/ssa_types.h"
 #include "line/util/error.h"
+#include "line/util/line_timeout.h"
 #include "line/util/line_console.h"
 #include "line/util/matrix.h"
 #include "line/util/rootfind.h"
@@ -975,7 +976,14 @@ SsaSolution NrmSpnEngine<T>::run() {
     const std::size_t console_every = std::max<std::size_t>(1, opt_.samples / 20);
     // Warmup discard, as in the queueing-network NRM loop (`ssa_resolve_warmupfrac`).
     const std::size_t n_warm = ssa_warmup_firings(opt_.warmupfrac, opt_.samples);
+    bool time_stopped = false;
     for (; n < opt_.samples; ++n) {
+        // Wall-clock budget (options.timeout), every 1024 firings: the tallies
+        // so far are the interim solution, as `solver_ssa_nrm.m` stops it.
+        if (n > 0 && (n & 1023u) == 0 && util::timeout_exceeded()) {
+            time_stopped = true;
+            break;
+        }
         if (n == n_warm && n_warm > 0) {
             out.QN = Matrix<double>(M_, K_, 0.0);
             out.UN = Matrix<double>(M_, K_, 0.0);
@@ -1035,6 +1043,12 @@ SsaSolution NrmSpnEngine<T>::run() {
         for (std::size_t k = 0; k < nrx; ++k)
             tau[k] = Ak[k] > 0.0 ? (Pk[k] - Tk[k]) / Ak[k] : inf;
     }
+    // Stopped inside the warmup: only warmup tallies exist, which the estimate
+    // excludes by definition, so there is no interim solution.
+    if (time_stopped && n_warm > 0 && n <= n_warm)
+        throw NumericError(ErrorKind{"Timeout"},
+                           "solver_ssa_nrm_spn: the wall-clock time budget (options.timeout) ran "
+                           "out inside the warmup, before any sample was collected");
 
     if (total_time > 0.0)
         for (std::size_t ist = 0; ist < M_; ++ist)
@@ -1113,7 +1127,14 @@ SsaSolution NrmSpnEngine<T>::run_fluid() {
     line::util::LineConsole::loop("drawing the sample path: %zu samples requested",
                                   static_cast<std::size_t>(opt_.samples));
     const std::size_t console_every = std::max<std::size_t>(1, opt_.samples / 20);
+    bool time_stopped = false;
     while (n < opt_.samples) {
+        // Wall-clock budget (options.timeout), every 1024 firings: the tallies
+        // so far are the interim solution, as `solver_ssa_nrm.m` stops it.
+        if (n > 0 && (n & 1023u) == 0 && util::timeout_exceeded()) {
+            time_stopped = true;
+            break;
+        }
         if (warm_pending && n == n_warm) {
             out.QN = Matrix<double>(M_, K_, 0.0);
             out.UN = Matrix<double>(M_, K_, 0.0);
@@ -1215,6 +1236,12 @@ SsaSolution NrmSpnEngine<T>::run_fluid() {
                 static_cast<std::size_t>(opt_.samples),
                 100.0 * static_cast<double>(n) / static_cast<double>(opt_.samples), total_time);
     }
+    // Stopped inside the warmup: only warmup tallies exist, which the estimate
+    // excludes by definition, so there is no interim solution.
+    if (time_stopped && n_warm > 0 && n <= n_warm)
+        throw NumericError(ErrorKind{"Timeout"},
+                           "solver_ssa_nrm_spn: the wall-clock time budget (options.timeout) ran "
+                           "out inside the warmup, before any sample was collected");
 
     if (total_time > 0.0) {
         for (std::size_t ist = 0; ist < M_; ++ist)

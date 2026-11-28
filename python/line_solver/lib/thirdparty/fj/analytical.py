@@ -482,8 +482,9 @@ def fj_xmax_erlang(K: int, k: int, mu: float) -> float:
         outer_sum = 0.0
         for n in range(1, K + 1):
             inner_sum = 0.0
-            for m in range(1, n + 1):
-                inner_sum += comb(n, m, exact=True) * factorial(m) / (2 * n ** (m + 1))
+            # int_0^inf S(t)^n dt with S(t) = exp(-mu t)(1 + mu t)
+            for m in range(n + 1):
+                inner_sum += comb(n, m, exact=True) * factorial(m) / (n ** (m + 1))
             outer_sum += comb(K, n, exact=True) * ((-1) ** (n - 1)) * inner_sum
         return outer_sum / mu
     else:
@@ -507,7 +508,7 @@ def fj_xmax_hyperexp(K: int, p1: float, mu1: float, mu2: float) -> float:
     """
     Expected maximum of K i.i.d. Hyperexponential-2 random variables.
 
-    X_K^max = sum_{n=1}^{K} (-1)^{n+1} * sum_{m=0}^{n} C(n,m) * p1^m * p2^{n-m} / (m*mu1 + (n-m)*mu2)
+    X_K^max = sum_{n=1}^{K} C(K,n) (-1)^{n+1} * sum_{m=0}^{n} C(n,m) * p1^m * p2^{n-m} / (m*mu1 + (n-m)*mu2)
 
     Args:
         K: Number of parallel servers (positive integer)
@@ -536,7 +537,7 @@ def fj_xmax_hyperexp(K: int, p1: float, mu1: float, mu2: float) -> float:
             denom = m * mu1 + (n - m) * mu2
             if denom > 0:
                 inner_sum += comb(n, m, exact=True) * (p1 ** m) * (p2 ** (n - m)) / denom
-        Xmax += ((-1) ** (n + 1)) * inner_sum
+        Xmax += comb(K, n, exact=True) * ((-1) ** (n + 1)) * inner_sum
 
     return Xmax
 

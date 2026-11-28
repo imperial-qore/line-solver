@@ -108,14 +108,21 @@ for ist=1:M
                 state = state + nphases(ist,r);
             else
                 % Queue station: check if it receives arrivals from any Source
+                % SUMMED OVER THE SOURCE CLASS s, not read at s = r: P is the
+                % class-switching routing, so a job emitted in class s may
+                % reach this queue in class r through a ClassSwitch (or a
+                % Cache that the rmf decomposition relabels as one). Reading
+                % only the diagonal s = r lost that flow altogether and left
+                % every station downstream of a switch empty with Tput 0.
                 arrival_rate_to_queue = 0;
                 for src_ist = 1:M
-                    if source_arrivals(src_ist, r) > 0
-                        % Get routing probability from Source to this queue for this class
-                        src_row = (src_ist - 1) * K + r;
-                        queue_col = (ist - 1) * K + r;
-                        routing_prob = P(src_row, queue_col);
-                        arrival_rate_to_queue = arrival_rate_to_queue + source_arrivals(src_ist, r) * routing_prob;
+                    for s = 1:K
+                        if source_arrivals(src_ist, s) > 0
+                            src_row = (src_ist - 1) * K + s;
+                            queue_col = (ist - 1) * K + r;
+                            routing_prob = P(src_row, queue_col);
+                            arrival_rate_to_queue = arrival_rate_to_queue + source_arrivals(src_ist, s) * routing_prob;
+                        end
                     end
                 end
 

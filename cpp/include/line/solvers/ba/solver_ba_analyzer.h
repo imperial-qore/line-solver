@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <limits>
 #include <sstream>
 #include <string>
@@ -49,6 +50,9 @@
 #include "line/api/pfqn/pfqn_pbh.h"
 #include "line/api/pfqn/pfqn_qzgblow.h"
 #include "line/api/pfqn/pfqn_qzgbup.h"
+#include "line/api/pfqn/pfqn_ibjb_bounds.h"
+#include "line/api/pfqn/pfqn_kriz_bounds.h"
+#include "line/api/pfqn/pfqn_ldsy_bounds.h"
 #include "line/api/pfqn/pfqn_sib.h"
 #include "line/api/pfqn/pfqn_scb.h"
 #include "line/api/pfqn/pfqn_ssd.h"
@@ -249,6 +253,87 @@ BaSolution<T> ba_fill(const qn::NetworkStruct<T>& L, const std::vector<T>& V, lo
     return ba_fill_xc(L, V, N, X, C, is_upper);
 }
 
+/**
+ * Port of the local `ba_sc_ld_demands`: the queueing stations' rate scaling
+ * for the load-dependent families, mu(k,n) = lldscaling(i,n) * min(n, c_i) for
+ * n = 1..N, with a limited lldscaling row held at its last entry, as
+ * solver_mvald reads it. Rows follow the queueing stations in station order,
+ * the order of ScDemands::D.
+ */
+template <class T>
+Matrix<T> ba_sc_ld_mu(const qn::NetworkStruct<T>& L, long N) {
+    std::vector<std::size_t> qst;
+    for (std::size_t i = 0; i < L.nstations; ++i)
+        if (!ba_is_delay(L, i)) qst.push_back(i);
+    const std::size_t NN = static_cast<std::size_t>(N > 0 ? N : 0);
+    Matrix<T> mu(qst.size(), NN, num_traits<T>::from_int(1));
+    for (std::size_t k = 0; k < qst.size(); ++k) {
+        const auto& st = L.stations[qst[k]];
+        for (std::size_t n = 1; n <= NN; ++n) {
+            T row = num_traits<T>::from_int(1);
+            if (!st.lldscaling.empty()) row = st.lldscaling[std::min(n, st.lldscaling.size()) - 1];
+            const double c = st.nservers;
+            const double cap = static_cast<double>(n) < c ? static_cast<double>(n) : c;
+            mu(k, n - 1) = T(row * num_traits<T>::from_double(cap));
+        }
+    }
+    return mu;
+}
+
+/**
+ * Port of the local `ba_ld_fill`: per-station [Q,U,R,T,C] for a throughput
+ * bound X of a network with queue-dependent rates. Station i completes jobs at
+ * rate rate_i*mu_i(n) with n jobs present, so X*V_i = rate_i*E[mu_i(n_i)],
+ * while E[n_i] = X*V_i*R_i by Little's law; E[n_i] and E[mu_i(n_i)] weigh n and
+ * mu_i(n), n >= 1, with the same probabilities, so the per-visit residence R_i
+ * lies between the smallest and the largest of n/mu_i(n) over n = 1..N, divided
+ * by rate_i, whatever X is. The queue length on the declared side follows from
+ * the throughput bound of that side (capped at N above). For a fixed-rate
+ * station this is R in [1/rate, N/rate], the ba_fill convention.
+ */
+template <class T>
+BaSolution<T> ba_ld_fill(const qn::NetworkStruct<T>& L, const std::vector<T>& V, long N, const T& X,
+                         const T& Z, const Matrix<T>& mu, bool is_upper) {
+    const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
+    const std::size_t M = L.nstations;
+    const T Nt = num_traits<T>::from_int(N);
+    BaSolution<T> s;
+    s.Q = Matrix<T>(M, 1, zero);
+    s.U = Matrix<T>(M, 1, zero);
+    s.R = Matrix<T>(M, 1, zero);
+    s.Tp = Matrix<T>(M, 1, zero);
+    T C = Z;
+    std::size_t k = 0;
+    for (std::size_t i = 0; i < M; ++i) {
+        const T rate = L.rates(i, 0);
+        T Ri = T(one / rate);
+        if (!ba_is_delay(L, i)) {
+            T best = zero;
+            for (std::size_t n = 0; n < mu.cols(); ++n) {
+                const T ratio = T(num_traits<T>::from_int(static_cast<long>(n + 1)) / mu(k, n));
+                if (n == 0 || (is_upper ? ratio > best : ratio < best)) best = ratio;
+            }
+            if (mu.cols() > 0) Ri = T(best / rate);
+            ++k;
+        }
+        s.R(i, 0) = Ri;
+        s.Tp(i, 0) = T(V[i] * X);
+        s.Q(i, 0) = T(s.Tp(i, 0) * Ri);
+        if (ba_is_delay(L, i)) {
+            s.U(i, 0) = s.Q(i, 0);
+        } else {
+            if (is_upper && s.Q(i, 0) > Nt) s.Q(i, 0) = Nt;
+            C += T(V[i] * Ri);
+            const T c = num_traits<T>::from_double(std::max(1.0, L.stations[i].nservers));
+            s.U(i, 0) = T(s.Tp(i, 0) / T(c * rate));
+        }
+    }
+    s.C.assign(1, C);
+    s.X.assign(1, X);
+    s.lG = -static_cast<double>(N) * num_traits<T>::log_as_double(X);
+    return s;
+}
+
 /** min, max, sum and mean of the demand vector, which every family needs. */
 template <class T>
 struct DemandStats {
@@ -339,7 +424,8 @@ inline bool ba_is_single_class_family(const std::string& fam) {
     return fam == "auto" || fam == "aba" || fam == "bjb" || fam == "pb" || fam == "sb" ||
            fam == "gb" || fam == "harel" || fam == "lr" || fam == "pbh" || fam == "bjbh" ||
            fam == "cbh" || fam == "ssd" || fam == "sib" || fam == "scb" ||
-           fam == "ldac" || fam == "mapamva" || fam == "qrf";
+           fam == "ldac" || fam == "mapamva" || fam == "qrf" || fam == "kriz" ||
+           fam == "ibjb" || fam == "ldsy";
 }
 
 /**
@@ -353,13 +439,210 @@ inline bool ba_is_fully_closed_family(const std::string& fam) {
 /**
  * The single-server families whose alternative on a multiserver model IS 'ssd',
  * which is why the reason names it. 'ssd' is the multiserver bound itself,
- * 'ldac' is parameterized by the limiting demand of a load-dependent station
- * and 'auto' composes whichever candidates survive, so all three are absent.
+ * 'ldac' is parameterized by the limiting demand of a load-dependent station,
+ * 'ldsy' (Shanthikumar-Yao) reads the whole rate function
+ * mu(n) = lldscaling(n)*min(n,c), and 'auto' composes whichever candidates
+ * survive, so all four are absent.
  */
 inline bool ba_is_single_server_family(const std::string& fam) {
     return fam == "aba" || fam == "bjb" || fam == "pb" || fam == "sb" || fam == "gb" ||
            fam == "harel" || fam == "lr" || fam == "pbh" || fam == "bjbh" || fam == "cbh" ||
-           fam == "sib" || fam == "scb" || fam == "mapamva";
+           fam == "sib" || fam == "scb" || fam == "mapamva" || fam == "kriz" || fam == "ibjb";
+}
+
+/** Whether the open (transaction) ABA/BJB form applies: a named aba/bjb side on a single-class, all-open model. */
+template <class T>
+bool ba_is_open_aba_bjb(const qn::NetworkStruct<T>& L, const std::string& resolved) {
+    if (resolved != "aba.upper" && resolved != "aba.lower" && resolved != "bjb.upper" &&
+        resolved != "bjb.lower")
+        return false;
+    if (L.nclasses != 1 || L.classes.empty()) return false;
+    for (std::size_t r = 0; r < L.classes.size(); ++r)
+        if (std::isfinite(L.classes[r].population)) return false;
+    return true;
+}
+
+/**
+ * The premises of the open ABA/BJB bounds: Source, Sink, Queue, Delay and
+ * Router nodes only, exactly one Source, and, for BJB, Poisson arrivals. ABA
+ * needs no arrival law: R >= D holds for any.
+ * Mirrors `ba_open_aba_bjb_refusal` in `matlab/src/solvers/BA/ba_method_refusal.m`.
+ */
+template <class T>
+std::string ba_open_aba_bjb_refusal(const qn::NetworkStruct<T>& L, const std::string& resolved) {
+    for (std::size_t ind = 0; ind < L.nodes.size(); ++ind) {
+        switch (L.nodes[ind].nodetype) {
+            case lang::NodeType::Source:
+            case lang::NodeType::Sink:
+            case lang::NodeType::Queue:
+            case lang::NodeType::Delay:
+            case lang::NodeType::Router:
+                break;
+            default:
+                return "Method '" + resolved + "' on an open network supports Source, Sink, Queue, "
+                       "Delay and Router nodes only; node " + std::to_string(ind + 1) + " is a " +
+                       lang::node_type_to_text(L.nodes[ind].nodetype) + ".";
+        }
+    }
+    std::size_t nsrc = 0, src = 0;
+    for (std::size_t i = 0; i < L.nstations; ++i)
+        if (L.stations[i].nodetype == qn::NodeType::Source) {
+            if (nsrc == 0) src = i;
+            ++nsrc;
+        }
+    if (nsrc != 1) return "Method '" + resolved + "' on an open network needs exactly one Source.";
+    if (resolved.compare(0, 3, "bjb") == 0 && L.procid(src + 1, 1) != lang::ProcessType::EXP)
+        return "Method '" + resolved + "' on an open network assumes Poisson arrivals (BJB is derived "
+               "from the product-form residence time D_k/(1-lambda*D_k)); the Source emits " +
+               std::string(lang::process_to_text(L.procid(src + 1, 1))) +
+               " interarrivals. 'aba.lower' holds for any arrival process.";
+    // ba_method_refusal.m then applies its product-form premise to the aba and
+    // bjb families: FCFS needs exponential service. This port has no general
+    // counterpart of that check for the closed forms, so it is applied here, to
+    // the open forms only, which leaves the closed results as they were.
+    for (std::size_t i = 0; i < L.nstations; ++i) {
+        if (L.stations[i].sched != SchedStrategy::FCFS) continue;
+        for (std::size_t r = 0; r < L.nclasses; ++r) {
+            const double mu = num_traits<T>::to_double(L.rates(i, r));
+            if (!std::isfinite(mu) || mu <= 0.0) continue;
+            if (L.procid(i + 1, r + 1) != lang::ProcessType::EXP)
+                return "Method '" + resolved + "' is derived for a product-form network and reads "
+                       "the service mean alone: station " + std::to_string(i + 1) + " class " +
+                       std::to_string(r + 1) + " serves FCFS with " +
+                       std::string(lang::process_to_text(L.procid(i + 1, r + 1))) +
+                       " service, so the bound would bracket the exponential network instead. Use "
+                       "PS or LCFSPR at that station, exponential service, or the QRF family ('qr', "
+                       "'qrf.mmi'), whose chain carries the phase-type law.";
+        }
+    }
+    return "";
+}
+
+/** The arrival rate and queueing demands the open ABA/BJB bounds read, in double. */
+struct BaOpenDemands {
+    double lambda = 0.0;  ///< Source rate (0 without a Source)
+    long src = -1;        ///< 0-based Source station, -1 without one
+    std::vector<double> V, S, D;  ///< per station: visits (0 at the Source), service time, demand
+    std::vector<bool> isSource, isInf, isQ;
+    double Z = 0.0, Dq = 0.0, Dmax = 0.0;
+    std::size_t Kplus = 0;
+};
+
+template <class T>
+BaOpenDemands ba_open_demands(const qn::NetworkStruct<T>& L) {
+    const std::size_t M = L.nstations;
+    BaOpenDemands o;
+    o.V.assign(M, 0.0);
+    o.S.assign(M, 0.0);
+    o.D.assign(M, 0.0);
+    o.isSource.assign(M, false);
+    o.isInf.assign(M, false);
+    o.isQ.assign(M, false);
+    for (std::size_t i = 0; i < M; ++i) {
+        o.isSource[i] = L.stations[i].nodetype == qn::NodeType::Source;
+        if (o.isSource[i] && o.src < 0) o.src = static_cast<long>(i);
+    }
+    if (o.src >= 0) o.lambda = num_traits<T>::to_double(L.rates(static_cast<std::size_t>(o.src), 0));
+    const std::vector<T> Vst = ba_station_visits(L);
+    for (std::size_t i = 0; i < M; ++i) {
+        if (o.isSource[i]) continue;
+        o.V[i] = num_traits<T>::to_double(Vst[i]);
+        const double s = 1.0 / num_traits<T>::to_double(L.rates(i, 0));
+        o.S[i] = std::isfinite(s) ? s : 0.0;
+        o.D[i] = o.V[i] * o.S[i];
+        o.isInf[i] = L.stations[i].sched == SchedStrategy::INF;
+        o.isQ[i] = !o.isInf[i];
+        if (o.isInf[i]) {
+            o.Z += o.D[i];
+        } else {
+            o.Dq += o.D[i];
+            o.Dmax = std::max(o.Dmax, o.D[i]);
+            if (o.D[i] > 0.0) ++o.Kplus;
+        }
+    }
+    return o;
+}
+
+/**
+ * Asymptotic (ABA) and balanced job (BJB) bounds for a single-class OPEN
+ * (transaction) workload, Lazowska et al. (1984), Tables 5.1 and 5.2; the
+ * balanced bounds are Zahorjan et al. (1982).
+ *
+ *   throughput   X = lambda, exact, for lambda < 1/Dmax
+ *   ABA          R >= D, and no finite pessimistic bound exists
+ *   BJB          D/(1-lambda*Davg) <= R <= D/(1-lambda*Dmax)
+ *
+ * Per station T = lambda*V and U = lambda*D are exact on both sides; the
+ * per-visit residence time is 1/mu <= R_k <= (1/mu)/(1-lambda*Dmax) under BJB
+ * and 1/mu <= R_k <= Inf under ABA. Delay stations add their demand Z to both
+ * sides. C is the system response time.
+ *
+ * Mirrors `matlab/src/solvers/BA/ba_open_aba_bjb.m`.
+ */
+template <class T>
+BaSolution<T> ba_open_aba_bjb(const qn::NetworkStruct<T>& L, const std::string& method) {
+    const std::size_t M = L.nstations;
+    const BaOpenDemands o = ba_open_demands(L);
+    if (o.src < 0)
+        throw UnsupportedError(ErrorKind{"ClosedClass"},
+                               "ba_open_aba_bjb: Method '" + method + "' on an open network needs a Source station.");
+    const double lambda = o.lambda, Dmax = o.Dmax;
+    if (lambda * Dmax >= 1.0) {
+        char buf[256];
+        std::snprintf(buf, sizeof buf,
+                      "(lambda*Dmax = %.4g >= 1, lambda_sat = 1/Dmax = %.4g)", lambda * Dmax, 1.0 / Dmax);
+        throw NumericError(ErrorKind{"Instability"},
+                           "ba_open_aba_bjb: Method '" + method + "': the open workload saturates the bottleneck " +
+                           buf + ", so no finite response-time bound exists.");
+    }
+    const double inf = std::numeric_limits<double>::infinity();
+    std::vector<double> Tv(M, 0.0), U(M, 0.0), R(M, 0.0), Q(M, 0.0);
+    for (std::size_t i = 0; i < M; ++i) {
+        if (o.isSource[i]) continue;
+        Tv[i] = lambda * o.V[i];
+        if (o.isQ[i]) U[i] = lambda * o.D[i];
+        if (o.isInf[i]) R[i] = o.S[i];
+    }
+    Tv[static_cast<std::size_t>(o.src)] = lambda;
+    double C = 0.0;
+    for (std::size_t i = 0; i < M; ++i) {
+        if (!o.isQ[i]) continue;
+        if (method == "aba.lower" || method == "bjb.lower") R[i] = o.S[i];
+        else if (method == "aba.upper") R[i] = inf;
+        else if (method == "bjb.upper") R[i] = o.S[i] / (1.0 - lambda * Dmax);
+    }
+    if (method == "aba.lower") {
+        C = o.Z + o.Dq;
+    } else if (method == "aba.upper") {
+        C = inf;
+    } else if (method == "bjb.lower") {
+        C = o.Kplus > 0 ? o.Z + o.Dq / (1.0 - lambda * o.Dq / static_cast<double>(o.Kplus)) : o.Z;
+    } else if (method == "bjb.upper") {
+        C = o.Z + o.Dq / (1.0 - lambda * Dmax);
+    } else {
+        throw UnsupportedError(ErrorKind{"Method"},
+                               "ba_open_aba_bjb: Method '" + method + "' has no open-network form.");
+    }
+    // a station the class never visits holds nothing, whatever its bound on R
+    for (std::size_t i = 0; i < M; ++i) {
+        Q[i] = Tv[i] == 0.0 ? 0.0 : Tv[i] * R[i];
+        if (Tv[i] == 0.0 && !o.isSource[i]) R[i] = 0.0;
+        if (o.isInf[i]) U[i] = Q[i];
+    }
+    BaSolution<T> s;
+    s.Q = Matrix<T>(M, 1);
+    s.U = Matrix<T>(M, 1);
+    s.R = Matrix<T>(M, 1);
+    s.Tp = Matrix<T>(M, 1);
+    for (std::size_t i = 0; i < M; ++i) {
+        s.Q(i, 0) = num_traits<T>::from_double(Q[i]);
+        s.U(i, 0) = num_traits<T>::from_double(U[i]);
+        s.R(i, 0) = num_traits<T>::from_double(R[i]);
+        s.Tp(i, 0) = num_traits<T>::from_double(Tv[i]);
+    }
+    s.C.assign(1, num_traits<T>::from_double(C));
+    s.X.assign(1, num_traits<T>::from_double(lambda));
+    return s;
 }
 
 }  // namespace detail
@@ -414,7 +697,17 @@ std::string method_refusal(const qn::NetworkStruct<T>& L, const std::string& met
     for (std::size_t r = 0; r < L.classes.size(); ++r)
         if (!std::isfinite(L.classes[r].population)) anyOpen = true;
     const bool anyClosed = L.nclosedjobs() > 0.0;
-    if (detail::ba_is_single_class_family(fam)) {
+    bool allOpen = !L.classes.empty();
+    for (std::size_t r = 0; r < L.classes.size(); ++r)
+        if (std::isfinite(L.classes[r].population)) allOpen = false;
+    if ((fam == "aba" || fam == "bjb") && L.nclasses == 1 && allOpen) {
+        // the open (transaction) forms of Lazowska et al. (1984), Tables 5.1-5.2
+        const std::string reason = detail::ba_open_aba_bjb_refusal(L, resolved);
+        if (!reason.empty()) return reason;
+    } else if (fam == "aba" || fam == "bjb") {
+        if (L.nclasses != 1 || !anyClosed)
+            return "Method '" + resolved + "' supports single-class networks only, either closed or open.";
+    } else if (detail::ba_is_single_class_family(fam)) {
         if (L.nclasses != 1 || !anyClosed)
             return "Method '" + resolved + "' supports single-class closed networks only.";
     } else if (detail::ba_is_fully_closed_family(fam)) {
@@ -488,7 +781,26 @@ std::string method_refusal(const qn::NetworkStruct<T>& L, const std::string& met
  */
 template <class T>
 std::string method_degenerate(const qn::NetworkStruct<T>& L, const std::string& method) {
-    if (qn::ba_resolve_method_name(method) != "ldac.lower") return "";
+    const std::string resolvedMethod = qn::ba_resolve_method_name(method);
+    if (detail::ba_is_open_aba_bjb(L, resolvedMethod)) {
+        // An open model past saturation has no finite response-time bound, and
+        // the open ABA upper side has none at any load (Lazowska et al. 1984,
+        // Table 5.1): both run when named and are kept out of the listing.
+        if (!method_refusal(L, method).empty()) return "";
+        if (resolvedMethod == "aba.upper")
+            return "Method 'aba.upper' on an open network is vacuous: asymptotic bounds give no "
+                   "pessimistic response time for a transaction workload, so every queue length and "
+                   "response time it reports is infinite. Use 'bjb.upper'.";
+        const detail::BaOpenDemands od = detail::ba_open_demands(L);
+        if (od.Dmax > 0.0 && od.lambda * od.Dmax >= 1.0) {
+            char buf[64];
+            std::snprintf(buf, sizeof buf, "%.4g", od.lambda * od.Dmax);
+            return "Method '" + resolvedMethod + "' does not apply here: the open workload saturates the "
+                   "bottleneck (lambda*Dmax = " + buf + " >= 1), so there is no finite bound.";
+        }
+        return "";
+    }
+    if (resolvedMethod != "ldac.lower") return "";
     // The applicability rules come first and are not restated: a model this
     // method is outside the domain of has no bound to be degenerate about.
     if (!method_refusal(L, method).empty()) return "";
@@ -566,6 +878,12 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
                                        "population, which the marking of a Petri net is not. Use "
                                        "'spnlp2.upper'/'spnlp2.lower' or the 'spnlp1.upper'/'spnlp1.lower' pair on this model.");
     }
+
+    // The open (transaction) forms of ABA and BJB, Lazowska et al. (1984)
+    // Tables 5.1-5.2: same method names, a single-class open network.
+    if ((method == "aba.upper" || method == "aba.lower" || method == "bjb.upper" ||
+         method == "bjb.lower") && detail::ba_is_open_aba_bjb(L, method))
+        return detail::ba_open_aba_bjb(L, method);
 
     // AUTO composite: evaluate every noniterative bound and keep the tightest
     // side. Feasibility is probed by execution -- a candidate that rejects the
@@ -1161,7 +1479,9 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
                       method == "ssd.upper" ||
                       method == "ssd.lower" || method == "sib.upper" || method == "sib.lower" ||
                       method == "scb.upper" || method == "scb.lower" ||
-                      method == "ldac.lower";
+                      method == "ldac.lower" || method == "kriz.upper" || method == "kriz.lower" ||
+                      method == "ibjb.upper" || method == "ibjb.lower" ||
+                      method == "ldsy.upper" || method == "ldsy.lower";
     if (!hier)
         throw UnsupportedError(ErrorKind{"Method"}, "solver_ba_analyzer: unknown bound method '" + method + "'");
 
@@ -1220,16 +1540,32 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
         const pfqn::CbhBounds<T> b = pfqn::pfqn_cbh(sc.D, static_cast<int>(sc.N), sc.Z, lvl);
         return detail::ba_fill(L, sc.V, sc.N, up ? b.Xhi : b.Xlo, sc.Z, sc.D, up);
     }
-    // sib
-    if (!(sc.Z == zero))
-        throw UnsupportedError(ErrorKind{"DelayStation"}, "solver_ba_analyzer: method '" + method +
-                               "' supports Z=0 (no delay station) only; delay needs the SIB "
-                               "Section-3.2 extension");
+    if (method == "ibjb.upper" || method == "ibjb.lower") {
+        // Dallery (1987) improved balanced job bounds, Theorems 1 and 2.
+        const pfqn::IbjbBounds<T> b = pfqn::pfqn_ibjb_bounds(sc.D, static_cast<int>(sc.N), sc.Z);
+        return detail::ba_fill(L, sc.V, sc.N, up ? b.Xhi : b.Xlo, sc.Z, sc.D, up);
+    }
+    if (method == "ldsy.upper" || method == "ldsy.lower") {
+        // Shanthikumar-Yao (1988): throughput bounds for arbitrary
+        // queue-dependent rates, mu(i,n) = lldscaling(i,n) * min(n, c_i).
+        const Matrix<T> mu = detail::ba_sc_ld_mu(L, sc.N);
+        const pfqn::LdsyBounds<T> b = pfqn::pfqn_ldsy_bounds(sc.D, static_cast<int>(sc.N), sc.Z, mu);
+        return detail::ba_ld_fill(L, sc.V, sc.N, up ? b.Xhi : b.Xlo, sc.Z, mu, up);
+    }
+    // kriz and sib solve quadratics. A delay station enters sib through the
+    // Section-3.2 substitution for terminal-driven systems
+    // (rho~_m = L_m/(Z+L)), inside pfqn_sib.
     if constexpr (!num_traits<T>::has_transcendental) {
         throw UnsupportedError(ErrorKind{"Arithmetic"}, "solver_ba_analyzer: method '" + method +
                                "' solves a quadratic and is unavailable in exact arithmetic");
     } else {
-        const pfqn::SibBounds<T> b = pfqn::pfqn_sib(sc.D, static_cast<int>(sc.N), zero, lvl);
+        if (method == "kriz.upper" || method == "kriz.lower") {
+            // Kriz (1984): square-root (Thm 5.1, 5.2) and exponentiation (Thm 4.2)
+            // closed forms, plus the Theorem-3.2 balanced hierarchy at the level.
+            const pfqn::KrizBounds<T> b = pfqn::pfqn_kriz_bounds(sc.D, static_cast<int>(sc.N), sc.Z, lvl);
+            return detail::ba_fill(L, sc.V, sc.N, up ? b.Xhi : b.Xlo, sc.Z, sc.D, up);
+        }
+        const pfqn::SibBounds<T> b = pfqn::pfqn_sib(sc.D, static_cast<int>(sc.N), sc.Z, lvl);
         return detail::ba_fill(L, sc.V, sc.N, up ? b.Xhi : b.Xlo, sc.Z, sc.D, up);
     }
 }

@@ -28,8 +28,8 @@ struct ConfigKey {
     bool internal;
 };
 
-inline const std::array<ConfigKey, 168>& config_schema() {
-    static const std::array<ConfigKey, 168> keys = {{
+inline const std::array<ConfigKey, 174>& config_schema() {
+    static const std::array<ConfigKey, 174> keys = {{
         {"aghq_nodes", "config", "config", "config", "", "", "", false},
         {"algorithm", "config", "", "config", "--cdf-algorithm", "", "exact,rd", false},
         {"alpha", "config", "", "", "", "", "", false},
@@ -37,6 +37,8 @@ inline const std::array<ConfigKey, 168>& config_schema() {
         {"bgaggr", "config", "config", "config", "", "", "", false},
         {"bgenv", "config", "", "", "", "", "lump,full", false},
         {"bgstates_max", "config", "config", "config", "", "", "", false},
+        {"censor_level", "config", "config", "config", "--censor-level", "", "", false},
+        {"censor_states_max", "config", "config", "config", "", "", "", false},
         {"chain_aggregation", "config", "config", "config", "", "", "", false},
         {"cimethod", "config", "option:LDESOptions.cimethod", "option:cimethod", "--ldes-cimethod", "", "obm,bm,spectral,none", false},
         {"ciminbatch", "config", "option:LDESOptions.ciminbatch", "option:ciminbatch", "", "", "", false},
@@ -68,6 +70,7 @@ inline const std::array<ConfigKey, 168>& config_schema() {
         {"fau_delta", "config", "config", "config", "--fau-delta", "", "", false},
         {"fau_epsilon", "config", "config", "config", "--fau-epsilon", "", "", false},
         {"fau_ngrid", "config", "config", "", "", "", "", false},
+        {"fes_solver", "config", "config", "config", "", "", "mva,ctmc,ssa,jmt,ldes", false},
         {"fes_stations", "config", "config", "config", "", "", "", false},
         {"fj_accuracy", "config", "", "", "--fj-accuracy", "", "", false},
         {"fj_sync_q_len", "config", "config", "config", "", "", "", false},
@@ -78,7 +81,7 @@ inline const std::array<ConfigKey, 168>& config_schema() {
         {"fluid_warmstart", "config", "", "", "", "", "", false},
         {"fork_join", "config", "config", "option:fork_join", "--fork-join", "", "default,mmt,fjt,ht,heidelberger-trivedi", false},
         {"gd_max_entries", "config", "", "", "", "", "", false},
-        {"gmres_restart", "", "config", "", "", "", "", false},
+        {"gmres_restart", "config", "config", "", "", "", "", false},
         {"hide_immediate", "config", "config", "config,option:hide_immediate", "", "", "", false},
         {"highvar", "config", "config", "config", "", "", "default,none,hvmva,interp", false},
         {"immediate_tol", "config", "config", "config", "", "", "", false},
@@ -91,9 +94,12 @@ inline const std::array<ConfigKey, 168>& config_schema() {
         {"interlock_method", "config", "config", "config", "--interlock-method", "", "ilrate,refpath,none", false},
         {"interlock_refpath_scope", "config", "config", "config", "--interlock-refpath-scope", "", "merging,all", false},
         {"interlocking", "config", "config", "config", "--no-interlocking", "", "", false},
+        {"ispn_maxlevel", "config", "config", "config", "--ispn-maxlevel", "", "", false},
+        {"ispn_place", "config", "config", "config", "--ispn-place", "", "", false},
         {"kp_init_sol", "config", "config", "config", "", "", "", false},
         {"layer_init", "config", "config", "config", "", "", "none,bound,boxbound,mw", false},
         {"layering", "config", "config", "config", "--method", "", "srvn,flat,squashed", false},
+        {"linsolver", "config", "", "", "", "", ",gmres,bicgstab,power,jacobi,gaussseidel,sor,gth,direct", false},
         {"lld", "config", "config", "config", "--lld", "", "", false},
         {"ln_transient", "config", "config", "config", "--ln-transient", "", "coupled,decoupled", false},
         {"ln_transient_channels", "config", "config", "config", "--ln-transient-channels", "", "", false},

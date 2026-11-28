@@ -30,6 +30,11 @@ inspace1 = repmat(inspace1, n2, 1);
 
 curStates = 1:n1;
 for s=1:n2
+    % Wall-clock budget (options.timeout): a closed multiclass lattice is one
+    % fold of this product, and a partial product has no valid partial result.
+    if lineTimeoutExceeded()
+        line_error('LINE:numerical:Timeout', mfilename,'State space product exceeded the wall-clock time budget (options.timeout).');
+    end
     inspace1(curStates,(m1+1):(m1+m2)) = repmat(inspace2(s,:),length(curStates),1);
     curStates = (curStates) + n1;
 end

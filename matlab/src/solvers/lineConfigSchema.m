@@ -20,6 +20,8 @@ if isempty(cache)
         'bgaggr', 'config', 'config', 'config', '', [], struct(), {}, false, {'MAM'}, '', {};
         'bgenv', 'config', '', '', '', 'lump', struct(), {}, false, {'MAM'}, 'string', {'lump', 'full'};
         'bgstates_max', 'config', 'config', 'config', '', [], struct(), {}, false, {'MAM'}, '', {};
+        'censor_level', 'config', 'config', 'config', '--censor-level', [], struct(), {}, false, {'MAM'}, '', {};
+        'censor_states_max', 'config', 'config', 'config', '', [], struct(), {}, false, {'MAM'}, '', {};
         'chain_aggregation', 'config', 'config', 'config', '', false, struct(), {}, false, {'CTMC'}, 'boolean', {};
         'cimethod', 'config', 'option:LDESOptions.cimethod', 'option:cimethod', '--ldes-cimethod', 'obm', struct(), {}, false, {'LDES'}, 'string', {'obm', 'bm', 'spectral', 'none'};
         'ciminbatch', 'config', 'option:LDESOptions.ciminbatch', 'option:ciminbatch', '', 10, struct(), {}, false, {'LDES'}, 'integer', {};
@@ -51,6 +53,7 @@ if isempty(cache)
         'fau_delta', 'config', 'config', 'config', '--fau-delta', [], struct(), {}, false, {'CTMC'}, '', {};
         'fau_epsilon', 'config', 'config', 'config', '--fau-epsilon', 1e-06, struct(), {}, false, {'CTMC'}, 'number', {};
         'fau_ngrid', 'config', 'config', '', '', 100, struct(), {}, false, {'CTMC'}, 'integer', {};
+        'fes_solver', 'config', 'config', 'config', '', 'mva', struct(), {}, false, {'CTMC'}, 'string', {'mva', 'ctmc', 'ssa', 'jmt', 'ldes'};
         'fes_stations', 'config', 'config', 'config', '', [], struct(), {}, false, {'CTMC'}, '', {};
         'fj_accuracy', 'config', '', '', '--fj-accuracy', 100, struct(), {}, false, {'MAM'}, 'integer', {};
         'fj_sync_q_len', 'config', 'config', 'config', '', 2, struct(), {}, false, {'MAM'}, 'integer', {};
@@ -61,7 +64,7 @@ if isempty(cache)
         'fluid_warmstart', 'config', '', '', '', true, struct(), {}, false, {'LN'}, 'boolean', {};
         'fork_join', 'config', 'config', 'option:fork_join', '--fork-join', 'default', struct(), {}, false, {'*'}, 'string', {'default', 'mmt', 'fjt', 'ht', 'heidelberger-trivedi'};
         'gd_max_entries', 'config', '', '', '', [], struct(), {}, false, {'CTMC'}, '', {};
-        'gmres_restart', '', 'config', '', '', 0, struct(), {}, false, {'CTMC'}, 'integer', {};
+        'gmres_restart', 'config', 'config', '', '', 0, struct(), {}, false, {'CTMC'}, 'integer', {};
         'hide_immediate', 'config', 'config', 'config,option:hide_immediate', '', true, struct(), {}, false, {'*'}, 'boolean', {};
         'highvar', 'config', 'config', 'config', '', 'default', struct('NC', 'interp'), {}, false, {'*'}, 'string', {'default', 'none', 'hvmva', 'interp'};
         'immediate_tol', 'config', 'config', 'config', '', [], struct(), {}, false, {'FLD'}, '', {};
@@ -74,9 +77,12 @@ if isempty(cache)
         'interlock_method', 'config', 'config', 'config', '--interlock-method', 'ilrate', struct(), {}, false, {'LN'}, 'string', {'ilrate', 'refpath', 'none'};
         'interlock_refpath_scope', 'config', 'config', 'config', '--interlock-refpath-scope', 'merging', struct(), {}, false, {'LN'}, 'string', {'merging', 'all'};
         'interlocking', 'config', 'config', 'config', '--no-interlocking', true, struct(), {}, false, {'LN'}, 'boolean', {};
+        'ispn_maxlevel', 'config', 'config', 'config', '--ispn-maxlevel', 200, struct(), {}, false, {'MAM'}, 'integer', {};
+        'ispn_place', 'config', 'config', 'config', '--ispn-place', [], struct(), {}, false, {'MAM'}, '', {};
         'kp_init_sol', 'config', 'config', 'config', '', [], struct(), {}, false, {'FLD'}, '', {};
         'layer_init', 'config', 'config', 'config', '', 'none', struct(), {}, false, {'LN'}, 'string', {'none', 'bound', 'boxbound', 'mw'};
         'layering', 'config', 'config', 'config', '--method', 'srvn', struct(), {}, false, {'LN'}, 'string', {'srvn', 'flat', 'squashed'};
+        'linsolver', 'config', '', '', '', '', struct(), {}, false, {'CTMC'}, 'string', {'', 'gmres', 'bicgstab', 'power', 'jacobi', 'gaussseidel', 'sor', 'gth', 'direct'};
         'lld', 'config', 'config', 'config', '--lld', [], struct(), {}, false, {'LN'}, '', {};
         'ln_transient', 'config', 'config', 'config', '--ln-transient', 'coupled', struct(), {}, false, {'LN'}, 'string', {'coupled', 'decoupled'};
         'ln_transient_channels', 'config', 'config', 'config', '--ln-transient-channels', [], struct(), {}, false, {'LN'}, '', {};
@@ -135,7 +141,7 @@ if isempty(cache)
         'relax_history', 'config', 'config', 'config', '', 5, struct(), {}, false, {'LN'}, 'integer', {};
         'relax_min', 'config', 'config', 'config', '', 0.1, struct(), {}, false, {'LN'}, 'number', {};
         'remote', 'config', 'config', 'option:remote', '--remote', false, struct(), {}, false, {'JMT', 'LQNS'}, 'boolean', {};
-        'remote_url', 'config', 'config', 'option:remote_url', '--remote-url', 'http://localhost:8080', struct(), {}, false, {'JMT', 'LQNS'}, 'string', {};
+        'remote_url', 'config', 'config', 'option:remote_url', '--remote-url', 'http://localhost:29202', struct(), {}, false, {'JMT', 'LQNS'}, 'string', {};
         'replications', 'config', 'option:LDESOptions.replications,config', 'config,option:replications', '--jmt-replications', 1, struct('LDES', 1, 'JMT', 10), {}, false, {'JMT', 'LDES'}, 'integer', {};
         'rqna_alpha', 'config', 'config', 'config', '', [], struct(), {}, false, {'MVA'}, '', {};
         'rqna_beta', 'config', 'config', 'config', '', [], struct(), {}, false, {'MVA'}, '', {};
@@ -149,7 +155,7 @@ if isempty(cache)
         'sjn_lfactor', 'config', 'config', 'config', '', [], struct(), {}, false, {'MVA'}, '', {};
         'sjn_ns', 'config', 'config', 'config', '', [], struct(), {}, false, {'MVA'}, '', {};
         'sjn_umax', 'config', 'config', 'config', '', [], struct(), {}, false, {'MVA'}, '', {};
-        'slotlength', 'config', 'option:LDESOptions.slotLength,config', 'config,option:slot_length', '--slotlength', 1, struct(), {'slot_length'}, false, {'NC', 'MAM', 'LDES'}, 'integer', {};
+        'slotlength', 'config', 'option:LDESOptions.slotLength,config', 'config,option:slot_length', '--slotlength', 1, struct(), {'slot_length'}, false, {'NC', 'MAM', 'LDES'}, 'number', {};
         'slotted', 'config', 'option:LDESOptions.slotted,config', 'config,option:slotted', '--slotted', false, struct(), {}, false, {'NC', 'MAM', 'LDES'}, 'boolean', {};
         'space_max', 'config', 'config', 'config,option:space_max', '', [], struct(), {}, false, {'MAM'}, '', {};
         'spectrallowfreqfrac', 'config', 'option:LDESOptions.spectralLowFreqFrac', 'option:spectral_low_freq_frac', '', 0.25, struct(), {'spectralLowFreqFrac'}, false, {'LDES'}, 'number', {};
@@ -171,7 +177,7 @@ if isempty(cache)
         'tbi_iteration', 'config', '', '', '', [], struct(), {}, false, {'FLD'}, '', {};
         'tbi_parallel', 'config', '', '', '', false, struct(), {}, false, {'FLD'}, 'boolean', {};
         'tbi_tol', 'config', 'config', 'config', '', [], struct(), {}, false, {'FLD'}, '', {};
-        'timescale', 'config', 'config', 'config', '--timescale', 'auto', struct(), {}, false, {'*'}, 'string', {'auto', 'discrete', 'continuous'};
+        'timescale', 'config', 'config', 'config', '--timescale', 'auto', struct(), {}, false, {'NC', 'MAM', 'LDES'}, 'string', {'auto', 'discrete', 'continuous'};
         'tranfilter', 'config', 'option:LDESOptions.tranfilter', 'option:tranfilter', '--ldes-tranfilter', 'mser5', struct(), {}, false, {'LDES'}, 'string', {'mser5', 'fixed', 'none'};
         'tranobs', 'config', 'option:LDESOptions.tranobs', 'option:tranobs', '', [], struct(), {}, false, {'LDES'}, '', {};
         'transform', 'config', 'config', 'config', '', 'none', struct(), {}, false, {'*'}, 'string', {};

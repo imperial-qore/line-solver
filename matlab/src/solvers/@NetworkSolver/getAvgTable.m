@@ -19,6 +19,12 @@ end
 
 function [AvgTable,QT,UT,RT,WT,AT,TT] = getAvgTable_impl(self,Q,U,R,T,A,W,keepDisabled)
 % GETAVGTABLE_IMPL Implementation of GETAVGTABLE; see the wrapper above.
+if isa(self.model, 'Composition')
+    % A LAL composition has a state table, not station metrics.
+    AvgTable = self.getCompositionAvgTable();
+    [QT,UT,RT,WT,AT,TT] = deal([]);
+    return
+end
 self.assertNotChainModel('getAvgTable');
 if GlobalConstants.DummyMode
     [AvgTable, QT, UT, RT, TT, WT, AT] = deal(Table());
@@ -54,7 +60,10 @@ if ~isempty(backend) && backend.servesGetAvg
     Station = {};
     for ist=1:M
         for k=1:R
-            if any(sum([QN(ist,k),UN(ist,k),RN(ist,k),TN(ist,k),AN(ist,k),WN(ist,k)])>0)
+            % NaN (an unconverged estimate) neither keeps nor drops the row: a
+            % sum through it is NaN and hid a row whose arrival rate is positive
+            rowvals = [QN(ist,k),UN(ist,k),RN(ist,k),TN(ist,k),AN(ist,k),WN(ist,k)];
+            if sum(rowvals(~isnan(rowvals))) > 0
                 c = sn.chains(:,k)>0;
                 inchain = sn.inchain{c};
                 JobClass{end+1,1} = sn.classnames{k};
@@ -155,7 +164,10 @@ elseif ~keepDisabled
     Station = {};
     for ist=1:M
         for k=1:K
-            if any(sum([QN(ist,k),UN(ist,k),RN(ist,k),TN(ist,k),AN(ist,k),WN(ist,k)])>0)
+            % NaN (an unconverged estimate) neither keeps nor drops the row: a
+            % sum through it is NaN and hid a row whose arrival rate is positive
+            rowvals = [QN(ist,k),UN(ist,k),RN(ist,k),TN(ist,k),AN(ist,k),WN(ist,k)];
+            if sum(rowvals(~isnan(rowvals))) > 0
                 c = sn.chains(:,k)>0;
                 inchain = sn.inchain{c};
                 JobClass{end+1,1} = char(Q{ist,k}.class.name);

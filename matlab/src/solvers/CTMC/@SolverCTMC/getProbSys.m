@@ -15,6 +15,16 @@ function Pn = getProbSys_impl(self)
 % GETPROBSYS_IMPL Implementation of GETPROBSYS; see the wrapper above.
 
 
+if isa(self.model, 'Composition')
+    % LAL composition: the joint stationary vector over getStateSpace rows.
+    lal = lal_ctmc_ensure(self);
+    if strcmp(lal.method, 'mdd')
+        line_error('LINE:unsupported:Metric', mfilename, 'MDD aggregation does not return a joint stationary distribution.');
+    end
+    Pn = lal.pi;
+    return
+end
+
 [served, Pn] = LineBackend.serve(self, 'getProbSys');
 if served
     return

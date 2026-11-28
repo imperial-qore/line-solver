@@ -16,6 +16,7 @@ import jline.lang.NetworkStruct;
 import jline.lang.constant.ProcessType;
 import jline.lang.constant.SchedStrategy;
 import jline.lang.nodes.Station;
+import jline.solvers.SlottedRequest;
 import jline.solvers.SolverOptions;
 import jline.solvers.nc.NCResult;
 import jline.util.Pair;
@@ -23,7 +24,8 @@ import jline.util.matrix.Matrix;
 
 /**
  * Exact normalizing-constant analysis of a discrete-time (slotted) queueing
- * model, selected by {@code options.config.slotted}.
+ * model, selected by {@code options.config.slotted} or
+ * {@code options.config.timescale="discrete"}.
  *
  * <p>Two families are covered, both from H. Daduna, Queueing Networks with
  * Discrete Time Scale, LNCS 2046, Springer, 2001:</p>
@@ -38,9 +40,18 @@ import jline.util.matrix.Matrix;
  *       state independent and by {@link Dpfqn_ncld} otherwise.</li>
  * </ul>
  *
- * <p>Every metric is expressed on the slot lattice: a rate is a per-slot
- * probability and a time is a number of slots. {@code options.config.slotlength}
- * rescales both to model time units.</p>
+ * <p>Every metric is expressed on the slot lattice, which
+ * {@link #ncIsDtModel(NetworkStruct, SolverOptions)} requires to be the unit
+ * one: a Geometric(p) is the same law in every solver, so its per-slot
+ * probability is p only on a slot of length 1 (see {@link SlottedRequest}).
+ * Rates are therefore per-slot probabilities and times are numbers of slots,
+ * which are also model time units.</p>
+ *
+ * <p>Metrics are SLOT-BOUNDARY values (late arrival with delayed access): the
+ * state is read after the arrivals of a slot and before its departures, the
+ * stationary law phi of Chao, Miyazawa and Pinedo (1999), example 12.10. The
+ * slot-inside law psi gives a smaller queue and a response time one slot
+ * shorter.</p>
  *
  * <p>On the cycle route the per-class split is proportional to the per-class
  * population. Service in the cycle is type independent and FCFS forbids
@@ -78,20 +89,30 @@ public final class Solver_nc_dt_analyzer {
         public int population;
     }
 
-    /** True when the caller asked for the discrete-time route. */
+    /**
+     * True when the caller asked for the discrete-time route, through
+     * config.slotted or config.timescale="discrete" as read by the resolver NC,
+     * MAM and LDES share ({@link SlottedRequest}).
+     */
     public static boolean isSlotted(SolverOptions options) {
-        return options != null && options.config != null && options.config.slotted;
+        return options != null && SlottedRequest.of(options).isDiscrete();
     }
 
-    private static double slotLength(SolverOptions options) {
-        double d = 1.0;
-        if (options != null && options.config != null && options.config.slotlength != null) {
-            d = options.config.slotlength;
+    /**
+     * {@link #ncIsDtModel(NetworkStruct)} under the caller's slot length. A
+     * Bernoulli server needs the unit slot: a Geometric steps in whole time
+     * units, so on any other lattice it is not a one-slot geometric server.
+     */
+    public static DtModel ncIsDtModel(NetworkStruct sn, SolverOptions options) {
+        double d = SlottedRequest.of(options).slotLength;
+        if (Math.abs(d - 1.0) > 1e-8) {   // GlobalConstants.FineTol, as in MATLAB
+            DtModel dt = new DtModel();
+            dt.reason = "the slot length is " + d + ", but a Bernoulli server needs the unit slot: a "
+                    + "Geometric steps in whole time units, so on any other lattice it is not a "
+                    + "one-slot geometric server (SolverMAM and SolverLDES accept other lattices)";
+            return dt;
         }
-        if (Double.isNaN(d) || Double.isInfinite(d) || d <= 0) {
-            throw new RuntimeException("options.config.slotlength must be a positive finite scalar");
-        }
-        return d;
+        return ncIsDtModel(sn);
     }
 
     /**
@@ -468,7 +489,7 @@ public final class Solver_nc_dt_analyzer {
     /** Exact discrete-time analysis of sn. */
     public static NCResult solver_nc_dt_analyzer(NetworkStruct sn, SolverOptions options) {
         long tstart = System.nanoTime();
-        DtModel dt = ncIsDtModel(sn);
+        DtModel dt = ncIsDtModel(sn, options);
         NCResult res = new NCResult();
         String method;
         if ("bernoulli1".equals(dt.kind)) {
@@ -488,17 +509,10 @@ public final class Solver_nc_dt_analyzer {
             method = stateIndependent ? "dt.cycle" : "dt.cycleld";
             dtCycle(sn, dt, method, res);
         } else {
-            throw new RuntimeException("options.config.slotted was requested but the model is not "
+            throw new RuntimeException("a discrete time scale was requested but the model is not "
                     + "a discrete-time product-form model: " + dt.reason);
         }
 
-        double d = slotLength(options);
-        if (d != 1.0) {
-            res.TN.scale(1.0 / d);
-            res.XN.scale(1.0 / d);
-            res.RN.scale(d);
-            res.CN.scale(d);
-        }
         res.method = method;
         res.it = 1;
         res.runtime = (System.nanoTime() - tstart) / 1e9;

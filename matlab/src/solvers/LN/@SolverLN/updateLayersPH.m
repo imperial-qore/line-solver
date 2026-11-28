@@ -45,9 +45,21 @@ for idx = 1:(lqn.nhosts + lqn.ntasks)
         k = L.openArrivals(r,1);
         tag = L.openArrivals(r,2);
         cls = model.classes{k};
-        if tag > 0
-            % entry arrival: the processor demand law of the entry is static
+        if tag > 0 && L.ishost
+            % entry arrival of a task with no task layer: the processor demand
+            % law of the entry is static
             L.svcmeanByClass(k) = ph.hostmean(tag);
+            continue
+        end
+        if tag > 0
+            % entry arrival on its task layer: it holds a thread for the composed
+            % entry law, which moves with the call response times; the arrival
+            % process is the model's own and is not touched
+            L.svcmeanByClass(k) = ph.entrymean(tag);
+            law = phLaw(ph.entryalpha{tag}, ph.entryT{tag});
+            for s = 1:numel(L.qstations)
+                model.nodes{L.qstations(s)}.setService(cls, law);
+            end
             continue
         end
         cidx = -tag;

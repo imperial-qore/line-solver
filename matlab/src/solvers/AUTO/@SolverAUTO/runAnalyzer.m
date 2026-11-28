@@ -6,6 +6,11 @@ if nargin<2
     options = self.options;
 end
 
+% One wall-clock budget for the whole selection: every candidate tried below
+% arms options.timeout INSIDE this frame, so it draws on what is left rather
+% than restarting the clock (see lineTimeoutArm).
+timeoutGuard = lineTimeoutArm(options); %#ok<NASGU> disarms options.timeout on return
+
 % Reset random seed
 Solver.resetRandomGeneratorSeed(options.seed);
 

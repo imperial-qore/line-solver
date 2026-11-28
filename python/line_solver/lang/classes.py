@@ -16,6 +16,19 @@ if TYPE_CHECKING:
     from .network import Network
 
 
+def _require_source(model: 'Network', name: str) -> None:
+    """Refuse an open class on a model that has no Source yet.
+
+    An open class takes the Source as its reference station, so it cannot be
+    declared before one exists. Same rule and message as MATLAB ``OpenClass``,
+    the JAR ``OpenClass`` and C++ ``add_open_class``.
+    """
+    if model.get_source() is None:
+        from ..api.io.errors import LineInputError
+        raise LineInputError("OpenClass '" + str(name) +
+                             "': the model has no Source to reference; add one first")
+
+
 class OpenClass(JobClass):
     """
     Open job class for external arrivals.
@@ -32,6 +45,7 @@ class OpenClass(JobClass):
 
     def __init__(self, model: 'Network', name: str, prio: int = 0,
                  deadline: float = float('inf')):
+        _require_source(model, name)
         super().__init__(model, name, JobClassType.OPEN, prio)
         self._deadline = deadline
         self._completes = True
@@ -110,6 +124,7 @@ class OpenSignal(OpenClass):
         """
         if signal_type is None:
             raise ValueError("signal_type is required. Use SignalType.NEGATIVE, SignalType.REPLY, or SignalType.CATASTROPHE.")
+        _require_source(model, name)
         # Don't call OpenClass.__init__ to avoid double addClass
         JobClass.__init__(self, model, name, JobClassType.OPEN, prio)
         self._deadline = deadline

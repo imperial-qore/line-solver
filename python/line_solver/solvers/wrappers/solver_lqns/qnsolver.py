@@ -20,6 +20,7 @@ import pandas as pd
 
 from ....api.sn import NetworkStruct, NodeType
 from ....api.io.logging import line_debug, line_ack
+from line_solver import _timeutil
 from .jmva_writer import write_jmva
 from line_solver.api.io.errors import LineExternalError, LineUnsupportedError
 
@@ -208,7 +209,7 @@ class QnsolverNetworkMixin:
             # Build options from kwargs. keep is off by default here, as it was
             # for the qnsolver runs before they moved under SolverLQNS.
             method = kwargs.pop('method', 'default')
-            qns_kwargs = {k: v for k, v in kwargs.items() if k in ['multiserver', 'samples', 'verbose', 'keep']}
+            qns_kwargs = {k: v for k, v in kwargs.items() if k in ['multiserver', 'samples', 'verbose', 'keep', 'timeout']}
             qns_kwargs.setdefault('keep', False)
             self.options = LQNSOptions(method=method, **qns_kwargs)
 
@@ -400,19 +401,27 @@ class QnsolverNetworkMixin:
             from ....api.io.logging import line_debug
             line_debug('SolverLQNS qnsolver command: %s', cmd, options={'verbose': self.options.verbose})
 
-            # Execute command
-            if platform.system() == 'Windows':
-                process = subprocess.run(
-                    ['cmd', '/c', cmd],
-                    cwd=temp_dir,
-                    capture_output=True
-                )
-            else:
-                process = subprocess.run(
-                    ['sh', '-c', cmd],
-                    cwd=temp_dir,
-                    capture_output=True
-                )
+            # Execute command, bounded by the armed options.timeout (qnsolver
+            # has no cooperative stop, so a killed run has no result)
+            try:
+                if platform.system() == 'Windows':
+                    process = subprocess.run(
+                        ['cmd', '/c', cmd],
+                        cwd=temp_dir,
+                        capture_output=True,
+                        timeout=_timeutil.kill_bound()
+                    )
+                else:
+                    process = subprocess.run(
+                        ['sh', '-c', cmd],
+                        cwd=temp_dir,
+                        capture_output=True,
+                        timeout=_timeutil.kill_bound()
+                    )
+            except subprocess.TimeoutExpired:
+                _timeutil.raise_timeout(
+                    "qnsolver overran the wall-clock time budget (options.timeout) "
+                    "and was killed; it wrote no results.")
 
             if process.returncode != 0:
                 log_content = ''

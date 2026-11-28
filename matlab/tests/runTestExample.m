@@ -179,21 +179,48 @@ for s=1:length(solver)
             end
         end
 
-        if any(isinf(val))
-            fprintf('Warning: %s returned an Inf entry in AvgTable. Skipping test. \n',solver{s}.getName);
-        else
-            if ~all(abs(val-valex)<tolv)
-                printSolverDiagnostics(solver{s}, fields{f}, exampleName, tol, baselineFile, s, AvgTableEx{s});
-                if isa(model,'Network')
-                    if SolverJMT.supports(model)
-                        fprintf('JMT avgTable:\n');
-                        SolverJMT(model,'samples',1e6).getAvgTable
-                    end
+        % AN Inf IS COMPARED, NOT SKIPPED. Any Inf in val used to skip the WHOLE
+        % field with a warning, so a solver turning one finite cell into Inf (or a
+        % baseline Inf into a finite value) passed silently, and every other cell
+        % of that field went unchecked with it. An Inf now matches only an Inf of
+        % the same sign at the same cell (the getAvg instability cap stores Inf
+        % on both sides); those cells are dropped and the rest compared as usual,
+        % so a mismatched Inf fails the assertion below.
+        infmatch = isinf(val) & isinf(valex) & (sign(val) == sign(valex));
+        val(infmatch) = [];
+        valex(infmatch) = [];
+        tolv(infmatch) = [];
+        if any(isinf(val)) || any(isinf(valex))
+            fprintf('%s: Inf in only one of the computed and baseline %s columns.\n',solver{s}.getName,fields{f});
+        end
+        % A computed NaN against a finite baseline: the assertion's < is false on
+        % NaN, so it fails there, but the > tolPrint above is false too and would
+        % fail it without a diagnostic
+        if any(isnan(val))
+            fprintf('%s: computed NaN where the baseline %s has a value.\n',solver{s}.getName,fields{f});
+        end
+        if ~all(abs(val-valex)<tolv)
+            printSolverDiagnostics(solver{s}, fields{f}, exampleName, tol, baselineFile, s, AvgTableEx{s});
+            if isa(model,'Network')
+                if SolverJMT.supports(model)
+                    fprintf('JMT avgTable:\n');
+                    SolverJMT(model,'samples',1e6).getAvgTable
                 end
             end
-            assert(all(abs(val-valex)<tolv),[solver{s}.getName,' failed on ',fields{f},' in ',exampleName,'.m']);
         end
+        assert(all(abs(val-valex)<tolv),[solver{s}.getName,' failed on ',fields{f},' in ',exampleName,'.m']);
     end
+end
+% A BASELINE CELL NO SOLVER IS COMPARED AGAINST IS A SILENT PASS. The loop
+% above walks the solvers the example builds now, so a baseline recorded with
+% more solvers (one since removed from the example, or dropped by a refusal
+% that left solver{} shorter) would keep its extra rows unread forever. The
+% baseline stores no solver names, so the order itself cannot be checked here.
+if numel(AvgTableEx) > length(solver)
+    error('lineTest:baselineExtra', ...
+        '%s: baseline %s has %d AvgTable cells but the example ran %d solvers; cells %s are never compared.', ...
+        exampleName, baselineFile, numel(AvgTableEx), length(solver), ...
+        mat2str((length(solver)+1):numel(AvgTableEx)));
 end
 
 function printSolverDiagnostics(solverEntry, fieldName, exampleName, tol, baselineFile, baselineIndex, baselineEntry)

@@ -27,6 +27,12 @@
  * {@link jline.api.sim.Sim_shapirowilk} for normality, which are general-purpose
  * and usable on their own.
  *
+ * <p>One entry point is model-based rather than output-based:
+ * {@link jline.api.sim.Sim_prio_tailquantile} estimates far-tail sojourn-time
+ * quantiles per class of a non-preemptive priority M/M/1 queue by
+ * importance-sampled regenerative simulation, where FQUEST would need an
+ * impractically long sample path.
+ *
  * @since LINE 3.1.0
  */
 package jline.api.sim;

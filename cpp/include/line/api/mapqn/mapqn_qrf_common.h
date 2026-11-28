@@ -760,6 +760,34 @@ Matrix<T> qrf_null_space(const Matrix<T>& A, std::size_t n) {
 }
 
 /**
+ * The width above which the NO-BLOCKING conditional-gradient loops hand their
+ * linear minimizations to the sparse backend (`lp::lp_solve`'s HiGHS branch, at
+ * T = double with HiGHS compiled in; every other T stays on the exact dense
+ * tableau whatever the width).
+ *
+ * WHY THE NO-BLOCKING PATH NEEDS ITS OWN CUT. A no-blocking solve is not one
+ * LP but up to 701 of them, every one cold-started from an artificial basis:
+ * the phase-1 point, up to 500 minimum-norm steps and up to 200 objective
+ * steps, all over the SAME polytope. `lp_solve`'s generic cut of 512 counts
+ * structural variables only, while the dense tableau also carries one row per
+ * [0,1] box bound and one artificial column per row, and this polytope is
+ * extremely DEGENERATE: the ZERO and SYMMETRY families are hundreds of rows
+ * with a zero right-hand side, on which Bland's rule stalls through long runs
+ * of zero-length pivots. Measured on a 3-station, N = 6 cycle (444 variables,
+ * a ~1300 x 2700 tableau): the phase-1 LP alone had not finished after 150 s
+ * in the -O0 tree, and the solve as a whole had not finished after 9 minutes,
+ * for qrf.mmi as much as for qrf.mmi.ld; at N = 3 (150 variables) it ran past
+ * 300 s.
+ *
+ * 128 keeps every no-blocking instance the test suite pins (M = 2, at most 102
+ * variables) on the dense tableau, so those answers stay bit-for-bit what they
+ * were, and sends the 3-station instances above to HiGHS. The BAS loops keep
+ * `lp_solve`'s own cut: their polytopes are wide enough to reach HiGHS through
+ * it already.
+ */
+constexpr std::size_t kQrfNobloDenseMaxCols = 128;
+
+/**
  * Minimize a convex objective over {Aeq x = beq, Aub x <= bub, 0 <= x <= 1},
  * starting from a feasible point, by FRANK-WOLFE.
  *
@@ -787,13 +815,17 @@ Matrix<T> qrf_null_space(const Matrix<T>& A, std::size_t n) {
  * No null-space reduction is needed, since the LP carries the equalities
  * itself.
  *
- * @param objective convex objective
- * @param x0        a feasible point, from qrf_feasible_start
+ * @param objective      convex objective
+ * @param x0             a feasible point, from qrf_feasible_start
+ * @param dense_max_cols the width above which each linear minimization goes to
+ *                       the sparse backend; `lp_solve`'s own default unless the
+ *                       caller is a no-blocking loop (kQrfNobloDenseMaxCols)
  */
 template <class T, class Obj, class Grad>
 std::vector<T> solve_qrf_nlp_lp(Obj objective, Grad gradient, const std::vector<T>& x0,
                                 const lp::LpModel<T>& polytope, const std::string& name,
-                                unsigned max_iter = 200, double gap_tol = 1e-10) {
+                                unsigned max_iter = 200, double gap_tol = 1e-10,
+                                std::size_t dense_max_cols = 512) {
     static_assert(num_traits<T>::has_transcendental, "solve_qrf_nlp needs a log()");
     const T zero = num_traits<T>::from_int(0);
     const std::size_t n = x0.size();
@@ -814,7 +846,7 @@ std::vector<T> solve_qrf_nlp_lp(Obj objective, Grad gradient, const std::vector<
         for (std::size_t j = 0; j < n; ++j) model.set_cost(j, g[j]);
         // lp_solve, not simplex_solve: the BAS polytope outgrows the dense
         // tableau quickly, and this is the same dispatch mapqn_qr_bounds_bas uses.
-        const lp::LpSolution<T> sol = lp::lp_solve(model);
+        const lp::LpSolution<T> sol = lp::lp_solve(model, dense_max_cols);
         if (sol.status != lp::LpStatus::Optimal)
             throw InputError(name +
                              ": the linear minimization over the QRF polytope failed, so no "
@@ -904,7 +936,8 @@ std::vector<T> solve_qrf_nlp(Obj objective, Grad gradient, const std::vector<T>&
             if (Aub(i, j) != zero) base.row_add(j, Aub(i, j));
         base.emit_le(bub[i]);
     }
-    return solve_qrf_nlp_lp(objective, gradient, x0, base, name, max_iter, gap_tol);
+    return solve_qrf_nlp_lp(objective, gradient, x0, base, name, max_iter, gap_tol,
+                            kQrfNobloDenseMaxCols);
 }
 
 /**
@@ -915,7 +948,7 @@ std::vector<T> solve_qrf_nlp(Obj objective, Grad gradient, const std::vector<T>&
  */
 template <class T>
 std::vector<T> qrf_min_norm_point(const lp::LpModel<T>& polytope, const std::vector<T>& x0,
-                                  const std::string& name) {
+                                  const std::string& name, std::size_t dense_max_cols = 512) {
     const T half = num_traits<T>::from_double(0.5);
     return solve_qrf_nlp_lp(
         [&](const std::vector<T>& x) {
@@ -923,7 +956,8 @@ std::vector<T> qrf_min_norm_point(const lp::LpModel<T>& polytope, const std::vec
             for (std::size_t j = 0; j < x.size(); ++j) s += x[j] * x[j];
             return T(half * s);
         },
-        [](const std::vector<T>& x) { return x; }, x0, polytope, name + " phase 1", 500u, 1e-12);
+        [](const std::vector<T>& x) { return x; }, x0, polytope, name + " phase 1", 500u, 1e-12,
+        dense_max_cols);
 }
 
 /**
@@ -975,12 +1009,15 @@ std::vector<T> qrf_feasible_start(const Matrix<T>& Aeq, const std::vector<T>& be
                                   const Matrix<T>& Aub, const std::vector<T>& bub,
                                   std::size_t n) {
     const lp::LpModel<T> model = qrf_polytope(Aeq, beq, Aub, bub, n);
-    const lp::LpSolution<T> sol = lp::simplex_solve(model);
+    // Through the dispatcher, not simplex_solve directly: at or below
+    // kQrfNobloDenseMaxCols this IS simplex_solve, above it the dense tableau is
+    // what made a 3-station instance unanswerable (see kQrfNobloDenseMaxCols).
+    const lp::LpSolution<T> sol = lp::lp_solve(model, kQrfNobloDenseMaxCols);
     if (sol.status != lp::LpStatus::Optimal)
         throw InputError(
             "qrf_feasible_start: the QRF polytope is infeasible; a well-posed instance always has "
             "one, so an empty polytope is a modelling error rather than a numerical accident");
-    return qrf_min_norm_point(model, sol.x, "qrf_feasible_start");
+    return qrf_min_norm_point(model, sol.x, "qrf_feasible_start", kQrfNobloDenseMaxCols);
 }
 
 }  // namespace mapqn

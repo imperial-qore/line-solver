@@ -72,6 +72,10 @@ def retrieval_mva(m, lambda_, eta, gamma, max_items=20, max_states=1 << 22):
         raise ValueError('retrieval_mva: eta must have one row per item.')
     if gamma.shape != (n, h):
         raise ValueError('retrieval_mva: gamma must be %d x %d.' % (n, h))
+    if int(np.sum(m)) > n:
+        raise ValueError('retrieval_mva: the lists hold %d slots but there are only '
+                         '%d items. Every list is full in this model, so it admits '
+                         'no placement (retrieval_nc returns 0).' % (int(np.sum(m)), n))
     if n > max_items:
         raise ValueError('retrieval_mva: %d items exceeds max_items=%d. The memo '
                          'is indexed by an n-bit item subset; use retrieval_fpi '
@@ -110,7 +114,10 @@ def retrieval_mva(m, lambda_, eta, gamma, max_items=20, max_states=1 << 22):
         active = [i for i in range(n) if (mask >> i) & 1]
 
         # boundary: when the cache can hold every active item, all items are
-        # permanently cached -> pihit=1, pi0=0, phi=0 (no fetching)
+        # permanently cached -> pihit=1, pi0=0, phi=0 (no fetching). The
+        # recursion reads only PIHIT and PHI here, never PIJ, so the split of
+        # that hit across the lists is left to _saturated_phit, which the top
+        # level calls when sum(m) == n.
         if int(np.sum(c)) >= len(active):
             for i in active:
                 PIHIT[mask, ci_, i] = 1.0
@@ -196,6 +203,59 @@ def retrieval_mva(m, lambda_, eta, gamma, max_items=20, max_states=1 << 22):
 
     ci = capidx(m)
     pmiss = np.array([PI0[fullmask, ci, i] for i in range(n)])
-    phit = np.array([[PIJ[fullmask, ci, i, j] for i in range(n)] for j in range(h)])
+    if int(np.sum(m)) == n:
+        phit = _saturated_phit(m, gamma)
+    else:
+        phit = np.array([[PIJ[fullmask, ci, i, j] for i in range(n)] for j in range(h)])
     pdh = np.array([[PHI[fullmask, ci, i, s] for i in range(n)] for s in range(r + 1)])
     return pmiss, phit, pdh
+
+
+def _saturated_phit(m, gamma):
+    """Hit ratios pi_{i,j} when the lists hold exactly every item (sum(m) == n).
+
+    No item is ever outside the cache, so the retrieval system is idle and the
+    state is a placement of the n items with exactly m_j of them in list j. Its
+    stationary law is the product form pi(s) proportional to prod_i gamma(i, j_i),
+    which is what retrieval_nc reduces to at sum(m) == n (every eta branch
+    vanishes). With E(S, c) = sum_j c_j gamma(k, j) E(S minus k, c - 1_j), the
+    gamma-only constant over the items S,
+
+        pi_{i,j} = m_j gamma(i, j) E(items minus i, m - 1_j) / E(items, m),
+
+    exactly as retrieval_metrics, and sum_j pi_{i,j} = 1 by expanding E(items, m)
+    on item i.
+    """
+    n, h = gamma.shape
+
+    def const(items, c):
+        memo = {}
+
+        def rec(k, cc):
+            if k == 0:
+                return 1.0
+            key = (k, cc)
+            if key in memo:
+                return memo[key]
+            it = items[k - 1]
+            acc = 0.0
+            for j in range(h):
+                if cc[j] > 0:
+                    nc = list(cc)
+                    nc[j] -= 1
+                    acc += cc[j] * gamma[it, j] * rec(k - 1, tuple(nc))
+            memo[key] = acc
+            return acc
+
+        return rec(len(items), tuple(int(x) for x in c))
+
+    E = const(list(range(n)), m)
+    phit = np.zeros((h, n))
+    for i in range(n):
+        others = [k for k in range(n) if k != i]
+        for j in range(h):
+            if m[j] > 0:
+                mp = np.array(m, dtype=int)
+                mp[j] -= 1
+                phit[j, i] = m[j] * gamma[i, j] * const(others, mp) / E
+    return phit

@@ -27,8 +27,8 @@ end
 % end
 for ind=1:sn.nnodes
     % Cooperative wall-clock budget checkpoint (options.timeout)
-    if nargin>=3 && lineTimeoutExceeded(options)
-        line_error('LINE:numerical:Timeout', mfilename,'State space generation exceeded the wall-clock time budget (options.timeout=%gs).', options.timeout);
+    if lineTimeoutExceeded()
+        line_error('LINE:numerical:Timeout', mfilename,'State space generation exceeded the wall-clock time budget (options.timeout).');
     end
     if sn.isstation(ind) % place jobs across stations
         ist = sn.nodeToStation(ind);

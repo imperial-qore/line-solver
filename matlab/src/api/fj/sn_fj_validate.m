@@ -1,5 +1,9 @@
-function sn_fj_validate(sn)
-% SN_FJ_VALIDATE(SN)
+function sn_fj_validate(sn, tagPool)
+% SN_FJ_VALIDATE(SN, TAGPOOL)
+%
+% TAGPOOL (optional): the truncation SolverCTMC sizes an OPEN chain's tag pool
+% by (its cutoff, see ModelAdapter.fjtag). Given, open classes routed through
+% a Fork are admitted; omitted (SolverSSA), they are refused.
 %
 % Validate that a fork-join model is within the supported feature set of
 % the native CTMC/SSA fork-join implementation (v1): closed classes only,
@@ -60,6 +64,12 @@ for f=forkIndexes
     end
     for r=find(Vnodes(f,:)>0)
         c = find(sn.chains(:,r), 1);
+        % An OPEN chain has no population to size the tag pool by; SolverCTMC
+        % sizes it by its cutoff (TAGPOOL) and truncates the fork-join section
+        % there, as it truncates every open station.
+        if nargin >= 2 && ~isempty(tagPool)
+            continue
+        end
         if isinf(sn.njobs(r)) || (~isempty(c) && any(isinf(sn.njobs(sn.chains(c,:)))))
             line_error('LINE:unsupported:Fork', mfilename,'Open classes routed through a Fork are not supported by the native CTMC/SSA fork-join implementation.');
         end

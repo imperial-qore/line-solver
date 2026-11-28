@@ -24,17 +24,24 @@
  *   3 or more moments : an acyclic PH matching (m1, m2, m3)
  *   exactly 2 moments : cv2 = m2/m1^2 - 1, and then
  *                       cv2 <= 0  -> Erlang-k, k = max(1, round(1/max(cv2, 0.01)))
- *                       cv2 <  1  -> Erlang-k, k = max(2, round(1/cv2))
+ *                       cv2 <  1  -> the Tijms mixture: k = ceil(1/cv2),
+ *                                    Erlang(k-1, a) w.p. p, Erlang(k, a)
+ *                                    otherwise, p = (k cv2 - sqrt(k(1+cv2)
+ *                                    - k^2 cv2))/(1+cv2), a = (k-p)/m1
  *                       cv2 == 1  -> exponential
  *                       cv2 >  1  -> balanced-means 2-phase hyperexponential,
  *                                    p = (1 + sqrt((cv2-1)/(cv2+1)))/2,
  *                                    rates 2p/m1 and 2(1-p)/m1
  *   1 moment          : exponential
  *
- * The Erlang branches match m1 exactly and m2 only through the rounded k, and
- * the hyperexponential branch matches both m1 and cv2 exactly (its cv2 is
- * 1/(2p(1-p)) - 1, which is the requested one for that p). Both are the
- * reference's approximations, reproduced rather than improved.
+ * The mixture and the hyperexponential branches match both m1 and cv2
+ * exactly, and they meet the exponential continuously at cv2 = 1 (p -> 1 puts
+ * all the mass on Erlang(1)), so the `cv2 == 1` test is no longer a branch
+ * decision that changes the answer. Until 2026-11 every codebase took a
+ * ROUNDED Erlang-k, k = max(2, round(1/cv2)), there: it matched only m1, so
+ * cv2 = 0.99 became an Erlang-2 (L = 1.667 against the P-K 1.993 at
+ * rho = 2/3), and a cv2 one ulp below 1 at 50 digits moved L from 2 to 5/3.
+ * The cv2 <= 0 branch still matches only m1 (defect 1 below).
  *
  * THE 3-MOMENT BRANCH IS THE ONE SUBSTITUTION. The reference calls BUTools'
  * APHFrom3Moments, which this port does not transcribe (the same position
@@ -107,7 +114,8 @@ namespace qsys {
 /** Which branch of fitServiceToPH was taken, for the caller and for tests. */
 enum class MapG1ServiceFit {
     Exponential,       ///< one moment, or cv2 exactly 1
-    Erlang,            ///< 0 < cv2 < 1, or the cv2 <= 0 branch
+    Erlang,            ///< the cv2 <= 0 branch (Erlang-100)
+    ErlangMixture,     ///< 0 < cv2 < 1, the moment-exact Tijms mixture
     Hyperexponential,  ///< cv2 > 1
     Acyclic            ///< three or more moments
 };
@@ -156,6 +164,39 @@ mam::Map<T> mapg1_erlang(const T& mean, std::size_t k) {
         if (i + 1 < k) m.D0(i, i + 1) = mu;
     }
     m.D1(k - 1, 0) = mu;  // completion restarts in phase 1
+    return m;
+}
+
+/**
+ * Moment-exact PH for 0 < cv2 < 1 (Tijms, A First Course in Stochastic
+ * Models, 2003, Sec. 2.4), as its renewal MAP: k phases in series at a common
+ * rate a, entered in phase 2 with probability p (Erlang(k-1, a)) and in phase
+ * 1 otherwise (Erlang(k, a)). k is the least integer with k cv2 >= 1, decided
+ * in T so that a cv2 a hair below 1 at high precision gives k = 2, p -> 1.
+ */
+template <class T>
+mam::Map<T> mapg1_erlang_mixture(const T& mean, const T& cv2) {
+    using std::sqrt;
+    const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
+    double kd = std::ceil(1.0 / num_traits<T>::to_double(cv2));
+    std::size_t k = kd < 2.0 ? 2u : static_cast<std::size_t>(kd);
+    auto kT = [](std::size_t n) { return num_traits<T>::from_int(static_cast<long>(n)); };
+    while (T(kT(k) * cv2) < one) ++k;
+    while (k > 2 && !(T(kT(k - 1) * cv2) < one)) --k;
+    const T K = kT(k);
+    T p = T(T(K * cv2 - sqrt(T(K * T(one + cv2) - T(K * K) * cv2))) / T(one + cv2));
+    if (p < zero) p = zero;
+    if (p > one) p = one;
+    const T a = T(T(K - p) / mean);
+    mam::Map<T> m;
+    m.D0 = Matrix<T>(k, k, zero);
+    m.D1 = Matrix<T>(k, k, zero);
+    for (std::size_t i = 0; i < k; ++i) {
+        m.D0(i, i) = -a;
+        if (i + 1 < k) m.D0(i, i + 1) = a;
+    }
+    m.D1(k - 1, 0) = T(a * T(one - p));  // restart in phase 1 -> Erlang-k
+    m.D1(k - 1, 1) = T(a * p);           // restart in phase 2 -> Erlang-(k-1)
     return m;
 }
 
@@ -313,10 +354,8 @@ mam::Map<T> qsys_mapg1_service_fit(const std::vector<T>& moments, MapG1ServiceFi
             return detail::mapg1_erlang(m1, k);
         }
         if (cv2 < one) {
-            const double kd = std::round(1.0 / num_traits<T>::to_double(cv2));
-            const std::size_t k = kd < 2.0 ? 2u : static_cast<std::size_t>(kd);
-            kind = MapG1ServiceFit::Erlang;
-            return detail::mapg1_erlang(m1, k);
+            kind = MapG1ServiceFit::ErlangMixture;
+            return detail::mapg1_erlang_mixture(m1, cv2);
         }
         if (cv2 == one) {
             kind = MapG1ServiceFit::Exponential;

@@ -32,6 +32,10 @@ import jline.api.qsys.Qsys_mapphc;
 import jline.api.qsys.Qsys_mapmapc;
 import jline.api.qsys.Qsys_mmapmap1;
 import jline.api.qsys.Qsys_mmapgk1;
+import jline.api.qsys.Qsys_mmapgk1_lcfspr;
+import jline.api.qsys.QsysMmapGk1LcfsprResult;
+import jline.io.InputOutput;
+import org.apache.commons.math3.complex.Complex;
 import jline.api.qsys.Qsys_mdc_crommelin;
 import jline.api.qsys.Qsys_phmc;
 import jline.api.qsys.Qsys_phm1;
@@ -203,6 +207,7 @@ public final class Solver_mam_basic {
             final ProcessType pt = ProcessType.fromText(d.getName());
             if (pt == ProcessType.DET || pt == ProcessType.UNIFORM || pt == ProcessType.GAMMA
                     || pt == ProcessType.PARETO || pt == ProcessType.WEIBULL
+                    || pt == ProcessType.LOGLOGISTIC || pt == ProcessType.MASSATORIGIN
                     || pt == ProcessType.LOGNORMAL || pt == ProcessType.ME) {
                 if (fitted.length() > 0) fitted.append(", ");
                 fitted.append(sn.jobclasses.get(k).getName());
@@ -247,6 +252,7 @@ public final class Solver_mam_basic {
                 ProcessType pt = ProcessType.fromText(d.getName());
                 if (pt == ProcessType.DET || pt == ProcessType.UNIFORM || pt == ProcessType.GAMMA
                         || pt == ProcessType.PARETO || pt == ProcessType.WEIBULL
+                    || pt == ProcessType.LOGLOGISTIC || pt == ProcessType.MASSATORIGIN
                         || pt == ProcessType.LOGNORMAL || pt == ProcessType.ME) {
                     anyNonPh = true;
                 }
@@ -406,6 +412,231 @@ public final class Solver_mam_basic {
             out.set(2 + i, aggr.get(2 + perm[i].intValue()));
         }
         return out;
+    }
+
+    /**
+     * The marked arrival process at station {@code ist}, one mark per CLASS in class
+     * order, built from the per-chain system arrivals thinned by the visit ratios.
+     * Shared by the FCFS-family and LCFS-PR branches of solver_mam_basic; fills
+     * {@code rates.get(ist).get(c)} with the per-class arrival rates of chain c at the
+     * station. Mirrors MATLAB {@code mam_basic_station_arrival}.
+     */
+    private static MatrixCell stationArrival(NetworkStruct sn, int ist, Matrix V, Matrix lambda,
+                                             Map<Integer, MatrixCell> chainSysArrivals, Object config,
+                                             Map<Integer, MatrixCell> rates) {
+        final int C = sn.nchains;
+        MatrixCell aggrArrivalAtNode = new MatrixCell();
+        Map<Integer, MatrixCell> chainArrivalAtNode = new HashMap<Integer, MatrixCell>();
+        for (int c = 0; c < C; c++) {
+            Matrix a = Matrix.extractRows(V, ist, ist + 1, null);
+            a.scaleEq(lambda.get(c));
+            if (c == 0) rates.put(ist, new MatrixCell());
+            rates.get(ist).set(c, a);
+            Matrix inchain = sn.inchain.get(c);
+            Matrix markProb = new Matrix(1, inchain.length(), inchain.length());
+            for (int i = 0; i < inchain.length(); i++) {
+                markProb.set(0, i, rates.get(ist).get(c).get((int) inchain.get(i)));
+            }
+            markProb.scaleEq(1.0 / markProb.elementSum());
+            markProb.removeNaN();
+            boolean chainIsMarkovian = chainArrivalIsMarkovian(sn, c);
+            chainArrivalAtNode.put(c, Mmap_mark.mmap_mark(chainSysArrivals.get(c), markProb));
+            // see _kb/06-solver-catalog.md for rationale
+            if (chainIsMarkovian) {
+                chainArrivalAtNode.put(c, Mmap_normalize.mmap_normalize(chainArrivalAtNode.get(c)));
+            }
+            // see _kb/06-solver-catalog.md for rationale
+            boolean anyPosRate = false;
+            for (int i = 0; i < inchain.length(); i++) {
+                if (rates.get(ist).get(c).get((int) inchain.get(i)) > 0) {
+                    anyPosRate = true;
+                    break;
+                }
+            }
+            if (anyPosRate) {
+                Matrix b = new Matrix(1, inchain.length(), inchain.length());
+                for (int i = 0; i < inchain.length(); i++) {
+                    b.set(0, i, 1 / rates.get(ist).get(c).get((int) inchain.get(i)));
+                }
+                chainArrivalAtNode.put(c, Mmap_scale.mmap_scale(chainArrivalAtNode.get(c), b));
+            }
+            if (c == 0) {
+                // chain 1 keeps its own per-class marks; lumping
+                // them into one gave the aggregate the wrong mark
+                // count. See _kb/06-solver-catalog.md.
+                aggrArrivalAtNode = chainArrivalAtNode.get(c);
+            } else {
+                if (!chainIsMarkovian) {
+                    // see _kb/06-solver-catalog.md for rationale
+                    line_warning_always("solver_mam_basic",
+                            "Chain %d has a matrix-exponential or rational arrival process, "
+                                    + "which the superposition of several chains at station %s "
+                                    + "cannot represent exactly. Its autocorrelation is "
+                                    + "approximated by the closest Markovian arrival process.",
+                            c, sn.stations.get(ist).getName());
+                }
+                Map<Integer, MatrixCell> MMAPS = new HashMap<Integer, MatrixCell>();
+                MMAPS.put(0, aggrArrivalAtNode);
+                MMAPS.put(1, chainArrivalAtNode.get(c));
+                aggrArrivalAtNode =
+                        Mmap_super_safe.mmap_super_safe(MMAPS, getSpaceMax(config), "default");
+            }
+        }
+        // the marks come out chain by chain and every reader below
+        // indexes them by CLASS, so permute them into class order
+        aggrArrivalAtNode = marksIntoClassOrder(sn, C, aggrArrivalAtNode);
+        return aggrArrivalAtNode;
+    }
+
+    /**
+     * Per-class mean number in system and sojourn time at the LCFS-PR station
+     * {@code ist}, fed by the marked arrival process {@code MMAP} (one mark per
+     * class), from Takine's matrix product form (Qsys_mmapgk1_lcfspr). An open
+     * model takes the means directly; an all-closed one truncates each class's
+     * marginal distribution at its population and renormalizes, as the FCFS
+     * branch does with MMAPPH1FCFS. Returns {Qk, Rk, lamK}. Mirrors MATLAB
+     * {@code mam_basic_lcfspr}.
+     */
+    private static double[][] lcfsprStation(NetworkStruct sn, int ist, Matrix S, Matrix Strue,
+                                            Map<Station, Map<JobClass, MatrixCell>> PH, MatrixCell MMAP,
+                                            MatrixCell ratesIst, Set<Integer> carWarned,
+                                            SolverOptions options) {
+        final int K = sn.nclasses;
+        final String stname = sn.stations.get(ist).getName();
+        if (sn.nservers.get(ist) != 1.0) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), String.format(
+                    "Station %s is LCFS-PR with %s servers. The MAM analysis of LCFS-PR (Takine 2002) is a "
+                            + "single-server result; use SolverCTMC or SolverJMT.", stname, fmtServers(sn.nservers.get(ist))));
+        }
+        if (Double.isFinite(SnGetBufferSize.snGetBufferSize(sn, ist))) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), String.format(
+                    "Station %s is LCFS-PR with a finite capacity, which the MAM analysis of LCFS-PR does not "
+                            + "cover; use SolverCTMC or SolverJMT.", stname));
+        }
+        if (sn.hassetup != null && ist < sn.hassetup.getNumRows() && sn.hassetup.get(ist, 0) == 1.0) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), String.format(
+                    "Station %s is LCFS-PR with setup times, which the MAM analysis of LCFS-PR does not "
+                            + "cover; use SolverCTMC or SolverJMT.", stname));
+        }
+        if (MMAP.size() - 2 != K) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), String.format(
+                    "The arrival process at station %s carries %d marks for %d classes.", stname, MMAP.size() - 2, K));
+        }
+        final double[] lamK = new double[K];
+        for (int k = 0; k < K; k++) {
+            int c = 0;
+            for (int i = 0; i < sn.chains.getNumRows(); i++) {
+                if (sn.chains.get(i, k) != 0.0) { c = i; break; }
+            }
+            lamK[k] = ratesIst.get(c).get(k);
+            if (!Double.isFinite(lamK[k])) lamK[k] = 0.0;
+        }
+        final double[] Qk = new double[K];
+        final double[] Rk = new double[K];
+
+        final boolean[] corrSvc = corrServiceClasses(sn, ist, K, PH);
+        if (anyTrue(corrSvc) && carWarned.add(ist)) {
+            line_warning_always("solver_mam_basic",
+                    "Station %s has a correlated MAP service (class %s) under LCFS-PR. The matrix product form "
+                            + "reads it through its renewal marginal, which discards the autocorrelation; "
+                            + "SolverCTMC carries it exactly.", stname, corrClassNames(sn, corrSvc));
+        }
+        // Service laws. A class that DECLARES a law with no exact phase-type form
+        // is read through its own transform, as in MMAP[K]/G[K]/1 FCFS; every
+        // other one through its phase-type representation. S may be inflated over
+        // Strue by the self-looping-class interference, and the law is scaled with it.
+        final Qsys_mmapgk1.LstLaw noLoad = new Qsys_mmapgk1.LstLaw(s -> Complex.ONE, new double[]{0.0, 0.0});
+        final Map<JobClass, ProcessType> procIdMap = sn.procid.get(sn.stations.get(ist));
+        final List<Object> svc = new ArrayList<Object>();
+        for (int k = 0; k < K; k++) {
+            final double Sk = S.get(ist, k);
+            if (lamK[k] <= 0 || !Double.isFinite(Sk) || Sk <= 0) {
+                svc.add(noLoad);
+                lamK[k] = Math.max(lamK[k], 0.0);
+                continue;
+            }
+            final double a = Sk / Strue.get(ist, k);
+            Distribution d = null;
+            ProcessType declared = null;
+            try {
+                d = sn.stations.get(ist).getServer().getServiceDistribution(sn.jobclasses.get(k));
+                if (d != null) declared = ProcessType.fromText(d.getName());
+            } catch (IllegalArgumentException e) {
+                declared = null; // a law with no ProcessType name is not one of the non-PH laws
+            }
+            final MatrixCell ph = PH.get(sn.stations.get(ist)).get(sn.jobclasses.get(k));
+            final ProcessType pid = procIdMap == null ? null : procIdMap.get(sn.jobclasses.get(k));
+            if (declared == ProcessType.DET || declared == ProcessType.UNIFORM || declared == ProcessType.GAMMA
+                    || declared == ProcessType.PARETO || declared == ProcessType.WEIBULL
+                    || declared == ProcessType.LOGLOGISTIC || declared == ProcessType.MASSATORIGIN
+                    || declared == ProcessType.LOGNORMAL || declared == ProcessType.ME) {
+                if (a == 1.0) {
+                    svc.add(d);
+                } else {
+                    final Distribution base = d;
+                    svc.add(new Qsys_mmapgk1.LstLaw(s -> base.evalLST(s.multiply(a)), new double[]{Sk}));
+                }
+            } else if (ph == null || ph.get(0).hasNaN()) {
+                svc.add(noLoad);
+            } else if (pid == ProcessType.ME || pid == ProcessType.RAP) {
+                final double ratio = Map_mean.map_mean(ph.get(0), ph.get(1)) / Sk;
+                final MatrixCell scaled = new MatrixCell(2);
+                scaled.set(0, ph.get(0).scale(ratio));
+                scaled.set(1, ph.get(1).scale(ratio));
+                svc.add(scaled);
+            } else {
+                svc.add(Map_scale.map_scale(ph, Sk));
+            }
+        }
+
+        double rho = 0.0;
+        for (int k = 0; k < K; k++) {
+            final double t = lamK[k] * S.get(ist, k);
+            if (!Double.isNaN(t)) rho += t;
+        }
+        if (rho >= 1 - GlobalConstants.FineTol) {
+            for (int k = 0; k < K; k++) {
+                Qk[k] = sn.njobs.get(k);
+                if (lamK[k] > 0) Rk[k] = Qk[k] / lamK[k];
+            }
+            return new double[][]{Qk, Rk, lamK};
+        }
+        boolean open = false;
+        int nMax = 0;
+        for (int k = 0; k < K; k++) {
+            final double Nk = sn.njobs.get(k);
+            if (Double.isInfinite(Nk)) open = true; else nMax = Math.max(nMax, (int) Nk);
+        }
+        if (open) {
+            final QsysMmapGk1LcfsprResult res = Qsys_mmapgk1_lcfspr.qsys_mmapgk1_lcfspr(MMAP, svc);
+            for (int k = 0; k < K; k++) {
+                Qk[k] = res.getClassMeanQueueLength().get(0, k);
+                Rk[k] = res.getMeanSojournTime().get(0, k);
+            }
+        } else {
+            final QsysMmapGk1LcfsprResult res = Qsys_mmapgk1_lcfspr.qsys_mmapgk1_lcfspr(MMAP, svc, nMax, null,
+                    Qsys_mmapgk1.DEFAULT_QUAD_NODES, 1e-12);
+            final Matrix P = res.getClassQueueLengthDistr();
+            for (int k = 0; k < K; k++) {
+                if (lamK[k] <= 0) continue;
+                final int Nk = (int) sn.njobs.get(k);
+                final double[] p = new double[Nk + 1];
+                double head = 0.0;
+                for (int m = 0; m < Nk; m++) {
+                    p[m] = P.get(k, m);
+                    head += p[m];
+                }
+                p[Nk] = Math.abs(1 - head);
+                final double tot = head + p[Nk];
+                double mean = 0.0;
+                for (int m = 0; m <= Nk; m++) mean += m * p[m] / tot;
+                Qk[k] = Math.max(0.0, Math.min(Nk, mean));
+                Rk[k] = Qk[k] / lamK[k];
+            }
+        }
+        InputOutput.line_debug(options.verbose, String.format("Using MMAP[%d]/G[%d]/1 LCFS-PR solver at station %s",
+                K, K, stname));
+        return new double[][]{Qk, Rk, lamK};
     }
 
     /**
@@ -789,11 +1020,17 @@ public final class Solver_mam_basic {
         boolean ismixed = anyClosedChain && anyOpenChain;
         // see _kb/06-solver-catalog.md for rationale
         double Ulim = 1 - GlobalConstants.CoarseTol;
+        // A non-mixed closed model keeps its iterate strictly inside the stability region
+        // (solver_mam_basic.m, _kb/06-solver-catalog.md "Closed-model stability cap").
+        boolean closedCap = anyClosedChain;
 
         Matrix dif_matrix = TN.add(-1.0, TN_1);
         double dif = FastMath.abs(dif_matrix.elementMaxAbs());
 
         while (dif > tol && it <= options.iter_max) {
+            if (it > 0 && jline.util.LineTimeout.exceeded()) {
+                break; // wall-clock budget: keep the last outer iterate
+            }
             it++;
             TN_1 = TN.copy();
             // see _kb/06-solver-catalog.md for rationale
@@ -872,6 +1109,26 @@ public final class Solver_mam_basic {
                         if (isclosedchain[c]) {
                             lambda.set(0, c, lambda.get(0, c) * scale);
                         }
+                    }
+                }
+            } else if (closedCap) {
+                // The first iterate N/L is a per-chain bound whose SUM can overload a shared station
+                // while Umax still reads 0, 1/Umax lands on 1-2e-16, and on multi-class FCFS the
+                // recomputed Umax rounds to 1.0 or 1-eps (a coin flip): cap the per-server
+                // utilisation the iterate implies at Ulim instead.
+                double Uimpl = 0.0;
+                for (int i = 0; i < M; i++) {
+                    if (sd.get(i, 0) == 0.0) continue;
+                    double u = 0.0;
+                    for (int c = 0; c < C; c++) {
+                        u += Lchain.get(i, c) * lambda.get(0, c);
+                    }
+                    Uimpl = FastMath.max(Uimpl, u / sn.nservers.get(i));
+                }
+                if (Uimpl > Ulim) {
+                    double scaleP = Ulim / Uimpl;
+                    for (int c = 0; c < C; c++) {
+                        lambda.set(0, c, lambda.get(0, c) * scaleP);
                     }
                 }
             } else if (Umax >= 1) {
@@ -976,69 +1233,25 @@ public final class Solver_mam_basic {
                                     RN.set(ist, k, QN.get(ist, k) / TN.get(ist, k));
                                 }
                             }
+                        } else if (schd2 == SchedStrategy.LCFSPR) {
+                            // MMAP[K]/G[K]/1 LCFS-PR, Takine's matrix product form:
+                            // exact for the station in isolation, so no surrogate
+                            // delay and no response-time floor.
+                            Map<Integer, MatrixCell> rates = new HashMap<Integer, MatrixCell>();
+                            MatrixCell aggrArrivalAtNode = stationArrival(sn, ist, V, lambda, chainSysArrivals, config, rates);
+                            double[][] lcfs = lcfsprStation(sn, ist, S, Strue, PH, aggrArrivalAtNode,
+                                    rates.get(ist), carWarned, options);
+                            for (int k = 0; k < K; k++) {
+                                TN.set(ist, k, lcfs[2][k]);
+                                UN.set(ist, k, TN.get(ist, k) * S.get(ist, k));
+                                QN.set(ist, k, lcfs[0][k]);
+                                RN.set(ist, k, lcfs[1][k]);
+                            }
+                            mapdcStations[ist] = true;
                         } else if (schd2 == SchedStrategy.HOL || schd2 == SchedStrategy.FCFSPRIO
                                 || schd2 == SchedStrategy.FCFS || schd2 == SchedStrategy.FCFSPRPRIO) {
-                            Map<Integer, MatrixCell> chainArrivalAtNode = new HashMap<Integer, MatrixCell>();
                             Map<Integer, MatrixCell> rates = new HashMap<Integer, MatrixCell>();
-                            MatrixCell aggrArrivalAtNode = new MatrixCell();
-                            for (int c = 0; c < C; c++) {
-                                Matrix a = Matrix.extractRows(V, ist, ist + 1, null);
-                                a.scaleEq(lambda.get(c));
-                                if (c == 0) rates.put(ist, new MatrixCell());
-                                rates.get(ist).set(c, a);
-                                Matrix inchain = sn.inchain.get(c);
-                                Matrix markProb = new Matrix(1, inchain.length(), inchain.length());
-                                for (int i = 0; i < inchain.length(); i++) {
-                                    markProb.set(0, i, rates.get(ist).get(c).get((int) inchain.get(i)));
-                                }
-                                markProb.scaleEq(1.0 / markProb.elementSum());
-                                markProb.removeNaN();
-                                boolean chainIsMarkovian = chainArrivalIsMarkovian(sn, c);
-                                chainArrivalAtNode.put(c, Mmap_mark.mmap_mark(chainSysArrivals.get(c), markProb));
-                                // see _kb/06-solver-catalog.md for rationale
-                                if (chainIsMarkovian) {
-                                    chainArrivalAtNode.put(c, Mmap_normalize.mmap_normalize(chainArrivalAtNode.get(c)));
-                                }
-                                // see _kb/06-solver-catalog.md for rationale
-                                boolean anyPosRate = false;
-                                for (int i = 0; i < inchain.length(); i++) {
-                                    if (rates.get(ist).get(c).get((int) inchain.get(i)) > 0) {
-                                        anyPosRate = true;
-                                        break;
-                                    }
-                                }
-                                if (anyPosRate) {
-                                    Matrix b = new Matrix(1, inchain.length(), inchain.length());
-                                    for (int i = 0; i < inchain.length(); i++) {
-                                        b.set(0, i, 1 / rates.get(ist).get(c).get((int) inchain.get(i)));
-                                    }
-                                    chainArrivalAtNode.put(c, Mmap_scale.mmap_scale(chainArrivalAtNode.get(c), b));
-                                }
-                                if (c == 0) {
-                                    // chain 1 keeps its own per-class marks; lumping
-                                    // them into one gave the aggregate the wrong mark
-                                    // count. See _kb/06-solver-catalog.md.
-                                    aggrArrivalAtNode = chainArrivalAtNode.get(c);
-                                } else {
-                                    if (!chainIsMarkovian) {
-                                        // see _kb/06-solver-catalog.md for rationale
-                                        line_warning_always(mfilename(new Object() {}),
-                                                "Chain %d has a matrix-exponential or rational arrival process, "
-                                                        + "which the superposition of several chains at station %s "
-                                                        + "cannot represent exactly. Its autocorrelation is "
-                                                        + "approximated by the closest Markovian arrival process.",
-                                                c, sn.stations.get(ist).getName());
-                                    }
-                                    Map<Integer, MatrixCell> MMAPS = new HashMap<Integer, MatrixCell>();
-                                    MMAPS.put(0, aggrArrivalAtNode);
-                                    MMAPS.put(1, chainArrivalAtNode.get(c));
-                                    aggrArrivalAtNode =
-                                            Mmap_super_safe.mmap_super_safe(MMAPS, getSpaceMax(config), "default");
-                                }
-                            }
-                            // the marks come out chain by chain and every reader below
-                            // indexes them by CLASS, so permute them into class order
-                            aggrArrivalAtNode = marksIntoClassOrder(sn, C, aggrArrivalAtNode);
+                            MatrixCell aggrArrivalAtNode = stationArrival(sn, ist, V, lambda, chainSysArrivals, config, rates);
                             Map<Integer, Matrix> Qret = new HashMap<Integer, Matrix>();
                             PriorityAnalysis priorityAnalysis = Solver_mam_passage_time.analyzePriorities(sn, "basic");
 
@@ -1415,6 +1628,8 @@ public final class Solver_mam_basic {
                                                 jline.api.qsys.QsysMapDcResult mapdcResult =
                                                         Qsys_mapdc.qsys_mapdc(D0_arr, D1_arr, detServiceTime, numServers);
                                                 Qret.put(0, Matrix.singleton(mapdcResult.getMeanQueueLength()));
+                                                // exact too: skip the surrogate delay correction, as MATLAB
+                                                mapdcStations[ist] = true;
                                             }
                                         } catch (jline.io.LineNumericalException | jline.io.LineUnsupportedException e) {
                                             // exact solver refused (load >= 1, chain too large) or hit a singular matrix: fall back as MATLAB's LINE:* catch does
@@ -1952,6 +2167,7 @@ public final class Solver_mam_basic {
 
         CN = RN.sumCols();
         QN.absEq();
+        Matrix QN0 = QN.copy(); // fixed-point queue lengths before the population rescaling
         for (int pass = 1; pass <= 2; pass++) {
             for (int c = 0; c < C; c++) {
                 Matrix inchain = sn.inchain.get(c);
@@ -2017,6 +2233,80 @@ public final class Solver_mam_basic {
                         CN.set(0, cls, 0);
                         XN.set(0, cls, 0);
                     }
+                }
+            }
+        }
+
+        // Open classes at a PS station shared with closed chains take the mixed
+        // product-form relation Q_r = U_r/(1-U_open)*(1+Q_closed). The in-loop
+        // surrogate U_r/(1-U_tot) is that relation with Q_closed = U_c/(1-U_tot),
+        // sound off the closed bottleneck but U_c/(1-Ulim) on it, so the open class
+        // inherited R = D/(1-Ulim) (1000 on mqn_singleserver_ps against 142.25
+        // exact). Q_closed is the fixed-point closed queue, with each closed chain's
+        // population filled into its stations in increasing order of that queue, so
+        // the bottleneck takes what the other stations leave of N. Mirrors
+        // solver_mam_basic.m.
+        if (ismixed) {
+            int Mst = sn.nstations;
+            double[] Qcl = new double[Mst];
+            for (int c = 0; c < C; c++) {
+                if (!isclosedchain[c]) continue;
+                Matrix inchain = sn.inchain.get(c);
+                double[] qc = new double[Mst];
+                double Nc = 0.0;
+                for (int i = 0; i < inchain.length(); i++) {
+                    int k = (int) inchain.get(i);
+                    Nc += sn.njobs.get(k);
+                    for (int ist = 0; ist < Mst; ist++) {
+                        double q = QN0.get(ist, k);
+                        if (Double.isNaN(q) || V.get(ist, k) <= 0) continue;
+                        qc[ist] += q;
+                    }
+                }
+                Integer[] ord = new Integer[Mst];
+                for (int ist = 0; ist < Mst; ist++) ord[ist] = ist;
+                final double[] qcf = qc;
+                java.util.Arrays.sort(ord, new java.util.Comparator<Integer>() {
+                    @Override
+                    public int compare(Integer a, Integer b) {
+                        return Double.compare(qcf[a], qcf[b]);
+                    }
+                });
+                double left = Nc;
+                for (int j = 0; j < Mst; j++) {
+                    double take = FastMath.min(qc[ord[j]], FastMath.max(0.0, left));
+                    Qcl[ord[j]] += take;
+                    left -= take;
+                }
+            }
+            for (int ist = 0; ist < Mst; ist++) {
+                if (sn.sched.get(sn.stations.get(ist)) != SchedStrategy.PS) continue;
+                double Uopen = 0.0;
+                for (int c = 0; c < C; c++) {
+                    if (isclosedchain[c] || isslcchain[c]) continue;
+                    Matrix inchain = sn.inchain.get(c);
+                    for (int i = 0; i < inchain.length(); i++) {
+                        Uopen += UN.get(ist, (int) inchain.get(i));
+                    }
+                }
+                Uopen = FastMath.min(1 - GlobalConstants.FineTol, Uopen);
+                for (int c = 0; c < C; c++) {
+                    if (isclosedchain[c] || isslcchain[c]) continue;
+                    Matrix inchain = sn.inchain.get(c);
+                    for (int i = 0; i < inchain.length(); i++) {
+                        int k = (int) inchain.get(i);
+                        if (V.get(ist, k) <= 0) continue;
+                        QN.set(ist, k, UN.get(ist, k) / (1 - Uopen) * (1 + Qcl[ist]));
+                        RN.set(ist, k, QN.get(ist, k) / TN.get(ist, k));
+                    }
+                }
+            }
+            for (int c = 0; c < C; c++) {
+                if (isclosedchain[c] || isslcchain[c]) continue;
+                Matrix inchain = sn.inchain.get(c);
+                for (int i = 0; i < inchain.length(); i++) {
+                    int k = (int) inchain.get(i);
+                    CN.set(0, k, RN.sumCols(k));
                 }
             }
         }

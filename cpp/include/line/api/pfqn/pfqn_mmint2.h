@@ -18,7 +18,7 @@
  *
  *   G = 1/prod_r N_r! * int_0^inf u^{m-1} e^{-u} prod_r (Z_r + L_r u)^{N_r} du
  *
- * and differ only in the rule: adaptive Gauss-Kronrod on a truncated interval,
+ * and differ only in the rule: adaptive Gauss-Kronrod up to a mode-relative cutoff,
  * a fixed Gauss-Legendre rule on [0, 1e6], or Gauss-Laguerre on [0, inf).
  * The integrand is a polynomial times e^{-u}, so Gauss-Laguerre with enough
  * nodes is exact up to rounding, which makes it the natural cross-check on the
@@ -41,12 +41,12 @@
  * table length and defaults to 20000, the length of MATLAB's
  * gausslegendre-nodes.txt.
  *
- * TRUNCATION of the adaptive form. MATLAB integrates over
- * [0, -log(1 - (1 - 1e-12))] = [0, 27.63...], i.e. the 1 - 10^-order quantile
- * of the unit exponential, and asks for AbsTol 1e-12. The port keeps both
- * constants. That truncation is the dominant error for large populations,
- * where the polynomial factor pushes mass well beyond the cutoff; the tests
- * record where it starts to bite.
+ * TRUNCATION of the adaptive form. The integrand exp(g(u)) is log-concave,
+ * so the cutoff is placed where g has fallen K = 12 log(10) + log(2) below its
+ * peak at the mode u*, which bounds the dropped tail by 1e-12 of the integral
+ * at every population. The former fixed cutoff, the 1 - 1e-12 quantile of the
+ * unit exponential (u = 27.63), lost the mass at large populations (log G
+ * -2.66 against 0.405 at N = [20, 20]) and was removed in all codebases.
  *
  * ARITHMETIC. Quadrature, so all three are gated on
  * num_traits<T>::has_transcendental.
@@ -73,8 +73,8 @@ struct MmintResult {
 };
 
 /**
- * Adaptive form (MATLAB pfqn_mmint2): Gauss-Kronrod on [0, 27.63] with
- * absolute tolerance 1e-12.
+ * Adaptive form (MATLAB pfqn_mmint2): Gauss-Kronrod on [0, u_hi], u_hi past
+ * the mode where log f has fallen by 12 log(10) + log(2), tolerance 1e-12.
  *
  * @param L (R) demand at the station, @param N (R) population,
  * @param Z (R) think times
@@ -96,25 +96,63 @@ MmintResult<T> pfqn_mmint2(const std::vector<T>& L, const std::vector<T>& N,
     for (std::size_t r = 0; r < R; ++r)
         if (N[r] != zero) nz.push_back(r);
 
-    const auto f = [&](const T& u) {
-        using std::exp;
-        T p = exp(T(-u));
+    // Integrate over [0, inf). g(u) = -u + sum_r N_r log(Z_r + L_r u) is
+    // concave, so the integrand exp(g) is unimodal with its mass around the
+    // mode u*, which grows with sum(N). The cutoff sits where g has fallen K
+    // below its peak: by concavity the dropped tail is then at most
+    // exp(-K)/(1-exp(-K)) of the integral, and K = order*log(10)+log(2) keeps
+    // it below 10^-order. The integrand is scaled by exp(-g(u*)).
+    const auto g = [&](const T& u) {
+        using std::log;
+        T v = T(-u);
         for (std::size_t k = 0; k < nz.size(); ++k) {
             const std::size_t r = nz[k];
-            const double nd = num_traits<T>::to_double(N[r]);
-            p *= num_pow_int(T(Z[r] + L[r] * u), static_cast<unsigned>(nd));
+            v += N[r] * log(T(Z[r] + L[r] * u));
         }
-        return p;
+        return v;
     };
-
+    const auto dg = [&](const T& u) {
+        T v = num_traits<T>::from_int(-1);
+        for (std::size_t k = 0; k < nz.size(); ++k) {
+            const std::size_t r = nz[k];
+            v += N[r] * L[r] / T(Z[r] + L[r] * u);
+        }
+        return v;
+    };
+    const T one = num_traits<T>::from_int(1);
+    const T half = num_traits<T>::from_double(0.5);
+    T ustar = zero;
+    if (!nz.empty() && dg(zero) > zero) {
+        T a = zero, b = zero;
+        for (std::size_t k = 0; k < nz.size(); ++k) b += N[nz[k]];
+        for (int it = 0; it < 200; ++it) {
+            const T c = T((a + b) * half);
+            if (dg(c) > zero) a = c; else b = c;
+            if (T(b - a) <= T(num_traits<T>::from_double(1e-14) * (b > one ? b : one))) break;
+        }
+        ustar = T((a + b) * half);
+    }
+    const T gstar = g(ustar);
     const int order = 12;
-    const T hi = num_traits<T>::from_double(-std::log(1.0 - (1.0 - std::pow(10.0, -order))));
-    const T atol = num_traits<T>::from_double(std::pow(10.0, -order));
-    const T I = qsys::detail::num_integral<T>(f, zero, hi, num_traits<T>::from_double(1e-12), atol);
+    const T K = num_traits<T>::from_double(order * std::log(10.0) + std::log(2.0));
+    T width = ustar > one ? ustar : one;
+    while (g(T(ustar + width)) > T(gstar - K)) width = T(width + width);
+    T lo = ustar, hi = T(ustar + width);
+    for (int it = 0; it < 200; ++it) {
+        const T c = T((lo + hi) * half);
+        if (g(c) > T(gstar - K)) lo = c; else hi = c;
+        if (T(hi - lo) <= T(num_traits<T>::from_double(1e-12) * (hi > one ? hi : one))) break;
+    }
+    const auto f = [&](const T& u) {
+        using std::exp;
+        return T(exp(T(g(u) - gstar)));
+    };
+    const T tol = num_traits<T>::from_double(std::pow(10.0, -order));
+    const T I = qsys::detail::num_integral<T>(f, zero, hi, tol, tol);
     if (I <= zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mmint2: non-positive integral");
 
     MmintResult<T> res;
-    T lG = log(I);
+    T lG = T(gstar + log(I));
     for (std::size_t r = 0; r < R; ++r) lG -= detail::num_factln<T>(N[r]);
     res.lG = lG;
     res.G = exp(lG);

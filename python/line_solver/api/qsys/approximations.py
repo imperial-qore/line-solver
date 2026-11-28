@@ -68,8 +68,9 @@ def qsys_gig1_approx_marchal(
     """
     Marchal's approximation for G/G/1 queue.
 
-    Matches MATLAB qsys_gig1_approx_marchal.m exactly.
-    Note: MATLAB formula uses ca (not ca^2) in the numerator factor.
+    Published Marchal (1976) form, with the squared arrival coefficient of
+    variation ca^2 in the correction ratio, as in MATLAB
+    qsys_gig1_approx_marchal.m.
 
     Args:
         lambda_val: Arrival rate
@@ -89,10 +90,10 @@ def qsys_gig1_approx_marchal(
 
     cs2 = cs ** 2
 
-    # Marchal's approximation (matches MATLAB qsys_gig1_approx_marchal.m exactly)
-    # MATLAB: W = Wmm1*(1+cs^2)/2/mu*(ca+rho^2*cs^2)/(1+rho^2*cs^2)+1/mu
+    # Marchal's approximation, as in MATLAB qsys_gig1_approx_marchal.m:
+    # W = Wmm1*(1+cs^2)/2/mu*(ca^2+rho^2*cs^2)/(1+rho^2*cs^2)+1/mu
     Wmm1 = rho / (1 - rho)
-    W = Wmm1 * (1 + cs2) / 2 / mu * (ca + rho**2 * cs2) / (1 + rho**2 * cs2) + 1 / mu
+    W = Wmm1 * (1 + cs2) / 2 / mu * (ca**2 + rho**2 * cs2) / (1 + rho**2 * cs2) + 1 / mu
     rhohat = W * lambda_val / (1 + W * lambda_val)
 
     return W, rhohat
@@ -103,7 +104,15 @@ def qsys_gig1_approx_whitt(
     """
     Whitt's approximation for G/G/1 queue.
 
-    Uses QNA (Queueing Network Analyzer) approximation.
+    Uses the QNA (Queueing Network Analyzer) single-server formula, Whitt,
+    BSTJ 62(9), 1983, eqs. (44)-(45):
+        EW = tau rho (ca^2 + cs^2) g / (2 (1 - rho)),
+        g = exp(-2 (1-rho) (1-ca^2)^2 / (3 rho (ca^2 + cs^2)))  if ca^2 < 1,
+        g = 1                                                  if ca^2 >= 1.
+    For ca^2 < 1 this is the Kraemer and Langenbach-Belz approximation whatever
+    cs^2 is; for ca^2 >= 1 QNA drops the KLB refinement (Whitt, "Performance of
+    the QNA", BSTJ 62(9), 1983, Table I: QNA is KLB when ca^2 < 1 and slightly
+    greater when ca^2 > 1). The response time adds one mean service time.
     Note: No direct MATLAB counterpart (qsys_gig1_approx_whitt.m does not exist).
 
     Args:
@@ -125,14 +134,11 @@ def qsys_gig1_approx_whitt(
     ca2 = ca ** 2
     cs2 = cs ** 2
 
-    # Whitt's correction factor
-    if ca2 <= 1 and cs2 <= 1:
+    # QNA correction factor g, Whitt (1983) eq. (45): it depends on ca^2 only
+    # through the branch, and is the KLB factor whenever ca^2 < 1.
+    if ca2 < 1:
         phi = np.exp(-2 * (1 - rho) * (1 - ca2)**2 / (3 * rho * (ca2 + cs2)))
-    elif ca2 > 1 and cs2 <= 1:
-        phi = np.exp(-(1 - rho) * (ca2 - 1) / (ca2 + 4 * cs2))
-    elif ca2 <= 1 and cs2 > 1:
-        phi = 1.0
-    else:  # ca2 > 1 and cs2 > 1
+    else:
         phi = 1.0
 
     Lq = phi * rho**2 * (ca2 + cs2) / (2 * (1 - rho))
@@ -351,11 +357,11 @@ def qsys_gig1_approx_klb(
     """
     rho = lambda_val / mu
 
-    # rho >= 1 is NOT short-circuited to Inf here: the reference (and the JAR and
-    # C++ ports) evaluate the formula unconditionally, so an overloaded queue
-    # returns the negative W the expression yields, which the caller's saturation
-    # rule then reports as Inf QLen/RespT and zero residence time. Substituting
-    # Inf makes ResidT = Inf * V instead, which is a different reported model.
+    # saturated: no steady state, the mean response time is unbounded (all four
+    # codebases return W = Inf, rhohat = 1 at rho >= 1 since 2026-11-23)
+    if rho >= 1.0:
+        return np.inf, 1.0
+
     ca2 = ca ** 2
     cs2 = cs ** 2
 
@@ -471,7 +477,8 @@ def qsys_gig1_approx_myskja2(
     # Myskja2 formula
     # Ensure D is non-negative (can become slightly negative due to numerics)
     D = max(D, 0.0)
-    W = (rho / (1 - rho)) / lambda_val * (rs + (1 / rho) * (np.sqrt(D) - (rs - theta)))
+    Wq = (rho / (1 - rho)) / mu * (rs + (1 / rho) * (np.sqrt(D) - (rs - theta)))
+    W = Wq + 1.0 / mu
     rhohat = W * lambda_val / (1 + W * lambda_val)
 
     return W, rhohat
@@ -589,6 +596,10 @@ def qsys_gg1(
         Original MATLAB: matlab/src/api/qsys/qsys_gg1.m
     """
     from .basic import qsys_mm1, qsys_mg1
+
+    if lambda_val / mu >= 1.0:
+        # saturated: no steady state, the mean response time is unbounded
+        return np.inf, 1.0
 
     tol = 1e-8
 

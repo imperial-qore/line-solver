@@ -84,6 +84,8 @@ template <class T>
 struct FesIsolated {
     Matrix<T> L;       ///< (M_sub x K) service demands
     Matrix<T> visits;  ///< (M_sub x K) visit ratios, each class summing to one
+    /** Per class, the row-stochastic (M_sub x M_sub) routing of the isolated subnetwork, whose stationary vector is `visits`. */
+    std::vector<Matrix<T>> Pk;
 };
 
 /**
@@ -164,6 +166,7 @@ FesIsolated<T> fes_build_isolated(const Matrix<T>& rates, const Matrix<T>& stoch
             }
         }
         for (std::size_t i = 0; i < M; ++i) out.visits(i, k) = pi[i];
+        out.Pk.push_back(P);
     }
 
     // Demands L(i,k) = visits(i,k) / rate(i,k), zero where service is disabled.

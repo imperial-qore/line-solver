@@ -218,7 +218,10 @@ public final class Solver_ag_build {
             c.na = c.Da0.getNumRows();
             c.mph = c.na * c.ns;
             double njobsR = sn.njobs.get(c.r);
-            c.nlev = Double.isInfinite(njobsR) ? maxStates : ((int) njobsR + 1);
+            // Levels 0..N_c, with N_c the population of the CHAIN of class r:
+            // under class switching a component can hold every job of its
+            // chain, not only the jobs whose reference class is r.
+            c.nlev = Double.isInfinite(njobsR) ? maxStates : ((int) chainPopulation(sn, c.r) + 1);
             c.Dsvc = Matrix.eye(c.na).kron(c.Ds1);
             c.N = c.nlev * c.mph;
             comp[p] = c;
@@ -376,7 +379,32 @@ public final class Solver_ag_build {
             }
             R[a][1] = Pb;
         }
-        return new RCATModel(R, AP, processMap, actionMap, N, nlev, mph, level, svcrate, svcdown);
+        RCATModel model = new RCATModel(R, AP, processMap, actionMap, N, nlev, mph, level, svcrate, svcdown);
+        // External signal streams reaching each component (negative, catastrophe
+        // or batch removal from a Source), or departures turned into a void signal.
+        model.extsig = new boolean[numProcesses];
+        for (int p = 0; p < numProcesses; p++) {
+            model.extsig[p] = comp[p].lamNeg > 0 || comp[p].lamCat > 0
+                    || !comp[p].batchRates.isEmpty() || comp[p].probVoid > 0;
+        }
+        return model;
+    }
+
+    /** Population of the chain that class r belongs to. */
+    static double chainPopulation(NetworkStruct sn, int r) {
+        if (sn.chains == null) {
+            return sn.njobs.get(r);
+        }
+        for (int c = 0; c < sn.chains.getNumRows(); c++) {
+            if (sn.chains.get(c, r) > 0) {
+                double pop = 0.0;
+                for (int s = 0; s < sn.nclasses; s++) {
+                    if (sn.chains.get(c, s) > 0) pop += sn.njobs.get(s);
+                }
+                return pop;
+            }
+        }
+        return sn.njobs.get(r);
     }
 
     /**

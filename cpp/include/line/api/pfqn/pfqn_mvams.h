@@ -16,7 +16,7 @@
  *
  *   no multiserver, closed   -> pfqn_mva      (pfqn_mva.h, already ported)
  *   no multiserver, mixed    -> pfqn_mvamx    (below)
- *   multiserver,    closed   -> pfqn_mvald    (below)
+ *   multiserver,    closed   -> pfqn_mvams_closed (pfqn_mvams_closed.h)
  *   multiserver,    mixed    -> pfqn_mvaldms  (below, via pfqn_mvaldmx)
  *
  * pfqn_mvald is the load-dependent MVA of Reiser and Lavenberg, carrying the
@@ -38,16 +38,16 @@
  *
  *  1. Utilization shape. Three of the four branches return an (M x R)
  *     per-class utilization, but the closed multiserver branch forwards
- *     pfqn_mvald's UN, the (M x 1) aggregate 1 - P(station i empty). This port
+ *     pfqn_mvams_closed's UN, the (M x 1) busy probability 1 - P(station i
+ *     empty) of one copy, as pfqn_mvald's UN was before. This port
  *     follows MATLAB and returns that (M x 1) column on the closed multiserver
  *     branch; callers needing a per-class law compute X(r) L(i,r) / S(i)
  *     themselves, as the solvers do.
  *
  *  2. Queue replicas with multiservers. MATLAB rejects mi > 1 for the mixed
- *     multiserver branch and silently ignores mi in the closed multiserver
- *     branch, because pfqn_mvald has no mi argument: the replicas then affect
- *     only the residence time reported for absent classes. This port does the
- *     same.
+ *     multiserver branch; the closed multiserver branch honours mi as
+ *     pfqn_mva does (station i is mi[i] identical copies), since it runs
+ *     pfqn_mvams_closed (Reiser 1981). This port does the same.
  *
  * Index conventions. An open class is marked by OPEN_CLASS in the population
  * vector (MATLAB uses Inf, which an int vector cannot hold) and an infinite
@@ -61,6 +61,7 @@
 #include <vector>
 
 #include "line/api/pfqn/pfqn_mva.h"
+#include "line/api/pfqn/pfqn_mvams_closed.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
 #include "line/util/matrix.h"
@@ -181,7 +182,12 @@ MvaLdResult<T> pfqn_mvald(const Matrix<T>& L, const std::vector<int>& N, const M
     std::vector<int> n(R, 0);
     std::vector<T> x(R, zero);
     bool more = true;
+    std::size_t visited = 0;
     while (more) {
+        // Wall-clock budget, every 1024 populations: an exact recursion cut
+        // short has no valid partial result, so it raises (as pfqn_mva does).
+        if ((++visited & 1023u) == 0)
+            util::timeout_check("Exact load-dependent MVA (use an approximate method or raise the budget)");
         const std::size_t idx = pop_index(n, prods);
         long nsum = 0;
         for (int v : n) nsum += v;
@@ -607,6 +613,23 @@ MvaResult<T> pfqn_mvaldmx(const std::vector<T>& lambda, const Matrix<T>& D,
     }
     const detail::LdmxEc<T> ec = detail::pfqn_ldmx_ec(lambda, D, mux);
 
+    // A station whose open load reaches its peak service rate, Lo(i) >=
+    // mu(i,end), is unstable: the series behind E converges only for
+    // Lo*C(i,b) < 1, so the finite values the recursion would produce there
+    // are not a solution. As in the solver-level saturation rule
+    // (NetworkSolver.getAvg), the open classes it serves get an infinite queue
+    // and response time and the uncapped utilization Lo/mu(i,end). The exact
+    // field has no infinity to carry that, so it refuses the model instead.
+    std::vector<char> saturated(M, 0);
+    for (std::size_t i = 0; i < M; ++i) {
+        if (ec.Lo[i] < mux(i, mux.cols() - 1)) continue;
+        for (std::size_t r : openClasses)
+            if (D(i, r) > zero) saturated[i] = 1;
+        if (saturated[i] && num_traits<T>::is_exact)
+            throw NumericError(ErrorKind{"Instability"},
+                               "pfqn_mvaldmx: open-class load saturates a station, the model has no steady state");
+    }
+
     MvaResult<T> res;
     res.XN.assign(R, zero);
     res.QN = Matrix<T>(M, R, zero);
@@ -643,7 +666,12 @@ MvaResult<T> pfqn_mvaldmx(const std::vector<T>& lambda, const Matrix<T>& D,
     std::vector<T> x(Cc, zero);
     std::vector<int> nvec(Cc, 0);
     bool more = true;
+    std::size_t visited = 0;
     while (more) {
+        // Wall-clock budget, every 1024 populations: an exact recursion cut
+        // short has no valid partial result, so it raises (as pfqn_mva does).
+        if ((++visited & 1023u) == 0)
+            util::timeout_check("Exact load-dependent MVA (use an approximate method or raise the budget)");
         const std::size_t idx = pop_index(nvec, prods);
         long nc = 0;
         for (int v : nvec) nc += v;
@@ -759,6 +787,18 @@ MvaResult<T> pfqn_mvaldmx(const std::vector<T>& lambda, const Matrix<T>& D,
         }
     }
 
+    if constexpr (!num_traits<T>::is_exact) {
+        for (std::size_t i = 0; i < M; ++i) {
+            if (!saturated[i]) continue;
+            for (std::size_t r : openClasses) {
+                if (!(D(i, r) > zero)) continue;
+                res.QN(i, r) = std::numeric_limits<T>::infinity();
+                res.CN(i, r) = std::numeric_limits<T>::infinity();
+                res.UN(i, r) = lambda[r] * D(i, r) / mux(i, mux.cols() - 1);
+            }
+        }
+    }
+
     res.lG = Cc > 0 ? num_traits<T>::log_as_double(res.G) : std::numeric_limits<double>::quiet_NaN();
     return res;
 }
@@ -841,7 +881,8 @@ MvaResult<T> pfqn_mvaldms(const std::vector<T>& lambda, const Matrix<T>& D,
  *
  * The returned CN is the (M x R) per-station residence time of the pfqn_mva
  * contract in every branch, and UN the (M x R) per-class utilization except on
- * the closed multiserver branch, where it is pfqn_mvald's (M x 1) aggregate as
+ * the closed multiserver branch, where it is the (M x 1) per-station busy
+ * probability of pfqn_mvams_closed as
  * in MATLAB; see the contract notes at the top of this header. In the mixed multiserver branch the normalizing
  * constant is not available: G is 0 and lG is NaN, as in MATLAB.
  *
@@ -862,7 +903,6 @@ MvaResult<T> pfqn_mvams(const std::vector<T>& lambda, const Matrix<T>& L,
         throw InputError("pfqn_mvams: server-count vector has the wrong length");
 
     const T zero = num_traits<T>::from_int(0);
-    const T one = num_traits<T>::from_int(1);
 
     std::vector<int> Sv = S.empty() ? std::vector<int>(M, 1) : S;
     std::vector<int> miv = mi.empty() ? std::vector<int>(M, 1) : mi;
@@ -870,14 +910,9 @@ MvaResult<T> pfqn_mvams(const std::vector<T>& lambda, const Matrix<T>& L,
     if (lam.size() != R)
         throw InputError("pfqn_mvams: arrival-rate vector and population vector disagree on the class count");
 
-    long Ntot = 0;
     bool hasOpenClasses = false;
-    for (std::size_t r = 0; r < R; ++r) {
-        if (is_open_class(N[r]))
-            hasOpenClasses = true;
-        else
-            Ntot += N[r];
-    }
+    for (std::size_t r = 0; r < R; ++r)
+        if (is_open_class(N[r])) hasOpenClasses = true;
     // An infinite server is not counted here, mirroring MATLAB's isfinite guard.
     bool hasMultiServer = false;
     for (std::size_t i = 0; i < M; ++i)
@@ -899,8 +934,7 @@ MvaResult<T> pfqn_mvams(const std::vector<T>& lambda, const Matrix<T>& L,
 
     if (hasOpenClasses) {
         // MATLAB rejects replicas on the mixed multiserver branch only; the
-        // closed multiserver branch below silently ignores mi, as pfqn_mvald has
-        // no mi argument (it still shapes the absent-class residence time).
+        // closed multiserver branch below honours them through pfqn_mvams_closed.
         if (hasReplicas)
             throw InputError(ErrorKind{"Argument"}, "pfqn_mvams: queue replicas are not available in exact MVA for mixed models");
         MvaResult<T> res = pfqn_mvaldms(lam, L, N, Z, Sv);
@@ -910,35 +944,24 @@ MvaResult<T> pfqn_mvams(const std::vector<T>& lambda, const Matrix<T>& L,
         return res;
     }
 
-    Matrix<T> mu(M, static_cast<std::size_t>(Ntot > 0 ? Ntot : 1), one);
-    for (std::size_t i = 0; i < M; ++i)
-        for (long k = 1; k <= Ntot; ++k) {
-            const long c = Sv[i] == INF_SERVERS ? k : (k < Sv[i] ? k : Sv[i]);
-            mu(i, static_cast<std::size_t>(k - 1)) = num_traits<T>::from_int(c);
-        }
-
-    const MvaLdResult<T> ld = pfqn_mvald(L, N, Z, mu);
+    // Reiser (1981) limited queue-dependent MVA: marginals only up to c_i-1, two
+    // population levels in memory, p_i(0|n) from the complement system rather
+    // than by subtraction. It returns the (M x R) residence time of the pfqn_mva
+    // contract, the per-station UN pfqn_mvald reported here before, and honours
+    // mi as pfqn_mva does (replicas), as MATLAB pfqn_mvams does since it
+    // delegates to pfqn_mvams_closed.
+    std::vector<T> miT(M);
+    for (std::size_t i = 0; i < M; ++i) miT[i] = num_traits<T>::from_int(miv[i]);
+    const MvamsClosedResult<T> c = pfqn_mvams_closed(L, N, Z, miT, Sv, false);
 
     MvaResult<T> res;
-    res.XN = ld.XN;
-    res.QN = ld.QN;
-    // MATLAB forwards pfqn_mvald's UN = 1 - pi(:,1), the (M x 1) aggregate
-    // utilization, on this branch.
+    res.XN = c.XN;
+    res.QN = c.QN;
     res.UN = Matrix<T>(M, 1, zero);
-    for (std::size_t i = 0; i < M && i < ld.UN.size(); ++i) res.UN(i, 0) = ld.UN[i];
-    res.CN = Matrix<T>(M, R, zero);
-    res.G = ld.G;
-    res.lG = ld.lG;
-
-    for (std::size_t i = 0; i < M; ++i)
-        for (std::size_t r = 0; r < R; ++r) {
-            if (N[r] > 0) {
-                res.CN(i, r) = res.QN(i, r) / res.XN[r];
-            } else {
-                // An absent class, as in pfqn_mva.
-                res.CN(i, r) = L(i, r) * num_traits<T>::from_int(miv[i]);
-            }
-        }
+    for (std::size_t i = 0; i < M; ++i) res.UN(i, 0) = c.UN[i];
+    res.CN = c.CN;
+    res.G = c.G;
+    res.lG = c.lG;
     return res;
 }
 

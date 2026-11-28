@@ -39,7 +39,28 @@ public class Solver_ctmc_analyzer {
         this.solverCTMC = solverCTMC;
     }
 
+    /**
+     * A caller-supplied stationary solver over the chain the analyzer builds, as the
+     * optional third argument of MATLAB's solver_ctmc_analyzer. It receives the full
+     * generator, the state space, the aggregated state space and the struct returned
+     * by the state-space generator, and returns the stationary vector as a 1 x n row
+     * indexed like InfGen. The metric extraction that follows is the analyzer's own.
+     */
+    public interface StationarySolver {
+        Matrix solve(Matrix InfGen, Matrix StateSpace, Matrix StateSpaceAggr, NetworkStruct sn);
+    }
+
     public static SolverCTMC.AnalyzerResult solver_ctmc_analyzer(NetworkStruct snInput, SolverOptions options) {
+        return solver_ctmc_analyzer(snInput, options, null);
+    }
+
+    /**
+     * As {@link #solver_ctmc_analyzer(NetworkStruct, SolverOptions)}, with the
+     * stationary solve replaced by {@code stationaryFcn} when it is not null
+     * (SolverMAM 'censor'). A null solver is the default block-decomposition solve.
+     */
+    public static SolverCTMC.AnalyzerResult solver_ctmc_analyzer(NetworkStruct snInput, SolverOptions options,
+                                                                 StationarySolver stationaryFcn) {
         // see _kb/06-solver-catalog.md for rationale
         NetworkStruct sn = SnNonmarkovToPh.snNonmarkovToPh(snInput, options, false);
         if (options.config != null && "none".equalsIgnoreCase(options.config.nonmkv))
@@ -111,9 +132,16 @@ public class Solver_ctmc_analyzer {
 
         jline.io.LineConsole.step("infinitesimal generator built: %d states, %d transitions",
                 InfGen.getNumRows(), InfGen.getNonZeroLength() - InfGen.getNumRows());
-        jline.io.LineConsole.step("solving for the stationary distribution");
-        // every CTMC solve uses block decomposition; the irreducible case is the degenerate BSCC / no-transient one -- see jline.solvers.ctmc.CtmcStationary
-        probSysState = jline.solvers.ctmc.CtmcStationary.solve(InfGen, StateSpace, sn, options);
+        if (stationaryFcn != null) {
+            // a caller-supplied stationary solver (SolverMAM 'censor') over the same
+            // chain; the metric extraction below is shared
+            jline.io.LineConsole.step("solving for the stationary distribution (caller-supplied solver)");
+            probSysState = stationaryFcn.solve(InfGen, StateSpace, StateSpaceAggr, sn);
+        } else {
+            jline.io.LineConsole.step("solving for the stationary distribution");
+            // every CTMC solve uses block decomposition; the irreducible case is the degenerate BSCC / no-transient one -- see jline.solvers.ctmc.CtmcStationary
+            probSysState = jline.solvers.ctmc.CtmcStationary.solve(InfGen, StateSpace, sn, options);
+        }
         jline.io.LineConsole.step("stationary distribution obtained, computing the mean metrics");
 
         if (probSysState.hasNaN() || probSysState.isEmpty()) {
@@ -456,6 +484,14 @@ public class Solver_ctmc_analyzer {
                         }
                     }
                 }
+                // server parallelism: a job holding n servers keeps n of them busy
+                jline.lang.state.ServerParallelism.Info parInfo =
+                        jline.lang.state.ServerParallelism.info(sn, (int) sn.stationToNode.get(i));
+                if (parInfo != null) {
+                    for (int k = 0; k < K; k++) {
+                        UN.set(i, k, UN.get(i, k) * parInfo.par[k]);
+                    }
+                }
                 // server pools: busy servers over the whole bank, as in LDES, since the mean of the class law
                 // differs from pool to pool (Solver_ctmc_pools)
                 if (jline.lang.state.AfterEventStationPool.isPooled(sn, (int) sn.stationToNode.get(i))) {
@@ -500,6 +536,9 @@ public class Solver_ctmc_analyzer {
                 jline.lang.state.ReplyBlock.Info rinfoU = jline.lang.state.ReplyBlock.info(sn, indR);
                 int bcol0 = (int) istSpaceShift.get(0, i)
                         + (int) istSpaceWidth.get(0, i) - rinfoU.width;
+                // under server parallelism a pending call holds the n_r servers its
+                // job seized (ServerParallelism.held), not one
+                jline.lang.state.ServerParallelism.Info parU = jline.lang.state.ServerParallelism.info(sn, indR);
                 for (int pos = 0; pos < rinfoU.classes.size(); pos++) {
                     int r = rinfoU.classes.get(pos).intValue();
                     double bmean = 0;
@@ -508,7 +547,7 @@ public class Solver_ctmc_analyzer {
                         bmean += probSysState.get(wstIdx) * StateSpaceWork.get(wstIdx, bcol0 + pos);
                     }
                     QN.set(i, r, QN.get(i, r) + bmean);
-                    UN.set(i, r, UN.get(i, r) + bmean / S.get(i));
+                    UN.set(i, r, UN.get(i, r) + bmean * (parU != null ? parU.par[r] : 1.0) / S.get(i));
                     QNblocked.set(i, r, bmean);
                 }
             }
@@ -554,51 +593,37 @@ public class Solver_ctmc_analyzer {
             }
         }
 
-        // see _kb/06-solver-catalog.md for rationale
-        if (sn.isbasblocking != null && sn.connmatrix != null && !sn.connmatrix.isEmpty()) {
+        // BUG-82 BAS destination-convention QLen attribution (reporting only): a held job
+        // is reported at the station it waits for, in the class it enters as. The trailing
+        // block counts held jobs per target code (BUG-110), so the mean count of each
+        // target moves from (i, r) to (jst, s). See _kb/06-solver-catalog.md True BAS.
+        if (sn.isbasblocking != null) {
             for (int i = 0; i < M; i++) {
                 int indB = (int) sn.stationToNode.get(i);
-                // see _kb/06-solver-catalog.md for rationale
-                if (indB >= sn.isbasblocking.length() || sn.isbasblocking.get(indB) != 1) {
-                    continue; // no blocked marker at this station
+                if (!jline.lang.state.BasBlock.isBlocking(sn, indB)) {
+                    continue; // no held-job block at this station
                 }
-                int dest = -1;
-                boolean ambiguous = false;
-                for (int j = 0; j < sn.connmatrix.getNumCols(); j++) {
-                    if (sn.connmatrix.get(indB, j) != 1 || sn.isstation.get(j) != 1) {
-                        continue;
-                    }
-                    if (dest >= 0) {
-                        ambiguous = true;
-                        break;
-                    }
-                    dest = j;
-                }
-                if (ambiguous || dest < 0) {
-                    continue; // ambiguous destination: leave the job where it sits
-                }
-                int jst = (int) sn.nodeToStation.get(dest);
-                if (jst < 0) {
+                int[] basCodes = jline.lang.state.BasBlock.codes(sn, indB);
+                int nc = jline.lang.state.BasBlock.ncols(basCodes);
+                int width = (int) istSpaceWidth.get(0, i);
+                if (basCodes.length == 0 || width < nc) {
                     continue;
                 }
-                int bcol = (int) istSpaceShift.get(0, i)
-                        + (int) istSpaceWidth.get(0, i) - 1;
-                for (int k = 0; k < K; k++) {
+                for (int kk = 0; kk < basCodes.length; kk++) {
+                    int[] rjs = jline.lang.state.BasBlock.decode(sn, basCodes[kk]);
+                    int col = (int) istSpaceShift.get(0, i) + width - nc + kk;
                     double shift = 0.0;
                     for (int index = 0; index < wset.getNumCols(); index++) {
                         int wstIdx = (int) wset.get(index);
-                        // see _kb/06-solver-catalog.md for rationale
-                        if (StateSpaceWork.get(wstIdx, bcol) != 1.0) {
-                            continue;
-                        }
-                        // Only the held job itself moves, not the whole queue at i: a
-                        // blocked state holds exactly one completed job, so cap at 1.
-                        double nk = StateSpaceAggrWork.get(wstIdx, i * K + k);
-                        shift += probSysState.get(wstIdx) * Math.min(nk, 1.0);
+                        shift += probSysState.get(wstIdx) * StateSpaceWork.get(wstIdx, col);
                     }
                     if (shift > 0) {
-                        QN.set(i, k, QN.get(i, k) - shift);
-                        QN.set(jst, k, QN.get(jst, k) + shift);
+                        QN.set(i, rjs[0], QN.get(i, rjs[0]) - shift);
+                        QN.set(rjs[1], rjs[2], QN.get(rjs[1], rjs[2]) + shift);
+                        if (sn.sched.get(sn.stations.get(i)) == SchedStrategy.INF) {
+                            // a delay's Util is its QLen; a held job does no work
+                            UN.set(i, rjs[0], UN.get(i, rjs[0]) - shift);
+                        }
                     }
                 }
             }

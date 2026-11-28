@@ -24,8 +24,9 @@ def _map_to_ph(D0: np.ndarray, D1: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     pi, _, _, _ = np.linalg.lstsq(A, b, rcond=None)
     pi = np.maximum(pi.ravel(), 0.0)
     pi = pi / pi.sum()
-    completion = (D1 @ np.ones((n, 1))).ravel()
-    numerator = pi * completion
+    # Entry vector = phase just after a completion, map_pie = pi D1 / (pi D1 e).
+    # pi * (D1 e) would be the EXIT phase, which halves an Erlang-2 mean.
+    numerator = pi @ D1
     alpha = numerator / numerator.sum() if numerator.sum() > 0 else pi
     return alpha, D0
 

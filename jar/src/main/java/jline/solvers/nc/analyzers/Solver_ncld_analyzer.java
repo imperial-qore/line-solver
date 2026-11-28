@@ -19,12 +19,12 @@ public final class Solver_ncld_analyzer {
 
     public static NCResult solver_ncld_analyzer(NetworkStruct sn, SolverOptions options) {
         long Tstart = System.nanoTime();
-        Matrix nservers = sn.nservers;
-        Matrix nserversFinite = nservers.copy();
-        nserversFinite.removeInfinity();
-        if (nserversFinite.elementMax() > 1 && sn.njobs.hasInfinite() && "exact".equals(options.method)) {
-            throw new RuntimeException("NC solver cannot provide exact solutions for open or mixed queueing networks. Remove the 'exact' option.");
-        }
+        // No open-multiserver refusal here (MATLAB solver_ncld_analyzer.m): a model
+        // that reaches this analyzer carries its server counts in sn.lldscaling,
+        // either converted by SolverNC's 'exact' arm or folded by Solver_ncld
+        // (ncldFoldServers), and the mixed route (Pfqn_ncldmx) is exact on both.
+        // Solver_nc_analyzer keeps the refusal, since the Seidmann surrogate it
+        // would use is not.
         NetworkStruct snfloor = sn.copy();
         NetworkStruct snceil = sn.copy();
 

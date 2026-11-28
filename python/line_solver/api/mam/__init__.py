@@ -122,6 +122,9 @@ _LAZY_SUBMODULES = {
     'ldqbd': '.ldqbd',
     'LdqbdResult': '.ldqbd',
     'LdqbdOptions': '.ldqbd',
+    # ldqbd_censor (Baer et al. 2022 successive censoring)
+    'ldqbd_censor': '.ldqbd_censor',
+    'LdqbdCensorResult': '.ldqbd_censor',
     # ldqbd_mphc
     'ldqbd_mphc': '.ldqbd_mphc',
     'ph_multisets': '.ldqbd_mphc',
@@ -300,6 +303,9 @@ __all__ = [
     'ldqbd',
     'LdqbdResult',
     'LdqbdOptions',
+    # Connected LDQBDs by successive censoring (Baer et al. 2022)
+    'ldqbd_censor',
+    'LdqbdCensorResult',
     # Exact M/PH/c LD-QBD blocks (multiset of the busy-server phases)
     'ldqbd_mphc',
     'ph_multisets',

@@ -173,34 +173,56 @@ k = openClasses(1);
 % Get arrival rate
 lambda = sn.rates(sourceStation, k);
 
-% Get mean service rate
-% Mean service time = -sigma * S^{-1} * ones (bufferless and single-buffer coincide)
+% Exact metrics of the finite-capacity system the age laws describe, from the
+% stationary vector of its explicit CTMC. Until 2026-11-14 these were the
+% infinite-buffer M/M/1 rho/(1-rho), which gave QN = 1 at a capacity-1 station
+% with UN = 0.5. TN at the queue is the DELIVERED throughput and RN = QN/TN,
+% the convention solver_fluid_analyzer imposes on every branch after the method
+% switch. Under FCFS that is the sojourn of an accepted update; under
+% preemption or replacement it is the queue time per DELIVERED update. The
+% source row of TN is the offered rate lambda.
 sigma = aoiParams.sigma;
 S = aoiParams.S;
-meanServiceTime = -sigma / S * ones(size(S, 1), 1);
-mu = 1 / meanServiceTime;
-
-% Utilization
-rho = lambda / mu;
-UN(queueStation, k) = min(1, rho);
-
-% Throughput (for stable system, equals arrival rate)
-if rho < 1
-    TN(queueStation, k) = lambda;
+l = size(S, 1);
+nu = -S * ones(l, 1);
+if aoiInfo.capacity == 1
+    % Bufferless PH/PH/1/1 with preemption p: idle arrival phases, then the
+    % busy (arrival, service) pairs, arrival-major (Q11/Q33 of solveBufferless).
+    tau = aoiParams.tau;
+    T = aoiParams.T;
+    p = aoiParams.p;
+    ka = size(T, 1);
+    kappa = -T * ones(ka, 1);
+    Q00 = T;
+    Q01 = kron(kappa * tau, sigma);
+    Q10 = kron(eye(ka), nu);
+    Q11 = kron(T, eye(l)) + kron(eye(ka), S) + (1 - p) * kron(kappa * tau, eye(l)) ...
+        + p * kron(kappa * tau, ones(l, 1) * sigma);
+    pi = ctmc_solve([Q00, Q01; Q10, Q11]);
+    pbusy = pi(ka+1:end);
+    Ubusy = sum(pbusy);
+    Xdel = pbusy * kron(ones(ka, 1), nu);
+    Qlen = Ubusy;
 else
-    TN(queueStation, k) = mu;  % Saturated throughput
+    % Single-buffer M/PH/1/2 with replacement r: a replacement swaps the
+    % waiting update for the fresh one and leaves the queue length unchanged.
+    lam = aoiParams.lambda;
+    Qgen = [-lam, lam * sigma, zeros(1, l);
+        nu, S - lam * eye(l), lam * eye(l);
+        zeros(l, 1), nu * sigma, S];
+    pi = ctmc_solve(Qgen);
+    p1 = sum(pi(2:l+1));
+    p2 = sum(pi(l+2:end));
+    Ubusy = p1 + p2;
+    Qlen = p1 + 2 * p2;
+    Xdel = (pi(2:l+1) + pi(l+2:end)) * nu;
 end
-TN(sourceStation, k) = TN(queueStation, k);
 
-% Queue length (using Little's Law approximation)
-% For AoI systems, we can use M/M/1 approximation for queue metrics
-if rho < 1
-    QN(queueStation, k) = rho / (1 - rho);
-    RN(queueStation, k) = 1 / (mu - lambda);
-else
-    QN(queueStation, k) = Inf;
-    RN(queueStation, k) = Inf;
-end
+UN(queueStation, k) = Ubusy;
+TN(queueStation, k) = Xdel;
+TN(sourceStation, k) = lambda;
+QN(queueStation, k) = Qlen;
+RN(queueStation, k) = Qlen / Xdel;
 
 % Transient outputs
 QNt{queueStation, k} = [0; QN(queueStation, k)];

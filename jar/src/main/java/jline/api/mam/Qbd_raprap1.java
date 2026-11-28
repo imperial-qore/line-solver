@@ -78,10 +78,12 @@ public final class Qbd_raprap1 {
         Matrix pi0 = core.getPi0();
 
         // Level series, truncated when the accumulated mass reaches 1-1e-10 or
-        // at MAX_NUM_COMP level vectors. Qbd_rap returns the exact mean queue
-        // length in closed form, but this method keeps reporting the truncated
-        // series because pqueue is the documented return value and the three
-        // codebases must cut the tail at exactly the same point.
+        // at MAX_NUM_COMP level vectors. pqueue is the documented return value
+        // and the codebases cut it at the same point, but QN is NOT read off
+        // it: near a spectral radius of 1 the first 100 levels can hold well
+        // under 99% of the mass, and the dropped tail biased QN low (11.58
+        // against an exact 16.16). QN is the exact matrix-geometric mean
+        // pi0*R*(I-R)^-2*e that Qbd_rap returns.
         int n = na * ns;
         java.util.List<Matrix> levels = new java.util.ArrayList<Matrix>();
         levels.add(pi0);
@@ -121,14 +123,7 @@ public final class Qbd_raprap1 {
             UN = 1.0 - sum0;
         }
 
-        QN = 0.0;
-        for (int i = 0; i < numLevels; i++) {
-            double levelProb = 0.0;
-            for (int j = 0; j < n; j++) {
-                levelProb += pqueue.get(i, j);
-            }
-            QN += (double) i * levelProb;
-        }
+        QN = core.getQN();
 
         return new QbdRapRap1Result(XN, QN, UN, pqueue, R, eta, G, B, L, F);
     }

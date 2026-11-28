@@ -24,6 +24,11 @@ if any(~arrayfun(@(s) any(s == allowedSched), sn.sched))
     error('solver_ssa_analyzer_nrm:UnsupportedPolicy', ...
         'The NRM method does not support the scheduling policy: %s.', names);
 end
+pext = sn_polling_extension(sn);
+if ~isempty(pext)
+    line_error(['LINE:unsupported:' pext], mfilename, ...
+        'The NRM method has no form for the %s polling extension; use options.method=''serial''.', pext);
+end
 
 % see _kb/06-solver-catalog.md for rationale (SSA immfeed self-loop)
 if sn_has_immfeed(sn)

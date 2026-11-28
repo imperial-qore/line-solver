@@ -169,14 +169,30 @@ public class MarkedMarkovProcess extends MarkovProcess {
      */
     @SuppressWarnings("unchecked")
     public static MarkedMarkovProcess fromSampleSysAggr(Object sa) {
-        if (!(sa instanceof SampleSysState)) {
+        List<Matrix> stateList;
+        Matrix sampleT;
+        List<Event> events;
+        if (sa instanceof SampleSysState) {
+            SampleSysState sampleData = (SampleSysState) sa;
+            stateList = sampleData.state;
+            sampleT = sampleData.t;
+            events = sampleData.event;
+        } else if (sa instanceof jline.io.Ret.SampleResult
+                && ((jline.io.Ret.SampleResult) sa).state instanceof List) {
+            // the public sampleSysAggr() of SolverSSA and SolverLDES
+            jline.io.Ret.SampleResult res = (jline.io.Ret.SampleResult) sa;
+            stateList = (List<Matrix>) res.state;
+            sampleT = res.t;
+            events = new ArrayList<Event>();
+            for (int i = 0; i < res.getNumRows(); i++) {
+                events.add(res.getEvent(i));
+            }
+        } else {
             throw new IllegalArgumentException(
-                    "fromSampleSysAggr requires a SampleSysState object from SSA or CTMC solver");
+                    "fromSampleSysAggr requires a system sample path (Ret.SampleResult or SampleSysState)");
         }
-        SampleSysState sampleData = (SampleSysState) sa;
 
         // Step 1: Compute Cartesian product of per-node states
-        List<Matrix> stateList = sampleData.state;
         Matrix sampleState = stateList.get(0);
         for (int r = 1; r < stateList.size(); r++) {
             sampleState = cartesianProduct(sampleState, stateList.get(r));
@@ -222,7 +238,6 @@ public class MarkedMarkovProcess extends MarkovProcess {
         double[] holdTime = new double[nStates];
 
         // Identify unique active events for event filter
-        List<Event> events = sampleData.event;
         List<String> uniqueEventKeys = new ArrayList<String>();
         Map<String, Integer> eventKeyMap = new HashMap<String, Integer>();
         int[] evType = new int[nSamples];
@@ -254,7 +269,7 @@ public class MarkedMarkovProcess extends MarkovProcess {
             int from = stateHash[i - 1];
             int to = stateHash[i];
             dtmc.set(from, to, dtmc.get(from, to) + 1);
-            holdTime[from] += sampleData.t.get(i, 0) - sampleData.t.get(i - 1, 0);
+            holdTime[from] += sampleT.get(i, 0) - sampleT.get(i - 1, 0);
 
             if (events != null && !events.isEmpty() && i - 1 < events.size()) {
                 int e = evType[i - 1];

@@ -74,9 +74,7 @@ public class ForkJoinModel {
      * Features:
      * - Open class (Poisson rate 0.1) and closed class (1 job, think time 1)
      * - Both classes share PreFork -> Fork -> two branches -> Join -> PostJoin
-     * - Flat counterpart of LayeredModel.lqn_fork_open_arrival(), which SolverLN
-     *   refuses because the fork-join transform's Source collides with the
-     *   layer's open-stream Source
+     * - Flat counterpart of LayeredModel.lqn_fork_open_arrival()
      * <p>
      * Reference (JMT, seed 23000, 2e5 samples): Branch1 open RespT 0.362, closed
      * RespT 0.310, Join open RespT 0.215, closed throughput 0.540.

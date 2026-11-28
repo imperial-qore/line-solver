@@ -20,6 +20,16 @@
  * B being Erlang's loss formula. Cohen (1957); Phung-Duc, "Retrial Queueing
  * Models: A Survey on Theory and Applications" (2019), eq. (1).
  *
+ * With non-persistent customers (Phung-Duc 2019, Sec. 3.2), a blocked fresh
+ * customer joins the orbit with probability p and a blocked retrial customer
+ * returns to it with probability q. The orbit then sends retrials at the rate
+ *
+ *     r = lambda p B / (1 - q B),   B = B((lambda + r)/mu, c),
+ *
+ * iterated as r <- lambda p B + q B r, which is Cohen's iteration when
+ * p = q = 1 (so the iteration count is unchanged there). A fresh customer is
+ * lost with probability B(1-p) + B p (1-q) B/(1 - q B), zero when p = q = 1.
+ *
  * The reference evaluates B by the rational recursion
  * B_k = a B_{k-1}/(k + a B_{k-1}), which is exactly what line::lossn::erlang_b
  * declines to do (it goes through log/exp and says so). This port keeps the
@@ -40,6 +50,7 @@
  */
 
 #include <cstddef>
+#include <string>
 
 #include "line/num/number.h"
 #include "line/util/error.h"
@@ -47,11 +58,12 @@
 namespace line {
 namespace qsys {
 
-/** Return value of qsys_mmcc_retrial_fp, mirroring the three MATLAB outputs. */
+/** Return value of qsys_mmcc_retrial_fp, mirroring the four MATLAB outputs. */
 template <class T>
 struct MmccRetrialFpResult {
     T blockingProbability;  ///< B((lambda + r)/mu, c)
     T retrialRate;          ///< r, the extra arrival rate contributed by the orbit
+    T lossProbability;      ///< probability that a fresh customer is eventually lost
     std::size_t iterations;  ///< iterations performed, = maxiter when unconverged
     bool converged;          ///< whether the successive-difference test was met
 };
@@ -76,10 +88,14 @@ T erlang_b_recursive(const T& a, unsigned c) {
  * @param c       number of servers, which is also the capacity
  * @param tol     stopping tolerance on |r_{k+1} - r_k|
  * @param maxiter iteration cap
+ * @param p       probability that a blocked fresh customer joins the orbit (default 1)
+ * @param q       probability that a blocked retrial customer stays in the orbit (default 1)
  */
 template <class T>
 MmccRetrialFpResult<T> qsys_mmcc_retrial_fp(const T& lambda, const T& mu, unsigned c, const T& tol,
-                                            std::size_t maxiter) {
+                                            std::size_t maxiter,
+                                            const T& p = num_traits<T>::from_int(1),
+                                            const T& q = num_traits<T>::from_int(1)) {
     static_assert(num_traits<T>::has_transcendental,
                   "qsys_mmcc_retrial_fp is a tolerance-terminated fixed point");
     const T zero = num_traits<T>::from_int(0);
@@ -88,6 +104,17 @@ MmccRetrialFpResult<T> qsys_mmcc_retrial_fp(const T& lambda, const T& mu, unsign
     if (c == 0) throw InputError("qsys_mmcc_retrial_fp: at least one server is required");
     if (tol <= zero) throw InputError("qsys_mmcc_retrial_fp: tolerance must be positive");
     if (maxiter == 0) throw InputError("qsys_mmcc_retrial_fp: maxiter must be positive");
+    const T one = num_traits<T>::from_int(1);
+    if (p < zero || p > one || q < zero || q > one)
+        throw InputError("qsys_mmcc_retrial_fp: The join and persistence probabilities P and Q must be in [0, 1].");
+    if (!(q < one) && p > zero &&
+        !(lambda * p / mu < num_traits<T>::from_int(static_cast<long>(c)))) {
+        // a persistent orbit grows without bound: no fixed point exists
+        throw InputError(ErrorKind("Unstable"),
+            "qsys_mmcc_retrial_fp: unstable retrial queue: lambda*p/mu = " +
+            std::to_string(num_traits<T>::to_double(T(lambda * p / mu))) + " >= c = " +
+            std::to_string(c) + ", the persistent orbit grows without bound");
+    }
 
     T r = zero;
     std::size_t it = 0;
@@ -96,7 +123,9 @@ MmccRetrialFpResult<T> qsys_mmcc_retrial_fp(const T& lambda, const T& mu, unsign
         ++it;
         const T a = (lambda + r) / mu;
         const T b = erlang_b_recursive(a, c);
-        const T rnew = (lambda + r) * b;
+        // r = lambda*p*B + q*B*r, the same iteration as Cohen's r = (lambda + r)*B,
+        // to which it reduces when p = q = 1
+        const T rnew = lambda * p * b + q * b * r;
         const T gap = num_abs(T(rnew - r));
         r = rnew;
         if (gap < tol) {
@@ -108,6 +137,8 @@ MmccRetrialFpResult<T> qsys_mmcc_retrial_fp(const T& lambda, const T& mu, unsign
     MmccRetrialFpResult<T> out;
     out.retrialRate = r;
     out.blockingProbability = erlang_b_recursive(T((lambda + r) / mu), c);
+    const T B = out.blockingProbability;
+    out.lossProbability = T(B * (one - p) + B * p * (one - q) * B / (one - q * B));
     out.iterations = it;
     out.converged = converged;
     return out;

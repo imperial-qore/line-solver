@@ -91,7 +91,7 @@ hasCache = any(sn.nodetype == NodeType.Cache);
 % see _kb/06-solver-catalog.md for rationale
 self.options.config.nhpp_sched = local_detect_nhpp(self.model, sn);
 
-% Only rmf/refined pick their analyzer off the model shape here; 'default' keeps the closing
+% Only rmf/refined pick their analyzer off the model shape here (ddpp, which has no transient, off a cache); 'default' keeps the closing
 % transient, since RESOLVEMETHOD would send it to the steady-state closure it resolves to.
 resolvedMethod = SolverFLD.canonicalMethod(options.method);
 if any(strcmp(resolvedMethod, {'rmf','refined'}))
@@ -105,7 +105,7 @@ switch resolvedMethod
     case {'tbi','fld.tbi'}
         % TBI integrates the closing ODEs by cell decomposition and
         % produces a genuine transient; keep the method as is.
-    case {'minnormal','refined'}
+    case {'minnormal','mnrefined'}
         % The moment closures integrate the closing ODEs with the converged
         % variance held fixed, so their trajectory is a genuine transient of
         % the closed system. A non-homogeneous source breaks that: the drift

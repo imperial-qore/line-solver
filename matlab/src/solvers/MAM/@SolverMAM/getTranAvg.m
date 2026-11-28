@@ -14,6 +14,7 @@ function [QNclass_t, UNclass_t, TNclass_t] = getTranAvg(self, Qt, Ut, Tt)
 % @NetworkSolver/getTranAvg, exactly as below: that wraps a [value, t] table into
 % a metricVal struct and puts NaN on a station the ldqbd analysis carries no
 % curve for, which here is the Source.
+solver_mam_ispn_refuse(self.getStruct, 'getTranAvg');
 if LineBackend.serve(self, 'mamGetTranAvg')
     if nargin == 1
         [Qt, Ut, Tt] = self.getTranHandles;

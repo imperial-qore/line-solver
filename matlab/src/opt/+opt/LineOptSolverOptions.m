@@ -38,6 +38,12 @@ classdef LineOptSolverOptions < handle
         % or task layers) whose variables are held at the model's current value
         % instead of being optimized. [] freezes nothing.
         frozenLayers = [];
+        % SolverLN options for every LayeredNetwork evaluation, a struct laid
+        % over SolverLN.defaultOptions (e.g. struct('config',struct('warmstart','mol'))).
+        % [] solves with SolverLN's defaults (quiet). A warm start lets SolverLN
+        % stop at its own tolerance instead of iterating to its iter_min floor
+        % (ceil(iter_max/4) passes), which is most of a cold solve's cost.
+        lqnSolverOptions = [];
     end
 
     methods
@@ -64,6 +70,7 @@ classdef LineOptSolverOptions < handle
             obj.lqnGradient = v;
         end
         function obj = setFdRefresh(obj, v), obj.fdRefresh = round(v); end
+        function obj = setLqnSolverOptions(obj, v), obj.lqnSolverOptions = v; end
         function obj = setFrozenLayers(obj, v)
             if isempty(v), obj.frozenLayers = []; else, obj.frozenLayers = v; end
         end

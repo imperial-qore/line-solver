@@ -114,7 +114,7 @@ inline bool mva_qsys_serves_method(const std::string& method) {
         "gigk.kingman_approx",          "gigk.whitt",    "gig1",        "gig1.allen",
         "gig1.kingman", "gig1.heyman",  "gig1.kobayashi", "gig1.klb",   "gig1.marchal",
         "gig1.gelenbe", "gig1.kimura",  "gig1.extremal", "qed",         "rqna",
-        "rqt",         "gm1",           "gim1"};
+        "rqt",         "gm1",           "gim1",          "gimc"};
     for (std::size_t i = 0; i < sizeof(kServed) / sizeof(*kServed); ++i)
         if (method == kServed[i]) return true;
     return false;
@@ -184,7 +184,8 @@ inline FeatureSet mva_feature_set(const std::string& raw_method) {
     f.set({Feature::ClassSwitch, Feature::Delay, Feature::DelayStation, Feature::Queue});
     f.set({Feature::APH, Feature::Coxian, Feature::Cox2, Feature::Erlang, Feature::Exp,
            Feature::HyperExp, Feature::BMAP});
-    f.set({Feature::Pareto, Feature::Weibull, Feature::Lognormal, Feature::Uniform, Feature::Det});
+    f.set({Feature::Pareto, Feature::Weibull, Feature::Lognormal, Feature::Uniform, Feature::Det,
+           Feature::LogLogistic, Feature::MassAtOrigin});
     f.set({Feature::StatelessClassSwitcher, Feature::InfiniteServer, Feature::SharedServer,
            Feature::Buffer, Feature::Dispatcher});
     f.set({Feature::CacheClassSwitcher, Feature::Cache});
@@ -195,8 +196,12 @@ inline FeatureSet mva_feature_set(const std::string& raw_method) {
            Feature::SchedStrategy_HOL, Feature::SchedStrategy_FCFSPRPRIO});
     f.set({Feature::SchedStrategy_LCFS, Feature::SchedStrategy_LCFSPR,
            Feature::SchedStrategy_POLLING});
+    // Polling tables: exact for exhaustive/gated (polling_qsys_table).
+    // PollingOrder and PollingTimer are not declared, so refused.
+    f.set(Feature::PollingTable);
     f.set({Feature::SchedStrategy_OI, Feature::SchedStrategy_PAS});
-    // Closed models only, solver_mva_sjn.h; the open case is refused by name.
+    // Closed models, solver_mva_sjn.h, and the open single-server M/G/1 with
+    // Poisson sources (qsys_mg1_sjf, branch 0); any other open case is refused by name.
     f.set(Feature::SchedStrategy_SJF);
     // Size-based M/G/1, mva_dispatch.h branch 3, solver_mva_qsys_sizebased
     // (Wierman and Harchol-Balter, SIGMETRICS 2003)
@@ -250,7 +255,8 @@ inline FeatureSet mva_feature_set(const std::string& raw_method) {
     // and refuses every other name by name.
     {
         static const char* kLdRefused[] = {"sum", "esum", "mvac", "qli", "fli",
-                                           "gflin", "egflin", "qna", "rqna", "rqt", "mvablo"};
+                                           "gflin", "egflin", "qna", "rqna", "rqt", "mvablo",
+                                           "debemva", "oqnrc"};
         bool ld_refused = mva_is_closed_population_method(method);
         for (const char* n : kLdRefused)
             if (method == n) ld_refused = true;
@@ -280,6 +286,10 @@ inline FeatureSet mva_feature_set(const std::string& raw_method) {
         f.unset(Feature::OpenClass);
         mva_unset_non_bcmp_sched(f);
     }
+    // Breakdown is granted per method, as FiniteCapacity is: 'default' and
+    // 'exact' reach the M/G/1 breakdown closed form of solver_mva_qsys_analyzer
+    // (qsys_mg1_breakdown); mva_breakdown_reason keeps the structural half.
+    if (method == "default" || method == "exact") f.set(Feature::Breakdown);
     if (method == "exact") {
         // The exact cache recursion (cache_mva) is the RR/FIFO one: the cache analyzer refuses LRU and h-LRU by
         // name and the cache-in-network miss callback runs it whatever the policy (SolverMVA.m, case 'exact').
@@ -302,6 +312,13 @@ inline FeatureSet mva_feature_set(const std::string& raw_method) {
             f.unset(x);
         mva_unset_non_bcmp_sched(f);
         f.set(Feature::SchedStrategy_SJF);
+    }
+    if (method == "gimc") {
+        // GI/M/c reads the interarrival LST and the service mean; the
+        // exponential-service and renewal premises are checked by the analyzer
+        // (MATLAB supportsQueueingSystem). The MX/M/1 branch would preempt it on
+        // a BMAP source (SolverMVA.m, case 'gimc').
+        f.unset(Feature::BMAP);
     }
     if (method == "mapqn") {
         // The horizontal-cut MVA consumes a MAP service natively (a closed delay +
@@ -389,13 +406,17 @@ inline FeatureSet mva_feature_set(const std::string& raw_method) {
     // FINITECAPACITY, SolverMVA.m:384-399, is NOT in the base envelope: the
     // product-form recursions solve a buffer away, which is what
     // `mva_check_finite_capacity` refuses. 'default' and 'sqd' reach solver_sqd,
-    // and 'mvablo' reaches solver_mvablo, the two Blocking-After-Service arms.
+    // and 'mvablo'/'debemva' reach solver_mvablo/solver_debemva, the Blocking-After-Service arms.
     // The single-station M/M/1/K with tail drop is served by the qsys_mg1k_loss_mgs branch of the queueing-system
     // analyzer, which mva_dispatch reaches under EVERY name on that shape,
     // 'exact' excepted since the branch is exact at scv=1 only; that grant is
     // judged on the MODEL and lives in the overload below, because no name
     // carries it.
-    if (method == "default" || method == "sqd" || method == "mvablo") f.set(Feature::FiniteCapacity);
+    if (method == "default" || method == "sqd" || method == "mvablo" || method == "debemva")
+        f.set(Feature::FiniteCapacity);
+    // Region: 'oqnrc' (Buitenhek-van Houtum-Zijm) solves an open network inside one
+    // finite capacity region; oqnrc_scope_reason keeps the shape half of the rule.
+    if (method == "oqnrc") f.set(Feature::Region);
     return f;
 }
 
@@ -413,6 +434,9 @@ template <class T>
 FeatureSet mva_feature_set(const std::string& raw_method, const NetworkStruct<T>& sn) {
     FeatureSet f = mva_feature_set(raw_method);
     if (mva_base_method(raw_method) != "exact" && sn.is_mm1k_loss())
+        f.set(Feature::FiniteCapacity);
+    else if (mva_base_method(raw_method) == "exact" && is_oi_loss(sn))
+        // the isolated OI loss queue: qsys_oi_loss is exact
         f.set(Feature::FiniteCapacity);
     return f;
 }
@@ -432,8 +456,8 @@ inline FeatureSet nc_feature_set(const std::string& method) {
     f.set({Feature::ClassSwitch, Feature::Delay, Feature::DelayStation, Feature::Queue});
     f.set({Feature::APH, Feature::Coxian, Feature::Cox2, Feature::Erlang, Feature::Det,
            Feature::Exp, Feature::HyperExp});
-    // Geometric is admitted for the discrete-time route only (opt.slotted,
-    // solver_nc_dt); on the continuous-time routes it is treated by its mean
+    // Geometric is admitted for the discrete-time route only (nc_is_slotted:
+    // opt.slotted or timescale "discrete", solver_nc_dt); on the continuous-time routes it is treated by its mean
     // and SCV like any other renewal law.
     f.set(Feature::Geometric);
     f.set({Feature::StatelessClassSwitcher, Feature::InfiniteServer});
@@ -649,8 +673,13 @@ inline FeatureSet ctmc_feature_set(const std::string& method) {
     f.set({Feature::MAP, Feature::APH, Feature::MMPP2, Feature::MMAP, Feature::MPH, Feature::PH,
            Feature::Coxian, Feature::Cox2, Feature::Erlang, Feature::Exp, Feature::HyperExp,
            Feature::ME});
+    // BMAP ARRIVALS: a Source emission of b jobs routed independently
+    // (`ctmc_detail::batch_arrival_arcs`). A BMAP SERVICE is a bulk server and
+    // is refused by name in `ctmc_check_support`, as are BMAP arrivals into a
+    // finite capacity region.
+    f.set(Feature::BMAP);
     f.set({Feature::Det, Feature::Gamma, Feature::Lognormal, Feature::Pareto, Feature::Uniform,
-           Feature::Weibull});
+           Feature::Weibull, Feature::LogLogistic, Feature::MassAtOrigin});
     f.set({Feature::StatelessClassSwitcher, Feature::InfiniteServer, Feature::SharedServer,
            Feature::Buffer, Feature::Dispatcher});
     // The blocked-job overflow buffer is part of the chain, so the FCR is exact.
@@ -658,6 +687,12 @@ inline FeatureSet ctmc_feature_set(const std::string& method) {
     f.set({Feature::Cache, Feature::CacheClassSwitcher});
     f.set(Feature::CacheRetrieval);
     f.set({Feature::Server, Feature::JobSink, Feature::RandomSource, Feature::ServiceTunnel});
+    // A Logger is a stateless pass-through on the routing path (sn.rtnodes), so
+    // the generator serves it like a Router. MATLAB, the JAR and Python never
+    // emit its name as a used feature and accept it for that reason; this port
+    // emits Logger/LogTunnel (used_lang_features), so leaving them undeclared
+    // refused every network carrying one.
+    f.set({Feature::Logger, Feature::LogTunnel});
     f.set({Feature::SchedStrategy_INF, Feature::SchedStrategy_PS});
     f.set({Feature::SchedStrategy_DPS, Feature::SchedStrategy_GPS});
     f.set({Feature::SchedStrategy_SIRO, Feature::SchedStrategy_SEPT});
@@ -680,6 +715,14 @@ inline FeatureSet ctmc_feature_set(const std::string& method) {
            Feature::SchedStrategy_GPSPRIO});
     f.set({Feature::SchedStrategy_LPS, Feature::SchedStrategy_PAS, Feature::SchedStrategy_OI,
            Feature::SchedStrategy_POLLING});
+    // ROUND ROBIN with a phase-type quantum (Haverkort 1998, Sect. 6.4), as
+    // SolverCTMC.m declares it: the paired preempt-resume buffer plus the
+    // quantum block of `rr_info`, enumerated by `append_local_vars` and moved by
+    // `after_event_station_rr`. A Det quantum is refused by name there.
+    f.set(Feature::SchedStrategy_RR);
+    // Polling extensions: the controller vector of State.pollingInfo carries
+    // the table position, the load-dependent order and the visit timers.
+    f.set({Feature::PollingTable, Feature::PollingOrder, Feature::PollingTimer});
     // SDR, JSQ and SQ(d) are evaluated for real: `rt_state` rebuilds their rows at
     // every state (eq. (10) of Krzesinski (1987) for SDR, `sub_jsq`/`sub_sq` of
     // refreshRoutingMatrix.m for the dispatchers), so the chain carries the
@@ -708,7 +751,17 @@ inline FeatureSet ctmc_feature_set(const std::string& method) {
     f.set({Feature::Place, Feature::Transition, Feature::Linkage, Feature::Enabling,
            Feature::Inhibiting, Feature::Timing, Feature::Firing, Feature::Storage});
     f.set({Feature::Fork, Feature::Join, Feature::Forker, Feature::Joiner});
+    // A quorum join: the first k siblings of a tag fire it and the stragglers are
+    // discarded on arrival, through the debt counters `fj_tag` leads the Join row
+    // with (python SolverCTMC.getFeatureSet).
+    f.set(Feature::JoinPartial);
+    // Server setup and delay-off at an FCFS station, and a job seizing several
+    // servers of an FCFS station: the station blocks of ctmc_blocks.h.
+    f.set({Feature::SetupDelayOff, Feature::ServerParallelism});
     f.set(Feature::Retrial);
+    // Non-persistent customers and orbital search: the ARV, DEP and RETRY
+    // branches of state_events.h model them (MATLAB SolverCTMC).
+    f.set({Feature::RetrialNonPersistent, Feature::OrbitalSearch});
     // INERT: balking and reneging are call parameters of state_events.h, not
     // struct fields, so used_lang_features cannot emit them and declaring them
     // costs nothing.
@@ -762,11 +815,16 @@ inline FeatureSet ctmc_feature_set(const std::string& method) {
         f.unset(Feature::Forker);
         f.unset(Feature::Joiner);
         f.unset(Feature::JoinPartial);
+        // the setup/delay-off block and the server degrees are State constructs too
+        f.unset(Feature::SetupDelayOff);
+        f.unset(Feature::ServerParallelism);
         // The level decomposition reads rates, servers and phases and no
         // sn.cap/classcap, so a buffer would be dropped. SolverCTMC.m:307-309.
         f.unset(Feature::FiniteCapacity);
         // the pool blocks and the pool order are State constructs, not a level decomposition
         f.unset(Feature::HeteroServers);
+        // so is the round-robin quantum block (SolverCTMC.m, method 'mdd')
+        f.unset(Feature::SchedStrategy_RR);
         // A cache's list state and its retrieval bitmap are State constructs too: the decision diagram holds
         // station marginals only (SolverCTMC.m, method 'mdd').
         for (Feature x : {Feature::Cache, Feature::CacheClassSwitcher, Feature::CacheRetrieval,
@@ -836,9 +894,31 @@ inline bool ssa_method_is_mlmc(const std::string& method) {
     return m == "mlmc" || m == "ssa.mlmc";
 }
 
+/**
+ * The envelope of SSA method `tstep` (fixed-increment time-stepped simulation,
+ * Wang-Song-Hong WSC 2023), transcribed from ssa_tstep_feature_set.m: the MLMC
+ * population envelope plus SIRO. The rules a feature set cannot state (one class
+ * per FCFS/SIRO station, finite positive rates, finite server counts) are
+ * `ssa::ssa_tstep_refusal`, as `ssa_tstep_refusal.m` is in the reference.
+ */
+inline FeatureSet ssa_tstep_feature_set() {
+    FeatureSet f = ssa_mlmc_feature_set();
+    f.set(Feature::SchedStrategy_SIRO);
+    return f;
+}
+
+/** True when `method` names SSA's time-stepped approximation, bare or family-qualified, in any case. */
+inline bool ssa_method_is_tstep(const std::string& method) {
+    std::string m(method);
+    for (auto& ch : m) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return m == "tstep" || m == "ssa.tstep";
+}
+
 inline FeatureSet ssa_feature_set(const std::string& method) {
-    // SolverSSA.getMethodFeatureSet: `mlmc` answers the restricted set, every other method the solver envelope.
+    // SolverSSA.getMethodFeatureSet: `mlmc` and `tstep` answer their restricted sets, every other method the
+    // solver envelope.
     if (ssa_method_is_mlmc(method)) return ssa_mlmc_feature_set();
+    if (ssa_method_is_tstep(method)) return ssa_tstep_feature_set();
     FeatureSet f;
     // Router is INERT here for the same reason as in ctmc_feature_set: nothing
     // emits it. SolverSSA.m:71 declares it all the same, so it stays.
@@ -848,7 +928,7 @@ inline FeatureSet ssa_feature_set(const std::string& method) {
            Feature::Replayer});
     f.set({Feature::Coxian, Feature::Cox2, Feature::Erlang, Feature::Exp, Feature::HyperExp});
     f.set({Feature::Det, Feature::Gamma, Feature::Lognormal, Feature::Pareto, Feature::Uniform,
-           Feature::Weibull});
+           Feature::Weibull, Feature::LogLogistic, Feature::MassAtOrigin});
     f.set({Feature::StatelessClassSwitcher, Feature::InfiniteServer});
     f.set({Feature::SharedServer, Feature::Buffer, Feature::Dispatcher});
     f.set({Feature::Server, Feature::JobSink, Feature::RandomSource, Feature::ServiceTunnel});
@@ -880,6 +960,13 @@ inline FeatureSet ssa_feature_set(const std::string& method) {
     // queue length at such a station was a number at all.
     f.set({Feature::SchedStrategy_PAS, Feature::SchedStrategy_OI,
            Feature::SchedStrategy_POLLING});
+    // ROUND ROBIN, as SolverSSA.m declares it: the serial engine runs
+    // `after_event_station_rr`, the CTMC generator's handler; the NRM has no
+    // reaction form for it (`ssa_check_scheduling`) and `default` falls back.
+    f.set(Feature::SchedStrategy_RR);
+    // Polling extensions, serial engine only: the NRM refuses them by name
+    // (ssa_check_pollext).
+    f.set({Feature::PollingTable, Feature::PollingOrder, Feature::PollingTimer});
     // Fork-join, on the TAG-AUGMENTED copy the analyzer builds; the sibling
     // classes are folded back before the table is returned.
     f.set({Feature::Fork, Feature::Join, Feature::Forker, Feature::Joiner});
@@ -922,6 +1009,8 @@ inline FeatureSet ssa_feature_set(const std::string& method) {
     f.set(Feature::SignalType_REPLY);
     f.set({Feature::SignalBatchRemoval, Feature::SignalRemovalPolicy});
     f.set(Feature::Retrial);
+    // Through the serial engine's state_events.h branches (MATLAB SolverSSA).
+    f.set({Feature::RetrialNonPersistent, Feature::OrbitalSearch});
     // INERT: balking and reneging are call parameters of state_events.h, not struct fields.
     f.set({Feature::Balking, Feature::Reneging});
     f.set(Feature::LoadDependence);
@@ -980,7 +1069,7 @@ inline FeatureSet fluid_class_feature_set() {
     f.set({Feature::MAPt, Feature::PHt});
     // Non-Markovian renewal laws reach the ODE as acyclic PH via sn_nonmarkov_toph.
     f.set({Feature::Gamma, Feature::Lognormal, Feature::Pareto, Feature::Uniform,
-           Feature::Weibull});
+           Feature::Weibull, Feature::LogLogistic, Feature::MassAtOrigin});
     f.set({Feature::StatelessClassSwitcher, Feature::InfiniteServer, Feature::SharedServer,
            Feature::Buffer, Feature::Dispatcher});
     f.set({Feature::Server, Feature::ServiceTunnel});
@@ -1030,12 +1119,12 @@ inline FeatureSet fluid_feature_set(const std::string& method) {
     if (m == "aoi") m = "mfq";
     const bool closing_family =
         m == "closing" || m == "statedep" || m == "softmin" || m == "tbi" || m == "minnormal" ||
-        m == "refined" || m == "dae";
+        m == "mnrefined" || m == "dae";
     // Limited load dependence composes with the closure as a rate multiplier
     // alpha(n_i) on the scheduling share, which only the closing family evaluates.
     // The matrix, pnorm, softmin, statedep, tbi, diffusion, mfq, kp and rmf paths
     // build their drift independently and would silently ignore alpha.
-    if (!(m == "closing" || m == "minnormal" || m == "refined" || m == "dae"))
+    if (!(m == "closing" || m == "minnormal" || m == "mnrefined" || m == "dae"))
         f.unset(Feature::LoadDependence);
     // SIRO, LCFS and LCFSPR have no branch in the closing drift. The metric reader
     // of `solver_fluid_closing` caught LCFS/LCFSPR/HOL, but `solver_fluid_moments`
@@ -1052,7 +1141,7 @@ inline FeatureSet fluid_feature_set(const std::string& method) {
     // it at all: with continuous x_k > 0 every class is always backlogged and the
     // share collapses to the constant w_k/sum_j w_j, the heavy-traffic limit,
     // regardless of load. Only `minnormal` supplies the P(X_k >= 1) it needs --
-    // `refined` reads its rates at the MEAN-FIELD variance, which is exactly the
+    // `mnrefined` reads its rates at the MEAN-FIELD variance, which is exactly the
     // degenerate case.
     if (m != "minnormal") f.unset(Feature::SchedStrategy_GPS);
     // HOL allocates capacity in PRIORITY order, not in proportion to population,
@@ -1125,9 +1214,16 @@ inline FeatureSet fluid_feature_set(const std::string& method) {
     //   refined              0.2715 0.2715 0.9713 0.4857
     //   tbi                  0.2500 0.2500 1.0000 0.5000
     //
-    // So the argument does not hold for those five and the names come back;
-    // MATLAB and native python have always run them there. It DOES hold for the
-    // other two, which is why they stay:
+    // Fork stays DECLARED for those five, but symmetry is not accuracy:
+    // refined and tbi miss the chain by more than half. The reference
+    // (`fluid_forkjoin_admits.m`) refuses softmin, statedep, mnrefined and tbi
+    // on ANY fork model, closed or not, because the inner solve is the mixed
+    // network; that rule is a predicate on the method and the model, not a
+    // feature delta, so it lives in `fluid_forkjoin_supports` (fluid_runner.h),
+    // which the runner and the auto report both ask. The earlier claim here
+    // that MATLAB and native python run them on a fork was wrong: both refuse.
+    // The argument holds outright for the other two, which is why Fork is
+    // unset for them:
     //
     //   diffusion   0 0 2 0        the whole population on ONE station and zero
     //               (and 0 1.997 0 0.003 on a rerun -- a DIFFERENT station), so
@@ -1181,18 +1277,34 @@ inline FeatureSet fluid_feature_set(const std::string& method) {
         f.unset(Feature::ClosedClass);
         f.unset(Feature::SelfLoopingClass);
     }
-    // CLOSED MODELS ONLY for `refined`, which the reference's runAnalyzer has
+    // CLOSED MODELS ONLY for `mnrefined`, which the reference's runAnalyzer has
     // always enforced by name and this set never stated: the 1/N correction is
     // solved on orth(D) over the FULL state, so on an open model it adds a
     // perturbation to the SOURCE POOL mass, a normalisation constant rather than
     // a population. Only `minnormal` was validated open. Stating it here is what
     // lets a report withdraw the pair instead of offering a run that stops.
-    if (m == "refined") {
+    if (m == "mnrefined") {
         f.unset(Feature::OpenClass);
         f.unset(Feature::Source);
         f.unset(Feature::Sink);
         f.unset(Feature::RandomSource);
         f.unset(Feature::JobSink);
+    }
+    // The refined mean field of the matrix drift (`solver_fluid_ddpp`) is
+    // defined for a CLOSED density-dependent family, N the total population,
+    // with INF, PS and FCFS stations and renewal PH service.
+    // `fluid_ddpp_admits` states the rest of the class (FCFS only exponential
+    // at one rate, steady state only).
+    if (m == "ddpp") {
+        for (Feature x : {Feature::OpenClass, Feature::Source, Feature::Sink, Feature::RandomSource,
+                          Feature::JobSink, Feature::Cache, Feature::CacheClassSwitcher,
+                          Feature::ReplacementStrategy_RR, Feature::ReplacementStrategy_FIFO,
+                          Feature::ReplacementStrategy_SFIFO, Feature::Fork, Feature::Join,
+                          Feature::Forker, Feature::Joiner, Feature::JoinPartial,
+                          Feature::SchedStrategy_DPS, Feature::SchedStrategy_SIRO,
+                          Feature::SchedStrategy_LCFS, Feature::SchedStrategy_LCFSPR, Feature::MAP,
+                          Feature::MMPP2, Feature::NHPP, Feature::MAPt, Feature::PHt, Feature::Replayer})
+            f.unset(x);
     }
     // The diffusion SDE PROJECTS each class back onto its own fixed population
     // at every step, which is the closed-network constraint itself: an open
@@ -1266,15 +1378,18 @@ inline FeatureSet fluid_feature_set(const std::string& method) {
  *                     load-dependent model whose shape is not the one ldqbd
  *                     can solve; 'ldqbd' itself is already self-checking
  *                     (solver_mam_ldqbd.h:109-131).
- * DMAP, ME, RAP and SetupDelayOff stay declared and are inert: no ProcessType
- * or NetworkStruct field can make used_lang_features emit them.
+ * DMAP, ME, RAP and SetupDelayOff are LIVE: used_lang_features emits each
+ * (feature_set.h, process_feature and setupparam). A DMAP is solved on the
+ * slotted path (solver_mam_dt), on any slot length d with 1/d integral; off
+ * the lattice, or mixed with continuous laws, sn_is_discrete_time refuses it.
  */
 inline FeatureSet mam_feature_set(const std::string& method) {
     FeatureSet f;
     f.set({Feature::Sink, Feature::Source});
     f.set({Feature::Fork, Feature::Join, Feature::Forker, Feature::Joiner});
     f.set({Feature::Delay, Feature::DelayStation, Feature::Queue});
-    // ME and RAP are INERT: ProcessType carries no such enumerator.
+    // DMAP reaches the slotted path (solver_mam_dt); ME and RAP are emitted by
+    // used_lang_features as well, so none of the three is inert.
     f.set({Feature::APH, Feature::Coxian, Feature::Cox2, Feature::Erlang, Feature::Exp,
            Feature::HyperExp, Feature::MMPP2, Feature::MAP, Feature::MMAP, Feature::MPH,
            Feature::DMAP, Feature::ME, Feature::RAP});
@@ -1284,7 +1399,7 @@ inline FeatureSet mam_feature_set(const std::string& method) {
     // analyzers below take the same laws through their moment fits.
     f.set({Feature::Geometric, Feature::DiscreteUniform});
     f.set({Feature::Det, Feature::Gamma, Feature::Lognormal, Feature::Pareto, Feature::Uniform,
-           Feature::Weibull});
+           Feature::Weibull, Feature::LogLogistic, Feature::MassAtOrigin});
     f.set({Feature::StatelessClassSwitcher, Feature::InfiniteServer});
     f.set(Feature::ClassSwitch);
     f.set({Feature::SharedServer, Feature::Buffer, Feature::Dispatcher});
@@ -1350,6 +1465,23 @@ inline FeatureSet mam_feature_set(const std::string& method) {
                            Feature::SchedStrategy_FCFSPRPRIO, Feature::Fork, Feature::Join,
                            Feature::Forker, Feature::Joiner})
             f.unset(ff);
+    // 'censor' (solver_mam_censor.h) solves SolverCTMC's chain of the network, so
+    // it reads lldscaling as that chain does; the chain has no setup/delay-off
+    // clock, and the method stays off fork-join (SolverMAM.m getMethodFeatureSet).
+    // Whether the chain is a system of connected LDQBDs is structural and is
+    // decided by the analyzer, which refuses by name.
+    if (method == "censor") {
+        f.set(Feature::LoadDependence);
+        for (Feature ff : {Feature::SetupDelayOff, Feature::Fork, Feature::Join,
+                           Feature::Forker, Feature::Joiner})
+            f.unset(ff);
+    }
+    // LCFS-PR, Takine's MMAP[K]/G[K]/1 matrix product form, is a station of the
+    // dec.source decomposition (solver_mam_basic) and of nothing else; the
+    // reference's getMethodFeatureSet withdraws it from every other method.
+    f.set(Feature::SchedStrategy_LCFSPR);
+    if (!(method == "default" || method == "dec.source" || method == "dec.poisson"))
+        f.unset(Feature::SchedStrategy_LCFSPR);
     return f;
 }
 
@@ -1374,7 +1506,7 @@ inline FeatureSet ag_feature_set(const std::string& /*method*/) {
     f.set({Feature::APH, Feature::Coxian, Feature::Erlang, Feature::Exp, Feature::HyperExp,
            Feature::MAP, Feature::MMPP2});
     f.set({Feature::Det, Feature::Gamma, Feature::Lognormal, Feature::Pareto, Feature::Uniform,
-           Feature::Weibull});
+           Feature::Weibull, Feature::LogLogistic, Feature::MassAtOrigin});
     // Class switching is read off `rt` by build_rcat, including a switch INTO a
     // removal signal (SUS-9).
     f.set({Feature::ClassSwitch, Feature::StatelessClassSwitcher, Feature::InfiniteServer});
@@ -1459,7 +1591,7 @@ inline FeatureSet ldes_feature_set(const std::string& /*method*/) {
            Feature::MMPP2, Feature::ME, Feature::RAP});
     f.set({Feature::Immediate, Feature::Disabled, Feature::Replayer, Feature::Trace});
     f.set({Feature::Det, Feature::Uniform, Feature::Gamma, Feature::Pareto, Feature::Weibull,
-           Feature::Lognormal});
+           Feature::Lognormal, Feature::LogLogistic, Feature::MassAtOrigin});
     // Lattice-valued and counting laws: Geometric backs Geo/Geo/1 and the
     // slotted mode, and the zero atom of a counting law becomes an immediate
     // interval in continuous mode.
@@ -1484,6 +1616,11 @@ inline FeatureSet ldes_feature_set(const std::string& /*method*/) {
     // carry the mark's class; as SERVICE it is a bulk server (BMSP) completing a
     // batch per firing with the mark discarded.
     f.set(Feature::BMMAPt);
+    // NNPP: thinning + SCIATA, one renewal stream per (source, class) inverted
+    // through the piecewise-constant majorizer and thinned by lambda/majorizer.
+    // Arrival only: the engine refuses it as a service process and under slotted
+    // mode. No other solver declares it.
+    f.set(Feature::NNPP);
     f.set({Feature::Server, Feature::JobSink, Feature::RandomSource, Feature::InfiniteServer,
            Feature::SharedServer, Feature::ServiceTunnel, Feature::DelayStation});
     f.set({Feature::SchedStrategy_FCFS, Feature::SchedStrategy_INF, Feature::SchedStrategy_HOL,
@@ -1498,6 +1635,8 @@ inline FeatureSet ldes_feature_set(const std::string& /*method*/) {
     f.set({Feature::SchedStrategy_SRPT, Feature::SchedStrategy_SRPTPRIO,
            Feature::SchedStrategy_PSJF, Feature::SchedStrategy_FB, Feature::SchedStrategy_LRPT});
     f.set({Feature::SchedStrategy_EXT, Feature::SchedStrategy_POLLING});
+    // Polling extensions: table walk, load-dependent order, local and global timers.
+    f.set({Feature::PollingTable, Feature::PollingOrder, Feature::PollingTimer});
     f.set({Feature::SchedStrategy_PSPRIO, Feature::SchedStrategy_DPSPRIO,
            Feature::SchedStrategy_GPSPRIO});
     f.set({Feature::SchedStrategy_LCFSPRIO, Feature::SchedStrategy_LCFSPRPRIO,
@@ -1505,6 +1644,9 @@ inline FeatureSet ldes_feature_set(const std::string& /*method*/) {
     f.set({Feature::SchedStrategy_FCFSPRPRIO, Feature::SchedStrategy_FCFSPIPRIO});
     f.set({Feature::SchedStrategy_FSP, Feature::SchedStrategy_PAS, Feature::SchedStrategy_OI});
     f.set({Feature::SchedStrategy_EDD, Feature::SchedStrategy_EDF, Feature::SchedStrategy_SETF});
+    // ROUND ROBIN, as SolverLDES.m declares it: a quantum clock per busy slot
+    // (EV_QUANTUM in ldes_engine.h), any samplable quantum law, Det included.
+    f.set(Feature::SchedStrategy_RR);
     f.set({Feature::Router, Feature::Dispatcher, Feature::ClassSwitch,
            Feature::StatelessClassSwitcher});
     f.set({Feature::Cache, Feature::CacheClassSwitcher, Feature::CacheRetrieval,
@@ -1824,7 +1966,7 @@ inline FeatureSet ba_feature_set(const std::string& method) {
     f.set({Feature::APH, Feature::Coxian, Feature::Cox2, Feature::Erlang, Feature::Exp,
            Feature::HyperExp, Feature::PH});
     f.set({Feature::Det, Feature::Lognormal, Feature::Pareto, Feature::Uniform,
-           Feature::Weibull});
+           Feature::Weibull, Feature::LogLogistic, Feature::MassAtOrigin});
     // MAP and MMPP2 are declared HERE and withdrawn below from every family but
     // the three that read the (D0,D1) law: `mapamva`, `qrf` and `snc`.
     f.set({Feature::MAP, Feature::MMPP2});
@@ -1851,12 +1993,13 @@ inline FeatureSet ba_feature_set(const std::string& method) {
     // so that 'default' carries the envelope of the gb.upper it runs as.
     //
     // DELAY STATIONS. 'sb' and 'lr' reject an infinite-server station outright,
-    // and 'harel', 'sib' and 'scb' reject a nonzero think time, which on these
-    // models is the same station: harel extrapolates the exact normalizing
-    // constant of a delay-free network, SIB Section 3.2 is the extension that
-    // would carry Z and is not implemented, and SCB Theorem 3 rests on the
-    // delay-free balanced-network throughput. The three OPEN families reject
-    // one too, each being derived for one server per station.
+    // and 'harel' and 'scb' reject a nonzero think time, which on these models
+    // is the same station: harel extrapolates the exact normalizing constant of
+    // a delay-free network, and SCB Theorem 3 rests on the delay-free
+    // balanced-network throughput. 'sib' accepts one through its Section-3.2
+    // substitution for terminal-driven systems (rho~_m = L_m/(Z+L)). The three
+    // OPEN families reject one too, each being derived for one server per
+    // station.
     //
     // CLASS TYPES. The three OPEN families drop ClosedClass, which is the whole
     // of their class premise. The MIRROR delta -- dropping OpenClass from every
@@ -1905,8 +2048,10 @@ inline FeatureSet ba_feature_set(const std::string& method) {
             f.unset(Feature::Pareto);
             f.unset(Feature::Uniform);
             f.unset(Feature::Weibull);
+            f.unset(Feature::LogLogistic);
+            f.unset(Feature::MassAtOrigin);
         }
-    } else if (fam == "sb" || fam == "harel" || fam == "sib" || fam == "scb" || fam == "lr") {
+    } else if (fam == "sb" || fam == "harel" || fam == "scb" || fam == "lr") {
         f.unset(Feature::Delay);
         f.unset(Feature::DelayStation);
         f.unset(Feature::InfiniteServer);
@@ -1940,11 +2085,21 @@ inline FeatureSet ba_feature_set(const std::string& method) {
     // station through `sn_to_qrf_alpha` and the open families through their own
     // refusal. What carries the count is granted here: 'ssd' (the multiserver
     // bound), 'ldac' (its fixed-rate form runs on the c-server rate law),
-    // 'auto' (which picks among them) and the two load-dependent QRF arms, whose
-    // alpha(i,n) IS min(n,c).
-    if (fam == "ssd" || fam == "ldac" || fam == "auto" || resolved == "qrf.mmi.ld" ||
-        resolved == "qrf.mmi.linear")
+    // 'auto' (which picks among them), 'ldsy' (whose rate function carries
+    // min(n,c)) and the two load-dependent QRF arms, whose alpha(i,n) IS min(n,c).
+    if (fam == "ssd" || fam == "ldac" || fam == "auto" || fam == "ldsy" ||
+        resolved == "qrf.mmi.ld" || resolved == "qrf.mmi.linear")
         f.set(Feature::MultiServer);
+    // LOAD DEPENDENCE, as SolverBA.m grants it. The two load-dependent QRF arms
+    // read lldscaling through sn_to_qrf_alpha (alpha(i,n) IS the rate law of
+    // limited load dependence, composed with the delay and multiserver ones),
+    // and Shanthikumar-Yao (1988, 'ldsy') is derived for an ARBITRARY
+    // queue-dependent rate function and reads mu(n) = lldscaling(n)*min(n,c)
+    // through ba_sc_ld_mu, so those three take the feature. Every other family
+    // here reads the base rates alone and keeps refusing it rather than
+    // bounding the unscaled network.
+    if (fam == "ldsy" || resolved == "qrf.mmi.ld" || resolved == "qrf.mmi.linear")
+        f.set(Feature::LoadDependence);
     // FINITECAPACITY, SolverBA.m:581-591: only the QRF blocking bounds carry the
     // buffer (the MM, MM1, ZZ, ZM, BB, F tables), which is the same split
     // `ba::ignores_blocking` makes; the structural refusal keeps naming them.

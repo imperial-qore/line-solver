@@ -56,6 +56,53 @@ end
 
 pEff = computeEffectiveRouting(sn, M, Rcl, isDelay);
 
+% Job-hole duality of a closed cyclic BAS tandem. Station i holds at most
+% K_i + 1 jobs (its buffer plus a job blocked on its server), so with
+% C = sum_i (K_i + 1) the empty places ("holes") of the population-N network
+% form a closed network of C - N holes that travel the cycle BACKWARDS: a job
+% leaving i for i+1 moves a hole from i+1 to i at the rate of server i, so dual
+% station j serves at the rate of its predecessor and keeps its own capacity.
+% The exact identities are X(N) = X_dual(C-N) and Q_j(N) = K_j + 1 - H_j(C-N).
+% The recursion has no mechanism that turns throughput down past the peak
+% (it overestimates X there, e.g. 0.857 against an exact 0.800 for the
+% two-station K = [4,4] network at N = 6), so past C/2 the network is solved as
+% its lower-population dual instead.
+[isCyclic, pred] = cyclicTandem(pEff, isDelay, cap);
+if isCyclic
+    C = sum(cap) + M;
+    Ndual = C - N;
+    if 2 * N > C && Ndual >= 1
+        pDual = pEff';
+        STdual = ST(pred);
+        if isempty(initialV1)
+            v1Dual = [];
+        else
+            v1Dual = initialV1(pred);
+        end
+        [Xd,Qd,~,~] = sqdRecursion(V, STdual, cap, isDelay, pDual, Ndual, calibrationMode, ...
+            serverBlockingTime, neighborMode, v1Policy, v1Dual, INITIAL_V1, CALIBRATION_EPSILON);
+        X = Xd;
+        Q = (cap + 1) - Qd;
+        U = min(1.0, X .* ST);
+        R = zeros(M,1);
+        for i = 1:M
+            if X(i) > 1e-15
+                R(i) = Q(i) / X(i);
+            end
+        end
+        return
+    end
+end
+
+[X,Q,U,R] = sqdRecursion(V, ST, cap, isDelay, pEff, N, calibrationMode, ...
+    serverBlockingTime, neighborMode, v1Policy, initialV1, INITIAL_V1, CALIBRATION_EPSILON);
+
+end
+
+function [X,Q,U,R] = sqdRecursion(V, ST, cap, isDelay, pEff, N, calibrationMode, ...
+    serverBlockingTime, neighborMode, v1Policy, initialV1, INITIAL_V1, CALIBRATION_EPSILON)
+% The SQD population recursion on explicit per-station data.
+M = numel(V);
 V1 = zeros(M,1);
 v1init = zeros(M,1);
 L_buf = zeros(M,1);
@@ -209,6 +256,34 @@ Q = QN;
 U = UN;
 R = WN;
 
+end
+
+function [isCyclic, pred] = cyclicTandem(pEff, isDelay, cap)
+% True when the service stations form ONE deterministic cycle through every
+% station, all of finite capacity; pred(j) is the station that feeds j.
+M = size(pEff, 1);
+pred = zeros(M,1);
+isCyclic = false;
+if M < 2 || any(isDelay) || any(isinf(cap))
+    return
+end
+succ = zeros(M,1);
+for i = 1:M
+    j = find(pEff(i,:) > 1.0 - 1e-9);
+    if numel(j) ~= 1 || abs(sum(pEff(i,:)) - 1.0) > 1e-9 || j == i
+        return
+    end
+    succ(i) = j;
+end
+seen = false(M,1);
+i = 1;
+for step = 1:M
+    if seen(i), return; end
+    seen(i) = true;
+    pred(succ(i)) = i;
+    i = succ(i);
+end
+isCyclic = all(seen) && i == 1;
 end
 
 function [beta, gamma] = computeBetaGamma(K, pBlockDown, mode, CALIBRATION_EPSILON)

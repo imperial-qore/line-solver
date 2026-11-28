@@ -26,6 +26,8 @@ This module reuses (does not reimplement):
 
 import math
 import time
+
+from line_solver import _timeutil
 from typing import Optional
 
 import numpy as np
@@ -37,7 +39,9 @@ from ...state.after_event import after_event, after_event_init, immfeed_self_loo
 from ...state.after_fj_event import after_fj_event
 from ...state.after_global_event import after_global_event
 from ...state.marginal import toMarginal, fromMarginal, _ext_class_disabled
-from ...state.ctmc_ssg import _is_bas_station, _map_phases_at
+from ...state.ctmc_ssg import (_is_bas_station, _map_phases_at, bas_marker_codes,
+                                bas_ncols, bas_held, bas_dep_arcs, bas_block_arc,
+                                bas_row_with_held, bas_decode, BAS_TRANSFER_RATE)
 from ...state.reply_block import reply_width as _reply_width
 
 # Entries the per-run after_event memo may hold before it stops growing. The key
@@ -201,10 +205,13 @@ def solver_ssa_serial(sn, options, seed=None):
     the per-state (nuniq x nstateful x R) rate tensors.
 
     When ``options.record_events`` is set, ``event_log`` is the chronological
-    per-transition trace ``[(t, src_st, src_k, dst_st, dst_k), ...]`` consumed by
-    ``SolverSSA.sample`` (station indices; ``-1`` where there is no departing /
-    arriving station), and ``state_log`` the matching pre-fire (M x R) marginal
-    counts. Both are ``None`` otherwise.
+    per-transition trace ``[(t, src_st, src_k, dst_st, dst_k, src_isf, dst_isf,
+    ev_active, ev_passive), ...]`` of every fired sync action, consumed by
+    ``SolverSSA.sample`` (station indices, then stateful indices; ``-1`` where
+    there is no active / passive node; the two EventTypes, the passive one
+    ``None`` for a local action), ``state_log`` the
+    matching pre-fire (M x R) marginal counts, and ``tag_log`` the START/PREEMPT
+    tags ``(t, st, k, kind, isf)``. All are ``None`` otherwise.
     """
     if seed is None:
         seed = int(getattr(options, 'seed', 0) or 0)
@@ -237,6 +244,8 @@ def solver_ssa_serial(sn, options, seed=None):
     # the NRM engine keeps (nrm.py react_cache, JAR Solver_ssa_nrm_space).
     # On the delayed-hit retrieval fixture of test_ssa_nrm_cache that is a 98%
     # hit rate and an 8x speedup with a bit-identical sample path.
+    # An outcome that was SAMPLED (the handler drew from np.random to pick one
+    # of several successors) is never stored: see the guard below.
     # Callers only READ the stored arrays -- they copy through
     # atleast_2d/ravel/astype before use -- so every hit shares one tuple.
     # The cap bounds memory on models whose per-node state space is large; past
@@ -248,9 +257,18 @@ def solver_ssa_serial(sn, options, seed=None):
         key = (ind, event, int(job_class), bool(no_promote), row.shape, row.tobytes())
         out = _ae_memo.get(key)
         if out is None:
+            # Under is_simulation several handlers collapse their outcome set
+            # to ONE draw from np.random (reply arrival, retrial, fork, join,
+            # pool, signal removal). Such a result is not a function of the
+            # key, so memoising it would replay the first draw on every later
+            # visit to this state. Store only results that consumed no
+            # randomness, detected by the generator state moving.
+            st0 = np.random.get_state()
             out = after_event(sn, ind, inspace, event, job_class, True,
                               ctx=aectx, no_promote=no_promote)
-            if len(_ae_memo) < _AE_MEMO_MAX:
+            st1 = np.random.get_state()
+            drew = st0[2] != st1[2] or not np.array_equal(st0[1], st1[1])
+            if not drew and len(_ae_memo) < _AE_MEMO_MAX:
                 _ae_memo[key] = out
         return out
     # Global (Whittle) rate scaling declared through set_global_dependence.
@@ -266,16 +284,21 @@ def solver_ssa_serial(sn, options, seed=None):
     from ...state.polling import (polling_width as _polling_width,
                                   polling_init as _polling_init,
                                   _srvclass_of)
+    from ...state.round_robin import rr_width as _rr_width, rr_space as _rr_space
     if sn.nvars is None:
         sn.nvars = np.zeros((nnodes, 1), dtype=int)
-        # BUG-83: sn.isbasblocking set for the blocking station under both
-        # upstream and destination declaration forms; rejects polling+BAS collision.
-        from ...state.ctmc_ssg import _populate_isbasblocking
-        _populate_isbasblocking(sn)
+    # BUG-83: sn.isbasblocking set for the blocking station under both upstream and
+    # destination declaration forms; rejects polling+BAS collision. Always, not only
+    # when nvars is unset: a struct arriving with nvars but no isbasblocking fell back
+    # to the own-station rule and missed a blocking station declared downstream (a
+    # Delay feeding a BAS queue simulated without blocking, BUG-110).
+    from ...state.ctmc_ssg import _populate_isbasblocking
+    _populate_isbasblocking(sn)
     _local_var_seed = {}
     _map_mem = {}         # stateful index -> number of MAP memory columns
     _init_nir = {}
-    _bas_marker = set()   # stateful indices whose row carries a trailing BAS marker
+    _bas_marker = set()   # stateful indices whose row carries a trailing BAS held block
+    _bas_codes = {}       # node index -> its BAS target codes (ctmc_ssg.bas_marker_codes)
     for _ind in range(nnodes):
         if not sn.isstateful[_ind]:
             continue
@@ -303,16 +326,33 @@ def solver_ssa_serial(sn, options, seed=None):
             sn.nvars[_ind, 0] = _nmem
         # see _kb/06-solver-catalog.md (SSA: "Python serial engine: state-
         # construction traps") -- True BAS marker column, seeded to 0 (unblocked)
+        # One held-job counter per target code (BUG-110), as ctmc_ssg lays it out.
         if sn.isstation[_ind] and _is_bas_station(sn, int(sn.nodeToStation[_ind])):
-            sn.nvars[_ind, 0] = int(sn.nvars[_ind, 0]) + 1
+            _bas_codes[_ind] = bas_marker_codes(sn, _ind)
+            sn.nvars[_ind, 0] = int(sn.nvars[_ind, 0]) + bas_ncols(_bas_codes[_ind])
             _bas_marker.add(_isf)
         # Polling controller [pos, swk, ctr]: width only reserved here; value seeded below.
         _pw = _polling_width(sn, _ind)
         if _pw > 0:
+            # Network.refresh_local_vars already declares the width in column
+            # 2R (the MATLAB layout); it is counted once, here in column 0, as
+            # ctmc_ssg does after rebuilding nvars, or V doubles and the
+            # [buf | srv | var] split of every polling row comes out empty.
+            if sn.nvars.shape[1] > 2 * R and int(sn.nvars[_ind, 2 * R]) == _pw:
+                sn.nvars[_ind, 2 * R] = 0
             sn.nvars[_ind, 0] = int(sn.nvars[_ind, 0]) + _pw
+        # Round-robin quantum block: width only reserved here; seeded below.
+        # (Network._refresh_local_vars may have declared it in column 2R already.)
+        if _rr_width(sn, _ind) > 0 and not (sn.nvars.shape[1] > 2 * R
+                                            and int(sn.nvars[_ind, 2 * R]) == _rr_width(sn, _ind)):
+            sn.nvars[_ind, 0] = int(sn.nvars[_ind, 0]) + _rr_width(sn, _ind)
         # Synchronous call: one held-server counter per calling class, trailing every
         # other local variable (api/state/reply_block locates it from the tail).
         if sn.isstation[_ind] and _reply_width(sn, _ind) > 0:
+            # Network._refresh_local_vars declares the block in columns
+            # 2R+1..3R (the MATLAB layout); count it once, here, as for polling
+            if sn.nvars.shape[1] >= 3 * R + 1:
+                sn.nvars[_ind, 2 * R + 1:3 * R + 1] = 0
             sn.nvars[_ind, 0] = int(sn.nvars[_ind, 0]) + _reply_width(sn, _ind)
 
     sync = refresh_sync(sn)
@@ -412,7 +452,8 @@ def solver_ssa_serial(sn, options, seed=None):
             captot = sn.cap[ist]
             cur_state[isf] = np.zeros(int(captot) if np.isfinite(captot) else 0)
             if isf in _bas_marker:
-                cur_state[isf] = np.concatenate([cur_state[isf], np.zeros(1)])
+                cur_state[isf] = np.concatenate([cur_state[isf],
+                                                 np.zeros(bas_ncols(_bas_codes[ind]))])
             continue
         # Minimal initial state for the initial marginal; the afterEvent ARV
         # handler grows the buffer on demand, so no capacity-width pre-sizing.
@@ -438,7 +479,8 @@ def solver_ssa_serial(sn, options, seed=None):
         # BAS blocked marker: the station starts unblocked. Trails the cache/round-robin
         # vars and precedes the polling controller, matching the CTMC column order.
         if isf in _bas_marker:
-            cur_state[isf] = np.concatenate([cur_state[isf], np.zeros(1)])
+            cur_state[isf] = np.concatenate([cur_state[isf],
+                                             np.zeros(bas_ncols(_bas_codes[ind]))])
         # Polling controller seeded from the chosen row (api/state/polling.polling_init).
         if _polling_width(sn, ind) > 0:
             _Kp = np.array(phasessz[ist, :], dtype=int)
@@ -447,16 +489,19 @@ def solver_ssa_serial(sn, options, seed=None):
             _srvcls0 = _srvclass_of(srv0[R:R + sumK], _Kp, _Ksp, R)
             cur_state[isf] = np.concatenate([
                 cur_state[isf], _polling_init(sn, ind, _nbuf0, _srvcls0)])
+        # Round-robin quantum block: every job in service starts a fresh quantum.
+        if _rr_width(sn, ind) > 0:
+            cur_state[isf] = _rr_space(sn, ind, cur_state[isf],
+                                       cur_state[isf].size - srv0.size, init_only=True)[0]
         if _rw > 0:
             cur_state[isf] = np.concatenate([cur_state[isf], np.zeros(_rw)])
 
     samples = int(getattr(options, 'samples', 10000))
     timespan = getattr(options, 'timespan', None)
     t_end = float(timespan[1]) if (timespan is not None and len(timespan) > 1) else np.inf
-    # Wall-clock budget (options.timeout); loop breaks and yields interim
-    # statistics once exceeded.
-    _tmo = float(getattr(options, 'timeout', float('inf')))
-    _tmo_start = time.time()
+    # Wall-clock budget (options.timeout, armed on the shared deadline stack by
+    # solver_ssa_run / the solver's runAnalyzer); the loop breaks and yields
+    # interim statistics once exceeded, which trips the latch.
 
     # see _kb/06-solver-catalog.md (SSA: "Python serial engine: state-
     # construction traps") -- ssa_max_pop safeguard against unbounded buffers
@@ -610,7 +655,7 @@ def solver_ssa_serial(sn, options, seed=None):
             _console.iter_line((_it + 1) // _console_every,
                                'simulated %d of %d samples (%.0f%%)',
                                _it + 1, samples, 100.0 * (_it + 1) / samples)
-        if math.isfinite(_tmo) and _tmo > 0 and (time.time() - _tmo_start) > _tmo:
+        if _timeutil.exceeded():
             break
         if math.isfinite(_max_pop) and (_it % _POP_CHECK_EVERY) == 0:
             _popvec = _state_nir_vector(sn, cur_state, M, R)
@@ -675,8 +720,32 @@ def solver_ssa_serial(sn, options, seed=None):
                 ra = ra * _gd_now[int(sn.nodeToStation[na]), ca]
             is_local = (npn >= nnodes)
             isf_p = int(sn.nodeToStateful[npn]) if (not is_local and sn.isstateful[npn]) else -1
+            # True BAS (BUG-110), as in the CTMC generator: the trailing block counts
+            # held jobs per target, so this DEP is either a held job's transfer into
+            # exactly this target (immediate, route already drawn) or a completion
+            # still in service (rate scaled to the free jobs of the class). The block
+            # rides through after_event unchanged; each variant sets its own.
+            bas_a = (ea == EventType.DEP and not is_local and na in _bas_codes)
+            xfer = None
+            if bas_a:
+                _codes = _bas_codes[na]
+                _cur = np.ravel(cur_state[isf_a]).astype(float)
+                _h = bas_held(_codes, _cur)
+                _oa, _ra, _xf = [], [], []
+                for _f, _h2, _tr in bas_dep_arcs(sn, na, _codes, _cur, ca, npn, cp):
+                    for _k in range(oa.shape[0]):
+                        _oa.append(bas_row_with_held(oa[_k], _codes, _h2 if _tr else _h))
+                        _ra.append(BAS_TRANSFER_RATE if _tr else
+                                   (float(ra[_k]) * _f if _k < ra.size else 0.0))
+                        _xf.append(_tr)
+                if not _oa:
+                    continue
+                oa = np.atleast_2d(np.array(_oa, dtype=float))
+                ra = np.array(_ra, dtype=float)
+                xfer = np.array(_xf, dtype=bool)
             for ia in range(oa.shape[0]):
                 rate_ia = ra[ia] if ia < ra.size else 0.0
+                transfer_ia = xfer is not None and bool(xfer[ia])
                 if not np.isfinite(rate_ia) or rate_ia == 0:
                     continue
                 row_a = oa[ia].astype(float)
@@ -704,7 +773,7 @@ def solver_ssa_serial(sn, options, seed=None):
                     cand_rates.append(eff_loc)
                     cand_states.append((isf_a, row_a, -1, None))
                     if cand_meta is not None:
-                        cand_meta.append((isf_a, ca, -1, -1) if ea == EventType.DEP else None)
+                        cand_meta.append((isf_a, ca, -1, -1, ea, None))
                         cand_tags.append(_tag_rows(isf_a, sa_tag, pa_tag, ia, R))
                     if ea == EventType.DEP:
                         dep_acc[isf_a, ca] += eff_loc
@@ -743,7 +812,9 @@ def solver_ssa_serial(sn, options, seed=None):
                         if _blocked:
                             continue
                         if _mark is not None:
-                            if callable(pprob):
+                            if transfer_ia:
+                                ps_b = 1.0  # a held job's route was drawn when it blocked
+                            elif callable(pprob):
                                 # the closure reads the pre-event state and the active pointer only, so the refused move routes
                                 # with the probability of the admitted one; the passive row stays unchanged here
                                 ps_b = _eval_state_dep_prob(pprob, cur_state, isf_a, row_a, -1, None, nstateful)
@@ -756,7 +827,7 @@ def solver_ssa_serial(sn, options, seed=None):
                             cand_states.append((isf_a, row_a, -1, None))
                             cand_fcr[len(cand_states) - 1] = _mark
                             if cand_meta is not None:
-                                cand_meta.append((isf_a, ca, isf_p, cp) if ea == EventType.DEP else None)
+                                cand_meta.append((isf_a, ca, isf_p, cp, ea, ep))
                                 cand_tags.append(_tag_rows(isf_a, sa_tag, pa_tag, ia, R))
                             if ea == EventType.DEP:
                                 dep_acc[isf_a, ca] += eff_b
@@ -769,19 +840,30 @@ def solver_ssa_serial(sn, options, seed=None):
                 if op.size == 0:
                     # see _kb/06-solver-catalog.md (SSA: "True BAS in the
                     # serial engine mirrors the CTMC generator arc")
-                    if ea == EventType.DEP and _is_bas_station(sn, int(sn.nodeToStation[na])):
-                        cv = np.ravel(cur_state[isf_a]).astype(float)
-                        if cv.size > 0 and cv[-1] == 0:
-                            bv = cv.copy(); bv[-1] = 1
-                            cand_rates.append(rate_ia)
-                            cand_states.append((isf_a, bv, -1, None))
-                            if cand_meta is not None:
-                                cand_meta.append(None)
-                                cand_tags.append([])
+                    # One more held job for this target, at the in-service
+                    # completion rate times the probability of routing here.
+                    if bas_a and not transfer_ia:
+                        blk = bas_block_arc(sn, na, _bas_codes[na],
+                                            np.ravel(cur_state[isf_a]).astype(float),
+                                            ca, npn, cp)
+                        if blk is not None:
+                            if callable(pprob):
+                                ps_k = _eval_state_dep_prob(pprob, cur_state, isf_a, row_a,
+                                                            -1, None, nstateful)
+                            else:
+                                ps_k = float(pprob) if pprob is not None else 1.0
+                            if rate_ia * ps_k > 0:
+                                cand_rates.append(rate_ia * ps_k)
+                                cand_states.append((isf_a, blk[1], -1, None))
+                                if cand_meta is not None:
+                                    cand_meta.append(None)
+                                    cand_tags.append([])
                     continue
                 for ip in range(op.shape[0]):
                     row_p = op[ip].astype(float)
-                    if callable(pprob):
+                    if transfer_ia:
+                        ps = 1.0  # a held job's route was drawn when it blocked
+                    elif callable(pprob):
                         ps = _eval_state_dep_prob(pprob, cur_state, isf_a, row_a, isf_p, row_p, nstateful)
                     else:
                         ps = float(pprob) if pprob is not None else 1.0
@@ -799,7 +881,7 @@ def solver_ssa_serial(sn, options, seed=None):
                     _accumulate_tags(start_acc, preempt_acc, isf_a, sa_tag, pa_tag, ia, eff, R)
                     _accumulate_tags(start_acc, preempt_acc, isf_p, sp_tag, pp_tag, ip, eff, R)
                     if cand_meta is not None:
-                        cand_meta.append((isf_a, ca, isf_p, cp) if ea == EventType.DEP else None)
+                        cand_meta.append((isf_a, ca, isf_p, cp, ea, ep))
                         cand_tags.append(_tag_rows(isf_a, sa_tag, pa_tag, ia, R)
                                          + _tag_rows(isf_p, sp_tag, pp_tag, ip, R))
                     if ea == EventType.DEP:
@@ -881,6 +963,7 @@ def solver_ssa_serial(sn, options, seed=None):
             cand_states.append(nstate)
             if cand_meta is not None:
                 cand_meta.append(None)
+                cand_tags.append([])  # keep cand_tags aligned with cand_meta
             fjentry = fjsync[k]
             isf_fork = int(sn.nodeToStateful[int(fjentry['fork'])])
             dep_acc[isf_fork, int(fjentry['class'])] += eff
@@ -962,17 +1045,23 @@ def solver_ssa_serial(sn, options, seed=None):
         if record_events:
             meta = cand_meta[sel]
             if meta is not None:
-                src_isf, src_k, dst_isf, dst_k = meta
+                src_isf, src_k, dst_isf, dst_k, ev_a, ev_p = meta
+                # stations for the per-station consumers, then stateful indexes
+                # so a stateful node that is no station keeps its event, then the
+                # active and passive EventTypes (None where there is no passive
+                # half), as in the sn.sync entry MATLAB's sample.m expands
                 event_log.append((total_time,
                                   _sf_to_station(src_isf), int(src_k),
-                                  _sf_to_station(dst_isf), int(dst_k)))
+                                  _sf_to_station(dst_isf), int(dst_k),
+                                  int(src_isf), int(dst_isf), ev_a, ev_p))
                 state_log.append(_state_nir_vector(sn, cur_state, M, R).reshape(M, R))
             # PREEMPT before START at the same instant: the victim leaves the
             # server before the job that displaced it takes it. Emitted even when
             # meta is None, since a START can ride on a non-DEP action.
             if sel < len(cand_tags):
                 for (isf_t, cls_t, kind_t) in sorted(cand_tags[sel], key=lambda x: -x[2]):
-                    tag_log.append((total_time, _sf_to_station(isf_t), int(cls_t), int(kind_t)))
+                    tag_log.append((total_time, _sf_to_station(isf_t), int(cls_t), int(kind_t),
+                                    int(isf_t)))
 
         chosen = cand_states[sel]
         if isinstance(chosen, tuple):
@@ -1353,6 +1442,49 @@ def _add_reply_held(sn, pi, uniq_states, QN, UN, RN, TN):
             RN[ist, r] = (QN[ist, r] - bmean[pos]) / TN[ist, r] if TN[ist, r] > 0 else 0.0
 
 
+def _add_bas_held(sn, pi, uniq_states, QN, UN, RN, TN):
+    """Count a true-BAS held job in QLen at its DESTINATION, not where it is held.
+
+    A true-BAS blocking station keeps a completed job its full destination refused
+    in the held-job block trailing its local state, one counter per target code
+    (``bas_marker_codes``): class r held for station jst, where it enters as class
+    s. toMarginal counts it at the holding station; SolverCTMC attributes it to the
+    destination (BUG-110), and this is the sample-path twin, the time average over
+    the visited states (``pi`` against ``uniq_states``). At an INF station the held
+    job also stops counting as busy (UN = QN there). RespT is re-read from the
+    shifted QLen, as the MATLAB and JAR analyzers compute it after the shift. Port
+    of MATLAB ssa_bas_held. In place; a no-op without true BAS.
+    """
+    isbas = getattr(sn, 'isbasblocking', None)
+    if isbas is None or not np.any(np.asarray(isbas).ravel() == 1) or len(uniq_states) == 0:
+        return
+    M = sn.nstations
+    touched = set()
+    for ist in range(M):
+        if not _is_bas_station(sn, ist):
+            continue
+        ind = int(sn.stationToNode[ist])
+        codes = bas_marker_codes(sn, ind)
+        if len(codes) == 0:
+            continue
+        nc = bas_ncols(codes)
+        isf = int(sn.stationToStateful[ist])
+        # the block trails the row; the buffer may have grown on the left only
+        cnt = np.array([row[isf][len(row[isf]) - nc:] for row in uniq_states], dtype=float)
+        bmean = pi @ cnt
+        is_inf = _sched_name(sn, ist) == 'INF'
+        for k, code in enumerate(codes):
+            r, jst, s = bas_decode(sn, code)
+            QN[ist, r] -= bmean[k]
+            QN[jst, s] += bmean[k]
+            if is_inf:
+                UN[ist, r] -= bmean[k]
+            touched.add((ist, r))
+            touched.add((jst, s))
+    for (i, r) in touched:
+        RN[i, r] = QN[i, r] / TN[i, r] if TN[i, r] > 0 else 0.0
+
+
 def solver_ssa_run(sn, options, method='serial', seed=None):
     """Run the serial engine and return a populated SolverSSAReturn."""
     from .handler import SolverSSAReturn
@@ -1366,15 +1498,17 @@ def solver_ssa_run(sn, options, method='serial', seed=None):
     _orig.update({f: _copy.deepcopy(getattr(sn, f, None))
                   for f in ('phases', 'phasessz', 'phaseshift', 'state', 'ctmcmapc')})
     try:
-        (pi, SSq, arvRates, depRates, dlyRates, total_time, event_log, state_log,
-         startRates, preemptRates, tag_log, sys_dt, sys_rows,
-         uniq_states) = solver_ssa_serial(sn, options, seed=seed)
+        with _timeutil.arm(_timeutil.budget_of(options)) as _tscope:
+            (pi, SSq, arvRates, depRates, dlyRates, total_time, event_log, state_log,
+             startRates, preemptRates, tag_log, sys_dt, sys_rows,
+             uniq_states) = solver_ssa_serial(sn, options, seed=seed)
         _compute_cache_hitprob(sn, pi, depRates, dlyRates)
         # Pre-preamble USER capacities so the BUG-12 canDropClass guard sees
         # real finite-capacity stations, not the cutoff-derived truncation.
         XN, UN, QN, RN, TN, CN = _analyze(sn, pi, SSq, arvRates, depRates,
                                           user_cap=_orig['cap'],
                                           user_classcap=_orig['classcap'])
+        _add_bas_held(sn, pi, uniq_states, QN, UN, RN, TN)
         _add_reply_held(sn, pi, uniq_states, QN, UN, RN, TN)
         M, R = sn.nstations, sn.nclasses
         AN = np.zeros((M, R))
@@ -1407,12 +1541,9 @@ def solver_ssa_run(sn, options, method='serial', seed=None):
     res.tranSysState = _assemble_sys_path(sn, sys_dt, sys_rows)
     res.uniqStates = uniq_states
     res.pi = pi
-    _tmo = float(getattr(options, 'timeout', float('inf')))
-    res.timedOut = math.isfinite(_tmo) and _tmo > 0 and res.runtime > _tmo
-    if res.timedOut:
-        import warnings as _warnings
-        _warnings.warn("SolverSSA stopped after the wall-clock time budget "
-                       "(timeout=%gs) was exceeded; returning the interim solution." % _tmo)
+    # set by the stop (the tripped latch), never by the elapsed time; the
+    # solver's runAnalyzer warns once
+    res.timedOut = _tscope.tripped
     return res
 
 
@@ -1433,7 +1564,6 @@ def solver_ssa_parallel(sn, options):
     are averaged. Because R and the per-replication seed/budget are fixed, the
     returned averages depend only on (seed, samples, R) and are independent of
     any worker/thread count, matching MATLAB."""
-    import copy as _copy
     nrep = int(getattr(options, 'nreplicas', 0)
                or getattr(options, 'numthreads', 0) or 8)
     nrep = max(1, nrep)
@@ -1445,38 +1575,58 @@ def solver_ssa_parallel(sn, options):
     cache_acc = {}
     cache_orig = {}
     t0 = time.time()
-    for rep in range(nrep):
-        rep_options = _copy.copy(options)
-        rep_options.samples = per_rep_samples
-        for ind, npar in _cache_params(sn):  # a stale value must not count as this replication's
-            for fld in ('actualhitprob', 'actualmissprob', 'actualdelayedhitprob'):
-                if getattr(npar, fld, None) is not None:
-                    cache_orig.setdefault((ind, fld), getattr(npar, fld))
-                    setattr(npar, fld, None)
-        r = solver_ssa_run(sn, rep_options, method='parallel', seed=base_seed + rep)
-        # each replication overwrites the Cache nodes' measured hit/miss split; keep
-        # every one so the split reported is the replication average (as MATLAB)
-        for ind, npar in _cache_params(sn):
-            for fld in ('actualhitprob', 'actualmissprob', 'actualdelayedhitprob'):
-                v = getattr(npar, fld, None)
-                if v is not None:
-                    cache_acc.setdefault((ind, fld), []).append(np.asarray(v, dtype=float).copy())
-        fields = (r.Q, r.U, r.R, r.T, r.C, r.X, r.A)
-        if accums is None:
-            accums = [np.asarray(f, dtype=float).copy() for f in fields]
-        else:
-            for i, f in enumerate(fields):
-                accums[i] += np.asarray(f, dtype=float)
+    # ONE deadline for all the replications (each solver_ssa_run arms inside
+    # this frame and so draws on what is left); once it is spent no further
+    # replication starts, the completed ones are averaged and the flags ORed.
+    nrun = 0
+    timed_out = False
+    with _timeutil.arm(_timeutil.budget_of(options)):
+        for rep in range(nrep):
+            if rep > 0 and _timeutil.exceeded():
+                timed_out = True
+                break
+            r = _parallel_replication(sn, options, per_rep_samples, base_seed + rep,
+                                      cache_orig, cache_acc)
+            nrun += 1
+            timed_out = timed_out or bool(getattr(r, 'timedOut', False))
+            fields = (r.Q, r.U, r.R, r.T, r.C, r.X, r.A)
+            if accums is None:
+                accums = [np.asarray(f, dtype=float).copy() for f in fields]
+            else:
+                for i, f in enumerate(fields):
+                    accums[i] += np.asarray(f, dtype=float)
     from .handler import SolverSSAReturn
     res = SolverSSAReturn()
-    res.Q, res.U, res.R, res.T, res.C, res.X, res.A = [a / nrep for a in accums]
+    res.Q, res.U, res.R, res.T, res.C, res.X, res.A = [a / nrun for a in accums]
     for (ind, fld), v in cache_orig.items():  # restore what no replication measured
         if (ind, fld) not in cache_acc:
             setattr(sn.nodeparam[ind], fld, v)
     for (ind, fld), vals in cache_acc.items():
-        # a replication that measured no delayed hit leaves none: divide by nrep, not len(vals)
-        setattr(sn.nodeparam[ind], fld, np.sum(vals, axis=0) / nrep)
+        # a replication that measured no delayed hit leaves none: divide by nrun, not len(vals)
+        setattr(sn.nodeparam[ind], fld, np.sum(vals, axis=0) / nrun)
     res.runtime = time.time() - t0
     res.method = 'parallel'
-    res.samples = per_rep_samples * nrep
+    res.samples = per_rep_samples * nrun
+    res.timedOut = timed_out
     return res
+
+
+def _parallel_replication(sn, options, per_rep_samples, seed, cache_orig, cache_acc):
+    """One replication of solver_ssa_parallel, recording its Cache hit/miss split."""
+    import copy as _copy
+    rep_options = _copy.copy(options)
+    rep_options.samples = per_rep_samples
+    for ind, npar in _cache_params(sn):  # a stale value must not count as this replication's
+        for fld in ('actualhitprob', 'actualmissprob', 'actualdelayedhitprob'):
+            if getattr(npar, fld, None) is not None:
+                cache_orig.setdefault((ind, fld), getattr(npar, fld))
+                setattr(npar, fld, None)
+    r = solver_ssa_run(sn, rep_options, method='parallel', seed=seed)
+    # each replication overwrites the Cache nodes' measured hit/miss split; keep
+    # every one so the split reported is the replication average (as MATLAB)
+    for ind, npar in _cache_params(sn):
+        for fld in ('actualhitprob', 'actualmissprob', 'actualdelayedhitprob'):
+            v = getattr(npar, fld, None)
+            if v is not None:
+                cache_acc.setdefault((ind, fld), []).append(np.asarray(v, dtype=float).copy())
+    return r

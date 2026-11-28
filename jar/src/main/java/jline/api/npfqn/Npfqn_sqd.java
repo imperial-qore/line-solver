@@ -105,6 +105,92 @@ public final class Npfqn_sqd {
 
         double[][] pEff = computeEffectiveRouting(sn, M, R, isDelay);
 
+        // Job-hole duality of a closed cyclic BAS tandem. Station i holds at most
+        // K_i + 1 jobs, so with C = sum_i (K_i + 1) the empty places form a closed
+        // network of C - N holes travelling the cycle BACKWARDS: dual station j
+        // serves at the rate of its predecessor and keeps its own capacity, with
+        // X(N) = X_dual(C-N) and Q_j(N) = K_j + 1 - H_j(C-N). The recursion has no
+        // mechanism that turns throughput down past the peak, so past C/2 the
+        // network is solved as its lower-population dual, as the reference does.
+        int[] pred = cyclicTandem(pEff, isDelay, cap);
+        if (pred != null) {
+            double capSum = 0.0;
+            for (int i = 0; i < M; i++) capSum += cap[i];
+            long C = Math.round(capSum) + M;
+            long nDual = C - N;
+            if (2L * N > C && nDual >= 1) {
+                double[] stDual = new double[M];
+                double[][] pDual = new double[M][M];
+                double[] v1Dual = (initialV1 == null) ? null : new double[M];
+                for (int j = 0; j < M; j++) {
+                    stDual[j] = ST[pred[j]];
+                    for (int k = 0; k < M; k++) pDual[j][k] = pEff[k][j];
+                    if (v1Dual != null) v1Dual[j] = initialV1[pred[j]];
+                }
+                Ret.pfqnMVA d = sqdRecursion(V, stDual, cap, isDelay, pDual, (int) nDual,
+                        calibrationMode, serverBlockingTime, neighborMode, v1Policy, v1Dual);
+                Matrix XN = new Matrix(M, 1);
+                Matrix QN = new Matrix(M, 1);
+                Matrix UN = new Matrix(M, 1);
+                Matrix WN = new Matrix(M, 1);
+                for (int i = 0; i < M; i++) {
+                    double x = d.X.get(i, 0);
+                    double q = cap[i] + 1.0 - d.Q.get(i, 0);
+                    XN.set(i, 0, x);
+                    QN.set(i, 0, q);
+                    UN.set(i, 0, Math.min(1.0, x * ST[i]));
+                    WN.set(i, 0, (x > 1e-15) ? q / x : 0.0);
+                }
+                return new Ret.pfqnMVA(XN, QN, UN, WN, Double.NaN);
+            }
+        }
+
+        return sqdRecursion(V, ST, cap, isDelay, pEff, N, calibrationMode, serverBlockingTime,
+                neighborMode, v1Policy, initialV1);
+    }
+
+    /**
+     * Returns pred (pred[j] = the station feeding j) when the service stations form
+     * ONE deterministic cycle through every station, all of finite capacity, and
+     * null otherwise.
+     */
+    private static int[] cyclicTandem(double[][] pEff, boolean[] isDelay, double[] cap) {
+        int M = isDelay.length;
+        if (M < 2) return null;
+        for (int i = 0; i < M; i++)
+            if (isDelay[i] || Double.isInfinite(cap[i])) return null;
+        int[] succ = new int[M];
+        for (int i = 0; i < M; i++) {
+            int hits = 0;
+            double rowSum = 0.0;
+            for (int j = 0; j < M; j++) {
+                rowSum += pEff[i][j];
+                if (pEff[i][j] > 1.0 - 1e-9) {
+                    succ[i] = j;
+                    hits++;
+                }
+            }
+            if (hits != 1 || succ[i] == i || Math.abs(rowSum - 1.0) > 1e-9) return null;
+        }
+        int[] pred = new int[M];
+        boolean[] seen = new boolean[M];
+        int i = 0;
+        for (int step = 0; step < M; step++) {
+            if (seen[i]) return null;
+            seen[i] = true;
+            pred[succ[i]] = i;
+            i = succ[i];
+        }
+        return (i == 0) ? pred : null;
+    }
+
+    /** The SQD population recursion on explicit per-station data. */
+    private static Ret.pfqnMVA sqdRecursion(double[] V, double[] ST, double[] cap,
+                                            boolean[] isDelay, double[][] pEff, int N,
+                                            int calibrationMode, boolean serverBlockingTime,
+                                            NeighborMode neighborMode, V1Policy v1Policy,
+                                            double[] initialV1) {
+        int M = V.length;
         double[] V1     = new double[M];
         double[] v1init = new double[M];
         double[] L_buf  = new double[M];

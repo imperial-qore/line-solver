@@ -277,7 +277,7 @@ switch solverName
         % suppressed until DEBUG, see runAnalyzer
         options.config.multiserver = 'default';
         options.config.remote = false;  % Enable remote execution via REST API
-        options.config.remote_url = 'http://localhost:8080';  % URL of lqns-rest server
+        options.config.remote_url = 'http://localhost:29202';  % lqns-rest at its allocated host port (line_ports), verified fallback to 8080 in line_lqns_url
         options.config.container = '';  % JMT only: explicit Docker image ('' = default imperialqore/jmt-rest, or LINE_JMT_IMAGE); LQNS/lqsim/qnsolver ignore it, need a local binary
     case 'AG'
         options.iter_max = 100;

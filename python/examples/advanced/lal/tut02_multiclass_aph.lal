@@ -1,0 +1,15 @@
+# Model before fitting the trace to APH. Path relative to repository root.
+network "M/G/1"
+node Source source
+node Queue queue FCFS
+node Sink sink
+class Class1 open
+class Class2 open
+arrival Source Class1 exp 0.5
+arrival Source Class2 exp 0.5
+service Queue Class1 erlang_mean_order 1 3
+service Queue Class2 replayer_aph python/examples/gettingstarted/example_trace.txt
+route Class1 Class1 Source Queue 1
+route Class1 Class1 Queue Sink 1
+route Class2 Class2 Source Queue 1
+route Class2 Class2 Queue Sink 1

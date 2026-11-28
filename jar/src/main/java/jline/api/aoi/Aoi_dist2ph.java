@@ -77,13 +77,16 @@ public final class Aoi_dist2ph {
             }
         }
 
-        Matrix ones = Matrix.ones(n, 1);
-        Matrix completionRates = D1.mult(ones);
-
+        // Entry vector = phase just after a completion, map_pie = pi D1 / (pi D1 e).
+        // Weighting pi by the completion rates (D1 e) would give the EXIT phase
+        // instead, which for an Erlang-2 is [0 1] and halves its mean.
         Matrix alpha = new Matrix(1, n);
         double alphaSum = 0.0;
         for (int j = 0; j < n; j++) {
-            double v = pi.get(0, j) * completionRates.get(j, 0);
+            double v = 0.0;
+            for (int i = 0; i < n; i++) {
+                v += pi.get(0, i) * D1.get(i, j);
+            }
             alpha.set(0, j, v);
             alphaSum += v;
         }

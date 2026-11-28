@@ -366,6 +366,12 @@ public class JobClass extends NetworkElement implements Serializable {
             throw new IllegalArgumentException(
                 "Modulated processes (BMAP, MAP, MMPP2) are not supported for patience distributions.");
         }
+        if (distribution instanceof jline.lang.processes.Defective) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Reneging"),
+                "Defective patience is not supported: the law never fires with probability pInf, and no solver "
+                + "models an infinite patience. Give the patient fraction its own class without patience, or set the "
+                + "inner law as the patience.");
+        }
 
         this.patience = distribution;
         this.impatienceType = impatienceType;

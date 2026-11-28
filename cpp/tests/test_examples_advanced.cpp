@@ -9,7 +9,7 @@
  */
 #include "example_suite.h"
 
-/** 83 registrations across 16 source files as of 2026-09-12. See the basic twin. */
+/** 83 registrations across 16 source files as of 2026-09-12, plus the 4 LAL examples (advanced/lal.cpp) on 2026-11-14. See the basic twin. */
 TEST_CASE("examples/advanced: every shipped example runs and produces finite numbers") {
-    line_tests::run_examples_under("advanced/", 83);
+    line_tests::run_examples_under("advanced/", 87);
 }

@@ -40,6 +40,16 @@
  * here -- the callback owns its options -- so `SensOptions::simulation` only
  * widens the default step to 1e-2, and a caller wiring a stochastic engine in
  * is responsible for handing it a fixed seed.
+ *
+ * TUNED STEP. A simulator differenced centrally with no step given, whose
+ * caller also supplies `SensOptions::replicate`, does not use a fixed step: the
+ * step is estimated per row by the EM-CFD scheme of Li and Lam (2020), see
+ * sim_fd_emcfd.h, over FD_EMCFD_PAIRS replications. Before every solve of
+ * pair k the hook is called as replicate(k, FD_EMCFD_PAIRS), and the caller
+ * must then run the engine with seed (its seed + k - 1) and samples/npairs
+ * samples (the cost of the fixed-step central sweep); replicate(0, 0) restores
+ * its normal options. The step used for each row is reported in
+ * SensTable::step.
  */
 
 #include <cmath>
@@ -50,6 +60,7 @@
 #include <vector>
 
 #include "line/api/pfqn/pfqn_sens.h"
+#include "line/api/sim/sim_fd_emcfd.h"
 #include "line/lang/dist_scale_rate.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/num/number.h"
@@ -69,7 +80,17 @@ struct SensOptions {
     double step = -1.0;
     /** True when the callback is a simulator, which widens the default step. */
     bool simulation = false;
+    /**
+     * Replication hook of the tuned simulator central branch: (k, npairs)
+     * before a solve of pair k, (0, 0) to restore. Empty disables the branch.
+     */
+    std::function<void(std::size_t, std::size_t)> replicate;
 };
+
+/** Replications of the tuned simulator central branch. */
+constexpr std::size_t FD_EMCFD_PAIRS = 32;
+/** E-stage allocation ratio of the tuned simulator central branch. */
+constexpr double FD_EMCFD_LAMBDA = 0.25;
 
 /** One (station, class) row of the table. */
 template <class T>
@@ -83,6 +104,8 @@ template <class T>
 struct SensTable {
     std::vector<SensRow<T>> rows;
     std::string method;  ///< "exact" or "fd", the branch actually taken
+    /** Relative finite-difference step of each row; empty on the exact branch. */
+    std::vector<double> step;
     /** The analytic Jacobian, set only on the CLOSED exact branch. */
     bool has_jacobian = false;
     pfqn::SensResult<T> jacobian;
@@ -187,6 +210,7 @@ SensTable<T> solver_sensitivity_table(qn::NetworkStruct<T>& sn, const SensOption
     const std::size_t R = sn.nclasses, Mq = p.queue_stations.size(), C = sn.nchains;
 
     std::vector<std::vector<bool>> mask(Mq, std::vector<bool>(R, false));
+    std::vector<std::vector<double>> steps;  // per-row FD step, empty on the exact branch
     Matrix<T> dT(Mq, R, zero), dR(Mq, R, zero), dQ(Mq, R, zero), dU(Mq, R, zero);
     SensTable<T> out;
 
@@ -302,7 +326,58 @@ SensTable<T> solver_sensitivity_table(qn::NetworkStruct<T>& sn, const SensOption
                 mask[i][r] = std::isfinite(rd) && rd > 0.0 && visited[st - 1][r];
             }
         }
+        steps.assign(Mq, std::vector<double>(R, h));
 
+        // A simulator differenced centrally with no step given takes the tuned
+        // step, provided the caller can replicate its engine.
+        const bool tuned = central && !(opt.step > 0.0) && opt.simulation &&
+                           static_cast<bool>(opt.replicate);
+        if (tuned) {
+            sim::SimFdEmcfdOptions eo;
+            eo.lambda = FD_EMCFD_LAMBDA;
+            eo.pilot_scale = 0.1;
+            eo.min_step = 1e-4;
+            eo.max_step = 0.5;
+            for (std::size_t i = 0; i < Mq; ++i) {
+                const std::size_t st = p.queue_stations[i];
+                for (std::size_t r = 0; r < R; ++r) {
+                    if (!mask[i][r]) continue;
+                    const T rate = sn.rates(st - 1, r);
+                    const Distrib<T> saved = sn.service[st - 1][r];
+                    // The variable is the relative perturbation x, mu -> mu(1+x),
+                    // so d(.)/dmu = f'(0)/mu.
+                    auto fhat = [&](double x, std::size_t k) {
+                        sn.set_service(st, r + 1, lang::dist_scale_rate(
+                            saved, T(one + num_traits<T>::from_double(x))));
+                        sn.refresh_rates();
+                        opt.replicate(k, FD_EMCFD_PAIRS);
+                        const mva::MvaSolution<T> s = solve();
+                        return std::vector<double>{
+                            num_traits<T>::to_double(s.Tp(st - 1, r)),
+                            num_traits<T>::to_double(s.R(st - 1, r)),
+                            num_traits<T>::to_double(s.Q(st - 1, r)),
+                            num_traits<T>::to_double(s.U(st - 1, r))};
+                    };
+                    sim::SimFdEmcfdResult res;
+                    try {
+                        res = sim::sim_fd_emcfd(fhat, 0.0, FD_EMCFD_PAIRS, eo);
+                    } catch (...) {
+                        opt.replicate(0, 0);
+                        sn.set_service(st, r + 1, saved);
+                        sn.refresh_rates();
+                        throw;
+                    }
+                    opt.replicate(0, 0);
+                    sn.set_service(st, r + 1, saved);
+                    sn.refresh_rates();
+                    dT(i, r) = T(num_traits<T>::from_double(res.grad[0]) / rate);
+                    dR(i, r) = T(num_traits<T>::from_double(res.grad[1]) / rate);
+                    dQ(i, r) = T(num_traits<T>::from_double(res.grad[2]) / rate);
+                    dU(i, r) = T(num_traits<T>::from_double(res.grad[3]) / rate);
+                    steps[i][r] = res.delta;
+                }
+            }
+        } else {
         const mva::MvaSolution<T> base = solve();
         for (std::size_t i = 0; i < Mq; ++i) {
             const std::size_t st = p.queue_stations[i];
@@ -335,6 +410,7 @@ SensTable<T> solver_sensitivity_table(qn::NetworkStruct<T>& sn, const SensOption
                 sn.refresh_rates();
             }
         }
+        }  // fixed step
     }
 
     for (std::size_t i = 0; i < Mq; ++i) {
@@ -350,6 +426,7 @@ SensTable<T> solver_sensitivity_table(qn::NetworkStruct<T>& sn, const SensOption
             row.dQLen = dQ(i, r);
             row.dUtil = dU(i, r);
             out.rows.push_back(row);
+            if (!steps.empty()) out.step.push_back(steps[i][r]);
         }
     }
     return out;

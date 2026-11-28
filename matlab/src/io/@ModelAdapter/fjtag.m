@@ -1,5 +1,5 @@
-function [fjmodel, fjsn, fjclassmap, fjforkmap, fjjoinmap, fjbranchmap, fjtagmap] = fjtag(model)
-% [FJMODEL, FJSN, FJCLASSMAP, FJFORKMAP, FJJOINMAP, FJBRANCHMAP, FJTAGMAP] = FJTAG(MODEL)
+function [fjmodel, fjsn, fjclassmap, fjforkmap, fjjoinmap, fjbranchmap, fjtagmap] = fjtag(model, tagPool)
+% [FJMODEL, FJSN, FJCLASSMAP, FJFORKMAP, FJJOINMAP, FJBRANCHMAP, FJTAGMAP] = FJTAG(MODEL, TAGPOOL)
 %
 % Build a tag-augmented copy of a closed fork-join model for exact native
 % analysis by SolverCTMC/SolverSSA. For each (fork f, class r) pair with
@@ -21,12 +21,29 @@ function [fjmodel, fjsn, fjclassmap, fjforkmap, fjjoinmap, fjbranchmap, fjtagmap
 % fjjoinmap(a)  - join node of auxiliary class a (0 for originals)
 % fjbranchmap(a)- branch index of auxiliary class a (0 for originals)
 % fjtagmap(a)   - tag (origin-job slot) of auxiliary class a (0 for originals)
+%
+% TAGPOOL (optional, SolverCTMC passes its cutoff): an OPEN chain through a
+% Fork has no population to size its tag pool by, so T = TAGPOOL fork-join
+% jobs may be in progress at once and a parent finding every tag in use waits
+% at the Fork, which refuses a new open parent once it holds T
+% (State.afterEventFork). Its auxiliary classes reference the first branch
+% station, its original class gets no room at the branch stations, and a
+% branch station of infinite capacity takes the sum of its finite class caps.
+% A QUORUM join (JoinStrategy.PARTIAL with k < siblings, sn_join_quorum)
+% fires on the first k siblings of a tag, whichever branches they come from;
+% its stragglers outlive the parent, so its tag pool is max(N, TAGPOOL)
+% (refused without one), and the join row gets a prefix of debt counters, one
+% per tag, counting the stragglers of a fired tag still on the branches
+% (State.afterEventJoin). Without TAGPOOL both are refused.
 
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
+if nargin < 2
+    tagPool = [];
+end
 sn = model.getStruct;
-sn_fj_validate(sn);
+sn_fj_validate(sn, tagPool);
 
 K = sn.nclasses;
 I = sn.nnodes;
@@ -142,17 +159,53 @@ for f=forkIndexes
         % the fork-join section can concentrate the whole chain population
         % in class r, e.g. a class switch on the edge into the fork)
         c = find(sn.chains(:,r), 1);
-        T = round(sum(sn.njobs(sn.chains(c,:))));
-        if ~isfinite(T)
-            line_error('LINE:unsupported:Fork', mfilename,'Chains with infinite population routed through a Fork are not supported by the native CTMC/SSA fork-join implementation.');
+        Nchain = sum(sn.njobs(sn.chains(c,:)));
+        % siblings required at the join, for the quorum test below
+        if isempty(wlink)
+            nsib = B*w;
+        else
+            nsib = sum(arrayfun(@(bb) wlink(bb, r), branchheads));
         end
+        openChain = ~isfinite(Nchain);
+        quorumJoin = sn_join_quorum(sn, j, r, nsib) < nsib;
+        if ~openChain && ~quorumJoin
+            T = round(Nchain);
+        elseif ~openChain
+            % a quorum join releases the parent before its stragglers finish,
+            % so the parent may fork again while they are still queued: the
+            % sibling groups in progress are bounded by the caller's truncation
+            if isempty(tagPool)
+                line_error('LINE:unsupported:JoinPartial', mfilename, ['A quorum (PARTIAL) join lets the stragglers ' ...
+                    'of a fork outlive their parent, so the native CTMC needs a cutoff to bound the sibling groups in progress.']);
+            end
+            T = max(round(Nchain), round(tagPool));
+        else
+            if isempty(tagPool)
+                line_error('LINE:unsupported:Fork', mfilename,'Chains with infinite population routed through a Fork are not supported by the native CTMC/SSA fork-join implementation.');
+            end
+            T = round(tagPool);
+        end
+        % The auxiliary classes share the chain of class r, and MATLAB requires one
+        % reference station per chain (refreshRoutingMatrix), so they keep r's
+        % reference station even for an open chain, whose is the Source (the
+        % Python port references the first branch station instead).
+        auxRef = sn.refstat(r);
         auxmatrix = zeros(B,T);
         for t=1:T
             for b=1:B
                 auxname = sprintf('%s_f%d_b%d_t%d', sn.classnames{r}, f, b, t);
-                auxclass = ClosedClass(fjmodel, auxname, 0, fjmodel.stations{sn.refstat(r)}, sn.classprio(r));
+                auxclass = ClosedClass(fjmodel, auxname, 0, fjmodel.stations{auxRef}, sn.classprio(r));
                 a = auxclass.index;
                 auxmatrix(b,t) = a;
+                if openChain
+                    % the model has a Source: it does not emit the closed
+                    % auxiliary classes, which must still have an entry there
+                    for nd = 1:numel(fjmodel.nodes)
+                        if isa(fjmodel.nodes{nd}, 'Source')
+                            fjmodel.nodes{nd}.setArrival(auxclass, Disabled.getInstance());
+                        end
+                    end
+                end
                 fjclassmap(a) = r;
                 fjforkmap(a) = f;
                 fjjoinmap(a) = j;
@@ -163,6 +216,20 @@ for f=forkIndexes
                     if sn.isstation(cn) && sn.nodetype(cn) ~= NodeType.Join
                         svc = model.nodes{cn}.getService(model.classes{r});
                         fjmodel.nodes{cn}.setService(auxclass, svc.copy());
+                        % ... and the per-class server behaviour a sibling is
+                        % served under: setup/delay-off laws (one per served
+                        % class) and the servers a job seizes
+                        if isa(model.nodes{cn}, 'Queue')
+                            su = model.nodes{cn}.getSetupTime(model.classes{r});
+                            if ~isempty(su)
+                                fjmodel.nodes{cn}.setDelayOff(auxclass, su.copy(), ...
+                                    model.nodes{cn}.getDelayOffTime(model.classes{r}).copy());
+                            end
+                            np = model.nodes{cn}.getServerParallelism(model.classes{r});
+                            if np > 1
+                                fjmodel.nodes{cn}.setServerParallelism(auxclass, np);
+                            end
+                        end
                     end
                 end
                 % register the auxiliary class at the join input section
@@ -316,22 +383,59 @@ for row=1:size(forkinfo,1)
             reqb(bb) = wlink(branchheads(bb), r);
         end
     end
-    if isfield(sn.nodeparam{j},'joinStrategy') && length(sn.nodeparam{j}.joinStrategy) >= r && ...
-            ~isempty(sn.nodeparam{j}.joinStrategy{r}) && sn.nodeparam{j}.joinStrategy{r} == JoinStrategy.PARTIAL && ...
-            isfield(sn.nodeparam{j},'fanIn') && length(sn.nodeparam{j}.fanIn) >= r && ~isempty(sn.nodeparam{j}.fanIn{r})
-        fq = sn.nodeparam{j}.fanIn{r};
-        if isscalar(fq)
-            fq = fq*ones(B,1);
-        end
-        % both as COLUMNS: a Bx1 against a 1xB broadcasts to BxB in MATLAB,
-        % which is not a per-branch requirement but a matrix nothing can read
-        fq = fq(:);
-        reqb = min(reqb(:), fq(1:B));
-    end
     fjsn.nodeparam{j}.fj.required{r} = reqb;
+    % QUORUM (JoinStrategy.PARTIAL): the join fires on the first k of the
+    % siblings of a tag, whichever branches they come from, and the
+    % stragglers are discarded when they reach it (SolverLDES). A debt
+    % counter per tag, prepended to the join row, says how many stragglers of
+    % a fired tag are still on the branches (State.afterEventJoin).
+    if ~isfield(fjsn.nodeparam{j}.fj,'quorum')
+        fjsn.nodeparam{j}.fj.quorum = cell(1,Kaug);
+        fjsn.nodeparam{j}.fj.debtoff = cell(1,Kaug);
+        fjsn.nodeparam{j}.fj.debtwidth = 0;
+    end
+    kq = sn_join_quorum(sn, j, r, sum(reqb));
+    if kq < sum(reqb)
+        fjsn.nodeparam{j}.fj.quorum{r} = kq;
+        fjsn.nodeparam{j}.fj.debtoff{r} = fjsn.nodeparam{j}.fj.debtwidth;
+        fjsn.nodeparam{j}.fj.debtwidth = fjsn.nodeparam{j}.fj.debtwidth + T;
+    end
+    % An OPEN class never visits its branches (its siblings do), so it gets no
+    % room there; a branch station of infinite capacity is then bounded by
+    % the (finite) caps of the auxiliary classes visiting it
+    if isinf(sn.njobs(r))
+        for b=1:B
+            for cn=branchsets{b}
+                if fjsn.isstation(cn) && sn.nodetype(cn) ~= NodeType.Join
+                    ist_b = fjsn.nodeToStation(cn);
+                    fjsn.classcap(ist_b, r) = 0;
+                end
+            end
+        end
+    end
 end
 
 % fork firing synchronizations: one entry per (fork, class, tag)
+for ist_c = 1:fjsn.nstations
+    if ~isfinite(fjsn.cap(ist_c)) && all(isfinite(fjsn.classcap(ist_c,:)))
+        fjsn.cap(ist_c) = sum(fjsn.classcap(ist_c,:)); % an open chain's branch station, bounded by its tags
+    end
+end
+% quorum joins: prepend the debt counters (all zero) to the join's state
+joinsDone = [];
+for row=1:size(forkinfo,1)
+    j = forkinfo{row,2};
+    if any(joinsDone == j) || ~isfield(fjsn.nodeparam{j}.fj,'debtwidth') || fjsn.nodeparam{j}.fj.debtwidth <= 0
+        continue
+    end
+    joinsDone(end+1) = j; %#ok<AGROW>
+    isf_j = fjsn.nodeToStateful(j);
+    D = fjsn.nodeparam{j}.fj.debtwidth;
+    if ~isempty(fjsn.state{isf_j}) && size(fjsn.state{isf_j},2) == fjsn.nclasses
+        fjsn.state{isf_j} = [zeros(size(fjsn.state{isf_j},1), D), fjsn.state{isf_j}];
+    end
+end
+
 fjsn.fjsync = {};
 for row=1:size(forkinfo,1)
     [f, j, r, branchheads, ~, auxmatrix, w, wlink] = forkinfo{row,:};

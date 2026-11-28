@@ -1,9 +1,9 @@
 function varargout = getAvgTableLayered(self,varargin)
 % [AVGTABLE,QT,UT,RT,WT,AT,TT] = GETAVGTABLELAYERED()
 %
-% Per-LQN-element metrics table for a Java-backed solver run on a
-% LayeredNetwork model (SolverLDES). Formatting mirrors
-% SolverLN getAvgTable; SolverLQNS overrides it.
+% Per-LQN-element metrics table for a NetworkSolver run on a LayeredNetwork
+% model (SolverLDES), built from that solver's getAvgLayered rows. Formatting
+% mirrors SolverLN getAvgTable; SolverLQNS overrides it.
 %
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
@@ -21,9 +21,8 @@ end
 function [AvgTable,QT,UT,RT,WT,AT,TT] = getAvgTableLayered_impl(self)
 % GETAVGTABLELAYERED_IMPL Implementation of GETAVGTABLELAYERED; see the wrapper above.
 
-self.obj.getAvg(); % runs the LN LDES analyzer
-avgTable = self.obj.getLNAvgTable();
-[QN,UN,RN,WN,AN,TN] = JLINE.arrayListToResults(avgTable);
+% the solver's own per-element rows (SolverLDES reads its layered ldes-result)
+[QN,UN,RN,TN,AN,WN] = self.getAvgLayered();
 
 lqn = self.model.getStruct;
 Node = label(lqn.names);

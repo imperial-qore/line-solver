@@ -4,10 +4,7 @@ function runtime = runAnalyzer(self, options)
 if nargin<2
     options = self.getOptions;
 end
-% Wall-clock time-budget launch marker (see options.timeout / lineTimeoutExceeded)
-options.timeout_tic = tic;
-
-[pyHandled, options, pyRuntime] = self.runAnalyzerPreamble(options, 'NC');
+[pyHandled, options, pyRuntime, timeoutGuard] = self.runAnalyzerPreamble(options, 'NC'); %#ok<ASGLU> disarms options.timeout on return
 if pyHandled
     runtime = pyRuntime;
     return
@@ -29,6 +26,12 @@ end
 self.gateAsksTheRunQuestion = false;
 
 sn = self.getStruct();
+% a closed chain whose (station,class) routing has several closed sets would be
+% normalized over all of them at once; see sn_reducible_chain_refusal
+redWhy = sn_reducible_chain_refusal(sn);
+if ~isempty(redWhy)
+    line_error('LINE:unsupported:Structure', mfilename, redWhy);
+end
 if sn_has_immfeed(sn)
     line_warning(mfilename,'SolverNC does not handle immediate feedback (immfeed); the solver will treat self-loops as class-switching with re-queueing.\n');
 end
@@ -133,7 +136,7 @@ switch options.lang
         % Discrete-time (slotted) route: explicit request only, and an error
         % rather than a fallback when the model is outside the discrete-time
         % product form; see _kb/06-solver-catalog.md (NC section)
-        if isfield(options,'config') && isfield(options.config,'slotted') && ~isempty(options.config.slotted) && options.config.slotted
+        if strcmp(line_slotted_request(options), 'discrete')
             line_debug(options, 'NC: slotted model, routing to solver_nc_dt_analyzer');
             [QN,UN,RN,TN,CN,XN,lG,runtime,iter,actualmethod] = solver_nc_dt_analyzer(sn, options);
             AN = sn_get_arvr_from_tput(sn, TN, self.getAvgTputHandles());
@@ -171,10 +174,7 @@ switch options.lang
             end
             self.result.FJ = fjres.FJ; % fork-join section metrics, see getAvgFJ
             self.result.Prob.logNormConstAggr = real(lG);
-            if lineTimeoutExceeded(options)
-                self.result.Avg.timedOut = true;
-                line_warning(mfilename,'Solver exceeded the wall-clock time budget (options.timeout=%gs).\n', options.timeout);
-            end
+            self.flagTimeout(options);
             return
         end
 
@@ -440,7 +440,7 @@ switch options.lang
                         if all(sn.regionrule(1,:) == DropStrategy.DROP)
                             % Use loss network solver
                             line_debug(options, 'Open model with single FCR + Delay node (DROP), routing to nc_lossn_analyzer');
-                            [QN,UN,RN,TN,CN,XN,lG,runtime,iter,actualmethod] = solver_nc_lossn_analyzer(sn, options);
+                            [QN,UN,RN,TN,CN,XN,lG,runtime,iter,actualmethod,lossnInfo] = solver_nc_lossn_analyzer(sn, options);
                             AN = sn_get_arvr_from_tput(sn, TN, self.getAvgTputHandles());
                             if strcmp(origmethod,'default') && exist('actualmethod','var') && ~strcmp(actualmethod,'default')
                                 self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,['default/' actualmethod],iter);
@@ -448,6 +448,7 @@ switch options.lang
                                 self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,actualmethod,iter);
                             end
                             self.result.Prob.logNormConstAggr = real(lG);
+                            self.result.LossN = lossnInfo;   % read by getAvgLinkTable
                             return
                         else
                             % WAITQ (blocking) not supported - error and stop
@@ -510,8 +511,5 @@ else
 end
 
 self.result.Prob.logNormConstAggr = real(lG);
-if lineTimeoutExceeded(options)
-    self.result.Avg.timedOut = true;
-    line_warning(mfilename,'Solver exceeded the wall-clock time budget (options.timeout=%gs).\n', options.timeout);
-end
+self.flagTimeout(options);
 end

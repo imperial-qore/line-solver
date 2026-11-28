@@ -9,6 +9,7 @@ function block = pollingProject(pinfo, trips)
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
-keep = logical([pinfo.wpos, pinfo.wswk, pinfo.wctr]);
-block = trips(:, keep);
+% TRIPS holds full controller vectors [pos, swk, ctr, src, tht, trt_1..trt_R]
+% (see State.pollingInfo).
+block = trips(:, pinfo.keep);
 end

@@ -70,6 +70,10 @@ class SolverCTMCOptions:
     init_sol: Optional[np.ndarray] = None  # Chain-mode initial distribution (transient analysis, sample paths)
     timespan: Optional[List[float]] = None  # Time interval [t_start, t_end] for transient analysis
     timestep: Optional[float] = None  # Time step for transient analysis (None = auto, matches MATLAB [])
+    # MATLAB options.stiff (default true). False selects the reference's ode23
+    # transient (ctmc_transient with useStiff false) on the integrator's own
+    # steps; true keeps the matrix exponential on the uniform grid.
+    stiff: bool = True
     timeout: float = float('inf')  # Wall-clock time budget in seconds (inf = no budget)
     # The two guards that bound a state-space explosion. They are declared HERE,
     # and not only on the handler options, because the refusal raised when the
@@ -185,6 +189,9 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
     """
 
     def __init__(self, model, method_or_options=None, **kwargs):
+        from ...lal.builder import Composition
+        self._lal_composition = isinstance(model, Composition)
+        self._lal_signature = None
         self.model = model
         self._result = None
         self._sn = None
@@ -261,6 +268,9 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         if self._chain_process is not None:
             return
 
+        if self._lal_composition:
+            return
+
         # Extract network structure
         self._extract_network_params()
 
@@ -286,6 +296,11 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
 
     def _assert_not_chain_model(self, caller: str) -> None:
         """Guard for the entry points that need stations and classes."""
+        if self._lal_composition:
+            raise LineUnsupportedError(
+                f'{caller} requires queueing-network station and class metrics; '
+                'a general LAL composition provides state and action tables instead.',
+                error_id='LINE:unsupported:Metric')
         if self.isChainSolver():
             kind = 'MarkovChain' if self.isDiscreteChain() else 'MarkovProcess'
             raise LineUnsupportedError(
@@ -398,6 +413,10 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
 
     def reset(self):
         """Clear cached results so the solver re-runs on next query."""
+        if self._lal_composition:
+            self._result = None
+            self._lal_signature = None
+            return
         self._clearResultStores()
         self._sn = None
         self._extract_network_params()
@@ -490,8 +509,18 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
 
     supports_transient_analysis = supportsTransientAnalysis
 
+    def _lal_cache_key(self, snapshot, truncated):
+        return (repr(snapshot), truncated, str(self.options.method).lower(),
+                self.options.ctmc_max_states, self.options.lang,
+                repr(self.options.timespan), repr(self.options.init_sol), repr(self.options.config))
+
     def _ensureAvgResults(self):
         """Chain mode has no averages to gate, only the stationary vector."""
+        if self._lal_composition:
+            signature = self._lal_cache_key(self.model._model(), bool(getattr(self.model, 'source_truncated', False)))
+            if self._result is None or self._lal_signature != signature:
+                self.runAnalyzer()
+            return
         if self.isChainSolver():
             if self._result is None:
                 self._chain_run_analyzer()
@@ -612,7 +641,15 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                 "options.config['fes_stations'] names every station: there is no "
                 "complement left to solve.")
 
-        res = ModelAdapter.aggregate_fes(self.model, [stations[i] for i in subset_idx])
+        # options.config['fes_solver'] solves the collapsed subsystem as built
+        # (non-product-form) rather than by MVA, as MATLAB ctmcFesAggregation.
+        fesopts = {}
+        fes_solver = (self.options.config or {}).get('fes_solver')
+        if fes_solver:
+            fesopts['solver'] = fes_solver
+            fesopts['solverOptions'] = {'verbose': False, 'seed': self.options.seed}
+        res = ModelAdapter.aggregate_fes(self.model, [stations[i] for i in subset_idx],
+                                         fesopts if fesopts else None)
         fes_model = res['fes_model']
         info = res['deagg_info']
 
@@ -637,7 +674,11 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             nvec = SSq[srow, cols]
             Pn[ljd_linearize(nvec, cutoffs) - 1] += pi[srow]
 
-        Qtab, Utab = fes_compute_metrics(info['isolated_model'], cutoffs, K)
+        if info.get('isolated_qtable'):
+            # the per-state metrics of the non-product-form solve that gave the rates
+            Qtab, Utab = info['isolated_qtable'], info['isolated_utable']
+        else:
+            Qtab, Utab = fes_compute_metrics(info['isolated_model'], cutoffs, K)
 
         QN = _np.zeros((M, K))
         UN = _np.zeros((M, K))
@@ -701,6 +742,59 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
 
     def runAnalyzer(self) -> 'SolverCTMC':
         """Run the CTMC analysis."""
+        if self._lal_composition:
+            from types import SimpleNamespace
+            from ...lal.ctmc import solve_composition
+            method = str(self.options.method).lower()
+            ok, reason = self.supportsModelMethod(method)
+            if not ok:
+                raise LineUnsupportedError(reason, error_id='LINE:unsupported:Method')
+            if getattr(self.options, 'lang', 'python') != 'python':
+                raise LineUnsupportedError('LAL compositions require lang="python" for SolverCTMC.',
+                                           error_id='LINE:unsupported:Language')
+            if self.options.timespan is not None or self.options.init_sol is not None or self.options.config:
+                raise LineUnsupportedError('LAL SolverCTMC does not support timespan, init_sol or config options; '
+                                           'use the composition initial distribution and getTranProbSys(t).',
+                                           error_id='LINE:unsupported:Option')
+            snapshot = self.model._model()
+            truncated = bool(getattr(self.model, 'source_truncated', False))
+            fallback_reason = None
+            if method != 'mdd':
+                try:
+                    solved = solve_composition(self.model, max_states=self.options.ctmc_max_states, snapshot=snapshot)
+                except LineUnsupportedError as exc:
+                    if method != 'default' or exc.identifier != 'LINE:unsupported:StateSpace':
+                        raise
+                    ok, _ = self.supportsModelMethod('mdd')
+                    if not ok:
+                        raise
+                    fallback_reason = str(exc)
+                    method = 'mdd'
+            if method == 'mdd':
+                from ...lal.mdd import solve_mdd
+                state_table, info = solve_mdd(snapshot, max_states=min(self.options.ctmc_max_states, 100000))
+                exact = bool(info['noAggregation']) and not truncated
+                state_table.attrs.update(method='mdd', exact=exact, truncated=truncated,
+                                         approximation=None if exact else 'MDD level aggregation',
+                                         fallback_reason=fallback_reason)
+                self._result = SimpleNamespace(pi=None, infgen=None, space=None, eventFilt=None,
+                                               state_table=state_table, action_table=None,
+                                               method='mdd', exact=exact, truncated=truncated, mdd=info)
+                self._lal_signature = self._lal_cache_key(snapshot, truncated)
+                return self
+            compiled = solved.compiled
+            for table in (solved.state_table, solved.action_table):
+                table.attrs.update(method='ctmc', exact=not truncated, truncated=truncated)
+            self._result = SimpleNamespace(
+                pi=solved.probabilities, infgen=compiled.generator,
+                space=np.asarray(compiled.states, dtype=object),
+                eventFilt=list(compiled.events.values()), event_labels=tuple(compiled.events),
+                initial_distribution=compiled.initial_distribution.copy(),
+                state_table=solved.state_table, action_table=solved.action_table,
+                rewards=dict(solved.rewards or {}),
+                method='ctmc', exact=not truncated, truncated=truncated)
+            self._lal_signature = self._lal_cache_key(snapshot, truncated)
+            return self
         # Chain mode: the generator is user-supplied, so there is no state space
         # to generate and no performance metric to derive.
         if self.isChainSolver():
@@ -786,7 +880,12 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                     if ts.size and np.isfinite(ts[0]):
                         raise LineUnsupportedError(
                             "Transient analysis of fork-join models is not supported by SolverCTMC.", error_id='LINE:unsupported:Fork')
-                sn = self._fjtag_expand(sn)
+                # An open chain through a Fork is truncated at the cutoff: that
+                # many fork-join jobs in progress at once (ModelAdapter.fjtag).
+                _cut = np.asarray(getattr(self.options, 'cutoff', None) if
+                                  getattr(self.options, 'cutoff', None) is not None else np.inf, dtype=float)
+                _cut = _cut[np.isfinite(_cut)]
+                sn = self._fjtag_expand(sn, int(np.max(_cut)) if _cut.size else None)
                 self._sn = sn
 
         # deadline/elapsed-time scheduling (EDD/EDF/SETF/FSP) needs per-job clocks memoryless CTMC can't represent; rejected, not solved on phase-only space.
@@ -896,6 +995,8 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             timeout=self.options.timeout,
             ctmc_max_states=self.options.ctmc_max_states,
             memory_safety_fraction=self.options.memory_safety_fraction,
+            # set only by the LAL Network embedding (line_solver/lal/embed.py)
+            collect=getattr(self, '_lal_collect', None),
         )
 
         # Log open/mixed cutoff if applicable
@@ -1754,6 +1855,9 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         Returns:
             pandas.DataFrame with columns: Node, JobClass, QLen, Util, RespT, ResidT, ArvR, Tput
         """
+        if self._lal_composition:
+            self._ensureAvgResults()
+            return self._result.state_table.copy()
         tran = self._tran_avg_table()  # a finite timespan reports the averages at its end, as MATLAB
         if tran is not None:
             return tran
@@ -2043,6 +2147,13 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                 For FCFS queues with multiple servers, localStateSpace includes
                 buffer and phase columns (matching MATLAB's nodeStateSpace format).
         """
+        if self._lal_composition:
+            self._ensureAvgResults()
+            if self._result.method == 'mdd':
+                raise LineUnsupportedError('MDD aggregation does not return the joint state space.',
+                                           error_id='LINE:unsupported:Metric')
+            space = self._result.space.copy()
+            return space, [space[:, i:i+1].copy() for i in range(space.shape[1])]
         if self._result is None:
             self._ensureAvgResults()
         space = self._result.space.copy() if self._result.space is not None else np.array([])
@@ -2085,15 +2196,24 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         return space, localStateSpace
 
     def getSteadyState(self) -> np.ndarray:
-        """Get the steady-state probability distribution."""
+        """Get the steady-state probability distribution of a Network.
+
+        A LAL composition reads its joint law from getProbSys, as in MATLAB."""
+        if self._lal_composition:
+            raise LineUnsupportedError('getSteadyState requires a LINE Network model; '
+                                       'use getStateSpace and getProbSys for a LAL composition.',
+                                       error_id='LINE:unsupported:Metric')
         if self._result is None:
             self._ensureAvgResults()
         return self._result.pi.copy() if self._result.pi is not None else np.array([])
 
     def getInfGen(self) -> np.ndarray:
         """Get the infinitesimal generator matrix."""
-        if self._result is None:
+        if self._lal_composition or self._result is None:
             self._ensureAvgResults()
+        if self._lal_composition and self._result.method == 'mdd':
+            raise LineUnsupportedError('MDD aggregation does not construct a joint generator.',
+                                       error_id='LINE:unsupported:Metric')
         if self._result.infgen is None:
             return np.array([])
         return np.array(_dense(self._result.infgen))
@@ -2606,6 +2726,13 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         Returns:
             float: Joint probability of the detailed system state.
         """
+        if self._lal_composition:
+            # the joint stationary law over getStateSpace, as MATLAB returns it
+            self._ensureAvgResults()
+            if self._result.method == 'mdd':
+                raise LineUnsupportedError('MDD aggregation does not return a joint stationary distribution.',
+                                           error_id='LINE:unsupported:Metric')
+            return self._result.pi.copy() if self._result.pi is not None else np.array([])
         if self.isChainSolver():
             self._ensureAvgResults()
             return self._result.pi.copy()
@@ -2694,6 +2821,10 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         generator. Such queries are refused rather than answered with a number
         that looks like a probability. See sn.isph and _kb/04-networkstruct.md.
         """
+        if self._lal_composition:
+            raise LineUnsupportedError(f'{what} requires network-specific state mappings; '
+                                       'use getStateSpace and getProbSys for a LAL composition.',
+                                       error_id='LINE:unsupported:Metric')
         sn = self.model.getStruct()
         isph = getattr(sn, 'isph', None)
         if isph is not None and not bool(np.all(np.asarray(isph, dtype=bool))):
@@ -2843,6 +2974,57 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             eventFilt = []
 
         return infGen, eventFilt
+
+    def getActTable(self):
+        """Return labeled action throughputs for a finite LAL composition."""
+        if not self._lal_composition:
+            raise LineUnsupportedError('getActTable requires a LAL composition.',
+                                       error_id='LINE:unsupported:Model')
+        self._ensureAvgResults()
+        if self._result.method == 'mdd':
+            raise LineUnsupportedError('LAL MDD does not yet calculate action throughputs.',
+                                       error_id='LINE:unsupported:Metric')
+        return self._result.action_table.copy()
+
+    get_act_table = getActTable
+    act_table = getActTable
+    GetActTable = getActTable
+    getActT = getActTable
+    actT = getActTable
+    getActionTable = getActTable
+
+    def getAvgAct(self, *action, mode=None):
+        """Throughput of one LAL action of a composition.
+
+        Name it by label, by ``agent.action('x')``, by ``composition.action(...)``
+        or by ``(node, EventType.X[, jobclass])`` for a node of an embedded LINE
+        model; an open class or a trailing ``[*]`` sums the family.
+        """
+        from ...lal.tables import act_value
+        return act_value(self.model, self.getActTable(), *action, mode=mode)
+
+    def getActAvg(self, actions):
+        """Throughputs of several actions, each named as in ``getAvgAct``."""
+        return [self.getAvgAct(*(a if isinstance(a, tuple) else (a,))) for a in actions]
+
+    get_avg_act = getAvgAct
+    get_act_avg = getActAvg
+
+    def getAvg(self):
+        if self._lal_composition:
+            self._assert_not_chain_model('getAvg')
+        return super().getAvg()
+
+    def getEventLabels(self):
+        """Return LAL action names in the same order as getGenerator filters."""
+        if not self._lal_composition:
+            raise LineUnsupportedError('getEventLabels requires a LAL composition.',
+                                       error_id='LINE:unsupported:Model')
+        self._ensureAvgResults()
+        if self._result.method == 'mdd':
+            raise LineUnsupportedError('LAL MDD does not expose event filters.',
+                                       error_id='LINE:unsupported:Metric')
+        return self._result.event_labels
 
     def getAsymptoticVariance(self, f):
         """
@@ -3159,6 +3341,14 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             >>> solver = CTMC(model)
             >>> R, names = solver.getAvgReward()
         """
+        if self._lal_composition:
+            # rewards declared with Composition.setReward, evaluated on the
+            # stationary law of the composition
+            self._ensureAvgResults()
+            if self._result.method == 'mdd':
+                raise LineUnsupportedError('LAL MDD does not evaluate rewards.', error_id='LINE:unsupported:Metric')
+            names = list(self._result.rewards)
+            return np.array([self._result.rewards[n] for n in names]), names
         if getattr(self.options, 'lang', 'python') == 'java':
             # reward callables can't cross the JSON round-trip to jline.jar; evaluated on a native CTMC steady-state solve instead (same distribution as JAR's).
             saved_lang = self.options.lang
@@ -3430,6 +3620,23 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         Returns:
             Transient system probability vector at time t
         """
+        if self._lal_composition:
+            if not np.isfinite(t) or t < 0:
+                raise LineInputError('t must be finite and nonnegative.', error_id='LINE:input:Argument')
+            self._ensureAvgResults()
+            if self._result.method == 'mdd':
+                raise LineUnsupportedError('LAL MDD does not provide transient probabilities.',
+                                           error_id='LINE:unsupported:Metric')
+            if any(a.discrete for a in self.model._model().agents.values()):
+                # a MarkovChain part: infgen is P - I, and t counts steps
+                if abs(t - round(t)) > 1e-12:
+                    raise LineInputError('a discrete-time composition advances one step per unit of time, so '
+                                         'getTranProbSys requires a nonnegative integer number of steps.',
+                                         error_id='LINE:input:Argument')
+                P = self._result.infgen + np.eye(self._result.infgen.shape[0])
+                return self._result.initial_distribution @ np.linalg.matrix_power(P, int(round(t)))
+            from scipy.linalg import expm
+            return self._result.initial_distribution @ expm(self._result.infgen * t)
         if self.isChainSolver():
             self._ensureAvgResults()
             pi0 = self._chain_init_distribution()
@@ -4480,8 +4687,109 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             return Rt[idx], tgrid, names[idx]
         return Rt, tgrid, names
 
+    def get_acc_reward(self, name: Optional[str] = None):
+        """Expected accumulated reward E[int_{t0}^{t} r(X(s)) ds] over time.
+
+        The accumulated counterpart of get_tran_reward. With timespan [t0, t1],
+        X starts at t0 from the model's initial state and the accumulated
+        reward at t is L(t-t0) @ r, with L(h) the integral of pi0*exp(Q*s) over
+        [0, h], computed by uniformisation with horizon splitting
+        (api.mc.ctmc_accumulated; Haverkort 1998, sec. 15.2.4). The time
+        average accumulated/(t-t0) is returned alongside it; for the indicator
+        of the up states it is the interval availability, and at t = t0 it is
+        its limit E[r(X(t0))]. Mirrors MATLAB getAccReward.
+
+        Time points: t0 + k*timestep while not above t1 when timestep > 0,
+        otherwise 51 equally spaced points; t1 is always the last point.
+
+        lang='java' and lang='cpp' are answered by this native implementation:
+        reward callables cannot cross the JSON round-trip and neither backend
+        exposes an accumulated-reward entry point.
+
+        Args:
+            name: optional reward name; if given, only that reward is returned.
+
+        Returns:
+            Tuple (Rt, t, names) where Rt is a list of dicts with keys 't',
+            'metric' (accumulated reward), 'avg' (time average) and 'name', or
+            a single dict when name is specified.
+        """
+        timespan = getattr(self.options, 'timespan', None)
+        if timespan is None or not (np.isfinite(timespan[0]) and np.isfinite(timespan[1])):
+            raise ValueError('get_acc_reward requires a finite timespan, '
+                             'e.g. CTMC(model, timespan=[0, T]).')
+        if hasattr(self.model, 'get_rewards'):
+            rewards_dict = self.model.get_rewards()
+        elif hasattr(self.model, '_rewards'):
+            rewards_dict = self.model._rewards
+        else:
+            rewards_dict = {}
+        if not rewards_dict:
+            raise ValueError('No rewards defined. Use model.setReward(name, fn) '
+                             'before calling get_acc_reward.')
+        if name is not None and name not in rewards_dict:
+            raise ValueError('Reward "%s" not found. Available rewards: %s'
+                             % (name, ', '.join(rewards_dict.keys())))
+        lang = getattr(self.options, 'lang', 'python')
+        if lang in ('java', 'cpp'):
+            saved_lang = self.options.lang
+            saved_result = self._result
+            try:
+                self.options.lang = 'python'
+                self._result = None
+                self.runAnalyzer()
+                return self._compute_acc_reward_named(name, rewards_dict)
+            finally:
+                self.options.lang = saved_lang
+                self._result = saved_result
+        if self._result is None:
+            self._ensureAvgResults()
+        return self._compute_acc_reward_named(name, rewards_dict)
+
+    def _compute_acc_reward_named(self, name, rewards_dict):
+        """Accumulated and time-averaged named rewards on the native CTMC."""
+        from ...api.mc.ctmc import ctmc_accumulated
+
+        space = self._result.space_aggr if hasattr(self._result, 'space_aggr') \
+            and self._result.space_aggr is not None else self._result.space
+        Q = self._result.infgen
+        if space is None or len(space) == 0 or Q is None:
+            raise ValueError('No CTMC state space available for accumulated reward analysis.')
+        nstates = Q.shape[0]
+        names, Rmat = self.reward_matrix_over(space, rewards_dict, nstates)
+        pi0 = self._network_init_distribution()
+
+        t0, t1 = float(self.options.timespan[0]), float(self.options.timespan[1])
+        timestep = getattr(self.options, 'timestep', None)
+        if timestep and timestep > 0:
+            K = int(np.floor((t1 - t0) / timestep + 1e-9))
+            tgrid = t0 + timestep * np.arange(K + 1)
+            tgrid = tgrid[tgrid <= t1]
+            if tgrid.size == 0 or tgrid[-1] < t1:
+                tgrid = np.append(tgrid, t1)
+        else:
+            tgrid = np.linspace(t0, t1, 51)
+        h = tgrid - t0
+        L, _, _ = ctmc_accumulated(pi0, Q, h)
+
+        Rt = []
+        for ri in range(len(names)):
+            acc = L @ Rmat[ri]
+            avg = np.empty_like(acc)
+            pos = h > 0
+            avg[pos] = acc[pos] / h[pos]
+            avg[~pos] = float(pi0 @ Rmat[ri])
+            Rt.append({'t': tgrid, 'metric': acc, 'avg': avg, 'name': names[ri]})
+        if name is not None:
+            idx = names.index(name)
+            return Rt[idx], tgrid, names[idx]
+        return Rt, tgrid, names
+
+    getAccReward = get_acc_reward
+
     # Aliases for new methods
     GetGenerator = getGenerator
+    GetAccReward = get_acc_reward
     GetStateSpaceAggr = getStateSpaceAggr
     GetProb = getProb
     GetCdfSysRespT = getCdfSysRespT
@@ -4996,6 +5304,17 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             n_times = len(time_points)
             qhat, mtraj, mscale = None, None, None
 
+        # options.stiff false is the reference's ode23 branch (ctmc_transient
+        # with useStiff false): the trajectory is reported on the integrator's
+        # own accepted steps, and only resampled when a timestep is given. The
+        # initial distribution is integrated ONCE, as the prior mixture, since
+        # an adaptive grid is a property of the initial vector and per-state
+        # grids could not be summed. Stiff (the default) keeps the matrix
+        # exponential on the uniform grid. See _kb/06-solver-catalog.md.
+        _ode23 = (qhat is None and _tran_method == 'expm'
+                  and getattr(self.options, 'stiff', True) is False)
+        pi0_mix = np.zeros(n_states) if _ode23 else None
+
         # Get per-node state spaces and priors from station objects
         # Matches MATLAB: s0 = sn.space; s0prior = sn.stateprior;
         per_node_spaces = []  # per_node_spaces[i] = (isf, state_space_array)
@@ -5078,7 +5397,10 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                         per_node_spaces, s0_id, state_space,
                         [ind for ind, _ in stateful_nodes])
 
-                if state0_idx >= 0:
+                if state0_idx >= 0 and _ode23:
+                    pi0_mix[state0_idx] += s0prior_val
+                    first_result = False
+                elif state0_idx >= 0:
                     # Build initial distribution
                     pi0 = np.zeros(n_states)
                     pi0[state0_idx] = 1.0
@@ -5141,19 +5463,40 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                         "is a steady state reported as a transient, not a transient.",
                         UserWarning)
                     pi0 = self._result.pi.flatten()
-            if qhat is None:
-                pit = ctmc_transient(infgen, pi0, time_points,
-                                     method=_tran_method, epsilon=_fau_eps,
-                                     delta=_fau_delta)
+            if _ode23:
+                pi0_mix = np.asarray(pi0, dtype=np.float64).flatten()
             else:
-                pit = self._ctmc_tv_propagate(infgen, pi0, time_points, qhat, mtraj)
-            if pit.ndim == 1:
-                pit = pit.reshape(1, -1)
+                if qhat is None:
+                    pit = ctmc_transient(infgen, pi0, time_points,
+                                         method=_tran_method, epsilon=_fau_eps,
+                                         delta=_fau_delta)
+                else:
+                    pit = self._ctmc_tv_propagate(infgen, pi0, time_points, qhat, mtraj)
+                if pit.ndim == 1:
+                    pit = pit.reshape(1, -1)
+                pit = np.maximum(pit, 0.0)
+                QNt_accum, UNt_accum, TNt_accum = self._compute_tran_metrics(
+                    pit, state_space_aggr, depRates, n_times, n_states, M, K)
+                if mscale is not None:
+                    TNt_accum = TNt_accum * mscale
+
+        if _ode23:
+            from ...api.mc.ctmc import ctmc_transient_ode23, ctmc_transient_on_grid
+            t_ode, pit = ctmc_transient_ode23(infgen, pi0_mix, t_start, t_end)
+            _ts = getattr(self.options, 'timestep', None)
+            if _ts:
+                _t_hi = float(t_ode[-1])
+                time_points = np.arange(float(t_start), _t_hi + 1e-12 * (_t_hi - float(t_start)), float(_ts))
+                if time_points[-1] < _t_hi:
+                    time_points = np.append(time_points, _t_hi)
+                pit = ctmc_transient_on_grid(infgen, t_ode, pit, time_points)
+            else:
+                time_points = t_ode
             pit = np.maximum(pit, 0.0)
+            pit[pit < GlobalConstants.Zero] = 0.0
+            n_times = len(time_points)
             QNt_accum, UNt_accum, TNt_accum = self._compute_tran_metrics(
                 pit, state_space_aggr, depRates, n_times, n_states, M, K)
-            if mscale is not None:
-                TNt_accum = TNt_accum * mscale
 
         # Convert to TranResult format
         QNt = [[None for _ in range(K)] for _ in range(M)]
@@ -5854,7 +6197,15 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             'Source', 'Sink',
             'ClassSwitch', 'Delay', 'DelayStation', 'Queue', 'Router',
             'MAP', 'APH', 'MMPP2', 'MMAP', 'MPH', 'PH', 'Coxian', 'Cox2', 'Erlang', 'Exp', 'HyperExp', 'ME',
-            'Det', 'Gamma', 'Weibull', 'Lognormal', 'Pareto', 'Uniform',
+            # BMAP ARRIVALS: a Source emission of b jobs routed independently
+            # (_batch_arrival_arcs). A BMAP SERVICE is a bulk server and is
+            # refused by name in solver_ctmc_state_supports.
+            'BMAP',
+            # server setup and delay-off at an FCFS station (state/setup_delayoff.py)
+            'SetupDelayOff',
+            # a job seizing several servers of an FCFS station (state/server_parallelism.py)
+            'ServerParallelism',
+            'Det', 'Gamma', 'Weibull', 'LogLogistic', 'MassAtOrigin', 'Lognormal', 'Pareto', 'Uniform',
             'StatelessClassSwitcher', 'InfiniteServer', 'SharedServer', 'Buffer', 'Dispatcher',
             'Cache', 'CacheClassSwitcher', 'CacheRetrieval',
             'Server', 'JobSink', 'RandomSource', 'ServiceTunnel',
@@ -5876,6 +6227,8 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             'SchedStrategy_PAS',
             'SchedStrategy_OI',
             'SchedStrategy_POLLING',
+            # round robin with a finite quantum (Haverkort 1998, Sect. 6.4), api/state/round_robin.py
+            'SchedStrategy_RR',
             'RoutingStrategy_RROBIN',
             'RoutingStrategy_WRROBIN',
             'RoutingStrategy_JSQ',
@@ -5890,7 +6243,11 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             'SignalBatchRemoval', 'SignalRemovalPolicy',
             'Place', 'Transition', 'Linkage', 'Enabling', 'Inhibiting', 'Timing', 'Firing', 'Storage',
             'Fork', 'Join', 'Forker', 'Joiner',
+            # a quorum join: the first k siblings of a tag fire it, the
+            # stragglers are discarded on arrival (ModelAdapter.fjtag debt)
+            'JoinPartial',
             'Balking', 'Reneging', 'Retrial', 'Breakdown',
+            'RetrialNonPersistent', 'OrbitalSearch',
             'LoadDependence',
             'ClassDependence',
             'JointDependence',
@@ -5903,6 +6260,9 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             'MultiServer', 'FiniteCapacity',
             # server pools (add_server_type): exact per-pool phase blocks, api.solvers.ctmc.pools
             'HeteroServers',
+            # polling table, load-dependent order and visit timers: the
+            # api.state.polling controller block of the explicit generator
+            'PollingTable', 'PollingOrder', 'PollingTimer',
         }
 
     def getMethodFeatureSet(self, method):
@@ -5936,6 +6296,7 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                       'Fork', 'Join', 'Forker', 'Joiner', 'JoinPartial', 'ForkFanoutVector',
                       'Router',
                       'Balking', 'Reneging', 'Retrial', 'Breakdown',
+                      'RetrialNonPersistent', 'OrbitalSearch',
                       'Cache', 'CacheClassSwitcher', 'CacheRetrieval',
                       'ReplacementStrategy_RR', 'ReplacementStrategy_FIFO', 'ReplacementStrategy_SFIFO',
                       'ReplacementStrategy_LRU', 'ReplacementStrategy_HLRU',
@@ -5944,12 +6305,15 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                       'LoadDependence', 'ClassDependence', 'JointDependence', 'GlobalDependence',
                       'OpenSignal', 'ClosedSignal', 'SignalType_NEGATIVE', 'SignalType_REPLY',
                       'SignalType_CATASTROPHE', 'SignalBatchRemoval', 'SignalRemovalPolicy',
-                      'SchedStrategy_POLLING', 'SchedStrategy_PAS', 'SchedStrategy_OI',
+                      'SchedStrategy_POLLING', 'SchedStrategy_PAS', 'SchedStrategy_OI', 'SchedStrategy_RR',
                       # the pools live in the explicit generator's state handlers
                       'HeteroServers',
                       # the level decomposition reads rates, servers and phases
                       # and no sn.cap/classcap, so a buffer would be dropped
-                      'FiniteCapacity'}
+                      'FiniteCapacity',
+                      # the explicit generator's station blocks: the descriptor
+                      # would serve the plain station and drop them silently
+                      'SetupDelayOff', 'ServerParallelism'}
         return feats
 
     def supportsModelMethod(self, method):
@@ -5972,6 +6336,23 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         analyzer's own refusal with '(feature: OpenClass)' on the very run the
         caller is about to make.
         """
+        if self._lal_composition:
+            if str(method).lower() in ('default', 'exact'):
+                return True, None
+            if str(method).lower() == 'mdd':
+                snapshot = self.model._model()
+                from ...lal.core import model_features
+                features = model_features(snapshot)
+                if features:
+                    return False, ('LAL MDD supports timed hand-declared agents only; the composition uses '
+                                   f'{", ".join(sorted(features))} actions.')
+                if snapshot.min_syncs:
+                    return False, 'LAL MDD does not support minimum-rate synchronization.'
+                if any(a.initial_distribution is not None and np.count_nonzero(a.initial_distribution) != 1
+                       for a in snapshot.agents.values()):
+                    return False, 'LAL MDD requires deterministic initial states.'
+                return True, None
+            return False, 'LAL compositions support exact finite CTMC enumeration and restricted MDD aggregation.'
         model = getattr(self, 'model', None)
         if model is not None and hasattr(model, 'getStruct'):
             if method == 'mdd':
@@ -5983,7 +6364,11 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             # tag augmentation runs before the state space and the decision
             # diagram alike, so a model sn_fj_validate refuses is refused
             # whichever name was asked for.
-            ok, reason = sn_fj_supports(model.getStruct())
+            # the CTMC truncates an open chain's fork-join section at its cutoff
+            _cut = np.asarray(getattr(self.options, 'cutoff', None) if
+                              getattr(self.options, 'cutoff', None) is not None else np.inf, dtype=float)
+            _cut = _cut[np.isfinite(_cut)]
+            ok, reason = sn_fj_supports(model.getStruct(), int(np.max(_cut)) if _cut.size else None)
             if not ok:
                 return ok, reason
             # the impatience laws the state machinery serves (MATLAB solver_ctmc_state_supports)
@@ -6004,6 +6389,8 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                 return False, msg
         return True, reason
 
+    supports_model_method = supportsModelMethod
+
     @staticmethod
     def supports(model) -> bool:
         """Check if model is supported.
@@ -6012,6 +6399,9 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         features against getFeatureSet(). Struct-like inputs without a
         feature registry fall back to a structural sanity check.
         """
+        from ...lal.builder import Composition
+        if isinstance(model, Composition):
+            return True
         if hasattr(model, 'get_used_lang_features') or hasattr(model, 'getUsedLangFeatures'):
             from ..base import SolverFeatureSet
             feat_used = (model.get_used_lang_features()
@@ -6223,7 +6613,7 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
     # Aliases
     # =========================================================================
 
-    GetAvg = NetworkSolver.getAvg
+    GetAvg = getAvg
     GetAvgTable = getAvgTable
     GetAvgQLen = getAvgQLen
     GetAvgUtil = getAvgUtil

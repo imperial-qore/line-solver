@@ -19,6 +19,9 @@ public final class Qsys_gig1_approx_klb {
     public static Ret.qsys qsys_gig1_approx_klb(double lambda, double mu, double ca, double cs) {
         // Kramer-Langenbach-Belz formula
         double rho = lambda / mu;
+        if (rho >= 1.0) { // saturated: no steady state, the mean response time is unbounded
+            return new Ret.qsys(Double.POSITIVE_INFINITY, 1.0);
+        }
         double g;
         if (ca <= 1) {
             g = FastMath.exp(-2 * (1 - rho) * FastMath.pow(1 - ca * ca, 2) / (3 * rho * (ca * ca + cs * cs)));

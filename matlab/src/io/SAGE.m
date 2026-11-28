@@ -20,8 +20,9 @@ classdef SAGE
     %   5. nothing, in which case the caller falls back to the toolbox.
     %
     % Step 3 checks identity through /api/v1/info rather than trusting the
-    % port: every imperialqore line-*-rest service listens on 8080 by
-    % convention, so a health probe alone would accept the LQNS service.
+    % port: every imperialqore line-*-rest service listens on 8080 inside its
+    % container and was published on host port 8080 before the allocation in
+    % line_ports, so a health probe alone would accept the LQNS service.
     %
     % Expressions cross as plain char infix strings, e.g. '2*x1 - 3*x2'.
     % Numeric coefficients are read server side as exact rationals, so
@@ -33,7 +34,10 @@ classdef SAGE
     properties (Constant)
         DOCKER_IMAGES = {'imperialqore/line-sage-rest:latest', ...
             'imperialqore/line-sage-rest'};
-        PROBE_PORTS = [8085, 8080];
+        % The allocated host port (line_ports) first; 8085 (the old test-harness
+        % port) and the legacy 8080 stay so a service started by an older
+        % release or by hand is still found.
+        PROBE_PORTS = [29204, 8085, 8080];
         STARTUP_TIMEOUT = 120;   % seconds to wait for a container to answer
         DEFAULT_TIMEOUT = 300;   % seconds per request
         % The POST routes this client calls; a service that does not serve
@@ -721,7 +725,7 @@ classdef SAGE
             url = SAGE.resolve('auto');
             if isempty(url)
                 line_error('LINE:external:Sage', mfilename, sprintf(['No symbolic backend is available. Start one with\n', ...
-                    '  docker run -d -p 8080:8080 %s\n', ...
+                    '  docker run -d -p 29204:8080 %s\n', ...
                     'point the LINE_SAGE_URL environment variable at a running service, or\n', ...
                     'set options.config.symbolic to its URL.'], SAGE.DOCKER_IMAGES{1}));
             end

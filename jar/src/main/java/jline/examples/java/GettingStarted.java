@@ -578,22 +578,18 @@ public class GettingStarted {
             return new Matrix(0, 2);
         }
         
-        // Find departure events for the specified node
-        // Event matrix format: [eventType, nodeIndex, classIndex, ...]
+        // Find departure events for the specified node.
+        // Event matrix format: [t, node, eventType (wire code), class, jobId, phase]
         java.util.List<Double> depTimes = new java.util.ArrayList<>();
         java.util.List<Integer> depNodeIndices = new java.util.ArrayList<>();
-        
-        // Debug: Check event type enum values
-        // EventType enum: INIT=0, LOCAL=1, ARV=2, DEP=3, PHASE=4, etc.
-        int depEventType = jline.lang.constant.EventType.DEP.ordinal();
+        int depEventType = jline.io.Ret.SampleResult.codeOf(jline.lang.constant.EventType.DEP);
         
         for (int i = 0; i < events.getNumRows(); i++) {
-            // Event matrix format: [eventType, nodeIndex, classIndex, ...]
-            int eventType = (int) events.get(i, 0);
+            int eventType = (int) events.get(i, 2);
             int eventNodeIndex = (int) events.get(i, 1);
             
             if (eventType == depEventType && eventNodeIndex == nodeIndex) { // DEP event for our queue
-                depTimes.add(times.get(i, 0));
+                depTimes.add(events.get(i, 0));
                 depNodeIndices.add(nodeIndex);
             }
         }

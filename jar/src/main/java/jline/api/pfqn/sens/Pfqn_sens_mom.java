@@ -385,7 +385,8 @@ public final class Pfqn_sens_mom {
     }
 
     // =====================================================================
-    private static Ret.pfqnSensMom pack(Matrix X, Matrix Q, Matrix U, Matrix C,
+    // package-private: shared with Pfqn_sens_momldmx, which returns the same struct
+    static Ret.pfqnSensMom pack(Matrix X, Matrix Q, Matrix U, Matrix C,
                                         Matrix m, Matrix[][] dm, Matrix d2m, int G) {
         int M = Q.getNumRows();
 

@@ -65,6 +65,7 @@ public class FeatureSet implements Serializable {
         set.put("BMAP", false);
         set.put("MMPP2", false);
         set.put("NHPP", false);
+        set.put("NNPP", false);
         set.put("MAPt", false);
         set.put("PHt", false);
         // The marked families; see ProcessType.isMarked.
@@ -86,6 +87,11 @@ public class FeatureSet implements Serializable {
         set.put("Trace", false);
         set.put("Uniform", false);
         set.put("Weibull", false);
+        set.put("LogLogistic", false);
+        set.put("MassAtOrigin", false);
+        // Infinite with probability pInf: refused at setService/setArrival, and
+        // registered so getUsedLangFeatures never crashes on it.
+        set.put("Defective", false);
         // Distributions that no solver supports as a service or arrival
         // process, but that Distribution.getName() can still emit into
         // getUsedLangFeatures. They must be registered: an unregistered name
@@ -220,6 +226,8 @@ public class FeatureSet implements Serializable {
         set.put("SetupDelayOff", false);
         set.put("ServerParallelism", false);
         set.put("Retrial", false);
+        set.put("RetrialNonPersistent", false);
+        set.put("OrbitalSearch", false);
         set.put("Balking", false);
         set.put("Reneging", false);
         set.put("Breakdown", false);
@@ -288,6 +296,18 @@ public class FeatureSet implements Serializable {
         // also what NetworkSolver.bindingCapacityReason refuses on.
         set.put("MultiServer", false);
         set.put("FiniteCapacity", false);
+        // Polling extensions (Haverkort ch. 9, 16.2), appended at the tail in
+        // all four codebases. PollingTable: a visit table that repeats or
+        // reorders classes (Queue.setPollingTable). PollingOrder: a
+        // load-dependent next queue (skip-empty, longest-queue-first,
+        // threshold; Queue.setPollingOrder). PollingTimer: time-limited visits
+        // (local holding timer or global timed token; Queue.setPollingTimer).
+        set.put("PollingTable", false);
+        set.put("PollingOrder", false);
+        set.put("PollingTimer", false);
+        // Round robin with a finite quantum (Haverkort 1998, Sect. 6.4),
+        // appended at the tail in all four codebases.
+        set.put("SchedStrategy_RR", false);
     }
 
     /**

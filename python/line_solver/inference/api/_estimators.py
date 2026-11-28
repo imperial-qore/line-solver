@@ -825,7 +825,9 @@ def estimator_gibbs(se, nodes):
             raise ValueError(f'Throughput data for class {r + 1} missing.')
         data[5][r] = tput_data.data
 
-    return _infer_gibbs(data, nb_cores, se.options['tol'])
+    seed = se.options.get('seed')
+    rng = None if seed is None else np.random.default_rng(seed)
+    return _infer_gibbs(data, nb_cores, se.options['tol'], rng)
 
 
 def estimator_variational(se, nodes):

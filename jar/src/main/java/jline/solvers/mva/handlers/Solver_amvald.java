@@ -246,7 +246,7 @@ public final class Solver_amvald {
         Matrix STeff = STchain.copy();
         while ((outer_iter < 2 || Qchain.sub(QchainOuter_1).elementMaxAbs() > tol)
                 && (outer_iter < FastMath.sqrt((double) options.iter_max))
-                && !Solver.timeExceeded(startTime, options.timeout)) {
+                && (outer_iter == 0 || !jline.util.LineTimeout.exceeded())) {
             outer_iter++;
 
             QchainOuter_1 = Qchain.copy();
@@ -327,7 +327,7 @@ public final class Solver_amvald {
                             }
                             while ((iter_s < 2 || Qchain_s.sub(Qchain_s_1).elementMaxAbs() > tol)
                                     && (iter_s <= FastMath.sqrt((double) options.iter_max))
-                                    && !Solver.timeExceeded(startTime, options.timeout)) {
+                                    && (iter_s == 0 || !jline.util.LineTimeout.exceeded())) {
                                 iter_s++;
 
                                 Qchain_s_1 = Qchain_s.copy();
@@ -489,7 +489,7 @@ public final class Solver_amvald {
             }
             while ((inner_iter < 2 || Qchain_inner.sub(Qchain).elementMaxAbs() > tol)
                     && (inner_iter <= FastMath.sqrt((double) options.iter_max))
-                    && !Solver.timeExceeded(startTime, options.timeout)) {
+                    && (inner_iter == 0 || !jline.util.LineTimeout.exceeded())) {
                 inner_iter++;
 
                 Qchain_inner = Qchain.copy();

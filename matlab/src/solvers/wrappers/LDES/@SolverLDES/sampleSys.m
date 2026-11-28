@@ -1,69 +1,55 @@
-function tranSysState = sampleSys(self, numEvents)
-% TRANSYSSTATE = SAMPLESYS(NUMEVENTS)
-% System-wide sample path over all stateful nodes via a fully JSON-mediated
-% transient LDES simulation. Mirrors the Python-native sampleSys().
+function tranSysState = sampleSys(self, numEvents, markActivePassive)
+% TRANSYSSTATE = SAMPLESYS(NUMEVENTS, MARKACTIVEPASSIVE)
+%
+% Exact system sample path from a single LDES run, in the result shape of
+% SolverSSA.sampleSys: one LINE State matrix per stateful node, all sharing the
+% step epochs, and every event of the run. NUMEVENTS is a ROW count (default
+% options.samples); the solver's previous result is left untouched.
 %
 % Returns a struct with fields:
 %   .handle      - column of stateful-node handles
-%   .t           - (nTimePoints x 1) time vector
-%   .state       - 1 x nstateful cell; {isf} is (nTimePoints x nclasses)
+%   .t           - (N x 1) step epochs
+%   .state       - 1 x nstateful cell; {isf} is (N x W_isf) State rows
+%   .event       - cell of Event objects (see sample)
 %   .isaggregate - false
-%   .numEvents   - horizon used
-
-if nargin < 2 || isempty(numEvents)
-    numEvents = 0;
-end
+%
+% Raises LINE:unsupported:SamplePath when any stateful node's detailed rows are
+% refused by the engine; sampleSysAggr still works then.
+%
+% Copyright (c) 2012-2026, Imperial College London
+% All rights reserved.
 
 if GlobalConstants.DummyMode
-    tranSysState = [];
+    tranSysState = NaN;
     return
 end
+if nargin < 2
+    numEvents = [];
+end
+if nargin < 3
+    markActivePassive = false;
+end
 
-res = self.runTransientJson(numEvents);
+res = self.runSamplePathJson(numEvents);
+refused = find(~cellfun(@isempty, res.refusals));
+if ~isempty(refused)
+    names = cell(1, numel(refused));
+    for k = 1:numel(refused)
+        names{k} = sprintf('''%s'' (%s)', self.model.nodes{res.statefulNodes(refused(k))}.name, ...
+            res.refusals{refused(k)});
+    end
+    line_error('LINE:unsupported:SamplePath', mfilename, ...
+        sprintf(['SolverLDES: detailed sample-path rows are not available at %s; ' ...
+        'sampleSysAggr still applies.'], strjoin(names, ', ')));
+end
 
 tranSysState = struct();
 tranSysState.handle = self.model.getStatefulNodes';
-tranSysState.isaggregate = false;
-tranSysState.numEvents = numEvents;
-
-if isempty(res.t) || isempty(res.QNt)
-    tranSysState.t = [];
-    tranSysState.state = {};
-    return
-end
-
-sn = self.getStruct();   % SolverLDES.getStruct: the named uncapped-PAS refusal first
-nt = numel(res.t);
-R = sn.nclasses;
-% One entry per STATEFUL node, as the contract says, each filled from that
-% node's STATION row: the engine's QNt is station-major and the two index spaces
-% coincide only when every stateful node is a station. A stateful node that is
-% not one -- a Router, a Cache -- holds no queue-length series and keeps zeros.
-nstateful = sn.nstateful;
-statefulToStation = zeros(1, nstateful);
-for ind = 1:sn.nnodes
-    isfInd = sn.nodeToStateful(ind);
-    if isfInd >= 1
-        statefulToStation(isfInd) = sn.nodeToStation(ind);
-    end
-end
-states = cell(1, nstateful);
-for isf = 1:nstateful
-    nodeState = zeros(nt, R);
-    ist = statefulToStation(isf);
-    if ist >= 1 && ist <= numel(res.QNt)
-        classCells = res.QNt{ist};
-        for k = 1:min(R, numel(classCells))
-            cd = classCells{k};
-            if ~isempty(cd)
-                n = min(nt, size(cd, 1));
-                nodeState(1:n, k) = cd(1:n, 1);
-            end
-        end
-    end
-    states{isf} = nodeState;
-end
-
 tranSysState.t = res.t;
-tranSysState.state = states;
+tranSysState.state = res.state;
+tranSysState.event = res.event;
+if markActivePassive
+    tranSysState.event = ldesSampleActivePassive(res.event, res.eventStep, numel(res.t));
+end
+tranSysState.isaggregate = false;
 end

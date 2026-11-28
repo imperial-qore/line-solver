@@ -7,8 +7,8 @@ function [runtime, tranSysState, tranSync] = runAnalyzer(self, options)
 % serialized to model.json (linemodel_save) and the engine is run as a
 % subprocess ("solve model.json -o result.json"); the result JSON is parsed
 % back here. No in-process Java object marshalling (JPype/JLINE) is used for
-% regular Network models. LayeredNetwork (LQN) models are still simulated by
-% the Java LDES ensemble backend (self.obj), which is a separate path.
+% any model: since 2026-11-14 a LayeredNetwork takes the same route, answered
+% by the layered ldes-result document (self.result.LN).
 
 T0 = tic;
 if nargin < 2
@@ -27,16 +27,40 @@ tranSync = [];
 if isa(self.model, 'LayeredNetwork')
     % The gate's own sentence before the backend's: ldes_ln_refusal is what
     % supports() asks, so a refusal reads the same here as in model.help.
-    [okln, whyln] = ldes_ln_refusal(self.model);
-    if ~okln
-        line_error('LINE:unsupported:Structure', mfilename, whyln);
+    [whyln, whylnId] = ldes_ln_refusal(self.model);
+    if ~isempty(whyln)
+        line_error(whylnId, mfilename, whyln);
     end
-    self.obj.getAvg(); % runs the LN LDES analyzer (Java ensemble backend)
+    % JSON-mediated like a Network (2026-11-14): linemodel_save writes the
+    % LayeredNetwork document, the engine (common/ldes, else ldes.jar) answers
+    % with the LAYERED ldes-result of LDESResultIO.saveLN / ln_result_json,
+    % whose vectors run over the LQN element index space.
+    timeoutGuard = lineTimeoutArm(options); %#ok<NASGU>
+    extraFlags = {};
+    if isfield(options, 'respt_samples') && options.respt_samples
+        extraFlags = {'--respt-samples'};
+    end
+    LineConsole.step('serializing the layered model to JSON and running the LDES engine');
+    [data, engine] = self.solveCli(options, extraFlags);
+    self.options.lang = engine;
+    if ~isstruct(data) || ~isfield(data, 'metrics')
+        line_error('LINE:external:LDES', mfilename, 'LDES engine returned no metrics.');
+    end
+    if ~isfield(data, 'modelType') || ~strcmp(data.modelType, 'LayeredNetwork')
+        line_error('LINE:external:LDES', mfilename, ['The LDES engine answered a LayeredNetwork with a ' ...
+            'non-layered result document.']);
+    end
+    self.result.LN = parseLayered(data);
+    self.flagTimeout(options);
     runtime = toc(T0);
+    self.result.runtime = runtime;
     return
 end
 
 verboseGuard = self.runAnalyzerChecks(options); %#ok<NASGU> restores the caller verbosity on return
+% The engine stops on --maxtime inside solveCli, whose frame passes the trip up
+% to this one, so flagTimeout below sees it after the result has been parsed.
+timeoutGuard = lineTimeoutArm(options); %#ok<NASGU> disarms options.timeout on return
 Solver.resetRandomGeneratorSeed(options.seed);
 
 line_debug('LDES solver starting: samples=%d, seed=%d', options.samples, options.seed);
@@ -104,8 +128,64 @@ if isfield(data, 'jobState')
     self.result.finalJobs = ldesJobRows(data.jobState.finalJobs, 8, [1 2]);
     self.result.jobDepartures = ldesJobRows(data.jobState.jobDepartures, 4, [2 3]);
 end
+% After the parse: setAvgResults resets Avg.timedOut, and a run the engine cut
+% short on the time budget returned interim estimates.
+self.flagTimeout(options);
 
 runtime = toc(T0);
+end
+
+function LN = parseLayered(data)
+% LN = PARSELAYERED(DATA) the layered ldes-result as row vectors over the
+% 1-based LQN element index (the engine's 0-based element i is MATLAB's i+1).
+dims = data.dimensions;
+LN = struct();
+for k = {'nidx','nhosts','ntasks','nentries','nacts','ncalls','tshift','eshift','ashift'}
+    LN.(k{1}) = double(dims.(k{1}));
+end
+LN.names = cellstr(dims.names(:)');
+for k = {'QLN','ULN','RLN','WLN','TLN','ALN','ZLN','UCallLN','TCallLN','UEntryClassLN'}
+    LN.(k{1}) = lnVec(data.metrics, k{1});
+end
+LN.CI = struct();
+if isfield(data, 'confidenceIntervals')
+    for k = {'QLNCI','ULNCI','RLNCI','TLNCI'}
+        LN.CI.(k{1}) = ldesJson2matRaw(data.confidenceIntervals, k{1});
+    end
+end
+LN.cacheMetrics = [];
+if isfield(data, 'cacheMetrics') && ~isempty(data.cacheMetrics)
+    cm = data.cacheMetrics;
+    if iscell(cm), cm = [cm{:}]; end
+    for c = 1:numel(cm)  % task and item-entry indexes to 1-based
+        cm(c).cacheTaskIdx = cm(c).cacheTaskIdx + 1;
+        cm(c).itemEntryIdx = cm(c).itemEntryIdx + 1;
+    end
+    LN.cacheMetrics = cm;
+end
+LN.entryRespTimeSamples = {};
+if isfield(data, 'entryRespTimeSamples')
+    s = data.entryRespTimeSamples;
+    if ~iscell(s) % jsondecode packs equal-length lists into a matrix
+        s = num2cell(s, 2);
+    end
+    LN.entryRespTimeSamples = cellfun(@(x) double(x(:)), s(:), 'UniformOutput', false);
+end
+end
+
+function v = lnVec(blk, key)
+% a metric vector as a 1 x n double row, null (NaN) kept, absent as []
+v = ldesJson2matRaw(blk, key);
+v = v(:)';
+end
+
+function M = ldesJson2matRaw(blk, key)
+% a jsondecode'd matrix (JSON null -> NaN) or [] when absent / null
+if ~isfield(blk, key) || isempty(blk.(key))
+    M = [];
+    return
+end
+M = ldesJson2mat(blk.(key));
 end
 
 function X = ldesJobRows(v, ncols, idxcols)

@@ -184,6 +184,14 @@ public class AfterEventStation implements Serializable {
                                              Map<Station, Map<JobClass, MatrixCell>> proc, Matrix capacity, Matrix classcap, double V, Matrix spaceBuf, Matrix spaceSrv, Matrix spaceVar, EventCacheKey key, boolean noPromote) {
         switch (event) {
             case ARV:
+                // Non-persistent retrial arrivals branch on whether THIS row has
+                // every server busy and add a lost-arrival arc that keeps THIS
+                // row, so with several input rows each one is handled on its own
+                // (afterEventStation.m, ARV).
+                if (inspace.getNumRows() > 1 && isRetrialStation(sn, ist)
+                        && orbitProb(sn.orbitJoinProb, sn, ist, jobClass, 1.0) < 1) {
+                    return arvPerRow(sn, ind, inspace, event, jobClass, isSimulation, outspace, outrate, outprob, eventCache, M, R, S, phasessz, phaseshift, pie, ismkvmodclass, lldscaling, lldlimit, cdscaling, hasOnlyExp, ist, K, Ks, mu, phi, proc, capacity, classcap, V, spaceBuf, spaceSrv, spaceVar, key, noPromote);
+                }
                 return handleArv(sn, ind, inspace, event, jobClass, isSimulation, outspace, outrate, outprob, eventCache, M, R, S, phasessz, phaseshift, pie, ismkvmodclass, lldscaling, lldlimit, cdscaling, hasOnlyExp, ist, K, Ks, mu, phi, proc, capacity, classcap, V, spaceBuf, spaceSrv, spaceVar, key);
             case DEP:
                 return handleDep(sn, ind, inspace, event, jobClass, isSimulation, outspace, outrate, outprob, eventCache, M, R, S, phasessz, phaseshift, pie, ismkvmodclass, lldscaling, lldlimit, cdscaling, hasOnlyExp, ist, K, Ks, mu, phi, proc, capacity, classcap, V, spaceBuf, spaceSrv, spaceVar, key, noPromote);
@@ -194,10 +202,23 @@ public class AfterEventStation implements Serializable {
             case RETRY:
                 return handleRetry(sn, ind, inspace, jobClass, ist, R, S, K, Ks, phasessz, phaseshift, pie, spaceBuf, spaceSrv, spaceVar, isSimulation);
             case SWITCH:
-                return handleSwitch(sn, ind, inspace, jobClass, ist, R, K, Ks, pie, spaceBuf, spaceSrv, spaceVar);
+                return handleSwitch(sn, ind, inspace, jobClass, ist, R, K, Ks, pie, spaceBuf, spaceSrv, spaceVar, isSimulation);
             default:
                 return new Ret.EventResult(outspace, outrate, outprob);
         }
+    }
+
+    /**
+     * The server count an FCFS arrival compares row {@code i}'s jobs in service
+     * with: {@code seff} (servers less those held for a REPLY), less the servers
+     * OFF, setting up or in delay-off ({@link SetupDelayOff}; the arrival's own
+     * wake-up is applied before this handler runs), and, under server
+     * parallelism, the bound of {@link ServerParallelism#seff}.
+     */
+    private static double effectiveServersArv(NetworkStruct sn, int ind, double seff, Matrix spaceBuf, Matrix spaceSrv,
+                                              Matrix spaceVar, int i, int jobClass) {
+        double s = seff - SetupDelayOff.unavailable(sn, ind, spaceVar, i);
+        return ServerParallelism.seff(sn, ind, spaceBuf, spaceSrv, spaceVar, i, jobClass, s);
     }
 
     // Remove the buffer job at column `slot` and re-pad a zero on the left so the
@@ -222,100 +243,240 @@ public class AfterEventStation implements Serializable {
         return out;
     }
 
-    // Switchover of a polling server walking towards buffer `jobClass`. Unlike PHASE,
-    // which carries only the internal transitions of a phase-type and leaves the
-    // absorption to DEP, this event carries both: a completed switchover moves no job
+    // Clocks of a polling controller for class `jobClass`: the switchover of a server
+    // walking towards buffer `jobClass`, the visit timer of a server serving it
+    // (Queue.setPollingTimer) and, under a GLOBAL timer, its token rotation timer.
+    // Unlike PHASE, which carries only the internal transitions of a phase-type and
+    // leaves the absorption to DEP, this event carries both: a completed switchover or
+    // an expired timer moves no job (a preemptive expiry returns one to its buffer)
     // and so has no departure to attach the absorption to (see Network.refreshSync).
-    // It is therefore also emitted for a single-phase switchover, where it consists of
-    // the absorption alone.
+    // It is therefore also emitted for a single-phase clock, where it consists of the
+    // absorption alone. Port of the MATLAB afterEventStation SWITCH case.
     private static Ret.EventResult handleSwitch(NetworkStruct sn, int ind, Matrix inspace, int jobClass, int ist, int R,
                                                 Matrix K, Matrix Ks, Map<Station, Map<JobClass, Matrix>> pie,
-                                                Matrix spaceBuf, Matrix spaceSrv, Matrix spaceVar) {
-        Matrix outspace = new Matrix(0, 0);
-        Matrix outrate = new Matrix(0, 0);
-        Matrix outprob = new Matrix(0, 0);
-        Matrix outstart = new Matrix(0, R);
+                                                Matrix spaceBuf, Matrix spaceSrv, Matrix spaceVar, boolean isSimulation) {
+        SwitchAcc acc = new SwitchAcc(R);
         Polling.Info pinfoS = Polling.info(sn, ind);
-        if (pinfoS == null || !pinfoS.hasSw[jobClass]) {
-            return new Ret.EventResult(outspace, outrate, outprob);
+        Polling.requirePH(pinfoS);
+        if (pinfoS == null || !pinfoS.swclass[jobClass]) {
+            return new Ret.EventResult(acc.outspace, acc.outrate, acc.outprob);
         }
+        Map<JobClass, Matrix> pieist = pie.get(sn.stations.get(ist));
         for (int row = 0; row < inspace.getNumRows(); row++) {
             Matrix varRowS = Matrix.extractRows(spaceVar, row, row + 1, null);
-            int[] ctlS = Polling.get(pinfoS, varRowS, -1);
-            if (ctlS[0] != jobClass || ctlS[1] == 0) {
-                continue; // the server is not inside the switchover into `jobClass`
-            }
             Matrix bufRowS = Matrix.extractRows(spaceBuf, row, row + 1, null);
             Matrix srvRowS = Matrix.extractRows(spaceSrv, row, row + 1, null);
-            Matrix D0S = pinfoS.swD0[jobClass];
-            Matrix D1S = pinfoS.swD1[jobClass];
-            int swk = ctlS[1];
-            // internal transitions of the switchover phase-type
-            for (int kdest = 1; kdest <= pinfoS.Ksw[jobClass]; kdest++) {
-                if (kdest == swk) {
-                    continue;
+            int srvclassS = -1;
+            for (int r = 0; r < R && srvclassS < 0; r++) {
+                double tot = 0;
+                for (int k = 0; k < (int) K.get(r); k++) {
+                    tot += srvRowS.get(0, (int) Ks.get(r) + k);
                 }
-                double d0 = D0S.get(swk - 1, kdest - 1);
-                if (d0 <= 0) {
-                    continue;
+                if (tot > 0) {
+                    srvclassS = r;
                 }
-                Matrix varS = Polling.set(pinfoS, varRowS, jobClass, kdest, 0);
-                outspace = Matrix.concatRows(outspace, catBufSrvVar(bufRowS, srvRowS, varS), null);
-                Matrix orS = new Matrix(1, 1); orS.set(0, 0, d0);
-                outrate = Matrix.concatRows(outrate, orS, null);
-                Matrix opS = new Matrix(1, 1); opS.set(0, 0, 1.0);
-                outprob = Matrix.concatRows(outprob, opS, null);
             }
-            // absorption: the server arrives at buffer `jobClass` and either opens a
-            // visit there or walks on
-            double rateS = 0;
-            for (int c = 0; c < D1S.getNumCols(); c++) {
-                rateS += D1S.get(swk - 1, c);
-            }
-            if (rateS <= 0) {
-                continue;
-            }
+            int[] cS = Polling.getFull(pinfoS, varRowS, srvclassS);
             int[] nbufS = new int[R];
             for (int r = 0; r < R; r++) {
                 nbufS[r] = (int) Math.round(bufRowS.get(0, r));
             }
-            int[] resS = Polling.next(pinfoS, jobClass, nbufS, R, true);
-            Polling.Landing landS = Polling.land(pinfoS, resS[0], resS[1], resS[2],
-                    bufRowS, srvRowS, varRowS, K, Ks, pie.get(sn.stations.get(ist)), sn.jobclasses, R);
-            for (int jS = 0; jS < landS.rows.size(); jS++) {
-                Matrix cand = landS.rows.get(jS);
-                // A switchover that completes over an empty buffer starts the next leg
-                // at once, and when that leg re-enters the same phase of the same
-                // switchover (the single-buffer case, or any memoryless switchover) the
-                // landing state is the departure state. Such a self-loop is not a
-                // transition: emitting it would inflate the exit rate of the row.
-                boolean same = cand.getNumCols() == inspace.getNumCols();
-                if (same) {
-                    for (int c = 0; c < cand.getNumCols(); c++) {
-                        if (Math.abs(cand.get(0, c) - inspace.get(row, c)) > 1e-12) { same = false; break; }
+            // (a) the switchover into buffer `jobClass`
+            if (srvclassS < 0 && cS[1] > 0) {
+                int destS, lawS;
+                if (pinfoS.ld) {
+                    destS = cS[0];
+                    lawS = cS[3] - 1;
+                } else {
+                    destS = pinfoS.ring[cS[0]];
+                    lawS = cS[0];
+                }
+                if (destS == jobClass && lawS >= 0) {
+                    int swk = cS[1];
+                    Matrix D0S = pinfoS.swD0[lawS];
+                    Matrix D1S = pinfoS.swD1[lawS];
+                    // internal transitions of the switchover phase-type
+                    for (int kdest = 1; kdest <= pinfoS.Ksw[lawS]; kdest++) {
+                        if (kdest == swk) {
+                            continue;
+                        }
+                        double d0 = D0S.get(swk - 1, kdest - 1);
+                        if (d0 <= 0) {
+                            continue;
+                        }
+                        int[] cK = cS.clone();
+                        cK[1] = kdest;
+                        acc.add(catBufSrvVar(bufRowS, srvRowS, Polling.setFull(pinfoS, varRowS, cK)), d0);
+                    }
+                    // absorption: the server arrives at buffer `jobClass` and either opens
+                    // a visit there or walks on
+                    double rateS = 0;
+                    for (int c = 0; c < D1S.getNumCols(); c++) {
+                        rateS += D1S.get(swk - 1, c);
+                    }
+                    if (rateS > 0) {
+                        Polling.Advance BS = Polling.advance(pinfoS, cS, nbufS, true);
+                        Polling.LandingAll landS = Polling.landAll(pinfoS, BS, bufRowS, srvRowS, varRowS, K, Ks, pieist, sn.jobclasses);
+                        for (int jS = 0; jS < landS.rows.size(); jS++) {
+                            Matrix cand = landS.rows.get(jS);
+                            // A switchover that completes over an empty buffer starts the
+                            // next leg at once, and when that leg re-enters the same phase
+                            // of the same switchover (the single-buffer case, or any
+                            // memoryless switchover) the landing state is the departure
+                            // state. Such a self-loop is not a transition: emitting it
+                            // would inflate the exit rate of the row.
+                            if (sameRow(cand, inspace, row)) {
+                                continue;
+                            }
+                            acc.add(cand, rateS * landS.probs.get(jS).doubleValue());
+                            // A completed switchover that opens a visit pulls a waiting job
+                            // into the server, so it starts service just as an ARV or a DEP
+                            // promotion does; leaving it untagged would break
+                            // startRate == TN + preemptRate for no reason other than the
+                            // name of the carrier event.
+                            int st = landS.starts.get(jS).intValue();
+                            if (st >= 0) {
+                                acc.outstart = tagArc(acc.outstart, acc.outspace.getNumRows(), 1, R, st + 1);
+                            }
+                        }
                     }
                 }
-                if (same) {
-                    continue;
+            }
+            // (b) the visit timer of a server serving buffer `jobClass`
+            if (pinfoS.tmode != jline.lang.constant.PollingTimer.NONE && srvclassS == jobClass && cS[4] > 0) {
+                int thtS = cS[4];
+                Matrix D0T = pinfoS.tD0[jobClass];
+                Matrix D1T = pinfoS.tD1[jobClass];
+                for (int kdest = 1; kdest <= pinfoS.tK[jobClass]; kdest++) {
+                    if (kdest == thtS) {
+                        continue;
+                    }
+                    double d0 = D0T.get(thtS - 1, kdest - 1);
+                    if (d0 <= 0) {
+                        continue;
+                    }
+                    int[] cK = cS.clone();
+                    cK[4] = kdest;
+                    acc.add(catBufSrvVar(bufRowS, srvRowS, Polling.setFull(pinfoS, varRowS, cK)), d0);
                 }
-                outspace = Matrix.concatRows(outspace, cand, null);
-                Matrix orS = new Matrix(1, 1);
-                orS.set(0, 0, rateS * landS.probs.get(jS).doubleValue());
-                outrate = Matrix.concatRows(outrate, orS, null);
-                Matrix opS = new Matrix(1, 1); opS.set(0, 0, 1.0);
-                outprob = Matrix.concatRows(outprob, opS, null);
-                // A completed switchover that opens a visit pulls a waiting job
-                // into the server, so it starts service just as an ARV or a DEP
-                // promotion does. This is the one service start a polling
-                // station reaches through neither, and leaving it untagged would
-                // break startRate == TN + preemptRate there for no reason other
-                // than the name of the carrier event.
-                if (resS[1] == Polling.MODE_VISIT) {
-                    outstart = tagArc(outstart, outspace.getNumRows(), 1, R, resS[0] + 1);
+                double rateT = 0;
+                for (int c = 0; c < D1T.getNumCols(); c++) {
+                    rateT += D1T.get(thtS - 1, c);
+                }
+                if (rateT > 0) {
+                    int[] cX = cS.clone();
+                    cX[4] = 0;
+                    if (!pinfoS.tpreempt) {
+                        // non-preemptive: the job in service completes and the visit
+                        // ends at that completion (see the DEP handler)
+                        acc.add(catBufSrvVar(bufRowS, srvRowS, Polling.setFull(pinfoS, varRowS, cX)), rateT);
+                    } else {
+                        // preemptive: the job in service returns to the head of its
+                        // buffer, where it restarts its service at the next visit
+                        // (preemptive repeat, resampled phase), and the server leaves
+                        Matrix srvX = srvRowS.copy();
+                        for (int k = 0; k < (int) K.get(jobClass); k++) {
+                            srvX.set(0, (int) Ks.get(jobClass) + k, 0);
+                        }
+                        Matrix bufX = bufRowS.copy();
+                        bufX.set(0, jobClass, bufX.get(0, jobClass) + 1);
+                        int[] nbufX = nbufS.clone();
+                        nbufX[jobClass] += 1;
+                        Polling.Advance BX = Polling.advance(pinfoS, cX, nbufX, false);
+                        Polling.LandingAll landX = Polling.landAll(pinfoS, BX, bufX, srvX, varRowS, K, Ks, pieist, sn.jobclasses);
+                        for (int jX = 0; jX < landX.rows.size(); jX++) {
+                            acc.add(landX.rows.get(jX), rateT * landX.probs.get(jX).doubleValue());
+                            acc.outpreempt = tagArc(acc.outpreempt, acc.outspace.getNumRows(), 1, R, jobClass + 1);
+                            int st = landX.starts.get(jX).intValue();
+                            if (st >= 0) {
+                                acc.outstart = tagArc(acc.outstart, acc.outspace.getNumRows(), 1, R, st + 1);
+                            }
+                        }
+                    }
+                }
+            }
+            // (c) the token rotation timer of buffer `jobClass` (GLOBAL)
+            if (pinfoS.tmode == jline.lang.constant.PollingTimer.GLOBAL && cS[5 + jobClass] > 0) {
+                int trtS = cS[5 + jobClass];
+                Matrix D0T = pinfoS.tD0[jobClass];
+                Matrix D1T = pinfoS.tD1[jobClass];
+                for (int kdest = 1; kdest <= pinfoS.tK[jobClass]; kdest++) {
+                    if (kdest == trtS) {
+                        continue;
+                    }
+                    double d0 = D0T.get(trtS - 1, kdest - 1);
+                    if (d0 <= 0) {
+                        continue;
+                    }
+                    int[] cK = cS.clone();
+                    cK[5 + jobClass] = kdest;
+                    acc.add(catBufSrvVar(bufRowS, srvRowS, Polling.setFull(pinfoS, varRowS, cK)), d0);
+                }
+                double rateR = 0;
+                for (int c = 0; c < D1T.getNumCols(); c++) {
+                    rateR += D1T.get(trtS - 1, c);
+                }
+                if (rateR > 0) {
+                    int[] cK = cS.clone();
+                    cK[5 + jobClass] = 0; // the token will be late at `jobClass`
+                    acc.add(catBufSrvVar(bufRowS, srvRowS, Polling.setFull(pinfoS, varRowS, cK)), rateR);
                 }
             }
         }
-        return new Ret.EventResult(outspace, outrate, outprob, tagPad(outstart, outspace.getNumRows(), R), null);
+        int n = acc.outspace.getNumRows();
+        Matrix outstartS = tagPad(acc.outstart, n, R);
+        Matrix outpreemptS = tagPad(acc.outpreempt, n, R);
+        if (isSimulation && n > 1) {
+            // One SWITCH event can carry several clocks at once (a GLOBAL token
+            // rotation timer runs while the server walks or serves), and a landing
+            // can fan out over entry phases. A sample path takes one successor,
+            // drawn by rate, as the DEP handler does.
+            double tot = acc.outrate.elementSum();
+            double rnd = Maths.rand();
+            double cum = 0;
+            int fc = n - 1;
+            for (int row = 0; row < n; row++) {
+                cum += acc.outrate.get(row) / tot;
+                if (rnd <= cum) { fc = row; break; }
+            }
+            Matrix nr = new Matrix(1, 1); nr.set(0, 0, tot);
+            Matrix np = new Matrix(1, 1); np.set(0, 0, 1.0);
+            return new Ret.EventResult(Matrix.extractRows(acc.outspace, fc, fc + 1, null), nr, np,
+                    Matrix.extractRows(outstartS, fc, fc + 1, null), Matrix.extractRows(outpreemptS, fc, fc + 1, null));
+        }
+        return new Ret.EventResult(acc.outspace, acc.outrate, acc.outprob, outstartS, outpreemptS);
+    }
+
+    // Accumulator of the SWITCH handler's arcs (outprob 1 each).
+    private static final class SwitchAcc {
+        Matrix outspace = new Matrix(0, 0);
+        Matrix outrate = new Matrix(0, 0);
+        Matrix outprob = new Matrix(0, 0);
+        Matrix outstart;
+        Matrix outpreempt;
+
+        SwitchAcc(int R) {
+            outstart = new Matrix(0, R);
+            outpreempt = new Matrix(0, R);
+        }
+
+        void add(Matrix row, double rate) {
+            outspace = Matrix.concatRows(outspace, row, null);
+            outrate = Matrix.concatRows(outrate, Matrix.singleton(rate), null);
+            outprob = Matrix.concatRows(outprob, Matrix.singleton(1.0), null);
+        }
+    }
+
+    private static boolean sameRow(Matrix cand, Matrix inspace, int row) {
+        if (cand.getNumCols() != inspace.getNumCols()) {
+            return false;
+        }
+        for (int c = 0; c < cand.getNumCols(); c++) {
+            if (Math.abs(cand.get(0, c) - inspace.get(row, c)) > 1e-12) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // Exponential-patience reneging: a waiting (queued, not-in-service) class-r job
@@ -411,8 +572,202 @@ public class AfterEventStation implements Serializable {
                     Matrix np = new Matrix(1, 1); np.set(0, 0, 1.0); outprob = np;
                 }
             }
+        } else if (orbit > 0 && spaceBuf.getNumCols() > 0
+                && orbitProb(sn.orbitPersistProb, sn, ist, jobClass, 1.0) < 1) {
+            // Non-persistent orbit (Phung-Duc 2019, Sec. 2): a retrial that finds
+            // every server busy abandons with probability 1-orbitPersistProb, so one
+            // orbiting class-r job leaves the system at rate
+            // retrialRate*(1-orbitPersistProb). With probability orbitPersistProb it
+            // returns to the orbit, a self-loop that is not generated.
+            int slot = -1;
+            for (int c = 0; c < spaceBuf.getNumCols(); c++) {
+                if ((int) Math.round(spaceBuf.get(0, c)) == jobClass + 1) { slot = c; break; }
+            }
+            if (slot >= 0) {
+                Matrix bufK = removeBufJobPrependZero(spaceBuf, slot);
+                double retrialMu = sn.retrialMu.get(sn.stations.get(ist)).get(sn.jobclasses.get(jobClass)).get(0);
+                double orbitWeight = orbit;
+                if (sn.retrialPolicy != null) {
+                    Map<JobClass, Integer> pmap = sn.retrialPolicy.get(sn.stations.get(ist));
+                    Integer pol = (pmap != null) ? pmap.get(sn.jobclasses.get(jobClass)) : null;
+                    if (pol != null && pol.intValue() == RetrialPolicy.CONSTANT) {
+                        orbitWeight = 1.0;
+                    }
+                }
+                outspace = catBufSrvVar(bufK, spaceSrv, spaceVar);
+                outrate = new Matrix(1, 1);
+                outrate.set(0, 0, orbitWeight * retrialMu * (1 - orbitProb(sn.orbitPersistProb, sn, ist, jobClass, 1.0)));
+                outprob = new Matrix(1, 1);
+                outprob.set(0, 0, 1.0);
+            }
         }
         return new Ret.EventResult(outspace, outrate, outprob, tagPad(outstart, outspace.getNumRows(), R), null);
+    }
+
+    /** True when station ist has a retrial orbit for some class (non-empty sn.retrialProc entry). */
+    private static boolean isRetrialStation(NetworkStruct sn, int ist) {
+        if (sn.retrialProc == null || ist < 0) {
+            return false;
+        }
+        Map<JobClass, MatrixCell> rp = sn.retrialProc.get(sn.stations.get(ist));
+        if (rp == null) {
+            return false;
+        }
+        for (MatrixCell mc : rp.values()) {
+            if (mc != null && mc.size() > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Station-class entry of a sn.orbit*Prob map, or def when the map or the entry is absent. */
+    private static double orbitProb(Map<Station, Map<JobClass, Double>> m, NetworkStruct sn, int ist, int r, double def) {
+        if (m == null || ist < 0) {
+            return def;
+        }
+        Map<JobClass, Double> sm = m.get(sn.stations.get(ist));
+        if (sm == null) {
+            return def;
+        }
+        Double v = sm.get(sn.jobclasses.get(r));
+        return v == null ? def : v;
+    }
+
+    private static boolean hasOrbitalSearch(NetworkStruct sn, int ist, int R) {
+        for (int r = 0; r < R; r++) {
+            if (orbitProb(sn.orbitSearchProb, sn, ist, r, 0.0) > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Orbital search split of the DEP successors of a retrial station. Each
+     * successor frees one server (a retrial station never promotes from the orbit).
+     * With probability orbitSearchProb(ist,s) the server immediately takes a
+     * class-s orbiting job (entry phase drawn from pie), provided the successor's
+     * class-s orbit is not empty; with the remaining probability it stays idle.
+     * Rates are split, so the total DEP rate is unchanged. Mirrors the local
+     * function orbitalSearchSplit of MATLAB afterEventStation.m.
+     */
+    private static Ret.EventResult orbitalSearchSplit(NetworkStruct sn, int ind, int ist, int R, Matrix S, Matrix K, Matrix Ks,
+                                                      Map<Station, Map<JobClass, Matrix>> pie, int nbuf, int nsrv,
+                                                      Matrix outspace, Matrix outrate, Matrix outprob, Matrix outstart) {
+        int nrows = outspace.getNumRows();
+        if (outspace.getNumCols() < nbuf + nsrv) {
+            throw new RuntimeException(String.format("Orbital search at station '%s': a departure successor has %d columns, fewer than the %d buffer and server columns.",
+                    sn.nodenames.get(ind), outspace.getNumCols(), nbuf + nsrv));
+        }
+        double[] theta = new double[R];
+        for (int r = 0; r < R; r++) {
+            theta[r] = orbitProb(sn.orbitSearchProb, sn, ist, r, 0.0);
+        }
+        outstart = tagPad(outstart, nrows, R);
+        Matrix prob = new Matrix(nrows, 1);
+        for (int j = 0; j < nrows; j++) {
+            double pj = 1.0;
+            if (outprob != null && !outprob.isEmpty()) {
+                pj = (outprob.length() == 1) ? outprob.get(0) : outprob.get(j);
+            }
+            prob.set(j, 0, pj);
+        }
+        Matrix rate = new Matrix(nrows, 1);
+        for (int j = 0; j < nrows; j++) {
+            rate.set(j, 0, outrate.get(j));
+        }
+        java.util.List<double[]> newSpace = new java.util.ArrayList<double[]>();
+        java.util.List<double[]> newStart = new java.util.ArrayList<double[]>();
+        java.util.List<Double> newRate = new java.util.ArrayList<Double>();
+        java.util.List<Double> newProb = new java.util.ArrayList<Double>();
+        int ncols = outspace.getNumCols();
+        for (int j = 0; j < nrows; j++) {
+            double busy = 0;
+            for (int c = nbuf; c < nbuf + nsrv; c++) {
+                busy += outspace.get(j, c);
+            }
+            if (busy >= S.get(ist)) {
+                continue; // no free server in this successor
+            }
+            double keep = 1.0;
+            for (int sc = 0; sc < R; sc++) {
+                if (theta[sc] <= 0) {
+                    continue;
+                }
+                int slot = -1;
+                for (int c = 0; c < nbuf; c++) {
+                    if ((int) Math.round(outspace.get(j, c)) == sc + 1) { slot = c; break; }
+                }
+                if (slot < 0) {
+                    continue; // empty class-s orbit: the search finds nobody
+                }
+                keep -= theta[sc];
+                Matrix pentry = pie.get(sn.stations.get(ist)).get(sn.jobclasses.get(sc));
+                int Ksc = (int) K.get(sc);
+                boolean allNan = true;
+                for (int k = 0; k < Ksc; k++) {
+                    if (!Double.isNaN(pentry.get(k))) { allNan = false; break; }
+                }
+                for (int kentry = 0; kentry < Ksc; kentry++) {
+                    double pe = allNan ? 1.0 / Ksc : pentry.get(kentry);
+                    if (pe <= 0) {
+                        continue;
+                    }
+                    double[] row = new double[ncols];
+                    for (int c = 0; c < ncols; c++) {
+                        row[c] = outspace.get(j, c);
+                    }
+                    // remove the orbiting job at slot and re-pad a zero on the left
+                    for (int c = slot; c > 0; c--) {
+                        row[c] = row[c - 1];
+                    }
+                    row[0] = 0;
+                    int col = nbuf + (int) Ks.get(sc) + kentry;
+                    row[col] = row[col] + 1;
+                    newSpace.add(row);
+                    newRate.add(rate.get(j) * theta[sc] * pe);
+                    newProb.add(prob.get(j));
+                    double[] st = new double[R];
+                    for (int r = 0; r < R; r++) {
+                        st[r] = outstart.get(j, r);
+                    }
+                    st[sc] = st[sc] + 1;
+                    newStart.add(st);
+                }
+            }
+            rate.set(j, 0, rate.get(j) * keep);
+        }
+        int ntot = nrows + newSpace.size();
+        // drop arcs whose whole rate moved to the search branches (orbitSearchProb = 1)
+        int nlive = 0;
+        for (int j = 0; j < nrows; j++) {
+            if (rate.get(j) > 0) nlive++;
+        }
+        for (Double v : newRate) {
+            if (v > 0) nlive++;
+        }
+        Matrix os = new Matrix(nlive, ncols);
+        Matrix orate = new Matrix(nlive, 1);
+        Matrix oprob = new Matrix(nlive, 1);
+        Matrix ostart = new Matrix(nlive, R);
+        int w = 0;
+        for (int j = 0; j < ntot; j++) {
+            double rj = (j < nrows) ? rate.get(j) : newRate.get(j - nrows);
+            if (!(rj > 0)) {
+                continue;
+            }
+            for (int c = 0; c < ncols; c++) {
+                os.set(w, c, (j < nrows) ? outspace.get(j, c) : newSpace.get(j - nrows)[c]);
+            }
+            for (int r = 0; r < R; r++) {
+                ostart.set(w, r, (j < nrows) ? outstart.get(j, r) : newStart.get(j - nrows)[r]);
+            }
+            orate.set(w, 0, rj);
+            oprob.set(w, 0, (j < nrows) ? prob.get(j) : newProb.get(j - nrows));
+            w++;
+        }
+        return new Ret.EventResult(os, orate, oprob, ostart, null);
     }
 
     private static Ret.EventResult handleArv(NetworkStruct sn, int ind, Matrix inspace, EventType event, int jobClass, boolean isSimulation,
@@ -613,7 +968,17 @@ public class AfterEventStation implements Serializable {
                             // station and immediate switchovers: it therefore reaches the
                             // arriving job in zero time and starts a visit on it at once.
                             Polling.Info pinfoA = Polling.info(sn, ind);
-                            outprobK = new Matrix(spaceSrvK.getNumRows(), 1);
+                            Polling.requirePH(pinfoA);
+                            // Under a load-dependent order a parked server waits at the
+                            // buffer it left, so a parked arrival may branch (a switchover
+                            // out of that buffer, possibly over several entry phases): the
+                            // rows are rebuilt one outcome at a time.
+                            List<Matrix> bufA = new ArrayList<Matrix>();
+                            List<Matrix> srvA = new ArrayList<Matrix>();
+                            List<Matrix> varA = new ArrayList<Matrix>();
+                            List<Double> probA = new ArrayList<Double>();
+                            List<Integer> startA = new ArrayList<Integer>();
+                            List<Double> preA = new ArrayList<Double>();
                             for (int row = 0; row < spaceSrvK.getNumRows(); row++) {
                                 int srvclassA = -1;
                                 for (int r = 0; r < R; r++) {
@@ -623,30 +988,67 @@ public class AfterEventStation implements Serializable {
                                     }
                                     if (tot > 0) { srvclassA = r; break; }
                                 }
+                                Matrix bufRowA = Matrix.extractRows(spaceBufK, row, row + 1, null);
+                                Matrix srvRowA = Matrix.extractRows(spaceSrvK, row, row + 1, null);
                                 Matrix varRowA = Matrix.extractRows(spaceVarK, row, row + 1, null);
-                                int[] ctlA = Polling.get(pinfoA, varRowA, srvclassA);
-                                if (srvclassA < 0 && ctlA[1] == 0) {
-                                    // Parked: the arriving job is the only work present, so
-                                    // the walk necessarily resolves to a visit on its own
-                                    // class; it enters service here and never occupies the buffer.
+                                int[] cA = Polling.getFull(pinfoA, varRowA, srvclassA);
+                                if (srvclassA < 0 && cA[1] == 0) {
+                                    // Parked: the arriving job is the only work present. In a
+                                    // fixed visit order the walk necessarily resolves to a visit
+                                    // on its own class: it enters service here and never
+                                    // occupies the buffer. Under a load-dependent order a job of
+                                    // another class may instead wait for the switchover out of
+                                    // the buffer the server waits at.
                                     int[] nbufA = new int[R];
                                     for (int r = 0; r < R; r++) {
-                                        nbufA[r] = (int) Math.round(spaceBufK.get(row, r));
+                                        nbufA[r] = (int) Math.round(bufRowA.get(0, r));
                                     }
                                     nbufA[jobClass] += 1;
-                                    int[] resA = Polling.next(pinfoA, ctlA[0], nbufA, R, true);
-                                    int colSrvA = (int) (Ks.get(jobClass) + kentry);
-                                    spaceSrvK.set(row, colSrvA, spaceSrvK.get(row, colSrvA) + 1);
-                                    startK.set(row, 0, jobClass + 1); // a parked server takes it at once
-                                    Matrix setA = Polling.set(pinfoA, varRowA, resA[0], 0, resA[2]);
-                                    for (int c = 0; c < setA.getNumCols(); c++) {
-                                        spaceVarK.set(row, c, setA.get(0, c));
+                                    Polling.Advance BA = Polling.advance(pinfoA, cA, nbufA, true);
+                                    for (int bA = 0; bA < BA.size(); bA++) {
+                                        Matrix bufB = bufRowA.copy();
+                                        Matrix srvB = srvRowA.copy();
+                                        int st = 0;
+                                        if (BA.mode.get(bA).intValue() == Polling.MODE_VISIT) {
+                                            int colSrvA = (int) (Ks.get(jobClass) + kentry);
+                                            srvB.set(0, colSrvA, srvB.get(0, colSrvA) + 1);
+                                            st = jobClass + 1; // a parked server takes it at once
+                                        } else {
+                                            bufB.set(0, jobClass, bufB.get(0, jobClass) + 1);
+                                        }
+                                        bufA.add(bufB);
+                                        srvA.add(srvB);
+                                        varA.add(Polling.setFull(pinfoA, varRowA, BA.C.get(bA)));
+                                        probA.add(Double.valueOf(pentry.get(kentry) * BA.prob.get(bA).doubleValue()));
+                                        startA.add(Integer.valueOf(st));
+                                        preA.add(Double.valueOf(0));
                                     }
                                 } else {
-                                    spaceBufK.set(row, jobClass, spaceBufK.get(row, jobClass) + 1);
+                                    Matrix bufB = bufRowA.copy();
+                                    bufB.set(0, jobClass, bufB.get(0, jobClass) + 1);
+                                    bufA.add(bufB);
+                                    srvA.add(srvRowA);
+                                    varA.add(varRowA);
+                                    probA.add(Double.valueOf(pentry.get(kentry)));
+                                    startA.add(Integer.valueOf((int) Math.round(startK.get(row, 0))));
+                                    preA.add(Double.valueOf(preemptK.get(row, 0)));
                                 }
                             }
-                            outprobK.fill(pentry.get(kentry));
+                            int nA = bufA.size();
+                            spaceBufK = new Matrix(nA, spaceBufK.getNumCols());
+                            spaceSrvK = new Matrix(nA, spaceSrvK.getNumCols());
+                            spaceVarK = new Matrix(nA, spaceVarK.getNumCols());
+                            startK = new Matrix(nA, 1);
+                            preemptK = new Matrix(nA, 1);
+                            outprobK = new Matrix(nA, 1);
+                            for (int iA = 0; iA < nA; iA++) {
+                                for (int c = 0; c < spaceBufK.getNumCols(); c++) spaceBufK.set(iA, c, bufA.get(iA).get(0, c));
+                                for (int c = 0; c < spaceSrvK.getNumCols(); c++) spaceSrvK.set(iA, c, srvA.get(iA).get(0, c));
+                                for (int c = 0; c < spaceVarK.getNumCols(); c++) spaceVarK.set(iA, c, varA.get(iA).get(0, c));
+                                startK.set(iA, 0, startA.get(iA).intValue());
+                                preemptK.set(iA, 0, preA.get(iA).doubleValue());
+                                outprobK.set(iA, 0, probA.get(iA).doubleValue());
+                            }
                             break;
                         }
                         case SIRO:
@@ -737,7 +1139,8 @@ public class AfterEventStation implements Serializable {
                                 for (int i = 0; i < spaceSrvK.getNumRows(); i++) {
                                     Matrix row = Matrix.extractRows(spaceSrvK, i, i + 1, null);
                                     int rowSum = (int) row.elementSum();
-                                    double SeffA = S.get(ist) - (i < nbA.getNumRows() ? nbA.get(i, 0) : 0);
+                                    double SeffA = effectiveServersArv(sn, ind, S.get(ist) - (i < nbA.getNumRows() ? nbA.get(i, 0) : 0),
+                                            spaceBufK, spaceSrvK, spaceVarK, i, jobClass);
                                     if (rowSum >= SeffA) {
                                         all_busy_srv.set(i, 0, 1);
                                     } else {
@@ -750,7 +1153,8 @@ public class AfterEventStation implements Serializable {
                                 for (int i = 0; i < spaceSrvK.getNumRows(); i++) {
                                     Matrix row = Matrix.extractRows(spaceSrvK, i, i + 1, null);
                                     int rowSum = (int) row.elementSum();
-                                    double SeffA = S.get(ist) - (i < nbA.getNumRows() ? nbA.get(i, 0) : 0);
+                                    double SeffA = effectiveServersArv(sn, ind, S.get(ist) - (i < nbA.getNumRows() ? nbA.get(i, 0) : 0),
+                                            spaceBufK, spaceSrvK, spaceVarK, i, jobClass);
                                     if (rowSum < SeffA) {
                                         idle_srv.set(i, 0, 1);
                                     } else {
@@ -1614,6 +2018,32 @@ public class AfterEventStation implements Serializable {
                         }
                     }
                 }
+                // Non-persistent retrial customers (Phung-Duc 2019, Sec. 2): a fresh
+                // arrival that finds every server busy joins the orbit with
+                // probability orbitJoinProb and is lost otherwise (destination state
+                // unchanged), in the same form as the balking branch above. Mirrors
+                // MATLAB afterEventStation.m.
+                if (!outspace.isEmpty() && isRetrialStation(sn, ist)) {
+                    double joinProb = orbitProb(sn.orbitJoinProb, sn, ist, jobClass, 1.0);
+                    double busySrv = 0;
+                    for (int c = 0; c < spaceSrv.getNumCols(); c++) {
+                        busySrv += spaceSrv.get(0, c);
+                    }
+                    if (joinProb < 1 && busySrv >= S.get(ist)) {
+                        outprob = Matrix.scaleMult(outprob, joinProb);
+                        Matrix inrow = Matrix.extractRows(inspace, 0, 1, null);
+                        if (outspace.getNumCols() > inrow.getNumCols()) {
+                            Matrix zeros = new Matrix(1, outspace.getNumCols() - inrow.getNumCols());
+                            zeros.zero();
+                            inrow = Matrix.concatColumns(zeros, inrow, null);
+                        }
+                        outspace = Matrix.concatRows(outspace, inrow, null);
+                        Matrix jr = new Matrix(1, 1); jr.set(0, 0, -1);
+                        outrate = Matrix.concatRows(outrate, jr, null);
+                        Matrix jp = new Matrix(1, 1); jp.set(0, 0, 1 - joinProb);
+                        outprob = Matrix.concatRows(outprob, jp, null);
+                    }
+                }
                 // ARV results are NOT cached (matching MATLAB behavior which only caches DEP and PHASE)
                 if (isSimulation) {
                     if (outprob.getNumRows() > 1) {
@@ -1751,6 +2181,56 @@ public class AfterEventStation implements Serializable {
             }
         }
         return acc.isEmpty() ? blk : Matrix.concatRows(acc, blk, null);
+    }
+
+    /**
+     * ARV over several input rows at a non-persistent retrial station: each row
+     * is dispatched on its own and the successors are stacked, with widths
+     * left-padded with zeros and tags padded to one row per successor.
+     */
+    private static Ret.EventResult arvPerRow(NetworkStruct sn, int ind, Matrix inspace, EventType event, int jobClass, boolean isSimulation,
+                                             Matrix outspace, Matrix outrate, Matrix outprob, EventCache eventCache,
+                                             int M, int R, Matrix S, Matrix phasessz, Matrix phaseshift, Map<Station, Map<JobClass, Matrix>> pie, Matrix ismkvmodclass,
+                                             Matrix lldscaling, int lldlimit, Map<Station, SerializableFunction<Matrix, Matrix>> cdscaling,
+                                             boolean hasOnlyExp, int ist, Matrix K, Matrix Ks, Map<Station, Map<JobClass, Matrix>> mu, Map<Station, Map<JobClass, Matrix>> phi,
+                                             Map<Station, Map<JobClass, MatrixCell>> proc, Matrix capacity, Matrix classcap, double V, Matrix spaceBuf, Matrix spaceSrv, Matrix spaceVar, EventCacheKey key, boolean noPromote) {
+        int n = inspace.getNumRows();
+        Matrix os = new Matrix(0, 0), orr = new Matrix(0, 0), op = new Matrix(0, 0), ost = new Matrix(0, 0), opr = new Matrix(0, 0);
+        for (int j = 0; j < n; j++) {
+            Matrix buf = (spaceBuf != null && spaceBuf.getNumRows() == n) ? Matrix.extractRows(spaceBuf, j, j + 1, null) : spaceBuf;
+            Matrix srv = (spaceSrv != null && spaceSrv.getNumRows() == n) ? Matrix.extractRows(spaceSrv, j, j + 1, null) : spaceSrv;
+            Matrix var = (spaceVar != null && spaceVar.getNumRows() == n) ? Matrix.extractRows(spaceVar, j, j + 1, null) : spaceVar;
+            Ret.EventResult r = afterEventStationDispatch(sn, ind, Matrix.extractRows(inspace, j, j + 1, null), event, jobClass, isSimulation,
+                    outspace == null ? null : outspace.copy(), outrate == null ? null : outrate.copy(), outprob == null ? null : outprob.copy(),
+                    eventCache, M, R, S, phasessz, phaseshift, pie, ismkvmodclass, lldscaling, lldlimit, cdscaling, hasOnlyExp, ist, K, Ks, mu, phi,
+                    proc, capacity, classcap, V, buf, srv, var, key, noPromote);
+            if (r.outspace == null || r.outspace.isEmpty()) {
+                continue;
+            }
+            Matrix s = r.outspace;
+            int nr = s.getNumRows();
+            if (!os.isEmpty() && os.getNumCols() > s.getNumCols()) {
+                Matrix z = new Matrix(nr, os.getNumCols() - s.getNumCols());
+                z.zero();
+                s = Matrix.concatColumns(z, s, null);
+            } else if (!os.isEmpty() && os.getNumCols() < s.getNumCols()) {
+                Matrix z = new Matrix(os.getNumRows(), s.getNumCols() - os.getNumCols());
+                z.zero();
+                os = Matrix.concatColumns(z, os, null);
+            }
+            Matrix rr = new Matrix(nr, 1), pp = new Matrix(nr, 1);
+            for (int i = 0; i < nr; i++) {
+                rr.set(i, 0, r.outrate.getNumRows() == 1 ? r.outrate.get(0, 0) : r.outrate.get(i, 0));
+                pp.set(i, 0, r.outprob.getNumRows() == 1 ? r.outprob.get(0, 0) : r.outprob.get(i, 0));
+            }
+            os = os.isEmpty() ? s : Matrix.concatRows(os, s, null);
+            orr = orr.isEmpty() ? rr : Matrix.concatRows(orr, rr, null);
+            op = op.isEmpty() ? pp : Matrix.concatRows(op, pp, null);
+            Matrix st = tagPad(r.outstart, nr, R), pr = tagPad(r.outpreempt, nr, R);
+            ost = ost.isEmpty() ? st : Matrix.concatRows(ost, st, null);
+            opr = opr.isEmpty() ? pr : Matrix.concatRows(opr, pr, null);
+        }
+        return new Ret.EventResult(os, orr, op, ost, opr);
     }
 
     /**
@@ -1927,7 +2407,10 @@ public class AfterEventStation implements Serializable {
                                             }
                                             for (int kentry = 0; kentry < K.get(phclass); kentry++) {
                                                 double arvRate = D1_srv.get(k, kentry);
-                                                if (arvRate <= 0) {
+                                                // only a ZERO entry is no transition: a ME/RAP fit
+                                                // (Gamma, Uniform) has NEGATIVE D1 entries that
+                                                // must stay in the generator
+                                                if (arvRate == 0) {
                                                     continue;
                                                 }
                                                 Matrix.extract(inspace, 0, inspace.getNumRows(), (int) (inspace.getNumCols() - K.elementSum() - V), (int) (inspace.getNumCols() - V), spaceSrv, 0, 0); // server state
@@ -2197,12 +2680,24 @@ public class AfterEventStation implements Serializable {
                                                 minPrio = rPrio;
                                             }
                                         }
+                                        // n <= c: every job holds a server, so priority does not matter and the
+                                        // station is plain PS (afterEventStation.m, "if all(ni(en) <= S(ist))").
+                                        // Without this branch a lower-priority job was frozen although a server was idle.
+                                        boolean psprioAllFit = true;
+                                        for (int row = 0; row < en.getNumRows(); row++) {
+                                            if (en.get(row, 0) == 1 && ni.get(row) > S.get(ist)) {
+                                                psprioAllFit = false;
+                                                break;
+                                            }
+                                        }
                                         // now check if the class is running or not
-                                        if (sn.classprio.get(jobClass) == minPrio) {
+                                        if (psprioAllFit || sn.classprio.get(jobClass) == minPrio) {
                                             Matrix niprio = ni.copy();
-                                            for (int r = 0; r < sn.nclasses; r++) {
-                                                if (sn.classprio.get(r) != minPrio) {
-                                                    niprio.subEq(Matrix.singleton(nir.get(0, r)));
+                                            if (!psprioAllFit) {
+                                                for (int r = 0; r < sn.nclasses; r++) {
+                                                    if (sn.classprio.get(r) != minPrio) {
+                                                        niprio.subEq(Matrix.singleton(nir.get(0, r)));
+                                                    }
                                                 }
                                             }
                                             // record departure after event
@@ -2291,7 +2786,7 @@ public class AfterEventStation implements Serializable {
                                                 outrate = Matrix.concatRows(outrate, outrate_bottom, null);
                                             } else {
                                                 double cdscalingIst = cdScalar(cdscaling, sn.stations.get(ist), nir, jobClass);
-                                                double lld = lldscaling.get(ist, (int) Maths.min(niprio.get(0), lldscaling.getNumCols() - 1));
+                                                double lld = lldscaling.get(ist, (int) Maths.min(niprio.get(0) - 1, lldscaling.getNumCols() - 1));
                                                 Matrix outrate_bottom = Matrix.scaleMult(rateEnPsPrio, cdscalingIst * lld);
                                                 outrate = Matrix.concatRows(outrate, outrate_bottom, null);
                                             }
@@ -2345,7 +2840,10 @@ public class AfterEventStation implements Serializable {
                                         Matrix nbD = ReplyBlock.blockedTotal(sn, ind, spaceVar);
                                         Matrix enWbuf = new Matrix(en.getNumRows(), 1);
                                         for (int row = 0; row < en.getNumRows(); row++) {
-                                            double SeffD = S.get(ist) - (row < nbD.getNumRows() ? nbD.get(row, 0) : 0);
+                                            // servers OFF, setting up or in delay-off are not busy
+                                            // with a job (SetupDelayOff): 0 without a setup block
+                                            double SeffD = S.get(ist) - (row < nbD.getNumRows() ? nbD.get(row, 0) : 0)
+                                                    - SetupDelayOff.unavailable(sn, ind, spaceVar, row);
                                             if (en.get(row, 0) == 1 && ni.get(row) > SeffD) {
                                                 enWbuf.set(row, 0, 1);
                                             } else {
@@ -3101,7 +3599,7 @@ public class AfterEventStation implements Serializable {
                                         }
 
                                         if (S.get(ist) > 1) {
-                                            InputOutput.line_error(ErrorId.unsupported("SchedStrategy_DPS"), InputOutput.mfilename(new Object() {
+                                            InputOutput.line_error(ErrorId.unsupported("MultiServer"), InputOutput.mfilename(new Object() {
                                             }), "Multi-server DPS stations are not supported yet.");
                                         }
 
@@ -3205,7 +3703,7 @@ public class AfterEventStation implements Serializable {
                                             outrate = Matrix.concatRows(outrate, outrate_bottom, null);
                                         } else {
                                             double cdscalingIst = cdScalar(cdscaling, sn.stations.get(ist), nir, jobClass);
-                                            double lld = lldscaling.get(ist, (int) Maths.min(ni.get(0), lldscaling.getNumCols() - 1));
+                                            double lld = lldscaling.get(ist, (int) Maths.min(ni.get(0) - 1, lldscaling.getNumCols() - 1));
                                             Matrix outrate_bottom = Matrix.scaleMult(rateEnDps, cdscalingIst * lld);
                                             outrate = Matrix.concatRows(outrate, outrate_bottom, null);
                                         }
@@ -3240,7 +3738,7 @@ public class AfterEventStation implements Serializable {
                                             }
 
                                             if (S.get(ist) > 1) {
-                                                InputOutput.line_error(ErrorId.unsupported("SchedStrategy_DPS"), InputOutput.mfilename(new Object() {
+                                                InputOutput.line_error(ErrorId.unsupported("MultiServer"), InputOutput.mfilename(new Object() {
                                                 }), "Multi-server DPS stations are not supported yet.");
                                             }
 
@@ -3344,7 +3842,7 @@ public class AfterEventStation implements Serializable {
                                                 outrate = Matrix.concatRows(outrate, outrate_bottom, null);
                                             } else {
                                                 double cdscalingIst = cdScalar(cdscaling, sn.stations.get(ist), nirprio, jobClass);
-                                                double lld = lldscaling.get(ist, (int) Maths.min(niprio.get(0), lldscaling.getNumCols() - 1));
+                                                double lld = lldscaling.get(ist, (int) Maths.min(niprio.get(0) - 1, lldscaling.getNumCols() - 1));
                                                 Matrix outrate_bottom = Matrix.scaleMult(rateEnDpsPrio, cdscalingIst * lld);
                                                 outrate = Matrix.concatRows(outrate, outrate_bottom, null);
                                             }
@@ -3392,7 +3890,7 @@ public class AfterEventStation implements Serializable {
                                         }
 
                                         if (S.get(ist) > 1) {
-                                            InputOutput.line_error(ErrorId.unsupported("SchedStrategy_GPS"), InputOutput.mfilename(new Object() {
+                                            InputOutput.line_error(ErrorId.unsupported("MultiServer"), InputOutput.mfilename(new Object() {
                                             }), "Multi-server GPS stations are not supported yet.");
                                         }
 
@@ -3499,7 +3997,7 @@ public class AfterEventStation implements Serializable {
                                             outrate = Matrix.concatRows(outrate, outrate_bottom, null);
                                         } else {
                                             double cdscalingIst = cdScalar(cdscaling, sn.stations.get(ist), nir, jobClass);
-                                            double lld = lldscaling.get(ist, (int) Maths.min(ni.get(0), lldscaling.getNumCols() - 1));
+                                            double lld = lldscaling.get(ist, (int) Maths.min(ni.get(0) - 1, lldscaling.getNumCols() - 1));
                                             Matrix outrate_bottom = Matrix.scaleMult(rateEnGps, cdscalingIst * lld);
                                             outrate = Matrix.concatRows(outrate, outrate_bottom, null);
                                         }
@@ -3534,7 +4032,7 @@ public class AfterEventStation implements Serializable {
                                             }
 
                                             if (S.get(ist) > 1) {
-                                                InputOutput.line_error(ErrorId.unsupported("SchedStrategy_GPS"), InputOutput.mfilename(new Object() {
+                                                InputOutput.line_error(ErrorId.unsupported("MultiServer"), InputOutput.mfilename(new Object() {
                                                 }), "Multi-server GPS stations are not supported yet.");
                                             }
 
@@ -3641,7 +4139,7 @@ public class AfterEventStation implements Serializable {
                                                 outrate = Matrix.concatRows(outrate, outrate_bottom, null);
                                             } else {
                                                 double cdscalingIst = cdScalar(cdscaling, sn.stations.get(ist), nirprio, jobClass);
-                                                double lld = lldscaling.get(ist, (int) Maths.min(niprio.get(0), lldscaling.getNumCols() - 1));
+                                                double lld = lldscaling.get(ist, (int) Maths.min(niprio.get(0) - 1, lldscaling.getNumCols() - 1));
                                                 Matrix outrate_bottom = Matrix.scaleMult(rateEnGpsPrio, cdscalingIst * lld);
                                                 outrate = Matrix.concatRows(outrate, outrate_bottom, null);
                                             }
@@ -5304,6 +5802,7 @@ public class AfterEventStation implements Serializable {
                                         // buffer of each state row, so the rows are resolved
                                         // one by one rather than as a vectorized promotion.
                                         Polling.Info pinfoD = Polling.info(sn, ind);
+                                        Polling.requirePH(pinfoD);
                                         Matrix spaceSrvD = Matrix.extract(inspace, 0, inspace.getNumRows(), (int) (inspace.getNumCols() - K.elementSum() - V), (int) (inspace.getNumCols() - V));
                                         Matrix spaceBufD = Matrix.extract(inspace, 0, inspace.getNumRows(), 0, (int) (inspace.getNumCols() - K.elementSum() - V));
                                         // spaceVar is NOT re-sliced from inspace: it already
@@ -5320,7 +5819,8 @@ public class AfterEventStation implements Serializable {
                                                 continue;
                                             }
                                             Matrix varRowD = Matrix.extractRows(spaceVar, row, row + 1, null);
-                                            int[] ctlD = Polling.get(pinfoD, varRowD, jobClass);
+                                            int[] cD = Polling.getFull(pinfoD, varRowD, jobClass);
+                                            int[] ctlD = cD;
                                             if (ctlD[1] != 0) {
                                                 continue; // no job can complete while the server is walking
                                             }
@@ -5339,6 +5839,7 @@ public class AfterEventStation implements Serializable {
                                                     goonD = nbufD[jobClass] > 0;
                                                     break;
                                                 case GATED:
+                                                case GLIMITED:
                                                     ctrnextD = ctlD[2] - 1; // one of the gated jobs completed
                                                     goonD = ctrnextD > 0;
                                                     break;
@@ -5353,21 +5854,30 @@ public class AfterEventStation implements Serializable {
                                                 default:
                                                     throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_POLLING"), "Unsupported polling type: " + pinfoD.ptype);
                                             }
-                                            int qD, modeD, budgetD;
-                                            if (goonD) {
-                                                qD = jobClass; modeD = Polling.MODE_VISIT; budgetD = ctrnextD;
-                                            } else {
-                                                int[] resD = Polling.next(pinfoD, jobClass, nbufD, R, false);
-                                                qD = resD[0]; modeD = resD[1]; budgetD = resD[2];
+                                            if (pinfoD.tmode != jline.lang.constant.PollingTimer.NONE && cD[4] == 0) {
+                                                // a non-preemptive visit timer expired during this
+                                                // service: the visit ends with it, whatever the discipline
+                                                goonD = false;
                                             }
-                                            Polling.Landing landD = Polling.land(pinfoD, qD, modeD, budgetD,
-                                                    bufRowD, srvRowD, varRowD, K, Ks, pie.get(sn.stations.get(ist)), sn.jobclasses, R);
+                                            Polling.Advance BD;
+                                            if (goonD) {
+                                                BD = new Polling.Advance();
+                                                BD.C.add(cD.clone());
+                                                BD.C.get(0)[2] = ctrnextD;
+                                                BD.mode.add(Integer.valueOf(Polling.MODE_VISIT));
+                                                BD.q.add(Integer.valueOf(jobClass));
+                                                BD.prob.add(Double.valueOf(1.0));
+                                            } else {
+                                                BD = Polling.advance(pinfoD, cD, nbufD, false);
+                                            }
+                                            Polling.LandingAll landD = Polling.landAll(pinfoD, BD,
+                                                    bufRowD, srvRowD, varRowD, K, Ks, pie.get(sn.stations.get(ist)), sn.jobclasses);
                                             for (int jD = 0; jD < landD.rows.size(); jD++) {
                                                 outspace = Matrix.concatRows(outspace, landD.rows.get(jD), null);
-                                                // a visit (mode 1) pulls a waiting class-qD job into the
-                                                // server; a switchover or a park starts nobody
-                                                if (modeD == Polling.MODE_VISIT) {
-                                                    outstart = tagArc(outstart, outspace.getNumRows(), 1, R, qD + 1);
+                                                // a visit pulls a waiting job into the server;
+                                                // a switchover or a park starts nobody
+                                                if (landD.starts.get(jD).intValue() >= 0) {
+                                                    outstart = tagArc(outstart, outspace.getNumRows(), 1, R, landD.starts.get(jD).intValue() + 1);
                                                 }
                                                 double cdD = cdScalar(cdscaling, sn.stations.get(ist), nir, jobClass);
                                                 double lldD;
@@ -5795,6 +6305,11 @@ public class AfterEventStation implements Serializable {
                                                             }
 
                                                             if (!rateEnWbufSeptLept.isEmpty()) {
+                                                                // The promoted job starts in entry phase kentry with probability
+                                                                // pie(kentry), as afterEventStation.m does (rate_k = rate * pentry(kentry));
+                                                                // without it a K-phase class was promoted at K times its rate.
+                                                                Matrix pentrySeptLept = pie.get(sn.stations.get(ist)).get(sn.jobclasses.get(r));
+                                                                rateEnWbufSeptLept = Matrix.scaleMult(rateEnWbufSeptLept, pentrySeptLept.get(kentry));
                                                                 // Extract rows for enabled states with jobs of class r in buffer
                                                                 Matrix spaceBufREnWbuf = new Matrix(0, 0);
                                                                 Matrix spaceSrvREnWbuf = new Matrix(0, 0);
@@ -5860,6 +6375,17 @@ public class AfterEventStation implements Serializable {
 
                             }
                         }
+                        // Orbital search (Artalejo, Joshua and Krishnamoorthy 2002): at a
+                        // retrial station the freed server takes an orbiting job with
+                        // probability orbitSearchProb instead of staying idle.
+                        if (!noPromote && !outspace.isEmpty() && isRetrialStation(sn, ist) && hasOrbitalSearch(sn, ist, R)) {
+                            Ret.EventResult os = orbitalSearchSplit(sn, ind, ist, R, S, K, Ks, pie,
+                                    spaceBuf.getNumCols(), spaceSrv.getNumCols(), outspace, outrate, outprob, outstart);
+                            outspace = os.outspace;
+                            outrate = os.outrate;
+                            outprob = os.outprob;
+                            outstart = os.outstart;
+                        }
                         outstart = tagPad(outstart, outspace.getNumRows(), R);
                         Ret.EventResult result_d = new Ret.EventResult(outspace, outrate, outprob, outstart, null);
                         eventCache.put(key, result_d);
@@ -5893,26 +6419,10 @@ public class AfterEventStation implements Serializable {
                     Ret.EventResult result_d = new Ret.EventResult(outspace, outrate, outprob, outstart, null);
                     eventCache.put(key, result_d);
                 }
-        // True BAS: when the front job is already blocked (completed, held at the server),
-        // this DEP is the *instant transfer* of that job downstream — fire at rate 1e7
-        // (effectively instant) and clear the blocked marker in the successor. The
-        // complementary become-blocked transition (b:0->1 when the destination is full) is
-        // added by the CTMC generator, since only it can see the destination's occupancy.
-        // Gate on the dedicated sn.isbasblocking field (set for the blocking station
-        // under BOTH declaration forms), not the shared marker column which a width-1
-        // polling controller also sets. See BUG-83.
-        if (sn.isbasblocking != null && ind < sn.isbasblocking.length() && sn.isbasblocking.get(ind) == 1
-                && !inspace.isEmpty() && inspace.getNumCols() >= 1
-                && inspace.get(0, inspace.getNumCols() - 1) == 1.0
-                && !outspace.isEmpty()) {
-            int obcol = outspace.getNumCols() - 1;
-            for (int row = 0; row < outspace.getNumRows(); row++) {
-                outspace.set(row, obcol, 0.0);
-            }
-            for (int row = 0; row < outrate.length(); row++) {
-                outrate.set(row, 1.0e7);
-            }
-        }
+        // True BAS (BUG-110): the held-job block rides through this handler unchanged. The
+        // CTMC generator and the serial SSA engine fire a held row as the same row with the
+        // block cleared and set the block of every outcome themselves (BasBlock.depArcs),
+        // since only they see which target a held job waits for and whether it has room.
         return new Ret.EventResult(outspace, outrate, outprob, tagPad(outstart, outspace.getNumRows(), R), null);
     }
 
@@ -6056,11 +6566,21 @@ public class AfterEventStation implements Serializable {
                                             if (ni_value_psprio <= S.get(ist) || (int) sn.classprio.get(jobClass) == minPrioPsPh) {
                                                 double proc_value_psprio = proc.get(sn.stations.get(ist)).get(sn.jobclasses.get(jobClass)).get(0).get(k, kdest);
                                                 double kir_value_psprio = kir.get(k).get(jobClass);
+                                                // The servers are shared by the priority group in service alone once
+                                                // ni > S, as the DEP arm has it (afterEventStation.m case PHASE).
+                                                double nShare_psprio = ni_value_psprio;
+                                                if (ni_value_psprio > S.get(ist)) {
+                                                    nShare_psprio = 0.0;
+                                                    for (int r = 0; r < sn.nclasses; r++) {
+                                                        if (sn.classprio.get(r) == sn.classprio.get(jobClass)) {
+                                                            nShare_psprio += nir.get(0, r);
+                                                        }
+                                                    }
+                                                }
                                                 Matrix numerator_prio = new Matrix(1, 1);
-                                                // proc*kir/ni*min(ni,S), as in afterEventStation.m case PHASE
-                                                numerator_prio.set(0, 0, proc_value_psprio * kir_value_psprio * Maths.min(ni_value_psprio, S.get(ist)));
+                                                numerator_prio.set(0, 0, proc_value_psprio * kir_value_psprio * Maths.min(nShare_psprio, S.get(ist)));
                                                 Matrix denom_prio = new Matrix(1, 1);
-                                                denom_prio.set(0, 0, ni_value_psprio);
+                                                denom_prio.set(0, 0, nShare_psprio);
                                                 rate = numerator_prio.elementDivide(denom_prio);
                                             } else {
                                                 // Not in highest priority group - no service
@@ -6138,7 +6658,7 @@ public class AfterEventStation implements Serializable {
                                         }
                                         case DPS:
                                             if (S.get(ist) > 1) {
-                                                InputOutput.line_error(ErrorId.unsupported("SchedStrategy_DPS"), InputOutput.mfilename(new Object() {
+                                                InputOutput.line_error(ErrorId.unsupported("MultiServer"), InputOutput.mfilename(new Object() {
                                                 }), "Multi-server DPS not supported yet");
                                             }
 
@@ -6163,7 +6683,7 @@ public class AfterEventStation implements Serializable {
                                             break;
                                         case GPS:
                                             if (S.get(ist) > 1) {
-                                                InputOutput.line_error(ErrorId.unsupported("SchedStrategy_GPS"), InputOutput.mfilename(new Object() {
+                                                InputOutput.line_error(ErrorId.unsupported("MultiServer"), InputOutput.mfilename(new Object() {
                                                 }), "Multi-server GPS not supported yet");
                                             }
 
@@ -6183,7 +6703,12 @@ public class AfterEventStation implements Serializable {
 
                                             double proc_value_gps = proc.get(sn.stations.get(ist)).get(sn.jobclasses.get(jobClass)).get(0).get(k, kdest);
                                             double kir_value_gps = kir.get(k).get(jobClass);
-                                            double wcirGps = wGps.mult(cirGps).get(0);
+                                            // w_i*cir(:) in MATLAB: cir(:) is a COLUMN
+                                            Matrix cirGpsCol = new Matrix(0, 0);
+                                            for (int col = 0; col < cirGps.getNumCols(); col++) {
+                                                cirGpsCol = Matrix.concatRows(cirGpsCol, cirGps.getColumn(col), null);
+                                            }
+                                            double wcirGps = wGps.mult(cirGpsCol).get(0);
                                             rate.set(0, 0, proc_value_gps * kir_value_gps / nir.get(jobClass) * wGps.get(jobClass) / wcirGps);
                                             break;
                                         case FCFS:
@@ -6345,6 +6870,11 @@ public class AfterEventStation implements Serializable {
         }
         int nCols = inspace.getNumCols();
         int W = nCols - V;
+        if (Double.isInfinite(sn.cap.get(ist)) || sn.cap.get(ist) >= Integer.MAX_VALUE) {
+            // the one-slot empty list fromMarginal gives an uncapped OI station
+            // is a placeholder for the analytical routes, not a state space
+            throw new RuntimeException("PAS stations require finite capacity for state-space generation.");
+        }
         int cap = (int) sn.cap.get(ist);
         int nRows = inspace.getNumRows();
         int jobClass1 = jobClass + 1; // 1-based departing class to match list encoding

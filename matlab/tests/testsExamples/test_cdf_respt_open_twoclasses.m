@@ -12,6 +12,7 @@ try
     assert(max(max(abs(AvgRespTfromCDFfluid-AvgRespTfromCDFfluid_saved)))<TOL,sprintf('%s changed on AvgRespT.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(AvgRespTfromCDFfluid),mat2str(AvgRespTfromCDFfluid_saved))
+    rethrow(me)
 end
 
 AvgRespTfromCDFsim_saved = [
@@ -23,4 +24,5 @@ try
     assert(max(max(abs(AvgRespTfromCDFsim-AvgRespTfromCDFsim_saved)))<TOL,sprintf('%s changed on AvgRespTfromCDF.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(AvgRespTfromCDFsim),mat2str(AvgRespTfromCDFsim_saved))
+    rethrow(me)
 end

@@ -9,6 +9,7 @@ import jline.lang.constant.DropStrategy;
 import jline.lang.constant.EventType;
 import jline.lang.constant.NodeType;
 import jline.lang.nodes.Node;
+import jline.lang.state.BasBlock;
 import jline.lang.state.State;
 import jline.lang.state.ToMarginal;
 import jline.solvers.SolverOptions;
@@ -61,14 +62,66 @@ public final class Solver_ctmc_fcr_waitq {
         public final Matrix stateSpaceHashed;
         public final MatrixCell Dfilt;
         public final Matrix basBlockQ;
+        /**
+         * The settled arcs grouped by (action, outcome) for the LAL collect, one
+         * {@link RegionEvent} per group; action -1 holds the true-BAS become-blocked arcs.
+         */
+        public final List<RegionEvent> lalEvents;
 
         Result(Matrix stateSpace, Matrix stateSpaceAggr, Matrix stateSpaceHashed, MatrixCell Dfilt,
-               Matrix basBlockQ) {
+               Matrix basBlockQ, List<RegionEvent> lalEvents) {
             this.stateSpace = stateSpace;
             this.stateSpaceAggr = stateSpaceAggr;
             this.stateSpaceHashed = stateSpaceHashed;
             this.Dfilt = Dfilt;
             this.basBlockQ = basBlockQ;
+            this.lalEvents = lalEvents;
+        }
+    }
+
+    /**
+     * The arcs of one sync action with one outcome (Python {@code (a, (admitted,
+     * releases))} groups of {@code _build_fcr_waitq_ssg}): whether the action's
+     * passive arrival entered its node ({@code admitted}; false when the region
+     * parked or dropped the job) and the (destination node, class) of every
+     * head-of-line job the release cascade let in.
+     */
+    public static final class RegionEvent {
+        /** Sync action index, or -1 for the true-BAS become-blocked arcs. */
+        public final int action;
+        public final boolean admitted;
+        /** (destination node, class) of each released job, in release order. */
+        public final List<int[]> releases;
+        public final Matrix arcs;
+
+        RegionEvent(int action, boolean admitted, List<int[]> releases, Matrix arcs) {
+            this.action = action;
+            this.admitted = admitted;
+            this.releases = releases;
+            this.arcs = arcs;
+        }
+
+        /**
+         * The LINE records of the event: the action's active record and, when its
+         * passive is a node, that passive if admitted or a parked
+         * {@link RegionArrival} otherwise, then one released record per release.
+         * The true-BAS arcs carry no records.
+         */
+        public List<Object> actives(Map<Integer, Sync> sync) {
+            List<Object> out = new ArrayList<Object>();
+            if (action >= 0) out.add(sync.get(action).active.get(0));
+            return out;
+        }
+
+        public List<Object> passives(Map<Integer, Sync> sync, int nnodes) {
+            List<Object> out = new ArrayList<Object>();
+            if (action < 0) return out;
+            jline.lang.Event p = sync.get(action).passive.get(0);
+            if (p.getNode() < nnodes) {
+                out.add(admitted ? p : new RegionArrival(p.getNode(), p.getJobClass(), true, false, p.getProb()));
+            }
+            for (int[] rel : releases) out.add(new RegionArrival(rel[0], rel[1], false, true, Double.NaN));
+            return out;
         }
     }
 
@@ -307,6 +360,11 @@ public final class Solver_ctmc_fcr_waitq {
                 Matrix new_state_a;
                 Matrix rate_a;
                 Matrix rawspace_a = null;
+                boolean basA = false;
+                int[] basCodesA = null;
+                int[] basHeldA = null;
+                Matrix basSpaceA = null;
+                Matrix basCurA = null;
                 if (immfeed_a) {
                     // IMMEDIATE FEEDBACK. The departure runs with noPromote and so leaves
                     // the server idle with jobs still waiting -- a state the enumerated
@@ -320,7 +378,25 @@ public final class Solver_ctmc_fcr_waitq {
                     // placeholder hashes: the passive half writes the same slot and wins
                     new_state_a = new Matrix(rawspace_a.getNumRows(), 1);
                 } else {
-                    Ret.EventResult resA = State.afterEventHashed(sn, node_a, (double) h[isf_a], event_a, class_a);
+                    // True BAS (BUG-110): a row holding jobs fires as the same row with the
+                    // held block cleared; the block of each outcome is set below.
+                    basA = event_a == EventType.DEP && BasBlock.isBlocking(sn, node_a)
+                            && syncA.passive.get(0).getNode() + 1 != local;
+                    double stateEv_a = h[isf_a];
+                    if (basA) {
+                        basCodesA = BasBlock.codes(sn, node_a);
+                        basSpaceA = sn.space.get(sn.stateful.get(isf_a));
+                        basCurA = basSpaceA.getRow(h[isf_a]);
+                        basHeldA = BasBlock.held(basCodesA, basCurA);
+                        if (BasBlock.anyHeld(basHeldA)) {
+                            stateEv_a = Matrix.matchrow(basSpaceA,
+                                    BasBlock.withHeld(basCurA, basCodesA, new int[basHeldA.length]));
+                            if (stateEv_a < 0) {
+                                continue;
+                            }
+                        }
+                    }
+                    Ret.EventResult resA = State.afterEventHashed(sn, node_a, stateEv_a, event_a, class_a);
                     new_state_a = resA.outspace;
                     rate_a = resA.outrate;
                 }
@@ -333,6 +409,35 @@ public final class Solver_ctmc_fcr_waitq {
                 }
                 if (allInvalid) {
                     continue;
+                }
+                // True BAS (BUG-110): one variant per departure arc of the held block (see
+                // Solver_ctmc): a transfer at the immediate rate without routing probability,
+                // a completion in service at the DEP rate times free/in-service.
+                boolean[] basTransfer = new boolean[new_state_a.length()];
+                if (basA) {
+                    List<BasBlock.DepArc> arcs = BasBlock.depArcs(sn, node_a, basCodesA, basCurA, class_a,
+                            syncA.passive.get(0).getNode(), syncA.passive.get(0).getJobClass());
+                    int nOut = arcs.size() * new_state_a.length();
+                    Matrix vNew = new Matrix(nOut, 1);
+                    Matrix vRate = new Matrix(nOut, 1);
+                    basTransfer = new boolean[nOut];
+                    int v = 0;
+                    for (BasBlock.DepArc arc : arcs) {
+                        int[] hh = arc.transfer ? arc.heldAfter : basHeldA;
+                        for (int k = 0; k < new_state_a.length(); k++) {
+                            double idx = -1;
+                            if (new_state_a.get(k) >= 0) {
+                                idx = Matrix.matchrow(basSpaceA, BasBlock.withHeld(
+                                        basSpaceA.getRow((int) new_state_a.get(k)), basCodesA, hh));
+                            }
+                            vNew.set(v, 0, idx);
+                            vRate.set(v, 0, arc.transfer ? BasBlock.TRANSFER_RATE : rate_a.get(k) * arc.factor);
+                            basTransfer[v] = arc.transfer;
+                            v++;
+                        }
+                    }
+                    new_state_a = vNew;
+                    rate_a = vRate;
                 }
                 int node_p = syncA.passive.get(0).getNode();
                 boolean isLocal = (node_p + 1 == local);
@@ -398,6 +503,9 @@ public final class Solver_ctmc_fcr_waitq {
                     } else {
                         prob_p = syncA.passive.get(0).getProb();
                     }
+                    if (basTransfer[ia]) {
+                        prob_p = 1.0; // a held job's route was drawn when it blocked
+                    }
                     if (prob_p <= 0) {
                         continue; // this destination is not the one routed to from this state
                     }
@@ -405,7 +513,7 @@ public final class Solver_ctmc_fcr_waitq {
                         // DROP rule (JMT): only the active part applies, job vanishes
                         int[] newh = h.clone();
                         newh[isf_a] = (int) new_state_a.get(ia);
-                        ctx.emit(a, s, newh, bufs, ra * prob_p, null);
+                        ctx.emit(a, s, newh, bufs, ra * prob_p, null, false);
                         continue;
                     }
                     if (switchf >= 0) {
@@ -423,7 +531,7 @@ public final class Solver_ctmc_fcr_waitq {
                         newh[isf_a] = (int) new_state_a.get(ia);
                         List<List<Integer>> newbufs = ctx.copyBufs(bufs);
                         newbufs.get(blockedf).add(node_p * K + class_p);
-                        ctx.emit(a, s, newh, newbufs, ra * prob_p, null);
+                        ctx.emit(a, s, newh, newbufs, ra * prob_p, null, false);
                         continue;
                     }
                     // normal passive application
@@ -440,21 +548,16 @@ public final class Solver_ctmc_fcr_waitq {
                     if (resP == null || resP.outspace == null || resP.outspace.isEmpty()
                             || allInvalidRows(resP.outspace)) {
                         // see _kb/06-solver-catalog.md for rationale
-                        if (event_a == EventType.DEP && sn.isbasblocking != null
-                                && node_a < sn.isbasblocking.length()
-                                && sn.isbasblocking.get(node_a) == 1) {
-                            Matrix spaceA = sn.space.get(sn.stateful.get(isf_a));
-                            Matrix curVecA = spaceA.getRow(h[isf_a]);
-                            int bcolA = curVecA.getNumCols() - 1;
-                            if (bcolA >= 0 && curVecA.get(0, bcolA) == 0.0) {
-                                Matrix blockedVec = curVecA.copy();
-                                blockedVec.set(0, bcolA, 1.0);
-                                int blockedIdx = Matrix.matchrow(spaceA, blockedVec);
-                                if (blockedIdx >= 0) {
-                                    int[] newh = h.clone();
-                                    newh[isf_a] = blockedIdx;
-                                    ctx.emit(-1, s, newh, bufs, ra * prob_p, null);
-                                }
+                        // True BAS become-blocked arc (BUG-110): hold the job, one more for
+                        // its target, at this completion's rate times the routing probability.
+                        if (basA && !basTransfer[ia]) {
+                            BasBlock.BlockArc blk = BasBlock.blockArc(sn, node_a, basCodesA, basCurA,
+                                    class_a, node_p, class_p);
+                            int blockedIdx = blk != null ? Matrix.matchrow(basSpaceA, blk.row) : -1;
+                            if (blockedIdx >= 0) {
+                                int[] newh = h.clone();
+                                newh[isf_a] = blockedIdx;
+                                ctx.emit(-1, s, newh, bufs, ra * prob_p, null);
                             }
                         }
                         continue;
@@ -474,6 +577,9 @@ public final class Solver_ctmc_fcr_waitq {
                                     new Pair<Map<Node, Matrix>, Map<Node, Matrix>>(stateCell, newCell)) * outprob_p.get(ip);
                         } else {
                             psync = prob_p * outprob_p.get(ip);
+                        }
+                        if (basTransfer[ia]) {
+                            psync = outprob_p.get(ip);
                         }
                         if (psync <= 0) {
                             continue;
@@ -496,6 +602,10 @@ public final class Solver_ctmc_fcr_waitq {
         // Sentinel action -1 collects the true-BAS become-blocked arcs: part of the
         // generator, but not a departure of any action, so kept out of Dfilt.
         Matrix basBlockQ = new Matrix(n, n);
+        // LAL collect: one event per (action, outcome), so each arc carries the
+        // events that happened on it (see RegionArrival). This generator has no
+        // vanishing states of its own: it refuses fork-join and Petri-net transitions above.
+        Map<String, RegionEvent> groups = new java.util.LinkedHashMap<String, RegionEvent>();
         for (int t = 0; t < ctx.tripA.size(); t++) {
             int a = ctx.tripA.get(t);
             int i = ctx.tripI.get(t);
@@ -506,6 +616,17 @@ public final class Solver_ctmc_fcr_waitq {
             } else {
                 Dfilt.get(a).set(i, j, Dfilt.get(a).get(i, j) + v);
             }
+            boolean adm = ctx.tripAdm.get(t);
+            List<int[]> rel = ctx.tripRel.get(t);
+            StringBuilder gk = new StringBuilder().append(a).append(adm ? "|1" : "|0");
+            for (int[] rr : rel) gk.append('|').append(rr[0]).append(',').append(rr[1]);
+            String key = gk.toString();
+            RegionEvent g = groups.get(key);
+            if (g == null) {
+                g = new RegionEvent(a, adm, rel, new Matrix(n, n));
+                groups.put(key, g);
+            }
+            g.arcs.set(i, j, g.arcs.get(i, j) + v);
         }
         Matrix stateSpaceHashed = new Matrix(n, width);
         for (int s = 0; s < n; s++) {
@@ -549,7 +670,8 @@ public final class Solver_ctmc_fcr_waitq {
                 stateSpace.set(s, cols + (j - nstateful), r[j]);
             }
         }
-        return new Result(stateSpace, stateSpaceAggr, stateSpaceHashed, Dfilt, basBlockQ);
+        return new Result(stateSpace, stateSpaceAggr, stateSpaceHashed, Dfilt, basBlockQ,
+                new ArrayList<RegionEvent>(groups.values()));
     }
 
     /**
@@ -594,6 +716,9 @@ public final class Solver_ctmc_fcr_waitq {
         final List<Integer> tripI = new ArrayList<Integer>();
         final List<Integer> tripJ = new ArrayList<Integer>();
         final List<Double> tripV = new ArrayList<Double>();
+        // outcome tag of each trip: the action's passive was admitted, and the releases
+        final List<Boolean> tripAdm = new ArrayList<Boolean>();
+        final List<List<int[]>> tripRel = new ArrayList<List<int[]>>();
 
         BuilderCtx(NetworkStruct sn, int K, int F, int nstateful, int width, int[] bufoff, int[] Lmax,
                    boolean[][] memberMask, double[][] ccap, double[] gcap, double[] memcap,
@@ -715,17 +840,26 @@ public final class Solver_ctmc_fcr_waitq {
             return newIdx;
         }
 
+        void emit(int a, int src, int[] newh, List<List<Integer>> newbufs, double w, int[] pend) {
+            emit(a, src, newh, newbufs, w, pend, true);
+        }
+
         /**
          * Applies the FIFO release cascade (and an optional pending gated
          * re-entry from a class-switching hop) to the tentative augmented
-         * state, then records the transitions of action a.
+         * state, then records the transitions of action a. {@code passiveAdmitted}
+         * says whether the action's passive arrival entered its node (false when
+         * the region parked or dropped the job); each settled arc is tagged with
+         * it and with the (destination, class) of every head-of-line job the
+         * cascade let in, for the LAL collect.
          */
-        void emit(int a, int src, int[] newh, List<List<Integer>> newbufs, double w, int[] pend) {
+        void emit(int a, int src, int[] newh, List<List<Integer>> newbufs, double w, int[] pend,
+                  boolean passiveAdmitted) {
             if (w <= 0) {
                 return;
             }
             Deque<Object[]> work = new ArrayDeque<Object[]>();
-            work.add(new Object[]{newh.clone(), copyBufs(newbufs), 1.0, pend});
+            work.add(new Object[]{newh.clone(), copyBufs(newbufs), 1.0, pend, passiveAdmitted, new ArrayList<int[]>()});
             while (!work.isEmpty()) {
                 Object[] it = work.poll();
                 int[] hh = (int[]) it[0];
@@ -733,6 +867,9 @@ public final class Solver_ctmc_fcr_waitq {
                 List<List<Integer>> bb = (List<List<Integer>>) it[1];
                 double pw = (Double) it[2];
                 int[] pd = (int[]) it[3];
+                boolean adm = (Boolean) it[4];
+                @SuppressWarnings("unchecked")
+                List<int[]> rel = (List<int[]>) it[5];
                 boolean progressed = false;
                 for (int f = 0; f < F; f++) {
                     if (bb.get(f).isEmpty()) {
@@ -764,7 +901,9 @@ public final class Solver_ctmc_fcr_waitq {
                         hh2[isf_d] = (int) hd.get(id);
                         List<List<Integer>> bb2 = copyBufs(bb);
                         bb2.get(f).remove(0);
-                        work.add(new Object[]{hh2, bb2, pw * op, pd});
+                        List<int[]> rel2 = new ArrayList<int[]>(rel);
+                        rel2.add(new int[]{dest, r});
+                        work.add(new Object[]{hh2, bb2, pw * op, pd, adm, rel2});
                         anyBranch = true;
                     }
                     if (!anyBranch) {
@@ -798,7 +937,7 @@ public final class Solver_ctmc_fcr_waitq {
                                 }
                                 int[] hh2 = hh.clone();
                                 hh2[isf_d] = (int) hd.get(id);
-                                work.add(new Object[]{hh2, copyBufs(bb), pw * op, null});
+                                work.add(new Object[]{hh2, copyBufs(bb), pw * op, null, Boolean.TRUE, rel});
                                 admitted = true;
                             }
                         }
@@ -810,10 +949,10 @@ public final class Solver_ctmc_fcr_waitq {
                             }
                             List<List<Integer>> bb2 = copyBufs(bb);
                             bb2.get(f).add(dest * K + cls);
-                            work.add(new Object[]{hh.clone(), bb2, pw, null});
+                            work.add(new Object[]{hh.clone(), bb2, pw, null, Boolean.FALSE, rel});
                         } else {
                             // DROP: the switching job is destroyed
-                            work.add(new Object[]{hh.clone(), copyBufs(bb), pw, null});
+                            work.add(new Object[]{hh.clone(), copyBufs(bb), pw, null, Boolean.FALSE, rel});
                         }
                     }
                     continue;
@@ -834,6 +973,8 @@ public final class Solver_ctmc_fcr_waitq {
                 tripI.add(src);
                 tripJ.add(dst);
                 tripV.add(w * pw);
+                tripAdm.add(adm);
+                tripRel.add(rel);
             }
         }
     }

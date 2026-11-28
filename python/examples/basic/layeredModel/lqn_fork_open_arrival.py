@@ -11,9 +11,10 @@ External references on this model: lqns 6.2.28 (valid) gives Client throughput
 1.22917 and entry service 0.841667; lqsim (T=5e5, seed 1234) gives 0.4154,
 0.52242 and open-wait 1.10546.
 
-SolverLN does NOT solve this combination: the fork-join transform mints its own
-Source and collides with the Source the open stream is routed through. The flat
-counterpart that IS solved is examples/basic/forkJoin/fj_mixed_openclosed.py.
+SolverLN gives Client throughput 0.411165, Server 0.511165, OE 0.1 (flow
+balance exact); an explicit CTMC gives Client 0.41932926, so the ~2% gap is the
+layered MVA approximation. The flat counterpart is
+examples/basic/forkJoin/fj_mixed_openclosed.py.
 """
 
 from line_solver import *

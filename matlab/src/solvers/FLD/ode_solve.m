@@ -1,6 +1,11 @@
 function [t, yt_e] = ode_solve(ode_h, trange, y0, ode_opt, options)
 % [T, YT_E] = SOLVEODE(Y0)
 
+% Wall-clock budget: while one is armed, a halting OutputFcn rides along with
+% whatever the caller put in the slot (see lineTimeoutOutputFcn).
+if isfinite(lineTimeoutRemaining())
+    ode_opt.OutputFcn = fluid_outputfcn_chain({ode_opt.OutputFcn, @lineTimeoutOutputFcn});
+end
 if ode_opt.AbsTol <= GlobalConstants.CoarseTol
     if GlobalConstants.Verbose == VerboseLevel.DEBUG
         if trange(1)==0

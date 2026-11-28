@@ -2423,6 +2423,12 @@ public class Network extends Model implements Copyable {
             return ProcessType.PARETO;
         } else if (distr instanceof Weibull) {
             return ProcessType.WEIBULL;
+        } else if (distr instanceof jline.lang.processes.LogLogistic) {
+            return ProcessType.LOGLOGISTIC;
+        } else if (distr instanceof jline.lang.processes.MassAtOrigin) {
+            return ProcessType.MASSATORIGIN;
+        } else if (distr instanceof jline.lang.processes.Defective) {
+            return ProcessType.DEFECTIVE;
         } else if (distr instanceof DiscreteUniform) {
             return ProcessType.DUNIFORM;
         } else if (distr instanceof Uniform) {
@@ -2460,6 +2466,8 @@ public class Network extends Model implements Copyable {
             return ProcessType.IMMEDIATE;
         } else if (distr instanceof NHPP) {
             return ProcessType.NHPP;
+        } else if (distr instanceof NNPP) {
+            return ProcessType.NNPP;
         } else if (distr instanceof BMMAPt) {
             return ProcessType.BMMAPT;
         } else if (distr instanceof MMAPt) {
@@ -3829,6 +3837,22 @@ public class Network extends Model implements Copyable {
                         } else {
                             setUsedLangFeature("Queue");
                             sched = SchedStrategy.toFeature(((Queue) n).getSchedStrategy());
+                            // Polling extensions (Queue.setPollingTable / setPollingOrder /
+                            // setPollingTimer): a solver that reads only the polling type
+                            // would answer the plain cyclic system, so each one has its
+                            // own registry name.
+                            Queue qp = (Queue) n;
+                            if (qp.getSchedStrategy() == SchedStrategy.POLLING) {
+                                if (qp.getPollingTable() != null && !qp.getPollingTable().isEmpty()) {
+                                    setUsedLangFeature("PollingTable");
+                                }
+                                if (qp.getPollingOrder() != null && qp.getPollingOrder() != PollingOrder.CYCLIC) {
+                                    setUsedLangFeature("PollingOrder");
+                                }
+                                if (qp.getPollingTimerScope() != null && qp.getPollingTimerScope() != PollingTimer.NONE) {
+                                    setUsedLangFeature("PollingTimer");
+                                }
+                            }
                         }
                         if (sched.length() > 0) {
                             setUsedLangFeature(sched);
@@ -4032,6 +4056,24 @@ public class Network extends Model implements Copyable {
             if (retrial) {
                 setUsedLangFeature("Retrial");
                 break;
+            }
+        }
+        // Non-persistent retrial customers (setOrbitPersistence) and orbital search
+        // (setOrbitalSearch) change the retrial dynamics; a solver that only knows
+        // the classical orbit would answer the persistent model, so each is gated
+        // by name.
+        for (Node node : this.nodes) {
+            if (!(node instanceof Queue)) {
+                continue;
+            }
+            Queue q = (Queue) node;
+            for (JobClass jobClass : this.jobClasses) {
+                if (q.getOrbitJoinProbability(jobClass) < 1 || q.getOrbitPersistProbability(jobClass) < 1) {
+                    setUsedLangFeature("RetrialNonPersistent");
+                }
+                if (q.getOrbitalSearch(jobClass) > 0) {
+                    setUsedLangFeature("OrbitalSearch");
+                }
             }
         }
         // A genuine QUORUM join (PARTIAL, k of n siblings with k < n) fires on the
@@ -4854,25 +4896,20 @@ public class Network extends Model implements Copyable {
                         if (srvclassI >= 0) {
                             nbufI[srvclassI] -= 1;
                         }
-                        int posI, swkI, ctrI;
-                        if (srvclassI >= 0) {
-                            posI = srvclassI;
-                            swkI = 0;
-                            ctrI = jline.lang.state.Polling.budget(pinfoI, nbufI[srvclassI] + 1);
-                        } else {
-                            int[] resI = jline.lang.state.Polling.next(pinfoI, 0, nbufI, sn.nclasses, true);
-                            posI = resI[0];
-                            ctrI = 0;
-                            swkI = 0;
-                            if (resI[1] == jline.lang.state.Polling.MODE_SWITCH) {
-                                Matrix swpieI = pinfoI.swPie[posI];
-                                for (int kk = 0; kk < swpieI.length(); kk++) {
-                                    if (swpieI.get(kk) > 0) { swkI = kk + 1; break; }
-                                }
-                            }
-                        }
-                        state_i = state_i.concatCols(jline.lang.state.Polling.project(pinfoI, new int[]{posI, swkI, ctrI}));
+                        // canonical controller (MATLAB State.pollingInit): a visit under way
+                        // at the class in service, else the walk from a canonical position
+                        state_i = state_i.concatCols(jline.lang.state.Polling.init(pinfoI, nbufI, srvclassI));
                     }
+                }
+
+                // Round robin: the quantum block trails the routing variables; every
+                // job in service starts its quantum in the first admissible phase.
+                state_i = jline.lang.state.RoundRobin.space(sn, ind, state_i, true);
+
+                // True BAS: no job is held at time zero, but the held-job block (one counter
+                // per target code, BUG-110) must be present so the row has the space's width.
+                if (jline.lang.state.BasBlock.isBlocking(sn, ind)) {
+                    state_i = state_i.concatCols(new Matrix(1, (int) sn.nvars.get(ind, 2 * sn.nclasses)));
                 }
 
                 // Server breakdown status (nvars col 2R+1, exclusive with polling and replies): start up
@@ -5221,6 +5258,10 @@ public class Network extends Model implements Copyable {
                 int ist = (int) sn.nodeToStation.get(ind);
                 StatefulNode node_i = (StatefulNode) this.nodes.get(ind);
                 Matrix state_i = FromMarginal.fromMarginalAndStarted(sn, ind, n.getRow(ist), s.getRow(ist));
+                if (sn.isstation.get(ind, 0) == 1 && sn.sched.get(sn.stations.get(ist)) == SchedStrategy.RR) {
+                    // Round robin: the jobs started here begin a fresh quantum.
+                    state_i = jline.lang.state.RoundRobin.space(sn, ind, state_i, true);
+                }
 //                if (((StatefulNode) nodes.get(ind)).getState().isEmpty()) {
 //                    line_error(mfilename(new Object() {
 //                    }), "Invalid state assignment for station " + ind + "\n");
@@ -6491,6 +6532,8 @@ public class Network extends Model implements Copyable {
         // controller width from nodeparam, which is only complete once this loop ends.
         List<Integer> pollingParamNodes = new ArrayList<Integer>();
         List<QueueNodeParam> pollingParamValues = new ArrayList<QueueNodeParam>();
+        // Round-robin stations, sized in the same second pass from RoundRobin.info.
+        List<Integer> rrParamNodes = new ArrayList<Integer>();
 
         for (int ind = 0; ind < I; ind++) {
             Node node = this.nodes.get(ind);
@@ -6691,7 +6734,7 @@ public class Network extends Model implements Copyable {
                     if (queue.getSchedStrategy() == SchedStrategy.POLLING && queue.getServer() instanceof PollingServer) {
                         PollingServer pollingServer = (PollingServer) queue.getServer();
                         queueParam.pollingType = pollingServer.getPollingType();
-                        if (queueParam.pollingType == PollingType.KLIMITED) {
+                        if (queueParam.pollingType == PollingType.KLIMITED || queueParam.pollingType == PollingType.GLIMITED) {
                             queueParam.pollingPar = pollingServer.getPollingK();
                         }
                         
@@ -6702,6 +6745,23 @@ public class Network extends Model implements Copyable {
                             if (switchover != null) {
                                 queueParam.switchoverTime.put(jobClass, switchover);
                             }
+                        }
+                        // Polling table, load-dependent order and visit timers
+                        // (Queue.setPollingTable/setPollingOrder/setPollingTimer),
+                        // only written when set so a plain cyclic station is unchanged.
+                        if (queue.getPollingTable() != null) {
+                            queueParam.pollingTable = new ArrayList<JobClass>(queue.getPollingTable());
+                            queueParam.pollingTableSw = new ArrayList<Distribution>(queue.getPollingTableSw());
+                        }
+                        if (queue.getPollingOrder() != null && queue.getPollingOrder() != jline.lang.constant.PollingOrder.CYCLIC) {
+                            queueParam.pollingOrder = queue.getPollingOrder();
+                            queueParam.pollingOrderClass = queue.getPollingOrderClass();
+                            queueParam.pollingOrderThreshold = queue.getPollingOrderThreshold();
+                        }
+                        if (queue.getPollingTimerScope() != null && queue.getPollingTimerScope() != jline.lang.constant.PollingTimer.NONE) {
+                            queueParam.pollingTimerScope = queue.getPollingTimerScope();
+                            queueParam.pollingTimerPreempt = queue.getPollingTimerPreempt();
+                            queueParam.pollingTimer = new HashMap<JobClass, Distribution>(queue.getPollingTimer());
                         }
                         // see _kb/04-networkstruct.md (refreshStruct.m field-population notes) for rationale
                         pollingParamNodes.add(Integer.valueOf(ind));
@@ -6771,6 +6831,23 @@ public class Network extends Model implements Copyable {
                         }
                         queueParam.swapGraph = sg;
                         queueParam.svcRateFun = queue.getServiceRateFunction();
+                    }
+
+                    // Round robin (Haverkort 1998, Sect. 6.4): the time slice of each
+                    // class; the RR node block is sized in the second pass below.
+                    if (queue.getSchedStrategy() == SchedStrategy.RR) {
+                        queueParam.rrQuantum = new HashMap<JobClass, Distribution>();
+                        for (int r = 0; r < R; r++) {
+                            JobClass jobClass = this.getClassByIndex(r);
+                            Distribution qd = queue.getQuantum(jobClass);
+                            if (qd == null) {
+                                throw new jline.io.LineInputException(ErrorId.input("Model"), "Round-robin station " + queue.getName()
+                                        + " has no quantum for class " + jobClass.getName() + "; set it with setQuantum.");
+                            }
+                            queueParam.rrQuantum.put(jobClass, qd);
+                        }
+                        queueParam.rrinfo = null;
+                        rrParamNodes.add(Integer.valueOf(ind));
                     }
 
                     param = queueParam;
@@ -6971,6 +7048,11 @@ public class Network extends Model implements Copyable {
                             + "local-state column. Use a non-polling scheduling strategy at the blocking station, "
                             + "or remove the BAS drop rule.");
                 }
+                if (((Station) node).getSchedStrategy() == SchedStrategy.RR) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_RR"), "True BAS blocking is not supported at a round-robin station ("
+                            + node.getName() + "): the quantum phases of the jobs in service and the BAS blocked "
+                            + "marker share one local-state column.");
+                }
                 nvars.set(ind, 2 * R, 1);
                 isbasblocking.set(ind, 0, 1);
             }
@@ -6986,6 +7068,11 @@ public class Network extends Model implements Copyable {
                     throw new LineUnsupportedException(ErrorId.unsupported("Breakdown"), "Server breakdowns are not supported at a polling station ("
                             + node.getName() + "): the polling controller and the breakdown status share one "
                             + "local-state column.");
+                }
+                if (((Station) node).getSchedStrategy() == SchedStrategy.RR) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_RR"), "Server breakdowns are not supported at a round-robin station ("
+                            + node.getName() + "): the quantum phases of the jobs in service and the breakdown "
+                            + "status share one local-state column.");
                 }
                 nvars.set(ind, 2 * R, 1);
             }
@@ -7021,8 +7108,10 @@ public class Network extends Model implements Copyable {
                         continue;
                     }
                     // An INF station has a server for every job, so holding one is
-                    // immaterial and needs no state.
-                    SchedStrategy sched = ((Station) node).getSchedStrategy();
+                    // immaterial and needs no state. Read the struct's discipline, as
+                    // MATLAB and Python do: a Join has no schedStrategy of its own
+                    // (null), while sn.sched resolves it from its servers (INF).
+                    SchedStrategy sched = this.sn.sched.get((Station) node);
                     if (sched == SchedStrategy.INF) {
                         continue;
                     }
@@ -7065,6 +7154,23 @@ public class Network extends Model implements Copyable {
                 jline.lang.state.Polling.Info pinfo = jline.lang.state.Polling.info(this.sn, ind);
                 if (pinfo != null) {
                     nvars.set(ind, 2 * R, pinfo.width);
+                }
+            }
+            // Round robin: the node block holds m(r,k,q), the class-r jobs in service in
+            // service phase k and quantum phase q (see RoundRobin), memoized on the param.
+            for (int ri = 0; ri < rrParamNodes.size(); ri++) {
+                int ind = rrParamNodes.get(ri).intValue();
+                jline.lang.state.RoundRobin.Info rinfo = jline.lang.state.RoundRobin.info(this.sn, ind);
+                if (rinfo != null) {
+                    nvars.set(ind, 2 * R, rinfo.width);
+                }
+            }
+            // True BAS: the node block holds one held-job counter per target code (BUG-110),
+            // sized once the destination mask is complete, i.e. after the loop.
+            for (int ind = 0; ind < I; ind++) {
+                if (isbasblocking.get(ind, 0) == 1) {
+                    int[] basCodes = jline.lang.state.BasBlock.codes(this.sn, ind, isbasblocking, isbasdestination);
+                    nvars.set(ind, 2 * R, jline.lang.state.BasBlock.ncols(basCodes));
                 }
             }
             this.sn.nvars = nvars;
@@ -7374,7 +7480,10 @@ public class Network extends Model implements Copyable {
                 || dist instanceof jline.lang.processes.Weibull
                 || dist instanceof jline.lang.processes.Lognormal
                 || dist instanceof jline.lang.processes.Pareto
-                || dist instanceof jline.lang.processes.Uniform;
+                || dist instanceof jline.lang.processes.Uniform
+                || dist instanceof jline.lang.processes.LogLogistic
+                || dist instanceof jline.lang.processes.MassAtOrigin
+                || dist instanceof jline.lang.processes.Defective;
     }
 
     @SuppressWarnings("unchecked")
@@ -7461,7 +7570,7 @@ public class Network extends Model implements Copyable {
                         phases.set(i, r, ((MPHt) d4phases).getNumberOfPhases());
                     } else if (d4phases instanceof BMMAPt) {
                         phases.set(i, r, ((BMMAPt) d4phases).getNumberOfPhases());
-                    } else if (d4phases instanceof NHPP) {
+                    } else if (d4phases instanceof NHPP || d4phases instanceof NNPP) {
                         phases.set(i, r, 1.0);
                     } else {
                         phases.set(i, r, ph_i_r.get(0).getNumCols());
@@ -7506,7 +7615,7 @@ public class Network extends Model implements Copyable {
                                 nominal = ((MPHt) d4pie).getTimeAverageProcess();
                             }
                             pie_i.put(jobclass, map_pie(nominal.get(0), nominal.get(1)));
-                        } else if (d4pie instanceof NHPP) {
+                        } else if (d4pie instanceof NHPP || d4pie instanceof NNPP) {
                             Matrix nanPie = new Matrix(1, 1, 0);
                             nanPie.set(0, 0, NaN);
                             pie_i.put(jobclass, nanPie);
@@ -7925,6 +8034,40 @@ public class Network extends Model implements Copyable {
         // Store in network structure
         if (this.sn != null) {
             this.sn.batchRejectProb = batchRejectProb;
+        }
+        refreshOrbitPersistence();
+    }
+
+    /**
+     * Refreshes the non-persistent retrial and orbital search probabilities in the
+     * network structure (sn.orbitJoinProb, sn.orbitPersistProb, sn.orbitSearchProb),
+     * mirroring MATLAB refreshStruct.m. Defaults: join 1, persist 1, search 0.
+     */
+    public void refreshOrbitPersistence() {
+        int M = this.stations.size();
+        int K = this.jobClasses.size();
+        Map<Station, Map<JobClass, Double>> joinProb = new HashMap<Station, Map<JobClass, Double>>();
+        Map<Station, Map<JobClass, Double>> persistProb = new HashMap<Station, Map<JobClass, Double>>();
+        Map<Station, Map<JobClass, Double>> searchProb = new HashMap<Station, Map<JobClass, Double>>();
+        for (int i = 0; i < M; i++) {
+            Station station = this.stations.get(i);
+            Map<JobClass, Double> pj = new HashMap<JobClass, Double>();
+            Map<JobClass, Double> pq = new HashMap<JobClass, Double>();
+            Map<JobClass, Double> ps = new HashMap<JobClass, Double>();
+            joinProb.put(station, pj);
+            persistProb.put(station, pq);
+            searchProb.put(station, ps);
+            for (int r = 0; r < K; r++) {
+                JobClass jobclass = this.jobClasses.get(r);
+                pj.put(jobclass, station.getOrbitJoinProbability(jobclass));
+                pq.put(jobclass, station.getOrbitPersistProbability(jobclass));
+                ps.put(jobclass, station.getOrbitalSearch(jobclass));
+            }
+        }
+        if (this.sn != null) {
+            this.sn.orbitJoinProb = joinProb;
+            this.sn.orbitPersistProb = persistProb;
+            this.sn.orbitSearchProb = searchProb;
         }
     }
 
@@ -8822,7 +8965,8 @@ public class Network extends Model implements Copyable {
                 boolean stationHas = false;
                 if (node instanceof jline.lang.nodes.Queue) {
                     jline.lang.nodes.Queue queue = (jline.lang.nodes.Queue) node;
-                    stationHas = queue.hasImmediateFeedback(c);
+                    // hasImmediateFeedback(int) takes the 1-based class index
+                    stationHas = queue.hasImmediateFeedback(c + 1);
                 }
                 boolean classHas = this.jobClasses.get(c).hasImmediateFeedback();
                 if (stationHas || classHas) {
@@ -9338,7 +9482,10 @@ public class Network extends Model implements Copyable {
 
         for (int i = 0; i < sn.nnodes; i++) {
             for (int r = 0; r < nclasses; r++) {
-                if (sn.isstation.get(i, 0) > 0 && sn.phases.get((int) sn.nodeToStation.get(0, i), r) > 1) {
+                // Round robin needs the PHASE event even with one service phase: the
+                // quantum moves and expiries of the jobs in service are PHASE events.
+                if (sn.isstation.get(i, 0) > 0 && (sn.phases.get((int) sn.nodeToStation.get(0, i), r) > 1
+                        || sn.sched.get(sn.stations.get((int) sn.nodeToStation.get(0, i))) == SchedStrategy.RR)) {
                     Sync synct = new Sync();
                     synct.active.put(0, new Event(EventType.PHASE, i, r, NaN, new Matrix(0, 0), NaN, NaN));
                     synct.passive.put(0, new Event(EventType.LOCAL, local, r, 1.0, new Matrix(0, 0), NaN, NaN));
@@ -9389,7 +9536,7 @@ public class Network extends Model implements Copyable {
                 if (sn.isstation.get(i, 0) > 0
                         && sn.sched.get(sn.stations.get((int) sn.nodeToStation.get(0, i))) == SchedStrategy.POLLING) {
                     jline.lang.state.Polling.Info pinfoSync = jline.lang.state.Polling.info(sn, i);
-                    if (pinfoSync != null && pinfoSync.hasSw[r]) {
+                    if (pinfoSync != null && pinfoSync.swclass[r]) {
                         Sync synct = new Sync();
                         synct.active.put(0, new Event(EventType.SWITCH, i, r, NaN, new Matrix(0, 0), NaN, NaN));
                         synct.passive.put(0, new Event(EventType.LOCAL, local, r, 1.0, new Matrix(0, 0), NaN, NaN));

@@ -315,6 +315,7 @@ public final class Solver_ssa_nrm {
                     goon = nb[pos] > 0;
                     break;
                 case GATED:
+                case GLIMITED:
                     ctrnext = ctr - 1;
                     goon = ctrnext > 0;
                     break;
@@ -1725,6 +1726,7 @@ public final class Solver_ssa_nrm {
             int istP = (int) sn.nodeToStation.get(ind);
             if (sn.sched.get(sn.stations.get(istP)) != SchedStrategy.POLLING) continue;
             pinfo[ind] = Polling.info(sn, ind);
+            Polling.requirePH(pinfo[ind]);
             isPollNode[ind] = true;
             anyPollTmp = true;
             for (int r = 0; r < R; r++) {
@@ -3035,7 +3037,7 @@ phaseFlag.add(Boolean.FALSE);
 
         int n = 0;
         final int nWarm = ssaNrmWarmup(options, samples); // warmup discard, see Solver_ssa_analyzer.ssaWarmupFrac
-        while (n < samples) {
+        while (n < samples && (n == 0 || !jline.util.LineTimeout.exceeded(256))) {
             if (n == nWarm && nWarm > 0) {
                 QN.fill(0.0); UN.fill(0.0); TN.fill(0.0); totalTime = 0.0;
             }
@@ -3445,7 +3447,7 @@ phaseFlag.add(Boolean.FALSE);
         }
 
         int n = 0;
-        while (n < samples) {
+        while (n < samples && (n == 0 || !jline.util.LineTimeout.exceeded(256))) {
             if (n == nWarm && nWarm > 0) {
                 QN.fill(0.0); UN.fill(0.0); TN.fill(0.0);
                 java.util.Arrays.fill(QF, 0.0);
@@ -4021,11 +4023,11 @@ phaseFlag.add(Boolean.FALSE);
         double[][] blockCount = new double[sn.nnodes][R];
         int n = 0;
 
-        long tmoStart = System.nanoTime();
+        // wall-clock budget: amortised checkpoint every 256 firings (LineTimeout)
         // Warmup discard (Solver_ssa_analyzer.ssaWarmupFrac): the tallies restart once nWarm firings
         // have been drawn, so the initial transient enters no estimate. The path itself runs on.
         final int nWarm = ssaNrmWarmup(options, samples);
-        while (n < samples && !Solver.timeExceeded(tmoStart, options.timeout)) {
+        while (n < samples && (n == 0 || !jline.util.LineTimeout.exceeded(256))) {
             if (n == nWarm && nWarm > 0) {
                 QN.fill(0.0); UN.fill(0.0); TN.fill(0.0); totalTime = 0.0;
                 for (double[] row : startCount) java.util.Arrays.fill(row, 0.0);
@@ -4619,9 +4621,9 @@ phaseFlag.add(Boolean.FALSE);
         final Blk blk = blkPrecompute(sn, R);
 
         int n = 0;
-        long tmoStart = System.nanoTime();
+        // wall-clock budget: amortised checkpoint every 256 firings (LineTimeout)
         final int nWarm = ssaNrmWarmup(options, samples); // warmup discard, as in nrm_direct
-        while (n < samples && !Solver.timeExceeded(tmoStart, options.timeout)) {
+        while (n < samples && (n == 0 || !jline.util.LineTimeout.exceeded(256))) {
             if (n == nWarm && nWarm > 0) {
                 QN.fill(0.0); UN.fill(0.0); TN.fill(0.0); totalTime = 0.0;
                 for (double[] row : startCount) java.util.Arrays.fill(row, 0.0);

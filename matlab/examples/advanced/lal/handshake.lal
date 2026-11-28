@@ -1,0 +1,19 @@
+# A producer sends work to a server; the server releases it after service.
+param lambda = 2;
+param mu = 3;
+agent Producer {
+    state ready, waiting;
+    initial ready;
+    ready: (send, rate = lambda) -> waiting;
+    waiting: (done, passive) -> ready;
+}
+agent Server {
+    state idle, busy;
+    initial idle;
+    idle: (receive, passive) -> busy;
+    busy: (complete, rate = mu) -> idle;
+}
+system {
+    synchronize Producer.send -> Server.receive;
+    synchronize Server.complete -> Producer.done;
+}

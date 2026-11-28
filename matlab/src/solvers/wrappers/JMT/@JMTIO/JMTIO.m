@@ -30,6 +30,7 @@ classdef JMTIO < handle
         fileName        % Output file name (without extension)
         options         % Solver options
         handles         % Metric handles from solver
+        jmt150 = false  % JMT >= 1.5.0 runs the document (6-argument delay-off Server)
     end
 
     properties (Constant)

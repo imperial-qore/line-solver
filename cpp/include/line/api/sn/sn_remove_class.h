@@ -255,6 +255,9 @@ qn::NetworkStruct<T> sn_remove_class(const qn::NetworkStruct<T>& sn, std::size_t
         erase_slot(st.orbit_impatience, K, r);
         erase_slot(st.balking, K, r);
         erase_slot(st.batch_reject, K, r);
+        erase_slot(st.orbit_join, K, r);
+        erase_slot(st.orbit_persist, K, r);
+        erase_slot(st.orbit_search, K, r);
         erase_slot(st.immfeed, K, r);
         // ServiceStation: the scheduling parameter, and the service processes
         // held inside the server section.

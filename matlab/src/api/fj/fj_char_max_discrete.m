@@ -18,7 +18,7 @@
  % closed form for the tail sum:
  %
  %   geometric, P(X = k) = (1-p) p^k:
- %       m_K = ceil( -ln(K) / ln(p) ),  M_K = m_K + K * p^(m_K+1) / (1-p),
+ %       P(X > m) = p^(m+1), so m_K = ceil( -ln(K) / ln(p) ) - 1,  M_K = m_K + K * p^(m_K+1) / (1-p),
  %       and the exact maximum is
  %       E[Y_K] = sum_{k=1..K} binom(K,k) (-1)^(k+1) p^k / (1 - p^k);
  %
@@ -73,8 +73,8 @@ switch lower(dist_type)
         if p <= 0 || p >= 1
             line_error(mfilename, 'The geometric parameter p must lie in (0,1). Got p=%g.', p);
         end
-        % Smallest integer k with p^k <= 1/K
-        mK = ceil(-log(K) / log(p));
+        % Smallest integer m with P(X > m) = p^(m+1) <= 1/K
+        mK = ceil(-log(K) / log(p)) - 1;
         mK = max(mK, 0);
         MK = mK + K * p^(mK + 1) / (1 - p);
         % Exact maximum by inclusion-exclusion on the geometric tail

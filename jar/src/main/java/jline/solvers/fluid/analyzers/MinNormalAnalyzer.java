@@ -67,7 +67,7 @@ public class MinNormalAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
     /** Number of outer (mean, covariance) iterations performed. */
     public int outerIters;
     /**
-     * The 1/N correction V added to the mean-field fixed point by 'refined', in
+     * The 1/N correction V added to the mean-field fixed point by 'mnrefined', in
      * state coordinates; null for 'minnormal', which computes none. Zero when the
      * drift is linear on the reachable set.
      */
@@ -299,7 +299,7 @@ public class MinNormalAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
         double[] sigma2drift = sigma2solve.clone();
         Matrix[] covdrift = covsolve.clone();
 
-        // THE 'refined' METHOD: the O(1/N) correction of Gast (POMACS 2017),
+        // THE 'mnrefined' METHOD: the O(1/N) correction of Gast and Van Houdt (POMACS 1(2), 2017),
         // taken about the MEAN-FIELD fixed point and not the Gaussian one.
         // Adding it to the 'minnormal' fixed point would count the same O(1/N)
         // term TWICE, since the Gaussian closure already resums it: expanding
@@ -308,8 +308,8 @@ public class MinNormalAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
         // first-order closure, while the Hessian and the Jacobian are taken from
         // the smooth Gaussian drift, the hard min being only piecewise linear
         // and, at saturation, kinked exactly at the fixed point.
-        // Port of solver_fluid_moments.m's own 'refined' branch.
-        boolean isRefined = "refined".equals(options.method) || "fld.refined".equals(options.method);
+        // Port of solver_fluid_moments.m's own 'mnrefined' branch.
+        boolean isRefined = "mnrefined".equals(options.method) || "fld.mnrefined".equals(options.method);
         Matrix rRef = null;
         Matrix gRef = null;
         if (isRefined) {

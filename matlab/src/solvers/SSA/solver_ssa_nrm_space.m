@@ -219,7 +219,7 @@ if isfield(options, 'config') && isfield(options.config, 'warmupfrac') && ~isemp
     wf = max(0.0, min(0.99, options.config.warmupfrac));
 end
 numIntervals = size(nvecsim,2) - 1;
-first = min(floor(wf * samples), numIntervals - 1) + 1;
+first = min(floor(wf * numIntervals), numIntervals - 1) + 1; % = samples on a full run, fewer after a budget stop
 % Find unique states keyed on both the aggregate state and the buffers
 stateKeys = cell(numIntervals - first + 1, 1);
 for i = first:numIntervals
@@ -307,6 +307,11 @@ kfires = zeros(samples,1);
 rfires = zeros(samples,1);
 n = 1;
 while n <= samples
+    % Wall-clock budget (lineTimeoutArm), read every 1024 firings; the logs
+    % are cut back to the firings drawn so far after the loop.
+    if mod(n, 1024) == 0 && lineTimeoutExceeded()
+        break;
+    end
     [dt, kfire] = min(tau);
     kfires(n) = kfire;
     if isinf(dt), line_error('LINE:numerical:Deadlock', mfilename,'Deadlock. Quitting nrm method.'); end
@@ -371,6 +376,13 @@ end
 % line_printf already ends an open row, so an explicit newline was a
 % SECOND one and showed as a blank row before the completion banner.
 LineStatus.close();
+if n <= samples % stopped on the budget: drop the unused preallocated tail
+    tout = tout(1:n-1);
+    nvecout = nvecout(:,1:n-1);
+    bufferStates = bufferStates(1:n);
+    kfires = kfires(1:n-1);
+    rfires = rfires(1:n-1);
+end
 
 t = [0; tout];
 nvec = [nvec0, nvecout];

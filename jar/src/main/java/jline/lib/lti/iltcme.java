@@ -204,9 +204,11 @@ public final class iltcme {
 
     /**
      * Compute the Abate-Whitt eta and beta weight vectors for the given method
-     * and evaluation budget. Returned as {eta, beta}.
+     * and evaluation budget. Returned as {eta, beta}. Public because it is the
+     * one copy of the Euler and Gaver-Stehfest weights in the JAR: callers that
+     * need a variant of the sum (e.g. {@code Qsys_mg1_ps.ilt}) reuse it.
      */
-    private static Complex[][] abateWhittWeights(int maxFnEvals, String method) {
+    public static Complex[][] abateWhittWeights(int maxFnEvals, String method) {
         Complex[] eta;
         Complex[] beta;
 

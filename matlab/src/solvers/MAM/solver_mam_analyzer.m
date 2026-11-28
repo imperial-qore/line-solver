@@ -6,6 +6,26 @@ function [QN,UN,RN,TN,CN,XN,runtime,method,totiter,percResults] = solver_mam_ana
 
 Tstart = tic;
 
+% A stochastic Petri net is the 'ispn' method's alone: no queueing analyzer
+% below reads sn.nodeparam, and 'default' routes a net to it. The method
+% solves a net with one unbounded place as a QBD (SOLVER_MAM_ISPN).
+hasPlace = any(sn.nodetype == NodeType.Place);
+if hasPlace || strcmp(options.method, 'ispn')
+    if ~hasPlace
+        line_error('LINE:unsupported:Structure', mfilename, ['the ispn method solves stochastic ' ...
+            'Petri nets; the model holds no Place']);
+    end
+    if ~any(strcmp(options.method, {'default', 'ispn'}))
+        line_error('LINE:unsupported:Structure', mfilename, sprintf(['method %s does not solve ' ...
+            'stochastic Petri nets; use the ispn method'], options.method));
+    end
+    [QN,UN,RN,TN,CN,XN,totiter] = solver_mam_ispn(sn, options);
+    method = 'ispn';
+    percResults = [];
+    runtime = toc(Tstart);
+    return;
+end
+
 % Discrete-time (slotted) models are recognized from the distributions and
 % routed to the Q-MAM discrete-time algorithms. The test must run BEFORE
 % sn_nonmarkov_toph, which would fit a continuous CME to a Geometric and erase
@@ -43,8 +63,9 @@ end
 if ~isfield(options.config, 'preserveDet')
     % The bgchain method builds a phase-type mixture of the open service laws
     % and has no deterministic-service branch, so it needs the Det fitted to PH
-    % rather than preserved.
-    options.config.preserveDet = ~strcmpi(options.method, 'bgchain');
+    % rather than preserved. The censor method solves the CTMC of the network,
+    % which carries no deterministic clock either.
+    options.config.preserveDet = ~any(strcmpi(options.method, {'bgchain', 'censor'}));
 end
 % The conversion RETAGS procid to APH/ME/MAP, so afterwards nothing names the law
 % the user declared. MMAP[K]/G[K]/1 works off that law's transform (sn.lst) rather
@@ -119,6 +140,16 @@ switch options.method
             line_debug('Detected general Fork-Join topology, using dec.source.mmap method');
             [QN,UN,RN,TN,CN,XN,totiter] = solver_mam_basic_mmap(sn, options);
             method = 'dec.source.mmap';
+        elseif any(sn.nodetype == NodeType.Fork)
+            % A fork that is not an open fork-join used to fall through to
+            % solver_mam_basic, whose decomposition has no Join synchronization:
+            % it zeroes the Join and charges no wait for the slowest sibling, so
+            % gallery_fj_closed came back with both branch queues at utilization
+            % one and N not conserved, with nothing in the output to say so.
+            line_error('LINE:unsupported:Fork', mfilename, ['SolverMAM: the model carries a Fork but is not an open fork-join network, ' ...
+                'and the dec.source decomposition never charges the synchronization delay at the Join, so the response ' ...
+                'times would be those of the branches alone. Call method ''dec.source.mmap'', which does charge the join, ' ...
+                'or use SolverMVA, SolverNC, SolverJMT or SolverLDES']);
         else
             % Check if network is a valid BMAP/PH/N/N bufferless retrial queue
             [isRetrial, ~] = qsys_is_retrial(sn);
@@ -242,6 +273,12 @@ switch options.method
         end
         line_debug('Using %s method, calling solver_mam_sync', options.method);
         [QN,UN,RN,TN,CN,XN,totiter] = solver_mam_sync(sn, options);
+    case 'censor'
+        % The network CTMC read as connected level-dependent QBDs and solved by
+        % successive censoring (Baer et al. 2022, LDQBD_CENSOR); the chain and
+        % the metric extraction are SolverCTMC's, see SOLVER_MAM_CENSOR.
+        line_debug('Using censor method, calling solver_mam_censor');
+        [QN,UN,RN,TN,CN,XN,totiter] = solver_mam_censor(sn, options);
     case 'dec.source.mmap'
         % MMAP-based FJ decomposition with mmap_max synchronization
         line_debug('Using dec.source.mmap method, calling solver_mam_basic_mmap');
@@ -263,11 +300,15 @@ switch options.method
         line_error('LINE:unsupported:Method', mfilename,'Unknown method: %s', options.method);
 end
 
+% The censor method answers on SolverCTMC's truncated chain, whose Source
+% throughput is the admitted rate; the nominal rate would not balance it.
+if ~strcmp(method, 'censor')
 for i=1:sn.nstations
     switch sn.sched(i)
         case SchedStrategy.EXT
             TN(i,:) = sn.rates(i,:);
     end
+end
 end
 
 QN(isnan(QN))=0;

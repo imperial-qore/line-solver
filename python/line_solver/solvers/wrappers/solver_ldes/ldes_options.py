@@ -170,8 +170,9 @@ class LDESOptions:
 
     rest_url: Optional[str] = None
     """Base URL of an LDES REST server (the imperialqore/ldes container), e.g.
-    'http://localhost:8080'. When set, the model is POSTed to <url>/api/v1/solve
-    instead of being solved by a local native binary or ldes.jar. None = local."""
+    'http://localhost:29203' (its allocated host port, api/io/ports.py). When
+    set, the model is POSTed to <url>/api/v1/solve instead of being solved by a
+    local native binary or ldes.jar. None = local."""
 
     def copy(self) -> 'LDESOptions':
         """Create a deep copy of this options object."""
@@ -267,6 +268,14 @@ class LNLDESResult:
     solver: str = "LDES"
     method: str = "default"
 
+    stopping_reason: str = "max_events"
+    """Why the layered run stopped: 'max_events' (the activity-completion budget
+    was spent) or 'max_time' (a wall-clock budget cut it short, so the metrics
+    are interim estimates). JSON key ``stoppingReason``."""
+
+    timedOut: bool = False
+    """True if a wall-clock budget (options.timeout / --maxtime) stopped the run."""
+
 
 @dataclass
 class LDESResult:
@@ -349,6 +358,20 @@ class LDESResult:
 
     respTimeSamples: Optional[List[List[Optional[List[float]]]]] = None
     """Response time samples [stations][classes] -> list of individual observations"""
+
+    respTimeSamplesRep: Optional[List[List[List[Optional[List[float]]]]]] = None
+    """Per-replication response time samples [replications][stations][classes] in
+    departure order; set only for a replicated run (replications >= 2), when
+    respTimeSamples is their concatenation in replication order"""
+
+    sample_path: Optional[dict] = None
+    """Exact sample path (--sample-path N), the parsed `samplePath` block: keys
+    't' (N,), 'events' (E x 7: step, t, wire type, node, class, job, phase; node
+    and class 0-based), 'statefulNodes' (0-based node indexes), 'state' (per
+    stateful node an N x W array, None where refused), 'aggr' (per stateful node
+    N x R), 'refusals' (per stateful node None or the reason), 'phases',
+    'unboundScripts', 'simTime'. +-inf is written as +-1e999; a pre-2026-11-17
+    document's +-1e308 is read back as +-inf too."""
 
     # Metadata
     method: str = "default"

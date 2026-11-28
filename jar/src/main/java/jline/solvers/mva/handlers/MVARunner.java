@@ -233,11 +233,11 @@ public class MVARunner {
         // budget on a solve whose outer residual is exactly zero.
         this.res.converged = ret.converged;
         this.res.fj = fjOut.fj; // fork-join section metrics, see NetworkSolver.getAvgFJ
-        if (Solver.timeExceeded(T0, this.options.timeout)) {
-            this.res.timedOut = true;
-            line_warning(mfilename(new Object() {
-            }), "Solver exceeded the wall-clock time budget (options.timeout=" + this.options.timeout + "s); returning the interim solution.");
-        }
+        this.res.TardN = ret.TardN;       // exact priority-queue tardiness, see NetworkSolver.getAvgTard
+        this.res.SysTardN = ret.SysTardN;
+        // No elapsed-time flag here: SolverMVA.runAnalyzer sets timedOut from the
+        // tripped latch of its budget frame (a checkpoint that actually stopped a
+        // loop), so a run that finished and then overran is not mislabelled.
 
         return this.res;
     }
@@ -347,7 +347,7 @@ public class MVARunner {
                     "gigk.diffusion", "mm1", "mmk", "mg1", "mgi1", "gigk",
                     "gigk.kingman_approx", "gigk.whitt", "gig1", "gig1.allen", "gig1.kingman",
                     "gig1.heyman", "gig1.kobayashi", "gig1.klb", "gig1.marchal", "gig1.gelenbe",
-                    "gig1.kimura", "gig1.extremal", "qed", "rqna", "rqt", "gm1", "gim1"));
+                    "gig1.kimura", "gig1.extremal", "qed", "rqna", "rqt", "gm1", "gim1", "gimc"));
 
     public static boolean qsysServesMethod(String method) {
         return method != null && QSYS_SERVED_METHODS.contains(method);
@@ -428,7 +428,10 @@ public class MVARunner {
             boolean isQsys = this.sn.nclosedjobs == 0 && this.sn.nodetype.size() == 3
                     && (checkNodeTypes(this.sn.nodetype, NodeType.Source, NodeType.Queue, NodeType.Sink)
                         || checkNodeTypes(this.sn.nodetype, NodeType.Source, NodeType.Cache, NodeType.Sink));
-            if (this.options.method.equals("exact") && !this.model.hasProductFormSolution() && !hasOIorPAS && !isQsys) {
+            // the closed Delay + FCFS Queue cycle has finite-source closed forms
+            // (M/G/1/K/K, D/D/c/K/K) that hold outside product form too
+            boolean isFiniteSource = !jline.solvers.mva.SolverMVA.finiteSourceVariant(this.sn, this.options.method).isEmpty();
+            if (this.options.method.equals("exact") && !this.model.hasProductFormSolution() && !hasOIorPAS && !isQsys && !isFiniteSource) {
                 line_error(mfilename(new Object() {
                 }), "The exact method requires the model to have a product-form solution. This model does not have one.");
             }
@@ -446,26 +449,103 @@ public class MVARunner {
                 if (Double.isInfinite(this.sn.njobs.get(r))) { hasOpenClass = true; break; }
             }
             if (hasSjnStation && hasOpenClass) {
-                // without the rejection the generic AMVA path would silently solve the station as
-                // if it were size-blind, which is not what SJF means
-                line_error(mfilename(new Object() {
-                }), "SolverMVA supports shortest-job-next (SJF) scheduling only in closed models, "
-                        + "the conditional waiting time equation being a population recursion. Use "
-                        + "SolverLDES, or SolverMVA with SRPT or PSJF for the preemptive size-based "
-                        + "open queue.");
+                // open: only the M/G/1 non-preemptive SJF queue (Qsys_mg1_sjf); without
+                // the rejection the generic AMVA path would silently solve the station
+                // as if it were size-blind, which is not what SJF means
+                String sjnReason = jline.solvers.mva.SolverMVA.sjnOpenReason(this.sn);
+                if (!sjnReason.isEmpty()) {
+                    line_error(mfilename(new Object() {
+                    }), sjnReason);
+                }
+            }
+            // an OPEN SJF station is the M/G/1 non-preemptive SJF queue admitted above
+            // on the Source-Queue-Sink shape: the size-based analyzer answers it with
+            // Qsys_mg1_sjf (Phipps 1956)
+            boolean openSjf = hasSjnStation && this.sn.nclosedjobs == 0;
+            if (openSjf) {
+                hasSjnStation = false;
+            }
+
+            // A POLLING station is served by the polling analyzer alone; a model it
+            // cannot take is refused by name rather than reaching the AMVA core,
+            // which has no polling arm and leaves the station's wait at zero.
+            String pollReason = jline.solvers.mva.analyzers.Solver_mva_polling_analyzer
+                    .pollingReason(this.sn, method);
+            if (!pollReason.isEmpty()) {
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), pollReason);
+            }
+            // LCFS and the size-based family are each served by one arm on one
+            // shape; anywhere else the station reached the AMVA core with a zero
+            // wait (MATLAB SolverMVA.supportsLcfs / supportsSizeBased).
+            String lcfsReason = jline.solvers.mva.SolverMVA.lcfsReason(this.sn, method);
+            if (!lcfsReason.isEmpty()) {
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), lcfsReason);
+            }
+            String sizeBasedReason = jline.solvers.mva.SolverMVA.sizeBasedReason(this.sn, method);
+            if (!sizeBasedReason.isEmpty()) {
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), sizeBasedReason);
+            }
+            // A station with breakdowns is served by the M/G/1 breakdown closed
+            // form of the qsys analyzer alone (MATLAB SolverMVA.supportsBreakdown).
+            String bdReason = jline.solvers.mva.SolverMVA.breakdownReason(this.sn, method);
+            if (!bdReason.isEmpty()) {
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), bdReason);
             }
 
             if (hasSjnStation) {
                 // closed models with shortest-job-next stations go to the Kant recursion
                 line_debug(this.options.verbose, "Detected closed model with SJN scheduling, calling solver_mva_sjn_analyzer");
                 ret = jline.solvers.mva.analyzers.Solver_mva_sjn_analyzer.solver_mva_sjn_analyzer(this.sn, this.options.copy());
+            } else if (hasOIorPAS) {
+                // Order-independent queueing network, dispatched right after SJN
+                // and ahead of the single-station closed forms, as MATLAB
+                // mvaDispatch does: those read only the single-job rate mu([r])
+                // of an OI station. SolverMVA.orderIndependentReason is the
+                // predicate supportsModelMethod asks too.
+                String oiReason = jline.solvers.mva.SolverMVA.orderIndependentReason(this.sn, method);
+                if (!oiReason.isEmpty()) {
+                    throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), oiReason);
+                }
+                if (!hasOpenClass) {
+                    line_debug(this.options.verbose, "Detected order-independent network, routing to SolverMVAOIAnalyzer");
+                    SolverMVAOIAnalyzer analyzer = new SolverMVAOIAnalyzer(this.sn, this.options);
+                    SolverMVAOIAnalyzer.AnalysisResults results = analyzer.analyze();
+                    ret = new MVAResult();
+                    ret.QN = new Matrix(results.QN);
+                    ret.UN = new Matrix(results.UN);
+                    ret.RN = new Matrix(results.RN);
+                    ret.TN = new Matrix(results.TN);
+                    ret.CN = new Matrix(results.CN);
+                    ret.XN = new Matrix(results.XN);
+                    ret.runtime = results.runtime;
+                    ret.iter = results.iter;
+                    ret.method = results.method;
+                } else {
+                    // open network: station-by-station product form (Pfqn_oi_open),
+                    // the same analysis SolverNC runs; there is no population
+                    // recursion to carry
+                    line_debug(this.options.verbose, "Detected open order-independent network, routing to Solver_oi_open_analyzer");
+                    jline.solvers.nc.SolverNC.SolverNCReturn oiRet =
+                            jline.solvers.nc.handlers.Solver_oi_open_analyzer.solver_oi_open_analyzer(this.sn, this.options);
+                    ret = new MVAResult();
+                    ret.QN = oiRet.Q;
+                    ret.UN = oiRet.U;
+                    ret.RN = oiRet.R;
+                    ret.TN = oiRet.T;
+                    ret.CN = oiRet.STeff;
+                    ret.XN = oiRet.X;
+                    ret.logNormConstAggr = oiRet.lG;
+                    ret.runtime = oiRet.runtime;
+                    ret.iter = oiRet.it;
+                    ret.method = oiRet.method;
+                }
             } else if (this.sn.nclosedjobs == 0 && this.sn.nodetype.size() == 3
                     && checkNodeTypes(this.sn.nodetype, NodeType.Source, NodeType.Queue, NodeType.Sink)
-                    && sizeBasedSched(this.sn) != null) {
+                    && (openSjf || sizeBasedSched(this.sn) != null)) {
                 // Open system with size-based scheduling (SRPT, PSJF, FB, LRPT, SETF):
                 // the generic AMVA path has no size-based term and would solve the
                 // station size-blind; see _kb/06-solver-catalog.md
-                SchedStrategy sbs = sizeBasedSched(this.sn);
+                SchedStrategy sbs = openSjf ? SchedStrategy.SJF : sizeBasedSched(this.sn);
                 line_debug(this.options.verbose, "Detected size-based scheduling (" + sbs
                         + "), calling solver_mva_qsys_sizebased_analyzer");
                 ret = jline.solvers.mva.analyzers.Solver_mva_qsys_sizebased_analyzer
@@ -498,11 +578,17 @@ public class MVARunner {
                 // Multi-class open polling system
                 line_debug(this.options.verbose, "Detected multi-class polling system (Source-Queue-Sink with POLLING scheduling), calling solver_mva_polling_analyzer");
                 ret = solver_mva_polling_analyzer(this.sn, this.options.copy());
-            } else if (this.sn.nclasses > 1 && this.sn.nclosedjobs == 0 && this.sn.nodetype.size() == 3 && checkNodeTypes(this.sn.nodetype, NodeType.Source, NodeType.Queue, NodeType.Sink) && snIsHolQsys(this.sn)) {
-                // see _kb/06-solver-catalog.md for rationale
-                line_debug(this.options.verbose, "Detected multi-class HOL priority queue (Source-Queue-Sink), calling solver_mva_qsys_prio_analyzer");
+            } else if (isFiniteSource) {
+                line_debug(this.options.verbose, "Closed Delay + FCFS Queue cycle, calling solver_mva_finite_source_analyzer");
+                ret = jline.solvers.mva.analyzers.Solver_mva_finite_source_analyzer.solver_mva_finite_source_analyzer(this.sn, this.options.copy());
+            } else if (!jline.solvers.mva.SolverMVA.qsysPrioVariant(this.sn).isEmpty()) {
+                // Multiclass open priority queue with Poisson sources: exact Cobham
+                // formula for HOL M/G/1 ('mg1.prio'), preemptive-resume M/G/1
+                // ('mg1.prio.pr') and HOL M/M/c with a common rate ('mmc.prio');
+                // the AMVA path applies the shadow-server approximation.
+                line_debug(this.options.verbose, "Detected multi-class priority queue (Source-Queue-Sink), calling solver_mva_qsys_prio_analyzer");
                 ret = jline.solvers.mva.analyzers.Solver_mva_qsys_analyzer.solver_mva_qsys_prio_analyzer(this.sn, this.options.copy());
-            } else if (this.sn.nclasses > 1 && this.sn.nclasses <= 3 && this.sn.nclosedjobs == 0 && this.sn.nodetype.size() == 3 && checkNodeTypes(this.sn.nodetype, NodeType.Source, NodeType.Queue, NodeType.Sink) && snIsDpsQsys(this.sn)) {
+            } else if (this.sn.nclasses > 1 && this.sn.nclasses <= 3 && this.sn.nclosedjobs == 0 && this.sn.nodetype.size() == 3 && checkNodeTypes(this.sn.nodetype, NodeType.Source, NodeType.Queue, NodeType.Sink) && !hasStateDependentRates(this.sn) && snIsDpsQsys(this.sn)) {
                 // see _kb/06-solver-catalog.md for rationale
                 line_debug(this.options.verbose, "Detected multi-class M/M/1-DPS queue (Source-Queue-Sink), calling solver_mva_qsys_dps_analyzer");
                 ret = jline.solvers.mva.analyzers.Solver_mva_qsys_analyzer.solver_mva_qsys_dps_analyzer(this.sn, this.options.copy());

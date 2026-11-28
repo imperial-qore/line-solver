@@ -1,0 +1,5 @@
+environment ServerModes
+stage Fast operational "Fast/Slow Server" Jobs 4
+stage Slow degraded "Fast/Slow Server" Jobs 1
+switch Fast Slow 0.5
+switch Slow Fast 1

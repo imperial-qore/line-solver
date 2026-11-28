@@ -48,6 +48,7 @@ QsysResult<T> qsys_gig1_approx_gelenbe(const T& lambda, const T& mu, const T& ca
     const T one = num_traits<T>::from_int(1);
     const T two = num_traits<T>::from_int(2);
     const T rho = lambda / mu;
+    if (detail::saturated(rho, "qsys_gig1_approx_gelenbe")) return {detail::num_inf<T>(), one};
     const T rhat =
         detail::num_exp(T(-two * (one - rho) / (rho * num_pow_int(ca, 2) + num_pow_int(cs, 2))));
     const T W = one / (mu * (one - rhat));

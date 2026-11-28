@@ -82,6 +82,11 @@ classdef Options
                 if isfield(options, 'seed') && ~isempty(options.seed) && options.seed > 0
                     args = [args, {'--seed', sprintf('%d', round(options.seed))}];
                 end
+                % the fixed step of SSA 'tstep' (line-cli takes --timestep there)
+                if strcmp(token, 'ssa') && isfield(options, 'method') && strcmpi(char(options.method), 'tstep') && ...
+                        isfield(options, 'timestep') && ~isempty(options.timestep) && options.timestep > 0
+                    args = [args, {'--timestep', CPPLINE.num2arg(options.timestep)}];
+                end
             end
             % The cutoff bounds an open population inside a state space; it is a
             % SolverCTMC option and reaches every CTMC analysis.

@@ -132,8 +132,8 @@ def pfqn_rd(
     beta[np.isnan(beta)] = np.inf
 
     if np.all(beta == np.inf):
-        # Fall back to standard NC
-        lGN = pfqn_nc(L, N, Z, method='default')[1]
+        # Fall back to standard NC on the rescaled demands y = L/mu(:,s)
+        lGN = pfqn_nc(y, N, Z, method='default')[1]
         return lGN, 1.0
 
     # Compute correction factor

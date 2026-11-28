@@ -5,6 +5,7 @@ function [QNclass_t, UNclass_t, TNclass_t] = getTranAvg(self,Qt,Ut,Tt)
 %
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
+self.assertNetworkQuery('getTranAvg');
 
 self.assertNotChainModel('getTranAvg');
 

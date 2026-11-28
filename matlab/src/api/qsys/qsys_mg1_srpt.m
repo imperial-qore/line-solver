@@ -29,7 +29,9 @@ function [W, rho_total] = qsys_mg1_srpt(lambda, mu, cs)
 % (mean=1/mu_r, scv=cs_r^2): exponential when cs_r=1, a two-phase balanced
 % hyperexponential when cs_r>1, and a Tijms mixture of Erlang-(k-1)/Erlang-k
 % when cs_r<1. For the fully exponential case this reproduces the exact
-% M/M/1/SRPT hyperexponential-mixture result.
+% M/M/1/SRPT hyperexponential-mixture result. A class with cs_r=0 is a point
+% mass at 1/mu_r; any such class sends the whole call to the exact quadrature
+% of private/qsys_mg1_sizequad ('srpt'), since the size law then has an atom.
 %
 % PARAMETERS:
 %   lambda : Vector of arrival rates per class
@@ -77,6 +79,18 @@ if rho_util >= 1
         sprintf('System is unstable: utilization rho = %g >= 1', rho_util));
 end
 
+if any(cs == 0)
+    % A deterministic class puts an atom in the size law, which the grid
+    % below cannot carry (the Tijms fit needs cs > 0, and the trapezoid rule
+    % smears the jump of rho(x)). Use the exact quadrature over the same
+    % two-moment laws plus the point mass, with rho-(x) and rho+(x) at an atom
+    % (equal sizes served FCFS); see private/qsys_mg1_sizequad.
+    W = qsys_mg1_sizequad(lambda, mu, cs, 'srpt');
+    Q = sum(lambda .* W);
+    rho_total = Q / (1 + Q);
+    return
+end
+
 % Build per-class job-size representations and collect phase-rate bounds
 fits = cell(K, 1);
 rate_min = Inf;
@@ -90,6 +104,14 @@ end
 % Integration grid: span 40 e-foldings of the slowest phase, resolve the
 % fastest phase with at least 200 points per rate ratio.
 xmax = 40.0 / rate_min;
+for r = 1:K
+    if strcmp(fits{r}.type, 'erlmix')
+        % An Erlang-k phase rate does not bound the law, whose mass sits near
+        % k/rate: also cover k + 15 sqrt(k) phases, or the grid ends before
+        % the mean once k > 40 (cs < 0.16 gave W ~ 0).
+        xmax = max(xmax, (fits{r}.k + 15 * sqrt(fits{r}.k)) / fits{r}.rate);
+    end
+end
 N = min(2000000, max(20000, ceil(200.0 * rate_max / rate_min)));
 x = linspace(0.0, xmax, N + 1)';
 dx = x(2) - x(1);

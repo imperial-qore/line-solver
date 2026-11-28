@@ -58,6 +58,7 @@
 #include "line/api/mam/map_transform.h"
 #include "line/api/mam/mmap_lambda.h"
 #include "line/api/mam/mmapph1fcfs.h"
+#include "line/api/mam/mmapph1prio.h"
 #include "line/api/mam/qbd_depproc.h"
 #include "line/api/qsys/qsys_mmck.h"
 #include "line/lang/qn/network_struct.h"
@@ -250,9 +251,45 @@ mva::MvaSolution<T> solver_mam_decmmap(const qn::NetworkStruct<T>& L, const MamO
                         // No saturation test and no MAP/MAP/1 fast path here:
                         // solver_mam.m goes straight to MMAP[K]/PH[K]/1, and its
                         // fork-join sibling is the one that added both.
-                        const std::vector<T> m = mmapph1fcfs_ncmean(ARV[ind], sl);
-                        for (std::size_t r = 0; r < K; ++r)
-                            QN(i, r) = m[ARV[ind].classes() == 1 ? 0 : r];
+                        bool prio_distinct = false;
+                        if (sc != SchedStrategy::FCFS)
+                            for (std::size_t r = 1; r < K; ++r)
+                                if (L.classes[r].prio != L.classes[0].prio) prio_distinct = true;
+                        if (prio_distinct && ARV[ind].classes() == K) {
+                            // HOL and FCFSPRPRIO with non-identical priorities are
+                            // MMAP[K]/PH[K]/1 priority queues, as in solver_mam_basic.
+                            // MMAPPH1FCFS here served every class in arrival order and
+                            // reported that as the priority answer (until 2026-11-10).
+                            // BUTools orders the marks LOWEST priority first and
+                            // LINE's lower classprio is the higher priority.
+                            std::vector<std::size_t> iK(K);
+                            for (std::size_t r = 0; r < K; ++r) iK[r] = r;
+                            std::stable_sort(iK.begin(), iK.end(),
+                                             [&L](std::size_t a, std::size_t b) {
+                                                 return L.classes[a].prio > L.classes[b].prio;
+                                             });
+                            for (std::size_t j = 1; j < K; ++j)
+                                if (L.classes[iK[j]].prio == L.classes[iK[j - 1]].prio)
+                                    throw UnsupportedError(ErrorKind{"Priority"},
+                                        "solver_mam: Solver MAM requires either identical "
+                                        "priorities or all distinct priorities");
+                            Mmap<T> pa;
+                            pa.D0 = ARV[ind].D0;
+                            pa.D1 = ARV[ind].D1;
+                            std::vector<PhService<T>> slp;
+                            for (std::size_t j = 0; j < K; ++j) {
+                                pa.Dc.push_back(ARV[ind].Dc[iK[j]]);
+                                slp.push_back(sl[iK[j]]);
+                            }
+                            const std::vector<std::vector<T>> pm =
+                                (sc == SchedStrategy::FCFSPRPRIO) ? mmapph1prpr_ncmoms(pa, slp, 1)
+                                                                  : mmapph1nppr_ncmoms(pa, slp, 1);
+                            for (std::size_t j = 0; j < K; ++j) QN(i, iK[j]) = pm[j][0];
+                        } else {
+                            const std::vector<T> m = mmapph1fcfs_ncmean(ARV[ind], sl);
+                            for (std::size_t r = 0; r < K; ++r)
+                                QN(i, r) = m[ARV[ind].classes() == 1 ? 0 : r];
+                        }
                     }
                 } else if (sc == SchedStrategy::PS) {
                     for (std::size_t r = 0; r < K; ++r)

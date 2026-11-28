@@ -25,37 +25,33 @@ from ....constants import GlobalConstants, PollingType
 # SchedStrategy / NodeType members compare equal to sn.sched / sn.nodetype.
 from ...sn import SchedStrategy, NodeType, sn_region_members
 from ...state import toMarginalAggr
-from ...state.polling import polling_info, polling_next, polling_budget
+from ...state.polling import polling_info, polling_next, polling_budget, polling_require_ph
 from .handler import SolverSSAOptions, SolverSSAReturn
 from ....lang.base import ReplacementStrategy
+from line_solver import _timeutil
 from line_solver.api.io.errors import (LineInputError, LineInternalError, LineUnsupportedError, LineUnsupportedValueError,
                                        LineNumericalError)
 
 
 class _WallClock:
-    """options.timeout for the NRM sampling loops, which ignored it: a budget of 2 s ran past 300 s.
+    """options.timeout for the NRM sampling loops (see line_solver._timeutil).
 
-    ``expired(n)`` reads the clock once every 256 samples; once it fires the loop breaks and the
-    statistics gathered so far are returned with a warning, as the serial engine does.
+    ``expired(n)`` consults the shared deadline stack once every 1024 samples; once it fires the
+    loop breaks and the statistics gathered so far are returned, with ``timedOut`` set from this
+    latch. The budget is armed by the solver's runAnalyzer, or by the API entry points below when
+    they are called directly; the solver warns once.
     """
 
-    def __init__(self, options):
-        import math
-        import time
-        self._time = time.time
-        tmo = float(getattr(options, 'timeout', float('inf')) or float('inf'))
-        self.tmo = tmo if math.isfinite(tmo) and tmo > 0 else None
-        self.t0 = time.time()
+    def __init__(self, options=None):
         self.fired = False
 
     def expired(self, n):
-        if self.tmo is None or (n & 255):
+        if self.fired:
+            return True
+        if n == 0 or (n % _timeutil.STRIDE):
             return False
-        if self._time() - self.t0 > self.tmo:
+        if _timeutil.exceeded():
             self.fired = True
-            import warnings
-            warnings.warn("SolverSSA stopped after the wall-clock time budget "
-                          "(timeout=%gs) was exceeded; returning the interim solution." % self.tmo)
         return self.fired
 
 
@@ -319,8 +315,11 @@ def _nrm_eligible(sn) -> bool:
         return sn.sched.get(ist) if isinstance(sn.sched, dict) else sn.sched[ist]
     if not all(_sched(ist) in _ALLOWED_SCHED for ist in range(sn.nstations)):
         return False
-    from ...sn import sn_has_fork_join
+    from ...sn import sn_has_fork_join, sn_polling_extension
     if sn_has_fork_join(sn):
+        return False
+    # a polling table, load-dependent order or visit timer has no reaction form
+    if sn_polling_extension(sn):
         return False
     # Immediate feedback keeps the fed-back job on the server it just used, which
     # the serial engine expresses through after_event's no_promote arc. The NRM has
@@ -334,7 +333,8 @@ def _nrm_eligible(sn) -> bool:
         return False
     return (_fcr_nrm_ok(sn) and _impatience_nrm_ok(sn)
             and _phase_nrm_ok(sn) and _cache_nrm_ok(sn) and _gd_nrm_ok(sn)
-            and _reply_nrm_ok(sn) and _sdr_nrm_ok(sn) and _firingdep_nrm_ok(sn))
+            and _reply_nrm_ok(sn) and _sdr_nrm_ok(sn) and _firingdep_nrm_ok(sn)
+            and _orbitext_nrm_ok(sn) and _bas_nrm_ok(sn))
 
 
 def _immfeed_effective(sn) -> bool:
@@ -370,6 +370,11 @@ def nrm_supports(sn):
         if _sched(ist) not in _ALLOWED_SCHED:
             return False, ("The 'nrm' engine has no reaction form for the %s discipline at "
                            "station %d. Use method='serial'." % (_sched(ist), ist))
+    from ...sn import sn_polling_extension
+    pext = sn_polling_extension(sn)
+    if pext:
+        return False, ("The 'nrm' engine has no reaction form for the %s polling extension. "
+                       "Use options.method='serial'." % pext)
     from ...sn import sn_has_fork_join
     if sn_has_fork_join(sn):
         return False, ("The 'nrm' engine has no Fork/Join node handling. "
@@ -399,10 +404,51 @@ def nrm_supports(sn):
     if not _sdr_nrm_ok(sn):
         return False, ("The 'nrm' engine draws destinations from the static routing table, so it "
                        "cannot evaluate state-dependent (SDR) routing. Use method='serial'.")
+    if not _orbitext_nrm_ok(sn):
+        return False, ("The 'nrm' engine has no reaction form for non-persistent retrial "
+                       "customers (set_orbit_persistence) or orbital search (set_orbital_search). "
+                       "Use method='serial'.")
+    if not _bas_nrm_ok(sn):
+        return False, ("The 'nrm' engine has no held-job arcs for true BAS blocking, so a "
+                       "departure towards a full destination would stay in service. "
+                       "Use method='serial'.")
     fd_why = firingdep_reason(sn)
     if fd_why:
         return False, fd_why
     return True, ''
+
+
+def _orbitext_nrm_ok(sn) -> bool:
+    """True when no station has non-persistent retrial customers
+    (set_orbit_persistence) or orbital search (set_orbital_search). The NRM's
+    retrial reactions only model a persistent orbit with an idle freed server,
+    so such a model runs on the serial engine (MATLAB ssa_nrm_guards.orbitext)."""
+    ojp = getattr(sn, 'orbitJoinProb', None)
+    opp = getattr(sn, 'orbitPersistProb', None)
+    osp = getattr(sn, 'orbitSearchProb', None)
+    if ojp is not None and np.size(ojp) > 0 and np.any(np.asarray(ojp) < 1):
+        return False
+    if opp is not None and np.size(opp) > 0 and np.any(np.asarray(opp) < 1):
+        return False
+    if osp is not None and np.size(osp) > 0 and np.any(np.asarray(osp) > 0):
+        return False
+    return True
+
+
+def _bas_nrm_ok(sn) -> bool:
+    """True when no station is the blocking side of a true-BAS relation. A BAS
+    station holds a completed job its full destination refused in the held-job
+    block of its local state, and only the serial engine walks those arcs
+    (become-blocked, transfer). The NRM's reactions just disable a departure
+    towards a full destination, which keeps the job in service and over-reports
+    throughput (X Tput 1.218 against the exact 0.834 on the BUG-110 model), so a
+    BAS model runs on the serial engine (MATLAB ssa_nrm_guards.bas). Reads the
+    declaration directly, not sn.isbasblocking, which only the serial engine fills."""
+    from ...state.ctmc_ssg import _declares_blocked_marker
+    for ind in range(int(sn.nnodes)):
+        if bool(sn.isstation[ind]) and _declares_blocked_marker(sn, ind)[0]:
+            return False
+    return True
 
 
 def _reply_nrm_ok(sn) -> bool:
@@ -2132,6 +2178,13 @@ def _build_nrm_problem(sn):
         if _sched_of(sn, ist) != SchedStrategy.POLLING:
             continue
         pinfo = polling_info(sn, ind)
+        if pinfo.get('ext'):
+            from ...sn import sn_polling_extension
+            pext = sn_polling_extension(sn) or 'PollingTable'
+            raise LineUnsupportedError(
+                "The 'nrm' engine has no reaction form for the %s polling extension. "
+                "Use options.method='serial'." % pext, error_id='LINE:unsupported:' + pext)
+        polling_require_ph(pinfo)
         poll_info[ind] = pinfo
         is_poll[ind] = True
         poll_on = True
@@ -3221,7 +3274,11 @@ def solver_ssa_nrm(sn, options: Optional[SolverSSAOptions] = None) -> SolverSSAR
              for f in ('mu', 'phi', 'pie', 'proc', 'phasessz', 'phaseshift',
                        'phases')}
     try:
-        return _solver_ssa_nrm_run(sn, options, samples)
+        with _timeutil.arm(_timeutil.budget_of(options)) as _tscope:
+            ret = _solver_ssa_nrm_run(sn, options, samples)
+        if _tscope.tripped:
+            ret.timedOut = True
+        return ret
     finally:
         for f, v in _orig.items():
             setattr(sn, f, v)
@@ -3512,7 +3569,7 @@ def _solver_ssa_nrm_run(sn, options, samples) -> SolverSSAReturn:
                 ptype = pinfo['ptype']
                 if ptype == PollingType.EXHAUSTIVE:
                     ctrnextD = 0;          goonD = nbufD[posD] > 0
-                elif ptype == PollingType.GATED:
+                elif ptype in (PollingType.GATED, PollingType.GLIMITED):
                     ctrnextD = ctrD - 1;   goonD = ctrnextD > 0
                 elif ptype == PollingType.KLIMITED:
                     ctrnextD = ctrD - 1;   goonD = ctrnextD > 0 and nbufD[posD] > 0
@@ -4750,7 +4807,8 @@ def solver_ssa_nrm_space(sn, options: Optional[SolverSSAOptions] = None):
              for f in ('mu', 'phi', 'pie', 'proc', 'phasessz', 'phaseshift',
                        'phases')}
     try:
-        return _solver_ssa_nrm_space_run(sn, options, samples, R, I, _isslc_sp)
+        with _timeutil.arm(_timeutil.budget_of(options)):
+            return _solver_ssa_nrm_space_run(sn, options, samples, R, I, _isslc_sp)
     finally:
         for f, v in _orig.items():
             setattr(sn, f, v)
@@ -4942,7 +5000,8 @@ def solver_ssa_nrm_space_metrics(sn, options: Optional[SolverSSAOptions] = None)
     """Mean metrics read off the simulated state space, as solver_ssa_analyzer_nrm.m does when
     options.config.state_space_gen is neither 'none' nor 'default': QN = pi*space, TN = pi*depRates,
     UN = TN/rate/peak at the PS/FCFS/LCFS stations and QN at INF/EXT, RN by Little's law."""
-    pi, space, depRates = solver_ssa_nrm_space(sn, options)
+    with _timeutil.arm(_timeutil.budget_of(options)) as _tscope:
+        pi, space, depRates = solver_ssa_nrm_space(sn, options)
     M, K = int(sn.nstations), int(sn.nclasses)
     stationToNode = np.asarray(sn.stationToNode).ravel().astype(int)
     S = np.asarray(sn.nservers, dtype=float).ravel()
@@ -5003,6 +5062,8 @@ def solver_ssa_nrm_space_metrics(sn, options: Optional[SolverSSAOptions] = None)
     ret.A = _arvr_from_tput(sn, ret.T)
     ret.samples = int(options.samples) if options is not None else 0
     ret.method = 'nrm'
+    # the sampling loop stopped on options.timeout: the space and rates are interim
+    ret.timedOut = _tscope.tripped
     return ret
 
 

@@ -318,7 +318,8 @@ for aset = 1:aset_max
         end
         iters = iters + nit;
         clamped = useClamp;
-        if converged
+        % a spent options.timeout ends the pass: no clamped retry on its clock
+        if converged || lineTimeoutTripped()
             break
         end
     end
@@ -413,6 +414,9 @@ for aset = 1:aset_max
         end
     end
     if isempty(violated) && isempty(released)
+        break
+    end
+    if lineTimeoutTripped() % options.timeout spent: keep this pass's point, try no further set
         break
     end
     active = setdiff(union(active, violated), released);
@@ -1288,6 +1292,11 @@ while seg < segMax
         'RelTol', max(tol, 1e-10), 'AbsTol', max(tol, 1e-12));
     if ncon > 0
         odeopt = odeset(odeopt, 'Events', @evfun);
+    end
+    % Wall-clock budget: a halt leaves no event, so the loop below keeps the
+    % path integrated so far and stops, as it does at the horizon.
+    if isfinite(lineTimeoutRemaining())
+        odeopt = odeset(odeopt, 'OutputFcn', @lineTimeoutOutputFcn);
     end
 
     % A CALLER MAY ASK FOR THE OUTPUT TIMES ITSELF. `options.tranpoints`, when

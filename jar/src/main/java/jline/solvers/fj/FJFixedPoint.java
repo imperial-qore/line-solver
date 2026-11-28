@@ -167,7 +167,7 @@ public final class FJFixedPoint {
         fanout = null;
         Matrix outerForks = null;
         Matrix parentForks = null;
-        while (forkLoop && forkIter < options.iter_max && !Solver.timeExceeded(T0, options.timeout)) {
+        while (forkLoop && forkIter < options.iter_max && (forkIter == 0 || !jline.util.LineTimeout.exceeded())) {
             // Clear out any fields from the past returns
             ret = new MVAResult();
             if (model.hasFork()) {

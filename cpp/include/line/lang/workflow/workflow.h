@@ -101,6 +101,9 @@ struct PhLaw {
 template <class T>
 class WorkflowActivity {
 public:
+    /** Order of the Erlang surrogate of a deterministic host demand (sn_nonmarkov_toph's default nonmkvorder). */
+    static constexpr std::size_t kDetPhases = 20;
+
     WorkflowActivity() = default;
     WorkflowActivity(const std::string& name, const Distrib<T>& host_demand)
         : name_(name), host_demand_(host_demand) {}
@@ -139,12 +142,18 @@ public:
             return out;
         }
 
-        T scv = host_demand_.scv;
-        if (!(scv > num_traits<T>::from_double(GlobalConstants::FineTol)))
-            scv = num_traits<T>::from_int(1);
-        const Distrib<T> aph = lang::aph_fit_mean_scv(host_demand_.mean, scv);
-        out.S = aph.D0;
-        out.alpha = init_prob_of(aph);
+        const T scv = host_demand_.scv;
+        // A deterministic law has no finite PH representation and a two-moment
+        // fit would need infinitely many phases: it is replaced by the Erlang of
+        // order kDetPhases, the Det surrogate of sn_nonmarkov_toph. It used to
+        // be an Exp of the same mean, which got even the mean of a fork-join of
+        // Det leaves wrong.
+        const Distrib<T> ph =
+            (scv > num_traits<T>::from_double(GlobalConstants::FineTol))
+                ? lang::aph_fit_mean_scv(host_demand_.mean, scv)
+                : lang::erlang_fit_mean_order<T>(host_demand_.mean, kDetPhases);
+        out.S = ph.D0;
+        out.alpha = init_prob_of(ph);
         return out;
     }
 

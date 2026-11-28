@@ -112,6 +112,12 @@ public class AGOptions extends SolverOptions {
         out.method = base.method;
         out.stiff = base.stiff;
         out.config = base.config;
+        out.timeout = base.timeout;
+        out.ctmc_max_states = base.ctmc_max_states;
+        out.confint = base.confint;
+        out.events = base.events;
+        out.tranpoints = base.tranpoints;
+        out.timestep = base.timestep;
 
         out.maxStates = this.maxStates;
         out.exec = this.exec;

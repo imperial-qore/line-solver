@@ -167,6 +167,10 @@ for ind=nodes
             end
             state_i = [state_i, State.pollingInit(sn, ind, nbuf0, srvclass0)];
         end
+        if sn.sched(ist) == SchedStrategy.RR
+            % Round robin: quantum block trails the routing variables.
+            state_i = State.rrSpace(sn, ind, state_i, true);
+        end
         if isfield(sn,'hasbreakdown') && numel(sn.hasbreakdown) >= ind && sn.hasbreakdown(ind) == 1
             % Server breakdown status (nvars col 2*R+1, exclusive with polling): start up
             state_i = State.cartesian(state_i, 1);

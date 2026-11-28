@@ -147,7 +147,7 @@ switch sn.nodetype(ind)
                     end
                 end
                 space = state;
-            case {SchedStrategy.FCFSPR, SchedStrategy.FCFSPI, SchedStrategy.FCFSPRPRIO, SchedStrategy.FCFSPIPRIO, SchedStrategy.LCFSPR, SchedStrategy.LCFSPI, SchedStrategy.LCFSPRPRIO, SchedStrategy.LCFSPIPRIO, SchedStrategy.EDF}
+            case {SchedStrategy.FCFSPR, SchedStrategy.FCFSPI, SchedStrategy.FCFSPRPRIO, SchedStrategy.FCFSPIPRIO, SchedStrategy.LCFSPR, SchedStrategy.LCFSPI, SchedStrategy.LCFSPRPRIO, SchedStrategy.LCFSPIPRIO, SchedStrategy.EDF, SchedStrategy.RR}
                 % Preempt family: buffer of (class,phase) pairs, as in fromMarginalAndStarted
                 sizeEstimator = multinomialln(n-s);
                 sizeEstimator = round(sizeEstimator/log(10));

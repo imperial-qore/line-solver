@@ -484,6 +484,9 @@ public final class LQN2MATLAB {
             case "APH":
                 // the JAR stores (n, alpha, T), the MATLAB constructor takes (alpha, T)
                 return cls + "(" + par(d, 2) + ", " + par(d, 3) + ")";
+            case "MMPP":
+                // MMPP(Q, lambda) IS the MAP (Q - diag(lambda), diag(lambda)) and stores those matrices
+                return "MAP(" + par(d, 1) + ", " + par(d, 2) + ")";
             case "MMPP2":
                 return "MMPP2(" + par(d, 1) + ", " + par(d, 2) + ", " + par(d, 3) + ", " + par(d, 4) + ")";
             case "Zipf":

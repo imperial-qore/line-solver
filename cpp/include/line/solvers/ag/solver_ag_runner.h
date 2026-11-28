@@ -41,8 +41,15 @@ namespace runner_detail {
 
 /** Every method SolverAG serves. */
 inline std::vector<std::string> list_valid_methods() {
-    // the names and their order are this solver's row of the method registry (doc/line-methods.json)
-    return ::line::method_registry::methods("AG");
+    // the names and their order are this solver's row of the method registry
+    // (doc/line-methods.json), minus the rows dispatched only by the finite LAL
+    // Composition (lal::SolverAG::listLALMethods): a Network is never offered
+    // them (Python _NETWORK_METHODS).
+    static const std::vector<std::string> lal_only{"ctmc", "rcat", "meanfield", "grouped"};
+    std::vector<std::string> methods;
+    for (const std::string& m : ::line::method_registry::methods("AG"))
+        if (std::find(lal_only.begin(), lal_only.end(), m) == lal_only.end()) methods.push_back(m);
+    return methods;
 }
 
 /** An unlisted method is refused rather than silently resolved. */
@@ -149,6 +156,11 @@ std::string method_refusal(const qn::NetworkStruct<T>& L, const std::string& met
                 "models");
         }
     }
+
+    // An infinite server is a single-server component too, served exactly only
+    // when its closed chain is conditioned; see inf_supports_reason.
+    const std::string inf_why = inf_supports_reason(L);
+    if (!inf_why.empty()) return inf_why;
 
     // A FINITE BUFFER IS NOT SOMETHING RCAT CAN CARRY, and it was being answered
     // rather than refused: nothing under solvers/ag reads st.cap or st.classcap,

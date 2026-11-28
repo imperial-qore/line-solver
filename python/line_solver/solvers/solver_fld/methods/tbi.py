@@ -24,6 +24,7 @@ from scipy.integrate import solve_ivp
 from ..options import SolverFLDOptions, FLDResult
 from ..utils.ratemult import fluid_interpcols
 from .closing import ClosingMethod
+from line_solver import _timeutil
 from line_solver.api.sn import SchedStrategy, NodeType
 from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
@@ -108,6 +109,10 @@ class TBIMethod(ClosingMethod):
     """
 
     def solve(self) -> FLDResult:
+        with _timeutil.arm(_timeutil.budget_of(self.options)):
+            return self._solve_armed()
+
+    def _solve_armed(self) -> FLDResult:
         start_time = time.time()
 
         M = self.sn.nstations
@@ -237,7 +242,6 @@ class TBIMethod(ClosingMethod):
         method = 'LSODA' if stiff else 'RK45'
         t_start, t_end = self.options.timespan
         iter_max = self.options.iter_max
-        max_time = getattr(self.options, 'timeout', float('inf'))
 
         # horizon growth heuristic, mirrors solver_fluid_iteration: min service
         # completion (exit) rate over enabled phases
@@ -262,7 +266,7 @@ class TBIMethod(ClosingMethod):
 
         while (np.isfinite(t_end) and T < t_end) or (goon and it < iter_max):
             it += 1
-            if time.time() - start_time > max_time:
+            if _timeutil.exceeded():
                 goon = False
                 break
 
@@ -321,7 +325,7 @@ class TBIMethod(ClosingMethod):
                 delta = np.max(np.abs(Ynew - Yold))
                 tprev = tgrid
                 Yprev = Ynew
-                if delta < tbi_tol or time.time() - start_time > max_time:
+                if delta < tbi_tol or _timeutil.exceeded():
                     break
 
             if delta >= tbi_tol and self.options.verbose:

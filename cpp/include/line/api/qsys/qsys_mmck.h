@@ -32,6 +32,7 @@
 #include <cstddef>
 #include <vector>
 
+#include "line/api/qsys/qsys_res.h"
 #include "line/api/qsys/qsys_types.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
@@ -49,6 +50,12 @@ struct MmckResult {
     T throughput;         ///< lambda_eff = lambda (1 - p_K)
     T lossProbability;    ///< p_K
     std::vector<T> queueLengthDist;  ///< p_0 ... p_K
+    T varQueueLength;                ///< variance of the number in system
+    std::vector<T> arrivalDist;      ///< Pi_n = p_n/(1-p_K), n = 0..K-1, seen by admitted arrivals
+    T probWait;                      ///< P(an admitted arrival waits)
+    T condMeanWaitingTime;           ///< E[W | W > 0], 0 when no arrival waits
+    T varWaitingTime;                ///< Var[W] from the Erlang(m, c mu) mixture
+    T varSojournTime;                ///< Var[W] + 1/mu^2
 };
 
 /**
@@ -100,7 +107,89 @@ MmckResult<T> qsys_mmck(const T& lambda, const T& mu, unsigned c, unsigned K) {
         r.meanWaitingTime = zero;
         r.meanSojournTime = zero;
     }
+    T EN2 = zero;
+    for (unsigned n = 0; n <= K; ++n) EN2 += num_traits<T>::from_int(static_cast<long>(n) * n) * p[n];
+    r.varQueueLength = EN2 - L * L;
+    r.arrivalDist.resize(K);
+    for (unsigned n = 0; n < K; ++n) r.arrivalDist[n] = p[n] / (one - p[K]);
+    // an admitted arrival finding nw >= c jobs waits Erlang(nw-c+1, c mu)
+    const T theta = num_traits<T>::from_int(static_cast<long>(c)) * mu;
+    T probWait = zero, EW2 = zero;
+    for (unsigned nw = c; nw + 1 <= K; ++nw) {
+        const long m = static_cast<long>(nw - c + 1);
+        probWait += r.arrivalDist[nw];
+        EW2 += r.arrivalDist[nw] * num_traits<T>::from_int(m * (m + 1));
+    }
+    EW2 /= theta * theta;
+    r.probWait = probWait;
+    r.condMeanWaitingTime = probWait > zero ? T(r.meanWaitingTime / probWait) : zero;
+    r.varWaitingTime = EW2 - r.meanWaitingTime * r.meanWaitingTime;
+    r.varSojournTime = r.varWaitingTime + one / (mu * mu);
     return r;
+}
+
+/**
+ * @brief The distributional part of qsys_mmck: waiting/sojourn CDFs and percentiles.
+ *
+ * Port of the tPoints/percentiles options of matlab/src/api/qsys/qsys_mmck.m.
+ * An arriving (admitted) job sees the arrival law Pi; one that finds m-1 jobs
+ * waiting waits an Erlang(m, c mu) time, and its sojourn adds an Exp(mu)
+ * service. Returns a `QsysRes` holding the `tPoints`, `waitingTimeCdf`,
+ * `sojournTimeCdf`, `percentiles`, `waitingTimePercentile` and
+ * `sojournTimePercentile` fields the options call for, and `analyzer`.
+ */
+inline QsysRes qsys_mmck_dist(double lambda, double mu, unsigned c, unsigned K,
+                              const QsysResOptions& o = QsysResOptions()) {
+    using namespace resdetail;
+    const MmckResult<double> r = qsys_mmck(lambda, mu, c, K);
+    const std::vector<double> Pi = r.arrivalDist;
+    std::vector<double> Piw, m;
+    for (unsigned nw = c; nw + 1 <= K; ++nw) {
+        Piw.push_back(Pi[nw]);
+        m.push_back(static_cast<double>(nw - c + 1));
+    }
+    const double theta = c * mu;
+    const std::function<double(double)> Wccdf = [Piw, m, theta](double t) {
+        if (t < 0.0) return 1.0;
+        double v = 0.0;
+        for (std::size_t i = 0; i < m.size(); ++i) v += Piw[i] * gammainc_upper(theta * t, m[i]);
+        return v;
+    };
+    const std::function<double(double)> Tccdf = [Pi, Piw, m, theta, mu, c](double t) {
+        if (t < 0.0) return 1.0;
+        double s0 = 0.0;
+        for (std::size_t i = 0; i < std::min<std::size_t>(c, Pi.size()); ++i) s0 += Pi[i];
+        double v = s0 * std::exp(-mu * t);
+        if (m.empty()) return v;
+        if (c == 1) {
+            for (std::size_t i = 0; i < m.size(); ++i) v += Piw[i] * gammainc_upper(mu * t, m[i] + 1.0);
+        } else {
+            const double d = theta - mu;
+            for (std::size_t i = 0; i < m.size(); ++i) {
+                const double lower = gammainc_lower(d * t, m[i]);
+                const double cross =
+                    lower > 0.0 ? std::exp(m[i] * std::log(theta / d) - mu * t + std::log(lower)) : 0.0;
+                v += Piw[i] * (gammainc_upper(theta * t, m[i]) + cross);
+            }
+        }
+        return v;
+    };
+    QsysRes res;
+    if (!o.tPoints.empty()) {
+        res.set("tPoints", o.tPoints);
+        res.set("waitingTimeCdf", cdf_of(Wccdf, o.tPoints));
+        res.set("sojournTimeCdf", cdf_of(Tccdf, o.tPoints));
+    }
+    if (!o.percentiles.empty()) {
+        for (double p : o.percentiles)
+            if (p <= 0.0 || p >= 100.0) throw Error("qsys_mmck: percentiles must lie in (0, 100)");
+        const double hiT = (K + 50.0) / std::min(mu, theta);
+        res.set("percentiles", o.percentiles);
+        res.set("waitingTimePercentile", pct_of(Wccdf, o.percentiles, hiT));
+        res.set("sojournTimePercentile", pct_of(Tccdf, o.percentiles, hiT));
+    }
+    res.analyzer = "exact:M/M/" + std::to_string(c) + "/" + std::to_string(K);
+    return res;
 }
 
 }  // namespace qsys

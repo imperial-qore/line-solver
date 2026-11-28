@@ -480,6 +480,35 @@ bool auto_supports(AutoSolver s, const qn::NetworkStruct<T>& sn, const std::stri
     return true;
 }
 
+/**
+ * True for a pure stochastic Petri net with an open class: every node is a
+ * Place, a Transition, a Source or a Sink, at least one is a Place, and some
+ * class is open, so some place may grow without bound. That is the shape the
+ * 'ispn' method of SolverMAM solves exactly (Haverkort 1998, ch. 17); its
+ * structural requirements are checked by spn_ispn when it runs, and a net that
+ * breaks one is refused as unsupported, so the delegate's retry list moves on.
+ *
+ * An explicit rule rather than a feature-set grant: `mam_feature_set` stays the
+ * queueing envelope, so `auto_supports(MAM, ...)` keeps refusing a Place model
+ * and only this rule routes one there. Mirrors MATLAB SolverAUTO.ispnPreferred,
+ * Java SolverAUTO.ispnPreferred and Python SolverAUTO._ispn_preferred.
+ */
+template <class T>
+bool auto_ispn_preferred(const qn::NetworkStruct<T>& sn) {
+    using qn::NodeType;
+    bool has_place = false;
+    for (const qn::NodeDef& nd : sn.nodes) {
+        if (nd.nodetype == NodeType::Place) has_place = true;
+        else if (nd.nodetype != NodeType::Transition && nd.nodetype != NodeType::Source &&
+                 nd.nodetype != NodeType::Sink)
+            return false;
+    }
+    if (!has_place) return false;
+    for (const qn::JobClass& c : sn.classes)
+        if (std::isinf(c.population)) return true;
+    return false;
+}
+
 /** What a ranking resolved to, and what it had to skip to get there. */
 struct AutoChoice {
     AutoSolver solver = AutoSolver::MVA;
@@ -593,6 +622,14 @@ AutoChoice auto_choose_avg_solver_ex(const qn::NetworkStruct<T>& sn) {
     using lang::SchedStrategy;
     const AutoTraits t = auto_traits(sn);
     AutoChoice out;
+
+    // A stochastic Petri net with an open class goes to the iSPN analyzer of
+    // SolverMAM, the one exact solver of an unbounded net (auto_ispn_preferred).
+    if (auto_solver_is_available(AutoSolver::MAM) && auto_ispn_preferred(sn)) {
+        out.solver = AutoSolver::MAM;
+        out.method = "ispn";
+        return out;
+    }
 
     // Small populations: an approximation buys nothing there, so take an exact
     // solver whenever one is available. The 'exact' method name is what makes this a

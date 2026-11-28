@@ -75,6 +75,7 @@
 #include <vector>
 
 #include "line/api/mam/map_moment.h"
+#include "line/api/sn/sn_nonmarkov_toph.h"
 #include "line/lang/qn/fj_tag.h"
 #include "line/solvers/tr/fj_tag_transform.h"
 #include "line/lang/qn/network_struct.h"
@@ -86,6 +87,7 @@
 #include "line/solvers/ctmc/solver_ctmc_waitq.h"
 #include "line/solvers/ssa/ssa_types.h"
 #include "line/util/error.h"
+#include "line/util/line_timeout.h"
 #include "line/util/matrix.h"
 
 namespace line {
@@ -370,6 +372,49 @@ Matrix<double> reply_held(const qn::NetworkStruct<T>& sn, const SsaSerialRun<T>&
 }
 
 /**
+ * TRUE BAS (BUG-110) destination attribution of held jobs, the SSA twin of the
+ * shift in `solver_ctmc_avg_from_pi` and of MATLAB `ssa_bas_held.m`, JAR
+ * `Solver_ssa_analyzer_serial.applyBasHeld` and python `serial.py`
+ * `_add_bas_held`.
+ *
+ * A held job sits at its blocking station in the state, but it has FINISHED
+ * service there and is waiting to enter its target, so its time-averaged count
+ * per target code moves from QN(ist, r) to QN(jst, s); at an INF holding station
+ * the utilization is the queue length, so UN(ist, r) loses the same share. RN is
+ * read afterwards from the shifted QN. A model without true BAS is untouched.
+ */
+template <class T>
+void apply_bas_held(const qn::NetworkStruct<T>& sn, const SsaSerialRun<T>& r,
+                    Matrix<double>& QN, Matrix<double>& UN) {
+    if (sn.isbasblocking.empty()) return;
+    for (std::size_t ist = 1; ist <= sn.nstations; ++ist) {
+        const std::size_t ind = sn.node_of_station(ist);
+        const std::size_t isf = sn.stateful_of_station(ist);
+        if (ind == 0 || isf == 0 || ind > sn.isbasblocking.size()) continue;
+        if (!sn.isbasblocking[ind - 1]) continue;
+        const std::vector<std::size_t> codes = sn.bas_marker_codes(ind);
+        if (codes.empty()) continue;
+        const std::size_t nc = qn::NetworkStruct<T>::bas_ncols(codes);
+        const bool inf = sn.stations[ist - 1].sched == lang::SchedStrategy::INF;
+        for (std::size_t kk = 0; kk < codes.size(); ++kk) {
+            std::size_t rr = 0, jst = 0, ss = 0;
+            sn.bas_decode(codes[kk], rr, jst, ss);
+            double shift = 0.0;
+            for (std::size_t s = 0; s < r.space.size() && s < r.pi.size(); ++s) {
+                if (r.pi[s] == 0) continue;
+                const std::vector<T>& row = r.space[s].local[isf - 1];
+                if (row.size() < nc) continue;
+                shift += r.pi[s] * num_traits<T>::to_double(row[row.size() - nc + kk]);
+            }
+            if (!(shift > 0)) continue;
+            QN(ist - 1, rr - 1) -= shift;
+            QN(jst - 1, ss - 1) += shift;
+            if (inf) UN(ist - 1, rr - 1) -= shift;
+        }
+    }
+}
+
+/**
  * Can `solver_ssa_serial_analyzer` run this model at all?
  *
  * The dispatcher's fallback test, and it is the SAME body as the refusal above
@@ -621,6 +666,10 @@ public:
                 ctmc::waitq_detail::resolve_lmax(sn, cutoff, caps_);
             }  // the DROP-only rule set is checked by `serial_check` above
         }
+        init_bas();
+        // The initial row carries the zeroed held-job block of every true-BAS
+        // station: `from_marginal` emits the zero held vector first, and the
+        // left pad below never touches the trailing block.
         init_.net = serial_detail::wide_init_state(sn, cutoff);
         init_.buf.assign(caps_.size(), std::vector<std::size_t>());
         if (!sn.regions.empty() && !region_admissible(init_.net))
@@ -657,6 +706,54 @@ private:
     /** The routing must be re-evaluated at every state visited (Krzesinski SDR). */
     bool sdr_ = false;
     ctmc::WaitqState<T> init_;
+
+    /**
+     * TRUE BAS (BUG-110), per synchronization: what the CTMC generator works out
+     * per sync before its state loop, computed once here because the path visits
+     * one state at a time. `on` marks a DEP from a true-BAS blocking station to a
+     * stateful node; `tgt` is 1 + the block position of this sync's target code
+     * (class, destination station, arriving class), 0 when that target never
+     * refuses and so has no counter.
+     */
+    struct BasSync {
+        bool on = false;
+        std::vector<std::size_t> codes;
+        std::size_t nc = 0, tgt = 0, ist = 0;
+        bool single = false;
+        std::vector<std::size_t> ph, shift;
+    };
+    std::vector<BasSync> bas_;
+
+    void init_bas() {
+        const std::size_t local = sn_.nodes.size() + 1;
+        bas_.assign(sync_.size(), BasSync());
+        for (std::size_t a = 0; a < sync_.size(); ++a) {
+            const qn::Sync<T>& sy = sync_[a];
+            const std::size_t na = sy.active.node, np = sy.passive.node;
+            if (sy.active.event != lang::EventType::DEP || np == local || na == 0 ||
+                na > sn_.isbasblocking.size() || !sn_.isbasblocking[na - 1] ||
+                sn_.nodes[na - 1].station == 0)
+                continue;
+            BasSync& b = bas_[a];
+            b.on = true;
+            b.codes = sn_.bas_marker_codes(na);
+            b.nc = qn::NetworkStruct<T>::bas_ncols(b.codes);
+            b.ist = sn_.nodes[na - 1].station;
+            b.single = sn_.bas_single_server(b.ist);
+            const std::size_t jst = sn_.nodes[np - 1].station;
+            if (jst != 0) {
+                const std::size_t code = sn_.bas_code(sy.active.cls, jst, sy.passive.cls);
+                for (std::size_t k = 0; k < b.codes.size(); ++k)
+                    if (b.codes[k] == code) b.tgt = k + 1;
+            }
+            std::size_t w = 0;
+            for (std::size_t k = 1; k <= sn_.nclasses; ++k) {
+                b.ph.push_back(sn_.phasessz_of(b.ist, k));
+                b.shift.push_back(w);
+                w += b.ph.back();
+            }
+        }
+    }
 
     /** `ctmc_region_admissible` on one network state, the DROP censoring test. */
     bool region_admissible(const qn::NetState<T>& st) const {
@@ -789,9 +886,73 @@ void SsaSerialEngine<T>::enabled(const ctmc::WaitqState<T>& st, std::vector<Move
         // not promote a waiting job, so the fed-back arrival seizes the server it
         // just left. See qn::immfeed_self_loop; this is the reference's
         // solver_ssa.m immfeed_selfloop.
-        const qn::EventOutcome<T> oa =
-            qn::after_event(sn_, sy.active.node, base.local[isf_a - 1], sy.active.event,
-                            sy.active.cls, qn::immfeed_self_loop(sn_, sy));
+        //
+        // TRUE BAS (BUG-110) splits a DEP at a blocking station into variants,
+        // exactly as the CTMC generator does (`solver_ctmc`): a TRANSFER of one
+        // held job for this sync's target (rate 1e7, routing probability 1, that
+        // counter minus one) and a FRESH COMPLETION of a job still in service
+        // (rate scaled by free/nr, absent when a single server is holding a
+        // job). A held row fires as the same row with its block cleared, and
+        // each variant writes back the block its outcome carries. Outside true
+        // BAS there is one variant, the event's own outcome.
+        const BasSync& bs = bas_[a];
+        std::vector<std::pair<qn::EventOutcome<T>, bool>> variants;
+        std::vector<long> bas_held;
+        long bas_nr = 0, bas_heldr = 0;
+        bool bas_any = false;
+        if (!bs.on) {
+            variants.push_back(std::make_pair(
+                qn::after_event(sn_, sy.active.node, base.local[isf_a - 1], sy.active.event,
+                                sy.active.cls, qn::immfeed_self_loop(sn_, sy)),
+                false));
+        } else {
+            const std::vector<T>& cur = base.local[isf_a - 1];
+            const std::size_t w0 = cur.size() - bs.nc;
+            bas_held.assign(bs.nc, 0);
+            for (std::size_t k = 0; k < bs.nc; ++k) {
+                bas_held[k] = static_cast<long>(std::llround(num_traits<T>::to_double(cur[w0 + k])));
+                if (bas_held[k] > 0) bas_any = true;
+            }
+            for (std::size_t k = 0; k < bs.codes.size(); ++k) {
+                std::size_t rr = 0, jj = 0, ss = 0;
+                sn_.bas_decode(bs.codes[k], rr, jj, ss);
+                if (rr == sy.active.cls) bas_heldr += bas_held[k];
+            }
+            const qn::Marginal<T> mg =
+                qn::to_marginal(sn_, bs.ist, cur, bs.ph, bs.shift, sn_.nvars_of(sy.active.node));
+            bas_nr = static_cast<long>(
+                std::llround(num_traits<T>::to_double(mg.sir[sy.active.cls - 1])));
+            std::vector<T> zrow = cur;
+            for (std::size_t k = 0; k < bs.nc; ++k) zrow[w0 + k] = num_traits<T>::from_int(0);
+            const qn::EventOutcome<T> ev = qn::after_event(sn_, sy.active.node, zrow, sy.active.event,
+                                                           sy.active.cls, qn::immfeed_self_loop(sn_, sy));
+            if (!ev.space.empty()) {
+                if (bas_any && bs.tgt != 0 && bas_held[bs.tgt - 1] > 0) {
+                    qn::EventOutcome<T> tr = ev;
+                    for (std::size_t i = 0; i < tr.space.size(); ++i) {
+                        for (std::size_t k = 0; k < bs.nc; ++k)
+                            tr.space[i][tr.space[i].size() - bs.nc + k] =
+                                num_traits<T>::from_int(bas_held[k] - (k + 1 == bs.tgt ? 1 : 0));
+                        tr.rate[i] = num_traits<T>::from_double(1e7);  // BAS_TRANSFER_RATE
+                    }
+                    variants.push_back(std::make_pair(tr, true));
+                }
+                if (!bas_any) {
+                    variants.push_back(std::make_pair(ev, false));
+                } else if (!bs.single && bas_nr > 0 && bas_nr - bas_heldr > 0) {
+                    qn::EventOutcome<T> fr = ev;
+                    const double f = static_cast<double>(bas_nr - bas_heldr) /
+                                     static_cast<double>(bas_nr);
+                    for (std::size_t i = 0; i < fr.space.size(); ++i) {
+                        for (std::size_t k = 0; k < bs.nc; ++k)
+                            fr.space[i][fr.space[i].size() - bs.nc + k] =
+                                num_traits<T>::from_int(bas_held[k]);
+                        fr.rate[i] = T(fr.rate[i] * num_traits<T>::from_double(f));
+                    }
+                    variants.push_back(std::make_pair(fr, false));
+                }
+            }
+        }
         // PHASE is scaled too, or phase-type service would advance unscaled
         const bool gd_here = has_gd && sn_.nodes[sy.active.node - 1].station != 0 &&
                              (sy.active.event == lang::EventType::DEP ||
@@ -813,8 +974,12 @@ void SsaSerialEngine<T>::enabled(const ctmc::WaitqState<T>& st, std::vector<Move
                 srv_pre += num_traits<T>::to_double(base.local[isf_a - 1][r]);
 
         double fired = 0.0;  // what this synchronization contributes from here
+        for (std::size_t vi = 0; vi < variants.size(); ++vi) {
+        const qn::EventOutcome<T>& oa = variants[vi].first;
+        const bool bas_transfer = variants[vi].second;
         for (std::size_t ia = 0; ia < oa.space.size(); ++ia) {
-            const double rate = num_traits<T>::to_double(oa.rate[ia]) * gd_f;
+            // A BAS transfer is immediate and is not scaled by phi(n).
+            const double rate = num_traits<T>::to_double(oa.rate[ia]) * (bas_transfer ? 1.0 : gd_f);
             const double pa = num_traits<T>::to_double(oa.prob[ia]);
             if (!(rate > 0) || !(pa > 0)) continue;
             bool merged = false;
@@ -879,6 +1044,27 @@ void SsaSerialEngine<T>::enabled(const ctmc::WaitqState<T>& st, std::vector<Move
                 }
                 proute = (dest == sy.passive.node && sy.passive.cls == sy.active.cls) ? 1.0 : 0.0;
             }
+            // A held job's route was drawn when it blocked.
+            if (bas_transfer) proute = 1.0;
+            // TRUE BAS, the become-blocked half. The destination refused the
+            // arrival outright, so the completing job cannot leave: it stays in
+            // the server it completed in and the counter of THIS target code goes
+            // up by one, nothing else moves. The weight is the (free-share and
+            // phi(n) scaled) completion rate times the routing probability to
+            // this target. It is NOT a departure, so it adds to neither `dep` nor
+            // `arv`, as the CTMC keeps its `bas_block` edges out of `dep_rates`.
+            if (op.space.empty() && bs.on && !bas_transfer && bs.tgt != 0 &&
+                !(bs.single && bas_any) && bas_nr > 0 && bas_nr - bas_heldr > 0 && proute > 0) {
+                Move m;
+                m.sync = a;
+                m.weight = rate * pa * proute;
+                m.next = st;
+                std::vector<T>& brow = m.next.net.local[isf_a - 1];
+                brow[brow.size() - bs.nc + (bs.tgt - 1)] =
+                    num_traits<T>::from_int(bas_held[bs.tgt - 1] + 1);
+                if (m.weight > 0) moves.push_back(m);
+                continue;
+            }
             for (std::size_t ip = 0; ip < op.space.size(); ++ip) {
                 const double pp = num_traits<T>::to_double(op.prob[ip]);
                 if (!(pp > 0)) continue;
@@ -898,6 +1084,7 @@ void SsaSerialEngine<T>::enabled(const ctmc::WaitqState<T>& st, std::vector<Move
                 ssa_detail::add_tag_rates(start, preempt, sn_, sy.passive.node, op, ip, m.weight);
                 moves.push_back(m);
             }
+        }
         }
         // A DEP synchronization is one job LEAVING the active node and ENTERING
         // the passive one, so the same rate is a departure there and an arrival
@@ -1008,7 +1195,15 @@ SsaSerialRun<T> SsaSerialEngine<T>::run() {
     double cur_time = 0.0;
     out.tran_time.reserve(opt_.samples);
     out.tran_sync.reserve(opt_.samples);
+    bool time_stopped = false;
     for (std::size_t n = 0; n < opt_.samples; ++n) {
+        // Wall-clock budget (options.timeout), read every 1024 firings: the
+        // path collected so far is the interim solution, as the reference's
+        // serial loop condition `~lineTimeoutExceeded` stops it.
+        if (n > 0 && (n & 1023u) == 0 && util::timeout_exceeded()) {
+            time_stopped = true;
+            break;
+        }
         enabled(cur, moves, arv, dep, dly, start, preempt);
         if (moves.empty())
             throw NumericError(ErrorKind{"Deadlock"},
@@ -1070,6 +1265,12 @@ SsaSerialRun<T> SsaSerialEngine<T>::run() {
         cur = moves[sel].next;
         out.samples = n + 1;
     }
+    // A budget that ran out inside the warmup leaves no time-averaged sample at
+    // all, which is no interim solution of anything.
+    if (time_stopped && !(out.simulated_time > 0.0))
+        throw NumericError(ErrorKind{"Timeout"},
+                           "solver_ssa_serial: the wall-clock time budget (options.timeout) ran "
+                           "out inside the warmup, before any sample was collected");
 
     double tot_pi = 0.0;
     for (std::size_t s = 0; s < out.pi.size(); ++s) tot_pi += out.pi[s];
@@ -1331,6 +1532,8 @@ SsaSerialSolution<T> solver_ssa_serial_on_struct(const qn::NetworkStruct<T>& sn_
         // `ssa_reply_held`: a caller waiting for its reply still HOLDS its server, counted in the
         // reply block at the tail of the local row. The hold is added to QLen and Util but not to
         // RespT, since the waiting job is at its callee and not here.
+        serial_detail::apply_bas_held(sn, r, a.QN, a.UN);
+
         const Matrix<double> held = serial_detail::reply_held(sn, r);
         for (std::size_t ist = 1; ist <= M; ++ist) {
             const double S = sn.stations[ist - 1].nservers;
@@ -1417,17 +1620,33 @@ SsaSerialSolution<T> solver_ssa_serial_on_struct(const qn::NetworkStruct<T>& sn_
  * back, which is why `fjclassmap` travels with it.
  */
 template <class T>
-SsaSerialSolution<T> solver_ssa_serial_analyzer(const qn::NetworkStruct<T>& sn,
+SsaSerialSolution<T> solver_ssa_serial_analyzer(const qn::NetworkStruct<T>& sn_in,
                                                 const SsaSerialOptions& opt) {
     // The augmentation is skipped entirely on a non-`double` backend so the
     // refusal a caller reads is the arithmetic one, from inside the engine,
     // rather than a fork-join message about a model whose real problem is that
     // an exponential clock has no exact value.
     if constexpr (!std::is_same<T, double>::value) {
-        return solver_ssa_serial_on_struct(sn, opt, std::vector<qn::FjSync<T>>());
+        return solver_ssa_serial_on_struct(sn_in, opt, std::vector<qn::FjSync<T>>());
     } else {
-        if (!tr::has_fork_join(sn))
-            return solver_ssa_serial_on_struct(sn, opt, std::vector<qn::FjSync<T>>());
+        // `solver_ssa_analyzer.m:25`: a non-Markovian law is walked as its fitted
+        // genuine phase-type (`phfit = 'ph'`), as in `solver_ssa`. Done here too
+        // because `-a prob` and `-a sample` reach this entry directly. The
+        // path's rows are in the converted struct's phase layout, so it is
+        // handed back as `solved_sn` unless a later transform already set one.
+        std::shared_ptr<qn::NetworkStruct<T>> conv;
+        if (api::sn_has_nonmarkov(sn_in, false)) {
+            conv = std::make_shared<qn::NetworkStruct<T>>(sn_in);
+            api::NonmarkovOptions no;
+            no.phfit = api::PhFit::Ph;
+            api::sn_nonmarkov_toph(*conv, no);
+        }
+        const qn::NetworkStruct<T>& sn = conv ? *conv : sn_in;
+        if (!tr::has_fork_join(sn)) {
+            SsaSerialSolution<T> out = solver_ssa_serial_on_struct(sn, opt, std::vector<qn::FjSync<T>>());
+            if (conv && !out.solved_sn) out.solved_sn = conv;
+            return out;
+        }
         const qn::FjTagged<T> fjt = qn::fj_tag(sn);
         SsaSerialSolution<T> out = solver_ssa_serial_on_struct(fjt.V, opt, fjt.fjsync);
         tr::fj_foldback(sn, out.avg, fjt.fjclassmap, fjt.korig);

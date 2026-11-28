@@ -45,6 +45,8 @@ QsysResult<T> qsys_gigk_approx_kingman(const T& lambda, const T& mu, const T& ca
                                        unsigned k) {
     const T one = num_traits<T>::from_int(1);
     const T two = num_traits<T>::from_int(2);
+    const T rho = lambda / (mu * num_traits<T>::from_int(static_cast<long>(k)));
+    if (detail::saturated(rho, "qsys_gigk_approx_kingman")) return {detail::num_inf<T>(), one};
     const T W_mmk = qsys_mmk(lambda, mu, k).W;
     const T W = (num_pow_int(ca, 2) + num_pow_int(cs, 2)) / two * (W_mmk - one / mu) + one / mu;
     return {W, detail::rhohat_from_W(W, lambda)};

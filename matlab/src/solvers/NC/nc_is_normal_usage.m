@@ -111,4 +111,22 @@ for j = 1:numel(Ztot)
 end
 alpha = 1 - (r * Nchain(:)) ./ muq(:,Nt);
 tf = min(alpha) > 0;
+if tf && ~seidmann
+    % Normal usage is necessary, not sufficient: PFQN_PANACEALD also returns
+    % NaN when the retained terms of its asymptotic series do not decrease,
+    % which happens at small populations close to saturation. The run
+    % evaluates the constant at N and at every N-e_r, so the report asks the
+    % kernel itself at those populations instead of restating its rule.
+    [~, lGn] = pfqn_panaceald(Lq, Nchain, Ztot, muq);
+    tf = ~isnan(lGn);
+    for jr = find(Nchain > 0)
+        if ~tf
+            break
+        end
+        Nr = Nchain;
+        Nr(jr) = Nr(jr) - 1;
+        [~, lGn] = pfqn_panaceald(Lq, Nr, Ztot, muq);
+        tf = ~isnan(lGn);
+    end
+end
 end

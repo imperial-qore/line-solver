@@ -168,7 +168,7 @@ namespace detail {
 inline void ln_fluid_solve(const qn::NetworkStruct<double>& L, const fluid::FluidOptions& fo,
                            mva::MvaSolution<double>& out) {
     // THE RUNNER, NOT THE SWITCH. `solver_fluid` is the ungated port of
-    // solver_fluid_analyzer.m and cannot reach `minnormal`, `rmf`, `refined` or
+    // solver_fluid_analyzer.m and cannot reach `minnormal`, `rmf`, `mnrefined` or
     // `kp` at all; `solver_fluid_run_analyzer` is the port of runAnalyzer's resolution,
     // which is what `LN(model, @(m) Fluid(m))` runs in the reference. Calling
     // the switch here silently ran the FIRST-ORDER `matrix` method in every
@@ -746,6 +746,10 @@ public:
         for (std::size_t e = 0; e < ensemble.size(); ++e) {
             sens::SensOptions so = sopt;
             so.simulation = layer_solver_is_stochastic();
+            so.replicate = [this](std::size_t k, std::size_t n) {
+                this->sens_rep_k = k;
+                this->sens_rep_n = n;
+            };
             const bool exact_available =
                 opt.layer_solver == "mva" || opt.layer_solver == "nc";
             sens::SensTable<T> t = sens::solver_sensitivity_table<T>(
@@ -1087,6 +1091,12 @@ private:
     std::vector<std::vector<LayerResult<T>>> results;  ///< [iteration][layer]
     /** The outer iteration analyze() is running, 1-based; 0 before the first sweep. Seeds stochastic layers. */
     long cur_it = 0;
+    /**
+     * Replication of the tuned sensitivity branch (sens::SensOptions::replicate):
+     * pair index k (0 = off) and number of pairs. While k > 0 a stochastic layer
+     * runs with seed + k - 1 and samples / npairs.
+     */
+    std::size_t sens_rep_k = 0, sens_rep_n = 0;
     /**
      * The newest iterate as the layers returned it, before `converged` folded the moving
      * average into it. MATLAB averages a copy (iterate.m keeps its own raw history and
@@ -3177,7 +3187,21 @@ private:
      */
     long layer_seed(long base, std::size_t e) const {
         const long it = cur_it > 0 ? cur_it : 1;
-        return base + (it - 1) * static_cast<long>(ensemble.size()) + static_cast<long>(e) + 1;
+        return base + (it - 1) * static_cast<long>(ensemble.size()) + static_cast<long>(e) + 1 +
+               sens_rep_offset();
+    }
+
+    /** Seed offset k - 1 of the tuned sensitivity replication k, 0 outside it. */
+    long sens_rep_offset() const {
+        return sens_rep_k > 0 ? static_cast<long>(sens_rep_k) - 1 : 0;
+    }
+
+    /** A layer's sample budget, split over the pairs of a tuned sensitivity sweep. */
+    template <class S>
+    S sens_rep_samples(S samples) const {
+        if (sens_rep_k == 0 || sens_rep_n == 0) return samples;
+        const double v = std::ceil(static_cast<double>(samples) / static_cast<double>(sens_rep_n));
+        return static_cast<S>(v < 1.0 ? 1.0 : v);
     }
 
     /**
@@ -4025,7 +4049,10 @@ private:
                 "model with layer_solver 'mva'");
         qn::Layer<T>& L = ensemble[e];
         L.refresh_rt();
-        const ssa::SsaSolution s = ssa::solver_ssa(L, opt.layer_ssa);
+        ssa::SsaOptions so = opt.layer_ssa;
+        so.seed = static_cast<unsigned long>(static_cast<long>(so.seed) + sens_rep_offset());
+        so.samples = sens_rep_samples(so.samples);
+        const ssa::SsaSolution s = ssa::solver_ssa(L, so);
         mva::MvaSolution<T> out;
         out.method = "ssa";
         out.iter = 1;
@@ -4073,6 +4100,8 @@ private:
             L.refresh_rt();
             ldes::LdesOptions lo = opt.layer_ldes;
             lo.seed = layer_seed(opt.layer_ldes.seed, e);
+            lo.samples = sens_rep_samples(lo.samples);
+            if (lo.events > 0) lo.events = sens_rep_samples(lo.events);
             const ldes::LdesResult s = ldes::ldes_engine_solve(L, lo);
             mva::MvaSolution<T> out = sim_layer_solution(L, s.QN, s.UN, s.RN, s.TN, "ldes");
             for (std::size_t r = 0; r < L.nclasses && r < s.XN.cols(); ++r) {
@@ -4106,6 +4135,7 @@ private:
         L.refresh_rt();
         jmt::JmtOptions jo = opt.layer_jmt;
         jo.seed = layer_seed(opt.layer_jmt.seed, e);
+        jo.samples = sens_rep_samples(jo.samples);
         jo.verbose = false;
         const jmt::JmtResult<T> s = jmt::solver_jmt_run_analyzer(L, jo);
         Matrix<double> Q(L.nstations, L.nclasses, 0.0), U = Q, R = Q, X = Q;
@@ -5124,6 +5154,22 @@ private:
     }
 
     /**
+     * True when the per-layer "srvn.ph" builder gives task TIDX a task layer: the
+     * same test the build loop applies, so an entry arrival moved off the host
+     * layer always lands on a layer that is built.
+     */
+    bool ph_has_task_layer(std::size_t tidx) const {
+        if (ignore[tidx] || lqn.isref[tidx]) return false;
+        for (std::size_t ct = 1; ct <= lqn.ntasks; ++ct) {
+            const std::size_t c = lqn.tshift + ct;
+            if (c == tidx || ignore[c]) continue;
+            for (std::size_t e : lqn.entriesof[tidx])
+                if (lqn.issynccaller.get(c, e)) return true;
+        }
+        return !ph_async_calls_into(tidx).empty();
+    }
+
+    /**
      * Features the collapsed layer cannot represent are refused by name rather
      * than silently degraded.
      */
@@ -5332,6 +5378,19 @@ private:
     }
 
     /**
+     * Servers of the processor of entry EIDX's task, i.e. how many activities of
+     * one entry it can serve at once: infinite for an INF host or an unbounded
+     * multiplicity. Declared multiplicity, as in ph_single_server_host.
+     */
+    double ph_entry_host_servers(std::size_t eidx) const {
+        const std::size_t hidx = lqn.parent[lqn.parent[eidx]];
+        if (lqn.sched[hidx] == SchedStrategy::INF) return std::numeric_limits<double>::infinity();
+        const double m = lqn.mult[hidx];
+        if (!std::isfinite(m)) return std::numeric_limits<double>::infinity();
+        return std::max(m, 1.0);
+    }
+
+    /**
      * Recompose the entry service laws from the current fixed-point iterate.
      *
      * The composed mean is NOT the sum of the leaf means when the graph forks:
@@ -5373,15 +5432,24 @@ private:
             std::pair<T, T> mm = api::lqn::ph_moments(law.alpha, law.S);
             T m1 = mm.first, scv = mm.second;
             // All activities of an entry run on ONE processor, so the branches of
-            // an AND fork cannot overlap the processor residence they request:
-            // the composed maximum is a lower bound on the entry service time
-            // only above that total. Where it falls below, the law is rescaled in
-            // time to it, which keeps its shape, its SCV and its order.
-            if (dbl(procsum) > dbl(m1) + GlobalConstants::FineTol) {
-                const T f = T(m1 / procsum);
-                for (std::size_t i = 0; i < law.S.rows(); ++i)
-                    for (std::size_t j = 0; j < law.S.cols(); ++j) law.S(i, j) = T(law.S(i, j) * f);
-                m1 = procsum;
+            // an AND fork cannot overlap the processor residence they request
+            // beyond what its servers can serve at once: with c servers the entry
+            // takes at least procsum/c, and an infinite-server host bounds
+            // nothing. The composed maximum is a lower bound on the entry service
+            // time only above that. Where it falls below, the law is rescaled in
+            // time to it, which keeps its shape, its SCV and its order. Charging
+            // the full procsum on an INF host serialised the branches the host
+            // runs side by side (test_ln_fork_openarrival: entry 1.0 against the
+            // exact 0.8286).
+            const double hservers = ph_entry_host_servers(eidx);
+            if (std::isfinite(hservers)) {
+                const T procfloor = T(procsum / num_traits<T>::from_double(hservers));
+                if (dbl(procfloor) > dbl(m1) + GlobalConstants::FineTol) {
+                    const T f = T(m1 / procfloor);
+                    for (std::size_t i = 0; i < law.S.rows(); ++i)
+                        for (std::size_t j = 0; j < law.S.cols(); ++j) law.S(i, j) = T(law.S(i, j) * f);
+                    m1 = procfloor;
+                }
             }
             // On a SINGLE-SERVER host that bound is not enough: the branches queue for
             // the one server, so their host demand is not overlapped at all and only the
@@ -6027,7 +6095,9 @@ private:
             servt_map.push_back({idx, c, L.qstations[0], k});
         }
 
-        // --- open classes: entry arrivals on a host layer, async calls on a task layer
+        // --- open classes: entry arrivals and async calls on the task layer of
+        // their target; an entry arrival falls back on the host layer only when its
+        // task has no task layer at all
         std::size_t sourceStation = 0, sinkNode = 0;
         if (ishost) {
             for (std::size_t c : callers) {
@@ -6038,6 +6108,13 @@ private:
                 // representation that honours the thread pool, so it is kept and
                 // closed on the arrival rate instead.
                 if (ph_open_arrival_only(c)) continue;
+                // A task that HAS a task layer takes its entry arrivals there, where
+                // an open request holds one of the task's threads for the whole
+                // entry (host residence plus calls) exactly as a sync request does.
+                // Served here instead, the request only ever met the processor and
+                // never queued for a thread (test_ln_fork_openarrival: OE 0.1109
+                // against an arrival rate of 0.1).
+                if (ph_has_task_layer(c)) continue;
                 for (std::size_t eidx : lqn.entriesof[c]) {
                     if (!lqn.has_arrival[eidx]) continue;
                     if (sourceStation == 0) {
@@ -6066,6 +6143,35 @@ private:
                 }
             }
         } else {
+            // entry arrivals of this task: an open stream that holds a thread for
+            // the composed entry law (host residence plus calls), refreshed with
+            // that law in update_layers_ph; its arrival process stays static
+            for (std::size_t eidx : lqn.entriesof[idx]) {
+                if (!lqn.has_arrival[eidx]) continue;
+                if (sourceStation == 0) {
+                    sourceStation = m.add_station(qn::Station<T>{
+                        "Source", NodeType::Source, SchedStrategy::EXT,
+                        std::numeric_limits<double>::infinity(), false, 0});
+                    m.sourceIdx = sourceStation;
+                    sinkNode = m.add_node("Sink", NodeType::Sink, false);
+                    m.sinkNode = sinkNode;
+                }
+                qn::JobClass oc;
+                oc.name = lqn.hashnames[eidx] + ".Open";
+                oc.type = JobClassType::OPEN;
+                oc.population = std::numeric_limits<double>::infinity();
+                oc.refstat = sourceStation;
+                oc.attr_kind = int(LqnElement::ENTRY);
+                oc.attr_idx = eidx;
+                const std::size_t k = m.add_class(oc);
+                m.set_service(sourceStation, k, lqn.arrival[eidx]);
+                for (std::size_t s : L.qstations) {
+                    const double em = std::max(dbl(ph_entrymean[eidx]), GlobalConstants::FineTol);
+                    m.set_service(s, k, Distrib<T>::exp_mean(num_traits<T>::from_double(em)));
+                }
+                L.open_arrivals.emplace_back(k, long(eidx));
+                m.attr_entries.emplace_back(k, eidx);
+            }
             for (std::size_t cidx : ph_async_calls_into(idx)) {
                 if (sourceStation == 0) {
                     sourceStation = m.add_station(qn::Station<T>{
@@ -6233,9 +6339,20 @@ private:
             }
             for (const auto& oa : L.open_arrivals) {
                 const std::size_t k = oa.first;
-                if (oa.second > 0) {
-                    // entry arrival: the processor demand law of the entry is static
+                if (oa.second > 0 && L.ishost) {
+                    // entry arrival of a task with no task layer: the processor
+                    // demand law of the entry is static
                     L.svcmean_by_class[k] = ph_hostmean[std::size_t(oa.second)];
+                    continue;
+                }
+                if (oa.second > 0) {
+                    // entry arrival on its task layer: it holds a thread for the
+                    // composed entry law, which moves with the call response times;
+                    // the arrival process is the model's own and is not touched
+                    const std::size_t eo = std::size_t(oa.second);
+                    L.svcmean_by_class[k] = ph_entrymean[eo];
+                    const Distrib<T> elaw = ph_station_law(ph_entrylaw[eo]);
+                    for (std::size_t s : L.qstations) m.set_service(s, k, elaw);
                     continue;
                 }
                 const std::size_t cidx = std::size_t(-oa.second);
@@ -6283,6 +6400,10 @@ private:
 
     /** Total closed population of a layer, i.e. how many jobs a job can queue behind. */
     double ph_layer_pop(const PHLayer& L, std::size_t idx) const {
+        // A server that also takes an OPEN stream has no such bound: a job can
+        // queue behind any number of open jobs, so capping the inflation at the
+        // closed population would erase exactly the wait the open stream causes.
+        if (!L.open_arrivals.empty()) return std::numeric_limits<double>::infinity();
         // Under "flat.ph" this is every caller of the single network and not only
         // the callers of this one station, so it is taken from the layer record.
         if (L.npop >= 1.0) return L.npop;
@@ -6411,8 +6532,19 @@ private:
                     relw[eidx] = T(relw[eidx] + X * ph_ncalls(c, eidx));
             }
             for (const auto& oa : L.open_arrivals) {
-                if (oa.second >= 0) continue;
+                if (oa.second == 0) continue;
                 const std::size_t k = oa.first;
+                if (oa.second > 0) {
+                    // entry arrival served on its task layer: its rate enters the
+                    // entry shares and the thread-cycle demand that closes the
+                    // processor layer, whose thread chain then carries it, so it is
+                    // NOT added to taskTput, which that chain already reports
+                    T Xo = Tzero();
+                    for (std::size_t s : L.qstations) Xo = T(Xo + res.TN(s - 1, k - 1));
+                    if (std::isfinite(dbl(Xo)) && dbl(Xo) > 0.0)
+                        openTput[std::size_t(oa.second)] = T(openTput[std::size_t(oa.second)] + Xo);
+                    continue;
+                }
                 const std::size_t cidx = std::size_t(-oa.second);
                 const std::size_t eidx = lqn.callpair_dst[cidx];
                 T X = Tzero();
@@ -8927,6 +9059,31 @@ private:
         }
         for (std::size_t hidx = 1; hidx <= lqn.nhosts; ++hidx)
             if (lqn.repl[hidx] > 1.0 && dP[hidx]) PN[hidx] = T(num_traits<T>::from_double(lqn.repl[hidx]) * PN[hidx]);
+
+        // A routing fork is solved in the host layer and the called task is
+        // solved again in its task layer. Use the task-layer request rate for
+        // the task, entries, and fork branches so the reported cycle is flow
+        // balanced rather than the independent host-layer class cycle.
+        for (std::size_t t = 1; t <= lqn.ntasks; ++t) {
+            const std::size_t tidx = lqn.tshift + t;
+            bool has_fork = false;
+            for (std::size_t aidx : lqn.actsof[tidx]) {
+                if (lqn.actposttype[aidx] == PrecedenceType::POST_AND) {
+                    has_fork = true;
+                    break;
+                }
+            }
+            if (!has_fork || !dT[tidx] || !(dbl(TN[tidx]) > GlobalConstants::FineTol)) continue;
+            const T task_tput = tput[tidx];
+            if (!(dbl(task_tput) > GlobalConstants::FineTol) || !std::isfinite(dbl(task_tput))) continue;
+            const T flow_scale = T(task_tput / TN[tidx]);
+            if (!(dbl(flow_scale) > 0.0) || !std::isfinite(dbl(flow_scale))) continue;
+            std::vector<std::size_t> scale_idx{tidx};
+            scale_idx.insert(scale_idx.end(), lqn.entriesof[tidx].begin(), lqn.entriesof[tidx].end());
+            scale_idx.insert(scale_idx.end(), lqn.actsof[tidx].begin(), lqn.actsof[tidx].end());
+            for (std::size_t idx : scale_idx)
+                if (dT[idx]) TN[idx] = T(flow_scale * TN[idx]);
+        }
 
         for (std::size_t e = 1; e <= lqn.nentries; ++e) {
             const std::size_t eidx = lqn.eshift + e;

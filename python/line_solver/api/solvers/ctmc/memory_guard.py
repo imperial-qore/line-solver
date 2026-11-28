@@ -836,7 +836,61 @@ def state_space_log_size(sn, options=None):
                        for j in range(0, int(min(rs_cap, rest)) + 1)]
                 log_nstates += _log_sum_exp(lts)
 
+    # TRUNCATED FORK-JOIN. An open chain through a Fork, or a quorum join, is
+    # solved over T = cutoff sibling tags (ModelAdapter.fjtag), and every tag
+    # can sit at every station of its branch: the reachable space carries the
+    # set (sharing station) or the sequence (ordered station) of tags held there,
+    # which the placement count above never sees.
+    log_nstates += _fj_tag_log_size(sn, cutoff_scalar, share_sched)
     return log_nstates
+
+
+def _fj_tag_log_size(sn, cutoff, share_sched):
+    """Log of the tag configurations of the truncated fork-join sections of ``sn``."""
+    from ....constants import NodeType
+    fj = getattr(sn, 'fj', None)
+    if fj is None or not np.size(fj) or not np.isfinite(cutoff):
+        return 0.0
+    fj = np.asarray(fj)
+    K = int(sn.nclasses)
+    njobs = np.asarray(sn.njobs, dtype=float).ravel()
+    rtn = np.asarray(sn.rtnodes) if getattr(sn, 'rtnodes', None) is not None else None
+    if rtn is None:
+        return 0.0
+    from ...fjnative import sn_join_quorum
+    total = 0.0
+    for f in np.where(np.any(fj, axis=1))[0]:
+        j = int(np.where(fj[f, :])[0][0])
+        for r in range(K):
+            row = rtn[f * K + r, :]
+            heads = [int(c) // K for c in np.flatnonzero(row > 0) if int(c) % K == r]
+            if len(heads) < 2:
+                continue
+            quorum = int(sn_join_quorum(sn, j, r, len(heads))) < len(heads)
+            if np.isfinite(njobs[r]) and not quorum:
+                continue
+            T = int(max(cutoff, njobs[r] if np.isfinite(njobs[r]) else 0))
+            seen, frontier = set(), list(heads)
+            while frontier:
+                n = frontier.pop()
+                if n in seen or n == j:
+                    continue
+                seen.add(n)
+                for c in np.flatnonzero(rtn[n * K + r, :] > 0):
+                    if int(c) % K == r:
+                        frontier.append(int(c) // K)
+            for n in seen:
+                if not sn.isstation[n]:
+                    continue
+                ist = int(sn.nodeToStation[n])
+                sched = sn.sched.get(ist) if isinstance(sn.sched, dict) else None
+                if sched in share_sched:
+                    total += T * math.log(2.0)
+                else:
+                    # sequences of distinct tags: sum_k T!/(T-k)!
+                    total += float(np.log(sum(math.factorial(T) // math.factorial(T - k)
+                                              for k in range(T + 1))))
+    return total
 
 
 def ctmc_memory_gate(log_nstates, force=False, verbose=False,

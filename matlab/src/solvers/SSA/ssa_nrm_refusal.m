@@ -31,6 +31,12 @@ reason = '';
 
 % The one field of SSA_NRM_GUARDS the explicit arm does not fall back on.
 g = ssa_nrm_guards(sn);
+if ~g.pollext
+    ok = false;
+    reason = sprintf(['The ''nrm'' engine has no reaction form for the %s polling ' ...
+        'extension. Use options.method=''serial''.'], sn_polling_extension(sn));
+    return
+end
 if ~g.sched
     % see _kb/06-solver-catalog.md for rationale (SSA NRM dispatch, EXT-source exclusion)
     allowedSched = [SchedStrategy.INF, SchedStrategy.EXT, SchedStrategy.PS, ...

@@ -1269,10 +1269,12 @@ def _compute_norm_const_ld(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
         method = "panald"
         if np.isnan(lG):
             # normal usage (1 - lambda_i/mu_i(Ntot) > 0 at every queueing
-            # center) is the domain of the expansion, not a numerical failure
+            # center) with decreasing retained series terms is the domain of
+            # the expansion, not a numerical failure
             raise ValueError(
-                "The model is not in normal usage, so the 'panald' "
-                "asymptotic expansion does not apply. Use 'exact', 'clw' or an "
+                "The model is not in normal usage, or the retained terms of the "
+                "'panald' asymptotic series do not decrease at this population, "
+                "so the expansion does not apply. Use 'exact', 'clw' or an "
                 "approximate load-dependent method instead.")
 
     elif method == 'comomld':
@@ -1894,6 +1896,16 @@ def pfqn_panaceald(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
                 k2[j] = 2
                 k2[s] = 2
                 A[2] += 0.5 * N[j] * N[s] * _pseudonet(r, k2, mups)
+    # The expansion is ASYMPTOTIC, not convergent: a truncation is meaningful
+    # only while the retained terms decrease. Normal usage alone does not
+    # guarantee that at small populations: on a two-class repairman model with
+    # N=(1,1) and alpha=0.13 the coefficients are 1, -27.25, 2484.4 and the
+    # truncated sums give G=7.5, a negative value and 18436 against the exact
+    # 2.1333. Outside this regime the expansion reports NaN (the caller's
+    # 'not in normal usage' refusal) instead of a number.
+    for k in range(1, terms):
+        if abs(A[k]) >= abs(A[k - 1]):
+            return float('nan'), float('nan')
     I = sum(A[:terms])
     if I <= 0:
         return float('nan'), float('nan')

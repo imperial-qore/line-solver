@@ -1,5 +1,7 @@
-function [bool, reason] = sn_fj_supports(sn)
-% [BOOL, REASON] = SN_FJ_SUPPORTS(SN)
+function [bool, reason] = sn_fj_supports(sn, tagPool)
+% [BOOL, REASON] = SN_FJ_SUPPORTS(SN, TAGPOOL)
+%
+% TAGPOOL (optional) is passed to SN_FJ_VALIDATE (SolverCTMC's cutoff).
 %
 % @brief Can the exact fork-join construction be asked for this model?
 %
@@ -39,7 +41,10 @@ if ~any(sn.nodetype == NodeType.Fork) && ~any(sn.nodetype == NodeType.Join)
     return
 end
 try
-    sn_fj_validate(sn);
+    if nargin < 2
+        tagPool = [];
+    end
+    sn_fj_validate(sn, tagPool);
 catch ME
     bool = false;
     % LINE_ERROR stamps '[caller.m @ line N] ' on the front, which is a

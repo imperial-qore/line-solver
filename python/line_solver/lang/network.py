@@ -2243,6 +2243,12 @@ class Network(NetworkBase, Element):
         # unregistered process-class names now raise in set_true rather than being silently dropped from the feature gate.
         if feature in ('MarkedMAP', 'MarkedMMPP'):
             feature = 'MMAP'
+        # The general MMPP(Q, lambda) IS the MAP(Q - diag(lambda), diag(lambda)):
+        # it subclasses MAP and reaches sn.proc/sn.procid as one, so every
+        # solver that declares MAP serves it. Gated under its own name it was
+        # refused by all of them, MMPP2 (its two-phase case) being accepted.
+        if feature == 'MMPP':
+            feature = 'MAP'
         self._used_features.set_true(feature)
 
 
@@ -2576,6 +2582,19 @@ class Network(NetworkBase, Element):
                 self.set_used_lang_feature('MultiServer')
                 break
 
+        # Polling extensions: each has its own registry name, since a solver
+        # reading only pollingType would answer the plain cyclic system.
+        for node in self._nodes:
+            if type(node).__name__ != 'Queue' or getattr(
+                    getattr(node, '_sched_strategy', None), 'name', None) != 'POLLING':
+                continue
+            if getattr(node, '_polling_table', None):
+                self.set_used_lang_feature('PollingTable')
+            if int(getattr(node, '_polling_order', 0) or 0) != 0:
+                self.set_used_lang_feature('PollingOrder')
+            if int(getattr(node, '_polling_timer_scope', 0) or 0) != 0:
+                self.set_used_lang_feature('PollingTimer')
+
         # Batch arrivals (Source.set_arrival_batch): a batch releases several jobs
         # at one arrival epoch, which changes the arrival stream itself. Only the
         # LDES engine reads sn.arrivalbatch; every other solver would serve the
@@ -2601,6 +2620,18 @@ class Network(NetworkBase, Element):
             if any(d is not None and type(d).__name__ != 'Disabled' for d in delays.values()):
                 self.set_used_lang_feature('Retrial')
                 break
+
+        # Non-persistent retrial customers (set_orbit_persistence) and orbital
+        # search (set_orbital_search) change the retrial dynamics; a solver that
+        # only knows the persistent orbit would silently answer a different model.
+        for node in self._nodes:
+            if type(node).__name__ != 'Queue':
+                continue
+            if (any(v < 1 for v in (getattr(node, '_orbit_join_prob', None) or {}).values())
+                    or any(v < 1 for v in (getattr(node, '_orbit_persist_prob', None) or {}).values())):
+                self.set_used_lang_feature('RetrialNonPersistent')
+            if any(v > 0 for v in (getattr(node, '_orbit_search_prob', None) or {}).values()):
+                self.set_used_lang_feature('OrbitalSearch')
 
         # A station or per-class buffer that can BIND: the one predicate
         # NetworkSolver.checkBindingCapacity refuses on (node-level caps against
@@ -2853,6 +2884,9 @@ class Network(NetworkBase, Element):
             self._rates_dirty = False
             return
         self._refresh_rates()
+        # _refresh_rates rebuilds phasessz per class; re-fold the marked
+        # non-carrier phases as refresh_struct does
+        self._refresh_markidx()
         self._rates_dirty = False
 
     # CamelCase aliases
@@ -3057,6 +3091,18 @@ class Network(NetworkBase, Element):
         if not getattr(self, 'is_fj_augmented', False):
             self._refresh_fork_join_nodevisits()
 
+        # Marked-arrival mark indices, before the default initial state reads them
+        self._refresh_markidx()
+
+        # Synchronous calls (REPLY signals): sn.syncreply and the per-node
+        # blocked-server declaration sn.replyblock. Needs rtnodes and sched, so
+        # it runs after routing and scheduling, and BEFORE the default state:
+        # a station that holds servers for pending calls carries a counter per
+        # calling class at the tail of its row, which fromMarginal only appends
+        # once sn.replyblock is known. Seeded without it, the row was one column
+        # short and the reachable generator dropped every held server.
+        self._refresh_syncreply()
+
         # Extract initial state (for SPNs)
         self._refresh_state()
 
@@ -3070,11 +3116,6 @@ class Network(NetworkBase, Element):
 
         # heterogeneous-server fields populated last so _refresh_nodeparam cannot wipe them; mirrors MATLAB/JAR ordering.
         self._refresh_heterogeneous_servers()
-
-        # Synchronous calls (REPLY signals): sn.syncreply and the per-node
-        # blocked-server declaration sn.replyblock. Needs rtnodes and sched, so
-        # it runs after routing and scheduling.
-        self._refresh_syncreply()
 
         # Local-variable widths. Runs after scheduling and nodeparam, both of
         # which the polling controller's width is read from.
@@ -3488,6 +3529,9 @@ class Network(NetworkBase, Element):
         sn.orbitMaxJobs = -np.ones((M, K), dtype=int)
         sn.orbitImpatience = [[None for _ in range(K)] for _ in range(M)]
         sn.batchRejectProb = np.zeros((M, K), dtype=float)
+        sn.orbitJoinProb = np.ones((M, K), dtype=float)
+        sn.orbitPersistProb = np.ones((M, K), dtype=float)
+        sn.orbitSearchProb = np.zeros((M, K), dtype=float)
         sn.impatienceType = np.zeros((M, K), dtype=int)
         sn.impatienceMu = np.zeros((M, K), dtype=float)
 
@@ -3505,6 +3549,7 @@ class Network(NetworkBase, Element):
             'HyperExp': ProcessType.HYPEREXP, 'Det': ProcessType.DET,
             'Gamma': ProcessType.GAMMA, 'Pareto': ProcessType.PARETO,
             'Weibull': ProcessType.WEIBULL, 'Lognormal': ProcessType.LOGNORMAL,
+            'LogLogistic': ProcessType.LOGLOGISTIC, 'MassAtOrigin': ProcessType.MASSATORIGIN,
             'Uniform': ProcessType.UNIFORM, 'Coxian': ProcessType.COXIAN,
             'APH': ProcessType.APH, 'PH': ProcessType.PH,
         }
@@ -3549,6 +3594,7 @@ class Network(NetworkBase, Element):
                         'HyperExp': ProcessType.HYPEREXP, 'Det': ProcessType.DET,
                         'Gamma': ProcessType.GAMMA, 'Pareto': ProcessType.PARETO,
                         'Weibull': ProcessType.WEIBULL, 'Lognormal': ProcessType.LOGNORMAL,
+                        'LogLogistic': ProcessType.LOGLOGISTIC, 'MassAtOrigin': ProcessType.MASSATORIGIN,
                         'Uniform': ProcessType.UNIFORM, 'Coxian': ProcessType.COXIAN,
                         'APH': ProcessType.APH, 'PH': ProcessType.PH,
                     }.get(cname_p, ProcessType.PH)
@@ -3609,6 +3655,7 @@ class Network(NetworkBase, Element):
                         'HyperExp': ProcessType.HYPEREXP, 'Det': ProcessType.DET,
                         'Gamma': ProcessType.GAMMA, 'Pareto': ProcessType.PARETO,
                         'Weibull': ProcessType.WEIBULL, 'Lognormal': ProcessType.LOGNORMAL,
+                        'LogLogistic': ProcessType.LOGLOGISTIC, 'MassAtOrigin': ProcessType.MASSATORIGIN,
                         'Uniform': ProcessType.UNIFORM, 'Coxian': ProcessType.COXIAN,
                         'APH': ProcessType.APH, 'PH': ProcessType.PH,
                     }
@@ -3644,6 +3691,13 @@ class Network(NetworkBase, Element):
                 # arriving batch is rejected in full when it does not fit)
                 if hasattr(station, '_batch_reject_prob'):
                     sn.batchRejectProb[i, r] = float(station._batch_reject_prob.get(jc, 0.0))
+                # Non-persistent customers and orbital search
+                if hasattr(station, '_orbit_join_prob'):
+                    sn.orbitJoinProb[i, r] = float(station._orbit_join_prob.get(jc, 1.0))
+                if hasattr(station, '_orbit_persist_prob'):
+                    sn.orbitPersistProb[i, r] = float(station._orbit_persist_prob.get(jc, 1.0))
+                if hasattr(station, '_orbit_search_prob'):
+                    sn.orbitSearchProb[i, r] = float(station._orbit_search_prob.get(jc, 0.0))
                 # Reneging (queue patience): impatienceType = ProcessType of the
                 # patience distribution, impatienceMu = 1/mean. Only RENEGING type.
                 pdist = None
@@ -3741,6 +3795,18 @@ class Network(NetworkBase, Element):
                 continue
             sched = sn.sched[ist]
             sched = int(sched.value) if hasattr(sched, 'value') else int(sched)
+            # Synchronous-call (REPLY) blocked-server counters, one per calling
+            # class, as MATLAB refreshLocalVars (nvars(ind, 2R+1+r)); they are
+            # the tail of the row (api/state/reply_block.py).
+            rb = getattr(sn, 'replyblock', None)
+            if rb is not None and np.size(rb) > 0 and ind < np.shape(rb)[0]:
+                nvars[ind, 2 * R + 1:3 * R + 1] = (np.asarray(rb)[ind, :R] > 0).astype(int)
+            if sched == int(SchedStrategy.RR.value):
+                # Round-robin quantum block m(r, k, q), column 2R as in MATLAB
+                # refreshLocalVars.m (Haverkort 1998, Sect. 6.4).
+                from ..api.state.round_robin import rr_width
+                nvars[ind, 2 * R] = rr_width(sn, ind)
+                continue
             if sched != int(SchedStrategy.POLLING.value):
                 continue
             from ..api.state.polling import polling_info
@@ -3788,20 +3854,29 @@ class Network(NetworkBase, Element):
             if len(row) >= want:
                 continue  # already carries the block
             nbuf = row[:R] if len(row) >= R else np.zeros(R)
+            srvclass = -1
+            if sn.phasessz is not None and sn.phaseshift is not None and len(row) >= R + srvw:
+                from ..api.state.polling import _srvclass_of
+                srvclass = _srvclass_of(row[R:R + srvw], np.asarray(sn.phasessz)[ist],
+                                        np.asarray(sn.phaseshift)[ist], R)
             try:
-                ctrl = np.ravel(np.asarray(polling_init(sn, ind, nbuf, -1), dtype=float))
+                ctrl = np.ravel(np.asarray(polling_init(sn, ind, nbuf, srvclass), dtype=float))
             except ValueError:
                 continue  # a controller this port cannot initialize keeps the short row
             if ctrl.size == 0:
                 continue
             sn.state[isf] = np.concatenate([row, ctrl])
 
-    def _refresh_varsparam(self) -> None:
-        """Initialize sn.varsparam for cache item state tracking. Mirrors JAR
-        Network.java:4745-4747 (unconditional init). -1 indicates no specific
-        item selected."""
-        self._sn.varsparam = -np.ones((self._sn.nnodes, 1), dtype=int)
+    def _refresh_markidx(self) -> None:
+        """Populate sn.markidx and fold marked non-carrier phases (MMAP sources).
 
+        Must run BEFORE _refresh_state: the default initial row of a Source is
+        expanded by fromMarginal, which reads markidx to give a non-carrier mark
+        one always-zero column instead of its own phase block. Run after it, the
+        declared row kept one phase block per class while sn.space used the
+        shared chain, so the initial state was found in no local space (the LAL
+        embedding then refused every marked-arrival network).
+        """
         # Marked (MMAP) source arrivals: mark index (1-based) of class r at
         # source station i; -1 = not a marked class (mirrors MATLAB sn.markidx)
         self._sn.markidx = -np.ones((self._sn.nstations, self._sn.nclasses), dtype=int)
@@ -3816,10 +3891,10 @@ class Network(NetworkBase, Element):
 
         # Marked (MMAP) source classes share the carrier's modulating chain, so a
         # non-carrier mark contributes a single always-zero state column rather
-        # than its own phase block (refreshProcessRepresentations.m). Applied
-        # here because markidx is only known after _refresh_rates has run; without
-        # it the carrier's phase never enters the state space and every marked
-        # class reports the UNWEIGHTED sum of its per-phase arrival rates.
+        # than its own phase block (refreshProcessRepresentations.m). It needs
+        # _refresh_rates to have run; without it the carrier's phase never enters
+        # the state space and every marked class reports the UNWEIGHTED sum of
+        # its per-phase arrival rates.
         if any_marked and self._sn.phasessz is not None:
             self._sn.phasessz = np.asarray(self._sn.phasessz).astype(int)
             self._sn.phasessz[self._sn.markidx > 1] = 1
@@ -3827,6 +3902,13 @@ class Network(NetworkBase, Element):
                 np.zeros((self._sn.nstations, 1), dtype=int),
                 np.cumsum(self._sn.phasessz, axis=1)
             ]).astype(int)
+
+    def _refresh_varsparam(self) -> None:
+        """Initialize sn.varsparam for cache item state tracking. Mirrors JAR
+        Network.java:4745-4747 (unconditional init). -1 indicates no specific
+        item selected."""
+        self._sn.varsparam = -np.ones((self._sn.nnodes, 1), dtype=int)
+
 
     def _refresh_regions(self) -> None:
         """Populate finite capacity region information in NetworkStruct."""
@@ -4347,7 +4429,7 @@ class Network(NetworkBase, Element):
         from ..distributions.markovian import MAP, MMPP2, PH, APH, Coxian, Cox2, BMAP, MarkedMAP, ME, RAP
         from ..distributions.continuous import (
             Exp, Erlang, HyperExp, Gamma, Uniform, Det, Pareto, Weibull, Lognormal, Immediate,
-            NHPP, MAPt, PHt, MMAPt, MPHt, BMMAPt
+            NHPP, NNPP, MAPt, PHt, MMAPt, MPHt, BMMAPt
         )
         from ..distributions.discrete import (Geometric, Bernoulli, Binomial, Poisson,
                                               DiscreteUniform)
@@ -4489,6 +4571,14 @@ class Network(NetworkBase, Element):
         elif isinstance(dist, Lognormal):
             self._sn.procid[station_idx, class_idx] = ProcessType.LOGNORMAL
             self._sn.proc[station_idx][class_idx] = [dist._mu, dist._sigma]
+        elif type(dist).__name__ == 'LogLogistic':
+            # raw [beta, alpha], the MATLAB getProcess order
+            self._sn.procid[station_idx, class_idx] = ProcessType.LOGLOGISTIC
+            self._sn.proc[station_idx][class_idx] = [dist._shape, dist._scale]
+        elif type(dist).__name__ in ('MassAtOrigin', 'Defective'):
+            # raw [atom probability, inner process]; sn_nonmarkov_toph fits it by moments
+            self._sn.procid[station_idx, class_idx] = ProcessType.fromString(type(dist).__name__)
+            self._sn.proc[station_idx][class_idx] = dist.getProcess()
         elif isinstance(dist, (Bernoulli, Binomial, Poisson)):
             # counting-distribution interval: {mean,SCV} pair; LDES resolves the zero atom to an immediate interval.
             self._sn.procid[station_idx, class_idx] = (
@@ -4513,6 +4603,12 @@ class Network(NetworkBase, Element):
                 np.atleast_2d(np.asarray(dist.rates, dtype=float)),
                 bool(dist.cyclic),
             ]
+        elif isinstance(dist, NNPP):
+            self._sn.procid[station_idx, class_idx] = ProcessType.NNPP
+            # {majBreakpoints, majRates, cyclic, dispersion, kind, params,
+            # horizon}, the same seven entries in the same order as the MATLAB
+            # cell / JAR MatrixCell; the engine rebuilds lambda(t) from params.
+            self._sn.proc[station_idx][class_idx] = dist.get_process()
         elif isinstance(dist, MAPt):
             self._sn.procid[station_idx, class_idx] = ProcessType.MAPT
             # flat layout [breakpoints, D0_1..D0_n, D1_1..D1_n, cyclic], so the
@@ -6747,6 +6843,36 @@ class Network(NetworkBase, Element):
                                 nodeparam[node_idx][r]['switchoverTime'] = switchover_times
                                 nodeparam[node_idx][r]['switchoverProcId'] = switchover_proc_ids
 
+                        # Polling table, load-dependent order and visit timers
+                        # (Queue.set_polling_table / set_polling_order /
+                        # set_polling_timer), replicated on every class entry as
+                        # pollingType is, and only written when set, so a plain
+                        # cyclic polling station keeps its nodeparam as is. The
+                        # legs and timers are kept as distribution objects, as
+                        # switchoverTime is; class indices are 0-based.
+                        if getattr(node.get_sched_strategy(), 'name', None) == 'POLLING':
+                            ptab = getattr(node, '_polling_table', None)
+                            if ptab:
+                                nodeparam[node_idx][r]['pollingTable'] = list(ptab)
+                                legs = list(getattr(node, '_polling_table_sw', None) or [None] * len(ptab))
+                                nodeparam[node_idx][r]['pollingTableSw'] = legs
+                                nodeparam[node_idx][r]['pollingTableSwProcId'] = [
+                                    (self._get_process_type_id(d) if d is not None else None) for d in legs]
+                            porder = int(getattr(node, '_polling_order', 0))
+                            if porder != 0:
+                                from ..constants import PollingOrder
+                                nodeparam[node_idx][r]['pollingOrder'] = PollingOrder(porder)
+                                nodeparam[node_idx][r]['pollingOrderPar'] = getattr(node, '_polling_order_par', None)
+                            pscope = int(getattr(node, '_polling_timer_scope', 0))
+                            if pscope != 0:
+                                from ..constants import PollingTimer
+                                tm = node._polling_timer[r]
+                                nodeparam[node_idx][r]['pollingTimerScope'] = PollingTimer(pscope)
+                                nodeparam[node_idx][r]['pollingTimerPreempt'] = bool(
+                                    getattr(node, '_polling_timer_preempt', False))
+                                nodeparam[node_idx][r]['pollingTimer'] = tm
+                                nodeparam[node_idx][r]['pollingTimerProcId'] = self._get_process_type_id(tm)
+
         # Handle pass-and-swap (PAS) queues: store the class compatibility/swap
         # graph and the total service rate function mu(c) at the node level.
         for node_idx, node in enumerate(self._nodes):
@@ -6764,6 +6890,31 @@ class Network(NetworkBase, Element):
                         swap_graph = np.ones((nclasses, nclasses)) - np.eye(nclasses)
                 nodeparam[node_idx]['swapGraph'] = np.asarray(swap_graph, dtype=float)
                 nodeparam[node_idx]['svcRateFun'] = node.get_service_rate_function()
+
+        # Round-robin (RR) queues: the per-class time slice (quantum). The (D0, D1)
+        # pair of a phase-type quantum is what the state space reads (D0 drives the
+        # quantum phases, D1 the expiry); a Det quantum keeps only its distribution
+        # and is solved by simulation only. Mirrors MATLAB refreshLocalVars.m.
+        for node_idx, node in enumerate(self._nodes):
+            if isinstance(node, Queue) and getattr(node.get_sched_strategy(), 'name', None) == 'RR':
+                if node_idx not in nodeparam or not isinstance(nodeparam[node_idx], dict):
+                    nodeparam[node_idx] = {}
+                for r, jobclass in enumerate(self._classes):
+                    qd = node.get_quantum(jobclass)
+                    if qd is None:
+                        raise LineInputError('Round-robin station %s has no quantum for class %s; '
+                                             'set it with set_quantum.' % (node.name, jobclass.name),
+                                             error_id='LINE:input:Model')
+                    if r not in nodeparam[node_idx] or not isinstance(nodeparam[node_idx][r], dict):
+                        nodeparam[node_idx][r] = {}
+                    qname = type(qd).__name__
+                    rep = None
+                    if qname in ('Exp', 'Erlang', 'HyperExp', 'PH', 'APH', 'Coxian', 'Cox2'):
+                        rep = [np.atleast_2d(np.asarray(m, dtype=float)) for m in qd.get_representation()[:2]]
+                    nodeparam[node_idx][r]['rrQuantum'] = rep
+                    nodeparam[node_idx][r]['rrQuantumDist'] = qd
+                    nodeparam[node_idx][r]['rrQuantumProcId'] = self._get_process_type_id(qd)
+                    nodeparam[node_idx][r]['rrQuantumMean'] = float(qd.getMean())
 
         # Handle Cache nodes
         from .nodes import Cache
@@ -7566,6 +7717,12 @@ class Network(NetworkBase, Element):
                 space_i = np.atleast_2d(np.asarray(space_i, dtype=float))
                 if space_i.size:
                     state[isf] = space_i[0, :].copy()
+                    if sched_i is not None and getattr(sched_i, 'name', None) == 'RR':
+                        # Round robin: the jobs in service start a fresh quantum
+                        # (the block fromMarginal does not append here).
+                        from ..api.state.round_robin import rr_space
+                        state[isf] = rr_space(self._sn, int(stationToNode[ist]),
+                                              state[isf], 0, init_only=True)[0]
 
         self._sn.state = state
 
@@ -7746,6 +7903,23 @@ class Network(NetworkBase, Element):
                 space = np.atleast_2d(np.asarray(space, dtype=float))
                 station.set_state_space(np.hstack([space, np.ones((space.shape[0], 1))]))
             station.set_state(np.append(row, 1.0))
+        # Round-robin quantum block trails the row, as MATLAB initDefault: the
+        # state space enumerates every quantum phase, the initial state starts a
+        # fresh quantum for every job in service.
+        rrsn = None
+        for station in self._stations:
+            if getattr(station.get_sched_strategy() if hasattr(station, 'get_sched_strategy') else None,
+                       'name', None) != 'RR':
+                continue
+            from ..api.state.round_robin import rr_space
+            if rrsn is None:
+                rrsn = self.get_struct()
+            ind = self._nodes.index(station)
+            row = np.atleast_2d(np.asarray(station.get_state(), dtype=float))
+            space = station.get_state_space() if hasattr(station, 'get_state_space') else None
+            if space is not None and len(space) > 0:
+                station.set_state_space(rr_space(rrsn, ind, np.atleast_2d(np.asarray(space, dtype=float)), 0))
+            station.set_state(rr_space(rrsn, ind, row, 0, init_only=True)[0])
 
     def has_init_state(self) -> bool:
         """Check if network has initialized state.
@@ -8223,6 +8397,18 @@ class Network(NetworkBase, Element):
 
             new_network._classes.append(new_class)
             class_map[old_class] = new_class
+
+        # Class-to-class links (a synchronous call's REPLY signal class, and the
+        # signal's target): each class was deep-copied ON ITS OWN, so the copy
+        # pointed at a private duplicate of the other class, which no identity
+        # lookup over the copy's classes finds. sn.syncreply then read -1 and
+        # every transform built on copy() (fork-join tagging among them) lost
+        # the call: no server was held and the reply queued as an ordinary job.
+        for old_class, new_class in class_map.items():
+            for attr in ('_reply_signal_class', '_target_job_class'):
+                ref = getattr(old_class, attr, None)
+                if ref is not None and ref in class_map:
+                    setattr(new_class, attr, class_map[ref])
 
         # Third pass: update node references (e.g., Fork references in Join nodes)
         for old_node, new_node in node_map.items():

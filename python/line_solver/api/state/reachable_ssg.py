@@ -8,6 +8,12 @@ generate FJ state spaces; this BFS explores only states reachable from the
 initial state using the sync actions and the fork firing synchronizations
 (sn.fjsync). It returns the same tuple shape as ctmc_ssg so the downstream
 generator/metrics path is unchanged.
+
+It also explores the SPN global synchronizations (sn.gsync), as MATLAB does,
+because a Petri-net mode whose firing emits a different number of tokens than
+it consumes (a fork transition, 1 token in and 2 out) breaks the same
+conservation, and the population lattice then holds neither the reachable
+markings nor, often, any successor of the initial one.
 """
 
 import numpy as np
@@ -107,7 +113,14 @@ def _widen_ordered_buffer(sn, isf, row):
     bufw = int(row.shape[0]) - srvw - nvar
     if bufw <= 0:
         return row
-    want = max(1, int(cap) - int(S)) * percol
+    # A setup/delay-off station can hold EVERY job waiting while its servers
+    # are off or setting up, so it needs a slot per job, not per job beyond S.
+    sinfo = getattr(sn, '_setup_info', None)
+    ind = int(np.asarray(sn.statefulToNode).ravel()[isf])
+    pinfo = getattr(sn, '_parallel_info', None)
+    holds_idle = (sinfo and ind in sinfo) or (pinfo and ind in pinfo)
+    waiting = int(cap) if holds_idle else int(cap) - int(S)
+    want = max(1, waiting) * percol
     if want <= bufw:
         return row
     return np.concatenate([np.zeros(want - bufw), row])
@@ -140,7 +153,40 @@ def _initial_raw_states(sn):
         else:
             row = np.zeros(R)
         init[isf] = _widen_ordered_buffer(sn, isf, row.copy())
+    _seed_transition_rows(sn, init)
     return init
+
+
+def _seed_transition_rows(sn, init):
+    """Replace the scalar default of an SPN Transition by a row of its space.
+
+    `init_from_marginal` does not walk a Transition, so `sn.state` carries a
+    placeholder there that matches no encoding `after_global_event` can split
+    ("Transition state row of length 1 too short"). The lattice path repairs it
+    after the fact (`_seed_nonstation_states` in the CTMC handler) by taking the
+    first row of the enumerated local space; here the space is grown from the
+    initial row, so the repair has to happen first. Row 0 of
+    `_build_transition_space` is the all-idle row (every mode with zero servers
+    in phase), the same row MATLAB initDefault seeds. A row that already has the
+    width of that space, as a user-declared state does, is kept.
+    """
+    from ...constants import NodeType
+    from .ctmc_ssg import _build_transition_space
+    transition_val = int(NodeType.TRANSITION.value) if hasattr(NodeType.TRANSITION, 'value') \
+        else int(NodeType.TRANSITION)
+    for ind in range(int(sn.nnodes)):
+        if not sn.isstateful[ind]:
+            continue
+        nt = sn.nodetype[ind]
+        nt = int(nt.value) if hasattr(nt, 'value') else int(nt)
+        if nt != transition_val:
+            continue
+        isf = int(sn.nodeToStateful[ind])
+        space = np.atleast_2d(_build_transition_space(
+            sn, ind, np.zeros((int(sn.nstations), int(sn.nclasses))), None))
+        if space.shape[1] == 0 or init[isf].shape[0] == space.shape[1]:
+            continue
+        init[isf] = space[0, :].astype(float).copy()
 
 
 def reachable_ssg(sn, options=None):
@@ -151,6 +197,16 @@ def reachable_ssg(sn, options=None):
     sn.space populated (dict isf -> ndarray of per-node raw rows), matching
     the ctmc_ssg contract used by solver_ctmc_basic.
     """
+    # a partial reachable set gives wrong stationary probabilities, so an
+    # exhausted wall-clock budget aborts the exploration (LINE:numerical:Timeout)
+    from line_solver import _timeutil
+    with _timeutil.arm(_timeutil.budget_of(options)):
+        return _reachable_ssg_run(sn, options)
+
+
+def _reachable_ssg_run(sn, options):
+    """Body of reachable_ssg, run under the wall-clock budget frame."""
+    from line_solver import _timeutil
     from .after_event import after_event
     from .after_fj_event import after_fj_event
     from ...lang.sync import refresh_sync
@@ -164,6 +220,11 @@ def reachable_ssg(sn, options=None):
     A = len(sync)
     fjsync = sn.fjsync if getattr(sn, 'fjsync', None) else []
     FJ = len(fjsync)
+    from ...lang.sync import refresh_global_sync
+    from .after_global_event import after_global_event
+    if getattr(sn, 'gsync', None) is None or len(sn.gsync) == 0:
+        sn.gsync = refresh_global_sync(sn)
+    gsync = sn.gsync if sn.gsync is not None else []
 
     # per-node growable spaces, seeded with the initial raw state
     init_rows = _initial_raw_states(sn)
@@ -190,7 +251,11 @@ def reachable_ssg(sn, options=None):
             SSh.append(new_h)
             stack.append(new_h)
 
+    _tick = _timeutil.Ticker()
     while stack:
+        if _tick():
+            _timeutil.raise_timeout('Reachable state space generation exceeded the '
+                                    'wall-clock time budget (options.timeout).')
         h = stack.pop()
         glspace = _glspace(h)
 
@@ -245,6 +310,36 @@ def reachable_ssg(sn, options=None):
                 changes = {}
                 for isf in range(nstateful):
                     new_row = np.asarray(gl_io[isf], dtype=float).ravel()
+                    if not np.array_equal(_pad_left(new_row, spaces[isf].width),
+                                          _pad_left(glspace[isf], spaces[isf].width)):
+                        changes[isf] = new_row
+                _push(_hash_successor(h, changes))
+
+        # SPN global synchronizations (ENABLE / FIRE of a Transition mode):
+        # an outcome may rewrite every place and the Transition at once, so
+        # every changed row is re-hashed (MATLAB reachableSpaceGenerator.m)
+        for g in range(len(gsync)):
+            glevent = gsync[g]
+            if not glevent.active:
+                continue
+            gind = int(glevent.active[0].node)
+            res = after_global_event(sn, gind, glspace, glevent, False)
+            outrate = np.asarray(res.outrate, dtype=float).ravel()
+            outprob = np.asarray(res.outprob, dtype=float).ravel()
+            for io in range(outrate.size):
+                if outrate[io] <= 0:
+                    continue
+                if io < outprob.size and outprob[io] <= 0:
+                    continue
+                gl_io = res.outglspace[io]
+                changes = {}
+                for isf in range(nstateful):
+                    new_row = np.asarray(gl_io[isf], dtype=float).ravel()
+                    if np.any(new_row < 0):
+                        raise RuntimeError(
+                            'reachable_ssg: a firing of node %d produced a negative '
+                            'entry at stateful node %d; after_global_event should gate '
+                            'a completion on the enabling degree.' % (gind, isf))
                     if not np.array_equal(_pad_left(new_row, spaces[isf].width),
                                           _pad_left(glspace[isf], spaces[isf].width)):
                         changes[isf] = new_row

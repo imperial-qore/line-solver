@@ -38,7 +38,7 @@ else
     procid = sn.procid;
 end
 nonPh = [ProcessType.DET, ProcessType.UNIFORM, ProcessType.GAMMA, ...
-    ProcessType.PARETO, ProcessType.WEIBULL, ProcessType.LOGNORMAL, ProcessType.ME];
+    ProcessType.PARETO, ProcessType.WEIBULL, ProcessType.LOGLOGISTIC, ProcessType.MASSATORIGIN, ProcessType.LOGNORMAL, ProcessType.ME];
 fitted = ismember(procid(ist, 1:K), nonPh) & ~corrSvc;
 if any(fitted)
     line_warning_always(mfilename, ...

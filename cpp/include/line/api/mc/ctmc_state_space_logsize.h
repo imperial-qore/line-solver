@@ -44,6 +44,7 @@
 
 #include "line/lang/lang_types.h"
 #include "line/lang/qn/network_struct.h"
+#include "line/api/sn/sn_join_droprate.h"
 
 namespace line {
 namespace mc {
@@ -244,7 +245,8 @@ double ctmc_state_space_logsize(const qn::NetworkStruct<T>& sn,
         return s == SchedStrategy::FCFSPR || s == SchedStrategy::FCFSPI ||
                s == SchedStrategy::LCFSPR || s == SchedStrategy::LCFSPI ||
                s == SchedStrategy::FCFSPRPRIO || s == SchedStrategy::FCFSPIPRIO ||
-               s == SchedStrategy::LCFSPRPRIO || s == SchedStrategy::LCFSPIPRIO;
+               s == SchedStrategy::LCFSPRPRIO || s == SchedStrategy::LCFSPIPRIO ||
+               s == SchedStrategy::RR;
     };
     const auto is_ordered = [&](std::size_t i) {
         const SchedStrategy s = sn.stations[i].sched;
@@ -617,6 +619,55 @@ double ctmc_state_space_logsize(const qn::NetworkStruct<T>& sn,
             double acc = 0.0;
             for (double v : lt) acc += std::exp(v - top);
             log_nstates += top + std::log(acc);
+        }
+    }
+
+    // 6. TRUNCATED FORK-JOIN. An open chain through a Fork, or a quorum join, is
+    //    solved over T = cutoff sibling tags (`qn::fj_tag`), and every tag can sit
+    //    at every station of its branch: the reachable space carries the SET
+    //    (sharing station) or the SEQUENCE (ordered station) of tags held there,
+    //    which the placement count above never sees (python `_fj_tag_log_size`).
+    //    A closed chain through a standard join is priced by the placements.
+    for (std::size_t p = 0; p < sn.fj.size(); ++p) {
+        const std::size_t f = sn.fj[p].first, j = sn.fj[p].second;
+        if (f == 0 || j == 0 || f > sn.nodes.size() || sn.rtnodes.rows() < sn.nodes.size() * K) continue;
+        for (std::size_t r = 0; r < K; ++r) {
+            std::vector<std::size_t> heads;
+            for (std::size_t c = 1; c <= sn.nodes.size(); ++c)
+                if (num_traits<T>::to_double(sn.rtnodes((f - 1) * K + r, (c - 1) * K + r)) > 0)
+                    heads.push_back(c);
+            if (heads.size() < 2) continue;
+            const bool quorum = ::line::sn::sn_join_quorum(sn, j, heads.size()) < heads.size();
+            const bool closed = r < njobs.size() && std::isfinite(njobs[r]);
+            if (closed && !quorum) continue;
+            const double Tt = std::max(cutoff, closed ? njobs[r] : 0.0);
+            std::vector<bool> seen(sn.nodes.size() + 1, false);
+            std::vector<std::size_t> frontier = heads;
+            while (!frontier.empty()) {
+                const std::size_t nd = frontier.back();
+                frontier.pop_back();
+                if (nd == j || seen[nd]) continue;
+                seen[nd] = true;
+                for (std::size_t c = 1; c <= sn.nodes.size(); ++c)
+                    if (num_traits<T>::to_double(sn.rtnodes((nd - 1) * K + r, (c - 1) * K + r)) > 0)
+                        frontier.push_back(c);
+            }
+            for (std::size_t nd = 1; nd <= sn.nodes.size(); ++nd) {
+                if (!seen[nd] || sn.nodes[nd - 1].station == 0) continue;
+                if (is_share(sn.stations[sn.nodes[nd - 1].station - 1].sched)) {
+                    log_nstates += Tt * std::log(2.0);
+                } else {
+                    // sequences of distinct tags: sum_k T!/(T-k)!
+                    std::vector<double> lt;
+                    for (double k = 0.0; k <= Tt; k += 1.0)
+                        lt.push_back(std::lgamma(Tt + 1.0) - std::lgamma(Tt - k + 1.0));
+                    double top = lt[0];
+                    for (double v : lt) top = std::max(top, v);
+                    double acc = 0.0;
+                    for (double v : lt) acc += std::exp(v - top);
+                    log_nstates += top + std::log(acc);
+                }
+            }
         }
     }
 

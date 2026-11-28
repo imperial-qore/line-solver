@@ -98,6 +98,9 @@ public class LineOptSolver {
             }
             this.scenarioWeights = weights;
         }
+        for (LineEvaluator ev : evaluators) {
+            ev.setLqnSolverOptions(opt.lqnSolverOptions);
+        }
     }
 
     /**

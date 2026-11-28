@@ -2236,6 +2236,9 @@ public class SaveHandlers {
                         case DECREMENTING:
                             throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_POLLING"), "JMT does not support the decrementing "
                                     + "(semiexhaustive) polling discipline; use the LDES solver.");
+                        case GLIMITED:
+                            throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_POLLING"), "JMT does not support the G-limited "
+                                    + "polling discipline; use the LDES solver.");
                     }
                 }
             }
@@ -2276,6 +2279,9 @@ public class SaveHandlers {
                     case DECREMENTING:
                         throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_POLLING"), "JMT does not support the decrementing "
                                 + "(semiexhaustive) polling discipline; use the LDES solver.");
+                    case GLIMITED:
+                        throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_POLLING"), "JMT does not support the G-limited "
+                                + "polling discipline; use the LDES solver.");
                 }
             }
         }

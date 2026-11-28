@@ -83,6 +83,28 @@ abstract public class Distribution implements Copyable {
     }
 
     /**
+     * Shorthand for {@code new MassAtOrigin(this, p0)}: the law that is zero with
+     * probability p0 and otherwise distributed as this distribution.
+     *
+     * @param p0 probability of the atom at zero, in [0,1)
+     * @return the MassAtOrigin wrapper around this distribution
+     */
+    public MassAtOrigin withMassAtOrigin(double p0) {
+        return new MassAtOrigin(this, p0);
+    }
+
+    /**
+     * Shorthand for {@code new Defective(this, pInf)}: the law that is infinite
+     * with probability pInf and otherwise distributed as this distribution.
+     *
+     * @param pInf probability of the mass at infinity, in [0,1)
+     * @return the Defective wrapper around this distribution
+     */
+    public Defective withDefect(double pInf) {
+        return new Defective(this, pInf);
+    }
+
+    /**
      * Gets the mean (expected value) of this distribution.
      * 
      * @return the mean value

@@ -101,7 +101,7 @@ public class Environment extends Ensemble {
         this.resetStateFun = new ResetStateFunction[numStages][numStages];
         for (int i = 0; i < numStages; i++) {
             for (int j = 0; j < numStages; j++) {
-                this.resetStateFun[i][j] = (Matrix piExit) -> piExit;
+                this.resetStateFun[i][j] = IDENTITY_STATE_RESET;
             }
         }
     }
@@ -145,10 +145,10 @@ public class Environment extends Ensemble {
         // environment, and MATLAB's identity resetEnvRatesFun carries no such meaning.
         for (int h = 0; h < this.resetQLFun.length; h++) {
             if (this.resetQLFun[stageIdx][h] == null) {
-                this.resetQLFun[stageIdx][h] = q -> q;
+                this.resetQLFun[stageIdx][h] = keepResetPolicy();
             }
             if (this.resetQLFun[h][stageIdx] == null) {
-                this.resetQLFun[h][stageIdx] = q -> q;
+                this.resetQLFun[h][stageIdx] = keepResetPolicy();
             }
         }
     }
@@ -186,7 +186,7 @@ public class Environment extends Ensemble {
      *                makes the environment semi-Markov, which only SolverENV method 'smp' solves.
      */
     public void addTransition(int fromStageIdx, int toStageIdx, Distribution distrib) {
-        this.addTransition(fromStageIdx, toStageIdx, distrib, input -> input);
+        this.addTransition(fromStageIdx, toStageIdx, distrib, keepResetPolicy());
     }
 
     /**
@@ -243,7 +243,7 @@ public class Environment extends Ensemble {
      * @param distrib      the conditional sojourn law of a visit that ends in the destination
      */
     public void addKernelTransition(int fromStageIdx, int toStageIdx, double prob, Distribution distrib) {
-        this.addKernelTransition(fromStageIdx, toStageIdx, prob, distrib, input -> input);
+        this.addKernelTransition(fromStageIdx, toStageIdx, prob, distrib, keepResetPolicy());
     }
 
     /**
@@ -645,7 +645,7 @@ public class Environment extends Ensemble {
      * </pre>
      */
     public void addNodeBreakdown(Network baseModel, String nodeName, Markovian breakdownDist, Markovian downServiceDist) {
-        addNodeBreakdown(baseModel, nodeName, breakdownDist, downServiceDist, input -> input);
+        addNodeBreakdown(baseModel, nodeName, breakdownDist, downServiceDist, keepResetPolicy());
     }
 
     /**
@@ -1382,13 +1382,20 @@ public class Environment extends Ensemble {
      * @return the reset function of the "keep" policy: the queue lengths are unchanged
      */
     public static ResetQueueLengthsFunction keepResetPolicy() {
-        return new ResetQueueLengthsFunction() {
-            @Override
-            public Matrix reset(Matrix input) {
-                return input;
-            }
-        };
+        return KEEP_RESET;
     }
+
+    /**
+     * The one identity reset instance, shared by every untouched transition, so that
+     * SolverENV can tell "no reset" from a user function by reference when it decides
+     * whether method "default" may resolve to the exact statevec coupling.
+     */
+    private static final ResetQueueLengthsFunction KEEP_RESET = new ResetQueueLengthsFunction() {
+        @Override
+        public Matrix reset(Matrix input) {
+            return input;
+        }
+    };
 
     /**
      * @return the reset function of the "clear" policy: all queues are emptied
@@ -1515,6 +1522,20 @@ public class Environment extends Ensemble {
     public interface ResetStateFunction {
         Matrix reset(Matrix piExit);
     }
+
+    /**
+     * The default state-vector reset of every arc, the identity. An arc still
+     * holding this instance declares no resetStateFun (Python and MATLAB leave
+     * the entry empty), so a reader that gives a declared resetStateFun
+     * precedence over the queue-length reset, as the LAL embedding does, falls
+     * through to {@link #resetQLFun} on it.
+     */
+    public static final ResetStateFunction IDENTITY_STATE_RESET = new ResetStateFunction() {
+        @Override
+        public Matrix reset(Matrix piExit) {
+            return piExit;
+        }
+    };
 
     public interface ResetEnvRatesFunction {
         Markovian reset(

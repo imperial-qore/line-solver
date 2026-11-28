@@ -240,7 +240,7 @@ def pfqn_mvaldmx(lam: np.ndarray, D: np.ndarray, N: np.ndarray,
     mu = np.hstack([mu, mu[:, -1:]])
 
     # Compute effective capacity terms
-    EC, E, Eprime = pfqn_ldmx_ec(lam, D, mu)[:3]
+    EC, E, Eprime, Lo = pfqn_ldmx_ec(lam, D, mu)
 
     C = len(closedClasses)
     if C == 0:
@@ -257,6 +257,7 @@ def pfqn_mvaldmx(lam: np.ndarray, D: np.ndarray, N: np.ndarray,
                 CN[ist, r] = D[ist, r] * EC[ist, 0]
                 UN[ist, r] = lam[r] * Eprime[ist, 1] / E[ist, 1]
 
+        _mark_unstable_open_stations(lam, D, mu, Lo, openClasses, QN, CN, UN)
         return XN, QN, UN, CN, lGN, Pc
 
     Dc = D[:, closedClasses]
@@ -377,7 +378,27 @@ def pfqn_mvaldmx(lam: np.ndarray, D: np.ndarray, N: np.ndarray,
     # Final Pc
     Pc_final = Pc[:, :, hnvec - 1]
 
+    _mark_unstable_open_stations(lam, D, mu, Lo, openClasses, QN, CN, UN)
     return XN, QN, UN, CN, lGN, Pc_final
+
+
+def _mark_unstable_open_stations(lam, D, mu, Lo, openClasses, QN, CN, UN):
+    """A station whose open load reaches its peak service rate,
+    Lo[ist] >= mu[ist, -1], is unstable: the series behind E diverges there (it
+    converges only for Lo*C[ist, b] < 1), so the finite values computed for it
+    are not a solution. As in the solver-level saturation rule (getAvg), the
+    open classes it serves get an infinite queue and response time; the
+    utilization is the offered load over the peak rate, uncapped. Mirrors
+    matlab/src/api/pfqn/pfqn_mvaldmx.m."""
+    Lo = np.asarray(Lo, dtype=float).flatten()
+    for ist in range(D.shape[0]):
+        peak = mu[ist, -1]
+        if Lo[ist] >= peak:
+            for r in openClasses:
+                if D[ist, r] > 0:
+                    QN[ist, r] = np.inf
+                    CN[ist, r] = np.inf
+                    UN[ist, r] = lam[r] * D[ist, r] / peak
 
 
 def pfqn_mvaldms(lam: np.ndarray, D: np.ndarray, N: np.ndarray,

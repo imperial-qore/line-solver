@@ -29,6 +29,7 @@ import glob
 import hashlib
 import json
 import os
+import math
 import re
 import subprocess
 import sys
@@ -265,21 +266,21 @@ class NotebookSuite(unittest.TestCase):
             with open(regression_path, 'r') as f:
                 regression_results = json.load(f)
         except (json.JSONDecodeError, IOError) as e:
-            warning_msg = f"Failed to load regression data for {filename}: {e}"
-            warnings.warn(warning_msg, UserWarning)
-            self.baseline_warnings.append(warning_msg)
-            return
+            # A baseline that exists but cannot be read is a broken oracle, not
+            # a missing one: fail rather than pass the notebook unchecked.
+            self.fail(f"Failed to load regression data for {filename}: {e}")
 
         regression_results = self._flatten_baseline(regression_results)
         current_results = self._extract_numerical_outputs(nb)
 
         differences = self._compare_results(regression_results, current_results, filename)
 
+        # A numerical mismatch against the stored baseline FAILS the notebook.
+        # It used to be a UserWarning printed in tearDown, so a notebook whose
+        # numbers drifted arbitrarily far from its baseline still passed.
         if differences:
-            warning_msg = (f"Numerical differences detected in {filename}:\n"
-                           + "\n".join(differences))
-            warnings.warn(warning_msg, UserWarning)
-            self.baseline_warnings.append(warning_msg)
+            self.fail(f"Numerical differences detected in {filename}:\n"
+                      + "\n".join(differences))
 
     def _flatten_baseline(self, regression_results):
         """
@@ -444,6 +445,14 @@ class NotebookSuite(unittest.TestCase):
                 continue
 
             for i, (regression_val, current_val) in enumerate(zip(regression_values, current_values)):
+                # NaN compares unequal to everything, so without this a NaN on
+                # either side slipped through the tolerance test below. NaN
+                # matches only NaN.
+                if math.isnan(regression_val) or math.isnan(current_val):
+                    if not (math.isnan(regression_val) and math.isnan(current_val)):
+                        differences.append(
+                            f"  {cell_key}[{i}]: {current_val} vs {regression_val} (NaN on one side)")
+                    continue
                 abs_diff = abs(current_val - regression_val)
                 rel_diff = abs_diff / abs(regression_val) if regression_val != 0 else abs_diff
 

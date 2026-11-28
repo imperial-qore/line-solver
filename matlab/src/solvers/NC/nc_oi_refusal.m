@@ -46,8 +46,30 @@ for c = 1:sn.nchains
     end
 end
 if any(isinf(sn.njobs))
-    reason = sprintf('%s requires a closed queueing network.', who);
-    return
+    % The exact route serves closed, open and mixed networks (an OI station is
+    % quasi-reversible: SOLVER_OI_OPEN_ANALYZER, SOLVER_NC_OI_MIXED); the
+    % sampler places a fixed population and needs a closed one.
+    if strcmpi(route, 'pas')
+        reason = sprintf('%s requires a closed queueing network.', who);
+        return
+    end
+    % A finite buffer at an open OI station makes it a LOSS queue, which is not
+    % quasi-reversible: the open product form would silently ignore the cap.
+    % Only the total cap and the OPEN classes' caps count: a closed class's
+    % class cap defaults to its population and binds nothing.
+    % The one exception is the isolated loss queue (Source -> OI -> Sink),
+    % which QSYS_OI_LOSS solves exactly (SN_IS_OI_LOSS).
+    if ~sn_is_oi_loss(sn)
+        for ist = 1:sn.nstations
+            if (sn.sched(ist) == SchedStrategy.OI || sn.sched(ist) == SchedStrategy.PAS) ...
+                    && (isfinite(sn.cap(ist)) || any(isfinite(sn.classcap(ist, isinf(sn.njobs)))))
+                reason = sprintf(['%s: open OI station %d has a finite buffer, which makes it a loss ' ...
+                    'queue rather than a quasi-reversible OI station; only an isolated Source -> OI -> Sink ' ...
+                    'loss queue is solved exactly. Remove the cap or use SolverCTMC/SolverLDES.'], who, ist);
+                return
+            end
+        end
+    end
 end
 if any(sn.nodetype == NodeType.Fork)
     reason = sprintf(['%s cannot serve a fork-join model: the fork-join transformation carries the ' ...

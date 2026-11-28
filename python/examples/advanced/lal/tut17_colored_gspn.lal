@@ -1,0 +1,35 @@
+network ColoredGSPN
+node Buffer place
+node Server place
+node admit transition
+node serve transition
+class Gold closed 2 Buffer
+class Silver closed 2 Buffer
+mode admit gold immediate
+enable admit gold Gold Buffer 1
+inhibit admit gold Gold Server 1
+inhibit admit gold Silver Server 1
+fire admit gold Gold Server 1
+weight admit gold 2
+mode admit silver immediate
+enable admit silver Silver Buffer 1
+inhibit admit silver Gold Server 1
+inhibit admit silver Silver Server 1
+fire admit silver Silver Server 1
+weight admit silver 1
+mode serve gold exp 3
+enable serve gold Gold Server 1
+fire serve gold Gold Buffer 1
+mode serve silver exp 1.5
+enable serve silver Silver Server 1
+fire serve silver Silver Buffer 1
+route Gold Gold Buffer admit 1
+route Gold Gold admit Server 1
+route Gold Gold Server serve 1
+route Gold Gold serve Buffer 1
+route Silver Silver Buffer admit 1
+route Silver Silver admit Server 1
+route Silver Silver Server serve 1
+route Silver Silver serve Buffer 1
+state Buffer 2 2
+state Server 0 0

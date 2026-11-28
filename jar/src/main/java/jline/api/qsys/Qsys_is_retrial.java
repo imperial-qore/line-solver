@@ -100,8 +100,14 @@ public final class Qsys_is_retrial {
         // it. Mirrors MATLAB qsys_is_retrial.
         jline.lang.nodes.Station rst = sn.stations.get(retrialStation);
         jline.lang.JobClass rjc = sn.jobclasses.get(0);
-        if (sn.retrialProc != null && sn.retrialProc.get(rst) != null
-                && sn.retrialProc.get(rst).get(rjc) != null) {
+        if (sn.retrialProc == null || sn.retrialProc.get(rst) == null
+                || sn.retrialProc.get(rst).get(rjc) == null
+                || sn.retrialProc.get(rst).get(rjc).size() == 0) {
+            // A RETRIAL drop rule without a retrial delay used to run with a hidden
+            // rate of 0.1; the rate is part of the model, so ask for it instead.
+            retInfo.setErrorMsg("The retrial station has no retrial delay; configure one with setRetrial or setOrbit.");
+            return retInfo;
+        } else {
             if (sn.retrialType != null && sn.retrialType.get(rst) != null
                     && sn.retrialType.get(rst).get(rjc) != null
                     && sn.retrialType.get(rst).get(rjc) != jline.lang.constant.ProcessType.EXP) {
@@ -124,6 +130,18 @@ public final class Qsys_is_retrial {
                     + "use SolverLDES for a non-exponential one.");
             return retInfo;
         }
+        // Non-persistent customers and orbital search are not part of the Dudin et
+        // al. model (the orbit impatience gamma is its only exit from the orbit).
+        if (probAt(sn.orbitJoinProb, rst, rjc, 1.0) < 1 || probAt(sn.orbitPersistProb, rst, rjc, 1.0) < 1) {
+            retInfo.setErrorMsg("BMAP/PH/N/N retrial solver does not model non-persistent customers "
+                    + "(setOrbitPersistence); use SolverCTMC or SolverSSA.");
+            return retInfo;
+        }
+        if (probAt(sn.orbitSearchProb, rst, rjc, 0.0) > 0) {
+            retInfo.setErrorMsg("BMAP/PH/N/N retrial solver does not model orbital search "
+                    + "(setOrbitalSearch); use SolverCTMC or SolverSSA.");
+            return retInfo;
+        }
 
         retInfo.setStationIdx(retrialStation);
         retInfo.setNodeIdx((int) sn.stationToNode.get(retrialStation));
@@ -144,7 +162,12 @@ public final class Qsys_is_retrial {
         }
 
         retInfo.setSourceIdx(sourceStation);
-        retInfo.setAlpha(0.1);
+        // Retrial rate alpha of the exponential retrial delay (checked above)
+        double alpha = Double.NaN;
+        if (sn.retrialMu != null && sn.retrialMu.get(rst) != null && sn.retrialMu.get(rst).get(rjc) != null) {
+            alpha = sn.retrialMu.get(rst).get(rjc).get(0);
+        }
+        retInfo.setAlpha(alpha);
         retInfo.setR(retInfo.getN() - 1);
 
         if (sn.nregions > 0 && sn.region != null) {
@@ -163,5 +186,13 @@ public final class Qsys_is_retrial {
 
         retInfo.setRetrial(true);
         return retInfo;
+    }
+
+    private static double probAt(Map<jline.lang.nodes.Station, Map<jline.lang.JobClass, Double>> m,
+                                 jline.lang.nodes.Station st, jline.lang.JobClass jc, double def) {
+        if (m == null || m.get(st) == null || m.get(st).get(jc) == null) {
+            return def;
+        }
+        return m.get(st).get(jc);
     }
 }

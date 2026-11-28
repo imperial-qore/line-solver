@@ -988,11 +988,19 @@ switch distClass
         dtype = ProcessType.WEIBULL;
         params = [dist.getParam(1).paramValue; dist.getParam(2).paramValue];  % [shape; scale]
 
+    case 'LogLogistic'
+        dtype = ProcessType.LOGLOGISTIC;
+        params = [dist.getParam(1).paramValue; dist.getParam(2).paramValue];  % [scale; shape]
+
+    case 'MassAtOrigin'
+        dtype = ProcessType.MASSATORIGIN;
+        params = dist.getP0();  % the inner law travels in proc
+
     case 'Lognormal'
         dtype = ProcessType.LOGNORMAL;
         params = [dist.getParam(1).paramValue; dist.getParam(2).paramValue];  % [mu; sigma]
 
-    case 'MAP'
+    case {'MAP', 'MMPP'}
         dtype = ProcessType.MAP;
         D0 = dist.getParam(1).paramValue;
         D1 = dist.getParam(2).paramValue;

@@ -14,9 +14,12 @@ interval was previously available anywhere in LINE.
 
 Key algorithms:
     Quantile intervals: fquest (one sample path), firquest (replications)
+    Model-based tail quantile: sim_prio_tailquantile (non-preemptive priority
+        M/M/1, regenerative importance sampling, Guang et al. WSC 2022)
     STS machinery: sts_quantile_areas
     Hypothesis tests: vonneumann (randomness), shapirowilk (normality)
     Distributions: normcdf, norminv, tinv
+    Finite-difference tuning: sim_fd_emcfd (EM-CFD, Li and Lam 2020)
 """
 
 from .dist import normcdf, norminv, tinv
@@ -25,6 +28,8 @@ from .sts import DEFAULT_WEIGHT, sts_quantile_areas
 from .tests import shapirowilk, shapirowilk_weights, vonneumann
 
 from .runlength import sim_asymvar_mm1, sim_asymvar_ctmc, sim_runlength, sim_runlength_plan
+from .fdtune import sim_fd_emcfd, sim_fd_emcfd_pilot_deltas
+from .prio_tailquantile import sim_prio_tailquantile
 
 __all__ = [
     'normcdf',
@@ -43,4 +48,7 @@ __all__ = [
     'sim_asymvar_ctmc',
     'sim_runlength',
     'sim_runlength_plan',
+    'sim_fd_emcfd',
+    'sim_fd_emcfd_pilot_deltas',
+    'sim_prio_tailquantile',
 ]

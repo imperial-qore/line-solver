@@ -6,18 +6,16 @@ function W=polling_qsys_gated(arvMAPs,svcMAPs,switchMAPs)
 %
 % Takagi, ACM Computing Surveys, Vol. 20, No. 1, March 1988, eq (20)
 %
+% Each entry of arvMAPs, svcMAPs and switchMAPs may also be a numeric moment
+% vector instead of a MAP: lambda_i, [E[S_i] E[S_i^2]] and [E[R_i] Var[R_i]]
+% respectively (see private/polling_moments.m).
+%
 % Example:
 % W=polling_qsys_gated({map_exponential(1/0.6),map_exponential(1/0.2)},{map_exponential(1),map_exponential(1)},{map_exponential(1),map_exponential(1)})
 
 n = length(arvMAPs); % number of classes
-for i=1:n
-    lambda(i) = map_lambda(arvMAPs{i});
-    b(i) = map_mean(svcMAPs{i});
-    b2(i) = map_moment(svcMAPs{i},2);
-    rho1(i) = lambda(i)*b(i);
-    r1(i) = map_mean(switchMAPs{i});
-    delta2(i) = map_var(switchMAPs{i});
-end
+[lambda,b,b2,r1,delta2] = polling_moments(arvMAPs,svcMAPs,switchMAPs);
+rho1 = lambda.*b;
 rho=sum(rho1);
 r=sum(r1);
 % station time method Ferguson and Aminetzah 1985 as reported by Takagi

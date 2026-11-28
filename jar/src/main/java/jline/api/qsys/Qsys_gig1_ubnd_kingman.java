@@ -22,6 +22,9 @@ public final class Qsys_gig1_ubnd_kingman {
      */
     public static Ret.qsys qsys_gig1_ubnd_kingman(double lambda, double mu, double ca, double cs) {
         double rho = lambda / mu;
+        if (rho >= 1.0) { // saturated: no steady state, the mean response time is unbounded
+            return new Ret.qsys(Double.POSITIVE_INFINITY, 1.0);
+        }
         double Wq = lambda * (ca * ca / (lambda * lambda) + cs * cs / (mu * mu)) / (2 * (1 - rho));
         double W = Wq + 1 / mu;
         double rhohat = W * lambda / (1 + W * lambda);

@@ -47,7 +47,13 @@ LINE is validated by cross-language consistency testing, by the JUnit, pytest
 and MATLAB test suites, and by comparison against independent tools (JMT, LQNS,
 lqsim, external stochastic Petri net tools) where an external oracle exists. 
 Algorithms taken from the scientific literature are checked against the numerical 
-examples reported in the corresponding papers, in addition to being cross-checked 
-against simulation. Numerical results across the codebases are checked against 
+examples reported in the corresponding papers where such examples exist, in 
+addition to being cross-checked against simulation. Numerical results across the codebases are checked against 
 the MATLAB reference implementation, which remains the ground truth when 
 the codebases disagree.
+
+This validation is predominantly automated. Given the volume of AI-generated
+code, not every change has been individually inspected by a human, and the
+extent of validation varies across features and codebases. Users relying on a
+specific result should cross-check it, for example against simulation or
+against 2.0.39 where the feature exists there.

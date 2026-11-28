@@ -73,6 +73,18 @@
  *
  * REFERENCE DEFECTS: none found. Reproduces MATLAB to 1e-15 relative on every
  * combination of the four option switches tried.
+ *
+ * JOB-HOLE DUALITY. Station i of a closed cyclic BAS tandem holds at most
+ * K_i + 1 jobs (its buffer plus a job blocked on its server), so with
+ * C = sum_i (K_i + 1) the empty places of the population-N network form a
+ * closed network of C - N holes travelling the cycle BACKWARDS: a job leaving i
+ * for i+1 moves a hole from i+1 to i at the rate of server i, so dual station j
+ * serves at the rate of its predecessor and keeps its own capacity. Exactly,
+ * X(N) = X_dual(C-N) and Q_j(N) = K_j + 1 - H_j(C-N). The recursion has no
+ * mechanism that turns throughput down past the peak (0.857 against an exact
+ * 0.800 for the two-station K = [4,4] network at N = 6), so whenever the
+ * stations form one deterministic cycle with no delay and 2N > C, the network
+ * is solved as its lower-population dual, as the reference does.
  */
 
 #include <cmath>
@@ -230,48 +242,21 @@ Matrix<T> sqd_effective_routing(const Matrix<T>& rt,
 
 }  // namespace detail
 
-/**
- * @brief Smith Queue Decomposition (SQD): approximate MVA for closed networks
- *        under Blocking-After-Service (manufacturing / transfer blocking).
- *
- * @param ST                (M) chain-aggregated service times, STchain(:,1)
- * @param V                 (M) chain-aggregated visit ratios, Vchain(:,1)
- * @param cap               (M) buffer capacities; use infinity for unbounded
- * @param isDelay           (M) true at the INF / EXT stations
- * @param rt                stateful-indexed routing matrix (sn.rt)
- * @param stationToStateful (M) ONE-based station-to-stateful map
- * @param nclasses          class count, the stride of rt
- * @param N                 total closed population
- * @param opt               the four option switches and the initial V1
- */
+namespace detail {
+
+/** The SQD population recursion on explicit per-station data. */
 template <class T>
-SqdResult<T> npfqn_sqd(const std::vector<T>& ST, const std::vector<T>& V,
-                       const std::vector<T>& cap, const std::vector<bool>& isDelay,
-                       const Matrix<T>& rt, const std::vector<std::size_t>& stationToStateful,
-                       std::size_t nclasses, int N, const SqdOptions<T>& opt) {
-    static_assert(num_traits<T>::has_transcendental,
-                  "npfqn_sqd requires transcendental arithmetic (the effective-rate "
-                  "calibration uses exp, log and real powers)");
+SqdResult<T> sqd_recursion(const std::vector<T>& ST, const std::vector<T>& V,
+                           const std::vector<T>& cap, const std::vector<bool>& isDelay,
+                           const Matrix<T>& pEff, int N, const SqdOptions<T>& opt) {
     using std::exp;
     using std::pow;
     const std::size_t M = ST.size();
-    if (M == 0) throw InputError("npfqn_sqd: empty station list");
-    if (V.size() != M || cap.size() != M || isDelay.size() != M ||
-        stationToStateful.size() != M)
-        throw InputError("npfqn_sqd: the per-station inputs disagree on the station count");
-    if (nclasses == 0) throw InputError("npfqn_sqd: the class count must be positive");
-    if (N < 0) throw InputError("npfqn_sqd: the population must be nonnegative");
-    if (!opt.initialV1.empty() && opt.initialV1.size() != M)
-        throw InputError("npfqn_sqd: initialV1 must have one entry per station");
-
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     const T INITIAL_V1 = num_traits<T>::from_double(692.192);
     const T CALIBRATION_EPSILON = num_traits<T>::from_double(0.05);
     const T tiny = num_traits<T>::from_double(1e-10);
     const T eps15 = num_traits<T>::from_double(1e-15);
-
-    const Matrix<T> pEff =
-        detail::sqd_effective_routing(rt, stationToStateful, nclasses, isDelay);
 
     std::vector<T> V1(M, zero), v1init(M, zero), L_buf(M, zero), L_svr(M, zero);
     for (std::size_t i = 0; i < M; ++i) {
@@ -386,6 +371,122 @@ SqdResult<T> npfqn_sqd(const std::vector<T>& ST, const std::vector<T>& V,
         res.U[i] = (u < one) ? u : one;
     }
     return res;
+}
+
+/**
+ * True when the service stations form ONE deterministic cycle through every
+ * station, all of finite capacity; pred[j] is the station that feeds j.
+ */
+template <class T>
+bool sqd_cyclic_tandem(const Matrix<T>& pEff, const std::vector<bool>& isDelay,
+                       const std::vector<T>& cap, std::vector<std::size_t>& pred) {
+    const std::size_t M = isDelay.size();
+    pred.assign(M, 0);
+    if (M < 2) return false;
+    for (std::size_t i = 0; i < M; ++i)
+        if (isDelay[i] || sqd_is_inf(cap[i])) return false;
+    const T one = num_traits<T>::from_int(1);
+    const T tol = num_traits<T>::from_double(1e-9);
+    std::vector<std::size_t> succ(M, 0);
+    for (std::size_t i = 0; i < M; ++i) {
+        std::size_t hits = 0;
+        T rowsum = num_traits<T>::from_int(0);
+        for (std::size_t j = 0; j < M; ++j) {
+            rowsum += pEff(i, j);
+            if (pEff(i, j) > T(one - tol)) {
+                succ[i] = j;
+                ++hits;
+            }
+        }
+        const T dev = T(rowsum - one);
+        if (hits != 1 || succ[i] == i || dev > tol || dev < T(-tol)) return false;
+    }
+    std::vector<bool> seen(M, false);
+    std::size_t i = 0;
+    for (std::size_t step = 0; step < M; ++step) {
+        if (seen[i]) return false;
+        seen[i] = true;
+        pred[succ[i]] = i;
+        i = succ[i];
+    }
+    return i == 0;
+}
+
+}  // namespace detail
+
+/**
+ * @brief Smith Queue Decomposition (SQD): approximate MVA for closed networks
+ *        under Blocking-After-Service (manufacturing / transfer blocking).
+ *
+ * @param ST                (M) chain-aggregated service times, STchain(:,1)
+ * @param V                 (M) chain-aggregated visit ratios, Vchain(:,1)
+ * @param cap               (M) buffer capacities; use infinity for unbounded
+ * @param isDelay           (M) true at the INF / EXT stations
+ * @param rt                stateful-indexed routing matrix (sn.rt)
+ * @param stationToStateful (M) ONE-based station-to-stateful map
+ * @param nclasses          class count, the stride of rt
+ * @param N                 total closed population
+ * @param opt               the four option switches and the initial V1
+ */
+template <class T>
+SqdResult<T> npfqn_sqd(const std::vector<T>& ST, const std::vector<T>& V,
+                       const std::vector<T>& cap, const std::vector<bool>& isDelay,
+                       const Matrix<T>& rt, const std::vector<std::size_t>& stationToStateful,
+                       std::size_t nclasses, int N, const SqdOptions<T>& opt) {
+    static_assert(num_traits<T>::has_transcendental,
+                  "npfqn_sqd requires transcendental arithmetic (the effective-rate "
+                  "calibration uses exp, log and real powers)");
+    const std::size_t M = ST.size();
+    if (M == 0) throw InputError("npfqn_sqd: empty station list");
+    if (V.size() != M || cap.size() != M || isDelay.size() != M ||
+        stationToStateful.size() != M)
+        throw InputError("npfqn_sqd: the per-station inputs disagree on the station count");
+    if (nclasses == 0) throw InputError("npfqn_sqd: the class count must be positive");
+    if (N < 0) throw InputError("npfqn_sqd: the population must be nonnegative");
+    if (!opt.initialV1.empty() && opt.initialV1.size() != M)
+        throw InputError("npfqn_sqd: initialV1 must have one entry per station");
+
+    const Matrix<T> pEff =
+        detail::sqd_effective_routing(rt, stationToStateful, nclasses, isDelay);
+
+    // Job-hole duality of a closed cyclic BAS tandem (see the file comment):
+    // past C/2 the network is solved as its lower-population dual.
+    std::vector<std::size_t> pred;
+    if (detail::sqd_cyclic_tandem(pEff, isDelay, cap, pred)) {
+        T capsum = num_traits<T>::from_int(0);
+        for (std::size_t i = 0; i < M; ++i) capsum += cap[i];
+        const long C =
+            std::lround(num_traits<T>::to_double(capsum)) + static_cast<long>(M);
+        const long Ndual = C - static_cast<long>(N);
+        if (2L * N > C && Ndual >= 1) {
+            const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
+            Matrix<T> pDual(M, M, zero);
+            std::vector<T> STdual(M);
+            SqdOptions<T> optDual = opt;
+            for (std::size_t j = 0; j < M; ++j) {
+                for (std::size_t k = 0; k < M; ++k) pDual(j, k) = pEff(k, j);
+                STdual[j] = ST[pred[j]];
+                if (!opt.initialV1.empty()) optDual.initialV1[j] = opt.initialV1[pred[j]];
+            }
+            const SqdResult<T> d = detail::sqd_recursion(STdual, V, cap, isDelay, pDual,
+                                                         static_cast<int>(Ndual), optDual);
+            SqdResult<T> res;
+            res.X = d.X;
+            res.Q.assign(M, zero);
+            res.U.assign(M, zero);
+            res.R.assign(M, zero);
+            const T eps15 = num_traits<T>::from_double(1e-15);
+            for (std::size_t i = 0; i < M; ++i) {
+                res.Q[i] = T(T(cap[i] + one) - d.Q[i]);
+                const T u = T(res.X[i] * ST[i]);
+                res.U[i] = (u < one) ? u : one;
+                res.R[i] = (res.X[i] > eps15) ? T(res.Q[i] / res.X[i]) : zero;
+            }
+            return res;
+        }
+    }
+
+    return detail::sqd_recursion(ST, V, cap, isDelay, pEff, N, opt);
 }
 
 /**

@@ -106,6 +106,15 @@ public final class Pfqn_mva {
         // the class currently being swept so the second pass need not re-read CN.
         double[] cnCol = new double[M];
         while (ctr > 0) {
+            // Wall-clock budget, read every 256 populations. A recursion cut short holds
+            // the metrics of a smaller population only, which is no answer to this one,
+            // so it raises instead of returning an interim result.
+            if (((long) ctr) % 256 == 0 && jline.util.LineTimeout.exceeded()) {
+                throw jline.util.LineTimeout.timeoutError(String.format("Exact MVA overran the wall-clock "
+                        + "time budget (options.timeout) after %d of %d populations; a partial recursion has no "
+                        + "valid result. Use an approximate method or raise the budget.",
+                        (long) (totpop - ctr), (long) totpop));
+            }
             int s = 0;
             while (s < R) {
                 int pos_n_1s = 0;

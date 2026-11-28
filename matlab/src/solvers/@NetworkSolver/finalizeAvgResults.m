@@ -31,9 +31,5 @@ if ~isempty(lG)
     self.result.Prob.logNormConstAggr = real(lG);
 end
 
-options = self.getOptions;
-if lineTimeoutExceeded(options)
-    self.result.Avg.timedOut = true;
-    line_warning(mfilename,'Solver exceeded the wall-clock time budget (options.timeout=%gs); returning the interim solution.\n', options.timeout);
-end
+self.flagTimeout(self.getOptions);
 end

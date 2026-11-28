@@ -71,12 +71,13 @@ pi = (A \ b)';
 pi = max(pi, 0);
 pi = pi / sum(pi);
 
-% Initial probability alpha is the stationary distribution weighted by
-% the probability of starting in each phase after a completion
-% For a renewal process: alpha = pi * D1 / (pi * D1 * ones)
-% This gives the probability of starting in each phase
-completionRates = D1 * ones(n, 1);
-numerator = pi .* completionRates';
+% Initial probability alpha is the phase distribution just after a
+% completion (the embedded-chain vector map_pie):
+%   alpha = pi * D1 / (pi * D1 * ones)
+% Weighting pi by the completion RATES, pi .* (D1*e)', gives instead the
+% phase in which a completion happens, i.e. the EXIT phase, which for an
+% Erlang-2 is [0 1] and halves its mean.
+numerator = pi * D1;
 
 if sum(numerator) > 0
     alpha = numerator / sum(numerator);

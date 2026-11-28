@@ -76,8 +76,10 @@
  */
 
 #include <algorithm>
+#include <sstream>
 #include <cmath>
 #include <cstddef>
+#include <iostream>
 #include <limits>
 #include <memory>
 #include <string>
@@ -88,6 +90,7 @@
 #include "line/api/mam/mmap_lambda.h"
 #include "line/api/mam/qbd_r.h"
 #include "line/api/mc/ctmc_solve.h"
+#include "line/api/mc/dtmc_solve.h"
 #include "line/lang/distribution.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/num/number.h"
@@ -142,6 +145,12 @@ struct RcatModel {
     std::vector<std::vector<T>> svcrate;
     /** The same rate per phase at a busy level. */
     std::vector<std::vector<T>> svcdown;
+    /**
+     * Per process: whether a signal, a catastrophe, a batch removal or a void
+     * signal reaches it from outside the synchronizing actions, which takes its
+     * chain out of the closed-chain conditioning (closed_chain_condition).
+     */
+    std::vector<bool> extsig;
 };
 
 /**
@@ -830,7 +839,17 @@ RcatModel<T> build_rcat(const qn::NetworkStruct<T>& L, std::size_t max_states) {
             c.na = c.Da0.rows();
             c.mph = c.na * c.ns;
             if (std::isfinite(njobs[r])) {
-                c.nlev = static_cast<std::size_t>(njobs[r]) + 1;
+                // A closed component holds up to its CHAIN population: with
+                // class switching every job of the chain can sit in this one
+                // class, so njobs(r) alone would truncate the level space.
+                double popc = 0.0;
+                for (const std::vector<bool>& ch : L.chains)
+                    if (r < ch.size() && ch[r]) {
+                        for (std::size_t s = 0; s < K; ++s)
+                            if (ch[s]) popc += njobs[s];
+                        break;
+                    }
+                c.nlev = static_cast<std::size_t>(popc) + 1;
             } else {
                 c.nlev = max_states;  // open class: truncate
                 m.is_open_proc[p - 1] = true;
@@ -938,6 +957,10 @@ RcatModel<T> build_rcat(const qn::NetworkStruct<T>& L, std::size_t max_states) {
     m.L.reserve(m.num_processes);
     for (std::size_t p = 0; p < m.num_processes; ++p)
         m.L.push_back(build_local_rates(L, comp[p], sink_nodes));
+    m.extsig.assign(m.num_processes, false);
+    for (std::size_t p = 0; p < m.num_processes; ++p)
+        m.extsig[p] = comp[p].lam_neg > zero || comp[p].lam_cat > zero ||
+                      !comp[p].batch.empty() || comp[p].prob_void > zero;
 
     const std::size_t A = m.actions.size();
     m.Aa.reserve(A);
@@ -1187,13 +1210,329 @@ double block_norm(const std::vector<std::vector<T>>& a, const std::vector<std::v
     return e;
 }
 
+/**
+ * Port of `closed_chain_condition`: population-conditioned marginals of every
+ * closed chain.
+ *
+ * The INAP estimators read a reversed rate off an ISOLATED component, which
+ * neither knows the chain population nor sees the traffic equations, so the
+ * marginals did not sum to N_c and the throughputs did not balance around a
+ * cycle (ag_closed_network, N = 10: populations summing to 10.61, throughputs
+ * 1.4568 against 0.99485). For every closed chain whose components synchronize
+ * only with each other through positive actions, the answer is replaced by the
+ * RCAT product form restricted to the chain population. The convolution runs
+ * over STATIONS, not (station, class) components, because classes of one chain
+ * at one station share its server:
+ *   1. x_a = s v_ACT(a) p_a, with v the visit ratios of the routing among the
+ *      chain's components and s a throughput scale;
+ *   2. each station gets level masses M_i(n) for the chain population held
+ *      there: a product-form single server (PS or LCFS-PR, or FCFS or SIRO with
+ *      exponential service and equal rates) gives rho_i^n, an infinite server
+ *      rho_i^n / n!, with rho_i = sum_r s v_ir / mu_ir; any other single server
+ *      holding ONE chain class uses its isolated component at those rates;
+ *   3. prod_i M_i(n_i) is conditioned on sum_i n_i = N_c by convolution,
+ *      P_i(n) = M_i(n) G_{-i}(N_c - n) / G(N_c), and at an aggregated station
+ *      the split across classes is multinomial with p_r = rho_ir / rho_i;
+ *   4. s is moved until G(N_c - 1) / G(N_c) = 1 (a warning if it does not
+ *      converge within maxiter).
+ * EXACT when every station the chain visits serves no class outside the chain
+ * and is an infinite server, a PS or LCFS-PR single server (any service law),
+ * or an exponential single server where chain classes meet only under FCFS or
+ * SIRO with equal rates, and no signal or removal reaches the chain. Otherwise
+ * APPROXIMATE with a warning: a non-exponential component alone at a single
+ * server that is not PS or LCFS-PR, or a station shared with another chain, is
+ * still conditioned (population and flow balance hold); several chain classes
+ * at a single server that is not product form, or signals, keep the INAP
+ * answer. OVR receives (QLen, Util, Tput) per component of an aggregated
+ * station (NaN rows elsewhere), which rcat_metrics reads first.
+ */
+template <class T>
+void closed_chain_condition(const qn::NetworkStruct<T>& L, const RcatModel<T>& m,
+                            std::vector<T>& x, std::vector<std::vector<T>>& pi,
+                            double tol, int maxiter, std::vector<std::vector<double>>& ovr) {
+    const std::size_t A = m.actions.size(), np = m.num_processes, K = L.nclasses;
+    ovr.assign(np, std::vector<double>(3, std::numeric_limits<double>::quiet_NaN()));
+    if (A == 0 || np == 0) return;
+    const T zero = num_traits<T>::from_int(0);
+    const std::vector<double> njobs = L.njobs();
+    std::vector<std::size_t> pstat(np, 0), pclass(np, 0);
+    for (std::size_t ist = 0; ist < m.process_map.size(); ++ist)
+        for (std::size_t r = 0; r < m.process_map[ist].size(); ++r)
+            if (m.process_map[ist][r] != 0) {
+                pstat[m.process_map[ist][r] - 1] = ist;
+                pclass[m.process_map[ist][r] - 1] = r;
+            }
+    // Truncated convolution of the level masses of every component but SKIP.
+    auto convolve_all = [](const std::vector<std::vector<double>>& Mk, std::size_t skip,
+                           std::size_t Nc) {
+        std::vector<double> G(Nc + 1, 0.0);
+        G[0] = 1.0;
+        for (std::size_t i = 0; i < Mk.size(); ++i) {
+            if (i == skip) continue;
+            std::vector<double> H(Nc + 1, 0.0);
+            for (std::size_t a = 0; a <= Nc; ++a) {
+                if (G[a] == 0.0) continue;
+                for (std::size_t b = 0; a + b <= Nc; ++b) H[a + b] += G[a] * Mk[i][b];
+            }
+            G = H;
+        }
+        return G;
+    };
+    for (std::size_t c = 0; c < L.chains.size(); ++c) {
+        const std::vector<bool>& ch = L.chains[c];
+        double popc = 0.0;
+        for (std::size_t r = 0; r < K && r < ch.size(); ++r)
+            if (ch[r]) popc += njobs[r];
+        if (!std::isfinite(popc) || !(popc > 0.0)) continue;
+        const std::size_t Nc = static_cast<std::size_t>(std::llround(popc));
+        std::vector<long> pos(np, -1);
+        std::vector<std::size_t> kc;
+        for (std::size_t k = 0; k < np; ++k)
+            if (pclass[k] < ch.size() && ch[pclass[k]]) {
+                pos[k] = static_cast<long>(kc.size());
+                kc.push_back(k);
+            }
+        if (kc.empty()) continue;
+        const std::size_t nk = kc.size();
+        std::vector<bool> touch(A, false);
+        bool any = false, eligible = true;
+        Matrix<double> P(nk, nk, 0.0);
+        for (std::size_t a = 0; a < A; ++a) {
+            touch[a] = pos[m.act[a]] >= 0 || pos[m.psv[a]] >= 0;
+            if (!touch[a]) continue;
+            any = true;
+            if (m.actions[a].is_negative || pos[m.act[a]] < 0 || pos[m.psv[a]] < 0)
+                eligible = false;
+            else
+                P(static_cast<std::size_t>(pos[m.act[a]]), static_cast<std::size_t>(pos[m.psv[a]])) +=
+                    m.actions[a].prob;
+        }
+        if (!any) continue;  // self-looping chain: no synchronization
+        for (std::size_t i = 0; i < nk; ++i) {
+            const std::size_t k = kc[i];
+            const std::size_t idx = pstat[k] * K + pclass[k];
+            P(i, i) += num_traits<T>::to_double(L.rt(idx, idx));
+            if (m.extsig[k]) eligible = false;
+        }
+        for (std::size_t i = 0; i < nk && eligible; ++i) {
+            double rs = 0.0;
+            for (std::size_t j = 0; j < nk; ++j) rs += P(i, j);
+            if (std::abs(rs - 1.0) > 1e-10) eligible = false;
+        }
+        if (!eligible) {
+            if (Nc > 1) {
+                // left unconditioned, an infinite server of the chain would be
+                // answered as a single server; inf_supports_reason should have refused
+                for (std::size_t k : kc) {
+                    const auto& sta = L.stations[pstat[k]];
+                    if (sta.sched == lang::SchedStrategy::INF || std::isinf(sta.nservers))
+                        throw UnsupportedError(ErrorKind{"Structure"},
+                            "Closed chain " + std::to_string(c + 1) + " visits an infinite-server "
+                            "station and interacts with signals or loses jobs outside its "
+                            "components, so it cannot be conditioned on its population; its "
+                            "single-server components would answer for a different model. Use "
+                            "SolverMVA, SolverNC or SolverCTMC");
+                }
+            }
+            std::cerr << "[LINE] Warning: Closed chain " << (c + 1)
+                      << " interacts with signals or loses jobs outside its components; its "
+                         "RCAT marginals are not conditioned on the chain population, so "
+                         "population and flow balance are approximate.\n";
+            continue;
+        }
+        // Station groups of the chain's components, in station order, and the
+        // kind of each: "single", "shared", "inf" or "blocked".
+        std::vector<std::size_t> gstat;
+        std::vector<std::string> gkind;
+        std::vector<std::vector<std::size_t>> gmem;
+        std::string blocked, approx;
+        for (std::size_t ist = 0; ist < L.nstations; ++ist) {
+            std::vector<std::size_t> mem;
+            for (std::size_t i = 0; i < nk; ++i)
+                if (pstat[kc[i]] == ist) mem.push_back(i);
+            if (mem.empty()) continue;
+            const auto& sta = L.stations[ist];
+            for (std::size_t r = 0; r < K && approx.empty(); ++r) {
+                const std::size_t p = ist < m.process_map.size() && r < m.process_map[ist].size()
+                                          ? m.process_map[ist][r] : 0;
+                if (p != 0 && !(r < ch.size() && ch[r]))
+                    approx = "station " + sta.name + " also serves class " + L.classes[r].name +
+                             " outside the chain, and RCAT does not model a server shared across "
+                             "chains";
+            }
+            bool all_exp = true;
+            for (std::size_t i : mem)
+                if (m.mph[kc[i]] != 1) all_exp = false;
+            std::string kind;
+            if (sta.sched == lang::SchedStrategy::INF || std::isinf(sta.nservers)) {
+                kind = "inf";
+            } else if (sta.sched == lang::SchedStrategy::PS || sta.sched == lang::SchedStrategy::LCFSPR) {
+                kind = "shared";
+            } else if (mem.size() == 1) {
+                kind = "single";
+                if (!all_exp && approx.empty())
+                    approx = "class " + L.classes[pclass[kc[mem[0]]]].name + " at station " +
+                             sta.name + " is not exponential, so its population-conditioned "
+                             "marginal is not a product form";
+            } else {
+                const double mu0 = num_traits<T>::to_double(L.rates(ist, pclass[kc[mem[0]]]));
+                bool equal = true;
+                for (std::size_t i : mem)
+                    if (std::abs(num_traits<T>::to_double(L.rates(ist, pclass[kc[i]])) - mu0) >
+                        1e-12 * std::abs(mu0))
+                        equal = false;
+                if (all_exp && equal &&
+                    (sta.sched == lang::SchedStrategy::FCFS || sta.sched == lang::SchedStrategy::SIRO)) {
+                    kind = "shared";
+                } else {
+                    kind = "blocked";
+                    if (blocked.empty()) {
+                        std::string names;
+                        for (std::size_t i : mem)
+                            names += (names.empty() ? "" : ", ") + L.classes[pclass[kc[i]]].name;
+                        blocked = "classes " + names + " of the chain share the single server of "
+                                  "station " + sta.name + ", which is not a product-form station "
+                                  "(needs PS or LCFS-PR, or exponential service with equal rates "
+                                  "under FCFS or SIRO)";
+                    }
+                }
+            }
+            gstat.push_back(ist);
+            gkind.push_back(kind);
+            gmem.push_back(mem);
+        }
+        if (!blocked.empty()) {
+            if (Nc > 1 && std::find(gkind.begin(), gkind.end(), "inf") != gkind.end())
+                throw UnsupportedError(ErrorKind{"Structure"},
+                    "Closed chain " + std::to_string(c + 1) + " visits an infinite-server station "
+                    "but cannot be conditioned on its population: " + blocked +
+                    ". Use SolverMVA, SolverNC or SolverCTMC");
+            std::cerr << "[LINE] Warning: Closed chain " << (c + 1) << ": " << blocked
+                      << ". Its RCAT marginals are not conditioned on the chain population, so "
+                         "its results are approximate.\n";
+            continue;
+        }
+        if (!approx.empty())
+            std::cerr << "[LINE] Warning: Closed chain " << (c + 1) << ": " << approx
+                      << ". Population and flow balance are exact, the marginals are "
+                         "approximate.\n";
+        const std::size_t nst = gstat.size();
+        std::vector<double> v = mc::dtmc_solve(P);
+        double vmax = 0.0;
+        for (double vi : v) vmax = std::max(vmax, vi);
+        for (double& vi : v) vi /= vmax;
+        std::vector<double> demand(nk);
+        for (std::size_t i = 0; i < nk; ++i)
+            demand[i] = v[i] / num_traits<T>::to_double(L.rates(pstat[kc[i]], pclass[kc[i]]));
+        std::vector<double> nfact(Nc + 1, 1.0);
+        for (std::size_t n = 1; n <= Nc; ++n) nfact[n] = nfact[n - 1] * static_cast<double>(n);
+
+        // initial scale: the asymptotic throughput bound min_k mu_k / v_k
+        double s = std::numeric_limits<double>::infinity();
+        for (std::size_t i = 0; i < nk; ++i)
+            s = std::min(s, num_traits<T>::to_double(L.rates(pstat[kc[i]], pclass[kc[i]])) / v[i]);
+        std::vector<std::vector<double>> mass(nk, std::vector<double>(Nc + 1, 0.0));
+        std::vector<std::vector<double>> Ms(nst, std::vector<double>(Nc + 1, 0.0));
+        std::vector<std::vector<T>> pik(nk);
+        std::vector<double> G;
+        double gamma = std::numeric_limits<double>::quiet_NaN();
+        bool converged = false;
+        for (int it = 0; it < maxiter; ++it) {
+            for (std::size_t a = 0; a < A; ++a)
+                if (touch[a])
+                    x[a] = num_traits<T>::from_double(
+                        s * v[static_cast<std::size_t>(pos[m.act[a]])] * m.actions[a].prob);
+            for (std::size_t i = 0; i < nk; ++i) {
+                const std::size_t k = kc[i];
+                pik[i] = solve_component(assemble_generator(m, x, k), m.mph[k], m.nlev[k], m.level[k]);
+                std::fill(mass[i].begin(), mass[i].end(), 0.0);
+                for (std::size_t st = 0; st < m.N[k]; ++st)
+                    mass[i][m.level[k][st]] += num_traits<T>::to_double(pik[i][st]);
+            }
+            for (std::size_t g = 0; g < nst; ++g) {
+                if (gkind[g] == "single") {
+                    Ms[g] = mass[gmem[g][0]];
+                } else {
+                    double rho = 0.0;
+                    for (std::size_t i : gmem[g]) rho += demand[i];
+                    rho *= s;
+                    const bool inf = gkind[g] == "inf";
+                    for (std::size_t n = 0; n <= Nc; ++n)
+                        Ms[g][n] = std::pow(rho, static_cast<double>(n)) / (inf ? nfact[n] : 1.0);
+                }
+            }
+            G = convolve_all(Ms, nst, Nc);
+            gamma = G[Nc - 1] / G[Nc];
+            if (std::abs(gamma - 1.0) < tol) {
+                converged = true;
+                break;
+            }
+            s *= gamma;
+        }
+        if (!converged)
+            std::cerr << "[LINE] Warning: Closed chain " << (c + 1)
+                      << ": the throughput scale did not converge in " << maxiter
+                      << " iterations (|G(N-1)/G(N) - 1| = " << std::abs(gamma - 1.0)
+                      << " > tol = " << tol
+                      << "); its conditioned marginals do not balance flow exactly.\n";
+        for (std::size_t g = 0; g < nst; ++g) {
+            const std::vector<double> Gm = convolve_all(Ms, g, Nc);
+            if (gkind[g] == "single") {
+                const std::size_t i = gmem[g][0], k = kc[i];
+                std::vector<T> cond(m.N[k], zero);
+                for (std::size_t st = 0; st < m.N[k]; ++st)
+                    cond[st] = T(pik[i][st] *
+                                 num_traits<T>::from_double(Gm[Nc - m.level[k][st]] / G[Nc]));
+                pi[k] = cond;
+                continue;
+            }
+            std::vector<double> Pst(Nc + 1, 0.0);
+            double qst = 0.0, tot = 0.0;
+            for (std::size_t n = 0; n <= Nc; ++n) {
+                Pst[n] = Ms[g][n] * Gm[Nc - n] / G[Nc];
+                qst += static_cast<double>(n) * Pst[n];
+            }
+            const double busy = 1.0 - Pst[0];
+            for (std::size_t i : gmem[g]) tot += demand[i];
+            for (std::size_t i : gmem[g]) {
+                const std::size_t k = kc[i];
+                const double p = tot > 0.0 ? demand[i] / tot : 0.0;
+                // multinomial thinning of the station population to class k
+                std::vector<double> Pk(Nc + 1, 0.0);
+                for (std::size_t j = 0; j <= Nc; ++j)
+                    for (std::size_t n = j; n <= Nc; ++n) {
+                        double b = 1.0;
+                        for (std::size_t t = 1; t <= j; ++t)
+                            b = b * static_cast<double>(n - j + t) / static_cast<double>(t);
+                        Pk[j] += Pst[n] * b * std::pow(p, static_cast<double>(j)) *
+                                 std::pow(1.0 - p, static_cast<double>(n - j));
+                    }
+                std::vector<T> cond(m.N[k], zero);
+                for (std::size_t st = 0; st < m.N[k]; ++st) {
+                    const std::size_t lv = m.level[k][st];
+                    if (mass[i][lv] > 0.0)
+                        cond[st] = T(pik[i][st] * num_traits<T>::from_double(Pk[lv] / mass[i][lv]));
+                }
+                pi[k] = cond;
+                const double mu = num_traits<T>::to_double(L.rates(pstat[k], pclass[k]));
+                const double qk = p * qst;
+                const double uk = gkind[g] == "inf" ? qk : p * busy;
+                ovr[k][0] = qk;
+                ovr[k][1] = uk;
+                ovr[k][2] = mu * uk;
+            }
+        }
+    }
+}
+
 /** Port of `rcat_metrics`. */
 template <class T>
 mva::MvaSolution<T> rcat_metrics(const qn::NetworkStruct<T>& L, const RcatModel<T>& m,
                                  const std::vector<std::vector<T>>& pi,
                                  const std::vector<double>& rho_proc,
                                  const std::vector<bool>& is_geom,
-                                 const std::vector<QbdTail<T>>& geom_data) {
+                                 const std::vector<QbdTail<T>>& geom_data,
+                                 const std::vector<std::vector<double>>& ovr = {}) {
     const std::size_t M = L.nstations, K = L.nclasses;
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     mva::MvaSolution<T> s;
@@ -1208,6 +1547,13 @@ mva::MvaSolution<T> rcat_metrics(const qn::NetworkStruct<T>& L, const RcatModel<
         for (std::size_t r = 0; r < K; ++r) {
             const std::size_t p = m.process_map.empty() ? 0 : m.process_map[ist][r];
             if (p == 0 || p > pi.size() || pi[p - 1].empty()) continue;
+            // a component of an aggregated closed-chain station (closed_chain_condition)
+            if (p <= ovr.size() && !std::isnan(ovr[p - 1][0])) {
+                s.Q(ist, r) = num_traits<T>::from_double(ovr[p - 1][0]);
+                s.U(ist, r) = num_traits<T>::from_double(ovr[p - 1][1]);
+                s.Tp(ist, r) = num_traits<T>::from_double(ovr[p - 1][2]);
+                continue;
+            }
             const bool disabled = L.disabled[ist][r];
             const std::size_t mph = m.mph[p - 1];
             if (!is_geom.empty() && p <= is_geom.size() && is_geom[p - 1]) {
@@ -1326,6 +1672,8 @@ inline bool rcat_supports_process(lang::ProcessType t) {
         case lang::ProcessType::GAMMA:
         case lang::ProcessType::PARETO:
         case lang::ProcessType::WEIBULL:
+        case lang::ProcessType::LOGLOGISTIC:
+        case lang::ProcessType::MASSATORIGIN:
         case lang::ProcessType::LOGNORMAL:
         case lang::ProcessType::REPLAYER:
         case lang::ProcessType::IMMEDIATE:
@@ -1334,6 +1682,105 @@ inline bool rcat_supports_process(lang::ProcessType t) {
         default:
             return false;
     }
+}
+
+/**
+ * Why the RCAT decomposition cannot serve an infinite-server station of this
+ * model, or "" when it can (MATLAB ag_inf_supports).
+ *
+ * EVERY RCAT COMPONENT IS A SINGLE-SERVER QBD: build_rcat never reads the
+ * station's scheduling or server count, so a Delay is decomposed as an M/PH/1
+ * queue (and 'inapinf' returns its geometric marginal). A CLOSED chain is
+ * conditioned, the infinite server getting the level masses rho^n / n! (kind
+ * "inf" in the conditioning step), which needs no BLOCKED station in the chain
+ * (several chain classes at a single server that is not a product-form
+ * station) and no signal class in the model (a negative action reaching the
+ * chain makes the conditioning skip it; solver_ag throws if it would still
+ * skip such a chain). An OPEN class is refused: nothing conditions it, so the
+ * component serves at mu where the station serves at n*mu (an open Source ->
+ * Delay(1) at lambda = 0.5 reported 1.0 jobs at the Delay against the exact
+ * 0.5). A self-looping class is exempt, being reported from its population.
+ * The CHAIN population decides, because of class switching.
+ */
+template <class T>
+std::string inf_supports_reason(const qn::NetworkStruct<T>& L) {
+    using ag_detail::is_signal_class;
+    const std::size_t M = L.nstations, K = L.nclasses;
+    const std::vector<double> njobs = L.njobs();
+    bool any_signal = false;
+    for (std::size_t r = 0; r < K; ++r)
+        if (is_signal_class(L, r)) any_signal = true;
+    // a component exists for (ist, r): not a Source, not a signal, positive rate
+    auto has_proc = [&](std::size_t ist, std::size_t r) {
+        if (L.stations[ist].nodetype == qn::NodeType::Source || is_signal_class(L, r)) return false;
+        const double rate = num_traits<T>::to_double(L.rates(ist, r));
+        return std::isfinite(rate) && rate > 0.0;
+    };
+    // the first reason chain c cannot be conditioned at all, as the
+    // conditioning step classifies its stations
+    auto blocked_reason = [&](std::size_t c) -> std::string {
+        const std::vector<bool>& ch = L.chains[c];
+        for (std::size_t ist = 0; ist < M; ++ist) {
+            std::vector<std::size_t> cls;
+            for (std::size_t r = 0; r < K; ++r)
+                if (r < ch.size() && ch[r] && has_proc(ist, r)) cls.push_back(r);
+            const auto& sta = L.stations[ist];
+            if (cls.size() < 2 || sta.sched == lang::SchedStrategy::INF || std::isinf(sta.nservers) ||
+                sta.sched == lang::SchedStrategy::PS || sta.sched == lang::SchedStrategy::LCFSPR)
+                continue;
+            bool all_exp = true, equal = true;
+            const double mu0 = num_traits<T>::to_double(L.rates(ist, cls[0]));
+            for (std::size_t r : cls) {
+                if (L.phases_of(ist, r) != 1) all_exp = false;
+                if (std::abs(num_traits<T>::to_double(L.rates(ist, r)) - mu0) > 1e-12 * std::abs(mu0))
+                    equal = false;
+            }
+            if (all_exp && equal &&
+                (sta.sched == lang::SchedStrategy::FCFS || sta.sched == lang::SchedStrategy::SIRO))
+                continue;
+            std::string names;
+            for (std::size_t r : cls) names += (names.empty() ? "" : ", ") + L.classes[r].name;
+            return "classes " + names + " of the chain share the single server of station " +
+                   sta.name + ", which is not a product-form station (needs PS or LCFS-PR, or "
+                   "exponential service with equal rates under FCFS or SIRO)";
+        }
+        return std::string();
+    };
+    for (std::size_t ist = 0; ist < M; ++ist) {
+        if (L.stations[ist].sched != lang::SchedStrategy::INF) continue;
+        for (std::size_t r = 0; r < K; ++r) {
+            const double rate = num_traits<T>::to_double(L.rates(ist, r));
+            if (L.classes[r].self_looping || std::isnan(rate) || !(rate > 0.0)) continue;
+            std::size_t c = 0;
+            while (c < L.chains.size() && !(r < L.chains[c].size() && L.chains[c][r])) ++c;
+            if (c == L.chains.size()) continue;
+            double popc = 0.0;
+            for (std::size_t s = 0; s < K && s < L.chains[c].size(); ++s)
+                if (L.chains[c][s]) popc += njobs[s];
+            const std::string where = "the infinite-server station '" + L.stations[ist].name + "'";
+            if (std::isinf(popc))
+                return "SolverAG decomposes every station into a single-server component "
+                       "(build_rcat never reads sn.nservers), and only a closed chain is "
+                       "conditioned back onto the infinite server, so " + where +
+                       " cannot serve the open class '" + L.classes[r].name +
+                       "'. Use SolverMVA, SolverNC or SolverCTMC";
+            if (popc <= 1.0) continue;
+            std::ostringstream pop;
+            pop << popc;
+            const std::string head = "SolverAG serves " + where + " for the closed class '" +
+                                     L.classes[r].name + "' (chain population " + pop.str() +
+                                     ") only by conditioning its chain on the population, ";
+            if (any_signal)
+                return head + "and a signal class in the model can make that step skip the "
+                              "chain, leaving a single-server component in its place. Use "
+                              "SolverMVA, SolverNC or SolverCTMC";
+            const std::string why = blocked_reason(c);
+            if (!why.empty())
+                return head + "which it cannot do here: " + why +
+                       ". Use SolverMVA, SolverNC or SolverCTMC";
+        }
+    }
+    return std::string();
 }
 
 /** What the RCAT analyzer returns beyond the metrics. */
@@ -1594,8 +2041,12 @@ AgResult<T> solver_ag(const qn::NetworkStruct<T>& L, const AgOptions& opt,
         out.rcat_residual = res;
     }
 
-    out.sol = rcat_metrics(L, m, pi, rho_proc, is_geom, geom_data);
-    out.sol.method = opt.method;
+    std::vector<std::vector<double>> ovr;
+    closed_chain_condition(L, m, x, pi, tol, opt.iter_max, ovr);
+    out.sol = rcat_metrics(L, m, pi, rho_proc, is_geom, geom_data, ovr);
+    // Report what ran: 'exact' falls back to inap and must not label the
+    // approximation as exact.
+    out.sol.method = (opt.method == "exact") ? method : opt.method;
     out.sol.iter = static_cast<int>(iter);
     return out;
     }  // if constexpr has_transcendental

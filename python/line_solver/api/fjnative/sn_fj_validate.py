@@ -13,7 +13,7 @@ def _nt_val(nt):
     return int(nt.value) if hasattr(nt, 'value') else int(nt)
 
 
-def sn_fj_validate(sn):
+def sn_fj_validate(sn, tag_pool=None):
     """
     Validate that a fork-join model is within the supported feature set of
     the native CTMC/SSA fork-join implementation (v1): closed classes only,
@@ -87,7 +87,10 @@ def sn_fj_validate(sn):
         for r in np.where(Vnodes[f, :] > 0)[0]:
             c = _find_chain(chains, r)
             classes_in_chain = np.where(chains[c, :])[0] if c is not None else np.array([r])
-            if not np.isfinite(njobs[r]) or np.any(~np.isfinite(njobs[classes_in_chain])):
+            # An OPEN chain has no population to size the tag pool by; the CTMC
+            # sizes it by its cutoff (tag_pool) and truncates the fork-join
+            # section there, as it truncates every open station.
+            if tag_pool is None and (not np.isfinite(njobs[r]) or np.any(~np.isfinite(njobs[classes_in_chain]))):
                 raise LineUnsupportedError('Open classes routed through a Fork are not supported by the native CTMC/SSA fork-join implementation.', error_id='LINE:unsupported:OpenClass')
 
     for j in joinIndexes:
@@ -171,7 +174,7 @@ def _find_chain(chains, r):
     return int(idx[0]) if idx.size > 0 else None
 
 
-def sn_fj_supports(sn):
+def sn_fj_supports(sn, tag_pool=None):
     """Can the exact fork-join construction be asked for this model?
 
     The fork-join model class :func:`sn_fj_validate` admits, asked as a
@@ -208,7 +211,7 @@ def sn_fj_supports(sn):
             or np.any(nodetype == _nt_val(NodeType.JOIN))):
         return True, ''
     try:
-        sn_fj_validate(sn)
+        sn_fj_validate(sn, tag_pool)
     except RuntimeError as err:      # the validator's own refusal, turned into an answer
         return False, str(err)
     return True, ''

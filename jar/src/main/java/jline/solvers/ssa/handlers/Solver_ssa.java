@@ -366,6 +366,9 @@ public final class Solver_ssa {
         Map<Integer, Double> enabled_rates = new LinkedHashMap<Integer, Double>();
         Map<Integer, Integer> enabled_sync = new LinkedHashMap<Integer, Integer>();
         Map<Integer, int[]> enabled_fcr = new LinkedHashMap<Integer, int[]>();
+        // per-transition successor overriding next_state[action]: an action with several
+        // outcomes of different rates (the true-BAS held-job variants) keys them here
+        Map<Integer, Map<Integer, Matrix>> enabled_next = new HashMap<Integer, Map<Integer, Matrix>>();
         // derived tags of each enabled transition, as [statefulIndex, class, kind] rows
         Map<Integer, int[][]> enabled_tags = new LinkedHashMap<Integer, int[][]>();
         // FCR WAITQ: per-region FIFO of parked (class, destination) tokens plus
@@ -376,7 +379,14 @@ public final class Solver_ssa {
             fcrBuf.add(new java.util.ArrayList<Integer>());
         }
         Map<Integer, Matrix> cur_state_1 = new HashMap<Integer, Matrix>();
+        // Wall-clock budget: amortised checkpoint every 256 firings; on a stop the
+        // samples drawn so far are the interim estimate (nSamples is cut below).
+        boolean budgetStop = false;
         while (samples_collected < options.samples && cur_time <= options.timespan[1]) {
+            if (samples_collected > 1 && jline.util.LineTimeout.exceeded(256)) {
+                budgetStop = true;
+                break;
+            }
             if (samples_collected == 1) {
                 if ("parallel".equals(options.method)) {
                     // pass
@@ -390,6 +400,7 @@ public final class Solver_ssa {
             enabled_sync.clear();
             enabled_fcr.clear();
             enabled_tags.clear();
+            enabled_next.clear();
 
             Solver_ssa_findenabled.solver_ssa_findenabled(sn,
                     eventCache,
@@ -422,6 +433,7 @@ public final class Solver_ssa {
                     enabled_rates,
                     enabled_sync,
                     enabled_fcr,
+                    enabled_next,
                     solverSSA,
                     aectx);
 
@@ -592,7 +604,13 @@ public final class Solver_ssa {
                     solverSSA.getStreamingCollector(),
                     cur_time);
 
-            cur_state = next_state.get(enabled_sync.get(firing_ctr));
+            // the derived tags of the transition that fired, keyed like tranSync; global and
+            // fork-join synchronizations carry none
+            int[][] firedTags = enabled_tags.get(firing_ctr);
+            tranTags.put(samples_collected - 1, firedTags == null ? new int[0][] : firedTags);
+
+            cur_state = enabled_next.containsKey(firing_ctr) ? enabled_next.get(firing_ctr)
+                    : next_state.get(enabled_sync.get(firing_ctr));
 
             // see _kb/06-solver-catalog.md for rationale
             if (fcrData != null) {
@@ -626,6 +644,11 @@ public final class Solver_ssa {
 
             samples_collected++;
             print_progress(options, samples_collected);
+        }
+
+        if (budgetStop) {
+            // only the columns actually drawn enter the estimates
+            nSamples = Math.min(nSamples, samples_collected - 1);
         }
 
         // Copy final state
@@ -815,6 +838,13 @@ public final class Solver_ssa {
 
         SSAValues ssaValues = new SSAValues(pi, SSq, arvRates, depRates, dlyRates, tranSysState, tranSync, sn);
         ssaValues.setTagRates(startRates, preemptRates);
+        // per-step tags of the kept samples, re-keyed from 0 like tranSync
+        Map<Integer, int[][]> keptTags = new HashMap<Integer, int[][]>();
+        for (int i = firstCol; i < nSamples; i++) {
+            int[][] tg = tranTags.get(i);
+            keptTags.put(i - firstCol, tg == null ? new int[0][] : tg);
+        }
+        ssaValues.tranTags = keptTags;
         return ssaValues;
     }
 

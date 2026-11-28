@@ -42,21 +42,25 @@
  * bufferless one. `FluidOptions::aoi_preemption` overrides both, as
  * `options.config.aoi_preemption` does in the reference.
  *
- * A CAVEAT THE REFERENCE CARRIES AND THIS PORT KEEPS. `aoi_dist2ph` builds the
- * PH pair from the (D0, D1) MAP with alpha proportional to theta .* (D1 e),
- * which is the phase distribution AT A COMPLETION rather than at a start. For a
- * multi-phase Erlang the two differ, so the mean service time the AoI branch
- * uses is not the distribution's mean (Erlang(2) with mean 1 is read as mean
- * 0.5). The standard metrics reported alongside AoI inherit that reading. This
- * is reproduced exactly, because MATLAB is the reference and the AoI numbers
- * would otherwise not match; it is called out here so it is never mistaken for
- * a defect of this port.
+ * THE PH PAIR. `aoi_dist2ph` builds the PH from the (D0, D1) MAP with entry
+ * vector map_pie = theta D1 / (theta D1 e), the phase a renewal RESTARTS in.
+ * Until 2026-11-14 it used theta .* (D1 e), the phase a completion OCCURRED in,
+ * which read Erlang(2) of mean 1 as Exp(2) of mean 0.5; fixed in all four
+ * codebases.
  *
- * THE STANDARD METRICS ARE AN M/M/1 APPROXIMATION, as the reference states in
- * so many words: QN = rho/(1 - rho) and RN = 1/(mu - lambda) with mu the
- * reciprocal of the mean service time above. They are NOT the metrics of the
- * finite-capacity system being analyzed, which by construction holds at most
- * one or two jobs; the AoI numbers are the output that means something here.
+ * THE STANDARD METRICS ARE THOSE OF THE FINITE-CAPACITY SYSTEM ANALYZED, from
+ * the stationary vector of its explicit CTMC (`aoi_queue_metrics`): the
+ * bufferless PH/PH/1/1 with preemption p, or the single-buffer M/PH/1/2 with
+ * replacement r. Until 2026-11-14 they were the infinite-buffer M/M/1
+ * rho/(1 - rho), which gave QN = 1 at a capacity-1 station with UN = 0.5.
+ * TN is the DELIVERED throughput (completions) and RN = QN / TN, the
+ * convention `fluid_analyzer_correct` (`solver_fluid_analyzer.m`) imposes on
+ * every fluid branch after the method switch. Under FCFS every accepted update
+ * is delivered, so this is the sojourn time of an accepted update; under
+ * preemption or replacement it is the queue time per DELIVERED update, which
+ * exceeds the sojourn QN / accept of an accepted one (2026-11-14: a branch
+ * value of QN / accept was overwritten by the analyzer anyway). The source row
+ * of TN is the offered arrival rate.
  */
 
 #include <algorithm>
@@ -687,6 +691,98 @@ inline double aoi_cdf(const AoiMe& me, double t) {
     return std::max(0.0, std::min(1.0, f));
 }
 
+/** Stationary metrics of the finite-capacity AoI queue (at most 1 or 2 updates). */
+struct AoiQueueMetrics {
+    double U = 0.0;       ///< P(server busy)
+    double Q = 0.0;       ///< mean number of updates at the queue
+    double X = 0.0;       ///< delivered throughput (service completions)
+};
+
+/**
+ * Exact metrics from the explicit CTMC of the system the age laws describe.
+ *
+ * Capacity 1 (bufferless PH/PH/1/1, preemption p): states are the idle arrival
+ * phases and the busy (arrival, service) pairs, arrival-major. An arrival
+ * during service restarts it in sigma with probability p and is dropped
+ * otherwise, which is the Q11/Q33 pair of `solveBufferless.m`.
+ * Capacity 2 (single-buffer M/PH/1/2, replacement r): states are empty, one
+ * update in service, and one in service plus one waiting. A replacement swaps
+ * the waiting update for the fresh one and leaves the queue length unchanged.
+ */
+inline AoiQueueMetrics aoi_queue_metrics(const AoiParams& par, double capacity) {
+    const std::size_t l = par.Ssvc.rows();
+    std::vector<double> nu(l, 0.0);
+    for (std::size_t s = 0; s < l; ++s)
+        for (std::size_t t = 0; t < l; ++t) nu[s] -= par.Ssvc(s, t);
+    AoiQueueMetrics m;
+    if (capacity == 1.0) {
+        const std::size_t ka = par.Tarr.rows();
+        std::vector<double> kappa(ka, 0.0);
+        for (std::size_t i = 0; i < ka; ++i)
+            for (std::size_t j = 0; j < ka; ++j) kappa[i] -= par.Tarr(i, j);
+        const std::size_t n = ka + ka * l;
+        Matrix<double> Q(n, n, 0.0);
+        const auto busy = [&](std::size_t i, std::size_t s) { return ka + i * l + s; };
+        for (std::size_t i = 0; i < ka; ++i) {
+            for (std::size_t j = 0; j < ka; ++j) {
+                Q(i, j) += par.Tarr(i, j);
+                for (std::size_t s = 0; s < l; ++s) Q(i, busy(j, s)) += kappa[i] * par.tau[j] * par.sigma[s];
+            }
+            for (std::size_t s = 0; s < l; ++s) {
+                const std::size_t r = busy(i, s);
+                Q(r, i) += nu[s];
+                for (std::size_t t = 0; t < l; ++t) Q(r, busy(i, t)) += par.Ssvc(s, t);
+                for (std::size_t j = 0; j < ka; ++j) {
+                    Q(r, busy(j, s)) += par.Tarr(i, j) + (1.0 - par.p) * kappa[i] * par.tau[j];
+                    for (std::size_t t = 0; t < l; ++t)
+                        Q(r, busy(j, t)) += par.p * kappa[i] * par.tau[j] * par.sigma[t];
+                }
+            }
+        }
+        for (std::size_t r = 0; r < n; ++r) Q(r, 0) = 1.0;
+        std::vector<double> e0(n, 0.0);
+        e0[0] = 1.0;
+        const std::vector<double> pi = aoi_detail::rdivide(e0, Q);
+        for (std::size_t i = 0; i < ka; ++i) {
+            for (std::size_t s = 0; s < l; ++s) {
+                const double pb = pi[busy(i, s)];
+                m.U += pb;
+                m.X += pb * nu[s];
+            }
+        }
+        m.Q = m.U;
+    } else {
+        const double lam = par.lambda;
+        const std::size_t n = 1 + 2 * l;
+        Matrix<double> Q(n, n, 0.0);
+        for (std::size_t s = 0; s < l; ++s) {
+            Q(0, 1 + s) += lam * par.sigma[s];
+            Q(1 + s, 0) += nu[s];
+            Q(1 + s, 1 + l + s) += lam;
+            Q(1 + s, 1 + s) -= lam;
+            for (std::size_t t = 0; t < l; ++t) {
+                Q(1 + s, 1 + t) += par.Ssvc(s, t);
+                Q(1 + l + s, 1 + l + t) += par.Ssvc(s, t);
+                Q(1 + l + s, 1 + t) += nu[s] * par.sigma[t];
+            }
+        }
+        Q(0, 0) = -lam;
+        for (std::size_t r = 0; r < n; ++r) Q(r, 0) = 1.0;
+        std::vector<double> e0(n, 0.0);
+        e0[0] = 1.0;
+        const std::vector<double> pi = aoi_detail::rdivide(e0, Q);
+        double p1 = 0.0, p2 = 0.0;
+        for (std::size_t s = 0; s < l; ++s) {
+            p1 += pi[1 + s];
+            p2 += pi[1 + l + s];
+            m.X += (pi[1 + s] + pi[1 + l + s]) * nu[s];
+        }
+        m.U = p1 + p2;
+        m.Q = p1 + 2.0 * p2;
+    }
+    return m;
+}
+
 /** What the AoI branch of `mfq` returns: the age laws and the metrics beside them. */
 struct FluidAoiResult {
     AoiSolution age;
@@ -720,21 +816,14 @@ FluidAoiResult fluid_aoi(const qn::NetworkStruct<T>& sn, const AoiTopology& top,
     const std::vector<double> y = aoi_detail::rdivide(par.sigma, par.Ssvc);
     double mean_svc = 0.0;
     for (std::size_t i = 0; i < l; ++i) mean_svc -= y[i];
-    const double lambda = par.lambda;
-    const double mu = 1.0 / mean_svc;
-    out.lambda = lambda;
-    out.mu = mu;
-    const double rho = lambda / mu;
+    out.lambda = par.lambda;
+    out.mu = 1.0 / mean_svc;
+    const AoiQueueMetrics qm = aoi_queue_metrics(par, top.capacity);
     const std::size_t c = top.cls;
-    out.UN[c] = std::min(1.0, rho);
-    out.TN[c] = (rho < 1.0) ? lambda : mu;
-    if (rho < 1.0) {
-        out.QN[c] = rho / (1.0 - rho);
-        out.RN[c] = 1.0 / (mu - lambda);
-    } else {
-        out.QN[c] = std::numeric_limits<double>::infinity();
-        out.RN[c] = std::numeric_limits<double>::infinity();
-    }
+    out.QN[c] = qm.Q;
+    out.UN[c] = qm.U;
+    out.TN[c] = qm.X;
+    out.RN[c] = qm.Q / qm.X;
     return out;
 }
 

@@ -32,6 +32,10 @@ function [W,rhohat]=qsys_gigk_approx_cosmetatos(lambda,mu,ca,cs,k)
 ca2 = ca^2;
 cs2 = cs^2;
 rho = lambda / (k * mu);
+if rho >= 1 % saturated: no steady state, the mean response time is unbounded
+    W = Inf; rhohat = 1;
+    return
+end
 
 % Exact M/M/k baseline waiting time (Erlang-C based)
 W_mmk = qsys_mmk(lambda, mu, k);

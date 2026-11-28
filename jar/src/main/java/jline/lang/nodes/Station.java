@@ -74,6 +74,12 @@ public abstract class Station extends ServiceNode implements Serializable {
     protected Map<JobClass, Distribution> orbitImpatienceDistributions;
     protected Map<JobClass, Double> batchRejectProb;
 
+    // Non-persistent retrial customers and orbital search (absent entry = default:
+    // join 1, persist 1, search 0)
+    protected Map<JobClass, Double> orbitJoinProb;
+    protected Map<JobClass, Double> orbitPersistProb;
+    protected Map<JobClass, Double> orbitSearchProb;
+
     /**
      * Creates a new station with the specified name.
      * Initializes default capacity, scheduling, and service configurations.
@@ -106,6 +112,9 @@ public abstract class Station extends ServiceNode implements Serializable {
         this.orbitMaxJobs = new HashMap<JobClass, Integer>();
         this.orbitImpatienceDistributions = new HashMap<JobClass, Distribution>();
         this.batchRejectProb = new HashMap<JobClass, Double>();
+        this.orbitJoinProb = new HashMap<JobClass, Double>();
+        this.orbitPersistProb = new HashMap<JobClass, Double>();
+        this.orbitSearchProb = new HashMap<JobClass, Double>();
     }
 
     @Override
@@ -461,7 +470,9 @@ public abstract class Station extends ServiceNode implements Serializable {
                         || (queue.getServiceProcess(jobclass) instanceof Lognormal)
                         || (queue.getServiceProcess(jobclass) instanceof Weibull)
                         || (queue.getServiceProcess(jobclass) instanceof Gamma)
-                        || (queue.getServiceProcess(jobclass) instanceof Pareto)) {
+                        || (queue.getServiceProcess(jobclass) instanceof Pareto)
+                        || (queue.getServiceProcess(jobclass) instanceof jline.lang.processes.LogLogistic)
+                        || (queue.getServiceProcess(jobclass) instanceof jline.lang.processes.MassAtOrigin)) {
                     ContinuousDistribution distr = (ContinuousDistribution) this.server.getServiceDistribution(jobclass);
                     map.put(jobclass, distr.getProcess());
                     mu.put(jobclass, Matrix.singleton(distr.getRate()));
@@ -498,6 +509,13 @@ public abstract class Station extends ServiceNode implements Serializable {
                 } else if (queue.getServiceProcess(jobclass) instanceof NHPP) {
                     // see _kb/04-networkstruct.md (Node/process construction notes) for rationale
                     NHPP distr = (NHPP) this.server.getServiceDistribution(jobclass);
+                    map.put(jobclass, distr.getProcess());
+                    mu.put(jobclass, Matrix.singleton(distr.getTimeAverageRate()));
+                    phi.put(jobclass, Matrix.singleton(1.0));
+                } else if (queue.getServiceProcess(jobclass) instanceof NNPP) {
+                    // Stored like an NHPP so that sn.proc carries the cell; every solver,
+                    // LDES included, refuses an NNPP as a service process.
+                    NNPP distr = (NNPP) this.server.getServiceDistribution(jobclass);
                     map.put(jobclass, distr.getProcess());
                     mu.put(jobclass, Matrix.singleton(distr.getTimeAverageRate()));
                     phi.put(jobclass, Matrix.singleton(1.0));
@@ -584,7 +602,9 @@ public abstract class Station extends ServiceNode implements Serializable {
                     mu.put(jobclass, Matrix.singleton(distr.getRate()));
                     phi.put(jobclass, Matrix.singleton(1.0));
                 } else if ((svc instanceof Uniform) || (svc instanceof Lognormal)
-                        || (svc instanceof Weibull) || (svc instanceof Gamma) || (svc instanceof Pareto)) {
+                        || (svc instanceof Weibull) || (svc instanceof Gamma) || (svc instanceof Pareto)
+                        || (svc instanceof jline.lang.processes.LogLogistic)
+                        || (svc instanceof jline.lang.processes.MassAtOrigin)) {
                     ContinuousDistribution distr = (ContinuousDistribution) this.server.getServiceDistribution(jobclass);
                     map.put(jobclass, distr.getProcess());
                     mu.put(jobclass, Matrix.singleton(distr.getRate()));
@@ -690,7 +710,9 @@ public abstract class Station extends ServiceNode implements Serializable {
                 map.put(jobclass, distr.getRepresentation());
                 mu.put(jobclass, Matrix.singleton(distr.getRate()));
                 phi.put(jobclass, Matrix.singleton(1.0));
-            } else if ((source.getArrivalDistribution(jobclass) instanceof Uniform) || (source.getArrivalDistribution(jobclass) instanceof Pareto) || (source.getArrivalDistribution(jobclass) instanceof Lognormal) || (source.getArrivalDistribution(jobclass) instanceof Gamma) || (source.getArrivalDistribution(jobclass) instanceof Weibull)) {
+            } else if ((source.getArrivalDistribution(jobclass) instanceof Uniform) || (source.getArrivalDistribution(jobclass) instanceof Pareto) || (source.getArrivalDistribution(jobclass) instanceof Lognormal) || (source.getArrivalDistribution(jobclass) instanceof Gamma) || (source.getArrivalDistribution(jobclass) instanceof Weibull)
+                    || (source.getArrivalDistribution(jobclass) instanceof jline.lang.processes.LogLogistic)
+                    || (source.getArrivalDistribution(jobclass) instanceof jline.lang.processes.MassAtOrigin)) {
                 ContinuousDistribution distr = (ContinuousDistribution) source.getArrivalDistribution(jobclass);
                 map.put(jobclass, distr.getProcess());
                 mu.put(jobclass, Matrix.singleton(distr.getRate()));
@@ -723,6 +745,11 @@ public abstract class Station extends ServiceNode implements Serializable {
                 phi.put(jobclass, aph.getPhi());
             } else if (source.getArrivalDistribution(jobclass) instanceof NHPP) {
                 NHPP distr = (NHPP) source.getArrivalDistribution(jobclass);
+                map.put(jobclass, distr.getProcess());
+                mu.put(jobclass, Matrix.singleton(distr.getTimeAverageRate()));
+                phi.put(jobclass, Matrix.singleton(1.0));
+            } else if (source.getArrivalDistribution(jobclass) instanceof NNPP) {
+                NNPP distr = (NNPP) source.getArrivalDistribution(jobclass);
                 map.put(jobclass, distr.getProcess());
                 mu.put(jobclass, Matrix.singleton(distr.getTimeAverageRate()));
                 phi.put(jobclass, Matrix.singleton(1.0));
@@ -1022,6 +1049,12 @@ public abstract class Station extends ServiceNode implements Serializable {
             distribution instanceof DMAP || distribution instanceof MMPP2) {
             throw new IllegalArgumentException(
                 "Modulated processes (BMAP, MAP, MMPP2) are not supported for patience distributions.");
+        }
+        if (distribution instanceof jline.lang.processes.Defective) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Reneging"),
+                "Defective patience is not supported: the law never fires with probability pInf, and no solver "
+                + "models an infinite patience. Give the patient fraction its own class without patience, or set the "
+                + "inner law as the patience.");
         }
 
         // Check if job class is valid for this network
@@ -1559,6 +1592,93 @@ public abstract class Station extends ServiceNode implements Serializable {
             return 0.0;
         }
         return p;
+    }
+
+    /**
+     * Non-persistent retrial customers (Phung-Duc 2019 survey, Sec. 2; Falin and
+     * Templeton 1997, Sec. 1.7). A fresh arrival that finds every server busy joins
+     * the orbit with probability joinProb and is lost otherwise. A job in the orbit
+     * whose retrial finds every server busy returns to the orbit with probability
+     * persistProb and abandons otherwise. Both default to 1 (persistent orbit).
+     *
+     * @param jobClass    the job class
+     * @param joinProb    probability in [0,1] that a blocked fresh arrival joins the orbit
+     * @param persistProb probability in [0,1] that a blocked retrial returns to the orbit
+     * @throws IllegalArgumentException if a probability is outside [0,1]
+     * @throws jline.io.LineUnsupportedException (LINE:unsupported:Retrial) for a closed class with p or q below 1
+     */
+    public void setOrbitPersistence(JobClass jobClass, double joinProb, double persistProb) {
+        if (jobClass == null) {
+            throw new IllegalArgumentException("jobClass cannot be null");
+        }
+        if (!Double.isFinite(joinProb) || joinProb < 0 || joinProb > 1) {
+            throw new IllegalArgumentException("Orbit join probability must be in [0, 1].");
+        }
+        if (!Double.isFinite(persistProb) || persistProb < 0 || persistProb > 1) {
+            throw new IllegalArgumentException("Orbit persistence probability must be in [0, 1].");
+        }
+        if ((joinProb < 1 || persistProb < 1) && jobClass instanceof jline.lang.ClosedClass) {
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Retrial"),
+                    "Non-persistent retrial customers leave the network, which a closed class cannot do; use an open class.");
+        }
+        this.orbitJoinProb.put(jobClass, joinProb);
+        this.orbitPersistProb.put(jobClass, persistProb);
+        invalidateStruct();
+    }
+
+    /**
+     * Non-persistent retrial customers with only the join probability set; the
+     * persistence probability is 1.
+     */
+    public void setOrbitPersistence(JobClass jobClass, double joinProb) {
+        setOrbitPersistence(jobClass, joinProb, 1.0);
+    }
+
+    /** @return the probability that a blocked fresh arrival joins the orbit (1 if unset) */
+    public double getOrbitJoinProbability(JobClass jobClass) {
+        Double p = this.orbitJoinProb.get(jobClass);
+        return p == null ? 1.0 : p;
+    }
+
+    /** @return the probability that a blocked retrial returns to the orbit (1 if unset) */
+    public double getOrbitPersistProbability(JobClass jobClass) {
+        Double p = this.orbitPersistProb.get(jobClass);
+        return p == null ? 1.0 : p;
+    }
+
+    /**
+     * Orbital search (Artalejo, Joshua and Krishnamoorthy 2002; Phung-Duc 2019
+     * survey, Sec. 2). On each service completion at this retrial queue, with
+     * probability prob the freed server immediately takes a job of this class from
+     * the orbit (if any is there) instead of staying idle. Default 0. The
+     * probabilities over the classes must sum to at most 1.
+     *
+     * @throws IllegalArgumentException if prob is outside [0,1] or the class sum exceeds 1
+     */
+    public void setOrbitalSearch(JobClass jobClass, double prob) {
+        if (jobClass == null) {
+            throw new IllegalArgumentException("jobClass cannot be null");
+        }
+        if (!Double.isFinite(prob) || prob < 0 || prob > 1) {
+            throw new IllegalArgumentException("Orbital search probability must be in [0, 1].");
+        }
+        double total = prob;
+        for (Map.Entry<JobClass, Double> e : this.orbitSearchProb.entrySet()) {
+            if (e.getKey() != jobClass) {
+                total += e.getValue();
+            }
+        }
+        if (total > 1 + 1e-12) {
+            throw new IllegalArgumentException("Orbital search probabilities over the classes must sum to at most 1.");
+        }
+        this.orbitSearchProb.put(jobClass, prob);
+        invalidateStruct();
+    }
+
+    /** @return the orbital search probability of the class (0 if unset) */
+    public double getOrbitalSearch(JobClass jobClass) {
+        Double p = this.orbitSearchProb.get(jobClass);
+        return p == null ? 0.0 : p;
     }
 
 

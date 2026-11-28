@@ -126,7 +126,10 @@ public final class Solver_mam_mmck_exact {
             if (lam[r] <= 0) continue;
             double share = lam[r] / lambdaTot;
             double tputR = ex.throughput * share;
-            TN.set(sourceIst, r, tputR);
+            // The Source emits at the OFFERED rate; only the queue's
+            // departures are thinned by the loss probability, as in
+            // MATLAB solver_mam_basic.
+            TN.set(sourceIst, r, lam[r]);
             TN.set(queueIst, r, tputR);
             XN.set(0, r, tputR);
             QN.set(queueIst, r, ex.meanQueueLength * share);

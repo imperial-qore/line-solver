@@ -1,0 +1,8 @@
+network BaseModel
+node ThinkTime delay
+node "Fast/Slow Server" queue FCFS
+class Jobs closed 5 ThinkTime
+service ThinkTime Jobs exp 1
+service "Fast/Slow Server" Jobs exp 2
+route Jobs Jobs ThinkTime "Fast/Slow Server" 1
+route Jobs Jobs "Fast/Slow Server" ThinkTime 1

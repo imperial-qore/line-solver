@@ -17,7 +17,11 @@
  *
  * MIXED ARITHMETIC. At k = 2 the MATLAB file uses the closed form
  *
- *   X_K^max = (1/mu) sum_{n=1..K} C(K,n) (-1)^{n-1} sum_{m=1..n} C(n,m) m! / (2 n^{m+1})
+ *   X_K^max = (1/mu) sum_{n=1..K} C(K,n) (-1)^{n-1} sum_{m=0..n} C(n,m) m! / n^{m+1}
+ *
+ * the inner sum being int_0^inf S(t)^n dt for S(t) = e^{-mu t}(1 + mu t). Until
+ * 2026-11-14 every codebase started the inner sum at m = 1 and divided by an
+ * extra 2, giving 1/(2 mu) at K = 1 instead of the Erlang-2 mean 2/mu.
  *
  * which is rational and therefore exact in any field, cancellation included:
  * the alternating outer sum is exactly the kind that double cannot carry past
@@ -90,12 +94,11 @@ T fj_xmax_erlang(unsigned K, unsigned k, const T& mu) {
 
     if (k == 2) {
         T outer = num_traits<T>::from_int(0);
-        const T two = num_traits<T>::from_int(2);
         for (unsigned n = 1; n <= K; ++n) {
             const T nn = num_traits<T>::from_int(static_cast<long>(n));
             T inner = num_traits<T>::from_int(0);
-            for (unsigned m = 1; m <= n; ++m)
-                inner += detail::fj_binom<T>(n, m) * num_factorial<T>(m) / (two * num_pow_int(nn, m + 1));
+            for (unsigned m = 0; m <= n; ++m)
+                inner += detail::fj_binom<T>(n, m) * num_factorial<T>(m) / num_pow_int(nn, m + 1);
             const T term = detail::fj_binom<T>(K, n) * inner;
             if ((n - 1) % 2 == 0) outer += term;
             else outer -= term;

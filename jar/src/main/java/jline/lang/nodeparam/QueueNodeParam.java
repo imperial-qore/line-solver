@@ -1,10 +1,13 @@
 package jline.lang.nodeparam;
 
 import jline.lang.JobClass;
+import jline.lang.constant.PollingOrder;
+import jline.lang.constant.PollingTimer;
 import jline.lang.constant.PollingType;
 import jline.lang.processes.Distribution;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -40,6 +43,37 @@ public class QueueNodeParam extends ServiceNodeParam {
     public Map<JobClass, Distribution> switchoverTime;
 
     /**
+     * Polling table (Queue.setPollingTable): the visit sequence, walked
+     * cyclically. Null when the server polls in the plain cyclic order.
+     */
+    public List<JobClass> pollingTable;
+
+    /**
+     * Switchover of the leg from each table position to the next, same length
+     * as {@link #pollingTable}; a null entry falls back to the
+     * {@link #switchoverTime} of the class at that position.
+     */
+    public List<Distribution> pollingTableSw;
+
+    /** Load-dependent visit order (Queue.setPollingOrder); null or CYCLIC = none. */
+    public PollingOrder pollingOrder;
+
+    /** Priority class of the THRESHOLD polling order. */
+    public JobClass pollingOrderClass;
+
+    /** Queue-length threshold L of the THRESHOLD polling order. */
+    public Integer pollingOrderThreshold;
+
+    /** Visit-timer scope (Queue.setPollingTimer); null or NONE = none. */
+    public PollingTimer pollingTimerScope;
+
+    /** Whether a visit-timer expiry preempts the job in service. */
+    public boolean pollingTimerPreempt;
+
+    /** Visit-timer law per class (holding time, or target rotation time under GLOBAL). */
+    public Map<JobClass, Distribution> pollingTimer;
+
+    /**
      * Setup (cold-start) time distributions by job class.
      * <p>Populated from {@code Queue.setDelayOff}, as in MATLAB
      * refreshLocalVars.m. Always paired with {@link #delayoffTime}.</p>
@@ -68,6 +102,18 @@ public class QueueNodeParam extends ServiceNodeParam {
     public jline.util.matrix.Matrix swapGraph;
 
     /**
+     * Round-robin (RR) time-slice (quantum) distribution by job class, from
+     * {@code Queue.setQuantum} (Haverkort 1998, Sect. 6.4).
+     */
+    public Map<JobClass, Distribution> rrQuantum;
+
+    /**
+     * Memoized derived description of the RR node block, built on demand by
+     * {@code State.RoundRobin.info}.
+     */
+    public jline.lang.state.RoundRobin.Info rrinfo;
+
+    /**
      * Pass-and-swap (PAS) total service rate function mu(c) of the ordered state.
      */
     public jline.util.SerializableFunction<jline.util.matrix.Matrix, Double> svcRateFun;
@@ -92,6 +138,9 @@ public class QueueNodeParam extends ServiceNodeParam {
         return super.isEmpty() &&
                 pollingType == null &&
                 pollingPar == null &&
-                (switchoverTime == null || switchoverTime.isEmpty());
+                (switchoverTime == null || switchoverTime.isEmpty()) &&
+                pollingTable == null &&
+                (pollingOrder == null || pollingOrder == PollingOrder.CYCLIC) &&
+                (pollingTimerScope == null || pollingTimerScope == PollingTimer.NONE);
     }
 }

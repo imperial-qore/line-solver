@@ -14,7 +14,7 @@ from ..mc.stst import CTMCSolve
 from ..ph.check import CheckPHRepresentation
 from ..mam.fluid import FluidFundamentalMatrices
 from ..mam.qbd import QBDFundamentalMatrices
-from ..utils.misc import Linsolve
+from ..utils.misc import Linsolve, SolveSylvester
 
 from .. import checkInput
 class _butools_settings:
@@ -132,7 +132,7 @@ def MMAPPH1PRPR(D, sigma, S, *argv):
         sD += Di
     
     s = []
-    M = np.empty(K)
+    M = np.empty(K, dtype=int)
     for i in range(K):
         s.append(np.sum(-S[i],1))
         M[i] = sigma[i].size
@@ -213,7 +213,7 @@ def MMAPPH1PRPR(D, sigma, S, *argv):
                         for i in range(1,n):
                             bino = bino * (n-i+1) / i
                             C += bino * Pn[i]*Qsmp*Pn[n-i]
-                        P = la.solve_sylvester(A, B, -C)
+                        P = SolveSylvester(A, B, -C)
                         Pn.append(P)
                         rtMoms.append(np.sum(inis*P*(-1)**n) / 2**n)
                     Ret.append(rtMoms)
@@ -235,7 +235,7 @@ def MMAPPH1PRPR(D, sigma, S, *argv):
                             C = 2*lambd*Pn[n-1]
                             for i in range(1,n):
                                 C += Pn[i]*Qsmp*Pn[n-i]
-                            P = la.solve_sylvester(A, B, -C)
+                            P = SolveSylvester(A, B, -C)
                             Pn.append(P)
                             pr += np.sum(inis*P)
                         res.append(pr)
@@ -256,7 +256,7 @@ def MMAPPH1PRPR(D, sigma, S, *argv):
                         for i in range(1,n):
                             bino = bino * (n-i+1) / i
                             C = C + bino * QLDPn[i]*Qsmp*QLDPn[n-i]
-                        P = la.solve_sylvester(A, B, -C)
+                        P = SolveSylvester(A, B, -C)
                         QLDPn.append(P)
                         dqlMoms.append(np.sum(inis*P))
                     dqlMoms = MomsFromFactorialMoms(dqlMoms)
@@ -291,7 +291,7 @@ def MMAPPH1PRPR(D, sigma, S, *argv):
                         C = Pn[n-1]*D[k+1]
                         for i in range(1,n):
                             C += Pn[i]*Qsmp*Pn[n-i]
-                        P = la.solve_sylvester(A, B, -C)
+                        P = SolveSylvester(A, B, -C)
                         Pn.append(P)
                         dqlProbs = ml.vstack((dqlProbs, inis*P))
                     # now calculate it at random time instance

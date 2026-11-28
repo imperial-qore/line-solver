@@ -48,7 +48,14 @@ end
 function [snAug, ctx] = expand_(self, sn, options)
 % Tag-augment the model and retain the original coordinates for the lift.
 ctx = struct('sn_orig', sn, 'Korig', sn.nclasses, 'fjclassmap', []);
-[~, fjsn, fjclassmap] = ModelAdapter.fjtag(self.model);
+% SolverCTMC truncates an open chain's fork-join section at its cutoff: that
+% many fork-join jobs in progress at once (ModelAdapter.fjtag). Other callers
+% (SolverSSA) keep the refusal of open classes through a Fork.
+tagPool = [];
+if isa(self, 'SolverCTMC')
+    tagPool = SolverCTMC.fjTagPool(options);
+end
+[~, fjsn, fjclassmap] = ModelAdapter.fjtag(self.model, tagPool);
 ctx.fjclassmap = fjclassmap;
 snAug = fjsn;
 line_debug(options, '%s: fork-join tag augmentation, %d classes (%d auxiliary), %d fork firings', ...

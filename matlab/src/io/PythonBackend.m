@@ -19,13 +19,14 @@ classdef PythonBackend < LineBackend
             % RES = GETAVG(SELF, SOLVER, OPTIONS) solve with the native python
             % solver of the same name; per-chain metrics are not carried.
             try
-                [QN,UN,RN,TN,AN,WN,runtime,method] = PYLINE.getAvg(solver.name, solver.model, options);
+                [QN,UN,RN,TN,AN,WN,runtime,method,timedOut] = PYLINE.getAvg(solver.name, solver.model, options);
             catch ME
                 line_error_rethrow_foreign(ME); % a native LineError keeps its vocabulary id
             end
             res = LineBackend.avgResult(QN,UN,RN,TN,AN,WN,[],[],runtime, ...
                 LineBackend.resolvedMethod(options.method, method),NaN);
             res.bannerPrinted = true; % the native python solver prints its own banner
+            res.timedOut = timedOut;
         end
 
         function getTranAvg(~, solver)

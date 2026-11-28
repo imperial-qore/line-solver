@@ -16,12 +16,11 @@ for k = 1:n
     val = ((-1.0)^(ndiv2 + k)) * log(2.0);
     sumVal = 0.0;
     for j = floor((k+1)/2):min(k, ndiv2)
-        val2 = (j^(ndiv2 + 1));
-        val2 = val2 / factorial(ndiv2);
-        val2 = val2 * nchoosek(ndiv2, j);
-        val2 = val2 * nchoosek(2*j, j);
-        val2 = val2 * nchoosek(j, k-j);
-        sumVal = sumVal + val2;
+        % j^(N/2+1)/(N/2)! * C(N/2,j) * C(2j,j) * C(j,k-j), simplified and
+        % formed in log space so that factorial/nchoosek cannot overflow
+        sumVal = sumVal + exp((ndiv2 + 1) * log(j) - gammaln(ndiv2 - j + 1) ...
+            + gammaln(2*j + 1) - 2 * gammaln(j + 1) - gammaln(k - j + 1) ...
+            - gammaln(2*j - k + 1));
     end
     res(k) = val * sumVal;
 end

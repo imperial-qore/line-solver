@@ -118,7 +118,7 @@ def _ph_alpha(law: Any) -> np.ndarray:
     return v / np.sum(v)
 
 
-def _raw_moment(law: Any, j: int) -> float:
+def _raw_moment(law: Any, j: int, quad_nodes: int = 120) -> float:
     if _is_transform_law(law):
         moms = law['moments']
         if j > len(moms):
@@ -147,7 +147,7 @@ def _raw_moment(law: Any, j: int) -> float:
             alpha = np.asarray(law.getInitProb(), dtype=float).ravel()
             n = D0s.shape[0]
             if alpha.size == n and np.all(np.isfinite(D0s)):
-                return _raw_moment([D0s, np.outer(-(D0s @ np.ones(n)), alpha)], j)
+                return _raw_moment([D0s, np.outer(-(D0s @ np.ones(n)), alpha)], j, quad_nodes)
         except (NotImplementedError, TypeError, ValueError):  # no usable PH form: use the closed forms below
             pass
     if name == 'Uniform':
@@ -174,12 +174,16 @@ def _raw_moment(law: Any, j: int) -> float:
         shape = getattr(law, '_alpha', None)
         if shape is not None and float(shape) <= j:
             return float('inf')
-    x, w = _stieltjes_nodes(law)
+    x, w = _stieltjes_nodes(law, quad_nodes)
     return float(np.sum(w * x ** j))
 
 
-def _stieltjes_nodes(law: Any, n_grid: int = 2400):
-    """Midpoint nodes with true CDF increments, a proper measure for any law."""
+def _stieltjes_nodes(law: Any, quad_nodes: int = 120):
+    """Midpoint nodes with true CDF increments, a proper measure for any law.
+
+    The grid has max(quad_nodes, 20) * 20 cells, as qsys_mmapgk1_quad.m.
+    """
+    n_grid = max(int(quad_nodes), 20) * 20
     lo, hi = 0.0, float('inf')
     try:
         lo, hi = (float(v) for v in law.getSupport())
@@ -201,7 +205,7 @@ def _stieltjes_nodes(law: Any, n_grid: int = 2400):
     return x, w
 
 
-def _scalar_lst(law: Any, s: complex) -> complex:
+def _scalar_lst(law: Any, s: complex, quad_nodes: int = 120) -> complex:
     if _is_transform_law(law):
         return complex(law['lst'](s))
     if _is_ph_pair(law):
@@ -213,11 +217,11 @@ def _scalar_lst(law: Any, s: complex) -> complex:
     try:
         return complex(law.evalLST(s))
     except (AttributeError, NotImplementedError):  # no closed-form LST: quadrature
-        x, w = _stieltjes_nodes(law)
+        x, w = _stieltjes_nodes(law, quad_nodes)
         return complex(np.sum(w * np.exp(-s * x)))
 
 
-def _matrix_lst(law: Any, U: np.ndarray) -> np.ndarray:
+def _matrix_lst(law: Any, U: np.ndarray, quad_nodes: int = 120) -> np.ndarray:
     """int_0^inf exp(U t) dF(t)."""
     n = U.shape[0]
     if _is_transform_law(law):
@@ -226,7 +230,10 @@ def _matrix_lst(law: Any, U: np.ndarray) -> np.ndarray:
         # has to admit a complex argument.
         uv, Vd = np.linalg.eig(U)
         gv = np.array([complex(law['lst'](-u)) for u in uv])
-        return np.real(Vd @ np.diag(gv) @ np.linalg.inv(Vd))
+        F = Vd @ np.diag(gv) @ np.linalg.inv(Vd)
+        # Real U gives a real transform up to rounding; a COMPLEX U (the
+        # busy-period matrix at complex s of qsys_mmapgk1_lcfspr) must keep it.
+        return np.real(F) if np.isrealobj(U) else F
     if _is_ph_pair(law):
         # The density is the SCALAR beta exp(St) s0, so the integral is exact on
         # the Kronecker sum: int exp(Ut) x exp(St) dt = -(U (+) S)^-1.
@@ -244,13 +251,14 @@ def _matrix_lst(law: Any, U: np.ndarray) -> np.ndarray:
     try:
         uv, Vd = np.linalg.eig(U)
         if np.linalg.cond(Vd) < 1e12:
-            gv = np.array([_scalar_lst(law, -u) for u in uv])
+            gv = np.array([_scalar_lst(law, -u, quad_nodes) for u in uv])
             if np.all(np.isfinite(gv)):
-                return np.real(Vd @ np.diag(gv) @ np.linalg.inv(Vd))
+                F = Vd @ np.diag(gv) @ np.linalg.inv(Vd)
+                return np.real(F) if np.isrealobj(U) else F
     except (ValueError, np.linalg.LinAlgError):  # no eigendecomposition: quadrature below
         pass
-    x, w = _stieltjes_nodes(law)
-    F = np.zeros((n, n))
+    x, w = _stieltjes_nodes(law, quad_nodes)
+    F = np.zeros((n, n), dtype=np.result_type(U, float))
     for xi, wi in zip(x, w):
         F += wi * expm(U * xi)
     return F
@@ -276,7 +284,8 @@ def _euler_invert(lst_fun: Callable[[complex], complex], t: float) -> float:
 
 
 def qsys_mmapgk1(MMAP: Sequence, svc: Sequence, w_points: Optional[Sequence[float]] = None,
-                 num_w_moms: int = 3, tol: float = 1e-12, iter_max: int = 10000) -> MmapGk1Result:
+                 num_w_moms: int = 3, tol: float = 1e-12, iter_max: int = 10000,
+                 quad_nodes: int = 120) -> MmapGk1Result:
     """
     Analyze an MMAP[K]/G[K]/1 FCFS queue.
 
@@ -287,6 +296,8 @@ def qsys_mmapgk1(MMAP: Sequence, svc: Sequence, w_points: Optional[Sequence[floa
             at least num_w_moms+1 moments
         w_points: times at which to evaluate the per-type waiting time CDF
         num_w_moms: how many per-type waiting time moments to return
+        quad_nodes: grid order for a law with no closed-form transform
+            (max(quad_nodes, 20) * 20 Stieltjes cells, default 120)
 
     Returns:
         MmapGk1Result
@@ -315,7 +326,7 @@ def qsys_mmapgk1(MMAP: Sequence, svc: Sequence, w_points: Optional[Sequence[floa
     for _ in range(iter_max):
         Unew = D0.copy()
         for k in range(K):
-            Unew = Unew + Dk[k] @ _matrix_lst(svc[k], U)
+            Unew = Unew + Dk[k] @ _matrix_lst(svc[k], U, quad_nodes)
         done = np.max(np.abs(Unew - U)) <= tol
         U = Unew
         if done:
@@ -344,7 +355,7 @@ def qsys_mmapgk1(MMAP: Sequence, svc: Sequence, w_points: Optional[Sequence[floa
     def _bracket(s: complex) -> np.ndarray:
         M = s * np.eye(ma) + D0.astype(complex)
         for k in range(K):
-            M = M + Dk[k] * _scalar_lst(svc[k], s)
+            M = M + Dk[k] * _scalar_lst(svc[k], s, quad_nodes)
         return M
 
     def wait_lst(s: complex) -> np.ndarray:
@@ -353,7 +364,7 @@ def qsys_mmapgk1(MMAP: Sequence, svc: Sequence, w_points: Optional[Sequence[floa
         f = np.linalg.solve(_bracket(s).T, (s * v0).astype(complex))
         return np.array([complex(f @ Dk[k] @ np.ones(ma)) / lambdas[k] for k in range(K)])
 
-    wait_moments = _moments(D0, Dk, svc, theta, v0, lambdas, num_w_moms)
+    wait_moments = _moments(D0, Dk, svc, theta, v0, lambdas, num_w_moms, quad_nodes)
     mean_wt = wait_moments[:, 0]
     mean_st = mean_wt + mean_s
     mean_ql = float(np.sum(lambdas * mean_st))
@@ -383,7 +394,7 @@ def qsys_mmapgk1(MMAP: Sequence, svc: Sequence, w_points: Optional[Sequence[floa
     )
 
 
-def _moments(D0, Dk, svc, theta, v0, lambdas, num_w_moms):
+def _moments(D0, Dk, svc, theta, v0, lambdas, num_w_moms, quad_nodes=120):
     """
     Derivatives of f(s) M(s) = s v0 at s = 0. M_0 is SINGULAR with right null
     vector e, so each order fixes f_j only up to a multiple of theta; that
@@ -402,7 +413,7 @@ def _moments(D0, Dk, svc, theta, v0, lambdas, num_w_moms):
         else:
             Mj = np.zeros((ma, ma))
             for k in range(K):
-                Mj = Mj + Dk[k] * (((-1) ** j) * _raw_moment(svc[k], j))
+                Mj = Mj + Dk[k] * (((-1) ** j) * _raw_moment(svc[k], j, quad_nodes))
             if j == 1:
                 Mj = Mj + np.eye(ma)
         Mder.append(Mj)

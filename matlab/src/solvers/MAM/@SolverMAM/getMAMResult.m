@@ -18,12 +18,24 @@ function result = getMAMResult(self)
 % the orbit-level stationary distribution together with the truncation level and
 % its residual.
 %
+% For a LAL Composition the result is the LAL MAM result struct (fields
+% state_table, action_table, method, exact, truncated, residual, traffic,
+% fallback_reason and the method-specific extras).
+%
 % See also qsys_bmapm1, qsys_bmapphnn_retrial, SolverMAM.getAvg
 %
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
+% A LAL Composition returns its whole matrix-analytic result struct (state
+% and action tables, level probabilities, residual, traffic fit, ...).
+if isa(self.model, 'Composition')
+    result = lal_mam_ensure(self);
+    return
+end
+
 sn = self.model.getStruct();
+solver_mam_ispn_refuse(sn, 'getMAMResult');
 
 % A retrial station carries its own engine, whose result object already exposes
 % the orbit-level internals.

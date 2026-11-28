@@ -73,5 +73,10 @@ for it = 1:options.iter_max
             break
         end
     end
+    % Wall-clock budget (lineTimeoutArm): stop with the last iterate, which
+    % the caller reports as interim (converged stays false).
+    if lineTimeoutExceeded()
+        break
+    end
 end
 end

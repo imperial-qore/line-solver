@@ -433,7 +433,17 @@ classdef UQ < EnsembleSolver
             consoleGuard = LineConsole.beginRun(self, self.options); %#ok<NASGU>
             LineConsole.step('uncertainty quantification over %d alternative models', ...
                 self.getNumAlternatives());
+            % The budget frame armed here outlives the base iterate, whose
+            % own frame passes a trip up on return: an alternative that hit
+            % options.timeout makes the weighted aggregate interim as well.
+            timeoutGuard = lineTimeoutArm(self.options); %#ok<NASGU> disarms options.timeout on return
             [varargout{1:nargout}] = iterate@EnsembleSolver(self, varargin{:});
+            if lineTimeoutTripped() && isstruct(self.aggregatedResult) && ~isempty(self.aggregatedResult)
+                self.aggregatedResult.timedOut = true;
+                if isfield(self.aggregatedResult, 'Avg')
+                    self.aggregatedResult.Avg.timedOut = true;
+                end
+            end
         end
 
         function [result, runtime] = analyze(self, it, e)

@@ -40,9 +40,12 @@
  * rather than returning zeros that look like an answer.
  *
  * A FLUID LEVEL IS NOT A CUSTOMER COUNT. The level is zero unless the ARRIVAL
- * RATE EXCEEDS d in some background state; a class whose peak rate stays below
- * the drain rate reports QN = 0 exactly, which is correct for the fluid model
- * and is not a failure of the solve.
+ * RATE EXCEEDS d in some background state, and fluid spends no time in service,
+ * so the level is the BUFFER and the sojourn the WAIT. Reporting them as the
+ * station's QN and RN gave a class whose peak rate stays below the drain rate
+ * QN = RN = 0 (and, through the post-processing, UN = 0) beside a throughput
+ * lambda. The class's own service is therefore added back: QN = level +
+ * lambda/d and RN = sojourn + 1/d, as solver_mfq_prio.m does.
  */
 
 #include <algorithm>
@@ -205,10 +208,13 @@ MfqPrioResult fluid_mfq_prio(const qn::NetworkStruct<T>& sn, const MfqTopology& 
 
     for (std::size_t i = 0; i < Kc; ++i) {
         const std::size_t k = ord[i];
-        out.QN[k] = (i < fl.flMoms.size() && !fl.flMoms[i].empty()) ? fl.flMoms[i][0] : 0.0;
-        out.RN[k] = (i < st.stMoms.size() && !st.stMoms[i].empty()) ? st.stMoms[i][0] : 0.0;
-        out.TN[k] = lambda[i];
+        // The fluid level is the BUFFER and the sojourn excludes service, so the
+        // class's own service is added back (solver_mfq_prio.m): QN = level +
+        // lambda/d, RN = sojourn + 1/d. Fluid Little's law keeps QN = TN*RN.
         out.UN[k] = std::min(1.0, lambda[i] / d);
+        out.QN[k] = ((i < fl.flMoms.size() && !fl.flMoms[i].empty()) ? fl.flMoms[i][0] : 0.0) + out.UN[k];
+        out.RN[k] = ((i < st.stMoms.size() && !st.stMoms[i].empty()) ? st.stMoms[i][0] : 0.0) + 1.0 / d;
+        out.TN[k] = lambda[i];
     }
     return out;
 }

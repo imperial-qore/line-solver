@@ -240,7 +240,7 @@ for ind=1:self.getNumberOfNodes
                     continue;
                 end
                 switch class(node.arrivalProcess{r})
-                    case {'MAP','MMPP2'} % Markov-modulated: track restart phase (see State.afterEvent ismkvmodclass)
+                    case {'MAP','MMPP','MMPP2'} % Markov-modulated: track restart phase (see State.afterEvent ismkvmodclass)
                         nvars(ind,r) = nvars(ind,r) + 1;
                     case {'Replayer', 'Trace'}
                         if isempty(nodeparam{ind})
@@ -259,7 +259,7 @@ for ind=1:self.getNumberOfNodes
                     continue
                 end
                 switch class(node.server.serviceProcess{r}{3})
-                    case {'MAP','MMPP2'} % Markov-modulated: track restart phase (see State.afterEvent ismkvmodclass)
+                    case {'MAP','MMPP','MMPP2'} % Markov-modulated: track restart phase (see State.afterEvent ismkvmodclass)
                         nvars(ind,r) = nvars(ind,r) + 1;
                     case {'Replayer', 'Trace'}
                         if isempty(nodeparam{ind})
@@ -270,7 +270,7 @@ for ind=1:self.getNumberOfNodes
                         end
                         nodeparam{ind}{r}.(node.server.serviceProcess{r}{3}.params{1}.paramName) = node.server.serviceProcess{r}{3}.params{1}.paramValue;
                 end
-                if ~isa(node,'Delay') && ~isa(node,'Transition') && ~isempty(node.setupTime) && ~isempty(node.setupTime{r})
+                if ~isa(node,'Delay') && ~isa(node,'Transition') && r <= numel(node.setupTime) && ~isempty(node.setupTime{r}) % a class added after setDelayOff has no law (Queue.getSetupTime)
                     if isempty(nodeparam{ind})
                         nodeparam{ind} = cell(1,self.getNumberOfClasses);
                     end
@@ -305,6 +305,12 @@ for ind=1:self.getNumberOfNodes
                         if min(size(node.switchoverTime))==1
                             nodeparam{ind}{r}.switchoverTime = node.switchoverTime{r}.getProcess();
                             nodeparam{ind}{r}.switchoverProcId = ProcessType.toId(ProcessType.fromText(class(node.switchoverTime{r})));
+                            % [mean, variance] read off the distribution itself:
+                            % getProcess() of a non-Markovian law (Det, Uniform,
+                            % ...) is its parameter list, not a MAP, so the moment
+                            % formulas of the MVA polling analyzer cannot get them
+                            % from switchoverTime.
+                            nodeparam{ind}{r}.switchoverMoments = switchoverMoments(node.switchoverTime{r});
                         else
                             for t=1:length(node.switchoverTime)
                                 % Empty from-to switchover cells (diagonal, unset pairs) treated as Immediate, not dereferenced
@@ -314,7 +320,71 @@ for ind=1:self.getNumberOfNodes
                                 end
                                 nodeparam{ind}{r}.switchoverTime{t} = so_rt.getProcess();
                                 nodeparam{ind}{r}.switchoverProcId(t) = ProcessType.toId(ProcessType.fromText(class(so_rt)));
+                                nodeparam{ind}{r}.switchoverMoments(t,1:2) = switchoverMoments(so_rt);
                             end
+                        end
+                    end
+                    if SchedStrategy.toId(node.schedStrategy) == SchedStrategy.RR
+                        % Round robin: the time slice (quantum) of class r. The
+                        % MAP {D0,D1} of a Markovian quantum is what the state
+                        % space reads (its D0 drives the quantum phases, D1 the
+                        % expiry); a Det quantum keeps its parameter list and
+                        % is solved by simulation only.
+                        if ~isprop(node,'quantum') || numel(node.quantum) < r || isempty(node.quantum{r})
+                            line_error('LINE:input:Model', mfilename, sprintf('Round-robin station %s has no quantum for class %s; set it with setQuantum.', node.name, self.classes{r}.name));
+                        end
+                        if isempty(nodeparam{ind})
+                            nodeparam{ind} = cell(1,self.getNumberOfClasses);
+                            for s=1:self.getNumberOfClasses
+                                nodeparam{ind}{s} = struct();
+                            end
+                        end
+                        if isempty(nodeparam{ind}{r})
+                            nodeparam{ind}{r} = struct();
+                        end
+                        qd = node.quantum{r};
+                        nodeparam{ind}{r}.rrQuantum = qd.getProcess();
+                        nodeparam{ind}{r}.rrQuantumProcId = ProcessType.toId(ProcessType.fromText(class(qd)));
+                        nodeparam{ind}{r}.rrQuantumMean = qd.getMean();
+                    end
+                    % Polling table, load-dependent order and visit timers
+                    % (Queue.setPollingTable/setPollingOrder/setPollingTimer).
+                    % They are node-level settings, replicated in every class
+                    % entry as pollingType is, and only written when set, so a
+                    % plain cyclic polling station keeps its nodeparam as is.
+                    if SchedStrategy.toId(node.schedStrategy) == SchedStrategy.POLLING
+                        if isempty(nodeparam{ind})
+                            nodeparam{ind} = cell(1,self.getNumberOfClasses);
+                            for s=1:self.getNumberOfClasses
+                                nodeparam{ind}{s} = struct();
+                            end
+                        end
+                        if ~isempty(node.pollingTable)
+                            nodeparam{ind}{r}.pollingTable = node.pollingTable;
+                            nT = numel(node.pollingTable);
+                            nodeparam{ind}{r}.pollingTableSw = cell(1,nT);
+                            nodeparam{ind}{r}.pollingTableSwProcId = nan(1,nT);
+                            nodeparam{ind}{r}.pollingTableSwMoments = nan(nT,2);
+                            for t=1:nT
+                                if numel(node.pollingTableSw) >= t && ~isempty(node.pollingTableSw{t})
+                                    leg = node.pollingTableSw{t};
+                                    nodeparam{ind}{r}.pollingTableSw{t} = leg.getProcess();
+                                    nodeparam{ind}{r}.pollingTableSwProcId(t) = ProcessType.toId(ProcessType.fromText(class(leg)));
+                                    nodeparam{ind}{r}.pollingTableSwMoments(t,1:2) = switchoverMoments(leg);
+                                end
+                            end
+                        end
+                        if ~isempty(node.pollingOrder) && node.pollingOrder ~= PollingOrder.CYCLIC
+                            nodeparam{ind}{r}.pollingOrder = node.pollingOrder;
+                            nodeparam{ind}{r}.pollingOrderPar = node.pollingOrderPar;
+                        end
+                        if ~isempty(node.pollingTimerScope) && node.pollingTimerScope ~= PollingTimer.NONE
+                            nodeparam{ind}{r}.pollingTimerScope = node.pollingTimerScope;
+                            nodeparam{ind}{r}.pollingTimerPreempt = node.pollingTimerPreempt;
+                            tm = node.pollingTimer{r};
+                            nodeparam{ind}{r}.pollingTimer = tm.getProcess();
+                            nodeparam{ind}{r}.pollingTimerProcId = ProcessType.toId(ProcessType.fromText(class(tm)));
+                            nodeparam{ind}{r}.pollingTimerMoments = switchoverMoments(tm);
                         end
                     end
                 end
@@ -422,8 +492,17 @@ for ind=1:self.getNumberOfNodes
                     'polling controller and the BAS blocked marker share one local-state column. Use a non-polling ', ...
                     'scheduling strategy at the blocking station, or remove the BAS drop rule.'], self.sn.nodenames{ind}));
             end
-            nvars(ind, 2*R+1) = 1;
+            if self.sn.sched(self.sn.nodeToStation(ind)) == SchedStrategy.RR
+                line_error('LINE:unsupported:SchedStrategy_RR', mfilename, sprintf(['True BAS blocking is not supported at a round-robin station (%s): ', ...
+                    'the quantum phases of the jobs in service and the BAS blocked marker share one local-state column.'], self.sn.nodenames{ind}));
+            end
+            % BUG-110: one held-job counter per target code (State.basCodes),
+            % replacing the single {0,1} blocked marker, which let a
+            % multi-server station hold only one completed job.
             isbasblocking(ind) = 1;
+            snb = self.sn;
+            snb.isbasblocking = isbasblocking;
+            nvars(ind, 2*R+1) = max(1, numel(State.basCodes(snb, ind)));
         end
     end
 end
@@ -443,6 +522,10 @@ if ~isempty(self.sn) && isfield(self.sn,'hasbreakdown') && ~isempty(self.sn.hasb
         if self.sn.sched(self.sn.nodeToStation(ind)) == SchedStrategy.POLLING
             line_error('LINE:unsupported:SchedStrategy_POLLING', mfilename, sprintf(['Server breakdowns are not supported at a polling station (%s): the polling ' ...
                 'controller and the breakdown status share one local-state column.'], self.sn.nodenames{ind}));
+        end
+        if self.sn.sched(self.sn.nodeToStation(ind)) == SchedStrategy.RR
+            line_error('LINE:unsupported:SchedStrategy_RR', mfilename, sprintf(['Server breakdowns are not supported at a round-robin station (%s): the quantum ' ...
+                'phases of the jobs in service and the breakdown status share one local-state column.'], self.sn.nodenames{ind}));
         end
         nvars(ind, 2*R+1) = 1;
         hasbreakdown(ind) = 1;
@@ -521,6 +604,19 @@ if ~isempty(self.sn)
             % memoize: State.pollingInfo is read once per state per
             % synchronization while the generator is built
             nodeparam{ind}{1}.pollinfo = pinfo;
+            self.sn.nodeparam = nodeparam;
+        end
+        if self.sn.isstation(ind) && self.sn.sched(self.sn.nodeToStation(ind)) == SchedStrategy.RR
+            % Round robin: the node block holds m(r,k,q), the number of class-r
+            % jobs in service in service phase k and quantum phase q, in the
+            % order of State.rrInfo. It is redundant with the server counts
+            % when every quantum is exponential, but kept so the layout does
+            % not depend on the quantum law.
+            rinfo = State.rrInfo(self.sn, ind);
+            nvars(ind, 2*R+1) = rinfo.width;
+            % memoize, as for the polling controller: read once per state per
+            % synchronization while the generator is built
+            nodeparam{ind}{1}.rrinfo = rinfo;
             self.sn.nodeparam = nodeparam;
         end
     end
@@ -640,5 +736,16 @@ for i = 1:self.getNumberOfNodes
 end
 if isempty(idx)
     line_error(mfilename, sprintf('Fork override names destination "%s", which is not a node of this model.', destName));
+end
+end
+
+function mv = switchoverMoments(dist)
+% MV = SWITCHOVERMOMENTS(DIST) - [mean, variance] of a switchover time. A
+% zero-mean switchover (Immediate) is a.s. zero, hence has zero variance.
+m = dist.getMean();
+if m == 0
+    mv = [0, 0];
+else
+    mv = [m, dist.getVar()];
 end
 end

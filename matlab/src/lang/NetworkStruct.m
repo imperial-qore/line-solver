@@ -171,6 +171,9 @@ sn.regionmaxmem={};     % cell(F,1); regionmaxmem{f} is Matrix(M,1) with the reg
  sn.orbitMaxJobs=[];         % (M x K) orbit capacity (-1 = unbounded); a job finding the orbit full is lost
  sn.orbitImpatience={};      % (M x K) cell of {D0,D1} orbit abandonment representation
  sn.batchRejectProb=[];      % (M x K) probability that a batch that does not fit goes to the orbit in full
+ sn.orbitJoinProb=[];        % (M x K) prob. that a fresh arrival finding all servers busy joins the orbit (else lost)
+ sn.orbitPersistProb=[];     % (M x K) prob. that a job whose retrial fails stays in the orbit (else abandons)
+ sn.orbitSearchProb=[];      % (M x K) orbital search prob.: a freed server takes a class-r orbit job
 
  % impatience and patience fields (populated by refreshStruct)
  sn.impatienceClass=[];      % (M x K) ImpatienceType id (RENEGING, BALKING), 0 = none
@@ -185,6 +188,7 @@ sn.regionmaxmem={};     % cell(F,1); regionmaxmem{f} is Matrix(M,1) with the reg
  % per-chain and per-class identities and setup (populated by refreshStruct)
  sn.refclass=[];             % (1 x C) reference class of each chain
  sn.signaltarget=[];         % (K x 1) class a signal of class r removes, -1 = untargeted
+ sn.signaltrigger={};        % (K x 1) cell, TRIGGER signal r: (M x M) probability that a job removed at station i moves to station k
  sn.hassetup=[];             % setup/delay-off flags (see refreshStruct)
  % server breakdown / repair fields (populated by refreshStruct)
  sn.hasbreakdown=[];         % (nnodes,1) 1 iff the node's server is subject to breakdowns

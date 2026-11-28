@@ -10,6 +10,7 @@ try
     assert(max(max(abs(AvgRespT-AvgRespT_saved)))<TOL,sprintf('%s changed on AvgRespT.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(AvgRespT),mat2str(AvgRespT_saved))
+    rethrow(me)
 end
 
 % Re-recorded 2026-08-12: the adaptive CDF refinement now splits EVERY interval
@@ -24,6 +25,7 @@ try
     assert(max(max(abs(AvgRespTfromCDF-AvgRespTfromCDF_saved)))<TOL,sprintf('%s changed on AvgRespTfromCDF.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(AvgRespTfromCDF),mat2str(AvgRespTfromCDF_saved))
+    rethrow(me)
 end
 
 % Re-recorded 2026-08-12 with the same refinement: the exponential rows land on
@@ -35,4 +37,5 @@ try
     assert(max(max(abs(SqCoeffOfVariationRespTfromCDF-SqCoeffOfVariationRespTfromCDF_saved)))<TOL,sprintf('%s changed on SqCoeffOfVariationRespTfromCDF.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(SqCoeffOfVariationRespTfromCDF),mat2str(SqCoeffOfVariationRespTfromCDF_saved))
+    rethrow(me)
 end

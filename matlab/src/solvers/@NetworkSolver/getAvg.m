@@ -103,11 +103,18 @@ end % else return cached value
 M = sn.nstations;
 K = sn.nclasses;
 
+% Cells the solver left NaN on purpose; see filterMetric
+unmeasured = [];
+if isfield(self.result,'Avg') && isfield(self.result.Avg,'Unmeasured') ...
+        && all(size(self.result.Avg.Unmeasured) == [M K])
+    unmeasured = self.result.Avg.Unmeasured;
+end
+
 % Check if this is an SPN model (Places don't have response times)
 hasSPN = any(sn.nodetype == NodeType.Place) || any(sn.nodetype == NodeType.Transition);
 
 if ~isempty(R)
-    RNclass = filterMetric(R, self.result.Avg.R, [], sn, K, M);
+    RNclass = filterMetric(R, self.result.Avg.R, [], sn, K, M, unmeasured);
 else
     RNclass = [];
 end
@@ -119,7 +126,7 @@ if ~isempty(Q)
     else
         zeroMaskQ = RNclass < 10 * GlobalConstants.FineTol;
     end
-    QNclass = filterMetric(Q, self.result.Avg.Q, zeroMaskQ, sn, K, M);
+    QNclass = filterMetric(Q, self.result.Avg.Q, zeroMaskQ, sn, K, M, unmeasured);
     maskprobe('Q', QNclass, filterMetric(Q, self.result.Avg.Q, [], sn, K, M), class(self), RNclass);
 else
     QNclass = [];
@@ -132,14 +139,14 @@ if ~isempty(U)
     else
         zeroMaskU = RNclass < 10 * GlobalConstants.FineTol;
     end
-    UNclass = filterMetric(U, self.result.Avg.U, zeroMaskU, sn, K, M);
+    UNclass = filterMetric(U, self.result.Avg.U, zeroMaskU, sn, K, M, unmeasured);
     maskprobe('U', UNclass, filterMetric(U, self.result.Avg.U, [], sn, K, M), class(self), RNclass);
 else
     UNclass = [];
 end
 
 if ~isempty(T)
-    TNclass = filterMetric(T, self.result.Avg.T, [], sn, K, M);
+    TNclass = filterMetric(T, self.result.Avg.T, [], sn, K, M, unmeasured);
 else
     TNclass = [];
 end
@@ -147,7 +154,7 @@ end
 if ~isempty(A)
     zeroMask = false(size(RNclass));
     zeroMask(sn.nodeToStation(sn.nodetype==NodeType.Source),:) = true;
-    ANclass = filterMetric(A, self.result.Avg.A, zeroMask, sn, K, M);
+    ANclass = filterMetric(A, self.result.Avg.A, zeroMask, sn, K, M, unmeasured);
 else
     ANclass = [];
 end
@@ -175,6 +182,15 @@ if ~isempty(UNclass)
             c = sn.nservers(i);
             if ~isfinite(c) || c <= 0 || any(srcStations==i)
                 continue % infinite-server / delay / source station
+            end
+            % AN ORDER-INDEPENDENT STATION IS NOT JUDGED BY sn.rates. Its rate is
+            % the whole function mu(n); sn.rates holds only the single-job rate
+            % mu([r]), so T/(c*rate) calls an OI M/M/3 (mu(n) = min(|n|,3), one
+            % nominal server) saturated at a load of 2. Whoever solved the
+            % station decided its stability from mu itself (the analytical OI
+            % route reports Inf there; CTMC/LDES cap it with a buffer).
+            if sn.sched(i) == SchedStrategy.OI || sn.sched(i) == SchedStrategy.PAS
+                continue
             end
             % A STATION WITH A BINDING BUFFER CANNOT BE UNSTABLE, however heavily
             % it is offered: the buffer bounds the queue and the excess is blocked
@@ -280,8 +296,10 @@ end
 fclose(fid);
 end
 
-function outData = filterMetric(handle, metric, zeroMask, sn, K, M)
-% post-process Avg measure
+function outData = filterMetric(handle, metric, zeroMask, sn, K, M, unmeasured)
+% post-process Avg measure. UNMEASURED (optional, M x K logical) marks cells a
+% solver left NaN on purpose (SolverJMT's recurrence test on a recurrent closed
+% class): they stay NaN instead of being zeroed as disabled handles.
 outData = zeros(M, K);
 for k = 1:K
     for i = 1:M
@@ -331,6 +349,18 @@ if sn.nchains > 0 && ~hasSPN  % Only check reachability if chains are defined an
                     end
                     outData(i,k) = 0;
                 end
+            end
+        end
+    end
+end
+
+% A deliberate NaN survives everything above: it is an unconverged estimate,
+% not a disabled metric, and a 0 there reads as an empty station.
+if nargin >= 7 && ~isempty(unmeasured) && ~isempty(metric)
+    for k = 1:K
+        for i = 1:M
+            if unmeasured(i,k) && isnan(metric(i,k)) && ~handle{i,k}.disabled
+                outData(i,k) = NaN;
             end
         end
     end

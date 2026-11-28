@@ -1,6 +1,6 @@
 """
 Second-order moment-closure fluid analysis, backing ``options.method='minnormal'``
-and ``options.method='refined'``.
+and ``options.method='mnrefined'``.
 
 The default fluid methods close the moment hierarchy at first order: the drift
 of the mean depends on ``E[min(X_i,c_i)]``, which they replace by
@@ -15,8 +15,8 @@ method reinstates the second moment.
     by fixed-point iteration. This corrects the mean, most visibly near rho = 1
     where the first-order closure is worst.
 
-``refined``
-    Refined mean field (Gast, POMACS 2017). The O(1/N) term of the expansion of
+``mnrefined``
+    Refined mean field (Gast and Van Houdt, POMACS 1(2), 2017). The O(1/N) term of the expansion of
     the true stationary mean about the MEAN-FIELD fixed point, obtained by
     carrying the stationary covariance through the Hessian of the drift. It is
     an expansion about the mean-field point, NOT about the Gaussian one: adding
@@ -118,7 +118,7 @@ def fluid_lyapunov(A, Qdiff, D, tol=None):
 
 def fluid_refine_meanfield(x, sigma2, Sigma, drift_fcn, jac_fcn, D, covblk=None,
                            epsrel=1e-4):
-    """Refined mean field correction of a fluid fixed point (Gast, POMACS 2017).
+    """Refined mean field correction of a fluid fixed point (Gast and Van Houdt, POMACS 1(2), 2017).
 
     The mean-field fixed point x* is the leading term of an expansion of the true
     stationary mean in powers of the system size. The next term is obtained by
@@ -164,7 +164,7 @@ def fluid_refine_meanfield(x, sigma2, Sigma, drift_fcn, jac_fcn, D, covblk=None,
         raise ValueError(
             "The refined mean field expansion needs a twice-differentiable drift, but the "
             "first-order closure is only piecewise linear. Reach this through "
-            "options.method='refined', which converges the Gaussian closure first.")
+            "options.method='mnrefined', which converges the Gaussian closure first.")
 
     x = np.asarray(x, dtype=float).ravel()
     n = x.size
@@ -370,12 +370,12 @@ class MomentTerms:
 
 
 class MinNormalSolver(ClosingMethod):
-    """Gaussian moment-closure fluid solver, backing 'minnormal' and 'refined'."""
+    """Gaussian moment-closure fluid solver, backing 'minnormal' and 'mnrefined'."""
 
     def _is_refined(self) -> bool:
         """True when the caller asked for the O(1/N) refined mean field."""
         return str(getattr(self.options, 'method', '')).lower() in (
-            'refined', 'fld.refined')
+            'mnrefined', 'fld.mnrefined')
 
     def build_moment_terms(self):
         """
@@ -814,7 +814,7 @@ class MinNormalSolver(ClosingMethod):
             # as "the caller handed me the first-order closure" and rejects. So
             # settle it here, where the reason for the zero is known: a null
             # correction, not an error. (Delay + PS(c=2) at N=2 is the smallest
-            # case; without this, method='refined' raised on a model whose
+            # case; without this, method='mnrefined' raised on a model whose
             # mean field is already exact.)
             if all(bool(minExact[i]) or bool(no_drift_var[i]) for i in range(M)):
                 refinement = np.zeros_like(xmf)
@@ -871,6 +871,13 @@ class MinNormalSolver(ClosingMethod):
                     UN[i, k] = QN[i, k]
                 else:
                     UN[i, k] = float(np.sum(gfac[blk])) / Seff[i]
+                    # solver_fluid_analyzer.m then bounds it by QN/Seff
+                    # (UN = min([1, QN/Seff, share])). Without load dependence
+                    # the bound never binds (U <= Q/c); with it Seff exceeds c
+                    # and it does: an open PS station with alpha up to 2.4
+                    # reported 0.125 where the reference reports QN/Seff = 0.0989.
+                    if sched[i] != SchedStrategy.EXT and Seff[i] > 0:
+                        UN[i, k] = min(1.0, UN[i, k], QN[i, k] / Seff[i])
                 # Summed over ORIGINAL events through Emap: a reduced event folded
                 # through an immediate coordinate is a completion at more than one
                 # (station,class), and its rate has to reach every one of them.
@@ -909,7 +916,7 @@ class MinNormalSolver(ClosingMethod):
             t=t if t is not None else np.array([0.0]),
             xvec=x, iterations=outer + 1,
             runtime=time.time() - start_time,
-            method='refined' if self._is_refined() else 'minnormal')
+            method='mnrefined' if self._is_refined() else 'minnormal')
         result.moments = {
             'Sigma': Sigma, 'QVar': QVar, 'QStd': np.sqrt(QVar),
             'sigma2': sigma2, 'outerIters': outer + 1,
@@ -920,7 +927,7 @@ class MinNormalSolver(ClosingMethod):
             'sigma2Drift': sigma2drift,
             'stationBlock': stationBlock, 'classBlock': classBlock,
             # None for 'minnormal', which resums the same term instead of
-            # adding it; the (n,) vector for 'refined'
+            # adding it; the (n,) vector for 'mnrefined'
             'refinement': refinement}
         return result
 
@@ -1147,7 +1154,7 @@ class MinNormalSolver(ClosingMethod):
 
 
 def solve_minnormal(sn, options: Optional[SolverFLDOptions] = None) -> FLDResult:
-    """Entry point for ``options.method='minnormal'`` and ``'refined'``."""
+    """Entry point for ``options.method='minnormal'`` and ``'mnrefined'``."""
     if options is None:
         options = SolverFLDOptions()
     return MinNormalSolver(sn, options).solve()

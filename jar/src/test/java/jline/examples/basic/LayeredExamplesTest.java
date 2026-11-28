@@ -55,14 +55,18 @@ public class LayeredExamplesTest {
         
         // Expected values from MATLAB dev/ execution (SolverLN results)
         // Source: matlab/examples/basic/layeredModel/lqn_serial.m run with SolverLN under the
-        // default layering method, which the srvn alias resolves to srvn.ph (was srvn.cs)
+        // default layering method, which the srvn alias resolves to srvn.ph (was srvn.cs);
+        // re-recorded 2026-11-11 from MATLAB R2026a after the finite-source layer route.
+        // RespT(E1) is the getAvgTable value: the raw getAvg 12.10767863994 lies within
+        // CoarseTol of 12.1, so SolverLN's tenth-snapping sanitization (MATLAB and Java
+        // alike) reports 12.1 there.
         // Order: P1, P2, T1, T2, E1, E2, AS1, AS2, AS3, AS4
-        double[] expectedQLen = {Double.NaN, Double.NaN, 1.17334899671, 0.529599062451, 1.17334899671, 0.529599062451, 0.161430012703, 1.01191898313, 0.441332552042, 0.0882665104084};
-        double[] expectedUtil = {0.141226416036, 0.529599062451, 0.141226416036, 0.529599062451, 0.141226416036, 0.529599062451, 0.141226416036, 0.0, 0.441332552042, 0.0882665104084};
-        double[] expectedRespT = {Double.NaN, Double.NaN, Double.NaN, Double.NaN, 13.3, 6.0, 1.82889311769, 11.4643592781, 5.0, 1.0};
-        double[] expectedResidT = {Double.NaN, Double.NaN, 1.82889311769, 6.0, Double.NaN, Double.NaN, 1.82889311769, 0.0, 5.0, 1.0};
+        double[] expectedQLen = {Double.NaN, Double.NaN, 1.080004401624, 0.5351997358959, 1.080004401624, 0.5351997358959, 0.1633801543783, 0.9166242463541, 0.4459997799133, 0.08919995598265};
+        double[] expectedUtil = {0.1427199295577, 0.5351997358959, 0.1427199295577, 0.5351997358959, 0.1427199295577, 0.5351997358959, 0.1427199295577, 0.0, 0.4459997799133, 0.08919995598265};
+        double[] expectedRespT = {Double.NaN, Double.NaN, Double.NaN, Double.NaN, 12.1, 6.0, 1.831616984506, 10.27606164543, 5.0, 1.0};
+        double[] expectedResidT = {Double.NaN, Double.NaN, 1.831616984506, 6.0, Double.NaN, Double.NaN, 1.831616984506, 0.0, 5.0, 1.0};
         double[] expectedArvR = {Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN};
-        double[] expectedTput = {Double.NaN, Double.NaN, 0.0882665100228, 0.0882665104084, 0.0882665100228, 0.0882665104084, 0.0882665100228, 0.0882665100228, 0.0882665104084, 0.0882665104084};
+        double[] expectedTput = {Double.NaN, Double.NaN, 0.08919995597354, 0.08919995598265, 0.08919995597354, 0.08919995598265, 0.08919995597354, 0.08919995597354, 0.08919995598265, 0.08919995598265};
         
         // Verify table size
         assertEquals(10, lnAvgTable.getQLen().size(), 

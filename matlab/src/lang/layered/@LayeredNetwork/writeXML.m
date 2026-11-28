@@ -440,6 +440,11 @@ function s = lqnx_sched(schedText)
 % lqnSchedText, the python sched_to_text and the C++ sched_to_lqnx.
 if strcmpi(schedText, SchedStrategy.toText(SchedStrategy.FCFSPRPRIO))
     s = 'pri';
+elseif strcmpi(schedText, SchedStrategy.toText(SchedStrategy.RR))
+    % The LQN schema has no round-robin time-slice discipline (its quantum
+    % attribute is the PS quantum), so an RR processor or task has no spelling.
+    line_error('LINE:unsupported:SchedStrategy_RR', mfilename, ...
+        'Round-robin (RR) scheduling cannot be written to LQNX: the LQN schema has no RR discipline.');
 else
     s = schedText;
 end

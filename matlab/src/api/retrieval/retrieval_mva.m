@@ -30,6 +30,11 @@
  % it is memoized over (item-subset, capacity) with O(2^n n^2 h r prod_j(1+m_j))
  % time, so it is feasible only for small systems (use retrieval_fpi otherwise).
  %
+ % When sum(m) == n every item is always cached and the hit ratios come from
+ % the gamma-only product form (see saturated_phit below), since the recursion
+ % never assigns pi_{ij} at its boundary. sum(m) > n is refused: every list is
+ % full in such a model, which admits no placement (retrieval_nc returns 0).
+ %
  % @par Syntax:
  % @code
  % [pmiss, phit, pdh] = retrieval_mva(m, lambda, eta, gamma)
@@ -60,6 +65,11 @@ r = size(eta,2) - 1;
 lambda = lambda(:).';        % 1 x n
 eta0 = eta(:,1).';           % 1 x n
 etaPS = eta(:,2:end);        % n x r
+if sum(m) > n
+    line_error(mfilename, sprintf(['retrieval_mva: the lists hold %d slots but there are only ' ...
+        '%d items. Every list is full in this model, so it admits no placement ' ...
+        '(retrieval_nc returns 0).'], sum(m), n));
+end
 
 radix = m + 1;
 ncap = prod(radix);
@@ -87,6 +97,9 @@ for i = 1:n
         pdh(s,i) = PHI(fullmask+1, ci, i, s);
     end
 end
+if sum(m) == n
+    phit = saturated_phit(m, gamma);
+end
 
     function idx = capidx(c)
         idx = 1; mul = 1;
@@ -107,6 +120,9 @@ end
 
         % boundary: when the cache can hold every active item (sum(c) >= |active|),
         % all items are permanently cached -> pihit=1, pi0=0, phi=0 (no fetching).
+        % The recursion reads only PIHIT and PHI here, never PIJ, so the split of
+        % that hit across the lists is left to saturated_phit, which the top
+        % level calls when sum(m) == n.
         if sum(c) >= numel(active)
             for i = active
                 PIHIT(mask+1, ci_, i) = 1;
@@ -201,5 +217,64 @@ end
         end
 
         done(mask+1, ci_) = true;
+    end
+end
+
+function phit = saturated_phit(m, gamma)
+% Hit ratios pi_{i,j} when the lists hold exactly every item (sum(m) == n).
+% No item is ever outside the cache, so the retrieval system is idle and the
+% state is a placement of the n items with exactly m_j of them in list j. Its
+% stationary law is the product form pi(s) proportional to prod_i gamma(i,j_i),
+% which is what retrieval_nc reduces to at sum(m) == n. With
+% E(S,c) = sum_j c_j gamma(k,j) E(S minus k, c - 1_j), E(empty) = 1,
+%   pi_{i,j} = m_j gamma(i,j) E(items minus i, m - 1_j) / E(items, m),
+% exactly as retrieval_metrics, and sum_j pi_{i,j} = 1 by expanding E(items,m)
+% on item i.
+[n, h] = size(gamma);
+m = m(:).';
+E = saturated_const(1:n, m, gamma);
+phit = zeros(h, n);
+for i = 1:n
+    others = [1:i-1, i+1:n];
+    for j = 1:h
+        if m(j) > 0
+            mp = m; mp(j) = mp(j) - 1;
+            phit(j,i) = m(j) * gamma(i,j) * saturated_const(others, mp, gamma) / E;
+        end
+    end
+end
+end
+
+function E = saturated_const(items, c, gamma)
+% E(items, c) by a recursion over the item prefix, memoized on (k, c).
+h = numel(c);
+radix = c + 1;
+ncap = prod(radix);
+K = numel(items);
+memo = nan(K+1, ncap);
+E = rec(K, c);
+    function v = rec(k, cc)
+        if k == 0
+            v = 1;
+            return
+        end
+        idx = 1; mul = 1;
+        for jj = 1:h
+            idx = idx + cc(jj)*mul;
+            mul = mul*radix(jj);
+        end
+        if ~isnan(memo(k+1, idx))
+            v = memo(k+1, idx);
+            return
+        end
+        it = items(k);
+        v = 0;
+        for jj = 1:h
+            if cc(jj) > 0
+                nc = cc; nc(jj) = nc(jj) - 1;
+                v = v + cc(jj) * gamma(it,jj) * rec(k-1, nc);
+            end
+        end
+        memo(k+1, idx) = v;
     end
 end

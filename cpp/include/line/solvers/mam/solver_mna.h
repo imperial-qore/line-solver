@@ -500,7 +500,7 @@ mva::MvaSolution<T> solver_mna_open(const qn::NetworkStruct<T>& L, const MamOpti
                         const std::size_t r = k - 1;
                         Tp(i, r) = a1(i, r);
                         U(i, r) = T(S(i, r) * Tp(i, r));
-                        Q(i, r) = T(Tp(i, r) * S(i, r) * V(i, r));
+                        Q(i, r) = T(Tp(i, r) * S(i, r));  // Tp is already visit-weighted
                         R(i, r) = (Tp(i, r) > zero) ? T(Q(i, r) / Tp(i, r)) : zero;
                     }
             } else if (sched == SchedStrategy::PS) {
@@ -708,8 +708,12 @@ mva::MvaSolution<T> solver_mna_closed(const qn::NetworkStruct<T>& L, const MamOp
     const Matrix<T> kRR_one(M, K, one);
 
     // ---- the bisection bracket -------------------------------------------
-    // The upper bound is the slowest service the class can meet at a station
-    // that can queue: at that rate the class saturates whatever the routing.
+    // The bottleneck bound on the throughput at the reference station: a
+    // finite-server station i saturates class r at nservers(i)*rate(i,r)/V(i,r).
+    // With unit visits this is the former min(rates); the former ignored the
+    // visits, so a class visiting a station 3.3 times per cycle started at
+    // U = 3.3 there, the PS geometric term U - U^(N+1) went negative, the
+    // bisection read that as "too few jobs" and never left the infeasible bound.
     std::vector<T> lambda_lb(K, zero), lambda_ub(K, zero), lambda(K, zero);
     for (std::size_t r = 0; r < K; ++r) {
         bool any = false;
@@ -717,19 +721,23 @@ mva::MvaSolution<T> solver_mna_closed(const qn::NetworkStruct<T>& L, const MamOp
         for (std::size_t i = 0; i < M; ++i) {
             if (!std::isfinite(L.stations[i].nservers)) continue;
             if (L.disabled[i][r]) continue;  // MATLAB's NaN rate, dropped by min
-            const double v = num_traits<T>::to_double(L.rates(i, r));
-            if (!any || v < best) {
-                best = v;
+            const double v = num_traits<T>::to_double(V(i, r));
+            const double mu = num_traits<T>::to_double(L.rates(i, r));
+            if (!(v > 0.0) || !std::isfinite(mu) || !(mu > 0.0)) continue;
+            const double b = L.stations[i].nservers * mu / v;
+            if (!any || b < best) {
+                best = b;
                 any = true;
             }
         }
         if (!any)
             throw UnsupportedError(ErrorKind{"Topology"},
                 "solver_mna_closed: class '" + L.classes[r].name +
-                "' is served at no finite-server station, so the reference's throughput upper "
-                "bound min(sn.rates(sn.nservers<Inf,k)) is empty and the assignment fails");
+                "' visits no finite-server station, so the throughput upper bound "
+                "min(nservers*rate/V) over those stations is empty");
         lambda_ub[r] = num_traits<T>::from_double(best);
     }
+    const std::vector<T> lambda_ub0 = lambda_ub;
 
     Matrix<T> Q(M, K, zero), U(M, K, zero), R(M, K, zero), Tp(M, K, zero);
     Matrix<T> a1(M, K, zero), a2(M, K, zero), f2(M * K, M * K, zero);
@@ -785,7 +793,7 @@ mva::MvaSolution<T> solver_mna_closed(const qn::NetworkStruct<T>& L, const MamOp
                         const std::size_t r = k - 1;
                         Tp(i, r) = a1(i, r);
                         U(i, r) = T(S(i, r) * Tp(i, r));
-                        Q(i, r) = T(Tp(i, r) * S(i, r) * V(i, r));
+                        Q(i, r) = T(Tp(i, r) * S(i, r));  // Tp is already visit-weighted
                         R(i, r) = (Tp(i, r) > zero) ? T(Q(i, r) / Tp(i, r)) : zero;
                     }
             } else if (sched == SchedStrategy::PS) {
@@ -804,11 +812,17 @@ mva::MvaSolution<T> solver_mna_closed(const qn::NetworkStruct<T>& L, const MamOp
                     const T uden = (usum < T(one - ftol)) ? usum : T(one - ftol);
                     for (std::size_t k : L.inchain[c]) {
                         const std::size_t r = k - 1;
-                        // The finite-population geometric bound: the U^(N+1)
-                        // term is what keeps a closed class's queue length from
-                        // running past its own population.
-                        const T tail = pow(U(i, r), num_traits<T>::from_double(Nc + 1.0));
-                        Q(i, r) = T(T(U(i, r) - tail) / T(one - uden));
+                        // The finite-population geometric approximation: the
+                        // station's total queue uden(1-uden^Nc)/(1-uden), split
+                        // in proportion to U_r; for one class it is the bound
+                        // (U-U^(Nc+1))/(1-U), whose truncation keeps a closed
+                        // class's queue length from running past its population.
+                        // The former per-class numerator U_r-U_r^(Nc+1) is zero at
+                        // U_r = 1, negative above it and, with several classes,
+                        // not monotone in U_r, so the throughput bisection
+                        // stalled at saturation or never converged.
+                        const T tail = pow(uden, num_traits<T>::from_double(Nc));
+                        Q(i, r) = T(T(U(i, r) * T(one - tail)) / T(one - uden));
                         R(i, r) = (Tp(i, r) > zero) ? T(Q(i, r) / Tp(i, r)) : zero;
                     }
                 }
@@ -855,6 +869,18 @@ mva::MvaSolution<T> solver_mna_closed(const qn::NetworkStruct<T>& L, const MamOp
             for (std::size_t r = 0; r < K; ++r) {
                 if (QN[r] < QNc[r]) lambda_lb[r] = lambda[r];
                 else lambda_ub[r] = lambda[r];
+                // The classes share stations, so a bracket end set while the
+                // other classes' throughputs were still far off can go stale:
+                // once the bracket has collapsed with the population target
+                // still missed, reopen the side that was crossed.
+                const T gap = T(lambda_ub[r] - lambda_lb[r]);
+                T miss = T(QN[r] - QNc[r]);
+                if (miss < zero) miss = T(-miss);
+                const T fine = num_traits<T>::from_double(GlobalConstants::FineTol);
+                if (gap <= T(fine * lambda_ub0[r]) && miss > tol) {
+                    if (QN[r] < QNc[r]) lambda_ub[r] = lambda_ub0[r];
+                    else lambda_lb[r] = zero;
+                }
                 lambda[r] = T(T(lambda_ub[r] + lambda_lb[r]) / num_traits<T>::from_int(2));
             }
         } else {

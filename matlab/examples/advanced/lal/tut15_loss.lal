@@ -1,0 +1,16 @@
+# matlab/examples/gettingstarted/tut15_loss_network.m
+network LossNetwork
+node Source source
+node Delay delay
+node Sink sink
+class Class1 open
+class Class2 open
+arrival Source Class1 exp 0.3
+arrival Source Class2 exp 0.2
+service Delay Class1 exp 1
+service Delay Class2 exp 0.8
+route Class1 Class1 Source Delay 1
+route Class1 Class1 Delay Sink 1
+route Class2 Class2 Source Delay 1
+route Class2 Class2 Delay Sink 1
+region Delay 5 3

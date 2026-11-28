@@ -26,6 +26,7 @@
  * arithmetic than the caller asked for.
  */
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -59,6 +60,15 @@ std::vector<std::string> api_exposed_functions();
 
 /** True when the named function has a dispatch entry. */
 bool api_is_exposed(const std::string& name);
+
+/**
+ * Registered functions that can NEVER be carried by named JSON arguments, each
+ * with the reason (a callable argument, a random generator passed by
+ * reference, ...). api_invoke refuses them with that reason. Together with
+ * api_exposed_functions() and the model-level sn/lqn domains this partitions
+ * the registry, and a test holds it to that.
+ */
+std::map<std::string, std::string> api_library_only_functions();
 
 /**
  * Invoke one API function.

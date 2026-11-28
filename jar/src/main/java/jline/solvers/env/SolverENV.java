@@ -79,7 +79,6 @@ import jline.solvers.ctmc.handlers.Solver_ctmc;
 import jline.solvers.ctmc.handlers.Ctmc_avg_from_pi;
 import jline.solvers.mam.handlers.Solver_mam_ldqbd_statevec;
 import jline.api.mc.Ctmc_timeaverage;
-import jline.api.mc.Ctmc_transient;
 import jline.api.mc.Ctmc_solve_reducible;
 import jline.util.Pair;
 
@@ -196,7 +195,6 @@ public class SolverENV extends EnsembleSolver {
     private static final class SvStage {
         String backend;               // "ctmc" or "mam"
         Matrix Q;                     // per-stage generator
-        double[] timespan;
         // CTMC backend
         Matrix SS;
         Matrix SSaggr;
@@ -1218,6 +1216,26 @@ public class SolverENV extends EnsembleSolver {
     }
 
     /**
+     * Trapezoid weights of the survival 1 - F(t) of stage e's holding time on the column of instants t. finish()
+     * REPORTS each stage by the time average of its transient over the sojourn, int m(t)(1 - F(t))dt / E[H]
+     * (renewal reward), because probEnv, which blends the stages, is the fraction of TIME spent in each. The exit
+     * value int m dF that post() hands on equals it only for an exponential holding time: on renv3, whose middle
+     * stage holds for an Erlang(2), reporting the exit values put the Delay throughput at 2.715 against the Queue's
+     * 2.75 in a closed cycle. Mirrors MATLAB sojournAvgWeights_.
+     */
+    private Matrix sojournAvgWeights(int e, Matrix t) {
+        double[] tv = CdfGrid.vectorValues(t);
+        double[] F = envObj.holdTimeCdf(e, tv);
+        Matrix w = Matrix.dense(tv.length, 1);
+        for (int j = 1; j < tv.length; j++) {
+            double h = 0.5 * (tv[j] - tv[j - 1]);
+            w.set(j - 1, 0, w.get(j - 1, 0) + h * (1.0 - F[j - 1]));
+            w.set(j, 0, w.get(j, 0) + h * (1.0 - F[j]));
+        }
+        return w;
+    }
+
+    /**
      * The sojourn weights [0, F(t_2)-F(t_1), ...]' of semi-Markov stage e on the column of instants t, F its
      * holding-time CDF (Environment.holdTimeCdf).
      */
@@ -1792,6 +1810,10 @@ public class SolverENV extends EnsembleSolver {
             if (!(wSum > 0) || w.hasNaN()) {
                 continue;
             }
+            // The REPORTED stage value is the time average over the sojourn, not
+            // the exit value post() hands on; see sojournAvgWeights.
+            w = sojournAvgWeights(e, grid.t);
+            wSum = w.elementSum();
 
             for (int i = 0; i < M; i++) {
                 for (int r = 0; r < K; r++) {
@@ -2672,11 +2694,12 @@ public class SolverENV extends EnsembleSolver {
             solveEnvOccupation();
             return;
         }
-        // 'blend' is a spelling of "default", so it must NOT be matched here:
-        // falling through to the mean-field analyzer is deliberate. Only
-        // "statevec" selects the state-vector analyzer, in all four codebases.
-        this.statevecMethod = options != null && options.method != null
-                && options.method.equalsIgnoreCase("statevec");
+        // "statevec" selects the state-vector analyzer; "default" (and its
+        // spellings "blend"/"blending") resolve to it when the coupling is exact
+        // and the mean-field one would only approximate it, see
+        // defaultResolvesToStatevec. Otherwise they stay mean-field.
+        this.statevecMethod = (options != null && options.method != null
+                && options.method.equalsIgnoreCase("statevec")) || defaultResolvesToStatevec();
         if (this.statevecMethod) {
             // The state-vector analyzer needs a single per-stage CTMC generator;
             // an LQN decomposes into multiple layer submodels and exposes no
@@ -3429,6 +3452,50 @@ public class SolverENV extends EnsembleSolver {
         }
     }
 
+    /**
+     * True when method "default" (or "blend"/"blending") should run the exact
+     * state-vector coupling instead of the mean-field one. The mean-field coupling
+     * rounds each stage's entry marginal to an integer state for a discrete stage
+     * solver, which loses mass at every switch; the statevec coupling carries the
+     * exit distribution itself and solves each sojourn in closed form, so for an
+     * all-CTMC ensemble it is exact. It is chosen only when nothing the mean-field
+     * coupling alone honours is in use: a stateDep or SMP method, compression, a
+     * semi-Markov or absorbing stage, a non-Network stage, a non-CTMC stage solver,
+     * or a queue-length reset other than the identity. Mirrors MATLAB
+     * SolverENV.defaultResolvesToStatevec_.
+     */
+    private boolean defaultResolvesToStatevec() {
+        String m = (options == null || options.method == null) ? "default" : options.method.toLowerCase();
+        if (!("default".equals(m) || "blend".equals(m) || "blending".equals(m))) {
+            return false;
+        }
+        if ((stateDepMethod != null && !stateDepMethod.isEmpty()) || SMPMethod || compression) {
+            return false;
+        }
+        int E = getNumberOfModels();
+        for (int e = 0; e < E; e++) {
+            if (!(envModels[e] instanceof Network) || envModels[e] instanceof LayeredNetwork) {
+                return false;
+            }
+            if (!(envSolvers[e] instanceof SolverCTMC)) {
+                return false;
+            }
+            if (envObj.isSemiMarkovStage(e) || envObj.isAbsorbingStage(e)) {
+                return false;
+            }
+        }
+        Environment.ResetQueueLengthsFunction keep = Environment.keepResetPolicy();
+        for (int e = 0; e < E; e++) {
+            for (int h = 0; h < E; h++) {
+                Environment.ResetQueueLengthsFunction f = resetFromMarginal[e][h];
+                if (f != null && f != keep) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     // =====================================================================
     // State-vector analyzer (options.method='statevec').
     //
@@ -3476,12 +3543,14 @@ public class SolverENV extends EnsembleSolver {
         for (int e = 0; e < E; e++) {
             NetworkSolver solver_e = (NetworkSolver) envSolvers[e];
             SolverOptions opts_e = solver_e.options;
-            if (opts_e.timespan == null || opts_e.timespan.length < 2 || !Double.isFinite(opts_e.timespan[1])) {
-                throw new RuntimeException(String.format("The statevec analyzer requires a finite inner-solver "
-                        + "timespan for stage %d, e.g. CTMC(model,'timespan',[0,T]).", e));
+            // The sojourn is solved in closed form on the stage generator crossed with the holding-time
+            // MMAP, which a semi-Markov stage does not have and an absorbing one does not leave.
+            if (envObj.isSemiMarkovStage(e) || envObj.isAbsorbingStage(e)) {
+                throw new LineUnsupportedException(ErrorId.unsupported("SemiMarkov"), String.format(
+                        "The statevec analyzer needs a Markovian holding time in every stage, but stage %d is "
+                        + "semi-Markov or absorbing. Use the default mean-field analyzer.", e));
             }
             SvStage st = new SvStage();
-            st.timespan = opts_e.timespan;
             if (solver_e instanceof SolverCTMC) {
                 ResultCTMC r = Solver_ctmc.solver_ctmc(sn[e], opts_e);
                 st.backend = "ctmc";
@@ -3585,8 +3654,6 @@ public class SolverENV extends EnsembleSolver {
         SvStage st = svStages[e];
         Matrix Q = st.Q;
         Matrix pi0 = piEnter[e];
-        double t0 = st.timespan[0];
-        double t1 = st.timespan[1];
 
         // Deterministic sojourn option (off by default): the stage lasts exactly
         // its mean duration d_e, so the exit equals pi0*exp(Q*d_e) toward every
@@ -3628,24 +3695,38 @@ public class SolverENV extends EnsembleSolver {
             return;
         }
 
-        // General Markovian (PH/Erlang) sojourn: transient pi(t) = pi0*exp(Q t),
-        // averaged over the random holding-time / transition CDFs.
-        Pair<double[], List<double[]>> tr = Ctmc_transient.ctmc_transient(Q, pi0, t0, t1);
-        double[] t = tr.getLeft();
-        Matrix pit = listToMatrix(tr.getRight());
-
+        // General Markovian (PH/Erlang) sojourn, in closed form. The stage state
+        // and the holding-time MMAP H = {D0h, D1h, D1h_1..D1h_E} (mark h = switch
+        // to h) evolve jointly on Q (+) D0h until the sojourn ends, so with
+        // alpha = map_pie(D0h, D1h) the expected occupation of that product
+        // chain is x = (pi0 (x) alpha) (-(Q (+) D0h))^{-1}. Its row sums over the
+        // holding phases are the time average over the sojourn, and the mass
+        // absorbed through mark h is X * (D1h_h * 1), the exit law toward h.
+        MatrixCell H = envObj.holdTime[e];
+        Matrix D0h = H.get(0);
+        Matrix D1h = H.get(1);
+        int p = D0h.getNumRows();
+        int d = Q.getNumRows();
+        Matrix alpha = map_pie(D0h, D1h);
+        Matrix A = Q.kron(Matrix.eye(p)).add(Matrix.eye(d).kron(D0h)).scale(-1.0);
+        Matrix x = pi0.kron(alpha).rightMatrixDivide(A);   // 1 x (d*p), state-major
+        Matrix X = new Matrix(d, p);
+        for (int i = 0; i < d; i++) {
+            for (int j = 0; j < p; j++) {
+                X.set(i, j, x.get(0, i * p + j));
+            }
+        }
+        Matrix onesP = new Matrix(p, 1);
+        onesP.ones();
+        piTimeAvg[e] = rowNormalizeNonneg(X.mult(onesP).transpose());
         for (int h = 0; h < E; h++) {
             if (E0rate.get(e, h) <= 0) {
                 piExitDest[e][h] = null;
                 continue;
             }
-            Matrix w = cdfIncrementWeights(envObj.proc[e][h], t);
-            piExitDest[e][h] = weightedAvgRows(pit, w);
+            Matrix exitH = X.mult(H.get(2 + h).mult(onesP)).transpose();
+            piExitDest[e][h] = (exitH.elementSum() > 0) ? rowNormalizeNonneg(exitH) : null;
         }
-
-        Matrix wh = cdfIncrementWeights(envObj.holdTime[e], t);
-        Matrix avg = weightedAvgRows(pit, wh);
-        piTimeAvg[e] = (avg != null) ? avg : extractRowVec(pit, pit.getNumRows() - 1);
     }
 
     // Chain the entry distributions: carry each stage's exit distributions into
@@ -3926,82 +4007,6 @@ public class SolverENV extends EnsembleSolver {
         Matrix r = new Matrix(1, n);
         for (int i = 0; i < n; i++) {
             r.set(0, i, v.get(i));
-        }
-        return r;
-    }
-
-    private static Matrix extractRowVec(Matrix m, int row) {
-        int d = m.getNumCols();
-        Matrix r = new Matrix(1, d);
-        for (int j = 0; j < d; j++) {
-            r.set(0, j, m.get(row, j));
-        }
-        return r;
-    }
-
-    private static Matrix listToMatrix(List<double[]> rows) {
-        int nt = rows.size();
-        int d = (nt > 0) ? rows.get(0).length : 0;
-        Matrix m = new Matrix(nt, d);
-        for (int i = 0; i < nt; i++) {
-            double[] r = rows.get(i);
-            for (int j = 0; j < d; j++) {
-                m.set(i, j, r[j]);
-            }
-        }
-        return m;
-    }
-
-    // Increment weights w[i] = F(t_i) - F(t_{i-1}) of a MAP/PH CDF over the grid
-    // t, with w[0] = 0 (matches the meanfield post()/finish() weighting).
-    private static Matrix cdfIncrementWeights(MatrixCell map, double[] t) {
-        int nt = t.length;
-        Matrix w = new Matrix(nt, 1);
-        w.zero();
-        if (nt < 2 || map == null || map.size() < 2) {
-            return w;
-        }
-        Matrix D0 = map.get(0);
-        Matrix D1 = map.get(1);
-        Matrix tLater = new Matrix(nt - 1, 1);
-        Matrix tEarlier = new Matrix(nt - 1, 1);
-        for (int i = 1; i < nt; i++) {
-            tLater.set(i - 1, 0, t[i]);
-            tEarlier.set(i - 1, 0, t[i - 1]);
-        }
-        Matrix cdfL = map_cdf(D0, D1, tLater);
-        Matrix cdfE = map_cdf(D0, D1, tEarlier);
-        for (int i = 1; i < nt; i++) {
-            w.set(i, 0, cdfL.get(i - 1, 0) - cdfE.get(i - 1, 0));
-        }
-        return w;
-    }
-
-    // Weighted average of the rows of pit (nt x d) by w (nt x 1): (w'*pit)/sum(w).
-    // Returns null when the weight mass is non-positive or contains NaN (matching
-    // the MATLAB guard that falls back to the terminal distribution).
-    private static Matrix weightedAvgRows(Matrix pit, Matrix w) {
-        int nt = pit.getNumRows();
-        int d = pit.getNumCols();
-        double sw = 0.0;
-        for (int i = 0; i < nt; i++) {
-            double wi = w.get(i, 0);
-            if (Double.isNaN(wi)) {
-                return null;
-            }
-            sw += wi;
-        }
-        if (!(sw > 0)) {
-            return null;
-        }
-        Matrix r = new Matrix(1, d);
-        r.zero();
-        for (int j = 0; j < d; j++) {
-            double acc = 0.0;
-            for (int i = 0; i < nt; i++) {
-                acc += w.get(i, 0) * pit.get(i, j);
-            }
-            r.set(0, j, acc / sw);
         }
         return r;
     }
@@ -4375,7 +4380,11 @@ public class SolverENV extends EnsembleSolver {
         line_debug(options.verbose, String.format("ENV runAnalyzer: method=%s, iter_max=%d",
             options.method != null ? options.method : "default", options.iter_max));
         if ("occupation".equalsIgnoreCase(options.method)) {
-            solveEnvOccupation();
+            // iterate() arms its own budget frame; this path bypasses it
+            try (jline.util.LineTimeout.Scope tmo = armTimeout()) {
+                solveEnvOccupation();
+                flagTimeout(tmo);
+            }
             return;
         }
         iterate();

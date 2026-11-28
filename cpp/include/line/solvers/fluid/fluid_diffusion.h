@@ -21,8 +21,8 @@
  *
  * QN is the time average over the SECOND HALF of the trajectory (the first is
  * warm-up). TN is X_c * V(i,r) per chain, with X_c the mean departure rate
- * E[phi]/V at the chain's bottleneck (largest V/mu, single servers before INF
- * stations), so the throughputs are flow-balanced by construction; UN is TN/mu
+ * E[phi]/V at the chain's reference coordinate (the one holding the most mean
+ * mass), so the throughputs are flow-balanced by construction; UN is TN/mu
  * at a single server and QN at an INF station.
  *
  * THE HORIZON IS NOT iter_max. `timestep` is the step and a finite
@@ -219,7 +219,7 @@ DiffusionResult fluid_diffusion(const qn::NetworkStruct<T>& sn, const DiffusionO
         auto vis = [&](std::size_t i, std::size_t r) {
             return num_traits<T>::to_double(V(sn.stateful_of_station(i + 1) - 1, r));
         };
-        bool found = false, bfin = false;
+        bool found = false;
         std::size_t bi = 0, br = 0;
         double bD = -1.0;
         for (std::size_t i = 0; i < M; ++i)
@@ -227,15 +227,15 @@ DiffusionResult fluid_diffusion(const qn::NetworkStruct<T>& sn, const DiffusionO
                 if (!sn.chains[c][r] || mu(i, r) <= 0.0) continue;
                 const double v = vis(i, r);
                 if (!(v > 0.0)) continue;
-                // a single server outranks every INF station: its rate is bounded by mu, so the
-                // boundary distorts it least, and only there does TN = X*V keep sum_r U <= 1
-                const bool fin = !inf_server[i];
-                const double D = v / mu(i, r);
-                if (!found || (fin && !bfin) || (fin == bfin && D > bD)) {
+                // the reference is the coordinate holding the MOST MEAN MASS: clipping at
+                // the boundary inflates the mean of a coordinate near zero, so E[phi] is not
+                // flow-balanced across stations and is read where clipping bites least; an
+                // INF station read this way keeps R = 1/mu exactly (phi is linear there)
+                const double D = qsum[i * K + r] / navg;
+                if (!found || D > bD) {
                     found = true;
                     bi = i;
                     br = r;
-                    bfin = fin;
                     bD = D;
                 }
             }

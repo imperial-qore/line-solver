@@ -21,6 +21,7 @@ try
     assert(max(max(abs(QN-QNsaved)))<TOL,sprintf('%s changed on QLen.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(QN),mat2str(QNsaved))
+    rethrow(me)
 end
 
 UN = new_lldAvgTableNC.Util(:);
@@ -29,6 +30,7 @@ try
     assert(max(max(abs(UN-UNsaved)))<TOL,sprintf('%s changed on Util.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(UN),mat2str(UNsaved))
+    rethrow(me)
 end
 
 RN = new_lldAvgTableNC.RespT(:);
@@ -37,6 +39,7 @@ try
     assert(max(max(abs(RN-RNsaved)))<TOL,sprintf('%s changed on RespT.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(RN),mat2str(RNsaved))
+    rethrow(me)
 end
 
 WN = new_lldAvgTableNC.ResidT(:);
@@ -45,6 +48,7 @@ try
     assert(max(max(abs(WN-WNsaved)))<TOL,sprintf('%s changed on ResidT.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(WN),mat2str(WNsaved))
+    rethrow(me)
 end
 
 TN = new_lldAvgTableNC.Tput(:);
@@ -53,6 +57,7 @@ try
     assert(max(max(abs(TN-TNsaved)))<TOL,sprintf('%s changed on TN.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(TN),mat2str(TNsaved))
+    rethrow(me)
 end
 
 %%
@@ -62,6 +67,7 @@ try
     assert(max(max(abs(QN-QNsaved)))<TOL,sprintf('%s changed on QLen.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(QN),mat2str(QNsaved))
+    rethrow(me)
 end
 
 UN = new_lldAvgTableRD.Util(:);
@@ -70,6 +76,7 @@ try
     assert(max(max(abs(UN-UNsaved)))<TOL,sprintf('%s changed on Util.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(UN),mat2str(UNsaved))
+    rethrow(me)
 end
 
 RN = new_lldAvgTableRD.RespT(:);
@@ -78,6 +85,7 @@ try
     assert(max(max(abs(RN-RNsaved)))<TOL,sprintf('%s changed on RespT.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(RN),mat2str(RNsaved))
+    rethrow(me)
 end
 
 WN = new_lldAvgTableRD.ResidT(:);
@@ -86,6 +94,7 @@ try
     assert(max(max(abs(WN-WNsaved)))<TOL,sprintf('%s changed on ResidT.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(WN),mat2str(WNsaved))
+    rethrow(me)
 end
 
 TN = new_lldAvgTableRD.Tput(:);
@@ -94,6 +103,7 @@ try
     assert(max(max(abs(TN-TNsaved)))<TOL,sprintf('%s changed on TN.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(TN),mat2str(TNsaved))
+    rethrow(me)
 end
 
 %%
@@ -103,6 +113,7 @@ try
     assert(max(max(abs(QN-QNsaved)))<TOL,sprintf('%s changed on QLen.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(QN),mat2str(QNsaved))
+    rethrow(me)
 end
 
 UN = new_lldAvgTableNRL.Util(:);
@@ -111,6 +122,7 @@ try
     assert(max(max(abs(UN-UNsaved)))<TOL,sprintf('%s changed on Util.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(UN),mat2str(UNsaved))
+    rethrow(me)
 end
 
 RN = new_lldAvgTableNRL.RespT(:);
@@ -119,6 +131,7 @@ try
     assert(max(max(abs(RN-RNsaved)))<TOL,sprintf('%s changed on RespT.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(RN),mat2str(RNsaved))
+    rethrow(me)
 end
 
 WN = new_lldAvgTableNRL.ResidT(:);
@@ -127,6 +140,7 @@ try
     assert(max(max(abs(WN-WNsaved)))<TOL,sprintf('%s changed on ResidT.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(WN),mat2str(WNsaved))
+    rethrow(me)
 end
 
 TN = new_lldAvgTableNRL.Tput(:);
@@ -135,6 +149,7 @@ try
     assert(max(max(abs(TN-TNsaved)))<TOL,sprintf('%s changed on TN.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(TN),mat2str(TNsaved))
+    rethrow(me)
 end
 
 %%
@@ -144,6 +159,7 @@ try
     assert(max(max(abs(QN-QNsaved)))<TOL,sprintf('%s changed on QLen.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(QN),mat2str(QNsaved))
+    rethrow(me)
 end
 
 UN = new_lldAvgTableNRP.Util(:);
@@ -152,6 +168,7 @@ try
     assert(max(max(abs(UN-UNsaved)))<TOL,sprintf('%s changed on Util.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(UN),mat2str(UNsaved))
+    rethrow(me)
 end
 
 RN = new_lldAvgTableNRP.RespT(:);
@@ -160,6 +177,7 @@ try
     assert(max(max(abs(RN-RNsaved)))<TOL,sprintf('%s changed on RespT.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(RN),mat2str(RNsaved))
+    rethrow(me)
 end
 
 WN = new_lldAvgTableNRP.ResidT(:);
@@ -168,6 +186,7 @@ try
     assert(max(max(abs(WN-WNsaved)))<TOL,sprintf('%s changed on ResidT.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(WN),mat2str(WNsaved))
+    rethrow(me)
 end
 
 TN = new_lldAvgTableNRP.Tput(:);
@@ -176,6 +195,7 @@ try
     assert(max(max(abs(TN-TNsaved)))<TOL,sprintf('%s changed on TN.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(TN),mat2str(TNsaved))
+    rethrow(me)
 end
 
 %%
@@ -185,6 +205,7 @@ try
     assert(max(max(abs(QN-QNsaved)))<TOL,sprintf('%s changed on QLen.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(QN),mat2str(QNsaved))
+    rethrow(me)
 end
 
 UN = new_lldAvgTableMVALD.Util(:);
@@ -193,6 +214,7 @@ try
     assert(max(max(abs(UN-UNsaved)))<TOL,sprintf('%s changed on Util.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(UN),mat2str(UNsaved))
+    rethrow(me)
 end
 
 RN = new_lldAvgTableMVALD.RespT(:);
@@ -201,6 +223,7 @@ try
     assert(max(max(abs(RN-RNsaved)))<TOL,sprintf('%s changed on RespT.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(RN),mat2str(RNsaved))
+    rethrow(me)
 end
 
 WN = new_lldAvgTableMVALD.ResidT(:);
@@ -209,6 +232,7 @@ try
     assert(max(max(abs(WN-WNsaved)))<TOL,sprintf('%s changed on ResidT.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(WN),mat2str(WNsaved))
+    rethrow(me)
 end
 
 TN = new_lldAvgTableMVALD.Tput(:);
@@ -217,6 +241,7 @@ try
     assert(max(max(abs(TN-TNsaved)))<TOL,sprintf('%s changed on TN.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(TN),mat2str(TNsaved))
+    rethrow(me)
 end
 
 %%
@@ -226,6 +251,7 @@ try
     assert(max(max(abs(QN-QNsaved)))<TOL,sprintf('%s changed on QLen.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(QN),mat2str(QNsaved))
+    rethrow(me)
 end
 
 UN = new_lldAvgTableQD.Util(:);
@@ -234,6 +260,7 @@ try
     assert(max(max(abs(UN-UNsaved)))<TOL,sprintf('%s changed on Util.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(UN),mat2str(UNsaved))
+    rethrow(me)
 end
 
 RN = new_lldAvgTableQD.RespT(:);
@@ -242,6 +269,7 @@ try
     assert(max(max(abs(RN-RNsaved)))<TOL,sprintf('%s changed on RespT.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(RN),mat2str(RNsaved))
+    rethrow(me)
 end
 
 WN = new_lldAvgTableQD.ResidT(:);
@@ -250,6 +278,7 @@ try
     assert(max(max(abs(WN-WNsaved)))<TOL,sprintf('%s changed on ResidT.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(WN),mat2str(WNsaved))
+    rethrow(me)
 end
 
 TN = new_lldAvgTableQD.Tput(:);
@@ -258,6 +287,7 @@ try
     assert(max(max(abs(TN-TNsaved)))<TOL,sprintf('%s changed on Tput.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(TN),mat2str(TNsaved))
+    rethrow(me)
 end
 %%
 QN = new_lldAvgTableCTMC.QLen(:);
@@ -266,6 +296,7 @@ try
     assert(max(max(abs(QN-QNsaved)))<TOL,sprintf('%s changed on QLen.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(QN),mat2str(QNsaved))
+    rethrow(me)
 end
 
 UN = new_lldAvgTableCTMC.Util(:);
@@ -274,6 +305,7 @@ try
     assert(max(max(abs(UN-UNsaved)))<TOL,sprintf('%s changed on Util.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(UN),mat2str(UNsaved))
+    rethrow(me)
 end
 
 RN = new_lldAvgTableCTMC.RespT(:);
@@ -282,6 +314,7 @@ try
     assert(max(max(abs(RN-RNsaved)))<TOL,sprintf('%s changed on RespT.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(RN),mat2str(RNsaved))
+    rethrow(me)
 end
 
 WN = new_lldAvgTableCTMC.ResidT(:);
@@ -290,6 +323,7 @@ try
     assert(max(max(abs(WN-WNsaved)))<TOL,sprintf('%s changed on ResidT.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(WN),mat2str(WNsaved))
+    rethrow(me)
 end
 
 TN = new_lldAvgTableCTMC.Tput(:);
@@ -298,6 +332,7 @@ try
     assert(max(max(abs(TN-TNsaved)))<TOL,sprintf('%s changed on TN.',exampleName));
 catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(TN),mat2str(TNsaved))
+    rethrow(me)
 end
 %%
 if exist('cdAvgTableCD','var')
@@ -307,6 +342,7 @@ if exist('cdAvgTableCD','var')
         assert(max(max(abs(QN-QNsaved)))<TOL,sprintf('%s changed on QLen.',exampleName));
     catch me
         fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(QN),mat2str(QNsaved))
+        rethrow(me)
     end
 
     UN = new_cdAvgTableCD.Util(:);
@@ -315,6 +351,7 @@ if exist('cdAvgTableCD','var')
         assert(max(max(abs(UN-UNsaved)))<TOL,sprintf('%s changed on Util.',exampleName));
     catch me
         fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(UN),mat2str(UNsaved))
+        rethrow(me)
     end
 
     RN = new_cdAvgTableCD.RespT(:);
@@ -323,6 +360,7 @@ if exist('cdAvgTableCD','var')
         assert(max(max(abs(RN-RNsaved)))<TOL,sprintf('%s changed on RespT.',exampleName));
     catch me
         fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(RN),mat2str(RNsaved))
+        rethrow(me)
     end
 
     WN = new_cdAvgTableCD.ResidT(:);
@@ -331,6 +369,7 @@ if exist('cdAvgTableCD','var')
         assert(max(max(abs(WN-WNsaved)))<TOL,sprintf('%s changed on ResidT.',exampleName));
     catch me
         fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(WN),mat2str(WNsaved))
+        rethrow(me)
     end
 
     TN = new_cdAvgTableCD.Tput(:);
@@ -339,5 +378,6 @@ if exist('cdAvgTableCD','var')
         assert(max(max(abs(TN-TNsaved)))<TOL,sprintf('%s changed on Tput.',exampleName));
     catch me
         fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(TN),mat2str(TNsaved))
+        rethrow(me)
     end
 end

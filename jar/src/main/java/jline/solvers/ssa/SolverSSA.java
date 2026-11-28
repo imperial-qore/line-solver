@@ -95,6 +95,266 @@ public class SolverSSA extends NetworkSolver {
         this.result = new SSAResult();
     }
 
+    /** LAL composition simulated by this solver, null for a Network. */
+    private jline.lang.lal.Composition lalComposition;
+
+    /** Last LAL simulation, null until run or after {@link #reset()}. */
+    private jline.lang.lal.LalSsa.Result lalResult;
+
+    /** Cache key of {@link #lalResult}: snapshot, truncation and every option. */
+    private String lalSignature;
+
+    /**
+     * Simulates a LAL composition by serial SSA ({@code serial}, {@code ssa},
+     * {@code default}) or the next-reaction method ({@code nrm}), with an
+     * optional {@code ssa.} prefix. The event budget is {@code events} when
+     * positive, else {@code samples}; {@code seed} and
+     * {@code config.warmupfrac} (key {@code warmupfrac}) control the run.
+     * Results are read with {@link #getLALAvgTable()} and {@link #getActTable()}.
+     *
+     * @param model the composition
+     * @param args  solver options in key-value form
+     */
+    public SolverSSA(jline.lang.lal.Composition model, Object... args) {
+        super(null, "SolverSSA", Solver.parseOptions(new SolverOptions(SolverType.SSA), args));
+        if (model == null) {
+            throw new jline.io.LineInputException(ErrorId.input("Model"), "SolverSSA requires a non-null LAL composition.");
+        }
+        this.lalComposition = model;
+        this.result = new SSAResult();
+    }
+
+    /** @return true when the solver was built from a LAL composition */
+    public boolean isLALComposition() {
+        return this.lalComposition != null;
+    }
+
+    /** Every finite LAL composition is accepted; method support is checked by {@link #supportsModelMethod}. */
+    public boolean supports(jline.lang.lal.Composition model) {
+        return model != null;
+    }
+
+    private String lalCacheKey(jline.lang.lal.LalModel snapshot) {
+        return snapshot.signature() + "|" + jline.lang.lal.LalSolverSupport.truncated(this.lalComposition)
+                + "|" + jline.lang.lal.LalSolverSupport.optionsKey(this.options);
+    }
+
+    private void lalEnsureAnalyzed() {
+        if (this.lalResult == null || !lalCacheKey(this.lalComposition.getModel()).equals(this.lalSignature)) {
+            lalRunAnalyzer();
+        }
+    }
+
+    private void lalRunAnalyzer() {
+        long T0 = System.nanoTime();
+        String reason = supportsModelMethod(this.options.method);
+        if (!reason.isEmpty()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), reason);
+        }
+        if (this.options.lang != null && !"java".equals(this.options.lang)) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Language"),
+                    "LAL SSA requires lang=\"java\" in the JAR.");
+        }
+        double[] ts = this.options.timespan;
+        boolean timespanSet = ts == null || ts.length != 2 || ts[0] != 0.0
+                || !(Double.isInfinite(ts[1]) && ts[1] > 0);
+        boolean cutoffSet = false;
+        if (this.options.cutoff != null) {
+            for (int i = 0; i < this.options.cutoff.getNumElements(); i++) {
+                if (!Double.isInfinite(this.options.cutoff.get(i))) {
+                    cutoffSet = true;
+                }
+            }
+        }
+        if (timespanSet
+                || jline.lang.lal.LalSolverSupport.configIsSet(this.options, SolverType.SSA,
+                        java.util.Collections.singleton("warmupfrac"))
+                || this.options.timestep != null || !Double.isInfinite(this.options.timeout) || cutoffSet) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Option"),
+                    "LAL SSA does not yet support finite timespan, config, timestep, path recording, "
+                            + "timeout or cutoff options.");
+        }
+        jline.lang.lal.LalModel snapshot = this.lalComposition.getModel();
+        double warmupfrac = this.options.config == null || this.options.config.warmupfrac == null
+                ? 0.0 : this.options.config.warmupfrac;
+        int count = this.options.events > 0 ? this.options.events : this.options.samples;
+        String method = String.valueOf(this.options.method).toLowerCase();
+        if (method.startsWith("ssa.")) {
+            method = method.substring(4);
+        }
+        jline.lang.lal.LalSsa.Result res = jline.lang.lal.LalSsa.simulate(snapshot, count, this.options.seed,
+                warmupfrac, "nrm".equals(method) ? "nrm" : "ssa");
+        boolean truncated = jline.lang.lal.LalSolverSupport.truncated(this.lalComposition);
+        for (jline.lang.lal.LalTable table : new jline.lang.lal.LalTable[]{res.stateTable, res.actionTable}) {
+            table.setAttr("method", res.method);
+            table.setAttr("statistical", true);
+            table.setAttr("exact", false);
+            table.setAttr("seed", this.options.seed);
+            table.setAttr("events", res.events);
+            table.setAttr("duration", res.duration);
+            table.setAttr("absorbed", res.absorbed);
+            table.setAttr("warmupfrac", warmupfrac);
+            table.setAttr("truncated", truncated);
+        }
+        this.lalResult = res;
+        this.lalSignature = lalCacheKey(snapshot);
+        this.result.runtime = (System.nanoTime() - T0) / 1000000000.0;
+    }
+
+    private void assertNotLALComposition(String caller) {
+        assertNetworkModel(caller);
+    }
+
+    /** Python SolverSSA's wording ({@code _require_network_metrics}). */
+    @Override
+    protected String lalNetworkRefusal(String caller) {
+        return caller + " requires queueing-network station and class metrics; use the LAL state and action tables.";
+    }
+
+    /**
+     * State table of a LAL composition (Python {@code getAvgTable} on a
+     * composition): estimated probability of each agent's local states. Its
+     * attributes record the method, seed, measured events, duration, absorption
+     * and warmup fraction.
+     */
+    public jline.lang.lal.LalTable getLALAvgTable() {
+        if (!isLALComposition()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Model"), "getLALAvgTable requires a LAL composition.");
+        }
+        lalEnsureAnalyzed();
+        return this.lalResult.stateTable.copy();
+    }
+
+    /** Throughput estimate of one LAL action, named as in {@code SolverCTMC.getAvgAct}. */
+    public double getAvgAct(Object... action) {
+        return jline.lang.lal.LalTables.actValue(this.lalComposition, getActTable(), null, action);
+    }
+
+    /** Throughput estimate of a Petri-net mode action {@code (transition, ENABLE|FIRE, mode)}. */
+    public double getAvgActMode(Object node, jline.lang.constant.EventType event, String mode) {
+        return jline.lang.lal.LalTables.actValue(this.lalComposition, getActTable(), mode, node, event);
+    }
+
+    /** Throughput estimates of several actions, each a name or an {@code Object[]} of {@link #getAvgAct} arguments. */
+    public List<Double> getActAvg(List<?> actions) {
+        return jline.lang.lal.LalTables.actValues(this.lalComposition, getActTable(), actions);
+    }
+
+    /** Estimates of the rewards declared with {@code Composition.setReward}, by name. */
+    public Map<String, Double> getAvgReward() {
+        if (!isLALComposition()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Metric"), "SolverSSA.getAvgReward evaluates LAL "
+                    + "composition rewards; for a Network use the reward of the CTMC solver.");
+        }
+        lalEnsureAnalyzed();
+        return new java.util.LinkedHashMap<String, Double>(this.lalResult.rewards);
+    }
+
+    /** Estimated labelled action throughputs of a LAL composition. */
+    public jline.lang.lal.LalTable getActTable() {
+        if (!isLALComposition()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Model"), "getActTable requires a LAL composition.");
+        }
+        lalEnsureAnalyzed();
+        return this.lalResult.actionTable.copy();
+    }
+
+    /** Alias of {@link #getActTable()} (MATLAB and Python {@code getActT}). */
+    public jline.lang.lal.LalTable getActT() {
+        return getActTable();
+    }
+
+    /** Alias of {@link #getActTable()} (MATLAB and Python {@code actT}). */
+    public jline.lang.lal.LalTable actT() {
+        return getActTable();
+    }
+
+    /** Alias of {@link #getActTable()} (MATLAB and Python {@code getActionTable}). */
+    public jline.lang.lal.LalTable getActionTable() {
+        return getActTable();
+    }
+
+    /**
+     * Simulated time of the LAL SSA run over which its estimates were measured
+     * (the run's horizon after the warmup is discarded; infinite when the run
+     * absorbed). Python {@code getTotalSimulatedTime} on a composition.
+     *
+     * @return the measured simulated time
+     */
+    public double getTotalSimulatedTime() {
+        if (!isLALComposition()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Model"),
+                    "getTotalSimulatedTime requires a LAL composition; a Network run does not record its "
+                            + "simulated horizon.");
+        }
+        lalEnsureAnalyzed();
+        return this.lalResult.duration;
+    }
+
+    /**
+     * Number of events of the LAL SSA run over which its estimates were
+     * measured (the event budget less the warmup, fewer when the run absorbed),
+     * the {@code events} attribute of its tables. Python {@code getSampleCount}
+     * on a composition.
+     *
+     * @return the measured event count
+     */
+    public int getSampleCount() {
+        if (!isLALComposition()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Model"),
+                    "getSampleCount requires a LAL composition; a Network run is sized by options.samples.");
+        }
+        lalEnsureAnalyzed();
+        return this.lalResult.events;
+    }
+
+    /**
+     * Refuses a getter that reads the chains, nodes or transient station
+     * metrics of a LINE Network on a LAL composition, with
+     * {@code LINE:unsupported:Language} and the wording of Python SolverSSA
+     * ({@code _require_network_model}) and MATLAB {@code lal_ssa_refuse_network}.
+     */
+    private void assertNetworkLanguage(String caller) {
+        if (isLALComposition()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Language"), caller
+                    + " requires a LINE Network model; SolverSSA on a LAL composition reports the state and action "
+                    + "tables (getLALAvgTable, getActTable).");
+        }
+    }
+
+    @Override
+    public void getTranAvg() {
+        assertNetworkLanguage("getTranAvg");
+        super.getTranAvg();
+    }
+
+    @Override
+    public jline.solvers.SolverResult getAvgChain() {
+        assertNetworkLanguage("getAvgChain");
+        return super.getAvgChain();
+    }
+
+    @Override
+    public jline.solvers.SolverResult getAvgNode() {
+        assertNetworkLanguage("getAvgNode");
+        return super.getAvgNode();
+    }
+
+    @Override
+    public jline.solvers.SolverResult getAvg() {
+        assertNotLALComposition("getAvg");
+        return super.getAvg();
+    }
+
+    @Override
+    public jline.solvers.NetworkAvgTable getAvgTable() {
+        if (isLALComposition()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Metric"), "getAvgTable requires queueing-network "
+                    + "station and class metrics; use getLALAvgTable() for the state table of a LAL composition.");
+        }
+        return super.getAvgTable();
+    }
+
     /**
      * Returns the feature set supported by the SSA solver
      *
@@ -113,7 +373,7 @@ public class SolverSSA extends NetworkSolver {
                 "FluidPlace",
                 "MAP", "MMPP2", "MMAP", "MPH", "APH", "PH", "Replayer",
                 "Coxian", "Erlang", "Exp", "HyperExp",
-                "Det", "Gamma", "Lognormal", "Pareto", "Uniform", "Weibull",  // converted via snNonmarkovToPh
+                "Det", "Gamma", "Lognormal", "Pareto", "Uniform", "Weibull", "LogLogistic", "MassAtOrigin",  // converted via snNonmarkovToPh
                 "StatelessClassSwitcher", "InfiniteServer",
                 "SharedServer", "Buffer", "Dispatcher",
                 // Finite capacity regions: the NRM sample path honours them.
@@ -127,7 +387,8 @@ public class SolverSSA extends NetworkSolver {
                 "SchedStrategy_LCFSPR", "SchedStrategy_PSPRIO",
                 "SchedStrategy_DPSPRIO", "SchedStrategy_GPSPRIO",
                 "SchedStrategy_LCFSPRPRIO", "SchedStrategy_FCFSPRPRIO",
-                "SchedStrategy_PAS", "SchedStrategy_OI", "SchedStrategy_POLLING",
+                "SchedStrategy_PAS", "SchedStrategy_OI", "SchedStrategy_POLLING", "SchedStrategy_RR",
+                "PollingTable", "PollingOrder", "PollingTimer", // serial method only; NRM refuses them
                 // Preemptive resume/restart families, as in MATLAB: the serial engine walks the
                 // same State.afterEventStation arms as SolverCTMC; the NRM refuses them by name.
                 "SchedStrategy_FCFSPR", "SchedStrategy_FCFSPI", "SchedStrategy_LCFSPI",
@@ -149,6 +410,7 @@ public class SolverSSA extends NetworkSolver {
                 "SignalBatchRemoval", "SignalRemovalPolicy",
                 "Fork", "Join", "Forker", "Joiner",
                 "Balking", "Reneging", "Retrial",
+                "RetrialNonPersistent", "OrbitalSearch",
                 "LoadDependence", "ClassDependence", "JointDependence", "GlobalDependence",
                 // c-server stations and binding buffers: the serial engine walks
                 // the same State arms SolverCTMC declares and the NRM honours both
@@ -174,6 +436,7 @@ public class SolverSSA extends NetworkSolver {
     }
 
     public NetworkStruct getStruct() {
+        assertNetworkModel("getStruct");
         return this.model.getStruct(true);
     }
 
@@ -185,16 +448,24 @@ public class SolverSSA extends NetworkSolver {
         this.threadPool = threadPool;
     }
 
+    /** Refusal of every sample-path getter under the 'tstep' method (MATLAB sample*.m). */
+    private static final String TSTEP_NO_PATH =
+            "SSA 'tstep' returns steady-state averages only; it records no sample path.";
+
     @Override public FeatureSet getMethodFeatureSet(String method) {
         if ("mlmc".equalsIgnoreCase(method) || "ssa.mlmc".equalsIgnoreCase(method)) {
             FeatureSet allowed = new FeatureSet(); allowed.setTrue(MLMCNetwork.ALLOWED);
             return allowed;
+        }
+        if ("tstep".equalsIgnoreCase(method) || "ssa.tstep".equalsIgnoreCase(method)) {
+            return jline.solvers.ssa.analyzers.Solver_ssa_analyzer_tstep.featureSet();
         }
         return super.getMethodFeatureSet(method);
     }
 
     /** One result per observation time; intervals are pointwise, not simultaneous. */
     public List<MLMC.Result> getTranReward(String rewardName, double[] times, MLMC.Options control) {
+        assertNetworkModel("getTranReward");
         if (!"mlmc".equals(options.method))
             throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getTranReward requires SSA method mlmc");
         if (times.length == 0) throw new IllegalArgumentException("Observation times must be nonempty");
@@ -226,8 +497,21 @@ public class SolverSSA extends NetworkSolver {
 
     @Override
     public void runAnalyzer() throws IllegalAccessException, ParserConfigurationException, IOException {
+        if (isLALComposition()) {
+            lalRunAnalyzer();
+            return;
+        }
+        // One frame on the per-thread deadline stack for the whole solve:
+        // nested solves draw on it, and the result flag comes from its latch.
+        try (jline.util.LineTimeout.Scope tmo = armTimeout()) {
+            runAnalyzerUnderBudget();
+            flagTimeout(tmo);
+        }
+    }
+
+    private void runAnalyzerUnderBudget() throws IllegalAccessException, ParserConfigurationException, IOException {
         if ("mlmc".equals(options.method))
-            throw new IllegalArgumentException("SSA MLMC estimates finite-horizon rewards; use getTranReward");
+            throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "SSA MLMC estimates finite-horizon rewards; use getTranReward");
         threadPool = Executors.newFixedThreadPool(this.numThreads);
 
         String origmethod = options.method;
@@ -400,6 +684,7 @@ public class SolverSSA extends NetworkSolver {
      * CTMC accessor of the same name reports the exact value.</p>
      */
     public Matrix getStartRate() {
+        assertNetworkModel("getStartRate");
         if (this.result == null || ((SSAResult) this.result).startRate == null) {
             runAnalyzerChecked();
         }
@@ -415,6 +700,7 @@ public class SolverSSA extends NetworkSolver {
      * station i is pushed back into the buffer. Zero at a non-preemptive station.
      */
     public Matrix getPreemptRate() {
+        assertNetworkModel("getPreemptRate");
         if (this.result == null || ((SSAResult) this.result).preemptRate == null) {
             runAnalyzerChecked();
         }
@@ -469,6 +755,28 @@ public class SolverSSA extends NetworkSolver {
      */
     @Override
     public String supportsModelMethod(String method) {
+        if (isLALComposition()) {
+            String m = String.valueOf(method).toLowerCase();
+            if (m.startsWith("ssa.")) {
+                m = m.substring(4);
+            }
+            jline.lang.lal.LalModel snapshot = this.lalComposition.getModel();
+            if (snapshot.hasDiscreteAgent()) {
+                return "SolverSSA simulates continuous time; a discrete-time composition (MarkovChain) "
+                        + "has no holding times to sample.";
+            }
+            if ("nrm".equals(m)) {
+                java.util.SortedSet<String> features = jline.lang.lal.LalCore.modelFeatures(snapshot);
+                if (!features.isEmpty()) {
+                    return "the next-reaction method supports timed hand-declared agents only; the composition uses "
+                            + jline.lang.lal.LalCore.joinFeatures(features) + " actions (use serial).";
+                }
+            }
+            if ("default".equals(m) || "serial".equals(m) || "ssa".equals(m) || "nrm".equals(m)) {
+                return "";
+            }
+            return "LAL compositions support serial SSA and NRM only.";
+        }
         if ("mlmc".equalsIgnoreCase(method) || "ssa.mlmc".equalsIgnoreCase(method)) {
             try { MLMCNetwork.compile(model, null); return ""; }
             catch (IllegalArgumentException ex) { return ex.getMessage(); }
@@ -495,6 +803,14 @@ public class SolverSSA extends NetworkSolver {
                     this.model.getStruct(false));
             if (!nrmWhy.isEmpty()) {
                 return nrmWhy;
+            }
+        }
+        // The 'tstep' rules the feature set cannot state (one class per FCFS/SIRO station, finite rates and
+        // server counts), MATLAB ssa_tstep_refusal.
+        if ("tstep".equalsIgnoreCase(method) || "ssa.tstep".equalsIgnoreCase(method)) {
+            String tsWhy = jline.solvers.ssa.analyzers.Solver_ssa_analyzer_tstep.refusal(this.model.getStruct(false));
+            if (!tsWhy.isEmpty()) {
+                return tsWhy;
             }
         }
         // A fluid Petri net has one engine, the NRM Petri runner, so 'serial' is withdrawn and every other method
@@ -533,6 +849,11 @@ public class SolverSSA extends NetworkSolver {
      */
     @Override
     public void reset() {
+        if (isLALComposition()) {
+            this.lalResult = null;
+            this.lalSignature = null;
+            return;
+        }
         super.reset();
         this.trajCache = null;
         this.trajCacheKey = null;
@@ -555,8 +876,15 @@ public class SolverSSA extends NetworkSolver {
         List<Object> key = trajectoryKey(o);
         if (this.trajCache == null || this.sn != this.trajCacheSn || !key.equals(this.trajCacheKey)) {
             this.resetRandomGeneratorSeed(o.seed);
-            SSAResult r = solver_ssa_analyzer(this.sn, o, this);
-            boolean budgeted = o.timeout > 0 && !Double.isInfinite(o.timeout);
+            // The sample and probability getters reach the analyzer without
+            // runAnalyzer, so the budget is armed here; it also inherits a
+            // caller's deadline, which makes the run budgeted as well.
+            SSAResult r;
+            boolean budgeted;
+            try (jline.util.LineTimeout.Scope tmo = jline.util.LineTimeout.arm(o.timeout)) {
+                budgeted = tmo.isArmed();
+                r = solver_ssa_analyzer(this.sn, o, this);
+            }
             // keyed after the run: a Cache node's results refresh the chains
             this.trajCache = budgeted ? null : r;
             this.trajCacheKey = budgeted ? null : trajectoryKey(o);
@@ -637,324 +965,299 @@ public class SolverSSA extends NetworkSolver {
         return values;
     }
 
-    public SampleNodeState sample(jline.lang.nodes.Node node, Integer numEvents, boolean markActivePassive) throws Exception {
-        if ("mlmc".equals(options.method))
-            throw new IllegalArgumentException("SSA MLMC estimates rewards; use getTranReward");
-        SolverOptions originalOptions = (SolverOptions) this.options.copy();
-        
-        try {
-            // Set number of samples if provided
-            if (numEvents != null) {
-                this.options.samples = numEvents;
-            }
-            
-            // Only support serial method for sampling (as in MATLAB)
-            String originalMethod = this.options.method;
-            if (!this.options.method.equals("serial")) {
-                this.options.method = "serial";
-            }
-            
-            // Force reanalysis 
-            this.options.force = true;
-            
-            // Run the analyzer to get transient state information
-            SSAResult result = trajectory(samplePathOptions());
-            
-            if (result.tranSysState == null || result.tranSync == null) {
-                throw new RuntimeException("Transient state data not available from SSA analyzer");
-            }
-            
-            NetworkStruct sn = this.getStruct();
-            int nodeIndex = node.getNodeIndex();
-            
-            // Get the stateful index for this node (using nodeToStateful like MATLAB)
-            int statefulIndex = (int) sn.nodeToStateful.get(nodeIndex);
-            
-            // Create the sample result
-            SampleNodeState sampleResult = new SampleNodeState();
-            sampleResult.handle = node;
-            sampleResult.isaggregate = false;
-            
-            // Get time points (index 0 in tranSysState)
-            sampleResult.t = result.tranSysState.get(0);
-            
-            // Get state data for this node (index 1 + statefulIndex)
-            sampleResult.state = result.tranSysState.get(1 + statefulIndex);
-            
-            // Process events from sync data - following MATLAB implementation
-            List<jline.lang.Event> events = new ArrayList<>();
-            Matrix tranSync = result.tranSync;
-            
-            for (int e = 0; e < tranSync.length(); e++) {
-                int syncIndex = (int) tranSync.get(e) - 1; // tranSync stores 1-based indices (MATLAB convention)
-                if (syncIndex >= 0 && syncIndex < sn.sync.size() && sn.sync.get(syncIndex) != null) {
-                    // Add active events
-                    if (sn.sync.get(syncIndex).active != null) {
-                        for (jline.lang.Event activeEvent : sn.sync.get(syncIndex).active.values()) {
-                            // Create a copy of the event with the timestamp
-                            jline.lang.Event eventCopy = new jline.lang.Event(
-                                activeEvent.getEvent(), 
-                                activeEvent.getNode(), 
-                                activeEvent.getJobClass()
-                            );
-                            eventCopy.setT(sampleResult.t.get(e));
-                            eventCopy.setProb(activeEvent.getProb());
-                            eventCopy.setState(activeEvent.getState());
-                            eventCopy.setJob(activeEvent.getJob());
-                            events.add(eventCopy);
-                        }
-                    }
-                    
-                    // Add passive events  
-                    if (sn.sync.get(syncIndex).passive != null) {
-                        for (jline.lang.Event passiveEvent : sn.sync.get(syncIndex).passive.values()) {
-                            // Create a copy of the event with the timestamp
-                            jline.lang.Event eventCopy = new jline.lang.Event(
-                                passiveEvent.getEvent(), 
-                                passiveEvent.getNode(), 
-                                passiveEvent.getJobClass()
-                            );
-                            eventCopy.setT(sampleResult.t.get(e));
-                            eventCopy.setProb(passiveEvent.getProb());
-                            eventCopy.setState(passiveEvent.getState());
-                            eventCopy.setJob(passiveEvent.getJob());
-                            events.add(eventCopy);
-                        }
-                    }
-                }
-            }
-            
-            sampleResult.event = events;
-            
-            // Handle active/passive marking if requested
-            if (markActivePassive) {
-                // Create array for active/passive event categorization
-                List<jline.lang.Event[]> categorizedEvents = new ArrayList<>();
-                int numTimePoints = sampleResult.t.length() - 1;
-                
-                for (int ti = 0; ti < numTimePoints; ti++) {
-                    categorizedEvents.add(new jline.lang.Event[]{null, null}); // [active, passive]
-                }
-                
-                // Categorize events by time and type
-                for (jline.lang.Event event : events) {
-                    // Find time index for this event
-                    for (int ti = 0; ti < numTimePoints; ti++) {
-                        if (Math.abs(event.getT() - sampleResult.t.get(ti)) < 1e-10) {
-                            jline.lang.Event[] timeEvents = categorizedEvents.get(ti);
-                            if (event.getEvent() == jline.lang.constant.EventType.ARV) {
-                                timeEvents[1] = event; // passive
-                            } else {
-                                timeEvents[0] = event; // active  
-                            }
-                            break;
-                        }
-                    }
-                }
-                
-                // Convert to simple event list (flatten active/passive structure)
-                List<jline.lang.Event> flatEvents = new ArrayList<>();
-                for (jline.lang.Event[] timeEvents : categorizedEvents) {
-                    if (timeEvents[0] != null) flatEvents.add(timeEvents[0]);
-                    if (timeEvents[1] != null) flatEvents.add(timeEvents[1]);
-                }
-                sampleResult.event = flatEvents;
-            }
-            
-            return sampleResult;
-            
-        } finally {
-            // Restore original options
-            this.options = originalOptions;
-        }
+    /**
+     * Sample path of one node: {@code numEvents} rows, row k holding the LINE State of the node
+     * OCCUPIED UNTIL {@code t(k)}, and the node's OWN events in the six-column layout
+     * {@code [t, node, code, class, jobId, phase]} of {@link SampleResult#getEvent}, the type as a
+     * wire code. SSA tracks no job identity, so jobId is -1; phase is the phase a PHASE event
+     * enters (1-based), 0 elsewhere. See {@link #samplePath}.
+     *
+     * @param node the node to sample
+     * @param numEvents number of rows (steps); null takes {@code options.samples}
+     * @param markActivePassive order each step's events active, passive, PREEMPT, START
+     * @return the node's state rows, times and events
+     * @throws Exception if sampling fails
+     */
+    public SampleResult sample(jline.lang.nodes.Node node, Integer numEvents, boolean markActivePassive) throws Exception {
+        return samplePath(node, numEvents, false, markActivePassive);
     }
 
     /**
-     * Sample node state evolution using SSA simulation
+     * Sample path of one node, see {@link #sample(jline.lang.nodes.Node, Integer, boolean)}.
      *
      * @param node The node to sample from
-     * @param numEvents Number of samples to generate
-     * @return SampleNodeState containing the sampling results  
+     * @param numEvents Number of rows (steps)
+     * @return the node's state rows, times and events
      * @throws Exception if sampling fails
      */
-    public SampleNodeState sample(jline.lang.nodes.Node node, int numEvents) throws Exception {
+    public SampleResult sample(jline.lang.nodes.Node node, int numEvents) throws Exception {
         return sample(node, numEvents, false);
     }
 
     /**
-     * Sample node state evolution using SSA simulation using default sample count
+     * Sample path of one node with {@code options.samples} rows.
      *
      * @param node The node to sample from
-     * @return SampleNodeState containing the sampling results
-     * @throws Exception if sampling fails  
+     * @return the node's state rows, times and events
+     * @throws Exception if sampling fails
      */
-    public SampleNodeState sample(jline.lang.nodes.Node node) throws Exception {
+    public SampleResult sample(jline.lang.nodes.Node node) throws Exception {
         return sample(node, null, false);
     }
 
     /**
-     * Sample aggregated node state evolution using SSA simulation
+     * Sample path of one node as per-class job counts, with the node's own events, see
+     * {@link #sample(jline.lang.nodes.Node, Integer, boolean)}.
      *
      * @param node The node to sample from
-     * @param numEvents Number of samples to generate (overrides solver options if provided)
-     * @param markActivePassive Whether to mark events as active/passive
-     * @return SampleNodeState containing the aggregated sampling results
+     * @param numEvents number of rows (steps); null takes {@code options.samples}
+     * @param markActivePassive order each step's events active, passive, PREEMPT, START
+     * @return the node's per-class counts, times and events
      * @throws Exception if sampling fails
      */
-    public SampleNodeState sampleAggr(jline.lang.nodes.Node node, Integer numEvents, boolean markActivePassive) throws Exception {
-        if ("mlmc".equals(options.method))
-            throw new IllegalArgumentException("SSA MLMC estimates rewards; use getTranReward");
-        SolverOptions originalOptions = (SolverOptions) this.options.copy();
-        
-        try {
-            // Set number of samples if provided
-            if (numEvents != null) {
-                this.options.samples = numEvents;
-            }
-            
-            // Only support serial method for sampling (as in MATLAB)
-            if (!this.options.method.equals("serial")) {
-                this.options.method = "serial";
-            }
-            
-            // Force reanalysis 
-            this.options.force = true;
-            
-            // Run the analyzer to get transient state information
-            SSAResult result = trajectory(samplePathOptions());
-            
-            if (result.tranSysState == null || result.tranSync == null) {
-                throw new RuntimeException("Transient state data not available from SSA analyzer");
-            }
-            
-            NetworkStruct sn = this.getStruct();
-            int nodeIndex = node.getNodeIndex();
-            
-            // Get the stateful index for this node (using nodeToStateful like MATLAB)
-            int statefulIndex = (int) sn.nodeToStateful.get(nodeIndex);
-            
-            // Create the sample result
-            SampleNodeState sampleResult = new SampleNodeState();
-            sampleResult.handle = node;
-            sampleResult.isaggregate = true;
-            
-            // Get time points (index 0 in tranSysState)
-            sampleResult.t = result.tranSysState.get(0);
-            
-            // Get state data for this node (index 1 + statefulIndex) and apply marginal aggregation
-            Matrix nodeState = result.tranSysState.get(1 + statefulIndex);
-            
-            // Apply marginal aggregation as in MATLAB sampleAggr
-            jline.lang.state.State.StateMarginalStatistics marginal = 
-                jline.lang.state.ToMarginal.toMarginal(sn, nodeIndex, nodeState, null, null, null, null, null);
-            
-            sampleResult.state = marginal.nir;
-            
-            // Process events from sync data - following MATLAB implementation
-            List<jline.lang.Event> events = new ArrayList<>();
-            Matrix tranSync = result.tranSync;
-            
-            for (int e = 0; e < tranSync.length(); e++) {
-                int syncIndex = (int) tranSync.get(e) - 1; // tranSync stores 1-based indices (MATLAB convention)
-                if (syncIndex >= 0 && syncIndex < sn.sync.size() && sn.sync.get(syncIndex) != null) {
-                    // Add active events
-                    if (sn.sync.get(syncIndex).active != null) {
-                        for (jline.lang.Event activeEvent : sn.sync.get(syncIndex).active.values()) {
-                            jline.lang.Event eventCopy = new jline.lang.Event(
-                                activeEvent.getEvent(), 
-                                activeEvent.getNode(), 
-                                activeEvent.getJobClass()
-                            );
-                            eventCopy.setT(sampleResult.t.get(e));
-                            eventCopy.setProb(activeEvent.getProb());
-                            eventCopy.setState(activeEvent.getState());
-                            eventCopy.setJob(activeEvent.getJob());
-                            events.add(eventCopy);
-                        }
-                    }
-                    
-                    // Add passive events  
-                    if (sn.sync.get(syncIndex).passive != null) {
-                        for (jline.lang.Event passiveEvent : sn.sync.get(syncIndex).passive.values()) {
-                            jline.lang.Event eventCopy = new jline.lang.Event(
-                                passiveEvent.getEvent(), 
-                                passiveEvent.getNode(), 
-                                passiveEvent.getJobClass()
-                            );
-                            eventCopy.setT(sampleResult.t.get(e));
-                            eventCopy.setProb(passiveEvent.getProb());
-                            eventCopy.setState(passiveEvent.getState());
-                            eventCopy.setJob(passiveEvent.getJob());
-                            events.add(eventCopy);
-                        }
-                    }
-                }
-            }
-            
-            sampleResult.event = events;
-            
-            // Handle active/passive marking if requested
-            if (markActivePassive) {
-                List<jline.lang.Event[]> categorizedEvents = new ArrayList<>();
-                int numTimePoints = sampleResult.t.length() - 1;
-                
-                for (int ti = 0; ti < numTimePoints; ti++) {
-                    categorizedEvents.add(new jline.lang.Event[]{null, null}); // [active, passive]
-                }
-                
-                // Categorize events by time and type
-                for (jline.lang.Event event : events) {
-                    for (int ti = 0; ti < numTimePoints; ti++) {
-                        if (Math.abs(event.getT() - sampleResult.t.get(ti)) < 1e-10) {
-                            jline.lang.Event[] timeEvents = categorizedEvents.get(ti);
-                            if (event.getEvent() == jline.lang.constant.EventType.ARV) {
-                                timeEvents[1] = event; // passive
-                            } else {
-                                timeEvents[0] = event; // active  
-                            }
-                            break;
-                        }
-                    }
-                }
-                
-                // Convert to simple event list (flatten active/passive structure)
-                List<jline.lang.Event> flatEvents = new ArrayList<>();
-                for (jline.lang.Event[] timeEvents : categorizedEvents) {
-                    if (timeEvents[0] != null) flatEvents.add(timeEvents[0]);
-                    if (timeEvents[1] != null) flatEvents.add(timeEvents[1]);
-                }
-                sampleResult.event = flatEvents;
-            }
-            
-            return sampleResult;
-            
-        } finally {
-            // Restore original options
-            this.options = originalOptions;
-        }
+    public SampleResult sampleAggr(jline.lang.nodes.Node node, Integer numEvents, boolean markActivePassive) throws Exception {
+        return samplePath(node, numEvents, true, markActivePassive);
     }
 
     /**
-     * Sample aggregated node state evolution using SSA simulation
+     * Aggregated sample path of one node.
      *
      * @param node The node to sample from
-     * @param numEvents Number of samples to generate
-     * @return SampleNodeState containing the aggregated sampling results  
+     * @param numEvents Number of rows (steps)
+     * @return the node's per-class counts, times and events
      * @throws Exception if sampling fails
      */
-    public SampleNodeState sampleAggr(jline.lang.nodes.Node node, int numEvents) throws Exception {
+    public SampleResult sampleAggr(jline.lang.nodes.Node node, int numEvents) throws Exception {
         return sampleAggr(node, numEvents, false);
     }
 
     /**
-     * Sample aggregated node state evolution using SSA simulation using default sample count
+     * Aggregated sample path of one node with {@code options.samples} rows.
      *
      * @param node The node to sample from
-     * @return SampleNodeState containing the aggregated sampling results
-     * @throws Exception if sampling fails  
+     * @return the node's per-class counts, times and events
+     * @throws Exception if sampling fails
      */
-    public SampleNodeState sampleAggr(jline.lang.nodes.Node node) throws Exception {
+    public SampleResult sampleAggr(jline.lang.nodes.Node node) throws Exception {
         return sampleAggr(node, null, false);
+    }
+
+    /**
+     * The {@code sample*} contract shared with SolverLDES (see {@code _kb/07-cross-language-parity.md}).
+     *
+     * <p>EXACTLY {@code numEvents} rows. The path is drawn one step longer and cut, which leaves the
+     * first {@code numEvents} rows exactly those of a run of that length (the draws are sequential)
+     * and gives the last step a successor state, which the phase and DROP fill below need. A
+     * wall-clock budget can stop the run earlier, and then the path is shorter.</p>
+     *
+     * <p>EVENTS: per step, the active and passive events of the synchronization that fired, then its
+     * PREEMPT and START tags. A passive ARV at a station whose drop rule for the class is DROP, that
+     * leaves the station's count of that class unchanged and is not a self-loop, is a LOSS and is
+     * reported as DROP. A PHASE event carries the phase it enters. A node argument keeps only that
+     * node's events.</p>
+     *
+     * @param node      the node, or null for the whole system
+     * @param numEvents the number of rows, null for {@code options.samples}
+     * @param aggregate per-class counts instead of LINE State rows
+     * @param markActivePassive order each step's events active, passive, PREEMPT, START
+     * @return the sample path
+     */
+    private SampleResult samplePath(jline.lang.nodes.Node node, Integer numEvents, boolean aggregate,
+                                    boolean markActivePassive) throws Exception {
+        if (isLALComposition()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "LAL SSA sample paths are not yet exposed.");
+        }
+        if ("mlmc".equals(options.method))
+            throw new IllegalArgumentException("SSA MLMC estimates rewards; use getTranReward");
+        if ("tstep".equals(options.method))
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), TSTEP_NO_PATH);
+        SolverOptions originalOptions = (SolverOptions) this.options.copy();
+        try {
+            int rows = numEvents != null ? numEvents : this.options.samples;
+            this.options.samples = rows + 1;
+            // only the serial engine records a path, as in MATLAB
+            this.options.method = "serial";
+            this.options.force = true;
+            SSAResult result = trajectory(samplePathOptions());
+            if (result.tranSysState == null || result.tranSync == null) {
+                throw new RuntimeException("Transient state data not available from SSA analyzer");
+            }
+            NetworkStruct sn = this.getStruct();
+            Matrix tFull = result.tranSysState.get(0);
+            int n = Math.min(rows, tFull.getNumRows());
+            Matrix t = firstRows(tFull, n);
+
+            Map<Event, Integer> phaseOf = new java.util.IdentityHashMap<Event, Integer>();
+            List<Event> events = sampleEvents(result, sn, t);
+            refineEvents(events, result, sn, t, phaseOf);
+            if (markActivePassive) {
+                events = markActivePassive(events, t);
+            }
+            int nodeFilter = node == null ? -1 : node.getNodeIndex();
+            Matrix eventMatrix = eventMatrix(events, nodeFilter, phaseOf);
+
+            if (node != null) {
+                int isf = (int) sn.nodeToStateful.get(nodeFilter);
+                Matrix st = firstRows(result.tranSysState.get(1 + isf), n);
+                if (aggregate) {
+                    st = jline.lang.state.ToMarginal.toMarginal(sn, nodeFilter, st, null, null, null, null, null).nir;
+                }
+                return new SampleResult("ssa", t, st, eventMatrix, aggregate, nodeFilter, n);
+            }
+            List<Matrix> states = new ArrayList<Matrix>();
+            for (int isf = 0; isf < sn.nstateful; isf++) {
+                Matrix st = firstRows(result.tranSysState.get(1 + isf), n);
+                if (aggregate) {
+                    int ind = (int) sn.statefulToNode.get(isf);
+                    st = jline.lang.state.ToMarginal.toMarginal(sn, ind, st, null, null, null, null, null).nir;
+                }
+                states.add(st);
+            }
+            return new SampleResult("ssa", t, states, eventMatrix, aggregate, n);
+        } finally {
+            this.options = originalOptions;
+        }
+    }
+
+    private static Matrix firstRows(Matrix m, int n) {
+        if (m.getNumRows() == n) {
+            return m;
+        }
+        Matrix out = new Matrix(n, m.getNumCols());
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < m.getNumCols(); j++) {
+                out.set(i, j, m.get(i, j));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Fills what a synchronization alone does not say, from the step's successor state: the phase a
+     * PHASE event enters, and whether a passive ARV was a loss (DROP). An event of the last step whose
+     * successor was not drawn (a budget stop) is left as the synchronization names it.
+     */
+    private static void refineEvents(List<Event> events, SSAResult result, NetworkStruct sn, Matrix t,
+                                     Map<Event, Integer> phaseOf) {
+        int nsteps = t.getNumRows();
+        int ev = 0;
+        Matrix tFull = result.tranSysState.get(0);
+        while (ev < events.size()) {
+            double te = events.get(ev).getT();
+            int k = ev;
+            while (k < events.size() && events.get(k).getT() == te) {
+                k++;
+            }
+            int step = stepOf(t, te);
+            if (step >= 0 && step + 1 < tFull.getNumRows()) {
+                int activeNode = -1;
+                for (int i = ev; i < k; i++) {
+                    jline.lang.constant.EventType ty = events.get(i).getEvent();
+                    if (ty != jline.lang.constant.EventType.ARV && ty != jline.lang.constant.EventType.START
+                            && ty != jline.lang.constant.EventType.PREEMPT) {
+                        activeNode = events.get(i).getNode();
+                        break;
+                    }
+                }
+                for (int i = ev; i < k; i++) {
+                    Event e = events.get(i);
+                    // only a PHASE or an ARV is refined; a LOCAL event names no node
+                    // (its node index is nnodes), so the type is checked first
+                    if (e.getEvent() != jline.lang.constant.EventType.PHASE
+                            && e.getEvent() != jline.lang.constant.EventType.ARV) {
+                        continue;
+                    }
+                    int ind = e.getNode();
+                    if (sn.isstateful.get(ind) == 0 || sn.isstation.get(ind) == 0) {
+                        continue;
+                    }
+                    int r = e.getJobClass();
+                    Matrix st = result.tranSysState.get(1 + (int) sn.nodeToStateful.get(ind));
+                    Matrix pair = new Matrix(2, st.getNumCols());
+                    for (int j = 0; j < st.getNumCols(); j++) {
+                        pair.set(0, j, st.get(step, j));
+                        pair.set(1, j, st.get(step + 1, j));
+                    }
+                    State.StateMarginalStatistics mg =
+                            jline.lang.state.ToMarginal.toMarginal(sn, ind, pair, null, null, null, null, null);
+                    if (e.getEvent() == jline.lang.constant.EventType.PHASE) {
+                        phaseOf.put(e, enteredPhase(mg, r));
+                    } else if (e.getEvent() == jline.lang.constant.EventType.ARV && ind != activeNode
+                            && isDropRule(sn, ind, r) && mg.nir.get(1, r) == mg.nir.get(0, r)) {
+                        Event d = new Event(jline.lang.constant.EventType.DROP, ind, r);
+                        d.setT(te);
+                        d.setJob(e.getJob());
+                        events.set(i, d);
+                    }
+                }
+            }
+            ev = k;
+        }
+    }
+
+    private static int stepOf(Matrix t, double te) {
+        for (int i = 0; i < t.getNumRows(); i++) {
+            if (t.get(i) == te) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** The 1-based phase of class r whose occupancy rose over the step, 0 when no single phase did. */
+    private static int enteredPhase(State.StateMarginalStatistics mg, int r) {
+        int found = 0;
+        if (mg.kir == null) {
+            return 0;
+        }
+        for (int k = 0; k < mg.kir.size(); k++) {
+            Matrix kk = mg.kir.get(k);
+            if (kk == null || kk.getNumCols() <= r || kk.getNumRows() < 2) {
+                continue;
+            }
+            if (kk.get(1, r) > kk.get(0, r)) {
+                if (found != 0) {
+                    return 0;
+                }
+                found = k + 1;
+            }
+        }
+        return found;
+    }
+
+    private static boolean isDropRule(NetworkStruct sn, int ind, int r) {
+        if (sn.droprule == null) {
+            return false;
+        }
+        int ist = (int) sn.nodeToStation.get(ind);
+        Map<jline.lang.JobClass, jline.lang.constant.DropStrategy> m = sn.droprule.get(sn.stations.get(ist));
+        return m != null && m.get(sn.jobclasses.get(r)) == jline.lang.constant.DropStrategy.Drop;
+    }
+
+    /** The six-column event matrix {@code [t, node, code, class, jobId, phase]}, kept to one node unless nodeFilter < 0. */
+    private static Matrix eventMatrix(List<Event> events, int nodeFilter, Map<Event, Integer> phaseOf) {
+        int n = 0;
+        for (Event e : events) {
+            if (nodeFilter < 0 || e.getNode() == nodeFilter) {
+                n++;
+            }
+        }
+        Matrix m = new Matrix(new org.ejml.data.DMatrixRMaj(n, 6));
+        int i = 0;
+        for (Event e : events) {
+            if (nodeFilter >= 0 && e.getNode() != nodeFilter) {
+                continue;
+            }
+            Integer ph = phaseOf.get(e);
+            m.set(i, 0, e.getT());
+            m.set(i, 1, e.getNode());
+            m.set(i, 2, SampleResult.codeOf(e.getEvent()));
+            m.set(i, 3, e.getJobClass());
+            m.set(i, 4, Double.isNaN(e.getJob()) ? -1 : e.getJob());
+            m.set(i, 5, ph == null ? 0 : ph);
+            i++;
+        }
+        return m;
     }
 
     /**
@@ -963,10 +1266,10 @@ public class SolverSSA extends NetworkSolver {
      *
      * @param node The node to sample from
      * @param streamingOptions Configuration for streaming (endpoint, mode, frequency)
-     * @return SampleNodeState containing the sampling results
+     * @return the sample path, as {@link #sample(jline.lang.nodes.Node, Integer, boolean)}
      * @throws Exception if sampling fails
      */
-    public SampleNodeState stream(jline.lang.nodes.Node node, StreamingOptions streamingOptions) throws Exception {
+    public SampleResult stream(jline.lang.nodes.Node node, StreamingOptions streamingOptions) throws Exception {
         return stream(node, null, streamingOptions);
     }
 
@@ -975,36 +1278,13 @@ public class SolverSSA extends NetworkSolver {
      * Streams phase-detailed state information during simulation.
      *
      * @param node The node to sample from
-     * @param numEvents Number of samples to generate
+     * @param numEvents Number of rows (steps)
      * @param streamingOptions Configuration for streaming (endpoint, mode, frequency)
-     * @return SampleNodeState containing the sampling results
+     * @return the sample path, as {@link #sample(jline.lang.nodes.Node, Integer, boolean)}
      * @throws Exception if sampling fails
      */
-    public SampleNodeState stream(jline.lang.nodes.Node node, Integer numEvents, StreamingOptions streamingOptions) throws Exception {
-        // Try to create collector, but proceed without streaming if it fails (e.g., gRPC issues)
-        try {
-            this.streamingCollector = new Collector(streamingOptions, this.sn);
-        } catch (Throwable e) {
-            // Collector creation failed (likely gRPC/OTLP issue) - proceed without streaming
-            java.util.logging.Logger.getLogger(SolverSSA.class.getName())
-                .log(java.util.logging.Level.WARNING,
-                    "Streaming disabled due to initialization error: " + e.getMessage());
-            this.streamingCollector = null;
-        }
-
-        try {
-            SampleNodeState result = sample(node, numEvents, false);
-            if (this.streamingCollector != null && result.t != null && result.t.length() > 0) {
-                double finalTime = result.t.get(result.t.length() - 1);
-                this.streamingCollector.flush(finalTime);
-            }
-            return result;
-        } finally {
-            if (this.streamingCollector != null) {
-                this.streamingCollector.shutdown();
-                this.streamingCollector = null;
-            }
-        }
+    public SampleResult stream(jline.lang.nodes.Node node, Integer numEvents, StreamingOptions streamingOptions) throws Exception {
+        return streamed(node, numEvents, streamingOptions, false);
     }
 
     /**
@@ -1013,10 +1293,10 @@ public class SolverSSA extends NetworkSolver {
      *
      * @param node The node to sample from
      * @param streamingOptions Configuration for streaming (endpoint, mode, frequency)
-     * @return SampleNodeState containing the aggregated sampling results
+     * @return the aggregated sample path, as {@link #sampleAggr(jline.lang.nodes.Node, Integer, boolean)}
      * @throws Exception if sampling fails
      */
-    public SampleNodeState streamAggr(jline.lang.nodes.Node node, StreamingOptions streamingOptions) throws Exception {
+    public SampleResult streamAggr(jline.lang.nodes.Node node, StreamingOptions streamingOptions) throws Exception {
         return streamAggr(node, null, streamingOptions);
     }
 
@@ -1025,12 +1305,20 @@ public class SolverSSA extends NetworkSolver {
      * Streams state information aggregated by job class during simulation.
      *
      * @param node The node to sample from
-     * @param numEvents Number of samples to generate
+     * @param numEvents Number of rows (steps)
      * @param streamingOptions Configuration for streaming (endpoint, mode, frequency)
-     * @return SampleNodeState containing the aggregated sampling results
+     * @return the aggregated sample path, as {@link #sampleAggr(jline.lang.nodes.Node, Integer, boolean)}
      * @throws Exception if sampling fails
      */
-    public SampleNodeState streamAggr(jline.lang.nodes.Node node, Integer numEvents, StreamingOptions streamingOptions) throws Exception {
+    public SampleResult streamAggr(jline.lang.nodes.Node node, Integer numEvents, StreamingOptions streamingOptions) throws Exception {
+        return streamed(node, numEvents, streamingOptions, true);
+    }
+
+    private SampleResult streamed(jline.lang.nodes.Node node, Integer numEvents, StreamingOptions streamingOptions,
+                                  boolean aggregate) throws Exception {
+        if (isLALComposition()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "LAL SSA sample paths are not yet exposed.");
+        }
         // Try to create collector, but proceed without streaming if it fails (e.g., gRPC issues)
         try {
             this.streamingCollector = new Collector(streamingOptions, this.sn);
@@ -1043,7 +1331,7 @@ public class SolverSSA extends NetworkSolver {
         }
 
         try {
-            SampleNodeState result = sampleAggr(node, numEvents, false);
+            SampleResult result = aggregate ? sampleAggr(node, numEvents, false) : sample(node, numEvents, false);
             if (this.streamingCollector != null && result.t != null && result.t.length() > 0) {
                 double finalTime = result.t.get(result.t.length() - 1);
                 this.streamingCollector.flush(finalTime);
@@ -1078,6 +1366,8 @@ public class SolverSSA extends NetworkSolver {
     private SampleSysState sampleSysInternal(Integer numEvents, boolean markActivePassive) throws Exception {
         if ("mlmc".equals(options.method))
             throw new IllegalArgumentException("SSA MLMC estimates rewards; use getTranReward");
+        if ("tstep".equals(options.method))
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), TSTEP_NO_PATH);
         SolverOptions originalOptions = (SolverOptions) this.options.copy();
         
         try {
@@ -1137,80 +1427,12 @@ public class SolverSSA extends NetworkSolver {
             }
             sampleResult.state = stateList;
             
-            // Process events from sync data - following MATLAB implementation
-            List<jline.lang.Event> events = new ArrayList<>();
-            Matrix tranSync = result.tranSync;
-            
-            for (int e = 0; e < tranSync.length(); e++) {
-                int syncIndex = (int) tranSync.get(e) - 1; // tranSync stores 1-based indices (MATLAB convention)
-                if (syncIndex >= 0 && syncIndex < sn.sync.size() && sn.sync.get(syncIndex) != null) {
-                    // Add active events
-                    if (sn.sync.get(syncIndex).active != null) {
-                        for (jline.lang.Event activeEvent : sn.sync.get(syncIndex).active.values()) {
-                            jline.lang.Event eventCopy = new jline.lang.Event(
-                                activeEvent.getEvent(), 
-                                activeEvent.getNode(), 
-                                activeEvent.getJobClass()
-                            );
-                            eventCopy.setT(sampleResult.t.get(e));
-                            eventCopy.setProb(activeEvent.getProb());
-                            eventCopy.setState(activeEvent.getState());
-                            eventCopy.setJob(activeEvent.getJob());
-                            events.add(eventCopy);
-                        }
-                    }
-                    
-                    // Add passive events  
-                    if (sn.sync.get(syncIndex).passive != null) {
-                        for (jline.lang.Event passiveEvent : sn.sync.get(syncIndex).passive.values()) {
-                            jline.lang.Event eventCopy = new jline.lang.Event(
-                                passiveEvent.getEvent(), 
-                                passiveEvent.getNode(), 
-                                passiveEvent.getJobClass()
-                            );
-                            eventCopy.setT(sampleResult.t.get(e));
-                            eventCopy.setProb(passiveEvent.getProb());
-                            eventCopy.setState(passiveEvent.getState());
-                            eventCopy.setJob(passiveEvent.getJob());
-                            events.add(eventCopy);
-                        }
-                    }
-                }
-            }
-            
+            // active, passive, then the derived PREEMPT and START tags of each step, as MATLAB sample.m
+            List<jline.lang.Event> events = sampleEvents(result, sn, sampleResult.t);
             sampleResult.event = events;
             
-            // Handle active/passive marking if requested
             if (markActivePassive) {
-                List<jline.lang.Event[]> categorizedEvents = new ArrayList<>();
-                int numTimePoints = sampleResult.t.length() - 1;
-                
-                for (int ti = 0; ti < numTimePoints; ti++) {
-                    categorizedEvents.add(new jline.lang.Event[]{null, null}); // [active, passive]
-                }
-                
-                // Categorize events by time and type
-                for (jline.lang.Event event : events) {
-                    for (int ti = 0; ti < numTimePoints; ti++) {
-                        if (Math.abs(event.getT() - sampleResult.t.get(ti)) < 1e-10) {
-                            jline.lang.Event[] timeEvents = categorizedEvents.get(ti);
-                            if (event.getEvent() == jline.lang.constant.EventType.ARV) {
-                                timeEvents[1] = event; // passive
-                            } else {
-                                timeEvents[0] = event; // active  
-                            }
-                            break;
-                        }
-                    }
-                }
-                
-                // Convert to simple event list (flatten active/passive structure)
-                List<jline.lang.Event> flatEvents = new ArrayList<>();
-                for (jline.lang.Event[] timeEvents : categorizedEvents) {
-                    if (timeEvents[0] != null) flatEvents.add(timeEvents[0]);
-                    if (timeEvents[1] != null) flatEvents.add(timeEvents[1]);
-                }
-                sampleResult.event = flatEvents;
+                sampleResult.event = markActivePassive(events, sampleResult.t);
             }
             
             return sampleResult;
@@ -1229,11 +1451,8 @@ public class SolverSSA extends NetworkSolver {
      * @throws Exception if sampling fails
      */
     public SampleResult sampleSys(int numEvents) {
-        if ("mlmc".equals(options.method))
-            throw new IllegalArgumentException("SSA MLMC estimates rewards; use getTranReward");
         try {
-            SampleSysState sysState = sampleSysInternal(numEvents, false);
-            return convertToSampleResult(sysState, numEvents);
+            return samplePath(null, numEvents, false, false);
         } catch (Exception e) {
             throw (e instanceof RuntimeException) ? (RuntimeException) e : new RuntimeException(e); // no MATLAB try: surface it
         }
@@ -1249,8 +1468,8 @@ public class SolverSSA extends NetworkSolver {
      * @return SampleSysState containing the system-wide sampling results
      * @throws Exception if sampling fails  
      */
-    public SampleSysState sampleSys() throws Exception {
-        return sampleSysInternal(null, false);
+    public SampleResult sampleSys() throws Exception {
+        return samplePath(null, null, false, false);
     }
 
     /**
@@ -1264,6 +1483,8 @@ public class SolverSSA extends NetworkSolver {
     private SampleSysState sampleSysAggrInternal(Integer numEvents, boolean markActivePassive) throws Exception {
         if ("mlmc".equals(options.method))
             throw new IllegalArgumentException("SSA MLMC estimates rewards; use getTranReward");
+        if ("tstep".equals(options.method))
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), TSTEP_NO_PATH);
         SolverOptions originalOptions = (SolverOptions) this.options.copy();
         
         try {
@@ -1327,80 +1548,12 @@ public class SolverSSA extends NetworkSolver {
             }
             sampleResult.state = stateList;
             
-            // Process events from sync data - same as sampleSys
-            List<jline.lang.Event> events = new ArrayList<>();
-            Matrix tranSync = result.tranSync;
-            
-            for (int e = 0; e < tranSync.length(); e++) {
-                int syncIndex = (int) tranSync.get(e) - 1; // tranSync stores 1-based indices (MATLAB convention)
-                if (syncIndex >= 0 && syncIndex < sn.sync.size() && sn.sync.get(syncIndex) != null) {
-                    // Add active events
-                    if (sn.sync.get(syncIndex).active != null) {
-                        for (jline.lang.Event activeEvent : sn.sync.get(syncIndex).active.values()) {
-                            jline.lang.Event eventCopy = new jline.lang.Event(
-                                activeEvent.getEvent(), 
-                                activeEvent.getNode(), 
-                                activeEvent.getJobClass()
-                            );
-                            eventCopy.setT(sampleResult.t.get(e));
-                            eventCopy.setProb(activeEvent.getProb());
-                            eventCopy.setState(activeEvent.getState());
-                            eventCopy.setJob(activeEvent.getJob());
-                            events.add(eventCopy);
-                        }
-                    }
-                    
-                    // Add passive events  
-                    if (sn.sync.get(syncIndex).passive != null) {
-                        for (jline.lang.Event passiveEvent : sn.sync.get(syncIndex).passive.values()) {
-                            jline.lang.Event eventCopy = new jline.lang.Event(
-                                passiveEvent.getEvent(), 
-                                passiveEvent.getNode(), 
-                                passiveEvent.getJobClass()
-                            );
-                            eventCopy.setT(sampleResult.t.get(e));
-                            eventCopy.setProb(passiveEvent.getProb());
-                            eventCopy.setState(passiveEvent.getState());
-                            eventCopy.setJob(passiveEvent.getJob());
-                            events.add(eventCopy);
-                        }
-                    }
-                }
-            }
-            
+            // active, passive, then the derived PREEMPT and START tags of each step, as MATLAB sample.m
+            List<jline.lang.Event> events = sampleEvents(result, sn, sampleResult.t);
             sampleResult.event = events;
             
-            // Handle active/passive marking if requested
             if (markActivePassive) {
-                List<jline.lang.Event[]> categorizedEvents = new ArrayList<>();
-                int numTimePoints = sampleResult.t.length() - 1;
-                
-                for (int ti = 0; ti < numTimePoints; ti++) {
-                    categorizedEvents.add(new jline.lang.Event[]{null, null}); // [active, passive]
-                }
-                
-                // Categorize events by time and type
-                for (jline.lang.Event event : events) {
-                    for (int ti = 0; ti < numTimePoints; ti++) {
-                        if (Math.abs(event.getT() - sampleResult.t.get(ti)) < 1e-10) {
-                            jline.lang.Event[] timeEvents = categorizedEvents.get(ti);
-                            if (event.getEvent() == jline.lang.constant.EventType.ARV) {
-                                timeEvents[1] = event; // passive
-                            } else {
-                                timeEvents[0] = event; // active  
-                            }
-                            break;
-                        }
-                    }
-                }
-                
-                // Convert to simple event list (flatten active/passive structure)
-                List<jline.lang.Event> flatEvents = new ArrayList<>();
-                for (jline.lang.Event[] timeEvents : categorizedEvents) {
-                    if (timeEvents[0] != null) flatEvents.add(timeEvents[0]);
-                    if (timeEvents[1] != null) flatEvents.add(timeEvents[1]);
-                }
-                sampleResult.event = flatEvents;
+                sampleResult.event = markActivePassive(events, sampleResult.t);
             }
             
             return sampleResult;
@@ -1419,11 +1572,8 @@ public class SolverSSA extends NetworkSolver {
      * @throws Exception if sampling fails
      */
     public SampleResult sampleSysAggr(int numEvents) {
-        if ("mlmc".equals(options.method))
-            throw new IllegalArgumentException("SSA MLMC estimates rewards; use getTranReward");
         try {
-            SampleSysState sysState = sampleSysAggrInternal(numEvents, false);
-            return convertToSampleResult(sysState, numEvents);
+            return samplePath(null, numEvents, true, false);
         } catch (Exception e) {
             throw (e instanceof RuntimeException) ? (RuntimeException) e : new RuntimeException(e); // no MATLAB try: surface it
         }
@@ -1435,8 +1585,8 @@ public class SolverSSA extends NetworkSolver {
      * @return SampleSysState containing the aggregated system-wide sampling results
      * @throws Exception if sampling fails  
      */
-    public SampleSysState sampleSysAggr() throws Exception {
-        return sampleSysAggrInternal(null, false);
+    public SampleResult sampleSysAggr() throws Exception {
+        return samplePath(null, null, true, false);
     }
 
     /**
@@ -1448,6 +1598,7 @@ public class SolverSSA extends NetworkSolver {
      * @throws Exception if probability calculation fails
      */
     public double getProb(jline.lang.nodes.Node node, Matrix state) throws Exception {
+        assertNetworkStateMapping("getProb");
         SolverOptions originalOptions = (SolverOptions) this.options.copy();
         
         try {
@@ -1580,6 +1731,7 @@ public class SolverSSA extends NetworkSolver {
      */
     @Override
     public ProbabilityResult getProb(int node, Matrix state) {
+        assertNetworkStateMapping("getProb");
         try {
             // Convert node index to Node object
             if (node < 0 || node >= this.model.getNumberOfNodes()) {
@@ -1602,6 +1754,7 @@ public class SolverSSA extends NetworkSolver {
      * @throws Exception if probability calculation fails
      */
     public double getProbAggr(jline.lang.nodes.Node node, Matrix state) throws Exception {
+        assertNetworkStateMapping("getProbAggr");
         SolverOptions originalOptions = (SolverOptions) this.options.copy();
 
         try {
@@ -1609,7 +1762,7 @@ public class SolverSSA extends NetworkSolver {
             this.options.force = true;
 
             // Get aggregated system state sample
-            SampleSysState tranSysStateAggr = this.sampleSysAggr(); // a failed sample propagates, as in MATLAB
+            SampleSysState tranSysStateAggr = this.sampleSysAggrInternal(null, false); // a failed sample propagates, as in MATLAB
 
             // Validate sample result
             if (tranSysStateAggr == null || tranSysStateAggr.t == null ||
@@ -1753,6 +1906,7 @@ public class SolverSSA extends NetworkSolver {
      */
     @Override
     public ProbabilityResult getProbAggr(int node, Matrix state) {
+        assertNetworkStateMapping("getProbAggr");
         try {
             if (node < 0 || node >= this.model.getNumberOfNodes()) {
                 return new ProbabilityResult(Double.NaN);
@@ -1770,6 +1924,7 @@ public class SolverSSA extends NetworkSolver {
      * @throws Exception if probability calculation fails
      */
     public ProbabilityResult getProbSys() {
+        assertNetworkStateMapping("getProbSys");
         try {
             double prob = getProbSysInternal();
             return new ProbabilityResult(prob);
@@ -1786,7 +1941,7 @@ public class SolverSSA extends NetworkSolver {
             this.options.force = true;
             
             // Get system state sample
-            SampleSysState tranSysState = this.sampleSys();
+            SampleSysState tranSysState = this.sampleSysInternal(null, false);
             
             // Combine time and state data
             List<Matrix> allStateData = new ArrayList<>();
@@ -1895,6 +2050,7 @@ public class SolverSSA extends NetworkSolver {
      * @throws Exception if probability calculation fails
      */
     public ProbabilityResult getProbSysAggr() {
+        assertNetworkStateMapping("getProbSysAggr");
         try {
             double prob = getProbSysAggrInternal();
             return new ProbabilityResult(prob);
@@ -1911,7 +2067,7 @@ public class SolverSSA extends NetworkSolver {
             this.options.force = true;
             
             // Get aggregated system state sample
-            SampleSysState tranSysStateAggr = this.sampleSysAggr();
+            SampleSysState tranSysStateAggr = this.sampleSysAggrInternal(null, false);
             
             // Combine time and state data
             List<Matrix> allStateData = new ArrayList<>();
@@ -2021,30 +2177,104 @@ public class SolverSSA extends NetworkSolver {
     }
     
     /**
-     * Convert SampleSysState to SampleResult for API compatibility
+     * Events of a sampled SSA path, step by step: the active and passive events of
+     * the synchronization that fired, then the derived PREEMPT and then START tags of
+     * that transition, all stamped with the step epoch {@code t(e)}, as MATLAB
+     * {@code @SolverSSA/sample.m}. PREEMPT precedes START because the victim leaves
+     * the server before the job that displaced it takes it.
      */
-    private SampleResult convertToSampleResult(SampleSysState sysState, int numEvents) {
-        if (sysState == null) {
-            return new SampleResult();
-        }
-        
-        // Convert event list to Matrix 
-        Matrix eventMatrix = new Matrix(0, 0);
-        if (sysState.event != null && !sysState.event.isEmpty()) {
-            eventMatrix = new Matrix(sysState.event.size(), 3); // time, node, class
-            for (int i = 0; i < sysState.event.size(); i++) {
-                Event evt = sysState.event.get(i);
-                eventMatrix.set(i, 0, evt.getT());
-                eventMatrix.set(i, 1, evt.getNode());
-                eventMatrix.set(i, 2, evt.getJobClass());
+    private static List<jline.lang.Event> sampleEvents(SSAResult result, NetworkStruct sn, Matrix t) {
+        List<jline.lang.Event> events = new ArrayList<>();
+        Matrix tranSync = result.tranSync;
+        int steps = Math.min(tranSync.length(), t.length());
+        for (int e = 0; e < steps; e++) {
+            double te = t.get(e);
+            int syncIndex = (int) tranSync.get(e) - 1; // tranSync stores 1-based indices (MATLAB convention)
+            if (syncIndex >= 0 && syncIndex < sn.sync.size() && sn.sync.get(syncIndex) != null) {
+                if (sn.sync.get(syncIndex).active != null) {
+                    for (jline.lang.Event ev : sn.sync.get(syncIndex).active.values()) {
+                        events.add(stampedCopy(ev, te));
+                    }
+                }
+                if (sn.sync.get(syncIndex).passive != null) {
+                    for (jline.lang.Event ev : sn.sync.get(syncIndex).passive.values()) {
+                        events.add(stampedCopy(ev, te));
+                    }
+                }
+            }
+            int[][] tags = result.tranTags == null ? null : result.tranTags.get(e);
+            if (tags != null) {
+                for (int kind = 1; kind >= 0; kind--) { // PREEMPT (1) before START (0)
+                    for (int[] tag : tags) {
+                        if (tag[2] != kind) {
+                            continue;
+                        }
+                        int node = (int) sn.statefulToNode.get(tag[0]);
+                        jline.lang.Event ev = new jline.lang.Event(
+                                kind == 1 ? jline.lang.constant.EventType.PREEMPT : jline.lang.constant.EventType.START,
+                                node, tag[1]);
+                        ev.setT(te);
+                        events.add(ev);
+                    }
+                }
             }
         }
-        
-        return new SampleResult("ssa", sysState.t != null ? sysState.t : new Matrix(0, 0), 
-                               sysState.state != null ? sysState.state : new ArrayList<>(), 
-                               eventMatrix, sysState.isaggregate, numEvents);
+        return events;
     }
-    
+
+    private static jline.lang.Event stampedCopy(jline.lang.Event src, double t) {
+        jline.lang.Event c = new jline.lang.Event(src.getEvent(), src.getNode(), src.getJobClass());
+        c.setT(t);
+        c.setProb(src.getProb());
+        c.setState(src.getState());
+        c.setJob(src.getJob());
+        return c;
+    }
+
+    /**
+     * Active/passive view of a sampled path, as MATLAB's {@code markActivePassive}:
+     * per step before the last, the active event, then the passive (ARV) event, then
+     * the PREEMPT and START tags of that step. MATLAB keeps START and PREEMPT in
+     * fields of their own so they never displace the event that actually fired; this
+     * flat list keeps them after the active/passive pair for the same reason.
+     */
+    private static List<jline.lang.Event> markActivePassive(List<jline.lang.Event> events, Matrix t) {
+        int numTimePoints = t.length() - 1;
+        List<jline.lang.Event[]> ap = new ArrayList<>();
+        List<List<jline.lang.Event>> preempt = new ArrayList<>();
+        List<List<jline.lang.Event>> start = new ArrayList<>();
+        for (int ti = 0; ti < numTimePoints; ti++) {
+            ap.add(new jline.lang.Event[]{null, null});
+            preempt.add(new ArrayList<jline.lang.Event>());
+            start.add(new ArrayList<jline.lang.Event>());
+        }
+        for (jline.lang.Event event : events) {
+            for (int ti = 0; ti < numTimePoints; ti++) {
+                if (event.getT() == t.get(ti)) {
+                    jline.lang.constant.EventType ty = event.getEvent();
+                    if (ty == jline.lang.constant.EventType.ARV) {
+                        ap.get(ti)[1] = event;
+                    } else if (ty == jline.lang.constant.EventType.START) {
+                        start.get(ti).add(event);
+                    } else if (ty == jline.lang.constant.EventType.PREEMPT) {
+                        preempt.get(ti).add(event);
+                    } else {
+                        ap.get(ti)[0] = event;
+                    }
+                    break;
+                }
+            }
+        }
+        List<jline.lang.Event> flat = new ArrayList<>();
+        for (int ti = 0; ti < numTimePoints; ti++) {
+            if (ap.get(ti)[0] != null) flat.add(ap.get(ti)[0]);
+            if (ap.get(ti)[1] != null) flat.add(ap.get(ti)[1]);
+            flat.addAll(preempt.get(ti));
+            flat.addAll(start.get(ti));
+        }
+        return flat;
+    }
+
     /**
      * Rename existing methods to avoid conflicts
      */

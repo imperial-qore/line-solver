@@ -57,7 +57,7 @@ QsysResult<T> qsys_gig1_approx_myskja(const T& lambda, const T& mu, const T& ca,
     const T one = num_traits<T>::from_int(1);
     const T two = num_traits<T>::from_int(2);
     const T rho = lambda / mu;
-    detail::require_no_pole(T(one - rho), "qsys_gig1_approx_myskja");
+    if (detail::saturated(rho, "qsys_gig1_approx_myskja")) return {detail::num_inf<T>(), one};
     const T expo = one / rho - rho;
     const T Wq = rho / (two * mu * (one - rho)) *
                  ((one + cs * cs) +

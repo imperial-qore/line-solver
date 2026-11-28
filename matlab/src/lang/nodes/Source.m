@@ -163,6 +163,12 @@ classdef Source < Station
             % SETARRIVAL(CLASS, DISTRIBUTION)
             % distribution can be a Distribution object or a Workflow object
 
+            if isa(distribution, 'Defective')
+                line_error('LINE:input:Argument', mfilename, ['A Defective law is infinite with ' ...
+                    'probability pInf, so its mean is Inf and it cannot be an %s time. Use it as a ' ...
+                    'lifetime or failure law, or MassAtOrigin for an atom at zero.'], 'interarrival');
+            end
+
             % If Workflow, convert to PH distribution
             if isa(distribution, 'Workflow')
                 distribution = distribution.toPH();

@@ -172,6 +172,18 @@ public final class Pfqn_panaceald {
                 }
             }
         }
+        // The expansion is ASYMPTOTIC, not convergent: a truncation is meaningful
+        // only while the retained terms decrease. Normal usage alone does not
+        // guarantee that at small populations: on a two-class repairman model with
+        // N=(1,1) and alpha=0.13 the coefficients are 1, -27.25, 2484.4 and the
+        // truncated sums give G=7.5, a negative value and 18436 against the exact
+        // 2.1333. Outside this regime the expansion reports NaN (the caller's
+        // "not in normal usage" refusal) instead of a number.
+        for (int k = 1; k < terms; k++) {
+            if (FastMath.abs(A[k]) >= FastMath.abs(A[k - 1])) {
+                return new Ret.pfqnNc(Double.NaN, Double.NaN, method);
+            }
+        }
         double I = 0.0;
         for (int n = 0; n < terms; n++) I += A[n];
         if (I <= 0) {

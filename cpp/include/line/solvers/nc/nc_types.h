@@ -24,6 +24,8 @@
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/mva/mva_types.h"
 #include "line/solvers/cache_metrics.h"
+#include "line/solvers/lossn_info.h"
+#include "line/solvers/slotted_request.h"
 #include "line/util/matrix.h"
 
 namespace line {
@@ -104,9 +106,28 @@ struct NcSolverOptions {
      * question is a different number, not a worse one.
      */
     bool slotted = false;
-    /** `options.config.slotlength`, the slot length in model time units. */
+    /**
+     * `options.config.timescale`: "auto", "discrete" or "continuous". NC reads
+     * "auto" as continuous; "discrete" means the same as `slotted`. Both are
+     * read through `solvers::slotted_request`, shared with MAM and LDES.
+     */
+    std::string timescale = "auto";
+    /**
+     * `options.config.slotlength`, the slot length in model time units: the
+     * lattice unit, never a rescale. The product form needs the unit slot.
+     */
     double slotlength = 1.0;
 };
+
+/**
+ * True when the caller asked for the discrete-time route (`slotted` or
+ * timescale "discrete"). Never inferred from the model: a Geometric service
+ * time is an ordinary continuous-time model unless the caller declares the slot
+ * lattice, so NC reads timescale "auto" as continuous.
+ */
+inline bool nc_is_slotted(const NcSolverOptions& opt) {
+    return solvers::slotted_request(opt.timescale, opt.slotted, opt.slotlength).discrete();
+}
 
 /** The `[Q,U,R,T,C,X,lG]` of the reference, plus the algorithm that ran. */
 template <class T>
@@ -157,6 +178,12 @@ struct NcSolution {
     std::vector<long> cftp_horizon;
     std::vector<std::vector<int>> cftp_space;
     std::vector<T> cftp_prob;
+    /**
+     * Set only by the loss-network analyzer (`solver_nc_lossn.h`), EMPTY for
+     * every other model: the inputs `getAvgLinkTable` re-solves with the same
+     * method, MATLAB's `self.result.LossN`.
+     */
+    solvers::LossnInfo lossn;
 };
 
 }  // namespace nc

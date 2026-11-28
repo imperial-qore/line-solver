@@ -51,6 +51,9 @@ list = inspace(:,1:W);
 varcols = inspace(:,(W+1):end);   % routing local variables
 nrows = size(inspace,1);
 cap = sn.cap(ist);
+if isinf(cap)
+    line_error(mfilename,'PAS stations require finite capacity for state-space generation.');
+end
 
 switch event
     case EventType.ARV % passive: append the arriving job at the back of the list

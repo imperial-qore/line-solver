@@ -16,21 +16,15 @@
  * With S(i) = sum_l gamma(i,l) xi(l) from cache_xi_fp,
  *
  *   prob(i,1)   = 1 / (1 + S(i))          (miss)
- *   prob(i,1+l) = S(i) / (1 + S(i))       (hit, as written by the references)
+ *   prob(i,1+l) = gamma(i,l) xi(l) / (1 + S(i))   (item i in list l)
  *
  * ARITHMETIC: transcendental, inherited from cache_xi_fp's tolerance-stopped
  * iteration.
  *
- * REFERENCE DEFECT (both codebases): the hit entry is the AGGREGATE hit
- * probability S/(1+S), written identically into all h list columns, instead of
- * the per-list gamma(i,l) xi(l)/(1+S(i)). MATLAB's
- * `prob(i,2:(1+h)) = gamma(i,:)*xi(:) ./ (1+gamma(i,:)*xi(:))` is a scalar
- * broadcast over the row, and the JAR reproduces it with an explicit loop that
- * stores the same `mul.get(0)` in every column. The consequence is that the
- * row sums to 1 + (h-1) S/(1+S), not to 1, whenever h > 1; only h == 1 is
- * correct. This port is faithful to the references -- correcting it here would
- * silently diverge from MATLAB and the JAR -- and the conservation test in the
- * suite is asserted only for h == 1 for exactly this reason.
+ * Each row sums to 1, and column 1+l sums over items to m(l), which is the
+ * equation cache_xi_fp solves. Until 2026-11-14 all four codebases wrote the
+ * AGGREGATE hit probability S/(1+S) into every list column (a scalar broadcast
+ * in MATLAB), so a row summed to 1 + (h-1) S/(1+S) whenever h > 1.
  */
 
 #include <cstddef>
@@ -49,7 +43,7 @@ namespace cache {
  *
  * @param gamma (n x h) access factors
  * @param m     (h) list capacities
- * @return (n x (h+1)); column 0 miss, columns 1..h hit (see the defect note)
+ * @return (n x (h+1)); column 0 miss, column 1+l the probability of list l
  */
 template <class T>
 Matrix<T> cache_prob_fpi(const Matrix<T>& gamma, const std::vector<int>& m) {
@@ -67,7 +61,7 @@ Matrix<T> cache_prob_fpi(const Matrix<T>& gamma, const std::vector<int>& m) {
         for (std::size_t l = 0; l < h; ++l) s += gamma(i, l) * f.xi[l];
         const T den = one + s;
         prob(i, 0) = one / den;
-        for (std::size_t l = 0; l < h; ++l) prob(i, 1 + l) = s / den;
+        for (std::size_t l = 0; l < h; ++l) prob(i, 1 + l) = gamma(i, l) * f.xi[l] / den;
     }
     return prob;
 }

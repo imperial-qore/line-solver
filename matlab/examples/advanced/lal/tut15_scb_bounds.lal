@@ -1,0 +1,12 @@
+# The aggregated single-class SCB example in tut15_bound_analysis.m.
+network ScbDemo
+node S1 queue PS
+node S2 queue PS
+node S3 queue PS
+class C closed 4 S1
+service S1 C exp 8.771929824561402
+service S2 C exp 25
+service S3 C exp 16.129032258064516
+route C C S1 S2 1
+route C C S2 S3 1
+route C C S3 S1 1

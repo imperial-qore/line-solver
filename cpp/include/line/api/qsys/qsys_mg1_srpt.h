@@ -28,7 +28,9 @@
  *
  * Each class is matched to (mean 1/mu_r, scv cs_r^2) by an exponential when
  * cs_r = 1, a balanced-means two-phase hyperexponential when cs_r > 1, and a
- * Tijms mixture of Erlang-(k-1)/Erlang-k when cs_r < 1. The integrals are
+ * Tijms mixture of Erlang-(k-1)/Erlang-k when cs_r < 1. A class with cs_r = 0
+ * is a point mass, and any such class sends the call to the exact quadrature
+ * of qsys_sizequad.h (Mode::SRPT), since the size law then has an atom. The integrals are
  * evaluated by cumulative trapezoid quadrature on the same fixed grid MATLAB
  * builds: 40 e-foldings of the slowest phase, and at least 20000 points, or
  * 200 per unit of phase-rate spread. That grid, not the formula, sets the
@@ -40,11 +42,13 @@
  */
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <vector>
 
 #include "line/api/qsys/qsys_mg1_setf.h"
 #include "line/api/qsys/qsys_quadrature.h"
+#include "line/api/qsys/qsys_sizequad.h"
 #include "line/api/qsys/qsys_types.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
@@ -194,6 +198,28 @@ Mg1DisciplineResult<T> qsys_mg1_srpt(const std::vector<T>& lambda, const std::ve
     std::vector<T> p(K);
     for (std::size_t i = 0; i < K; ++i) p[i] = lambda[i] / lambda_total;
 
+    bool any_det = false;
+    for (const T& c : cs) any_det = any_det || num_traits<T>::to_double(c) == 0.0;
+    if (any_det) {
+        // A deterministic class puts an atom in the size law, which the grid
+        // below cannot carry (the Tijms fit needs cs > 0, and the trapezoid
+        // rule smears the jump of rho(x)). Use the exact quadrature over the
+        // same two-moment laws plus the point mass, with rho-(x) and rho+(x)
+        // at an atom (equal sizes served FCFS), as MATLAB does; in double.
+        std::vector<double> l(K), m(K), c(K);
+        for (std::size_t i = 0; i < K; ++i) {
+            l[i] = num_traits<T>::to_double(lambda[i]);
+            m[i] = num_traits<T>::to_double(mu[i]);
+            c[i] = num_traits<T>::to_double(cs[i]);
+        }
+        const std::vector<double> Wd = sizequad::solve(l, m, c, sizequad::Mode::SRPT);
+        Mg1DisciplineResult<T> rd;
+        rd.W.assign(K, zero);
+        for (std::size_t k = 0; k < K; ++k) rd.W[k] = T(num_traits<T>::from_double(Wd[k]));
+        rd.rhohat = detail::mg1_discipline_rhohat(lambda, rd.W);
+        return rd;
+    }
+
     std::vector<detail::SrptFit<T>> fits;
     fits.reserve(K);
     T rate_min = zero, rate_max = zero;
@@ -205,7 +231,16 @@ Mg1DisciplineResult<T> qsys_mg1_srpt(const std::vector<T>& lambda, const std::ve
     if (rate_min <= zero) throw NumericError(ErrorKind{"Degenerate"}, "qsys_mg1_srpt: degenerate phase rate");
 
     // Grid: 40 e-foldings of the slowest phase, 200 points per rate ratio.
-    const T xmax = num_traits<T>::from_int(40) / rate_min;
+    T xmax = num_traits<T>::from_int(40) / rate_min;
+    for (std::size_t r = 0; r < K; ++r) {
+        if (fits[r].kind != detail::SrptFit<T>::ERLANG_MIX) continue;
+        // An Erlang-k phase rate does not bound the law, whose mass sits
+        // near k/rate: also cover k + 15 sqrt(k) phases, or the grid ends
+        // before the mean once k > 40 (cs < 0.16 gave W ~ 0).
+        const double kd = static_cast<double>(fits[r].k);
+        const T xr = num_traits<T>::from_double(kd + 15.0 * std::sqrt(kd)) / fits[r].rate;
+        if (xr > xmax) xmax = xr;
+    }
     const double ratio = num_traits<T>::to_double(rate_max) / num_traits<T>::to_double(rate_min);
     std::size_t N = static_cast<std::size_t>(std::ceil(200.0 * ratio));
     if (N < 20000u) N = 20000u;

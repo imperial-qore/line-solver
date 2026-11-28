@@ -18,6 +18,18 @@ from ..distributions.continuous import Immediate
 from line_solver.api.io.errors import LineInputError, LineUnsupportedError, LineUnsupportedValueError
 
 
+
+def _refuse_defective(distribution, what):
+    """A Defective law has mean Inf, so it is a lifetime or failure law only (as MATLAB)."""
+    if type(distribution).__name__ == 'Defective':
+        from ..api.io.errors import LineInputError
+        raise LineInputError(
+            'A Defective law is infinite with probability pInf, so its mean is Inf and it '
+            'cannot be a%s %s time. Use it as a lifetime or failure law, or MassAtOrigin '
+            'for an atom at zero.' % ('n' if what[0] in 'aeiou' else '', what),
+            error_id='LINE:input:Argument')
+
+
 class Queue(Station):
     """
     Queue station for customer service.
@@ -62,6 +74,8 @@ class Queue(Station):
         # Pass-and-swap (PAS) properties
         self._swap_graph = None    # (nclasses x nclasses) class compatibility/swap graph
         self._svc_rate_fun = None  # callable mu(c): total service rate of ordered state c
+        # Round-robin (RR) property: per-class time slice (quantum) distribution
+        self._quantum = {}         # Dict[class index, Distribution]
 
         # Initialize scheduling policy type
         self._set_sched_policy()
@@ -96,6 +110,28 @@ class Queue(Station):
         """Get scheduling policy (preemptive or non-preemptive)."""
         return self._sched_policy
 
+    def set_load_dependence(self, alpha) -> None:
+        """
+        Set load-dependent service rates alpha(n), n = 1, 2, ...
+
+        MATLAB Queue.setLoadDependence admits PS, DPS and FCFS stations only
+        and refuses every other discipline by name; the JAR does the same.
+        This port used to accept any discipline, so a model MATLAB refuses to
+        build (a load-dependent SIRO, LCFS, HOL or INF station) was solved here.
+        Model transformations that build such stations call
+        set_limited_load_dependence, as MATLAB's call setLimitedLoadDependence.
+        """
+        name = getattr(self._sched_strategy, 'name', None)
+        if name not in ('PS', 'DPS', 'FCFS'):
+            raise LineUnsupportedError(
+                "Load-dependence supported only for processor sharing (PS), "
+                "discriminatory processor sharing (DPS) and first-come "
+                "first-serve (FCFS) stations.",
+                error_id='LINE:unsupported:LoadDependence')
+        self.set_limited_load_dependence(alpha)
+
+    setLoadDependence = set_load_dependence
+
     def set_service(self, jobclass: JobClass, distribution=None, weight: float = None) -> None:
         """
         Set service time distribution for a job class.
@@ -115,6 +151,7 @@ class Queue(Station):
         if getattr(self._sched_strategy, 'name', None) in ('PAS', 'OI'):
             self.set_service_rate_function(jobclass)
             return
+        _refuse_defective(distribution, 'service')
         previous = self._service_process.get(jobclass)
         # Store the distribution (and optional weight for future use)
         self._service_process[jobclass] = distribution
@@ -224,6 +261,48 @@ class Queue(Station):
     def get_swap_graph(self):
         """Return the (nclasses x nclasses) swap graph of a PAS queue, or None."""
         return self._swap_graph
+
+    def set_quantum(self, *args) -> None:
+        """
+        Set the time slice (quantum) of a round-robin (SchedStrategy.RR) queue.
+
+        Usage: ``set_quantum(distrib)`` for every class of the model, or
+        ``set_quantum(jobclass, distrib)``. The job in service runs until its
+        service completes or its quantum expires, whichever comes first; on
+        expiry it is preempted (preemptive resume, its service phase is kept)
+        and rejoins the TAIL of the queue, and a fresh quantum is drawn at every
+        entry into service (Haverkort 1998, Sect. 6.4). ``distrib`` is a
+        Markovian law (Exp, Erlang, HyperExp, APH, Coxian, PH) or, for
+        simulation only, Det.
+        """
+        if getattr(self._sched_strategy, 'name', None) != 'RR':
+            raise LineInputError('set_quantum can only be invoked on queues with SchedStrategy.RR.',
+                                 error_id='LINE:input:Argument')
+        if len(args) == 1:
+            classes = self._model.get_classes() if self._model is not None else []
+            targets = list(range(len(classes)))
+            qdist = args[0]
+        elif len(args) == 2:
+            targets = [int(args[0].get_index0())]
+            qdist = args[1]
+        else:
+            raise LineInputError('set_quantum expects (distrib) or (jobclass, distrib).',
+                                 error_id='LINE:input:Argument')
+        if type(qdist).__name__ in ('Disabled', 'Immediate') or not hasattr(qdist, 'getMean'):
+            raise LineInputError('The RR quantum must be a non-degenerate time distribution '
+                                 '(Exp, Erlang, HyperExp, APH, Coxian, PH, or Det for simulation).',
+                                 error_id='LINE:input:Argument')
+        for c in targets:
+            self._quantum[c] = qdist
+        # the quantum lives in sn.nodeparam and sizes the state block
+        if self._model is not None:
+            self._model._sn = None
+        self._invalidate_java()
+
+    def get_quantum(self, jobclass):
+        """Return the RR quantum distribution of ``jobclass``, or None if unset."""
+        c = int(jobclass.get_index0())
+        return self._quantum.get(c)
 
     def set_service_rate_function(self, mu_fun) -> None:
         """
@@ -553,6 +632,8 @@ class Queue(Station):
     getServiceRates = get_service_rates
     setSwapGraph = set_swap_graph
     getSwapGraph = get_swap_graph
+    setQuantum = set_quantum
+    getQuantum = get_quantum
     setServiceRateFunction = set_service_rate_function
     getServiceRateFunction = get_service_rate_function
     # Re-alias so the DPS/GPS multi-server guard is not bypassed via the base aliases
@@ -722,20 +803,27 @@ class Queue(Station):
         Set the polling type for this queue.
 
         Args:
-            polling_type: PollingType enum value (EXHAUSTIVE, GATED, KLIMITED)
-            k: For KLIMITED polling, the maximum number of jobs to serve (default: 1)
+            polling_type: PollingType enum value (EXHAUSTIVE, GATED, KLIMITED,
+                DECREMENTING, GLIMITED)
+            k: For KLIMITED and GLIMITED polling, the maximum number of jobs to
+                serve per visit (default: 1). KLIMITED counts arrivals during
+                the visit; GLIMITED serves at most k of the jobs found at the
+                polling instant.
         """
         self._polling_type = polling_type
-        self._polling_k = k if k is not None else 1
+        self._polling_k = int(round(float(k))) if k is not None else 1
         self._invalidate_java()
 
-        # Set default Immediate switchover for all classes (matching MATLAB behavior)
-        # This is required for JMT to properly simulate polling systems
+        # A buffer with no declared switchover gets an Immediate one (JMT needs
+        # one per buffer); a switchover declared before the polling type is
+        # kept, so the two setters can be called in either order, as in the JAR.
         model = self.get_model()
         if model is not None:
             classes = model.get_classes()
+            current = getattr(self, '_switchover', {})
             for jobclass in classes:
-                self.set_switchover(jobclass, Immediate())
+                if jobclass not in current:
+                    self.set_switchover(jobclass, Immediate())
 
     def get_polling_type(self):
         """Get the polling type for this queue."""
@@ -743,9 +831,156 @@ class Queue(Station):
 
     def set_polling_k(self, k):
         """Set the k parameter for k-limited polling (wrapper-compatible name)."""
-        self._polling_k = int(k)
+        self._polling_k = int(round(float(k)))
 
     setPollingK = set_polling_k
+
+    def _require_polling(self, method):
+        if getattr(self._sched_strategy, 'name', None) != 'POLLING':
+            raise LineInputError('%s can only be invoked on queues with SchedStrategy.POLLING.' % method,
+                                 error_id='LINE:input:Model')
+
+    def _class_index0(self, c):
+        """0-based index of a class given as a JobClass or a 1-based integer
+        (the MATLAB convention, used by the wire format)."""
+        if isinstance(c, (int, np.integer)):
+            return int(c) - 1
+        model = self.get_model()
+        return list(model.get_classes()).index(c)
+
+    def set_polling_table(self, table, swlegs=None) -> None:
+        """
+        Visit the buffers in the order of a polling table (Haverkort 9.1.2).
+
+        Args:
+            table: list of classes (JobClass objects or 1-based class indices),
+                e.g. [1, 2, 1, 3], walked cyclically. Every class served at this
+                queue must appear at least once; a class may appear several times.
+            swlegs: optional list with one entry per table position: the
+                switchover time of the leg from position i to position i+1 (the
+                last closing the cycle). None falls back to the switchover
+                declared with set_switchover for the class at position i, so a
+                table [1, 2, ..., R] reproduces the cyclic order exactly.
+        """
+        self._require_polling('set_polling_table')
+        model = self.get_model()
+        R = len(model.get_classes()) if model is not None else 0
+        tab = [self._class_index0(t) for t in list(table)]
+        if not tab or any(t < 0 or t >= R for t in tab):
+            raise LineInputError('The polling table must list class indices between 1 and %d.' % R,
+                                 error_id='LINE:input:Argument')
+        if int(getattr(self, '_polling_order', 0)) != 0:
+            raise LineInputError('A polling table cannot be combined with a load-dependent polling order.',
+                                 error_id='LINE:input:Model')
+        if swlegs is None:
+            swlegs = [None] * len(tab)
+        swlegs = list(swlegs)
+        if len(swlegs) != len(tab):
+            raise LineInputError('set_polling_table needs one switchover entry per table position (%d).' % len(tab),
+                                 error_id='LINE:input:Argument')
+        self._polling_table = tab
+        self._polling_table_sw = swlegs
+        self._invalidate_java()
+
+    def get_polling_table(self):
+        """0-based class indices of the polling table, or None."""
+        return getattr(self, '_polling_table', None)
+
+    def set_polling_order(self, order, prioclass=None, threshold=None) -> None:
+        """
+        Load-dependent visit ordering (Haverkort 16.2.4).
+
+        At the end of every visit the server picks the next buffer from the
+        current queue lengths: SKIPEMPTY the next non-empty buffer in cyclic
+        order, LQF the longest queue, THRESHOLD the priority class when its
+        buffer holds more than threshold jobs and SKIPEMPTY otherwise. The
+        switchover charged is the one declared with set_switchover for the
+        buffer just left; none is charged when the server stays put. With the
+        station empty the server waits at the buffer it left.
+
+        Args:
+            order: PollingOrder (or its name).
+            prioclass: priority class (JobClass or 1-based index), THRESHOLD only.
+            threshold: non-negative integer L, THRESHOLD only.
+        """
+        from ..constants import PollingOrder
+        self._require_polling('set_polling_order')
+        order = PollingOrder.to_id(order)
+        if order != PollingOrder.CYCLIC and getattr(self, '_polling_table', None):
+            raise LineInputError('A load-dependent polling order cannot be combined with a polling table.',
+                                 error_id='LINE:input:Model')
+        par = None
+        if order == PollingOrder.THRESHOLD:
+            if prioclass is None or threshold is None:
+                raise LineInputError('The THRESHOLD polling order needs the priority class and the threshold L, '
+                                     'e.g. set_polling_order(PollingOrder.THRESHOLD, rtclass, 3).',
+                                     error_id='LINE:input:Argument')
+            if threshold < 0 or threshold != round(threshold):
+                raise LineInputError('The polling threshold L must be a non-negative integer.',
+                                     error_id='LINE:input:Argument')
+            par = [self._class_index0(prioclass), int(threshold)]
+        self._polling_order = order
+        self._polling_order_par = par
+        self._invalidate_java()
+
+    def get_polling_order(self):
+        from ..constants import PollingOrder
+        return getattr(self, '_polling_order', PollingOrder.CYCLIC)
+
+    def set_polling_timer(self, dist, scope=None, preemptive=False) -> None:
+        """
+        Time-limited visits (Haverkort 9.5, 9.6 and 16.2.2).
+
+        Args:
+            dist: a Distribution applied to every buffer, or a list with one
+                Distribution per class.
+            scope: PollingTimer.LOCAL (default: dist is the holding time of each
+                visit) or PollingTimer.GLOBAL (timed token: dist is the target
+                token rotation time).
+            preemptive: False lets the job in service complete on expiry and
+                then ends the visit; True returns it to the head of its buffer,
+                where it restarts its service at the next visit. State-space
+                solvers need phase-type timers; approximate a Det timer by an
+                Erlang for CTMC and SSA, or use LDES.
+        """
+        from ..constants import PollingTimer
+        self._require_polling('set_polling_timer')
+        if scope is None:
+            scope = PollingTimer.LOCAL
+        model = self.get_model()
+        R = len(model.get_classes()) if model is not None else 0
+        if isinstance(dist, (list, tuple)):
+            if len(dist) != R:
+                raise LineInputError('set_polling_timer needs one distribution per class (%d).' % R,
+                                     error_id='LINE:input:Argument')
+            tlist = list(dist)
+        else:
+            tlist = [dist] * R
+        scope = PollingTimer.to_id(scope)
+        if scope == PollingTimer.NONE:
+            tlist = []
+        for d in tlist:
+            if type(d).__name__ in ('Immediate', 'Disabled'):
+                raise LineInputError('A polling timer must be a strictly positive distribution.',
+                                     error_id='LINE:input:Argument')
+        self._polling_timer = tlist
+        self._polling_timer_scope = scope
+        self._polling_timer_preempt = bool(preemptive)
+        self._invalidate_java()
+
+    def get_polling_timer(self):
+        """(list of distributions, scope, preemptive)."""
+        from ..constants import PollingTimer
+        return (getattr(self, '_polling_timer', []),
+                getattr(self, '_polling_timer_scope', PollingTimer.NONE),
+                getattr(self, '_polling_timer_preempt', False))
+
+    setPollingTable = set_polling_table
+    getPollingTable = get_polling_table
+    setPollingOrder = set_polling_order
+    getPollingOrder = get_polling_order
+    setPollingTimer = set_polling_timer
+    getPollingTimer = get_polling_timer
 
     def set_switchover(self, from_class, to_class_or_dist, distribution=None) -> None:
         """
@@ -762,6 +997,18 @@ class Queue(Station):
         """
         if not hasattr(self, '_switchover'):
             self._switchover = {}
+
+        polling = getattr(self._sched_strategy, 'name', None) == 'POLLING'
+        if distribution is None and not polling:
+            raise LineInputError('set_switchover(jobclass, distrib) can only be invoked on '
+                                 'queues with SchedStrategy.POLLING.')
+        if distribution is not None and polling:
+            # A polling server walks a fixed cyclic order, so the only leg out of
+            # a buffer is the one to the next polled buffer. The pairwise form
+            # collided with the per-buffer one under key 0 of nodeparam.
+            raise LineInputError('set_switchover(from, to, distrib) is not available at a POLLING '
+                                 'queue; declare the switchover out of each buffer with '
+                                 'set_switchover(jobclass, distrib).')
 
         if distribution is None:
             # Called as set_switchover(class, distribution)
@@ -1180,6 +1427,98 @@ class Queue(Station):
 
     getBatchRejectProbability = get_batch_reject_probability
 
+    def set_orbit_persistence(self, jobclass, join_prob, persist_prob=1.0):
+        """
+        Set non-persistent retrial customer probabilities for a job class.
+
+        Non-persistent retrial customers (Phung-Duc 2019 survey, Sec. 2;
+        Falin and Templeton 1997, Sec. 1.7). A fresh arrival that finds every
+        server busy joins the orbit with probability ``join_prob`` and is lost
+        otherwise. A job in the orbit whose retrial finds every server busy
+        returns to the orbit with probability ``persist_prob`` and abandons
+        otherwise. Both default to 1 (persistent orbit).
+
+        Example:
+            queue.set_orbit(jobclass, Exp(0.5))
+            queue.set_orbit_persistence(jobclass, 0.9, 0.7)
+        """
+        if persist_prob is None:
+            persist_prob = 1.0
+        if not np.isscalar(join_prob) or not np.isfinite(join_prob) or join_prob < 0 or join_prob > 1:
+            raise ValueError("Orbit join probability must be in [0, 1].")
+        if not np.isscalar(persist_prob) or not np.isfinite(persist_prob) or persist_prob < 0 or persist_prob > 1:
+            raise ValueError("Orbit persistence probability must be in [0, 1].")
+        join_prob = float(join_prob)
+        persist_prob = float(persist_prob)
+        from .classes import ClosedClass
+        if (join_prob < 1 or persist_prob < 1) and isinstance(jobclass, ClosedClass):
+            raise LineUnsupportedValueError(
+                "Non-persistent retrial customers leave the network, which a closed "
+                "class cannot do; use an open class.", error_id='LINE:unsupported:Retrial')
+        if not hasattr(self, '_orbit_join_prob'):
+            self._orbit_join_prob = {}
+        if not hasattr(self, '_orbit_persist_prob'):
+            self._orbit_persist_prob = {}
+        self._orbit_join_prob[jobclass] = join_prob
+        self._orbit_persist_prob[jobclass] = persist_prob
+        self._invalidate_java()
+
+    setOrbitPersistence = set_orbit_persistence
+
+    def get_orbit_persistence(self, jobclass):
+        """Return ``(join_prob, persist_prob)`` for a job class ((1, 1) if unset)."""
+        join_prob = getattr(self, '_orbit_join_prob', {}).get(jobclass, 1.0)
+        persist_prob = getattr(self, '_orbit_persist_prob', {}).get(jobclass, 1.0)
+        return join_prob, persist_prob
+
+    getOrbitPersistence = get_orbit_persistence
+
+    def get_orbit_join_probability(self, jobclass):
+        """Orbit join probability for a job class (1 if unset)."""
+        return self.get_orbit_persistence(jobclass)[0]
+
+    getOrbitJoinProbability = get_orbit_join_probability
+
+    def get_orbit_persist_probability(self, jobclass):
+        """Orbit persistence probability for a job class (1 if unset)."""
+        return self.get_orbit_persistence(jobclass)[1]
+
+    getOrbitPersistProbability = get_orbit_persist_probability
+
+    def set_orbital_search(self, jobclass, prob):
+        """
+        Set the orbital search probability for a job class.
+
+        Orbital search (Artalejo, Joshua and Krishnamoorthy 2002; Phung-Duc
+        2019 survey, Sec. 2). On each service completion at this retrial
+        queue, with probability ``prob`` the freed server immediately takes a
+        job of this class from the orbit (if any is there) instead of staying
+        idle. Default 0. The probabilities over the classes must sum to at
+        most 1.
+        """
+        if not np.isscalar(prob) or not np.isfinite(prob) or prob < 0 or prob > 1:
+            raise ValueError("Orbital search probability must be in [0, 1].")
+        prob = float(prob)
+        if not hasattr(self, '_orbit_search_prob'):
+            self._orbit_search_prob = {}
+        old = self._orbit_search_prob.get(jobclass)
+        self._orbit_search_prob[jobclass] = prob
+        if sum(self._orbit_search_prob.values()) > 1 + 1e-12:
+            if old is None:
+                del self._orbit_search_prob[jobclass]
+            else:
+                self._orbit_search_prob[jobclass] = old
+            raise ValueError("Orbital search probabilities over the classes must sum to at most 1.")
+        self._invalidate_java()
+
+    setOrbitalSearch = set_orbital_search
+
+    def get_orbital_search(self, jobclass):
+        """Orbital search probability for a job class (0 if unset)."""
+        return getattr(self, '_orbit_search_prob', {}).get(jobclass, 0.0)
+
+    getOrbitalSearch = get_orbital_search
+
     def set_patience(self, jobclass, distribution, impatience_type=None):
         """
         Set patience distribution for a job class.
@@ -1208,6 +1547,8 @@ class Queue(Station):
         if impatience_type == ImpatienceType.RENEGING and isinstance(jobclass, ClosedClass):
             from .base import closed_reneging_refusal
             closed_reneging_refusal(jobclass.name, ' at queue "%s"' % self.name)
+        from .base import refuse_defective_patience
+        refuse_defective_patience(distribution)
         self._patience_distributions[jobclass] = distribution
         self._impatience_types[jobclass] = impatience_type
         self._invalidate_java()
@@ -1388,6 +1729,7 @@ class Source(Station):
             jobclass: Job class
             distribution: Arrival distribution (Exp, Erlang, etc.)
         """
+        _refuse_defective(distribution, 'interarrival')
         self._arrival_process[jobclass] = distribution
         self._invalidate_java()
 

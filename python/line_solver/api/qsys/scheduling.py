@@ -10,7 +10,7 @@ Key functions:
     qsys_mg1_fb: Foreground-Background (LAS) scheduling
     qsys_mg1_lrpt: Longest Remaining Processing Time scheduling
     qsys_mg1_psjf: Preemptive Shortest Job First
-    qsys_mg1_setf: Shortest Expected Time First
+    qsys_mg1_setf: Shortest Elapsed Time First
 
 References:
     Original MATLAB: matlab/src/api/qsys/qsys_mg1_*.m
@@ -21,12 +21,12 @@ References:
 import numpy as np
 from typing import Tuple
 from scipy.integrate import quad
-from scipy.special import gammaln
+from scipy.special import gammaln, gammainc, gammaincc
 from line_solver.api.io.errors import LineNumericalError, LineNumericalValueError
 
 
 def qsys_mg1_prio(lambda_vec: np.ndarray, mu_vec: np.ndarray,
-                  cs_vec: np.ndarray) -> Tuple[np.ndarray, float]:
+                  cs_vec: np.ndarray, ES3=None, return_res: bool = False):
     """
     Analyze M/G/1 queue with non-preemptive (Head-of-Line) priorities.
 
@@ -36,11 +36,17 @@ def qsys_mg1_prio(lambda_vec: np.ndarray, mu_vec: np.ndarray,
         lambda_vec: Vector of arrival rates per priority class (class 1 = highest)
         mu_vec: Vector of service rates per priority class
         cs_vec: Vector of coefficients of variation per priority class
+        ES3: per-class third moments of the service time; adds the per-class
+            sojourn-time variances (Takagi) to res.
+        return_res: return the MATLAB third output ``res`` as well; implied
+            by ES3.
 
     Returns:
-        Tuple of (W, rho):
+        Tuple of (W, rho), or (W, rho, res) with return_res/ES3:
             W: Vector of mean response times per priority class
             rho: System utilization (rhohat = Q/(1+Q) format)
+            res: dict meanSojournTime, meanWaitingTime, meanQueueLength,
+                utilization, varSojournTime (with ES3), analyzer
     """
     lambda_vec = np.asarray(lambda_vec, dtype=float).flatten()
     mu_vec = np.asarray(mu_vec, dtype=float).flatten()
@@ -74,7 +80,34 @@ def qsys_mg1_prio(lambda_vec: np.ndarray, mu_vec: np.ndarray,
     Q = np.sum(lambda_vec * W)
     rho_hat = Q / (1 + Q)
 
-    return W, rho_hat
+    if not (return_res or ES3 is not None):
+        return W, rho_hat
+    res = {
+        'meanSojournTime': W,
+        'meanWaitingTime': W_q,
+        'meanQueueLength': lambda_vec * W,
+        'utilization': float(rho_total),
+    }
+    if ES3 is not None:
+        ES3 = np.atleast_1d(np.asarray(ES3, dtype=float)).flatten()
+        if len(ES3) != K:
+            from line_solver.api.io.logging import line_error
+            line_error('qsys_mg1_prio', 'ES3 must have one entry per class')
+        ES2 = (1 + cs_vec ** 2) / mu_vec ** 2
+        lES2 = np.sum(lambda_vec * ES2)
+        lES3 = np.sum(lambda_vec * ES3)
+        sig = np.concatenate([[0.0], np.cumsum(rho_i)])
+        M2 = np.concatenate([[0.0], np.cumsum(lambda_vec * ES2)])
+        V = np.zeros(K)
+        for k in range(K):
+            a = 1 - sig[k]
+            b = 1 - sig[k + 1]
+            V[k] = ((ES2[k] - 1 / mu_vec[k] ** 2) + lES3 / (3 * a ** 2 * b)
+                    + lES2 * (2 * M2[k + 1] - lES2) / (4 * a ** 2 * b ** 2)
+                    + lES2 * M2[k] / (2 * a ** 3 * b))
+        res['varSojournTime'] = V
+    res['analyzer'] = 'exact:M/G/1-prio-hol'
+    return W, rho_hat, res
 
 
 def qsys_mg1_srpt(lambda_vec: np.ndarray, mu_vec: np.ndarray,
@@ -131,6 +164,16 @@ def qsys_mg1_srpt(lambda_vec: np.ndarray, mu_vec: np.ndarray,
     if rho_util >= 1:
         raise LineNumericalValueError(f"System is unstable: utilization rho = {rho_util:.4g} >= 1", error_id='LINE:numerical:Instability')
 
+    if np.any(cs_vec == 0):
+        # A deterministic class puts an atom in the size law, which the grid
+        # below cannot carry (the Tijms fit needs cs > 0, and the trapezoid
+        # rule smears a jump of rho(x)). Use the exact quadrature over the
+        # same two-moment laws plus the point mass, with rho-(x) and rho+(x)
+        # at an atom (equal sizes served FCFS), as MATLAB does.
+        W = _sizequad(lambda_vec, mu_vec, cs_vec, 'srpt')
+        Q = np.sum(lambda_vec * W)
+        return W, Q / (1 + Q)
+
     # Per-class job-size representations and phase-rate bounds
     fits = [_srpt_fit(mu_vec[r], cs_vec[r]) for r in range(K)]
     rate_min = min(f['rate_min'] for f in fits)
@@ -139,6 +182,12 @@ def qsys_mg1_srpt(lambda_vec: np.ndarray, mu_vec: np.ndarray,
     # Integration grid: 40 e-foldings of the slowest phase, at least 200
     # points per rate ratio to resolve the fastest phase.
     xmax = 40.0 / rate_min
+    for f in fits:
+        if f['type'] == 'erlmix':
+            # An Erlang-k phase rate does not bound the law, whose mass sits
+            # near k/rate: also cover k + 15 sqrt(k) phases, or the grid ends
+            # before the mean once k > 40 (cs < 0.16 gave W ~ 0).
+            xmax = max(xmax, (f['k'] + 15.0 * np.sqrt(f['k'])) / f['rate'])
     N = int(min(2_000_000, max(20000, np.ceil(200.0 * rate_max / rate_min))))
     x = np.linspace(0.0, xmax, N + 1)
     dx = x[1] - x[0]
@@ -247,14 +296,218 @@ def _erlang_tail(n, rate, x):
     return y
 
 
+_GL20_X = np.array([0.07652652113349734, 0.22778585114164507, 0.37370608871541955,
+                    0.5108670019508271, 0.636053680726515, 0.7463319064601508,
+                    0.8391169718222188, 0.912234428251326, 0.9639719272779138,
+                    0.993128599185095])
+_GL20_W = np.array([0.15275338713072628, 0.14917298647260424, 0.1420961093183824,
+                    0.1316886384491769, 0.1181945319615186, 0.1019301198172407,
+                    0.08327674157670471, 0.06267204833410879, 0.040601429800386446,
+                    0.017614007139150893])
+
+
+def _sizefit(mu, cs):
+    """Two-moment fit of one class size law as rows (w, n, a): Erlang(n, rate a)
+    with weight w, or n = 0 for a point mass at a. Same family as _srpt_fit
+    (exp, balanced H2, Tijms Erlang mixture) plus the point mass at cs = 0."""
+    c2 = cs * cs
+    m = 1.0 / mu
+    if cs == 0:
+        return [(1.0, 0, m)]
+    if abs(c2 - 1.0) < 1e-9:
+        return [(1.0, 1, mu)]
+    if c2 > 1.0:
+        p = 0.5 * (1.0 + np.sqrt((c2 - 1.0) / (c2 + 1.0)))
+        return [(p, 1, 2.0 * p * mu), (1.0 - p, 1, 2.0 * (1.0 - p) * mu)]
+    k = int(np.ceil(1.0 / c2))
+    p = (1.0 / (1.0 + c2)) * (k * c2 - np.sqrt(k * (1.0 + c2) - k * k * c2))
+    a = (k - p) / m
+    if p > 0:
+        return [(p, k - 1, a), (1.0 - p, k, a)]
+    return [(1.0, k, a)]
+
+
+def _sizequad_response(mode, comps, x, grid=None):
+    """E[T(x)] under FB, PSJF or SRPT for the lambda-weighted components comps.
+    SRPT needs the residence-integral grid of _sizequad_resgrid."""
+    x = np.asarray(x, dtype=float)
+    I0 = np.zeros_like(x); I1 = np.zeros_like(x)
+    M1m = np.zeros_like(x); M1p = np.zeros_like(x); M2p = np.zeros_like(x)
+    Tl = np.zeros_like(x)
+    W0 = 0.0  # lambda E[S^2] / 2, the mean residual work (SJF)
+    for lw, n, a in comps:
+        if n == 0:
+            t = np.minimum(x, a)
+            I0 += lw * t
+            I1 += lw * t * t / 2.0
+            M1m += lw * a * (a < x)
+            M1p += lw * a * (a <= x)
+            M2p += lw * a * a * (a <= x)
+            Tl += lw * (a > x)
+            W0 += lw * a * a / 2.0
+        else:
+            z = a * x
+            Q = gammaincc(n, z)
+            p1 = gammainc(n + 1, z)
+            p2 = gammainc(n + 2, z)
+            I0 += lw * (x * Q + n / a * p1)
+            I1 += lw * (x * x / 2.0 * Q + n * (n + 1) / (2.0 * a * a) * p2)
+            M1m += lw * n / a * p1
+            M1p += lw * n / a * p1
+            M2p += lw * n * (n + 1) / (a * a) * p2
+            Tl += lw * Q
+            W0 += lw * n * (n + 1) / (2.0 * a * a)
+    if mode == 'fb':
+        return I1 / (1.0 - I0) ** 2 + x / (1.0 - I0)
+    if mode == 'sjf':
+        return W0 / ((1.0 - M1m) * (1.0 - M1p))
+    if mode == 'sjfx':
+        return x * W0 / ((1.0 - M1m) * (1.0 - M1p))
+    if mode == 'srpt':
+        return ((M2p + x * x * Tl) / (2.0 * (1.0 - M1m) * (1.0 - M1p))
+                + _sizequad_residence(comps, grid, x))
+    return x / (1.0 - M1m) + M2p / (2.0 * (1.0 - M1m) * (1.0 - M1p))
+
+
+def _sizequad_rhominus(comps, t):
+    """rho-(t) = lambda E[S; S < t] for the lambda-weighted components."""
+    t = np.asarray(t, dtype=float)
+    r = np.zeros_like(t)
+    for lw, n, a in comps:
+        if n == 0:
+            r += lw * a * (a < t)
+        else:
+            r += lw * n / a * gammainc(n + 1, a * t)
+    return r
+
+
+def _sizequad_gl(u, v):
+    """20-point Gauss-Legendre nodes and weights on [u, v] (u, v arrays)."""
+    hw = (v - u)[:, None] / 2.0
+    ctr = (u + v)[:, None] / 2.0
+    xs = np.hstack([ctr - hw * _GL20_X, ctr + hw * _GL20_X])
+    ws = np.hstack([hw * _GL20_W, hw * _GL20_W])
+    return xs, ws
+
+
+def _sizequad_resgrid(comps):
+    """Panels for the SRPT residence integral R(x) = int_0^x dt/(1-rho-(t)):
+    breakpoints at every atom and Erlang window edge, panels no wider than the
+    smallest standard deviation of the Erlang components active there (one
+    panel where none is, rho- being constant between atoms), up to the largest
+    window edge or atom. Returns the panel edges P and R at each edge."""
+    bp = [0.0]
+    erl = []
+    for _, n, a in comps:
+        if n == 0:
+            bp.append(a)
+        else:
+            l, h, sd = _sizequad_window(n, a)
+            erl.append((l, h, sd))
+            bp.extend([l, h])
+    bp = np.unique(bp)
+    P = [bp[0]]
+    for u, v in zip(bp[:-1], bp[1:]):
+        act = [sd for l, h, sd in erl if l < v and h > u]
+        npan = max(1, int(np.ceil((v - u) / min(act)))) if act else 1
+        P.extend(list(u + (v - u) * np.arange(1, npan + 1) / npan))
+    P = np.array(P)
+    xs, ws = _sizequad_gl(P[:-1], P[1:])
+    seg = np.sum(ws / (1.0 - _sizequad_rhominus(comps, xs)), axis=1)
+    C = np.concatenate([[0.0], np.cumsum(seg)])
+    return P, C
+
+
+def _sizequad_residence(comps, grid, x):
+    """R(x) = int_0^x dt/(1-rho-(t)) from the panel grid: the cumulative value at
+    the start of the panel holding x plus a Gauss-Legendre rule up to x."""
+    P, C = grid
+    x = np.atleast_1d(np.asarray(x, dtype=float))
+    i = np.clip(np.searchsorted(P, x, side='left') - 1, 0, len(P) - 2)
+    xs, ws = _sizequad_gl(P[i], x)
+    R = C[i] + np.sum(ws / (1.0 - _sizequad_rhominus(comps, xs)), axis=1)
+    return np.where(x > 0, R, 0.0)
+
+
+def _sizequad_window(n, a):
+    sd = np.sqrt(n) / a
+    mn = n / a
+    return max(0.0, mn - 15.0 * sd), mn + 15.0 * sd + 40.0 / a, sd
+
+
+def _sizequad_outer(mode, comps, n, a, grid=None):
+    """Integral of E[T(x)] against the Erlang(n, a) density: composite 20-point
+    Gauss-Legendre on panels no wider than the smallest component standard
+    deviation active on the segment."""
+    lo, hi, _ = _sizequad_window(n, a)
+    bp = [lo, hi]
+    erl = []
+    for _, nc, ac in comps:
+        if nc == 0:
+            if lo < ac < hi:
+                bp.append(ac)
+        else:
+            l, h, sd = _sizequad_window(nc, ac)
+            erl.append((l, h, sd))
+            if lo < l < hi:
+                bp.append(l)
+            if lo < h < hi:
+                bp.append(h)
+    bp = np.unique(bp)
+    lg = gammaln(n)
+    W = 0.0
+    for u, v in zip(bp[:-1], bp[1:]):
+        sc = min(sd for l, h, sd in erl if l < v and h > u)
+        npan = max(1, int(np.ceil((v - u) / sc)))
+        h = (v - u) / npan
+        hw = h / 2.0
+        ctr = u + (np.arange(npan)[:, None] + 0.5) * h
+        xs = np.hstack([ctr - hw * _GL20_X, ctr + hw * _GL20_X]).ravel()
+        ws = np.tile(np.concatenate([_GL20_W, _GL20_W]) * hw, (npan, 1)).ravel()
+        f = a * np.exp((n - 1) * np.log(a * xs) - a * xs - lg)
+        W += np.sum(ws * _sizequad_response(mode, comps, xs, grid) * f)
+    return W
+
+
+def _sizequad(lambda_arr, mu_arr, cs_arr, mode):
+    """Per-class mean response time of M/G/1 under FB ('fb'), PSJF ('psjf') or
+    SRPT ('srpt') for general job sizes; 'sjf' gives the non-preemptive SJF mean
+    WAITING time (Phipps) and 'sjfx' the size-weighted E[S Wq(S)] that its
+    conservation residual needs. Port of MATLAB private/qsys_mg1_sizequad.m: exact
+    for the two-moment size law of _sizefit, with closed-form inner truncated
+    moments (regularized incomplete gamma) and Gauss-Legendre outer integrals.
+    PSJF uses left/right limits rho-(x), rho+(x) so that a point mass is served
+    as a preemptive priority class (FCFS among equal sizes). SRPT is the
+    Schrage-Miller form with the same limits,
+    E[T(x)] = lambda E[min(S,x)^2]/(2(1-rho-(x))(1-rho+(x))) + int_0^x dt/(1-rho-(t)),
+    the residence integral by Gauss-Legendre panels (_sizequad_resgrid). SJF is
+    Wq(x) = lambda E[S^2]/(2(1-rho-(x))(1-rho+(x))): at an atom the jobs of that
+    size form a non-preemptive priority class served FCFS (Cobham), elsewhere it
+    is Phipps' (1-rho(x))^2 form."""
+    K = len(lambda_arr)
+    fits = [_sizefit(float(mu_arr[i]), float(cs_arr[i])) for i in range(K)]
+    comps = [(float(lambda_arr[i]) * w, n, a) for i in range(K) for (w, n, a) in fits[i]]
+    grid = _sizequad_resgrid(comps) if mode == 'srpt' else None
+    W = np.zeros(K)
+    for i in range(K):
+        for w, n, a in fits[i]:
+            if n == 0:
+                Wc = float(_sizequad_response(mode, comps, np.array([a]), grid)[0])
+            else:
+                Wc = _sizequad_outer(mode, comps, n, a, grid)
+            W[i] += w * Wc
+    return W
+
+
 def qsys_mg1_fb(lambda_vec: np.ndarray, mu_vec: np.ndarray,
                 cs_vec: np.ndarray) -> Tuple[np.ndarray, float]:
     """
     Analyze M/G/1 queue with Foreground-Background (FB/LAS) scheduling.
 
-    Matches MATLAB qsys_mg1_fb.m exactly:
+    Matches MATLAB qsys_mg1_fb.m:
     - Exponential case: numerical integration of E[T(x)] * f_k(x)
-    - General case: class-based approximation
+    - General case: exact integration over the two-moment fit of each class
+      size law (_sizequad)
 
     Args:
         lambda_vec: Vector of arrival rates per class
@@ -341,37 +594,9 @@ def _fb_exp(lambda_arr, mu_arr):
 
 
 def _fb_general(lambda_arr, mu_arr, cs_arr):
-    """FB for general service - class-based approximation.
-    Matches MATLAB qsys_mg1_fb_general."""
-    K = len(lambda_arr)
-    W = np.zeros(K)
-
-    for k in range(K):
-        x = 1.0 / mu_arr[k]
-
-        rho_x = 0.0
-        for i in range(K):
-            if abs(cs_arr[i] - 1) < 1e-6:
-                integral_Fbar = (1 - np.exp(-mu_arr[i] * x)) / mu_arr[i]
-            else:
-                integral_Fbar = min(x, 1.0 / mu_arr[i])
-            rho_x += lambda_arr[i] * integral_Fbar
-
-        numerator = 0.0
-        for i in range(K):
-            if abs(cs_arr[i] - 1) < 1e-6:
-                mu_i = mu_arr[i]
-                integral_tFbar = (1 - np.exp(-mu_i * x) * (1 + mu_i * x)) / mu_i**2
-            else:
-                integral_tFbar = min(x**2 / 2, 1.0 / mu_arr[i]**2)
-            numerator += lambda_arr[i] * integral_tFbar
-
-        if rho_x >= 1:
-            W[k] = np.inf
-        else:
-            W[k] = numerator / (1 - rho_x)**2 + x / (1 - rho_x)
-
-    return W
+    """FB for general service: exact over the two-moment size fit.
+    Matches MATLAB qsys_mg1_fb_general (private/qsys_mg1_sizequad)."""
+    return _sizequad(lambda_arr, mu_arr, cs_arr, 'fb')
 
 
 def qsys_mg1_lrpt(lambda_vec: np.ndarray, mu_vec: np.ndarray,
@@ -379,9 +604,8 @@ def qsys_mg1_lrpt(lambda_vec: np.ndarray, mu_vec: np.ndarray,
     """
     Analyze M/G/1 queue with Longest Remaining Processing Time (LRPT).
 
-    Matches MATLAB qsys_mg1_lrpt.m exactly:
-    - Exponential case: numerical integration of E[T(x)] * f_k(x)
-    - General case: preemptive priority with descending service time ordering
+    Matches MATLAB qsys_mg1_lrpt.m: the exact closed form for any size law,
+    E[T_k] = E[S_k]/(1-rho) + lambda*E[X^2]/(2*(1-rho)^2), never below FCFS.
 
     Args:
         lambda_vec: Vector of arrival rates per class
@@ -409,10 +633,9 @@ def qsys_mg1_lrpt(lambda_vec: np.ndarray, mu_vec: np.ndarray,
     if rho_total >= 1:
         raise LineNumericalValueError(f"System is unstable: utilization rho = {rho_total:.4g} >= 1", error_id='LINE:numerical:Instability')
 
-    if np.all(np.abs(cs_vec - 1) < 1e-6):
-        W = _lrpt_exp(lambda_vec, mu_vec)
-    else:
-        W = _lrpt_general(lambda_vec, mu_vec, cs_vec)
+    lambda_total = np.sum(lambda_vec)
+    E_X2 = np.sum((lambda_vec / lambda_total) * (1.0 + cs_vec ** 2) / mu_vec ** 2)
+    W = (1.0 / mu_vec) / (1.0 - rho_total) + lambda_total * E_X2 / (2.0 * (1.0 - rho_total) ** 2)
 
     Q = np.sum(lambda_vec * W)
     rho_hat = Q / (1 + Q)
@@ -420,67 +643,15 @@ def qsys_mg1_lrpt(lambda_vec: np.ndarray, mu_vec: np.ndarray,
     return W, rho_hat
 
 
-def _lrpt_exp(lambda_arr, mu_arr):
-    """LRPT for exponential service - numerical integration.
-    Matches MATLAB qsys_mg1_lrpt_exp."""
-    K = len(lambda_arr)
-    lambda_total = np.sum(lambda_arr)
-    rho_total = np.sum(lambda_arr / mu_arr)
-    p = lambda_arr / lambda_total
-
-    # E[X^2] for the mixture = sum_i p_i * 2/mu_i^2
-    E_X2 = np.sum(p * 2.0 / (mu_arr**2))
-
-    W = np.zeros(K)
-    for k in range(K):
-        mu_k = mu_arr[k]
-        x_max = 20 / mu_k
-
-        def T_of_x(x):
-            return x / (1 - rho_total) + lambda_total * E_X2 / (2 * (1 - rho_total)**2)
-
-        def integrand(x):
-            f_k = mu_k * np.exp(-mu_k * x)
-            return T_of_x(x) * f_k
-
-        W[k], _ = quad(integrand, 0, x_max, limit=200, epsrel=1e-8, epsabs=1e-10)
-
-    return W
-
-
-def _lrpt_general(lambda_arr, mu_arr, cs_arr):
-    """LRPT for general service - preemptive priority with descending ordering.
-    Matches MATLAB qsys_mg1_lrpt_general."""
-    K = len(lambda_arr)
-    mean_service = 1.0 / mu_arr
-
-    # Sort by mean service time DESCENDING for LRPT priority
-    sort_idx = np.argsort(-mean_service)
-    unsort_idx = np.argsort(sort_idx)
-
-    lambda_sorted = lambda_arr[sort_idx]
-    mu_sorted = mu_arr[sort_idx]
-    rho_i = lambda_sorted / mu_sorted
-
-    W_sorted = np.zeros(K)
-    for k in range(K):
-        rho_prev = np.sum(rho_i[:k]) if k > 0 else 0.0
-        rho_curr = np.sum(rho_i[:k + 1])
-        E_R_k = np.sum(lambda_sorted[:k + 1] / (mu_sorted[:k + 1]**2))
-        W_q = E_R_k / ((1 - rho_prev) * (1 - rho_curr))
-        W_sorted[k] = W_q + 1.0 / mu_sorted[k]
-
-    return W_sorted[unsort_idx]
-
-
 def qsys_mg1_psjf(lambda_vec: np.ndarray, mu_vec: np.ndarray,
                   cs_vec: np.ndarray) -> Tuple[np.ndarray, float]:
     """
     Analyze M/G/1 queue with Preemptive Shortest Job First (PSJF).
 
-    Matches MATLAB qsys_mg1_psjf.m exactly:
+    Matches MATLAB qsys_mg1_psjf.m:
     - Exponential case: numerical integration of E[T(x)] * f_k(x)
-    - General case: class-based truncated moment formula
+    - General case: exact integration over the two-moment fit of each class
+      size law (_sizequad)
 
     Args:
         lambda_vec: Vector of arrival rates per class
@@ -571,46 +742,20 @@ def _psjf_exp(lambda_arr, mu_arr):
 
 
 def _psjf_general(lambda_arr, mu_arr, cs_arr):
-    """PSJF for general service - class-based formula.
-    Matches MATLAB qsys_mg1_psjf_general."""
-    K = len(lambda_arr)
-    mean_service = 1.0 / mu_arr
-
-    sort_idx = np.argsort(mean_service)
-    unsort_idx = np.argsort(sort_idx)
-
-    lambda_sorted = lambda_arr[sort_idx]
-    mu_sorted = mu_arr[sort_idx]
-    cs_sorted = cs_arr[sort_idx]
-    rho_i = lambda_sorted / mu_sorted
-
-    W_sorted = np.zeros(K)
-    for k in range(K):
-        x = 1.0 / mu_sorted[k]
-        rho_x = np.sum(rho_i[:k + 1])
-
-        m2_x = 0.0
-        for i in range(k + 1):
-            E_S2_i = (1 + cs_sorted[i]**2) / mu_sorted[i]**2
-            m2_x += lambda_sorted[i] * E_S2_i
-
-        if rho_x >= 1:
-            W_sorted[k] = np.inf
-        else:
-            waiting_term = m2_x / (2 * (1 - rho_x)**2)
-            service_term = x / (1 - rho_x)
-            W_sorted[k] = waiting_term + service_term
-
-    return W_sorted[unsort_idx]
+    """PSJF for general service: exact over the two-moment size fit.
+    Matches MATLAB qsys_mg1_psjf_general (private/qsys_mg1_sizequad)."""
+    return _sizequad(lambda_arr, mu_arr, cs_arr, 'psjf')
 
 
 def qsys_mg1_setf(lambda_vec: np.ndarray, mu_vec: np.ndarray,
                   cs_vec: np.ndarray) -> Tuple[np.ndarray, float]:
     """
-    Analyze M/G/1 queue with Shortest Expected Time First (SETF).
+    Analyze M/G/1 queue with Shortest Elapsed Time First (SETF).
 
-    Matches MATLAB qsys_mg1_setf.m exactly:
-    SETF = FB/LAS + residual service time penalty (non-preemptive).
+    Matches MATLAB qsys_mg1_setf.m. SETF never interrupts service, so every
+    waiting job has attained service 0 and the ranking reduces to arrival
+    order: SETF is FCFS, and W_k = lambda*E[X^2]/(2*(1-rho)) + E[S_k] exactly
+    for any size law (Pollaczek-Khinchine).
 
     Args:
         lambda_vec: Vector of arrival rates per class
@@ -639,43 +784,9 @@ def qsys_mg1_setf(lambda_vec: np.ndarray, mu_vec: np.ndarray,
     if rho_total >= 1:
         raise LineNumericalValueError(f"System is unstable: utilization rho = {rho_total:.4g} >= 1", error_id='LINE:numerical:Instability')
 
-    # Mean residual service time for the mixture distribution
     lambda_total = np.sum(lambda_vec)
-    E_R = 0.0
-    for i in range(K):
-        p_i = lambda_vec[i] / lambda_total
-        E_S_i = 1.0 / mu_vec[i]
-        E_S2_i = (1 + cs_vec[i]**2) / mu_vec[i]**2
-        E_R += p_i * E_S2_i / (2 * E_S_i)
-
-    W = np.zeros(K)
-    for k in range(K):
-        x = 1.0 / mu_vec[k]
-
-        rho_x = 0.0
-        for i in range(K):
-            if abs(cs_vec[i] - 1) < 1e-6:
-                integral_Fbar = (1 - np.exp(-mu_vec[i] * x)) / mu_vec[i]
-            else:
-                integral_Fbar = min(x, 1.0 / mu_vec[i])
-            rho_x += lambda_vec[i] * integral_Fbar
-
-        numerator = 0.0
-        for i in range(K):
-            if abs(cs_vec[i] - 1) < 1e-6:
-                mu_i = mu_vec[i]
-                integral_tFbar = (1 - np.exp(-mu_i * x) * (1 + mu_i * x)) / mu_i**2
-            else:
-                integral_tFbar = min(x**2 / 2, 1.0 / mu_vec[i]**2)
-            numerator += lambda_vec[i] * integral_tFbar
-
-        if rho_x >= 1:
-            W[k] = np.inf
-        else:
-            fb_waiting_term = numerator / (1 - rho_x)**2
-            fb_service_term = x / (1 - rho_x)
-            np_penalty = E_R / (1 - rho_x)
-            W[k] = fb_waiting_term + fb_service_term + np_penalty
+    E_X2 = np.sum((lambda_vec / lambda_total) * (1.0 + cs_vec ** 2) / mu_vec ** 2)
+    W = lambda_total * E_X2 / (2.0 * (1.0 - rho_total)) + 1.0 / mu_vec
 
     Q = np.sum(lambda_vec * W)
     rho_hat = Q / (1 + Q)

@@ -1,0 +1,10 @@
+# matlab/examples/gettingstarted/tut01_mm1_basics.m
+network "M/M/1"
+node Source source
+node Queue queue FCFS
+node Sink sink
+class Class1 open
+arrival Source Class1 exp 1
+service Queue Class1 exp 2
+route Class1 Class1 Source Queue 1
+route Class1 Class1 Queue Sink 1

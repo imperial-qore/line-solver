@@ -38,10 +38,13 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <string>
 #include <vector>
 
 #include "line/api/mc/ctmc_bicgstab.h"
+#include "line/api/mc/ctmc_classical.h"
 #include "line/api/mc/ctmc_gmres.h"
+#include "line/api/mc/ctmc_gth.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
 #include "line/util/lu.h"
@@ -116,10 +119,18 @@ Matrix<T> submatrix(const Matrix<T>& Q, const std::vector<std::size_t>& idx) {
  *
  * @param Qin generator; the diagonal is recomputed, so an off-diagonal rate
  *            matrix is accepted directly
+ * @param linsolver optional method name, as options.config.linsolver /
+ *            options.method in the other codebases: "power", "jacobi",
+ *            "gaussseidel" or "sor" run that classical iteration
+ *            (ctmc_classical.h) on the trimmed generator and keep its result
+ *            only when it converges (flag 0); any other value, or a classical
+ *            iteration that fails, takes the default path below; "gth" runs
+ *            GTH elimination (ctmc_gth.h), at every arithmetic. The exact
+ *            instantiation ignores the classical names and solves directly.
  * @return stationary distribution as a row vector of length n, summing to one
  */
 template <class T>
-std::vector<T> ctmc_solve(const Matrix<T>& Qin) {
+std::vector<T> ctmc_solve(const Matrix<T>& Qin, const std::string& linsolver = std::string()) {
     const std::size_t n = Qin.rows();
     if (Qin.cols() != n) throw InputError("ctmc_solve: generator is not square");
     const T zero = num_traits<T>::from_int(0);
@@ -148,7 +159,7 @@ std::vector<T> ctmc_solve(const Matrix<T>& Qin) {
     if (comps.size() > 1) {
         std::vector<T> pi(n, zero);
         for (const std::vector<std::size_t>& c : comps) {
-            const std::vector<T> pc = ctmc_solve(ctmc_makeinfgen(detail::submatrix(Q, c)));
+            const std::vector<T> pc = ctmc_solve(ctmc_makeinfgen(detail::submatrix(Q, c)), linsolver);
             for (std::size_t k = 0; k < c.size(); ++k) pi[c[k]] = pc[k];
         }
         T s = zero;
@@ -191,6 +202,32 @@ std::vector<T> ctmc_solve(const Matrix<T>& Qin) {
         for (std::size_t k = 0; k < active.size(); ++k) keep2[k] = keep[active[k]];
         keep = keep2;
         Qk = ctmc_makeinfgen(detail::submatrix(Qk, active));
+    }
+
+    // GTH elimination (Grassmann, Taksar, Heyman 1985): subtraction-free, so
+    // every probability keeps small relative error; exact at T = Rational. With
+    // several closed classes in the trimmed chain it defers to the default path.
+    if (linsolver == "gth") {
+        const GthResult<T> g = ctmc_gth_flag(Qk);
+        if (g.flag == 0) {
+            std::vector<T> pi(n, zero);
+            for (std::size_t k = 0; k < Qk.rows(); ++k) pi[keep[k]] = g.p[k];
+            return pi;
+        }
+    }
+
+    // Classical stationary iterations (Stewart 1994; Haverkort 1998, 15.1.3),
+    // on the trimmed generator before the normalisation column replaces its
+    // last column, exactly where MATLAB, the JAR and Python run them.
+    if constexpr (num_traits<T>::has_transcendental) {
+        if (is_classical_linsolver(linsolver)) {
+            const ClassicalResult<T> c = ctmc_classical_by_name(linsolver, Qk);
+            if (c.flag == 0) {
+                std::vector<T> pi(n, zero);
+                for (std::size_t k = 0; k < Qk.rows(); ++k) pi[keep[k]] = c.p[k];
+                return pi;
+            }
+        }
     }
 
     // Replace the last column with ones and solve the transposed system.

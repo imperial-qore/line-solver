@@ -42,6 +42,8 @@
 
 #include "line/api/npfqn/npfqn_sqd.h"
 #include "line/api/pfqn/pfqn_mvablo.h"
+#include "line/api/pfqn/pfqn_debemva.h"
+#include "line/api/pfqn/pfqn_oqnrc.h"
 #include "line/api/pfqn/pfqn_ab_amva.h"
 #include "line/api/pfqn/pfqn_aql.h"
 #include "line/api/pfqn/pfqn_qsa.h"
@@ -70,6 +72,7 @@
 #include "line/solvers/mva/mva_types.h"
 #include "line/solvers/mva/sn_chain.h"
 #include "line/util/error.h"
+#include "line/util/line_timeout.h"
 
 namespace line {
 namespace mva {
@@ -335,6 +338,21 @@ MvaSolution<T> solver_mva(const qn::NetworkStruct<T>& L, const ChainDemands<T>& 
     for (std::size_t i = 0; i < M; ++i)
         for (std::size_t c = 0; c < C; ++c)
             if (Tchain(i, c) != zero) Rchain(i, c) = T(Qchain(i, c) / Tchain(i, c));
+    // solver_mva.m:159-162 zeroes every non-finite X, U, Q and R. pfqn_mvaldmx
+    // reports a saturated open station as Inf, and getAvg derives ResidT off
+    // this R BEFORE its own instability cap writes the Inf back, so an Inf
+    // left here would turn ResidT Inf where the reference reports 0.
+    if constexpr (num_traits<T>::has_transcendental) {
+        const auto nonfinite = [](const T& v) { return !std::isfinite(num_traits<T>::to_double(v)); };
+        for (std::size_t c = 0; c < C; ++c)
+            if (nonfinite(Xchain[c])) Xchain[c] = zero;
+        for (std::size_t i = 0; i < M; ++i)
+            for (std::size_t c = 0; c < C; ++c) {
+                if (nonfinite(Uchain(i, c))) Uchain(i, c) = zero;
+                if (nonfinite(Qchain(i, c))) Qchain(i, c) = zero;
+                if (nonfinite(Rchain(i, c))) Rchain(i, c) = zero;
+            }
+    }
     for (std::size_t c = 0; c < C; ++c) {
         if (d.Nchain[c] != 0.0) continue;
         Xchain[c] = zero;
@@ -1260,6 +1278,9 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
                                               totiter, resid);
             }
             if (totiter >= max_totiter) break;
+            // wall-clock budget (options.timeout): the sweep just taken is the
+            // interim solution, as MATLAB's ~lineTimeoutExceeded loop guard
+            if (line::util::timeout_exceeded()) break;
             for (std::size_t c : nnz) {
                 T sw = zero;
                 for (std::size_t i = 0; i < M; ++i) sw += Wout(i, c);
@@ -1365,7 +1386,7 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
                                     T(Qs_prev(i, c) / num_traits<T>::from_double(Ns[c]) -
                                       QouterPrev(i, c) / num_traits<T>::from_double(d.Nchain[c]));
                 }
-                if (totiter >= max_totiter) break;
+                if (totiter >= max_totiter || line::util::timeout_exceeded()) break;
             }
         }
         if (totiter >= max_totiter) break;
@@ -1382,6 +1403,7 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
         converged = err <= opt.iter_tol;
         if (outer >= 2 && converged) break;
         if (outer >= inner_cap || totiter > max_totiter) break;
+        if (line::util::timeout_exceeded()) break;
     }
 
     for (std::size_t i = 0; i < M; ++i)
@@ -2099,6 +2121,26 @@ MvaSolution<T> solver_amva(const qn::NetworkStruct<T>& L, const ChainDemands<T>&
 // solver_mvald: the exact load-dependent recursion
 // ---------------------------------------------------------------------------
 
+namespace detail {
+/**
+ * Rate multiplier of finite station `i` at n = 1..ncol jobs: min(n,c) times the
+ * limited load dependence, whose last column is held beyond its width (a
+ * station declaring none contributes ones). MATLAB `mvald_rate_row`.
+ */
+template <class T>
+std::vector<T> mvald_rate_row(const qn::NetworkStruct<T>& L, std::size_t i, std::size_t ncol) {
+    const std::vector<T>& a = L.stations[i].lldscaling;
+    const double c = L.stations[i].nservers;
+    std::vector<T> row(ncol);
+    for (std::size_t n = 0; n < ncol; ++n) {
+        const double k = std::min(static_cast<double>(n + 1), c);
+        const T base = num_traits<T>::from_double(k);
+        row[n] = a.empty() ? base : T(base * (n < a.size() ? a[n] : a.back()));
+    }
+    return row;
+}
+}  // namespace detail
+
 /**
  * Port of `solver_mvald.m`: exact MVA on a load-dependent model, through
  * `pfqn_mvaldmx`.
@@ -2157,9 +2199,14 @@ MvaSolution<T> solver_mvald(const qn::NetworkStruct<T>& L, const MvaOptions& opt
             if (std::isinf(L.stations[i].nservers)) {
                 for (std::size_t n = 0; n < NT; ++n)
                     mu(i, n) = num_traits<T>::from_int(static_cast<long>(n) + 1);
-            } else if (!L.stations[i].lldscaling.empty()) {
-                const std::vector<T>& a = L.stations[i].lldscaling;
-                for (std::size_t n = 0; n < NT; ++n) mu(i, n) = n < a.size() ? a[n] : a.back();
+            } else {
+                // A finite station runs at min(n,c)*lld(n): the server count
+                // and the declared limited load dependence multiply, as in
+                // SolverCTMC, SolverSSA and sn_to_qrf_alpha. Reading the lld row
+                // alone dropped c, so a 2-server queue beside a load-dependent
+                // one was solved as a single server (MATLAB solver_mvald.m).
+                const std::vector<T> row = detail::mvald_rate_row(L, i, NT);
+                for (std::size_t n = 0; n < NT; ++n) mu(i, n) = row[n];
             }
         }
         Matrix<T> Dm(M, C, zero);
@@ -2204,20 +2251,17 @@ MvaSolution<T> solver_mvald(const qn::NetworkStruct<T>& L, const MvaOptions& opt
             Z(0, c) = z;
         }
 
+        // The row must reach the level b where the rate saturates, pfqn_ldmx_ec
+        // reads b off the row itself; with the server count folded in, b is at
+        // least the lld width and at least c.
         std::size_t ncol = NT > 0 ? NT : 1;
-        for (std::size_t k = 0; k < nq; ++k) {
-            // first column of the trailing constant run, the level b of pfqn_ldmx_ec
-            const std::vector<T>& a = L.stations[queueStations[k]].lldscaling;
-            std::size_t b = a.size();
-            while (b > 1 && a[b - 2] == a[b - 1]) --b;
-            ncol = std::max(ncol, b);
-        }
+        for (std::size_t i = 0; i < M; ++i) ncol = std::max(ncol, L.stations[i].lldscaling.size());
+        for (std::size_t k = 0; k < nq; ++k)
+            ncol = std::max(ncol, static_cast<std::size_t>(std::llround(L.stations[queueStations[k]].nservers)));
         Matrix<T> mu(nq, ncol, one);
         for (std::size_t k = 0; k < nq; ++k) {
-            const std::vector<T>& a = L.stations[queueStations[k]].lldscaling;
-            if (a.empty()) continue;
-            // held at the row's last value past its own end: limited load dependence
-            for (std::size_t n = 0; n < ncol; ++n) mu(k, n) = n < a.size() ? a[n] : a.back();
+            const std::vector<T> row = detail::mvald_rate_row(L, queueStations[k], ncol);
+            for (std::size_t n = 0; n < ncol; ++n) mu(k, n) = row[n];
         }
         Matrix<T> Dq(nq, C, zero);
         for (std::size_t k = 0; k < nq; ++k)
@@ -2268,8 +2312,15 @@ MvaSolution<T> solver_mvald(const qn::NetworkStruct<T>& L, const MvaOptions& opt
     out.method = "exact";
     out.iter = 1;
 
+    // Busy-server fraction under load-dependent scaling (NC convention), at
+    // EVERY finite station once any station declares limited load dependence:
+    // the reference's lldscaling is then a matrix with a row of ones at a
+    // station that declares none, so ceff = max(c, 1) = c there.
+    bool anyLld = false;
+    for (std::size_t i = 0; i < M; ++i)
+        if (!L.stations[i].lldscaling.empty()) anyLld = true;
     for (std::size_t i = 0; i < M; ++i) {
-        if (L.stations[i].lldscaling.empty() || !std::isfinite(L.stations[i].nservers)) continue;
+        if (!anyLld || !std::isfinite(L.stations[i].nservers)) continue;
         double ceff = L.stations[i].nservers;
         for (const T& v : L.stations[i].lldscaling)
             ceff = std::max(ceff, num_traits<T>::to_double(v));
@@ -2653,6 +2704,417 @@ MvaSolution<T> solver_mvablo(const qn::NetworkStruct<T>& L, const MvaOptions& op
     return out;
 }
 
+// ---------------------------------------------------------------------------
+// Finite BAS buffers: the debeMVA handler
+// ---------------------------------------------------------------------------
+
+/**
+ * Port of `debemva_scope_reason.m`: why method 'debemva' cannot solve L, as
+ * {reason, kind} with kind the error kind of the refusal, or two empty strings
+ * when it can. One predicate, read by the method gate and by solver_debemva.
+ *
+ * Scope: a closed single-class network of single-server FCFS queues with
+ * exponential service and finite capacities under Blocking-After-Service, plus
+ * delays of any service distribution, which may feed a finite buffer but may
+ * not have a binding capacity themselves. Every buffer that can bind must block
+ * its feeders BAS-style, declared on itself or on a feeder.
+ */
+template <class T>
+std::pair<std::string, std::string> debemva_scope_reason(const qn::NetworkStruct<T>& L) {
+    using qn::SchedStrategy;
+    const std::string alt = " Use SolverCTMC or SolverJMT instead.";
+    for (const auto& c : L.classes)
+        if (std::isinf(c.population))
+            return {"debeMVA is defined for closed networks only; this model has an open class." + alt, "OpenClass"};
+    if (L.nclasses != 1 || L.nchains != 1)
+        return {"debeMVA supports a single closed class; this model has " + std::to_string(L.nclasses) +
+                    " classes (class switching included)." + alt, "MultiClass"};
+    if (!(L.nclosedjobs() > 0.0)) return {"debeMVA requires a positive closed population." + alt, "ClosedClass"};
+    for (const auto& n : L.nodes)
+        if (n.nodetype == qn::NodeType::Fork || n.nodetype == qn::NodeType::Join)
+            return {"debeMVA does not support fork-join." + alt, "Fork"};
+    if (L.stateful_nodes.size() != L.nstations)
+        return {"debeMVA supports networks whose stateful nodes are all stations (queues and delays)." + alt, "Node"};
+    const std::size_t M = L.nstations;
+    for (std::size_t i = 0; i < M; ++i) {
+        const auto& st = L.stations[i];
+        if (!st.lldscaling.empty() || st.cdscaling || st.jdscaling)
+            return {"debeMVA does not support load-, class- or joint-dependent service." + alt, "LoadDependence"};
+    }
+    auto is_delay = [&](std::size_t i) { return L.stations[i].sched == SchedStrategy::INF; };
+    for (std::size_t i = 0; i < M; ++i) {
+        const auto& st = L.stations[i];
+        if (!is_delay(i) && st.sched != SchedStrategy::FCFS) {
+            std::string s = lang::sched_to_text(st.sched);
+            for (char& ch : s) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+            return {"debeMVA supports FCFS queues and INF delays; station " + st.name + " is " + s + "." + alt,
+                    "Scheduling"};
+        }
+        if (!is_delay(i) && st.nservers != 1.0)
+            return {"debeMVA supports single-server queues; station " + st.name + " has " +
+                        std::to_string(static_cast<long>(st.nservers)) + " servers." + alt, "MultiServer"};
+        if (!is_delay(i) &&
+            (L.service.size() <= i || L.service[i].empty() || L.service[i][0].type != lang::ProcessType::EXP))
+            return {"debeMVA requires exponential service at queues; station " + st.name + " is not exponential." +
+                        alt, "Distribution"};
+    }
+    const double N = L.nclosedjobs();
+    const double inf = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < M; ++i) {
+        const double cap = L.cap.empty() ? inf : L.cap[i];
+        if (is_delay(i) && !std::isinf(cap) && cap < N)
+            return {"debeMVA treats a delay as never full; station " + L.stations[i].name + " has capacity " +
+                        std::to_string(static_cast<long>(cap)) + " below the population." + alt, "FiniteCapacity"};
+    }
+    const T zero = num_traits<T>::from_int(0);
+    auto rt = [&](std::size_t j, std::size_t i) {
+        return L.rt(L.stateful_of_station(j + 1) - 1, L.stateful_of_station(i + 1) - 1) > zero;
+    };
+    auto is_bas = [&](std::size_t i) {
+        return L.droprule.size() > i && !L.droprule[i].empty() && L.droprule[i][0] == lang::DropStrategy::BAS;
+    };
+    for (std::size_t i = 0; i < M; ++i) {
+        const double cap = L.cap.empty() ? inf : L.cap[i];
+        if (is_delay(i) || std::isinf(cap) || cap >= N) continue;
+        bool bas = is_bas(i);
+        for (std::size_t j = 0; j < M && !bas; ++j) bas = is_bas(j) && rt(j, i);
+        if (!bas)
+            return {"debeMVA models Blocking-After-Service only; the finite buffer of station " +
+                        L.stations[i].name + " has no BAS drop rule." + alt, "FiniteCapacity"};
+    }
+    return {std::string(), std::string()};
+}
+
+/**
+ * Port of `solver_debemva.m`. Results are the paper's: QLen is n_i after the
+ * last pass and RespT the per-visit residence time t_i, blocking included; a
+ * blocked job is counted at the station holding it, whereas LINE's
+ * CTMC/JMT/LDES count it at the full destination. The capacity test is strict
+ * (opt.tol is not used) and the pass budget per population is
+ * max(opt.iter_max, 1e5). `converged` carries pfqn_debemva's flag.
+ */
+template <class T>
+MvaSolution<T> solver_debemva(const qn::NetworkStruct<T>& L, const MvaOptions& opt) {
+    const std::pair<std::string, std::string> why = debemva_scope_reason(L);
+    if (!why.first.empty()) throw UnsupportedError(ErrorKind{why.second}, "solver_debemva: " + why.first);
+    const T zero = num_traits<T>::from_int(0);
+    const T one = num_traits<T>::from_int(1);
+    const std::size_t M = L.nstations;
+    std::vector<T> S(M, zero);
+    std::vector<double> K(M, std::numeric_limits<double>::infinity());
+    std::vector<bool> isdelay(M, false);
+    Matrix<T> P(M, M, zero);
+    for (std::size_t i = 0; i < M; ++i) {
+        isdelay[i] = L.stations[i].sched == qn::SchedStrategy::INF;
+        S[i] = T(one / L.rates(i, 0));  // mean service time, any distribution at a delay
+        if (!isdelay[i] && !L.cap.empty()) K[i] = L.cap[i];
+        for (std::size_t j = 0; j < M; ++j)
+            P(i, j) = L.rt(L.stateful_of_station(i + 1) - 1, L.stateful_of_station(j + 1) - 1);
+    }
+    const long N = std::lround(L.nclosedjobs());
+    const long budget = std::max<long>(opt.iter_max, 100000L);
+    const pfqn::DebemvaResult<T> r = pfqn::pfqn_debemva(N, S, P, K, isdelay, 0.0, budget);
+    // !converged stands for the reference's line_warning: a population exhausted
+    // the pass budget without meeting every capacity.
+    const std::size_t ref = L.classes[0].refstat - 1;
+    MvaSolution<T> out;
+    out.Q = Matrix<T>(M, 1, zero);
+    out.U = Matrix<T>(M, 1, zero);
+    out.R = Matrix<T>(M, 1, zero);
+    out.Tp = Matrix<T>(M, 1, zero);
+    for (std::size_t i = 0; i < M; ++i) {
+        out.Q(i, 0) = r.Q[i];
+        out.U(i, 0) = r.U[i];
+        out.R(i, 0) = r.R[i];
+        out.Tp(i, 0) = r.X[i];
+    }
+    out.X = {r.X[ref]};
+    out.C = {T(num_traits<T>::from_int(N) / r.X[ref])};
+    out.method = "debemva";
+    out.iter = static_cast<int>(std::min<long>(r.iter, std::numeric_limits<int>::max()));
+    out.converged = r.converged;
+    out.lG = std::numeric_limits<double>::quiet_NaN();
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Open networks inside one finite capacity region: the OQNRC handler
+// ---------------------------------------------------------------------------
+
+/** Scope of a model inside OQNRC: token pool of each class (0-based), tokens per pool, drop rule. */
+struct OqnrcScope {
+    std::string reason, kind;  ///< empty when the model is in scope
+    std::vector<int> pool, Ncap;
+    bool waitq = true;
+};
+
+/**
+ * Port of `oqnrc_scope_reason.m`: why method 'oqnrc' cannot solve L, with the
+ * error kind of the refusal, or empty strings plus the token pools when it can.
+ * One predicate, read by the method gate, `resolve_method` and solver_oqnrc.
+ *
+ * Scope (Buitenhek, van Houtum and Zijm 1997): an open network with exactly one
+ * finite capacity region holding every station but the Source, capped by a
+ * global job count, by per-class counts on every class, or by linear
+ * constraints that partition the classes into unit-weight groups. Every class
+ * uses the same drop rule, WAITQ or DROP. Stations are FCFS, PS or INF.
+ */
+template <class T>
+OqnrcScope oqnrc_scope(const qn::NetworkStruct<T>& L) {
+    using qn::SchedStrategy;
+    const std::string alt = " Use SolverCTMC, SolverLDES or SolverJMT instead.";
+    OqnrcScope sc;
+    auto refuse = [&](const std::string& why, const char* kind) {
+        sc.reason = why + alt;
+        sc.kind = kind;
+        sc.pool.clear();
+        sc.Ncap.clear();
+        return sc;
+    };
+    const std::size_t K = L.nclasses, M = L.nstations;
+    if (L.regions.empty()) return refuse("OQNRC needs a finite capacity region (addRegion) holding the inner system.", "Region");
+    if (L.regions.size() != 1)
+        return refuse("OQNRC supports a single finite capacity region; this model has " +
+                      std::to_string(L.regions.size()) + ".", "Region");
+    for (const auto& c : L.classes)
+        if (!std::isinf(c.population))
+            return refuse("OQNRC is defined for open networks only; this model has a closed class.", "ClosedClass");
+    for (const auto& n : L.nodes)
+        if (n.nodetype == qn::NodeType::Fork || n.nodetype == qn::NodeType::Join)
+            return refuse("OQNRC does not support fork-join.", "Fork");
+    if (L.stateful_nodes.size() != M)
+        return refuse("OQNRC supports networks whose stateful nodes are all stations (Source, queues and delays).",
+                      "Node");
+    for (std::size_t i = 0; i < M; ++i) {
+        const auto& st = L.stations[i];
+        if (!st.lldscaling.empty() || st.cdscaling || st.jdscaling)
+            return refuse("OQNRC does not support load-, class- or joint-dependent service.", "LoadDependence");
+    }
+    const auto& rg = L.regions[0];
+    auto member = [&](std::size_t i) { return i < rg.members.size() && rg.members[i]; };
+    long src = -1;
+    for (std::size_t i = 0; i < M; ++i) {
+        const auto& st = L.stations[i];
+        if (st.nodetype == qn::NodeType::Source) {
+            if (member(i)) return refuse("OQNRC cannot place the Source inside the region.", "Region");
+            if (src < 0) src = static_cast<long>(i);
+            continue;
+        }
+        if (st.sched != SchedStrategy::FCFS && st.sched != SchedStrategy::PS && st.sched != SchedStrategy::INF) {
+            std::string s = lang::sched_to_text(st.sched);
+            for (char& ch : s) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+            return refuse("OQNRC supports FCFS, PS and INF stations; station " + st.name + " is " + s + ".",
+                          "Scheduling");
+        }
+        const double cp = L.cap.size() > i ? L.cap[i] : std::numeric_limits<double>::infinity();
+        if (std::isfinite(cp) && cp >= 0 && st.sched != SchedStrategy::INF)
+            return refuse("OQNRC models the region cap only; station " + st.name +
+                          " also has a finite buffer (setCapacity).", "FiniteCapacity");
+        if (!member(i))
+            return refuse("OQNRC needs the region to hold every station but the Source; station " + st.name +
+                          " is outside it.", "Region");
+    }
+    for (std::size_t i = 0; i < M && i < rg.maxmem.size(); ++i)
+        if (member(i) && rg.maxmem[i] != -1)
+            return refuse("OQNRC does not support a region memory budget (setGlobalMaxMemory).", "Region");
+    bool allW = true, allD = true;
+    for (std::size_t r = 0; r < K; ++r) {
+        const lang::DropStrategy d = r < rg.rule.size() ? rg.rule[r] : lang::DropStrategy::DROP;
+        allW = allW && d == lang::DropStrategy::WAITQ;
+        allD = allD && d == lang::DropStrategy::DROP;
+    }
+    if (!allW && !allD)
+        return refuse("OQNRC needs the same drop rule on every class of the region, either WAITQ (the paper's "
+                      "external queue) or DROP (loss).", "Region");
+    sc.waitq = allW;
+    std::size_t first = M;
+    for (std::size_t i = 0; i < M && first == M; ++i)
+        if (member(i)) first = i;
+    if (first == M) return refuse("OQNRC needs the region to hold the inner stations.", "Region");
+    auto capat = [&](std::size_t r) {
+        return first < rg.cap.size() && r < rg.cap[first].size() ? rg.cap[first][r] : -1.0;
+    };
+    const double gcap = capat(K);
+    bool unset = true, allpos = true;
+    for (std::size_t r = 0; r < K; ++r) {
+        unset = unset && capat(r) == -1;
+        allpos = allpos && capat(r) > 0;
+    }
+    if (rg.lincon_A.rows() > 0) {
+        if (gcap != -1 || !unset)
+            return refuse("OQNRC supports linear constraints only without a global or per-class cap on the same "
+                          "region.", "Region");
+        const std::size_t C = rg.lincon_A.rows();
+        bool ok = rg.lincon_A.cols() == K && rg.lincon_b.size() >= C;
+        sc.pool.assign(K, 0);
+        sc.Ncap.assign(C, 0);
+        for (std::size_t r = 0; ok && r < K; ++r) {
+            double colsum = 0;
+            for (std::size_t c = 0; c < C; ++c) {
+                const double a = num_traits<T>::to_double(rg.lincon_A(c, r));
+                ok = ok && (a == 0 || a == 1);
+                colsum += a;
+                if (a == 1) sc.pool[r] = static_cast<int>(c);
+            }
+            ok = ok && colsum == 1;
+        }
+        for (std::size_t c = 0; ok && c < C; ++c) {
+            double rowsum = 0;
+            for (std::size_t r = 0; r < K; ++r) rowsum += num_traits<T>::to_double(rg.lincon_A(c, r));
+            const double b = num_traits<T>::to_double(rg.lincon_b[c]);
+            ok = ok && rowsum > 0 && b >= 1 && b == std::rint(b);
+            if (ok) sc.Ncap[c] = static_cast<int>(b);
+        }
+        if (!ok)
+            return refuse("OQNRC supports linear constraints only as a partition of the classes into groups with "
+                          "unit weights and a positive integer cap per group (dedicated token pools).", "Region");
+    } else if (gcap > 0 && unset) {
+        sc.pool.assign(K, 0);
+        sc.Ncap.assign(1, static_cast<int>(gcap));
+    } else if (gcap == -1 && allpos) {
+        sc.pool.assign(K, 0);
+        sc.Ncap.assign(K, 0);
+        for (std::size_t r = 0; r < K; ++r) {
+            sc.pool[r] = static_cast<int>(r);
+            sc.Ncap[r] = static_cast<int>(capat(r));
+        }
+    } else {
+        return refuse("OQNRC needs either a global cap alone (setGlobalMaxJobs) or a per-class cap on every class "
+                      "(setClassMaxJobs), not both and not a partial set.", "Region");
+    }
+    for (std::size_t c = 0; c < L.nchains; ++c) {
+        int p = -1;
+        for (std::size_t r = 0; r < K; ++r)
+            if (L.chains[c][r]) {
+                if (p >= 0 && sc.pool[r] != p)
+                    return refuse("OQNRC needs class switching to stay within one token pool; a chain here switches "
+                                  "between classes with separate caps.", "ClassSwitch");
+                p = sc.pool[r];
+            }
+    }
+    for (std::size_t g = 0; g < sc.Ncap.size(); ++g) {
+        double lam = 0;
+        for (std::size_t r = 0; r < K; ++r)
+            if (src >= 0 && sc.pool[r] == static_cast<int>(g) && !L.disabled[src][r])
+                lam += num_traits<T>::to_double(L.rates(static_cast<std::size_t>(src), r));
+        if (!(lam > 0))
+            return refuse("OQNRC needs a positive arrival rate into every token pool; pool " + std::to_string(g + 1) +
+                          " has none.", "Structure");
+    }
+    return sc;
+}
+
+/** {reason, kind} of `oqnrc_scope`, two empty strings when 'oqnrc' can solve L. */
+template <class T>
+std::pair<std::string, std::string> oqnrc_scope_reason(const qn::NetworkStruct<T>& L) {
+    const OqnrcScope sc = oqnrc_scope(L);
+    return {sc.reason, sc.kind};
+}
+
+/**
+ * Port of `solver_oqnrc.m`. Station rows follow the LINE FCR convention: a WAITQ
+ * arrival blocked at the region waits outside every station, so station QLen
+ * excludes it. The region row (QNfcr, TNfcr, RNfcr, DropRateNfcr) carries the
+ * jobs in the region plus those waiting to enter it, the carried throughput,
+ * their ratio and the rate of lost arrivals (DROP).
+ */
+template <class T>
+MvaSolution<T> solver_oqnrc(const qn::NetworkStruct<T>& L, const MvaOptions& opt) {
+    const OqnrcScope sc = oqnrc_scope(L);
+    if (!sc.reason.empty()) throw UnsupportedError(ErrorKind{sc.kind}, "solver_oqnrc: " + sc.reason);
+    const std::size_t M = L.nstations, K = L.nclasses;
+    auto td = [](const T& v) { return num_traits<T>::to_double(v); };
+    auto fd = [](double v) { return num_traits<T>::from_double(v); };
+    std::size_t src = M;
+    std::vector<std::size_t> inner;
+    for (std::size_t i = 0; i < M; ++i) {
+        if (L.stations[i].nodetype == qn::NodeType::Source) {
+            if (src == M) src = i;
+        } else {
+            inner.push_back(i);
+        }
+    }
+    const std::size_t nin = inner.size();
+    std::vector<double> lam(K, 0.0);
+    for (std::size_t r = 0; r < K; ++r) lam[r] = L.disabled[src][r] ? 0.0 : td(L.rates(src, r));
+    Matrix<double> A(nin, K, 0.0), S(nin, K, 0.0), SCV(nin, K, 1.0);
+    const std::size_t srcSf = L.stateful_of_station(src + 1) - 1;
+    for (std::size_t c = 0; c < L.nchains; ++c) {
+        const Matrix<T>& Vc = L.visits[c];
+        double vref = 0, lamc = 0;
+        for (std::size_t r = 0; r < K; ++r)
+            if (L.chains[c][r]) {
+                vref += td(Vc(srcSf, r));
+                lamc += lam[r];
+            }
+        if (vref <= 0) continue;
+        for (std::size_t r = 0; r < K; ++r)
+            if (L.chains[c][r])
+                for (std::size_t k = 0; k < nin; ++k)
+                    A(k, r) = lamc * td(Vc(L.stateful_of_station(inner[k] + 1) - 1, r)) / vref;
+    }
+    std::vector<double> nservers(nin, 1.0);
+    std::vector<bool> isps(nin, false);
+    for (std::size_t k = 0; k < nin; ++k) {
+        const std::size_t i = inner[k];
+        for (std::size_t r = 0; r < K; ++r) {
+            if (L.disabled[i][r]) continue;
+            const double mu = td(L.rates(i, r));
+            S(k, r) = mu > 0 && std::isfinite(mu) ? 1.0 / mu : 0.0;
+            const double v = td(L.scv(i, r));
+            SCV(k, r) = std::isfinite(v) ? v : 1.0;
+        }
+        const qn::SchedStrategy sch = L.stations[i].sched;
+        nservers[k] = sch == qn::SchedStrategy::INF ? std::numeric_limits<double>::infinity() : L.stations[i].nservers;
+        isps[k] = sch == qn::SchedStrategy::PS;
+    }
+    const pfqn::OqnrcResult res =
+        pfqn::pfqn_oqnrc(lam, A, S, SCV, nservers, isps, sc.pool, sc.Ncap, sc.waitq, opt.tol, opt.iter_max);
+    const T zero = num_traits<T>::from_int(0);
+    MvaSolution<T> out;
+    out.Q = Matrix<T>(M, K, zero);
+    out.U = Matrix<T>(M, K, zero);
+    out.R = Matrix<T>(M, K, zero);
+    out.Tp = Matrix<T>(M, K, zero);
+    for (std::size_t k = 0; k < nin; ++k)
+        for (std::size_t r = 0; r < K; ++r) {
+            out.Q(inner[k], r) = fd(res.Q(k, r));
+            out.U(inner[k], r) = fd(res.U(k, r));
+            out.R(inner[k], r) = fd(res.R(k, r));
+            out.Tp(inner[k], r) = fd(res.T(k, r));
+        }
+    for (std::size_t r = 0; r < K; ++r) out.Tp(src, r) = fd(lam[r]);
+    out.X.assign(L.nchains, zero);
+    out.C.assign(L.nchains, zero);
+    for (std::size_t c = 0; c < L.nchains; ++c) {
+        double x = 0, qs = 0;
+        for (std::size_t r = 0; r < K; ++r)
+            if (L.chains[c][r]) {
+                x += res.X[r];
+                for (std::size_t k = 0; k < nin; ++k) qs += res.Q(k, r);
+            }
+        out.X[c] = fd(x);
+        out.C[c] = fd(x > 0 ? qs / x : 0.0);
+    }
+    out.QNfcr.assign(K, zero);
+    out.TNfcr.assign(K, zero);
+    out.RNfcr.assign(K, zero);
+    out.DropRateNfcr.assign(K, zero);
+    for (std::size_t r = 0; r < K; ++r) {
+        double qs = res.Qext[r];
+        for (std::size_t k = 0; k < nin; ++k) qs += res.Q(k, r);
+        out.QNfcr[r] = fd(qs);
+        out.TNfcr[r] = fd(res.X[r]);
+        out.RNfcr[r] = fd(res.X[r] > 0 ? qs / res.X[r] : 0.0);
+        out.DropRateNfcr[r] = fd(lam[r] * res.Ploss[r]);
+    }
+    out.method = "oqnrc";
+    out.iter = res.iter;
+    out.converged = true;
+    out.lG = std::numeric_limits<double>::quiet_NaN();
+    return out;
+}
+
 /**
  * Port of `isBasModel` in `solver_mva_analyzer.m`: a closed single-CHAIN model
  * with at least one blocking-after-service drop rule, which SQD handles and
@@ -2821,6 +3283,8 @@ MvaSolution<T> solver_mva_analyzer(const qn::NetworkStruct<T>& L, const MvaOptio
     if (opt.method == "sum" || opt.method == "esum") return solver_mva_sum(L, opt);
     if (opt.method == "sqd") return solver_sqd(L, d);
     if (opt.method == "mvablo") return solver_mvablo(L, opt);
+    if (opt.method == "debemva") return solver_debemva(L, opt);
+    if (opt.method == "oqnrc") return solver_oqnrc(L, opt);
     // `qna` is handled one level up, in mva_dispatch, purely so that
     // solver_qna.h need not include this header; reaching it here means the
     // analyzer was called directly, which no ported path does.

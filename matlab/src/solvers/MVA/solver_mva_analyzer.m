@@ -33,6 +33,11 @@ switch lineMethodRegistry('MVA', 'handler', method)
         % passes over ALL populations, so the count-vs-budget test must not apply
         [Q,U,R,T,C,X,lG,iter] = solver_mvablo(sn, options);
         converged = true;
+    case 'debemva'
+        line_debug(options, 'Using debeMVA method, calling solver_debemva');
+        % solver_debemva warns itself on a non-converged population
+        [Q,U,R,T,C,X,lG,iter] = solver_debemva(sn, options);
+        converged = true;
     case 'qna'
         line_debug(options, 'Using QNA method, calling solver_qna');
         [Q,U,R,T,C,X] = solver_qna(sn, options);

@@ -212,6 +212,7 @@ inline lang::SchedStrategy sched_from_json(const std::string& s) {
     if (s == "EDF" || s == "edf") return S::EDF;
     if (s == "PAS" || s == "pas") return S::PAS;
     if (s == "OI" || s == "oi") return S::OI;
+    if (s == "RR" || s == "rr") return S::RR;  // round robin; its "quantum" is read with the node
     if (s == "REF" || s == "ref") return S::REF;
     if (s == "EXT" || s == "ext") return S::EXT;
     throw UnsupportedError(ErrorKind{"Import"}, "network_reader: unsupported scheduling discipline '" + s + "'");
@@ -247,7 +248,25 @@ inline lang::PollingType polling_from_json(const std::string& s) {
     if (s == "EXHAUSTIVE" || s == "exhaustive") return P::EXHAUSTIVE;
     if (s == "KLIMITED" || s == "klimited" || s == "K-LIMITED") return P::KLIMITED;
     if (s == "DECREMENTING" || s == "decrementing") return P::DECREMENTING;
+    if (s == "GLIMITED" || s == "glimited" || s == "G-LIMITED") return P::GLIMITED;
     throw UnsupportedError(ErrorKind{"Import"}, "network_reader: unsupported polling type '" + s + "'");
+}
+
+inline lang::PollingOrder polling_order_from_json(const std::string& s) {
+    using O = lang::PollingOrder;
+    if (s == "CYCLIC" || s == "cyclic") return O::CYCLIC;
+    if (s == "SKIPEMPTY" || s == "skipempty") return O::SKIPEMPTY;
+    if (s == "LQF" || s == "lqf") return O::LQF;
+    if (s == "THRESHOLD" || s == "threshold") return O::THRESHOLD;
+    throw UnsupportedError(ErrorKind{"Import"}, "network_reader: unsupported polling order '" + s + "'");
+}
+
+inline lang::PollingTimer polling_timer_from_json(const std::string& s) {
+    using P = lang::PollingTimer;
+    if (s == "NONE" || s == "none") return P::NONE;
+    if (s == "LOCAL" || s == "local") return P::LOCAL;
+    if (s == "GLOBAL" || s == "global") return P::GLOBAL;
+    throw UnsupportedError(ErrorKind{"Import"}, "network_reader: unsupported polling timer scope '" + s + "'");
 }
 
 /**
@@ -482,6 +501,49 @@ lang::Distrib<T> dist_from_json(const json& obj) {
         for (const json& p : obj.at("probabilities"))
             probs.push_back(num_traits<T>::from_double(p.get<double>()));
         return lang::prior_discrete<T>(alts, probs);
+    }
+
+    // NNPP (Lewis-Shedler thinning plus SCIATA). The wire form is the shared one:
+    // {"type":"NNPP","params":{"rate":{"kind":"eptmp","alpha","gamma","omega","phi"}
+    // or {"kind":"pwlinear","times","rates"},"horizon","dispersion","cyclic","Q"}}.
+    // The fields sit inside "params", as NHPP's do; top-level fields are read
+    // only when "params" is absent.
+    // The horizon is redundant for a pwlinear rate and is checked against it.
+    if (type == "NNPP") {
+        const json& p = obj.contains("params") ? obj.at("params") : obj;
+        const json& rate = p.at("rate");
+        auto vec = [](const json& a) {
+            std::vector<double> v;
+            if (a.is_number()) {
+                v.push_back(a.get<double>());
+                return v;
+            }
+            for (const json& x : a) v.push_back(x.get<double>());
+            return v;
+        };
+        const double disp = p.contains("dispersion") ? p.at("dispersion").get<double>() : 1.0;
+        const bool cyc = !p.contains("cyclic") || p.at("cyclic").get<bool>();
+        const int Q = p.contains("Q") ? p.at("Q").get<int>() : 200;
+        const std::string kind = rate.at("kind").get<std::string>();
+        if (kind == "eptmp") {
+            if (!p.contains("horizon"))
+                throw InputError(ErrorKind{"Format"}, "network_reader: an eptmp NNPP needs a 'horizon'");
+            return lang::Distrib<T>::nnpp_eptmp(vec(rate.at("alpha")), vec(rate.at("gamma")),
+                                                vec(rate.at("omega")), vec(rate.at("phi")),
+                                                p.at("horizon").get<double>(), disp, cyc, Q);
+        }
+        if (kind == "pwlinear") {
+            const std::vector<double> times = vec(rate.at("times"));
+            if (p.contains("horizon") && !times.empty()) {
+                const double S = p.at("horizon").get<double>();
+                if (std::abs(S - times.back()) > 1e-9 * std::max(1.0, std::abs(S)))
+                    throw InputError(ErrorKind{"Format"},
+                        "network_reader: an NNPP 'horizon' disagrees with the last pwlinear time");
+            }
+            return lang::Distrib<T>::nnpp_piecewise_linear(times, vec(rate.at("rates")), disp, cyc, Q);
+        }
+        throw InputError(ErrorKind{"Format"}, "network_reader: NNPP rate kind '" + kind +
+                         "' is not one of eptmp, pwlinear");
     }
 
     // The time-inhomogeneous families. The wire form is the reference's
@@ -719,7 +781,19 @@ lang::Distrib<T> dist_from_json(const json& obj) {
         if (type == "BMAP") return lang::Distrib<T>::bmap(D);
         if (D.size() < 2)
             throw InputError(ErrorKind{"Format"}, "network_reader: a MarkedMMPP carries D0 and at least one marked block");
-        return lang::Distrib<T>::mmap(D[0], std::vector<Matrix<T> >(D.begin() + 1, D.end()));
+        // The list is {D0, D11..D1K} (MATLAB, Python) or the M3A form
+        // {D0, D1_agg, D11..D1K} (the JAR), told apart by the mark count K as
+        // MATLAB MarkedMMPP(D,K) does. Without K the JAR's aggregate was read
+        // as one more mark.
+        std::size_t first = 1;
+        if (p.contains("K")) {
+            const std::size_t K = p.at("K").get<std::size_t>();
+            if (K + 2 == D.size()) first = 2;
+            else if (K + 1 != D.size())
+                throw InputError(ErrorKind{"Format"}, "network_reader: a MarkedMMPP's K matches neither "
+                                 "{D0, D11..D1K} nor {D0, D1, D11..D1K}");
+        }
+        return lang::Distrib<T>::marked_mmpp(D[0], std::vector<Matrix<T> >(D.begin() + first, D.end()));
     }
     if (type == "DMAP") {
         const json& p = obj.at("params");
@@ -829,6 +903,20 @@ lang::Distrib<T> dist_from_json(const json& obj) {
     if (type == "Weibull")
         return lang::Distrib<T>::weibull(num_traits<T>::from_double(p.at("alpha").get<double>()),
                                          num_traits<T>::from_double(p.at("beta").get<double>()));
+    // LogLogistic(alpha = SCALE, beta = SHAPE), Weibull's key pairing.
+    if (type == "LogLogistic")
+        return lang::Distrib<T>::loglogistic(num_traits<T>::from_double(p.at("beta").get<double>()),
+                                             num_traits<T>::from_double(p.at("alpha").get<double>()));
+    // The two wrappers carry the law they wrap in a sibling `dist` block.
+    if (type == "MassAtOrigin" || type == "Defective") {
+        if (!obj.contains("dist"))
+            throw InputError(ErrorKind{"Format"}, "network_reader: '" + type +
+                             "' has no inner `dist` block");
+        const lang::Distrib<T> in = dist_from_json<T>(obj.at("dist"));
+        if (type == "MassAtOrigin")
+            return lang::Distrib<T>::mass_at_origin(in, num_traits<T>::from_double(p.at("p0").get<double>()));
+        return lang::Distrib<T>::defective(in, num_traits<T>::from_double(p.at("pInf").get<double>()));
+    }
     if (type == "DiscreteUniform")
         return lang::Distrib<T>::discrete_uniform(
             num_traits<T>::from_double(p.at("min").get<double>()),
@@ -1207,6 +1295,9 @@ inline void reject_unconsumed_model_keys(const json& model) {
         "arrivalBatch",              "markedClasses",
         "stateSpace", "statePrior",  "joinStrategy", "joinQuorum",
         "setupTime",  "delayOffTime","switchoverTimes",  "breakdown",
+        "quantum",
+        "pollingTable",              "pollingOrder", "pollingOrderClass",
+        "pollingOrderThreshold",     "pollingTimer",
         "serverTypes","heteroSchedPolicy",     "serverParallelism",
         "fluid",      "fluidCapacity",             "fluidLevel",
         "balking",    "retrial",     "patience",     "orbitImpatience",
@@ -1782,7 +1873,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
             tp.modenames.push_back(mj.value("name", std::string("Mode") + std::to_string(m + 1)));
             // A marking-dependent firing rate g_m(marking) crosses the wire as
             // the MATERIALIZED lattice `{slots, cutoffs, scaling}`, because a
-            // handle has no JSON form: `slots` names the enabling (place,class)
+            // handle has no JSON form: `slots` names the input (place,class)
             // pairs that g reads, `cutoffs` caps each of them, and `scaling` is
             // keyed by the comma-joined 0-based counts in slot order. Rebuilt
             // here into the same closure MATLAB's `firingdep_table_to_handle`
@@ -2068,8 +2159,10 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
         if (type == "Queue" && nd.contains("scheduling") &&
             nd.at("scheduling").get<std::string>() == "POLLING") {
             if (nd.contains("pollingType"))
+                // ROUNDED, not truncated: `State.pollingInfo` reads
+                // round(pollingPar), and linemodel_save writes the raw double.
                 net.set_polling_type(idx, detail::polling_from_json(nd.at("pollingType").get<std::string>()),
-                                     nd.value("pollingPar", 0));
+                                     static_cast<int>(std::lround(nd.value("pollingPar", 0.0))));
         }
 
         // Per-class scheduling weights (DPS / GPS). Without these the AMVA DPS
@@ -2197,8 +2290,18 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
                                 "network_reader: unrecognized retrial policy '" + p + "'");
                     }
                     net.set_orbit_policy(idx, cit->second, policy,
-                                         int(detail::num_value(it.value(), "maxOrbit", -1.0)));
+                                         int(detail::num_value(it.value(), "maxOrbit", -1.0)),
+                                         false);  // keep the document's buffer
                 }
+                // non-persistence (p, q) and orbital search, present only when
+                // not default (linemodel_save.m)
+                if (it.value().contains("joinProb") || it.value().contains("persistProb"))
+                    net.set_orbit_persistence(idx, cit->second,
+                        num_traits<T>::from_double(detail::num_value(it.value(), "joinProb", 1.0)),
+                        num_traits<T>::from_double(detail::num_value(it.value(), "persistProb", 1.0)));
+                if (it.value().contains("searchProb"))
+                    net.set_orbital_search(idx, cit->second,
+                        num_traits<T>::from_double(detail::num_value(it.value(), "searchProb", 0.0)));
             }
         }
 
@@ -2284,6 +2387,72 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
                 if (tit == class_idx.end()) continue;
                 net.set_switchover(idx, cit->second, tit->second,
                                    detail::dist_from_json<T>(so.at("distribution")));
+            }
+        }
+        if (nd.contains("quantum")) {
+            // Round robin: the per-class time slice, {className: distribution},
+            // as `linemodel_load` reads it. `set_quantum` refuses a station
+            // that is not RR-scheduled.
+            const json& qm = nd.at("quantum");
+            for (auto it = qm.begin(); it != qm.end(); ++it) {
+                auto cit = class_idx.find(it.key());
+                if (cit == class_idx.end()) continue;
+                net.set_quantum(idx, cit->second, detail::dist_from_json<T>(it.value()));
+            }
+        }
+        // Polling table, load-dependent order and visit timers (classes by
+        // name), after the switchovers so a table leg can fall back to them.
+        if (nd.contains("pollingTable") && !nd.at("pollingTable").empty()) {
+            std::vector<std::size_t> tab;
+            std::vector<lang::Distrib<T>> swl;
+            for (const json& te : nd.at("pollingTable")) {
+                auto cit = class_idx.find(te.at("class").get<std::string>());
+                if (cit == class_idx.end())
+                    throw InputError(ErrorKind{"Model"}, "network_reader: node '" + nd.at("name").get<std::string>() +
+                                                             "' has a polling table entry naming an unknown class");
+                tab.push_back(cit->second);
+                swl.push_back(te.contains("switchover") && !te.at("switchover").is_null()
+                                  ? detail::dist_from_json<T>(te.at("switchover"))
+                                  : lang::Distrib<T>::disabled_dist());
+            }
+            net.set_polling_table(idx, tab, swl);
+        }
+        if (nd.contains("pollingOrder") && nd.at("pollingOrder").is_string()) {
+            const lang::PollingOrder po = detail::polling_order_from_json(nd.at("pollingOrder").get<std::string>());
+            if (po == lang::PollingOrder::THRESHOLD) {
+                auto cit = class_idx.find(nd.at("pollingOrderClass").get<std::string>());
+                if (cit == class_idx.end())
+                    throw InputError(ErrorKind{"Model"}, "network_reader: node '" + nd.at("name").get<std::string>() +
+                                                             "' has a THRESHOLD polling order naming an unknown class");
+                net.set_polling_order(idx, po, cit->second,
+                                      static_cast<long>(std::lround(nd.at("pollingOrderThreshold").get<double>())));
+            } else {
+                net.set_polling_order(idx, po);
+            }
+        }
+        if (nd.contains("pollingTimer") && nd.at("pollingTimer").is_object()) {
+            const json& tm = nd.at("pollingTimer");
+            std::vector<lang::Distrib<T>> tl(classes.size(), lang::Distrib<T>::disabled_dist());
+            if (tm.contains("distributions"))
+                for (const json& td : tm.at("distributions")) {
+                    auto cit = class_idx.find(td.at("class").get<std::string>());
+                    if (cit == class_idx.end()) continue;
+                    tl[cit->second - 1] = detail::dist_from_json<T>(td.at("distribution"));
+                }
+            // classes the station does not serve carry no timer; any positive
+            // placeholder keeps set_polling_timer's per-class contract
+            const lang::Distrib<T>* first = nullptr;
+            for (const auto& d : tl)
+                if (!d.disabled) { first = &d; break; }
+            if (first != nullptr) {
+                const lang::Distrib<T> f = *first;
+                for (auto& d : tl)
+                    if (d.disabled) d = f;
+                const bool preempt = tm.contains("preemptive") &&
+                                     (tm.at("preemptive").is_boolean() ? tm.at("preemptive").get<bool>()
+                                                                       : tm.at("preemptive").get<double>() != 0.0);
+                net.set_polling_timer(idx, tl, detail::polling_timer_from_json(tm.value("scope", std::string("LOCAL"))),
+                                      preempt);
             }
         }
         if (nd.contains("serverTypes")) {

@@ -43,12 +43,16 @@ if isempty(openChains)
     % PURELY CLOSED. Every station enters the recursion, an infinite server as
     % the load-dependent rate mu(n)=n, which is exact because n cannot then
     % exceed the closed population.
+    % A finite station runs at min(n,c)*lld(n): the server count and the
+    % declared limited load dependence multiply, as in SolverCTMC, SolverSSA
+    % and sn_to_qrf_alpha. Reading the lld row alone dropped c, so a 2-server
+    % queue beside a load-dependent one was solved as a single server.
     mu_chain = ones(M,Nt);
     for ist=1:M
         if isinf(S(ist)) % infinite server
             mu_chain(ist,1:Nt) = 1:Nt;
-        elseif ~isempty(sn.lldscaling)
-            mu_chain(ist,1:Nt) = sn.lldscaling(ist,1:Nt);
+        else
+            mu_chain(ist,1:Nt) = mvald_rate_row(sn, ist, Nt);
         end
     end
     [Xchain,Qchain,Uchain] = pfqn_mvaldmx(lambda,Lchain,Nchain,0*Nchain,mu_chain,S);
@@ -76,23 +80,14 @@ else
     for c=1:C
         Zchain(c) = sum(Lchain(delayStations,c));
     end
+    % The row must reach the level b where the rate saturates, pfqn_ldmx_ec
+    % reads b off the row itself; with the server count folded in, b is at
+    % least the lld width and at least c.
     lldWidth = size(sn.lldscaling,2);
-    ncol = max(1,Nt);
-    for qi=1:nq
-        % first column of the trailing constant run, the level b of pfqn_ldmx_ec
-        b = lldWidth;
-        while b > 1 && sn.lldscaling(queueStations(qi),b-1) == sn.lldscaling(queueStations(qi),b)
-            b = b - 1;
-        end
-        ncol = max(ncol, b);
-    end
+    ncol = max([1, Nt, lldWidth, max(S(queueStations(isfinite(S(queueStations)))))]);
     mu_chain = ones(nq,ncol);
     for qi=1:nq
-        if lldWidth > 0
-            avail = min(ncol, lldWidth);
-            mu_chain(qi,1:avail) = sn.lldscaling(queueStations(qi),1:avail);
-            mu_chain(qi,(avail+1):ncol) = sn.lldscaling(queueStations(qi),lldWidth); % saturated tail
-        end
+        mu_chain(qi,1:ncol) = mvald_rate_row(sn, queueStations(qi), ncol);
     end
     [Xchain,Qqueue,Uqueue] = pfqn_mvaldmx(lambda,Lchain(queueStations,:),Nchain,Zchain,mu_chain,S(queueStations));
     Qchain = zeros(M,C);
@@ -137,4 +132,16 @@ if ~isempty(sn.lldscaling)
     end
 end
 iter = 1;
+end
+
+function row = mvald_rate_row(sn, ist, ncol)
+% ROW = MVALD_RATE_ROW(SN, IST, NCOL)
+% Rate multiplier of finite station IST at n = 1..NCOL jobs: min(n,c) times
+% the limited load dependence, whose last column is held beyond its width.
+n = 1:ncol;
+row = min(n, sn.nservers(ist));
+w = size(sn.lldscaling,2);
+if w > 0
+    row = row .* sn.lldscaling(ist, min(n, w));
+end
 end

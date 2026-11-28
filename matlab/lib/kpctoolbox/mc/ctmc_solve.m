@@ -20,7 +20,7 @@
  % <table>
  % <tr><th>Name<th>Description
  % <tr><td>Q<td>Infinitesimal generator matrix of the continuous-time Markov chain
- % <tr><td>options<td>(Optional) Solver options (config.linsolver, or method as a fallback: 'gmres', 'bicgstab', 'direct' or default; force: boolean, verbose: 2 for debug)
+ % <tr><td>options<td>(Optional) Solver options (config.linsolver, or method as a fallback: 'gmres', 'bicgstab', 'power', 'jacobi', 'gaussseidel', 'sor', 'gth', 'direct' or default; force: boolean, verbose: 2 for debug)
  % </table>
  %
  % @par Returns:
@@ -142,13 +142,18 @@ goon = true;
 % [0 .0625 0 .0625 .0625 .25 .25 .25 .0625] this file and the C++ twin give.
 % Native python was brought onto both rules in the change that fixed this
 % paragraph.
+%
+% THE TOLERANCE IS RELATIVE to the largest column mass, so scaling every rate
+% by one factor (a change of time unit) never changes which states are
+% dropped. An absolute 1e-12 eliminated every state of a chain whose rates are
+% all ~1e-14, although it is the same chain on a slower clock.
 isolatedTol = 1e-12;
 while goon
     colmass = sum(abs(Qnnz),1);
     if issym(Qnnz)
         nnzel = find(colmass ~= 0);
     else
-        nnzel = find(colmass > isolatedTol);
+        nnzel = find(colmass > isolatedTol * max(colmass));
     end
     if length(nnzel) < n && ~isReducible
         isReducible = true;
@@ -223,6 +228,53 @@ if nargin > 1 && isfield(options,'config') && isstruct(options.config) ...
     method = lower(char(options.config.linsolver));
 elseif nargin > 1 && isfield(options,'method') && ~isempty(options.method)
     method = lower(options.method);
+end
+% Classical stationary iterations (Stewart 1994; Haverkort 1998, sec. 15.1.3):
+% 'power', 'jacobi', 'gaussseidel' and 'sor' (adaptive omega). They run on the
+% trimmed generator QNNZ_1, before its last column became the normalisation
+% column, and their result is used only when they report convergence;
+% otherwise the default path below (Krylov above GMRES_MIN_STATES, else direct)
+% takes over, exactly as for a Krylov method that fails. options.iter_max is
+% not passed on: it is the fixed-point budget of the outer solvers, and these
+% kernels keep their own MAXITER default.
+isClassicalName = any(strcmp(method,{'power','jacobi','gaussseidel','sor'}));
+if isClassicalName && ~issym(Q)
+    switch method
+        case 'power'
+            [xc,cflag] = ctmc_power(Qnnz_1);
+        case 'jacobi'
+            [xc,cflag] = ctmc_jacobi(Qnnz_1);
+        case 'gaussseidel'
+            [xc,cflag] = ctmc_gaussseidel(Qnnz_1);
+        case 'sor'
+            [xc,cflag] = ctmc_sor(Qnnz_1);
+    end
+    if cflag == 0
+        p(nnzel) = xc;
+        warning('on','MATLAB:singularMatrix');
+        return
+    end
+    if nargin > 1 && isfield(options,'verbose') && options.verbose == 2
+        line_warning(mfilename,'Classical iteration %s did not converge (flag %d), falling back to the default solve.\n', method, cflag);
+    end
+    method = 'default';
+end
+% 'gth': Grassmann-Taksar-Heyman elimination (CTMC_GTH), a direct solve with no
+% subtraction, so the probabilities keep small relative error on stiff and
+% nearly decomposable chains. Dense, so it is never chosen by size; only on
+% request. It also runs on QNNZ_1, and FLAG 1 (several closed classes) falls
+% through to the default path, whose own diagnostics then apply.
+if strcmp(method,'gth') && ~issym(Q)
+    [xc,cflag] = ctmc_gth(Qnnz_1);
+    if cflag == 0
+        p(nnzel) = xc;
+        warning('on','MATLAB:singularMatrix');
+        return
+    end
+    if nargin > 1 && isfield(options,'verbose') && options.verbose == 2
+        line_warning(mfilename,'GTH found several closed classes (flag %d), falling back to the default solve.\n', cflag);
+    end
+    method = 'default';
 end
 isKrylovName = strcmp(method,'gmres') || strcmp(method,'bicgstab');
 useKrylov = ~issym(Q) && (isKrylovName || ...

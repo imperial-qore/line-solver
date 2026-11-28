@@ -1,31 +1,30 @@
-function tf = lineTimeoutExceeded(options)
+function tf = lineTimeoutExceeded(options) %#ok<INUSD>
+% TF = LINETIMEOUTEXCEEDED()
 % TF = LINETIMEOUTEXCEEDED(OPTIONS)
-% Cooperative wall-clock checkpoint for iterative solvers. Returns true if the
-% elapsed time since the solver launch (options.timeout_tic, a tic handle set at
-% the top of the per-solver runAnalyzer) exceeds options.timeout (seconds).
-% A missing/non-finite/non-positive budget, or a missing tic, means no budget.
+% Cooperative wall-clock checkpoint. Returns true when the innermost budget
+% armed by lineTimeoutArm has run out, and marks that budget TRIPPED so the
+% analyzer reports its result as interim (lineTimeoutTripped). Returns false
+% when no budget is armed.
+%
+% OPTIONS is accepted and ignored: the budget is armed once per solve on the
+% session-level deadline stack, so checkpoints in deep utilities with no
+% options argument and checkpoints in solver loops read the same deadline,
+% and a nested solve never restarts its caller's clock.
 
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
 tf = false;
-if nargin == 0
-    % Global-deadline form: deep utility functions (e.g. multichoose) that
-    % have no options argument consult the session-level deadline set by the
-    % per-solver runAnalyzer (see SolverCTMC). Empty appdata means no budget.
-    d = getappdata(0, 'LINEtimeoutDeadline');
-    if isempty(d)
-        return;
+stack = getappdata(0, 'LINEtimeoutStack');
+if isempty(stack)
+    return;
+end
+top = stack(end);
+if toc(top.tic) > top.budget
+    tf = true;
+    if ~top.tripped
+        stack(end).tripped = true;
+        setappdata(0, 'LINEtimeoutStack', stack);
     end
-    tf = toc(d.tic) > d.budget;
-    return;
 end
-if ~isstruct(options) || ~isfield(options, 'timeout') || ~isfield(options, 'timeout_tic')
-    return;
-end
-budget = options.timeout;
-if isempty(budget) || ~isfinite(budget) || budget <= 0
-    return;
-end
-tf = toc(options.timeout_tic) > budget;
 end

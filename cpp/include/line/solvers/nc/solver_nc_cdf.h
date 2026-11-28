@@ -33,6 +33,12 @@
  * point; for T < 1 it ran DOWN to T^2 and at T = 1 it collapsed to a hundred
  * identical points. See `_kb/06-solver-catalog.md` (NC, getCdfRespT).
  *
+ * ORDER-INDEPENDENT MODELS (`nc_is_oi_model`) are intercepted first: an open
+ * one goes to `solver_oi_open_cdfrespt`, a closed or mixed one is refused
+ * (UnsupportedError, kind "Analysis"), as in the reference. Every other
+ * fully open model goes to `solver_nc_open_cdfrespt` (exact per-visit laws of
+ * an open product-form network, or a refusal by name).
+ *
  * REFUSED, as the reference refuses it: a model with no FCFS station. MATLAB
  * warns and returns an empty cell array, which reads as a completed analysis
  * with no data; this throws instead.
@@ -54,6 +60,9 @@
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/nc/nc_types.h"
 #include "line/solvers/nc/sn_pf_params.h"
+#include "line/solvers/nc/solver_nc_oi.h"
+#include "line/solvers/nc/solver_oi_open_cdfrespt.h"
+#include "line/solvers/nc/solver_nc_open_cdfrespt.h"
 #include "line/util/error.h"
 #include "line/util/matrix.h"
 
@@ -99,6 +108,43 @@ CdfRespTResult<T> solver_nc_cdf_respt(const qn::NetworkStruct<T>& sn, const NcSo
     } else {
         const T zero = num_traits<T>::from_int(0);
         const std::size_t M = sn.nstations, R = sn.nclasses;
+
+        // Order-independent models take their own route, as `getCdfRespT.m`
+        // since Phase 3 of the OI work: an open OI network has exact per-visit
+        // laws (solver_oi_open_cdfrespt, Gardner-Righter for nested
+        // collaborative pools); a closed or mixed one has no known
+        // response-time law, and the FCFS tagged-job passage below would
+        // silently treat its OI stations as something they are not. The
+        // config algorithm ('exact'/'rd') selects between passage-time
+        // inversions and is not read on this route.
+        if (nc_is_oi_model(sn)) {
+            for (const qn::JobClass& c : sn.classes)
+                if (!std::isinf(c.population))
+                    throw UnsupportedError(ErrorKind{"Analysis"},
+                        "getCdfRespT has no exact law for a closed or mixed network with "
+                        "order-independent stations; use SolverCTMC, SolverSSA or SolverLDES for "
+                        "this model.");
+            OiOpenCdfRespT<T> oi = solver_oi_open_cdfrespt(sn, opt.tol);
+            out.RD = oi.RD;
+            out.tset = oi.tset;
+            return out;
+        }
+        // Every other open network takes the open product-form route
+        // (`solver_nc_open_cdfrespt.m`): exact per-visit laws at FCFS and INF
+        // stations, and at single-server PS and LCFS-PR stations that no route
+        // feeds back to; anything outside product form is refused by name
+        // there. The tagged-job passage below is defined on a closed network.
+        {
+            bool allOpen = true;
+            for (const qn::JobClass& c : sn.classes)
+                if (!std::isinf(c.population)) allOpen = false;
+            if (allOpen) {
+                OiOpenCdfRespT<T> op = solver_nc_open_cdfrespt(sn);
+                out.RD = op.RD;
+                out.tset = op.tset;
+                return out;
+            }
+        }
 
         if (opt.cdf_algorithm != "exact" && opt.cdf_algorithm != "rd")
             throw UnsupportedError(ErrorKind{"Option"}, "solver_nc_cdf_respt: config.algorithm '" + opt.cdf_algorithm +

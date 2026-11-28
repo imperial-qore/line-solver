@@ -111,6 +111,17 @@ public class DistributionScaling {
             // constructor takes (shape, scale).
             return new Weibull(((Double) distrib.getParam(2).getValue()).doubleValue(),
                     ((Double) distrib.getParam(1).getValue()).doubleValue() / factor);
+        } else if (cls == LogLogistic.class) {
+            // LogLogistic params are (1) the scale alpha and (2) the shape beta.
+            return new LogLogistic(((Double) distrib.getParam(2).getValue()).doubleValue(),
+                    ((Double) distrib.getParam(1).getValue()).doubleValue() / factor);
+        } else if (cls == MassAtOrigin.class) {
+            // X/factor keeps the atom at zero and scales the inner law.
+            MassAtOrigin m = (MassAtOrigin) distrib;
+            return new MassAtOrigin(scaleRate(m.getInner(), factor), m.getP0());
+        } else if (cls == Defective.class) {
+            Defective m = (Defective) distrib;
+            return new Defective(scaleRate(m.getInner(), factor), m.getPInf());
         } else if (cls == Lognormal.class) {
             // X/factor is lognormal with mu - log(factor) and the same sigma.
             return new Lognormal(((Double) distrib.getParam(1).getValue()).doubleValue() - Math.log(factor),
@@ -150,7 +161,7 @@ public class DistributionScaling {
         line_error(mfilename(new Object() {
         }), "Rate scaling is not defined for a " + cls.getSimpleName() + " process. "
                 + "Supported: Exp, Erlang, HyperExp, Coxian, Cox2, APH, PH, MAP, MMPP2, "
-                + "Det, Uniform, Gamma, Pareto, Weibull, Lognormal, NHPP, Replayer, Immediate.");
+                + "Det, Uniform, Gamma, Pareto, Weibull, Lognormal, LogLogistic, MassAtOrigin, Defective, NHPP, Replayer, Immediate.");
         return null;
     }
 }

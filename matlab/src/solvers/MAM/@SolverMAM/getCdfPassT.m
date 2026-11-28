@@ -8,6 +8,7 @@ function RD = getCdfPassT(self, R)
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
+solver_mam_ispn_refuse(self.getStruct, 'getCdfPassT');
 if nargin < 2
     RD = self.getCdfRespT();
 else

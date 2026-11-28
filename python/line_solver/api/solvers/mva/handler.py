@@ -197,6 +197,204 @@ def mva_supports_mvac(sn, method):
     return True, ''
 
 
+def _qsys_stations(sn):
+    """(source_ist, queue_ist) on the single-class open Source -> Queue -> Sink
+    shape, else None."""
+    if sn is None or int(getattr(sn, 'nclasses', 0)) != 1 or int(getattr(sn, 'nclosedjobs', 0)) != 0:
+        return None
+    nodetype = list(getattr(sn, 'nodetype', None) or [])
+    if len(nodetype) != 3 or set(nodetype) != {NodeType.SOURCE, NodeType.QUEUE, NodeType.SINK}:
+        return None
+    src = int(sn.nodeToStation[nodetype.index(NodeType.SOURCE)])
+    que = int(sn.nodeToStation[nodetype.index(NodeType.QUEUE)])
+    return src, que
+
+
+def _qsys_plain_server(sn, qist):
+    """One FCFS server, infinite buffer, no rate lattice and no reneging."""
+    from ...sn.patience import sn_patience_handles
+    nservers = np.asarray(sn.nservers, dtype=float).ravel()
+    if float(nservers[qist]) != 1.0:
+        return 'a single server'
+    sched = getattr(sn, 'sched', None) or {}
+    if not _sched_matches(sched.get(qist) if isinstance(sched, dict) else None, SchedStrategy.FCFS):
+        return 'FCFS scheduling'
+    cap = np.asarray(sn.cap, dtype=float).ravel() if getattr(sn, 'cap', None) is not None else None
+    if cap is not None and qist < cap.size and np.isfinite(cap[qist]):
+        return 'an infinite buffer'
+    lld = getattr(sn, 'lldscaling', None)
+    if (lld is not None and np.size(lld) > 0) or getattr(sn, 'cdscaling', None) \
+            or getattr(sn, 'jdscaling', None):
+        return 'a load-independent server'
+    if sn_patience_handles(sn, qist, 0) is not None:
+        return 'no reneging'
+    return ''
+
+
+def _order_one_proc(proc):
+    try:
+        return proc is not None and len(proc) >= 2 and np.asarray(proc[0]).size == 1
+    except TypeError:
+        return False
+
+
+def mva_is_mxg1_system(sn):
+    """True on the M^X/G/1 queue solved by qsys_mxg1 (Haverkort 1998, eq. 5.31).
+
+    The single-class open Source -> Queue -> Sink shape whose source is a batch
+    Poisson stream (a BMAP of order 1) and whose queue is one FCFS server of
+    infinite capacity with a non-exponential service law and no state
+    dependence. Mirrors MATLAB SolverMVA.isMxg1System.
+    """
+    from ....constants import ProcessType
+    st = _qsys_stations(sn)
+    if st is None or getattr(sn, 'procid', None) is None:
+        return False
+    src, que = st
+    if sn.procid[src, 0] != ProcessType.BMAP or sn.procid[que, 0] == ProcessType.EXP:
+        return False
+    try:
+        proc = sn.proc[src][0]
+    except (TypeError, IndexError, KeyError):
+        return False
+    if proc is None or len(proc) < 3 or np.asarray(proc[0]).size != 1:
+        return False
+    return _qsys_plain_server(sn, que) == ''
+
+
+def mva_supports_breakdown(sn, method):
+    """(ok, reason) for a station with Queue.setBreakdown.
+
+    It is served by one arm: the M/G/1 FCFS closed form qsys_mg1_breakdown
+    (Gaver 1962, Avi-Itzhak and Naor 1963, Welch 1964) under 'default' or
+    'exact', on the single-class Source -> Queue -> Sink shape with a Poisson
+    source, one FCFS server of infinite capacity, exponential failures that also
+    strike an idle server, exponential repairs and no service while down.
+    getMethodFeatureSet grants 'Breakdown' to those two names; this predicate
+    keeps the shape half. Mirrors MATLAB SolverMVA.supportsBreakdown.
+    """
+    from ....constants import ProcessType
+    hb = getattr(sn, 'hasbreakdown', None) if sn is not None else None
+    if hb is None or np.size(hb) == 0 or not np.any(np.asarray(hb) != 0):
+        return True, ''
+    if method not in ('default', 'exact'):
+        return False, ("a station with breakdowns is solved by the M/G/1 breakdown closed form "
+                       "under method 'default' or 'exact' only, not '%s'; use SolverCTMC for "
+                       "any other model" % method)
+    st = _qsys_stations(sn)
+    if st is None:
+        return False, ("SolverMVA solves breakdowns only on a single-class open Source -> Queue "
+                       "-> Sink model (the M/G/1 breakdown closed form); use SolverCTMC")
+    src, que = st
+    why = ''
+    if sn.procid[src, 0] != ProcessType.EXP:
+        why = 'a Poisson source'
+    else:
+        why = _qsys_plain_server(sn, que)
+    if not why:
+        dsr = getattr(sn, 'downServiceRates', None)
+        if dsr is not None and np.size(dsr) > 0 and np.any(np.asarray(dsr)[que, :] != 0):
+            why = 'no service while the server is down'
+    if not why:
+        bp = getattr(sn, 'breakdownProc', None)
+        rp = getattr(sn, 'repairProc', None)
+        try:
+            ok = _order_one_proc(bp[que]) and _order_one_proc(rp[que])
+        except (TypeError, IndexError, KeyError):
+            ok = False
+        if not ok:
+            why = 'exponential failure and repair times'
+    if why:
+        return False, ("the M/G/1 breakdown closed form needs %s at the breakdown station; "
+                       "use SolverCTMC" % why)
+    return True, ''
+
+
+def _sn_has_state_dependent_rates(sn):
+    lld = getattr(sn, 'lldscaling', None)
+    return bool((lld is not None and np.size(lld) > 0) or getattr(sn, 'cdscaling', None)
+                or getattr(sn, 'jdscaling', None))
+
+
+def _stations_with_sched(sn, *strategies):
+    sched = getattr(sn, 'sched', None) or {}
+    return [i for i in range(int(sn.nstations))
+            if _sched_matches(sched.get(i), *strategies)]
+
+
+def mva_supports_lcfs(sn, method):
+    """(ok, reason) for a model with a non-preemptive LCFS station.
+
+    Such a station is served by one arm alone, the two-station LCFS/LCFS-PR
+    recursion (pfqn_lcfsqn_mva) reached under 'exact', 'mva' and the default
+    ladder. No AMVA kernel and no open closed form has an LCFS arm, so anywhere
+    else the station was solved as if it were FCFS/PS or left with a zero wait.
+    Mirrors MATLAB SolverMVA.supportsLcfs, rule for rule and in its order.
+    """
+    if sn is None:
+        return True, ''
+    lcfs = _stations_with_sched(sn, SchedStrategy.LCFS)
+    if not lcfs:
+        return True, ''
+    base = mva_base_method(method)
+    if base not in ('default', 'exact', 'mva'):
+        return False, ("an LCFS station is served by the exact LCFS/LCFS-PR recursion alone, "
+                       "which the '%s' method does not reach; use 'default', 'exact' or 'mva'" % base)
+    lcfspr = _stations_with_sched(sn, SchedStrategy.LCFSPR)
+    if len(lcfs) != 1 or len(lcfspr) != 1 or int(sn.nstations) != 2:
+        return False, 'LCFS MVA requires exactly one LCFS and one LCFS-PR station and no other station.'
+    if np.any(np.isinf(np.asarray(sn.njobs, dtype=float))):
+        return False, 'LCFS MVA requires a closed queueing network.'
+    nservers = np.asarray(sn.nservers, dtype=float).ravel()
+    if any(float(nservers[i]) != 1.0 for i in (lcfs[0], lcfspr[0])):
+        return False, 'LCFS MVA is a single-server recursion at both stations.'
+    if _sn_has_state_dependent_rates(sn):
+        return False, 'LCFS MVA carries no load-, class- or joint-dependent scaling.'
+    if base == 'default' and not sn_has_product_form(sn):
+        return False, ("the LCFS recursion is the exact one and this model has no product-form "
+                       "solution; use 'mva' to run it as an approximation")
+    K = int(sn.nclasses)
+    rt = np.asarray(sn.rt)
+    for ist in (lcfs[0], lcfspr[0]):
+        isf = int(sn.stationToStateful[ist])
+        for r in range(K):
+            if rt[isf * K + r, isf * K + r] > 0:
+                return False, 'LCFS MVA does not support self-loops at stations.'
+    return True, ''
+
+
+def mva_supports_size_based(sn, method):
+    """(ok, reason) for a model with an SRPT, PSJF, FB, LRPT or SETF station.
+
+    The size-based disciplines are served by the M/GI/1 formulas of Wierman and
+    Harchol-Balter alone: an open Source -> Queue -> Sink system with Poisson
+    arrivals and one server, claimed by shape under every method name. Anywhere
+    else the station reached the AMVA core, which has no size-based arm.
+    Mirrors MATLAB SolverMVA.supportsSizeBased.
+    """
+    if sn is None:
+        return True, ''
+    if not _stations_with_sched(sn, SchedStrategy.SRPT, SchedStrategy.PSJF, SchedStrategy.FB,
+                                SchedStrategy.LRPT, SchedStrategy.SETF):
+        return True, ''
+    nodetype = list(getattr(sn, 'nodetype', None) or [])
+    if not (int(getattr(sn, 'nclosedjobs', 0)) == 0 and len(nodetype) == 3
+            and set(nodetype) == {NodeType.SOURCE, NodeType.QUEUE, NodeType.SINK}):
+        return False, ("SolverMVA serves the size-based disciplines (SRPT, PSJF, FB, LRPT, SETF) only as "
+                       "an open single-station M/G/1 system (Source -> Queue -> Sink); use SolverLDES or "
+                       "SolverJMT for this model.")
+    src = int(sn.nodeToStation[nodetype.index(NodeType.SOURCE)])
+    que = int(sn.nodeToStation[nodetype.index(NodeType.QUEUE)])
+    if float(np.asarray(sn.nservers, dtype=float).ravel()[que]) != 1.0:
+        return False, ("the size-based M/G/1 formulas are single-server ones; use SolverLDES or SolverJMT "
+                       "for a multiserver station.")
+    ca2 = np.asarray(sn.scv, dtype=float)[src, :]
+    if not np.all((np.abs(ca2 - 1.0) < 1e-6) | ~np.isfinite(ca2)):
+        return False, ("the size-based M/G/1 formulas need Poisson arrivals; use SolverLDES or SolverJMT "
+                       "for a non-Poisson source.")
+    return True, ''
+
+
 def mva_supports_schmidt_ext(njobs, fcfs_rows, method):
     """(ok, reason) for the extended Schmidt method.
 

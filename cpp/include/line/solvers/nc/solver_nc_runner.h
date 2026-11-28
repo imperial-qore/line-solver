@@ -42,7 +42,9 @@
 #include <vector>
 
 #include "line/api/qsys/qsys_mm1k_loss.h"
+#include "line/api/pfqn/pfqn_panaceald.h"
 #include "line/api/sn/sn_predicates.h"
+#include "line/api/sn/sn_reducible_chain.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/lang/qn/solver_feature_sets.h"
 #include "line/solvers/cache_metrics.h"
@@ -161,18 +163,42 @@ using solvers::cache_metrics_of_matrix;
 
 /**
  * Rewrite every finite multiserver station as the rate lattice mu(n)=min(n,c).
+ * Port of `nc_lld_from_nservers.m`.
  *
- * @return false when the total closed population is not finite, in which case
- *         the reference leaves the model alone
+ * On an open or mixed model the row only has to reach the largest finite
+ * server count c (and the closed population), because min(n,c) is constant
+ * beyond c and `solver_ncld` holds the last column; its mixed route
+ * (`pfqn_ncldmx`) is then exact. That conversion is made only for an
+ * UNBUDGETED caller, the 'exact' arm: the budgeted 'default' arms keep
+ * Seidmann's approximation on an open or mixed model, as they always have.
+ *
+ * @param unbudgeted true on the 'exact' arm, which converts open and mixed
+ *                   models too
+ * @return false when the conversion does not apply (an open or mixed model
+ *         for a budgeted caller, or a closed model with no population), in
+ *         which case the reference leaves the model alone
  */
 template <class T>
-bool multiserver_to_lld(qn::NetworkStruct<T>& sn) {
+bool multiserver_to_lld(qn::NetworkStruct<T>& sn, bool unbudgeted = false) {
     double Nt = 0.0;
+    bool hasOpen = false;
     for (const qn::JobClass& c : sn.classes) {
-        if (std::isinf(c.population)) return false;
-        Nt += c.population;
+        if (std::isinf(c.population))
+            hasOpen = true;
+        else
+            Nt += c.population;
     }
-    const std::size_t n = static_cast<std::size_t>(std::llround(Nt));
+    if (hasOpen && !unbudgeted) return false;
+    std::size_t n = static_cast<std::size_t>(std::llround(Nt));
+    if (hasOpen) {
+        // width = max(1, closed population, largest finite c)
+        n = std::max<std::size_t>(1, n);
+        for (std::size_t i = 0; i < sn.nstations; ++i) {
+            const double c = sn.stations[i].nservers;
+            if (std::isfinite(c))
+                n = std::max(n, static_cast<std::size_t>(std::llround(c)));
+        }
+    }
     if (n < 1) return false;
     for (std::size_t i = 0; i < sn.nstations; ++i) {
         std::vector<T> lld(n, num_traits<T>::from_int(1));
@@ -319,7 +345,80 @@ bool nc_is_normal_usage(const qn::NetworkStruct<T>& sn, bool seidmann = false) {
     }
     // Every centre cleared the test; a model with no queueing centre at all
     // reaches here too, and there the delay-only constant is exact.
+    if (seidmann) return true;
+    // Normal usage is necessary, not sufficient: pfqn_panaceald also declines
+    // when the retained terms of its asymptotic series do not decrease, which
+    // happens at small populations close to saturation. The run evaluates the
+    // constant at N and at every N-e_r, so the report asks the kernel itself at
+    // those populations instead of restating its rule.
+    std::vector<std::size_t> qrows;
+    for (std::size_t i = 0; i < M; ++i)
+        if (!std::isinf(sn.stations[i].nservers)) qrows.push_back(i);
+    if (qrows.empty()) return true;
+    Matrix<double> Lq(qrows.size(), C, 0.0), muq(qrows.size(), Nt, 1.0);
+    for (std::size_t a = 0; a < qrows.size(); ++a) {
+        const std::size_t i = qrows[a];
+        const double nserv = sn.stations[i].nservers;
+        const std::vector<T>& lld = sn.stations[i].lldscaling;
+        for (std::size_t c = 0; c < C; ++c) Lq(a, c) = num_traits<T>::to_double(d.Lchain(i, c));
+        for (std::size_t k = 0; k < Nt; ++k) {
+            if (!lld.empty())
+                muq(a, k) = num_traits<T>::to_double(lld[std::min(k, lld.size() - 1)]);
+            else if (nserv > 1.0)
+                muq(a, k) = std::min(static_cast<double>(k + 1), nserv);
+        }
+    }
+    std::vector<int> Nint(C, 0);
+    for (std::size_t c = 0; c < C; ++c)
+        Nint[c] = std::isfinite(Nchain[c]) ? static_cast<int>(std::llround(Nchain[c])) : 0;
+    if (!pfqn::pfqn_panaceald(Lq, Nint, Ztot, muq).normalUsage) return false;
+    for (std::size_t c = 0; c < C; ++c) {
+        if (Nint[c] <= 0) continue;
+        std::vector<int> Nr = Nint;
+        --Nr[c];
+        if (!pfqn::pfqn_panaceald(Lq, Nr, Ztot, muq).normalUsage) return false;
+    }
     return true;
+}
+
+/**
+ * Is Birman-Kogan load concealment ('lc'/'lc.ue') degenerate on this model?
+ * True when a populated closed chain with no think demand has its whole demand
+ * at one queueing station that another populated chain also visits: that
+ * station is always busy and the concealment's residual capacity for the other
+ * chains is zero. Mirrors the MATLAB nc_method_refusal block.
+ */
+template <class T>
+bool nc_lc_concealment_degenerate(const qn::NetworkStruct<T>& sn) {
+    const std::size_t M = sn.nstations, C = sn.nchains;
+    const std::vector<double> Nchain = detail::chain_population(sn);
+    std::vector<bool> popd(C, false);
+    bool any = false;
+    for (std::size_t c = 0; c < C; ++c) {
+        popd[c] = std::isfinite(Nchain[c]) && Nchain[c] > 0.0;
+        any = any || popd[c];
+    }
+    if (!any) return false;
+    const mva::ChainDemands<T> d = mva::sn_get_demands_chain(sn);
+    for (std::size_t c = 0; c < C; ++c) {
+        if (!popd[c]) continue;
+        double Lz = 0.0;
+        std::size_t at = 0, count = 0;
+        for (std::size_t i = 0; i < M; ++i) {
+            const double L = num_traits<T>::to_double(d.Lchain(i, c));
+            if (std::isinf(sn.stations[i].nservers)) {
+                Lz += L;
+            } else if (L > 0.0) {
+                at = i;
+                ++count;
+            }
+        }
+        if (Lz > 0.0 || count != 1) continue;
+        for (std::size_t s2 = 0; s2 < C; ++s2)
+            if (s2 != c && popd[s2] && num_traits<T>::to_double(d.Lchain(at, s2)) > 0.0)
+                return true;
+    }
+    return false;
 }
 
 /**
@@ -396,10 +495,13 @@ std::size_t nc_closed_queueing_stations(const qn::NetworkStruct<T>& sn) {
  * @param method     the concrete method name
  * @param slotted    true on the discrete-time route, which answers for itself
  * @param for_report true when the caller is the report, false when it is the run
+ * @param multiserver the caller's config.multiserver; empty when the caller
+ *                    passes no options (the report), which reads as 'default'
  */
 template <class T>
 std::string nc_method_refusal(const qn::NetworkStruct<T>& sn, const std::string& method,
-                              bool slotted = false, bool for_report = true) {
+                              bool slotted = false, bool for_report = true,
+                              const std::string& multiserver = std::string()) {
     const std::string m = method.empty() ? std::string("default") : method;
 
     // The discrete-time route answers for itself: `solver_nc_dt` decides
@@ -470,12 +572,18 @@ std::string nc_method_refusal(const qn::NetworkStruct<T>& sn, const std::string&
     // Every method other than the four listed reads the single-job rate mu([r])
     // of an OI station: the rank rate mu(n) is silently dropped and the answer is
     // that of an ordinary queue.
+    // What each OI route then refuses on its own shape is `nc_oi_refusal`
+    // (nc_oi_refusal.m), asked here as the reference asks it, so the report
+    // never offers a pair the run refuses: the sampler needs a closed network,
+    // a finite buffer at an open OI station is a loss queue that only the
+    // isolated Source -> OI -> Sink shape answers, a Fork or a declared
+    // load/class/joint dependence has no OI route.
     if (nc_is_oi_model(sn)) {
         if (m != "default" && m != "exact" && m != "is" && m != "sampling")
             return "SolverNC: method '" + m +
                    "' cannot represent the rank rate mu(n) of an order-independent station; use "
                    "method 'default' or 'exact' (pfqn_ncoi), 'is', SolverMVA, or SolverCTMC.";
-        return "";
+        return (m == "is" || m == "sampling") ? nc_oi_refusal(sn, "pas") : nc_oi_refusal(sn, "oi");
     }
 
     // -- caches -------------------------------------------------------------
@@ -529,7 +637,18 @@ std::string nc_method_refusal(const qn::NetworkStruct<T>& sn, const std::string&
                "delayed-hit expansion; this model declares no Cache node.";
 
     // -- loss networks and finite capacity regions --------------------------
-    if (nc_is_lossn_model(sn)) return "";  // 'ms', 'erlangfp', 'rec' all run here
+    if (nc_is_lossn_model(sn)) {
+        // solver_nc_lossn_analyzer switches on its seven method names and would answer any
+        // other name with the residue transform ('exact') under that name.
+        std::string ml = m;
+        for (char& ch : ml) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (ml != "default" && ml != "exact" && ml != "ms" && ml != "erlangfp" && ml != "asy" &&
+            ml != "rec" && ml != "mci")
+            return "Method '" + m + "' has no route on a loss network, which "
+                   "solver_nc_lossn_analyzer would answer with the residue transform under that "
+                   "name. Use 'default', 'exact' (or 'ms'), 'rec', 'erlangfp', 'asy' or 'mci'.";
+        return "";
+    }
     if (nc_has_lossn_shape(sn))
         return "SolverNC: the Finite Capacity Region holds a single infinite server but does not "
                "apply DROP to every class; holding an arrival back (WAITQ) or blocking the server "
@@ -541,6 +660,9 @@ std::string nc_method_refusal(const qn::NetworkStruct<T>& sn, const std::string&
                "DROP rule; this model declares no such region (see nc_is_lossn_model)";
     if (m == "ms")
         return "SolverNC: method 'ms' is admissible only on a loss network (open model, one DROP "
+               "region holding a single Delay).";
+    if (m == "asy")
+        return "SolverNC: method 'asy' is admissible only on a loss network (open model, one DROP "
                "region holding a single Delay).";
     if (m == "rec")
         return "SolverNC: method rec is the MDD-rec route, admissible on a stochastic Petri net or "
@@ -639,7 +761,8 @@ std::string nc_method_refusal(const qn::NetworkStruct<T>& sn, const std::string&
         const bool reaches_ld_kernel = (m == "panald") || any_lld;
         if (!diverted_to_conv && reaches_ld_kernel && !nc_is_normal_usage(sn)) {
             const std::string why =
-                "the model is not in normal usage, so the 'panald' asymptotic expansion does "
+                "the model is not in normal usage, or the retained terms of the 'panald' "
+                "asymptotic series do not decrease at this population, so the expansion does "
                 "not apply. Use 'exact', 'clw' or an approximate load-dependent method instead.";
             if (m == "pana")
                 return "SolverNC: method 'pana' reaches the load-dependent kernel on this "
@@ -656,6 +779,23 @@ std::string nc_method_refusal(const qn::NetworkStruct<T>& sn, const std::string&
                    "expansion does not apply (pfqn_panacea returns NaN and the analyzer an "
                    "empty table). Use 'exact', 'clw' or 'default' instead.";
     }
+
+    // -- Birman-Kogan load concealment -----------------------------------------
+    // `pfqn_bklc` solves each chain as a single-chain network on the RESIDUAL
+    // capacity 1 - (sum of the other chains' utilizations) of every station. A
+    // closed chain whose whole demand sits at ONE queueing station with no think
+    // demand (a SelfLoopingClass, or a chain routed only there) keeps that
+    // station busy all the time, so its single-chain MVA takes X = A/L and the
+    // residual left to every other chain sharing the station is zero. Those
+    // chains then collapse to X ~ FineTol and R ~ 1e7 (R = 6.7e7 against an exact
+    // 2.0 on a repairman model with a two-job SelfLoopingClass at its queue): a
+    // structural limit of the approximation, refused on both paths.
+    if ((m == "lc" || m == "lc.ue") && nc_lc_concealment_degenerate(sn))
+        return "SolverNC: method '" + m + "' (Birman-Kogan load concealment) does not apply: "
+               "a closed chain with no think time is confined to a single queueing station "
+               "shared with other chains, so that station is always busy and the residual "
+               "capacity the concealment hands the other chains is zero. Use 'exact', "
+               "'default' or another approximate method instead.";
 
     // -- the single-queueing-station recursions --------------------------------
     // Two families are stated for a model with a delay and ONE queueing station,
@@ -699,9 +839,16 @@ std::string nc_method_refusal(const qn::NetworkStruct<T>& sn, const std::string&
         bool multi = false;
         for (std::size_t i = 0; i < sn.nstations; ++i)
             if (std::isfinite(sn.stations[i].nservers) && sn.stations[i].nservers > 1.0) multi = true;
-        if (multi && sn.has_open_classes())
+        // An open or mixed multiserver model IS served exactly: the 'exact' arm
+        // represents each c-server station as mu(n)=min(n,c) (multiserver_to_lld,
+        // unbudgeted) and solver_ncld's mixed route solves it. Only
+        // config.multiserver='seidmann' keeps the surrogate on this arm, and the
+        // surrogate is not exact (nc_method_refusal.m).
+        if (multi && sn.has_open_classes() &&
+            detail::nc_multiserver_policy(multiserver) == "seidmann")
             return "solver_nc_analyzer: the NC solver cannot provide exact solutions for open "
-                   "or mixed multiserver queueing networks. Remove the 'exact' option";
+                   "or mixed multiserver queueing networks under config.multiserver='seidmann'. "
+                   "Remove the 'exact' option or the config.multiserver setting";
         // The fork-join fixed point hands nc_dispatch the MMT image, whose parallelism rides on
         // OPEN auxiliary classes, so the inner model is mixed (nc_method_refusal.m:462).
         if (multi && detail::has_node_type(sn, qn::NodeType::Fork))
@@ -750,6 +897,12 @@ std::string nc_method_refusal(const qn::NetworkStruct<T>& sn, const std::string&
 template <class T>
 NcSolution<T> solver_nc_solve(const qn::NetworkStruct<T>& L_in, const NcSolverOptions& opt_in) {
     check_method(opt_in.method);
+    // a closed chain whose (station,class) routing has several closed sets would be
+    // normalized over all of them at once; see sn_reducible_chain.h
+    {
+        const std::string redWhy = api::sn_reducible_chain_refusal(L_in);
+        if (!redWhy.empty()) throw UnsupportedError(ErrorKind{"Structure"}, "SolverNC: " + redWhy);
+    }
     // THE PERFECT SAMPLER, intercepted ahead of every other gate and route, as
     // `@SolverNC/runAnalyzer.m` does right after getStruct. Its own structural
     // predicate is asked FIRST, so a caller reads "the cftp method supports
@@ -804,7 +957,8 @@ NcSolution<T> solver_nc_solve(const qn::NetworkStruct<T>& L_in, const NcSolverOp
         // 'mmint2'/'gleint', which `pfqn_nc` answers with an empty constant and a
         // zero table; see `nc_method_refusal`.
         const std::string refusal =
-            nc_method_refusal(L_in, opt_in.method, opt_in.slotted, /*for_report=*/false);
+            nc_method_refusal(L_in, opt_in.method, nc_is_slotted(opt_in), /*for_report=*/false,
+                              opt_in.multiserver);
         if (!refusal.empty()) throw UnsupportedError(ErrorKind{"Structure"}, refusal);
     }
 
@@ -817,7 +971,7 @@ NcSolution<T> solver_nc_solve(const qn::NetworkStruct<T>& L_in, const NcSolverOp
     // capacity, the multiserver-to-lldscaling rewrite, the load-dependence
     // routing) all assume a continuous time scale. `solver_nc_dt` refuses a
     // model outside the discrete-time product form rather than falling through.
-    if (opt.slotted) return solver_nc_dt(L, opt);
+    if (nc_is_slotted(opt)) return solver_nc_dt(L, opt);
 
     // THE STRUCTURAL FINITE-CAPACITY GATE, port of `@@SolverNC/SolverNC.m:180-188`.
     //
@@ -857,7 +1011,11 @@ NcSolution<T> solver_nc_solve(const qn::NetworkStruct<T>& L_in, const NcSolverOp
         }
         const bool mm1k_closed_form =
             (opt.method == "default" || opt.method == "exact") && api::sn_is_mm1k_loss(L);
-        if (!mem_blocking && !mm1k_closed_form) qn::check_binding_capacity("SolverNC", L);
+        // The isolated order-independent loss queue likewise (qsys_oi_loss,
+        // sn_is_oi_loss), reached through the OI route (SolverNC.m).
+        const bool oi_loss =
+            (opt.method == "default" || opt.method == "exact") && api::sn_is_oi_loss(L);
+        if (!mem_blocking && !mm1k_closed_form && !oi_loss) qn::check_binding_capacity("SolverNC", L);
     }
 
     if (L.has_fork()) {
@@ -909,6 +1067,17 @@ NcSolution<T> solver_nc_solve(const qn::NetworkStruct<T>& L_in, const NcSolverOp
         // single station. 'mem' asked by name never reaches this (it is claimed
         // above); every other name is refused by `nc_method_refusal`, since the
         // closed form reads none.
+        // Order-independent networks (closed, open, mixed, and the isolated OI
+        // loss queue) are intercepted AHEAD of the M/M/1/K closed form, as
+        // `@SolverNC/runAnalyzer.m` orders them: a single-class OI loss queue is
+        // also an M/M/1/K shape, and the closed form would read only mu([1]).
+        // They also precede the multiserver-to-lldscaling rewrite below: an OI
+        // station is multiserver but is not a plain min(n,c) load-dependent
+        // station, so the rewrite would send it down a path that cannot
+        // represent its rate function.
+        if (nc_is_oi_model(L) && (opt.method == "default" || opt.method == "exact"))
+            return solver_nc_oi_analyzer(L, opt);
+
         if ((opt.method == "default" || opt.method == "exact") && api::sn_is_mm1k_loss(L)) {
             const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
             const std::size_t M = L.nstations;
@@ -954,13 +1123,6 @@ NcSolution<T> solver_nc_solve(const qn::NetworkStruct<T>& L_in, const NcSolverOp
             lout.actualmethod = "mm1k.loss";
             return lout;
         }
-
-        // Order-independent networks are intercepted BEFORE the
-        // multiserver-to-lldscaling rewrite below: an OI station is multiserver
-        // but is not a plain min(n,c) load-dependent station, so the rewrite
-        // would send it down a path that cannot represent its rate function.
-        if (nc_is_oi_model(L) && (opt.method == "default" || opt.method == "exact"))
-            return solver_nc_oi_analyzer(L, opt);
 
         // A loss network is intercepted above the gates below: it is judged by
         // has_product_form on the 'exact' path and its infinite server would be
@@ -1040,8 +1202,10 @@ NcSolution<T> solver_nc_solve(const qn::NetworkStruct<T>& L_in, const NcSolverOp
             // single-station-confined closed chain.
             // config.multiserver="seidmann" asks for Seidmann's approximation on
             // this arm too, so the conversion is skipped. Off by default.
+            // Unbudgeted, so an open or mixed model is converted too
+            // (nc_lld_from_nservers.m): solver_ncld's mixed route is exact on it.
             if (!anyLld && multiserver && ms_policy != "seidmann") {
-                if (detail::multiserver_to_lld(L)) anyLld = true;
+                if (detail::multiserver_to_lld(L, /*unbudgeted=*/true)) anyLld = true;
             }
         }
 
@@ -1226,6 +1390,7 @@ mva::AvgResult<T> solver_nc_avg_table(const qn::NetworkStruct<T>& L_in, const Nc
     out.lognormconst = s.lG;
     out.iter = s.iter;
     out.fj = s.fj;  // fork-join section metrics, see getAvgFJ
+    out.lossn = d.lossn;  // loss-network inputs, see getAvgLinkTable
     {
         const double lg = num_traits<T>::to_double(s.lG);
         if (std::isfinite(lg))

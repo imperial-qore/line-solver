@@ -15,8 +15,11 @@
  % The pdf of H2 is: f(t) = p1*mu1*exp(-mu1*t) + p2*mu2*exp(-mu2*t)
  % where p1 + p2 = 1 and p1, p2 > 0.
  %
- % The expected maximum is:
- %   X_K^max = sum_{n=1}^{K} (-1)^{n+1} * sum_{m=0}^{n} C(n,m) * p1^m * p2^{n-m} / (m*mu1 + (n-m)*mu2)
+ % The expected maximum is int_0^inf [1 - F(t)^K] dt. Expanding
+ % 1 - F^K = sum_{n=1}^{K} C(K,n) (-1)^{n+1} S(t)^n with the survival
+ % S(t) = p1*exp(-mu1*t) + p2*exp(-mu2*t) gives:
+ %   X_K^max = sum_{n=1}^{K} C(K,n) * (-1)^{n+1} * sum_{m=0}^{n} C(n,m) * p1^m * p2^{n-m} / (m*mu1 + (n-m)*mu2)
+ % With mu1 = mu2 = mu this reduces to H_K/mu, the exponential case.
  %
  % The H2 distribution has CV > 1, making it useful for modeling
  % high-variability service times.
@@ -62,7 +65,7 @@ end
 
 p2 = 1 - p1;
 
-% X_K^max = sum_{n=1}^{K} (-1)^{n+1} * sum_{m=0}^{n} C(n,m) * p1^m * p2^{n-m} / (m*mu1 + (n-m)*mu2)
+% X_K^max = sum_{n=1}^{K} C(K,n) * (-1)^{n+1} * sum_{m=0}^{n} C(n,m) * p1^m * p2^{n-m} / (m*mu1 + (n-m)*mu2)
 Xmax = 0;
 for n = 1:K
     inner_sum = 0;
@@ -72,7 +75,7 @@ for n = 1:K
             inner_sum = inner_sum + nchoosek(n, m) * (p1^m) * (p2^(n - m)) / denominator;
         end
     end
-    Xmax = Xmax + ((-1)^(n + 1)) * inner_sum;
+    Xmax = Xmax + nchoosek(K, n) * ((-1)^(n + 1)) * inner_sum;
 end
 
 end

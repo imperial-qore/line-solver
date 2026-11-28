@@ -1,12 +1,19 @@
-function [enabled_next_states,enabled_rates,enabled_sync,gctr_start,depRatesSamples,arvRatesSamples,outprob_a,outprob_p,rate_a,eventCache,startRatesSamples,preemptRatesSamples,enabled_tagS,enabled_tagP] = solver_ssa_findenabled(sn,node_a,enabled_next_states,cur_state,outprob_a,event_a,class_a,isSimulation,node_p,local,outprob_p,event_p,class_p,sync,gsync,depRatesSamples,samples_collected,arvRatesSamples,last_node_a,last_node_p,eventCache,startRatesSamples,preemptRatesSamples)
+function [enabled_next_states,enabled_rates,enabled_sync,gctr_start,depRatesSamples,arvRatesSamples,outprob_a,outprob_p,rate_a,eventCache,startRatesSamples,preemptRatesSamples,enabled_tagS,enabled_tagP,enabled_nextov] = solver_ssa_findenabled(sn,node_a,enabled_next_states,cur_state,outprob_a,event_a,class_a,isSimulation,node_p,local,outprob_p,event_p,class_p,sync,gsync,depRatesSamples,samples_collected,arvRatesSamples,last_node_a,last_node_p,eventCache,startRatesSamples,preemptRatesSamples,basAct,basCodesAct)
 % The START/PREEMPT accumulators and per-transition tags mirror the inlined
 % enumeration in solver_ssa.m: this is the SAME enumeration, kept as a
 % function, so tagging only one of the two would make the counters depend on
 % the use_inline performance flag.
+%
+% The true-BAS departures (BUG-110) flagged in BASACT, with their target codes
+% in BASCODESACT, are enumerated by SSA_BAS_ENABLED as in the inline loop, and
+% their successors are returned in ENABLED_NEXTOV, one cell per enabled
+% transition (empty for an ordinary one), which the caller fires in place of
+% ENABLED_NEXT_STATES{act}.
 enabled_sync = []; % row is action label, col1=rate, col2=new state
 enabled_rates = [];
 enabled_tagS = {};
 enabled_tagP = {};
+enabled_nextov = {};
 R = sn.nclasses;
 ctr = 1;
 A = length(sync);
@@ -73,6 +80,29 @@ for act=1:A
 
     if hasGD && sn.isstation(node_a{act}) && (event_a{act} == EventType.DEP || event_a{act} == EventType.PHASE)
         rate_a{act} = rate_a{act} * gdNow(sn.nodeToStation(node_a{act}), class_a{act});
+    end
+
+    if basAct(act)
+        isf_pb = sn.nodeToStateful(node_p{act});
+        [bRate, bNext, bTagS, bTagP, bDep, bStartA, bPreA, bStartP, bPreP, eventCache] = ssa_bas_enabled(sn, sync{act}, cur_state, ...
+            isf_a, isf_pb, node_a{act}, class_a{act}, node_p{act}, event_p{act}, class_p{act}, basCodesAct{act}, ...
+            enabled_next_states{act}{isf_a}, rate_a{act}, outprob_a{act}, start_a, preempt_a, ...
+            isSimulation, eventCache, [], R);
+        depRatesSamples(samples_collected,isf_a,class_a{act}) = depRatesSamples(samples_collected,isf_a,class_a{act}) + bDep;
+        arvRatesSamples(samples_collected,isf_pb,class_p{act}) = arvRatesSamples(samples_collected,isf_pb,class_p{act}) + bDep;
+        startRatesSamples(samples_collected,isf_a,:) = reshape(startRatesSamples(samples_collected,isf_a,:),1,R) + bStartA;
+        preemptRatesSamples(samples_collected,isf_a,:) = reshape(preemptRatesSamples(samples_collected,isf_a,:),1,R) + bPreA;
+        startRatesSamples(samples_collected,isf_pb,:) = reshape(startRatesSamples(samples_collected,isf_pb,:),1,R) + bStartP;
+        preemptRatesSamples(samples_collected,isf_pb,:) = reshape(preemptRatesSamples(samples_collected,isf_pb,:),1,R) + bPreP;
+        for ib = 1:numel(bRate)
+            enabled_rates(ctr) = bRate(ib);
+            enabled_sync(ctr) = act;
+            enabled_tagS{ctr} = bTagS{ib};
+            enabled_tagP{ctr} = bTagP{ib};
+            enabled_nextov{ctr} = bNext{ib};
+            ctr = ctr + 1;
+        end
+        continue
     end
 
     for ia=1:size(enabled_next_states{act}{isf_a},1) % for all possible new states, check if they are enabled

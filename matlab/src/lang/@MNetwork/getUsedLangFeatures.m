@@ -36,6 +36,8 @@ for r=1:getNumberOfClasses(self)
                 self.setUsedLangFeature('SignalType_REPLY');
             case SignalType.CATASTROPHE
                 self.setUsedLangFeature('SignalType_CATASTROPHE');
+            case SignalType.TRIGGER
+                self.setUsedLangFeature('SignalType_TRIGGER');
         end
         % see _kb/04-networkstruct.md (node/process construction notes) for rationale
         if ~isempty(jobclass.removalDistribution)
@@ -84,6 +86,21 @@ for i=1:getNumberOfNodes(self)
                         nserv = self.nodes{i}.numberOfServers;
                         if ~isempty(nserv) && isfinite(nserv) && nserv > 1
                             self.setUsedLangFeature('MultiServer');
+                        end
+                        % Polling extensions (Queue.setPollingTable /
+                        % setPollingOrder / setPollingTimer): a solver that
+                        % reads only pollingType would answer the plain cyclic
+                        % system, so each one has its own registry name.
+                        if isa(self.nodes{i},'Queue') && SchedStrategy.toId(self.nodes{i}.schedStrategy) == SchedStrategy.POLLING
+                            if ~isempty(self.nodes{i}.pollingTable)
+                                self.setUsedLangFeature('PollingTable');
+                            end
+                            if ~isempty(self.nodes{i}.pollingOrder) && self.nodes{i}.pollingOrder ~= PollingOrder.CYCLIC
+                                self.setUsedLangFeature('PollingOrder');
+                            end
+                            if ~isempty(self.nodes{i}.pollingTimerScope) && self.nodes{i}.pollingTimerScope ~= PollingTimer.NONE
+                                self.setUsedLangFeature('PollingTimer');
+                            end
                         end
                         self.setUsedLangFeature(SchedStrategy.toFeature(self.nodes{i}.schedStrategy));
                         self.setUsedLangFeature(RoutingStrategy.toFeature(self.nodes{i}.output.outputStrategy{r}{2}));
@@ -215,6 +232,21 @@ for i=1:getNumberOfNodes(self)
     end
     if marked
         break
+    end
+end
+% Non-persistent retrial customers (setOrbitPersistence) and orbital search
+% (setOrbitalSearch) change the retrial dynamics; a solver that only knows the
+% classical orbit would answer the persistent model, so each is gated by name.
+for i=1:getNumberOfNodes(self)
+    nodeObj = self.nodes{i};
+    if ~isa(nodeObj,'Queue')
+        continue
+    end
+    if any(nodeObj.orbitJoinProb < 1) || any(nodeObj.orbitPersistProb < 1)
+        self.setUsedLangFeature('RetrialNonPersistent');
+    end
+    if any(nodeObj.orbitSearchProb > 0)
+        self.setUsedLangFeature('OrbitalSearch');
     end
 end
 % A station or per-class buffer that can BIND: the one predicate

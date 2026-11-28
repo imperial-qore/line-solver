@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <cmath>
 #include <cstddef>
 #include <functional>
@@ -40,8 +41,11 @@
 #include "line/lang/lang_types.h"
 #include "line/api/pfqn/pfqn_comb_common.h"
 #include "line/lang/qn/network_struct.h"
+#include "line/lang/qn/ctmc_blocks.h"
 #include "line/lang/qn/polling_info.h"
+#include "line/lang/qn/rr_info.h"
 #include "line/util/error.h"
+#include "line/util/line_timeout.h"
 #include "line/util/matrix.h"
 
 namespace line {
@@ -108,6 +112,10 @@ inline bool buffer_is_tag_phase_pairs(SchedStrategy s) {
         case SchedStrategy::LCFSPIPRIO:
         case SchedStrategy::LCFSPR:
         case SchedStrategy::LCFSPRPRIO:
+        // Round robin keeps the FCFS preempt-resume layout: an expired job
+        // waits at the tail with its interrupted service phase. Its quantum
+        // block lives in the local variables (rr_info.h).
+        case SchedStrategy::RR:
             return true;
         default:
             return false;
@@ -480,12 +488,19 @@ std::vector<std::vector<T>> cartesian(const std::vector<std::vector<T>>& a,
     if (b.empty()) return a;
     std::vector<std::vector<T>> out;
     out.reserve(a.size() * b.size());
-    for (std::size_t i = 0; i < a.size(); ++i)
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        // Wall-clock budget (options.timeout), read every 64 rows of `a`: a
+        // closed multiclass lattice is ONE fold of this product, built before
+        // space_generator's own per-row checkpoint is reached, and on an
+        // explosive model it runs to exhaustion with nothing else in reach. A
+        // partial product has no valid partial solution, so it raises.
+        if ((i & 63u) == 63u) util::timeout_check("CTMC state-space product (lower the population or raise the budget)");
         for (std::size_t j = 0; j < b.size(); ++j) {
             std::vector<T> row = a[i];
             row.insert(row.end(), b[j].begin(), b[j].end());
             out.push_back(row);
         }
+    }
     return out;
 }
 
@@ -743,14 +758,20 @@ std::vector<std::vector<T>> from_marginal_core(const NetworkStruct<T>& sn, std::
         // has no width without one and substituting a default would silently
         // truncate the state space instead of reporting that the model is
         // underspecified.
+        //
+        // AN EMPTY UNCAPPED STATION STILL HAS A STATE (fromMarginal.m): the empty
+        // list, one zero-padded slot, which is all the analytical routes (open OI
+        // networks, solver_oi_open_analyzer) need from the default initial state.
+        // A 1x0 row would read as no state. Any state-space solver that tries to
+        // fill it is refused here (n > 0) or in after_event_station_pas.
         const double W = ist <= sn.cap.size() ? sn.cap[ist - 1]
                                               : std::numeric_limits<double>::infinity();
-        if (!std::isfinite(W))
-            throw InputError(
-                "from_marginal: PAS stations require finite capacity for state-space generation");
-        const std::size_t w = static_cast<std::size_t>(W);
         std::size_t tot = 0;
         for (std::size_t r = 0; r < R; ++r) tot += n[r];
+        if (!std::isfinite(W) && tot > 0)
+            throw InputError(
+                "from_marginal: PAS stations require finite capacity for state-space generation");
+        const std::size_t w = std::isfinite(W) ? static_cast<std::size_t>(W) : 1;
         if (tot == 0)
             return std::vector<std::vector<T> >(
                 1, std::vector<T>(w, num_traits<T>::from_int(0)));
@@ -1051,7 +1072,33 @@ template <class T>
 std::vector<std::vector<T>> polling_blocks(const PollingInfo<T>& pi, std::size_t srvclass,
                                            const std::vector<std::size_t>& nbuf) {
     const std::size_t R = pi.polled.size();
-    std::vector<std::vector<long>> trips;  // full [pos, swk, ctr]
+    std::vector<std::vector<long>> trips;  // full [pos, swk, ctr, src, tht, trt_1..R]
+    // The TRT combinations of a timed token (one zero row otherwise), in the
+    // order `State.pollingBlocks` stacks them.
+    std::vector<std::vector<long>> Tset(1, std::vector<long>(R, 0));
+    if (pi.tmode == lang::PollingTimer::GLOBAL)
+        for (std::size_t r = 0; r < R; ++r) {
+            if (!pi.polled[r]) continue;
+            std::vector<std::vector<long>> Tn;
+            for (long k = 0; k <= static_cast<long>(pi.tk[r]); ++k)
+                for (std::size_t t = 0; t < Tset.size(); ++t) {
+                    std::vector<long> row = Tset[t];
+                    row[r] = k;
+                    Tn.push_back(row);
+                }
+            Tset.swap(Tn);
+        }
+    auto push = [&](long pos, long swk, long ctr, long src, long tht) {
+        for (std::size_t t = 0; t < Tset.size(); ++t) {
+            std::vector<long> row{pos, swk, ctr, src, tht};
+            row.insert(row.end(), Tset[t].begin(), Tset[t].end());
+            trips.push_back(row);
+        }
+    };
+    std::size_t total = 0;
+    for (std::size_t r = 0; r < nbuf.size(); ++r) total += nbuf[r];
+    bool anysw = false;
+    for (bool b : pi.has_sw) anysw = anysw || b;
     if (srvclass > 0) {
         // A buffer outside the cyclic order can hold no job at all.
         if (!pi.polled[srvclass - 1]) return std::vector<std::vector<T>>();
@@ -1070,44 +1117,180 @@ std::vector<std::vector<T>> polling_blocks(const PollingInfo<T>& pi, std::size_t
             case lang::PollingType::KLIMITED:
                 for (long c = 1; c <= static_cast<long>(pi.pk); ++c) ctrset.push_back(c);
                 break;
+            case lang::PollingType::GLIMITED:
+                // as GATED, with the admitted count also capped at K
+                for (long c = 1; c <= std::min(static_cast<long>(pi.pk), static_cast<long>(nbuf[srvclass - 1]) + 1); ++c)
+                    ctrset.push_back(c);
+                break;
             case lang::PollingType::DECREMENTING:
                 // ctr is the population the visit is driving the class down to.
                 for (long c = 0; c <= static_cast<long>(nbuf[srvclass - 1]); ++c)
                     ctrset.push_back(c);
                 break;
         }
-        for (std::size_t i = 0; i < ctrset.size(); ++i)
-            trips.push_back(std::vector<long>{static_cast<long>(srvclass), 0, ctrset[i]});
+        std::vector<long> thtset;
+        if (pi.tmode == lang::PollingTimer::NONE)
+            thtset.push_back(0);
+        else
+            for (long k = pi.tpreempt ? 1 : 0; k <= static_cast<long>(pi.tk[srvclass - 1]); ++k)
+                thtset.push_back(k);
+        std::vector<long> posset;
+        if (pi.keep[0]) {
+            for (std::size_t p = 0; p < pi.M; ++p)
+                if (pi.ring[p] == srvclass) posset.push_back(static_cast<long>(p + 1));
+        } else {
+            posset.push_back(static_cast<long>(pi.pos_of[srvclass - 1]));
+        }
+        for (long pos : posset)
+            for (long ctr : ctrset)
+                for (long tht : thtset) push(pos, 0, ctr, 0, tht);
+    } else if (pi.ld) {
+        std::vector<std::size_t> srcset;
+        for (std::size_t l = 1; l <= pi.has_sw.size(); ++l)
+            if (pi.has_sw[l - 1]) {
+                srcset.push_back(l);
+                if (!pi.keep[3]) break;
+            }
+        for (std::size_t i : srcset)
+            for (std::size_t j = 1; j <= R; ++j) {
+                if (!pi.polled[j - 1]) continue;
+                if (pi.keep[3] && j == i) continue;  // a timed leg is never paid to stay put
+                for (std::size_t k = 1; k <= pi.ksw[i - 1]; ++k)
+                    push(static_cast<long>(j), static_cast<long>(k), 0, static_cast<long>(i), 0);
+            }
+        if (total == 0) {
+            if (pi.keep[0]) {
+                for (std::size_t p = 1; p <= R; ++p)
+                    if (pi.polled[p - 1]) push(static_cast<long>(p), 0, 0, 0, 0);
+            } else {
+                push(static_cast<long>(pi.canon_pos), 0, 0, 0, 0);
+            }
+        }
     } else {
-        bool anysw = false;
-        for (std::size_t q = 1; q <= R; ++q) {
+        for (std::size_t q = 1; q <= pi.has_sw.size(); ++q) {
             if (!pi.has_sw[q - 1]) continue;
-            anysw = true;
             // Every phase of a non-immediate switchover is dwelt in, and jobs
             // may wait meanwhile: this is exactly what makes a polling station
             // non-work-conserving.
             for (std::size_t k = 1; k <= pi.ksw[q - 1]; ++k)
-                trips.push_back(std::vector<long>{static_cast<long>(q), static_cast<long>(k), 0});
+                push(static_cast<long>(q), static_cast<long>(k), 0, 0, 0);
         }
-        std::size_t total = 0;
-        for (std::size_t r = 0; r < nbuf.size(); ++r) total += nbuf[r];
         if (!anysw && total == 0) {
-            std::size_t first = 0;
-            for (std::size_t r = 1; r <= R; ++r)
-                if (pi.polled[r - 1]) { first = r; break; }
-            trips.push_back(std::vector<long>{static_cast<long>(first), 0, 0});
+            if (pi.keep[0]) {
+                // a table that repeats a class: the park position is observable
+                for (std::size_t p = 1; p <= pi.M; ++p) push(static_cast<long>(p), 0, 0, 0, 0);
+            } else {
+                push(static_cast<long>(pi.canon_pos), 0, 0, 0, 0);
+            }
         }
     }
 
-    const std::size_t npos = static_cast<std::size_t>(-1);
     std::vector<std::vector<T>> out;
     for (std::size_t i = 0; i < trips.size(); ++i) {
         std::vector<T> row;
-        if (pi.ipos != npos) row.push_back(num_traits<T>::from_int(trips[i][0]));
-        if (pi.iswk != npos) row.push_back(num_traits<T>::from_int(trips[i][1]));
-        if (pi.ictr != npos) row.push_back(num_traits<T>::from_int(trips[i][2]));
+        for (std::size_t k = 0; k < trips[i].size() && k < pi.keep.size(); ++k)
+            if (pi.keep[k]) row.push_back(num_traits<T>::from_int(trips[i][k]));
         out.push_back(row);
     }
+    return out;
+}
+
+/**
+ * Port of `State.rrSpace` for one row: the round-robin quantum blocks a
+ * [buffer | server] row can carry, one per way of splitting the server count
+ * of every (class, service phase) pair over the quantum phases.
+ *
+ * The INITIAL configuration (every job in service in the first quantum phase
+ * the quantum can start in, the reference's `initOnly` block) is emitted
+ * FIRST, so `from_marginal_node_first` and `default_init_state` start from the
+ * state `State.initDefault` builds.
+ */
+template <class T>
+std::vector<std::vector<T>> rr_blocks(const RrInfo<T>& ri, const std::vector<T>& row) {
+    const std::size_t R = ri.K.size();
+    std::size_t srvw = 0;
+    for (std::size_t r = 0; r < R; ++r) srvw += ri.K[r];
+    const std::size_t srv0 = row.size() - srvw;
+    std::vector<std::vector<T>> blocks;
+    std::vector<T> init;
+    std::size_t sh = 0;
+    for (std::size_t r = 0; r < R; ++r) {
+        std::size_t q0 = 0;
+        for (std::size_t q = 0; q < ri.Q[r]; ++q)
+            if (num_traits<T>::to_double(ri.qa[r][q]) > 0) { q0 = q; break; }
+        for (std::size_t k = 0; k < ri.K[r]; ++k) {
+            const double v = num_traits<T>::to_double(row[srv0 + sh + k]);
+            const std::size_t nrk = v > 0 ? static_cast<std::size_t>(v) : 0;
+            const std::vector<std::vector<T>> b = space_closed_single<T>(ri.Q[r], nrk);
+            blocks = cartesian(blocks, b);
+            for (std::size_t q = 0; q < ri.Q[r]; ++q)
+                init.push_back(num_traits<T>::from_int(q == q0 ? static_cast<long>(nrk) : 0L));
+        }
+        sh += ri.K[r];
+    }
+    for (std::size_t b = 0; b < blocks.size(); ++b)
+        if (blocks[b] == init) {
+            if (b > 0) {
+                const std::vector<T> keep = blocks[b];
+                blocks.erase(blocks.begin() + static_cast<std::ptrdiff_t>(b));
+                blocks.insert(blocks.begin(), keep);
+            }
+            break;
+        }
+    return blocks;
+}
+
+/**
+ * Every held-job vector a true-BAS row may carry (BUG-110), over the codes of
+ * `NetworkStruct::bas_marker_codes`: per class r, compositions of at most
+ * sir[r] jobs over the codes of class r, crossed over the classes in class
+ * order (lexicographic, the zero vector first), and with at most one job in
+ * total at a single-server station. Port of `_bas_held_combos`.
+ */
+template <class T>
+std::vector<std::vector<long>> bas_held_combos(const NetworkStruct<T>& sn,
+                                               const std::vector<std::size_t>& codes,
+                                               const std::vector<long>& sir, bool single) {
+    const std::size_t R = sn.nclasses;
+    const std::size_t nc = NetworkStruct<T>::bas_ncols(codes);
+    std::vector<std::vector<std::size_t>> by_class(R);
+    for (std::size_t k = 0; k < codes.size(); ++k) {
+        std::size_t r = 0, jst = 0, s = 0;
+        sn.bas_decode(codes[k], r, jst, s);
+        by_class[r - 1].push_back(k);
+    }
+    std::vector<std::vector<long>> out;
+    std::vector<long> h(nc, 0);
+    std::function<void(std::size_t)> rec_class;
+    std::function<void(std::size_t, std::size_t, long)> rec_split;
+    rec_class = [&](std::size_t r) {
+        if (r == R) {
+            long tot = 0;
+            for (std::size_t k = 0; k < nc; ++k) tot += h[k];
+            if (!single || tot <= 1) out.push_back(h);
+            return;
+        }
+        const long cap = r < sir.size() ? sir[r] : 0;
+        if (by_class[r].empty() || cap <= 0) {
+            rec_class(r + 1);
+            return;
+        }
+        rec_split(r, 0, cap);
+    };
+    // Position j of class r's codes takes 0..left, lexicographic as
+    // `_compositions_upto`, then the next class.
+    rec_split = [&](std::size_t r, std::size_t j, long left) {
+        if (j == by_class[r].size()) {
+            rec_class(r + 1);
+            return;
+        }
+        for (long v = 0; v <= left; ++v) {
+            h[by_class[r][j]] = v;
+            rec_split(r, j + 1, left - v);
+        }
+        h[by_class[r][j]] = 0;
+    };
+    rec_class(0);
     return out;
 }
 
@@ -1147,27 +1330,44 @@ std::vector<std::vector<T>> append_local_vars(const NetworkStruct<T>& sn, std::s
     // stations without a node map at all.
     if (ind == 0) return rows;
     const std::size_t width = sn.nvars_of(ind);
-    if (width == 0) return rows;
+    const PollingInfo<T> pi = polling_info(sn, ind);
+    // A round-robin station's quantum block sits in the same node-block slot
+    // the polling controller uses, and the two are mutually exclusive (an RR
+    // station is not a polling station).
+    const RrInfo<T> ri = rr_info(sn, ind);
+    // A polling station is NOT done when it has no local-variable column: an
+    // EXHAUSTIVE controller whose switchovers are all immediate materializes
+    // nothing, yet `State.pollingBlocks` still prunes the rows it cannot occupy
+    // (an idle facility with work waiting, which the server would have reached
+    // in zero time). Returning early here kept those rows: 20 states against
+    // MATLAB's 13 on a two-class station, the extras at zero probability and
+    // the generator reducible.
+    if (width == 0 && !pi.valid) return rows;
 
     const std::size_t R = sn.nclasses;
-    const PollingInfo<T> pi = polling_info(sn, ind);
-    const std::size_t pw = pi.valid ? pi.width : 0;
+    const std::size_t pw = pi.valid ? pi.width : (ri.valid ? ri.width : 0);
     const T zero = num_traits<T>::from_int(0);
 
-    // The true-BAS blocked marker takes the shared node-block column, so it is
-    // MUTUALLY EXCLUSIVE with the polling controller and is enumerated instead of
-    // it. Only a NON-EMPTY station can hold a blocked job -- the marker says "the
-    // front job here has completed and is waiting for room" -- so an empty
-    // marginal carries the single value 0 rather than both.
+    // The true-BAS held-job block takes the node-block slot, so it is MUTUALLY
+    // EXCLUSIVE with the polling controller and is enumerated instead of it. It
+    // holds one counter per target code (BUG-110; formerly a single {0,1}
+    // marker): how many completed jobs wait here for room at each destination.
+    // Only a job in service can be held, so an empty marginal carries zeros.
     const bool bas = ind <= sn.isbasblocking.size() && sn.isbasblocking[ind - 1];
+    const std::vector<std::size_t> bas_codes =
+        bas ? sn.bas_marker_codes(ind) : std::vector<std::size_t>();
+    const std::size_t bas_nc = bas ? NetworkStruct<T>::bas_ncols(bas_codes) : 0;
+    const bool bas_single = bas && sn.bas_single_server(ist);
     // The server status of a breakdown station takes the same trailing column
     // and, unlike the BAS marker, is enumerated for EVERY marginal including the
     // empty one: an idle server still fails. UP (1) is emitted first, so the
     // default initial state (the first row) has the server up, which is the row
     // the reference's descending sort puts first.
     const bool brk = sn.has_breakdown_node(ind);
-    std::size_t ntot = 0;
-    for (std::size_t r = 0; r < n.size(); ++r) ntot += n[r];
+    // The CTMC station block (setup/delay-off or attempt levels, ctmc_blocks.h):
+    // emitted at zero here, which is the all-ACTIVE setup state; the attempt
+    // levels are enumerated at the end.
+    const std::size_t tailw = ctmc_tail_width(sn, ind);
 
     // The dispatch pointers, one column per class that routes round-robin, in
     // CLASS ORDER and immediately after the modulating phases: that is where
@@ -1206,7 +1406,7 @@ std::vector<std::vector<T>> append_local_vars(const NetworkStruct<T>& sn, std::s
         // on how many jobs wait, so recover both from the row just built.
         std::vector<std::size_t> nbuf(R, 0);
         std::size_t srvclass = 0;
-        if (pw) {
+        if (pi.valid) {
             std::size_t srvw = 0;
             for (std::size_t r = 0; r < R; ++r) srvw += phases[r];
             const std::size_t srv0 = rows[i].size() - srvw;
@@ -1224,8 +1424,28 @@ std::vector<std::vector<T>> append_local_vars(const NetworkStruct<T>& sn, std::s
                     num_traits<T>::to_double(rows[i][r]));
             }
         }
+        // TRUE BAS (BUG-110): one held-job counter per target code. Per class
+        // r, the jobs held across r's codes cannot exceed the class-r jobs in
+        // service (the row's server block), and a single-server station holds
+        // at most one job in total. An empty marginal holds nothing.
+        std::vector<std::vector<long>> bas_combos;
+        if (bas) {
+            std::size_t srvw = 0;
+            for (std::size_t r = 0; r < R; ++r) srvw += phases[r];
+            const std::size_t srv0 = rows[i].size() - srvw;
+            std::vector<long> sir(R, 0);
+            std::size_t off = 0;
+            for (std::size_t r = 0; r < R; ++r) {
+                for (std::size_t k = 0; k < phases[r]; ++k)
+                    sir[r] += static_cast<long>(
+                        std::llround(num_traits<T>::to_double(rows[i][srv0 + off + k])));
+                off += phases[r];
+            }
+            bas_combos = bas_held_combos(sn, bas_codes, sir, bas_single);
+        }
         const std::vector<std::vector<T>> blocks =
-            pw ? polling_blocks(pi, srvclass, nbuf)
+            pi.valid ? polling_blocks(pi, srvclass, nbuf)
+            : ri.valid ? rr_blocks(ri, rows[i])
                : std::vector<std::vector<T>>(1, std::vector<T>());
         // No admissible controller configuration means the (buffer, server)
         // split itself is unoccupiable, so the row is DROPPED rather than
@@ -1234,7 +1454,9 @@ std::vector<std::vector<T>> append_local_vars(const NetworkStruct<T>& sn, std::s
         // reply], so the controller sits between the routing pointers and the
         // reply counters, not at the end. `polling_info` computes its offset
         // the same way, and the two must agree or every read is shifted.
-        const std::size_t head = pi.valid ? pi.off : width - pw;
+        // The CTMC station block (ctmc_blocks.h) trails everything else, so the
+        // modulation and routing columns end that many columns earlier.
+        const std::size_t head = pi.valid ? pi.off : (ri.valid ? ri.boff : width - pw - tailw);
         for (std::size_t b = 0; b < blocks.size(); ++b) {
         for (std::size_t g = 0; g < ptrsets.size(); ++g) {
             std::vector<T> row = rows[i];
@@ -1254,13 +1476,16 @@ std::vector<std::vector<T>> append_local_vars(const NetworkStruct<T>& sn, std::s
                 out.push_back(row);
                 continue;
             }
-            // The marker is the LAST column, which is where the departure
-            // handler and the generator's become-blocked edge both read it.
+            // The held-job block is the LAST bas_nc columns, which is where the
+            // generator's departure split and become-blocked edge read it.
             // `refresh_bas_blocking` refuses BAS together with a reply block for
-            // exactly this reason: the reply counters would trail it.
-            for (std::size_t v = 0; v <= (ntot > 0 ? 1u : 0u); ++v) {
+            // exactly this reason: the reply counters would trail it. One row per
+            // held vector the (buffer, server) split admits (BUG-110), the zero
+            // vector first so the default initial state holds nothing.
+            for (std::size_t h = 0; h < bas_combos.size(); ++h) {
                 std::vector<T> r2 = row;
-                r2.back() = num_traits<T>::from_int(static_cast<long>(v));
+                for (std::size_t k = 0; k < bas_nc; ++k)
+                    r2[r2.size() - bas_nc + k] = num_traits<T>::from_int(bas_combos[h][k]);
                 out.push_back(r2);
             }
         }
@@ -1289,6 +1514,33 @@ std::vector<std::vector<T>> append_local_vars(const NetworkStruct<T>& sn, std::s
                 if (busy != 0 && h != busy) continue;
                 std::vector<T> row = out[i];
                 row[row.size() - width + slot] = num_traits<T>::from_int(static_cast<long>(h));
+                grown.push_back(row);
+            }
+        }
+        out.swap(grown);
+    }
+    // RETRIAL WITH A FINITE NUMBER OF ATTEMPTS (python `_space_generator_nodes`):
+    // the orbit of the retrial class split over its attempt levels, every
+    // composition of each row's orbit size, the all-at-level-0 one first so that
+    // the default initial state places an initial orbit at level 0.
+    const AttemptsLayout att = tailw > 0 ? attempts_info(sn, ind) : AttemptsLayout();
+    if (att.valid) {
+        std::size_t off = 0;
+        for (std::size_t r = 0; r + 1 < att.cls && r < phases.size(); ++r) off += phases[r];
+        std::vector<std::vector<T>> grown;
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            const std::size_t srv0 = out[i].size() - width - srvw;
+            long sir = 0;
+            for (std::size_t k = 0; k < phases[att.cls - 1]; ++k)
+                sir += std::lround(num_traits<T>::to_double(out[i][srv0 + off + k]));
+            const long nr = att.cls <= n.size() ? static_cast<long>(n[att.cls - 1]) : 0;
+            const std::size_t orbit = nr > sir ? static_cast<std::size_t>(nr - sir) : 0;
+            std::vector<std::vector<std::size_t>> comps;
+            attempt_compositions(orbit, att.M, comps);
+            for (std::size_t cpi = 0; cpi < comps.size(); ++cpi) {
+                std::vector<T> row = out[i];
+                for (std::size_t a = 0; a < att.M; ++a)
+                    row[row.size() - att.M + a] = num_traits<T>::from_int(static_cast<long>(comps[cpi][a]));
                 grown.push_back(row);
             }
         }
@@ -1468,9 +1720,13 @@ std::vector<std::vector<T>> from_marginal(const NetworkStruct<T>& sn, std::size_
     // itself, DETERMINED by the marginal rather than enumerated from it. There is
     // no buffer order to choose and no phase to be in, so exactly one row exists.
     if (sn.isfjaugmented && jnd0 != 0 && sn.nodes[jnd0 - 1].nodetype == NodeType::Join) {
-        std::vector<T> row(sn.nclasses, num_traits<T>::from_int(0));
+        // A QUORUM join's row leads with its debt counters, all zero at the start
+        // (`FjJoinParam::debtwidth`, python fjtag); the counts are the last R.
+        const std::map<std::size_t, FjJoinParam>::const_iterator jp = sn.fjjoinparam.find(jnd0);
+        const std::size_t dw = jp == sn.fjjoinparam.end() ? 0 : jp->second.debtwidth;
+        std::vector<T> row(dw + sn.nclasses, num_traits<T>::from_int(0));
         for (std::size_t r = 0; r < sn.nclasses && r < n.size(); ++r)
-            row[r] = num_traits<T>::from_int(static_cast<long>(n[r]));
+            row[dw + r] = num_traits<T>::from_int(static_cast<long>(n[r]));
         return std::vector<std::vector<T>>(1, row);
     }
     // SYNCHRONOUS CALL (REPLY signal), `State.fromMarginal:44-90`. A node with a
@@ -1525,6 +1781,13 @@ std::vector<std::vector<T>> from_marginal(const NetworkStruct<T>& sn, std::size_
             // A held server pushes a job into the buffer, so the sub-spaces come
             // out at DIFFERENT buffer widths. The buffer is RIGHT-aligned, empty
             // slots padding the left, so widen the narrow rows on the left.
+            //
+            // The counters sit at their `reply_block_info` slots, which is the
+            // end of the row unless a CTMC station block (setup/delay-off or
+            // attempt levels, ctmc_blocks.h) trails them: the recursion emits
+            // that block (it keeps its own nvars column), so the counters are
+            // inserted just before it.
+            const std::size_t tailw = ctmc_tail_width(sn, jnd0);
             std::vector<std::vector<T>> out;
             for (std::size_t bi = 0; bi < bspace.size(); ++bi) {
                 for (std::size_t i = 0; i < subs[bi].size(); ++i) {
@@ -1533,8 +1796,11 @@ std::vector<std::vector<T>> from_marginal(const NetworkStruct<T>& sn, std::size_
                     if (subs[bi][i].size() < maxw)
                         row.assign(maxw - subs[bi][i].size(), num_traits<T>::from_int(0));
                     row.insert(row.end(), subs[bi][i].begin(), subs[bi][i].end());
+                    const std::size_t at = row.size() >= tailw ? row.size() - tailw : row.size();
+                    std::vector<T> cnt;
                     for (std::size_t j = 0; j < bspace[bi].size(); ++j)
-                        row.push_back(num_traits<T>::from_int(static_cast<long>(bspace[bi][j])));
+                        cnt.push_back(num_traits<T>::from_int(static_cast<long>(bspace[bi][j])));
+                    row.insert(row.begin() + at, cnt.begin(), cnt.end());
                     out.push_back(row);
                 }
             }
@@ -1556,6 +1822,24 @@ std::vector<std::vector<T>> from_marginal(const NetworkStruct<T>& sn, std::size_
                                       return true;
                                   }),
                       out.end());
+            // Rows with fewer held servers first (stable), so the first row --
+            // the default initial state -- holds none: a marginal places no job
+            // at a callee, and a server held for a call nobody is serving is
+            // never released (every arrival then waits forever, and the
+            // reachable walk explores only that dead end). MATLAB/python
+            // `fromMarginal`.
+            const std::size_t nrc = rclasses.size();
+            const auto held_of = [nrc, tailw](const std::vector<T>& row) -> double {
+                double h = 0;
+                const std::size_t end = row.size() >= tailw ? row.size() - tailw : 0;
+                for (std::size_t j = 0; j < nrc && j < end; ++j)
+                    h += num_traits<T>::to_double(row[end - nrc + j]);
+                return h;
+            };
+            std::stable_sort(out.begin(), out.end(),
+                             [&held_of](const std::vector<T>& a, const std::vector<T>& b) -> bool {
+                                 return held_of(a) < held_of(b);
+                             });
             return out;
         }
     }
@@ -1781,9 +2065,13 @@ std::vector<std::vector<T>> from_marginal_and_started(const NetworkStruct<T>& sn
                                                       const std::vector<std::size_t>& phases) {
     const std::size_t jnd0 = sn.node_of_station(ist);
     if (sn.isfjaugmented && jnd0 != 0 && sn.nodes[jnd0 - 1].nodetype == NodeType::Join) {
-        std::vector<T> row(sn.nclasses, num_traits<T>::from_int(0));
+        // A QUORUM join's row leads with its debt counters, all zero at the start
+        // (`FjJoinParam::debtwidth`, python fjtag); the counts are the last R.
+        const std::map<std::size_t, FjJoinParam>::const_iterator jp = sn.fjjoinparam.find(jnd0);
+        const std::size_t dw = jp == sn.fjjoinparam.end() ? 0 : jp->second.debtwidth;
+        std::vector<T> row(dw + sn.nclasses, num_traits<T>::from_int(0));
         for (std::size_t r = 0; r < sn.nclasses && r < n.size(); ++r)
-            row[r] = num_traits<T>::from_int(static_cast<long>(n[r]));
+            row[dw + r] = num_traits<T>::from_int(static_cast<long>(n[r]));
         return std::vector<std::vector<T>>(1, row);
     }
     return append_local_vars(sn, ist, from_marginal_and_started_core(sn, ist, n, s, phases), n,
@@ -3041,6 +3329,9 @@ std::vector<NetState<T>> space_generator(
     std::vector<std::size_t> maxw(NF, 0);
     std::vector<NetState<T>> out;
     for (std::size_t j = 0; j < pos.size(); ++j) {
+        // Wall-clock budget (options.timeout), read every 1024 lattice rows: a
+        // state space cut short has no valid partial solution, so it raises.
+        if ((j & 1023u) == 1023u) util::timeout_check("CTMC state-space generation (lower the cutoff or raise the budget)");
         std::vector<std::vector<std::vector<T>>> per(NF);
         bool ok = true;
         for (std::size_t k = 0; k < NF && ok; ++k) {
@@ -3085,6 +3376,7 @@ std::vector<NetState<T>> space_generator(
     }
 
     for (std::size_t j = 0; j < pos.size(); ++j) {
+        if ((j & 1023u) == 1023u) util::timeout_check("CTMC state-space generation (lower the cutoff or raise the budget)");
         if (!row_ok[j]) continue;
         std::vector<std::vector<std::vector<T>>>& per = allper[j];
         // Right-align every row into the node's widest, as the reference does.
@@ -3112,15 +3404,18 @@ std::vector<NetState<T>> space_generator(
         out.insert(out.end(), acc.begin(), acc.end());
     }
     // The same network state can be produced by two lattice rows once the
-    // widths are unified, so drop duplicates as the reference's `unique` does.
-    std::vector<std::vector<std::vector<T>>> seen;
+    // widths are unified, so drop duplicates as the reference's `unique` does,
+    // keeping the FIRST occurrence in place. The lookup is an ordered set: a
+    // linear scan of the kept rows made this pass quadratic, and on a large
+    // space it ran for hours after every other stage had finished.
+    // The set holds INDICES into `out`, not copies of the rows, so the pass
+    // does not double the memory of a space that is already the largest object.
+    const auto row_less = [&out](std::size_t a, std::size_t b) { return out[a].local < out[b].local; };
+    std::set<std::size_t, decltype(row_less)> seen(row_less);
     std::vector<NetState<T>> uniq;
     for (std::size_t i = 0; i < out.size(); ++i) {
-        bool dup = false;
-        for (std::size_t p = 0; p < seen.size() && !dup; ++p)
-            if (seen[p] == out[i].local) dup = true;
-        if (dup) continue;
-        seen.push_back(out[i].local);
+        if ((i & 1023u) == 1023u) util::timeout_check("CTMC state-space generation (lower the cutoff or raise the budget)");
+        if (!seen.insert(i).second) continue;
         uniq.push_back(out[i]);
     }
     return uniq;

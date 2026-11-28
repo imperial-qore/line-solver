@@ -55,13 +55,9 @@ for ist = 1:M
 end
 
 %% initialization
-% Wall-clock time budget (options.timeout, seconds; Inf = no budget). The ODE
-% iteration in solver_fluid_iteration breaks when toc(Tstart) > max_time.
-if isfield(options,'timeout') && ~isempty(options.timeout) && isfinite(options.timeout) && options.timeout > 0
-    max_time = options.timeout;
-else
-    max_time = Inf;
-end
+% Wall-clock time budget: the ODE iterations below poll lineTimeoutExceeded
+% between integration windows, against the ONE deadline that runAnalyzer armed
+% for the whole solve (options.timeout), not a clock restarted here.
 Tstart = tic;
 
 %phases = sn.phases;
@@ -122,10 +118,10 @@ end
 %% solve ode
 switch options.method
     case {'tbi','fld.tbi'}
-        [xvec_it, xvec_t, t, iters] = solver_fluid_tbi_iteration(sn, N, Mu, Phi, PH, rt, S, xvec_it, ydefault, slowrate, Tstart, max_time, options);
+        [xvec_it, xvec_t, t, iters] = solver_fluid_tbi_iteration(sn, N, Mu, Phi, PH, rt, S, xvec_it, ydefault, slowrate, options);
         imm_tput = [];
     otherwise
-        [xvec_it, xvec_t, t, iters, imm_tput] = solver_fluid_iteration(sn, N, Mu, Phi, PH, rt, S, xvec_it, ydefault, slowrate, Tstart, max_time, options);
+        [xvec_it, xvec_t, t, iters, imm_tput] = solver_fluid_iteration(sn, N, Mu, Phi, PH, rt, S, xvec_it, ydefault, slowrate, options);
 end
 
 runtime = toc(Tstart);

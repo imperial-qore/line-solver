@@ -33,6 +33,7 @@ if nargin < 3
     state = [];
 end
 
+solver_mam_ispn_refuse(self.getStruct, 'getProb');
 [served, Pstate] = LineBackend.serve(self, 'mamGetProb', node, state);
 if served
     return

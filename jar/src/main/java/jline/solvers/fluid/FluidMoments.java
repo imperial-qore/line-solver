@@ -12,7 +12,7 @@ import java.util.List;
 
 /**
  * Second-order report of the fluid moment-closure methods ('minnormal', the
- * cache closure of 'rmf'/'refined', and 'dae'), returned by
+ * cache closure of 'rmf', and 'dae'), returned by
  * {@link SolverFluid#getMoments()}. Mirrors the struct returned by MATLAB
  * {@code SolverFLD.getMoments} and the dict returned by the native python twin.
  *
@@ -39,7 +39,7 @@ public class FluidMoments {
     /** Outer (mean, covariance) iterations performed. */
     public int outerIters;
 
-    /** The 1/N correction of 'refined' in state coordinates; null for every other method. */
+    /** The 1/N correction of 'mnrefined' in state coordinates; null for every other method. */
     public Matrix refinement;
 
     /** State coordinates of each station in {@link #Sigma}. Null on the Petri route. */

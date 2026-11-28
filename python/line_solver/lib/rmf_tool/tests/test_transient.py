@@ -7,7 +7,7 @@ Test for the transient regime:
 import sys
 sys.path.append('..')
 sys.path.append('.')
-import src.rmf_tool as rmf
+import src.rmftool as rmf
 import numpy as np
 from test_drift_derivatives import absolute_difference
 import pickle

@@ -7,7 +7,19 @@ if nargin<2
     options = self.getOptions;
 end
 
-[pyHandled, options, pyRuntime] = self.runAnalyzerPreamble(options, 'MAM');
+% A LAL Composition: finite/infinite QBD or a network lowering, with state
+% and action tables in place of station-class averages.
+if isa(self.model, 'Composition')
+    lal_mam_run(self, options);
+    runtime = toc(T0);
+    self.result.runtime = runtime;
+    return
+end
+if any(strcmpi(char(options.method), {'finiteqbd', 'reachableqbd', 'infiniteqbd', 'jackson', 'parallelqbd', 'marked.thinning'}))
+    line_error('LINE:unsupported:Method', mfilename, 'This MAM method requires a LAL Composition.');
+end
+
+[pyHandled, options, pyRuntime, timeoutGuard] = self.runAnalyzerPreamble(options, 'MAM'); %#ok<ASGLU> disarms options.timeout on return
 if pyHandled
     runtime = pyRuntime;
     return

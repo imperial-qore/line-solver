@@ -6070,6 +6070,42 @@ public class SolverLN extends EnsembleSolver {
                 PN.set(hidx, this.lqn.repl.get(0, hidx) * PN.get(hidx));
             }
         }
+
+        // A routing fork is solved in the host layer and the called task is
+        // solved again in its task layer. Use the task-layer request rate for
+        // the task, entries, and fork branches so the reported cycle is flow
+        // balanced rather than the independent host-layer class cycle.
+        for (int t = 0; t < this.lqn.ntasks; t++) {
+            int tidx = this.lqn.tshift + t;
+            boolean hasFork = false;
+            for (int aidx : this.lqn.actsof.get(tidx)) {
+                if (this.lqn.actposttype.get(0, aidx) == ActivityPrecedenceType.ID_POST_AND) {
+                    hasFork = true;
+                    break;
+                }
+            }
+            if (!hasFork || Double.isNaN(TN.get(tidx))) {
+                continue;
+            }
+            double taskTput = this.tput.get(tidx);
+            if (!Double.isFinite(taskTput) || taskTput <= 0 || TN.get(tidx) <= 0) {
+                continue;
+            }
+            double flowScale = taskTput / TN.get(tidx);
+            if (!Double.isFinite(flowScale) || flowScale <= 0) {
+                continue;
+            }
+            List<Integer> scaleIdx = new ArrayList<>();
+            scaleIdx.add(tidx);
+            scaleIdx.addAll(this.lqn.entriesof.get(tidx));
+            scaleIdx.addAll(this.lqn.actsof.get(tidx));
+            for (int idx : scaleIdx) {
+                if (!Double.isNaN(TN.get(idx))) {
+                    TN.set(idx, flowScale * TN.get(idx));
+                }
+            }
+        }
+
         for (int e = 0; e < this.lqn.nentries; e++) {
             int eidx = this.lqn.eshift + e;
             int tidx = (int) this.lqn.parent.get(0, eidx);
@@ -11893,7 +11929,9 @@ public class SolverLN extends EnsembleSolver {
                     new Integer[]{idx, c, serverStationIdx, cls.getIndex()});
         }
 
-        // --- open classes: entry arrivals on a host phLayers, async calls on a task phLayers
+        // --- open classes: entry arrivals and async calls on the task layer of their
+        // target; an entry arrival falls back on the host layer only when its task has
+        // no task layer at all
         List<int[]> openArrivals = new ArrayList<int[]>();
         Source sourceStation = null;
         Sink sinkStation = null;
@@ -11905,6 +11943,14 @@ public class SolverLN extends EnsembleSolver {
                 // chain is the representation that honours the thread pool, so it is kept
                 // and closed on the arrival rate instead -- see updateThinkTimesPH.
                 if (phOpenArrivalOnly(c)) {
+                    continue;
+                }
+                // A task that HAS a task layer takes its entry arrivals there, where an
+                // open request holds one of the task's threads for the whole entry (host
+                // residence plus calls) exactly as a sync request does. Served here
+                // instead, the request only ever met the processor and never queued for a
+                // thread (test_ln_fork_openarrival: OE 0.1109 against an arrival rate of 0.1).
+                if (phHasTaskLayer(c)) {
                     continue;
                 }
                 for (int eidx : phEntriesOf(c)) {
@@ -11931,6 +11977,31 @@ public class SolverLN extends EnsembleSolver {
                 }
             }
         } else {
+            // entry arrivals of this task: an open stream that holds a thread for the
+            // composed entry law (host residence plus calls), refreshed with that law in
+            // updateLayersPH; its arrival process is the model's own and stays static
+            for (int eidx : phEntriesOf(idx)) {
+                if (!phHasOpenArrival(eidx)) {
+                    continue;
+                }
+                if (sourceStation == null) {
+                    model.getAttribute().setSourceIdx(model.getNumberOfNodes() + 1);
+                    sourceStation = new Source(model, "Source");
+                    sinkStation = new Sink(model, "Sink");
+                }
+                OpenClass ocls = new OpenClass(model, lqn.hashnames.get(eidx) + ".Open", 0);
+                ocls.setAttribute(new Integer[]{LayeredNetworkElement.ENTRY, eidx});
+                sourceStation.setArrival(ocls, lqn.arrival.get(eidx));
+                clientDelay.setService(ocls, Disabled.getInstance());
+                for (int m = 1; m <= nreplicas; m++) {
+                    srvStation[m].setService(ocls,
+                            Exp.fitMean(FastMath.max(GlobalConstants.FineTol, phEntrymean[eidx])));
+                }
+                openArrivals.add(new int[]{ocls.getIndex(), eidx});
+                model.getAttribute().addEntries(new Integer[]{ocls.getIndex(), eidx});
+                phAddUpdMap(this.cell_arvproc_classes_updmap, idx, new Integer[]{idx, -eidx,
+                        model.getNodeIndex(sourceStation) + 1, ocls.getIndex()});
+            }
             for (int cidx : phAsyncCallsInto(idx)) {
                 if (sourceStation == null) {
                     model.getAttribute().setSourceIdx(model.getNumberOfNodes() + 1);
@@ -12089,6 +12160,23 @@ public class SolverLN extends EnsembleSolver {
     }
 
     /**
+     * Servers of the processor of entry EIDX's task, i.e. how many activities of one entry it can serve at once:
+     * infinite for an INF host or an unbounded multiplicity. Declared multiplicity, as in phSingleServerHost.
+     */
+    private double phEntryHostServers(int eidx) {
+        int tidx = (int) lqn.parent.get(0, eidx);
+        int hidx = (int) lqn.parent.get(0, tidx);
+        if (lqn.sched.get(hidx) == SchedStrategy.INF) {
+            return Double.POSITIVE_INFINITY;
+        }
+        double m = lqn.mult.get(0, hidx);
+        if (Double.isInfinite(m) || Double.isNaN(m)) {
+            return Double.POSITIVE_INFINITY;
+        }
+        return FastMath.max(m, 1.0);
+    }
+
+    /**
      * True when the processor of entry EIDX's task serves one job at a time, so the branches of an AND fork cannot
      * run on it concurrently. Declared multiplicity, not maxmult: maxmult caps a host by its tasks' threads, and a
      * fork adds threads.
@@ -12149,13 +12237,18 @@ public class SolverLN extends EnsembleSolver {
             double m1 = mm[0];
             double scv = mm[1];
             // All activities of an entry run on ONE processor, so the branches of an
-            // AND fork cannot phOverlap the processor phResidence they request: the
-            // composed maximum is a lower bound on the entry service time only above
-            // that total. Where it falls below, the law is rescaled in time to it,
-            // which keeps its shape, its SCV and its order.
-            if (procsum > m1 + GlobalConstants.FineTol) {
-                T = T.scale(m1 / procsum); // scale() returns a new matrix, it does not mutate
-                m1 = procsum;
+            // AND fork cannot overlap the processor residence they request beyond what
+            // its servers can serve at once: with c servers the entry takes at least
+            // procsum/c, and an infinite-server host bounds nothing. The composed
+            // maximum is a lower bound on the entry service time only above that.
+            // Where it falls below, the law is rescaled in time to it, which keeps its
+            // shape, its SCV and its order. Charging the full procsum on an INF host
+            // serialised the branches the host runs side by side
+            // (test_ln_fork_openarrival: entry 1.0 against the exact 0.8286).
+            double procfloor = procsum / phEntryHostServers(eidx);
+            if (procfloor > m1 + GlobalConstants.FineTol) {
+                T = T.scale(m1 / procfloor); // scale() returns a new matrix, it does not mutate
+                m1 = procfloor;
             }
             // On a SINGLE-SERVER host that bound is not enough: the branches queue for
             // the one server, so their host demand is not overlapped at all and only the
@@ -12351,9 +12444,21 @@ public class SolverLN extends EnsembleSolver {
                 int k = oa[0];
                 int tag = oa[1];
                 JobClass cls = model.getClassByIndex(k - 1);
-                if (tag > 0) {
-                    // entry arrival: the processor demand law of the entry is static
+                if (tag > 0 && L.ishost) {
+                    // entry arrival of a task with no task layer: the processor demand law
+                    // of the entry is static
                     L.svcmeanByClass[k] = phHostmean[tag];
+                    continue;
+                }
+                if (tag > 0) {
+                    // entry arrival on its task layer: it holds a thread for the composed
+                    // entry law, which moves with the call response times; the arrival
+                    // process is the model's own and is not touched
+                    L.svcmeanByClass[k] = phEntrymean[tag];
+                    Distribution elaw = phStationLaw(phEntryalpha[tag], phEntryT[tag]);
+                    for (int s = 0; s < L.nreplicas; s++) {
+                        ((Queue) model.getStations().get(L.qstations[s] - 1)).setService(cls, elaw);
+                    }
                     continue;
                 }
                 int cidx = -tag;
@@ -12642,10 +12747,21 @@ public class SolverLN extends EnsembleSolver {
             }
             for (int[] oa : L.openArrivals) {
                 int tag = oa[1];
-                if (tag >= 0) {
+                if (tag == 0) {
                     continue;
                 }
                 int kc = oa[0] - 1;
+                if (tag > 0) {
+                    // entry arrival served on its task layer: its rate enters the entry
+                    // shares and the thread-cycle demand that closes the processor layer,
+                    // whose thread chain then carries it, so it is NOT added to taskTput,
+                    // which that chain already reports
+                    double Xo = phSumOver(res.TN, L.qstations, kc);
+                    if (!Double.isNaN(Xo) && !Double.isInfinite(Xo) && Xo > 0) {
+                        openTput[tag] += Xo;
+                    }
+                    continue;
+                }
                 int cidx = -tag;
                 int eidx = (int) lqn.callpair.get(cidx, 1);
                 double X = phSumOver(res.TN, L.qstations, kc);
@@ -13233,6 +13349,17 @@ public class SolverLN extends EnsembleSolver {
         return out;
     }
 
+    /**
+     * True when the per-layer 'srvn.ph' builder gives task TIDX a task layer: the same test the build loop applies,
+     * so an entry arrival moved off the host layer always lands on a layer that is built.
+     */
+    private boolean phHasTaskLayer(int tidx) {
+        if (this.ignore.get(tidx) != 0 || lqn.isref.get(tidx) != 0) {
+            return false;
+        }
+        return !phTaskLayerCallers(tidx).isEmpty() || !phAsyncCallsInto(tidx).isEmpty();
+    }
+
     /** Tasks issuing a synchronous call to an entry of TIDX. */
     private List<Integer> phTaskLayerCallers(int tidx) {
         List<Integer> out = new ArrayList<Integer>();
@@ -13369,6 +13496,12 @@ public class SolverLN extends EnsembleSolver {
 
     /** Total closed population of a phLayers, i.e. how many jobs a job can queue behind. */
     private double phLayerPop(PHLayer L, int idx) {
+        // A server that also takes an OPEN stream has no such bound: a job can queue
+        // behind any number of open jobs, so capping the inflation at the closed
+        // population would erase exactly the wait the open stream causes.
+        if (L.openArrivals != null && L.openArrivals.length > 0) {
+            return Double.POSITIVE_INFINITY;
+        }
         if (L.npop >= 1) {
             return L.npop;
         }

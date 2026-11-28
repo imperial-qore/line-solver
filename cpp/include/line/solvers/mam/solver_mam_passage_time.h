@@ -25,11 +25,20 @@
  *    age process (`mmapph1fcfs_stdistr_ph`). The evaluation grid is the
  *    reference's: start at mean + 5 sigma and widen until the CDF is within
  *    FineTol of one, then lay down `num_cdf_pts` points from zero.
- *  - PS: the MAP/M/1-PS sojourn law of `map_m1ps_cdfrespt`, which returns the
- *    COMPLEMENTARY CDF, so the port takes 1 - W_bar as the reference does. The
- *    grid there is 10x the M/M/1-PS mean, and the reference requires
- *    exponential service (order-1 subgenerator) and, for several classes,
- *    identical service rates -- both refused by name here.
+ *  - PS with POISSON arrivals and any phase-type service (or class-dependent
+ *    exponential rates): the station is one M/G/1-PS queue whose requirement
+ *    is the rate-weighted mix of the class laws, and class k's law is Ott's
+ *    V(x) averaged over its own requirement (`qsys_mg1_ps` with `tagAlpha`),
+ *    exact by PASTA. The grid ends at the first mean + n sigma (n = 10, 20,
+ *    ..., 1280) holding 1 - FineTol, linear over the bulk and logarithmic
+ *    over the tail beyond mean + 10 sigma.
+ *  - PS otherwise: the MAP/M/1-PS sojourn law of `map_m1ps_cdfrespt`, which
+ *    returns the COMPLEMENTARY CDF, so the port takes 1 - W_bar as the
+ *    reference does. The grid there is 10x the M/M/1-PS mean, and that law
+ *    needs exponential service (order-1 subgenerator) and, for several
+ *    classes, identical service rates -- both refused by name here.
+ *  - A PS station with more than one server is refused: both laws are those
+ *    of a single egalitarian server.
  *
  * PRIORITIES: distinct class priorities under HOL reach BUTools'
  * `MMAPPH1NPPR`, and under FCFSPRPRIO `MMAPPH1PRPR` (`mmapph1prio.h`). Neither
@@ -42,6 +51,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <iostream>
 #include <string>
 #include <vector>
 
@@ -52,6 +62,7 @@
 #include "line/api/mam/mmap_assemble.h"
 #include "line/api/mam/mmapph1fcfs.h"
 #include "line/api/mam/mmapph1prio.h"
+#include "line/api/qsys/qsys_mg1_ps.h"
 #include "line/lang/distribution.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/mam/mam_types.h"
@@ -144,23 +155,135 @@ std::vector<RespTCdf<T>> solver_mam_passage_time(const qn::NetworkStruct<T>& L,
 
     std::vector<RespTCdf<T>> out(K);
 
+    if (qs == SchedStrategy::PS && L.stations[q - 1].nservers != 1.0)
+        throw UnsupportedError(ErrorKind{"Structure"},
+            "solver_mam_passage_time: getCdfRespT on a PS queue needs a single server; this "
+            "station has " + std::to_string(static_cast<long long>(L.stations[q - 1].nservers)) + ".");
+
     if (qs == SchedStrategy::PS) {
-        // MAP/M/1-PS: the reference requires exponential service and, with
-        // several classes, one shared rate.
+        // Route choice: Poisson arrivals (an order-one arrival MMAP) take the
+        // exact M/PH/1-PS law whenever MAP/M/1-PS does not already cover the
+        // service mix, i.e. a non-exponential class or class-dependent rates.
+        std::vector<Map<T>> svk(K);
+        bool allexp = true;
+        for (std::size_t r = 0; r < K; ++r) {
+            svk[r] = lang::dist_to_map(L.service[q - 1][r]);
+            if (svk[r].D0.rows() != 1) allexp = false;
+        }
+        if (allexp)
+            for (std::size_t r = 1; r < K; ++r)
+                if (std::fabs(num_traits<T>::to_double(svk[r].D0(0, 0)) -
+                              num_traits<T>::to_double(svk[0].D0(0, 0))) > GlobalConstants::FineTol)
+                    allexp = false;
+        if (A.order() == 1 && !allexp) {
+            // One M/G/1-PS queue whose requirement is the rate-weighted mix of
+            // the class laws. A job of requirement x has the sojourn V(x) of
+            // Ott (1984) whatever its class, and by PASTA its class is
+            // independent of the state it finds, so class k's law is V(x)
+            // averaged over its OWN requirement law.
+            std::vector<double> lamk(K, 0.0);
+            double lam = 0.0;
+            for (std::size_t r = 0; r < K; ++r) {
+                lamk[r] = num_traits<T>::to_double(A.Dc[r](0, 0));
+                lam += lamk[r];
+            }
+            std::vector<std::size_t> off(K + 1, 0);
+            std::size_t n = 0;
+            std::vector<std::vector<double>> pie(K);
+            for (std::size_t r = 0; r < K; ++r) {
+                off[r] = n;
+                if (lamk[r] > 0.0) {
+                    const std::vector<T> pr = map_pie(svk[r]);
+                    for (const T& v : pr) pie[r].push_back(num_traits<T>::to_double(v));
+                    n += svk[r].D0.rows();
+                }
+            }
+            off[K] = n;
+            std::vector<double> amix(n, 0.0);
+            Matrix<double> Tmix(n, n, 0.0);
+            for (std::size_t r = 0; r < K; ++r) {
+                if (!(lamk[r] > 0.0)) continue;
+                const std::size_t nk = svk[r].D0.rows();
+                for (std::size_t i = 0; i < nk; ++i) {
+                    amix[off[r] + i] = (lamk[r] / lam) * pie[r][i];
+                    for (std::size_t j = 0; j < nk; ++j)
+                        Tmix(off[r] + i, off[r] + j) = num_traits<T>::to_double(svk[r].D0(i, j));
+                }
+            }
+            if (npts < 2)
+                throw InputError("solver_mam_passage_time: the PS CDF grid needs at least two "
+                                 "points, since F(0) = 0 is prepended rather than evaluated");
+            for (std::size_t r = 0; r < K; ++r) {
+                if (!(lamk[r] > 0.0)) continue;  // no traffic: left empty, as the reference
+                qsys::Mg1PsOptions mo;
+                mo.tagAlpha.assign(n, 0.0);
+                for (std::size_t i = 0; i < pie[r].size(); ++i) mo.tagAlpha[off[r] + i] = pie[r][i];
+                const qsys::Mg1PsResult mom = qsys::qsys_mg1_ps(lam, amix, Tmix, mo);
+                // A PS sojourn is far from Gaussian when a service phase is
+                // slow, so the support grows until it holds 1 - FineTol, from
+                // candidate ends mean + n sigma tabulated in one call.
+                const double sd = std::sqrt(std::max(mom.varUncond, 0.0));
+                qsys::Mg1PsOptions to = mo;
+                for (int j = 0; j < 8; ++j)
+                    to.t.push_back(mom.meanUncond + 10.0 * std::pow(2.0, j) * sd);
+                const qsys::Mg1PsResult tail = qsys::qsys_mg1_ps(lam, amix, Tmix, to);
+                std::size_t ipos = 8;
+                for (std::size_t j = 0; j < 8; ++j)
+                    if (1.0 - tail.cdfUncond[j] <= GlobalConstants::FineTol) { ipos = j; break; }
+                if (ipos == 8) {
+                    ipos = 7;
+                    std::cerr << "[LINE] Warning: the PS response time CDF of class " << (r + 1)
+                              << " holds only " << tail.cdfUncond[7]
+                              << " of its mass on the computed support.\n";
+                }
+                const double xmax = to.t[ipos];
+                std::vector<double> x(npts, 0.0);
+                if (ipos == 0) {
+                    for (std::size_t i = 0; i < npts; ++i)
+                        x[i] = xmax * static_cast<double>(i) / static_cast<double>(npts - 1);
+                } else {
+                    // linear over the bulk, logarithmic over the slow tail
+                    const std::size_t nlin = (npts + 1) / 2;
+                    const double x0 = to.t[0];
+                    for (std::size_t i = 0; i < nlin; ++i)
+                        x[i] = x0 * static_cast<double>(i) / static_cast<double>(nlin - 1);
+                    const std::size_t nlog = npts - nlin + 1;
+                    const double l0 = std::log10(x0), l1 = std::log10(xmax);
+                    for (std::size_t i = 1; i < nlog; ++i)
+                        x[nlin - 1 + i] = std::pow(10.0, l0 + (l1 - l0) * static_cast<double>(i) /
+                                                             static_cast<double>(nlog - 1));
+                }
+                qsys::Mg1PsOptions go = mo;
+                go.t.assign(x.begin() + 1, x.end());
+                const qsys::Mg1PsResult res = qsys::qsys_mg1_ps(lam, amix, Tmix, go);
+                out[r].X.resize(npts);
+                out[r].F.resize(npts);
+                for (std::size_t i = 0; i < npts; ++i) {
+                    out[r].X[i] = num_traits<T>::from_double(x[i]);
+                    out[r].F[i] = i == 0 ? zero : num_traits<T>::from_double(res.cdfUncond[i - 1]);
+                }
+            }
+            return out;
+        }
+        // MAP/M/1-PS: exponential service and, with several classes, one
+        // shared rate.
         std::vector<T> mu(K, zero);
         for (std::size_t r = 0; r < K; ++r) {
             const Map<T> sv = lang::dist_to_map(L.service[q - 1][r]);
             if (sv.D0.rows() != 1)
                 throw UnsupportedError(ErrorKind{"NonExponential"},
-                    "solver_mam_passage_time: a PS queue requires exponential (order-1) service "
-                    "times; the MAP/M/1-PS sojourn law has no phase-type generalization here");
+                    "solver_mam_passage_time: a PS queue fed by a non-Poisson MAP requires "
+                    "exponential (order-1) service times; with Poisson arrivals any phase-type "
+                    "service is solved exactly");
             mu[r] = T(-sv.D0(0, 0));
         }
         for (std::size_t r = 1; r < K; ++r)
             if (std::fabs(num_traits<T>::to_double(mu[r]) - num_traits<T>::to_double(mu[0])) >
                 GlobalConstants::FineTol)
                 throw UnsupportedError(ErrorKind{"MultiClass"},
-                    "solver_mam_passage_time: multi-class PS requires identical service rates");
+                    "solver_mam_passage_time: a multiclass PS queue fed by a non-Poisson MAP "
+                    "requires identical exponential service rates; with Poisson arrivals "
+                    "class-dependent rates are solved exactly");
 
         Matrix<T> Dagg(A.order(), A.order(), zero);
         for (std::size_t c = 0; c < A.classes(); ++c)

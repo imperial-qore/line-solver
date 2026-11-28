@@ -19,9 +19,9 @@ import jline.lib.lti.talbot;
  * <p>Euler, Talbot, Gaver-Stehfest and CME are delegated to {@link iltcme},
  * whose Abate-Whitt evaluator and coefficient tables are already in the tree.
  * WEEKS (the Laguerre series) is implemented here and had no counterpart in any
- * codebase: {@code jline.lib.lti.laguerre} is Gauss-Laguerre QUADRATURE, which
- * is a different thing, and the native Python {@code lib_lti_laguerre} silently
- * delegated to Talbot.
+ * codebase: the former {@code jline.lib.lti.laguerre} (removed 2026-11-11, it had
+ * no caller) was Gauss-Laguerre QUADRATURE, which is a different thing, and the
+ * former native Python {@code lib_lti_laguerre} silently delegated to Talbot.
  *
  * <p>Reference for Weeks: W. Weeks, J. ACM 13, 1966; J. Abate, G. Choudhury and
  * W. Whitt, INFORMS J. Computing 8(4), 1996; P. G. Harrison and

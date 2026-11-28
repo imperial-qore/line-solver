@@ -40,7 +40,6 @@ for r = 1:R
         Ntot = Ntot + N(r);
     end
 end
-mu = ones(M,Ntot);
 if nargin<6 %~exist('S','var')
     S = ones(M,1);
 end
@@ -52,9 +51,6 @@ if isempty(Z)
 elseif size(Z,1) > 1
     % Sum think times across multiple delay stations
     Z = sum(Z,1);
-end
-for ist=1:M
-    mu(ist,:) = min(1:Ntot,S(ist)*ones(1,Ntot));
 end
 hasMultiServer = false;
 for ist = 1:M
@@ -79,20 +75,12 @@ else % if the model has multi-server nodes
             line_error('LINE:unsupported:Structure', mfilename,'Queue replicas not available in exact MVA for mixed models.');
         end
     else
-        [XN,QN,UN,CN,lG] = pfqn_mvald(L,N,Z,mu);
-        lG=lG(end);
-        % PFQN_MVALD belongs to the load-dependent family and reports a (1 x R)
-        % cycle time, but PFQN_MVAMS follows the PFQN_MVA contract as its other
-        % three branches do: an (M x R) per-station residence time.
-        CN = zeros(M,R);
-        for r=1:R
-            if N(r) > 0
-                CN(:,r) = QN(:,r)/XN(r);
-            else
-                % an absent class, as in PFQN_MVA
-                CN(:,r) = L(:,r).*mi(:);
-            end
-        end
+        % Reiser (1981) limited queue-dependent MVA: marginals only up to
+        % c_i-1, two population levels in memory, p_i(0|n) from the
+        % complement system rather than by subtraction. It returns the
+        % (M x R) residence time of the PFQN_MVA contract, PFQN_MVALD's
+        % per-station UN, and honours MI as PFQN_MVA does (replicas).
+        [XN,QN,UN,CN,lG] = pfqn_mvams_closed(L,N,Z,mi,S);
     end
 end
 return

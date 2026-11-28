@@ -119,6 +119,25 @@ class Station : public Node {
     void set_polling_type(lang::PollingType rule, int par = 0) {
         model_->set_polling_type(idx_, rule, par);
     }
+    /** `setPollingTable(table, swlegs)`. */
+    void set_polling_table(const std::vector<std::size_t>& table,
+                           const std::vector<Dist>& swlegs = std::vector<Dist>()) {
+        model_->set_polling_table(idx_, table, swlegs);
+    }
+    /** `setPollingOrder(order, prioclass, L)`. */
+    void set_polling_order(lang::PollingOrder order, std::size_t prioclass = 0, long threshold = -1) {
+        model_->set_polling_order(idx_, order, prioclass, threshold);
+    }
+    /** `setPollingTimer(dist, scope, preemptive)`, one law for every class. */
+    void set_polling_timer(const Dist& d, lang::PollingTimer scope = lang::PollingTimer::LOCAL,
+                           bool preemptive = false) {
+        model_->set_polling_timer(idx_, std::vector<Dist>(1, d), scope, preemptive);
+    }
+    /** `setPollingTimer({d_1..d_R}, scope, preemptive)`. */
+    void set_polling_timer(const std::vector<Dist>& d, lang::PollingTimer scope = lang::PollingTimer::LOCAL,
+                           bool preemptive = false) {
+        model_->set_polling_timer(idx_, d, scope, preemptive);
+    }
     /** `setSwitchover(class, distribution)`. */
     void set_switchover(std::size_t cls, const Dist& so) {
         model_->set_switchover(idx_, cls, so);

@@ -39,11 +39,13 @@
  * would mean deliberately reintroducing a scoping accident, so the divergence
  * is documented and pinned in the tests instead.
  *
- * DELAY IS REJECTED, following the reference: the no-delay phi bounds do not
- * bracket the with-delay congestion, so pfqn_sib.m raises
- * pfqn_sib:delayUnsupported for Z > 0 rather than return an invalid bracket.
- * The port throws InputError in the same case; returning a bound that is not
- * one would be worse than refusing.
+ * THINK TIME follows the reference's Section-3.2 substitution for
+ * terminal-driven systems: eq. (3.24) has the form of eq. (2.5) once
+ * rho_m = L_m/L is replaced by rho~_m = L_m/(Z+L) and the power sums by
+ * S~_i = sum rho~_m^i, so every bound applies unchanged and the cycle time
+ * (residence plus think time) is (Z+L)(1+phi~(N-1)). A negative Z is refused,
+ * as pfqn_sib.m does (pfqn_sib:negativeThinkTime). The port keeps its
+ * N >= 2 precondition unchanged.
  *
  * ARITHMETIC. Both Theorem 3.5 and Theorem 2.1 solve a quadratic, so the
  * bounds carry a square root and the routine is gated on
@@ -75,9 +77,9 @@ struct SibBounds {
  * @brief Successively Improving Bounds (Srinivasan 1985/1987) on the cycle
  *        time and throughput of a single-class closed product-form network.
  *
- * @param L     (M) fixed-rate demands; delay demand is NOT accepted
+ * @param L     (M) fixed-rate demands; delay demand goes in Z
  * @param N     population, at least 2
- * @param Z     think time, must be zero (see the header note)
+ * @param Z     total think time, nonnegative (Section-3.2 substitution)
  * @param level bound level >= 1, default 3 at the convenience overload
  */
 template <class T>
@@ -89,14 +91,15 @@ SibBounds<T> pfqn_sib(const std::vector<T>& L, int N, const T& Z, int level) {
     if (M == 0) throw InputError("pfqn_sib: empty demand vector");
     if (N < 2) throw InputError("pfqn_sib: population must be at least two");
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
-    if (Z > zero)
-        throw InputError(
-            "pfqn_sib supports Z=0 only (delay needs the Section-3.2 demand substitution)");
+    if (Z < zero) throw InputError("pfqn_sib needs a nonnegative think time Z.");
     const int lv = std::max(1, level);
 
+    // Section 3.2: W(N) = (Z+L)(1+phi~(N-1)) with rho~_m = L_m/(Z+L), so Lsum
+    // below is the total loading Z+L and the S_i are the S~_i of the paper.
     T Lsum = zero;
     for (const T& x : L) Lsum += x;
     if (Lsum == zero) throw InputError("pfqn_sib: all demands are zero");
+    Lsum += Z;
     std::vector<T> rho(M);
     T rho_u = zero;
     for (std::size_t i = 0; i < M; ++i) {
@@ -199,8 +202,9 @@ SibBounds<T> pfqn_sib(const std::vector<T>& L, int N, const T& Z, int level) {
     if (phi_hi < phi_lo) phi_hi = phi_lo;
 
     SibBounds<T> r;
-    r.Wlo = T(Lsum * T(one + phi_lo) + Z);
-    r.Whi = T(Lsum * T(one + phi_hi) + Z);
+    // cycle time (residence plus think time) and throughput
+    r.Wlo = T(Lsum * T(one + phi_lo));
+    r.Whi = T(Lsum * T(one + phi_hi));
     r.Xlo = T(num_traits<T>::from_int(N) / r.Whi);
     r.Xhi = T(num_traits<T>::from_int(N) / r.Wlo);
     return r;

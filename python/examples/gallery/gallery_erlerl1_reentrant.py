@@ -23,8 +23,8 @@ def gallery_erlerl1_reentrant():
     # Block 3: topology
     P = model.init_routing_matrix()
     P.set(oclass1, oclass1, source, queue, 1)
-    P.set(oclass1, oclass2, queue, queue, 0.5)
-    P.set(oclass2, oclass2, queue, sink, 0.5)
+    P.set(oclass1, oclass2, queue, queue, 1.0)
+    P.set(oclass2, oclass2, queue, sink, 1.0)
     model.link(P)
 
     return model

@@ -172,6 +172,18 @@ public class NetworkStruct implements Copyable, Cloneable {
     // Batch rejection probability per station-class (retrial queues); 0 = partial admission allowed
     public Map<Station, Map<JobClass, Double>> batchRejectProb;
 
+    // Non-persistent retrial customers and orbital search per station-class
+    // (mirror sn.orbitJoinProb / sn.orbitPersistProb / sn.orbitSearchProb of MATLAB):
+    // probability that a fresh arrival finding all servers busy joins the orbit
+    // (default 1, else lost)
+    public Map<Station, Map<JobClass, Double>> orbitJoinProb;
+    // probability that a retrial finding all servers busy returns to the orbit
+    // (default 1, else the job leaves the system)
+    public Map<Station, Map<JobClass, Double>> orbitPersistProb;
+    // orbital search probability: a freed server takes a class-r orbiting job
+    // (default 0; sum over classes at most 1)
+    public Map<Station, Map<JobClass, Double>> orbitSearchProb;
+
     public Matrix refstat;
     public Matrix njobs;
     public Matrix nservers;

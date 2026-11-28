@@ -133,7 +133,36 @@ public class FromMarginal implements Serializable {
             if (stacked.getNumRows() == 0) {
                 return new Matrix(0, maxw + rclasses.size());
             }
-            return reverseRows(Maths.uniqueAndSort(stacked));
+            Matrix rspace = reverseRows(Maths.uniqueAndSort(stacked));
+            // Rows with fewer held servers first (stable), so the first row (the
+            // default initial state) holds none: a marginal places no job at a
+            // callee, and a server held for a call nobody is serving is never
+            // released (every arrival then waits forever, and the reachable
+            // generator explores only that dead end).
+            final int nr = rspace.getNumRows();
+            final int nc = rspace.getNumCols();
+            final int bw = rclasses.size();
+            final double[] held = new double[nr];
+            Integer[] ord = new Integer[nr];
+            for (int i = 0; i < nr; i++) {
+                ord[i] = i;
+                for (int j = nc - bw; j < nc; j++) {
+                    held[i] += rspace.get(i, j);
+                }
+            }
+            java.util.Arrays.sort(ord, new java.util.Comparator<Integer>() {
+                @Override
+                public int compare(Integer a, Integer b) {
+                    return Double.compare(held[a], held[b]);
+                }
+            });
+            Matrix sorted = new Matrix(nr, nc);
+            for (int i = 0; i < nr; i++) {
+                for (int j = 0; j < nc; j++) {
+                    sorted.set(i, j, rspace.get(ord[i], j));
+                }
+            }
+            return sorted;
         }
 
         if (sn.isstateful.get(ind, 0) == 1 && sn.isstation.get(ind, 0) == 0) {
@@ -398,11 +427,9 @@ public class FromMarginal implements Serializable {
                             // blocking station under BOTH declaration forms) rather than the
                             // shared marker column, which a width-1 polling controller also
                             // sets. See BUG-83.
-                            if (sn.isbasblocking != null && ind < sn.isbasblocking.length()
-                                    && sn.isbasblocking.get(ind) == 1) {
-                                Matrix zeroBlocked = new Matrix(1, 1);
-                                zeroBlocked.set(0, 0, 0);
-                                space = Matrix.cartesian(space, zeroBlocked);
+                            // The held-job block is one counter per target code (BUG-110).
+                            if (BasBlock.isBlocking(sn, ind)) {
+                                space = BasBlock.appendHeld(sn, ind, space);
                             }
                             // The empty-station early return bypasses the general appends
                             // at the end of the method, so the breakdown status must be
@@ -578,6 +605,7 @@ public class FromMarginal implements Serializable {
                         space = state;
                         break;
                     case FCFSPR:
+                    case RR:
                     case FCFSPI:
                     case FCFSPRPRIO:
                     case FCFSPIPRIO:
@@ -601,10 +629,17 @@ public class FromMarginal implements Serializable {
                         }
 
                         if (n.elementSum() == 0) {
-                            Matrix newSpace = new Matrix(1, (int) (1 + phases.elementSum()));
+                            // RR keeps one empty (class,phase) pair (width 2), the width its
+                            // event handler emits for an empty buffer, as MATLAB does.
+                            int emptyBuf = (sn.sched.get(sn.stations.get(ist)) == SchedStrategy.RR) ? 2 : 1;
+                            Matrix newSpace = new Matrix(1, (int) (emptyBuf + phases.elementSum()));
                             newSpace.zero();
                             space = newSpace;
                             space = appendRouteVars(sn, ind, R, space);
+                            space = RoundRobin.space(sn, ind, space, false);
+                            if (BasBlock.isBlocking(sn, ind)) {
+                                space = BasBlock.appendHeld(sn, ind, space);
+                            }
                             space = appendBreakdownStatus(sn, ind, space);
                             return space;
                         }
@@ -664,7 +699,7 @@ public class FromMarginal implements Serializable {
                             int colForMiSrv = 0;
                             for (int row = 0; row < miSrv.getNumRows(); row++) {
                                 colForMiSrv = 0;
-                                for (int col = mi_lpr.getNumCols() - numColsSrv; col < mi_lpr.getNumCols(); col++) {
+                                for (int col = Math.max(mi_lpr.getNumCols() - numColsSrv, 0); col < mi_lpr.getNumCols(); col++) {
                                     miSrv.set(row, colForMiSrv, mi_lpr.get(row, col));
                                     colForMiSrv++;
                                 }
@@ -746,12 +781,23 @@ public class FromMarginal implements Serializable {
                         // an unset capacity reaches sn.cap as Integer.MAX_VALUE here
                         // rather than as an infinity, so the sentinel must be tested
                         // too or the padded state row is allocated at that width
+                        int totalPas = (int) n.elementSum();
+                        int Wpas;
                         if (Double.isInfinite(sn.cap.get(ist))
                                 || sn.cap.get(ist) >= Integer.MAX_VALUE) {
-                            throw new RuntimeException("PAS stations require finite capacity for state-space generation.");
+                            // An uncapped OI station has no fixed-width ordered list, so it
+                            // has no state space; an EMPTY one still has a state, the empty
+                            // list, which is all the analytical routes (open OI networks,
+                            // Solver_oi_open_analyzer) need from the default initial state.
+                            // A state-space solver that tries to fill it is refused here or
+                            // in the PAS event handler.
+                            if (totalPas > 0) {
+                                throw new RuntimeException("PAS stations require finite capacity for state-space generation.");
+                            }
+                            Wpas = 1;    // the empty list, one zero-padded slot
+                        } else {
+                            Wpas = (int) sn.cap.get(ist);
                         }
-                        int Wpas = (int) sn.cap.get(ist);
-                        int totalPas = (int) n.elementSum();
                         if (totalPas == 0) {
                             space = new Matrix(1, Wpas);
                             space.zero();
@@ -789,21 +835,16 @@ public class FromMarginal implements Serializable {
                 // The polling controller trails the routing variables, matching the
                 // nvars column order (modulation, routing, node block).
                 space = Polling.space(sn, ind, space, phases);
-                // True BAS blocked marker (nvars col 2R == 1): a completed job held at the
-                // server awaiting room downstream. Meaningful only when the station holds
-                // >=1 job; enumerate {0,1} then, else {0}.
-                if (sn.isbasblocking != null && ind < sn.isbasblocking.length()
-                        && sn.isbasblocking.get(ind) == 1) {
-                    Matrix blockedCol;
-                    if (n.elementSum() > 0) {
-                        blockedCol = new Matrix(2, 1);
-                        blockedCol.set(0, 0, 0);
-                        blockedCol.set(1, 0, 1);
-                    } else {
-                        blockedCol = new Matrix(1, 1);
-                        blockedCol.set(0, 0, 0);
-                    }
-                    space = Matrix.cartesian(space, blockedCol);
+                // Round robin: the quantum-phase block of the jobs in service, likewise
+                // trailing the routing variables (see RoundRobin).
+                space = RoundRobin.space(sn, ind, space, false);
+                // True BAS held-job block (nvars col 2R = number of target codes): per code,
+                // the completed jobs held at the servers awaiting room in that target. A row
+                // holds per class at most its jobs in service, a single-server station at
+                // most one job. Before BUG-110 this was one {0,1} column that recorded only
+                // THAT a job was held, not for which target, nor more than one.
+                if (BasBlock.isBlocking(sn, ind)) {
+                    space = BasBlock.appendHeld(sn, ind, space);
                 }
                 // Server breakdown status (nvars col 2R == 1): 0 = down, 1 = up.
                 // Enumerated for EVERY marginal including the empty one, because the
@@ -1112,6 +1153,7 @@ public class FromMarginal implements Serializable {
                     break;
 
                 case FCFSPR:
+                case RR:
                 case FCFSPI:
                 case FCFSPRPRIO:
                 case FCFSPIPRIO:
@@ -1716,6 +1758,7 @@ public class FromMarginal implements Serializable {
                     space = mi_buf.concatCols(kState);
                     break;
                 case FCFSPR:
+                case RR:
                 case FCFSPI:
                 case FCFSPRPRIO:
                 case FCFSPIPRIO:
@@ -1794,12 +1837,23 @@ public class FromMarginal implements Serializable {
                     // an unset capacity reaches sn.cap as Integer.MAX_VALUE here
                     // rather than as an infinity, so the sentinel must be tested too
                     // or the padded state row is allocated at that width
+                    int totalPas = (int) n.elementSum();
+                    int Wpas;
                     if (Double.isInfinite(sn.cap.get(ist))
                             || sn.cap.get(ist) >= Integer.MAX_VALUE) {
-                        throw new RuntimeException("PAS stations require finite capacity for state-space generation.");
+                        // An uncapped OI station has no fixed-width ordered list, so it
+                        // has no state space; an EMPTY one still has a state, the empty
+                        // list, which is all the analytical routes (open OI networks,
+                        // Solver_oi_open_analyzer) need from the default initial state.
+                        // A state-space solver that tries to fill it is refused here or
+                        // in the PAS event handler.
+                        if (totalPas > 0) {
+                            throw new RuntimeException("PAS stations require finite capacity for state-space generation.");
+                        }
+                        Wpas = 1;    // the empty list, one zero-padded slot
+                    } else {
+                        Wpas = (int) sn.cap.get(ist);
                     }
-                    int Wpas = (int) sn.cap.get(ist);
-                    int totalPas = (int) n.elementSum();
                     if (totalPas == 0) {
                         space = new Matrix(1, Wpas);
                         space.zero();

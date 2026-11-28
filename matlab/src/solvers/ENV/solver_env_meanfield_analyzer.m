@@ -436,15 +436,25 @@ function finish_(self)
                             tref = tranTimeBase_(Qir, Uir, Tir);
                             if ~isempty(tref)
                                 if detSojourn
-                                    % Deterministic sojourn: evaluate at t=d_e.
-                                    QExit{e}(i,r) = tranExitOr_(Qir, tref, [], true, dvals(e), QExit{e}(i,r));
-                                    UExit{e}(i,r) = tranExitOr_(Uir, tref, [], true, dvals(e), UExit{e}(i,r));
-                                    TExit{e}(i,r) = tranExitOr_(Tir, tref, [], true, dvals(e), TExit{e}(i,r));
+                                    % Deterministic sojourn: the REPORTED value
+                                    % is the time average over [0,d_e], not the
+                                    % value at d_e that post_ hands on. see
+                                    % SOJOURNAVGWEIGHTS_
+                                    QExit{e}(i,r) = detAvgOr_(Qir, tref, dvals(e), QExit{e}(i,r));
+                                    UExit{e}(i,r) = detAvgOr_(Uir, tref, dvals(e), UExit{e}(i,r));
+                                    TExit{e}(i,r) = detAvgOr_(Tir, tref, dvals(e), TExit{e}(i,r));
                                     continue
                                 end
                                 [tref, Qir, Uir, Tir] = refineForCdf_(tref, ...
                                     self.envObj.holdTime{e}, Qir, Uir, Tir);
-                                w{e} = [0, Environment.holdTimeCdf(self.envObj.holdTime{e}, tref(2:end)) - Environment.holdTimeCdf(self.envObj.holdTime{e}, tref(1:end-1))]';
+                                Fe = Environment.holdTimeCdf(self.envObj.holdTime{e}, tref(:)');
+                                w{e} = [0, Fe(2:end) - Fe(1:end-1)]';
+                                if sum(w{e}) > 0
+                                    % Report the time average over the sojourn,
+                                    % not the exit value post_ hands on; they
+                                    % agree only for an exponential holding time.
+                                    w{e} = sojournAvgWeights_(tref, Fe);
+                                end
                                 QExit{e}(i,r) = tranExitOr_(Qir, tref, w{e}, false, 0, QExit{e}(i,r));
                                 UExit{e}(i,r) = tranExitOr_(Uir, tref, w{e}, false, 0, UExit{e}(i,r));
                                 TExit{e}(i,r) = tranExitOr_(Tir, tref, w{e}, false, 0, TExit{e}(i,r));
@@ -1145,6 +1155,50 @@ if detSojourn
 else
     v = m.metric(:)'*w(:)/sum(w);
 end
+end
+
+function W = sojournAvgWeights_(t, F)
+% W = SOJOURNAVGWEIGHTS_(T, F)
+% Trapezoid weights of the survival 1 - F(t) on the grid T. finish_ REPORTS a
+% stage by the time average of its transient over the sojourn,
+% int_0^inf m(t) (1 - F(t)) dt / E[H] (renewal reward), because probEnv, which
+% blends the stages, is the fraction of TIME spent in each. The exit value
+% int m(t) dF(t) is what post_ hands to the next stage, and it equals the time
+% average only for an exponential holding time: on the Erlang-arc renv3 model
+% reporting the exit values put the Delay throughput at 2.715 against the
+% Queue's 2.75 in a closed cycle, where the time averages give 2.75 at both.
+t = t(:); S = 1 - F(:);
+W = zeros(numel(t), 1);
+if numel(t) < 2
+    return
+end
+dt = diff(t);
+W(1:end-1) = W(1:end-1) + 0.5 * dt .* S(1:end-1);
+W(2:end) = W(2:end) + 0.5 * dt .* S(2:end);
+end
+
+function v = detAvg_(t, metric, d)
+% Time average of the transient over [t(1), d], d clamped to the grid as in
+% DETEVAL_: the reported value of a stage whose sojourn is deterministic.
+t = t(:); metric = metric(:);
+d = max(t(1), min(d, t(end)));
+if d <= t(1)
+    v = metric(1);
+    return
+end
+k = t < d;
+tt = [t(k); d];
+mm = [metric(k); interp1(t, metric, d, 'linear')];
+v = trapz(tt, mm) / (d - t(1));
+end
+
+function v = detAvgOr_(m, t, d, fallback)
+% DETAVG_ of M, or FALLBACK when M carries no trajectory (see TRANEXIT_).
+if ~(isstruct(m) && isfield(m,'metric') && ~isempty(m.metric)) || numel(m.metric) ~= numel(t)
+    v = fallback;
+    return
+end
+v = detAvg_(t, m.metric, d);
 end
 
 function v = tranExitOr_(m, t, w, detSojourn, d, fallback)

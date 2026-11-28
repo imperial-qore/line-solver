@@ -14,27 +14,18 @@
  * Templated port of matlab/src/api/qsys/qsys_mg1_setf.m, cross-checked against
  * jar/src/main/java/jline/api/qsys/Qsys_mg1_setf.java.
  *
- * Each class is represented by the single job size x_k = 1/mu_k and evaluated
- * at that size:
+ * SETF ranks waiting jobs by attained service and never interrupts service,
+ * so every waiting job has attained service 0 and the FCFS tie break decides
+ * the order: SETF is FCFS, and the Pollaczek-Khinchine form
  *
- *   rho_x   = sum_i lambda_i int_0^x Fbar_i(t) dt
- *   num(x)  = sum_i lambda_i int_0^x t Fbar_i(t) dt
- *   E[R]    = sum_i (lambda_i/lambda) (1+cs_i^2)/(2 mu_i)
- *   W_k     = num(x)/(1-rho_x)^2 + x/(1-rho_x) + E[R]/(1-rho_x)
+ *   W_k = lambda E[X^2] / (2 (1-rho)) + 1/mu_k
  *
- * the last term being the non-preemptive penalty that separates SETF from FB.
- * For an exponential class the two truncated integrals are closed forms; for
- * any other class MATLAB substitutes the bounded surrogates min(x, 1/mu_i) and
- * min(x^2/2, 1/mu_i^2), which is an approximation and is reproduced verbatim
- * here rather than improved on.
+ * is exact for any size law. The former body evaluated one job of mean size
+ * x_k = 1/mu_k under FB plus a residual penalty, which read 1.6033 on M/M/1
+ * (lambda = 1, mu = 2) against the exact 1.0.
  *
- * Note the branch test: MATLAB compares cs(i) == 1 exactly in this file, not
- * within a tolerance as its FB and PSJF siblings do, so a cs of 1 - 1e-12
- * takes the surrogate branch. That asymmetry is part of the reference
- * behaviour and is preserved.
- *
- * ARITHMETIC. exp appears in the exponential branch, so the function is gated
- * on transcendental arithmetic.
+ * ARITHMETIC. Rational operations only; the transcendental gate is kept for
+ * API stability.
  *
  * The returned rhohat is Q/(1+Q) with Q = sum_k lambda_k W_k, the qsys family
  * convention; the utilization sum_k rho_k is not part of the return value
@@ -102,7 +93,7 @@ Mg1DisciplineResult<T> qsys_mg1_setf(const std::vector<T>& lambda, const std::ve
                                      const std::vector<T>& cs) {
     static_assert(num_traits<T>::has_transcendental,
                   "qsys_mg1_setf requires transcendental arithmetic");
-    detail::mg1_discipline_check("qsys_mg1_setf", lambda, mu, cs);
+    const T rho_total = detail::mg1_discipline_check("qsys_mg1_setf", lambda, mu, cs);
     const std::size_t K = lambda.size();
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     const T two = num_traits<T>::from_int(2);
@@ -110,37 +101,18 @@ Mg1DisciplineResult<T> qsys_mg1_setf(const std::vector<T>& lambda, const std::ve
     T lambda_total = zero;
     for (const T& v : lambda) lambda_total += v;
 
-    // Mean residual service time of the mixture.
-    T E_R = zero;
-    for (std::size_t i = 0; i < K; ++i) {
-        const T p_i = lambda[i] / lambda_total;
-        const T E_S_i = one / mu[i];
-        const T E_S2_i = (one + cs[i] * cs[i]) / (mu[i] * mu[i]);
-        E_R += p_i * E_S2_i / (two * E_S_i);
-    }
-
+    // SETF never interrupts service, so a waiting job always has attained
+    // service 0 and the FCFS tie break decides: SETF is FCFS, and the
+    // Pollaczek-Khinchine form is exact for any size law. The former body
+    // added a residual penalty to the FB response of one mean-size job and
+    // read 1.6033 on M/M/1 (lambda = 1, mu = 2) against the exact 1.0.
+    T E_X2 = zero;
+    for (std::size_t i = 0; i < K; ++i)
+        E_X2 += (lambda[i] / lambda_total) * (one + cs[i] * cs[i]) / (mu[i] * mu[i]);
     Mg1DisciplineResult<T> r;
     r.W.assign(K, zero);
-    for (std::size_t k = 0; k < K; ++k) {
-        const T x = one / mu[k];
-        T rho_x = zero, numer = zero;
-        for (std::size_t i = 0; i < K; ++i) {
-            T int_Fbar, int_tFbar;
-            if (cs[i] == one) {
-                const T e = detail::num_exp(T(-mu[i] * x));
-                int_Fbar = (one - e) / mu[i];
-                int_tFbar = (one - e * (one + mu[i] * x)) / (mu[i] * mu[i]);
-            } else {
-                int_Fbar = detail::num_min(x, T(one / mu[i]));
-                int_tFbar = detail::num_min(T(x * x / two), T(one / (mu[i] * mu[i])));
-            }
-            rho_x += lambda[i] * int_Fbar;
-            numer += lambda[i] * int_tFbar;
-        }
-        if (rho_x >= one)
-            throw NumericError(ErrorKind{"Instability"}, "qsys_mg1_setf: truncated load reaches one, the mean is infinite");
-        r.W[k] = numer / ((one - rho_x) * (one - rho_x)) + x / (one - rho_x) + E_R / (one - rho_x);
-    }
+    for (std::size_t k = 0; k < K; ++k)
+        r.W[k] = lambda_total * E_X2 / (two * (one - rho_total)) + one / mu[k];
     r.rhohat = detail::mg1_discipline_rhohat(lambda, r.W);
     return r;
 }

@@ -65,6 +65,16 @@ classdef Process
                 jdist = javaObject('jline.lang.processes.MMPP2', lambda0, lambda1, sigma0, sigma1);
             elseif isa(line_dist, 'NHPP')
                 jdist = javaObject('jline.lang.processes.NHPP', line_dist.getBreakpoints(), line_dist.getRates(), logical(line_dist.isCyclic()));
+            elseif isa(line_dist, 'NNPP')
+                if strcmp(line_dist.getKind(), 'eptmp')
+                    jdist = javaMethod('eptmp', 'jline.lang.processes.NNPP', line_dist.alpha, ...
+                        line_dist.gamma, line_dist.omega, line_dist.phi, line_dist.getHorizon(), ...
+                        line_dist.getDispersion(), logical(line_dist.isCyclic()), int32(line_dist.getQ()));
+                else
+                    jdist = javaMethod('piecewiseLinear', 'jline.lang.processes.NNPP', line_dist.times, ...
+                        line_dist.rates, line_dist.getDispersion(), logical(line_dist.isCyclic()), ...
+                        int32(line_dist.getQ()));
+                end
             elseif isa(line_dist, 'BMMAPt')
                 % Mark-major, then batch, then segment: the JAR constructor takes
                 % List<List<List<Matrix>>>. Only the blocks cross; the per-mark and
@@ -212,6 +222,13 @@ classdef Process
                 jdist = javaObject('jline.lang.processes.Uniform', line_dist.getParam(1).paramValue, line_dist.getParam(2).paramValue);
             elseif isa(line_dist, 'Weibull')
                 jdist = javaObject('jline.lang.processes.Weibull', line_dist.getParam(1).paramValue, line_dist.getParam(2).paramValue);
+            elseif isa(line_dist, 'LogLogistic')
+                % JAR constructor takes (shape, scale); getParam(1) is the scale alpha
+                jdist = javaObject('jline.lang.processes.LogLogistic', line_dist.getParam(2).paramValue, line_dist.getParam(1).paramValue);
+            elseif isa(line_dist, 'MassAtOrigin')
+                jdist = javaObject('jline.lang.processes.MassAtOrigin', jlinebridge.Process.from_line_distribution(line_dist.getInner()), line_dist.getP0());
+            elseif isa(line_dist, 'Defective')
+                jdist = javaObject('jline.lang.processes.Defective', jlinebridge.Process.from_line_distribution(line_dist.getInner()), line_dist.getPInf());
             elseif isa(line_dist, 'Zipf')
                 jdist = javaObject('jline.lang.processes.Zipf', line_dist.getParam(3).paramValue, line_dist.getParam(4).paramValue);
             elseif isa(line_dist, 'Immediate')
@@ -276,6 +293,12 @@ classdef Process
                 matlab_dist = Uniform(jdist.getParam(1).getValue,jdist.getParam(2).getValue);
             elseif isa(jdist, 'jline.lang.processes.Weibull')
                 matlab_dist = Weibull(jdist.getParam(1).getValue,jdist.getParam(2).getValue);
+            elseif isa(jdist, 'jline.lang.processes.LogLogistic')
+                matlab_dist = LogLogistic(jdist.getShape(), jdist.getScale());
+            elseif isa(jdist, 'jline.lang.processes.MassAtOrigin')
+                matlab_dist = MassAtOrigin(jlinebridge.Process.from_jline_distribution(jdist.getInner()), jdist.getP0());
+            elseif isa(jdist, 'jline.lang.processes.Defective')
+                matlab_dist = Defective(jlinebridge.Process.from_jline_distribution(jdist.getInner()), jdist.getPInf());
             elseif isa(jdist, 'jline.lang.processes.MAP')
                 D0 = JLINE.from_jline_matrix(jdist.D(0));
                 D1 = JLINE.from_jline_matrix(jdist.D(1));
@@ -336,6 +359,15 @@ classdef Process
                     rates(k) = jRates(k);
                 end
                 matlab_dist = NHPP(bp, rates, logical(jdist.isCyclic()));
+            elseif isa(jdist, 'jline.lang.processes.NNPP')
+                if strcmp(char(jdist.getKind()), 'eptmp')
+                    matlab_dist = NNPP.eptmp(double(jdist.getAlpha()), double(jdist.getGamma()), ...
+                        double(jdist.getOmega()), double(jdist.getPhi()), jdist.getHorizon(), ...
+                        jdist.getDispersion(), logical(jdist.isCyclic()), double(jdist.getQ()));
+                else
+                    matlab_dist = NNPP.piecewiseLinear(double(jdist.getTimes()), double(jdist.getRates()), ...
+                        jdist.getDispersion(), logical(jdist.isCyclic()), double(jdist.getQ()));
+                end
             elseif isa(jdist, 'jline.lang.processes.MMAPt') || isa(jdist, 'jline.lang.processes.MPHt')
                 jBp = jdist.getBreakpoints();
                 bp = zeros(1, length(jBp));

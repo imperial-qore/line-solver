@@ -36,8 +36,11 @@
  */
 
 #include <cstddef>
+#include <limits>
+#include <cmath>
 #include <algorithm>
 #include <vector>
+#include <exception>
 #include <string>
 
 #include "line/lang/qn/network_struct.h"
@@ -46,6 +49,7 @@
 #include "line/solvers/fluid/fluid_cacheqn.h"
 #include "line/solvers/fluid/fluid_closing.h"
 #include "line/solvers/fluid/fluid_dae.h"
+#include "line/solvers/fluid/fluid_ddpp.h"
 #include "line/solvers/fluid/fluid_export_odes.h"
 #include "line/solvers/fluid/fluid_kp.h"
 #include "line/solvers/fluid/fluid_qsys.h"
@@ -58,6 +62,7 @@
 #include "line/solvers/fluid/solver_fluid.h"
 #include "line/solvers/mva/fj_driver.h"
 #include "line/solvers/mva/fj_ht.h"
+#include "line/solvers/mva/solver_mva_runner.h"
 #include "line/util/error.h"
 #include "line/solvers/method_registry.h"
 
@@ -300,15 +305,16 @@ std::string fluid_resolve_method(const qn::NetworkStruct<T>& sn, const std::stri
     const std::string m = fluid_unqualify(method);
     reason.clear();
     // `rmf` and `refined` are public aliases. Cache models select the
-    // cache/network RMF decomposition; all other models select the generic
-    // refined mean-field correction about the min-normal fixed point.
+    // cache/network RMF decomposition; all other models select `ddpp`, the
+    // refined mean field of the matrix drift. The min-normal hybrid that
+    // `refined` used to name is `mnrefined`.
     if (m == "rmf" || m == "refined") {
         if (fluid_has_cache(sn)) {
             reason = "the model has cache nodes";
             return "rmf";
         }
         reason = "the model has no cache nodes";
-        return "refined";
+        return "ddpp";
     }
     // `mfq` (and `aoi`, folded onto it above) RESOLVES TO `matrix` off the shape
     // `fluid_mfq_admits` accepts, as in `SolverFLD.resolveMethod`: the
@@ -358,6 +364,21 @@ std::string fluid_resolve_method(const qn::NetworkStruct<T>& sn, const std::stri
 }
 
 /**
+ * The feature envelope of METHOD on this model: `qn::fluid_feature_set` of the
+ * name the public aliases resolve to. `fluid_feature_set` is model-free, so it
+ * reads `rmf` as the cache decomposition; on a cache-free model `rmf` and
+ * `refined` run as `ddpp` and must carry ddpp's envelope (no Fork, closed
+ * only). Port of the alias step in JAR `SolverFluid.getMethodFeatureSet` and
+ * Python `SolverFLD.getMethodFeatureSet`.
+ */
+template <class T>
+qn::FeatureSet fluid_method_feature_set(const qn::NetworkStruct<T>& sn, const std::string& method) {
+    const std::string m = fluid_unqualify(method);
+    if (m == "rmf" || m == "refined") return qn::fluid_feature_set(fluid_has_cache(sn) ? "rmf" : "ddpp");
+    return qn::fluid_feature_set(method);
+}
+
+/**
  * `@@SolverFLD/runAnalyzer.m:169-175`: limited load dependence is honoured only by
  * the closing family, whose drift multiplies the scheduling share by alpha(n_i).
  *
@@ -368,7 +389,7 @@ std::string fluid_resolve_method(const qn::NetworkStruct<T>& sn, const std::stri
  */
 template <class T>
 void fluid_check_load_dependence(const qn::NetworkStruct<T>& sn, const std::string& m) {
-    if (m == "closing" || m == "minnormal" || m == "refined" || m == "dae") return;
+    if (m == "closing" || m == "minnormal" || m == "mnrefined" || m == "dae") return;
     for (std::size_t i = 0; i < sn.stations.size(); ++i)
         for (std::size_t k = 0; k < sn.stations[i].lldscaling.size(); ++k)
             if (std::fabs(num_traits<T>::to_double(sn.stations[i].lldscaling[k]) - 1.0) >
@@ -378,23 +399,22 @@ void fluid_check_load_dependence(const qn::NetworkStruct<T>& sn, const std::stri
                     "the '" +
                     m +
                     "' method does not evaluate. Use method 'closing' for the mean-field answer, or "
-                    "'minnormal'/'refined' for the moment-closure correction");
+                    "'minnormal'/'mnrefined' for the moment-closure correction");
 }
 
 /**
  * Can `m` run the fluid fork-join fixed point on this model?
  *
  * A fork-join model is not integrated as one drift: `fj_fork_join_transform`
- * replaces the fork by auxiliary classes and the answer is the fixed point of
- * solving that transformed model repeatedly. On a CLOSED model the transform
- * stays closed and every fluid method takes it. On an OPEN one the auxiliary
- * classes arrive at a Source, and the DAE form has no unknowns for them: the
- * inner solve fails on the class count rather than returning a drift, so the
- * method is refused by name instead.
- *
- * `refined` is NOT listed here even though it fails the same way, because it is
- * already refused on every open model, fork-join or not, by its own closed-model
- * restriction (`qn::fluid_feature_set("refined")`).
+ * replaces the fork by auxiliary OPEN classes arriving at a Source it adds,
+ * CLOSED MODEL OR NOT (ModelAdapter.mmt in the reference), and the answer is
+ * the fixed point of solving that mixed model repeatedly. A method refused on a
+ * mixed network is therefore refused here by name, on ANY fork model: `softmin`
+ * and `statedep` have no EXT branch, `mnrefined` and `tbi` are closed-only, and
+ * on an OPEN model the DAE form has no unknowns for the auxiliary classes.
+ * Mirrors `fluid_forkjoin_admits.m`. This predicate used to name only the dae
+ * rule, so mnrefined, statedep and tbi ran the closed fork-join and answered
+ * with 53-59% error against the exact CTMC where the reference refuses.
  *
  * ASKED AS A PREDICATE so that a REPORT can reach the rule too: Fork and
  * OpenClass are both declared names, so a feature set cannot state a rule that
@@ -405,9 +425,22 @@ void fluid_check_load_dependence(const qn::NetworkStruct<T>& sn, const std::stri
  * @return an empty string when the method may run the fixed point here
  */
 template <class T>
-std::string fluid_forkjoin_supports(const qn::NetworkStruct<T>& sn, const std::string& m) {
-    if (m != "dae" && m != "fld.dae") return std::string();
+std::string fluid_forkjoin_supports(const qn::NetworkStruct<T>& sn, const std::string& method) {
     if (!sn.has_fork()) return std::string();
+    const std::string m = fluid_unqualify(method);
+    if (m == "softmin" || m == "statedep")
+        return "solver_fluid_run_analyzer: the " + m + " method has no route through the fork-join "
+               "fixed point: the transform hands the inner solve a mixed network with a Source, "
+               "and its ODE has no branch for one (it refuses open models). Use method 'closing'";
+    if (m == "mnrefined")
+        return "solver_fluid_run_analyzer: the mnrefined method has no route through the fork-join "
+               "fixed point: the transform hands the inner solve a mixed network, and mnrefined is "
+               "a closed-model method. Use method 'minnormal', the same closure without the 1/N term";
+    if (m == "tbi")
+        return "solver_fluid_run_analyzer: the tbi method has no route through the fork-join fixed "
+               "point: the transform hands the inner solve a mixed network with a Source, and tbi "
+               "refuses open classes. Use method 'closing'";
+    if (m != "dae") return std::string();
     bool any_open = false;
     for (std::size_t r = 0; r < sn.classes.size(); ++r)
         if (!std::isfinite(sn.classes[r].population)) any_open = true;
@@ -504,7 +537,8 @@ template <class T>
 FluidSolution solver_fluid_run_analyzer(const qn::NetworkStruct<T>& sn, const FluidOptions& opt,
                                qn::NetworkStruct<T>* sn_out = nullptr,
                                qn::NetworkStruct<T>* refreshed_out = nullptr,
-                               solvers::CacheMetrics<T>* cache_out = nullptr);
+                               solvers::CacheMetrics<T>* cache_out = nullptr,
+                               const qn::NetworkStruct<T>* gate_sn = nullptr);
 
 namespace detail {
 
@@ -580,6 +614,14 @@ inline Matrix<double> fluid_leading_rows(const Matrix<double>& m, std::size_t M)
     return out;
 }
 
+/** `solver_fluid_run_analyzer` without the overload marking; defined below it. */
+template <class T>
+FluidSolution solver_fluid_run_analyzer_core(const qn::NetworkStruct<T>& sn, const FluidOptions& opt,
+                               qn::NetworkStruct<T>* sn_out,
+                               qn::NetworkStruct<T>* refreshed_out,
+                               solvers::CacheMetrics<T>* cache_out,
+                               const qn::NetworkStruct<T>* gate_sn);
+
 /**
  * The fork-join arm of `solver_fluid_run_analyzer`.
  *
@@ -610,7 +652,13 @@ FluidSolution fluid_fork_join_run(const qn::NetworkStruct<T>& sn, const FluidOpt
     std::string fjw;
     const mva::MvaSolution<T> merged =
         mva::fj_fixed_point(sn, tr, lam, mopt, [&inner](qn::NetworkStruct<T>& V) {
-            return fluid_as_mva_solution<T>(solver_fluid_run_analyzer(V, inner));
+            // The UNMARKED core, as the reference's inner solve is fldDispatch:
+            // fluid_mark_overloaded runs at the end of runAnalyzer only, which
+            // the fork-join branch returns before. Marking here turned a
+            // saturated auxiliary class's RespT into +inf, the branch times
+            // then dropped out of fj_ordstat_exp and its quorum exceeded n.
+            return fluid_as_mva_solution<T>(
+                solver_fluid_run_analyzer_core<T>(V, inner, nullptr, nullptr, nullptr, nullptr));
         }, &fjw);
     FluidSolution out = fluid_from_mva_solution<T>(merged, opt.method);
     out.warning = fjw;
@@ -758,13 +806,135 @@ inline std::vector<FluidTranPoint> fluid_petri_transient(const qn::NetworkStruct
     return traj;
 }
 
+/**
+ * Report an overloaded open station as non-stationary. Twin of
+ * `matlab/src/solvers/FLD/fluid_mark_overloaded.m`.
+ *
+ * A steady-state fluid solve integrates the drift to a finite horizon. At an
+ * open station whose offered load exceeds its capacity there is no fixed point
+ * to reach: the queue grows for as long as the integration runs, so the value at
+ * the end of the horizon is a property of the horizon and of the ODE solver's
+ * step control, not of the model. The four codebases used to report four
+ * different horizons as the mean.
+ *
+ * The test is the solve's own flow balance, read after the fact: a finite-server
+ * station that is saturated (total utilization within CoarseTol of 1) and at
+ * which an OPEN class departs more slowly than it arrives is not stationary.
+ * Such an entry gets QLen = RespT = +inf, the marker SolverMVA and SolverNC use
+ * for an unstable open station, and the system response time of its chain
+ * follows. Util and Tput (the saturated departure rate) do not depend on the
+ * horizon and stay as computed. Reading the balance rather than the traffic
+ * equations is deliberate: a station downstream of a saturated one is fed at the
+ * saturated station's departure rate, and may well be stable.
+ */
+template <class T>
+void fluid_mark_overloaded(const qn::NetworkStruct<T>& sn, FluidSolution& out) {
+    const std::size_t M = sn.nstations, K = sn.nclasses;
+    if (out.QN.rows() != M || out.QN.cols() != K) return;
+    if (out.UN.rows() != M || out.UN.cols() != K) return;
+    if (out.TN.rows() != M || out.TN.cols() != K) return;
+    if (sn.stations.size() < M) return;
+    const T zero = num_traits<T>::from_int(0);
+    Matrix<T> TN(M, K, zero);
+    for (std::size_t i = 0; i < M; ++i)
+        for (std::size_t k = 0; k < K; ++k) {
+            const double v = out.TN(i, k);
+            TN(i, k) = std::isfinite(v) ? num_traits<T>::from_double(v) : zero;
+        }
+    const Matrix<T> AN = mva::sn_get_arvr_from_tput(sn, TN);
+    if (AN.rows() != M || AN.cols() != K) return;
+    const std::vector<double> njobs = sn.njobs();
+    const double tol = 1e-3;  // GlobalConstants.CoarseTol
+    const double inf = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < M; ++i) {
+        if (sn.stations[i].nodetype == qn::NodeType::Source) continue;
+        if (!std::isfinite(sn.stations[i].nservers)) continue;
+        double usum = 0.0;
+        for (std::size_t k = 0; k < K; ++k)
+            if (!std::isnan(out.UN(i, k))) usum += out.UN(i, k);
+        if (usum < 1.0 - tol) continue;
+        for (std::size_t k = 0; k < K; ++k) {
+            if (k >= njobs.size() || std::isfinite(njobs[k])) continue;
+            const double a = num_traits<T>::to_double(AN(i, k));
+            if (!(a > 0.0) || !(out.TN(i, k) < a * (1.0 - tol))) continue;
+            out.QN(i, k) = inf;
+            if (out.RN.rows() == M && out.RN.cols() == K) out.RN(i, k) = inf;
+            if (out.CN.size() == K) {
+                out.CN[k] = inf;
+            } else {
+                for (std::size_t c = 0; c < sn.inchain.size() && c < out.CN.size(); ++c) {
+                    bool in = false;
+                    for (std::size_t q : sn.inchain[c])
+                        if (q == k + 1) in = true;
+                    if (in) {
+                        out.CN[c] = inf;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
 }  // namespace detail
 
 template <class T>
 FluidSolution solver_fluid_run_analyzer(const qn::NetworkStruct<T>& sn, const FluidOptions& opt,
                                qn::NetworkStruct<T>* sn_out,
                                qn::NetworkStruct<T>* refreshed_out,
-                               solvers::CacheMetrics<T>* cache_out) {
+                               solvers::CacheMetrics<T>* cache_out,
+                               const qn::NetworkStruct<T>* gate_sn) {
+    FluidSolution out =
+        detail::solver_fluid_run_analyzer_core(sn, opt, sn_out, refreshed_out, cache_out, gate_sn);
+    // Only a steady-state request is marked: a finite timespan asks for the
+    // state at that time, which is what it gets.
+    // A fork-join model is not marked either: `@@SolverFLD/runAnalyzer.m`
+    // returns from its fork-join branch before the fluid_mark_overloaded call.
+    // Nor are the single-station closed forms (ggisgi, ggingi, tvms, mtginf,
+    // mol): runAnalyzer.m returns from their branch before the call as well.
+    static const char* const kQsysForms[] = {"ggisgi", "fld.ggisgi", "ggingi", "fld.ggingi",
+                                             "tvms",   "fld.tvms",   "mtginf", "fld.mtginf",
+                                             "mol",    "fld.mol"};
+    bool qsys_form = false;
+    for (const char* q : kQsysForms)
+        if (opt.method == q) qsys_form = true;
+    if (!std::isfinite(opt.timespan_end) && !sn.has_fork() && !qsys_form)
+        detail::fluid_mark_overloaded(sn, out);
+    return out;
+}
+
+template <class T>
+FluidSolution detail::solver_fluid_run_analyzer_core(const qn::NetworkStruct<T>& sn, const FluidOptions& opt,
+                               qn::NetworkStruct<T>* sn_out,
+                               qn::NetworkStruct<T>* refreshed_out,
+                               solvers::CacheMetrics<T>* cache_out,
+                               const qn::NetworkStruct<T>* gate_sn) {
+    // `@@SolverFLD/runAnalyzer.m:17-21` converts the non-Markovian laws to
+    // phase-type BEFORE anything else, with phfit forced to 'ph'. `solver_fluid`
+    // does it for the methods that go through it, but the default resolution
+    // below routes minnormal, refined, closing and dae AROUND `solver_fluid`, and
+    // those drifts read a Det, Uniform or Gamma law as having no phases at all:
+    // gallery_detm1, gallery_um1 and gg1_exp_det returned an all-zero table
+    // where the reference answers. The converted struct is solved with the
+    // conversion switched off, so it is done exactly once.
+    //
+    // THE FEATURE GATE STILL READS THE STRUCT AS DECLARED (`gate_sn`), as the
+    // reference's runAnalyzerChecks reads the MODEL: the featset names Det and
+    // Uniform, not the PH they are fitted by, so gating the converted struct
+    // would refuse every model this conversion exists to admit.
+    if constexpr (num_traits<T>::has_transcendental) {
+        if (api::nonmkv_enabled(opt.nonmkv) && api::sn_has_nonmarkov(sn, false)) {
+            qn::NetworkStruct<T> converted = sn;
+            api::NonmarkovOptions no;
+            no.order = opt.nonmkv_order;
+            no.phfit = api::PhFit::Ph;
+            api::sn_nonmarkov_toph(converted, no);
+            FluidOptions oc = opt;
+            oc.nonmkv = "none";
+            return solver_fluid_run_analyzer(converted, oc, sn_out, refreshed_out, cache_out,
+                                             &sn);
+        }
+    }
     std::string why;
     if (sn_out) *sn_out = sn;
     // a non-Markovian reneging patience is refused by name for every method
@@ -788,7 +958,7 @@ FluidSolution solver_fluid_run_analyzer(const qn::NetworkStruct<T>& sn, const Fl
     // runAnalyzerChecks' universal feature gate, on the RESOLVED method. Only
     // the runner is gated: `solver_fluid` stays the ungated port of
     // solver_fluid_analyzer.m for a caller that wants one named method.
-    qn::feature_gate("SolverFluid", qn::fluid_feature_set(m), sn);
+    qn::feature_gate("SolverFluid", qn::fluid_feature_set(m), gate_sn ? *gate_sn : sn);
     detail::fluid_check_load_dependence(sn, m);
     detail::fluid_check_dae(sn, m);
     detail::fluid_check_finite_capacity(sn, m);
@@ -796,6 +966,9 @@ FluidSolution solver_fluid_run_analyzer(const qn::NetworkStruct<T>& sn, const Fl
     // solve. Taken after the gate so an unsupported feature is still named by
     // its own message rather than by a failure inside the transformed model.
     if (sn.has_fork()) {
+        // LINE:unsupported:Structure, as the reference raises it (runAnalyzer)
+        const std::string fj = detail::fluid_forkjoin_supports(sn, m);
+        if (!fj.empty()) throw UnsupportedError(ErrorKind{"Structure"}, fj);
         FluidOptions fo = opt;
         fo.method = m;
         return detail::fluid_fork_join_run(sn, fo);
@@ -832,7 +1005,7 @@ FluidSolution solver_fluid_run_analyzer(const qn::NetworkStruct<T>& sn, const Fl
     } else if (m == "closing" || m == "statedep" || m == "softmin" || m == "tbi") {
         out = detail::fluid_fcfs_nonexp_refit(sn, o, solver_fluid_closing(sn, o), closing_solve,
                                               sn_out);
-    } else if (m == "minnormal" || m == "refined") {
+    } else if (m == "minnormal" || m == "mnrefined") {
         // A non-hyperbolic fixed point cannot be seen before the mean is solved,
         // so it cannot be declined in advance.
         //
@@ -880,6 +1053,7 @@ FluidSolution solver_fluid_run_analyzer(const qn::NetworkStruct<T>& sn, const Fl
                 o.method = detail::fluid_has_dps(sn) ? "closing" : "matrix";
                 qn::feature_gate("SolverFluid", qn::fluid_feature_set(o.method), sn);
                 detail::fluid_check_load_dependence(sn, o.method);
+                detail::fluid_check_finite_capacity(sn, o.method);
                 // `solver_fluid` is the analyzer, refit included, so the matrix arm
                 // is complete; the closing arm is routed around it and runs the loop
                 // here.
@@ -895,15 +1069,46 @@ FluidSolution solver_fluid_run_analyzer(const qn::NetworkStruct<T>& sn, const Fl
         // The same closure `minnormal` computes, stated and solved as ONE
         // differential-algebraic system: population conservation is an equation
         // rather than a consequence of the drift, and a region cap is an
-        // algebraic inequality beside it. No non-hyperbolic fallback, unlike the
-        // branch above: the constraint rows supply exactly the rank the drift
-        // Jacobian is missing along the conserved directions, so the Lyapunov
-        // step that fails there is not what this route solves through. Refusing
-        // rather than falling back is also the only honest answer once a REGION
-        // is present -- the first-order methods would return the unconstrained
-        // population, which is a different model, not a coarser answer to this
-        // one.
-        out = detail::fluid_fcfs_nonexp_refit(sn, o, solver_fluid_dae(sn, o), dae_solve, sn_out);
+        // algebraic inequality beside it. The constraint rows supply exactly the
+        // rank the drift Jacobian is missing along the conserved directions, so
+        // the Lyapunov step that fails in the branch above is rarely what this
+        // route meets.
+        //
+        // WHEN IT DOES, THE FIRST-ORDER RUNG IS TAKEN ONLY IF THE GATE ADMITS
+        // IT (2026-11-10, as the reference's runAnalyzer does for every method).
+        // Once a capacity or a REGION is present the first-order methods would
+        // return the unconstrained population, which is a different model, not
+        // a coarser answer to this one: the gates below refuse them there, and
+        // the Lyapunov refusal is then rethrown as it stood. An unstable open
+        // station with no cap is the other case, and the mean is still
+        // available for it.
+        try {
+            out = detail::fluid_fcfs_nonexp_refit(sn, o, solver_fluid_dae(sn, o), dae_solve,
+                                                  sn_out);
+        } catch (const FluidNonHyperbolicError&) {
+            const std::exception_ptr declined = std::current_exception();
+            const std::string fb = detail::fluid_has_dps(sn) ? "closing" : "matrix";
+            try {
+                qn::feature_gate("SolverFluid", qn::fluid_feature_set(fb), sn);
+                detail::fluid_check_load_dependence(sn, fb);
+                detail::fluid_check_finite_capacity(sn, fb);
+            } catch (const std::exception&) {
+                std::rethrow_exception(declined);
+            }
+            o.method = fb;
+            if (o.method != "closing") return solver_fluid(sn, o, sn_out);
+            out = detail::fluid_fcfs_nonexp_refit(sn, o, solver_fluid_closing(sn, o),
+                                                  closing_solve, sn_out);
+            detail::fluid_analyzer_correct(sn, out.QN, out.UN, out.RN, out.TN);
+            detail::fluid_snap_all(out.QN, out.UN, out.RN, out.TN);
+            return out;
+        }
+    } else if (m == "ddpp") {
+        // The refined mean-field expansion about a smooth hyperbolic fixed
+        // point (solver_fluid_ddpp.m). It is not refit (the FCFS stations it
+        // admits are exponential) and has no fallback: a kink or an unstable
+        // point is its refusal, as in the reference's runAnalyzer.
+        out = solver_fluid_ddpp(sn, o);
     } else if (m == "kp") {
         out = solver_fluid_kp(sn, o);
     } else if (detail::fluid_qsys_handles(m)) {
@@ -919,6 +1124,22 @@ FluidSolution solver_fluid_run_analyzer(const qn::NetworkStruct<T>& sn, const Fl
     }
     detail::fluid_analyzer_correct(sn, out.QN, out.UN, out.RN, out.TN);
     detail::fluid_snap_all(out.QN, out.UN, out.RN, out.TN);
+    // A SOURCE REPORTS NO QUEUE, UTILIZATION OR RESPONSE TIME. The DAE state
+    // carries an EXT pool coordinate -- a lost arrival is returned to it -- and
+    // `fluid_dae_metrics` reads every class block, as `solver_fluid_dae.m` does,
+    // so the pool mass arrives here as the Source's QN. The reference never
+    // shows it: the Source's QLen/Util/RespT handles are disabled and getAvg
+    // reports 0. On gallery_mm1k (cap 3) the pool holds 0.2 and this table
+    // showed Source QLen 0.2, Util 0.2, RespT 0.25 against the reference's 0.
+    // The throughput row is the arrival rate and stays.
+    for (std::size_t i = 0; i < out.QN.rows() && i < sn.stations.size(); ++i) {
+        if (sn.stations[i].nodetype != qn::NodeType::Source) continue;
+        for (std::size_t k = 0; k < out.QN.cols(); ++k) {
+            out.QN(i, k) = 0.0;
+            out.UN(i, k) = 0.0;
+            out.RN(i, k) = 0.0;
+        }
+    }
     return out;
 }
 

@@ -24,9 +24,36 @@ function pinfo = pollingInfo(sn, ind)
 %                       one of them), so the visit ends when ctr reaches 0;
 %          KLIMITED     services still permitted in this visit, the one in
 %                       progress included;
+%          GLIMITED     as GATED, but at most K of the jobs present at the
+%                       polling instant are admitted (G-limited);
 %          DECREMENTING the target class-pos population: the visit ends once
 %                       the population has dropped to ctr, i.e. one below the
 %                       level found at the polling instant (semi-exhaustive).
+%
+% Three further columns extend the block, again only when the feature that
+% needs them is set (Queue.setPollingTable/setPollingOrder/setPollingTimer):
+%
+%   src  load-dependent order only: the buffer whose switchover law the server
+%        is walking (the switchover is charged on the buffer LEFT, while pos
+%        holds the buffer the server is heading to). Materialized only when
+%        the timed legs do not all share one law.
+%   tht  visit timer: 0 when no timer runs (or, while serving, once a
+%        non-preemptive timer has expired and the visit ends at the next
+%        completion), otherwise the phase of the holding timer (LOCAL) or of
+%        the residual rotation time that bounds the visit (GLOBAL).
+%   trt  GLOBAL timer only, one column per polled class: the phase of the
+%        token rotation timer TRT_r, 0 once it has expired (token late).
+%
+% With a polling table (Haverkort section 9.1.2) the server walks the table
+% positions 1..M cyclically, pinfo.ring(p) being the class served at
+% position p, and pos holds the table POSITION. In the cyclic order ring is
+% 1..R, so position and class coincide and the state is the classical one.
+% pos is materialized in table mode also when the table repeats a class, since
+% the class in service then no longer determines the position.
+%
+% The full controller vector handled by State.pollingGetFull/pollingSetFull
+% and State.pollingBlocks is [pos, swk, ctr, src, tht, trt_1..trt_R], of width
+% 5+R; State.pollingProject keeps the materialized columns.
 %
 % The three tangible controller configurations are therefore
 %   SERVING(p)   swk=0, one class-p job in the service facility;
@@ -71,6 +98,7 @@ pinfo.Ksw = zeros(1,R);
 pinfo.swD0 = cell(1,R);
 pinfo.swD1 = cell(1,R);
 pinfo.swpie = cell(1,R);
+pinfo.nonPH = false(1,R);
 
 % Buffers the server actually visits. A class disabled at this station can
 % never hold a job, and State.afterEvent short-circuits every event carrying
@@ -86,16 +114,15 @@ if ~any(pinfo.polled)
     line_error(mfilename, sprintf('Polling station %d has no class with an enabled service.', ist));
 end
 
-% see _kb/04-networkstruct.md (refreshGlobalSync/refreshSync) for rationale
-swof = zeros(1,R);
-polledlist = find(pinfo.polled);
-for jj=1:length(polledlist)
-    q = polledlist(jj);
-    prevq = polledlist(mod(jj-2, length(polledlist)) + 1);
-    swof(q) = prevq;
-end
-
 np = sn.nodeparam{ind};
+pinfo.order = PollingOrder.CYCLIC;
+pinfo.thrClass = 0;
+pinfo.thrL = Inf;
+pinfo.tmode = PollingTimer.NONE;
+pinfo.tpreempt = false;
+tabl = [];
+tabsw = {};
+tabswid = [];
 for r=1:R
     if isempty(np) || length(np) < r || isempty(np{r})
         continue
@@ -107,41 +134,197 @@ for r=1:R
             pinfo.pk = round(np{r}.pollingPar(1));
         end
     end
+    if isfield(np{r},'pollingTable') && ~isempty(np{r}.pollingTable)
+        tabl = np{r}.pollingTable;
+        tabsw = np{r}.pollingTableSw;
+        tabswid = np{r}.pollingTableSwProcId;
+    end
+    if isfield(np{r},'pollingOrder') && ~isempty(np{r}.pollingOrder)
+        pinfo.order = PollingOrder.toId(np{r}.pollingOrder);
+        if pinfo.order == PollingOrder.THRESHOLD
+            pinfo.thrClass = np{r}.pollingOrderPar(1);
+            pinfo.thrL = np{r}.pollingOrderPar(2);
+        end
+    end
+    if isfield(np{r},'pollingTimerScope') && ~isempty(np{r}.pollingTimerScope)
+        pinfo.tmode = PollingTimer.toId(np{r}.pollingTimerScope);
+        pinfo.tpreempt = logical(np{r}.pollingTimerPreempt);
+    end
+end
+pinfo.table = ~isempty(tabl);
+pinfo.ld = pinfo.order ~= PollingOrder.CYCLIC;
+polledlist = find(pinfo.polled);
+if pinfo.table && pinfo.ld
+    line_error('LINE:input:Model', mfilename, 'A polling table cannot be combined with a load-dependent polling order.');
+end
+if pinfo.table
+    if any(~pinfo.polled(tabl))
+        line_error('LINE:input:Model', mfilename, sprintf('The polling table of station %d lists a class that is not served there.', ist));
+    end
+    if any(~ismember(polledlist, tabl))
+        line_error('LINE:input:Model', mfilename, sprintf('The polling table of station %d must list every class served there at least once.', ist));
+    end
+    pinfo.ring = tabl(:)';
+else
+    pinfo.ring = 1:R;
+end
+pinfo.M = numel(pinfo.ring);
+pinfo.repeats = pinfo.table && numel(unique(pinfo.ring)) < pinfo.M;
+if pinfo.order == PollingOrder.THRESHOLD && (pinfo.thrClass < 1 || pinfo.thrClass > R || ~pinfo.polled(pinfo.thrClass))
+    line_error('LINE:input:Model', mfilename, sprintf('The THRESHOLD polling order of station %d names a class that is not served there.', ist));
 end
 
-% Switchover of the leg entering each polled buffer q, read off the buffer the
-% server leaves to get there.
-for q = polledlist
-    src = swof(q);
-    if isempty(np) || length(np) < src || isempty(np{src}) ...
-            || ~isfield(np{src},'switchoverTime') || isempty(np{src}.switchoverTime)
-        continue
+% Switchover legs. In the cyclic order and with a table the legs are indexed by
+% the DESTINATION position (the leg into p is the leg out of its predecessor),
+% which is what lets the SWITCHING(p) state name its law by pos alone. Under a
+% load-dependent order the destination is chosen at run time, so the legs are
+% indexed by the SOURCE buffer instead and the law in use is src.
+L = pinfo.M;
+if pinfo.ld
+    L = R;
+end
+pinfo.hasSw = false(1,L);
+pinfo.Ksw = zeros(1,L);
+pinfo.swD0 = cell(1,L);
+pinfo.swD1 = cell(1,L);
+pinfo.swpie = cell(1,L);
+pinfo.nonPH = false(1,L);
+for l=1:L
+    if pinfo.ld
+        if ~pinfo.polled(l)
+            continue
+        end
+        [proc, procid] = classLeg(np, l);
+    elseif pinfo.table
+        pr = mod(l-2, pinfo.M) + 1; % the position the server leaves
+        if numel(tabswid) >= pr && ~isnan(tabswid(pr))
+            proc = tabsw{pr};
+            procid = tabswid(pr);
+        else
+            [proc, procid] = classLeg(np, pinfo.ring(pr));
+        end
+    else
+        % see _kb/04-networkstruct.md (refreshGlobalSync/refreshSync) for rationale
+        if ~pinfo.polled(l)
+            continue
+        end
+        jj = find(polledlist == l);
+        prevq = polledlist(mod(jj-2, length(polledlist)) + 1);
+        [proc, procid] = classLeg(np, prevq);
     end
-    procid = np{src}.switchoverProcId;
-    proc = np{src}.switchoverTime;
-    if iscell(proc) && ~isempty(proc) && iscell(proc{1})
-        % from-to matrix form: polling only uses the per-buffer vector
-        proc = proc{1};
-        procid = procid(1);
-    end
-    if procid(1) == ProcessType.IMMEDIATE
+    % Queue.setSwitchover refuses the pairwise (from,to) form at a polling
+    % queue, so the per-buffer vector is the only layout reaching here.
+    if isempty(procid) || procid(1) == ProcessType.IMMEDIATE
         continue % zero-time switchover: folded, never a state
     end
-    pinfo.hasSw(q) = true;
-    pinfo.Ksw(q) = length(proc{1});
-    pinfo.swD0{q} = proc{1};
-    pinfo.swD1{q} = proc{2};
-    pinfo.swpie{q} = map_pie(proc);
+    if ~ProcessType.isMarkovian(procid(1))
+        % proc of a non-Markovian law is the Erlang fit convertToMAP leaves,
+        % not the law: walking it would silently solve another model. The leg
+        % still occupies the SWITCHING mode, so it is sized as one placeholder
+        % phase, which keeps the model buildable for the solvers that read the
+        % law itself (MVA's station-time formulas, LDES, JMT). A state-space
+        % walker refuses it through State.pollingRequirePH before reading
+        % swD0/swD1.
+        pinfo.hasSw(l) = true;
+        pinfo.Ksw(l) = 1;
+        pinfo.swpie{l} = 1;
+        pinfo.nonPH(l) = true;
+        continue
+    end
+    pinfo.hasSw(l) = true;
+    pinfo.Ksw(l) = length(proc{1});
+    pinfo.swD0{l} = proc{1};
+    pinfo.swD1{l} = proc{2};
+    pinfo.swpie{l} = map_pie(proc);
 end
+
+% Visit timers, one law per polled class.
+pinfo.tK = zeros(1,R);
+pinfo.tD0 = cell(1,R);
+pinfo.tD1 = cell(1,R);
+pinfo.tpie = cell(1,R);
+pinfo.tNonPH = false(1,R);
+if pinfo.tmode ~= PollingTimer.NONE
+    for r = polledlist
+        if isempty(np) || length(np) < r || isempty(np{r}) || ~isfield(np{r},'pollingTimer') || isempty(np{r}.pollingTimer)
+            line_error('LINE:input:Model', mfilename, sprintf('Polling station %d declares a visit timer without a law for class %d.', ist, r));
+        end
+        if ~ProcessType.isMarkovian(np{r}.pollingTimerProcId(1))
+            pinfo.tK(r) = 1;
+            pinfo.tpie{r} = 1;
+            pinfo.tNonPH(r) = true;
+            continue
+        end
+        tproc = np{r}.pollingTimer;
+        pinfo.tK(r) = length(tproc{1});
+        pinfo.tD0{r} = tproc{1};
+        pinfo.tD1{r} = tproc{2};
+        pinfo.tpie{r} = map_pie(tproc);
+    end
+    if pinfo.tmode == PollingTimer.GLOBAL
+        if pinfo.ld
+            line_error('LINE:input:Model', mfilename, 'A GLOBAL (timed-token) polling timer needs a fixed visit order; it cannot be combined with a load-dependent polling order.');
+        end
+        if ~any(pinfo.hasSw)
+            line_error('LINE:input:Model', mfilename, ['A GLOBAL (timed-token) polling timer needs at least one timed switchover: ' ...
+                'with zero walk times the token would rotate in zero time.']);
+        end
+    end
+end
+
+% Class whose SWITCH event drives the controller clocks: the switchover legs
+% into that class, its visit timer and its rotation timer.
+pinfo.swclass = false(1,R);
+for r = polledlist
+    if pinfo.ld
+        pinfo.swclass(r) = any(pinfo.hasSw);
+    else
+        pinfo.swclass(r) = any(pinfo.hasSw(pinfo.ring == r));
+    end
+    if pinfo.tmode ~= PollingTimer.NONE
+        pinfo.swclass(r) = true;
+    end
+end
+
+% Position held while serving a class when pos is not materialized, and the
+% canonical position of an unobservable park.
+pinfo.posOf = zeros(1,R);
+for r = polledlist
+    pinfo.posOf(r) = find(pinfo.ring == r, 1, 'first');
+end
+pinfo.canonPos = pinfo.posOf(polledlist(1));
+
+% Law of a load-dependent switchover when src is not materialized.
+pinfo.srcDefault = 0;
+timedsrc = find(pinfo.hasSw);
+distinctLaws = 0;
+if pinfo.ld && ~isempty(timedsrc)
+    pinfo.srcDefault = timedsrc(1);
+    distinctLaws = 1;
+    for l = timedsrc(2:end)
+        if pinfo.nonPH(l) || pinfo.nonPH(timedsrc(1)) || ~isequal(pinfo.swD0{l}, pinfo.swD0{timedsrc(1)}) ...
+                || ~isequal(pinfo.swD1{l}, pinfo.swD1{timedsrc(1)})
+            distinctLaws = 2;
+            break
+        end
+    end
+end
+pinfo.ext = pinfo.table || pinfo.ld || pinfo.tmode ~= PollingTimer.NONE;
 
 % Column widths. pos and swk exist only to encode SWITCHING(p); with no
 % non-immediate switchover the server is either serving (pos = class in
 % service) or parked (pos unobservable), so neither column carries
-% information. ctr exists for every discipline that bounds a visit.
-pinfo.wpos = double(any(pinfo.hasSw));
+% information. ctr exists for every discipline that bounds a visit. A table
+% that repeats a class needs pos even then; a load-dependent order needs it
+% to remember where a timed server waits.
+pinfo.wpos = double(any(pinfo.hasSw) || pinfo.repeats);
 pinfo.wswk = double(any(pinfo.hasSw));
 pinfo.wctr = double(pinfo.ptype ~= PollingType.EXHAUSTIVE);
-pinfo.width = pinfo.wpos + pinfo.wswk + pinfo.wctr;
+pinfo.wsrc = double(distinctLaws > 1);
+pinfo.wtht = double(pinfo.tmode ~= PollingTimer.NONE);
+pinfo.wtrt = double(pinfo.tmode == PollingTimer.GLOBAL & pinfo.polled);
+pinfo.width = pinfo.wpos + pinfo.wswk + pinfo.wctr + pinfo.wsrc + pinfo.wtht + sum(pinfo.wtrt);
+pinfo.keep = logical([pinfo.wpos, pinfo.wswk, pinfo.wctr, pinfo.wsrc, pinfo.wtht, pinfo.wtrt]);
 
 % Offset of the polling block inside space_var. The block is the 2*R+1 column
 % of nvars, hence it trails the per-class Markov-modulation slots (1..R) and
@@ -152,8 +335,29 @@ pinfo.off = sum(sn.nvars(ind,1:2*R));
 pinfo.ipos = 0;
 pinfo.iswk = 0;
 pinfo.ictr = 0;
+pinfo.isrc = 0;
+pinfo.itht = 0;
+pinfo.itrt = zeros(1,R);
 c = pinfo.off;
 if pinfo.wpos, c = c + 1; pinfo.ipos = c; end
 if pinfo.wswk, c = c + 1; pinfo.iswk = c; end
 if pinfo.wctr, c = c + 1; pinfo.ictr = c; end
+if pinfo.wsrc, c = c + 1; pinfo.isrc = c; end
+if pinfo.wtht, c = c + 1; pinfo.itht = c; end
+for r=1:R
+    if pinfo.wtrt(r), c = c + 1; pinfo.itrt(r) = c; end
+end
+end
+
+function [proc, procid] = classLeg(np, c)
+% Switchover declared with setSwitchover for the buffer of class c, i.e. the
+% leg the server pays when it LEAVES that buffer. Empty when none is declared.
+proc = [];
+procid = [];
+if isempty(np) || length(np) < c || isempty(np{c}) ...
+        || ~isfield(np{c},'switchoverTime') || isempty(np{c}.switchoverTime)
+    return
+end
+proc = np{c}.switchoverTime;
+procid = np{c}.switchoverProcId;
 end

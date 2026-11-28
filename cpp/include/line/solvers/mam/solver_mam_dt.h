@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -79,25 +80,86 @@ void assert_scope(const qn::NetworkStruct<T>& sn) {
     }
 }
 
-/** Discrete-time law of a station, expressed in slots. */
+/**
+ * A DMAP stepping once per time unit, re-expressed on a lattice of m slots per
+ * unit. Each phase i becomes a chain of m sub-phases: the first m-1 advance
+ * deterministically and the last carries the original one-step transition (D0
+ * or D1) into the first sub-phase of the target phase, so an interval of k time
+ * units becomes exactly k*m slots and no event is gained or lost. m = 1 returns
+ * the DMAP unchanged.
+ */
+template <class T>
+Dmap<T> dmap_stretch(const Dmap<T>& D, std::size_t m) {
+    if (m <= 1) return D;
+    const T zero = num_traits<T>::from_int(0);
+    const T one = num_traits<T>::from_int(1);
+    const std::size_t n = D.D0.rows();
+    Dmap<T> out;
+    out.D0 = Matrix<T>(n * m, n * m, zero);
+    out.D1 = Matrix<T>(n * m, n * m, zero);
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::size_t base = i * m;
+        for (std::size_t s = 0; s + 1 < m; ++s) out.D0(base + s, base + s + 1) = one;
+        for (std::size_t j = 0; j < n; ++j) {
+            out.D0(base + m - 1, j * m) = D.D0(i, j);
+            out.D1(base + m - 1, j * m) = D.D1(i, j);
+        }
+    }
+    return out;
+}
+
+/**
+ * Coarsest lattice g*d holding every law: g is the gcd of the per-law slot
+ * counts, 1/d for the laws stepping in whole time units and v/d for Det(v).
+ */
+template <class T>
+double coarsest_slot(const qn::NetworkStruct<T>& sn, double slot_length) {
+    using lang::ProcessType;
+    long g = 0;
+    for (std::size_t ist = 0; ist < sn.nstations; ++ist)
+        for (std::size_t r = 0; r < sn.nclasses; ++r) {
+            const ProcessType pt = sn.procid(ist + 1, r + 1);
+            const double rate = num_traits<T>::to_double(sn.rates(ist, r));
+            if (pt == ProcessType::DISABLED || pt == ProcessType::NONE || sn.disabled[ist][r] ||
+                !std::isfinite(rate) || rate <= 0)
+                continue;
+            const long k = pt == ProcessType::DET ? std::lround(1.0 / (rate * slot_length))
+                                                  : std::lround(1.0 / slot_length);
+            g = std::gcd(g, k);
+        }
+    return g > 1 ? slot_length * static_cast<double>(g) : slot_length;
+}
+
+/**
+ * Discrete-time law of a station, expressed in slots.
+ *
+ * The slot length is the lattice unit, never a rescaling of the law: a
+ * Geometric(p) is the same law here as in every other solver. sn_is_discrete_time
+ * has already checked that each law lies on {d,2d,...}, so Geometric,
+ * DiscreteUniform and DMAP, which step in whole time units, are built on the
+ * unit lattice and stretched by the integral number of slots per unit, and a
+ * Det is built directly from its integral slot count.
+ */
 template <class T>
 Dmap<T> station_law(const qn::NetworkStruct<T>& sn, std::size_t ist, std::size_t r,
                     double slot_length) {
     using lang::ProcessType;
     const ProcessType pt = sn.procid(ist + 1, r + 1);
+    const double mean_time = 1.0 / num_traits<T>::to_double(sn.rates(ist, r));
+    const std::size_t unit_slots = static_cast<std::size_t>(std::lround(1.0 / slot_length));
     if (pt == ProcessType::DMAP) {
-        if (slot_length != 1.0)
-            throw InputError(
-                "SolverMAM: a DMAP is defined on its own slot, so it cannot be combined with a "
-                "slotlength other than one.");
+        // the (D0,D1) pair survives verbatim in the struct: it already has MAP shape
         Dmap<T> d;
         d.D0 = sn.service[ist][r].D0;
         d.D1 = sn.service[ist][r].D1;
-        return d;
+        return dmap_stretch(d, unit_slots);
     }
-    const T mean_slots =
-        num_traits<T>::from_double(1.0 / (num_traits<T>::to_double(sn.rates(ist, r)) * slot_length));
-    return dph_to_dmap(dph_from_dist<T>(pt, mean_slots, sn.scv(ist, r)));
+    if (pt == ProcessType::DET)
+        return dph_to_dmap(
+            dph_from_dist<T>(pt, num_traits<T>::from_double(mean_time / slot_length), sn.scv(ist, r)));
+    return dmap_stretch(
+        dph_to_dmap(dph_from_dist<T>(pt, num_traits<T>::from_double(mean_time), sn.scv(ist, r))),
+        unit_slots);
 }
 
 /** Exact single-station analysis through the Q-MAM discrete-time queues. */
@@ -224,6 +286,10 @@ MamSolution<T> solver_mam_dt(const qn::NetworkStruct<T>& sn, const MamOptions& o
     dt_detail::assert_scope(sn);
 
     const std::size_t M = sn.nstations, K = sn.nclasses;
+    // Solve on the coarsest lattice every law lies on. No event can fall between
+    // its points, so the sample path is the same, and stretching every law by a
+    // common factor would only make the joint chain periodic (and reducible).
+    slot_length = dt_detail::coarsest_slot(sn, slot_length);
     std::vector<Dmap<T>> law(M);
     for (std::size_t ist = 0; ist < M; ++ist) law[ist] = dt_detail::station_law(sn, ist, 0, slot_length);
 

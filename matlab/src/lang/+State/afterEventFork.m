@@ -16,6 +16,22 @@ outprob = 1;
 
 switch event
     case EventType.ARV
+        % An OPEN chain's fork-join section is truncated at its tag pool
+        % (ModelAdapter.fjtag, the SolverCTMC cutoff): a parent arriving while
+        % that many already wait for a tag is not held.
+        if isinf(sn.njobs(class)) && isstruct(sn.nodeparam{ind}) && isfield(sn.nodeparam{ind},'fj') ...
+                && any(sn.nodeparam{ind}.fj.classes == class) && numel(sn.nodeparam{ind}.fj.auxmatrix) >= class ...
+                && ~isempty(sn.nodeparam{ind}.fj.auxmatrix{class})
+            T = size(sn.nodeparam{ind}.fj.auxmatrix{class}, 2);
+            keep = space_srv(:,class) < T;
+            if ~any(keep)
+                return
+            end
+            space_srv = space_srv(keep,:);
+            if size(space_var,1) == numel(keep)
+                space_var = space_var(keep,:);
+            end
+        end
         space_srv(:,class) = space_srv(:,class) + 1;
         outspace = [space_srv, space_var];
         outrate = -1*ones(size(outspace,1),1); % passive action, rate is unspecified

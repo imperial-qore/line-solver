@@ -217,6 +217,12 @@ classdef Station < StatefulNode
                     'A zero capacity is how refreshCapacity encodes a class the station does not serve, ' ...
                     'so it cannot also mean a buffer of size zero.'], capacity));
             end
+            % Pad with Inf, never MATLAB's zero gap-fill: refreshCapacity reads a
+            % zero classCap as "class not served", so assigning class 2 first
+            % would silently remove class 1 from the station.
+            if numel(self.classCap) < r - 1
+                self.classCap((numel(self.classCap)+1):(r-1)) = Inf;
+            end
             self.classCap(r) = capacity;
             self.invalidateStruct();
         end
@@ -341,7 +347,7 @@ classdef Station < StatefulNode
                             map{r} = self.input.sourceClasses{r}{end}.getProcess;
                             mu{r} = self.input.sourceClasses{r}{end}.getMu;
                             phi{r} = self.input.sourceClasses{r}{end}.getPhi;
-                        case {'Det','Uniform','Pareto','Gamma','Lognormal','Weibull'}
+                        case {'Det','Uniform','Pareto','Gamma','Lognormal','Weibull','LogLogistic','MassAtOrigin','Defective'}
                             map{r}  = self.input.sourceClasses{r}{end}.getProcess();
                             mu{r}  = [1/self.input.sourceClasses{r}{end}.getMean];
                             phi{r}  = [1];
@@ -369,11 +375,17 @@ classdef Station < StatefulNode
                             map{r} = self.input.sourceClasses{r}{end}.getProcess();
                             mu{r} = self.input.sourceClasses{r}{end}.getMu;
                             phi{r} = self.input.sourceClasses{r}{end}.getPhi;
-                        case 'MAP'
+                        case {'MAP', 'MMPP'} % MMPP(Q, lambda) is a MAP subclass
                             map{r} = self.input.sourceClasses{r}{end}.getProcess();
                             mu{r} = self.input.sourceClasses{r}{end}.getMu;
                             phi{r} = self.input.sourceClasses{r}{end}.getPhi;
                         case 'NHPP'
+                            map{r} = self.input.sourceClasses{r}{end}.getProcess();
+                            mu{r} = self.input.sourceClasses{r}{end}.getTimeAverageRate();
+                            phi{r} = 1;
+                        case 'NNPP'
+                            % Majorizer plus rate parameters (see NNPP); one
+                            % phase carrying the time-average rate mu(S)/S.
                             map{r} = self.input.sourceClasses{r}{end}.getProcess();
                             mu{r} = self.input.sourceClasses{r}{end}.getTimeAverageRate();
                             phi{r} = 1;
@@ -400,8 +412,11 @@ classdef Station < StatefulNode
                             mapAggr = self.input.sourceClasses{r}{end}.toMAP;
                             mu{r} = mapAggr.getMu;
                             phi{r} = mapAggr.getPhi;
-                        case 'MarkedMAP'
+                        case {'MarkedMAP', 'MarkedMMPP', 'MPH'}
                             % see _kb/04-networkstruct.md (node/process construction notes) for rationale
+                            % (an MPH is stored lowered to its M3A MarkedMAP cell; without
+                            % its own name here the switch fell through and a marked MPH
+                            % source reached sn.proc empty)
                             map{r} = self.input.sourceClasses{r}{end}.getProcess();
                             mu{r} = self.input.sourceClasses{r}{end}.getMu;
                             phi{r} = self.input.sourceClasses{r}{end}.getPhi;
@@ -452,7 +467,7 @@ classdef Station < StatefulNode
                     phi{r}  = [1];
                 elseif ~serviceProcess_r{end}.isDisabled()
                     switch class(serviceProcess_r{end})
-                        case {'Det','Uniform','Pareto','Gamma','Weibull','Lognormal'}
+                        case {'Det','Uniform','Pareto','Gamma','Weibull','Lognormal','LogLogistic','MassAtOrigin','Defective'}
                             map{r}  = serviceProcess_r{end}.getProcess();
                             mu{r}  = [serviceProcess_r{end}.getRate];
                             phi{r}  = [1];
@@ -473,7 +488,7 @@ classdef Station < StatefulNode
                             map{r} = aph.getProcess();
                             mu{r} = aph.getMu;
                             phi{r} = aph.getPhi;
-                        case {'Exp','Coxian','Erlang','HyperExp','Markovian','APH','MAP','PH','ME','CME','RAP'}
+                        case {'Exp','Coxian','Erlang','HyperExp','Markovian','APH','MAP','MMPP','PH','ME','CME','RAP'}
                             map{r} = serviceProcess_r{end}.getProcess();
                             mu{r} = serviceProcess_r{end}.getMu;
                             phi{r} = serviceProcess_r{end}.getPhi;
@@ -484,6 +499,13 @@ classdef Station < StatefulNode
                             map{r} = serviceProcess_r{end}.getProcess();
                             mu{r} = serviceProcess_r{end}.getTimeAverageRate();
                             phi{r} = 1;
+                        case 'NNPP'
+                            % An NNPP is an ARRIVAL process: its thinning walks a
+                            % wall-clock intensity from time 0, which has no
+                            % meaning as a per-job service time.
+                            line_error('LINE:unsupported:NNPP', mfilename, sprintf(['NNPP is an arrival ' ...
+                                'process and cannot be used as the service process of class %d at ' ...
+                                'station ''%s''; use it with Source.setArrival.'], r, self.name));
                         case {'MAPt','PHt','MMAPt','MPHt','BMMAPt'}
                             % Mirrors the Source arm: the nominal preserves the
                             % phase count that the schedule modulates, and a
@@ -497,6 +519,16 @@ classdef Station < StatefulNode
                             mu{r} = -diag(D0bar);
                             phi{r} = sum(D1bar, 2) ./ mu{r};
                         case 'MMPP2'
+                            map{r} = serviceProcess_r{end}.getProcess();
+                            mu{r} = serviceProcess_r{end}.getMu;
+                            phi{r} = serviceProcess_r{end}.getPhi;
+                        case {'MarkedMAP', 'MarkedMMPP', 'MPH'}
+                            % A marked service is sampled for its duration and
+                            % the mark is discarded: the M3A cell keeps the
+                            % aggregate D1 in slot 2, which is all a service
+                            % reader takes. Without this case the switch fell
+                            % through, sn.proc stayed empty and SolverCTMC,
+                            % which declares MMAP and MPH, answered zero.
                             map{r} = serviceProcess_r{end}.getProcess();
                             mu{r} = serviceProcess_r{end}.getMu;
                             phi{r} = serviceProcess_r{end}.getPhi;

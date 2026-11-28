@@ -8,6 +8,18 @@ if nargin<2
     options = self.getOptions;
 end
 
+if isa(self.model, 'Composition')
+    % LAL composition: joint states as a cellstr (one column per agent), and
+    % the per-agent columns as the local spaces.
+    lal = lal_ctmc_ensure(self);
+    if strcmp(lal.method, 'mdd')
+        line_error('LINE:unsupported:Metric', mfilename, 'MDD aggregation does not return the joint state space.');
+    end
+    stateSpace = lal.space;
+    localStateSpace = arrayfun(@(i) stateSpace(:, i), 1:size(stateSpace, 2), 'UniformOutput', false);
+    return
+end
+
 if self.isChainSolver()
     % Chain mode: the state space is the one attached to the chain, or the
     % state indices when the user supplied none. There are no local spaces.

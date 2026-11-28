@@ -3,9 +3,8 @@ Fork-join traversed by an open AND a closed class at once.
 
 Flat counterpart of examples/basic/layeredModel/lqn_fork_open_arrival.py: the
 same fork carries an exogenous Poisson stream (rate 0.1) and a closed chain
-(1 job, think time 1). The MVA fork-join transform solves this; the layered
-builder refuses the analogous LQN, because the transform's auxiliary Source
-collides with the layer's open-stream Source.
+(1 job, think time 1). The MVA fork-join transform solves this, and SolverLN
+solves the analogous LQN.
 
 Reference (SolverJMT, seed 23000, 2e5 samples): Branch1 open RespT 0.362,
 Branch1 closed RespT 0.310, Join open RespT 0.215, closed throughput 0.540.

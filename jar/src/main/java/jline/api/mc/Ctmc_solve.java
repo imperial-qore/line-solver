@@ -31,7 +31,10 @@ public final class Ctmc_solve {
      * Column mass below which a state counts as ISOLATED and is eliminated. The mass is
      * a computed sum, so testing it against an exact zero makes the answer depend on the
      * order the terms were accumulated -- i.e. on the BLAS kernel, i.e. on the CPU. Same
-     * value native python uses in {@code api/mc/ctmc.py}.
+     * value native python uses in {@code api/mc/ctmc.py}. It is RELATIVE to the largest
+     * column mass, so scaling every rate by one factor (a change of time unit) never
+     * changes which states are dropped: an absolute 1e-12 eliminated every state of a
+     * chain whose rates are all ~1e-14.
      */
     private static final double ISOLATED_TOL = 1e-12;
 
@@ -50,8 +53,10 @@ public final class Ctmc_solve {
      * Return the steady-state probability of a CTMC.
      *
      * @param Q       Infinitesimal generator of the CTMC
-     * @param options Solver options; {@code method} may force "gmres" or "direct", and
-     *                {@code config.gmres_restart} sets the Krylov subspace dimension.
+     * @param options Solver options; {@code method} may force "gmres", "bicgstab", "direct" or one
+     *                of the classical iterations "power", "jacobi", "gaussseidel", "sor"
+     *                (used when they converge), or "gth" (Grassmann-Taksar-Heyman elimination,
+     *                used unless the chain has several closed classes), and {@code config.gmres_restart} sets the Krylov subspace dimension.
      *                May be null, in which case the defaults apply.
      * @return Steady-state probability vector
      */
@@ -130,7 +135,7 @@ public final class Ctmc_solve {
         boolean isReducible = false;
         boolean goon = true;
         while (goon) {
-            // nnzel = find(sum(abs(Qnnz),1) > ISOLATED_TOL);
+            // nnzel = find(sum(abs(Qnnz),1) > ISOLATED_TOL * max(sum(abs(Qnnz),1)));
             //
             // AN ISOLATED STATE IS DROPPED; AN ABSORBING ONE IS NOT. The column mass
             // counts a state's inflow plus its own outflow through the diagonal, so it
@@ -151,9 +156,13 @@ public final class Ctmc_solve {
             Matrix Qnnz_abs = Qnnz.copy();
             Qnnz_abs.absEq();
             Matrix Qnnz_abs_sum_col = Qnnz_abs.sumCols();
+            double maxColMass = 0.0;
+            for (int i = 0; i < Qnnz_abs_sum_col.getNumCols(); i++) {
+                maxColMass = Math.max(maxColMass, Qnnz_abs_sum_col.get(i));
+            }
             Matrix find_res = new Matrix(1, Qnnz_abs_sum_col.getNumCols());
             for (int i = 0; i < Qnnz_abs_sum_col.getNumCols(); i++) {
-                if (Qnnz_abs_sum_col.get(i) > ISOLATED_TOL) find_res.set(0, i, 1);
+                if (Qnnz_abs_sum_col.get(i) > ISOLATED_TOL * maxColMass) find_res.set(0, i, 1);
             }
             nnzel = find_res.find().transpose();
 
@@ -228,6 +237,49 @@ public final class Ctmc_solve {
                     + "usually means the generator is malformed -- e.g. a state with no outgoing transitions "
                     + "that absorbs the whole chain, as happens when a class of transitions was dropped while "
                     + "building it. Use ctmc_solve_reducible for a genuinely absorbing chain.");
+        }
+
+        // Classical stationary iterations (Stewart 1994; Haverkort 1998, sec. 15.1.3) run on
+        // the trimmed generator before its last column becomes the normalisation column. Their
+        // result is used only on convergence; otherwise the default path below (Krylov above
+        // GMRES_MIN_STATES, else direct) takes over, as for a Krylov method that fails.
+        // options.iter_max is not passed on: these kernels keep their own sweep cap.
+        String classical = options == null || options.method == null ? null : options.method.toLowerCase();
+        if ("power".equals(classical) || "jacobi".equals(classical)
+                || "gaussseidel".equals(classical) || "sor".equals(classical)) {
+            Matrix pc;
+            int cflag;
+            if ("power".equals(classical)) {
+                Ctmc_power.Result r = Ctmc_power.ctmc_power(Qnnz);
+                pc = r.p; cflag = r.flag;
+            } else if ("jacobi".equals(classical)) {
+                Ctmc_jacobi.Result r = Ctmc_jacobi.ctmc_jacobi(Qnnz);
+                pc = r.p; cflag = r.flag;
+            } else if ("gaussseidel".equals(classical)) {
+                Ctmc_gaussseidel.Result r = Ctmc_gaussseidel.ctmc_gaussseidel(Qnnz);
+                pc = r.p; cflag = r.flag;
+            } else {
+                Ctmc_sor.SorResult r = Ctmc_sor.ctmc_sor(Qnnz);
+                pc = r.p; cflag = r.flag;
+            }
+            if (cflag == 0) {
+                for (int i = 0; i < nnzel.getNumCols(); i++) {
+                    p.set(0, (int) nnzel.get(0, i), pc.get(0, i));
+                }
+                return p;
+            }
+        }
+
+        // "gth": subtraction-free direct solve (Ctmc_gth), on request only, also on the trimmed
+        // generator; flag 1 (several closed classes) falls through to the default path.
+        if ("gth".equals(classical)) {
+            Ctmc_gth.Result g = Ctmc_gth.ctmc_gth_flag(Qnnz);
+            if (g.flag == 0) {
+                for (int i = 0; i < nnzel.getNumCols(); i++) {
+                    p.set(0, (int) nnzel.get(0, i), g.p.get(0, i));
+                }
+                return p;
+            }
         }
 
         // Qnnz(:,end) = 1;

@@ -200,13 +200,17 @@ class SolverLNOptions:
     verbose: bool = field(default_factory=default_verbose)
     tol: float = 1e-4  # MATLAB SolverOptions LN case; JAR SolverOptions.java:379, cpp solver_ln.h:228
     seed: Optional[int] = None  # base seed for stochastic layer solvers; randomized when not set
+    # Wall-clock budget (s) for the WHOLE fixed point; every layer solve draws on
+    # this one deadline. On exceed the loop keeps the last iterate (timed_out). inf = none.
+    timeout: float = float('inf')
     # Transient window [t0, t1] for getTranAvg; propagated to layer solvers only
     # around the transient call (SolverENV over an LQN stage sets this).
     timespan: Optional[Any] = None
     # 'python' (native), 'java' (delegate the layered solve to jline.jar via
-    # JSON) or 'cpp' (delegate it to line-cli via the .lqnx interchange, since
-    # the C++ port has no LQN JSON reader); env LINE_SOLVER_LANG overrides the
-    # default.
+    # JSON) or 'cpp' (delegate it to line-cli via the .lqnx interchange by
+    # default, or via JSON read by line-cli's lqn_json_reader when the model
+    # carries what .lqnx cannot; see cpp_dispatch.py); env LINE_SOLVER_LANG
+    # overrides the default.
     lang: str = field(default_factory=lambda: os.environ.get('LINE_SOLVER_LANG', 'python'))
     # Arithmetic backend, lang='cpp' ONLY: 'double' (default), 'exact' or
     # 'real:<digits>'. The other langs are IEEE double throughout, so it is left
@@ -572,7 +576,7 @@ class SolverLN(EnsembleSolver):
                 # lang/arith are forwarded with the rest: a factory says which
                 # solver runs each layer, not which engine runs the ensemble, so
                 # dropping them would silently ignore a requested lang='cpp'.
-                for _f in ('iter_max', 'iter_tol', 'verbose', 'tol', 'config', 'lang', 'arith'):
+                for _f in ('iter_max', 'iter_tol', 'verbose', 'tol', 'config', 'lang', 'arith', 'timeout'):
                     if hasattr(options, _f):
                         _v = getattr(options, _f)
                         if _v is not None:
@@ -594,6 +598,8 @@ class SolverLN(EnsembleSolver):
                 kwargs.setdefault('verbose', solver_factory_or_options['verbose'])
             if 'iter_max' in solver_factory_or_options:
                 kwargs.setdefault('iter_max', solver_factory_or_options['iter_max'])
+            if solver_factory_or_options.get('timeout') is not None:
+                kwargs.setdefault('timeout', solver_factory_or_options['timeout'])
             # a config dropped here would leave layering/relax/interlocking at their defaults SILENTLY
             if solver_factory_or_options.get('config') is not None:
                 kwargs.setdefault('config', solver_factory_or_options['config'])
@@ -607,6 +613,7 @@ class SolverLN(EnsembleSolver):
             kwargs.setdefault('config', solver_factory_or_options.config)
             kwargs.setdefault('lang', solver_factory_or_options.lang)
             kwargs.setdefault('arith', solver_factory_or_options.arith)
+            kwargs.setdefault('timeout', solver_factory_or_options.timeout)
         elif hasattr(solver_factory_or_options, 'method'):
             method = getattr(solver_factory_or_options, 'method', 'default')
         else:
@@ -5742,7 +5749,7 @@ class SolverLN(EnsembleSolver):
             one_class_per_operand = all(len(c) <= 1 for c in cols)
             for ss in stations:
                 if has_ld:
-                    ss.set_load_dependence(lld[sidx])
+                    ss.set_limited_load_dependence(lld[sidx])
                 if has_cd:
                     # beta_{i,r} is product-form only while an operand maps to a single
                     # class; where it aggregates several, the same scaling is emitted as
@@ -10870,7 +10877,29 @@ class SolverLN(EnsembleSolver):
 
         self.init()
 
+        # ONE budget for the whole fixed point (MATLAB EnsembleSolver/iterate.m):
+        # every layer solve arms inside this frame and draws on what is left of
+        # it; the loop stops between iterations and keeps the last iterate.
+        from line_solver import _timeutil
+        self._timed_out = False
+        with _timeutil.arm(_timeutil.budget_of(self.options)) as _tscope:
+            it = self._iterate_loop(it, results, _tscope)
+        if _tscope.tripped:
+            self._timed_out = True
+            line_warning("SolverLN", "The SolverLN ensemble fixed point stopped at iteration %d on "
+                         "the wall-clock time budget (options.timeout=%gs); the returned solution "
+                         "is the last iterate." % (it, _timeutil.budget_of(self.options)))
+        self.finish()
+        if self._timed_out:
+            from ..base import _timeout_mark_result
+            _timeout_mark_result(self.__dict__.get('result'))
+
+    def _iterate_loop(self, it, results, _tscope):
+        """The layered fixed point proper, run under the wall-clock budget frame."""
+        from line_solver import _timeutil
         while not self.converged(it) and it < self.options.iter_max:
+            if it > 0 and _timeutil.exceeded():
+                break
             it += 1
             self.pre(it)
 
@@ -10885,8 +10914,7 @@ class SolverLN(EnsembleSolver):
             self.results = [list(row) for row in results]
 
             self.post(it)
-
-        self.finish()
+        return it
 
     def _bound_activity_of(self, eidx: int) -> Optional[int]:
         """First activity bound to entry EIDX, or None when it has none."""
@@ -11303,6 +11331,26 @@ class SolverLN(EnsembleSolver):
             for hidx in range(lqn.nhosts):
                 if hidx < len(repl_row) and repl_row[hidx] > 1 and not np.isnan(PN[hidx]):
                     PN[hidx] = repl_row[hidx] * PN[hidx]
+
+        # A routing fork is solved in the host layer and the called task is
+        # solved again in its task layer. The latter carries the request rate
+        # that closes the caller's cycle; reporting the independent host-layer
+        # class rate makes the task and its fork branches violate flow balance.
+        post_and = np.asarray(getattr(lqn, 'actposttype', np.array([]))).reshape(-1)
+        for tidx in range(lqn.tshift, lqn.tshift + lqn.ntasks):
+            activities = self._get_activities_of_task(tidx)
+            if not any(aidx < len(post_and) and int(post_and[aidx]) == 12 for aidx in activities):
+                continue
+            if np.isnan(TN[tidx]) or tidx >= len(self.tput):
+                continue
+            task_tput = self.tput[tidx]
+            if not np.isfinite(task_tput) or task_tput <= 0 or TN[tidx] <= 0:
+                continue
+            flow_scale = task_tput / TN[tidx]
+            if np.isfinite(flow_scale) and flow_scale > 0:
+                for idx in [tidx] + list(self._get_entries_of_task(tidx)) + activities:
+                    if not np.isnan(TN[idx]):
+                        TN[idx] = flow_scale * TN[idx]
 
         # Calculate entry utilization from throughput and service times
         # (matches MATLAB getEnsembleAvg lines 175-197)
@@ -12524,7 +12572,9 @@ class SolverLN(EnsembleSolver):
             self._ph_thinkt_map[idx].append([idx, c, 1, cls.get_index()])
             self._ph_servt_map[idx].append([idx, c, server_station_idx, cls.get_index()])
 
-        # --- open classes: entry arrivals on a host layer, async calls on a task layer
+        # --- open classes: entry arrivals and async calls on the task layer of
+        # their target; an entry arrival falls back on the host layer only when
+        # its task has no task layer at all
         source_station = None
         sink_station = None
         if ishost:
@@ -12535,6 +12585,14 @@ class SolverLN(EnsembleSolver):
                 # load. The chain is the representation that honours the thread pool,
                 # so it is kept and closed on the arrival rate instead.
                 if self._ph_open_arrival_only(c):
+                    continue
+                # A task that HAS a task layer takes its entry arrivals there, where
+                # an open request holds one of the task's threads for the whole entry
+                # (host residence plus calls) exactly as a sync request does. Served
+                # here instead, the request only ever met the processor and never
+                # queued for a thread (test_ln_fork_openarrival: OE 0.1109 against
+                # an arrival rate of 0.1).
+                if self._ph_has_task_layer(c):
                     continue
                 for eidx in self._ph_entries_of(c):
                     if not self._ph_has_open_arrival(eidx):
@@ -12555,6 +12613,27 @@ class SolverLN(EnsembleSolver):
                     self._ph_arvproc_map[idx].append([idx, -eidx,
                                                    model.attribute['sourceIdx'], ocls.get_index()])
         else:
+            # entry arrivals of this task: an open stream that holds a thread for
+            # the composed entry law (host residence plus calls), refreshed with
+            # that law in the layer update; its arrival process stays static
+            for eidx in self._ph_entries_of(idx):
+                if not self._ph_has_open_arrival(eidx):
+                    continue
+                if source_station is None:
+                    model.attribute['sourceIdx'] = len(model.get_nodes()) + 1
+                    source_station = Source(model, 'Source')
+                    sink_station = Sink(model, 'Sink')
+                ocls = OpenClass(model, self._get_hashname(eidx) + '.Open', 0)
+                ocls.attribute = [LayeredNetworkElement.ENTRY, eidx]
+                source_station.set_arrival(ocls, lqn.arrival[eidx])
+                client_delay.set_service(ocls, Disabled())
+                for st in srv:
+                    st.set_service(ocls, Exp.fitMean(max(GlobalConstants.FineTol,
+                                                         self._ph_entrymean[eidx])))
+                L.open_arrivals.append((ocls.get_index(), eidx))
+                model.attribute['entries'].append([ocls.get_index(), eidx])
+                self._ph_arvproc_map[idx].append([idx, -eidx,
+                                               model.attribute['sourceIdx'], ocls.get_index()])
             for cidx in self._ph_async_calls_into(idx):
                 if source_station is None:
                     model.attribute['sourceIdx'] = len(model.get_nodes()) + 1
@@ -12694,13 +12773,18 @@ class SolverLN(EnsembleSolver):
             T = np.asarray(T, dtype=float)
             m1, scv = ph_moments(alpha, T)
             # All activities of an entry run on ONE processor, so the branches of an
-            # AND fork cannot overlap the processor residence they request: the
+            # AND fork cannot overlap the processor residence they request beyond
+            # what its servers can serve at once: with c servers the entry takes at
+            # least procsum/c, and an infinite-server host bounds nothing. The
             # composed maximum is a lower bound on the entry service time only above
-            # that total. Where it falls below, the law is rescaled in time to it,
-            # which keeps its shape, its SCV and its order.
-            if procsum > m1 + GlobalConstants.FineTol:
-                T = T * (m1 / procsum)
-                m1 = procsum
+            # that. Where it falls below, the law is rescaled in time to it, which
+            # keeps its shape, its SCV and its order. Charging the full procsum on
+            # an INF host serialised the branches the host runs side by side
+            # (test_ln_fork_openarrival: entry 1.0 against the exact 0.8286).
+            procfloor = procsum / self._ph_entry_host_servers(eidx)
+            if procfloor > m1 + GlobalConstants.FineTol:
+                T = T * (m1 / procfloor)
+                m1 = procfloor
             # On a SINGLE-SERVER host that bound is not enough: the branches queue for
             # the one server, so their host demand is not overlapped at all and only the
             # rest of the entry is. The law is stretched in time by the overlap the host
@@ -12804,6 +12888,21 @@ class SolverLN(EnsembleSolver):
                         self._ph_calltotal[tidx] += w * r * ex[aidx] * self.callservt[cidx]
                         self._ph_callsave[tidx, tgtt] += w * sv * ex[aidx] * self.callservt[cidx]
 
+    def _ph_entry_host_servers(self, eidx: int) -> float:
+        """
+        Servers of the processor of entry EIDX's task, i.e. how many activities of
+        one entry it can serve at once: infinite for an INF host or an unbounded
+        multiplicity. Declared multiplicity, as in _ph_single_server_host.
+        """
+        lqn = self.lqn
+        hidx = int(lqn.parent[int(lqn.parent[eidx, 0]), 0])
+        if self._get_sched(hidx) == SchedStrategy.INF:
+            return float('inf')
+        m = float(lqn.mult[0, hidx])
+        if not np.isfinite(m):
+            return float('inf')
+        return max(m, 1.0)
+
     def _ph_single_server_host(self, eidx: int) -> bool:
         """
         True when the processor of entry EIDX's task serves one job at a time, so the
@@ -12875,9 +12974,19 @@ class SolverLN(EnsembleSolver):
 
             for (k, tag) in L.open_arrivals:
                 cls = model.classes[k - 1]
-                if tag > 0:
-                    # entry arrival: the processor demand law of the entry is static
+                if tag > 0 and L.ishost:
+                    # entry arrival of a task with no task layer: the processor
+                    # demand law of the entry is static
                     L.svcmean_by_class[k] = self._ph_hostmean[tag]
+                    continue
+                if tag > 0:
+                    # entry arrival on its task layer: it holds a thread for the
+                    # composed entry law, which moves with the call response times;
+                    # the arrival process is the model's own and is not touched
+                    L.svcmean_by_class[k] = self._ph_entrymean[tag]
+                    law = self._ph_station_law(self._ph_entryalpha[tag], self._ph_entryT[tag])
+                    for st in L.qstations:
+                        stations[st - 1].set_service(cls, law)
                     continue
                 cidx = -tag
                 eidx = int(lqn.callpair[cidx, 1])
@@ -13123,7 +13232,16 @@ class SolverLN(EnsembleSolver):
                 for eidx in self._ph_entries_of(tidx):
                     relw[eidx] += X * self._ph_ncalls[c, eidx]
             for (k, tag) in L.open_arrivals:
-                if tag >= 0:
+                if tag == 0:
+                    continue
+                if tag > 0:
+                    # entry arrival served on its task layer: its rate enters the
+                    # entry shares and the thread-cycle demand that closes the
+                    # processor layer, whose thread chain then carries it, so it is
+                    # NOT added to task_tput, which that chain already reports
+                    X = self._ph_sum_over(res['TN'], L.qstations, k - 1)
+                    if np.isfinite(X) and X > 0:
+                        open_tput[tag] += X
                     continue
                 cidx = -tag
                 eidx = int(lqn.callpair[cidx, 1])
@@ -13598,6 +13716,16 @@ class SolverLN(EnsembleSolver):
                 return False
         return any(self._ph_has_open_arrival(eidx) for eidx in self._ph_entries_of(tidx))
 
+    def _ph_has_task_layer(self, tidx: int) -> bool:
+        """
+        True when the per-layer 'srvn.ph' builder gives task TIDX a task layer:
+        the same test the build loop applies, so an entry arrival moved off the
+        host layer always lands on a layer that is built.
+        """
+        if self.ignore[tidx] or self._is_ref_task(tidx):
+            return False
+        return bool(self._ph_task_layer_callers(tidx)) or bool(self._ph_async_calls_into(tidx))
+
     def _ph_any_caller_of(self, eidx: int) -> bool:
         lqn = self.lqn
         return bool(np.any(lqn.issynccaller[:, eidx])) or bool(np.any(lqn.isasynccaller[:, eidx]))
@@ -13646,7 +13774,14 @@ class SolverLN(EnsembleSolver):
         """Closed population of the MODEL the server sits in, i.e. how many jobs a
         job can queue behind. Under 'flat.ph' that is every caller of the single
         network and not only the callers of this one station, which is why it is
-        taken from the layer record rather than recomputed from the callers."""
+        taken from the layer record rather than recomputed from the callers.
+
+        A server that also takes an OPEN stream has no such bound: a job can queue
+        behind any number of open jobs, so capping the inflation at the closed
+        population would erase exactly the wait the open stream causes (a single
+        caller saw no wait at all behind an open stream of rate 0.1)."""
+        if getattr(L, 'open_arrivals', None):
+            return float('inf')
         if getattr(L, 'npop', 0.0) >= 1.0:
             return float(L.npop)
         n = 0.0

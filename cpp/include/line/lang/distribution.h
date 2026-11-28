@@ -31,6 +31,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <string>
 #include <vector>
 
 #include "line/api/mam/aph_fit.h"
@@ -40,6 +41,7 @@
 #include "line/api/mc/dtmc_solve.h"
 #include "line/api/qsys/qsys_quadrature.h"
 #include "line/lang/lang_types.h"
+#include "line/api/infer/infer_nhpp_fit.h"
 #include "line/api/infer/infer_nhpp_ks.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
@@ -102,6 +104,15 @@ mam::Map<T> dist_to_map(const Distrib<T>& d) {
             "Erlang fit of its mean, which is a positive law with the same mean and nothing else "
             "in common; refusing instead. A Normal reaches this port only as the parameter density "
             "of a continuous Prior");
+    if (d.type == ProcessType::DEFECTIVE)
+        throw InputError(ErrorKind{"Argument"},
+            "dist_to_map: a Defective law is infinite with probability pInf, so its mean is Inf "
+            "and it has no Markovian representation. Use it as a lifetime or failure law, or "
+            "MassAtOrigin for an atom at zero");
+    if (d.type == ProcessType::LOGLOGISTIC && !(num_traits<T>::to_double(d.mean) <
+                                                std::numeric_limits<double>::infinity()))
+        throw InputError(ErrorKind{"Argument"},
+            "dist_to_map: a LogLogistic with shape <= 1 has an infinite mean");
     if (d.has_map()) {
         mam::Map<T> m;
         m.D0 = d.D0;
@@ -151,6 +162,12 @@ std::vector<T> dist_pie(const Distrib<T>& d) {
 template <class T>
 void dist_refresh_moments(Distrib<T>& d) {
     if (d.disabled || !d.has_map()) return;
+    // An Erlang is only ever built by `Distrib::erlang`, which already stores
+    // MATLAB's closed forms (Erlang.getMean = r/alpha, getSCV = 1/r). The
+    // matrix route below lands one ulp away (Erlang(10,3): 0.30000000000000004
+    // against 0.3), and sn.rates = 1/mean inherits it; see
+    // _kb/06-solver-catalog.md (MAM closed FCFS exit) for what one ulp can cost.
+    if (d.type == ProcessType::ERLANG) return;
     if (d.type == ProcessType::DMAP) {
         dmap_refresh_moments(d);
         return;
@@ -174,11 +191,41 @@ T dist_lst(const Distrib<T>& d, const T& s) {
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     if (d.is_prior()) reject_prior("dist_lst");
     if (d.disabled) throw InputError("dist_lst: the distribution is disabled");
+    // The wrappers combine the transform of the law they wrap. They come before
+    // the s = 0 shortcut: a Defective has L(0) = 1 - pInf, its finite mass.
+    if (d.type == ProcessType::MASSATORIGIN) {
+        const T p0 = d.params[0];
+        return T(p0 + (one - p0) * dist_lst(*d.inner, s));
+    }
+    if (d.type == ProcessType::DEFECTIVE) return T((one - d.params[0]) * dist_lst(*d.inner, s));
     if (s == zero) return one;
 
     switch (d.type) {
         case ProcessType::IMMEDIATE:
             return one;
+        case ProcessType::LOGLOGISTIC: {
+            if constexpr (!num_traits<T>::has_transcendental) {
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
+                    "dist_lst: the transform of a LogLogistic is a numerical integral, which exact "
+                    "arithmetic has no representation for; use the double or real backend");
+            } else {
+                // MATLAB `LogLogistic.evalLST`: the quantile substitution
+                // x = alpha (u/(1-u))^(1/beta) maps the transform onto [0,1],
+                // where the integrand is bounded by 1, so the power-law tail
+                // needs no truncation.
+                const T a = d.params[0], b = d.params[1];
+                auto g = [&a, &b, &s](const T& u) -> T {
+                    const double uv = num_traits<T>::to_double(u);
+                    const double w = std::max(1.0 - uv, std::numeric_limits<double>::min());
+                    if (!(uv > 0.0)) return num_traits<T>::from_int(1);
+                    const double x = num_traits<T>::to_double(a) *
+                                     std::pow(uv / w, 1.0 / num_traits<T>::to_double(b));
+                    return num_traits<T>::from_double(std::exp(-num_traits<T>::to_double(s) * x));
+                };
+                return qsys::detail::num_integral<T>(g, zero, one, num_traits<T>::from_double(1e-12),
+                                                     num_traits<T>::from_double(1e-15), 50);
+            }
+        }
         case ProcessType::REPLAYER: {
             // The EMPIRICAL transform mean(exp(-s x)) over the trace, which is
             // what MATLAB `Replayer.evalLST` and the JAR/python twins return.
@@ -406,11 +453,36 @@ std::complex<double> dist_lst(const Distrib<T>& d, const std::complex<double>& s
                   "dist_lst at a complex argument requires transcendental arithmetic");
     if (d.is_prior()) reject_prior("dist_lst");
     if (d.disabled) throw InputError("dist_lst: the distribution is disabled");
+    if (d.type == ProcessType::MASSATORIGIN) {
+        const double p0 = num_traits<T>::to_double(d.params[0]);
+        return p0 + (1.0 - p0) * dist_lst(*d.inner, s);
+    }
+    if (d.type == ProcessType::DEFECTIVE)
+        return (1.0 - num_traits<T>::to_double(d.params[0])) * dist_lst(*d.inner, s);
     if (std::abs(s) == 0.0) return std::complex<double>(1.0, 0.0);
 
     switch (d.type) {
         case ProcessType::IMMEDIATE:
             return std::complex<double>(1.0, 0.0);
+        case ProcessType::LOGLOGISTIC: {
+            // The real overload's quantile substitution, real and imaginary
+            // parts integrated separately over [0,1].
+            const double a = num_traits<T>::to_double(d.params[0]);
+            const double b = num_traits<T>::to_double(d.params[1]);
+            auto q = [a, b](double u) {
+                const double w = std::max(1.0 - u, std::numeric_limits<double>::min());
+                return a * std::pow(u / w, 1.0 / b);
+            };
+            auto re = [&](const double& u) -> double {
+                return u > 0.0 ? std::exp(-s * q(u)).real() : 1.0;
+            };
+            auto im = [&](const double& u) -> double {
+                return u > 0.0 ? std::exp(-s * q(u)).imag() : 0.0;
+            };
+            const double r = qsys::detail::num_integral<double>(re, 0.0, 1.0, 1e-12, 1e-15, 50);
+            const double i = qsys::detail::num_integral<double>(im, 0.0, 1.0, 1e-12, 1e-15, 50);
+            return std::complex<double>(r, i);
+        }
         case ProcessType::REPLAYER: {
             std::complex<double> acc(0.0, 0.0);
             for (const T& x : d.trace) acc += std::exp(-s * num_traits<T>::to_double(x));
@@ -580,6 +652,33 @@ T dist_moment(const Distrib<T>& d, unsigned k) {
                                                  std::tgamma(1.0 + k / r));
             }
         }
+        case ProcessType::LOGLOGISTIC: {
+            if constexpr (!num_traits<T>::has_transcendental) {
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
+                    "dist_moment: the moments of a LogLogistic are values of sin, which exact "
+                    "arithmetic has no representation for");
+            } else {
+                // alpha^k b/sin(b), b = k pi/beta; Inf when k >= beta, as MATLAB.
+                const double a = num_traits<T>::to_double(d.params[0]);
+                const double r = num_traits<T>::to_double(d.params[1]);
+                if (static_cast<double>(k) >= r)
+                    return num_traits<T>::from_double(std::numeric_limits<double>::infinity());
+                const double b = static_cast<double>(k) * 3.14159265358979323846 / r;
+                return num_traits<T>::from_double(std::pow(a, static_cast<double>(k)) * b / std::sin(b));
+            }
+        }
+        case ProcessType::MASSATORIGIN:
+            // E[X^k] = (1 - p0) E[Y^k] for k >= 1.
+            return T((one - d.params[0]) * dist_moment(*d.inner, k));
+        case ProcessType::DEFECTIVE:
+            if (num_traits<T>::to_double(d.params[0]) > 0.0) {
+                if constexpr (num_traits<T>::has_transcendental)
+                    return num_traits<T>::from_double(std::numeric_limits<double>::infinity());
+                else
+                    throw UnsupportedError(ErrorKind{"Arithmetic"},
+                        "dist_moment: the moments of a Defective law are infinite");
+            }
+            return dist_moment(*d.inner, k);
         case ProcessType::LOGNORMAL: {
             if constexpr (!num_traits<T>::has_transcendental) {
                 throw UnsupportedError(ErrorKind{"Arithmetic"},
@@ -668,6 +767,29 @@ T dist_cdf(const Distrib<T>& d, const T& x) {
                 return num_traits<T>::from_double(
                     0.5 * (1.0 + std::erf((num_traits<T>::to_double(x) - mu) /
                                           (sg * std::sqrt(2.0)))));
+            }
+        }
+        case ProcessType::MASSATORIGIN: {
+            if (x < zero) return zero;
+            const T p0 = d.params[0];
+            return T(p0 + (one - p0) * dist_cdf(*d.inner, x));
+        }
+        case ProcessType::DEFECTIVE:
+            // Tends to 1 - pInf as x -> Inf.
+            if (x < zero) return zero;
+            return T((one - d.params[0]) * dist_cdf(*d.inner, x));
+        case ProcessType::LOGLOGISTIC: {
+            if constexpr (!num_traits<T>::has_transcendental) {
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
+                    "dist_cdf: the LogLogistic CDF is a real power, which exact arithmetic has no "
+                    "representation for");
+            } else {
+                // z/(1+z), z = (x/alpha)^beta.
+                const double xv = num_traits<T>::to_double(x);
+                if (!(xv > 0.0)) return zero;
+                const double z = std::pow(xv / num_traits<T>::to_double(d.params[0]),
+                                          num_traits<T>::to_double(d.params[1]));
+                return num_traits<T>::from_double(std::isinf(z) ? 1.0 : z / (1.0 + z));
             }
         }
         case ProcessType::REPLAYER: {
@@ -768,6 +890,31 @@ T dist_quantile(const Distrib<T>& d, const T& p) {
     const T two = num_traits<T>::from_int(2);
     if (!(p > zero) || !(p < one))
         throw InputError("dist_quantile: p must lie strictly between 0 and 1");
+    if (d.type == ProcessType::LOGLOGISTIC) {
+        if constexpr (num_traits<T>::has_transcendental) {
+            // Closed form alpha (p/(1-p))^(1/beta): the mean may be infinite,
+            // which the bracketing below cannot start from.
+            const double pv = num_traits<T>::to_double(p);
+            return num_traits<T>::from_double(num_traits<T>::to_double(d.params[0]) *
+                std::pow(pv / (1.0 - pv), 1.0 / num_traits<T>::to_double(d.params[1])));
+        }
+    }
+    if (d.type == ProcessType::MASSATORIGIN) {
+        const T p0 = d.params[0];
+        if (!(p > p0)) return zero;
+        return dist_quantile(*d.inner, T((p - p0) / (one - p0)));
+    }
+    if (d.type == ProcessType::DEFECTIVE) {
+        const T q = T(one - d.params[0]);
+        if (!(p < q)) {
+            if constexpr (num_traits<T>::has_transcendental)
+                return num_traits<T>::from_double(std::numeric_limits<double>::infinity());
+            else
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
+                    "dist_quantile: this quantile of a Defective law is infinite");
+        }
+        return dist_quantile(*d.inner, T(p / q));
+    }
     T lo = zero;
     T hi = d.mean > num_traits<T>::from_double(GlobalConstants::FineTol)
                ? d.mean
@@ -842,6 +989,50 @@ infer::NhppKsResult<T> dist_is_nhpp(const Distrib<T>& d) {
         epochs.push_back(acc);
     }
     return infer::infer_nhpp_ks<T>(epochs, epochs.back());
+}
+
+/**
+ * Port of `NHPP.fit`: fit an NHPP to ONE sample path of arrival EPOCHS observed
+ * on [0, horizon], returned as a Distrib usable as a Source arrival.
+ *
+ * "leemis" returns the piecewise-linear integrated rate estimator of Leemis
+ * (1991) exactly: its rate is constant on every gap between consecutive
+ * arrivals, so the schedule has the knots [0, times, T] as breakpoints and
+ * N/((N+1) gap) as rates. "powerlaw" fits Lambda(t) = (a t)^b by maximum
+ * likelihood and returns the schedule on `num_segments` equal segments whose
+ * rates match the fitted Lambda exactly at every breakpoint.
+ *
+ * Only the RATE is identified by one path: Nelson and Leemis (2020) show that
+ * whether the process is Poisson at all cannot be tested from it. To see how
+ * much a conclusion leans on the Poisson assumption, rerun with an NNPP of the
+ * same rate and a dispersion ratio swept around 1.
+ */
+template <class T>
+Distrib<T> dist_fit_nhpp(const std::vector<T>& times, const T& horizon,
+                         const std::string& method = "leemis", std::size_t num_segments = 100,
+                         bool cyclic = false) {
+    if (method == "leemis") {
+        const infer::NhppLeemisResult<T> est = infer::infer_nhpp_leemis<T>(times, horizon);
+        return Distrib<T>::nhpp(est.knots, est.rates, cyclic);
+    }
+    if (method == "powerlaw") {
+        using std::pow;
+        if (num_segments < 1)
+            throw InputError("dist_fit_nhpp: num_segments must be a positive integer");
+        const infer::NhppPowerLawResult<T> est = infer::infer_nhpp_powerlaw<T>(times, horizon);
+        const T K = num_traits<T>::from_int(static_cast<long>(num_segments));
+        std::vector<T> bp(num_segments + 1), rt(num_segments);
+        for (std::size_t k = 0; k <= num_segments; ++k)
+            bp[k] = num_traits<T>::from_int(static_cast<long>(k)) * (horizon / K);
+        bp[num_segments] = horizon;
+        for (std::size_t k = 0; k < num_segments; ++k) {
+            const T lo = pow(est.scale * bp[k], est.shape);
+            const T hi = pow(est.scale * bp[k + 1], est.shape);
+            rt[k] = (hi - lo) / (bp[k + 1] - bp[k]);
+        }
+        return Distrib<T>::nhpp(bp, rt, cyclic);
+    }
+    throw InputError("dist_fit_nhpp: method must be 'leemis' or 'powerlaw'");
 }
 
 }  // namespace lang

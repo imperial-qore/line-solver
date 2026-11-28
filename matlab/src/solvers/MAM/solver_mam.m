@@ -169,8 +169,32 @@ runtime = toc(Tstart);
                                     end
                                 end
                                 finiteCapUsed = true;
+                            elseif sn.sched(ist) ~= SchedStrategy.FCFS && K > 1 && any(sn.classprio ~= sn.classprio(1))
+                                % HOL and FCFSPRPRIO with non-identical priorities are
+                                % MMAP[K]/PH[K]/1 priority queues, as in solver_mam_basic.
+                                % MMAPPH1FCFS here served every class in arrival order and
+                                % reported that as the priority answer (until 2026-11-10).
+                                [uK,iK] = unique(sn.classprio);
+                                % BUTools convention: D1=lowest priority, DK=highest priority
+                                % LINE convention: lower value = higher priority
+                                iK = flipud(iK(:));
+                                if length(uK) ~= length(sn.classprio)
+                                    line_error('LINE:unsupported:Structure', mfilename,'Solver MAM requires either identical priorities or all distinct priorities');
+                                end
+                                Qret = cell(1,K);
+                                if sn.sched(ist) == SchedStrategy.HOL
+                                    [Qret{iK'}] = MMAPPH1NPPR({ARV{ind}{[1;2+iK]}}, {pie{ist}{iK}}, {D0{ist,iK}}, 'ncMoms', 1);
+                                else
+                                    [Qret{iK'}] = MMAPPH1PRPR({ARV{ind}{[1;2+iK]}}, {pie{ist}{iK}}, {D0{ist,iK}}, 'ncMoms', 1);
+                                end
+                                for k=1:K
+                                    QN(ist,k) = sum(Qret{k});
+                                end
                             else
-                                [Qret{1:K}, ~] = MMAPPH1FCFS({ARV{ind}{[1,3:end]}}, {pie{ist}{:}}, {D0{ist,:}}, 'ncMoms', 1, 'ncDistr',2);
+                                % ncMoms only: BuTools returns its measures class-major,
+                                % so asking for ncDistr too made Qret{2} class 1's
+                                % distribution (sum = P(n1<2)) instead of class 2's mean.
+                                [Qret{1:K}] = MMAPPH1FCFS({ARV{ind}{[1,3:end]}}, {pie{ist}{:}}, {D0{ist,:}}, 'ncMoms', 1);
                                 for k=1:K
                                     QN(ist,k) = sum(Qret{k});
                                 end

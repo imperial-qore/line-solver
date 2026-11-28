@@ -25,6 +25,7 @@ from ...pfqn import (
     pfqn_nc,
     pfqn_nc_resolved_method,
 )
+from line_solver import _timeutil
 from line_solver.api.io.errors import LineInputError, LineInternalError, LineUnsupportedError
 
 
@@ -62,22 +63,50 @@ def _eta_residual(eta, eta_1) -> float:
     return float(np.nanmax(res))
 
 
+def _ncld_fold_servers(lldscaling, nservers, NK):
+    """Multiply min(n,c) into the lld row of every finite multiserver station.
+
+    The row is first widened, holding its last column, to reach both c and the
+    closed population, so the saturation level pfqn_ldmx_ec reads off the row
+    stays where the station actually saturates (MATLAB ncld_fold_servers).
+    """
+    lld = np.array(lldscaling, dtype=float, copy=True)
+    w = lld.shape[1]
+    NKf = np.asarray(NK, dtype=float).ravel()
+    Ntot = int(np.sum(NKf[np.isfinite(NKf)]))
+    cfin = [float(c) for c in nservers if np.isfinite(c)]
+    width = int(max([w, Ntot] + cfin))
+    if width > w:
+        lld = np.hstack([lld, np.repeat(lld[:, w - 1:w], width - w, axis=1)])
+    n = np.arange(1, width + 1)
+    for i, c in enumerate(nservers):
+        if np.isfinite(c) and c > 1:
+            lld[i, :] = lld[i, :] * np.minimum(n, c)
+    return lld
+
+
 def _lld_encodes_multiserver(lldscaling, nservers, NK, M) -> bool:
     """True if every finite multi-server station already carries mu(n)=min(n,c) in
     lldscaling, i.e. the multiserver is fully described by the load-dependent rates
     and needs no further handling."""
+    # Checked as far as a station's queue can reach: the closed population on a
+    # closed model, and at least c on an open or mixed one, whose open chains
+    # take the queue past it (solver_ncld.m). A purely open model used to return
+    # False here, so a row the 'exact' arm had converted was folded twice.
     if lldscaling is None or lldscaling.size == 0:
         return False
-    finite_jobs = NK[np.isfinite(NK)]
-    if finite_jobs.size == 0:
-        return False
-    Ntot = int(np.sum(finite_jobs))
-    if Ntot < 1 or lldscaling.shape[1] < Ntot:
+    NK = np.asarray(NK, dtype=float).ravel()
+    has_open = bool(np.any(np.isinf(NK)))
+    Ntot = int(np.sum(NK[np.isfinite(NK)]))
+    if not has_open and Ntot < 1:
         return False
     for i in range(M):
         c = nservers[i]
         if np.isfinite(c) and c > 1:
-            for j in range(Ntot):
+            K = max(Ntot, int(c)) if has_open else Ntot
+            if lldscaling.shape[1] < K:
+                return False
+            for j in range(K):
                 if lldscaling[i, j] != min(j + 1, c):
                     return False
     return True
@@ -259,6 +288,8 @@ def solver_nc(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> Sol
 
     # Main iteration loop
     while tmp_eta > options.iter_tol and it < options.iter_max:
+        if it > 0 and _timeutil.exceeded():
+            break  # wall-clock budget: keep the last non-exponential iterate
         it += 1
         eta_1 = eta.copy()
 
@@ -851,8 +882,18 @@ def solver_ncld(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> S
     # Handle multi-server stations via lldscaling
     lldscaling = sn.lldscaling if hasattr(sn, 'lldscaling') and sn.lldscaling is not None else np.array([])
 
+    # A finite multiserver station beside a declared limited load dependence
+    # runs at min(n,c)*lld(n), as in SolverCTMC and SolverSSA (MATLAB
+    # solver_ncld, ncld_fold_servers). The lld row alone dropped c, and the
+    # gate below (every finite station multiserver) never saw it.
+    ms_folded = False
+    if (lldscaling.size > 0 and np.any(np.isfinite(nservers) & (nservers > 1))
+            and not _lld_encodes_multiserver(lldscaling, nservers, NK, M)):
+        lldscaling = _ncld_fold_servers(lldscaling, nservers, NK)
+        ms_folded = True
+
     # Only check multiserver if there are finite servers
-    if np.isfinite(min_finite_server) and min_finite_server > 1:
+    if np.isfinite(min_finite_server) and min_finite_server > 1 and not ms_folded:
         if (lldscaling.size == 0 and M == 2 and np.isfinite(np.max(np.abs(NK)))):
             # Auto-generate lldscaling for simple 2-station networks
             Nt = int(np.sum(NK))
@@ -937,6 +978,8 @@ def solver_ncld(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> S
 
     # Main iteration loop
     while _eta_residual(eta, eta_1) > options.iter_tol and it < options.iter_max:
+        if it > 0 and _timeutil.exceeded():
+            break  # wall-clock budget: keep the last non-exponential iterate
         it += 1
         eta_1 = eta.copy()
 
@@ -1206,6 +1249,21 @@ def solver_ncld(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> S
 
         # Non-exponential approximation
         from ...npfqn import npfqn_nonexp_approx
+        # The FCFS correction reads sum(U) as a utilization in [0,1]. At a
+        # limited-load-dependent station the deaggregated U is T*ST at scaling 1,
+        # which reaches max(lldscaling) at saturation: fed in raw it gave rho > 1 and
+        # service times that diverged (Tput 0, RespT ~1e14 on every multi-class
+        # load-dependent FCFS model). Present the station as a server of capacity
+        # c = max(lldscaling): U/c as utilization, c as server count (solver_ncld.m).
+        Uapx = np.array(U, dtype=float, copy=True)
+        capapx = np.array(nservers, dtype=float, copy=True).reshape(-1)
+        for ist_ in range(M):
+            if np.isfinite(capapx[ist_]) and capapx[ist_] <= 1 and lldscaling.ndim == 2 \
+                    and ist_ < lldscaling.shape[0] and lldscaling.shape[1] > 0:
+                pk_ = float(np.max(lldscaling[ist_, :]))
+                if np.isfinite(pk_) and pk_ > 0:
+                    Uapx[ist_, :] = Uapx[ist_, :] / pk_
+                    capapx[ist_] = pk_
         nonexp_result = npfqn_nonexp_approx(
             method=options.highvar,
             sn=sn,
@@ -1213,9 +1271,9 @@ def solver_ncld(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> S
             V=V,
             SCV=SCV if SCV is not None else np.ones((M, K)),
             Tin=T,
-            Uin=U,
+            Uin=Uapx,
             gamma=gamma,
-            nservers=nservers
+            nservers=capapx
         )
         ST = nonexp_result.ST
         gamma = nonexp_result.gamma

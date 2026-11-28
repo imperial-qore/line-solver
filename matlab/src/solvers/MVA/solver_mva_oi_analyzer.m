@@ -23,6 +23,13 @@ function [QN,UN,RN,TN,CN,XN,lG,runtime,iter,actualmethod] = solver_mva_oi_analyz
 
 tstart = tic;
 
+if all(isinf(sn.njobs))
+    % open network: station-by-station product form (pfqn_oi_open), the same
+    % analysis SolverNC runs; there is no population recursion to carry.
+    [QN,UN,RN,TN,CN,XN,lG,runtime,iter,actualmethod] = solver_oi_open_analyzer(sn, options);
+    return
+end
+
 oi_list = find_oi_stations(sn);
 if isempty(oi_list)
     error('solver_mva_oi_analyzer:NoOIStation', ...

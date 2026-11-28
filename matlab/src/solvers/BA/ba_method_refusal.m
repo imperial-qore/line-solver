@@ -26,7 +26,8 @@ function reason = ba_method_refusal(sn, method, options)
 %
 % THE PREMISES, family by family:
 %   single-class closed  aba, bjb, pb, sb, gb, harel, lr, pbh, bjbh, cbh,
-%                        ssd, sib, scb, ldac, mapamva, qr/qrf.* and the auto
+%                        ssd, sib, scb, ldac, kriz, ibjb, ldsy, mapamva,
+%                        qr/qrf.* and the auto
 %                        composite. Every one of them is a function of the
 %                        single-chain demand vector D = V./rates (or of the
 %                        single-chain phase-type chain, for the QRF and
@@ -39,10 +40,12 @@ function reason = ba_method_refusal(sn, method, options)
 %                        infinite population is not.
 %   fully open           bpt, bgt, snc, judged in BA_OPEN_REFUSAL together
 %                        with the routing premises of bgt and snc.
-%   one server           every family above except ssd, ldac, auto and the
-%                        two load-dependent QRF arms. ssd is the multiserver
-%                        bound (Suri-Dallery), ldac is a lower bound that
-%                        stays one when a station gains servers, auto composes
+%   one server           every family above except ssd, ldac, ldsy, auto and
+%                        the two load-dependent QRF arms. ssd is the
+%                        multiserver bound (Suri-Dallery), ldac is a lower
+%                        bound that stays one when a station gains servers,
+%                        ldsy (Shanthikumar-Yao) reads the whole rate function
+%                        mu(n) = lldscaling(n)*min(n,c), auto composes
 %                        whichever candidates survive, and 'qrf.mmi.ld' /
 %                        'qrf.mmi.linear' carry alpha(i,n) = min(n,c).
 %   product form         every family parameterized by demands -- all of the
@@ -134,18 +137,32 @@ if ba_ignores_blocking(resolved) && sn_has_blocking(sn)
 end
 
 singleClassFams = {'auto','aba','bjb','pb','sb','gb','harel','lr', ...
-    'pbh','bjbh','cbh','ssd','sib','scb','ldac','mapamva','qrf'};
+    'pbh','bjbh','cbh','ssd','sib','scb','ldac','mapamva','qrf', ...
+    'kriz','ibjb','ldsy'};
 fullyClosedFams = {'mw','cub','mbjb','looping'};
 % The families whose alternative on a multiserver model IS 'ssd', which is why
 % the reason names it. The multiclass ones below have no such counterpart, and
 % the QRF arms name their own load-dependent siblings instead.
 singleServerFams = {'aba','bjb','pb','sb','gb','harel','lr', ...
-    'pbh','bjbh','cbh','sib','scb','mapamva'};
+    'pbh','bjbh','cbh','sib','scb','mapamva','kriz','ibjb'};
 % The BCMP-derived families, which read the service mean alone.
 productFormFams = {'auto','aba','bjb','pb','sb','gb','harel','lr', ...
-    'pbh','bjbh','cbh','ssd','sib','scb','ldac','cub','mbjb','looping'};
+    'pbh','bjbh','cbh','ssd','sib','scb','ldac','cub','mbjb','looping', ...
+    'kriz','ibjb','ldsy'};
 
-if any(strcmp(fam, singleClassFams))
+if any(strcmp(fam, {'aba','bjb'})) && sn.nclasses == 1 && all(isinf(sn.njobs))
+    % the open (transaction) forms of Lazowska et al. (1984), Tables 5.1-5.2
+    reason = ba_open_aba_bjb_refusal(sn, resolved);
+    if ~isempty(reason)
+        return
+    end
+elseif any(strcmp(fam, {'aba','bjb'}))
+    if sn.nclasses ~= 1 || sn.nclosedjobs <= 0
+        reason = sprintf(['Method ''%s'' supports single-class networks only, either closed ' ...
+            'or open.'], resolved);
+        return
+    end
+elseif any(strcmp(fam, singleClassFams))
     if sn.nclasses ~= 1 || sn.nclosedjobs <= 0
         reason = sprintf('Method ''%s'' supports single-class closed networks only.', resolved);
         return
@@ -296,5 +313,34 @@ if strcmp(fam, 'qrf') || strcmp(fam, 'mapamva')
             end
         end
     end
+end
+end
+
+function reason = ba_open_aba_bjb_refusal(sn, resolved)
+% The open ABA/BJB bounds read a Source rate and the queueing demands of a
+% single-class open network, so they need exactly that: one Source and stations
+% that are queues or delays, and, for BJB, the Poisson arrivals its product-form
+% derivation assumes. ABA needs no arrival law: R >= D holds for any.
+reason = '';
+for ind = 1:sn.nnodes
+    switch sn.nodetype(ind)
+        case {NodeType.Source, NodeType.Sink, NodeType.Queue, NodeType.Delay, NodeType.Router}
+        otherwise
+            reason = sprintf(['Method ''%s'' on an open network supports Source, Sink, Queue, ' ...
+                'Delay and Router nodes only; node %d is a %s.'], resolved, ind, ...
+                NodeType.toText(sn.nodetype(ind)));
+            return
+    end
+end
+src = find(arrayfun(@(i) sn.nodetype(sn.stationToNode(i)) == NodeType.Source, 1:sn.nstations));
+if numel(src) ~= 1
+    reason = sprintf('Method ''%s'' on an open network needs exactly one Source.', resolved);
+    return
+end
+if startsWith(resolved, 'bjb') && sn.procid(src, 1) ~= ProcessType.EXP
+    reason = sprintf(['Method ''%s'' on an open network assumes Poisson arrivals (BJB is derived ' ...
+        'from the product-form residence time D_k/(1-lambda*D_k)); the Source emits %s ' ...
+        'interarrivals. ''aba.lower'' holds for any arrival process.'], resolved, ...
+        ProcessType.toText(sn.procid(src, 1)));
 end
 end

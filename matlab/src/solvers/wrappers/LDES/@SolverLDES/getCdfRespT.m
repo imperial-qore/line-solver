@@ -40,6 +40,7 @@ T0 = tic;
 % their own top-level JSON block; the flag also forces the jar runner, since
 % the AOT native binary predates it (see solveCli).
 data = self.solveCli(self.getOptions, {'--respt-samples'});
+% parser shared with getPerctRespT, see private/ldesResptSamples.m
 samplesCell = ldesResptSamples(data, sn.nstations, sn.nclasses);
 if isempty(samplesCell)
     line_error('LINE:unsupported:Analysis', mfilename, ['The LDES run returned no response time samples, so an empirical CDF ' ...
@@ -64,33 +65,4 @@ end
 
 runtime = toc(T0);
 self.setDistribResults(RD, runtime);
-end
-
-function out = ldesResptSamples(data, nstations, nclasses)
-% OUT = LDESRESPTSAMPLES(DATA, NSTATIONS, NCLASSES)
-% Normalize the engine's respTimeSamples block into an (nstations x nclasses)
-% cell of column vectors. jsondecode yields a cell of cells when the per-class
-% sample counts differ and a numeric array when they happen to match, so both
-% shapes have to be accepted.
-out = {};
-if ~isstruct(data) || ~isfield(data, 'respTimeSamples') || isempty(data.respTimeSamples)
-    return
-end
-rts = data.respTimeSamples;
-if ~iscell(rts)
-    rts = num2cell(rts, [2 3]);
-end
-out = cell(nstations, nclasses);
-for i = 1:min(numel(rts), nstations)
-    stationEntry = rts{i};
-    if ~iscell(stationEntry)
-        stationEntry = num2cell(stationEntry, 2);
-    end
-    for r = 1:min(numel(stationEntry), nclasses)
-        v = stationEntry{r};
-        if ~isempty(v)
-            out{i, r} = double(v(:));
-        end
-    end
-end
 end

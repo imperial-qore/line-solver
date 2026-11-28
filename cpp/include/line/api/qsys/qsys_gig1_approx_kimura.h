@@ -46,7 +46,7 @@ template <class T>
 QsysResult<T> qsys_gig1_approx_kimura(const T& lambda, const T& mu, const T& ca, const T& cs) {
     const T one = num_traits<T>::from_int(1);
     const T rho = lambda / mu;
-    detail::require_no_pole(T(one - rho), "qsys_gig1_approx_kimura");
+    if (detail::saturated(rho, "qsys_gig1_approx_kimura")) return {detail::num_inf<T>(), one};
     const T ca2 = num_pow_int(ca, 2);
     const T cs2 = num_pow_int(cs, 2);
     const T Wq = rho * (ca2 + cs2) / mu / (one - rho) / (one + ca2);

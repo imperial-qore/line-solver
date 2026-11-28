@@ -119,7 +119,7 @@ public:
             lqn::LqnModel<double> model = std::get<lqn::LqnModel<double>>(base_);
             apply_layered(model, values);
             lqn::LqnStruct<double> structure = lqn::lqn_finalize(model);
-            ln::SolverLN<double> solver(structure, ln::LnOptions());
+            ln::SolverLN<double> solver(structure, lqn_options_);
             const ln::LnSensTable<double> table = solver.get_sensitivity_table(
                 sens::SensOptions());
             LayerSensitivityMap out;
@@ -131,6 +131,13 @@ public:
             return std::nullopt;
         }
     }
+
+    /**
+     * Set the SolverLN options the LQN path solves with, for example
+     * `options.warmstart = "mol"`. The default-constructed `ln::LnOptions` is
+     * SolverLN's own defaults.
+     */
+    void set_lqn_solver_options(const ln::LnOptions& options) { lqn_options_ = options; }
 
 private:
     static std::string layered_name(const std::string& value) {
@@ -200,7 +207,7 @@ private:
         lqn::LqnModel<double> model = std::get<lqn::LqnModel<double>>(base_);
         apply_layered(model, values);
         const lqn::LqnStruct<double> structure = lqn::lqn_finalize(model);
-        ln::SolverLN<double> solver(structure, ln::LnOptions());
+        ln::SolverLN<double> solver(structure, lqn_options_);
         const ln::LnSolution<double> average = solver.get_ensemble_avg();
         out.solver_used = "SolverLN";
         for (std::size_t i = 1; i <= structure.nidx; ++i) {
@@ -242,6 +249,7 @@ private:
     std::vector<VariablePtr> variables_;
     std::vector<std::pair<VariablePtr, Value>> fixed_;
     SolveFunction solve_;
+    ln::LnOptions lqn_options_;
     std::vector<std::size_t> offsets_;
     std::size_t dimension_ = 0;
     std::size_t count_ = 0;

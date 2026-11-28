@@ -35,6 +35,8 @@ import jline.lang.nodes.Transition;
 import jline.lang.processes.Distribution;
 import jline.lang.processes.Gamma;
 import jline.lang.processes.Lognormal;
+import jline.lang.processes.LogLogistic;
+import jline.lang.processes.MassAtOrigin;
 import jline.api.mam.HyperexpFitLongtail;
 import jline.lang.processes.ContinuousDistribution;
 import jline.lang.processes.Pareto;
@@ -65,7 +67,7 @@ public final class SnNonmarkovToPh {
             ProcessType.MMPP2,
             ProcessType.IMMEDIATE,
             // see _kb/03-api-layer.md for rationale
-            ProcessType.NHPP, ProcessType.MAPT, ProcessType.PHT,
+            ProcessType.NHPP, ProcessType.MAPT, ProcessType.PHT, ProcessType.NNPP,
             // The marked families are already exact matrix representations, so
             // the Bernstein conversion has nothing to add and would drop the marks.
             ProcessType.MPH, ProcessType.MMAPT, ProcessType.MPHT,
@@ -153,7 +155,20 @@ public final class SnNonmarkovToPh {
                 // the density off the distribution needs no parameter layout at all.
                 Distribution declared = declaredLaw(snInput, ist, jobClass);
                 DoubleUnaryOperator declaredPdf = declaredPdf(declared);
-                if (declaredPdf != null && RAW_PARAM_FAMILIES.contains(procType)) {
+                if (procType == ProcessType.MASSATORIGIN) {
+                    // The atom at zero has no density, so neither the Bernstein fit nor
+                    // the Erlang carrier refreshProcessRepresentations left behind (which
+                    // cannot exceed SCV 1) describes it. A two-moment APH matches the
+                    // mean and SCV, which is all the M/G/1 mean depends on.
+                    double scv = snInput.scv != null ? snInput.scv.get(ist, r) : 1.0;
+                    if (declared instanceof MassAtOrigin) {
+                        scv = ((MassAtOrigin) declared).getSCV();
+                    }
+                    map = jline.lang.processes.APH.fitMeanAndSCV(targetMean, scv).getProcess();
+                } else if (procType == ProcessType.LOGLOGISTIC && !"hyperexp".equals(phfit)
+                        && (map = logLogisticSurrogate(declared, targetMean)) != null) {
+                    // assigned in the condition: a two-moment APH, or the long-tail fit
+                } else if (declaredPdf != null && RAW_PARAM_FAMILIES.contains(procType)) {
                     map = fitShapeOrMoments(declaredPdf, declaredCcdf(declared), targetMean,
                             snInput.scv != null ? snInput.scv.get(ist, r) : 1.0, nPhases, phfit);
                 } else if (procType == ProcessType.GAMMA) {
@@ -179,6 +194,16 @@ public final class SnNonmarkovToPh {
                         }
                     };
                     map = fitShapeOrMoments(pdfFunc, targetMean,
+                            snInput.scv != null ? snInput.scv.get(ist, r) : 1.0, nPhases, phfit);
+                } else if (procType == ProcessType.LOGLOGISTIC) {
+                    final LogLogistic law = new LogLogistic(origProc.get(0).toDouble(), origProc.get(1).toDouble());
+                    DoubleUnaryOperator pdfFunc = new DoubleUnaryOperator() {
+                        @Override
+                        public double applyAsDouble(double x) {
+                            return x <= 0 ? 0.0 : law.evalPDF(x);
+                        }
+                    };
+                    map = fitShapeOrMoments(pdfFunc, declaredCcdf(law), targetMean,
                             snInput.scv != null ? snInput.scv.get(ist, r) : 1.0, nPhases, phfit);
                 } else if (procType == ProcessType.LOGNORMAL) {
                     final double mu = origProc.get(0).toDouble();
@@ -238,10 +263,40 @@ public final class SnNonmarkovToPh {
     }
 
 
+    /**
+     * The LogLogistic surrogate that does not go through the Bernstein fit, or null
+     * to fall through to it (mirrors the LOGLOGISTIC case of sn_nonmarkov_toph.m).
+     *
+     * <p>With a finite mean and a finite SCV of at least 1 the two-moment APH is
+     * exact on both moments, hence on the Pollaczek-Khinchine mean, which the
+     * Bernstein fit is not. With an infinite SCV (beta &lt;= 2) no two-moment fit
+     * exists, and the hyperexponential fitted to the ccdf across decades
+     * (Feldmann and Whitt) is the only family that follows the power-law tail.
+     * An SCV below 1 (beta large) is left to the Bernstein / CME path.
+     */
+    private static MatrixCell logLogisticSurrogate(Distribution declared, double targetMean) {
+        if (!(declared instanceof LogLogistic)) {
+            return null;
+        }
+        LogLogistic law = (LogLogistic) declared;
+        double mean = law.getMean();
+        double scv = law.getSCV();
+        if (!(mean > 0) || !Double.isFinite(mean) || !(targetMean > 0) || !Double.isFinite(targetMean)) {
+            return null;
+        }
+        if (Double.isFinite(scv) && scv >= 1.0) {
+            return jline.lang.processes.APH.fitMeanAndSCV(targetMean, scv).getProcess();
+        }
+        if (Double.isInfinite(scv)) {
+            return fitLongTailSurrogate(declaredCcdf(law), targetMean);
+        }
+        return null;
+    }
+
     /** The families whose branches below read raw parameters out of sn.proc. */
     private static final Set<ProcessType> RAW_PARAM_FAMILIES = new HashSet<ProcessType>(
             Arrays.asList(ProcessType.GAMMA, ProcessType.WEIBULL, ProcessType.LOGNORMAL,
-                    ProcessType.PARETO, ProcessType.UNIFORM));
+                    ProcessType.PARETO, ProcessType.UNIFORM, ProcessType.LOGLOGISTIC));
 
     /**
      * The density of a declared law, or null when it has none to offer here.
@@ -261,6 +316,15 @@ public final class SnNonmarkovToPh {
         }
         if (d instanceof Weibull) {
             final Weibull law = (Weibull) d;
+            return new DoubleUnaryOperator() {
+                @Override
+                public double applyAsDouble(double x) {
+                    return x <= 0 ? 0.0 : law.evalPDF(x);
+                }
+            };
+        }
+        if (d instanceof LogLogistic) {
+            final LogLogistic law = (LogLogistic) d;
             return new DoubleUnaryOperator() {
                 @Override
                 public double applyAsDouble(double x) {
@@ -444,7 +508,7 @@ public final class SnNonmarkovToPh {
      */
     private static DoubleUnaryOperator declaredCcdf(final Distribution d) {
         if (d instanceof Gamma || d instanceof Weibull || d instanceof Lognormal
-                || d instanceof Pareto) {
+                || d instanceof Pareto || d instanceof LogLogistic) {
             final ContinuousDistribution law = (ContinuousDistribution) d;
             return new DoubleUnaryOperator() {
                 @Override
@@ -572,6 +636,16 @@ public final class SnNonmarkovToPh {
                         public double applyAsDouble(double x) {
                             if (x <= 0) return 0.0;
                             return new Weibull(shapeParam, scaleParam).evalPDF(x);
+                        }
+                    };
+                } else if (procType == ProcessType.LOGLOGISTIC) {
+                    // Stored order matches LogLogistic.getProcess: {beta (shape), alpha (scale)}
+                    final LogLogistic law = new LogLogistic(origProc.get(0).toDouble(), origProc.get(1).toDouble());
+                    targetMean = law.getMean();
+                    pdfFunc = new DoubleUnaryOperator() {
+                        @Override
+                        public double applyAsDouble(double x) {
+                            return x <= 0 ? 0.0 : law.evalPDF(x);
                         }
                     };
                 } else if (procType == ProcessType.LOGNORMAL) {

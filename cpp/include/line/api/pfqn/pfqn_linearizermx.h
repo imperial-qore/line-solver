@@ -243,8 +243,9 @@ LinearizerResult<T> pfqn_linearizermx(const std::vector<T>& lambda, const Matrix
             res.Q(i, r) = sub.Q(i, k);
             res.W(i, r) = sub.W(i, k);
             // Recomputed from the ORIGINAL demand L, not from the corrected
-            // Dc the subnetwork was solved with, exactly as in the reference.
-            res.U(i, r) = res.X[r] * L(i, r);
+            // Dc the subnetwork was solved with, exactly as in the reference,
+            // and per server (U = X*D/c), as in pfqn_linearizerms.
+            res.U(i, r) = res.X[r] * L(i, r) / num_traits<T>::from_int(nservers[i]);
         }
     }
 

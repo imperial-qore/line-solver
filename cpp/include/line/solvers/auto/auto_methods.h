@@ -349,11 +349,11 @@ std::string auto_family_refusal(const std::string& family, const qn::NetworkStru
                "(setCapacity / classCap), so it would report a capped station as unbounded.";
 
     // rmf/refined resolve together off the presence of Cache nodes (fluid_resolve_method), so on a cache-free model
-    // 'rmf' is gated as 'refined' and inherits its closed-model restriction. MATLAB resolves at the same point.
+    // both are gated as 'ddpp' and inherit its model class. MATLAB resolves at the same point.
     std::string gated = method;
     if (family == "fld") {
         const std::string m = fluid::detail::fluid_unqualify(method);
-        if (m == "rmf" || m == "refined") gated = fluid::detail::fluid_has_cache(sn) ? "rmf" : "refined";
+        if (m == "rmf" || m == "refined") gated = fluid::detail::fluid_has_cache(sn) ? "rmf" : "ddpp";
     }
     qn::FeatureSet declared;
     std::string label;
@@ -446,6 +446,17 @@ std::string auto_family_refusal(const std::string& family, const qn::NetworkStru
         const std::string why = ssa::detail::ssa_nrm_supports(sn);
         if (!why.empty()) return why;
     }
+    // `tstep` keeps per-(station, class) counts only, so the rules its feature set cannot state (one class per
+    // FCFS/SIRO station, finite rates and server counts) are asked here, as `SolverSSA.supportsModelMethod`
+    // asks `ssa_tstep_refusal`. It returns the metric table, so unlike `mlmc` it stays in AUTO's catalog.
+    if (family == "ssa" && qn::ssa_method_is_tstep(method)) {
+        if constexpr (std::is_same<T, double>::value) {
+            const std::string why = ssa::ssa_tstep_refusal(sn);
+            if (!why.empty()) return why;
+        } else {
+            return "SolverSSA(method='tstep') runs under double arithmetic only";
+        }
+    }
     // A fluid Petri net has one engine, the NRM Petri runner, so `serial` is withdrawn and every other SSA
     // method is bound by that runner's reach (`ssa_fluid_refusal`, as `SolverSSA.supportsModelMethod`).
     if (family == "ssa") {
@@ -463,6 +474,16 @@ std::string auto_family_refusal(const std::string& family, const qn::NetworkStru
         // route for on an open model.
         const std::string fj = fluid::detail::fluid_forkjoin_supports(sn, method);
         if (!fj.empty()) return fj;
+        // 'ddpp' (and a cache-free rmf/refined, gated as it) states its model
+        // class as one static predicate, then asks that the fixed point be
+        // hyperbolic, which only the numbers decide. Both are the predicates
+        // solver_fluid_ddpp stops on, so a pair offered here runs.
+        if (gated == "ddpp" || fluid::detail::fluid_unqualify(gated) == "ddpp") {
+            const fluid::FluidOptions dopt;
+            fluid::FluidDdppAdmits adm = fluid::fluid_ddpp_admits(sn, dopt);
+            if (adm.ok) adm = fluid::fluid_ddpp_hyperbolic(sn, dopt);
+            if (!adm.ok) return "SolverFluid: " + adm.reason;
+        }
     }
 
     // WHAT auto_supports STILL REFUSES once the feature set has passed is one of

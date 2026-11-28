@@ -44,5 +44,6 @@ infGen = full(infGen);
 try
     assert(max(max(abs(infGen-infGenEx)))<TOL,sprintf('%s changed on InfGen.',exampleName));
 catch me
-    fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(InfGen),mat2str(InfGenEx))
+    fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(infGen),mat2str(infGenEx))
+    rethrow(me)
 end

@@ -93,6 +93,14 @@ currentpop=2;
 n=zeros(1,R);
 n(1,firstnonempty)=1;
 while ctr % for each population
+    % Wall-clock budget, read every 1024 populations. A recursion cut short
+    % holds the metrics of a smaller population only, which is no answer to
+    % this one, so it raises instead of returning an interim result.
+    if mod(ctr, 1024) == 0 && lineTimeoutExceeded()
+        line_error('LINE:numerical:Timeout', mfilename, sprintf(['Exact MVA overran the wall-clock ' ...
+            'time budget (options.timeout) after %d of %d populations; a partial recursion has no ' ...
+            'valid result. Use an approximate method or raise the budget.'], totpop-ctr, totpop));
+    end
     s=1;
     while s <= R
         pos_n_1s=0;

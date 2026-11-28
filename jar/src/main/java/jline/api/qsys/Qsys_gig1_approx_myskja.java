@@ -23,6 +23,11 @@ public final class Qsys_gig1_approx_myskja {
         HashMap<String, Object> result = new HashMap<String, Object>();
 
         double rho = lambda / mu;
+        if (rho >= 1.0) { // saturated: no steady state, the mean response time is unbounded
+            result.put("W", Double.POSITIVE_INFINITY);
+            result.put("rhohat", 1.0);
+            return result;
+        }
 
         double Wq = rho / (2.0 * mu * (1.0 - rho))
                 * ((1.0 + cs * cs) + Math.pow(q0 / qa, 1.0 / rho - rho) * (1.0 / rho) * (ca * ca - 1.0));

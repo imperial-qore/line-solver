@@ -6,13 +6,24 @@ function [Q,U,R,T,C,X,lG,runtime,iter,method] = solver_ncld(sn, options)
 M = sn.nstations;    %number of stations
 K = sn.nclasses;
 nservers = sn.nservers;
+% A finite multiserver station beside a declared limited load dependence runs
+% at min(n,c)*lld(n), as in SolverCTMC and SolverSSA. The lld row alone
+% (all ones at a station that declares none) dropped c, and the gate below
+% never saw it: a vector IF is true only when EVERY finite station has more
+% than one server, so one single-server queue disarmed it.
+msFolded = false;
+if ~isempty(sn.lldscaling) && any(isfinite(nservers) & nservers > 1) ...
+        && ~lld_encodes_multiserver(sn, nservers, M)
+    sn.lldscaling = ncld_fold_servers(sn);
+    msFolded = true;
+end
 if nservers(isfinite(nservers))>1
     if isempty(sn.lldscaling) && M==2 && all(isfinite(sn.njobs))
         for ist=1:M
             Nt = sum(sn.njobs);
             sn.lldscaling(ist,1:Nt) = min(1:Nt,sn.nservers(ist));
         end
-    elseif lld_encodes_multiserver(sn, nservers, M)
+    elseif msFolded || lld_encodes_multiserver(sn, nservers, M)
         % caller already installed mu(n)=min(n,c); nservers stays at c for U
         % normalization. see _kb/06-solver-catalog.md (NC section)
     else
@@ -58,6 +69,9 @@ eta = ones(1,M);
 if all(sched~=SchedStrategy.FCFS) options.iter_max=1; end
 iter = 0;
 while max(abs(1-eta./eta_1)) > options.iter_tol & iter < options.iter_max
+    if iter > 0 && lineTimeoutExceeded()
+        break % wall-clock budget: keep the last non-exponential iterate
+    end
     iter = iter + 1;
     eta_1 = eta;
     M = sn.nstations;    %number of stations
@@ -120,7 +134,7 @@ while max(abs(1-eta./eta_1)) > options.iter_tol & iter < options.iter_max
             % Only warn when the multiserver is not already represented by the
             % load-dependent rates: SolverNC converts mu(n)=min(n,c) upfront, and
             % that case is solved exactly, so it must not warn.
-            if strcmpi(options.method,'exact') && nservers(ist)>1 ...
+            if strcmpi(options.method,'exact') && nservers(ist)>1 && ~msFolded ...
                     && ~isequal(lldscaling(ist,1:Nt), min(1:Nt,nservers(ist)))
                 %options.method = 'default';
                 line_warning(mfilename,sprintf('%s does not support exact multiserver yet. Switching to approximate method.\n', 'SolverNC'));
@@ -275,7 +289,27 @@ while max(abs(1-eta./eta_1)) > options.iter_tol & iter < options.iter_max
 
     [Q,U,R,T,C,X] = sn_deaggregate_chain_results(sn, Lchain, ST, STchain, Vchain, alpha, [], [], Rchain, Tchain, [], Xchain);
 
-    [ST,gamma,~,~,~,~,eta] = npfqn_nonexp_approx(options.config.highvar,sn,ST0,V,SCV,T,U,gamma,nservers);
+    % The FCFS correction reads sum(U) as a utilization in [0,1] and rescales
+    % ST towards eta*nservers/sum(T). At a limited-load-dependent station the
+    % deaggregated U is T*ST at scaling 1, which reaches max(lldscaling) at
+    % saturation, not 1: fed in raw it gave rho > 1, an eta > 1 and weights
+    % rho^8 that multiplied ST on every pass, until the service times diverged
+    % and the solver returned Tput 0 and RespT ~1e14 for every multi-class
+    % load-dependent FCFS model. The station is therefore presented as what it
+    % is at saturation, a server of capacity c = max(lldscaling): U/c as its
+    % utilization and c as its server count, the same reading the final U
+    % block below applies. A row of ones leaves both untouched.
+    Uapx = U; capapx = nservers;
+    for ist=1:M
+        if isfinite(nservers(ist)) && nservers(ist) <= 1
+            pk = max(lldscaling(ist,:));
+            if isfinite(pk) && pk > 0
+                Uapx(ist,:) = U(ist,:) / pk;
+                capapx(ist) = pk;
+            end
+        end
+    end
+    [ST,gamma,~,~,~,~,eta] = npfqn_nonexp_approx(options.config.highvar,sn,ST0,V,SCV,T,Uapx,gamma,capapx);
 end
 
 
@@ -347,17 +381,27 @@ function tf = lld_encodes_multiserver(sn, nservers, M)
 % True if every finite multi-server station already carries mu(n)=min(n,c) in
 % lldscaling, i.e. the multiserver is fully described by the load-dependent
 % rates and needs no further handling.
+% The row is checked as far as a station's queue can reach: the closed
+% population on a closed model (min(n,c)=n below it, so a row of width N
+% suffices even when c > N), and at least c on an open or mixed one, whose open
+% chains take the queue past any closed population. The open case used to be
+% refused outright (Ntot < 1 on a purely open model), so a row the 'exact' arm
+% had already converted was folded a SECOND time by NCLD_FOLD_SERVERS, giving
+% a 2-server station the rates of min(n,2)^2.
 tf = false;
 Ntot = sum(sn.njobs(isfinite(sn.njobs)));
-if isempty(sn.lldscaling) || ~isfinite(Ntot) || Ntot < 1
-    return
-end
-if size(sn.lldscaling,2) < Ntot
+hasOpen = any(isinf(sn.njobs));
+if isempty(sn.lldscaling) || (~hasOpen && Ntot < 1)
     return
 end
 for ist=1:M
     if isfinite(nservers(ist)) && nservers(ist) > 1
-        if ~isequal(sn.lldscaling(ist,1:Ntot), min(1:Ntot, nservers(ist)))
+        K = Ntot;
+        if hasOpen
+            K = max(Ntot, nservers(ist));
+        end
+        if size(sn.lldscaling,2) < K || ...
+                ~isequal(sn.lldscaling(ist,1:K), min(1:K, nservers(ist)))
             return
         end
     end
@@ -377,5 +421,27 @@ if b == 0
 end
 while b > 1 && murow(b-1) == murow(b)
     b = b - 1;
+end
+end
+
+function lld = ncld_fold_servers(sn)
+% LLD = NCLD_FOLD_SERVERS(SN)
+% Multiplies min(n,c) into the limited load dependence row of every finite
+% multiserver station. The row is first widened, holding its last column, to
+% reach both c and the closed population, so the saturation level that
+% pfqn_ldmx_ec reads off the row stays where the station actually saturates.
+lld = sn.lldscaling;
+w = size(lld,2);
+Ntot = sum(sn.njobs(isfinite(sn.njobs)));
+cfin = sn.nservers(isfinite(sn.nservers));
+width = max([w, Ntot, cfin(:)']);
+if width > w
+    lld(:, (w+1):width) = repmat(lld(:,w), 1, width - w);
+end
+for ist = 1:sn.nstations
+    c = sn.nservers(ist);
+    if isfinite(c) && c > 1
+        lld(ist,:) = lld(ist,:) .* min(1:width, c);
+    end
 end
 end

@@ -214,8 +214,11 @@ public class MatrixMethodAnalyzer implements FluidAnalyzer {
                     } else {
                         double arrivalRateToQueue = 0.0;
                         for (int srcIst = 0; srcIst < M; srcIst++) {
-                            if (sourceArrivals.get(srcIst, r) > 0) {
-                                arrivalRateToQueue += sourceArrivals.get(srcIst, r) * P.get(srcIst * K + r, ist * K + r);
+                            // summed over the source class s: P carries class switching
+                            for (int s = 0; s < K; s++) {
+                                if (sourceArrivals.get(srcIst, s) > 0) {
+                                    arrivalRateToQueue += sourceArrivals.get(srcIst, s) * P.get(srcIst * K + s, ist * K + r);
+                                }
                             }
                         }
                         if (arrivalRateToQueue > 0) {
@@ -718,6 +721,9 @@ public class MatrixMethodAnalyzer implements FluidAnalyzer {
         if (options.stiff) {
             LSODA odeSolver = options.odesolvers.stiffIntegratorFor(tRange[0], tRange[1], options.tol,
                     options.tol > GlobalConstants.CoarseTol);
+            // Set on every call, to null when unbudgeted: stiffIntegratorFor may hand
+            // back a shared instance still carrying a previous caller's condition.
+            odeSolver.setStopCondition(jline.solvers.fluid.FluidTimeoutStop.chain(null));
             try {
                 odeSolver.integrate(ode, tRange[0], y0, tRange[1], nextState);
             } catch (RuntimeException e) {
@@ -756,6 +762,8 @@ public class MatrixMethodAnalyzer implements FluidAnalyzer {
             odeSolver.clearStepHandlers();
             TransientDataHandler stepHandler = new TransientDataHandler(nStatesFiltered);
             odeSolver.addStepHandler(stepHandler);
+            odeSolver.clearEventHandlers();
+            jline.solvers.fluid.FluidTimeoutStop.attach(odeSolver, tRange[0], tRange[1]);
             odeSolver.integrate(ode, tRange[0], y0, tRange[1], nextState);
             result.t = stepHandler.tVec;
             Tmax = result.t.getNumRows();

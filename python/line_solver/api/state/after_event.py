@@ -130,6 +130,88 @@ def after_event_init(sn):
     return ctx
 
 
+def _after_event_setup(sn, ind, inspace, event, job_class, is_simulation, ctx, no_promote):
+    """after_event at a setup/delay-off station (see state/setup_delayoff.py)."""
+    from .setup_delayoff import (setup_info, setup_arrival_variants, setup_departure_variants,
+                                 setup_local_event)
+    R = int(sn.nclasses)
+
+    def inner(rows, ev, cls):
+        sn._setup_inner = True
+        try:
+            return after_event(sn, ind, rows, ev, cls, is_simulation, ctx, no_promote)
+        finally:
+            sn._setup_inner = False
+
+    if event in (EventType.SETUP, EventType.DELAYOFF):
+        info = setup_info(sn, ind)
+        ist = info['ist']
+        K = np.asarray(sn.phasessz[ist], dtype=int)
+        Ks = np.asarray(sn.phaseshift[ist], dtype=int)
+        V = int(np.sum(sn.nvars[ind]))
+
+        def promote(row):
+            # the server that finished its setup takes the head-of-line job
+            n = len(row)
+            nbuf = n - int(np.sum(K)) - V
+            buf = row[:nbuf]
+            if nbuf <= 0 or not np.any(buf > 0):
+                return [(row, 1.0, 0)]
+            cls = int(buf[-1]) - 1
+            pie_c = np.asarray(sn.pie[ist][cls], dtype=float).ravel()
+            out = []
+            for k in range(int(K[cls])):
+                p = float(pie_c[k]) if k < pie_c.size else 0.0
+                if p <= 0:
+                    continue
+                new = row.copy()
+                new[1:nbuf] = buf[:-1]
+                new[0] = 0
+                new[nbuf + int(Ks[cls]) + k] += 1
+                out.append((new, p, cls + 1))
+            return out
+        return setup_local_event(sn, ind, inspace, event, job_class, promote)
+
+    outs, rates, probs, starts, preempts = [], [], [], [], []
+
+    def collect(res, weight, post=None):
+        o, rt, pr, st, pe = res
+        o = np.atleast_2d(o)
+        if o.size == 0:
+            return
+        rt = np.asarray(rt, dtype=float).ravel()
+        pr = np.asarray(pr, dtype=float).ravel()
+        st = np.atleast_2d(st)
+        pe = np.atleast_2d(pe)
+        for i in range(o.shape[0]):
+            variants = [(o[i], 1.0)] if post is None else post(o[i])
+            for row, p in variants:
+                outs.append(row)
+                # A DEPARTURE is the active half of its synchronization, and the
+                # generator reads an active event's branching from its RATE only
+                # (its outprob is not multiplied in), so the delay-off phase
+                # split `p` is folded into the rate. Leaving it in outprob gave
+                # every phase the full departure rate: a two-phase delay-off law
+                # turned each departure into two (QLen 2.078 against 1.797).
+                # The arrival weight stays a probability: an ARV is passive.
+                rates.append((rt[i] if i < rt.size else rt[-1]) * p)
+                probs.append(weight * (pr[i] if i < pr.size else 1.0))
+                starts.append(st[i] if i < st.shape[0] else np.zeros(R))
+                preempts.append(pe[i] if i < pe.shape[0] else np.zeros(R))
+
+    for row in inspace:
+        if event == EventType.ARV:
+            for vrow, w in setup_arrival_variants(sn, ind, row, job_class):
+                collect(inner(np.atleast_2d(vrow), event, job_class), w)
+        else:  # DEP
+            collect(inner(np.atleast_2d(row), event, job_class), 1.0,
+                    lambda r: setup_departure_variants(sn, ind, r, job_class))
+    if not outs:
+        return _no_successor(R)
+    return (np.array(outs), np.array(rates).reshape(-1, 1), np.array(probs).reshape(-1, 1),
+            np.array(starts), np.array(preempts))
+
+
 def after_event(sn, ind, inspace, event, job_class, is_simulation=False, ctx=None, no_promote=False):
     """
     Compute successor states after an event at a stateful node.
@@ -157,6 +239,56 @@ def after_event(sn, ind, inspace, event, job_class, is_simulation=False, ctx=Non
     inspace = np.atleast_2d(inspace).astype(float)
     M = sn.nstations
     R = sn.nclasses
+
+    # Server setup and delay-off (Queue.set_delay_off): the block moves wrap
+    # the ordinary FCFS events, and SETUP/DELAYOFF are the block's own clocks.
+    _sinfo = getattr(sn, '_setup_info', None)
+    if _sinfo and ind in _sinfo and event in (EventType.ARV, EventType.DEP,
+                                              EventType.SETUP, EventType.DELAYOFF) \
+            and not getattr(sn, '_setup_inner', False):
+        return _after_event_setup(sn, ind, inspace, event, job_class, is_simulation, ctx, no_promote)
+
+    # Retrial with a finite number of attempts: the attempt-level block moves
+    # wrap the ordinary arrival and retry (state/retrial_attempts.py).
+    _ainfo = getattr(sn, '_attempts_info', None)
+    if _ainfo and ind in _ainfo and event in (EventType.ARV, EventType.RETRY) \
+            and not getattr(sn, '_attempts_inner', False):
+        from .retrial_attempts import after_event_attempts
+
+        def _inner(rows, ev, cls):
+            sn._attempts_inner = True
+            try:
+                return after_event(sn, ind, rows, ev, cls, is_simulation, ctx, no_promote)
+            finally:
+                sn._attempts_inner = False
+        res = after_event_attempts(sn, ind, inspace, event, job_class, _inner)
+        if np.atleast_2d(res[0]).size == 0:
+            return _no_successor(R)
+        return res
+
+    # Server parallelism: a departure frees its job's servers without the
+    # ordinary one-for-one promotion, which promote_fitting replaces.
+    _pinfo = getattr(sn, '_parallel_info', None)
+    if _pinfo and ind in _pinfo and event == EventType.DEP and not no_promote:
+        from .server_parallelism import promote_fitting
+        o, rt, pr, st, pe = after_event(sn, ind, inspace, event, job_class, is_simulation, ctx, True)
+        o = np.atleast_2d(o)
+        if o.size == 0:
+            return _no_successor(R)
+        rows, rates, probs, starts, preempts = [], [], [], [], []
+        rt = np.ravel(rt); pr = np.ravel(pr); st = np.atleast_2d(st); pe = np.atleast_2d(pe)
+        for i in range(o.shape[0]):
+            for new, p, started in promote_fitting(sn, ind, o[i]):
+                # active event: the promotion's phase split goes into the rate
+                # (see _after_event_setup), the generator ignores an active outprob
+                rows.append(new); rates.append(rt[min(i, rt.size - 1)] * p)
+                probs.append(pr[i] if i < pr.size else 1.0)
+                s_ = st[min(i, st.shape[0] - 1)].copy() if st.size else np.zeros(R)
+                for h in started:
+                    s_[h] = h + 1
+                starts.append(s_); preempts.append(pe[min(i, pe.shape[0] - 1)] if pe.size else np.zeros(R))
+        return (np.array(rows), np.array(rates).reshape(-1, 1), np.array(probs).reshape(-1, 1),
+                np.array(starts), np.array(preempts))
 
     # Join synchronization stations on FJ-augmented structs carry a plain
     # per-class count state handled by a dedicated branch (they are stations,
@@ -287,6 +419,18 @@ def after_event(sn, ind, inspace, event, job_class, is_simulation=False, ctx=Non
                 else:
                     eff[i] = (lambda cf, jf: (lambda n: np.asarray(cf(n), dtype=float) * np.asarray(jf(n), dtype=float)))(cd_h, jd_h)
             cdscaling = eff
+
+        # Round-robin (finite quantum) stations carry a trailing quantum-phase
+        # block and are served by their own handler (Haverkort 1998, Sect. 6.4).
+        if getattr(sn.sched[ist], 'name', None) == 'RR':
+            from .round_robin import after_event_station_rr
+            return after_event_station_rr(
+                sn, ind, ist, inspace, event, job_class, R,
+                float(np.ravel(sn.nservers)[ist]), K, Ks,
+                sn.mu, sn.phi, sn.pie, sn.proc, lldscaling, lldlimit, cdscaling,
+                sn.cap if hasattr(sn, 'cap') else None,
+                sn.classcap if hasattr(sn, 'classcap') else None,
+                V, is_simulation)
 
         from .after_event_station import after_event_station
         return after_event_station(

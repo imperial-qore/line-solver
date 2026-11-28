@@ -252,6 +252,9 @@ classdef ParamEstimator < handle
             options.tol = 1e-3;
             options.solver = @SolverAuto;
             options.openPopulation = 100;
+            % seed of the stream drawn by the sampling estimators ('gibbs');
+            % empty draws from the global stream, as before
+            options.seed = [];
         end
 
         function desc = getRequiredMetrics(method)

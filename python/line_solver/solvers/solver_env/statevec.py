@@ -19,7 +19,7 @@ from scipy.sparse import issparse
 from ...api.mc.ctmc import ctmc_timeaverage, ctmc_solve_reducible
 from ...api.solvers.ctmc.handler import solver_ctmc_basic, SolverCTMCOptions
 from ...api.state.marginal import toMarginal
-from ...api.mam.map_analysis import map_pie, map_mean, map_cdf
+from ...api.mam.map_analysis import map_pie, map_mean
 from ...api.mam.ldqbd_mphc import ldqbd_mphc
 from ...api.sn.predicates import sn_has_load_dependence
 from ...api.sn.network_struct import NodeType
@@ -514,12 +514,16 @@ def solver_env_statevec(env, solvers, options):
         solver_e = solvers[e]
         timespan = _inner_opt(solver_e, 'timespan')
         cutoff = _inner_opt(solver_e, 'cutoff')
-        if timespan is None or len(timespan) < 2 or not np.isfinite(timespan[1]):
-            raise LineInputError("The statevec analyzer requires a finite inner-solver timespan "
-                               "for stage %d, e.g. CTMC(model, timespan=[0, T])." % e, error_id='LINE:input:Option')
+        # No horizon is needed: every sojourn is solved in closed form below
+        # (resolvent, Kronecker solve or fixed-time exponential), so the inner
+        # solver's timespan is not read, and [0, inf] is as good as [0, T].
+        if not isinstance(env.holdTime[e], (list, tuple)):
+            raise LineUnsupportedError("The statevec analyzer needs a Markovian (MAP) holding time at stage %d; "
+                                       "a semi-Markov stage is solved by method='smp'." % e,
+                                       error_id='LINE:unsupported:SemiMarkov')
         sn_e = ensemble[e].get_struct()
         backend = type(solver_e).__name__
-        st = {'timespan': list(timespan)}
+        st = {}
         if 'MAM' in backend:
             ld = ldqbd_ld(sn_e, cutoff)
             Qf, level_of = ldqbd_flatten(ld)
@@ -589,7 +593,6 @@ def solver_env_statevec(env, solvers, options):
         st = stages[e]
         Q = st['Q']
         pi0 = pi_enter[e]
-        t0, t1 = st['timespan'][0], st['timespan'][1]
 
         if sojourn_det:
             d_e = max(map_mean(env.holdTime[e][0], env.holdTime[e][1]), np.finfo(float).eps)
@@ -610,23 +613,37 @@ def solver_env_statevec(env, solvers, options):
             pi_time_avg[e] = pi_res
             return
 
-        # General Markovian sojourn: adaptive transient pi(t)=pi0*exp(Q t).
-        from scipy.integrate import solve_ivp
-        sol = solve_ivp(lambda t, y: y @ Q, [t0, t1], pi0, method='RK23',
-                        rtol=1e-3, atol=1e-6, dense_output=False)
-        tgrid = sol.t
-        pit = sol.y.T
+        # General Markovian sojourn, solved EXACTLY on the joint chain of the
+        # stage state and the phase of the holding-time MMAP
+        # H = [D0h, D1h, D1h_0, ..., D1h_{E-1}] (mark h = switch to stage h).
+        # The joint generator while in stage e is Q (+) D0h, entered at
+        # pi0 (x) alpha, alpha the phase law a fresh sojourn starts in. Then
+        #   x = (pi0 (x) alpha) (-(Q (+) D0h))^-1
+        # is the expected time spent in each joint state over one sojourn, so
+        #   time average   = x (I (x) 1)        / E[sojourn]
+        #   exit toward h  = x (I (x) D1h_h 1)  / P(next stage is h).
+        # The time average is the law the stage REPORTS: a sojourn-weighted
+        # mean, not the law at the exit epoch, which is what an exit-CDF weight
+        # gives (the two agree only for an exponential sojourn). The exit law
+        # per destination is what post() hands on, conditioned on the mark, so
+        # competing non-exponential clocks are exact as well.
+        H = env.holdTime[e]
+        D0h = np.asarray(H[0], dtype=float)
+        D1h = np.asarray(H[1], dtype=float)
+        p = D0h.shape[0]
+        alpha = np.asarray(map_pie(D0h, D1h), dtype=float).ravel()
+        d = Q.shape[0]
+        A = -(np.kron(Q, np.eye(p)) + np.kron(np.eye(d), D0h))
+        x = np.linalg.solve(A.T, np.kron(pi0, alpha))
+        X = x.reshape(d, p)
+        occ = X.sum(axis=1)
+        pi_time_avg[e] = _row_normalize_nonneg(occ)
         for h in range(E):
             if E0rate[e, h] <= 0:
                 pi_exit_dest[e][h] = None
                 continue
-            D0, D1 = _map_rep(env.env[e][h])
-            w = _cdf_increment_weights(D0, D1, tgrid)
-            pi_exit_dest[e][h] = _weighted_avg_rows(pit, w)
-        D0h, D1h = env.holdTime[e][0], env.holdTime[e][1]
-        wh = _cdf_increment_weights(D0h, D1h, tgrid)
-        avg = _weighted_avg_rows(pit, wh)
-        pi_time_avg[e] = avg if avg is not None else pit[-1, :]
+            exit_h = X @ (np.asarray(H[2 + h], dtype=float) @ np.ones(p))
+            pi_exit_dest[e][h] = _row_normalize_nonneg(exit_h) if exit_h.sum() > 0 else None
 
     # ---- post: chain entry distributions ----
     def post():
@@ -715,21 +732,3 @@ def solver_env_statevec(env, solvers, options):
     # A Cache reports on the node object, not in Q/U/T; see _cache_blend.
     cache_records = _cache_blend(ensemble, stages, pi_time_avg, env, E, K)
     return Qval, Uval, Rval, Tval, cache_records
-
-
-def _cdf_increment_weights(D0, D1, t):
-    nt = len(t)
-    w = np.zeros(nt)
-    if nt < 2:
-        return w
-    later = map_cdf(D0, D1, np.asarray(t[1:]))
-    earlier = map_cdf(D0, D1, np.asarray(t[:-1]))
-    w[1:] = np.asarray(later).ravel() - np.asarray(earlier).ravel()
-    return w
-
-
-def _weighted_avg_rows(pit, w):
-    sw = float(np.sum(w))
-    if np.any(np.isnan(w)) or not (sw > 0):
-        return None
-    return (w @ pit) / sw

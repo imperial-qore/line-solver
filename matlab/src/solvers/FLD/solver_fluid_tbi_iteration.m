@@ -1,5 +1,5 @@
-function [xvec_it, xvec_t, t, iter] = solver_fluid_tbi_iteration(sn, N, Mu, Phi, PH, P, S, xvec_it, ydefault, slowrate, Tstart, max_time, options)
-% [XVEC_IT, XVEC_T, T, ITER] = SOLVER_FLUID_TBI_ITERATION(SN, N, MU, PHI, PH, P, S, XVEC_IT, YDEFAULT, SLOWRATE, TSTART, MAX_TIME, OPTIONS)
+function [xvec_it, xvec_t, t, iter] = solver_fluid_tbi_iteration(sn, N, Mu, Phi, PH, P, S, xvec_it, ydefault, slowrate, options)
+% [XVEC_IT, XVEC_T, T, ITER] = SOLVER_FLUID_TBI_ITERATION(SN, N, MU, PHI, PH, P, S, XVEC_IT, YDEFAULT, SLOWRATE, OPTIONS)
 %
 % Trajectory-based iteration (TBI) for the transient fluid solution.
 % The station set is partitioned into cells (tbi_partition). On each time
@@ -177,7 +177,9 @@ T0 = timespan(1);
 T = 0;
 while (isfinite(timespan(2)) && T < timespan(2)) || (goon && iter < iter_max)
     iter = iter + 1;
-    if toc(Tstart) > max_time
+    % Never before the first window: it is the only iterate the caller can be
+    % handed, and the OutputFcn already cuts that window short on the budget.
+    if iter > 1 && lineTimeoutExceeded()
         goon = false;
         break;
     end
@@ -246,7 +248,7 @@ while (isfinite(timespan(2)) && T < timespan(2)) || (goon && iter < iter_max)
         delta = max(abs(Ynew(:) - Yold(:)));
         tprev = tgrid;
         Yprev = Ynew;
-        if delta < tbi_tol || toc(Tstart) > max_time
+        if delta < tbi_tol || lineTimeoutExceeded()
             break
         end
     end

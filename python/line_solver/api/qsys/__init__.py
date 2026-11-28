@@ -12,9 +12,17 @@ Key algorithms:
     MAP/D queues: qsys_mapdc, qsys_mapd1
     MAP/PH queues: qsys_phph1, qsys_mapph1, qsys_mapm1, qsys_mapmc, qsys_mapmap1
     Scheduling: qsys_mg1_prio, qsys_mg1_srpt, qsys_mg1_fb, etc.
-    Loss systems: qsys_mm1k_loss, qsys_mg1k_loss, qsys_mxm1
+    Loss systems: qsys_mm1k_loss, qsys_mg1k_loss, qsys_mxm1, qsys_oi_loss
+    Skill-based FCFS-ALIS pool: qsys_fcfs_alis
+    Transient M/M/1 and M/M/1/K: qsys_mm1_transient, qsys_mm1k_transient
+    M/G/1 variants: qsys_mxg1, qsys_mg1_vacation, qsys_mg1_breakdown
     Exact finite buffer: qsys_mapg1k, qsys_mmapg1k, qsys_mapg1k_perflow, qsys_svclaw_coeffs
     Synchronous M/G/c/K bounds: qsys_mgck_sync
+    Exact classical queues: qsys_mmckk, qsys_mg1kk, qsys_ddckk, qsys_engset,
+    qsys_mmcc, qsys_mgc_ps, qsys_gimc, qsys_md1, qsys_mer1, qsys_mh21,
+    qsys_mg1_setup, qsys_mg1_exceptional, qsys_mg1_busy, qsys_mg1_conservation,
+    qsys_mg1_prio_pr, qsys_mmc_prio, qsys_mg1_sjf
+    Priority M/M/c tardiness: qsys_mmc_prio_tardiness, qsys_mmc_prio_eta
     Conditional Lindley: qsys_mm1_lindley, qsys_hh1_lindley, qsys_tandem_lindley
     Tandem tail bounds: qsys_tandem_ub_ciucu
     Abandonment: qsys_mgisrgi_whitt (M/GI/s/r+GI), qsys_erlanga (M/M/s/r+M),
@@ -23,6 +31,7 @@ Key algorithms:
     Time-varying: qsys_mtginf (Mt/G/inf, exact)
     Extremal bounds: qsys_gig1_bnds_extremal
     Time-varying fluid: qsys_gtmtst_fluid (Gt/Mt/st+GI)
+    Time-varying staffing waiting-time law: qsys_mtmstm_dets (Mt/M/st+M, DETS)
     Diffusion: qsys_ggnm_diffusion (G/GI/n/m), qsys_ggingi_tga (G/GI/n+GI)
 """
 
@@ -39,6 +48,8 @@ _LAZY_SUBMODULES = {
     'MmapMap1Result': '.mmapmap1',
     'qsys_mmapgk1': '.mmapgk1',
     'MmapGk1Result': '.mmapgk1',
+    'qsys_mmapgk1_lcfspr': '.mmapgk1_lcfspr',
+    'MmapGk1LcfsprResult': '.mmapgk1_lcfspr',
     'qsys_mdc_crommelin': '.mdc_crommelin',
     'qsys_dmc': '.dmc',
     'qsys_phm1': '.phm1',
@@ -58,6 +69,7 @@ _LAZY_SUBMODULES = {
     'qsys_mtginf': '.mtginf',
     'qsys_gig1_bnds_extremal': '.extremal',
     'qsys_gtmtst_fluid': '.tvfluid',
+    'qsys_mtmstm_dets': '.dets',
     'qsys_ggnm_diffusion': '.diffusion',
     'qsys_ggingi_tga': '.gaussian_ed',
     'qsys_mtgs0_mol': '.mol',
@@ -78,6 +90,10 @@ _LAZY_SUBMODULES = {
     'qsys_mminf': '.basic',
     'qsys_mginf': '.basic',
     'qsys_mmcc_retrial_fp': '.basic',
+    'qsys_retrial_isstable': '.basic',
+    'qsys_mg11_retrial': '.basic',
+    'qsys_mm11_retrial': '.basic',
+    'qsys_mg11_retrial_ht': '.basic',
     'qsys_gig1_rq': '.basic',
     'qsys_gig1_approx_allencunneen': '.approximations',
     'qsys_gig1_approx_kingman': '.approximations',
@@ -105,15 +121,41 @@ _LAZY_SUBMODULES = {
     'qsys_mg1_psjf': '.scheduling',
     'qsys_mg1_setf': '.scheduling',
     'qsys_mm1k_loss': '.loss',
+    'qsys_oi_loss': '.loss',
+    'qsys_fcfs_alis': '.fcfs_alis',
+    'qsys_mm1_transient': '.transient',
+    'qsys_mm1k_transient': '.transient',
     'qsys_mg1k_loss': '.loss',
     'qsys_mg1k_loss_mgs': '.loss',
     'qsys_mxm1': '.loss',
+    'qsys_mxg1': '.mg1_variants',
+    'qsys_mg1_vacation': '.mg1_variants',
+    'qsys_mg1_breakdown': '.mg1_variants',
     'qsys_ldps_workload': '.workload',
     'qsys_mapg1k': '.mapg1k',
     'qsys_mmapg1k': '.mapg1k',
     'qsys_mapg1k_perflow': '.mapg1k',
     'qsys_svclaw_coeffs': '.mapg1k',
     'qsys_mgck_sync': '.mgck_sync',
+    'qsys_mmckk': '.exact_models',
+    'qsys_engset': '.exact_models',
+    'qsys_mg1kk': '.exact_models',
+    'qsys_ddckk': '.exact_models',
+    'qsys_mg1_setup': '.exact_models',
+    'qsys_mg1_exceptional': '.exact_models',
+    'qsys_mmcc': '.exact_models',
+    'qsys_mgc_ps': '.exact_models',
+    'qsys_mg1_prio_pr': '.exact_models',
+    'qsys_mmc_prio': '.exact_models',
+    'qsys_mmc_prio_tardiness': '.prio_tardiness',
+    'qsys_mmc_prio_eta': '.prio_tardiness',
+    'qsys_mg1_conservation': '.exact_models',
+    'qsys_mg1_sjf': '.exact_models',
+    'qsys_mg1_busy': '.exact_models',
+    'qsys_gimc': '.exact_models',
+    'qsys_md1': '.exact_models',
+    'qsys_mer1': '.exact_models',
+    'qsys_mh21': '.exact_models',
     'QueueResult': '.map_queues',
     'ph_to_map': '.map_queues',
     'qsys_phph1': '.map_queues',
@@ -160,6 +202,8 @@ __all__ = [
     'qsys_mmapmap1',
     'qsys_mmapgk1',
     'MmapGk1Result',
+    'qsys_mmapgk1_lcfspr',
+    'MmapGk1LcfsprResult',
     'MapPhcResult',
     'qsys_mapd1',
     'qsys_mdc_crommelin',
@@ -180,6 +224,10 @@ __all__ = [
     'qsys_mminf',
     'qsys_mginf',
     'qsys_mmcc_retrial_fp',
+    'qsys_retrial_isstable',
+    'qsys_mg11_retrial',
+    'qsys_mm11_retrial',
+    'qsys_mg11_retrial_ht',
     # G/G/1 approximations
     'qsys_gig1_rq',
     'qsys_gigk_rqt',
@@ -217,9 +265,18 @@ __all__ = [
     'qsys_mg1_setf',
     # Loss systems
     'qsys_mm1k_loss',
+    'qsys_oi_loss',
+    'qsys_fcfs_alis',
+    # Closed-form transient M/M/1 and M/M/1/K
+    'qsys_mm1_transient',
+    'qsys_mm1k_transient',
     'qsys_mg1k_loss',
     'qsys_mg1k_loss_mgs',
     'qsys_mxm1',
+    # M/G/1 variants (batch arrivals, vacations, breakdowns)
+    'qsys_mxg1',
+    'qsys_mg1_vacation',
+    'qsys_mg1_breakdown',
     # Exact MAP/G/1/K finite-buffer family
     'qsys_mapg1k',
     'qsys_mmapg1k',
@@ -227,6 +284,26 @@ __all__ = [
     'qsys_svclaw_coeffs',
     # Synchronous M/G/c/K approximation with dual bounds
     'qsys_mgck_sync',
+    # Exact classical queues (finite source, loss, priorities, SJF, GI/M/c, M/D/1, M/E_r/1, M/H2/1)
+    'qsys_mmckk',
+    'qsys_engset',
+    'qsys_mg1kk',
+    'qsys_ddckk',
+    'qsys_mg1_setup',
+    'qsys_mg1_exceptional',
+    'qsys_mmcc',
+    'qsys_mgc_ps',
+    'qsys_mg1_prio_pr',
+    'qsys_mmc_prio',
+    'qsys_mmc_prio_tardiness',
+    'qsys_mmc_prio_eta',
+    'qsys_mg1_conservation',
+    'qsys_mg1_sjf',
+    'qsys_mg1_busy',
+    'qsys_gimc',
+    'qsys_md1',
+    'qsys_mer1',
+    'qsys_mh21',
     # MAP/PH queues
     'QueueResult',
     'ph_to_map',
@@ -277,6 +354,7 @@ __all__ = [
     'qsys_gig1_bnds_extremal',
     # Time-varying many-server fluid queue
     'qsys_gtmtst_fluid',
+    'qsys_mtmstm_dets',
     # G/GI/n/m diffusion approximation
     'qsys_ggnm_diffusion',
     # Heavily-loaded G/GI/n+GI Gaussian approximation

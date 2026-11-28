@@ -321,6 +321,13 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         # strategy written once serves NC as well as MVA and CTMC.
         if self.maybe_transform():
             return self
+        # a closed chain whose (station,class) routing has several closed sets would
+        # be normalized over all of them at once; see sn_reducible_chain_refusal
+        if hasattr(getattr(self, 'model', None), 'getStruct'):
+            from ...api.sn.reducible_chain import sn_reducible_chain_refusal
+            _red_why = sn_reducible_chain_refusal(self.model.getStruct())
+            if _red_why:
+                raise LineUnsupportedError(_red_why, error_id='LINE:unsupported:Structure')
         # A fresh analysis invalidates any prior unstable-utilization cap.
         self._unstable_util_capped = False
         # see _kb/06-solver-catalog.md (Wrappers: "Python lang='java' opt-in JAR delegation")
@@ -746,6 +753,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                         it: int
                         runtime: float
                         method: str
+                        LossN: Optional[dict] = None   # read by getAvgLinkTable
 
                     self._result = LossnResult(
                         Q=result.QN,
@@ -757,7 +765,8 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                         STeff=np.zeros((M, K)),
                         it=result.it,
                         runtime=result.runtime,
-                        method=result.method
+                        method=result.method,
+                        LossN=result.lossnInfo
                     )
                     self._extract_names()
                     if self.options.verbose:
@@ -802,16 +811,28 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
 
         # see _kb/06-solver-catalog.md (NC: "Multiserver -> load-dependent conversion")
         if (method in ('exact', 'is', 'panald') and not _is_pas and has_multiserver
-                and not has_open and ms_policy == 'seidmann'):
+                and ms_policy == 'seidmann'):
             # config.multiserver='seidmann' asks for Seidmann's approximation on
             # this arm too, so the conversion below is skipped. Off by default
             line_debug("%s method: config.multiserver=seidmann, keeping Seidmann "
                        "approximation for multiserver stations" % method, options=self.options)
-        elif method in ('exact', 'is', 'panald') and not _is_pas and has_multiserver and not has_open:
+        elif (method in ('exact', 'is', 'panald') and not _is_pas and has_multiserver
+              and (getattr(sn, 'lldscaling', None) is None or np.size(sn.lldscaling) == 0)):
+            # Only when no limited load dependence is declared, as in MATLAB
+            # (isempty(sn.lldscaling)): overwriting a declared row dropped it.
+            # A declared row meets the multiserver in solver_ncld, which folds
+            # min(n,c) into it.
             line_debug("%s method: converting multiserver stations to load-dependent" % method, options=self.options)
             # Transform multi-server nodes into lldscaling (like MATLAB lines 69-80 in runAnalyzer.m)
             njobs = sn.njobs.flatten() if sn.njobs is not None else np.zeros(sn.nclasses)
             Nt = int(np.sum(njobs[np.isfinite(njobs)]))
+            if has_open:
+                # An open or mixed model (nc_lld_from_nservers.m, unbudgeted
+                # arm): the row only has to reach the largest finite c and the
+                # closed population, since min(n,c) is constant beyond c and
+                # solver_ncld holds the last column; its mixed route is exact.
+                cfin = [float(s) for s in nservers if np.isfinite(s)]
+                Nt = int(max([1, Nt] + [int(c) for c in cfin]))
             if Nt > 0:
                 # Create lldscaling matrix
                 lldscaling = np.ones((sn.nstations, Nt))
@@ -1623,6 +1644,31 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         if getattr(self.options, 'lang', 'python') == 'cpp':
             from ..cpp_dispatch import cdf_respt_via_cpp
             return solver_cdf_cell(self, cdf_respt_via_cpp(self))
+
+        # Order-independent models take their own route (getCdfRespT.m): an
+        # open OI network has exact per-visit laws (solver_oi_open_cdfrespt,
+        # Gardner-Righter for nested collaborative pools); a closed or mixed
+        # one has no known response-time law, and the FCFS tagged-job passage
+        # below would silently treat its OI stations as something they are not.
+        from .solver_nc_oi_analyzer import nc_is_oi_model
+        sn_oi = self.model.getStruct()
+        if nc_is_oi_model(sn_oi):
+            if not np.all(np.isinf(np.asarray(sn_oi.njobs, dtype=float).ravel())):
+                raise LineUnsupportedError(
+                    'getCdfRespT has no exact law for a closed or mixed network with '
+                    'order-independent stations; use SolverCTMC, SolverSSA or SolverLDES for this model.',
+                    error_id='LINE:unsupported:Analysis')
+            from .solver_oi_open_cdfrespt import solver_oi_open_cdfrespt
+            return solver_oi_open_cdfrespt(sn_oi, self.options)
+        # Every other open network takes the open product-form route: exact
+        # per-visit laws at FCFS and INF stations, and at single-server PS and
+        # LCFS-PR stations that no route feeds back to; anything outside
+        # product form is refused by name there. The tagged-job passage below
+        # is defined on a closed network.
+        if np.all(np.isinf(np.asarray(sn_oi.njobs, dtype=float).ravel())):
+            from .solver_nc_open_cdfrespt import solver_nc_open_cdfrespt
+            return solver_nc_open_cdfrespt(sn_oi, self.options)
+
         if self._result is None:
             self._ensureAvgResults()
 
@@ -2069,7 +2115,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             dt = nc_is_dt_model(sn, self.options)
             if dt['kind'] != 'none':
                 return True, ''
-            return False, ('options.config slotted is set but %s' % dt['reason'])
+            return False, ('a discrete time scale is requested but %s' % dt['reason'])
         if method == 'mem':
             from ...api.me import solver_nc_mem_supports
             sn = getattr(self, '_sn', None)
@@ -2103,9 +2149,12 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             # Single-station M/M/1/K with tail drop is answered exactly by the
             # probability-based qsys_mm1k_loss branch in runAnalyzer; exempt it
             # from the product-form capacity gate, as SolverNC.m:311 does.
+            # The isolated order-independent loss queue likewise (qsys_oi_loss,
+            # sn_is_oi_loss), reached through the OI route.
             from ...api.sn.predicates import sn_is_mm1k_loss as _sn_is_mm1k_loss
+            from ...api.sn.predicates import sn_is_oi_loss as _sn_is_oi_loss
             _sn_gate = getattr(self, '_sn', None) or model.getStruct()
-            if not _sn_is_mm1k_loss(_sn_gate):
+            if not _sn_is_mm1k_loss(_sn_gate) and not _sn_is_oi_loss(_sn_gate):
                 ok, reason = NetworkSolver.checkBindingCapacity(model, 'SolverNC')
                 if not ok:
                     return ok, reason
@@ -2872,6 +2921,71 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
     get_avg_item_table = getAvgItemTable
     avg_item_table = getAvgItemTable
 
+    def getAvgLinkTable(self) -> pd.DataFrame:
+        """
+        Per-link measures of a loss network solved by SolverNC.
+
+        Applies to an open model whose single Delay sits in one DROP finite
+        capacity region. Each constraint row of the region admission rule
+        A n <= C is a link::
+
+            GlobalMaxJobs        the region's global job cap,
+            GlobalMaxMemory      its memory budget weighted by the class sizes,
+            ClassMaxJobs:<class> a per-class job cap,
+            Constraint<k>        the k-th linear constraint of setConstraint.
+
+        One row per link and job class that uses it, with columns::
+
+            Capacity      C_j,
+            Demand        A(j,r), the units a class-r job takes on link j,
+            Occupancy     mean number of busy units of link j (all classes),
+            LinkBlocking  probability that link j alone lacks room for a class-r
+                          job, 1 - G(C - A(j,r) e_j)/G(C) under the exact methods,
+            RouteLoss     probability that a class-r job is dropped by the region.
+
+        The measures come from lossn_links with the method of the last run
+        ('exact', 'rec', 'erlangfp', 'asy' or 'mci'). Empty for any other model.
+
+        Returns:
+            pandas.DataFrame with columns Link, JobClass, Capacity, Demand,
+            Occupancy, LinkBlocking, RouteLoss.
+
+        References:
+            MATLAB: matlab/src/solvers/NC/@SolverNC/getAvgLinkTable.m
+        """
+        if self._result is None:
+            self._ensureAvgResults()
+        rows = {'Link': [], 'JobClass': [], 'Capacity': [], 'Demand': [],
+                'Occupancy': [], 'LinkBlocking': [], 'RouteLoss': []}
+        info = getattr(self._result, 'LossN', None) if self._result is not None else None
+        if info:
+            from ...api.lossn import lossn_links
+            E, Occ, Loss, _ = lossn_links(info['nu'], info['A'], info['C'],
+                                          info['method'], info['options'])
+            A = np.asarray(info['A'], dtype=float)
+            Cv = np.asarray(info['C'], dtype=float).ravel()
+            classnames = list(self.model.getStruct().classnames)
+            for j in range(A.shape[0]):
+                for r in range(A.shape[1]):
+                    if A[j, r] > 0:
+                        rows['Link'].append(info['links'][j])
+                        rows['JobClass'].append(classnames[r])
+                        rows['Capacity'].append(float(Cv[j]))
+                        rows['Demand'].append(float(A[j, r]))
+                        rows['Occupancy'].append(float(Occ[j]))
+                        rows['LinkBlocking'].append(float(E[j, r]))
+                        rows['RouteLoss'].append(float(Loss[r]))
+        df = pd.DataFrame(rows)
+
+        if not self._table_silent:
+            print(df.to_string(index=False))
+
+        from ...indexed_table import IndexedTable
+        return IndexedTable(df, copy=False)
+
+    get_avg_link_table = getAvgLinkTable
+    avg_link_table = getAvgLinkTable
+
     def getTranAvg(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Get transient average metrics (not supported for NC).
 
@@ -2990,6 +3104,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
     GetAvgNodeTable = getAvgNodeTable
     GetAvgSys = getAvgSys
     GetAvgSysTable = getAvgSysTable
+    GetAvgLinkTable = getAvgLinkTable
     GetAvgQLenChain = getAvgQLenChain
     GetAvgUtilChain = getAvgUtilChain
     GetAvgRespTChain = getAvgRespTChain

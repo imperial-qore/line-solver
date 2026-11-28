@@ -409,6 +409,19 @@ PanaceaLdResult<T> pfqn_panaceald(const Matrix<T>& L, const std::vector<int>& N,
             }
         }
     }
+    // The expansion is ASYMPTOTIC, not convergent: a truncation is meaningful
+    // only while the retained terms decrease. Normal usage alone does not
+    // guarantee that at small populations: on a two-class repairman model with
+    // N=(1,1) and alpha=0.13 the coefficients are 1, -27.25, 2484.4 and the
+    // truncated sums give G=7.5, a negative value and 18436 against the exact
+    // 2.1333. Outside this regime the expansion declines instead of answering.
+    for (int t = 1; t < terms; ++t) {
+        const T at = A[t] < zero ? T(-A[t]) : A[t];
+        const T ap = A[t - 1] < zero ? T(-A[t - 1]) : A[t - 1];
+        if (!(at < ap))
+            return decline("the retained terms of the asymptotic series do not decrease in "
+                           "magnitude at this population, so the truncation has no accuracy");
+    }
     T I = zero;
     for (int t = 0; t < terms; ++t) I += A[t];
     if (!(I > zero))

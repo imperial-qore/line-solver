@@ -36,7 +36,7 @@ class FJTagTransformMixin:
                 "Native fork-join %s requires a Network model (not a bare NetworkStruct)."
                 % solver_label, error_id='LINE:input:Argument')
 
-    def _fjtag_expand(self, sn):
+    def _fjtag_expand(self, sn, tag_pool=None):
         """Substitute the tag-augmented struct and retain what the lift needs.
 
         Returns the augmented struct. The caller assigns it to ``self._sn`` and
@@ -44,7 +44,7 @@ class FJTagTransformMixin:
         """
         from ..io.model_adapter import ModelAdapter
         korig = int(sn.nclasses)
-        _fjmodel, fjsn, fjclassmap = ModelAdapter.fjtag(self.model)
+        _fjmodel, fjsn, fjclassmap = ModelAdapter.fjtag(self.model, tag_pool)
         self._fj_foldback = (fjclassmap, korig, sn)
         return fjsn
 
@@ -70,8 +70,17 @@ class FJTagTransformMixin:
         # A Join sees B sibling arrivals per released job, so its response time
         # is QN/AN and not QN/TN (the JMT convention).
         RN = np.array(r.R, dtype=float, copy=True)
+        # A station holding servers for a class's synchronous calls counts the
+        # call in QLen while the job is AT THE CALLEE, and its response time
+        # already excludes that time (the solver's own analyzer); QN/AN would
+        # put it back.
+        rb = getattr(orig_sn, 'replyblock', None)
+        rb = np.atleast_2d(np.asarray(rb)) if rb is not None and np.size(rb) > 0 else None
         for ist in range(RN.shape[0]):
+            ind = int(np.asarray(orig_sn.stationToNode).ravel()[ist])
             for rr in range(min(korig, RN.shape[1])):
+                if rb is not None and ind < rb.shape[0] and rr < rb.shape[1] and rb[ind, rr] > 0:
+                    continue
                 if ist < AN.shape[0] and rr < AN.shape[1] and AN[ist, rr] > 0:
                     RN[ist, rr] = r.Q[ist, rr] / AN[ist, rr]
         r.R = RN

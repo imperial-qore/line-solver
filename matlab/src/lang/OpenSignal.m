@@ -30,6 +30,7 @@ classdef OpenSignal < OpenClass
         targetJobClass       % JobClass that this signal is associated with
         removalDistribution  % DiscreteDistribution for number of removals (empty = remove exactly 1)
         removalPolicy        % RemovalPolicy constant (RANDOM, FCFS, LCFS)
+        triggerRouting = struct('from', {}, 'to', {}, 'prob', {}) % TRIGGER only: where a removed job moves (see setTriggerRouting)
     end
 
     methods
@@ -56,6 +57,9 @@ classdef OpenSignal < OpenClass
             self.removalDistribution = [];
             self.removalPolicy = RemovalPolicy.RANDOM;
 
+            if model.isJavaNative() && signalType == SignalType.TRIGGER
+                line_error(mfilename, 'SignalType.TRIGGER is a MATLAB-only prototype and has no JAR counterpart.');
+            end
             if model.isJavaNative()
                 % Replace the OpenClass Java object with a Signal object
                 self.obj = jline.lang.Signal(model.obj, name, signalType, prio);
@@ -128,6 +132,46 @@ classdef OpenSignal < OpenClass
             self.removalPolicy = policy;
         end
 
+
+        function self = setTriggerRouting(self, fromNode, toNode, prob)
+            % SETTRIGGERROUTING Set where a TRIGGER signal moves the job it removes
+            %
+            % self = SETTRIGGERROUTING(self, fromNode, toNode, prob): when this
+            % signal arrives at station FROMNODE and finds it non-empty, it
+            % removes one job (chosen by the removal policy) and sends it, with
+            % its class unchanged, to station TONODE with probability PROB.
+            % With the remaining probability 1 - sum_k PROB(fromNode, k) the
+            % job leaves the network, as under a NEGATIVE signal. A signal that
+            % finds FROMNODE empty vanishes. This is Gelenbe's triggered
+            % customer movement (J. Appl. Prob. 30(3):742-748, 1993), the
+            % Q(i,j) matrix of that paper.
+            %
+            % Prototype: only SolverCTMC supports SignalType.TRIGGER.
+            %
+            % @param fromNode Station where the signal acts
+            % @param toNode Station that receives the moved job
+            % @param prob Probability of moving to toNode, in [0,1]
+            % @return self The modified signal (for chaining)
+            if self.signalType ~= SignalType.TRIGGER
+                line_error(mfilename, 'setTriggerRouting requires a signal of type SignalType.TRIGGER.');
+            end
+            if ~isa(fromNode, 'Station') || ~isa(toNode, 'Station')
+                line_error(mfilename, 'setTriggerRouting: fromNode and toNode must be stations.');
+            end
+            if isa(toNode, 'Source')
+                line_error(mfilename, 'setTriggerRouting: toNode cannot be a Source.');
+            end
+            if ~isscalar(prob) || ~isfinite(prob) || prob < 0 || prob > 1
+                line_error(mfilename, 'setTriggerRouting: prob must be a scalar in [0,1].');
+            end
+            for t = 1:numel(self.triggerRouting)
+                if self.triggerRouting(t).from == fromNode && self.triggerRouting(t).to == toNode
+                    self.triggerRouting(t).prob = prob;
+                    return
+                end
+            end
+            self.triggerRouting(end+1) = struct('from', fromNode, 'to', toNode, 'prob', prob);
+        end
     end
 
 end

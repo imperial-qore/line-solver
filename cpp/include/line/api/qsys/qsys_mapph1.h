@@ -20,10 +20,9 @@
  *
  * so MAP/PH/1 is literally a MAP/MAP/1 queue with a renewal service process,
  * and the problem is handed to qsys_mapmap1 (see qsys_mapmap1.h for the QBD
- * construction). Different algorithm, same quantity. Because the service MAP
- * built this way IS a renewal process, none of the caveats about discarded
- * service correlation in qsys_mapmap1.h apply to this function: the reference
- * and the port model the identical stochastic system here.
+ * construction). Different algorithm, same quantity. The service MAP built
+ * this way IS a renewal process, so the reference and the port model the
+ * identical stochastic system here.
  *
  * MEASURED AGREEMENT (MATLAB R2025a, T = double). Metric order is
  * meanQueueLength / meanWaitingTime / meanSojournTime / utilization.

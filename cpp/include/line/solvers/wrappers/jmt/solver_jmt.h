@@ -67,6 +67,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -84,6 +85,7 @@
 #include "line/solvers/mva/solver_mva_runner.h"
 #include "line/util/error.h"
 #include "line/util/http.h"
+#include "line/util/line_timeout.h"
 #include "line/util/sha256.h"
 #include "line/util/subprocess.h"
 #include "line/util/tempdir.h"
@@ -128,7 +130,14 @@ struct JmtOptions {
     double max_events = -1.0;        ///< JSIM event budget, -1 unlimited; set by the samplers as MATLAB's maxEvents
     std::string rest_url;            ///< a JMT REST server; empty selects the local JVM
     std::string container;           ///< `options.config.container`, an image override
-    int timeout = 3600;              ///< seconds, for the REST and subprocess arms
+    /**
+     * Seconds, an EXPLICIT hard bound on the REST and subprocess arms; 0 (the
+     * default) sets none of its own. `options.timeout` reaches JMT through the
+     * armed budget (line/util/line_timeout.h) instead: JSIM gets `-maxtime` and
+     * the child a kill bound of the remaining budget plus 30 s, so an unbudgeted
+     * solve runs to completion however long it takes.
+     */
+    int timeout = 0;
     bool verbose = false;
     /**
      * `options.config.replications`: the independent JSIM runs the transient ensemble of `default`
@@ -517,6 +526,29 @@ inline std::string json_string_field(const std::string& body, const std::string&
     return out;
 }
 
+/**
+ * `options.timeout` as JSIM's own wall-clock stop: `-maxtime ceil(remaining)`,
+ * at least 1, on a simulation run under an armed budget, as MATLAB's jmtRun
+ * passes it. JSIM then stops and WRITES its interim result, which is why the
+ * kill bound sits 30 s beyond it. JMVA has no such knob.
+ */
+inline void jmt_push_maxtime(std::vector<std::string>& argv, const std::string& mode) {
+    if (mode != "sim" || !util::timeout_armed()) return;
+    const double rem = util::timeout_remaining();
+    const double secs = std::ceil(rem);
+    argv.push_back("-maxtime");
+    argv.push_back(std::to_string(secs < 1.0 ? 1L : (secs > 2.0e9 ? 2000000000L : static_cast<long>(secs))));
+}
+
+/**
+ * After a simulation run under a budget: a JSIM that hit its `-maxtime` says so
+ * nowhere in the result, so the budget is read here, which latches it when it
+ * ran out (the interim result is still returned).
+ */
+inline void jmt_latch_maxtime(const std::string& mode) {
+    if (mode == "sim") util::timeout_exceeded();
+}
+
 }  // namespace detail
 
 template <class T>
@@ -560,7 +592,17 @@ inline util::ProcResult jmt_solve_rest(const std::string& rest_url, const std::s
     if (mode == "sim") body += ",\"options\":{\"seed\":" + std::to_string(seed) + "}";
     body += "}";
 
-    const http::Response resp = http::post_json(url, body, opt.timeout * 1000);
+    // Read timeout: the explicit bound, else the armed budget plus grace, else none.
+    // The server's option allow-list takes no maxtime, so the budget bounds the
+    // wait only, and a run that outlives it is a Timeout with no result.
+    const int timeout_s = util::timeout_kill_bound(opt.timeout);
+    http::Response resp;
+    try {
+        resp = http::post_json(url, body, timeout_s > 0 && timeout_s < 2000000 ? timeout_s * 1000 : 0);
+    } catch (const http::HttpError&) {
+        util::timeout_raise_if_killed_on_budget("SolverJMT: the JMT REST solve at " + url);
+        throw;
+    }
     if (resp.status != 200)
         throw InputError("SolverJMT: the JMT REST server at " + url + " answered HTTP " +
                          std::to_string(resp.status));
@@ -576,6 +618,7 @@ inline util::ProcResult jmt_solve_rest(const std::string& rest_url, const std::s
             "SolverJMT: the JMT REST response carries no result document. The server was asked "
             "to include the raw output; check that include_raw_output is not disabled");
     detail::write_file(model_path + "-result." + jmt_result_ext(mode), xml);
+    detail::jmt_latch_maxtime(mode);
     util::ProcResult r;
     r.exitCode = 0;
     r.out = detail::json_string_field(resp.body, "stdout");
@@ -612,7 +655,9 @@ inline util::ProcResult jmt_run(const std::string& mode, const std::string& mode
         argv.push_back("-seed");
         argv.push_back(std::to_string(seed));
         argv.push_back("--illegal-access=permit");
-        const util::ProcResult r = util::capture(argv, opt.timeout, true);
+        detail::jmt_push_maxtime(argv, mode);
+        const util::ProcResult r = util::capture(argv, util::timeout_kill_bound(opt.timeout), true);
+        if (r.timedOut) util::timeout_raise_if_killed_on_budget("SolverJMT: the JMT run");
         // A KILLED RUN IS NOT A RESULT. Without this the caller falls through to
         // "no result document", which reads as a solver that refused the model
         // rather than one whose wall-clock budget expired -- and a jsim that is
@@ -621,6 +666,7 @@ inline util::ProcResult jmt_run(const std::string& mode, const std::string& mode
         if (r.timedOut)
             throw ExternalError(ErrorKind{"JMT"}, "SolverJMT: the JMT run did not finish within " +
                                std::to_string(opt.timeout) + "s and was killed");
+        detail::jmt_latch_maxtime(mode);
         return r;
     }
 
@@ -677,6 +723,13 @@ inline util::ProcResult jmt_run_docker(const std::string& image, const std::stri
     argv.push_back("docker");
     argv.push_back("run");
     argv.push_back("--rm");
+    // Named, because killing the `docker run` client on a bound leaves the
+    // container itself running; the name is what `docker rm -f` reaps it by.
+    static int jmt_container_seq = 0;
+    const std::string cname = "line-jmt-" + std::to_string(static_cast<long>(::getpid())) + "-" +
+                              std::to_string(++jmt_container_seq);
+    argv.push_back("--name");
+    argv.push_back(cname);
     argv.push_back("--user");
     argv.push_back(uid + ":" + gid);
     argv.push_back("-v");
@@ -688,11 +741,22 @@ inline util::ProcResult jmt_run_docker(const std::string& image, const std::stri
     argv.push_back(base);
     argv.push_back("-seed");
     argv.push_back(std::to_string(seed));
-    const util::ProcResult r = util::capture(argv, opt.timeout, true);
+    detail::jmt_push_maxtime(argv, mode);
+    const util::ProcResult r = util::capture(argv, util::timeout_kill_bound(opt.timeout), true);
+    if (r.timedOut) {
+        std::vector<std::string> rm;
+        rm.push_back("docker");
+        rm.push_back("rm");
+        rm.push_back("-f");
+        rm.push_back(cname);
+        util::capture(rm, 60, true);
+        util::timeout_raise_if_killed_on_budget("SolverJMT: the JMT container run");
+    }
     if (r.timedOut)
         throw ExternalError(ErrorKind{"JMT"}, "SolverJMT: the JMT container run did not finish within " +
                            std::to_string(opt.timeout) + "s and was killed");
 
+    detail::jmt_latch_maxtime(mode);
     const std::string produced = staged + "-result." + jmt_result_ext(mode);
     if (detail::is_file(produced))
         detail::write_file(model_path + "-result." + jmt_result_ext(mode),
@@ -705,6 +769,7 @@ struct JmtMeasure {
     std::string measure_type, station, job_class, node_type;
     double mean = 0.0, lower = 0.0, upper = 0.0;
     double analyzed_samples = 0.0;
+    double discarded_samples = 0.0;
     bool successful = false;
     bool has_bounds = false;
 };
@@ -731,11 +796,15 @@ inline std::vector<JmtMeasure> jmt_parse_measures(const std::string& result_path
         const xml::Element* e = ms[i];
         JmtMeasure m;
         m.measure_type = e->attr("measureType");
+        // JMT >= 1.5.0 writes the measure kind of a result as "type"; earlier
+        // releases never write that attribute on a result measure.
+        if (m.measure_type.empty()) m.measure_type = e->attr("type");
         m.station = e->attr("station");
         m.job_class = e->attr("class");
         m.node_type = e->attr("nodeType");
         m.mean = std::strtod(e->attr("meanValue").c_str(), nullptr);
         m.analyzed_samples = std::strtod(e->attr("analyzedSamples").c_str(), nullptr);
+        m.discarded_samples = std::strtod(e->attr("discardedSamples").c_str(), nullptr);
         m.successful = e->attr("successful") == "true";
         if (e->has_attr("lowerLimit") && e->has_attr("upperLimit")) {
             m.lower = std::strtod(e->attr("lowerLimit").c_str(), nullptr);
@@ -782,7 +851,8 @@ struct JmtResult {
  * THE RECURRENCE TEST IS WHY `analyzedSamples` IS READ. For a CLOSED class JMT
  * may terminate a measure before it has seen more samples than there are jobs
  * in the chain, and such a measure is not an estimate of anything; the
- * reference zeroes it rather than reporting it, and so does this. An OPEN class
+ * reference reports it as 0 for a structurally transient class and NaN
+ * otherwise, and so does this. An OPEN class
  * has no such bound and is taken as reported.
  */
 template <class T>
@@ -822,19 +892,48 @@ JmtResult<T> jmt_map_measures(const qn::NetworkStruct<T>& sn,
     for (std::size_t i = 1; i <= sn.nodes.size(); ++i) station_of[sn.nodes[i - 1].name] = i;
     for (std::size_t r = 1; r <= K; ++r) class_of[sn.classes[r - 1].name] = r;
 
-    // The chain population each closed class's recurrence test compares against.
+    // The chain population each closed class's recurrence test compares against,
+    // and what a measure failing it reports: exactly 0 for a class with zero
+    // visits in its chain (structurally transient), NaN for any other class,
+    // which is recurrent but unconverged (e.g. starved behind higher priorities,
+    // prio_hol_closed). A 0 there fabricates an empty station; the reference
+    // getResults.m reports the same split since 2026-11-14.
     std::vector<double> chainpop(K, 0.0);
+    std::vector<double> unmeasured(K, nan);
     for (std::size_t c = 0; c < sn.inchain.size(); ++c) {
         double tot = 0.0;
         for (std::size_t r : sn.inchain[c]) {
             const double n = sn.classes[r - 1].population;
             if (std::isfinite(n)) tot += n;
         }
-        for (std::size_t r : sn.inchain[c]) chainpop[r - 1] = tot;
+        for (std::size_t r : sn.inchain[c]) {
+            chainpop[r - 1] = tot;
+            double vis = 0.0;
+            for (std::size_t i = 0; i < sn.visits[c].rows(); ++i)
+                vis += num_traits<T>::to_double(sn.visits[c](i, r - 1));
+            if (vis == 0.0) unmeasured[r - 1] = 0.0;
+        }
     }
 
     // Fork-join section measures, per (fork node, class), see JmtWriter::save_fj_metrics. 1-based keys.
     std::map<std::pair<std::size_t, std::size_t>, double> fj_respt, fj_qlen;
+
+    // A (station, class) cell that NO measure ever sampled (analyzed + discarded = 0 in
+    // every measure reported for it) never held a job of that class during the run, so
+    // an unmeasured cell there is exactly 0. sn.visits cannot see this under REDUCIBLE
+    // routing (test_CQN_Reduc_2: visits 0.5 in all four cells, yet from the initial state
+    // Class2 never reaches the Delay). A starved class that is PRESENT (prio_hol_closed
+    // HOLQueue Class2, QLen sampled) keeps NaN. getResults.m cellSampled, 2026-11-16.
+    std::set<std::pair<std::size_t, std::size_t>> cell_sampled;  // (ist, r), 1-based
+    for (const JmtMeasure& m : measures) {
+        if (m.analyzed_samples + m.discarded_samples <= 0.0) continue;
+        const auto ni = station_of.find(m.station);
+        const auto ci = class_of.find(m.job_class);
+        if (ni == station_of.end() || ci == class_of.end()) continue;
+        const std::size_t ist = sn.nodes[ni->second - 1].station;
+        if (ist == 0) continue;
+        cell_sampled.insert(std::make_pair(ist, ci->second));
+    }
 
     for (std::size_t i = 0; i < measures.size(); ++i) {
         const JmtMeasure& m = measures[i];
@@ -912,7 +1011,7 @@ JmtResult<T> jmt_map_measures(const qn::NetworkStruct<T>& sn,
             const std::size_t r = ci->second;
             const bool open = !std::isfinite(sn.classes[r - 1].population);
             const bool recurrent = open || m.analyzed_samples > chainpop[r - 1];
-            res.SysTard(0, r - 1) = num_traits<T>::from_double(recurrent ? m.mean : 0.0);
+            res.SysTard(0, r - 1) = num_traits<T>::from_double(recurrent ? m.mean : unmeasured[r - 1]);
             if (confint) res.SysTardCI(0, r - 1) = num_traits<T>::from_double(recurrent ? half : 0.0);
             continue;
         }
@@ -925,7 +1024,25 @@ JmtResult<T> jmt_map_measures(const qn::NetworkStruct<T>& sn,
         const std::size_t r = ci->second;
         const bool open = !std::isfinite(sn.classes[r - 1].population);
         const bool recurrent = open || m.analyzed_samples > chainpop[r - 1];
-        const T v = num_traits<T>::from_double(recurrent ? m.mean : 0.0);
+        // Per cell, as getResults.m unmeasuredCell (2026-11-16): a class with zero
+        // visits AT THIS STATION is structurally absent there, so its unmeasured cell
+        // is exactly 0 even when the class circulates elsewhere (closed Class2 at the
+        // Source of test_OQN_1); only a visiting, unconverged class is NaN.
+        double unm = unmeasured[r - 1];
+        if (!recurrent && std::isnan(unm) && cell_sampled.count(std::make_pair(ist, r)) == 0)
+            unm = 0.0;
+        if (!recurrent && std::isnan(unm)) {
+            for (std::size_t c = 0; c < sn.inchain.size(); ++c) {
+                bool in = false;
+                for (std::size_t q : sn.inchain[c]) in = in || (q == r);
+                if (!in) continue;
+                if (ist - 1 < sn.visits[c].rows() &&
+                    num_traits<T>::to_double(sn.visits[c](ist - 1, r - 1)) == 0.0)
+                    unm = 0.0;
+                break;
+            }
+        }
+        const T v = num_traits<T>::from_double(recurrent ? m.mean : unm);
         const T ci_v = num_traits<T>::from_double(recurrent ? half : 0.0);
 
         if (m.measure_type == "Number of Customers") {
@@ -1262,6 +1379,131 @@ std::string jmva_document_refusal(const qn::NetworkStruct<T>& sn, const std::str
     return std::string();
 }
 
+/**
+ * The release of a JMT jar: the `jmt.version=` line of
+ * `jmt/common/globalsettings.conf` inside it, read with `unzip -p`. LINE's own
+ * patched jar reports `1.3.1-BETA2`; stock JMT 1.5.0 reports `1.5.0`. Empty when
+ * the jar, the entry or `unzip` is missing, which the caller reads as a release
+ * before 1.5.0, so the legacy path is the default. Cached by path, size and mtime.
+ */
+inline std::string jmt_version(const std::string& jar) {
+    struct stat st;
+    if (jar.empty() || ::stat(jar.c_str(), &st) != 0) return std::string();
+    static std::map<std::string, std::string> cache;
+    const std::string key = jar + "|" + std::to_string(static_cast<long long>(st.st_size)) + "|" +
+                            std::to_string(static_cast<long long>(st.st_mtime));
+    const auto hit = cache.find(key);
+    if (hit != cache.end()) return hit->second;
+    std::string version;
+    const std::string unzip = detail::which_on_path("unzip");
+    if (!unzip.empty()) {
+        const util::ProcResult r =
+            util::capture({unzip, "-p", jar, "jmt/common/globalsettings.conf"}, 30, false);
+        std::istringstream in(r.out);
+        std::string line;
+        while (std::getline(in, line)) {
+            if (line.compare(0, 12, "jmt.version=") == 0) {
+                version = util::trim(line.substr(12));
+                break;
+            }
+        }
+    }
+    cache[key] = version;
+    return version;
+}
+
+/**
+ * True for a release at or after 1.5.0, compared numerically on the leading
+ * `major.minor.patch`; an empty or unparseable version is a legacy release.
+ */
+inline bool jmt_is_at_least_150(const std::string& version) {
+    std::size_t i = 0;
+    while (i < version.size() && std::isspace(static_cast<unsigned char>(version[i]))) ++i;
+    int part[3] = {0, 0, 0};
+    for (int k = 0; k < 3; ++k) {
+        if (i >= version.size() || !std::isdigit(static_cast<unsigned char>(version[i]))) {
+            if (k == 0) return false;
+            break;
+        }
+        while (i < version.size() && std::isdigit(static_cast<unsigned char>(version[i])))
+            part[k] = part[k] * 10 + (version[i++] - '0');
+        if (k < 2) {
+            if (i < version.size() && version[i] == '.') ++i;
+            else break;
+        }
+    }
+    const int ref[3] = {1, 5, 0};
+    for (int k = 0; k < 3; ++k)
+        if (part[k] != ref[k]) return part[k] > ref[k];
+    return true;
+}
+
+/**
+ * The release of the jar `jmt_run` would launch locally; empty when the run
+ * goes to a REST service or would fall to the Docker image, both of which carry
+ * LINE's own JMT.
+ */
+inline std::string jmt_local_version(const JmtOptions& opt) {
+    if (!opt.rest_url.empty()) return std::string();
+    const std::string dir = detail::jmt_jar_path();
+    if (dir.empty() || detail::find_java().empty()) return std::string();
+    return jmt_version(dir + "/JMT.jar");
+}
+
+/** The schedules JMT serves through its PreemptiveServer. */
+inline bool jmt_is_preemptive_server_sched(lang::SchedStrategy s) {
+    switch (s) {
+        case lang::SchedStrategy::SRPT: case lang::SchedStrategy::SRPTPRIO:
+        case lang::SchedStrategy::LCFSPR: case lang::SchedStrategy::LCFSPRPRIO:
+        case lang::SchedStrategy::LCFSPI: case lang::SchedStrategy::LCFSPIPRIO:
+        case lang::SchedStrategy::FCFSPR: case lang::SchedStrategy::FCFSPRPRIO:
+        case lang::SchedStrategy::FCFSPI: case lang::SchedStrategy::FCFSPIPRIO:
+        case lang::SchedStrategy::EDF:
+            return true;
+        default:
+            return false;
+    }
+}
+
+/**
+ * What JMT 1.5.0 and later simulate WRONGLY, worded as a refusal; empty for a
+ * release before 1.5.0 and for every jmva method. Twin of the JAR's
+ * `SolverJMT.jmt150Refusal`, MATLAB's `jmt150Refusal` and Python's
+ * `jmt150_refusal`. 1.5.0's PreemptiveServer serves the jobs non-preemptively
+ * and lacks the PI strategies, and its Cache never routes a job to the hit class.
+ */
+template <class T>
+std::string jmt150_refusal(const qn::NetworkStruct<T>& sn, const std::string& method,
+                           const std::string& version) {
+    if (!jmt_is_at_least_150(version)) return std::string();
+    if (method.compare(0, 4, "jmva") == 0) return std::string();
+    for (std::size_t i = 0; i < sn.nstations; ++i) {
+        if (!jmt_is_preemptive_server_sched(sn.stations[i].sched)) continue;
+        return "Station " + sn.stations[i].name + " uses " + lang::sched_to_text(sn.stations[i].sched) +
+               " scheduling, which JMT " + version + " does not simulate correctly: its PreemptiveServer "
+               "serves the jobs non-preemptively (and the FCFS-PI/LCFS-PI strategies are missing), so the "
+               "result would describe a different discipline. Use the JMT.jar shipped with LINE "
+               "(LINE_JMT_DIR), or SolverSSA, SolverLDES or SolverCTMC.";
+    }
+    for (const auto& nd : sn.nodes)
+        if (nd.nodetype == qn::NodeType::Cache)
+            return "Node " + nd.name + " is a Cache, which JMT " + version + " does not simulate correctly: "
+                   "its cache never routes a job to the hit class, so hit rates and hit/miss throughputs "
+                   "come back as zero, and a closed cache model does not terminate. Use the JMT.jar shipped "
+                   "with LINE (LINE_JMT_DIR), or SolverLDES, SolverSSA, SolverNC or SolverMVA.";
+    return std::string();
+}
+
+/** The error id of a `jmt150_refusal` sentence: `SchedStrategy_<NAME>` or `Cache`. */
+template <class T>
+std::string jmt150_refusal_id(const qn::NetworkStruct<T>& sn, const std::string& reason) {
+    for (std::size_t i = 0; i < sn.nstations; ++i)
+        if (jmt_is_preemptive_server_sched(sn.stations[i].sched) &&
+            reason.compare(0, 8 + sn.stations[i].name.size() + 1, "Station " + sn.stations[i].name + " ") == 0)
+            return qn::feature_name(qn::feature_of_sched(sn.stations[i].sched));
+    return "Cache";
+}
+
 template <class T>
 std::string jmt_method_refusal(const qn::NetworkStruct<T>& sn, const std::string& method,
                                const JmtOptions& opt) {
@@ -1291,6 +1533,11 @@ std::string jmt_method_refusal(const qn::NetworkStruct<T>& sn, const std::string
                        " polling: JMT's polling server for it reports a queue length that grows "
                        "without bound and a throughput below the arrival rate on a stable station. "
                        "Use SolverMVA, SolverLDES or SolverSSA; JMT simulates GATED polling correctly.";
+            else if (pt == lang::PollingType::DECREMENTING || pt == lang::PollingType::GLIMITED)
+                return std::string("SolverJMT does not support ") +
+                       (pt == lang::PollingType::DECREMENTING ? "DECREMENTING" : "G-LIMITED") +
+                       " polling: JMT has no polling server for this discipline. Use SolverLDES, "
+                       "SolverSSA or SolverCTMC.";
     // IMMEDIATE FEEDBACK, which no JMT engine has semantics for: a self-looping
     // job KEEPS the server it just used, and both the JSIM routing block and the
     // JMVA visit count answer for a job that leaves and re-queues. This lived in
@@ -1370,6 +1617,12 @@ std::string jmt_method_refusal(const qn::NetworkStruct<T>& sn, const std::string
         const std::string cache_reason = io::jmt_cache_refusal(sn);
         if (!cache_reason.empty()) return cache_reason;
     }
+    // JMT 1.5.0 AND LATER. Empty for any earlier release, for the Docker and
+    // REST arms (they run LINE's own JMT) and for the jmva methods.
+    {
+        const std::string v150 = jmt150_refusal(sn, method, jmt_local_version(opt));
+        if (!v150.empty()) return v150;
+    }
     return std::string();
 }
 
@@ -1403,9 +1656,15 @@ JmtResult<T> solver_jmt_run_analyzer(const qn::NetworkStruct<T>& sn, const JmtOp
         // The id follows the sentence, as in the JAR (jmtStructuralRefusalId), MATLAB and Python: a JSIM writer
         // cache refusal keeps the writer's own LINE:unsupported:Cache, any other structural refusal is Structure.
         const std::string refusal = jmt_method_refusal(sn, opt.method, opt);
-        if (!refusal.empty())
-            throw UnsupportedError(ErrorKind{refusal == io::jmt_cache_refusal(sn) ? "Cache" : "Structure"}, refusal);
+        if (!refusal.empty()) {
+            const std::string v150 = jmt150_refusal(sn, opt.method, jmt_local_version(opt));
+            throw UnsupportedError(ErrorKind{refusal == io::jmt_cache_refusal(sn) ? "Cache"
+                                             : (!v150.empty() && refusal == v150) ? jmt150_refusal_id(sn, v150)
+                                                                                  : "Structure"},
+                                   refusal);
+        }
     }
+    const bool jmt150 = jmt_is_at_least_150(jmt_local_version(opt));
 
     const bool is_mva = opt.method.compare(0, 4, "jmva") == 0;
     const std::string mode = is_mva ? "mva" : "sim";
@@ -1427,6 +1686,7 @@ JmtResult<T> solver_jmt_run_analyzer(const qn::NetworkStruct<T>& sn, const JmtOp
         wopt.max_simulated_time = opt.max_simulated_time;
         wopt.max_events = opt.max_events;
         wopt.sim_conf_int = opt.confint > 0.0 ? opt.confint : 0.99;
+        wopt.jmt150 = jmt150;
         line::util::LineConsole::step("writing the JSIM model file");
         detail::write_file(model_path, io::jmt_write_jsim(sn, wopt));
         line::util::LineConsole::substep("model written to %s", model_path.c_str());
@@ -1443,6 +1703,18 @@ JmtResult<T> solver_jmt_run_analyzer(const qn::NetworkStruct<T>& sn, const JmtOp
     } else {
         res = jmt_map_measures(sn, jmt_parse_measures(result_path, run.out), opt.confint > 0.0);
         jmt_region_losses(sn, res);
+        // JMT >= 1.5.0 counts a job's arrival twice at a station inside a finite
+        // capacity region, so its "Arrival Rate" measure is not the station's.
+        // Derive it by flow balance from the throughputs, as MATLAB's
+        // runAnalyzer, the JAR and Python do on that release.
+        if (jmt150) {
+            Matrix<T> TNst(sn.nstations, sn.nclasses, num_traits<T>::from_int(0));
+            for (std::size_t i = 0; i < sn.nstations; ++i)
+                for (std::size_t r = 0; r < sn.nclasses; ++r) TNst(i, r) = res.avg.TN(i, r);
+            const Matrix<T> ANst = mva::sn_get_arvr_from_tput(sn, TNst);
+            for (std::size_t i = 0; i < sn.nstations; ++i)
+                for (std::size_t r = 0; r < sn.nclasses; ++r) res.avg.AN(i, r) = ANst(i, r);
+        }
     }
     // ResidT DERIVED on both arms as getAvg does (JSIM disagrees under class switching, JMVA per-chain); else column zero. Region rows keep JMT total.
     {

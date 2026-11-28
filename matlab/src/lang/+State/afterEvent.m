@@ -1,4 +1,4 @@
-function [outspace, outrate, outprob, eventCache, outstart, outpreempt] = afterEvent(sn, ind, inspace, event, class, isSimulation, eventCache, ctx, noPromote)
+function [outspace, outrate, outprob, eventCache, outstart, outpreempt] = afterEvent(sn, ind, inspace, event, class, isSimulation, eventCache, ctx, noPromote, bypass)
 % [OUTSPACE, OUTRATE, OUTPROB, EVENTCACHE, OUTSTART, OUTPREEMPT] =  AFTEREVENT(QN, IND, INSPACE, EVENT, CLASS, ISSIMULATION, EVENTCACHE, CTX, NOPROMOTE)
 %
 % OUTSTART and OUTPREEMPT are (rows of OUTSPACE) x (classes) integer matrices
@@ -19,12 +19,20 @@ function [outspace, outrate, outprob, eventCache, outstart, outpreempt] = afterE
 % immediate-feedback self-loop (sn.immfeed) so the fed-back job holds the
 % server rather than re-queueing. It is part of the cache key below so that
 % immediate-feedback and ordinary departures never collide in the cache.
+%
+% BYPASS (optional, default false): skip the station extensions SolverCTMC
+% prepares on its own struct copy (sn.ctmcstate: setup and delay-off, finite
+% retrial attempts, server parallelism; see State.afterEventExt), which wrap
+% the ordinary events below and call back here with BYPASS set.
 
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
 if nargin < 9 || isempty(noPromote)
     noPromote = false;
+end
+if nargin < 10 || isempty(bypass)
+    bypass = false;
 end
 
 % Initialized here so that every exit carries them, exactly as
@@ -72,6 +80,19 @@ if isSimulation && nargin >= 7 && isobject(eventCache)
 else
     key = NaN;
     eventCache = [];
+end
+% SolverCTMC station extensions (sn.ctmcstate), see State.afterEventExt
+if ~bypass && isfield(sn,'ctmcstate') && numel(sn.ctmcstate) >= ind && ~isempty(sn.ctmcstate{ind})
+    [outspace, outrate, outprob, outstart, outpreempt, handled] = State.afterEventExt(sn, ind, inspace, event, class, isSimulation, noPromote);
+    if handled
+        if isempty(outspace)
+            outrate = []; outprob = [];
+        end
+        outstart = State.tagPad(outstart, size(outspace,1), sn.nclasses);
+        outpreempt = State.tagPad(outpreempt, size(outspace,1), sn.nclasses);
+        return
+    end
+    outspace = []; outrate = []; outprob = []; outstart = []; outpreempt = [];
 end
 % Join synchronization stations on FJ-augmented structs carry a plain
 % per-class count state handled by a dedicated branch (they are stations,

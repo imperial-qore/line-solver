@@ -1,0 +1,13 @@
+# Initial model from python/examples/gettingstarted/tut05_completes_flag.py.
+# The later changes to the completes flags are not yet represented.
+network RL
+node Queue queue FCFS
+class Class1 closed 1 Queue
+class Class2 closed 0 Queue
+class Class3 closed 0 Queue
+service Queue Class1 erlang_mean_order 1 2
+service Queue Class2 erlang_mean_order 2 2
+service Queue Class3 erlang_mean_order 3 2
+route Class1 Class2 Queue Queue 1
+route Class2 Class3 Queue Queue 1
+route Class3 Class1 Queue Queue 1

@@ -22,8 +22,12 @@ classdef SolverBA < NetworkSolver
     %            tightest upper and the tightest lower; single-class closed
     %            only. Bare 'auto' means 'auto.upper'.
     %   Noniterative (SolverBA-native, solver_ba_analyzer):
-    %     aba.*  Asymptotic Bound Analysis (Denning-Buzen)
-    %     bjb.*  Balanced Job Bounds (Zahorjan et al.)
+    %     aba.*  Asymptotic Bound Analysis (Denning-Buzen); also the open
+    %            (transaction) form of Lazowska et al. 1984, Table 5.1, on a
+    %            single-class open network (aba.upper is vacuous there)
+    %     bjb.*  Balanced Job Bounds (Zahorjan et al.); also the open form
+    %            D/(1-lambda*Davg) <= R <= D/(1-lambda*Dmax) of Table 5.2,
+    %            which needs Poisson arrivals
     %     pb.*   Proportional Bounds (Eager-Sevcik)
     %     gb.*   Geometric Bounds (Casale-Muntz-Serazzi)
     %     sb.*   Simple bounds from power sums (Harel-Namn-Sturm); NOT a
@@ -32,7 +36,13 @@ classdef SolverBA < NetworkSolver
     %     mw.* Multiclass worst-case balanced bound
     %   Hierarchical / iterative (SolverBA-native, level-parameterized):
     %     pbh    Performance Bound Hierarchy (Eager-Sevcik 1983), level option
-    %     sib    Successively Improving Bounds (Srinivasan 1985), level option
+    %     sib    Successively Improving Bounds (Srinivasan 1985), level option;
+    %            a delay station enters through the Section-3.2 substitution
+    %     kriz   Kriz (1984) square-root and exponentiation closed forms, plus
+    %            the Theorem-3.2 balanced hierarchy at the level option
+    %     ibjb   improved (tight upper) Balanced Job Bounds (Dallery 1987)
+    %     ldsy   Shanthikumar-Yao (1988) bounds for arbitrary queue-dependent
+    %            service rates (setLoadDependence, multiserver, delay)
     %     cbh    Convolutional Bound Hierarchies (Dowdy et al. 1984)
     %     pbh / bjbh  Eager-Sevcik PB and BJB hierarchies
     %     cub    Composite Upper Bound, multiclass upper-only (Kerola 1986)
@@ -43,10 +53,12 @@ classdef SolverBA < NetworkSolver
     %     ssd    multiServer Disaggregation bounds (Suri-Dallery 1986)
     %     ldac LD-BCMP closed-open equivalence bound (Anselmi-Cremonesi 2008)
     %     bpt    Achievable-region LP relaxation (Bertsimas-Paschalidis-
-    %            Tsitsiklis 1994). THE ONLY OPEN-NETWORK FAMILY: it lower
+    %            Tsitsiklis 1994). A MULTICLASS OPEN-NETWORK FAMILY: it lower
     %            bounds the mean response times attainable by ANY non-idling
     %            policy in a multiclass open Markovian network, so it is
-    %            refused on the closed models every other family requires.
+    %            refused on closed models. (aba and bjb also take a
+    %            single-class open network; bpt, bgt and snc are the
+    %            open-only families.)
     %            Lower-only, exponential service, single-server, no delay.
     %     bgt    Piecewise-linear Lyapunov bound (Bertsimas-Gamarnik-
     %            Tsitsiklis 2001), the OPEN-network upper side. Solves the
@@ -401,8 +413,13 @@ classdef SolverBA < NetworkSolver
                     ~strcmp(allMethods,'snc.upper'));
             end
             if all(isinf(sn.njobs))
+                % the open-only families, and the open (transaction) forms
+                % of ABA and BJB, whose own refusal and degeneracy checks
+                % have already run above
                 keep = strcmp(allMethods,'bpt.lower') | strcmp(allMethods,'bgt.upper') | ...
-                    strcmp(allMethods,'snc.upper');
+                    strcmp(allMethods,'snc.upper') | strcmp(allMethods,'aba.lower') | ...
+                    strcmp(allMethods,'aba.upper') | strcmp(allMethods,'bjb.lower') | ...
+                    strcmp(allMethods,'bjb.upper');
                 allMethods = allMethods(keep);
             end
 
@@ -460,12 +477,13 @@ classdef SolverBA < NetworkSolver
             % of the gb.upper it runs as.
             %
             % DELAY STATIONS. 'sb' and 'lr' reject an infinite-server station
-            % outright, and 'harel', 'sib' and 'scb' reject a nonzero think
-            % time, which on these models is the same station: harel
-            % extrapolates the exact normalizing constant of a delay-free
-            % network, SIB Section 3.2 is the extension that would carry Z and
-            % is not implemented, and the SCB Theorem 3 rests on the delay-free
-            % balanced-network throughput. The three OPEN families reject one
+            % outright, and 'harel' and 'scb' reject a nonzero think time,
+            % which on these models is the same station: harel extrapolates the
+            % exact normalizing constant of a delay-free network, and the SCB
+            % Theorem 3 rests on the delay-free balanced-network throughput.
+            % 'sib' accepts one through its Section-3.2 substitution for
+            % terminal-driven systems (rho~_m = L_m/(Z+L)). The three OPEN
+            % families reject one
             % too: the achievable region, the Lyapunov LP and the SNC envelopes
             % are each derived for one server per station.
             %
@@ -516,9 +534,9 @@ classdef SolverBA < NetworkSolver
                     % Its rule is about the SERVICE only, which no feature name
                     % can say, so it lives in BA_METHOD_REFUSAL instead.
                     featSupported.setFalse({'APH','Coxian','Cox2','Erlang', ...
-                        'HyperExp','PH','Det','Lognormal','Pareto','Uniform','Weibull'});
+                        'HyperExp','PH','Det','Lognormal','Pareto','Uniform','Weibull','LogLogistic','MassAtOrigin'});
                 end
-            elseif any(strcmp(fam, {'sb','harel','sib','scb','lr'}))
+            elseif any(strcmp(fam, {'sb','harel','scb','lr'}))
                 featSupported.setFalse({'Delay','DelayStation','SchedStrategy_INF'});
             end
             % MODULATED SERVICE, THE ONE DELTA THAT RUNS THE OTHER WAY. 'MAP'
@@ -551,8 +569,11 @@ classdef SolverBA < NetworkSolver
             % declaring setLoadDependence has. Nothing else here reads it:
             % ldac evaluates its fixed-rate form (Heffes c = 0) from the base
             % rates, so it keeps refusing the feature rather than answering the
-            % unscaled network under the caller's label.
-            if any(strcmp(resolved, {'qrf.mmi.ld','qrf.mmi.linear'}))
+            % unscaled network under the caller's label. 'ldsy' (Shanthikumar-
+            % Yao 1988) is derived for an ARBITRARY queue-dependent rate
+            % function and reads mu(n) = lldscaling(n)*min(n,c) through
+            % ba_sc_ld_demands, so it takes the feature as well.
+            if any(strcmp(resolved, {'qrf.mmi.ld','qrf.mmi.linear'})) || strcmp(fam, 'ldsy')
                 featSupported.setTrue('LoadDependence');
             end
             % PRIORITY DISCIPLINES. 'mw' is the one family whose lower bound
@@ -572,9 +593,10 @@ classdef SolverBA < NetworkSolver
             % c-server station through sn_to_qrf_alpha and the open families
             % through BA_OPEN_REFUSAL. What carries the count is granted here:
             % 'ssd' (the multiserver bound), 'ldac' (its fixed-rate form runs
-            % on the c-server rate law), 'auto' (which picks among them) and the
-            % two load-dependent QRF arms, whose alpha(i,n) IS min(n,c).
-            if any(strcmp(fam, {'ssd','ldac','auto'})) || ...
+            % on the c-server rate law), 'auto' (which picks among them), 'ldsy'
+            % (whose rate function carries min(n,c)) and the two
+            % load-dependent QRF arms, whose alpha(i,n) IS min(n,c).
+            if any(strcmp(fam, {'ssd','ldac','auto','ldsy'})) || ...
                     any(strcmp(resolved, {'qrf.mmi.ld','qrf.mmi.linear'}))
                 featSupported.setTrue({'MultiServer'});
             end
@@ -805,7 +827,7 @@ classdef SolverBA < NetworkSolver
                 ...% renewal service laws: the bounds need the mean, the QRF
                 ...% reduction needs the PH form, and sn.proc carries both
                 'APH','Coxian','Cox2','Erlang','Exp','HyperExp','PH', ...
-                'Det','Lognormal','Pareto','Uniform','Weibull', ...
+                'Det','Lognormal','Pareto','Uniform','Weibull','LogLogistic','MassAtOrigin', ...
                 ...% modulated service, for mapamva/qrf/snc; see the note above
                 'MAP','MMPP2', ...
                 'SchedStrategy_INF','SchedStrategy_PS', ...

@@ -41,8 +41,8 @@ struct SnContractField {
     const char* absent;  ///< why this port does not store it; "" when it does
 };
 
-inline const std::array<SnContractField, 127>& sn_contract() {
-    static const std::array<SnContractField, 127> fields = {{
+inline const std::array<SnContractField, 132>& sn_contract() {
+    static const std::array<SnContractField, 132> fields = {{
         {"arrivalbatch", "required", "station", "arrival_batch", "vector", "MxK?", ""},
         {"balkingStrategy", "required", "station", "balking", "vector", "MxK?", ""},
         {"balkingThresholds", "required", "station", "balking", "vector", "MxK?", ""},
@@ -61,6 +61,7 @@ inline const std::array<SnContractField, 127>& sn_contract() {
         {"connmatrix", "required", "method", "connmatrix", "Matrix", "NxN", ""},
         {"csmask", "required", "member", "csmask", "vector", "KxK", ""},
         {"ctmcmapc", "derived", "member", "ctmcmapc", "map", "", ""},
+        {"ctmcstate", "derived", "", "", "", "", "the C++ CTMC records the station extensions in its own solve-local tables, not on NetworkStruct"},
         {"downServiceRates", "required", "member", "breakdownparam", "map", "M?", ""},
         {"droprule", "required", "member", "droprule", "vector", "MxK", ""},
         {"fj", "required", "member", "fj", "vector", "*", ""},
@@ -116,7 +117,10 @@ inline const std::array<SnContractField, 127>& sn_contract() {
         {"nstations", "required", "member", "nstations", "scalar", "", ""},
         {"nvars", "required", "member", "nvars", "vector", "Nx*", ""},
         {"orbitImpatience", "required", "station", "orbit_impatience", "vector", "MxK?", ""},
+        {"orbitJoinProb", "required", "station", "orbit_join", "vector", "MxK?", ""},
         {"orbitMaxJobs", "required", "member", "retrialparam", "map", "M?", ""},
+        {"orbitPersistProb", "required", "station", "orbit_persist", "vector", "MxK?", ""},
+        {"orbitSearchProb", "required", "station", "orbit_search", "vector", "MxK?", ""},
         {"patienceProc", "required", "station", "patience", "vector", "MxK?", ""},
         {"phases", "required", "method", "phases", "Matrix", "MxK", ""},
         {"phaseshift", "required", "method", "phaseshift", "Matrix", "MxK+1", ""},
@@ -158,6 +162,7 @@ inline const std::array<SnContractField, 127>& sn_contract() {
         {"signalremdist", "required", "member", "signalremdist", "vector", "K", ""},
         {"signalrempolicy", "required", "member", "signalrempolicy", "vector", "K", ""},
         {"signaltarget", "required", "member", "signaltarget", "vector", "K", ""},
+        {"signaltrigger", "required", "", "", "", "", "MATLAB-only prototype of triggered customer movement (SignalType.TRIGGER); not yet ported"},
         {"signaltype", "required", "member", "signaltype", "vector", "K", ""},
         {"space", "required", "member", "statespace", "map", "S?", ""},
         {"state", "required", "member", "initmarking", "map", "S?", ""},
@@ -277,7 +282,10 @@ SnFieldViews sn_contract_view(const qn::NetworkStruct<T>& sn) {
     v.fields["nstations"] = sn_field_view(sn.nstations);
     v.fields["nvars"] = sn_field_view(sn.nvars);
     v.fields["orbitImpatience"] = sn_field_rows(sn.stations, [](const decltype(sn.stations[0])& x) { return sn_field_view(x.orbit_impatience); });
+    v.fields["orbitJoinProb"] = sn_field_rows(sn.stations, [](const decltype(sn.stations[0])& x) { return sn_field_view(x.orbit_join); });
     v.fields["orbitMaxJobs"] = sn_field_view(sn.retrialparam);
+    v.fields["orbitPersistProb"] = sn_field_rows(sn.stations, [](const decltype(sn.stations[0])& x) { return sn_field_view(x.orbit_persist); });
+    v.fields["orbitSearchProb"] = sn_field_rows(sn.stations, [](const decltype(sn.stations[0])& x) { return sn_field_view(x.orbit_search); });
     v.fields["patienceProc"] = sn_field_rows(sn.stations, [](const decltype(sn.stations[0])& x) { return sn_field_view(x.patience); });
     v.fields["phases"] = sn_field_view(sn.phases());
     v.fields["phaseshift"] = sn_field_view(sn.phaseshift());

@@ -92,7 +92,11 @@ public class AfterEventStationReply implements Serializable {
             // phase) or, if all remaining servers are busy, at the tail of the buffer.
             double nb = ReplyBlock.blockedTotal(sn, ind, var).get(0, 0);
             double Seff = S.get(ist) - nb;
-            if (srv.elementSum() < Seff) {
+            // under server parallelism count SERVERS: n_r per job in service and per
+            // call held (ServerParallelism.fits); null at a station without it
+            Boolean parFits = ServerParallelism.fits(sn, ind, srv, var, jobClass);
+            boolean fits = parFits != null ? parFits.booleanValue() : srv.elementSum() < Seff;
+            if (fits) {
                 Matrix pentry = pie.get(sn.stations.get(ist)).get(sn.jobclasses.get(jobClass));
                 for (int kentry = 0; kentry < (int) K.get(jobClass); kentry++) {
                     if (pentry.get(kentry) <= 0) {

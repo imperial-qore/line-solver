@@ -313,8 +313,8 @@ def pfqn_mvams(
             XN: Class throughputs (1 x R).
             QN: Mean queue lengths (M x R).
             UN: Utilizations. Per STATION-CLASS (M x R) on every branch except
-                the closed multiserver one, which delegates to pfqn_mvald and so
-                reports per STATION (M,). This shape inconsistency is inherited
+                the closed multiserver one, which delegates to pfqn_mvams_closed
+                and, like pfqn_mvald before it, reports per STATION (M,). This shape inconsistency is inherited
                 from MATLAB pfqn_mvams, which behaves identically; the only
                 caller (api/solvers/mva/handler.py) discards UN and recomputes
                 utilization analytically, as solver_mva.m does.
@@ -332,6 +332,7 @@ def pfqn_mvams(
     from .mva import pfqn_mva
     from .mixed import pfqn_mvamx
     from .mvaldmx import pfqn_mvaldms
+    from .mvams_closed import pfqn_mvams_closed
 
     L = np.atleast_2d(np.asarray(L, dtype=float))
     N = np.asarray(N, dtype=float).ravel()  # Keep as float to allow inf
@@ -339,9 +340,6 @@ def pfqn_mvams(
     lambda_arr = np.asarray(lambda_arr, dtype=float).ravel()
 
     M, R = L.shape
-
-    # Compute Ntot only from finite (closed class) populations
-    Ntot = int(np.sum(N[np.isfinite(N)]))
 
     if S is None:
         S = np.ones(M, dtype=float)
@@ -357,15 +355,6 @@ def pfqn_mvams(
     # If Z is empty, use zeros
     if len(Z) == 0:
         Z = np.zeros(R)
-
-    # Build load-dependent rate matrix for multi-server stations
-    if Ntot > 0:
-        mu = np.ones((M, Ntot))
-        for ist in range(M):
-            for k in range(1, Ntot + 1):
-                mu[ist, k - 1] = min(k, S[ist])
-    else:
-        mu = np.ones((M, 1))
 
     # Get max servers (only from finite S values)
     S_finite = S[np.isfinite(S)]
@@ -388,16 +377,12 @@ def pfqn_mvams(
             else:
                 raise LineUnsupportedValueError("Queue replicas not available in exact MVA for mixed models.", error_id='LINE:unsupported:Replication')
         else:  # Closed model with multi-server
-            N_int = N.astype(int)
-            XN, QN, UN, CN_ld, lGN, _, _ = pfqn_mvald(L, N_int, Z, mu)
-            lG = lGN[-1] if len(lGN) > 0 else np.nan
-            # see _kb/03-api-layer.md for rationale
-            CN = np.zeros((M, R))
-            for r in range(R):
-                if N_int[r] > 0:
-                    CN[:, r] = QN[:, r] / XN[0, r]
-                else:
-                    CN[:, r] = L[:, r] * mi  # an absent class, as in pfqn_mva
+            # Reiser (1981) limited queue-dependent MVA: marginals only up to
+            # c_i-1, two population levels in memory, p_i(0|n) from the
+            # complement system rather than by subtraction. It returns the
+            # (M x R) residence time and pfqn_mvald's per-station UN, and
+            # honours mi as pfqn_mva does (replicas).
+            XN, QN, UN, CN, lG = pfqn_mvams_closed(L, N.astype(int), Z, mi, S)
 
     return XN, QN, UN, CN, lG
 

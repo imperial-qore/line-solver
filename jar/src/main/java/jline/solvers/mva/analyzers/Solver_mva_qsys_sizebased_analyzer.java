@@ -25,7 +25,7 @@ import static jline.io.InputOutput.line_warning;
 
 /**
  * M/G/1 queueing systems with SIZE-BASED scheduling: SRPT, PSJF, FB (LAS),
- * LRPT and SETF.
+ * LRPT, SETF and non-preemptive SJF.
  *
  * <p>Port of {@code matlab/src/solvers/MVA/solver_mva_qsys_sizebased_analyzer.m}.
  * The analytical response times come from A. Wierman and M. Harchol-Balter,
@@ -126,6 +126,7 @@ public final class Solver_mva_qsys_sizebased_analyzer {
         }
 
         String actualmethod;
+        Matrix W = null;
         // Ret.qsys_prio carries W in a STATIC field, so it is read immediately
         // after the call and never held across another one.
         if (schedType == SchedStrategy.SRPT) {
@@ -143,12 +144,18 @@ public final class Solver_mva_qsys_sizebased_analyzer {
         } else if (schedType == SchedStrategy.SETF) {
             Qsys_mg1_setf.qsys_mg1_setf(lambda, mu, cs);
             actualmethod = "mg1.setf";
+        } else if (schedType == SchedStrategy.SJF) {
+            // non-preemptive shortest job first (Phipps 1956)
+            W = jline.api.qsys.Qsys_mg1_sjf.qsys_mg1_sjf(lambda.toArray1D(), mu.toArray1D(), cs.toArray1D()).W;
+            actualmethod = "mg1.sjf";
         } else {
             actualmethod = null;
             line_error(ErrorId.unsupported("Scheduling"), "solver_mva_qsys_sizebased_analyzer",
                     "unsupported scheduling type for the size-based analyzer.");
         }
-        Matrix W = Ret.qsys_prio.W;
+        if (W == null) {
+            W = Ret.qsys_prio.W;
+        }
 
         Matrix QN = new Matrix(M, K);
         Matrix UN = new Matrix(M, K);

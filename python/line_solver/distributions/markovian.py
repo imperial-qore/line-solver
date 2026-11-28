@@ -283,43 +283,18 @@ class PH(ContinuousDistribution, Markovian):
 
     def getMean(self) -> float:
         """Get the mean."""
-        # E[X] = -alpha * T^(-1) * e
-        try:
-            T_inv = linalg.inv(self._T)
-            e = np.ones(len(self._alpha))
-            return float(-self._alpha @ T_inv @ e)
-        except linalg.LinAlgError:
-            return float('nan')
+        from ..api.mam import map_mean
+        return float(map_mean(self.getD0(), self.getD1()))
 
     def getVar(self) -> float:
         """Get the variance."""
-        try:
-            T_inv = linalg.inv(self._T)
-            e = np.ones(len(self._alpha))
-            mean = float(-self._alpha @ T_inv @ e)
-            second_moment = float(2 * self._alpha @ T_inv @ T_inv @ e)
-            return second_moment - mean ** 2
-        except linalg.LinAlgError:
-            return float('nan')
+        from ..api.mam import map_var
+        return float(map_var(self.getD0(), self.getD1()))
 
     def getSkew(self) -> float:
-        """Get the skewness, (E3 - 3 E1 E2 + 2 E1^3) / (E2 - E1^2)^(3/2).
-
-        The base Distribution returns 0.0, which is silently wrong for a
-        phase-type; the moments are available in closed form here.
-        """
-        try:
-            T_inv = linalg.inv(self._T)
-            e = np.ones(len(self._alpha))
-            m1 = float(-self._alpha @ T_inv @ e)
-            m2 = float(2 * self._alpha @ T_inv @ T_inv @ e)
-            m3 = float(-6 * self._alpha @ T_inv @ T_inv @ T_inv @ e)
-            var = m2 - m1 ** 2
-            if var <= 0:
-                return 0.0
-            return (m3 - 3 * m1 * m2 + 2 * m1 ** 3) / var ** 1.5
-        except linalg.LinAlgError:
-            return float('nan')
+        """Get the skewness (the base Distribution returns 0.0)."""
+        from ..api.mam import map_skew
+        return float(map_skew(self.getD0(), self.getD1()))
 
     def getNumberOfPhases(self) -> int:
         """Get the number of phases."""
@@ -3528,13 +3503,20 @@ class MMDP2(MMDP):
 
 
 
-class MarkedMMPP(ContinuousDistribution, Markovian):
+class MarkedMMPP(MarkedMAP):
     """
     Marked Markov-Modulated Poisson Process (M3PP).
 
     A MarkedMMPP extends MMPP to support multiple arrival types (marks).
     In each state, arrivals of different types occur according to Poisson
     processes. The D1k matrices must be diagonal (MMPP constraint).
+
+    It IS a MarkedMAP (the one whose marked blocks are diagonal), so every
+    consumer that dispatches on ``isinstance(d, MarkedMAP)`` takes it: the
+    NetworkStruct writer (``sn.proc`` gets its M3A cell, ``sn.procid`` MMAP),
+    ``Source.set_marked_arrival`` and the LAL records. It used to derive from
+    the Markovian base directly, so ``sn.procid`` named it MMAP while
+    ``sn.proc`` stayed None and SolverCTMC answered zero throughput.
 
     Uses the M3A representation format: D = {D0, D1, D11, D12, ..., D1K}
     where K is the number of marking types.
@@ -3546,38 +3528,15 @@ class MarkedMMPP(ContinuousDistribution, Markovian):
     """
 
     def __init__(self, process: Union[list, np.ndarray], num_types: int):
-        super().__init__()
+        # MarkedMAP takes the same two layouts under the same K rule, and keeps
+        # the bare form [D0, D11, ..., D1K] in self._process.
+        super().__init__(process, num_types)
         self._name = 'MarkedMMPP'
-
-        # Convert to list of numpy arrays
-        self._process = [np.atleast_2d(np.array(m, dtype=float)) for m in process]
         self._num_types = num_types
 
-        # Validate format
-        if len(self._process) < 2:
-            raise ValueError("MarkedMMPP requires at least D0 and one D1k matrix")
-
-        n = self._process[0].shape[0]
-        for i, m in enumerate(self._process):
-            if m.shape != (n, n):
-                raise ValueError(f"All matrices must be {n}x{n}")
-
-        # Handle different input formats
-        if num_types == len(self._process) - 1:
-            # Format: [D0, D11, D12, ..., D1K] - compute D1
-            D0 = self._process[0]
-            D1k_list = self._process[1:]
-            D1 = sum(D1k_list)
-            self._D0 = D0
-            self._D1 = D1
-            self._D1k = D1k_list
-        elif num_types == len(self._process) - 2:
-            # Format: [D0, D1, D11, D12, ..., D1K]
-            self._D0 = self._process[0]
-            self._D1 = self._process[1]
-            self._D1k = self._process[2:]
-        else:
-            raise ValueError("Inconsistency between num_types and number of matrices")
+        self._D0 = self._process[0]
+        self._D1k = list(self._process[1:])
+        self._D1 = sum(self._D1k)
 
         # Verify D1 and D1k matrices are diagonal (MMPP constraint)
         if not np.allclose(self._D1 - np.diag(np.diag(self._D1)), 0, atol=1e-10):
@@ -3585,18 +3544,6 @@ class MarkedMMPP(ContinuousDistribution, Markovian):
         for k, D1k in enumerate(self._D1k):
             if not np.allclose(D1k - np.diag(np.diag(D1k)), 0, atol=1e-10):
                 raise ValueError(f"D1{k+1} must be diagonal for MarkedMMPP")
-
-        # Compute stationary distribution
-        Q = self._D0 + self._D1
-        A = np.vstack([Q.T, np.ones(n)])
-        b = np.zeros(n + 1)
-        b[-1] = 1.0
-        try:
-            pi, _, _, _ = linalg.lstsq(A, b)
-            pi = np.maximum(pi, 0)
-            self._pi = pi / pi.sum()
-        except linalg.LinAlgError:
-            self._pi = np.ones(n) / n
 
     def D(self, i: int, j: int = 0) -> np.ndarray:
         """

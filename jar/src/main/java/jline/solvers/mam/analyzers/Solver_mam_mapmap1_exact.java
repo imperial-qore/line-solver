@@ -49,8 +49,12 @@ public final class Solver_mam_mapmap1_exact {
         for (int i = 0; i < M; i++) {
             SchedStrategy sched = sn.sched.get(sn.stations.get(i));
             if (sched == SchedStrategy.EXT) {
+                if (sourceIdx >= 0) return null;
                 sourceIdx = i;
             } else if (sched == SchedStrategy.FCFS) {
+                // exactly one queue, as MATLAB's numel(queueIdx) ~= 1: a second
+                // FCFS station (a tandem) is not a MAP/MAP/1 queue
+                if (queueIdx >= 0) return null;
                 queueIdx = i;
             } else {
                 return null;   // any other station type breaks the single-queue assumption

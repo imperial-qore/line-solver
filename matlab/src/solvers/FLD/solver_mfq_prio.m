@@ -121,13 +121,22 @@ catch ME
 end
 
 % ---- map fluid measures to LINE metrics ----
+% THE FLUID LEVEL IS THE BUFFER, NOT THE STATION. Fluid drained at rate d spends
+% no time in service, so a class whose peak input never exceeds what is left of
+% d after the classes above it (the top class, typically) holds level 0 and has
+% sojourn 0. Read as the station's QN and RN that is a class with throughput
+% lambda, no jobs and no response time, and the analyzer's post-processing then
+% zeroes its utilization too (UN = 0 wherever QN = 0). The class's own service
+% is added back here: QN = level + lambda/d (the busy-server mass, U = X*S) and
+% RN = sojourn + 1/d. Fluid Little's law (level = lambda*sojourn) holds per
+% class, so QN = TN*RN still, and the post-processing reads UN = lambda/d back.
 for i = 1:Kc
     k = ordC(i);
-    QN(queueIdx, k) = fl{i}(1);        % mean queue length = mean fluid level
-    RN(queueIdx, k) = st{i}(1);        % mean response time = mean fluid sojourn
+    UN(queueIdx, k) = min(1, lambda(i) / d);
+    QN(queueIdx, k) = fl{i}(1) + UN(queueIdx, k); % buffer level plus the jobs in service
+    RN(queueIdx, k) = st{i}(1) + 1 / d;           % fluid sojourn plus the service time
     TN(queueIdx, k) = lambda(i);       % throughput = arrival rate
     TN(sourceIdx, k) = lambda(i);
-    UN(queueIdx, k) = min(1, lambda(i) / d);
     QNt{queueIdx, k} = [0; QN(queueIdx, k)];
     UNt{queueIdx, k} = [0; UN(queueIdx, k)];
     TNt{queueIdx, k} = [0; TN(queueIdx, k)];

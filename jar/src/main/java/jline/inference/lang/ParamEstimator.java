@@ -1174,7 +1174,9 @@ public class ParamEstimator {
             data[6][r] = tputData.data;
         }
 
-        double[] demandEst = Infer_gibbs.infer_gibbs(data, nServers, options.tol);
+        java.util.Random rng = options.seed == null
+                ? new java.util.Random() : new java.util.Random(options.seed);
+        double[] demandEst = Infer_gibbs.infer_gibbs(data, nServers, options.tol, rng);
         Matrix estVal = new Matrix(1, R);
         int lim = Math.min(R, demandEst.length);
         for (int r = 0; r < lim; r++) {

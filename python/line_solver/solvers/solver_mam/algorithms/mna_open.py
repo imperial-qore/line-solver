@@ -202,7 +202,7 @@ def solver_mna_open(sn, options=None) -> MAMResult:
                     for k in np.asarray(inchain[c], dtype=int).ravel():
                         T[ist, k] = a1[ist, k]
                         U[ist, k] = S[ist, k] * T[ist, k]
-                        Q[ist, k] = T[ist, k] * S[ist, k] * V[ist, k]
+                        Q[ist, k] = T[ist, k] * S[ist, k]  # T is already visit-weighted
                         R[ist, k] = Q[ist, k] / T[ist, k] if T[ist, k] > 0 else 0.0
             elif schedI == 'PS':
                 for c in range(C):

@@ -127,9 +127,11 @@ elseif length(moments) >= 2
         k = max(1, round(1.0 / max(cv2, 0.01)));
         [sigma, S] = createErlangPH(m1, k);
     elseif cv2 < 1
-        % Hypoexponential: use Erlang-k approximation
-        k = max(2, round(1.0 / cv2));
-        [sigma, S] = createErlangPH(m1, k);
+        % Hypoexponential: the Tijms mixture of Erlang-(k-1) and Erlang-k with
+        % a common rate, which matches both moments exactly. A rounded
+        % Erlang-k would match only the mean (cv2 = 0.99 became an Erlang-2,
+        % L = 1.667 against the P-K 1.993 at rho = 2/3).
+        [sigma, S] = createErlangMixturePH(m1, cv2);
     elseif cv2 == 1
         % Exponential
         [sigma, S] = createExponentialPH(m1);
@@ -161,6 +163,30 @@ for i = 1:k
     S(i, i) = -mu;
     if i < k
         S(i, i+1) = mu;
+    end
+end
+end
+
+function [sigma, S] = createErlangMixturePH(mean, cv2)
+% Moment-exact PH for 0 < cv2 < 1 (Tijms, A First Course in Stochastic
+% Models, 2003, Sec. 2.4): with k = ceil(1/cv2), Erlang(k-1, a) with
+% probability p and Erlang(k, a) with probability 1-p, where
+%   p = (k*cv2 - sqrt(k*(1+cv2) - k^2*cv2)) / (1+cv2),  a = (k-p)/mean.
+% As a PH on k phases in series at rate a, a job enters phase 2 with
+% probability p and phase 1 otherwise. p = 0 is the pure Erlang-k at
+% cv2 = 1/k, and the law tends to the exponential as cv2 -> 1.
+k = ceil(1.0 / cv2);
+p = (k * cv2 - sqrt(k * (1.0 + cv2) - k * k * cv2)) / (1.0 + cv2);
+p = min(max(p, 0.0), 1.0);
+a = (k - p) / mean;
+sigma = zeros(1, k);
+sigma(1) = 1.0 - p;
+sigma(2) = p;
+S = zeros(k, k);
+for i = 1:k
+    S(i, i) = -a;
+    if i < k
+        S(i, i+1) = a;
     end
 end
 end

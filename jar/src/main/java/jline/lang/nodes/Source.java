@@ -186,6 +186,11 @@ public class Source extends Station implements Serializable {
         } else {
             throw new IllegalArgumentException("distribution must be a Distribution or Workflow object");
         }
+        if (actualDistribution instanceof jline.lang.processes.Defective) {
+            throw new jline.io.LineInputException(jline.io.ErrorId.input("Argument"),
+                    "A Defective law is infinite with probability pInf, so its mean is Inf and it cannot be an interarrival time. "
+                    + "Use it as a lifetime or failure law, or MassAtOrigin for an atom at zero.");
+        }
 
         ServiceBinding arrivalProcess = new ServiceBinding(jobClass, ServiceStrategy.LI, actualDistribution);
         //this.input.setServiceProcess(arrivalProcess);

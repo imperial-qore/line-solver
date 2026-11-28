@@ -54,7 +54,7 @@ public final class MMAPPH1PRPR {
         for (int i = 0; i < K; i++) {
             Matrix neg_Si = S.get(i).copy();
             neg_Si.scaleEq(-1.0);
-            s.put(i, neg_Si.sumCols());
+            s.put(i, neg_Si.sumRows());
             M.set(i, (double) sigma.get(i).length());
         }
 

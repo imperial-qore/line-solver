@@ -1,0 +1,20 @@
+network QueueingPetriNet
+node CPU place FCFS
+node Think place INF
+node toCPU transition
+node toThink transition
+class Jobs closed 4 Think
+service CPU Jobs exp 1.5
+service Think Jobs exp 0.5
+mode toCPU m1 immediate
+enable toCPU m1 Jobs Think 1
+fire toCPU m1 Jobs CPU 1
+mode toThink m2 immediate
+enable toThink m2 Jobs CPU 1
+fire toThink m2 Jobs Think 1
+route Jobs Jobs Think toCPU 1
+route Jobs Jobs toCPU CPU 1
+route Jobs Jobs CPU toThink 1
+route Jobs Jobs toThink Think 1
+state Think 4
+state CPU 0

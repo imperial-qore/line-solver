@@ -49,6 +49,12 @@ public class JoinNodeParam extends NodeParam {
     public java.util.Map<Integer, jline.util.matrix.Matrix> fjAuxmatrix;
     /** FJ tag augmentation: required siblings per branch (B x 1) per original class */
     public java.util.Map<Integer, jline.util.matrix.Matrix> fjRequired;
+    /** Quorum k of a PARTIAL join per original class (FJ tag-augmented structs), absent for STD. */
+    public java.util.Map<Integer, Integer> fjQuorum;
+    /** First column of a quorum class's per-tag debt counters in the join row. */
+    public java.util.Map<Integer, Integer> fjDebtoff;
+    /** Number of debt counters prepended to the join row (0 without a quorum join). */
+    public int fjDebtwidth = 0;
 
     /**
      * Checks if this join parameter container is empty (no join configuration set).

@@ -21,6 +21,13 @@ public class EstimatorOptions {
     public Function<Network, NetworkSolver> solverFactory = null;
     public int openPopulation = 100;
     public double[] x0 = null;
+    /**
+     * Seed of the random stream drawn by the sampling estimators ("gibbs").
+     * Null keeps the former behaviour, an unseeded stream that differs on every
+     * run; set it to make an estimate reproducible. The C++ twin is
+     * EstimatorOptions::random_seed, MATLAB and Python spell it options.seed.
+     */
+    public Long seed = null;
 
     /** Options of the variational estimator ("vi"). */
     public jline.inference.api.VariationalOptions variational =

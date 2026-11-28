@@ -11,6 +11,19 @@ from typing import Tuple, Optional, Dict, Any
 import warnings
 
 
+def _ge_virtual_cd(L: float, Ca: float, Cs: float) -> float:
+    """Interdeparture scv of the class-r virtual GE/GE/1 queue, eq. (3.6).
+
+    The utilization rhohat is the one at which the single-class GE/GE/1 mql
+    equals L: the root in [0,1) of (Cs-1)x^2 + (Ca+1+2L)x - 2L = 0, written
+    without cancellation. A Poisson class leaving an exponential server stays
+    Poisson (Cd = 1, Burke).
+    """
+    b = Ca + 1.0 + 2.0 * L
+    rhohat = 4.0 * L / (b + np.sqrt(b * b + 8.0 * L * (Cs - 1.0)))
+    return 2.0 * L * (1.0 - rhohat) + Ca * (1.0 - 2.0 * rhohat)
+
+
 def _ge_gec_mql(lam: float, Ca: float, mu: float, Cs: float, c: int) -> float:
     """Mean queue length of a stable GE/GE/c/FCFS queue via the exact ME
     solution of Kouvatsos (1994), eq. (3.9)."""
@@ -227,10 +240,11 @@ def me_oqn(
                         # Saturated server: departures follow the service process
                         Cd[j, r] = Cs_eff[j, r]
                     elif c[j] == 1:
-                        # Eq. (3.6) on the class-r virtual queue, with the
-                        # marginal utilization rhohat_r of eq. (3.3)
-                        rhohat = rho[j, r] * L[j, r] / (L[j, r] + rho_j - rho[j, r])
-                        Cd[j, r] = 2.0 * L[j, r] * (1.0 - rhohat) + Ca[j, r] * (1.0 - 2.0 * rhohat)
+                        # Eq. (3.6) on the class-r virtual queue, at the
+                        # utilization where the single-class GE/GE/1 mql
+                        # equals L_r (see _ge_virtual_cd); a Poisson class
+                        # leaving an exponential server stays Poisson.
+                        Cd[j, r] = _ge_virtual_cd(L[j, r], Ca[j, r], Cs_eff[j, r])
                     else:
                         # GE/GE/c interdeparture scv (Section 4.2)
                         Cd[j, r] = (rho_j * (1.0 - rho_j) + (1.0 - rho_j) * Ca[j, r]

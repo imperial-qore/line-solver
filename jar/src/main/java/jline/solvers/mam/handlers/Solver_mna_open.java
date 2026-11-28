@@ -186,7 +186,7 @@ public final class Solver_mna_open {
                                     int k = (int) inchain.get(k1);
                                     T.set(ist, k, a1.get(ist, k));
                                     U.set(ist, k, S.get(ist, k) * T.get(ist, k));
-                                    Q.set(ist, k, T.get(ist, k) * S.get(ist, k) * V.get(ist, k));
+                                    Q.set(ist, k, T.get(ist, k) * S.get(ist, k)); // T is already visit-weighted
                                     R.set(ist, k, Q.get(ist, k) / T.get(ist, k));
                                 }
                             }

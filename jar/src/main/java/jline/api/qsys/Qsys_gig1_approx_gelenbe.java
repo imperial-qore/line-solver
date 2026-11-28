@@ -25,6 +25,11 @@ public final class Qsys_gig1_approx_gelenbe {
         HashMap<String, Object> result = new HashMap<String, Object>();
 
         double rho = lambda / mu;
+        if (rho >= 1.0) { // saturated: no steady state, the mean response time is unbounded
+            result.put("W", Double.POSITIVE_INFINITY);
+            result.put("rhohat", 1.0);
+            return result;
+        }
         // ca and cs are COEFFICIENTS of variation, as everywhere else in this
         // package (see Qsys_gig1_approx_heyman); the formula squares them.
         double rhat = Math.exp(-2.0 * (1.0 - rho) / (rho * ca * ca + cs * cs));

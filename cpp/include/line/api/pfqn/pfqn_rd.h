@@ -44,7 +44,7 @@
  * infinite, an infinite terminal rate pushes s_i back to the last finite
  * column, a not-a-number beta becomes infinite (this is the 0 * Inf that every
  * column past s_i produces), and an all-infinite beta means the residual is
- * empty and the plain load-independent constant is returned unchanged. The
+ * empty and the load-independent constant of the rescaled demands y is returned. The
  * reference also relies on MATLAB auto-growing lEN so that its first entry is
  * zero, i.e. E_0 = 1; that is written explicitly here. THAT RELIANCE HOLDS ONLY
  * FOR vmax >= 1, where the first assignment lands at index 2 and index 1 is
@@ -201,8 +201,10 @@ RdResult<T> pfqn_rd(const Matrix<T>& L0, const std::vector<int>& N, const Matrix
 
     const std::vector<T> lambda;
     if (allInf) {
-        // The residual is empty: the rescaled model IS the model.
-        res.lGN = pfqn_nc(lambda, L, N, Z, method, zero).lG;
+        // The residual is empty: the rescaled model IS the model, with demands
+        // y = L/mu(:,s). Not L: the LI fold tests the whole row, so a station
+        // whose rates differ only past sum(N) reaches here unscaled.
+        res.lGN = pfqn_nc(lambda, y, N, Z, method, zero).lG;
         return res;
     }
 

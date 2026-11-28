@@ -34,6 +34,11 @@ if ~dtOk
     line_error('LINE:unsupported:Structure', mfilename, dtWhy);
 end
 
+% Solve on the coarsest lattice every law lies on. No event can fall between
+% its points, so the sample path is the same, and stretching every law by a
+% common factor would only make the joint chain periodic (and reducible).
+slotLength = solver_mam_dt_coarsest(sn, slotLength);
+
 % Per-station discrete-time processes, in slots
 DMAPst = cell(M,1);
 for ist = 1:M
@@ -77,19 +82,73 @@ end
 
 %% Discrete-time law of station ist, class r, expressed in slots
 function DMAP = solver_mam_dt_law(sn, ist, r, slotLength)
+% The slot length is the lattice unit, never a rescaling of the law: a
+% Geometric(p) is the same law here as in every other solver. SN_IS_DISCRETE_TIME
+% has already checked that each law lies on {d,2d,...}, so Geometric,
+% DiscreteUniform and DMAP, which step in whole time units, are built on the
+% unit lattice and stretched by the integral number of slots per unit, and a
+% Det is built directly from its integral slot count.
 procType = sn.procid(ist,r);
-meanSlots = 1 / (sn.rates(ist,r) * slotLength);
-if procType == ProcessType.DMAP
-    % the (D0,D1) pair survives verbatim in sn.proc: it already has MAP shape
-    DMAP = sn.proc{ist}{r};
-    if slotLength ~= 1
-        line_error('LINE:unsupported:DMAP', mfilename, ['A DMAP is defined on its own slot, so it cannot be combined with ' ...
-            'options.config.slotlength=%g. Set the slot length to 1 or rescale the DMAP.'], slotLength);
-    end
-else
-    [alpha, A] = dph_from_dist(procType, meanSlots, sn.scv(ist,r));
-    DMAP = dph_to_dmap(alpha, A);
+meanTime = 1 / sn.rates(ist,r);
+unitSlots = round(1 / slotLength);
+switch procType
+    case ProcessType.DMAP
+        % the (D0,D1) pair survives verbatim in sn.proc: it already has MAP shape
+        DMAP = dmap_stretch(sn.proc{ist}{r}, unitSlots);
+    case ProcessType.DET
+        [alpha, A] = dph_from_dist(procType, meanTime / slotLength, sn.scv(ist,r));
+        DMAP = dph_to_dmap(alpha, A);
+    otherwise
+        [alpha, A] = dph_from_dist(procType, meanTime, sn.scv(ist,r));
+        DMAP = dmap_stretch(dph_to_dmap(alpha, A), unitSlots);
 end
+end
+
+%% A DMAP stepping once per time unit, re-expressed on a lattice of m slots per unit
+function slotLength = solver_mam_dt_coarsest(sn, slotLength)
+% Coarsest lattice g*d holding every law: g is the gcd of the per-law slot
+% counts, 1/d for the laws stepping in whole time units and v/d for Det(v).
+g = 0;
+for ist = 1:sn.nstations
+    for r = 1:sn.nclasses
+        if sn.procid(ist,r) == ProcessType.DISABLED || isnan(sn.rates(ist,r)) || sn.rates(ist,r) <= 0
+            continue;
+        end
+        if sn.procid(ist,r) == ProcessType.DET
+            k = round(1 / (sn.rates(ist,r) * slotLength));
+        else
+            k = round(1 / slotLength);
+        end
+        g = gcd(g, k);
+    end
+end
+if g > 1
+    slotLength = slotLength * g;
+end
+end
+
+function D = dmap_stretch(D, m)
+% Each phase i becomes a chain of m sub-phases. The first m-1 advance
+% deterministically and the last carries the original one-step transition
+% (D0 or D1) into the first sub-phase of the target phase, so an interval of k
+% time units becomes exactly k*m slots and no event is gained or lost.
+if m == 1
+    return;
+end
+n = size(D{1}, 1);
+D0 = zeros(n*m);
+D1 = zeros(n*m);
+for i = 1:n
+    base = (i-1)*m;
+    for s = 1:(m-1)
+        D0(base+s, base+s+1) = 1;
+    end
+    for j = 1:n
+        D0(base+m, (j-1)*m+1) = D{1}(i,j);
+        D1(base+m, (j-1)*m+1) = D{2}(i,j);
+    end
+end
+D = {D0, D1};
 end
 
 %% Exact single-station analysis through the Q-MAM discrete-time queues

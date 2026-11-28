@@ -260,9 +260,12 @@ def cache_gamma(lambd: np.ndarray, R: list) -> Tuple[np.ndarray, int, int, int]:
 
         gamma[i,j] = (sum_v lambd[v,i,0]) prod_edges (a,b) sum_v lambd[v,i,a] R[v][i][a,b]
 
-    THREE DIVERGENCES FROM cache_gamma_lp, all of which change the number, so
-    the two are not substitutes: the destination of column j is node j and not
-    node j+1, so column 0 carries no edge factor at all; the leading factor is
+    Column j walks to node j+1, node 0 being the miss node, as in
+    cache_gamma_lp. (Before 2026-11-14 it walked to node j, so column 0 was the
+    trivial path to the miss node and the last list had no column.)
+
+    TWO DIVERGENCES FROM cache_gamma_lp, both of which change the number, so
+    the two are not substitutes: the leading factor is
     the aggregate miss-node request rate rather than one; and each edge factor
     reads lambd at the SOURCE node a alone rather than summing over every
     t <= a. Use cache_gamma_lp for the access factors a cache solver consumes.
@@ -290,7 +293,7 @@ def cache_gamma(lambd: np.ndarray, R: list) -> Tuple[np.ndarray, int, int, int]:
     for i in range(n):
         graph = np.asarray(R[0][i], dtype=np.float64)
         for j in range(h):
-            path = _bfs_path(graph, 0, j)
+            path = _bfs_path(graph, 0, j + 1)  # list j is node j+1, node 0 the miss node
             if not path:
                 continue
             g = 0.0

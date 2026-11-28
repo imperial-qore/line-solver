@@ -320,11 +320,13 @@ def qsys_mapmap1(D0_arr: np.ndarray, D1_arr: np.ndarray,
                  numQLProbs: int = 100,
                  numSTMoms: int = 3) -> QueueResult:
     """
-    Analyze a MAP/MAP/1 queue using BuTools MMAPPH1FCFS.
+    Analyze a MAP/MAP/1 FCFS queue using BuTools MAPMAP1.
 
-    Both arrival and service processes are Markovian Arrival Processes. The
-    service MAP is converted to an equivalent PH representation (sigma, S) with
-    sigma = theta*D1/sum(theta*D1) and S = D0 (MATLAB mapToPh).
+    Both arrival and service processes are Markovian Arrival Processes.
+    MAPMAP1 solves the QBD over (number in system, arrival phase, service
+    phase), so the serial correlation of the service MAP is honoured. Until
+    2026-11 the service MAP was collapsed to its stationary marginal PH and the
+    queue solved as MAP/PH/1, which dropped that correlation.
 
     Args:
         D0_arr: Arrival MAP hidden transition matrix (C0)
@@ -341,7 +343,7 @@ def qsys_mapmap1(D0_arr: np.ndarray, D1_arr: np.ndarray,
     References:
         Original MATLAB: matlab/src/api/qsys/qsys_mapmap1.m
     """
-    from line_solver.lib.thirdparty.butools.queues import MMAPPH1FCFS
+    from line_solver.lib.thirdparty.butools.queues import MAPMAP1
     from ..mc import ctmc_solve
 
     C0 = np.atleast_2d(np.asarray(D0_arr, dtype=float))
@@ -352,35 +354,23 @@ def qsys_mapmap1(D0_arr: np.ndarray, D1_arr: np.ndarray,
     m = D0_srv.shape[0]
     n = C0.shape[0]
 
-    # mapToPh: initial distribution proportional to how customers enter service
-    thetaSvc = np.asarray(ctmc_solve(D0_srv + D1_srv), dtype=float).flatten()
-    sigma = thetaSvc @ D1_srv
-    total = float(np.sum(sigma))
-    if total > 0:
-        sigma = sigma / total
-    else:
-        sigma = np.ones(m) / m
-    S = D0_srv
-
-    D = [np.matrix(C0), np.matrix(C1)]
-    ncMoms, ncDistr, stMoms = MMAPPH1FCFS(
-        D, [np.matrix(sigma)], [np.matrix(S)],
+    ncMoms, ncDistr, stMoms = MAPMAP1(
+        np.matrix(C0), np.matrix(C1), np.matrix(D0_srv), np.matrix(D1_srv),
         'ncMoms', numQLMoms, 'ncDistr', numQLProbs, 'stMoms', numSTMoms
     )
 
     # Utilization from arrival and service MAP rates
     thetaArr = np.asarray(ctmc_solve(C0 + C1), dtype=float).flatten()
+    thetaSvc = np.asarray(ctmc_solve(D0_srv + D1_srv), dtype=float).flatten()
     lambda_val = float(thetaArr @ C1 @ np.ones(n))
     mu = float(thetaSvc @ D1_srv @ np.ones(m))
     rho = lambda_val / mu
 
-    meanQL = ncMoms[0] if len(ncMoms) > 0 else 0.0
-    meanST = stMoms[0] if len(stMoms) > 0 else 0.0
+    meanQL = float(ncMoms[0]) if len(ncMoms) > 0 else 0.0
+    meanST = float(stMoms[0]) if len(stMoms) > 0 else 0.0
 
-    # Mean service time from PH
-    negSinv = np.linalg.inv(-S)
-    mean_service = float(sigma @ negSinv @ np.ones(m))
-    meanWT = max(0, meanST - mean_service)
+    # Mean service time of the service MAP, 1/mu
+    meanWT = max(0, meanST - 1.0 / mu)
 
     return QueueResult(
         meanQueueLength=meanQL,
@@ -390,7 +380,7 @@ def qsys_mapmap1(D0_arr: np.ndarray, D1_arr: np.ndarray,
         queueLengthDist=ncDistr,
         queueLengthMoments=ncMoms,
         sojournTimeMoments=stMoms,
-        analyzer="BuTools:MMAPPH1FCFS"
+        analyzer="BuTools:MAPMAP1"
     )
 
 
@@ -520,9 +510,9 @@ def _fit_service_to_ph(moments: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
             k = max(1, _round(1.0 / max(cv2, 0.01)))
             return _create_erlang_ph(m1, k)
         elif cv2 < 1:
-            # Hypoexponential: use Erlang-k approximation
-            k = max(2, _round(1.0 / cv2))
-            return _create_erlang_ph(m1, k)
+            # Hypoexponential: moment-exact Tijms Erlang mixture (a rounded
+            # Erlang-k matched only the mean)
+            return _create_erlang_mixture_ph(m1, cv2)
         elif cv2 == 1:
             # Exponential
             return _create_exponential_ph(m1)
@@ -553,6 +543,29 @@ def _create_erlang_ph(mean: float, k: int) -> Tuple[np.ndarray, np.ndarray]:
         if i < k - 1:
             S[i, i + 1] = mu
 
+    return sigma, S
+
+
+def _create_erlang_mixture_ph(mean: float, cv2: float) -> Tuple[np.ndarray, np.ndarray]:
+    """Moment-exact PH for 0 < cv2 < 1 (Tijms 2003, Sec. 2.4).
+
+    With k = ceil(1/cv2): Erlang(k-1, a) with probability p and Erlang(k, a)
+    otherwise, p = (k cv2 - sqrt(k(1+cv2) - k^2 cv2)) / (1+cv2) and
+    a = (k-p)/mean. As a PH on k phases in series a job enters phase 2 with
+    probability p. Same fit as MATLAB createErlangMixturePH.
+    """
+    k = int(np.ceil(1.0 / cv2))
+    p = (k * cv2 - np.sqrt(k * (1.0 + cv2) - k * k * cv2)) / (1.0 + cv2)
+    p = min(max(float(p), 0.0), 1.0)
+    a = (k - p) / mean
+    sigma = np.zeros(k)
+    sigma[0] = 1.0 - p
+    sigma[1] = p
+    S = np.zeros((k, k))
+    for i in range(k):
+        S[i, i] = -a
+        if i < k - 1:
+            S[i, i + 1] = a
     return sigma, S
 
 

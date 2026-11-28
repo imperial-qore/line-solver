@@ -20,8 +20,9 @@
  *      or reports that no backend is configured.
  *
  * STEP 3 VERIFIES IDENTITY THROUGH /api/v1/info rather than trusting the port:
- * every imperialqore line-*-rest service listens on 8080 by convention, so a
- * health probe alone would happily accept the LQNS service and then fail on the
+ * every imperialqore line-*-rest service listens on 8080 inside its container
+ * and was published on host port 8080 before the allocation in
+ * line/io/line_ports.h, so a health probe alone would happily accept the LQNS service and then fail on the
  * first symbolic request with an unrecognizable error.
  *
  * The container started in step 4 is reused for the life of the process and
@@ -62,6 +63,7 @@
 #include "line/api/sym/sage_rest_engine.h"
 #include "line/api/sym/sym_engine.h"
 #include "line/io/docker_image.h"
+#include "line/io/line_ports.h"
 #include "line/util/error.h"
 #include "line/util/subprocess.h"
 
@@ -81,8 +83,15 @@ inline std::vector<std::string> sym_docker_image_candidates() {
                                     "imperialqore/line-sage-rest"};
 }
 
-/** Ports probed for an already running service, in order. */
-inline std::vector<int> sym_probe_ports() { return std::vector<int>{8085, 8080}; }
+/**
+ * Ports probed for an already running service, in order: the allocated host
+ * port (line/io/line_ports.h) first; 8085 (the old test-harness port) and the
+ * legacy 8080 stay so a service started by an older release or by hand is
+ * still found.
+ */
+inline std::vector<int> sym_probe_ports() {
+    return std::vector<int>{ports::SAGE_PORT, 8085, ports::LEGACY_PORT};
+}
 
 namespace detail {
 

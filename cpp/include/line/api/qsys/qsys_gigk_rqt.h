@@ -45,7 +45,8 @@
  * rather than the mean service time 1/mu.
  *
  * ARITHMETIC. Real exponents make this transcendental. At rho >= 1 MATLAB
- * returns Inf; the port raises instead, as the rest of the qsys port does.
+ * returns W = Sworst = Inf and rhohat = 1, and so does every instantiation with
+ * an IEEE infinity; a type without one raises instead.
  *
  * Reference: C. Bandi, D. Bertsimas, N. Youssef (2015). Robust Queueing Theory.
  * Operations Research 63(3), 676-700.
@@ -53,6 +54,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 #include "line/api/qsys/qsys_types.h"
@@ -99,8 +101,15 @@ GigkRqtResult<T> qsys_gigk_rqt(const T& lambda, const T& mu, const T& Gamma_a, c
         r.Sworst = one / mu;
         return r;
     }
-    if (rho >= one)
-        throw InputError("qsys_gigk_rqt: rho must be strictly less than 1 for a finite system time");
+    if (rho >= one) {
+        if constexpr (std::numeric_limits<T>::has_infinity) {
+            r.W = r.Sworst = std::numeric_limits<T>::infinity();
+            r.rhohat = one;
+            return r;
+        } else {
+            throw InputError("qsys_gigk_rqt: rho >= 1 has an infinite system time, which this type cannot represent");
+        }
+    }
 
     // Theorem 8 collapses to Theorem 3 when the two tails agree.
     const T ab = alpha_a < alpha_s ? alpha_a : alpha_s;

@@ -155,7 +155,10 @@ public final class Pfqn_rd {
         }
         if (isInf) {
             options.method = "default";
-            double lG = Pfqn_nc.pfqn_nc(lambda, L, N, Z, options, false).lG;
+            // every populated rate 1..sum(N) is constant per station, so the model is
+            // load-independent with demands y = L/mu(:,s); the LI fold above tests the
+            // whole row and misses rates that differ only past sum(N), so use y, not L
+            double lG = Pfqn_nc.pfqn_nc(lambda, y, N, Z, options, false).lG;
             options.method = method;
             return new Ret.pfqnRd(lG);
         }

@@ -13,6 +13,7 @@ end
 
 function probSys = getProbSys_impl(self)
 % GETPROBSYS_IMPL Implementation of GETPROBSYS; see the wrapper above.
+lal_ssa_refuse_states(self, 'getProbSys');
 
 % lang='cpp' answers from -a prob and lang='python' from the native solver's
 % measured occupancy.

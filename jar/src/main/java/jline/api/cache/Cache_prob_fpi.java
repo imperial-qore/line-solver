@@ -33,8 +33,10 @@ public final class Cache_prob_fpi {
         for (int i = 0; i < n; i++) {
             Matrix mul = Matrix.extractRows(gamma, i, i + 1, null).mult(xi.columnMajorOrder(), null);
             prob.set(i, 0, 1 / (1 + mul.get(0)));
+            // per-list share gamma(i,j) xi(j) / (1 + S_i); until 2026-11-14 the
+            // aggregate S_i/(1+S_i) was written into every list column
             for (int j = 1; j < h + 1; j++) {
-                prob.set(i, j, mul.get(0) / (1 + mul.get(0)));
+                prob.set(i, j, gamma.get(i, j - 1) * xi.get(j - 1) / (1 + mul.get(0)));
             }
         }
         return prob;

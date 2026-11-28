@@ -166,9 +166,13 @@ switch method
         line_error('LINE:unsupported:Method', mfilename, 'Unknown method: %s\n', method);
 end
 
+% Closed chains: reversed rates from the traffic equations and marginals
+% conditioned on the chain population (see closed_chain_condition).
+[pi, ovr] = closed_chain_condition(sn, x, pi, R, AP, processMap, actionMap, meta, tol, maxiter);
+
 % Convert RCAT solution to LINE metrics
 [QN, UN, RN, TN, CN, XN] = rcat_metrics(sn, x, pi, Q, processMap, actionMap, N, meta, ...
-    rhoProc, isGeomProc, geomData);
+    rhoProc, isGeomProc, geomData, ovr);
 
 end
 
@@ -776,7 +780,10 @@ for p = 1:numProcesses
     pi_p.na = size(pi_p.Da0, 1);
     pi_p.mph = pi_p.na * pi_p.ns;
     if sn.njobs(r) < Inf  % Closed class
-        pi_p.nlev = sn.njobs(r) + 1;  % Levels 0, 1, ..., njobs
+        % Levels 0..N_c, with N_c the population of the CHAIN of class r: under
+        % class switching a component can hold every job of its chain, not only
+        % the jobs whose reference class is r.
+        pi_p.nlev = sum(sn.njobs(sn.chains(find(sn.chains(:, r), 1), :) > 0)) + 1;
     else  % Open class
         pi_p.nlev = maxStates;  % Truncate at maxStates
     end
@@ -794,6 +801,10 @@ for p = 1:numProcesses
     meta.svcrate{p} = [zeros(1, pi_p.mph), repmat(svcrow, 1, pi_p.nlev - 1)];
     meta.svcdown{p} = svcrow;
 end
+% External signal streams reaching each component (negative, catastrophe or
+% batch removal from a Source); filled in after the actions, since a departure
+% that switches into a signal with no process to act on sets probVoid there.
+meta.extsig = false(1, numProcesses);
 
 % Count actions: each routing transition (i,r) -> (j,s) where P > 0
 actionIdx = 0;
@@ -893,6 +904,10 @@ for ist = queueStations
     end
 end
 numActions = actionIdx;
+for p = 1:numProcesses
+    meta.extsig(p) = pinfo{p}.lamNeg > 0 || pinfo{p}.lamCat > 0 || ...
+        ~isempty(pinfo{p}.batch) || pinfo{p}.probVoid > 0;
+end
 
 % Initialize R and AP
 R = cell(numActions + 1, max(numProcesses, 2));
@@ -1223,17 +1238,284 @@ end
 
 end
 
+function [pi, ovr] = closed_chain_condition(sn, x, pi, R, AP, processMap, actionMap, meta, tol, maxiter)
+% CLOSED_CHAIN_CONDITION Population-conditioned marginals of every closed chain.
+%
+% The INAP estimators read a reversed rate off an ISOLATED component, and an
+% isolated closed component neither knows the chain population nor sees the
+% traffic equations. Left alone, the marginals sum to more or less than N_c and
+% the throughputs do not balance around a cycle (ag_closed_network, N = 10:
+% populations summing to 10.61, throughputs 1.4568 against 0.99485).
+%
+% For every closed chain whose components synchronize only with each other
+% through positive actions, this replaces that answer by the RCAT product form
+% restricted to the chain population. The convolution runs over STATIONS, not
+% over (station, class) components, because classes of one chain at one
+% station share its server:
+%   1. the reversed rate of a chain action a is x_a = s * v_ACT(a) * p_a, with
+%      v the visit ratios of the routing among the chain's components (the
+%      traffic equations) and s a throughput scale;
+%   2. each station gets level masses M_i(n) for the chain population n held
+%      there: a product-form single server (PS or LCFS-PR, or FCFS or SIRO
+%      with exponential service and equal rates) gives M_i(n) = rho_i^n, an
+%      infinite server M_i(n) = rho_i^n / n!, with rho_i = sum_r s v_ir / mu_ir
+%      and 1/mu_ir the mean service time; any other single server holding ONE
+%      chain class uses its isolated component solved at those rates;
+%   3. prod_i M_i(n_i) is conditioned on sum_i n_i = N_c by convolution,
+%      P_i(n) = M_i(n) G_{-i}(N_c - n) / G(N_c), and at an aggregated station
+%      the split across classes is multinomial with p_r = rho_ir / rho_i;
+%   4. s is moved until G(N_c - 1) / G(N_c) = 1 (a warning if it does not
+%      converge within MAXITER).
+%
+% EXACT (equal to the product form of the chain, e.g. exact MVA) when every
+% station the chain visits serves no class outside the chain, is an infinite
+% server or a PS or LCFS-PR single server (any service law), or else is a
+% single server with exponential service where several chain classes meet only
+% under FCFS or SIRO with equal rates, and no signal, catastrophe or external
+% removal reaches the chain.
+%
+% APPROXIMATE, with a warning, otherwise:
+%   * a non-exponential component alone at a single server that is not PS or
+%     LCFS-PR, or a station also serving classes outside the chain: conditioned
+%     as above, so population and flow balance hold, the marginals are not exact;
+%   * several chain classes at a single server that is not a product-form
+%     station, or a chain touched by signals or losing jobs outside its
+%     components: the chain keeps the unconditioned INAP answer.
+%
+% OVR is numProcesses x 3, the (QLen, Util, Tput) of the components of an
+% aggregated station (NaN elsewhere): there a component's own marginal cannot
+% give the utilization, since its class holds the server only for the share
+% p_r of the busy time.
+
+numProcesses = numel(meta.nlev);
+ovr = nan(numProcesses, 3);
+A = size(AP, 1);
+if A == 0
+    return
+end
+ACT = AP(:, 1);
+PSV = AP(:, 2);
+Aa = cell(1, A);
+Pb = cell(1, A);
+isNeg = false(A, 1);
+for a = 1:A
+    Aa{a} = R{a, 1};
+    Pb{a} = R{a, 2};
+    isNeg(a) = actionMap(a).isNegative;
+end
+L = cell(1, numProcesses);
+Nst = zeros(1, numProcesses);
+procStat = zeros(1, numProcesses);
+procClass = zeros(1, numProcesses);
+for k = 1:numProcesses
+    L{k} = R{A + 1, k};
+    Nst(k) = size(L{k}, 1);
+    [ist, r] = find(processMap == k);
+    procStat(k) = ist(1);
+    procClass(k) = r(1);
+end
+K = sn.nclasses;
+layout = ag_closed_chain_layout(sn);
+
+for e = 1:numel(layout)
+    c = layout(e).chain;
+    Nc = layout(e).Nc;
+    inchain = sn.chains(c, :) > 0;
+    kc = find(inchain(procClass));
+    if isempty(kc)
+        continue
+    end
+    touch = ismember(ACT, kc) | ismember(PSV, kc);
+    if ~any(touch)
+        % self-looping chain: no synchronization, reported from sn.njobs
+        continue
+    end
+    nk = numel(kc);
+    P = zeros(nk);
+    for a = find(touch)'
+        i = find(kc == ACT(a));
+        j = find(kc == PSV(a));
+        if ~isempty(i) && ~isempty(j)
+            P(i, j) = P(i, j) + actionMap(a).prob;
+        end
+    end
+    for i = 1:nk
+        ist = procStat(kc(i));
+        r = procClass(kc(i));
+        P(i, i) = P(i, i) + sn.rt((ist-1)*K + r, (ist-1)*K + r);
+    end
+    if any(isNeg(touch)) || any(meta.extsig(kc)) || ...
+            ~all(ismember(ACT(touch), kc)) || ~all(ismember(PSV(touch), kc)) || ...
+            any(abs(sum(P, 2) - 1) > 1e-10)
+        % an unconditioned component at an infinite server is an M/PH/1
+        % queue, i.e. a different model; ag_inf_supports should have refused
+        if Nc > 1 && any(strcmp(layout(e).kind, 'inf'))
+            line_error('LINE:unsupported:Structure', mfilename, sprintf(['Closed chain %d visits an infinite-server station and ' ...
+                'interacts with signals or loses jobs outside its components, so it cannot be ' ...
+                'conditioned on its population; its single-server components would answer for a ' ...
+                'different model. Use SolverMVA, SolverNC or SolverCTMC.'], c));
+        end
+        line_warning(mfilename, ['Closed chain %d interacts with signals or loses jobs outside its ' ...
+            'components; its RCAT marginals are not conditioned on the chain population, so ' ...
+            'population and flow balance are approximate.\n'], c);
+        continue
+    end
+    if ~isempty(layout(e).blocked)
+        if Nc > 1 && any(strcmp(layout(e).kind, 'inf'))
+            line_error('LINE:unsupported:Structure', mfilename, sprintf(['Closed chain %d visits an infinite-server station but ' ...
+                'cannot be conditioned on its population: %s. Use SolverMVA, SolverNC or ' ...
+                'SolverCTMC.'], c, layout(e).blocked{1}));
+        end
+        line_warning(mfilename, ['Closed chain %d: %s. Its RCAT marginals are not conditioned ' ...
+            'on the chain population, so its results are approximate.\n'], c, layout(e).blocked{1});
+        continue
+    end
+    if ~isempty(layout(e).approx)
+        line_warning(mfilename, ['Closed chain %d: %s. Population and flow balance are exact, ' ...
+            'the marginals are approximate.\n'], c, layout(e).approx{1});
+    end
+    v = dtmc_solve(P);
+    v = v(:)' / max(v);
+
+    % station groups, in station order
+    stIdx = layout(e).stations;
+    stKind = layout(e).kind;
+    members = cell(1, numel(stIdx));
+    for g = 1:numel(stIdx)
+        members{g} = find(procStat(kc) == stIdx(g));
+    end
+    keep = ~cellfun(@isempty, members);
+    stIdx = stIdx(keep);
+    stKind = stKind(keep);
+    members = members(keep);
+    nst = numel(stIdx);
+    demand = zeros(1, nk);
+    for i = 1:nk
+        demand(i) = v(i) / sn.rates(procStat(kc(i)), procClass(kc(i)));
+    end
+    lvAll = 0:Nc;
+    nfact = factorial(lvAll);
+
+    % initial scale: the asymptotic throughput bound min_k mu_k / v_k
+    s = Inf;
+    for i = 1:nk
+        if v(i) > 0
+            s = min(s, sn.rates(procStat(kc(i)), procClass(kc(i))) / v(i));
+        end
+    end
+    acts = find(touch)';
+    converged = false;
+    for it = 1:maxiter
+        [m, pik, Ms, G] = chain_masses(s);
+        gamma = G(Nc) / G(Nc + 1);
+        if abs(gamma - 1) < tol
+            converged = true;
+            break
+        end
+        s = s * gamma;
+    end
+    if ~converged
+        line_warning(mfilename, ['Closed chain %d: the throughput scale did not converge in %d ' ...
+            'iterations (|G(N-1)/G(N) - 1| = %.3g > tol = %.3g); its conditioned marginals do ' ...
+            'not balance flow exactly.\n'], c, maxiter, abs(gamma - 1), tol);
+    end
+    for g = 1:nst
+        Gm = [1, zeros(1, Nc)];
+        for h = [1:g-1, g+1:nst]
+            Gm = conv(Gm, Ms(h, :));
+            Gm = Gm(1:Nc + 1);
+        end
+        if strcmp(stKind{g}, 'single')
+            i = members{g}(1);
+            k = kc(i);
+            lv = meta.level{k}(:);
+            scale = Gm(Nc + 1 - lv) / G(Nc + 1);
+            pi{k} = reshape(pik{i}(:) .* scale(:), size(pik{i}));
+            continue
+        end
+        Pst = Ms(g, :) .* Gm(Nc + 1 - lvAll) / G(Nc + 1);
+        busy = 1 - Pst(1);
+        qst = lvAll * Pst(:);
+        tot = sum(demand(members{g}));
+        for i = members{g}
+            k = kc(i);
+            if tot > 0
+                p = demand(i) / tot;
+            else
+                p = 0;
+            end
+            % multinomial thinning of the station population to class k
+            Pk = zeros(1, Nc + 1);
+            for j = 0:Nc
+                for n = j:Nc
+                    Pk(j + 1) = Pk(j + 1) + Pst(n + 1) * nchoosek(n, j) * p^j * (1 - p)^(n - j);
+                end
+            end
+            lv = meta.level{k}(:) + 1;
+            w = pik{i}(:);
+            mk = m(i, lv)';
+            share = zeros(size(w));
+            pos = mk > 0;
+            share(pos) = Pk(lv(pos))' ./ mk(pos);
+            pi{k} = reshape(w .* share, size(pik{i}));
+            mu = sn.rates(procStat(k), procClass(k));
+            qk = p * qst;
+            if strcmp(stKind{g}, 'inf')
+                uk = qk;
+            else
+                uk = p * busy;
+            end
+            ovr(k, :) = [qk, uk, mu * uk];
+        end
+    end
+end
+
+    function [m, pik, Ms, G] = chain_masses(s)
+        for a = acts
+            x(a) = s * v(kc == ACT(a)) * actionMap(a).prob;
+        end
+        m = zeros(nk, Nc + 1);
+        pik = cell(1, nk);
+        for i = 1:nk
+            k = kc(i);
+            [~, pik{i}] = agent_solve(k, x, Aa, Pb, L, ACT, PSV, A, Nst, meta);
+            lv = meta.level{k}(:) + 1;
+            m(i, :) = accumarray(lv, pik{i}(:), [Nc + 1, 1])';
+        end
+        Ms = zeros(nst, Nc + 1);
+        for g = 1:nst
+            if strcmp(stKind{g}, 'single')
+                Ms(g, :) = m(members{g}(1), :);
+            else
+                rho = s * sum(demand(members{g}));
+                Ms(g, :) = rho .^ lvAll;
+                if strcmp(stKind{g}, 'inf')
+                    Ms(g, :) = Ms(g, :) ./ nfact;
+                end
+            end
+        end
+        G = [1, zeros(1, Nc)];
+        for g = 1:nst
+            G = conv(G, Ms(g, :));
+            G = G(1:Nc + 1);
+        end
+    end
+end
+
 function [QN, UN, RN, TN, CN, XN] = rcat_metrics(sn, x, pi, Q, processMap, actionMap, N, meta, ...
-    rhoProc, isGeomProc, geomData)
+    rhoProc, isGeomProc, geomData, ovr)
 % RCAT_METRICS Convert RCAT solution to LINE performance metrics
 %
 % When RHOPROC/ISGEOMPROC/GEOMDATA are supplied (matrix-geometric 'inapinf'
 % method), processes flagged geometric use the exact closed-form moments of the
-% infinite marginal instead of the truncated explicit vector pi.
+% infinite marginal instead of the truncated explicit vector pi. OVR holds the
+% (QLen, Util, Tput) that closed_chain_condition computed for the components of
+% an aggregated station (NaN rows elsewhere).
 
 if nargin < 9, rhoProc = []; end
 if nargin < 10, isGeomProc = []; end
 if nargin < 11, geomData = {}; end
+if nargin < 12, ovr = []; end
 
 M = sn.nstations;
 K = sn.nclasses;
@@ -1247,7 +1529,11 @@ TN = zeros(M, K);
 for ist = 1:M
     for r = 1:K
         p = processMap(ist, r);
-        if p > 0 && ~isempty(pi) && p <= length(pi) && ~isempty(pi{p})
+        if p > 0 && ~isempty(ovr) && p <= size(ovr, 1) && ~isnan(ovr(p, 1))
+            QN(ist, r) = ovr(p, 1);
+            UN(ist, r) = ovr(p, 2);
+            TN(ist, r) = ovr(p, 3);
+        elseif p > 0 && ~isempty(pi) && p <= length(pi) && ~isempty(pi{p})
             mph = meta.mph(p);
 
             if ~isempty(isGeomProc) && p <= numel(isGeomProc) && isGeomProc(p)

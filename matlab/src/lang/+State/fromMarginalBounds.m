@@ -38,8 +38,8 @@ if isVectorUB && isVectorLB
     n = pprodcon(lb,ub);
     while n ~= -1
         % Cooperative wall-clock budget checkpoint (options.timeout)
-        if lineTimeoutExceeded(options)
-            line_error('LINE:numerical:Timeout', mfilename,'State space generation exceeded the wall-clock time budget (options.timeout=%gs).', options.timeout);
+        if lineTimeoutExceeded()
+            line_error('LINE:numerical:Timeout', mfilename,'State space generation exceeded the wall-clock time budget (options.timeout).');
         end
         state = State.fromMarginal(sn, ind, n, options);
         space(end+1:end+size(state,1),(size(nmax,2)-size(state,2)+1):size(nmax,2)) = state;
@@ -51,8 +51,8 @@ else % both scalar
             nset = multichoose(R,bi);
             for j=1:size(nset,1)
                 % Cooperative wall-clock budget checkpoint (options.timeout)
-                if nargin>=6 && lineTimeoutExceeded(options)
-                    line_error('LINE:numerical:Timeout', mfilename,'State space generation exceeded the wall-clock time budget (options.timeout=%gs).', options.timeout);
+                if lineTimeoutExceeded()
+                    line_error('LINE:numerical:Timeout', mfilename,'State space generation exceeded the wall-clock time budget (options.timeout).');
                 end
                 state = State.fromMarginal(sn, ind, nset(j,:));
                 if bi==ub && j==1

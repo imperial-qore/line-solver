@@ -166,6 +166,63 @@ def npfqn_sqd(
 
     p_eff = _compute_effective_routing(sn, M, R, is_delay)
 
+    # Job-hole duality of a closed cyclic BAS tandem. Station i holds at most
+    # K_i + 1 jobs (its buffer plus a job blocked on its server), so with
+    # C = sum_i (K_i + 1) the empty places ("holes") of the population-N network
+    # form a closed network of C - N holes that travel the cycle BACKWARDS: a job
+    # leaving i for i+1 moves a hole from i+1 to i at the rate of server i, so
+    # dual station j serves at the rate of its predecessor and keeps its own
+    # capacity. The exact identities are X(N) = X_dual(C-N) and
+    # Q_j(N) = K_j + 1 - H_j(C-N). The recursion has no mechanism that turns
+    # throughput down past the peak (it overestimates X there, e.g. 0.857
+    # against an exact 0.800 for the two-station K = [4,4] network at N = 6),
+    # so past C/2 the network is solved as its lower-population dual instead.
+    is_cyclic, pred = _cyclic_tandem(p_eff, is_delay, cap)
+    if is_cyclic:
+        C = int(round(float(np.sum(cap)))) + M
+        n_dual = C - N
+        if 2 * N > C and n_dual >= 1:
+            v1_dual = None if initial_v1 is None else np.asarray(initial_v1, dtype=float)[pred]
+            dual = _sqd_recursion(V, ST[pred], cap, is_delay, p_eff.T, n_dual, calibration_mode,
+                                  server_blocking_time, neighbor_mode, v1_policy, v1_dual)
+            XN = dual.X.copy()
+            QN = (cap + 1.0) - dual.Q
+            UN = np.minimum(1.0, XN * ST)
+            WN = np.array([QN[i] / XN[i] if XN[i] > 1e-15 else 0.0 for i in range(M)])
+            return NpfqnSqdResult(X=XN, Q=QN, U=UN, R=WN)
+
+    return _sqd_recursion(V, ST, cap, is_delay, p_eff, N, calibration_mode,
+                          server_blocking_time, neighbor_mode, v1_policy, initial_v1)
+
+
+def _cyclic_tandem(p_eff, is_delay, cap):
+    """True when the service stations form ONE deterministic cycle through
+    every station, all of finite capacity; pred[j] is the station feeding j."""
+    M = p_eff.shape[0]
+    pred = np.zeros(M, dtype=int)
+    if M < 2 or np.any(is_delay) or not np.all(np.isfinite(cap)):
+        return False, pred
+    succ = np.zeros(M, dtype=int)
+    for i in range(M):
+        js = np.flatnonzero(p_eff[i, :] > 1.0 - 1e-9)
+        if len(js) != 1 or abs(float(np.sum(p_eff[i, :])) - 1.0) > 1e-9 or js[0] == i:
+            return False, pred
+        succ[i] = js[0]
+    seen = np.zeros(M, dtype=bool)
+    i = 0
+    for _ in range(M):
+        if seen[i]:
+            return False, pred
+        seen[i] = True
+        pred[succ[i]] = i
+        i = succ[i]
+    return bool(np.all(seen) and i == 0), pred
+
+
+def _sqd_recursion(V, ST, cap, is_delay, p_eff, N, calibration_mode,
+                   server_blocking_time, neighbor_mode, v1_policy, initial_v1):
+    """The SQD population recursion on explicit per-station data."""
+    M = len(V)
     V1 = np.zeros(M)
     v1init = np.zeros(M)
     L_buf = np.zeros(M)

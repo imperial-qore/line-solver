@@ -288,8 +288,17 @@ ClassResults<T> sn_deaggregate_chain_results(const qn::NetworkStruct<T>& L, cons
                 }
             }
             const double njobs = L.classes[k].population;
-            r.C[k] = r.X[k] == zero ? zero
-                                    : T(num_traits<T>::from_double(njobs) / r.X[k]);
+            if (std::isinf(njobs)) {
+                // an open class has no population: Little's law over the whole
+                // network, class-k jobs in the system over X (njobs/X gave Inf,
+                // which the cleanup then zeroed)
+                T qk = zero;
+                for (std::size_t i = 0; i < M; ++i) qk += r.Q(i, k);
+                r.C[k] = r.X[k] == zero ? zero : T(qk / r.X[k]);
+            } else {
+                r.C[k] = r.X[k] == zero ? zero
+                                        : T(num_traits<T>::from_double(njobs) / r.X[k]);
+            }
         }
     }
     auto absify = [&](Matrix<T>& A) {

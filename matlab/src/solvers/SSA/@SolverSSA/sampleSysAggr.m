@@ -2,9 +2,13 @@ function tranSysState = sampleSysAggr(self, numEvents, markActivePassive)
 % TRANSYSSTATEAGGR = sampleSysAggr(NUMSAMPLES)
 
 
+lal_ssa_refuse_path(self);
 options = self.getOptions;
 if strcmp(options.method,'mlmc')
-    error('LINE:MLMC:Getter','SSA MLMC estimates rewards; use getTranReward.');
+    error('LINE:unsupported:Analysis','SSA MLMC estimates rewards; use getTranReward.');
+end
+if strcmp(options.method,'tstep')
+    line_error('LINE:unsupported:Method', mfilename, 'SSA ''tstep'' returns steady-state averages only; it records no sample path.');
 end
 
 if GlobalConstants.DummyMode
@@ -26,59 +30,18 @@ end
 if ~served
 switch options.method
     case {'default','serial'}
-        options.samples = numEvents;
-        options.force = true;
+        % the sample* contract (_kb/07): numEvents rows for every node, the
+        % whole run's events, PHASE/DROP filled (ssa_sample_path)
         sn = self.getStruct;
-        options.method = 'serial'; % nrm does not support tran*
-
-        if ~isfield(options.config, 'warmupfrac') || isempty(options.config.warmupfrac)
-            options.config.warmupfrac = 0; % a sample path keeps its initial transient (ssa_warmupfrac)
+        [t, blocks, ev] = ssa_sample_path(self, options, numEvents);
+        for isf = 1:sn.nstateful
+            [~, blocks{isf}] = State.toMarginal(sn, sn.statefulToNode(isf), blocks{isf});
         end
-        [tranSystemState, tranSync, startTag, preemptTag] = self.trajectory(options);
         tranSysState = struct();
         tranSysState.handle = self.model.getStatefulNodes';
-        tranSysState.t = tranSystemState{1};
-        tranSysState.state = {tranSystemState{2:end}};
-        tranSysState.event = tranSync;
-        event = tranSync;
-
-        for isf=1:sn.nstateful
-            if size(tranSysState.state{isf},1) > numEvents
-                tranSysState.t = tranSystemState{1}(1:numEvents); % the time column, not the first cells
-                tranSysState.state{isf} = tranSysState.state{isf}(1:numEvents,:);
-            end
-            [~,tranSysState.state{isf}] = State.toMarginal(sn,sn.statefulToNode(isf),tranSysState.state{isf});
-        end
-
-        sn = self.getStruct;
-        % startTag/preemptTag: derived tags of each step (see solver_ssa), as sn.sync carries none
-        tranSysState.event = {};
-        for e = 1:length(event)
-            for a=1:length(sn.sync{event(e)}.active)
-                tranSysState.event{end+1} = sn.sync{event(e)}.active{a};
-                tranSysState.event{end}.t = tranSysState.t(e);
-            end
-            for p=1:length(sn.sync{event(e)}.passive)
-                tranSysState.event{end+1} = sn.sync{event(e)}.passive{p};
-                tranSysState.event{end}.t = tranSysState.t(e);
-            end
-            % PREEMPT before START at the same instant: the victim leaves the
-            % server before the job that displaced it takes it.
-            if e <= numel(preemptTag) && ~isempty(preemptTag{e})
-                for j = 1:size(preemptTag{e},1)
-                    tranSysState.event{end+1} = Event(EventType.PREEMPT, ...
-                        sn.statefulToNode(preemptTag{e}(j,1)), preemptTag{e}(j,2));
-                    tranSysState.event{end}.t = tranSysState.t(e);
-                end
-            end
-            if e <= numel(startTag) && ~isempty(startTag{e})
-                for j = 1:size(startTag{e},1)
-                    tranSysState.event{end+1} = Event(EventType.START, ...
-                        sn.statefulToNode(startTag{e}(j,1)), startTag{e}(j,2));
-                    tranSysState.event{end}.t = tranSysState.t(e);
-                end
-            end
-        end
+        tranSysState.t = t;
+        tranSysState.state = blocks;
+        tranSysState.event = ev;
         tranSysState.isaggregate = true;
     otherwise
         line_error('LINE:unsupported:Analysis', mfilename,'sampleSys is not available in SolverSSA with the chosen method.');

@@ -13,11 +13,17 @@ function [Q,U,R,T,C,X,lG,runtime,iter,method] = solver_nc_dt_analyzer(sn, option
 %              3.4); evaluated by DPFQN_NC when the service probabilities are
 %              state independent and by DPFQN_NCLD otherwise.
 %
-% Every metric is expressed on the slot lattice: a rate is a per-slot
-% probability and a time is a number of slots. OPTIONS.CONFIG.SLOTLENGTH
-% rescales both to model time units, dividing throughputs and multiplying
-% times, so that a caller who declared a slot of length d reads back the same
-% units it built the model in.
+% Every metric is expressed on the slot lattice, which NC_IS_DT_MODEL requires
+% to be the unit one: a Geometric(p) is the same law in every solver, so its
+% per-slot probability is p only on a slot of length 1 (see
+% LINE_SLOTTED_REQUEST). Rates are therefore per-slot probabilities and times
+% are numbers of slots, which are also model time units.
+%
+% Metrics are SLOT-BOUNDARY values (late arrival with delayed access): the
+% state is read after the arrivals of a slot and before its departures, the
+% stationary law phi of Chao, Miyazawa and Pinedo (1999), example 12.10. The
+% slot-inside law psi gives a smaller queue and a response time one slot
+% shorter.
 %
 % On the cycle route the per-class split is proportional to the per-class
 % population. Service in the cycle is type independent and FCFS forbids
@@ -45,19 +51,7 @@ switch dt.kind
         end
         [Q,U,R,T,C,X,lG] = dt_cycle(sn, dt, method);
     otherwise
-        line_error('LINE:unsupported:Structure', mfilename, 'options.config.slotted was requested but the model is not a discrete-time product-form model: %s', dt.reason);
-end
-
-% Slot length: metrics above are per slot, the model is in time units.
-d = 1;
-if isfield(options, 'config') && isfield(options.config, 'slotlength') && ~isempty(options.config.slotlength)
-    d = options.config.slotlength;
-end
-if ~isnumeric(d) || ~isscalar(d) || ~isreal(d) || ~isfinite(d) || d <= 0
-    line_error('LINE:input:Option', mfilename, 'options.config.slotlength must be a positive finite scalar');
-end
-if d ~= 1
-    T = T / d;  X = X / d;  R = R * d;  C = C * d;
+        line_error('LINE:unsupported:Structure', mfilename, 'a discrete time scale was requested but the model is not a discrete-time product-form model: %s', dt.reason);
 end
 
 runtime = toc(Tstart);

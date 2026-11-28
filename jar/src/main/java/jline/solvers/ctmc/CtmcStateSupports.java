@@ -9,6 +9,7 @@ import jline.api.sn.SnPatienceHandles;
 import jline.lang.JobClass;
 import jline.lang.NetworkStruct;
 import jline.lang.constant.BalkingStrategy;
+import jline.lang.constant.NodeType;
 import jline.lang.constant.ProcessType;
 import jline.lang.nodes.Station;
 import jline.util.matrix.MatrixCell;
@@ -49,6 +50,24 @@ public final class CtmcStateSupports {
         if (!patWhy.isEmpty()) {
             return patWhy + " Use SolverLDES or SolverJMT for any other patience.";
         }
+        // A BMAP is declared for its ARRIVAL use (a Source emitting batches,
+        // Solver_ctmc_bmap). As a SERVICE it is a bulk server (BMSP), which
+        // completes several jobs per firing and which the state machinery does
+        // not represent.
+        if (sn.procid != null && sn.nodetype != null && sn.stationToNode != null) {
+            for (int ist = 0; ist < sn.stations.size(); ist++) {
+                int ind = (int) sn.stationToNode.get(ist);
+                if (sn.nodetype.get(ind) == NodeType.Source) {
+                    continue;
+                }
+                for (JobClass jc : sn.jobclasses) {
+                    if (get(sn.procid, sn.stations.get(ist), jc) == ProcessType.BMAP) {
+                        return solverName + " does not model a BMAP service (a bulk server completing a batch "
+                                + "per firing) at " + sn.nodenames.get(ind) + ". Use SolverLDES.";
+                    }
+                }
+            }
+        }
         for (Station st : sn.stations) {
             for (JobClass jc : sn.jobclasses) {
                 BalkingStrategy bs = get(sn.balkingStrategy, st, jc);
@@ -71,9 +90,14 @@ public final class CtmcStateSupports {
                             + "Use SolverLDES for a non-exponential retrial delay (SolverMAM requires an exponential one too).";
                 }
                 Integer maxAtt = get(sn.retrialMaxAttempts, st, jc);
-                if (maxAtt != null && maxAtt >= 0) {
-                    return solverName + " supports only unlimited retrials (maxAttempts=-1). "
-                            + "Use SolverLDES for finite max-attempts.";
+                if (maxAtt != null && maxAtt > 0) {
+                    // A finite maxAttempts is an attempt-level block of the CTMC
+                    // (jline.lang.state.RetrialAttempts), served for an OPEN class under
+                    // the LINEAR policy with persistent customers and no orbital search.
+                    String why = finiteAttemptsRefusal(sn, st, jc, solverName);
+                    if (!why.isEmpty()) {
+                        return why;
+                    }
                 }
                 if (get(sn.orbitImpatience, st, jc) != null) {
                     return solverName + " does not model abandonment from the retrial orbit "
@@ -93,6 +117,36 @@ public final class CtmcStateSupports {
                             + "Use SolverLDES for multi-class retrial.";
                 }
             }
+        }
+        return "";
+    }
+
+    /** Why a finite-attempt retrial cannot be served, or the empty string (Python _finite_attempts_refusal). */
+    private static String finiteAttemptsRefusal(NetworkStruct sn, Station st, JobClass jc, String solverName) {
+        if (!"SolverCTMC".equals(solverName)) {
+            return solverName + " supports only unlimited retrials (maxAttempts=-1). Use SolverCTMC or SolverLDES "
+                    + "for a finite maxAttempts.";
+        }
+        String name = st.getName();
+        int r = sn.jobclasses.indexOf(jc);
+        if (r >= 0 && !Double.isInfinite(sn.njobs.get(r))) {
+            return solverName + " cannot lose closed-class jobs after their last retrial at " + name + ": the chain "
+                    + "would empty. A finite maxAttempts needs an open class.";
+        }
+        Integer pol = get(sn.retrialPolicy, st, jc);
+        if (pol != null && pol.intValue() == jline.lang.constant.RetrialPolicy.CONSTANT) {
+            return solverName + " serves a finite maxAttempts only under the LINEAR retrial policy at " + name
+                    + ": the CONSTANT policy retries the oldest orbiting job. Use SolverLDES.";
+        }
+        Double persist = get(sn.orbitPersistProb, st, jc);
+        if (persist != null && persist < 1) {
+            return solverName + " does not combine a finite maxAttempts with non-persistent customers at " + name
+                    + ". Use SolverLDES.";
+        }
+        Double search = get(sn.orbitSearchProb, st, jc);
+        if (search != null && search > 0) {
+            return solverName + " does not combine a finite maxAttempts with orbital search at " + name
+                    + ". Use SolverLDES.";
         }
         return "";
     }

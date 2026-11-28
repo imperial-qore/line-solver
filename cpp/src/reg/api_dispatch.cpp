@@ -17,6 +17,7 @@
  */
 
 #include "line/reg/api_dispatch.h"
+#include "api_dispatch_detail.h"
 
 #include <algorithm>
 #include <cctype>
@@ -24,6 +25,7 @@
 #include <functional>
 #include <map>
 #include <sstream>
+#include <stdexcept>
 
 #include "line/api/mc/ctmc_solve.h"
 #include "line/api/mc/dtmc_solve.h"
@@ -169,8 +171,15 @@
 #include "line/api/qsys/qsys_mgck_sync.h"
 #include "line/api/qsys/qsys_mmck.h"
 #include "line/api/qsys/qsys_mmcc_retrial_fp.h"
+#include "line/api/qsys/qsys_mg11_retrial.h"
+#include "line/api/qsys/qsys_mg11_retrial_ht.h"
+#include "line/api/qsys/qsys_mm11_retrial.h"
+#include "line/api/qsys/qsys_retrial_isstable.h"
 #include "line/api/qsys/qsys_mmk.h"
 #include "line/api/qsys/qsys_mxm1.h"
+#include "line/api/qsys/qsys_mxg1.h"
+#include "line/api/qsys/qsys_mg1_vacation.h"
+#include "line/api/qsys/qsys_mg1_breakdown.h"
 #include "line/api/qsys/qsys_phm1.h"
 #include "line/api/qsys/qsys_phmc.h"
 #include "line/api/qsys/qsys_phph1.h"
@@ -239,52 +248,6 @@ ArithSpec parse_arith(const std::string& text) {
 // ---------------------------------------------------------------------------
 
 namespace {
-
-/**
- * Run an operation at the selected arithmetic. Op is a struct with a static
- * member template run<T>(Args&) returning the results object; the arithmetic
- * gate against the registry has already passed when this is reached, so every
- * branch here is a mode the function genuinely supports.
- */
-template <class Op>
-Json run_at(const ArithSpec& s, Args& a) {
-    switch (s.mode) {
-        case Arith::Double: return Op::template run<double>(a);
-        case Arith::Exact: return Op::template run<Rational>(a);
-        case Arith::Real:
-            if (s.digits <= 50) return Op::template run<Real50>(a);
-            if (s.digits <= 100) return Op::template run<Real100>(a);
-            return Op::template run<Real200>(a);
-    }
-    throw InputError("unreachable arithmetic selection");
-}
-
-/**
- * Wrap an Op whose registry entry lists Double and Real but NOT Exact.
- *
- * `run_at` instantiates all three backends because the mode is a runtime value,
- * so an Op that calls exp, log or sqrt would not COMPILE at Rational even
- * though it can never be REACHED there -- `api_invoke` refuses the mode against
- * the registry before dispatching. The if-constexpr makes that same fact known
- * to the compiler. The throw is the arm the gate has already excluded, kept as
- * a real refusal rather than a placeholder so that a registry entry mistakenly
- * widened to Exact reports the reason instead of returning a wrong number.
- */
-template <class Op>
-struct NeedsTranscendental {
-    template <class T>
-    static Json run(Args& a) {
-        if constexpr (num_traits<T>::has_transcendental) {
-            return Op::template run<T>(a);
-        } else {
-            (void)a;
-            throw UnsupportedError(ErrorKind{"Arithmetic"},
-                "this function evaluates transcendental terms (exp, log, sqrt or a "
-                "matrix exponential), which the exact rational field does not contain; "
-                "rerun with --arith double or --arith real:<digits>.");
-        }
-    }
-};
 
 /** G and lG, the shape most of the normalizing-constant family returns. */
 template <class T>
@@ -718,6 +681,35 @@ Json qsys_results(const qsys::QsysResult<T>& r) {
     return out;
 }
 
+/**
+ * The trailing `res` output of the exact closed forms (qsys_mm1, qsys_mmk,
+ * qsys_mg1, qsys_gm1, qsys_mg1_prio). MATLAB computes it when a further output
+ * is requested; JSON has no nargout, so it is asked for by name ("res": true)
+ * or implied by any option that only shapes it. Its measures are incomplete
+ * gamma tails, exponentials and bisection percentiles, evaluated in double as
+ * in the reference, so the exact arm refuses it.
+ */
+template <class T>
+bool want_qsys_res(Args& a, std::initializer_list<const char*> shaping) {
+    bool want = a.has("res") ? a.boolean("res", false) : false;
+    for (const char* k : shaping) want = want || a.has(k);
+    if (want && !num_traits<T>::has_transcendental)
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
+            "the res measures (distributions, CDFs, percentiles) are transcendental and evaluated "
+            "in double precision; rerun with --arith double or --arith real");
+    return want;
+}
+
+template <class T>
+double qd(const T& v) { return num_traits<T>::to_double(v); }
+
+template <class T>
+std::vector<double> qd(const std::vector<T>& v) {
+    std::vector<double> o;
+    for (const T& x : v) o.push_back(num_traits<T>::to_double(x));
+    return o;
+}
+
 #define LINE_QSYS_GIG1(OpName, fn)                                    \
     struct OpName {                                                   \
         template <class T>                                            \
@@ -1023,8 +1015,12 @@ struct OpQsysMm1 {
     static Json run(Args& a) {
         const T lambda = a.number<T>("lambda");
         const T mu = a.number<T>("mu");
+        const bool want = want_qsys_res<T>(a, {"tPoints", "percentiles", "nmax"});
+        const qsys::QsysResOptions o = read_qsys_res_options(a);
         a.done();
-        return qsys_results(qsys::qsys_mm1(lambda, mu));
+        Json out = qsys_results(qsys::qsys_mm1(lambda, mu));
+        if (want) out["res"] = encode_qsys_res(qsys::qsys_mm1_res(qd(lambda), qd(mu), o));
+        return out;
     }
 };
 
@@ -1034,8 +1030,12 @@ struct OpQsysMmk {
         const T lambda = a.number<T>("lambda");
         const T mu = a.number<T>("mu");
         const unsigned k = a.uinteger("k");
+        const bool want = want_qsys_res<T>(a, {"tPoints", "percentiles", "nmax"});
+        const qsys::QsysResOptions o = read_qsys_res_options(a);
         a.done();
-        return qsys_results(qsys::qsys_mmk(lambda, mu, k));
+        Json out = qsys_results(qsys::qsys_mmk(lambda, mu, k));
+        if (want) out["res"] = encode_qsys_res(qsys::qsys_mmk_res(qd(lambda), qd(mu), k, o));
+        return out;
     }
 };
 
@@ -1045,8 +1045,12 @@ struct OpQsysMg1 {
         const T lambda = a.number<T>("lambda");
         const T mu = a.number<T>("mu");
         const T cs = a.number<T>("cs");
+        const bool want = want_qsys_res<T>(a, {"ES3"});
+        const double ES3 = a.has("ES3") ? a.number<double>("ES3") : -1.0;
         a.done();
-        return qsys_results(qsys::qsys_mg1(lambda, mu, cs));
+        Json out = qsys_results(qsys::qsys_mg1(lambda, mu, cs));
+        if (want) out["res"] = encode_qsys_res(qsys::qsys_mg1_res(qd(lambda), qd(mu), qd(cs), ES3));
+        return out;
     }
 };
 
@@ -1068,9 +1072,13 @@ struct OpQsysGm1 {
     static Json run(Args& a) {
         const T sigma = a.number<T>("sigma");
         const T mu = a.number<T>("mu");
+        const bool want = want_qsys_res<T>(a, {"lambda", "tPoints", "percentiles"});
+        const double lambda = a.has("lambda") ? a.number<double>("lambda") : -1.0;
+        const qsys::QsysResOptions o = read_qsys_res_options(a, false);
         a.done();
         Json out;
         out["W"] = encode_scalar(qsys::qsys_gm1(sigma, mu));
+        if (want) out["res"] = encode_qsys_res(qsys::qsys_gm1_res(qd(sigma), qd(mu), lambda, o));
         return out;
     }
 };
@@ -1171,6 +1179,12 @@ struct OpQsysMmck {
         const T mu = a.number<T>("mu");
         const unsigned c = a.uinteger("c");
         const unsigned K = a.uinteger("K");
+        const qsys::QsysResOptions o = read_qsys_res_options(a, false);
+        const bool dist = !o.tPoints.empty() || !o.percentiles.empty();
+        if (dist && !num_traits<T>::has_transcendental)
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
+                "qsys_mmck: the waiting and sojourn CDFs and percentiles are transcendental; rerun "
+                "with --arith double or --arith real");
         a.done();
         const qsys::MmckResult<T> r = qsys::qsys_mmck(lambda, mu, c, K);
         Json out;
@@ -1182,6 +1196,21 @@ struct OpQsysMmck {
         out["throughput"] = encode_scalar(r.throughput);
         out["lossProbability"] = encode_scalar(r.lossProbability);
         out["queueLengthDist"] = encode_vector(r.queueLengthDist);
+        out["varQueueLength"] = encode_scalar(r.varQueueLength);
+        out["arrivalDist"] = encode_vector(r.arrivalDist);
+        out["probWait"] = encode_scalar(r.probWait);
+        out["condMeanWaitingTime"] = encode_scalar(r.condMeanWaitingTime);
+        out["varWaitingTime"] = encode_scalar(r.varWaitingTime);
+        out["varSojournTime"] = encode_scalar(r.varSojournTime);
+        std::string analyzer = "exact:M/M/" + std::to_string(c) + "/" + std::to_string(K);
+        if (dist) {
+            const qsys::QsysRes d = qsys::qsys_mmck_dist(qd(lambda), qd(mu), c, K, o);
+            const Json dj = encode_qsys_res(d);
+            for (auto it = dj.begin(); it != dj.end(); ++it)
+                if (it.key() != "analyzer") out[it.key()] = it.value();
+            analyzer = d.analyzer;
+        }
+        out["analyzer"] = analyzer;
         return out;
     }
 };
@@ -1248,6 +1277,96 @@ struct OpQsysMxm1 {
     }
 };
 
+template <class T>
+Json mean_value_results(const qsys::MeanValueResult<T>& r) {
+    Json out;
+    out["W"] = encode_scalar(r.W);
+    out["Wq"] = encode_scalar(r.Wq);
+    out["U"] = encode_scalar(r.U);
+    out["Q"] = encode_scalar(r.Q);
+    return out;
+}
+
+/** The batch law of qsys_mxg1 and qsys_mg1_vacation: exactly one of E_X2 and Var_X. */
+template <class T>
+T batch_second_moment(Args& a, const T& E_X, const char* fn) {
+    const bool has_m2 = a.has("E_X2"), has_var = a.has("Var_X");
+    if (has_m2 && has_var)
+        throw InputError(ErrorKind("Argument"),
+                         std::string(fn) + ": give at most one of 'E_X2' (the second moment of the batch "
+                         "size) and 'Var_X' (its variance)");
+    if (has_var) return T(a.number<T>("Var_X") + E_X * E_X);
+    return a.number<T>("E_X2");
+}
+
+struct OpQsysMxg1 {
+    template <class T>
+    static Json run(Args& a) {
+        const T lambda_batch = a.number<T>("lambda_batch");
+        const T mu = a.number<T>("mu");
+        const T cs = a.number<T>("cs");
+        const T E_X = a.number<T>("E_X");
+        if (!a.has("E_X2") && !a.has("Var_X"))
+            throw InputError(ErrorKind("Argument"),
+                             "qsys_mxg1: give one of 'E_X2' (the second moment of the batch size) and "
+                             "'Var_X' (its variance)");
+        const T m2 = batch_second_moment<T>(a, E_X, "qsys_mxg1");
+        a.done();
+        return mean_value_results(qsys::qsys_mxg1(lambda_batch, mu, cs, E_X, m2));
+    }
+};
+
+struct OpQsysMg1Vacation {
+    template <class T>
+    static Json run(Args& a) {
+        const T lambda = a.number<T>("lambda");
+        const T mu = a.number<T>("mu");
+        const T cs = a.number<T>("cs");
+        const T EV = a.number<T>("EV");
+        const T EV2 = a.number<T>("EV2");
+        qsys::Mg1VacationOptions<T> opt;
+        const std::string policy = a.text("policy", "multiple");
+        if (policy == "multiple") {
+            opt.policy = qsys::VacationPolicy::Multiple;
+        } else if (policy == "single") {
+            opt.policy = qsys::VacationPolicy::Single;
+        } else {
+            throw InputError(ErrorKind("Argument"), "qsys_mg1_vacation: unknown vacation policy '" + policy +
+                                                        "'; use 'multiple' or 'single'");
+        }
+        if (a.has("lst")) {
+            opt.lst = a.number<T>("lst");
+            opt.has_lst = true;
+        }
+        if (a.has("E_X")) {
+            opt.E_X = a.number<T>("E_X");
+            if (!a.has("E_X2") && !a.has("Var_X"))
+                throw InputError(ErrorKind("Argument"),
+                                 "qsys_mg1_vacation: a batch mean 'E_X' needs 'E_X2' or 'Var_X'");
+            opt.E_X2 = batch_second_moment<T>(a, opt.E_X, "qsys_mg1_vacation");
+        } else if (a.has("E_X2") || a.has("Var_X")) {
+            throw InputError(ErrorKind("Argument"), "qsys_mg1_vacation: a batch second moment needs 'E_X'");
+        }
+        a.done();
+        return mean_value_results(qsys::qsys_mg1_vacation(lambda, mu, cs, EV, EV2, opt));
+    }
+};
+
+struct OpQsysMg1Breakdown {
+    template <class T>
+    static Json run(Args& a) {
+        const T lambda = a.number<T>("lambda");
+        const T mu = a.number<T>("mu");
+        const T cs = a.number<T>("cs");
+        const T alpha = a.number<T>("alpha");
+        const T ER = a.number<T>("ER");
+        const T ER2 = a.number<T>("ER2");
+        const T RLST = a.number<T>("RLST");
+        a.done();
+        return mean_value_results(qsys::qsys_mg1_breakdown(lambda, mu, cs, alpha, ER, ER2, RLST));
+    }
+};
+
 struct OpQsysDmc {
     template <class T>
     static Json run(Args& a) {
@@ -1276,18 +1395,128 @@ struct OpQsysMmccRetrialFp {
         const T lambda = a.number<T>("lambda");
         const T mu = a.number<T>("mu");
         const unsigned c = a.uinteger("c");
-        const bool tuned = a.has("tol") || a.has("maxiter");
-        const T tol = a.scalar<T>("tol", num_traits<T>::from_int(0));
-        const std::size_t maxiter = a.count("maxiter", 0);
+        const bool tuned = a.has("tol") || a.has("maxiter") || a.has("p") || a.has("q");
+        // An absent tol / maxiter keeps the MATLAB default (1e-10, 10000) when
+        // only p or q is given.
+        const T tol = a.scalar<T>("tol", a.has("p") || a.has("q") ? num_traits<T>::from_double(1e-10)
+                                                                    : num_traits<T>::from_int(0));
+        const std::size_t maxiter = a.count("maxiter", a.has("p") || a.has("q") ? 10000 : 0);
+        const T p = a.scalar<T>("p", num_traits<T>::from_int(1));
+        const T q = a.scalar<T>("q", num_traits<T>::from_int(1));
         a.done();
         const qsys::MmccRetrialFpResult<T> r =
-            tuned ? qsys::qsys_mmcc_retrial_fp(lambda, mu, c, tol, maxiter)
+            tuned ? qsys::qsys_mmcc_retrial_fp(lambda, mu, c, tol, maxiter, p, q)
                   : qsys::qsys_mmcc_retrial_fp(lambda, mu, c);
         Json out;
         out["blockingProbability"] = encode_scalar(r.blockingProbability);
         out["retrialRate"] = encode_scalar(r.retrialRate);
         out["iterations"] = encode_count(r.iterations);
         out["converged"] = r.converged;
+        out["lossProbability"] = encode_scalar(r.lossProbability);
+        return out;
+    }
+};
+
+/** The "policy" argument of the M/G/1/1 and M/M/c/c retrial functions. */
+inline qsys::RetrialPolicy retrial_policy_arg(Args& a, const char* fn) {
+    const std::string pol = a.text("policy", "LINEAR");
+    if (pol == "LINEAR") return qsys::RetrialPolicy::LINEAR;
+    if (pol == "CONSTANT") return qsys::RetrialPolicy::CONSTANT;
+    throw InputError(std::string(fn) + ": policy must be LINEAR or CONSTANT");
+}
+
+struct OpQsysRetrialIsstable {
+    template <class T>
+    static Json run(Args& a) {
+        const std::vector<T> lambda = a.vector<T>("lambda");
+        const std::vector<T> mu = a.vector<T>("mu");
+        const unsigned c = a.uinteger("c");
+        const std::vector<T> alpha = a.vector_or_empty<T>("alpha");
+        const qsys::RetrialPolicy policy = retrial_policy_arg(a, "qsys_retrial_isstable");
+        const std::vector<T> p = a.vector_or_empty<T>("p");
+        const std::vector<T> q = a.vector_or_empty<T>("q");
+        const std::vector<T> gamma = a.vector_or_empty<T>("gamma");
+        const double maxOrbit = a.has("maxOrbit") ? a.number<double>("maxOrbit") : -1.0;
+        a.done();
+        const qsys::RetrialStabilityResult<T> r =
+            qsys::qsys_retrial_isstable(lambda, mu, c, alpha, policy, p, q, gamma, maxOrbit);
+        Json out;
+        out["isStable"] = r.isStable;
+        // JSON has no infinity: an unbounded margin (q < 1 or a finite orbit,
+        // stable whatever the load) is the string "Inf", as MATLAB's Inf.
+        out["margin"] = std::isinf(num_traits<T>::to_double(r.margin)) ? Json("Inf")
+                                                                       : encode_scalar(r.margin);
+        out["reason"] = r.reason;
+        return out;
+    }
+};
+
+struct OpQsysMg11Retrial {
+    template <class T>
+    static Json run(Args& a) {
+        const T lambda = a.number<T>("lambda");
+        const T mu = a.number<T>("mu");
+        const T cs = a.number<T>("cs");
+        const T nu = a.number<T>("nu");
+        const qsys::RetrialPolicy policy = retrial_policy_arg(a, "qsys_mg11_retrial");
+        a.done();
+        const qsys::Mg11RetrialResult<T> r = qsys::qsys_mg11_retrial(lambda, mu, cs, nu, policy);
+        Json out;
+        out["N"] = encode_scalar(r.N);
+        out["Norb"] = encode_scalar(r.Norb);
+        out["R"] = encode_scalar(r.R);
+        out["U"] = encode_scalar(r.U);
+        Json res;
+        res["meanQueueLength"] = encode_scalar(r.res.meanQueueLength);
+        res["meanOrbitLength"] = encode_scalar(r.res.meanOrbitLength);
+        res["meanResponseTime"] = encode_scalar(r.res.meanResponseTime);
+        res["meanOrbitTime"] = encode_scalar(r.res.meanOrbitTime);
+        res["utilization"] = encode_scalar(r.res.utilization);
+        res["probIdle"] = encode_scalar(r.res.probIdle);
+        res["probBlock"] = encode_scalar(r.res.probBlock);
+        res["meanRetrials"] = r.res.hasMeanRetrials ? encode_scalar(r.res.meanRetrials) : Json(nullptr);
+        res["probEmpty"] = r.res.hasProbEmpty ? encode_scalar(r.res.probEmpty) : Json(nullptr);
+        res["throughput"] = encode_scalar(r.res.throughput);
+        res["policy"] = policy == qsys::RetrialPolicy::LINEAR ? "LINEAR" : "CONSTANT";
+        out["res"] = res;
+        return out;
+    }
+};
+
+struct OpQsysMm11Retrial {
+    template <class T>
+    static Json run(Args& a) {
+        const T lambda = a.number<T>("lambda");
+        const T mu = a.number<T>("mu");
+        const T nu = a.number<T>("nu");
+        const qsys::RetrialPolicy policy = retrial_policy_arg(a, "qsys_mm11_retrial");
+        const long nmax = a.has("nmax") ? static_cast<long>(a.count("nmax")) : -1L;
+        a.done();
+        const qsys::Mm11RetrialResult<T> r = qsys::qsys_mm11_retrial(lambda, mu, nu, policy, nmax);
+        Json out;
+        out["P0"] = encode_vector(r.P0);
+        out["P1"] = encode_vector(r.P1);
+        out["N"] = encode_scalar(r.N);
+        out["Norb"] = encode_scalar(r.Norb);
+        return out;
+    }
+};
+
+struct OpQsysMg11RetrialHt {
+    template <class T>
+    static Json run(Args& a) {
+        const T lambda = a.number<T>("lambda");
+        const T mu = a.number<T>("mu");
+        const T cs = a.number<T>("cs");
+        const T nu = a.number<T>("nu");
+        const qsys::RetrialPolicy policy = retrial_policy_arg(a, "qsys_mg11_retrial_ht");
+        a.done();
+        const qsys::Mg11RetrialHtResult<T> r = qsys::qsys_mg11_retrial_ht(lambda, mu, cs, nu, policy);
+        Json out;
+        out["shape"] = encode_scalar(r.shape);
+        out["scale"] = encode_scalar(r.scale);
+        out["meanOrb"] = encode_scalar(r.meanOrb);
+        out["varOrb"] = encode_scalar(r.varOrb);
         return out;
     }
 };
@@ -1337,8 +1566,26 @@ LINE_QSYS_MG1_DISC(OpQsysMg1Lrpt, qsys_mg1_lrpt, Mg1DisciplineResult);
 LINE_QSYS_MG1_DISC(OpQsysMg1Psjf, qsys_mg1_psjf, Mg1DisciplineResult);
 LINE_QSYS_MG1_DISC(OpQsysMg1Setf, qsys_mg1_setf, Mg1DisciplineResult);
 LINE_QSYS_MG1_DISC(OpQsysMg1Srpt, qsys_mg1_srpt, Mg1DisciplineResult);
-LINE_QSYS_MG1_DISC(OpQsysMg1Prio, qsys_mg1_prio, Mg1PrioResult);
 #undef LINE_QSYS_MG1_DISC
+
+/** qsys_mg1_prio, Cobham's HOL M/G/1: {W, rhohat} plus the `res` output on request. */
+struct OpQsysMg1Prio {
+    template <class T>
+    static Json run(Args& a) {
+        const std::vector<T> lambda = a.vector<T>("lambda");
+        const std::vector<T> mu = a.vector<T>("mu");
+        const std::vector<T> cs = a.vector<T>("cs");
+        const bool want = want_qsys_res<T>(a, {"ES3"});
+        const std::vector<double> ES3 = a.has("ES3") ? a.vector<double>("ES3") : std::vector<double>();
+        a.done();
+        const qsys::Mg1PrioResult<T> r = qsys::qsys_mg1_prio(lambda, mu, cs);
+        Json out;
+        out["W"] = encode_vector(r.W);
+        out["rhohat"] = encode_scalar(r.rhohat);
+        if (want) out["res"] = encode_qsys_res(qsys::qsys_mg1_prio_res(qd(lambda), qd(mu), qd(cs), ES3));
+        return out;
+    }
+};
 
 /**
  * The two slotted systems. `convention` selects LAS-DA (late arrival, delayed
@@ -1624,6 +1871,7 @@ struct OpQsysMapg1 {
         switch (r.fitKind) {
             case qsys::MapG1ServiceFit::Exponential: kind = "Exponential"; break;
             case qsys::MapG1ServiceFit::Erlang: kind = "Erlang"; break;
+            case qsys::MapG1ServiceFit::ErlangMixture: kind = "ErlangMixture"; break;
             case qsys::MapG1ServiceFit::Hyperexponential: kind = "Hyperexponential"; break;
             case qsys::MapG1ServiceFit::Acyclic: kind = "Acyclic"; break;
         }
@@ -2769,15 +3017,8 @@ struct OpFjXmaxPareto {
 
 
 
-using Invoker = std::function<Json(const ArithSpec&, Args&)>;
-
-template <class Op>
-Invoker make() {
-    return [](const ArithSpec& s, Args& a) { return run_at<Op>(s, a); };
-}
-
-const std::map<std::string, Invoker>& dispatch_table() {
-    static const std::map<std::string, Invoker> table = {
+DispatchTable build_dispatch_table() {
+    DispatchTable table = {
         {"pfqn_ca", make<OpPfqnCa>()},
         {"pfqn_conv", make<OpPfqnConv>()},
         {"pfqn_recal", make<OpPfqnRecal>()},
@@ -2925,14 +3166,46 @@ const std::map<std::string, Invoker>& dispatch_table() {
         {"qsys_mm1_dps", make<NeedsTranscendental<OpQsysMm1Dps>>()},
         {"qsys_mm1k_loss", make<OpQsysMm1kLoss>()},
         {"qsys_mmcc_retrial_fp", make<NeedsTranscendental<OpQsysMmccRetrialFp>>()},
+        {"qsys_retrial_isstable", make<NeedsTranscendental<OpQsysRetrialIsstable>>()},
+        {"qsys_mg11_retrial", make<OpQsysMg11Retrial>()},
+        {"qsys_mm11_retrial", make<NeedsTranscendental<OpQsysMm11Retrial>>()},
+        {"qsys_mg11_retrial_ht", make<OpQsysMg11RetrialHt>()},
         {"qsys_mgck_sync", make<NeedsTranscendental<OpQsysMgckSync>>()},
         {"qsys_mmck", make<OpQsysMmck>()},
         {"qsys_mmk", make<OpQsysMmk>()},
         {"qsys_mxm1", make<OpQsysMxm1>()},
+        {"qsys_mxg1", make<OpQsysMxg1>()},
+        {"qsys_mg1_vacation", make<OpQsysMg1Vacation>()},
+        {"qsys_mg1_breakdown", make<OpQsysMg1Breakdown>()},
         {"qsys_phm1", make<NeedsTranscendental<OpQsysPhm1>>()},
         {"qsys_phmc", make<NeedsTranscendental<OpQsysPhmc>>()},
         {"qsys_phph1", make<NeedsTranscendental<OpQsysPhph1>>()},
     };
+    // The per-domain translation units add their own entries. A name entered
+    // twice is a wiring error, refused at first use rather than letting the
+    // later entry silently shadow the earlier one.
+    for (const auto& reg : api_dispatch_registrars()) {
+        DispatchTable part;
+        reg(part);
+        for (auto& kv : part) {
+            if (!table.emplace(kv.first, std::move(kv.second)).second)
+                throw std::logic_error("--api dispatch: '" + kv.first + "' is registered twice");
+        }
+    }
+    return table;
+}
+
+const DispatchTable& dispatch_table() {
+    static const DispatchTable table = build_dispatch_table();
+    return table;
+}
+
+const std::map<std::string, std::string>& library_only_table() {
+    static const std::map<std::string, std::string> table = [] {
+        std::map<std::string, std::string> t;
+        for (const auto& reg : api_library_only_registrars()) reg(t);
+        return t;
+    }();
     return table;
 }
 
@@ -2951,6 +3224,10 @@ std::vector<std::string> api_exposed_functions() {
     std::vector<std::string> names;
     for (const auto& kv : dispatch_table()) names.push_back(kv.first);
     return names;  // std::map already orders them
+}
+
+std::map<std::string, std::string> api_library_only_functions() {
+    return library_only_table();
 }
 
 bool api_is_exposed(const std::string& name) {
@@ -2986,6 +3263,11 @@ Json api_invoke(const std::string& name, const std::string& arith, const Json& a
                 "named-JSON-argument form and --api cannot carry it in any future version. Reach "
                 "the model-level answer with -s <solver> -a <analysis>, or call it from the "
                 "library.");
+        auto lo = library_only_table().find(name);
+        if (lo != library_only_table().end())
+            throw UnsupportedError(ErrorKind{"Api"},
+                "API function '" + name + "' has no named-JSON-argument form: " + lo->second +
+                " It is reachable from the C++ library only.");
         throw UnsupportedError(ErrorKind{"Api"},
             "API function '" + name +
             "' is ported to C++ but not yet exposed over --api; it is reachable from the library "

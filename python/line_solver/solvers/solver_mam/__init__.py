@@ -18,6 +18,7 @@ Usage:
 
 import os
 import numpy as np
+from ...constants import NodeType
 import pandas as pd
 import sys
 import time
@@ -54,6 +55,59 @@ from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValue
 # The RCAT family, which moved to SolverAG. Kept here only to redirect a caller
 # that still asks for one of these names.
 _RCAT_METHODS = ('inap', 'inaprc', 'inapinf', 'exact')
+_LAL_METHODS = ('finiteqbd', 'reachableqbd', 'infiniteqbd', 'jackson', 'parallelqbd', 'marked.thinning')
+
+# the language features of a stochastic Petri net, which the iSPN analyzer
+# (solver_mam_ispn) serves under 'default' and 'ispn'
+_SPN_FEATURES = ('Place', 'Transition', 'Linkage', 'Enabling', 'Inhibiting', 'Timing', 'Firing',
+                 'Storage')
+
+
+def _has_place(sn) -> bool:
+    nt = getattr(sn, 'nodetype', None)
+    if nt is None:
+        return False
+    return bool(np.any(np.asarray(nt).ravel().astype(int) == int(NodeType.PLACE)))
+
+
+def _ispn_refusal(sn, method) -> str:
+    """Why the iSPN route cannot take this model under METHOD, or ''.
+
+    'ispn' needs a Place model; a Place model under 'default' or 'ispn' must be a
+    pure net (Place, Transition, Source, Sink). Any other method on a Place model
+    is refused, since no queueing analyzer of SolverMAM reads a Place.
+    Mirrors SolverMAM.supportsModelMethod in MATLAB."""
+    hasplace = _has_place(sn)
+    if method == 'ispn' and not hasplace:
+        return ("The ispn method solves stochastic Petri nets and the model holds no Place "
+                "node. Use the 'default' method of SolverMAM for a queueing network.")
+    if not hasplace:
+        return ''
+    if method not in ('default', 'ispn'):
+        return ("The %s method does not support Place nodes: on a stochastic Petri net "
+                "SolverMAM offers only the 'ispn' method, which 'default' selects." % method)
+    allowed = {int(NodeType.PLACE), int(NodeType.TRANSITION), int(NodeType.SOURCE), int(NodeType.SINK)}
+    names = list(getattr(sn, 'nodenames', []))
+    for ind, t in enumerate(np.asarray(sn.nodetype).ravel().astype(int)):
+        if t not in allowed:
+            return ("Node %s is neither a Place, a Transition, a Source nor a Sink; the ispn "
+                    "method of SolverMAM solves pure stochastic Petri nets. Use SolverCTMC for a "
+                    "mixed queueing and Petri net model." % (names[ind] if ind < len(names) else ind))
+    return ''
+
+
+def _refuse_place(sn, entry) -> None:
+    """Refuse ENTRY on a stochastic Petri net model with LINE:unsupported:Place.
+
+    The ispn route of SolverMAM returns steady-state averages only (QLen,
+    Util, Tput per place and transition), so no state probability, response
+    time distribution, transient or MAM result entry point can answer on a
+    Place model. Mirrors solver_mam_ispn_refuse.m in MATLAB."""
+    if _has_place(sn):
+        raise LineUnsupportedError(
+            'SolverMAM: %s has no stochastic Petri net analysis; the ispn method '
+            'reports steady-state averages only' % entry,
+            error_id='LINE:unsupported:Place')
 
 
 def _has_signal_class(sn) -> bool:
@@ -280,6 +334,48 @@ def mam_bulk_service_refusal(sn):
     return ''
 
 
+def mam_batch_source_refusal(sn, method):
+    """Why MAM cannot answer a model whose Source emits BMAP batches, or ''.
+
+    Only the BMAP/PH/N/N retrial analyzer reads the batch blocks D_1..D_B of a
+    source BMAP; every other route takes {D0, D1_total} as the MAP of the batch
+    epochs and counts one job per batch (Tput 0.6 for a 1.02 jobs/s source).
+    ONE PREDICATE, TWO CALLERS: supportsModelMethod reports it and runAnalyzer
+    raises it (MATLAB SolverMAM.supportsModelMethod).
+    """
+    from ...constants import ProcessType, SchedStrategy
+    procid = getattr(sn, 'procid', None)
+    if procid is None:
+        return ''
+    bulk = {int(ProcessType.BMAP.value)}
+    if hasattr(ProcessType, 'BMMAPT'):
+        bulk.add(int(ProcessType.BMMAPT.value))
+    ext = int(SchedStrategy.EXT.value)
+    for i in range(int(sn.nstations)):
+        s = sn.sched[i]
+        if not (getattr(s, 'name', '') == 'EXT' or int(getattr(s, 'value', s)) == ext):
+            continue
+        for r in range(int(sn.nclasses)):
+            pid = np.asarray(procid)[i, r]
+            if int(getattr(pid, 'value', pid)) not in bulk:
+                continue
+            proc = sn.proc[i][r] if sn.proc is not None else None
+            if not isinstance(proc, (list, tuple)) or len(proc) <= 3:
+                continue  # batch size 1: a plain MAP
+            if method in ('default', 'dec.source', 'retrial'):
+                from ...api.qsys.retrial import qsys_is_retrial
+                rproc = getattr(sn, 'retrialProc', None)
+                has_retrial = rproc is not None and any(
+                    x is not None for row in rproc for x in row)
+                if has_retrial and qsys_is_retrial(sn)[0]:
+                    return ''
+            return ('Source %s emits class %s as batches (BMAP). SolverMAM reads the batch '
+                    'blocks only on the BMAP/PH/N/N retrial route; elsewhere it would count '
+                    "one job per batch. Use SolverMVA (M^X/G/1, 'mxg1'), SolverLDES, or SolverJMT."
+                    % (sn.nodenames[int(sn.stationToNode[i])], sn.classnames[r]))
+    return ''
+
+
 def mam_retrial_outside_shape_refusal(sn, method):
     """Why 'default'/'dec.source' cannot answer a model with a retrial orbit, or ''.
 
@@ -391,6 +487,13 @@ class SolverMAMOptions:
     # The C++ MAM analyzer fits phase-type representations, so it refuses anything
     # but double: 'exact' is rejected by name rather than narrowed.
     arith: Optional[str] = None
+    lal_max_phases: int = 64
+    lal_max_states: int = 50000
+    lal_level_agent: Optional[str] = None
+    lal_traffic_method: str = 'auto'
+    lal_compress_method: str = 'exponential'
+    lal_fit_time: float = 1.0
+    lal_fit_tolerance: float = 0.05
 
 
 class SolverMAM(AvgResultsMixin, NetworkSolver):
@@ -426,7 +529,21 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         # both read self.model (as CTMC, MVA, NC and FLD do). Without this
         # alias the gate never runs and the console reports '(unnamed)'.
         self.model = network
-        self.sn = self._get_network_struct(network)
+        from ...lal.builder import Composition
+        self._lal_composition = isinstance(network, Composition)
+        self._lal_signature = None
+        self._lal_lowering_reason = None
+        if self._lal_composition and network._embedded:
+            # embedded LINE networks are lowered to the level and source agents
+            # the LAL methods recognize (lal/mam_lowering.py); a network outside
+            # that structure is refused by supportsModelMethod
+            from ...lal.mam_lowering import lower
+            self._lal_original = network
+            try:
+                self.model = lower(network)
+            except LineUnsupportedError as exc:
+                self._lal_lowering_reason = str(exc)
+        self.sn = None if self._lal_composition else self._get_network_struct(network)
         # Store seed if provided (for compatibility, though MAM is analytical)
         self._seed = kwargs.get('seed', None)
 
@@ -439,6 +556,14 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         # Every keyword naming a SolverMAMOptions field is applied, config= included: it used to be
         # read for verbose and lang alone, so config={'bgaggr': 2} or tol=... was dropped SILENTLY.
         _fields = {f.name for f in dataclass_fields(SolverMAMOptions)}
+        if self._lal_composition:
+            # timespan/cutoff feed only the SolverENV state-vector backend of a
+            # Network; no LAL lowering reads them, so refuse them here rather
+            # than accept them and fail at the first analysis call.
+            unknown = set(kwargs) - _fields
+            if unknown:
+                raise LineUnsupportedError('Unsupported LAL MAM option(s): ' + ', '.join(sorted(unknown)),
+                                           error_id='LINE:unsupported:Option')
         for key, value in kwargs.items():
             if key in _fields and key != 'method':
                 setattr(options, key, dict(value) if isinstance(value, dict) else value)
@@ -458,7 +583,8 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         """Reset the solver to force recomputation on next getAvg call."""
         self._clearResultStores()
         # Re-read network struct since model may have been updated by LN iteration
-        self.sn = self._get_network_struct(self.network)
+        self._lal_signature = None
+        self.sn = None if self._lal_composition else self._get_network_struct(self.network)
 
     def getName(self) -> str:
         """Get the name of this solver."""
@@ -534,6 +660,181 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         Returns:
             self (for method chaining)
         """
+        if self._lal_composition:
+            from .lal_qbd import solve_composition
+            if self.options.lang != 'python':
+                raise LineUnsupportedError('LAL MAM requires lang="python".', error_id='LINE:unsupported:Language')
+            ok, reason = self.supportsModelMethod(self.options.method)
+            if not ok:
+                raise LineUnsupportedError(reason, error_id='LINE:unsupported:Method')
+            if self.options.config or self.options.arith is not None or hasattr(self.options, 'timespan') or hasattr(self.options, 'cutoff'):
+                raise LineUnsupportedError('Finite QBD does not support config, arith, timespan or cutoff options.',
+                                           error_id='LINE:unsupported:Option')
+            if self.options.timeout != float('inf'):
+                raise LineUnsupportedError('LAL MAM does not implement a timeout option.', error_id='LINE:unsupported:Option')
+            if (not np.isfinite(self.options.tol) or self.options.tol <= 0 or
+                    not isinstance(self.options.max_iter, int) or isinstance(self.options.max_iter, bool) or
+                    self.options.max_iter <= 0):
+                raise ValueError('LAL MAM tol and max_iter must be finite and positive')
+            start = time.time()
+            snapshot = self.model._model()
+            signature = (repr(snapshot), bool(getattr(self.model, 'source_truncated', False)), repr(self.options))
+            unbounded = [a for a in snapshot.agents.values() if a.unbounded_queue]
+            has_unbounded = bool(unbounded)
+            traffic_method = self.options.lal_traffic_method
+            fallback_reason = None
+            reachable_result = None
+            use_network = len(unbounded) > 1 or self.options.method in ('jackson', 'dec.source', 'parallelqbd', 'marked.thinning')
+            jackson_match = None
+            map_match = None
+            parallel_match = None
+            if use_network:
+                from .lal_jackson import recognize as recognize_jackson
+                from .lal_map_network import recognize as recognize_map
+                from .lal_parallel_qbd import recognize as recognize_parallel
+                jackson_match, _ = recognize_jackson(snapshot)
+                map_match, _ = recognize_map(snapshot)
+                parallel_match, _ = recognize_parallel(snapshot)
+            if use_network and (self.options.method == 'jackson' or
+                                (self.options.method == 'default' and jackson_match is not None)):
+                from .lal_jackson import solve_composition as solve_jackson
+                reachable_result = solve_jackson(self.model, max_states=self.options.lal_max_states)
+            elif use_network and (self.options.method == 'parallelqbd' or
+                                  (self.options.method == 'default' and parallel_match is not None and
+                                   self.options.lal_traffic_method in ('auto', 'exact'))):
+                from .lal_parallel_qbd import solve_composition as solve_parallel
+                try:
+                    reachable_result = solve_parallel(self.model, max_phases=self.options.lal_max_phases,
+                                                       max_states=self.options.lal_max_states,
+                                                       max_iter=self.options.max_iter, tol=self.options.tol)
+                except LineUnsupportedError as exc:
+                    if self.options.method != 'default' or exc.identifier != 'LINE:unsupported:StateSpace':
+                        raise
+                    from .lal_map_network import recognize as recognize_map
+                    split_match, _ = recognize_map(snapshot, allow_split=True)
+                    if split_match is None:
+                        raise
+                    if map_match is not None:
+                        from .lal_map_network import solve_composition as solve_fallback
+                    else:
+                        from .lal_marked_network import solve_composition as solve_fallback
+                    fallback_reason = f'Exact parallel QBD exceeded a resource limit: {exc}'
+                    reachable_result = solve_fallback(self.model, tol=self.options.tol, max_iter=self.options.max_iter,
+                                                       verbose=self.options.verbose, max_phases=self.options.lal_max_phases,
+                                                       traffic_method=self.options.lal_traffic_method,
+                                                       compress_method=self.options.lal_compress_method,
+                                                       fit_time=self.options.lal_fit_time,
+                                                       fit_tolerance=self.options.lal_fit_tolerance)
+            elif use_network and (self.options.method == 'marked.thinning' or
+                                  (self.options.method == 'default' and map_match is None)):
+                from .lal_marked_network import solve_composition as solve_marked
+                reachable_result = solve_marked(self.model, tol=self.options.tol, max_iter=self.options.max_iter,
+                                                verbose=self.options.verbose, max_phases=self.options.lal_max_phases,
+                                                traffic_method=self.options.lal_traffic_method,
+                                                compress_method=self.options.lal_compress_method,
+                                                fit_time=self.options.lal_fit_time,
+                                                fit_tolerance=self.options.lal_fit_tolerance)
+            elif use_network:
+                from .lal_map_network import solve_composition as solve_map_network
+                reachable_result = solve_map_network(self.model, tol=self.options.tol,
+                                                      max_iter=self.options.max_iter,
+                                                      verbose=self.options.verbose,
+                                                      max_phases=self.options.lal_max_phases,
+                                                      traffic_method=self.options.lal_traffic_method,
+                                                      compress_method=self.options.lal_compress_method,
+                                                      fit_time=self.options.lal_fit_time,
+                                                      fit_tolerance=self.options.lal_fit_tolerance)
+            elif not has_unbounded and self.options.method == 'reachableqbd':
+                from .lal_reachable_qbd import solve_composition as solve_reachable
+                reachable_result = solve_reachable(self.model, max_phases=self.options.lal_max_phases,
+                                                    max_states=self.options.lal_max_states,
+                                                    level_name=self.options.lal_level_agent)
+            elif traffic_method == 'auto':
+                if has_unbounded:
+                    level = unbounded[0]
+                else:
+                    from .lal_qbd import structure
+                    level, _ = structure(snapshot, 10**100, 10**100, self.options.lal_level_agent)
+                phase_count = int(np.prod([len(a.states) for a in snapshot.agents.values() if a.name != level.name], dtype=object))
+                if phase_count > self.options.lal_max_phases or phase_count * len(level.states) > self.options.lal_max_states:
+                    fallback_reason = (f'Exact QBD requires {phase_count} phases and '
+                                       f'{phase_count * len(level.states)} boundary states, exceeding configured limits.')
+                    if not has_unbounded:
+                        from .lal_reachable_qbd import solve_composition as solve_reachable
+                        try:
+                            reachable_result = solve_reachable(self.model, max_phases=self.options.lal_max_phases,
+                                                                max_states=self.options.lal_max_states,
+                                                                level_name=self.options.lal_level_agent)
+                        except LineUnsupportedError as exc:
+                            if exc.identifier != 'LINE:unsupported:StateSpace':
+                                raise
+                    if reachable_result is None:
+                        traffic_method = 'interpos' if len(snapshot.agents) > 2 else 'compress'
+                else:
+                    traffic_method = 'exact'
+            if reachable_result is not None:
+                self.result = reachable_result
+            elif has_unbounded and traffic_method == 'exact':
+                from .lal_infinite_qbd import solve_composition as solve_infinite
+                self.result = solve_infinite(self.model, max_phases=self.options.lal_max_phases,
+                                             max_states=self.options.lal_max_states,
+                                             level_name=self.options.lal_level_agent,
+                                             max_iter=self.options.max_iter, tol=self.options.tol)
+            elif traffic_method == 'exact':
+                try:
+                    self.result = solve_composition(self.model, max_phases=self.options.lal_max_phases,
+                                                    max_states=self.options.lal_max_states,
+                                                    level_name=self.options.lal_level_agent)
+                except LineUnsupportedError as exc:
+                    if (self.options.method != 'default' or
+                            ('unique closed class' not in str(exc) and exc.identifier != 'LINE:unsupported:Numerical')):
+                        raise
+                    from .lal_reachable_qbd import solve_composition as solve_reachable
+                    self.result = solve_reachable(self.model, max_phases=self.options.lal_max_phases,
+                                                  max_states=self.options.lal_max_states,
+                                                  level_name=self.options.lal_level_agent)
+                    fallback_reason = f'Cartesian QBD could not be used ({exc}); restricted to initial reachability.'
+            else:
+                from .lal_traffic import solve_reduced
+                if has_unbounded:
+                    level = next(a for a in self.model._model().agents.values() if a.unbounded_queue)
+                else:
+                    from .lal_qbd import structure
+                    level, _ = structure(self.model._model(), 10**100, 10**100, self.options.lal_level_agent)
+                self.result = solve_reduced(self.model, level_name=level.name,
+                                            method=traffic_method,
+                                            compress_method=self.options.lal_compress_method,
+                                            fit_time=self.options.lal_fit_time,
+                                            fit_tolerance=self.options.lal_fit_tolerance,
+                                            max_phases=self.options.lal_max_phases,
+                                            max_states=self.options.lal_max_states,
+                                            max_iter=self.options.max_iter, tol=self.options.tol)
+            fallback_reason = fallback_reason or getattr(self.result, 'fallback_reason', None)
+            self.result.fallback_reason = fallback_reason
+            if fallback_reason is not None:
+                if self.result.traffic is not None:
+                    self.result.traffic['fallback_reason'] = fallback_reason
+                self.result.state_table.attrs['fallback_reason'] = fallback_reason
+                self.result.action_table.attrs['fallback_reason'] = fallback_reason
+                if hasattr(self.result, 'queue_measures'):
+                    self.result.queue_measures.attrs['fallback_reason'] = fallback_reason
+            if getattr(self.model, '_lal_lowered', False):
+                # some recognizers name rows agent.action; a lowered model reads
+                # them as LINE node events (Q.DEP[Jobs]); getQueueTable keeps
+                # the per-route rows it needs in raw_action_table
+                from ...lal.mam_lowering import action_label_map, relabel_action_table
+                self.result.raw_action_table = self.result.action_table
+                self.result.action_table = relabel_action_table(self.result.action_table,
+                                                                action_label_map(self.model))
+            self.runtime = time.time() - start
+            if signature != (repr(self.model._model()), bool(getattr(self.model, 'source_truncated', False)), repr(self.options)):
+                self.result = None
+                raise LineUnsupportedError('The LAL model or solver options changed during MAM analysis; retry with a stable snapshot.',
+                                           error_id='LINE:unsupported:Model')
+            self._lal_signature = signature
+            return self
+        if getattr(self.options, 'method', 'default') in _LAL_METHODS:
+            raise LineUnsupportedError('This MAM method requires a LAL Composition.', error_id='LINE:unsupported:Method')
         # Opt-in delegation to the canonical JAR (mirrors MATLAB options.lang='java').
         # Populates the native result container from jline.jar so every getter
         # (tables, matrices, chain/node/scalar metrics) returns JAR-derived values.
@@ -595,6 +896,23 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
                     raise LineUnsupportedError('This model contains features not supported by the solver. '
                                                + (reason or ''), error_id=feature_refusal_id(reason))
 
+        # A stochastic Petri net goes to the iSPN analyzer (spn_ispn): 'default'
+        # routes every Place model there, as solver_mam_analyzer.m does, and
+        # 'ispn' needs one. The queueing gates below read no Place field.
+        ispn_reason = _ispn_refusal(self.sn, str(getattr(self.options, 'method', 'default')).lower())
+        if ispn_reason:
+            raise LineUnsupportedError(ispn_reason, error_id='LINE:unsupported:Structure')
+        if _has_place(self.sn):
+            from ...api.solvers.mam.ispn import solver_mam_ispn
+            start_time = time.time()
+            QN, UN, RN, TN, CN, XN, totiter, _info = solver_mam_ispn(self.sn, self.options)
+            self.result = MAMResult(QN=QN, UN=UN, RN=RN, TN=TN, CN=CN, XN=XN, totiter=totiter,
+                                    method='ispn', runtime=time.time() - start_time)
+            self.result.AN = sn_get_arvr_from_tput(self.sn, TN)
+            self.runtime = time.time() - start_time
+            self._print_mam_banner('ispn')
+            return self
+
         # A binding buffer a CLOSED class can fill: every MAM analyzer models a
         # finite buffer as a LOSS buffer, which is the open-class system, and
         # the closed routes read no capacity at all. mam_buffer_refusal is the
@@ -611,6 +929,10 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
             bulk_reason = mam_bulk_service_refusal(self.sn)
             if bulk_reason:
                 raise LineUnsupportedError(bulk_reason, error_id='LINE:unsupported:BMAP')
+            batch_reason = mam_batch_source_refusal(
+                self.sn, str(getattr(self.options, 'method', 'default')).lower())
+            if batch_reason:
+                raise LineUnsupportedError(batch_reason, error_id='LINE:unsupported:BMAP')
             ld_reason = mam_default_ld_refusal(self.sn, str(getattr(self.options, 'method', 'default')))
             if ld_reason:
                 raise LineUnsupportedError(ld_reason, error_id='LINE:unsupported:LoadDependence')
@@ -693,8 +1015,11 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
             # 151-186 has chosen anything, so a 'default' that goes on to
             # resolve to bgchain still preserves the Det. _select_method()
             # RESOLVES 'default', so reading it here would diverge.
+            # 'censor' solves SolverCTMC's chain, which has no deterministic
+            # clock either, so its Det is fitted to PH as for bgchain
+            # (solver_mam_analyzer.m: preserveDet = ~any(strcmpi(method,{'bgchain','censor'}))).
             requested = str(opts_dict.get('method', 'default') or 'default')
-            config.setdefault('preserveDet', requested.lower() != 'bgchain')
+            config.setdefault('preserveDet', requested.lower() not in ('bgchain', 'censor'))
             opts_dict['config'] = config
             # The conversion RETAGS procid to APH/ME/MAP, so afterwards nothing
             # names the law the user declared. MMAP[K]/G[K]/1 works off that law's
@@ -712,6 +1037,15 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
             # path and pinned LN host layers at a spurious throughput.
             if method == 'ldqbd':
                 self.result = self._solve_ldqbd()
+            elif method == 'censor':
+                # SolverCTMC's chain solved by successive censoring of connected
+                # LDQBDs (Baer et al. 2022, ldqbd_censor); the chain and the
+                # metric extraction are SolverCTMC's own
+                from .algorithms.censor import solver_mam_censor
+                c_start = time.time()
+                QN, UN, RN, TN, CN, XN, totiter, _info = solver_mam_censor(self.sn, self.options)
+                self.result = MAMResult(QN=QN, UN=UN, RN=RN, TN=TN, CN=CN, XN=XN, totiter=totiter,
+                                        method='censor', runtime=time.time() - c_start)
             elif method == 'fj':
                 # Special handling for Fork-Join
                 self.result = self._solve_fork_join()
@@ -753,8 +1087,12 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
                     self.result = dec().solve(self.sn, self.options)
                     method = 'dec.source'
 
-        # Set Source station TN to arrival rates (matching MATLAB solver_mam_analyzer.m lines 135-140)
-        if self.result is not None and hasattr(self.result, 'TN') and self.result.TN is not None:
+        # Set Source station TN to arrival rates (matching MATLAB solver_mam_analyzer.m lines 135-140).
+        # Not for 'censor', which answers on SolverCTMC's truncated chain: its
+        # Source admits lambda*(1-p_K), and the nominal rate would differ from
+        # SolverCTMC by exactly the blocked mass.
+        if (method != 'censor' and self.result is not None and hasattr(self.result, 'TN')
+                and self.result.TN is not None):
             from ...lang.base import SchedStrategy as SchedStrategyBase
             for i in range(self.sn.nstations):
                 sched_i = self.sn.sched.get(i, None) if isinstance(self.sn.sched, dict) else (self.sn.sched[i] if i < len(self.sn.sched) else None)
@@ -834,6 +1172,13 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
                 return 'fj'
             if np.all(np.isinf(np.asarray(self.sn.njobs, dtype=float))):  # sn_is_open_model
                 return 'dec.source.mmap'
+            # A fork that is not an open fork-join used to fall through to dec.source, whose decomposition has no
+            # Join synchronization (solver_mam_analyzer.m refuses it the same way).
+            raise LineUnsupportedError(
+                "SolverMAM: the model carries a Fork but is not an open fork-join network, and the dec.source "
+                "decomposition never charges the synchronization delay at the Join, so the response times would be "
+                "those of the branches alone. Call method 'dec.source.mmap', which does charge the join, or use "
+                "SolverMVA, SolverNC, SolverJMT or SolverLDES", error_id='LINE:unsupported:Fork')
 
         if method == 'default':
             # Auto-selection logic (Fork-Join already handled above)
@@ -1165,21 +1510,33 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
     # =====================================================================
 
     @staticmethod
+    def listLALMethods() -> List[str]:
+        """Methods available for a LAL Composition.
+
+        'default' selects among the seven lowerings that follow it. Returns a
+        fresh list on each call, as MATLAB and the JAR
+        (SolverMAM.listLALMethods) do.
+        """
+        return ['default', 'finiteqbd', 'reachableqbd', 'infiniteqbd',
+                'jackson', 'dec.source', 'parallelqbd', 'marked.thinning']
+
+    @staticmethod
     def listValidMethods() -> List[str]:
         """List all valid solution methods.
 
         Returns:
             List of method names
         """
-        # SolverMAM.m verbatim, in its order, MINUS the RCAT names ('inap',
+        # Network methods follow SolverMAM.m, minus the RCAT names ('inap',
         # 'inaprc', 'inapinf', 'exact') which moved to SolverAG. 'mna_open',
         # 'mna_closed' and 'fj' are INTERNAL resolution targets of the topology
         # router, not names a caller selects -- the reference resolves 'mna' to
         # the open or closed arm itself and reaches the fork-join route from
         # 'default' -- so they are dispatched but no longer advertised, exactly
         # as the reference does not advertise its own 'qiu' and 'reneging'.
-        # the names and their order are this solver's row of the method registry
-        # (doc/line-methods.json, line_solver.solvers.method_registry)
+        # The registry also contains Python LAL-only methods. Their structural
+        # gate refuses ordinary Network inputs; a Composition exposes the
+        # applicable choice through supportsModelMethod and its capability report.
         from line_solver.solvers import method_registry
         return method_registry.methods('MAM')
 
@@ -1203,7 +1560,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
             # the BMAP/PH/N/N analyzer. All three are advertised by
             # listValidMethods, so this must not call them unknown; their
             # structural applicability is decided by supportsModelMethod.
-            if method in ('default', 'retrial') or method in _RCAT_METHODS:
+            if method in ('default', 'retrial', 'censor') or method in _RCAT_METHODS:
                 return True, None
             if method in SYNC_METHODS:
                 ok, why, _ = mam_sync_applicable(sn)
@@ -1227,6 +1584,10 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         feats = set(SolverMAM.getFeatureSet())
         if method == 'mna':
             feats.add('RoutingStrategy_RROBIN')
+            # the flow sweep updates INF, PS and FCFS stations only: a priority
+            # station would keep a zero queue length (mam_mna_applicable says
+            # so by name). Same withdrawal as MATLAB SolverMAM.getMethodFeatureSet.
+            feats -= {'SchedStrategy_HOL', 'SchedStrategy_FCFSPRPRIO'}
         if method == 'dec.mmap':
             # dec.mmap is an OPEN-network departure-process fixed point: it
             # iterates on arrival streams a closed population does not have,
@@ -1253,6 +1614,14 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         # decomposition would otherwise solve every level at the nominal rate.
         if method in ('default', 'ldqbd'):
             feats.add('LoadDependence')
+        # 'censor' solves SolverCTMC's chain of the network, so it reads
+        # sn.lldscaling as that chain does; the chain has no setup/delay-off
+        # clock, and the method stays off fork-join. Whether the chain is a
+        # system of connected LDQBDs is structural and decided by the analyzer,
+        # which refuses by name. Mirrors MATLAB SolverMAM.getMethodFeatureSet.
+        if method == 'censor':
+            feats.add('LoadDependence')
+            feats -= {'SetupDelayOff', 'Fork', 'Join', 'Forker', 'Joiner'}
         # Reneging reaches 'default' and 'retrial' through the MAP/M/s+G analyzer
         # only; supportsModelMethod refuses a patience outside that shape.
         if method in ('default', 'retrial'):
@@ -1280,6 +1649,15 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
             # one M/G/c/K station; the shape is mam_sync_applicable's
             feats -= {'SetupDelayOff', 'SchedStrategy_HOL', 'SchedStrategy_FCFSPRPRIO', 'Reneging',
                       'Fork', 'Join', 'Forker', 'Joiner'}
+        # LCFS-PR is solved by solver_mam_basic alone (Takine's matrix product
+        # form), which 'default', 'dec.source' and 'dec.poisson' reach; every
+        # other algorithm would serve the station FCFS or refuse it, so the base
+        # grant is withdrawn there. Mirrors MATLAB SolverMAM.getMethodFeatureSet.
+        if method not in ('default', 'dec.source', 'dec.poisson'):
+            feats.discard('SchedStrategy_LCFSPR')
+        if method in ('default', 'ispn'):
+            # the iSPN analyzer (spn_ispn); the net's shape is _ispn_refusal's
+            feats |= set(_SPN_FEATURES)
         return feats
 
     get_method_feature_set = getMethodFeatureSet
@@ -1301,12 +1679,97 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
 
     unsupported_method_reason = unsupportedMethodReason
 
+    def unsupported_refusal_id(self, method, reason):
+        """The censor size screen (censor_applicable) refuses with
+        LINE:unsupported:StateSpace, the id the analyzer raises for the same cap
+        on the generated chain; any other refusal is the base rule. Mirrors
+        MATLAB/JAR SolverMAM.unsupportedRefusalId."""
+        if method == 'censor' and reason and 'censor_states_max' in reason:
+            return 'LINE:unsupported:StateSpace'
+        return super().unsupported_refusal_id(method, reason)
+
     def supportsModelMethod(self, method):
         """Method-aware gate for MAM. Each decomposition algorithm declares a
         structural applicability predicate (supports_network), so delegate to it.
         For the special/auto-dispatched methods (mna, ldqbd, fj, retrial,
         reneging) that have no flat per-algorithm predicate, fall back to the
         per-method feature set. Returns (bool, reason)."""
+        if self._lal_composition:
+            if self._lal_lowering_reason is not None:
+                return False, self._lal_lowering_reason
+            snapshot = self.model._model()
+            if any(not isinstance(x, int) or isinstance(x, bool) or x <= 0
+                   for x in (self.options.lal_max_phases, self.options.lal_max_states)):
+                return False, 'lal_max_phases and lal_max_states must be positive integers.'
+            from ...lal.core import model_features
+            features = model_features(snapshot)
+            if features or any(a.discrete for a in snapshot.agents.values()):
+                return False, ('SolverMAM LAL methods recognize timed hand-declared agents only; the '
+                               f'composition uses {", ".join(sorted(features)) or "discrete-time"} actions.')
+            unbounded = [a for a in snapshot.agents.values() if a.unbounded_queue]
+            if unbounded:
+                if len(unbounded) > 1 or method == 'jackson':
+                    if method not in ('default', 'jackson', 'dec.source', 'parallelqbd', 'marked.thinning'):
+                        return False, 'Multiple unbounded queues require jackson, dec.source, parallelqbd or marked.thinning.'
+                    if self.options.lal_level_agent is not None:
+                        return False, 'This network lowering does not select a single level agent.'
+                    if self.options.lal_traffic_method not in ('auto', 'exact', 'compress', 'interpos'):
+                        return False, 'lal_traffic_method must be auto, exact, compress or interpos.'
+                    from .lal_jackson import recognize
+                    recognized, reason = recognize(snapshot)
+                    jackson_reason = reason
+                    if method not in ('dec.source', 'parallelqbd', 'marked.thinning') and recognized is not None:
+                        if self.options.lal_traffic_method not in ('auto', 'exact'):
+                            return False, 'Jackson lowering does not use marked-traffic fitting.'
+                        return True, ''
+                    if method == 'jackson':
+                        return False, reason
+                    from .lal_map_network import recognize as recognize_map
+                    recognized, reason = recognize_map(snapshot)
+                    map_reason = reason
+                    if method == 'dec.source':
+                        return recognized is not None, reason
+                    from .lal_parallel_qbd import recognize as recognize_parallel
+                    parallel_recognized, parallel_reason = recognize_parallel(snapshot)
+                    if method != 'marked.thinning' and parallel_recognized is not None:
+                        if self.options.lal_traffic_method in ('auto', 'exact'):
+                            return True, ''
+                        if method == 'parallelqbd':
+                            return False, 'Parallel QBD currently requires exact source phases.'
+                    if method == 'parallelqbd':
+                        return False, parallel_reason
+                    if method != 'marked.thinning' and recognized is not None:
+                        return True, ''
+                    recognized, reason = recognize_map(snapshot, allow_split=True)
+                    if recognized is None and method == 'default':
+                        # Each recognizer was tried in turn: report why each refused,
+                        # not only the last one consulted.
+                        if parallel_recognized is not None:
+                            parallel_reason = 'Parallel QBD currently requires exact source phases.'
+                        reason = ('No LAL network lowering applies. '
+                                  f'jackson: {jackson_reason} dec.source: {map_reason} '
+                                  f'parallelqbd: {parallel_reason} marked.thinning: {reason}')
+                    return recognized is not None, reason
+                if self.options.lal_level_agent is not None and self.options.lal_level_agent != unbounded[0].name:
+                    return False, 'Infinite QBD requires the unbounded queue as its selected level.'
+                if method not in ('default', 'infiniteqbd'):
+                    return False, 'Unbounded LAL queues support the infiniteqbd MAM method.'
+                if self.options.lal_traffic_method not in ('auto', 'exact', 'compress', 'interpos'):
+                    return False, 'lal_traffic_method must be auto, exact, compress or interpos.'
+                return True, ''
+            if method not in ('default', 'finiteqbd', 'reachableqbd'):
+                return False, 'Finite LAL compositions support the finiteqbd and reachableqbd MAM methods.'
+            if method == 'reachableqbd' and self.options.lal_traffic_method not in ('auto', 'exact'):
+                return False, 'reachableqbd does not use traffic reduction.'
+            if self.options.lal_traffic_method not in ('auto', 'exact', 'compress', 'interpos'):
+                return False, 'lal_traffic_method must be auto, exact, compress or interpos.'
+            from .lal_qbd import structure
+            phases = self.options.lal_max_phases if self.options.lal_traffic_method == 'exact' and method != 'reachableqbd' else 10**100
+            states = self.options.lal_max_states if self.options.lal_traffic_method == 'exact' and method != 'reachableqbd' else 10**100
+            level, reason = structure(snapshot, phases, states, self.options.lal_level_agent)
+            return level is not None, reason
+        if method in _LAL_METHODS:
+            return False, 'This MAM method requires a LAL Composition.'
         # G-network signals belong to the RCAT analyzer alone. Refuse them by
         # name here so the message says which method to call: the per-method
         # feature set already clears the signal names for every other method,
@@ -1314,6 +1777,11 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         moved = self.unsupportedMethodReason(method)
         if moved:
             return False, moved
+        ispn_reason = _ispn_refusal(self.sn, str(method).lower())
+        if ispn_reason:
+            return False, ispn_reason
+        if _has_place(self.sn):
+            return True, ''
         if _has_signal_class(self.sn):
             return False, ('The %s method does not support G-network signals: no MAM '
                            'algorithm reads sn.issignal, so this method would solve the '
@@ -1337,6 +1805,9 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         bulk_reason = mam_bulk_service_refusal(self.sn)
         if bulk_reason:
             return False, bulk_reason
+        batch_reason = mam_batch_source_refusal(self.sn, method)
+        if batch_reason:
+            return False, batch_reason
         ld_reason = mam_default_ld_refusal(self.sn, method)
         if ld_reason:
             return False, ld_reason
@@ -1364,7 +1835,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         # decomposition method reaches its structural predicate below, which is
         # about topology and class mix and says nothing about the declared
         # features, so the load-dependent scaling would be dropped silently.
-        if method not in ('default', 'ldqbd') and _has_nontrivial_lld(self.sn):
+        if method not in ('default', 'ldqbd', 'censor') and _has_nontrivial_lld(self.sn):
             return False, ('This model uses load-dependent service rates, which the %s method '
                            'does not read: it would solve every level at the nominal rate. Use '
                            'method \'ldqbd\', which applies the level-dependent factor in each '
@@ -1391,6 +1862,14 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         # feature message this gate should have carried. MATLAB ends the same
         # method with supportsModelMethod@NetworkSolver for exactly this reason;
         # falling through to the feature-set gate below is that ending.
+        if method == 'censor':
+            # dense level blocks: the worst-case chain must fit
+            # options.config['censor_states_max'], the cap the analyzer applies
+            # to the generated chain (MATLAB mam_censor_applicable)
+            from .algorithms.censor import censor_applicable
+            ok, why = censor_applicable(self.sn, self.options)
+            if not ok:
+                return False, why
         model = getattr(self, 'model', None)
         if model is None:
             return True, ''
@@ -1423,13 +1902,15 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
             # Geometric and DiscreteUniform are the lattice laws of the
             # discrete-time path, solved by the Q-MAM discrete-time queues
             'Geometric', 'DiscreteUniform',
-            'Det', 'Gamma', 'Lognormal', 'Pareto', 'Uniform', 'Weibull',
+            'Det', 'Gamma', 'Lognormal', 'Pareto', 'Uniform', 'Weibull', 'LogLogistic', 'MassAtOrigin',
             'StatelessClassSwitcher', 'InfiniteServer',
             'ClassSwitch',
             'SharedServer', 'Buffer', 'Dispatcher',
             'Server', 'JobSink', 'RandomSource', 'ServiceTunnel',
             'SchedStrategy_INF', 'SchedStrategy_PS', 'SchedStrategy_HOL',
-            'SchedStrategy_FCFS',
+            'SchedStrategy_FCFS', 'SchedStrategy_FCFSPRPRIO',
+            # solver_mam_basic: Takine's MMAP[K]/G[K]/1 LCFS-PR
+            'SchedStrategy_LCFSPR',
             'RoutingStrategy_PROB', 'RoutingStrategy_RAND',
             'ClosedClass', 'SelfLoopingClass',
             'OpenClass',
@@ -1478,6 +1959,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
             ``cdf_cell``); every entry None, after a warning, on a topology the
             analysis does not cover.
         """
+        _refuse_place(self.sn, 'getCdfRespT')
         from ..base import solver_cdf_cell
         if getattr(self.options, 'lang', 'python') == 'java':
             from ..jar_dispatch import cdf_respt_via_jar
@@ -1508,6 +1990,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         Returns:
             Tuple of (percentile_list, percentile_table)
         """
+        _refuse_place(self.sn, 'getPerctRespT')
         if method is not None and str(method).lower() == 'forktail':
             from ...api.fjnative import forktail_percentiles
             if percentiles is None:
@@ -1631,6 +2114,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         Returns:
             scalar probability, or the (levels x phases) matrix when state is None
         """
+        _refuse_place(self.sn, 'getProb')
         import numpy as np
         from ...api.mam.map_analysis import map_prob
         from ...lang.base import NodeType
@@ -1797,6 +2281,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         Returns:
             Marginal probability vector P(n_ir) for n=0,1,2,...
         """
+        _refuse_place(self.sn, 'getProbMarg')
         # Accept station and class objects, as getProbMarg of MVA and NC does: resolve to the 0-based indices used below.
         if not isinstance(station, (int, np.integer)):
             station = station.get_station_index0()
@@ -1857,6 +2342,21 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         """
         raise LineUnsupportedError("sampleSysAggr() not supported for analytical MAM solver. Use SSA or CTMC instead.", error_id='LINE:unsupported:Analysis')
 
+    def getProbAggr(self, node=None, state_a=None):
+        """Not offered by SolverMAM, as in MATLAB NetworkSolver/getProbAggr."""
+        raise LineUnsupportedError('getProbAggr is not supported by SolverMAM',
+                                   error_id='LINE:unsupported:Analysis')
+
+    def getProbSys(self):
+        """Not offered by SolverMAM, as in MATLAB NetworkSolver/getProbSys."""
+        raise LineUnsupportedError('getProbSys is not supported by SolverMAM',
+                                   error_id='LINE:unsupported:Analysis')
+
+    def getProbSysAggr(self):
+        """Not offered by SolverMAM, as in MATLAB NetworkSolver/getProbSysAggr."""
+        raise LineUnsupportedError('getProbSysAggr is not supported by SolverMAM',
+                                   error_id='LINE:unsupported:Analysis')
+
     # =====================================================================
     # TRANSIENT METHODS (Not Supported - Steady-State Solver)
     # =====================================================================
@@ -1883,6 +2383,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         Returns:
             Tuple of (QNt, UNt, TNt) where each is a nested list [M][K] of TranResult objects.
         """
+        _refuse_place(self.sn, 'getTranAvg')
         from ...constants import TranResult
         from .algorithms.ldqbd_transient import solver_mam_ldqbd_transient
         from .algorithms.transient_qbd import (
@@ -1937,6 +2438,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         same solver_mam_passage_time call, so this delegates, as the JAR and the
         C++ CLI arms do.
         """
+        _refuse_place(self.sn, 'getCdfPassT')
         return self.getCdfRespT()
 
     # =====================================================================
@@ -2067,6 +2569,224 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
     # getAvgSys comes from AvgResultsMixin, which owns both halves of the pair.
     getAvgSysTable = NetworkSolver.getAvgSysTable  # chain-level shared layout
 
+    def _ensureAvgResults(self):
+        if not self._lal_composition:
+            return super()._ensureAvgResults()
+        signature = (repr(self.model._model()), bool(getattr(self.model, 'source_truncated', False)), repr(self.options))
+        if self.result is None or self._lal_signature != signature:
+            self.runAnalyzer()
+
+    def getAvgTable(self):
+        if not self._lal_composition:
+            return super().getAvgTable()
+        self._ensureAvgResults()
+        return self.result.state_table.copy()
+
+    def getActTable(self):
+        if not self._lal_composition:
+            raise LineUnsupportedError('getActTable requires a LAL composition.', error_id='LINE:unsupported:Model')
+        self._ensureAvgResults()
+        return self.result.action_table.copy()
+
+    get_act_table = getActTable
+    act_table = getActTable
+    GetActTable = getActTable
+    getActT = getActTable
+    actT = getActTable
+    getActionTable = getActTable
+
+    def getAvgAct(self, *action, mode=None):
+        """Throughput of one LAL action (named as in SolverCTMC.getAvgAct)."""
+        from ...lal.tables import act_value
+        return act_value(getattr(self, '_lal_original', None) or self.model, self.getActTable(), *action, mode=mode)
+
+    def getActAvg(self, actions):
+        """Throughputs of several actions, each named as in ``getAvgAct``."""
+        return [self.getAvgAct(*(a if isinstance(a, tuple) else (a,))) for a in actions]
+
+    get_avg_act = getAvgAct
+    get_act_avg = getActAvg
+
+    def getQueueTable(self):
+        """Queue measures only for unchanged structured LAL queue declarations."""
+        if not self._lal_composition:
+            raise LineUnsupportedError('getQueueTable requires a LAL composition.', error_id='LINE:unsupported:Model')
+        self._ensureAvgResults()
+        if hasattr(self.result, 'queue_measures'):
+            return self.result.queue_measures.copy()
+        from ...lal.core import passive_endpoints
+        snapshot = self.model._model()
+        events = {}
+        for active, passive in snapshot.syncs:
+            label = f'{active[0]}.{active[1]}'
+            for endpoint in passive_endpoints(passive):
+                events[endpoint] = label
+        for active, passive in snapshot.min_syncs:
+            label = f'{active[0][0]}.{active[0][1]}'
+            for endpoint in (*active, *passive):
+                events[endpoint] = label
+        raw = getattr(self.result, 'raw_action_table', None)
+        action_values = (raw if raw is not None else self.result.action_table).set_index('Action')['Throughput']
+        rows = []
+        for name, agent in snapshot.agents.items():
+            info = agent.queue_info
+            if info is None:
+                continue
+            state_rows = self.result.state_table[self.result.state_table.Agent == name]
+            busy = occupancy = busy_servers = 0.0
+            for row in state_rows.itertuples(index=False):
+                tail = row.State.startswith('n_ge_')
+                n = int(row.State[5:] if tail else row.State[2:])
+                if not tail:
+                    occupancy += n * row.Probability
+                if n:
+                    busy += row.Probability
+                busy_servers += min(n, info['servers']) * row.Probability
+            if agent.unbounded_queue:
+                occupancy = (self.result.queue_means[name] if hasattr(self.result, 'queue_means')
+                             else self.result.mean_level)
+            arrivals = [events[(name, action)] for action in info['arrivals'] if (name, action) in events]
+            departures = [events.get((name, action), f'{name}.{action}') for action in info['departures']]
+            for action in info['service_inputs']:
+                if (name, action) in events:
+                    departures.append(events[(name, action)])
+            # Every queue input/output appears at most once in a sync; retain
+            # unique labels if a multiparty event supplies several endpoints.
+            def throughput(labels):
+                return float(sum(action_values[label] for label in dict.fromkeys(labels)))
+            arrival_rate, departure_rate = throughput(arrivals), throughput(departures)
+            response = occupancy/departure_rate if departure_rate > 0 else np.nan
+            rows.append((name, float(occupancy), float(busy), float(busy_servers/info['servers']),
+                         arrival_rate, departure_rate, float(response)))
+        table = pd.DataFrame(rows, columns=['Agent', 'QLen', 'Busy', 'Util', 'ArvR', 'Tput', 'RespT'])
+        table.attrs.update(method=self.result.method, exact=self.result.exact, truncated=self.result.truncated)
+        return table
+
+    get_queue_table = getQueueTable
+
+    def getCompositionCapabilities(self):
+        """Describe the LAL binding before solving, including runtime conditions."""
+        if not self._lal_composition:
+            raise LineUnsupportedError('Composition capabilities require a LAL composition.',
+                                       error_id='LINE:unsupported:Model')
+        ok, reason = self.supportsModelMethod(self.options.method)
+        traffic_method = self.options.lal_traffic_method
+        unbounded_count = sum(a.unbounded_queue for a in self.model._model().agents.values())
+        has_unbounded = unbounded_count > 0
+        jackson = False
+        map_network = False
+        parallel = False
+        marked_network = False
+        if unbounded_count > 1 or self.options.method in ('jackson', 'dec.source', 'parallelqbd', 'marked.thinning'):
+            from .lal_jackson import recognize
+            jackson = self.options.method not in ('dec.source', 'parallelqbd', 'marked.thinning') and recognize(self.model._model())[0] is not None
+            if not jackson:
+                from .lal_map_network import recognize as recognize_map
+                from .lal_parallel_qbd import recognize as recognize_parallel
+                parallel = (self.options.method not in ('dec.source', 'marked.thinning') and
+                            self.options.lal_traffic_method in ('auto', 'exact') and
+                            recognize_parallel(self.model._model())[0] is not None)
+                if not parallel:
+                    map_network = self.options.method not in ('parallelqbd', 'marked.thinning') and recognize_map(self.model._model())[0] is not None
+                    marked_network = not map_network
+        capability = {'solver': 'MAM', 'requested_method': self.options.method,
+                'selected_method': ('jackson' if jackson else 'dec.source' if map_network else 'parallelqbd' if parallel else 'marked.thinning' if marked_network else 'infiniteqbd' if has_unbounded else
+                                    ('reachableqbd' if self.options.method == 'reachableqbd' else 'finiteqbd')) if ok else None,
+                'supported': ok, 'reason': reason,
+                'exactness': ('approximate' if map_network or marked_network else 'conditional' if traffic_method in ('exact', 'auto') else 'approximate') if ok else None,
+                'conditions': ['Events change the selected level by at most one.',
+                               'The block system is numerically solvable.'] +
+                              (['Routing is open and every queue is stable.'] if marked_network else
+                               ['Routing is open and every queue is stable.'] if jackson or map_network or parallel else
+                               ['The homogeneous phase process has one closed class and negative drift.'] if has_unbounded else
+                               ['The Cartesian method requires a unique closed class; reachableqbd handles multiple classes.']),
+                'transformations': ((['visit_thinning', 'poisson_feedback_if_needed'] if marked_network else
+                                     ['native_queue_decomposition'] if map_network else []) +
+                                    ([] if traffic_method == 'exact' else [traffic_method])),
+                'limits': {'phases': self.options.lal_max_phases, 'states': self.options.lal_max_states},
+                'measures': ['agent-state probabilities', 'labelled action throughputs',
+                             'structured queue occupancy, utilization and throughput'],
+                'unavailable': (['queue-state distributions', 'convergence certificate'] if map_network or marked_network else
+                                ['joint queue-state distribution'] if parallel else
+                                [] if traffic_method == 'exact' else
+                                ['original source phase probabilities if fitted',
+                                 'original source internal action throughputs if fitted'])}
+        signature = (repr(self.model._model()), bool(getattr(self.model, 'source_truncated', False)), repr(self.options))
+        if ok and self.result is not None and self._lal_signature == signature:
+            capability['selected_method'] = self.result.method
+            capability['exactness'] = 'exact' if self.result.exact else 'approximate'
+            capability['fallback_reason'] = getattr(self.result, 'fallback_reason', None)
+            if self.result.method in ('dec.source', 'marked.thinning'):
+                capability['unavailable'] = ['queue-state distributions', 'convergence certificate']
+                capability['unavailable'].extend(f'{name} phase probabilities' for name in
+                                                 getattr(self.result, 'unavailable_clock_phases', ()))
+                capability['unavailable'].extend(f'{name} busy probability' for name in
+                                                 getattr(self.result, 'unavailable_busy_probabilities', ()))
+            elif self.result.method == 'parallelqbd':
+                capability['unavailable'] = ['joint queue-state distribution']
+            elif getattr(self.result, 'traffic', None) and self.result.traffic.get('exact') is False:
+                capability['unavailable'] = ['original source phase probabilities if fitted',
+                                             'original source internal action throughputs if fitted']
+            else:
+                capability['unavailable'] = []
+            if self.result.method == 'marked.thinning':
+                capability['transformations'] = ['visit_thinning', 'poisson_feedback_if_needed']
+            if getattr(self.result, 'phase_dependent_routing', ()):
+                capability['transformations'].append('mean_service_routing_probabilities')
+            if getattr(self.result, 'correlated_service_reset', ()):
+                capability['transformations'].append('independent_ph_service')
+        return capability
+
+    get_composition_capabilities = getCompositionCapabilities
+
+    def getMAMDiagnostics(self, *, compare_ctmc=False, max_states=1000):
+        """Return LAL MAM diagnostics and optionally compare with finite CTMC."""
+        if not self._lal_composition:
+            raise LineUnsupportedError('MAM composition diagnostics require a LAL composition.',
+                                       error_id='LINE:unsupported:Model')
+        self._ensureAvgResults()
+        result = self.result
+        diagnostics = {'method': result.method, 'exact': result.exact, 'truncated': result.truncated,
+                       'residual': result.residual, 'residual_kind': getattr(result, 'residual_kind', 'stationary_balance'),
+                       'fallback_reason': getattr(result, 'fallback_reason', None),
+                       'traffic': result.traffic, 'approximation': getattr(result, 'approximation', None),
+                       'converged': getattr(result, 'converged', None),
+                       'phase_dependent_routing': getattr(result, 'phase_dependent_routing', ()),
+                       'correlated_service_reset': getattr(result, 'correlated_service_reset', ()),
+                       'unavailable_clock_phases': getattr(result, 'unavailable_clock_phases', ()),
+                       'unavailable_busy_probabilities': getattr(result, 'unavailable_busy_probabilities', ()),
+                       'native_time_scale': getattr(result, 'native_time_scale', None),
+                       'native_time_scales': getattr(result, 'native_time_scales', None),
+                       'poissonised_visit_excess': getattr(result, 'poissonised_visit_excess', {}),
+                       'native_internal_fitting': getattr(result, 'native_internal_fitting', None)}
+        if compare_ctmc:
+            if any(a.unbounded_queue for a in self.model._model().agents.values()):
+                raise LineUnsupportedError('CTMC comparison requires a finite composition.',
+                                           error_id='LINE:unsupported:Model')
+            from ...lal.ctmc import solve_composition
+            reference = solve_composition(self.model, max_states=max_states)
+            states = result.state_table.merge(reference.state_table, on=['Agent', 'State'], suffixes=('_mam', '_ctmc'))
+            actions = result.action_table.merge(reference.action_table, on='Action', suffixes=('_mam', '_ctmc'))
+            states['AbsoluteError'] = (states.Probability_mam - states.Probability_ctmc).abs()
+            actions['AbsoluteError'] = (actions.Throughput_mam - actions.Throughput_ctmc).abs()
+            diagnostics['ctmc_comparison'] = {'states': states, 'actions': actions,
+                                              'max_state_error': float(states.AbsoluteError.max()),
+                                              'max_action_error': float(actions.AbsoluteError.max()),
+                                              'compared_state_rows': int(states.AbsoluteError.notna().sum()),
+                                              'unavailable_state_rows': int(states.AbsoluteError.isna().sum()),
+                                              'compared_action_rows': int(actions.AbsoluteError.notna().sum()),
+                                              'unavailable_action_rows': int(actions.AbsoluteError.isna().sum()),
+                                              'reference_states': len(reference.states)}
+        return diagnostics
+
+    get_mam_diagnostics = getMAMDiagnostics
+
+    def getAvg(self):
+        if self._lal_composition:
+            raise LineUnsupportedError('Use getAvgTable() and getActTable() for LAL composition results.',
+                                       error_id='LINE:unsupported:Metric')
+        return super().getAvg()
+
     def getMAMResult(self):
         """Intermediate quantities of the matrix-analytic analysis of a
         single-queue model, in addition to the mean performance measures
@@ -2086,6 +2806,10 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         carries the orbit-level stationary distribution together with the
         truncation level and its residual.
         """
+        if self._lal_composition:
+            self._ensureAvgResults()
+            return self.result
+        _refuse_place(self.sn, 'getMAMResult')
         from ...api.qsys.retrial import qsys_is_retrial, solver_mam_retrial
         from ...api.qsys.bmapm1 import qsys_bmapm1
         from ...api.sn.network_struct import NodeType
@@ -2177,6 +2901,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
     cdf_resp_t = getCdfRespT
     perct_resp_t = getPerctRespT
     list_valid_methods = listValidMethods
+    list_lal_methods = listLALMethods
     default_options = defaultOptions
 
 

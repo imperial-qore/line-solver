@@ -29,6 +29,7 @@ Representation conventions used throughout this module:
 """
 
 import numpy as np
+from line_solver import _timeutil
 import numpy.matlib as ml
 from dataclasses import replace
 from typing import Any, Dict, List, Optional, Tuple
@@ -1077,6 +1078,8 @@ def solver_mam_basic_mmap_closed(sn: NetworkStruct,
     bisect_tol = max(options.iter_tol, 1e-3)
 
     while np.max(np.abs(QN_chain - QNc)) > bisect_tol and it_out < options.iter_max:
+        if it_out > 0 and _timeutil.exceeded():
+            break  # wall-clock budget: keep the last outer iterate
         it_out += 1
         if it_out > 1:
             bracket_collapsed = True

@@ -1,4 +1,4 @@
-function [QN,UN,RN,TN,CN,XN,InfGen,StateSpace,StateSpaceAggr,EventFiltration,runtime,fname,sncopy,AuxFiltration,StartN,PreemptN] = solver_ctmc_analyzer(sn, options)
+function [QN,UN,RN,TN,CN,XN,InfGen,StateSpace,StateSpaceAggr,EventFiltration,runtime,fname,sncopy,AuxFiltration,StartN,PreemptN] = solver_ctmc_analyzer(sn, options, stationaryFcn)
 % [QN,UN,RN,TN,CN,XN,INFGEN,STATESPACE,STATESPACEAGGR,EVENTFILTRATION,RUNTIME,FNAME,sn,AUXFILTRATION,STARTN,PREEMPTN] = SOLVER_CTMC_ANALYZER(sn, OPTIONS)
 %
 % AUXFILTRATION carries the derived START/PREEMPT filtrations (see
@@ -51,6 +51,15 @@ LineConsole.step(['infinitesimal generator built: %d states, %d transitions, ' .
 % if the initial state does not reflect the final size of the state
 % vectors, attempt to correct it
 for isf=1:sn.nstateful
+    % a station extension of solver_ctmc (sn.ctmcstate: setup/delay-off,
+    % finite retrial attempts, server parallelism) returns its DECLARED row,
+    % whose space carries a trailing block: left-padding it to the space width
+    % would push the declared columns into that block and leave a widened row
+    % on the model, which the next solve would widen again
+    ind_s = sn.statefulToNode(isf);
+    if isfield(sn,'ctmcstate') && numel(sn.ctmcstate) >= ind_s && ~isempty(sn.ctmcstate{ind_s})
+        continue
+    end
     if size(sn.state{isf},2) < size(sn.space{isf},2)
         sn.state{isf} = [zeros(1,size(sn.space{isf},2)-size(sn.state{isf},2)),sn.state{isf}];
     end
@@ -79,7 +88,12 @@ line_debug('State space built: %d states, solving CTMC', length(InfGen));
 % hit/miss rate computation while hiding other immediate transitions.
 %
 % every CTMC solve goes through the block decomposition; the irreducible case is the degenerate one BSCC / no transient states -- see ctmc_stationary
-if issym(InfGen)
+if nargin >= 3 && ~isempty(stationaryFcn)
+    % a caller-supplied stationary solver (SolverMAM 'censor') over the same
+    % chain; the metric extraction below is shared
+    LineConsole.step('solving for the stationary distribution (caller-supplied solver)');
+    probSysState = stationaryFcn(InfGen, StateSpace, StateSpaceAggr, sn);
+elseif issym(InfGen)
     % symbolic generators have no numeric SCC decomposition; ctmc_solve carries its own symbolic branch
     LineConsole.step('solving the symbolic generator');
     probSysState = ctmc_solve(InfGen, options);
@@ -262,6 +276,12 @@ for ist=1:M
                 UN(ist,1:K) = UN(ist,1:K) + probSysState(st)*sir(1:K)/sn.nservers(ist);
             end
         end
+        % server parallelism (solver_ctmc_parallelism): a class-k job holds
+        % n_k servers, so it keeps n_k of them busy
+        if isfield(sn,'ctmcstate') && numel(sn.ctmcstate) >= ind && isstruct(sn.ctmcstate{ind}) ...
+                && isfield(sn.ctmcstate{ind},'parallel')
+            UN(ist,1:K) = UN(ist,1:K) .* sn.ctmcstate{ind}.parallel.par(1:K);
+        end
         % see _kb/06-solver-catalog.md (G-network signals) for rationale
         if any(signalLoss) && sched(ist) ~= SchedStrategy.INF && ...
                 isempty(sn.lldscaling) && isempty(sn.cdscaling) && isempty(sn.jdscaling)
@@ -283,11 +303,18 @@ if isfield(sn,'replyblock') && ~isempty(sn.replyblock)
         cols = (istSpaceShift(ist)+1):(istSpaceShift(ist)+istSpaceWidth(ist));
         bcols = cols(end-rinfoU.width+1:end);
         bmean = probSysState * StateSpace(wset, bcols); % 1 x width
+        % under server parallelism a pending call holds the n_r servers its
+        % job seized (State.ctmcHeldServers), not one
+        parU = ones(1,K);
+        if isfield(sn,'ctmcstate') && numel(sn.ctmcstate) >= ind && isstruct(sn.ctmcstate{ind}) ...
+                && isfield(sn.ctmcstate{ind},'parallel') && ~isempty(sn.ctmcstate{ind}.parallel)
+            parU(1:numel(sn.ctmcstate{ind}.parallel.par)) = sn.ctmcstate{ind}.parallel.par;
+        end
         pos = 0;
         for r = rinfoU.classes
             pos = pos + 1;
             QN(ist,r) = QN(ist,r) + bmean(pos);
-            UN(ist,r) = UN(ist,r) + bmean(pos)/S(ist);
+            UN(ist,r) = UN(ist,r) + bmean(pos)*parU(r)/S(ist);
             QNblocked(ist,r) = bmean(pos);
         end
     end
@@ -334,26 +361,25 @@ if ~isempty(sn.isbasblocking)
         if numel(sn.isbasblocking) < ind || sn.isbasblocking(ind) ~= 1
             continue % no blocked marker at this station
         end
-        % sn.isstation spans nnodes physical nodes plus one virtual entry per
-        % finite capacity region; restrict to physical nodes to conform to connmatrix
-        isstationNode = sn.isstation(1:sn.nnodes);
-        dests = find(sn.connmatrix(ind,:) == 1 & isstationNode(:)' == 1);
-        if numel(dests) ~= 1
-            continue % ambiguous destination: leave the job where it sits
-        end
-        jst = sn.nodeToStation(dests(1));
-        if isnan(jst) || jst < 1
+        % BUG-110: one held-job counter per target code (State.basCodes). A
+        % held class-r job waiting for class s at station jst is attributed to
+        % jst as class s, so its mean count moves from (ist,r) to (jst,s); at
+        % an INF station the held job also stops counting as busy.
+        codes = State.basCodes(sn, ind);
+        if isempty(codes)
             continue
         end
         cols = (istSpaceShift(ist)+1):(istSpaceShift(ist)+istSpaceWidth(ist));
-        blocked = StateSpace(wset, cols(end)) == 1; % marker is the trailing column
-        for k=1:K
-            % Only the held job itself moves, not the whole queue at ist: a blocked
-            % state holds exactly one completed job, so cap the per-state count at 1.
-            shift = probSysState(blocked) * min(StateSpaceAggr(wset(blocked),(ist-1)*K+k), 1);
+        bcols = cols(State.basBlockCols(sn, ind, istSpaceWidth(ist)));
+        for kk = 1:numel(codes)
+            [rHeld, jst, sDest] = State.basDecode(sn, codes(kk));
+            shift = probSysState * StateSpace(wset, bcols(kk));
             if shift > 0
-                QN(ist,k) = QN(ist,k) - shift;
-                QN(jst,k) = QN(jst,k) + shift;
+                QN(ist,rHeld) = QN(ist,rHeld) - shift;
+                QN(jst,sDest) = QN(jst,sDest) + shift;
+                if sched(ist) == SchedStrategy.INF
+                    UN(ist,rHeld) = UN(ist,rHeld) - shift;
+                end
             end
         end
     end
@@ -384,6 +410,18 @@ TN(isnan(TN))=0;
 % the metrics above use. They read the aux filtrations only, so no rate,
 % probability or state above depends on them.
 [StartN, PreemptN] = solver_ctmc_auxrates(AuxFiltration, probSysState, wset, M, K);
+% TRIGGER signals: (station x class) rate of moved jobs joining each station.
+% The reported arrival rates come from throughputs and routing, which do not
+% carry this flow, so runAnalyzer adds it back.
+if isfield(AuxFiltration, 'trigArv')
+    AuxFiltration.trigArvN = zeros(M,K);
+    for ist = 1:M
+        isf = sn.nodeToStateful(sn.stationToNode(ist));
+        for k = 1:K
+            AuxFiltration.trigArvN(ist,k) = probSysState * AuxFiltration.trigArv(wset,isf,k);
+        end
+    end
+end
 
 runtime = toc(Tstart);
 

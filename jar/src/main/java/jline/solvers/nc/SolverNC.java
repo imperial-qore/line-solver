@@ -706,6 +706,15 @@ public class SolverNC extends NetworkSolver {
 
     @Override
     public void runAnalyzer() throws IllegalAccessException {
+        // One frame on the per-thread deadline stack for the whole solve:
+        // nested solves draw on it, and the result flag comes from its latch.
+        try (jline.util.LineTimeout.Scope tmo = armTimeout()) {
+            runAnalyzerUnderBudget();
+            flagTimeout(tmo);
+        }
+    }
+
+    private void runAnalyzerUnderBudget() throws IllegalAccessException {
         if (this.model == null)
             throw new RuntimeException("Model is not provided");
         if (this.sn == null)
@@ -721,6 +730,13 @@ public class SolverNC extends NetworkSolver {
         if (jline.solvers.tr.TransformSolve.isRequested(options)) {
             runTransformAnalyzer();
             return;
+        }
+
+        // a closed chain whose (station,class) routing has several closed sets would
+        // be normalized over all of them at once; see SnReducibleChain
+        String redWhy = jline.api.sn.SnReducibleChain.refusal(this.sn);
+        if (!redWhy.isEmpty()) {
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), redWhy);
         }
 
         // Finite station/class capacity: a product-form method has no
@@ -740,7 +756,8 @@ public class SolverNC extends NetworkSolver {
         // by ncMethodRefusal instead, so nothing reaches the recursion.
         if (!memFiniteBufferPath(this.sn, this.options)
                 && !Solver_nc_dt_analyzer.isSlotted(this.options)
-                && !jline.api.sn.SnIsMm1kLoss.snIsMm1kLoss(this.sn)) {
+                && !jline.api.sn.SnIsMm1kLoss.snIsMm1kLoss(this.sn)
+                && !jline.api.sn.SnIsOiLoss.snIsOiLoss(this.sn)) {
             String capacityReason = NetworkSolver.bindingCapacityReason(this.model, this.sn, "SolverNC");
             if (capacityReason != null) {
                 throw new RuntimeException(capacityReason);
@@ -864,6 +881,39 @@ public class SolverNC extends NetworkSolver {
         String ncRefusal = ncMethodRefusal(this.sn, options.method, this.options, false);
         if (!ncRefusal.isEmpty()) {
             throw new LineUnsupportedException(ErrorId.unsupported("Structure"), ncRefusal);
+        }
+
+        // ORDER-INDEPENDENT network -> Solver_nc_oi (closed: Pfqn_ncoi; open:
+        // Solver_oi_open_analyzer; mixed: Solver_nc_oi_mixed), intercepted ahead
+        // of every preprocessing step and dispatch below, as MATLAB runAnalyzer
+        // does: the multiserver-to-lldscaling conversion of 'default'/'exact'
+        // would otherwise reach the OI refusal as a declared load dependence,
+        // and the M/M/1/K and loss-network branches would claim an OI station
+        // by its shape while reading only the single-job rate mu([r]).
+        if (jline.solvers.nc.handlers.Solver_nc_oi.nc_is_oi_model(this.sn)
+                && ("default".equalsIgnoreCase(options.method) || "exact".equalsIgnoreCase(options.method))) {
+            line_debug(options.verbose, "NC: order-independent network, routing to Solver_nc_oi");
+            SolverNCReturn oiRet = jline.solvers.nc.handlers.Solver_nc_oi.solver_nc_oi(this.sn, this.options);
+            Matrix oiCN = oiRet.STeff;
+            if (!this.sn.njobs.hasInfinite()) {
+                // closed: the system response time N/X of solver_nc_analyzer
+                oiCN = new Matrix(1, sn.nclasses);
+                for (int k = 0; k < sn.nclasses; k++) {
+                    oiCN.set(0, k, sn.njobs.get(0, k) / oiRet.X.get(0, k));
+                }
+            }
+            Matrix rtSaved = sn.rt;
+            if (rtOrig != null) {
+                sn.rt = rtOrig;
+            }
+            Matrix ANoi = snGetArvRFromTput(this.sn, oiRet.T, getAvgTputHandles());
+            sn.rt = rtSaved;
+            double oiRuntime = (System.nanoTime() - start) / 1000000000.0;
+            String oiMethod = "default".equals(origMethod) ? "default/" + oiRet.method : oiRet.method;
+            this.setAvgResults(oiRet.Q, oiRet.U, oiRet.R, oiRet.T, ANoi, new Matrix(0, 0),
+                    oiCN, oiRet.X, oiRuntime, oiMethod, oiRet.it);
+            ((NCResult) this.result).prob.logNormConstAggr = oiRet.lG;
+            return;
         }
 
         // Closed think+DPS network -> Solver_nc_dps_analyzer (Morrison's heavy-usage
@@ -1128,7 +1178,10 @@ public class SolverNC extends NetworkSolver {
                 // 'panald' is a load-dependent normalizing-constant expansion
                 // and needs the same multiserver conversion as "exact"
             case "exact":
-                if (!this.model.hasProductFormSolution()) {
+                // A loss network is product form (truncated Poisson) though the struct
+                // reads its region as blocking; MATLAB runAnalyzer makes the same
+                // exemption, and the loss-network arm below serves 'exact'.
+                if (!this.model.hasProductFormSolution() && ncLossnKind(sn) != 2) {
                     line_error(mfilename(new Object(){}), "The " + options.method + " method requires the model to have a product-form solution. This model does not have one. You can use Network.hasProductFormSolution() to check before running the solver.");
                 } else if (ncMultiserverPolicy.equals("seidmann") && ncHasFiniteMultiserver(sn)) {
                     // config.multiserver="seidmann" asks for Seidmann's approximation
@@ -1155,6 +1208,18 @@ public class SolverNC extends NetworkSolver {
                                     sn.lldscaling.set(i, j, FastMath.min(j + 1, sn.nservers.get(i)));
                                 }
                             }
+                        }
+                    } else {
+                        // An open or mixed model: the unbudgeted conversion gives each
+                        // c-server station mu(n)=min(n,c) on a row reaching the largest
+                        // finite c and the closed population, and Solver_ncld's mixed
+                        // route solves it exactly (MATLAB runAnalyzer 'exact' arm,
+                        // nc_lld_from_nservers(sn) with no budget). No enumeration
+                        // budget here: 'exact' is an explicit request for the exact answer
+                        Matrix lldOpen = ncLldFromNservers(sn, null);
+                        if (lldOpen != null) {
+                            sn.lldscaling = lldOpen;
+                            line_debug(options.verbose, "NC: exact method, open or mixed model, converted multiserver stations to load-dependent");
                         }
                     }
                 }
@@ -1383,7 +1448,7 @@ public class SolverNC extends NetworkSolver {
                         }
                     }
                 }
-                // The method gates ("ms"/"erlangfp" and "rec" off a loss network,
+                // The method gates ("ms"/"erlangfp"/"asy" and "rec" off a loss network,
                 // "rayint"/"spm" with no Cache node, the residual Finite Capacity
                 // Region on queueing stations) live in ncMethodRefusal, which decides
                 // them from the same struct before the dispatch begins and which the
@@ -1495,6 +1560,66 @@ public class SolverNC extends NetworkSolver {
         // Store probability results
         NCResult ncResult = (NCResult) this.result;
         ncResult.prob.logNormConstAggr = ret.lG;
+        ncResult.lossn = ret.lossn;   // read by getAvgLinkTable; null off a loss network
+    }
+
+    /**
+     * Per-link measures of a loss network solved by SolverNC: an open model whose
+     * single Delay sits in one DROP finite capacity region. Each constraint row of
+     * the region admission rule A n &lt;= C is a link:
+     * <ul>
+     * <li>GlobalMaxJobs: the region's global job cap,</li>
+     * <li>GlobalMaxMemory: its memory budget weighted by the class sizes,</li>
+     * <li>ClassMaxJobs:&lt;class&gt;: a per-class job cap,</li>
+     * <li>Constraint&lt;k&gt;: the k-th linear constraint of setConstraint.</li>
+     * </ul>
+     * One row per link and job class that uses it, with columns Capacity (C_j),
+     * Demand (A(j,r), the units a class-r job takes on link j), Occupancy (mean
+     * number of busy units of link j, all classes), LinkBlocking (probability that
+     * link j alone lacks room for a class-r job, 1 - G(C - A(j,r) e_j)/G(C) under
+     * the exact methods) and RouteLoss (probability that a class-r job is dropped
+     * by the region). The measures come from Lossn_links with the method of the
+     * last run ('exact', 'rec', 'erlangfp', 'asy' or 'mci'). Empty for any other
+     * model. Port of MATLAB getAvgLinkTable.m.
+     *
+     * @return the link table
+     */
+    public jline.solvers.NetworkAvgLinkTable getAvgLinkTable() {
+        if (!this.hasResults()) {
+            this.getAvg();
+        }
+        List<String> link = new ArrayList<String>();
+        List<String> jobClass = new ArrayList<String>();
+        List<Double> capacity = new ArrayList<Double>();
+        List<Double> demand = new ArrayList<Double>();
+        List<Double> occupancy = new ArrayList<Double>();
+        List<Double> linkBlocking = new ArrayList<Double>();
+        List<Double> routeLoss = new ArrayList<Double>();
+        if (this.result instanceof NCResult && ((NCResult) this.result).lossn != null) {
+            jline.solvers.nc.analyzers.Solver_nc_lossn_analyzer.LossnInfo info = ((NCResult) this.result).lossn;
+            jline.api.lossn.Lossn_links.LossnLinksResult lk = jline.api.lossn.Lossn_links.lossn_links(
+                    info.nu, info.A, info.C, info.method, info.options);
+            NetworkStruct snl = this.model.getStruct(false);
+            for (int j = 0; j < info.A.getNumRows(); j++) {
+                for (int r = 0; r < info.A.getNumCols(); r++) {
+                    if (info.A.get(j, r) > 0) {
+                        link.add(info.links.get(j));
+                        jobClass.add(snl.classnames.get(r));
+                        capacity.add(info.C.get(j));
+                        demand.add(info.A.get(j, r));
+                        occupancy.add(lk.Occ.get(j));
+                        linkBlocking.add(lk.E.get(j, r));
+                        routeLoss.add(lk.Loss.get(r));
+                    }
+                }
+            }
+        }
+        jline.solvers.NetworkAvgLinkTable table = new jline.solvers.NetworkAvgLinkTable(
+                capacity, demand, occupancy, linkBlocking, routeLoss);
+        table.setLinkNames(link);
+        table.setClassNames(jobClass);
+        table.setOptions(this.options);
+        return table;
     }
 
     /**
@@ -1588,9 +1713,13 @@ public class SolverNC extends NetworkSolver {
     /**
      * Exact mu(n)=min(n,c) lattice for a closed model's multiserver stations, the
      * form Solver_ncld consumes. Returns null when the conversion does not apply --
-     * no finite multiserver station, an open or mixed model, an lldscaling already
-     * installed, or a per-chain population lattice above latticeMax -- in which
-     * case the caller keeps Seidmann's approximation.
+     * no finite multiserver station, an open or mixed model with a latticeMax given,
+     * an lldscaling already installed, or a per-chain population lattice above
+     * latticeMax -- in which case the caller keeps Seidmann's approximation.
+     * Without a latticeMax (the 'exact' arm) an open or mixed model gets a row of
+     * width max(1, closed population, largest finite c), as in MATLAB
+     * nc_lld_from_nservers.m: min(n,c) is constant beyond c and Solver_ncld holds
+     * the last column, so its mixed route (Pfqn_ncldmx) is then exact.
      */
     private static Matrix ncLldFromNservers(NetworkStruct sn, Double latticeMax) {
         if (sn.lldscaling != null && !sn.lldscaling.isEmpty()) {
@@ -1599,9 +1728,44 @@ public class SolverNC extends NetworkSolver {
         if (!ncHasFiniteMultiserver(sn)) {
             return null;
         }
+        boolean hasOpen = false;
+        double closedPop = 0;
         for (int r = 0; r < sn.nclasses; r++) {
             double v = sn.njobs.get(r);
-            if (Utils.isInf(v) || Double.isNaN(v)) {
+            if (Utils.isInf(v)) {
+                hasOpen = true;
+            } else if (!Double.isNaN(v)) {
+                closedPop += v;
+            }
+        }
+        if (hasOpen) {
+            // An open or mixed model has no finite lattice to price, so a BUDGETED
+            // caller (the 'default' policy arm) keeps Seidmann's approximation.
+            if (latticeMax != null) {
+                return null;
+            }
+            double width = FastMath.max(1.0, closedPop);
+            for (int i = 0; i < sn.nstations; i++) {
+                double c = sn.nservers.get(i);
+                if (!Utils.isInf(c) && !Double.isNaN(c)) {
+                    width = FastMath.max(width, c);
+                }
+            }
+            int w = (int) width;
+            Matrix lldOpen = Matrix.ones(sn.nstations, w);
+            for (int i = 0; i < sn.nstations; i++) {
+                double c = sn.nservers.get(i);
+                if (c > 1 && !Utils.isInf(c)) {
+                    for (int j = 0; j < w; j++) {
+                        lldOpen.set(i, j, FastMath.min(j + 1, c));
+                    }
+                }
+            }
+            return lldOpen;
+        }
+        for (int r = 0; r < sn.nclasses; r++) {
+            double v = sn.njobs.get(r);
+            if (Double.isNaN(v)) {
                 return null;
             }
         }
@@ -2514,7 +2678,8 @@ public class SolverNC extends NetworkSolver {
         NetworkStruct s = model.getStruct(false);
         if (!memFiniteBufferPath(s, this.options)
                 && !Solver_nc_dt_analyzer.isSlotted(this.options)
-                && !jline.api.sn.SnIsMm1kLoss.snIsMm1kLoss(s)) {
+                && !jline.api.sn.SnIsMm1kLoss.snIsMm1kLoss(s)
+                && !jline.api.sn.SnIsOiLoss.snIsOiLoss(s)) {
             String reason = NetworkSolver.bindingCapacityReason(model, s, "SolverNC");
             if (reason != null) {
                 line_warning(mfilename(new Object() {}), reason);
@@ -2729,6 +2894,83 @@ public class SolverNC extends NetworkSolver {
     }
 
     /**
+     * May the paired LCFS / LCFS-PR route of Solver_nc run on this model? ""
+     * when it may (or when the model has no LCFS station), otherwise the reason.
+     * A non-preemptive LCFS station is served by Solver_nc_lcfsqn alone, the
+     * convolution for the closed two-station network of one LCFS and one LCFS-PR
+     * station: it reads the two stations' per-class rates and the per-class
+     * populations and nothing else, so a third station, a self-loop, a server
+     * count above one, a rate lattice, a switching class or an open chain has no
+     * term in the product form. Mirrors MATLAB nc_lcfs_refusal.m, rule for rule
+     * and in its order.
+     *
+     * @param sn the network struct
+     * @return empty string if the route may run, else the refusal reason
+     */
+    public static String ncLcfsRefusal(NetworkStruct sn) {
+        if (sn == null || sn.sched == null) {
+            return "";
+        }
+        int lcfs = -1, lcfspr = -1, nlcfs = 0, nlcfspr = 0;
+        for (int i = 0; i < sn.nstations; i++) {
+            SchedStrategy ss = sn.sched.get(sn.stations.get(i));
+            if (ss == SchedStrategy.LCFS) {
+                lcfs = i;
+                nlcfs++;
+            } else if (ss == SchedStrategy.LCFSPR) {
+                lcfspr = i;
+                nlcfspr++;
+            }
+        }
+        if (nlcfs == 0) {
+            return "";
+        }
+        if (nlcfspr == 0) {
+            return "LCFS scheduling requires a paired LCFS-PR station.";
+        }
+        if (nlcfs != 1 || nlcfspr != 1) {
+            return "LCFS NC requires exactly one LCFS and one LCFS-PR station.";
+        }
+        if (sn.nstations != 2) {
+            return "LCFS NC requires a two-station network: Pfqn_lcfsqn_ca convolves the LCFS and "
+                    + "LCFS-PR stations only, so any other station would be dropped from the answer.";
+        }
+        boolean open = sn.nodetype != null && sn.nodetype.contains(NodeType.Fork);
+        for (int r = 0; r < sn.njobs.length(); r++) {
+            open |= Double.isInfinite(sn.njobs.get(r));
+        }
+        if (open) {
+            return "LCFS NC requires a closed queueing network.";
+        }
+        int K = sn.nclasses;
+        if (sn.nchains != K) {
+            return "LCFS NC requires one class per chain: the convolution is over per-class "
+                    + "populations with one rate per class at each station, which a switching chain has not.";
+        }
+        int[] pair = new int[]{lcfs, lcfspr};
+        for (int ist : pair) {
+            int isf = (int) sn.stationToStateful.get(ist);
+            for (int r = 0; r < K; r++) {
+                if (sn.rt.get(isf * K + r, isf * K + r) > 0) {
+                    return "LCFS NC does not support self-loops at stations.";
+                }
+            }
+        }
+        if (sn.nservers.get(lcfs) != 1 || sn.nservers.get(lcfspr) != 1) {
+            return "LCFS NC requires single-server LCFS and LCFS-PR stations: the order-dependent "
+                    + "product form is stated for one server at each, and the convolution reads no server count.";
+        }
+        if ((sn.lldscaling != null && !sn.lldscaling.isEmpty())
+                || (sn.cdscaling != null && !sn.cdscaling.isEmpty())
+                || (sn.jdscaling != null && !sn.jdscaling.isEmpty())) {
+            return "LCFS NC does not support load-, class- or joint-dependent rates: those routes "
+                    + "(Solver_ncld, Solver_nc_conv) never reach the LCFS arm and would serve the station as "
+                    + "an ordinary product-form queue.";
+        }
+        return "";
+    }
+
+    /**
      * The same predicate, told WHICH QUESTION IS BEING ASKED. For two method names
      * the two questions have different answers:
      *
@@ -2841,6 +3083,31 @@ public class SolverNC extends NetworkSolver {
                         + "order-independent station; use method 'default' or 'exact' (Pfqn_ncoi), "
                         + "'is', SolverMVA, or SolverCTMC.", method);
             }
+            if ("is".equals(m) || "sampling".equals(m)) {
+                // the importance sampler places a fixed population: the open and
+                // mixed OI routes are exact convolutions, not samplers
+                if (sn.njobs != null && sn.njobs.hasInfinite()) {
+                    return "solver_nc_pas_is requires a closed queueing network.";
+                }
+                return "";
+            }
+            return jline.solvers.nc.handlers.Solver_nc_oi.nc_oi_refusal(sn);
+        }
+
+        // -- the paired LCFS network -------------------------------------------
+        // A non-preemptive LCFS station is served by Solver_nc_lcfsqn alone, on
+        // the closed two-station LCFS + LCFS-PR shape of ncLcfsRefusal, and that
+        // convolution reads no method name.
+        String lcfsReason = ncLcfsRefusal(sn);
+        if (!lcfsReason.isEmpty()) {
+            return lcfsReason;
+        }
+        if (sn.sched != null && sn.sched.containsValue(SchedStrategy.LCFS)) {
+            if (!"default".equals(m) && !"exact".equals(m)) {
+                return String.format("Method '%s' has no route on the paired LCFS / LCFS-PR network, "
+                        + "which Solver_nc_lcfsqn answers by its own convolution (Pfqn_lcfsqn_ca) "
+                        + "whatever the method says. Use 'default' or 'exact'.", method);
+            }
             return "";
         }
 
@@ -2933,13 +3200,21 @@ public class SolverNC extends NetworkSolver {
         // -- loss networks and finite capacity regions -------------------------
         int lossn = ncLossnKind(sn);
         if (lossn == 2) {
-            return "";  // "ms", "erlangfp", "rec" and "default" all have a route here
+            // Solver_nc_lossn_analyzer switches on its seven method names and would answer
+            // any other name with the residue transform ("exact") under that name.
+            if (!("default".equals(m) || "exact".equals(m) || "ms".equals(m) || "erlangfp".equals(m)
+                    || "asy".equals(m) || "rec".equals(m) || "mci".equals(m))) {
+                return "Method '" + method + "' has no route on a loss network, which "
+                        + "solver_nc_lossn_analyzer would answer with the residue transform under "
+                        + "that name. Use 'default', 'exact' (or 'ms'), 'rec', 'erlangfp', 'asy' or 'mci'.";
+            }
+            return "";
         }
         if (lossn == 1) {
             return "SolverNC does not support finite capacity regions with WAITQ (blocking) "
                     + "policy. Use DROP policy instead.";
         }
-        if ("ms".equals(m) || "erlangfp".equals(m)) {
+        if ("ms".equals(m) || "erlangfp".equals(m) || "asy".equals(m)) {
             return "Method " + method + " is admissible only on a loss network (open model, one "
                     + "DROP region holding a single Delay).";
         }
@@ -3017,7 +3292,8 @@ public class SolverNC extends NetworkSolver {
             boolean reachesLdKernel = "panald".equals(m)
                     || (sn.lldscaling != null && !sn.lldscaling.isEmpty());
             if (!divertedToConv && reachesLdKernel && !ncIsNormalUsage(sn)) {
-                String why = "The model is not in normal usage, so the 'panald' asymptotic "
+                String why = "The model is not in normal usage, or the retained terms of the "
+                        + "'panald' asymptotic series do not decrease at this population, so the "
                         + "expansion does not apply. Use 'exact', 'clw' or an approximate "
                         + "load-dependent method instead.";
                 if ("pana".equals(m)) {
@@ -3034,6 +3310,23 @@ public class SolverNC extends NetworkSolver {
                 return "The model is not in normal usage, so the 'pana' asymptotic expansion "
                         + "does not apply (pfqn_panacea returns NaN and the analyzer an empty "
                         + "table). Use 'exact', 'clw' or 'default' instead.";
+            }
+        }
+
+        // -- Birman-Kogan load concealment ---------------------------------------
+        // Pfqn_bklc solves each chain as a single-chain network on the RESIDUAL
+        // capacity 1 - (sum of the other chains' utilizations) of every station. A
+        // closed chain whose whole demand sits at ONE queueing station with no
+        // think demand (a SelfLoopingClass, or a chain routed only there) keeps
+        // that station busy all the time, so its single-chain MVA takes X = A/L and
+        // the residual left to every other chain sharing the station is zero. Those
+        // chains then collapse to X ~ FineTol and R ~ 1e7 (R = 6.7e7 against an
+        // exact 2.0 on a repairman model with a two-job SelfLoopingClass at its
+        // queue): a structural limit of the approximation, refused on both paths.
+        if ("lc".equals(m) || "lc.ue".equals(m)) {
+            String why = ncLcRefusal(sn, m);
+            if (!why.isEmpty()) {
+                return why;
             }
         }
 
@@ -3079,9 +3372,16 @@ public class SolverNC extends NetworkSolver {
         if ("exact".equals(m)) {
             boolean multiserver = ncHasFiniteMultiserver(sn);
             boolean hasOpen = snHasOpenClasses(sn);
-            if (multiserver && hasOpen) {
+            // An open or mixed multiserver model IS served exactly: the 'exact' arm of
+            // runAnalyzer represents each c-server station as mu(n)=min(n,c)
+            // (ncLldFromNservers) and Solver_ncld's mixed route solves it. Only
+            // config.multiserver='seidmann' keeps the surrogate on this arm, and the
+            // surrogate is not exact (MATLAB nc_method_refusal.m).
+            if (multiserver && hasOpen && options != null
+                    && "seidmann".equals(ncMultiserverPolicy(options))) {
                 return "NC solver cannot provide exact solutions for open or mixed queueing "
-                        + "networks. Remove the 'exact' option.";
+                        + "networks under config.multiserver='seidmann'. Remove the 'exact' option "
+                        + "or the config.multiserver setting.";
             }
             // The fork-join fixed point hands ncDispatch the MMT image, whose parallelism rides
             // on OPEN auxiliary classes, so the inner model is mixed (nc_method_refusal.m:462).
@@ -3262,6 +3562,63 @@ public class SolverNC extends NetworkSolver {
      * @param sn the network struct
      * @return true when the expansion applies
      */
+    /**
+     * Why "lc"/"lc.ue" (Birman-Kogan load concealment) cannot run on this model,
+     * or the empty string. Refused when a populated closed chain with no think
+     * demand has its whole demand at one queueing station that another populated
+     * chain also visits: that station is always busy and the concealment's
+     * residual capacity for the other chains is zero. Mirrors the MATLAB
+     * nc_method_refusal block.
+     */
+    public static String ncLcRefusal(NetworkStruct sn, String method) {
+        Ret.snGetDemands dem = snGetDemandsChain(sn);
+        Matrix Lchain = dem.Dchain;
+        Matrix Nchain = dem.Nchain;
+        if (Lchain == null || Nchain == null) {
+            return "";
+        }
+        int C = Nchain.getNumElements();
+        int M = sn.nstations;
+        boolean[] popd = new boolean[C];
+        double[] Lz = new double[C];
+        for (int c = 0; c < C; c++) {
+            double v = Nchain.get(c);
+            popd[c] = !Utils.isInf(v) && !Double.isNaN(v) && v > 0;
+            for (int i = 0; i < M; i++) {
+                if (Utils.isInf(sn.nservers.get(i))) {
+                    Lz[c] += Lchain.get(i, c);
+                }
+            }
+        }
+        for (int c = 0; c < C; c++) {
+            if (!popd[c] || Lz[c] > 0) {
+                continue;
+            }
+            int at = -1;
+            int count = 0;
+            for (int i = 0; i < M; i++) {
+                if (!Utils.isInf(sn.nservers.get(i)) && Lchain.get(i, c) > 0) {
+                    at = i;
+                    count++;
+                }
+            }
+            if (count != 1) {
+                continue;
+            }
+            for (int s = 0; s < C; s++) {
+                if (s != c && popd[s] && Lchain.get(at, s) > 0) {
+                    return "Method '" + method + "' (Birman-Kogan load concealment) does not "
+                            + "apply: a closed chain with no think time is confined to a single "
+                            + "queueing station shared with other chains, so that station is "
+                            + "always busy and the residual capacity the concealment hands the "
+                            + "other chains is zero. Use 'exact', 'default' or another approximate "
+                            + "method instead.";
+                }
+            }
+        }
+        return "";
+    }
+
     public static boolean ncIsNormalUsage(NetworkStruct sn) {
         return ncIsNormalUsage(sn, false);
     }
@@ -3365,6 +3722,56 @@ public class SolverNC extends NetworkSolver {
         }
         // Every centre cleared the test; a model with no queueing centre at all
         // reaches here too, and there the delay-only constant is exact.
+        if (seidmann) {
+            return true;
+        }
+        // Normal usage is necessary, not sufficient: Pfqn_panaceald also returns
+        // NaN when the retained terms of its asymptotic series do not decrease,
+        // which happens at small populations close to saturation. The run
+        // evaluates the constant at N and at every N-e_r, so the report asks the
+        // kernel itself at those populations.
+        int Mq = 0;
+        for (int i = 0; i < M; i++) {
+            if (!Utils.isInf(sn.nservers.get(i))) {
+                Mq++;
+            }
+        }
+        if (Mq == 0) {
+            return true;
+        }
+        Matrix LqM = new Matrix(Mq, C);
+        Matrix muqM = new Matrix(Mq, Nt);
+        int iq = 0;
+        for (int i = 0; i < M; i++) {
+            if (Utils.isInf(sn.nservers.get(i))) {
+                continue;
+            }
+            for (int c = 0; c < C; c++) {
+                LqM.set(iq, c, Lq[i][c]);
+            }
+            for (int n = 0; n < Nt; n++) {
+                muqM.set(iq, n, mu[i][n]);
+            }
+            iq++;
+        }
+        Matrix ZtotM = new Matrix(1, C);
+        Matrix NM = new Matrix(1, C);
+        for (int c = 0; c < C; c++) {
+            ZtotM.set(0, c, Ztot[c]);
+            NM.set(0, c, Nchain.get(c));
+        }
+        if (Double.isNaN(jline.api.pfqn.ld.Pfqn_panaceald.pfqn_panaceald(LqM, NM, ZtotM, muqM).lG)) {
+            return false;
+        }
+        for (int c = 0; c < C; c++) {
+            if (Nchain.get(c) > 0) {
+                Matrix Nr = NM.copy();
+                Nr.set(0, c, Nr.get(0, c) - 1);
+                if (Double.isNaN(jline.api.pfqn.ld.Pfqn_panaceald.pfqn_panaceald(LqM, Nr, ZtotM, muqM).lG)) {
+                    return false;
+                }
+            }
+        }
         return true;
     }
 
@@ -3416,11 +3823,11 @@ public class SolverNC extends NetworkSolver {
         // reports a precise reason.
         if (Solver_nc_dt_analyzer.isSlotted(this.options)) {
             NetworkStruct sdt = this.sn != null ? this.sn : this.model.getStruct(false);
-            Solver_nc_dt_analyzer.DtModel dt = Solver_nc_dt_analyzer.ncIsDtModel(sdt);
+            Solver_nc_dt_analyzer.DtModel dt = Solver_nc_dt_analyzer.ncIsDtModel(sdt, this.options);
             if (!"none".equals(dt.kind)) {
                 return "";
             }
-            return "options.config.slotted is set but " + dt.reason;
+            return "a discrete time scale is requested but " + dt.reason;
         }
         if ("mem".equals(method)) {
             NetworkStruct s = this.sn != null ? this.sn : this.model.getStruct(false);
@@ -3458,7 +3865,8 @@ public class SolverNC extends NetworkSolver {
         NetworkStruct scap0 = this.sn != null ? this.sn : ((Network) this.model).getStruct(false);
         if (!memFiniteBufferPath(scap0, this.options)
                 && !Solver_nc_dt_analyzer.isSlotted(this.options)
-                && !jline.api.sn.SnIsMm1kLoss.snIsMm1kLoss(scap0)) {
+                && !jline.api.sn.SnIsMm1kLoss.snIsMm1kLoss(scap0)
+                && !jline.api.sn.SnIsOiLoss.snIsOiLoss(scap0)) {
             NetworkStruct scap = this.sn != null ? this.sn : ((Network) this.model).getStruct(false);
             String capReason = NetworkSolver.bindingCapacityReason((Network) this.model, scap,
                                                                    "SolverNC");
@@ -3511,6 +3919,15 @@ public class SolverNC extends NetworkSolver {
         if ("is".equalsIgnoreCase(method)
                 && (Solver_nc_pas_is.nc_is_pas_model(model.getStruct(false))
                     || jline.solvers.nc.handlers.Solver_nc_oi.nc_is_oi_model(model.getStruct(false)))) {
+            return "";
+        }
+        // An OI station carries a rank rate mu(n) of the whole occupancy vector,
+        // so hasProductFormSolution reads false (always for an open or mixed
+        // model), but runAnalyzerBody routes such a model to Solver_nc_oi, which
+        // is EXACT (Pfqn_ncoi, Pfqn_oi_open, Pfqn_oi_mixed). Same exemption as
+        // MATLAB SolverNC.supportsModelMethod.
+        if ("exact".equalsIgnoreCase(method)
+                && jline.solvers.nc.handlers.Solver_nc_oi.nc_is_oi_model(model.getStruct(false))) {
             return "";
         }
         return "method '" + method + "' requires a product-form solution; use "
@@ -3601,7 +4018,54 @@ public class SolverNC extends NetworkSolver {
 
         long startTimeMillis = System.nanoTime();
         NetworkStruct sn = getStruct();
-        
+
+        // Order-independent models take their own route: an open OI network has
+        // exact per-visit laws (Solver_oi_open_cdfrespt, Gardner-Righter for
+        // nested collaborative pools); a closed or mixed one has no known
+        // response-time law, and the FCFS tagged-job passage below would
+        // silently treat its OI stations as something they are not. Thrown
+        // outside the try below so the LINE:unsupported:* id reaches the caller.
+        if (jline.solvers.nc.handlers.Solver_nc_oi.nc_is_oi_model(sn)) {
+            for (int r = 0; r < sn.njobs.getNumElements(); r++) {
+                if (!Double.isInfinite(sn.njobs.get(r))) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("Analysis"),
+                            "getCdfRespT has no exact law for a closed or mixed network with order-independent "
+                                    + "stations; use SolverCTMC, SolverSSA or SolverLDES for this model.");
+                }
+            }
+            List<List<Matrix>> RDoi = jline.solvers.nc.handlers.Solver_oi_open_cdfrespt.solver_oi_open_cdfrespt(sn, options);
+            Matrix summaryOi = new Matrix((int) sn.nstations, (int) sn.nclasses);
+            for (int i = 0; i < sn.nstations; i++) {
+                for (int j = 0; j < sn.nclasses; j++) {
+                    Matrix cdf = RDoi.get(i).get(j);
+                    if (cdf != null && cdf.getNumRows() > 0) summaryOi.set(i, j, cdf.get(0, 0));
+                }
+            }
+            setDistribResults(summaryOi, (System.nanoTime() - startTimeMillis) / 1000000000.0);
+            return RDoi;
+        }
+        // Every other open network takes the open product-form route: exact
+        // per-visit laws at FCFS and INF stations, and at single-server PS and
+        // LCFS-PR stations that no route feeds back to; anything outside product
+        // form is refused by name there. The tagged-job passage below is defined
+        // on a closed network.
+        boolean allOpen = true;
+        for (int r = 0; r < sn.njobs.getNumElements(); r++) {
+            if (!Double.isInfinite(sn.njobs.get(r))) { allOpen = false; break; }
+        }
+        if (allOpen) {
+            List<List<Matrix>> RDop = jline.solvers.nc.handlers.Solver_nc_open_cdfrespt.solver_nc_open_cdfrespt(sn, options);
+            Matrix summaryOp = new Matrix((int) sn.nstations, (int) sn.nclasses);
+            for (int i = 0; i < sn.nstations; i++) {
+                for (int j = 0; j < sn.nclasses; j++) {
+                    Matrix cdf = RDop.get(i).get(j);
+                    if (cdf != null && cdf.getNumRows() > 0) summaryOp.set(i, j, cdf.get(0, 0));
+                }
+            }
+            setDistribResults(summaryOp, (System.nanoTime() - startTimeMillis) / 1000000000.0);
+            return RDop;
+        }
+
         // Get algorithm configuration
         String algorithm = options.method != null ? options.method : "exact";
         

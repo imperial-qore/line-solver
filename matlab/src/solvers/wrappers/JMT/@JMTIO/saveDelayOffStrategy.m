@@ -30,6 +30,20 @@ if ~hasDelayOff
     return;
 end
 
+% JMT >= 1.5.0 binds the 6-argument Server constructor positionally:
+% (..., switchoverStrategies, delayOffTime, setUpTime). Releases before 1.5.0
+% take the 5-argument form, so the null switchover is written only there.
+if self.jmt150
+    switchNode = simDoc.createElement('parameter');
+    switchNode.setAttribute('array', 'true');
+    switchNode.setAttribute('classPath', 'java.lang.Object');
+    switchNode.setAttribute('name', 'switchoverStrategies');
+    switchValue = simDoc.createElement('value');
+    switchValue.appendChild(simDoc.createTextNode('null'));
+    switchNode.appendChild(switchValue);
+    section.appendChild(switchNode);
+end
+
 % Export delayOffTime parameter
 delayOffParamNode = simDoc.createElement('parameter');
 delayOffParamNode.setAttribute('array', 'true');

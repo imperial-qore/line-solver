@@ -29,6 +29,16 @@ if ~isempty(refusal)
     line_error('LINE:unsupported:Structure', mfilename, '%s', refusal);
 end
 
+% The open (transaction) forms of ABA and BJB, Lazowska et al. (1984) Tables
+% 5.1-5.2: same method names, a single-class open network.
+if any(strcmp(options.method, {'aba.upper','aba.lower','bjb.upper','bjb.lower'})) && ...
+        sn.nclasses == 1 && all(isinf(sn.njobs))
+    line_debug(['Using open-network ' options.method ' bound']);
+    [Q,U,R,T,C,X] = ba_open_aba_bjb(sn, options.method);
+    runtime = toc(T0);
+    return
+end
+
 switch options.method
     case {'auto.upper','auto.lower'}
         % AUTO composite: evaluate every noniterative bound and keep the
@@ -569,14 +579,39 @@ switch options.method
         lG = NaN;
         runtime=toc(T0);
     case {'sib.upper','sib.lower'}
+        % A delay station enters through the Section-3.2 substitution for
+        % terminal-driven systems (rho~_m = L_m/(Z+L)), inside pfqn_sib.
         line_debug(['Using SIB (Srinivasan) bound: ' options.method]);
         [V,Zt,D,N] = ba_sc_demands(sn);
-        if Zt > 0
-            line_error('LINE:unsupported:Delay', mfilename,'Method ''%s'' supports Z=0 (no delay station) only; delay needs the SIB Section-3.2 extension.', options.method);
-        end
-        [Xlo,Xhi] = pfqn_sib(D, N, 0, ba_level(options));
+        [Xlo,Xhi] = pfqn_sib(D, N, Zt, ba_level(options));
         up = strcmp(options.method,'sib.upper');
         [Q,U,R,T,C,lG,X] = ba_fill(sn, V, N, up*Xhi+(~up)*Xlo, Zt, D, up);
+        runtime=toc(T0);
+    case {'kriz.upper','kriz.lower'}
+        % Kriz (1984): square-root (Thm 5.1, 5.2) and exponentiation (Thm 4.2)
+        % closed forms, plus the Theorem-3.2 balanced hierarchy at options.level.
+        line_debug(['Using Kriz bound: ' options.method]);
+        [V,Zt,D,N] = ba_sc_demands(sn);
+        [Xlo,Xhi] = pfqn_kriz_bounds(D, N, Zt, ba_level(options));
+        up = strcmp(options.method,'kriz.upper');
+        [Q,U,R,T,C,lG,X] = ba_fill(sn, V, N, up*Xhi+(~up)*Xlo, Zt, D, up);
+        runtime=toc(T0);
+    case {'ibjb.upper','ibjb.lower'}
+        % Dallery (1987) improved balanced job bounds, Theorems 1 and 2.
+        line_debug(['Using improved BJB (Dallery) bound: ' options.method]);
+        [V,Zt,D,N] = ba_sc_demands(sn);
+        [Xlo,Xhi] = pfqn_ibjb_bounds(D, N, Zt);
+        up = strcmp(options.method,'ibjb.upper');
+        [Q,U,R,T,C,lG,X] = ba_fill(sn, V, N, up*Xhi+(~up)*Xlo, Zt, D, up);
+        runtime=toc(T0);
+    case {'ldsy.upper','ldsy.lower'}
+        % Shanthikumar-Yao (1988): throughput bounds for arbitrary
+        % queue-dependent rates, mu(i,n) = lldscaling(i,n) * min(n, c_i).
+        line_debug(['Using Shanthikumar-Yao queue-dependent bound: ' options.method]);
+        [V,Zt,D,N,mu] = ba_sc_ld_demands(sn);
+        [Xlo,Xhi] = pfqn_ldsy_bounds(D, N, Zt, mu);
+        up = strcmp(options.method,'ldsy.upper');
+        [Q,U,R,T,C,lG,X] = ba_ld_fill(sn, V, N, up*Xhi+(~up)*Xlo, Zt, mu, up);
         runtime=toc(T0);
     case {'scb.upper','scb.lower'}
         % Single-class bounds of Dowdy et al. (1992). THE BRACKETED OBJECT IS
@@ -620,6 +655,60 @@ isinf_ = (sn.sched == SchedStrategy.INF);
 Zt = sum(V(isinf_) ./ sn.rates(isinf_));
 D  = V(~isinf_) ./ sn.rates(~isinf_);
 N  = sn.nclosedjobs;
+end
+
+% The queueing stations' rate scaling for the load-dependent families:
+% mu(k,n) = lldscaling(i,n) * min(n, c_i) for n = 1..N, with a limited
+% lldscaling row held at its last column, as solver_mvald reads it. Returns
+% the ba_sc_demands quantities as well, D being the demands at mu = 1.
+function [V,Zt,D,N,mu] = ba_sc_ld_demands(sn)
+[V,Zt,D,N] = ba_sc_demands(sn);
+qst = find(sn.sched ~= SchedStrategy.INF);
+mu = ones(numel(qst), N);
+for k = 1:numel(qst)
+    i = qst(k);
+    row = ones(1, N);
+    if ~isempty(sn.lldscaling) && size(sn.lldscaling,1) >= i && size(sn.lldscaling,2) >= 1
+        w = size(sn.lldscaling,2);
+        row = sn.lldscaling(i, min(1:N, w));
+    end
+    mu(k,:) = row .* min(1:N, sn.nservers(i));
+end
+end
+
+% Per-station [Q,U,R,T,C] for a throughput bound X of a network with
+% queue-dependent rates. Station i completes jobs at rate rate_i*mu_i(n) with
+% n jobs present, so X*V_i = rate_i*E[mu_i(n_i)], while E[n_i] = X*V_i*R_i by
+% Little's law. E[n_i] and E[mu_i(n_i)] weigh n and mu_i(n), n >= 1, with the
+% same probabilities, so the per-visit residence R_i lies between the smallest
+% and the largest of n/mu_i(n) over n = 1..N, divided by rate_i, whatever X is.
+% The queue length on the declared side then follows from the throughput bound
+% of that side (capped at N above). For a fixed-rate station this is
+% R in [1/rate, N/rate], the ba_fill convention.
+function [Q,U,R,T,C,lG,Xout] = ba_ld_fill(sn, V, N, X, Zt, mu, isUpper)
+isinf_ = (sn.sched == SchedStrategy.INF);
+qst = find(~isinf_);
+nvec = 1:N;
+R = 1 ./ sn.rates(:);
+for k = 1:numel(qst)
+    i = qst(k);
+    ratio = nvec ./ mu(k,:);
+    if isUpper
+        R(i) = max(ratio) / sn.rates(i);
+    else
+        R(i) = min(ratio) / sn.rates(i);
+    end
+end
+T = V .* X;
+Q = T .* R;
+if isUpper
+    Q(~isinf_) = min(Q(~isinf_), N);
+end
+C = Zt + sum(V(~isinf_) .* R(~isinf_));
+U = T ./ (max(1, sn.nservers(:)) .* sn.rates(:));
+U(isinf_) = Q(isinf_);
+lG = - N*log(X);
+Xout = X;
 end
 
 % Candidate list for the AUTO composite. Noniterative families only: the

@@ -12,6 +12,14 @@ sruntime = zeros(1,E); % solver runtimes
 % nothing -- it is simply glued onto the last iteration. CLOSE is idempotent,
 % so the normal path is unaffected.
 statusGuard = onCleanup(@() LineStatus.close()); %#ok<NASGU>
+% ONE budget for the whole fixed point: every layer solve below arms its own
+% options.timeout inside this frame and so draws on what is left of it. The
+% loop stops between iterations once the budget is spent and keeps the last
+% iterate, reported as interim through result.timedOut.
+timeoutGuard = lineTimeoutArm(options); %#ok<NASGU> disarms options.timeout on return
+if isstruct(self.result)
+    self.result.timedOut = false;
+end
 init(self);
 % nearly identical, but parfor based
 % The convergence test is hoisted out of the while condition so that the reason
@@ -20,7 +28,12 @@ init(self);
 % sequence is unchanged -- converged(0), converged(1), ... converged(n) -- since
 % && evaluated it first on every pass anyway.
 hasConverged = self.converged(it);
+stoppedOnBudget = false;
 while ~hasConverged && it < options.iter_max
+    if it > 0 && lineTimeoutExceeded()
+        stoppedOnBudget = true;
+        break;
+    end
     it = it + 1;
     line_debug('EnsembleSolver iteration %d starting (max=%d)', it, options.iter_max);
     self.pre(it);
@@ -74,13 +87,27 @@ while ~hasConverged && it < options.iter_max
     % iteration error, and LineStatus.set would overwrite that if it ran after.
     hasConverged = self.converged(it);
 end
-if ~hasConverged
+% A layer solve that hit the budget mid-iteration tripped the frame too.
+stoppedOnBudget = stoppedOnBudget || lineTimeoutTripped();
+if stoppedOnBudget
+    line_warning(mfilename, ['The %s ensemble fixed point stopped at iteration %d on the wall-clock ' ...
+        'time budget (options.timeout=%gs); the returned solution is the last iterate.\n'], ...
+        class(self), it, options.timeout);
+elseif ~hasConverged
     line_warning(mfilename, ['The %s ensemble fixed point did not converge in options.iter_max=%d ' ...
         'iterations; the returned solution is the last iterate and may be far from the fixed point. ' ...
         'Raise options.iter_max, or loosen options.iter_tol only if the residual is already small.\n'], ...
         class(self), options.iter_max);
 end
 finish(self);
+% After finish(), which may rebuild self.result. An empty result stays empty:
+% ENV reads emptiness as "the solve produced nothing".
+if stoppedOnBudget && ~isempty(self.result)
+    self.result.timedOut = true;
+    if isfield(self.result, 'Avg') && isstruct(self.result.Avg)
+        self.result.Avg.timedOut = true;
+    end
+end
 runtime = toc(T0);
 if LineConsole.isActive()
     LineConsole.step(['ensemble solved: %.3f s per iteration analyzing, ' ...

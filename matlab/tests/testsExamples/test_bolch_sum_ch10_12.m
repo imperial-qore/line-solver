@@ -35,5 +35,6 @@ for idx = 1:numel(Kc_list)
             sprintf('%s: Kbar out of ESUM band at K=%d (LINE %.4f vs book %.4f).', exampleName, Kc_list(idx), Kbar, K_book(idx)));
     catch me
         fprintf('Assertion failed in %s.\n%s\n', exampleName, me.message);
+        rethrow(me)
     end
 end

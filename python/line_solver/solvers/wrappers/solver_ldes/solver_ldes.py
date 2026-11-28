@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import socket
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -25,13 +26,14 @@ from typing import Optional, Any, List, Tuple
 
 from .ldes_options import LDESOptions, LDESResult, LNLDESResult
 from ....api.io.logging import line_debug
+from line_solver import _timeutil
 from ...base import NetworkSolver, method_label, method_type, print_solver_banner
 from ....api.sn.transforms import sn_get_residt_from_respt
 from ....api.sn.network_struct import NodeType
 from ....constants import GlobalConstants
 from ....io.linemodel_io import save_model
 from ...config_validate import validate_options
-from line_solver.api.io.errors import LineExternalError, LineInputError, LineUnsupportedError, LineUnsupportedValueError
+from line_solver.api.io.errors import LineExternalError, LineInputError, LineInternalError, LineUnsupportedError, LineUnsupportedValueError
 from line_solver.api.io.error_bridge import foreign_line_error
 
 
@@ -617,6 +619,183 @@ def ldes_ln_refusal(model):
                     "nominal rate. Use SolverLN." % el.name, 'LINE:unsupported:ClassDependence')
     return '', ''
 
+
+def ldes_require_finite_pas_buffers(model) -> None:
+    """Refuse an OI/PAS station with no finite buffer before it reaches LDES.
+
+    Twin of MATLAB ldes_require_finite_pas_buffers.m, called from
+    SolverLDES.getStruct as there. The messages are save_model's
+    (linemodel_io.py), word for word, which is the reference refusal and
+    which still fires when a model is solved; this gate makes a getter that
+    reads the struct without solving (getStruct, getProb*, sample*) refuse the
+    same model with the same words. A buffer is finite when the station's
+    capacity is, so a closed station bounded by its chain population passes.
+    """
+    from ....lang.nodes import Queue, Delay
+    from ....io.linemodel_io import _saturation_cutoffs
+    get_nodes = getattr(model, 'get_nodes', None)
+    get_classes = getattr(model, 'get_classes', None)
+    if get_nodes is None or get_classes is None:
+        return
+    nclasses = len(get_classes())
+    for node in get_nodes():
+        if not isinstance(node, Queue) or isinstance(node, Delay):
+            continue
+        mu_fun = getattr(node, '_svc_rate_fun', None)
+        if mu_fun is None:
+            continue
+        cap = getattr(node, '_capacity', None)
+        if cap is not None and np.isfinite(cap):
+            continue
+
+        def _mu_fin(nvec, _mu=mu_fun):
+            order = []
+            for r in range(nclasses):
+                order.extend([r] * int(nvec[r]))
+            v = float(_mu(np.array(order, dtype=int)))
+            return [v if math.isfinite(v) else 0.0]
+
+        tau, bounded = _saturation_cutoffs(_mu_fin, nclasses, math.inf)
+        if bounded:
+            raise LineUnsupportedError(
+                "PAS station '%s' has no finite buffer: LDES state-space "
+                "generation requires one. Its order-independent service "
+                "rate saturates at class counts %s, so call setCap(N) with "
+                "N comfortably above the mean occupancy." % (node.name, tau),
+                error_id='LINE:unsupported:SchedStrategy_PAS')
+        raise LineUnsupportedError(
+            "PAS station '%s' has an unbounded order-independent service "
+            "rate (mu does not saturate) and no finite buffer; call "
+            "setCap(N) on the station." % node.name,
+            error_id='LINE:unsupported:SchedStrategy_PAS')
+
+# Event wire codes of the samplePath block: MATLAB's EventType values, which
+# Python's EventType carries too since 2026-11-14. The block emits only these
+# six; the table keeps an unknown code from being read as some other event.
+_SAMPLE_PATH_EVENT_NAMES = {1: 'ARV', 2: 'DEP', 3: 'PHASE', 15: 'START',
+                            16: 'PREEMPT', 17: 'DROP'}
+
+
+def _sample_path_inf(a) -> np.ndarray:
+    """A float array with +-inf restored: the wire writes +-1e999 (already inf),
+    and documents written before 2026-11-17 carry the +-1e308 sentinel."""
+    x = np.asarray(a, dtype=float)
+    if x.size:
+        x = np.where(x >= 1e308, np.inf, np.where(x <= -1e308, -np.inf, x))
+    return x
+
+
+def _parse_sample_path(sp: dict) -> dict:
+    """The `samplePath` block of an ldes-result document, as arrays.
+
+    Per-stateful-node `state` and `aggr` blocks are 2-D (rows x width), a null
+    `state` (a node whose detailed rows the engine refused) stays None, and
+    +-1e308 becomes +-inf throughout.
+    """
+    t = _sample_path_inf(sp.get('t') or []).ravel()
+    n = t.size
+
+    def _block(b, width_hint=0):
+        if b is None:
+            return None
+        x = _sample_path_inf(b)
+        if x.ndim < 2:
+            x = x.reshape(n, -1) if n else x.reshape(0, width_hint)
+        return x
+
+    ev = sp.get('events') or []
+    events = _sample_path_inf(ev).reshape(-1, 7) if len(ev) else np.zeros((0, 7))
+    refusals = sp.get('refusals')
+    nsf = len(sp.get('statefulNodes') or [])
+    return {
+        't': t,
+        'events': events,
+        'statefulNodes': [int(v) for v in (sp.get('statefulNodes') or [])],
+        'state': [_block(b) for b in (sp.get('state') or [None] * nsf)],
+        'aggr': [_block(b) for b in (sp.get('aggr') or [])],
+        'refusals': list(refusals) if refusals is not None else [None] * nsf,
+        'phases': _sample_path_inf(sp.get('phases') or []),
+        'unboundScripts': int(sp.get('unboundScripts', 0) or 0),
+        'simTime': float(sp.get('simTime', t[-1] if n else 0.0)),
+    }
+
+
+# The input errors fquest/firquest raise when a dataset is too small for the
+# procedure (as opposed to a malformed argument, which must propagate).
+_QUEST_TOO_SHORT = re.compile(r'too short|at least \d+ are needed|too few|exhausts the replication length')
+
+
+def ldes_perct_ci(paths, percentiles, level: float = 0.95) -> dict:
+    """
+    Steady-state quantile point estimates and confidence intervals of one
+    (station, class) response-time series, as SolverLDES.getPerctRespT reports them.
+
+    One path goes to FQUEST, R >= 2 paths to FIRQUEST, each path trimmed at its
+    END to the shortest length among the R (FIRQUEST needs equal lengths;
+    trimming the end keeps the replications independent and leaves the start,
+    where the warmup is detected, untouched). The paths are the raw
+    departure-ordered samples with the warmup included: the procedures detect
+    and delete it themselves, so nothing is sorted or cut here.
+
+    When the dataset is too short for the procedure at some percentile, that
+    percentile reports the empirical quantile of ALL the samples (the order
+    statistic ceil(n*p) the sim API uses for its point estimate) with a NaN
+    interval, and ``too_short`` is set so the caller can warn; any other error
+    propagates.
+
+    Args:
+        paths: sequence of R >= 1 per-replication sample sequences
+        percentiles: fractions in (0,1)
+        level: confidence level in (0,1)
+
+    Returns:
+        dict with ``values``, ``lower``, ``upper``, ``halfwidth``, ``heuristic``
+        (lists, one entry per percentile), ``method`` ('fquest' or 'firquest'),
+        ``samples`` (observations the procedure used: the trimmed length times R),
+        ``level`` and ``too_short`` (bool).
+    """
+    from ....api.sim import fquest, firquest
+    series = [np.asarray(y, dtype=float).ravel() for y in paths]
+    if len(series) == 0:
+        raise LineInputError("At least one sample path is required", error_id='LINE:input:Argument')
+    R = len(series)
+    method = 'fquest' if R == 1 else 'firquest'
+    n_trim = min(s.size for s in series)
+    trimmed = [s[:n_trim] for s in series]
+    pooled = np.concatenate(series)
+    alpha = 1.0 - float(level)
+    out = {'values': [], 'lower': [], 'upper': [], 'halfwidth': [], 'heuristic': [],
+           'method': method, 'samples': int(n_trim * R), 'level': float(level), 'too_short': False}
+    for p in percentiles:
+        p = float(p)
+        res = None
+        if n_trim > 0:
+            try:
+                res = fquest(trimmed[0], p, alpha) if R == 1 else firquest(trimmed, p, alpha)
+            except ValueError as e:
+                if not _QUEST_TOO_SHORT.search(str(e)):
+                    raise
+        if res is None:
+            out['too_short'] = True
+            if pooled.size == 0:
+                est = float('nan')
+            else:
+                idx = max(math.ceil(pooled.size * p) - 1, 0)
+                est = float(np.partition(pooled, idx)[idx])
+            out['values'].append(est)
+            out['lower'].append(float('nan'))
+            out['upper'].append(float('nan'))
+            out['halfwidth'].append(float('nan'))
+            out['heuristic'].append(False)
+        else:
+            out['values'].append(float(res['estimate']))
+            out['lower'].append(float(res['lower']))
+            out['upper'].append(float(res['upper']))
+            out['halfwidth'].append(float(res['halfwidth']))
+            out['heuristic'].append(bool(res['heuristic']))
+    return out
+
+
 class SolverLDES(NetworkSolver):
     """
     Native Python LDES solver.
@@ -1043,10 +1222,85 @@ class SolverLDES(NetworkSolver):
                 f"Please manually download from {ldes_url} and place in {common_dir}"
             , error_id='LINE:external:LDES')
 
+    @staticmethod
+    def getLdesCommonDir() -> str:
+        """Directory holding ldes.jar and the optional native ldes binary.
+
+        Mirrors MATLAB SolverLDES.getLdesCommonDir: the checkout's common/ or,
+        for an installed package, the jar cache (see _get_common_dir).
+        """
+        return SolverLDES._get_common_dir()
+
+    @staticmethod
+    def getLdesNativePath() -> Optional[str]:
+        """Path to a runnable native LDES binary, or None when none is usable.
+
+        Mirrors MATLAB SolverLDES.getLdesNativePath (which returns '' for
+        none): Linux only, and a binary built for another CPU architecture is
+        skipped. This client additionally skips a binary the dynamic loader
+        refuses (see _native_starts), so the jar fallback is reached.
+        """
+        return SolverLDES._get_ldes_native_path()
+
+    @staticmethod
+    def getJavaExe() -> Optional[str]:
+        """Java launcher that runs ldes.jar, or None when no JVM is found.
+
+        Mirrors MATLAB SolverLDES.getJavaExe (line_java_exe): $LINE_JAVA, then
+        $JAVA_HOME/bin/java, then java on PATH. MATLAB's extra step, the JRE
+        bundled with MATLAB, has no counterpart outside MATLAB.
+        """
+        return SolverLDES._find_java()
+
+    @staticmethod
+    def getLdesRunners(native: bool = True, download: bool = False) -> List[List[str]]:
+        """Ordered argv prefixes that run the LDES engine on a "solve ..." list.
+
+        Mirrors MATLAB SolverLDES.getLdesRunners: the native C++ binary first,
+        then "<java> -jar ldes.jar" (the same engine), and possibly empty. MATLAB
+        returns shell-quoted strings because it runs them through system(); here
+        each runner is an argv list for subprocess.
+
+        Args:
+            native: offer the native binary (False when a flag only the jar
+                honours is requested, such as --respt-samples).
+            download: fetch ldes.jar when it is the ONLY engine left. With the
+                native binary in hand the jar is a fall-through candidate, and
+                fetching 24 MB from SourceForge to build an entry that will not
+                be used made the first LDES solve wait on the network and fail
+                outright on a host that is offline but has a JVM. The default
+                False offers the jar only when it is already on disk, as MATLAB
+                does.
+        """
+        runners = []
+        native_path = SolverLDES.getLdesNativePath() if native else None
+        if native_path is not None:
+            runners.append([native_path])
+        java_exe = SolverLDES.getJavaExe()
+        if java_exe is not None:
+            ldes_jar = SolverLDES._get_ldes_jar_path(download=(download and native_path is None))
+            if ldes_jar is not None:
+                runners.append([java_exe, '-jar', ldes_jar])
+        return runners
+
+    def getStruct(self) -> Any:
+        """The struct every LDES getter reads, behind the PAS buffer gate.
+
+        Mirrors MATLAB SolverLDES.getStruct: a LayeredNetwork hands back its
+        LayeredNetworkStruct; a Network is first checked for an order-
+        independent (PAS) station with no finite buffer, which LDES cannot
+        bound, and refused naming the station, before its struct is built.
+        """
+        if self._is_layered():
+            return self.model.getStruct()
+        ldes_require_finite_pas_buffers(self.model)
+        return self.model.getStruct()
+
     def _build_cli_args(self, model_path: str, result_path: str,
                          trajectory: bool = False,
                          export_histogram: bool = False,
-                         respt_samples: bool = False) -> list:
+                         respt_samples: bool = False,
+                         sample_path: int = 0) -> list:
         """Build CLI command arguments for LDES solver.
 
         Prefers native binary (common/ldes) for faster startup;
@@ -1055,12 +1309,14 @@ class SolverLDES(NetworkSolver):
         return self._build_cli_runners(model_path, result_path,
                                        respt_samples=respt_samples,
                                        trajectory=trajectory,
-                                       export_histogram=export_histogram)[0]
+                                       export_histogram=export_histogram,
+                                       sample_path=sample_path)[0]
 
     def _build_cli_runners(self, model_path: str, result_path: str,
                            trajectory: bool = False,
                            export_histogram: bool = False,
-                           respt_samples: bool = False) -> list:
+                           respt_samples: bool = False,
+                           sample_path: int = 0) -> list:
         """Ordered CLI command candidates: native binary first, then ldes.jar.
 
         The native C++ binary may lack features the JVM jar
@@ -1071,7 +1327,6 @@ class SolverLDES(NetworkSolver):
         """
         opts = self.options
 
-        native_path = self._get_ldes_native_path()
         # --respt-samples rides on a result block the C++ engine does not fill
         # and which it refuses by name, so a warm-start of THAT kind still goes
         # to the jar; a runner list that tried the native binary first would
@@ -1083,8 +1338,9 @@ class SolverLDES(NetworkSolver):
         # placement 2026-08-02, busy periods once the CLI stopped dropping the
         # block), verified against ldes.jar to the last digit, so they no longer
         # force the jar.
-        if respt_samples:
-            native_path = None
+        # Round robin (finite quantum) no longer forces the jar: the C++ engine
+        # simulates it (ldes_engine.h, a quantum clock per busy slot) and reads
+        # the node's "quantum", matching ldes.jar within simulation noise.
         # A LayeredNetwork and storage cost caps used to force the jar as well.
         # Since 2026-10-31 the C++ binary solves a LayeredNetwork document
         # (ldes_ln_engine, the layered ldes-result of LDESResultIO.saveLN minus
@@ -1092,21 +1348,10 @@ class SolverLDES(NetworkSolver):
         # measures hitList/itemProb/listCost under costCaps, so neither does.
         flags = self._build_flag_args(respt_samples=respt_samples,
                                       trajectory=trajectory,
-                                      export_histogram=export_histogram)
-        runners = []
-        if native_path is not None:
-            runners.append([native_path, 'solve', model_path, '-o', result_path] + flags)
-        java_exe = self._find_java()
-        if java_exe is not None:
-            # Download the jar only when it is the ONLY engine left. With the
-            # native binary in hand the jar is a fall-through candidate, and
-            # fetching 24 MB from SourceForge to build a list entry that will
-            # not be used made the first LDES solve wait on the network and
-            # FAIL OUTRIGHT on a host that is offline but has a JVM.
-            ldes_jar = self._get_ldes_jar_path(download=(native_path is None))
-            if ldes_jar is not None:
-                runners.append([java_exe, '-jar', ldes_jar, 'solve', model_path,
-                                '-o', result_path] + flags)
+                                      export_histogram=export_histogram,
+                                      sample_path=sample_path)
+        runners = [prefix + ['solve', model_path, '-o', result_path] + flags
+                   for prefix in self.getLdesRunners(native=not respt_samples, download=True)]
         if not runners:
             # Neither a usable native binary (absent, wrong CPU architecture,
             # or a non-Linux host) nor a JVM for ldes.jar: tell the user to
@@ -1116,8 +1361,13 @@ class SolverLDES(NetworkSolver):
 
     def _build_flag_args(self, trajectory: bool = False,
                          export_histogram: bool = False,
-                         respt_samples: bool = False) -> list:
+                         respt_samples: bool = False,
+                         sample_path: int = 0) -> list:
         """Build the LDES option flags that follow "solve <model> -o <result>".
+
+        `sample_path` > 0 asks for the exact sample path of that many rows
+        (--sample-path N): a single replication on the steady-state engine, so
+        neither --replications nor --timespan is emitted with it.
 
         Shared by the subprocess runner and the REST client: the server accepts
         the same long-form flags verbatim, so both paths derive their options
@@ -1169,9 +1419,14 @@ class SolverLDES(NetworkSolver):
         # Discrete-time (slotted) mode. --slotlength implies --slotted on the CLI
         # side, but both are emitted when the length is non-default so the
         # command line states the intent explicitly.
-        if getattr(opts, 'slotted', False):
+        # options.config['slotted'] / ['timescale'] / ['slotlength'] are read
+        # through the resolver NC and MAM share, ahead of the LDESOptions
+        # attributes, so the same config means the same thing to all three.
+        from ...slotted_request import slotted_request
+        slot_mode, slot_len = slotted_request(opts)
+        slotted_on = bool(getattr(opts, 'slotted', False)) or slot_mode == 'discrete'
+        if slotted_on:
             cmd.append('--slotted')
-            slot_len = float(getattr(opts, 'slot_length', 1.0))
             if slot_len != 1.0:
                 cmd.extend(['--slotlength', repr(slot_len)])
         # METHOD='PARALLEL' IS A REPLICATION COUNT, not a second engine. The
@@ -1184,18 +1439,21 @@ class SolverLDES(NetworkSolver):
         if str(getattr(opts, 'method', '') or '').lower() in ('para', 'parallel') \
                 and not (isinstance(_reps, (int, float)) and _reps > 1):
             _reps = 8
-        if _reps is not None:
+        if _reps is not None and not sample_path:
             cmd.extend(['--replications', str(int(_reps))])
         if hasattr(opts, 'numthreads') and opts.numthreads is not None:
             cmd.extend(['--numthreads', str(opts.numthreads)])
-        if opts.timespan is not None:
+        if opts.timespan is not None and not sample_path:
             cmd.extend(['--timespan', f'{opts.timespan[0]},{opts.timespan[1]}'])
-        # Cooperative wall-clock budget: the SSJ event loop checks this and stops
-        # early with stopping_reason='max_time' (see LdesCLI --maxtime). The outer
-        # subprocess timeout is the hard bound if this is not honored in time.
-        _tmo = float(getattr(opts, 'timeout', float('inf')))
-        if _tmo == _tmo and _tmo not in (float('inf'),) and _tmo > 0:
-            cmd.extend(['--maxtime', str(_tmo)])
+        # Cooperative wall-clock budget: the REMAINING time of the armed budget
+        # (runAnalyzer arms options.timeout, or draws on the caller's), never the
+        # whole budget again. The engine's event loop checks it and stops early
+        # with stoppingReason='max_time', returning interim estimates (see LdesCLI
+        # --maxtime); the subprocess kill bound is the hard limit, as in MATLAB
+        # solveCli. At least 1 ms: a zero --maxtime is read as "no limit".
+        _rem = _timeutil.remaining()
+        if math.isfinite(_rem):
+            cmd.extend(['--maxtime', '%.10g' % max(_rem, 1e-3)])
         if getattr(opts, 'init_sol', None) is not None:
             init_vals = np.asarray(opts.init_sol).flatten()
             cmd.extend(['--initsol', ','.join(repr(float(v)) for v in init_vals)])
@@ -1211,6 +1469,8 @@ class SolverLDES(NetworkSolver):
             cmd.append('--trajectory')
         if export_histogram:
             cmd.append('--export-histogram')
+        if sample_path:
+            cmd.extend(['--sample-path', str(int(sample_path))])
         if getattr(opts, 'busy_period_orders', 0) > 0:
             cmd.extend(['--busyperiod', str(int(opts.busy_period_orders))])
             for subnet in getattr(opts, 'busy_period_subnets', []) or []:
@@ -1223,7 +1483,8 @@ class SolverLDES(NetworkSolver):
     def _fetch_rest_result(self, rest_url: str, model_path: str, result_path: str,
                            trajectory: bool = False,
                            export_histogram: bool = False,
-                           respt_samples: bool = False) -> None:
+                           respt_samples: bool = False,
+                           sample_path: int = 0) -> None:
         """Solve through an LDES REST server and write its result to result_path.
 
         The wire format is the model.json the CLI reads and the ldes-result
@@ -1242,15 +1503,18 @@ class SolverLDES(NetworkSolver):
             'model': {'content': model_text, 'base64': False},
             'flags': self._build_flag_args(respt_samples=respt_samples,
                                            trajectory=trajectory,
-                                           export_histogram=export_histogram),
+                                           export_histogram=export_histogram,
+                                           sample_path=sample_path),
         }
         body = json.dumps(payload).encode('utf-8')
 
         if _ldes_loud(self.options.verbose):
             print(f"SolverLDES REST: POST {url} ({' '.join(payload['flags'])})")
 
-        _tmo = float(getattr(self.options, 'timeout', float('inf')))
-        req_timeout = (_tmo + 30.0) if math.isfinite(_tmo) and _tmo > 0 else 600
+        # The server stops the engine itself at --maxtime; the HTTP timeout only
+        # has to outlast that by the grace. Without a budget there is no deadline
+        # at all (the former 600 s fallback cut off a merely slow simulation).
+        req_timeout = _timeutil.kill_bound()
 
         req = urllib.request.Request(
             url, data=body, method='POST',
@@ -1262,9 +1526,14 @@ class SolverLDES(NetworkSolver):
             detail = e.read().decode('utf-8', errors='ignore')
             raise LineExternalError(
                 f"LDES REST solve failed (HTTP {e.code}): {detail}", error_id='LINE:external:LDES') from None
-        except urllib.error.URLError as e:
+        except (urllib.error.URLError, TimeoutError, socket.timeout) as e:
+            reason = getattr(e, 'reason', e)
+            if _timeutil.exceeded():
+                _timeutil.raise_timeout(
+                    f"LDES REST request to {url} did not answer within the wall-clock "
+                    f"time budget (options.timeout): {reason}")
             raise LineExternalError(
-                f"LDES REST request to {url} failed: {e.reason}", error_id='LINE:external:LDES') from None
+                f"LDES REST request to {url} failed: {reason}", error_id='LINE:external:LDES') from None
 
         if payload_out.get('status') != 'ok':
             raise foreign_line_error(
@@ -1311,6 +1580,13 @@ class SolverLDES(NetworkSolver):
                     self._json_array_to_numpy(val), dtype=float).reshape(-1))
 
         result.cache_metrics = data.get('cacheMetrics', [])
+
+        # As in the Network parser: a run stopped by --maxtime returned interim
+        # estimates, so trip the armed budget and flag the result timed out.
+        result.stopping_reason = data.get('stoppingReason', 'max_events')
+        if result.stopping_reason == 'max_time':
+            _timeutil.trip()
+            result.timedOut = True
 
         samples = data.get('entryRespTimeSamples')
         if samples is not None:
@@ -1477,12 +1753,22 @@ class SolverLDES(NetworkSolver):
         result.runtime = data.get('runtime', 0.0)
         result.converged = data.get('converged', False)
         result.stopping_reason = data.get('stoppingReason', '')
+        if result.stopping_reason == 'max_time':
+            # The engine stopped on --maxtime and returned interim estimates:
+            # trip the armed budget so runAnalyzer flags the result timed out.
+            _timeutil.trip()
+            result.timedOut = True
         result.convergence_batches = data.get('convergenceBatches', 0)
         # The engine's console is not shown, so re-raise its warnings (e.g. a
         # parallel pool that timed out and averaged fewer replications).
         from ....api.io.logging import line_warning_always
         for _w in data.get('warnings', []) or []:
             line_warning_always('SolverLDES', '%s', str(_w))
+
+        # Exact sample path (--sample-path N)
+        sp = data.get('samplePath')
+        if sp:
+            result.sample_path = _parse_sample_path(sp)
 
         # Parse transient trajectory data
         tran = data.get('transient', {})
@@ -1526,6 +1812,17 @@ class SolverLDES(NetworkSolver):
                         station_list.append([float(v) for v in class_samples])
                 parsed_rts.append(station_list)
             result.respTimeSamples = parsed_rts
+
+        # `respTimeSamplesRep` ([rep][station][class][sample]) is emitted next
+        # to respTimeSamples only for a replicated run (--replications >= 2)
+        # under --respt-samples; respTimeSamples is then their concatenation
+        # in replication order. getPerctRespT feeds it to FIRQUEST.
+        rts_rep = data.get('respTimeSamplesRep')
+        if rts_rep:
+            result.respTimeSamplesRep = [
+                [[None if cs is None else [float(v) for v in cs] for cs in station_arr]
+                 for station_arr in rep_arr]
+                for rep_arr in rts_rep]
 
         return result
 
@@ -1593,7 +1890,7 @@ class SolverLDES(NetworkSolver):
     supports_transient_analysis = supportsTransientAnalysis
 
     def runAnalyzer(self, trajectory: bool = False, export_histogram: bool = False,
-                    respt_samples: bool = False) -> LDESResult:
+                    respt_samples: bool = False, sample_path: int = 0) -> LDESResult:
         """
         Run the LDES simulation via subprocess.
 
@@ -1603,6 +1900,8 @@ class SolverLDES(NetworkSolver):
                 empirical response-time CDF is built from.
             export_histogram: If True, request the exact joint-state residence-time
                 histogram (used by get_avg_reward to evaluate arbitrary rewards).
+            sample_path: If > 0, request the exact sample path of that many rows
+                (--sample-path N), parsed into ``result.sample_path``.
 
         Returns:
             LDESResult containing performance metrics
@@ -1613,6 +1912,8 @@ class SolverLDES(NetworkSolver):
             why, why_id = ldes_ln_refusal(self.model)
             if why:
                 raise LineUnsupportedError(why, error_id=why_id)
+        else:
+            self._refuse_nnpp_service()
 
         if getattr(self.options, 'keep', False):
             import contextlib
@@ -1637,32 +1938,29 @@ class SolverLDES(NetworkSolver):
                 self._fetch_rest_result(rest_url, model_path, result_path,
                                         respt_samples=respt_samples,
                                         trajectory=trajectory,
-                                        export_histogram=export_histogram)
+                                        export_histogram=export_histogram,
+                                        sample_path=sample_path)
             else:
                 # Build the ordered CLI runner candidates (native, then jar)
                 runners = self._build_cli_runners(model_path, result_path,
                                                   respt_samples=respt_samples,
                                                   trajectory=trajectory,
-                                                  export_histogram=export_histogram)
+                                                  export_histogram=export_histogram,
+                                                  sample_path=sample_path)
                 cmd = runners[0]
 
                 # MATLAB prints no command line, so only DEBUG shows it
                 line_debug("SolverLDES command: %s", ' '.join(cmd), options=self.options)
 
-                # Wall-clock time budget (options.timeout, seconds). The CLI also gets
-                # a cooperative --maxtime flag (see _build_cli_args); this subprocess
-                # timeout is the hard outer bound. On expiry the process is killed and
-                # an empty result flagged as timed out is returned. An infinite
-                # budget, the default, imposes no wall-clock bound at all.
-                import math as _math
-                _tmo = float(getattr(self.options, 'timeout', float('inf')))
-                # The cooperative --maxtime flag does the real early stop; give the
-                # process grace to finish writing results and shut down the JVM before
-                # the hard subprocess bound kills it (otherwise no result file is
-                # produced). An INFINITE budget is no budget: the old 600 s fallback
-                # killed a merely SLOW simulation and handed back an empty result, so
-                # a loaded host read as a solver that produced nothing.
-                _sub_timeout = (_tmo + 30.0) if _math.isfinite(_tmo) and _tmo > 0 else None
+                # Wall-clock time budget (options.timeout, seconds). The CLI gets the
+                # remaining budget as a cooperative --maxtime flag (see
+                # _build_cli_args), which does the real early stop; this subprocess
+                # timeout is the hard outer bound, the remaining budget plus a grace
+                # to finish writing results and shut down the JVM. An INFINITE budget
+                # is no budget: the old 600 s fallback killed a merely SLOW simulation
+                # and handed back an empty result, so a loaded host read as a solver
+                # that produced nothing.
+                _sub_timeout = _timeutil.kill_bound()
                 # Try each runner in order; the native binary may lack some
                 # reflective features (e.g. fork-join MMT serialization), so
                 # fall through to the JVM jar on failure.
@@ -1678,18 +1976,12 @@ class SolverLDES(NetworkSolver):
                             timeout=_sub_timeout,
                         )
                     except subprocess.TimeoutExpired:
-                        import warnings as _warnings
-                        _warnings.warn("SolverLDES exceeded the wall-clock time budget "
-                                       "(timeout=%gs) and was terminated; returning an empty result." % _tmo)
-                        empty = LDESResult()
-                        empty.timedOut = True
-                        empty.stopping_reason = 'max_time'
-                        empty.runtime = time.time() - start_time
-                        # Cache it like the success path: _computeAvgMetrics reads
-                        # self._result after calling runAnalyzer, so returning without
-                        # assigning left it None and raised AttributeError on .QN.
-                        self._result = empty
-                        return empty
+                        # No result document exists, so there is no interim answer
+                        # to return: an empty table would read as a solver that
+                        # never ran. As in MATLAB solveCli.
+                        _timeutil.raise_timeout(
+                            "The LDES engine overran the wall-clock time budget "
+                            "(options.timeout) by more than 30s and was killed.")
 
                     if proc.returncode == 0 and os.path.isfile(result_path):
                         break
@@ -1697,6 +1989,14 @@ class SolverLDES(NetworkSolver):
                     stderr = proc.stderr.decode('utf-8', errors='ignore')
                     last_err = (f"exit code {proc.returncode}\nstdout: {stdout}\n"
                                 f"stderr: {stderr}")
+                    # A timeout is final: this runner spent the wall-clock
+                    # budget, so the next would start with none left (the
+                    # layered engine raises it when the clock stopped the run
+                    # before anything was measured past the warmup).
+                    if '[LINE:numerical:Timeout]' in stderr:
+                        raise foreign_line_error(
+                            f"LDES engine stopped on the wall-clock budget: {stderr.strip()}",
+                            stderr, 'LDES')
                 else:
                     # The engine's own [LINE:...] id survives (a refusal stays a refusal); otherwise it is LDES's failure.
                     raise foreign_line_error(
@@ -1915,6 +2215,36 @@ class SolverLDES(NetworkSolver):
         if isinstance(jobclass, str):
             return list(self._class_names).index(jobclass)
         return int(jobclass.get_index0())
+
+    def _refuse_nnpp_service(self) -> None:
+        """Refuse an NNPP used as a SERVICE process, as both engines do.
+
+        An NNPP is an arrival-epoch generator (thinning / SCIATA on absolute
+        time); it defines no service-time law, so it is admitted only at a
+        Source. Checked here so the caller gets the reason by name instead of
+        an engine failure.
+        """
+        from ....constants import ProcessType
+        sn = self.model.getStruct() if hasattr(self.model, 'getStruct') else None
+        procid = getattr(sn, 'procid', None) if sn is not None else None
+        if procid is None:
+            return
+        src = int(NodeType.SOURCE.value) if hasattr(NodeType.SOURCE, 'value') else int(NodeType.SOURCE)
+        for ist in range(min(int(sn.nstations), procid.shape[0])):
+            nt = sn.nodetype[int(sn.stationToNode[ist])]
+            if (int(nt.value) if hasattr(nt, 'value') else int(nt)) == src:
+                continue
+            for r in range(min(int(sn.nclasses), procid.shape[1])):
+                v = procid[ist, r]
+                if v == ProcessType.NNPP or (isinstance(v, (int, float, np.integer, np.floating))
+                                             and not isinstance(v, ProcessType)
+                                             and not np.isnan(v)
+                                             and int(v) == int(ProcessType.NNPP.value)):
+                    raise LineUnsupportedError(
+                        "LDES: NNPP service is not supported at station '%s' (class '%s'); "
+                        "an NNPP is an arrival process and is admitted only at a Source."
+                        % (sn.nodenames[int(sn.stationToNode[ist])], sn.classnames[r]),
+                        error_id='LINE:unsupported:NNPP')
 
     def run_analyzer(self) -> LDESResult:
         """Alias for runAnalyzer (Python convention)."""
@@ -2516,144 +2846,144 @@ class SolverLDES(NetworkSolver):
     # Sampling methods
     # =========================================================================
 
-    def _run_transient(self, num_events: int) -> LDESResult:
-        """Run transient simulation with the given number of events as time horizon.
+    def _run_sample_path(self, num_events) -> dict:
+        """One unaveraged run recording the exact sample path of `num_events` rows.
 
-        The horizon is passed explicitly via timespan; options.samples (the
-        steady-state event budget) is left untouched, since the engine ignores
-        it in transient mode.
+        `num_events` is a ROW count (default `options.samples`). The engine runs
+        a single replication on the steady-state path (--sample-path N, with no
+        --replications or --timespan) and stops once N rows are recorded. The
+        previous result is put back, so a later getAvg* reads what it read
+        before. Returns the parsed `samplePath` block.
         """
-        original_timespan = self.options.timespan
-        horizon = float(num_events) if num_events > 0 else float(self.options.samples)
-        self.options.timespan = [0.0, horizon]
-
+        n = int(num_events) if num_events else int(self.options.samples)
+        if n <= 0:
+            raise LineInputError("sample: the number of rows must be positive, got %d" % n,
+                                 error_id='LINE:input:Argument')
+        prev = self._result
         try:
-            result = self.runAnalyzer(trajectory=True)
+            res = self.runAnalyzer(sample_path=n)
         finally:
-            self.options.timespan = original_timespan
+            self._result = prev
+        sp = getattr(res, 'sample_path', None)
+        if sp is None:
+            raise LineExternalError("SolverLDES: the run returned no sample path.",
+                                    error_id='LINE:external:LDES')
+        return sp
 
-        return result
+    @staticmethod
+    def _sample_path_events(sp: dict, node0: Optional[int] = None) -> list:
+        """The path's events as SampleEvents (1-based node and class, type by name).
 
-    def sample(self, node, num_events: int = 0) -> Optional[dict]:
+        With `node0` (0-based) only that node's events are kept.
         """
-        Generate a sample path (state trajectory) for a specific node.
+        from ...solver_ssa.solver_ssa import SampleEvent
+        out = []
+        for row in sp['events']:
+            _step, t, code, nd, k, job, ph = row
+            if node0 is not None and int(nd) != node0:
+                continue
+            name = _SAMPLE_PATH_EVENT_NAMES.get(int(code))
+            if name is None:
+                raise LineInternalError(
+                    "SolverLDES: unknown event code %d in the sample path" % int(code),
+                    error_id='LINE:internal:Contract')
+            out.append(SampleEvent(t=float(t), node=int(nd) + 1, class_idx=int(k) + 1,
+                                   event=name, job=int(job), phase=int(ph)))
+        return out
+
+    @staticmethod
+    def _sample_path_stateful(sp: dict, node0: int) -> int:
+        """Position of node `node0` (0-based) among the path's stateful nodes."""
+        try:
+            return sp['statefulNodes'].index(int(node0))
+        except ValueError:
+            raise LineInputError(
+                "sample: node %d is not a stateful node, so it has no sample path"
+                % (int(node0) + 1), error_id='LINE:input:Argument') from None
+
+    def _sample_path_refusal(self, sp: dict, isf: int):
+        """Raise the engine's named refusal of stateful node `isf`'s detailed rows."""
+        if sp['state'][isf] is not None:
+            return
+        nd = sp['statefulNodes'][isf]
+        names = list(getattr(self._sn, 'nodenames', None) or [])
+        label = names[nd] if nd < len(names) else 'node %d' % (nd + 1)
+        reason = sp['refusals'][isf] if isf < len(sp['refusals']) else None
+        raise LineUnsupportedError(
+            "SolverLDES cannot record the detailed state of %s on its sample path: %s. "
+            "sampleAggr and sampleSysAggr still give its per-class job counts."
+            % (label, reason or 'refused by the engine'),
+            error_id='LINE:unsupported:SamplePath')
+
+    def sample(self, node, num_events: int = 0):
+        """
+        The exact sample path of one stateful node.
+
+        A single unaveraged run of `num_events` rows (default options.samples):
+        `t` holds the step epochs, `state` the node's LINE State rows, row k
+        being the state occupied until `t[k]`, and `event` the node's events.
+        Same structure as SolverSSA.sample, so the two are interchangeable.
 
         Args:
-            node: The stateful node to sample (or node index).
-            num_events: Number of events for the simulation time horizon.
-                        If 0, uses options.samples.
+            node: The stateful node, or its 1-based node index.
+            num_events: Number of rows (state steps) to record.
 
         Returns:
-            Dict with keys 't' (time vector), 'state' (numpy array [timepoints x classes]),
-            or None if simulation produced no trajectory data.
+            SamplePath(handle=node, t, state, event, isaggregate=False).
+
+        Raises:
+            LineUnsupportedError ('LINE:unsupported:SamplePath') where the engine
+            refuses the node's detailed rows; sampleAggr still works there.
         """
-        result = self._run_transient(num_events)
+        from ...solver_ssa.solver_ssa import SamplePath, sample_node_index0
+        node0 = sample_node_index0(node)
+        sp = self._run_sample_path(num_events)
+        isf = self._sample_path_stateful(sp, node0)
+        self._sample_path_refusal(sp, isf)
+        return SamplePath(handle=node, t=sp['t'], state=sp['state'][isf],
+                          event=self._sample_path_events(sp, node0), isaggregate=False)
 
-        if result.t is None or result.QNt is None:
-            return None
-
-        sn = self._sn
-        # `_node_idx` is NOT an attribute a node has -- the 0-based index is
-        # `get_index0()` / `_node_index` -- so the getattr default silently made
-        # EVERY call sample node 0 whatever node was asked for.
-        node_idx = node if isinstance(node, int) else node.get_index0()
-
-        # The engine writes QNt as [STATION][class] (`Solver_ssj`:
-        # `result.QNt = new Matrix[numStations][numClasses]`, indexed by
-        # `serviceStation`), so the row is found by station index. Reading it
-        # with the STATEFUL index returned another station's trajectory, or all
-        # zeros past the end, on any model holding a stateful node that is not a
-        # station -- a Router, a Cache, a stateful Fork, a Place -- because
-        # sn.isstateful admits those and sn.isstation does not.
-        ist = int(np.asarray(sn.nodeToStation).flatten()[node_idx])
-        num_time_points = result.t.shape[0]
-        num_classes = int(sn.nclasses)
-        state = np.zeros((num_time_points, num_classes))
-
-        if 0 <= ist < len(result.QNt):
-            for k in range(min(num_classes, len(result.QNt[ist]))):
-                class_data = result.QNt[ist][k]
-                # An EMPTY series parses to a 1-D array of size zero (the class
-                # does not visit the station), and indexing column 0 of it raises
-                # rather than yielding nothing, so the shape is checked and not
-                # only the None.
-                if class_data is not None and class_data.ndim == 2 and class_data.shape[0] > 0:
-                    n = min(num_time_points, class_data.shape[0])
-                    state[:n, k] = class_data[:n, 0]
-
-        return {'t': result.t.flatten(), 'state': state}
-
-    def sampleAggr(self, node, num_events: int = 0) -> Optional[dict]:
+    def sampleAggr(self, node, num_events: int = 0):
         """
-        Generate an aggregated sample path for a specific node.
+        The exact sample path of one stateful node as per-class job counts.
 
-        For LDES, sample() already returns per-class queue lengths, so this
-        is the same as sample() but marked as aggregated.
-
-        Returns:
-            Dict with keys 't', 'state', 'aggregated'=True.
+        As `sample`, with `state` (rows x classes) holding the node's job count
+        per class; available also where the detailed rows are refused.
         """
-        result = self.sample(node, num_events)
-        if result is not None:
-            result['aggregated'] = True
-        return result
+        from ...solver_ssa.solver_ssa import SamplePath, sample_node_index0
+        node0 = sample_node_index0(node)
+        sp = self._run_sample_path(num_events)
+        isf = self._sample_path_stateful(sp, node0)
+        return SamplePath(handle=node, t=sp['t'], state=sp['aggr'][isf],
+                          event=self._sample_path_events(sp, node0), isaggregate=True)
 
-    def sampleSys(self, num_events: int = 0) -> Optional[dict]:
+    def _sample_sys(self, num_events, aggregate: bool):
+        from ...solver_ssa.solver_ssa import SamplePath
+        sp = self._run_sample_path(num_events)
+        if aggregate:
+            blocks = list(sp['aggr'])
+        else:
+            for isf in range(len(sp['statefulNodes'])):
+                self._sample_path_refusal(sp, isf)
+            blocks = list(sp['state'])
+        nodes = self.model.get_nodes() if hasattr(self.model, 'get_nodes') else []
+        handle = [nodes[nd] if nd < len(nodes) else nd + 1 for nd in sp['statefulNodes']]
+        return SamplePath(handle=handle, t=sp['t'], state=blocks,
+                          event=self._sample_path_events(sp), isaggregate=aggregate)
+
+    def sampleSys(self, num_events: int = 0):
         """
-        Generate a system-wide sample path for all stateful nodes.
+        The exact system sample path: the LINE State rows of every stateful node.
 
-        Returns:
-            Dict with keys 't' (time vector), 'states' (list of numpy arrays,
-            one per stateful node), or None if no trajectory data.
+        `handle` lists the stateful nodes, `state` one block per stateful node
+        sharing the epochs `t`, `event` every event of the run. Raises
+        'LINE:unsupported:SamplePath' when any node's detailed rows are refused.
         """
-        result = self._run_transient(num_events)
+        return self._sample_sys(num_events, aggregate=False)
 
-        if result.t is None or result.QNt is None:
-            return None
-
-        sn = self._sn
-        num_time_points = result.t.shape[0]
-        num_classes = int(sn.nclasses)
-
-        # One entry per STATEFUL node, as the contract says, but each filled from
-        # that node's STATION row: the two index spaces coincide only when every
-        # stateful node is a station (see sample() above). A stateful node that is
-        # not a station -- a Router, a Cache -- holds no queue-length series in
-        # the engine's output and keeps its zero block.
-        node_to_stateful = np.asarray(sn.nodeToStateful).flatten()
-        node_to_station = np.asarray(sn.nodeToStation).flatten()
-        stateful_to_station = {}
-        for nd in range(len(node_to_stateful)):
-            isf_nd = int(node_to_stateful[nd])
-            if isf_nd >= 0:
-                stateful_to_station[isf_nd] = int(node_to_station[nd])
-
-        states = []
-        for isf in range(int(sn.nstateful)):
-            node_state = np.zeros((num_time_points, num_classes))
-            ist = stateful_to_station.get(isf, -1)
-            if 0 <= ist < len(result.QNt):
-                for k in range(min(num_classes, len(result.QNt[ist]))):
-                    class_data = result.QNt[ist][k]
-                    if class_data is not None and class_data.ndim == 2 \
-                            and class_data.shape[0] > 0:
-                        n = min(num_time_points, class_data.shape[0])
-                        node_state[:n, k] = class_data[:n, 0]
-            states.append(node_state)
-
-        return {'t': result.t.flatten(), 'states': states}
-
-    def sampleSysAggr(self, num_events: int = 0) -> Optional[dict]:
-        """
-        Generate an aggregated system-wide sample path.
-
-        Returns:
-            Dict with keys 't', 'states', 'aggregated'=True.
-        """
-        result = self.sampleSys(num_events)
-        if result is not None:
-            result['aggregated'] = True
-        return result
+    def sampleSysAggr(self, num_events: int = 0):
+        """The exact system sample path as per-class job counts per stateful node."""
+        return self._sample_sys(num_events, aggregate=True)
 
     # =========================================================================
     # Probability estimation methods
@@ -3088,6 +3418,181 @@ class SolverLDES(NetworkSolver):
 
         return RD
 
+    def _replication_count(self) -> int:
+        """Replications the engine runs, as _build_cli_args resolves them
+        (method 'parallel'/'para' without a count means 8)."""
+        opts = self.options
+        reps = getattr(opts, 'replications', None)
+        if str(getattr(opts, 'method', '') or '').lower() in ('para', 'parallel') \
+                and not (isinstance(reps, (int, float)) and reps > 1):
+            reps = 8
+        return int(reps) if reps is not None else 1
+
+    def getPerctRespT(self, percentiles=None, jobclass=None, method=None):
+        """
+        Steady-state response-time percentiles with confidence intervals.
+
+        For every (station, class) at which the run recorded per-job response
+        times, the p-quantile point estimate and its confidence interval are
+        computed by the sim API on the raw departure-ordered series (warmup
+        included: the procedures detect and delete it themselves):
+
+        - one run (options.replications <= 1): FQUEST on the series;
+        - R = options.replications >= 2: FIRQUEST on the R per-replication
+          series, each trimmed at its end to the shortest of the R.
+
+        Ported from MATLAB @SolverLDES/getPerctRespT.m.
+
+        Args:
+            percentiles: fractions in (0,1) or percentages (any value > 1 means
+                percent). Default [10, 25, 50, 75, 90, 95, 99].
+            jobclass: optional class name, JobClass, or 0-based class index.
+            method: None/'default' picks 'fquest' for one run and 'firquest' for
+                replications; 'fquest'/'firquest' are accepted only when they
+                match the replication count; 'forktail' gives the analytical
+                fork-join tail (fj_tail_forktail), as on the other solvers.
+
+        Returns:
+            (PercRT, PercTable): PercRT is a list of dicts, one per (station,
+            class), with keys station, class, percentiles, values, lower, upper,
+            halfwidth, heuristic, level, method, samples; PercTable is a pandas
+            DataFrame with columns Station, JobClass, Percentile, ResponseTime,
+            Lower, Upper, Heuristic. A pair too short for the procedure reports
+            the empirical quantile with a NaN interval and a warning.
+        """
+        if percentiles is None:
+            percentiles = [10, 25, 50, 75, 90, 95, 99]
+        mname = str(method or 'default').lower()
+        if mname == 'forktail':
+            self._last_perct_method = 'forktail'
+            from ....api.fjnative import forktail_percentiles
+            return forktail_percentiles(self, percentiles, jobclass)
+
+        pcts = np.atleast_1d(np.asarray(percentiles, dtype=float)).ravel()
+        if np.any(pcts > 1):
+            pcts = pcts / 100.0
+        if pcts.size == 0 or np.any(~(pcts > 0)) or np.any(~(pcts < 1)):
+            raise LineInputError("Percentiles must lie in (0,1) or (0,100), got %s"
+                                 % (np.asarray(percentiles).tolist(),), error_id='LINE:input:Argument')
+
+        if self._is_layered():
+            raise LineUnsupportedError(
+                "getPerctRespT reads (station, class) response times, which a LayeredNetwork does "
+                "not have: its response times belong to entries. Use getCdfRespTLN().",
+                error_id='LINE:unsupported:Analysis')
+
+        R = self._replication_count()
+        auto = 'fquest' if R <= 1 else 'firquest'
+        if mname == 'default':
+            mname = auto
+        elif mname in ('fquest', 'firquest'):
+            if mname != auto:
+                raise LineInputError(
+                    "Method '%s' does not match options.replications = %d: use 'fquest' for one run "
+                    "and 'firquest' for replications >= 2." % (mname, R), error_id='LINE:input:Method')
+        else:
+            raise LineInputError(
+                "Unknown percentile method '%s' for SolverLDES: use 'default', 'fquest', 'firquest' "
+                "or 'forktail'." % (method,), error_id='LINE:input:Method')
+
+        sn = self._get_network_struct()
+        M, K = sn.nstations, sn.nclasses
+        classnames = list(sn.classnames)
+        if jobclass is None:
+            classes = list(range(K))
+        else:
+            if not isinstance(jobclass, (str, int, np.integer)):
+                jobclass = jobclass.getName() if hasattr(jobclass, 'getName') else getattr(jobclass, 'name', jobclass)
+            if isinstance(jobclass, str):
+                if jobclass not in classnames:
+                    raise LineInputError('Job class "%s" not found in model.' % jobclass,
+                                         error_id='LINE:input:Argument')
+                classes = [classnames.index(jobclass)]
+            else:
+                if not 0 <= int(jobclass) < K:
+                    raise LineInputError("Job class index %d is out of range [0, %d)." % (int(jobclass), K),
+                                         error_id='LINE:input:Argument')
+                classes = [int(jobclass)]
+
+        from ...base import parse_confint
+        ci_on, ci_level = parse_confint(getattr(self.options, 'confint', False))
+        level = ci_level if ci_on else 0.95
+
+        # Reuse a result that already carries the samples this method reads,
+        # otherwise run the engine as getCdfRespT does.
+        field = 'respTimeSamples' if R <= 1 else 'respTimeSamplesRep'
+        result = self._result
+        if result is None or not getattr(result, field, None):
+            result = self.runAnalyzer(respt_samples=True)
+        data = getattr(result, field, None)
+        if not data:
+            if R <= 1:
+                raise ValueError(
+                    "The LDES run returned no response time samples, so no percentile can be "
+                    "estimated. Increase options.samples.")
+            raise LineExternalError(
+                "The LDES engine returned no per-replication response time samples "
+                "(respTimeSamplesRep) for a run with %d replications, so FIRQUEST cannot be "
+                "applied. The engine in use predates the block; rebuild ldes.jar." % R,
+                error_id='LINE:external:LDES')
+
+        def pair_paths(i, k):
+            if R <= 1:
+                st = data[i] if i < len(data) else None
+                s = st[k] if st is not None and k < len(st) else None
+                return [s if s is not None else []]
+            paths = []
+            for rep in data:
+                st = rep[i] if rep is not None and i < len(rep) else None
+                s = st[k] if st is not None and k < len(st) else None
+                paths.append(s if s is not None else [])
+            return paths
+
+        from ....api.io.logging import line_warning
+        nodenames = list(sn.nodenames)
+        PercRT = []
+        rows = []
+        for i in range(M):
+            node_idx = int(np.asarray(sn.stationToNode).ravel()[i])
+            sname = nodenames[node_idx]
+            for k in classes:
+                paths = pair_paths(i, k)
+                total = sum(len(p) for p in paths)
+                if total == 0:
+                    continue
+                est = ldes_perct_ci(paths, pcts, level)
+                if est['too_short']:
+                    line_warning('SolverLDES',
+                                 "getPerctRespT: station %s, class %s has %d response time samples, too few "
+                                 "for %s; reporting the empirical quantile without a confidence interval.",
+                                 sname, classnames[k], total, mname)
+                PercRT.append({
+                    'station': sname,
+                    'class': classnames[k],
+                    'percentiles': pcts.tolist(),
+                    'values': est['values'],
+                    'lower': est['lower'],
+                    'upper': est['upper'],
+                    'halfwidth': est['halfwidth'],
+                    'heuristic': est['heuristic'],
+                    'level': level,
+                    'method': mname,
+                    'samples': est['samples'],
+                })
+                for j, p in enumerate(pcts):
+                    rows.append({'Station': sname, 'JobClass': classnames[k], 'Percentile': float(p),
+                                 'ResponseTime': est['values'][j], 'Lower': est['lower'][j],
+                                 'Upper': est['upper'][j], 'Heuristic': est['heuristic'][j]})
+
+        self._last_perct_method = mname
+        PercTable = pd.DataFrame(rows, columns=['Station', 'JobClass', 'Percentile', 'ResponseTime',
+                                                'Lower', 'Upper', 'Heuristic'])
+        return PercRT, PercTable
+
+    perct_resp_t = getPerctRespT
+    perct_respt = getPerctRespT
+    get_perct_resp_t = getPerctRespT
+
     def getTranCdfPassT(self):
         """
         Get empirical CDF of passage times from simulation samples.
@@ -3114,12 +3619,9 @@ class SolverLDES(NetworkSolver):
             Dict with 't' (time points), 'states' (unique state vectors),
             'probabilities' (time-windowed probabilities), or None.
         """
-        sample_result = self.sample(node, 0)
-        if sample_result is None:
-            return None
-
-        t = sample_result['t']
-        state_matrix = sample_result['state']
+        sample_result = self.sampleAggr(node, 0)
+        t = sample_result.t
+        state_matrix = sample_result.state
 
         unique_states = np.unique(np.round(state_matrix, 10), axis=0)
         num_windows = min(100, len(t) // 2)
@@ -3141,7 +3643,8 @@ class SolverLDES(NetworkSolver):
                 time_in = 0.0
                 for ti in range(start, end):
                     dt = t[ti + 1] - t[ti]
-                    if np.allclose(state_matrix[ti, :len(s)], s, atol=1e-10):
+                    # row ti+1 is the state held over (t[ti], t[ti+1]]
+                    if np.allclose(state_matrix[ti + 1, :len(s)], s, atol=1e-10):
                         time_in += dt
                 probs[w, si] = time_in / window_total
 
@@ -3158,12 +3661,9 @@ class SolverLDES(NetworkSolver):
         Returns:
             Dict with 't', 'probabilities' for system state, or None.
         """
-        sys_result = self.sampleSys(0)
-        if sys_result is None:
-            return None
-
-        t = sys_result['t']
-        states = sys_result['states']
+        sys_result = self.sampleSysAggr(0)
+        t = sys_result.t
+        states = sys_result.state
         if len(t) < 2 or not states:
             return None
 
@@ -3190,7 +3690,7 @@ class SolverLDES(NetworkSolver):
                 time_in = 0.0
                 for ti in range(start, end):
                     dt = t[ti + 1] - t[ti]
-                    if np.allclose(combined[ti], s, atol=1e-10):
+                    if np.allclose(combined[ti + 1], s, atol=1e-10):
                         time_in += dt
                 probs[w, si] = time_in / window_total
 
@@ -3295,12 +3795,17 @@ class SolverLDES(NetworkSolver):
             # routing at a Source serve it unchanged.
             'MPH',
             'Det', 'Uniform', 'Gamma', 'Pareto', 'Weibull', 'Lognormal',
+            'LogLogistic', 'MassAtOrigin',  # sampled exactly from the declared law (Trivedi-Bobbio)
             'Geometric',  # Lattice-valued interarrival/service time on {1,2,...} (Geo/Geo/1 and slotted models)
             'Bernoulli', 'Binomial', 'Poisson',  # Counting distributions; zero atom becomes an immediate interval (continuous mode only)
             # Lattice-valued on {min..max}: sampled through SSJ's UniformIntDist
             # inverse, with the bounds recovered from the (mean, SCV) pair sn.proc carries.
             'DiscreteUniform',
             'NHPP',
+            # NNPP: Lewis-Shedler thinning (dispersion 1) or SCIATA (dispersion != 1)
+            # of an EPTMP or piecewise-linear rate function, as an ARRIVAL process only;
+            # an NNPP service process is refused before the engine is started.
+            'NNPP',
             # Time-inhomogeneous MAP: the piecewise-constant (D0,D1) schedule is
             # simulated exactly by carrying the phase across a breakpoint. MAPt serves
             # as an ARRIVAL and as a SERVICE process; as service its phase also carries
@@ -3345,6 +3850,9 @@ class SolverLDES(NetworkSolver):
             'SchedStrategy_FCFSPR', 'SchedStrategy_FCFSPI',
             'SchedStrategy_FCFSPRPRIO', 'SchedStrategy_FCFSPIPRIO',
             'SchedStrategy_LPS', 'SchedStrategy_EXT', 'SchedStrategy_POLLING',
+            # round robin with a finite quantum (Haverkort 1998, Sect. 6.4), Det
+            # quantum included: solved by ldes.jar only (see _build_cli_runners)
+            'SchedStrategy_RR',
             'SchedStrategy_PAS',
             'SchedStrategy_OI',
             'Router', 'Dispatcher',
@@ -3392,7 +3900,48 @@ class SolverLDES(NetworkSolver):
             # rule (sn.cap/classcap, the 'Buffer' marker above) are simulated
             # directly by both engines.
             'MultiServer', 'FiniteCapacity',
+            # polling table, load-dependent order and visit timers, written to
+            # the model JSON and simulated by the engine
+            'PollingTable', 'PollingOrder', 'PollingTimer',
         }
+
+    @staticmethod
+    def getLNFeatureSet() -> set:
+        """Features the LDES layered engine accepts on a LayeredNetwork.
+
+        Mirrors MATLAB SolverLDES.getLNFeatureSet and the JAR
+        SolverLDES.getLNFeatureSet, which validates the LQN at run time.
+        Processors serve FCFS, LCFS, SIRO, HOL, PS and INF; a task the same set
+        minus PS (it holds threads, it does not divide them, and the engine
+        refuses a PS task rather than serving it FCFS). Host demands and think
+        times take the renewal families, the counting laws, ME, the correlated
+        MAP/MMPP2/RAP (the modulating phase is carried across executions) and a
+        trace.
+        """
+        return {
+            'Host', 'Processor', 'Task', 'Entry', 'Activity',
+            'SyncCall', 'AsyncCall',
+            'ActivityPrecedence_PRE_SEQ', 'ActivityPrecedence_POST_SEQ',
+            'ActivityPrecedence_PRE_AND', 'ActivityPrecedence_POST_AND',
+            'ActivityPrecedence_PRE_OR', 'ActivityPrecedence_POST_OR',
+            'SchedStrategy_REF', 'SchedStrategy_FCFS', 'SchedStrategy_PS', 'SchedStrategy_INF',
+            'SchedStrategy_LCFS', 'SchedStrategy_SIRO', 'SchedStrategy_HOL',
+            'SetupDelayOff',   # SetupTask: threads power off after the delay-off, pay a setup on wake
+            'HeteroServers',   # Processor.add_server_type pools, held concretely (refused on a task)
+            'CacheTask', 'ItemEntry', 'Cache', 'ActivityPrecedence_POST_CACHE',
+            'ReplacementStrategy_RR', 'ReplacementStrategy_FIFO', 'ReplacementStrategy_SFIFO',
+            'ReplacementStrategy_LRU', 'ReplacementStrategy_HLRU', 'ReplacementStrategy_CLIMB',
+            'ReplacementStrategy_QLRU',
+            'Exp', 'Erlang', 'HyperExp', 'PH', 'APH', 'Coxian', 'Cox2', 'Det', 'Uniform', 'Gamma',
+            'Lognormal', 'Weibull', 'LogLogistic', 'MassAtOrigin', 'Pareto',
+            'Immediate',       # zero host demand: the activity holds no processor at all
+            'Geometric', 'Bernoulli', 'Binomial', 'Poisson',
+            'ME',
+            'MAP', 'MMPP2', 'RAP',
+            'Replayer', 'Trace',
+        }
+
+    get_ln_feature_set = getLNFeatureSet
 
     @staticmethod
     def supports(model) -> bool:
@@ -3400,6 +3949,11 @@ class SolverLDES(NetworkSolver):
 
         Mirrors MATLAB SolverLDES.supports. No supports() existed anywhere in
         the MRO, so calling it raised AttributeError and the solver had no gate.
+        A LayeredNetwork is gated by ldes_ln_refusal, as in MATLAB; the
+        Network feature set (stations and classes) does not describe it.
         """
+        from ....layered import LayeredNetwork
+        if isinstance(model, LayeredNetwork):
+            return not ldes_ln_refusal(model)[0]
         from ...base import supports_via_featureset
         return supports_via_featureset(SolverLDES, model)

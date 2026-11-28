@@ -295,6 +295,9 @@ public final class Solver_ssa_analyzer_serial {
             }
         }
 
+        // True BAS (BUG-110): a held job counts at its destination, as in SolverCTMC.
+        applyBasHeld(sn, tranSysState, QN, UN);
+
         // Synchronous calls (REPLY signals): a blocked caller still HOLDS its server, so
         // the held servers count in QLen and Util but not in RespT, as in SolverCTMC.
         Matrix QNheld = replyHeld(sn, tranSysState);
@@ -408,6 +411,7 @@ public final class Solver_ssa_analyzer_serial {
         SSAResult ssaResult = new SSAResult(QN, UN, RN, TN, CN, XN, tranSysState, tranSync, sn);
         ssaResult.startRate = StartN;
         ssaResult.preemptRate = PreemptN;
+        ssaResult.tranTags = result.tranTags;
         return ssaResult;
     }
 
@@ -474,6 +478,69 @@ public final class Solver_ssa_analyzer_serial {
             }
         }
         return held;
+    }
+
+    /**
+     * True BAS (BUG-110) destination-convention QLen attribution on the sampled path, the
+     * twin of the shift in Solver_ctmc_analyzer: the trailing held-job block of a blocking
+     * station counts, per target code (BasBlock.codes), the completed class-r jobs it holds
+     * for station jst, where they will enter as class s. State.toMarginal counts them at the
+     * holding station; their time-averaged count moves from (ist, r) to (jst, s) instead, and
+     * at an INF station it also leaves Util (a delay's Util is its QLen; a held job does no
+     * work). Port of MATLAB ssa_bas_held. QN and UN are updated in place.
+     */
+    static void applyBasHeld(NetworkStruct sn, Map<Integer, Matrix> tranSysState, Matrix QN, Matrix UN) {
+        if (sn.isbasblocking == null || tranSysState == null || tranSysState.get(0) == null) {
+            return;
+        }
+        Matrix cumt = tranSysState.get(0);
+        int n = cumt.getNumElements();
+        if (n == 0) {
+            return;
+        }
+        double[] dt = new double[n];
+        double prev = 0.0;
+        for (int t = 0; t < n; t++) {
+            double c = cumt.get(t);
+            dt[t] = c - prev;
+            prev = c;
+        }
+        double total = prev;
+        if (total <= 0) {
+            return;
+        }
+        for (int ist = 0; ist < sn.nstations; ist++) {
+            int ind = (int) sn.stationToNode.get(ist);
+            if (!jline.lang.state.BasBlock.isBlocking(sn, ind)) {
+                continue;
+            }
+            int[] codes = jline.lang.state.BasBlock.codes(sn, ind);
+            int nc = jline.lang.state.BasBlock.ncols(codes);
+            int isf = (int) sn.nodeToStateful.get(ind);
+            Matrix X = tranSysState.get(1 + isf);
+            if (codes.length == 0 || X == null || X.getNumCols() < nc) {
+                continue;
+            }
+            // the block trails the row; the buffer may have grown on the left only
+            int c0 = X.getNumCols() - nc;
+            boolean inf = sn.sched.get(sn.stations.get(ist)) == SchedStrategy.INF;
+            for (int kk = 0; kk < codes.length; kk++) {
+                double acc = 0.0;
+                for (int t = 0; t < n; t++) {
+                    acc += dt[t] * X.get(t, c0 + kk);
+                }
+                double shift = acc / total;
+                if (shift <= 0) {
+                    continue;
+                }
+                int[] rjs = jline.lang.state.BasBlock.decode(sn, codes[kk]);
+                QN.set(ist, rjs[0], QN.get(ist, rjs[0]) - shift);
+                QN.set(rjs[1], rjs[2], QN.get(rjs[1], rjs[2]) + shift);
+                if (inf) {
+                    UN.set(ist, rjs[0], UN.get(ist, rjs[0]) - shift);
+                }
+            }
+        }
     }
 
     /**

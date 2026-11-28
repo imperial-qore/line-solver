@@ -10,6 +10,10 @@ function [W,rhohat]=qsys_gig1_ubnd_kingman(lambda,mu,ca,cs)
 % Biometrika 49(3/4), 315-324.
 
 rho=lambda/mu;
+if rho >= 1 % saturated: no steady state, the mean response time is unbounded
+    W = Inf; rhohat = 1;
+    return
+end
 Wq = lambda*(ca^2/lambda^2 + cs^2/mu^2)/(2*(1-rho));
 W = Wq + 1/mu;
 rhohat = W*lambda/(1+W*lambda); % so that M/M/1 formulas still hold

@@ -184,7 +184,18 @@ classdef JNetwork < Model
         end
 
         % Additional methods for coherence with MNetwork
-        
+
+        function logPath = getLogPath(self)
+            % LOGPATH = GETLOGPATH()
+            % Log folder of the JAR model, '' when unset as in MNetwork.
+            logPath = char(self.obj.getLogPath());
+        end
+
+        function setLogPath(self, logPath)
+            % SETLOGPATH(LOGPATH)
+            self.obj.setLogPath(logPath);
+        end
+
         function nodes = getNodes(self)
             % NODES = GETNODES()
             javaNodes = self.obj.getNodes();

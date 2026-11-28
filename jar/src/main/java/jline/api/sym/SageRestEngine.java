@@ -55,7 +55,7 @@ public class SageRestEngine implements SymEngine {
     private int timeoutSeconds = DEFAULT_TIMEOUT_SECONDS;
 
     /**
-     * @param baseUrl base URL of the service, e.g. "http://localhost:8080"
+     * @param baseUrl base URL of the service, e.g. "http://localhost:29204"
      */
     public SageRestEngine(String baseUrl) {
         if (baseUrl == null || baseUrl.trim().length() == 0) {

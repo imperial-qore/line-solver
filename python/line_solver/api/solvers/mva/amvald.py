@@ -21,6 +21,7 @@ from ...pfqn.utils import pfqn_lldfun, pfqn_cdfun, pfqn_jdfun
 # Import SchedStrategy from the canonical source
 from ....lang.base import SchedStrategy
 from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
+from line_solver import _timeutil
 
 SCHED_INF, SCHED_FCFS, SCHED_SIRO, SCHED_PS, SCHED_HOL, SCHED_LCFSPR, SCHED_EXT = 0, 1, 2, 3, 4, 5, 6
 
@@ -1128,7 +1129,8 @@ def solver_amvald(
 
     # MATLAB: while (outer_iter < 2 || max(max(abs(Qchain-QchainOuter_1))) > tol) && outer_iter < sqrt(options.iter_max) && totiter <= max_totiter
     _console.loop('running the AMVA fixed point (tolerance %g)', tol)
-    while (outer_iter < 2 or np.max(np.abs(Qchain - QchainOuter_1)) > tol) and outer_iter < max_outer_iter and totiter <= max_totiter:
+    while (outer_iter < 2 or np.max(np.abs(Qchain - QchainOuter_1)) > tol) and outer_iter < max_outer_iter and totiter <= max_totiter \
+            and not _timeutil.exceeded():
         outer_iter += 1
         QchainOuter_1 = Qchain.copy()
         XchainOuter_1 = Xchain.copy()
@@ -1155,7 +1157,8 @@ def solver_amvald(
                     # Iterate at population N-1_s until convergence
                     iter_s = 0
                     Qchain_s_1 = Qchain_s + np.inf
-                    while (iter_s < 2 or np.max(np.abs(Qchain_s - Qchain_s_1)) > tol) and iter_s <= max_outer_iter:
+                    while (iter_s < 2 or np.max(np.abs(Qchain_s - Qchain_s_1)) > tol) and iter_s <= max_outer_iter \
+                            and not _timeutil.exceeded():
                         iter_s += 1
 
                         Qchain_s_1 = Qchain_s.copy()
@@ -1234,7 +1237,8 @@ def solver_amvald(
         inner_iter = 0
         Qchain_1 = Qchain + np.inf
 
-        while (inner_iter < 2 or np.max(np.abs(Qchain - Qchain_1)) > tol) and inner_iter <= max_outer_iter:
+        while (inner_iter < 2 or np.max(np.abs(Qchain - Qchain_1)) > tol) and inner_iter <= max_outer_iter \
+                and not _timeutil.exceeded():
             inner_iter += 1
 
             Qchain_1 = Qchain.copy()

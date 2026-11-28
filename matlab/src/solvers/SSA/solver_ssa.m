@@ -293,6 +293,23 @@ for act=1:A
     immfeed_selfloop{act} = immfeedMask(act);
 end
 enabled_next_states = cell(1,A);
+% True BAS (BUG-110): a DEP of a blocking station toward another stateful node
+% has several outcomes at different rates (a held job's instant transfer, a
+% completion still in service, the become-blocked move that holds one more
+% job), so those actions are enumerated apart by ssa_bas_enabled, as the
+% CTMC generator does with State.basDepVariants / State.basBlockArc.
+basAct = false(1,A);
+basCodesAct = cell(1,A);
+for act=1:A
+    if event_a{act} == EventType.DEP && ~immfeed_selfloop{act} ...
+            && node_p{act} ~= local && node_p{act} ~= node_a{act} ...
+            && sn.isstateful(node_p{act}) ...
+            && isfield(sn,'isbasblocking') && numel(sn.isbasblocking) >= node_a{act} ...
+            && sn.isbasblocking(node_a{act}) == 1
+        basAct(act) = true;
+        basCodesAct{act} = State.basCodes(sn, node_a{act});
+    end
+end
 
 %% Start main simulation loop
 isSimulation = true; % allow state vector to grow, e.g. for FCFS buffers
@@ -319,6 +336,9 @@ try
             % derived tags of each enabled transition, as rows [statefulIndex class]
             enabled_tagS = {};
             enabled_tagP = {};
+            % per-transition successor overriding enabled_next_states{act}, for
+            % an action with several outcomes (the true-BAS arcs)
+            enabled_nextov = {};
             ctr = 1;
             A = length(sync);
             G = length(gsync);
@@ -358,6 +378,30 @@ try
                 % advance unscaled.
                 if hasGD && sn.isstation(node_a{act}) && (event_a{act} == EventType.DEP || event_a{act} == EventType.PHASE)
                     rate_a{act} = rate_a{act} * gdNow(sn.nodeToStation(node_a{act}), class_a{act});
+                end
+
+                if basAct(act)
+                    isf_pb = sn.nodeToStateful(node_p{act});
+                    [bRate, bNext, bTagS, bTagP, bDep, bStartA, bPreA, bStartP, bPreP, eventCache] = ssa_bas_enabled(sn, sync{act}, cur_state, ...
+                        isf_a, isf_pb, node_a{act}, class_a{act}, node_p{act}, event_p{act}, class_p{act}, basCodesAct{act}, ...
+                        enabled_next_states{act}{isf_a}, rate_a{act}, outprob_a{act}, start_a{act}, preempt_a{act}, ...
+                        isSimulation, eventCache, aectx, R);
+                    depRatesSamples(samples_collected,isf_a,class_a{act}) = depRatesSamples(samples_collected,isf_a,class_a{act}) + bDep;
+                    arvRatesSamples(samples_collected,isf_pb,class_p{act}) = arvRatesSamples(samples_collected,isf_pb,class_p{act}) + bDep;
+                    startRatesSamples(samples_collected,isf_a,:) = reshape(startRatesSamples(samples_collected,isf_a,:),1,R) + bStartA;
+                    preemptRatesSamples(samples_collected,isf_a,:) = reshape(preemptRatesSamples(samples_collected,isf_a,:),1,R) + bPreA;
+                    startRatesSamples(samples_collected,isf_pb,:) = reshape(startRatesSamples(samples_collected,isf_pb,:),1,R) + bStartP;
+                    preemptRatesSamples(samples_collected,isf_pb,:) = reshape(preemptRatesSamples(samples_collected,isf_pb,:),1,R) + bPreP;
+                    for ib = 1:numel(bRate)
+                        enabled_rates(ctr) = bRate(ib);
+                        enabled_sync(ctr) = act;
+                        enabled_fcr(ctr,:) = [0 0 0 0];
+                        enabled_tagS{ctr} = bTagS{ib};
+                        enabled_tagP{ctr} = bTagP{ib};
+                        enabled_nextov{ctr} = bNext{ib};
+                        ctr = ctr + 1;
+                    end
+                    continue
                 end
 
                 for ia=1:size(enabled_next_states{act}{isf_a},1) % for all possible new states, check if they are enabled
@@ -581,7 +625,7 @@ try
                 end
             end
         else
-            [enabled_next_states,enabled_rates,enabled_sync,gctr_start,depRatesSamples,arvRatesSamples,outprob_a,outprob_p,rate_a, eventCache,startRatesSamples,preemptRatesSamples,enabled_tagS,enabled_tagP] = solver_ssa_findenabled(sn,node_a,enabled_next_states,cur_state,outprob_a,event_a,class_a,isSimulation,node_p,local,outprob_p,event_p,class_p,sync,gsync,depRatesSamples,samples_collected,arvRatesSamples,last_node_a,last_node_p,eventCache,startRatesSamples,preemptRatesSamples);
+            [enabled_next_states,enabled_rates,enabled_sync,gctr_start,depRatesSamples,arvRatesSamples,outprob_a,outprob_p,rate_a, eventCache,startRatesSamples,preemptRatesSamples,enabled_tagS,enabled_tagP,enabled_nextov] = solver_ssa_findenabled(sn,node_a,enabled_next_states,cur_state,outprob_a,event_a,class_a,isSimulation,node_p,local,outprob_p,event_p,class_p,sync,gsync,depRatesSamples,samples_collected,arvRatesSamples,last_node_a,last_node_p,eventCache,startRatesSamples,preemptRatesSamples,basAct,basCodesAct);
         end
         %% Gillespie direct method
         tot_rate = sum(enabled_rates);
@@ -659,7 +703,11 @@ try
 
         %% Update current state and sample counter
         cur_state_1 = cur_state;
-        cur_state = enabled_next_states{enabled_sync(selected_transition)};
+        if selected_transition <= numel(enabled_nextov) && ~isempty(enabled_nextov{selected_transition})
+            cur_state = enabled_nextov{selected_transition};
+        else
+            cur_state = enabled_next_states{enabled_sync(selected_transition)};
+        end
 
         %% FCR WAITQ bookkeeping (see _kb/06-solver-catalog.md, SSA FCR)
         if fcrOn && use_inline

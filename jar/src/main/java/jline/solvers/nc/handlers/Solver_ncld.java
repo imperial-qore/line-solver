@@ -28,6 +28,28 @@ public final class Solver_ncld {
     private Solver_ncld() {}
 
     public static SolverNC.SolverNCLDReturn solver_ncld(NetworkStruct sn, SolverOptions options) {
+        // A finite multiserver station beside a declared limited load dependence
+        // runs at min(n,c)*lld(n), as in SolverCTMC and SolverSSA. The lld row alone
+        // (all ones at a station that declares none) dropped c, and the gate below
+        // never saw it: it fires only when EVERY finite station has more than one
+        // server, so one single-server queue disarmed it (MATLAB solver_ncld,
+        // ncld_fold_servers). The folded row is scoped to this call, as MATLAB's
+        // value-copy sn is, so a caller re-solving the same struct does not read it
+        // back as a declared load dependence and fold c in a second time.
+        if (sn.lldscaling != null && !sn.lldscaling.isEmpty() && hasFiniteMultiserver(sn.nservers)
+                && !lldEncodesMultiserver(sn, sn.nservers, sn.nstations)) {
+            Matrix lldDeclared = sn.lldscaling;
+            sn.lldscaling = ncldFoldServers(sn);
+            try {
+                return solverNcldBody(sn, options, true);
+            } finally {
+                sn.lldscaling = lldDeclared;
+            }
+        }
+        return solverNcldBody(sn, options, false);
+    }
+
+    private static SolverNC.SolverNCLDReturn solverNcldBody(NetworkStruct sn, SolverOptions options, boolean msFolded) {
         int M = sn.nstations;
         int K = sn.nclasses;
         Matrix nservers = sn.nservers;
@@ -51,7 +73,7 @@ public final class Solver_ncld {
                         j++;
                     }
                 }
-            } else if (lldEncodesMultiserver(sn, nservers, M)) {
+            } else if (msFolded || lldEncodesMultiserver(sn, nservers, M)) {
                 // The caller (SolverNC) already expressed every multiserver as
                 // mu(n)=min(n,c), which is what this guard asks for, so the model is
                 // supported. nservers is deliberately left at c: utilization is the
@@ -133,6 +155,9 @@ public final class Solver_ncld {
 
         while (Matrix.ones(eta.getNumRows(), eta.getNumCols()).sub(eta.elementDiv(eta_1))
                 .elementMaxAbs() > options.iter_tol && iter < options.iter_max) {
+            if (iter > 0 && jline.util.LineTimeout.exceeded()) {
+                break; // wall-clock budget: keep the last non-exponential iterate
+            }
             iter += 1;
             eta_1 = eta.copy();
             M = sn.nstations;
@@ -237,7 +262,7 @@ public final class Solver_ncld {
                         j++;
                     }
                 } else {
-                    if (options.method.equalsIgnoreCase("exact") && nservers.get(i) > 1) {
+                    if (options.method.equalsIgnoreCase("exact") && nservers.get(i) > 1 && !msFolded) {
                         InputOutput.line_warning("solver_ncld", "SolverNC does not support exact multiserver yet. Switching to approximate method.");
                     }
                     for (int j = 0; j < C; j++) {
@@ -461,9 +486,29 @@ public final class Solver_ncld {
             T = snDeaggragatedChains.T;
             Cmat = snDeaggragatedChains.C;
             X = snDeaggragatedChains.X;
+            // The FCFS correction reads sum(U) as a utilization in [0,1]. At a
+            // limited-load-dependent station the deaggregated U is T*ST at scaling 1,
+            // which reaches max(lldscaling) at saturation: fed in raw it gave rho > 1 and
+            // service times that diverged (Tput 0, RespT ~1e14 on every multi-class
+            // load-dependent FCFS model). Present the station as a server of capacity
+            // c = max(lldscaling): U/c as utilization, c as server count (solver_ncld.m).
+            Matrix Uapx = U.copy();
+            Matrix capapx = nservers.copy();
+            for (int i = 0; i < M; i++) {
+                double ci = nservers.get(i);
+                if (Double.isFinite(ci) && ci <= 1.0) {
+                    double pk = Matrix.extractRows(lldscaling, i, i + 1, null).elementMax();
+                    if (Double.isFinite(pk) && pk > 0.0) {
+                        for (int k = 0; k < Uapx.getNumCols(); k++) {
+                            Uapx.set(i, k, Uapx.get(i, k) / pk);
+                        }
+                        capapx.set(i, pk);
+                    }
+                }
+            }
             Ret.npfqnNonexpApprox NPFQNret = Npfqn_nonexp_approx.npfqn_nonexp_approx(
                     options.config.highvar == null ? "default" : options.config.highvar,
-                    sn, ST0.copy(), V, SCV, T, U, gamma, nservers);
+                    sn, ST0.copy(), V, SCV, T, Uapx, gamma, capapx);
             ST = NPFQNret.ST;
             gamma = NPFQNret.gamma;
             eta = NPFQNret.eta.transpose();
@@ -613,28 +658,96 @@ public final class Solver_ncld {
     }
 
     /**
+     * True if any station has a finite server count above one.
+     */
+    private static boolean hasFiniteMultiserver(Matrix nservers) {
+        for (int i = 0; i < nservers.getNumElements(); i++) {
+            double c = nservers.get(i);
+            if (Double.isFinite(c) && c > 1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Multiplies min(n,c) into the limited load-dependence row of every finite
+     * multiserver station (MATLAB solver_ncld, local function ncld_fold_servers).
+     * The row is first widened, holding its last column, to reach both c and the
+     * closed population, so the saturation level that pfqn_ldmx_ec reads off the
+     * row stays where the station actually saturates. Returns a new matrix; the
+     * declared one is left untouched.
+     */
+    private static Matrix ncldFoldServers(NetworkStruct sn) {
+        Matrix lld = sn.lldscaling;
+        int M = lld.getNumRows();
+        int w = lld.getNumCols();
+        double Ntot = 0;
+        for (int r = 0; r < sn.njobs.getNumElements(); r++) {
+            double n = sn.njobs.get(r);
+            if (Double.isFinite(n)) {
+                Ntot += n;
+            }
+        }
+        int width = Math.max(w, (int) FastMath.ceil(Ntot));
+        for (int i = 0; i < sn.nservers.getNumElements(); i++) {
+            double c = sn.nservers.get(i);
+            if (Double.isFinite(c)) {
+                width = Math.max(width, (int) FastMath.ceil(c));
+            }
+        }
+        Matrix out = new Matrix(M, width);
+        for (int i = 0; i < M; i++) {
+            double c = sn.nservers.get(i);
+            boolean multi = Double.isFinite(c) && c > 1;
+            for (int j = 0; j < width; j++) {
+                double v = lld.get(i, Math.min(j, w - 1));
+                if (multi) {
+                    v *= FastMath.min((double) (j + 1), c);
+                }
+                out.set(i, j, v);
+            }
+        }
+        return out;
+    }
+
+    /**
      * True if every finite multi-server station already carries mu(n)=min(n,c) in
      * lldscaling, i.e. the multiserver is fully described by the load-dependent
      * rates and needs no further handling.
+     * The row is checked as far as a station's queue can reach: the closed
+     * population on a closed model (min(n,c)=n below it, so a row of width N
+     * suffices even when c > N), and at least c on an open or mixed one, whose open
+     * chains take the queue past any closed population. The open case used to be
+     * refused outright (Ntot < 1 on a purely open model), so a row the 'exact' arm
+     * had already converted was folded a SECOND time by ncldFoldServers, giving a
+     * 2-server station the rates of min(n,2)^2 (MATLAB solver_ncld.m).
      */
     private static boolean lldEncodesMultiserver(NetworkStruct sn, Matrix nservers, int M) {
         if (sn.lldscaling == null || sn.lldscaling.isEmpty()) {
             return false;
         }
         double Ntot = 0;
+        boolean hasOpen = false;
         for (int r = 0; r < sn.njobs.length(); r++) {
             double n = sn.njobs.get(r);
             if (Double.isFinite(n)) {
                 Ntot += n;
+            } else if (Double.isInfinite(n)) {
+                hasOpen = true;
             }
         }
-        if (!Double.isFinite(Ntot) || Ntot < 1 || sn.lldscaling.getNumCols() < (int) Ntot) {
+        if (!hasOpen && Ntot < 1) {
             return false;
         }
         for (int i = 0; i < M; i++) {
             double c = nservers.get(i);
             if (Double.isFinite(c) && c > 1) {
-                for (int j = 0; j < (int) Ntot; j++) {
+                int reach = hasOpen ? (int) FastMath.max(Ntot, c) : (int) Ntot;
+                if (sn.lldscaling.getNumCols() < reach) {
+                    return false;
+                }
+                for (int j = 0; j < reach; j++) {
                     if (sn.lldscaling.get(i, j) != FastMath.min((double) (j + 1), c)) {
                         return false;
                     }

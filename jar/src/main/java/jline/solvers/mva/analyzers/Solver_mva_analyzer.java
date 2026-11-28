@@ -21,6 +21,7 @@ import jline.solvers.mva.MVAResult;
 import jline.solvers.mva.handlers.Solver_amva;
 import jline.solvers.mva.handlers.Solver_sqd;
 import jline.solvers.mva.handlers.Solver_mvablo;
+import jline.solvers.mva.handlers.Solver_debemva;
 import jline.solvers.mva.handlers.Solver_mva;
 import jline.solvers.mva.handlers.Solver_mva_sum;
 import jline.solvers.mva.handlers.Solver_qna;
@@ -170,6 +171,8 @@ public final class Solver_mva_analyzer {
             ret = Solver_sqd.solver_sqd(sn, options);
         } else if ("mvablo".equals(method)) {
             ret = Solver_mvablo.solver_mvablo(sn, options);
+        } else if ("debemva".equals(method)) {
+            ret = Solver_debemva.solver_debemva(sn, options);
         } else if ("sum".equals(method) || "esum".equals(method)) {
             ret = Solver_mva_sum.solver_mva_sum(sn, options);
         } else if ("qna".equals(method)) {

@@ -9,7 +9,7 @@ swept through saturation, where that bias peaks.
 
   'minnormal'  min-normal closure (Guenther, Stefanek, Bradley), mean and
                covariance solved self-consistently
-  'refined'    O(1/N) refined mean field on the mean-field fixed point
+  'mnrefined'  O(1/N) refined mean field on the mean-field fixed point
 """
 
 import numpy as np
@@ -79,10 +79,10 @@ if __name__ == "__main__":
     GlobalConstants.set_verbose(VerboseLevel.SILENT)
 
     Nvals = [2, 4, 6, 8]
-    methods = ['closing', 'minnormal', 'refined']
+    methods = ['closing', 'minnormal', 'mnrefined']
 
     print('Closed model: Delay(Z=1) -> Queue(PS, mu=1, c=2), sweeping population\n')
-    print('%4s %10s %10s %10s %10s' % ('N', 'CTMC Q2', 'closing', 'minnormal', 'refined'))
+    print('%4s %10s %10s %10s %10s' % ('N', 'CTMC Q2', 'closing', 'minnormal', 'mnrefined'))
     for N in Nvals:
         model = local_model(N)
         qexact = _qlen(CTMC(model).getAvg()[0], 1)
@@ -93,7 +93,7 @@ if __name__ == "__main__":
     # is the stationary distribution of the birth-death chain this model reduces
     # to, with birth rate (N-n) and death rate min(n,2)
     print('\nQueue-length standard deviation at the server (exact vs closures)')
-    print('%4s %10s %10s %10s' % ('N', 'exact', 'minnormal', 'refined'))
+    print('%4s %10s %10s %10s' % ('N', 'exact', 'minnormal', 'mnrefined'))
     for N in Nvals:
         model = local_model(N)
         p = np.ones(N + 1)
@@ -104,7 +104,7 @@ if __name__ == "__main__":
         std_exact = float(np.sqrt(np.sum(p * n ** 2) - np.sum(p * n) ** 2))
 
         row = []
-        for m in ('minnormal', 'refined'):
+        for m in ('minnormal', 'mnrefined'):
             solver = FLD(model, method=m)
             solver.getAvg()
             row.append(float(solver.getMoments()['QStd'][1, 0]))
@@ -115,12 +115,12 @@ if __name__ == "__main__":
     # closing family evaluates alpha; the other FLD methods refuse the model.
     alpha = [1.0, 1.7, 2.2, 2.5, 2.6, 2.65]
     print('\nLoad-dependent server, alpha = %s' % np.array2string(np.array(alpha)))
-    print('%4s %10s %10s %10s %10s' % ('N', 'exact', 'closing', 'minnormal', 'refined'))
+    print('%4s %10s %10s %10s %10s' % ('N', 'exact', 'closing', 'minnormal', 'mnrefined'))
     for N in range(2, 7):
         model = local_ld_model(N, alpha)
         qexact = _qlen(CTMC(model).getAvg()[0], 1)
         row = [_qlen(FLD(model, method=m).getAvg()[0], 1)
-               for m in ('closing', 'minnormal', 'refined')]
+               for m in ('closing', 'minnormal', 'mnrefined')]
         print('%4d %10.4f %10.4f %10.4f %10.4f' % (N, qexact, row[0], row[1], row[2]))
 
     # min() is not the only non-linear rate term. The capacity share of a DPS

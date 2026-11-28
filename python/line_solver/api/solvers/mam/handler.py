@@ -9,6 +9,7 @@ Port from MATLAB solver_mam_basic.m
 """
 
 import numpy as np
+from line_solver import _timeutil
 import numpy.matlib as ml
 from dataclasses import dataclass, field
 from typing import Optional, Dict, List, Tuple, Any
@@ -70,6 +71,15 @@ try:
 except ImportError:
     HAS_MMAPPH1NPPR = False
     MMAPPH1NPPR = None
+
+# MMAPPH1PRPR solves the MMAP[K]/PH[K]/1 preemptive-resume priority queue used
+# for FCFSPRPRIO stations with non-identical class priorities
+try:
+    from ...butools.queues import MMAPPH1PRPR
+    HAS_MMAPPH1PRPR = True
+except ImportError:
+    HAS_MMAPPH1PRPR = False
+    MMAPPH1PRPR = None
 
 # Import qbd_setupdelayoff for SetupTask analysis
 try:
@@ -450,7 +460,7 @@ def _mam_gk1_applicable(sn, ist: int, K: int, nservers) -> bool:
     if procid is None:
         procid = sn.procid
     non_ph = (ProcessType.DET, ProcessType.UNIFORM, ProcessType.GAMMA,
-              ProcessType.PARETO, ProcessType.WEIBULL, ProcessType.LOGNORMAL,
+              ProcessType.PARETO, ProcessType.WEIBULL, ProcessType.LOGLOGISTIC, ProcessType.MASSATORIGIN, ProcessType.LOGNORMAL,
               ProcessType.ME)
     if not any(procid[ist, k] in non_ph for k in range(K)):
         return False
@@ -558,7 +568,7 @@ def _mam_warn_carried(sn, ist: int, K: int, corr: np.ndarray) -> None:
     if procid is None:
         procid = sn.procid
     non_ph = (ProcessType.DET, ProcessType.UNIFORM, ProcessType.GAMMA,
-              ProcessType.PARETO, ProcessType.WEIBULL, ProcessType.LOGNORMAL,
+              ProcessType.PARETO, ProcessType.WEIBULL, ProcessType.LOGLOGISTIC, ProcessType.MASSATORIGIN, ProcessType.LOGNORMAL,
               ProcessType.ME)
     fitted = [k for k in range(K) if procid[ist, k] in non_ph and not corr[k]]
     if fitted:
@@ -986,6 +996,133 @@ def _mam_finite_cap_open(
     return float(meanQ), float(loss), None
 
 
+def _mam_basic_lcfspr(sn, ist: int, S: np.ndarray, Strue: np.ndarray, lambdas: np.ndarray,
+                      V: np.ndarray, K: int, C: int, N: np.ndarray, warned: set):
+    """
+    Per-class mean number in system and sojourn time at the LCFS-PR station
+    ``ist`` from Takine's matrix product form (qsys_mmapgk1_lcfspr), fed by the
+    station's marked arrival process, one mark per class. An open model takes the
+    means directly; an all-closed one truncates each class's marginal distribution
+    at its population and renormalizes, as the FCFS branch does with MMAPPH1FCFS.
+
+    Returns (Qk, Rk, lamK). Mirrors MATLAB ``mam_basic_lcfspr``.
+    """
+    from line_solver.api.me.solver_nc_mem import sn_get_buffer_size
+    from ...qsys import qsys_mmapgk1_lcfspr
+    from ...mam.map_analysis import map_mean, map_scale
+    from ....constants import GlobalConstants
+    stname = _station_name(sn, ist)
+    nservers = _get_nservers(sn)
+    if nservers[ist] != 1:
+        raise LineUnsupportedError(
+            "Station %s is LCFS-PR with %g servers. The MAM analysis of LCFS-PR (Takine 2002) is a "
+            "single-server result; use SolverCTMC or SolverJMT." % (stname, nservers[ist]),
+            error_id='LINE:unsupported:Structure')
+    if np.isfinite(sn_get_buffer_size(sn, ist)):
+        raise LineUnsupportedError(
+            "Station %s is LCFS-PR with a finite capacity, which the MAM analysis of LCFS-PR does not "
+            "cover; use SolverCTMC or SolverJMT." % stname, error_id='LINE:unsupported:Structure')
+    if _is_setup_station(sn, ist):
+        raise LineUnsupportedError(
+            "Station %s is LCFS-PR with setup times, which the MAM analysis of LCFS-PR does not "
+            "cover; use SolverCTMC or SolverJMT." % stname, error_id='LINE:unsupported:Structure')
+
+    Qk = np.zeros(K)
+    Rk = np.zeros(K)
+    D_list, class_rates, _ = _build_mmap_arrival(sn, ist, lambdas, V, K, C)
+    if D_list is None:
+        return Qk, Rk, np.zeros(K)  # no traffic reaches the station
+    if len(D_list) - 1 != K:
+        raise LineUnsupportedError(
+            "The arrival process at station %s carries %d marks for %d classes."
+            % (stname, len(D_list) - 1, K), error_id='LINE:unsupported:Structure')
+    # _build_mmap_arrival returns the BuTools shape [D0, D^(1)..D^(K)]; the
+    # LINE convention carries the aggregate D1 second.
+    blocks = [np.asarray(D_list[1 + k], dtype=float) for k in range(K)]
+    mmap_line = [np.asarray(D_list[0], dtype=float), sum(blocks)] + blocks
+    lamK = np.array([float(r) for r in class_rates])
+    lamK[~np.isfinite(lamK)] = 0.0
+
+    # Service laws. A class that DECLARES a law with no exact phase-type form is
+    # read through its transform sn.lst, as in MMAP[K]/G[K]/1 FCFS; every other
+    # one through its phase-type representation. S may be inflated over Strue by
+    # the self-looping-class interference, and the law is scaled with it.
+    non_ph = (ProcessType.DET, ProcessType.UNIFORM, ProcessType.GAMMA,
+              ProcessType.PARETO, ProcessType.WEIBULL, ProcessType.LOGLOGISTIC,
+              ProcessType.MASSATORIGIN, ProcessType.LOGNORMAL, ProcessType.ME)
+    procid = getattr(sn, 'procid_declared', None)
+    if procid is None:
+        procid = sn.procid
+    corr = _corr_service_classes(sn, ist, K)
+    if np.any(corr) and ('lcfspr_carried', ist) not in warned:
+        warned.add(('lcfspr_carried', ist))
+        from ...io.logging import line_warning_always
+        names = list(getattr(sn, 'classnames', [])) or ['class%d' % k for k in range(K)]
+        line_warning_always(
+            "solver_mam_basic",
+            "Station %s has a correlated MAP service (class %s) under LCFS-PR. The matrix product form "
+            "reads it through its renewal marginal, which discards the autocorrelation; SolverCTMC "
+            "carries it exactly.", stname, ', '.join(names[k] for k in range(K) if corr[k]))
+    lst = getattr(sn, 'lst', None)
+    no_load = {'lst': lambda s: 1.0, 'moments': [0.0, 0.0]}
+    svc = []
+    for k in range(K):
+        if lamK[k] <= 0 or not np.isfinite(S[ist, k]) or S[ist, k] <= 0:
+            svc.append(no_load)
+            lamK[k] = max(lamK[k], 0.0)
+            continue
+        a = float(S[ist, k] / Strue[ist, k])
+        ph = sn.proc[ist][k] if (getattr(sn, 'proc', None) is not None and ist < len(sn.proc)
+                                 and sn.proc[ist] is not None and k < len(sn.proc[ist])) else None
+        if (procid[ist, k] in non_ph and lst is not None and len(lst) > ist
+                and lst[ist] is not None and len(lst[ist]) > k and lst[ist][k] is not None):
+            svc.append({'lst': (lambda s, f=lst[ist][k], a=a: f(a * s)),
+                        'moments': [float(S[ist, k])]})
+            continue
+        if not (isinstance(ph, (list, tuple)) and len(ph) >= 2):
+            svc.append(no_load)
+            continue
+        D0s = np.asarray(ph[0], dtype=float)
+        D1s = np.asarray(ph[1], dtype=float)
+        if np.any(np.isnan(D0s)):
+            svc.append(no_load)
+        elif sn.procid[ist, k] in (ProcessType.ME, ProcessType.RAP):
+            ratio = float(map_mean(D0s, D1s)) / float(S[ist, k])
+            svc.append([D0s * ratio, D1s * ratio])
+        else:
+            D0n, D1n = map_scale(D0s, D1s, float(S[ist, k]))
+            svc.append([np.asarray(D0n, dtype=float), np.asarray(D1n, dtype=float)])
+
+    # a class with no service (S = Inf) carries no load; skip it rather than form Inf*0
+    Sk = S[ist, :K]
+    fin = np.isfinite(Sk)
+    rho = float(np.sum(lamK[fin] * Sk[fin]))
+    if rho >= 1.0 - GlobalConstants.FineTol:
+        for k in range(K):
+            Qk[k] = N[k]
+            if lamK[k] > 0:
+                Rk[k] = Qk[k] / lamK[k]
+        return Qk, Rk, lamK
+    if np.any(np.isinf(N)):
+        res = qsys_mmapgk1_lcfspr(mmap_line, svc)
+        Qk = np.asarray(res.classMeanQueueLength, dtype=float).copy()
+        Rk = np.asarray(res.meanSojournTime, dtype=float).copy()
+    else:
+        res = qsys_mmapgk1_lcfspr(mmap_line, svc, n_max=int(np.max(N)))
+        for k in range(K):
+            if lamK[k] <= 0:
+                continue
+            Nk = int(N[k])
+            p = np.array(res.classQueueLengthDistr[k, :Nk + 1], dtype=float)
+            p[-1] = abs(1.0 - np.sum(p[:-1]))
+            p = p / np.sum(p)
+            Qk[k] = max(0.0, min(float(Nk), float(np.arange(Nk + 1) @ p)))
+            Rk[k] = Qk[k] / lamK[k]
+    from ...io.logging import line_debug
+    line_debug("Using MMAP[%d]/G[%d]/1 LCFS-PR solver at station %s" % (K, K, stname))
+    return Qk, Rk, lamK
+
+
 def _build_mmap_arrival(
     sn: NetworkStruct,
     ist: int,
@@ -1035,6 +1172,85 @@ def _build_mmap_arrival(
     return D_list, class_rates, total_lambda
 
 
+def _source_class_map(sn, src, k):
+    """(D0, D1) of the arrival process the source declares for class k, or None
+    when the class has none there (Disabled) or it is not stored as a MAP."""
+    proc = getattr(sn, 'proc', None)
+    if proc is None or src >= len(proc) or proc[src] is None or k >= len(proc[src]):
+        return None
+    ph = proc[src][k]
+    if not (isinstance(ph, (list, tuple)) and len(ph) >= 2):
+        return None
+    a0 = np.asarray(ph[0], dtype=float)
+    a1 = np.asarray(ph[1], dtype=float)
+    if not (a0.ndim == 2 and a0.shape == a1.shape and a0.shape[0] == a0.shape[1]):
+        return None
+    if not (np.all(np.isfinite(a0)) and np.all(np.isfinite(a1))):
+        return None
+    return a0, a1
+
+
+def _mark_multiclass_chains(sn, src, class_rates, K, streams):
+    """Appends to STREAMS one marked stream per open chain that holds several
+    classes, and returns the set of classes so covered.
+
+    Port of the per-chain block of solver_mam_basic.m (chainSysArrivals,
+    mmap_mark, mmap_normalize, mmap_scale(.., 1./tgtrates, 0)). mmap_mark is
+    handed a ROW of mark probabilities there, so it reads the FIRST mark of the
+    chain's system arrival process alone: the stream of the chain's first class
+    is what gets split, and the source streams of the chain's other classes
+    survive only as phases of D0. A chain whose first class declares no arrival
+    process at the source is left to the per-class path.
+    """
+    done = set()
+    inchain_map = getattr(sn, 'inchain', None)
+    if not inchain_map:
+        return done
+    njobs = np.asarray(sn.njobs, dtype=float).flatten()
+    from ...mam.map_analysis import map_prob as _map_prob
+    for c in sorted(inchain_map.keys()):
+        ic = [int(k) for k in np.asarray(inchain_map[c]).flatten()]
+        if len(ic) < 2 or not np.all(np.isinf(njobs[ic])):
+            continue
+        r = np.array([max(float(class_rates[k]), 0.0) for k in ic])
+        if not np.any(r > 0):
+            continue
+        first = _source_class_map(sn, src, ic[0])
+        if first is None or np.abs(first[1]).sum() < 1e-13:
+            continue
+        D0, D1 = first[0].copy(), first[1].copy()
+        for k in ic[1:]:
+            other = _source_class_map(sn, src, k)
+            # mmap_super_safe folds a zero-rate multi-phase operand to one phase,
+            # and a one-phase operand adds nothing once the diagonal is closed
+            if other is None or other[0].shape[0] < 2 or np.abs(other[1]).sum() < 1e-13:
+                continue
+            nB = other[0].shape[0]
+            D0 = np.kron(D0, np.eye(nB)) + np.kron(np.eye(D0.shape[0]), other[0])
+            D1 = np.kron(D1, np.eye(nB))
+        n = D0.shape[0]
+        # mmap_normalize: clip the off-diagonal of D0, close the diagonal
+        off = np.maximum(D0 - np.diag(np.diag(D0)), 0.0)
+        D1 = np.maximum(D1, 0.0)
+
+        def _close(marks):
+            agg = sum(marks)
+            return off - np.diag(off.sum(axis=1) + agg.sum(axis=1)), agg
+
+        marks = [D1 * (rj / r.sum()) for rj in r]
+        D0n, agg = _close(marks)
+        theta = np.asarray(_map_prob(D0n, agg), dtype=float).flatten()
+        e = np.ones(n)
+        scaled = []
+        for j, mk in enumerate(marks):
+            lj = float(theta @ mk @ e)
+            scaled.append(mk * (r[j] / lj) if lj > 0 else mk * 0.0)
+        D0n, _ = _close(scaled)
+        streams.append((ic, D0n, scaled))
+        done.update(ic)
+    return done
+
+
 def _build_source_mmap(sn, class_rates, K):
     """Builds the marked arrival MMAP [D0, D1_1..D1_K] by superposing the
     per-class renewal MAPs of the source station, each rescaled to the
@@ -1051,9 +1267,14 @@ def _build_source_mmap(sn, class_rates, K):
                 break
         if src is None:
             return None
-        streams = []  # (class index, D0, D1)
+        streams = []  # ([class indices], D0, [one marking matrix per class index])
+        # A chain holding SEVERAL classes is marked as solver_mam_basic.m marks it:
+        # the chain's source stream is split over the chain's classes by their
+        # visit rates at this station (mmap_mark), and each mark is then rescaled
+        # to its own rate with D0 left as it is (the non-iterative mmap_scale).
+        chain_done = _mark_multiclass_chains(sn, src, class_rates, K, streams)
         for k in range(K):
-            if class_rates[k] <= 1e-12:
+            if class_rates[k] <= 1e-12 or k in chain_done:
                 continue
             alpha = None
             T = None
@@ -1092,21 +1313,23 @@ def _build_source_mmap(sn, class_rates, K):
             theta = class_rates[k] * mean_ia
             if not np.isfinite(theta) or theta <= 0:
                 return None
-            streams.append((k, T * theta, D1 * theta))
+            streams.append(([k], T * theta, [D1 * theta]))
         if not streams:
             return None
-        # superpose the independent class streams by Kronecker sums
+        # superpose the independent chain streams by Kronecker sums
         cur_D0 = streams[0][1]
         cur_marks = [np.zeros_like(cur_D0) for _ in range(K)]
-        cur_marks[streams[0][0]] = streams[0][2]
-        for (k, D0b, D1b) in streams[1:]:
+        for k, D1b in zip(streams[0][0], streams[0][2]):
+            cur_marks[k] = D1b
+        for (ks, D0b, D1bs) in streams[1:]:
             nA = cur_D0.shape[0]
             nB = D0b.shape[0]
             IA = np.eye(nA)
             IB = np.eye(nB)
             new_D0 = np.kron(cur_D0, IB) + np.kron(IA, D0b)
             new_marks = [np.kron(cur_marks[r], IB) for r in range(K)]
-            new_marks[k] = new_marks[k] + np.kron(IA, D1b)
+            for k, D1b in zip(ks, D1bs):
+                new_marks[k] = new_marks[k] + np.kron(IA, D1b)
             cur_D0 = new_D0
             cur_marks = new_marks
         return [ml.matrix(cur_D0)] + [ml.matrix(mk) for mk in cur_marks]
@@ -1301,13 +1524,19 @@ def _solve_fcfs_mmapph1_open(
                         RN[k] = QN[k] / TN_k
             return QN, RN
 
-    # HOL with non-identical priorities solves MMAP[K]/PH[K]/1 (BUTools D1=lowest priority vs LINE's lower-value-is-higher convention).
+    # HOL (non-preemptive, MMAPPH1NPPR) or FCFSPRPRIO (preemptive resume, MMAPPH1PRPR) with non-identical priorities
+    # solves MMAP[K]/PH[K]/1 (BUTools D1=lowest priority vs LINE's lower-value-is-higher convention).
     classprio = None
     if getattr(sn, 'classprio', None) is not None:
         classprio = np.asarray(sn.classprio).flatten()
     sched_ist = _get_scheduling(sn, ist)
-    if (sched_ist == SchedStrategy.HOL and classprio is not None and K > 1
-            and np.any(classprio != classprio[0]) and HAS_MMAPPH1NPPR):
+    prio_solver = None
+    if sched_ist == SchedStrategy.HOL and HAS_MMAPPH1NPPR:
+        prio_solver = MMAPPH1NPPR
+    elif sched_ist == SchedStrategy.FCFSPRPRIO and HAS_MMAPPH1PRPR:
+        prio_solver = MMAPPH1PRPR
+    if (prio_solver is not None and classprio is not None and K > 1
+            and np.any(classprio != classprio[0])):
         if len(np.unique(classprio)) != K:
             raise LineUnsupportedError('Solver MAM requires either identical '
                                'priorities or all distinct priorities', error_id='LINE:unsupported:Priority')
@@ -1315,7 +1544,7 @@ def _solve_fcfs_mmapph1_open(
         D_pr = [D_list[0]] + [D_list[1 + int(k)] for k in iK]
         pie_pr = [pie_list[int(k)] for k in iK]
         S_pr = [D0_list[int(k)] for k in iK]
-        result = MMAPPH1NPPR(D_pr, pie_pr, S_pr, 'ncMoms', 1)
+        result = prio_solver(D_pr, pie_pr, S_pr, 'ncMoms', 1)
         QN = np.zeros(K)
         RN = np.zeros(K)
         res_list = result if isinstance(result, list) else [result]
@@ -1739,8 +1968,16 @@ def solver_mam_basic(
         isclosedchain[c] = (not isopenchain[c]) and (not isslcchain[c])
     # backoff can't use uniform 1/Umax (would scale open chains' exogenous arrivals). _kb/06-solver-catalog.md MAM Mixed-network throughput fixed point
     ismixed = bool(np.any(isclosedchain) and np.any(isopenchain))
+    openK = np.zeros(K, dtype=bool)    # classes of open chains
+    closedK = np.zeros(K, dtype=bool)  # classes of closed (non-SLC) chains
+    for c in range(C):
+        if c in inchain_map:
+            ks = np.asarray(inchain_map[c]).flatten().astype(int)
+            openK[ks] = isopenchain[c]
+            closedK[ks] = isclosedchain[c]
     # closed chains in a mixed network are capped at the residual capacity open traffic leaves free, staying inside the M/G/1-type stability region.
     Ulim = 1 - GlobalConstants.CoarseTol
+    closed_model_cap = bool(np.any(isclosedchain))  # non-mixed closed model: cap the iterate at Ulim (solver_mam_basic.m)
 
     # Main iteration loop
     TN_prev = TN.copy() + np.inf
@@ -1751,6 +1988,8 @@ def solver_mam_basic(
     # guard NaN, so `NaN > tol` was False, the fixed point ran ZERO times, and every station kept its initial zeros
     # while the source row alone looked right. Same omitnan reading as the Umax guard below.
     while np.nanmax(np.abs(TN - TN_prev)) > tol and it <= options.iter_max:
+        if it > 0 and _timeutil.exceeded():
+            break  # wall-clock budget: keep the last outer iterate
         it += 1
         TN_prev = TN.copy()
 
@@ -1790,6 +2029,14 @@ def solver_mam_basic(
                 theta = np.min((Ulim - Uopen[binding]) / Uclosed[binding])
                 if theta < 1:
                     lambdas[isclosedchain] = lambdas[isclosedchain] * max(0.0, theta)
+        elif closed_model_cap:
+            # Keep a closed model's iterate strictly inside the stability region: the first iterate N/L is a per-chain bound
+            # whose SUM can overload a shared station while Umax still reads 0, 1/Umax lands on 1-2e-16 (noise in the priority
+            # analyses), and on multi-class FCFS the recomputed Umax rounds to 1.0 or 1-eps, a coin flip between codebases.
+            if np.any(sd):
+                Uimpl = np.max(np.sum(Lchain[sd, :] * lambdas, axis=1) / nservers[sd])
+                if Uimpl > Ulim:
+                    lambdas = lambdas * (Ulim / Uimpl)
         elif Umax >= 1.0:
             lambdas = lambdas / Umax  # MATLAB: lambda = lambda * 1/Umax
 
@@ -1871,6 +2118,23 @@ def solver_mam_basic(
                     for k in inchain:
                         QN[ist, k] = UN[ist, k] / (1.0 - Uden)
                         RN[ist, k] = QN[ist, k] / TN[ist, k] if TN[ist, k] > FINE_TOL else 0.0
+
+            elif _get_scheduling(sn, ist) == SchedStrategy.LCFSPR:
+                # MMAP[K]/G[K]/1 LCFS-PR, Takine's matrix product form: exact for
+                # the station in isolation, so no surrogate delay. A class with no
+                # service keeps the NaN of the FCFS branch (load-bearing in the
+                # Umax gate and the chain-sum wash below).
+                Qlcfs, Rlcfs, lamK = _mam_basic_lcfspr(sn, ist, S, Strue, lambdas, V, K, C, N, me_warned)
+                for k in range(K):
+                    TN[ist, k] = lamK[k]
+                    if not np.isfinite(S[ist, k]):
+                        UN[ist, k] = np.nan
+                        QN[ist, k] = np.nan
+                        RN[ist, k] = np.nan
+                        continue
+                    UN[ist, k] = TN[ist, k] * S[ist, k]
+                    QN[ist, k] = Qlcfs[k]
+                    RN[ist, k] = Rlcfs[k]
 
             else:
                 # FCFS or other queue
@@ -2160,7 +2424,15 @@ def solver_mam_basic(
                                     warnings.warn(f"qsys_mdc_crommelin failed, falling back: {e}")
                                     mdc_skip_surrogate = False
                             else:
-                                mdc_skip_surrogate = False
+                                # A non-Poisson arrival stream takes the exact Q-MAM MAP/D/c
+                                # analysis, as solver_mam_basic.m does for every MAP/D/c
+                                # station (uncaught there as well)
+                                from ...qsys import qsys_mapdc
+                                res = qsys_mapdc(D0_arr, D1_arr, float(S[ist, 0]), int(nservers[ist]))
+                                QN[ist, 0] = res['mean_queue_length']
+                                RN[ist, 0] = res['mean_sojourn_time']
+                                mmapph1_success = True
+                                mdc_skip_surrogate = True
                         else:
                             mdc_skip_surrogate = False
                     else:
@@ -2353,8 +2625,32 @@ def solver_mam_basic(
 
                 # Try MMAPPH1FCFS with 'ncDistr' for closed networks (all classes are closed)
                 # MATLAB: lines 259-297 in solver_mam_basic.m
-                if not qbd_setupdelayoff_success and not mmapph1_success and aggr_util < 1.0 - FINE_TOL:
-                    if not np.any(np.isinf(N)):
+                # A HOL or FCFSPRPRIO station with distinct class priorities is solved by the priority
+                # analysis (MMAPPH1NPPR or MMAPPH1PRPR, 'ncMoms') whether the model is open or closed:
+                # solver_mam_basic.m tests the priorities BEFORE it asks if any class is
+                # open, so the closed ncDistr truncation below never sees such a station.
+                # It also tests them BEFORE the aggrUtil < 1 gate, so an overloaded iterate of
+                # the closed fixed point is handed to the priority analysis as well. What comes
+                # back there is not a queue length, but the regula falsi step is driven by it,
+                # and the iteration lands elsewhere if the saturated arm answers instead.
+                prio_c = np.asarray(sn.classprio).flatten() if getattr(sn, 'classprio', None) is not None else None
+                closed_prio = (not np.any(np.isinf(N)) and K > 1 and prio_c is not None
+                               and ((_get_scheduling(sn, ist) == SchedStrategy.HOL and HAS_MMAPPH1NPPR)
+                                    or (_get_scheduling(sn, ist) == SchedStrategy.FCFSPRPRIO and HAS_MMAPPH1PRPR))
+                               and np.any(prio_c != prio_c[0]))
+                if not qbd_setupdelayoff_success and not mmapph1_success and (closed_prio or aggr_util < 1.0 - FINE_TOL):
+                    if closed_prio:
+                        QN_mmap, RN_mmap = _solve_fcfs_mmapph1_open(sn, ist, lambdas, V, S, K, C, me_warned)
+                        if QN_mmap is not None:
+                            QN[ist, :] = QN_mmap
+                            RN[ist, :] = RN_mmap
+                            if np.isfinite(nservers[ist]) and nservers[ist] > 1:
+                                for k in range(K):
+                                    if np.isfinite(S[ist, k]) and TN[ist, k] > FINE_TOL:
+                                        QN[ist, k] += TN[ist, k] * S[ist, k] * (nservers[ist] - 1) / nservers[ist]
+                                        RN[ist, k] = QN[ist, k] / TN[ist, k]
+                            mmapph1_success = True
+                    elif not np.any(np.isinf(N)):
                         # All classes are closed - use ncDistr for per-class queue lengths.
                         # The truncation needs each class's DISTRIBUTION, which the carried-phase
                         # marks do not give, so a correlated service is read through its marginal.
@@ -2422,6 +2718,7 @@ def solver_mam_basic(
     # Compute cycle times
     CN = np.sum(RN, axis=0).reshape(1, -1)
     QN = np.abs(QN)
+    QN0 = QN.copy()  # fixed-point queue lengths before the population rescaling
 
     # second-pass renorm to match population; NaN must propagate through scaling like MATLAB/Java (undefined-service cells stay NaN, not zeroed).
     for _ in range(2):
@@ -2457,6 +2754,39 @@ def solver_mam_basic(
                 UN[:, inchain] = 0.0
                 RN[:, inchain] = 0.0
                 TN[:, inchain] = 0.0
+
+    # Open classes at a PS station shared with closed chains take the mixed
+    # product-form relation Q_r = U_r/(1-U_open)*(1+Q_closed). The in-loop
+    # surrogate U_r/(1-U_tot) is that relation with Q_closed = U_c/(1-U_tot),
+    # sound off the closed bottleneck but U_c/(1-Ulim) on it, so the open class
+    # inherited R = D/(1-Ulim) (1000 on mqn_singleserver_ps against 142.25
+    # exact). Q_closed is the fixed-point closed queue, with each closed chain's
+    # population filled into its stations in increasing order of that queue, so
+    # the bottleneck takes what the other stations leave of N. Mirrors
+    # solver_mam_basic.m.
+    if ismixed:
+        Qcl = np.zeros(M)
+        for c in range(C):
+            if not isclosedchain[c] or c not in inchain_map:
+                continue
+            inchain = np.asarray(inchain_map[c]).flatten().astype(int)
+            q0 = QN0[:, inchain].copy()
+            q0[np.isnan(q0) | (V[:, inchain] <= 0)] = 0.0
+            qc = np.sum(q0, axis=1)
+            Nc = float(np.sum(N[inchain]))
+            left = Nc
+            for j in np.argsort(qc, kind='stable'):
+                take = min(qc[j], max(0.0, left))
+                Qcl[j] += take
+                left -= take
+        for ist in range(M):
+            if _get_scheduling(sn, ist) != SchedStrategy.PS:
+                continue
+            Uopen = min(1.0 - FINE_TOL, float(np.sum(UN[ist, openK])))
+            for k in np.flatnonzero(openK & (V[ist, :] > 0)):
+                QN[ist, k] = UN[ist, k] / (1.0 - Uopen) * (1.0 + Qcl[ist])
+                RN[ist, k] = QN[ist, k] / TN[ist, k] if TN[ist, k] > FINE_TOL else 0.0
+        CN[0, openK] = np.sum(RN[:, openK], axis=0)
 
     # Set system throughputs
     for c in range(C):
@@ -2689,7 +3019,7 @@ def _solver_mam_dec_mmap(
                 if ph_k is not None:
                     PH_map[ist][k] = ph_k
             continue
-        if sched in [SchedStrategy.FCFS, SchedStrategy.HOL, SchedStrategy.PS]:
+        if sched in [SchedStrategy.FCFS, SchedStrategy.HOL, SchedStrategy.FCFSPRPRIO, SchedStrategy.PS]:
             PH_map[ist] = {}
             pie[ist] = {}
             D0_ph[ist] = {}
@@ -2788,7 +3118,7 @@ def _solver_mam_dec_mmap(
             # Queue node processing
             is_queue = (nodetype == NodeType.QUEUE if nodetype is not None
                        else sched in [SchedStrategy.FCFS, SchedStrategy.HOL,
-                                      SchedStrategy.PS])
+                                      SchedStrategy.FCFSPRPRIO, SchedStrategy.PS])
 
             if is_queue:
                 # Update throughputs from arrival process
@@ -2809,11 +3139,16 @@ def _solver_mam_dec_mmap(
                 classprio = None
                 if getattr(sn, 'classprio', None) is not None:
                     classprio = np.asarray(sn.classprio).flatten()
-                is_hol_prio = (sched == SchedStrategy.HOL and classprio is not None
+                prio_solver = None
+                if sched == SchedStrategy.HOL and HAS_MMAPPH1NPPR:
+                    prio_solver = MMAPPH1NPPR
+                elif sched == SchedStrategy.FCFSPRPRIO and HAS_MMAPPH1PRPR:
+                    prio_solver = MMAPPH1PRPR
+                is_hol_prio = (prio_solver is not None and classprio is not None
                                and K > 1 and np.any(classprio != classprio[0]))
-                if is_hol_prio and HAS_MMAPPH1NPPR and ind in ARV \
+                if is_hol_prio and ind in ARV \
                         and ARV[ind] is not None and ist in pie and ist in PH_map:
-                    # HOL with non-identical priorities: MMAP[K]/PH[K]/1 (BUTools D1=lowest priority vs LINE's lower-value-is-higher); mirrors solver_mam_basic.
+                    # HOL (MMAPPH1NPPR) or FCFSPRPRIO (MMAPPH1PRPR) with non-identical priorities: MMAP[K]/PH[K]/1 (BUTools D1=lowest priority vs LINE's lower-value-is-higher); mirrors solver_mam_basic.
                     if len(np.unique(classprio)) != K:
                         raise LineUnsupportedError(
                             'Solver MAM requires either identical priorities '
@@ -2826,7 +3161,7 @@ def _solver_mam_dec_mmap(
                     pie_pr = [ml.matrix(np.asarray(pie[ist][int(k)], dtype=float).reshape(1, -1))
                               for k in iK]
                     S_pr = [ml.matrix(np.asarray(D0_ph[ist, int(k)], dtype=float)) for k in iK]
-                    Qret = MMAPPH1NPPR(D_pr, pie_pr, S_pr, 'ncMoms', 1)
+                    Qret = prio_solver(D_pr, pie_pr, S_pr, 'ncMoms', 1)
                     if K == 1:
                         Qret = [Qret]
                     for j in range(K):
@@ -2835,7 +3170,7 @@ def _solver_mam_dec_mmap(
                             QN[ist, int(iK[j])] = float(np.sum(q_j))
                         else:
                             QN[ist, int(iK[j])] = float(q_j)
-                elif sched in [SchedStrategy.FCFS, SchedStrategy.HOL]:
+                elif sched in [SchedStrategy.FCFS, SchedStrategy.HOL, SchedStrategy.FCFSPRPRIO]:
                     # Try MMAPPH1FCFS for accurate analysis
                     if (HAS_MMAPPH1FCFS and ind in ARV and ARV[ind] is not None
                             and ist in pie and ist in PH_map):
@@ -2863,8 +3198,14 @@ def _solver_mam_dec_mmap(
                                             for x in arv_for_fcfs]
 
                             if len(pie_list) == K and len(D0_list) == K:
+                                # ncMoms only: butools returns its measures
+                                # class-major ([ncMoms_1, ncDistr_1, ncMoms_2, ...]),
+                                # so also asking for ncDistr made Qret[1] class 1's
+                                # distribution instead of class 2's mean.
                                 Qret = MMAPPH1FCFS(arv_for_fcfs, pie_list, D0_list,
-                                                   'ncMoms', 1, 'ncDistr', 2)
+                                                   'ncMoms', 1)
+                                if K == 1:
+                                    Qret = [Qret]
                                 if Qret is not None:
                                     for k in range(min(K, len(Qret))):
                                         q_k = Qret[k]
@@ -2944,7 +3285,7 @@ def _solver_mam_dec_mmap(
 
             is_queue = (nodetype == NodeType.QUEUE if nodetype is not None
                        else sched in [SchedStrategy.FCFS, SchedStrategy.HOL,
-                                      SchedStrategy.PS])
+                                      SchedStrategy.FCFSPRPRIO, SchedStrategy.PS])
 
             if is_queue and ist in DEP:
                 for r in range(K):
@@ -2993,7 +3334,7 @@ def _solver_mam_dec_mmap(
                         # Use ETAQA if state space is manageable and queue is stable
                         if etaqa_sz <= config.space_max and rho < 1.0 - FINE_TOL:
                             try:
-                                if sched in [SchedStrategy.FCFS, SchedStrategy.HOL]:
+                                if sched in [SchedStrategy.FCFS, SchedStrategy.HOL, SchedStrategy.FCFSPRPRIO]:
                                     dep_map = qbd_depproc_etaqa(A, S_r, etaqa_n)
                                 elif sched == SchedStrategy.PS:
                                     dep_map = qbd_depproc_etaqa_ps(A, S_r, etaqa_n)

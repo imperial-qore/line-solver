@@ -9,7 +9,8 @@ or care which one ran.
 Backend selection, in order:
 
 1. ``options.rest_url`` non-empty: POST to a JMT REST server (the
-   imperialqore/jmt-rest container). Nothing is executed locally.
+   imperialqore/jmt-rest container, published by default on host port 29201,
+   see api/io/ports.py). Nothing is executed locally.
 2. a local JVM plus common/JMT.jar: the default, unchanged.
 3. no local JVM, but Docker is usable: ask once per session whether to pull and
    use the JMT image, and dispatch through it.
@@ -22,12 +23,15 @@ import math
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import urllib.error
 import urllib.request
 from typing import Optional, Tuple
+
+from line_solver import _timeutil
 
 from ...io.viewers import get_java_exe
 from line_solver.api.io.errors import LineExternalError, LineUnsupportedError, LineUnsupportedValueError
@@ -263,6 +267,15 @@ def run_jmt(mode: str, model_path: str, seed: int, jmt_jar: Optional[str] = None
     # FINITE options.timeout, which the caller asked for, is a budget here.
     sub_timeout = timeout if (timeout is not None and math.isfinite(timeout)
                               and timeout > 0) else None
+    # An armed options.timeout bounds the run as in MATLAB jmtRun: JSIM is
+    # handed the remaining budget as -maxtime and stops on it with a valid
+    # interim result, while the kill bound (remaining plus a grace) only fires
+    # when the engine does not honour it.
+    bound = _timeutil.kill_bound()
+    if bound is not None:
+        sub_timeout = bound if sub_timeout is None else min(sub_timeout, bound)
+    maxtime = _timeutil.maxtime_seconds() if mode == 'sim' else None
+    maxtime_args = ['-maxtime', str(int(maxtime))] if maxtime is not None else []
 
     java = java_exe()
     if java is not None:
@@ -270,7 +283,7 @@ def run_jmt(mode: str, model_path: str, seed: int, jmt_jar: Optional[str] = None
             raise JMTBackendError("A local JVM was found but JMT.jar was not supplied")
         cmd = [java, private_tmpdir_flag(model_path),
                '-cp', jmt_jar, 'jmt.commandline.Jmt', mode, model_path,
-               '-seed', str(int(seed))]
+               '-seed', str(int(seed))] + maxtime_args
         if verbose:
             print("SolverJMT command: " + ' '.join(cmd))
         proc = subprocess.run(cmd, capture_output=True,
@@ -287,11 +300,13 @@ def run_jmt(mode: str, model_path: str, seed: int, jmt_jar: Optional[str] = None
             "path, and Docker is not usable either. Install Java, or start a JMT REST "
             "server and set options.rest_url.")
 
-    return _run_docker(image, mode, model_path, seed, sub_timeout, verbose)
+    return _run_docker(image, mode, model_path, seed, sub_timeout, verbose,
+                       maxtime_args)
 
 
 def _run_docker(image: str, mode: str, model_path: str, seed: int,
-                timeout: float, verbose: bool) -> Tuple[int, str, str]:
+                timeout: float, verbose: bool,
+                extra_args=None) -> Tuple[int, str, str]:
     """Run the analysis in the JMT container and copy the result back.
 
     The model is staged under HOME rather than run in place: snap-confined
@@ -308,13 +323,21 @@ def _run_docker(image: str, mode: str, model_path: str, seed: int,
         shutil.copyfile(model_path, staged)
         os.chmod(staged, 0o644)
 
-        cmd = ['docker', 'run', '--rm',
+        # A named container, so a run killed on the time budget can be
+        # removed: killing the docker client leaves the container running.
+        cname = 'line-' + re.sub(r'[^A-Za-z0-9_.-]', '_', os.path.basename(workdir))
+        cmd = ['docker', 'run', '--rm', '--name', cname,
                '--user', f"{os.getuid()}:{os.getgid()}",
                '-v', f"{workdir}:{workdir}", '-w', workdir,
-               image, mode, base, '-seed', str(int(seed))]
+               image, mode, base, '-seed', str(int(seed))] + list(extra_args or [])
         if verbose:
             print("SolverJMT command: " + ' '.join(cmd))
-        proc = subprocess.run(cmd, capture_output=True, timeout=timeout)
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            subprocess.run(['docker', 'rm', '-f', cname],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            raise
 
         staged_result = result_path_for(staged, mode)
         if os.path.isfile(staged_result):
@@ -351,8 +374,12 @@ def _run_rest(rest_url: str, mode: str, model_path: str, seed: int,
     if verbose:
         print(f"SolverJMT REST: POST {url}")
 
-    req_timeout = (timeout + 30.0) if (timeout is not None and math.isfinite(timeout)
-                                       and timeout > 0) else 3600
+    # The remaining armed budget plus a grace for the round trip, and no
+    # deadline at all without a budget (a request may legitimately run for
+    # hours), as in MATLAB jmtSolveRest.
+    req_timeout = _timeutil.kill_bound()
+    if req_timeout is None and timeout is not None and math.isfinite(timeout) and timeout > 0:
+        req_timeout = timeout + 30.0
     req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'),
                                  method='POST',
                                  headers={'Content-Type': 'application/json'})
@@ -362,8 +389,14 @@ def _run_rest(rest_url: str, mode: str, model_path: str, seed: int,
     except urllib.error.HTTPError as e:
         detail = e.read().decode('utf-8', errors='ignore')
         raise JMTBackendError(f"JMT REST solve failed (HTTP {e.code}): {detail}") from None
-    except urllib.error.URLError as e:
-        raise JMTBackendError(f"JMT REST request to {url} failed: {e.reason}") from None
+    except (urllib.error.URLError, TimeoutError, socket.timeout) as e:
+        reason = getattr(e, 'reason', e)
+        if _timeutil.is_armed() and (_timeutil.exceeded() or isinstance(reason, TimeoutError)
+                                      or isinstance(e, TimeoutError)):
+            _timeutil.raise_timeout(
+                f"JMT REST request to {url} did not answer within the wall-clock "
+                f"time budget (options.timeout): {reason}")
+        raise JMTBackendError(f"JMT REST request to {url} failed: {reason}") from None
 
     if response.get('status') != 'completed':
         raise JMTBackendError("JMT REST solve failed: %s"

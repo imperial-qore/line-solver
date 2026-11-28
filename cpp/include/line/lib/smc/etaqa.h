@@ -52,11 +52,11 @@
  *    not at j. The moment is therefore the reference's moment, off-by-one
  *    index and all.
  *
- * 3. `GIM1_qlen_ETAQA` initializes `leftr_part1 = A(3)`, a SCALAR read at
- *    linear index 3 of the stacked A rather than the third block, and MATLAB
- *    then broadcasts it over the m x m accumulator. The port reproduces both
- *    the value and the broadcast, including the case where the loop that would
- *    turn it into a matrix does not run and the scalar survives as a vector.
+ * `GIM1_qlen_ETAQA` used to initialize `leftr_part1 = A(3)`, a SCALAR read
+ * at linear index 3 of the stacked A rather than the third block A_2, which
+ * corrupted the last column of the moment system for m > 1 and could make the
+ * mean queue length negative. That was fixed in the MATLAB reference and in
+ * every port (2026-11-14): the accumulator now starts from the block A_2.
  */
 
 #include <algorithm>
@@ -672,7 +672,7 @@ inline std::vector<double> gim1_pi_etaqa(const Matrix<double>& Bin, const Matrix
 
 /**
  * n-th moment of the level of a GI/M/1-type chain from the ETAQA aggregates.
- * Port of `GIM1_qlen_ETAQA.m`, including the scalar `A(3)` of defect 3.
+ * Port of `GIM1_qlen_ETAQA.m`.
  */
 inline double gim1_qlen_etaqa(const Matrix<double>& Bin, const Matrix<double>& Ain,
                               const Matrix<double>& R, const std::vector<double>& pi,
@@ -718,9 +718,6 @@ inline double gim1_qlen_etaqa(const Matrix<double>& Bin, const Matrix<double>& A
 
     if (n == 0) return 1.0;
 
-    // The scalar of defect 3, read at column-major linear index 3 of A.
-    const double a3 = A(2 % A.rows(), 2 / A.rows());
-
     Matrix<double> Btop(mb, B.cols(), 0.0);
     for (std::size_t i = 0; i < mb; ++i)
         for (std::size_t j = 0; j < B.cols(); ++j) Btop(i, j) = B(i, j);
@@ -744,10 +741,8 @@ inline double gim1_qlen_etaqa(const Matrix<double>& Bin, const Matrix<double>& A
 
     std::vector<double> leftr(m, 0.0);
     if (degb >= 2 && dega >= 2) {
-        // leftr_part1 starts as the SCALAR a3 and is broadcast over the m x m
-        // accumulator only if the loop below runs at all.
-        const bool loop_runs = dega >= 3;
-        Matrix<double> part1(m, m, a3), part2(m, m, 0.0);
+        // leftr_part1 starts from the third block A_2.
+        Matrix<double> part1 = Ab[2], part2(m, m, 0.0);
         Rpower = R;
         for (std::size_t i = 1; i + 2 <= dega; ++i) {
             part1 = madd(part1, matmul(Rpower, Ab[i + 2]));
@@ -756,11 +751,7 @@ inline double gim1_qlen_etaqa(const Matrix<double>& Bin, const Matrix<double>& A
         }
         for (std::size_t i = 0; i < m; ++i) {
             double s = 0.0;
-            if (loop_runs) {
-                for (std::size_t j = 0; j < m; ++j) s += part1(i, j) + part2(i, j);
-            } else {
-                s = a3;  // scalar * ones(m,1), never expanded to a matrix
-            }
+            for (std::size_t j = 0; j < m; ++j) s += part1(i, j) + part2(i, j);
             for (std::size_t j = 0; j < m; ++j) s -= Ab[0](i, j);
             leftr[i] = s;
         }

@@ -25,6 +25,8 @@ public final class RCATModel {
     public final int[][] level;
     public final double[][] svcrate;
     public final double[][] svcdown;
+    /** Per component: an external signal stream or a void-signal departure reaches it. */
+    public boolean[] extsig;
 
     public RCATModel(Matrix[][] R, Matrix AP, Matrix processMap, List<ActionInfo> actionMap, int[] N,
                      int[] nlev, int[] mph, int[][] level, double[][] svcrate, double[][] svcdown) {

@@ -84,7 +84,7 @@ switch options.method
     case {'closing','statedep','softmin','tbi','fld.closing','fld.statedep','fld.softmin','fld.tbi'}
         line_debug('Using closing/statedep/tbi method, calling solver_fluid_closing');
         [QN, UN, RN, TN, xvec_iter, QNt, UNt, TNt, ~, t] = solver_fluid_closing(sn, options);
-    case {'minnormal','fld.minnormal','refined','fld.refined'}
+    case {'minnormal','fld.minnormal','mnrefined','fld.mnrefined'}
         % Second-order moment closures: linear noise approximation, Gaussian
         % closure of the min() term, and the O(1/N) refined mean field
         if any(sn.nodetype == NodeType.Cache)
@@ -156,6 +156,14 @@ switch options.method
         end
         line_debug('Using refined mean field method, calling solver_fld_cacheqn_analyzer');
         [QN, UN, RN, TN, CN, XN, t, QNt, UNt, TNt, xvec_iter, cacheHitProb, cacheMissProb, ~, ~, ~, cacheHitProbList] = solver_fld_cacheqn_analyzer(sn, options);
+    case {'ddpp','fld.ddpp'}
+        % Refined mean field of the matrix drift read as a density-dependent
+        % population process (Gast and Van Houdt): the fluid fixed point plus
+        % its O(1/N) correction, closed INF/PS/FCFS models only. Not in the
+        % FCFS refit list below: FLUID_DDPP_ADMITS takes FCFS only where its
+        % stationary counts are those of PS.
+        line_debug('Using ddpp method, calling solver_fluid_ddpp');
+        [QN, UN, RN, TN, xvec_iter, QNt, UNt, TNt, ~, t, ~, ~, ddppResults] = solver_fluid_ddpp(sn, options);
     otherwise
         line_error('LINE:unsupported:Method', mfilename,sprintf('The ''%s'' method is unsupported by this solver.',options.method));
 end
@@ -163,7 +171,7 @@ outer_runtime = toc(outer_runtime);
 
 
 switch options.method
-    case {'matrix','closing','tbi','minnormal','fld.minnormal','refined','fld.refined','dae','fld.dae'}
+    case {'matrix','closing','tbi','minnormal','fld.minnormal','mnrefined','fld.mnrefined','dae','fld.dae'}
         % approximate FCFS nodes as state-independent stations.
         %
         % A CACHE MODEL IS EXCLUDED, as it already is under 'rmf': the solve
@@ -181,6 +189,9 @@ switch options.method
             tol = GlobalConstants.CoarseTol;
 
             while max(abs(1-eta./eta_1)) > tol & iter <= options.iter_max %#ok<AND2>
+                if iter > 0 && lineTimeoutExceeded()
+                    break % wall-clock budget: keep the last outer iterate
+                end
                 iter = iter + 1;
                 eta_1 = eta;
                 for ist=1:M
@@ -251,7 +262,7 @@ switch options.method
                         [~, UN, ~, TN, xvec_iter, ~, ~, ~, ~, ~, inner_iters, inner_runtime] = solver_fluid_matrix(sn, options);
                     case {'closing','statedep','tbi'}
                         [~, UN, ~, TN, xvec_iter, ~, ~, ~, ~, ~, inner_iters, inner_runtime] = solver_fluid_closing(sn, options);
-                    case {'minnormal','fld.minnormal','refined','fld.refined'}
+                    case {'minnormal','fld.minnormal','mnrefined','fld.mnrefined'}
                         [~, UN, ~, TN, xvec_iter, ~, ~, ~, ~, ~, inner_iters, inner_runtime] = solver_fluid_moments(sn, options);
                     % 'dae' IS ADMITTED BY THE OUTER CASE ABOVE, so it has to be
                     % re-solved here too. Without this arm the loop runs the
@@ -275,7 +286,7 @@ switch options.method
                     [QN, UN, RN, TN, xvec_iter, QNt, UNt, TNt, ~, t] = solver_fluid_matrix(sn, options);
                 case {'closing','statedep','tbi'}
                     [QN, UN, RN, TN, xvec_iter, QNt, UNt, TNt, ~, t] = solver_fluid_closing(sn, options);
-                case {'minnormal','fld.minnormal','refined','fld.refined'}
+                case {'minnormal','fld.minnormal','mnrefined','fld.mnrefined'}
                     [QN, UN, RN, TN, xvec_iter, QNt, UNt, TNt, ~, t, ~, ~, momentResults] = solver_fluid_moments(sn, options);
                 case {'dae','fld.dae'}
                     % the final solve on the refitted struct, so a dae answer is
@@ -407,6 +418,9 @@ end
 xvec.sn = sn;
 if exist('momentResults', 'var')
     xvec.moments = momentResults;
+end
+if exist('ddppResults', 'var')
+    xvec.ddpp = ddppResults;
 end
 if exist('cacheHitProb', 'var')
     xvec.cacheHitProb = cacheHitProb;

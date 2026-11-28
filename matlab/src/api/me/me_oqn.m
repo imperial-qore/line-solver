@@ -222,10 +222,15 @@ for iter = 1:options.maxiter
                     % Saturated server: departures follow the service process
                     Cd(j, r) = Cs_eff(j, r);
                 elseif c(j) == 1
-                    % Eq. (3.6) on the class-r virtual queue, with the
-                    % marginal utilization rhohat_r of eq. (3.3)
-                    rhohat = rho(j, r) * L(j, r) / (L(j, r) + rho_j - rho(j, r));
-                    Cd(j, r) = 2 * L(j, r) * (1 - rhohat) + Ca(j, r) * (1 - 2 * rhohat);
+                    % Eq. (3.6) on the class-r virtual queue. Its utilization
+                    % rhohat_r is the one at which the single-class GE/GE/1
+                    % mql, rhohat*(Ca+1)/2 + rhohat^2*(Cs+Ca)/(2*(1-rhohat)),
+                    % equals L_r: the root in [0,1) of
+                    % (Cs-1)*x^2 + (Ca+1+2L)*x - 2L = 0, written without
+                    % cancellation. Unlike the rho_r*L_r/(L_r+rho-rho_r)
+                    % used before 2026-11-15, a Poisson class leaving an
+                    % exponential server stays Poisson (Cd = 1, Burke).
+                    Cd(j, r) = ge_virtual_cd(L(j, r), Ca(j, r), Cs_eff(j, r));
                 else
                     % GE/GE/c interdeparture scv (Section 4.2)
                     Cd(j, r) = rho_j * (1 - rho_j) + (1 - rho_j) * Ca(j, r) + rho_j^2 * Cs_eff(j, r);
@@ -285,6 +290,14 @@ for i = 1:M
     end
 end
 
+end
+
+function Cd = ge_virtual_cd(L, Ca, Cs)
+% Interdeparture scv of the class-r virtual GE/GE/1 queue, eq. (3.6), at the
+% utilization that reproduces the class mean queue length L.
+b = Ca + 1 + 2 * L;
+rhohat = 4 * L / (b + sqrt(b^2 + 8 * L * (Cs - 1)));
+Cd = 2 * L * (1 - rhohat) + Ca * (1 - 2 * rhohat);
 end
 
 function L = ge_gec_mql(lambda, Ca, mu, Cs, c)

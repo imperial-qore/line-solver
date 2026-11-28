@@ -28,7 +28,6 @@ Library Modules
 **Approximation & Fitting:**
 - m3a          - 3rd moment approximation compression
 - mom          - Moment-based solver
-- lti          - Laplace transform inversion (Talbot, Gaverstehfest, Euler, etc.)
 
 **Specialized Queueing:**
 - qmam         - Queueing Markov analytical methods (MAP/MAP/1, PH/PH/1, etc.)
@@ -43,6 +42,10 @@ parsed since `4becd99c4`; they are removed rather than reimplemented, because
 butools and kpctoolbox already cover what they claimed. `empht` went to
 line-apps.git earlier and is likewise gone.
 
+`lti` (the `lib_lti_*` wrappers) was removed on 2026-11-11: every function
+was a thin re-export of `line_solver.api.lti`, which is the one Laplace
+inversion API, and nothing in the package imported it.
+
 Usage
 -----
 
@@ -52,8 +55,7 @@ Import specific functions:
     trace_mean = kpctoolbox.lib_kpc_trace_mean([0.5, 0.6, 0.4, 0.7])
 
 Or import entire modules:
-    import line_solver.lib.lti as lti
-    f = lti.lib_lti_talbot(laplace_func, t=1.0)
+    import line_solver.lib.kpctoolbox as kpc
 
 Available Modules
 -----------------
@@ -65,7 +67,6 @@ All modules are submodules of line_solver.lib:
 - line_solver.lib.qmam        (12 functions)
 - line_solver.lib.smc         (20+ functions)
 - line_solver.lib.m3a         (17+ functions)
-- line_solver.lib.lti         (35+ functions)
 - line_solver.lib.mapdist     (MAP/D-MAP distance measures)
 - line_solver.lib.rmftool     (refined mean field, vendored)
 
@@ -78,7 +79,6 @@ All wrapped functions follow the pattern:
 Examples:
 - lib_butools_ph_moments(alpha, A)
 - lib_kpc_trace_mean(trace)
-- lib_lti_talbot(laplace_func, t)
 - lib_qmam_ct_map_map_1_steady_state(C0, C1, D0, D1)
 
 Package Structure
@@ -99,7 +99,6 @@ All lib functions require:
 __all__ = [
     'kpctoolbox',  # KPC toolkit (from matlab/lib/kpctoolbox/)
     'm3a',         # M3A compression (from matlab/lib/m3a/)
-    'lti',         # Laplace transform inversion
     'mapdist',     # MAP distribution utilities
     'rmftool',     # Refined Mean Field (vendored, MIT License)
     'thirdparty',  # Third-party library ports

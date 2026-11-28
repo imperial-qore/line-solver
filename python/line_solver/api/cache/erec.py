@@ -222,8 +222,10 @@ def cache_mva(gamma: np.ndarray, m: np.ndarray
     Exact Mean Value Analysis for cache systems (port of cache_mva.m).
 
     Sweeps the capacity lattice {0..m(1)} x ... x {0..m(h)} and, for every
-    capacity vector mcur, computes the per-list throughput
+    capacity vector mcur, computes the per-list throughput::
+
         x(l) = mcur(l) / (gamma(:,l)' * (1 - pi(mcur - e_l)))
+
     and the per-item hit probabilities pij(:,l) = gamma(:,l) .* (1 - pi(mcur-e_l)) * x(l),
     with pi = sum_l pij the per-item hit probability.
 

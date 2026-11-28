@@ -32,8 +32,8 @@ import static jline.io.InputOutput.mfilename;
  *
  * <p>QN is the time average over the second half of the trajectory (the first is
  * discarded as warm-up). TN is X_c * V(i,r) per chain, with X_c the mean departure
- * rate E[phi]/V at the chain's bottleneck (largest V/mu, single servers before INF
- * stations), so the throughputs are flow-balanced by construction; UN is TN/mu at a
+ * rate E[phi]/V at the chain's reference coordinate (the one holding the most mean
+ * mass), so the throughputs are flow-balanced by construction; UN is TN/mu at a
  * single server and QN at an INF station. {@code options.timestep} is the step
  * (default 0.01); a finite {@code options.timespan} end sets the horizon, otherwise
  * 100000 steps are taken. {@code options.iter_max} is the closing-iteration count
@@ -231,21 +231,20 @@ public class DiffusionAnalyzer implements FluidAnalyzer {
         for (int c = 0; c < sn.nchains; c++) {
             Matrix V = sn.visits.get(c);
             int bi = -1, br = -1;
-            boolean bfin = false;
             double bD = -1.0;
             for (int i = 0; i < M; i++) {
                 int isf = (int) sn.stationToStateful.get(i);
                 for (int r = 0; r < K; r++) {
                     double v = V.get(isf, r);
                     if (sn.chains.get(c, r) > 0 && served[i][r] && v > 0) {
-                        // a single server outranks every INF station: its rate is bounded by mu, so the
-                        // boundary distorts it least, and only there does TN = X*V keep sum_r U <= 1
-                        boolean fin = !Double.isInfinite(cap[i]);
-                        double D = v / mu[i][r];
-                        if (bi < 0 || (fin && !bfin) || (fin == bfin && D > bD)) {
+                        // the reference is the coordinate holding the MOST MEAN MASS: clipping at
+                        // the boundary inflates the mean of a coordinate near zero, so E[phi] is not
+                        // flow-balanced across stations and is read where clipping bites least; an
+                        // INF station read this way keeps R = 1/mu exactly (phi is linear there)
+                        double D = qsum[i * K + r] / navg;
+                        if (bi < 0 || D > bD) {
                             bi = i;
                             br = r;
-                            bfin = fin;
                             bD = D;
                         }
                     }

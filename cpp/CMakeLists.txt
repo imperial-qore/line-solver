@@ -245,7 +245,11 @@ endif()
 # The --api dispatch table, compiled once: three arithmetics times a dozen
 # templated algorithms is too much instantiation to repeat in the CLI, the test
 # binary and a future pybind11 module.
-add_library(line_mp_api STATIC src/reg/api_dispatch.cpp src/api/mam/iltcme_table.cpp
+# The table is split by domain group (src/reg/api_dispatch_detail.h), so that
+# no single object carries every instantiation.
+file(GLOB LINE_API_DISPATCH_GROUPS ${CMAKE_CURRENT_SOURCE_DIR}/src/reg/api_dispatch_*.cpp)
+add_library(line_mp_api STATIC src/reg/api_dispatch.cpp ${LINE_API_DISPATCH_GROUPS}
+                              src/api/mam/iltcme_table.cpp
                               src/io/line_citations.cpp
                               src/solvers/solver_facade.cpp)
 target_link_libraries(line_mp_api PUBLIC line_mp)

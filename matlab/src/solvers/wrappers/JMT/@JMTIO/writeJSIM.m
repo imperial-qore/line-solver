@@ -10,6 +10,13 @@ if nargin<3 || isempty(outputFileName)
     outputFileName = [filePath, filesep, 'model.jsim'];
 end
 
+% JMT has no round-robin (time-slice) server: refuse rather than export a model
+% that JMT would simulate under a different discipline.
+rrStations = find(sn.sched == SchedStrategy.RR);
+if ~isempty(rrStations)
+    line_error('LINE:unsupported:SchedStrategy_RR', mfilename, sprintf(['Station %s uses round-robin (RR) scheduling, ' ...
+        'which JMT does not support; use SolverCTMC, SolverSSA or SolverLDES.'], sn.nodenames{sn.stationToNode(rrStations(1))}));
+end
 [simXMLElem, simXMLDoc] = saveXMLHeader(self, self.model.getLogPath);
 [simXMLElem, simXMLDoc] = saveClasses(self, simXMLElem, simXMLDoc);
 
@@ -126,6 +133,9 @@ for i=1:numOfNodes
                         case PollingType.DECREMENTING
                             line_error('LINE:unsupported:SchedStrategy_POLLING', mfilename,['JMT does not support the decrementing ' ...
                                 '(semiexhaustive) polling discipline; use the LDES solver.']);
+                        case PollingType.GLIMITED
+                            line_error('LINE:unsupported:SchedStrategy_POLLING', mfilename,['JMT does not support the G-limited ' ...
+                                'polling discipline; use the LDES solver.']);
                     end
                     [simXMLDoc, xml_section] = saveNumberOfServers(self, simXMLDoc, xml_section, ind);
                     [simXMLDoc, xml_section] = saveServerVisits(self, simXMLDoc, xml_section);

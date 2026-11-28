@@ -39,6 +39,17 @@ if sn.sched(ist) == SchedStrategy.PAS
     [outspace, outrate, outprob, eventCache, outstart, outpreempt] = State.afterEventStationPAS(sn, ind, ist, inspace, event, class, isSimulation, eventCache, R, V, key);
     return;
 end
+% Round robin with a finite quantum keeps a quantum-phase block next to the
+% FCFS preempt-resume layout; handle it separately (Haverkort 1998, Sect. 6.4).
+if sn.sched(ist) == SchedStrategy.RR
+    if noPromote
+        line_error('LINE:unsupported:SchedStrategy_RR', mfilename, sprintf(['Immediate feedback (a self-loop that keeps the server) ' ...
+            'is not supported at round-robin station %s.'], sn.nodenames{ind}));
+    end
+    [outspace, outrate, outprob, eventCache, outstart, outpreempt] = State.afterEventStationRR(sn, ind, ist, inspace, event, class, isSimulation, eventCache, ...
+        R, S, K, Ks, pie, mu, phi, proc, capacity, classcap, V, lldscaling, lldlimit, cdscaling, key);
+    return;
+end
 % Heterogeneous server pools, as rewritten for the CTMC by solver_ctmc_pools.
 if isstruct(sn.nodeparam{ind}) && isfield(sn.nodeparam{ind},'ctmcpool') ...
         && (event == EventType.ARV || event == EventType.DEP || event == EventType.PHASE)
@@ -103,6 +114,42 @@ switch event
             outprob = 1;
         end
     case EventType.ARV %% passive
+        % Non-persistent retrial arrivals (orbitJoinProb < 1) branch on whether
+        % THIS row has every server busy, and add a lost-arrival arc that keeps
+        % THIS row. With several input rows (State.reachableSpaceGenerator
+        % chains a self-loop ARV onto all DEP successors) one row cannot stand
+        % for all of them, so each row is handled on its own.
+        if size(inspace,1) > 1 && isRetrialStation && isfield(sn,'orbitJoinProb') ...
+                && ~isempty(sn.orbitJoinProb) && sn.orbitJoinProb(ist,class) < 1
+            outspace = []; outrate = []; outprob = []; outstart = []; outpreempt = [];
+            for jr = 1:size(inspace,1)
+                svar_j = space_var;
+                if size(space_var,1) == size(inspace,1)
+                    svar_j = space_var(jr,:);
+                end
+                [os, orr, op, eventCache, ost, opr] = State.afterEventStation(sn, ind, inspace(jr,:), event, class, isSimulation, eventCache, ...
+                    M, R, S, phasessz, phaseshift, pie, isf, ismkvmod, ismkvmodclass, lldscaling, lldlimit, cdscaling, ...
+                    hasOnlyExp, ist, K, Ks, mu, phi, proc, capacity, classcap, V, space_buf(jr,:), space_srv(jr,:), svar_j, key, noPromote);
+                if isempty(os)
+                    continue
+                end
+                nr = size(os,1);
+                if isscalar(op), op = op * ones(nr,1); end
+                if isscalar(orr), orr = orr * ones(nr,1); end
+                if size(outspace,2) > size(os,2)
+                    os = [zeros(nr, size(outspace,2)-size(os,2)), os];
+                elseif ~isempty(outspace) && size(outspace,2) < size(os,2)
+                    outspace = [zeros(size(outspace,1), size(os,2)-size(outspace,2)), outspace];
+                end
+                outspace = [outspace; os]; %#ok<AGROW>
+                outrate = [outrate; orr(:)]; %#ok<AGROW>
+                outprob = [outprob; op(:)]; %#ok<AGROW>
+                outstart = [outstart; State.tagPad(ost, nr, R)]; %#ok<AGROW>
+                outpreempt = [outpreempt; State.tagPad(opr, nr, R)]; %#ok<AGROW>
+            end
+            if isempty(outprob), outprob = 1; end
+            return
+        end
         % A Place holds a marking, not a service facility: it has no servers and
         % no service phases, so an arriving token only increments the class
         % marking. The scheduling branches below would instead write an entering
@@ -249,6 +296,7 @@ switch event
                     % it therefore reaches the arriving job in zero time and
                     % starts a visit on it at once.
                     pinfoA = State.pollingInfo(sn, ind);
+                    State.pollingRequirePH(pinfoA);
                     srvclassA = 0;
                     for rA=1:R
                         if sum(space_srv_k(1,(Ks(rA)+1):(Ks(rA)+K(rA)))) > 0
@@ -256,22 +304,41 @@ switch event
                             break
                         end
                     end
-                    [posA, swkA] = State.pollingGet(pinfoA, space_var_k, srvclassA);
-                    if srvclassA == 0 && swkA == 0
-                        % Parked. The arriving job is the only work present, so
-                        % the walk necessarily resolves to a visit on its own
-                        % class: it enters service here, in phase kentry, and
-                        % never occupies the buffer.
+                    cA = State.pollingGetFull(pinfoA, space_var_k, srvclassA);
+                    if srvclassA == 0 && cA(2) == 0
+                        % Parked. The arriving job is the only work present.
+                        % In a fixed visit order the walk necessarily resolves
+                        % to a visit on its own class: it enters service here,
+                        % in phase kentry, and never occupies the buffer. Under
+                        % a load-dependent order the server waits at the buffer
+                        % it left, so a job of another class may instead have
+                        % to wait for the switchover out of that buffer.
                         nbufA = space_buf_k(1,1:R);
                         nbufA(class) = nbufA(class) + 1;
-                        [qA, ~, budgetA] = State.pollingNext(pinfoA, posA, nbufA, R, true);
-                        space_srv_k(:,Ks(class)+kentry) = space_srv_k(:,Ks(class)+kentry) + 1;
-                        start_k(:) = class;
-                        space_var_k = State.pollingSet(pinfoA, space_var_k, qA, 0, budgetA);
+                        BA = State.pollingAdvance(pinfoA, cA, nbufA, true);
+                        nA = numel(BA.mode);
+                        bufA = repmat(space_buf_k(1,:), nA, 1);
+                        srvA = repmat(space_srv_k(1,:), nA, 1);
+                        varA = repmat(space_var_k(1,:), nA, 1);
+                        start_k = zeros(nA,1);
+                        for bA = 1:nA
+                            if BA.mode(bA) == 1
+                                srvA(bA,Ks(class)+kentry) = srvA(bA,Ks(class)+kentry) + 1;
+                                start_k(bA) = class;
+                            else
+                                bufA(bA,class) = bufA(bA,class) + 1;
+                            end
+                            varA(bA,:) = State.pollingSetFull(pinfoA, varA(bA,:), BA.C(bA,:));
+                        end
+                        space_buf_k = bufA;
+                        space_srv_k = srvA;
+                        space_var_k = varA;
+                        preempt_k = zeros(nA,1);
+                        outprob_k = pentry(kentry)*BA.prob;
                     else
                         space_buf_k(:,class) = space_buf_k(:,class) + 1;
+                        outprob_k = pentry(kentry)*ones(size(space_srv_k,1),1);
                     end
-                    outprob_k = pentry(kentry)*ones(size(space_srv_k,1));
                 case {SchedStrategy.FCFS, SchedStrategy.HOL, SchedStrategy.LCFS, SchedStrategy.LCFSPRIO}
                     % find states with all servers busy - this
                     % needs not to be moved
@@ -299,6 +366,8 @@ switch event
                         % server count. Zero for every model without reply signals.
                         [~, nbA] = State.replyBlocked(sn, ind, space_var_k);
                         SeffA = S(ist) - nbA;
+                        % setup/delay-off and server parallelism (State.ctmcServerBound)
+                        SeffA = State.ctmcServerBound(sn, ind, space_buf_k, space_srv_k, space_var_k, class, SeffA);
                         all_busy_srv = sum(space_srv_k,2) >= SeffA;
 
                         % find and modify states with an idle server
@@ -679,6 +748,23 @@ switch event
                 outprob  = [outprob; balkProb];
             end
         end
+        % Non-persistent retrial customers (Phung-Duc 2019, Sec. 2): a fresh
+        % arrival that finds every server busy joins the orbit with probability
+        % orbitJoinProb and is lost otherwise (destination state unchanged), in
+        % the same form as the balking branch above.
+        if isRetrialStation && isfield(sn,'orbitJoinProb') && ~isempty(sn.orbitJoinProb) ...
+                && sn.orbitJoinProb(ist,class) < 1 && ~isempty(outspace) ...
+                && sum(space_srv(1,:),2) >= S(ist)
+            joinProb = sn.orbitJoinProb(ist,class);
+            outprob = outprob * joinProb;
+            inrow = inspace;
+            if size(outspace,2) > size(inrow,2)
+                inrow = [zeros(1,size(outspace,2)-size(inrow,2)), inrow];
+            end
+            outspace = [outspace; inrow];
+            outrate  = [outrate; -1];
+            outprob  = [outprob; 1 - joinProb];
+        end
         if isSimulation
             if size(outprob,1) > 1
                 cum_prob = cumsum(outprob) / sum(outprob);
@@ -759,7 +845,10 @@ switch event
                                     end
                                     for kentry = 1:K(phclass)
                                         arv_rate = D1_srv(k, kentry);
-                                        if arv_rate <= 0
+                                        % only a ZERO entry is no transition: a ME/RAP fit
+                                        % (Gamma, Uniform) has NEGATIVE D1 entries that
+                                        % must stay in the generator
+                                        if arv_rate == 0
                                             continue
                                         end
                                         space_srv = inspace(:,(end-sum(K)-V+1):(end-V));
@@ -956,7 +1045,9 @@ switch event
                                 % job waits in the buffer already when ni exceeds the
                                 % REMAINING servers. Zero for models without replies.
                                 [~, nbD] = State.replyBlocked(sn, ind, space_var);
-                                en_wbuf = en & ni>(S(ist)-nbD); %states with jobs in buffer
+                                % servers OFF, in setup or in delay-off are not busy
+                                % ones either (State.ctmcServerBound)
+                                en_wbuf = en & ni>State.ctmcServerBound(sn, ind, space_buf, space_srv, space_var, 0, S(ist)-nbD); %states with jobs in buffer
                                 if noPromote || isRetrialStation % immediate feedback / retrial orbit: hold server, do not promote a waiting job
                                     en_wbuf(:) = false;
                                 end
@@ -1179,10 +1270,12 @@ switch event
                                         outrate = [outrate; State.cdclassfactor(cdscaling{ist},nir,en,class).*lldscaling(ist,min(ni(en),lldlimit)).*rate(en,:)];
                                     end
                                     outprob = [outprob; ones(size(rate(en,:),1),1)];
-                                    if isSimulation && nargin>=7 && isobject(eventCache)
-                                        eventCache{key} = {outprob, outspace, outrate, outstart, outpreempt};
-                                    end
-                                    return
+                                    % NEXT PHASE, not return: with c > 1 servers jobs of this class can sit in
+                                    % several phases at once, and returning here dropped the departures of every
+                                    % phase after the first whenever the buffer was empty (2 servers, hyperexp,
+                                    % N=3: LCFS gave QLen 1.6915 where FCFS, the same policy at one class, gives
+                                    % 1.5644). The code after the loop stores the event cache.
+                                    continue
                                 end
                                 for kentry = 1:K(start_svc_class)
                                     pentry_svc_class = pie{ist}{start_svc_class};
@@ -1224,10 +1317,12 @@ switch event
                                         outrate = [outrate; State.cdclassfactor(cdscaling{ist},nir,en,class).*lldscaling(ist,min(ni(en),lldlimit)).*rate(en,:)];
                                     end
                                     outprob = [outprob; ones(size(rate(en,:),1),1)];
-                                    if isSimulation && nargin>=7 && isobject(eventCache)
-                                        eventCache{key} = {outprob, outspace, outrate, outstart, outpreempt};
-                                    end
-                                    return
+                                    % NEXT PHASE, not return: with c > 1 servers jobs of this class can sit in
+                                    % several phases at once, and returning here dropped the departures of every
+                                    % phase after the first whenever the buffer was empty (2 servers, hyperexp,
+                                    % N=3: LCFS gave QLen 1.6915 where FCFS, the same policy at one class, gives
+                                    % 1.5644). The code after the loop stores the event cache.
+                                    continue
                                 end
                                 space_srv(en_wbuf,Ks(start_svc_class)+kentry) = space_srv(en_wbuf,Ks(start_svc_class)+kentry) + 1;
                                 % if state is unchanged, still add with rate 0
@@ -1258,10 +1353,12 @@ switch event
                                         outrate = [outrate; State.cdclassfactor(cdscaling{ist},nir,en,class).*lldscaling(ist,min(ni(en),lldlimit)).*rate(en,:)];
                                     end
                                     outprob = [outprob; ones(size(rate(en,:),1),1)];
-                                    if isSimulation && nargin>=7 && isobject(eventCache)
-                                        eventCache{key} = {outprob, outspace, outrate, outstart, outpreempt};
-                                    end
-                                    return
+                                    % NEXT PHASE, not return: with c > 1 servers jobs of this class can sit in
+                                    % several phases at once, and returning here dropped the departures of every
+                                    % phase after the first whenever the buffer was empty (2 servers, hyperexp,
+                                    % N=3: LCFS gave QLen 1.6915 where FCFS, the same policy at one class, gives
+                                    % 1.5644). The code after the loop stores the event cache.
+                                    continue
                                 end
                                 % For LCFSPI, jobs restart from pie distribution instead of stored phase
                                 pentry_svc_class = pie{ist}{start_svc_class};
@@ -1311,10 +1408,12 @@ switch event
                                         outrate = [outrate; State.cdclassfactor(cdscaling{ist},nir,en,class).*lldscaling(ist,min(ni(en),lldlimit)).*rate(en,:)];
                                     end
                                     outprob = [outprob; ones(size(rate(en,:),1),1)];
-                                    if isSimulation && nargin>=7 && isobject(eventCache)
-                                        eventCache{key} = {outprob, outspace, outrate, outstart, outpreempt};
-                                    end
-                                    return
+                                    % NEXT PHASE, not return: with c > 1 servers jobs of this class can sit in
+                                    % several phases at once, and returning here dropped the departures of every
+                                    % phase after the first whenever the buffer was empty (2 servers, hyperexp,
+                                    % N=3: LCFS gave QLen 1.6915 where FCFS, the same policy at one class, gives
+                                    % 1.5644). The code after the loop stores the event cache.
+                                    continue
                                 end
                                 space_srv(en_wbuf, Ks(start_svc_class)+kentry) = space_srv(en_wbuf, Ks(start_svc_class)+kentry) + 1;
                                 outspace = [outspace; space_buf(en,:), space_srv(en,:), space_var(en,:)];
@@ -1356,10 +1455,12 @@ switch event
                                         outrate = [outrate; State.cdclassfactor(cdscaling{ist},nir,en,class).*lldscaling(ist,min(ni(en),lldlimit)).*rate(en,:)];
                                     end
                                     outprob = [outprob; ones(size(rate(en,:),1),1)];
-                                    if isSimulation && nargin>=7 && isobject(eventCache)
-                                        eventCache{key} = {outprob, outspace, outrate, outstart, outpreempt};
-                                    end
-                                    return
+                                    % NEXT PHASE, not return: with c > 1 servers jobs of this class can sit in
+                                    % several phases at once, and returning here dropped the departures of every
+                                    % phase after the first whenever the buffer was empty (2 servers, hyperexp,
+                                    % N=3: LCFS gave QLen 1.6915 where FCFS, the same policy at one class, gives
+                                    % 1.5644). The code after the loop stores the event cache.
+                                    continue
                                 end
                                 % For FCFSPI, jobs restart from pie distribution instead of stored phase
                                 pentry_svc_class = pie{ist}{start_svc_class};
@@ -1660,15 +1761,17 @@ switch event
                                 % it already carries the RROBIN/WRROBIN pointer advance
                                 % applied above and re-slicing would discard it.
                                 pinfoD = State.pollingInfo(sn, ind);
+                                State.pollingRequirePH(pinfoD);
                                 for rowD = find(en(:))'
                                     rateD = mu{ist}{class}(k)*phi{ist}{class}(k)*kir(rowD,class,k);
                                     if rateD <= 0
                                         continue
                                     end
-                                    [~, swkD, ctrD] = State.pollingGet(pinfoD, space_var(rowD,:), class);
-                                    if swkD ~= 0
+                                    cD = State.pollingGetFull(pinfoD, space_var(rowD,:), class);
+                                    if cD(2) ~= 0
                                         continue % no job can complete while the server is walking
                                     end
+                                    ctrD = cD(3);
                                     bufD = space_buf(rowD,:);
                                     nbufD = bufD(1,1:R);
                                     srvD = space_srv(rowD,:);
@@ -1680,6 +1783,9 @@ switch event
                                         case PollingType.GATED
                                             ctrnextD = ctrD - 1; % one of the gated jobs completed
                                             goonD = ctrnextD > 0;
+                                        case PollingType.GLIMITED
+                                            ctrnextD = ctrD - 1; % one of the min(K,n) admitted jobs completed
+                                            goonD = ctrnextD > 0;
                                         case PollingType.KLIMITED
                                             ctrnextD = ctrD - 1; % one of the K permitted services used
                                             goonD = ctrnextD > 0 && nbufD(class) > 0;
@@ -1687,19 +1793,26 @@ switch event
                                             ctrnextD = ctrD; % the target level is fixed for the visit
                                             goonD = nbufD(class) > ctrD;
                                     end
-                                    if goonD
-                                        qD = class; modeD = 1; budgetD = ctrnextD;
-                                    else
-                                        [qD, modeD, budgetD] = State.pollingNext(pinfoD, class, nbufD, R, false);
+                                    if pinfoD.tmode ~= PollingTimer.NONE && cD(5) == 0
+                                        % a non-preemptive visit timer expired
+                                        % during this service: the visit ends
+                                        % with it, whatever the discipline
+                                        goonD = false;
                                     end
-                                    [rowsD, probsD] = State.pollingLand(pinfoD, qD, modeD, budgetD, ...
-                                        bufD, srvD, space_var(rowD,:), K, Ks, pie{ist}, R);
+                                    if goonD
+                                        BD.C = cD; BD.C(3) = ctrnextD;
+                                        BD.mode = 1; BD.q = class; BD.prob = 1;
+                                    else
+                                        BD = State.pollingAdvance(pinfoD, cD, nbufD, false);
+                                    end
+                                    [rowsD, probsD, startsD] = State.pollingLandAll(pinfoD, BD, ...
+                                        bufD, srvD, space_var(rowD,:), K, Ks, pie{ist});
                                     for jD = 1:size(rowsD,1)
                                         outspace = [outspace; rowsD(jD,:)];
-                                        % mode 1 pulls a waiting class-qD job into the server;
-                                        % a switchover (2) or a park (0) starts nobody
-                                        if modeD == 1
-                                            outstart = State.tagArc(outstart, size(outspace,1), 1, R, qD);
+                                        % a visit pulls a waiting job into the server;
+                                        % a switchover or a park starts nobody
+                                        if startsD(jD) > 0
+                                            outstart = State.tagArc(outstart, size(outspace,1), 1, R, startsD(jD));
                                         end
                                         if isinf(ni) % hit limited load-dependence
                                             outrate = [outrate; State.cdclassfactor(cdscaling{ist},nir,rowD,class).*lldscaling(ist,end).*rateD.*probsD(jD)];
@@ -1770,6 +1883,15 @@ switch event
                         end
                     end
                 end
+                % Orbital search (Artalejo, Joshua and Krishnamoorthy 2002): at a
+                % retrial station the freed server takes an orbiting job with
+                % probability orbitSearchProb instead of staying idle.
+                if isRetrialStation && ~noPromote && ~isempty(outspace) ...
+                        && isfield(sn,'orbitSearchProb') && ~isempty(sn.orbitSearchProb) ...
+                        && any(sn.orbitSearchProb(ist,:) > 0)
+                    [outspace, outrate, outprob, outstart, outpreempt] = orbitalSearchSplit(sn, ist, R, K, Ks, pie, ...
+                        size(space_buf,2), size(space_srv,2), outspace, outrate, outprob, outstart, outpreempt);
+                end
                 if isSimulation
                     outstart = State.tagPad(outstart, size(outspace,1), R);
                     outpreempt = State.tagPad(outpreempt, size(outspace,1), R);
@@ -1817,8 +1939,14 @@ switch event
                             case {SchedStrategy.PS, SchedStrategy.LPS}
                                 rate = proc{ist}{class}{1}(k,kdest)*kir(:,class,k)./ni(:).*min(ni(:),S(ist)); % assume active
                             case SchedStrategy.PSPRIO
-                                if all(ni <= S(ist)) || sn.classprio(class) == min(sn.classprio(nir>0))
+                                if all(ni <= S(ist))
                                     rate = proc{ist}{class}{1}(k,kdest)*kir(:,class,k)./ni(:).*min(ni(:),S(ist)); % assume active
+                                elseif sn.classprio(class) == min(sn.classprio(nir>0))
+                                    % the servers are shared by the priority group in service
+                                    % alone, as the DEP arm has it: ni here would slow a phase
+                                    % change by the jobs that are getting no service at all
+                                    niprio = sum(nir(sn.classprio==sn.classprio(class)));
+                                    rate = proc{ist}{class}{1}(k,kdest)*kir(:,class,k)./niprio.*min(niprio,S(ist)); % assume active
                                 else
                                     rate = 0; % not in most urgent priority group
                                 end
@@ -1904,69 +2032,183 @@ switch event
             end
         end
     case EventType.SWITCH
-        % Switchover of a polling server walking towards buffer `class`. Unlike
-        % PHASE, which carries only the internal transitions of a phase-type
-        % and leaves the absorption to DEP, this event carries both: a
-        % completed switchover moves no job and so has no departure to attach
-        % the absorption to (see refreshSync). It is therefore also emitted for
-        % a single-phase switchover, where it consists of the absorption alone.
+        % Clocks of a polling controller for class `class`: the switchover of
+        % a server walking towards buffer `class`, the visit timer of a
+        % server serving it (Queue.setPollingTimer) and, under a GLOBAL timer,
+        % its token rotation timer. Unlike PHASE, which carries only the
+        % internal transitions of a phase-type and leaves the absorption to
+        % DEP, this event carries both: a completed switchover or an expired
+        % timer moves no job (a preemptive expiry returns one to its buffer)
+        % and so has no departure to attach the absorption to (see
+        % refreshSync). It is therefore also emitted for a single-phase
+        % clock, where it consists of the absorption alone.
         outspace = [];
         outrate = [];
         outprob = [];
         pinfoS = State.pollingInfo(sn, ind);
-        if isempty(pinfoS) || ~pinfoS.hasSw(class)
+        State.pollingRequirePH(pinfoS);
+        if isempty(pinfoS) || ~pinfoS.swclass(class)
             return
         end
         for rowS = 1:size(inspace,1)
-            [posS, swkS] = State.pollingGet(pinfoS, space_var(rowS,:), 0);
-            if posS ~= class || swkS == 0
-                continue % the server is not inside the switchover into `class`
-            end
-            D0S = pinfoS.swD0{class};
-            D1S = pinfoS.swD1{class};
-            % internal transitions of the switchover phase-type
-            for kdestS = setdiff(1:pinfoS.Ksw(class), swkS)
-                if D0S(swkS,kdestS) <= 0
-                    continue
+            srvclassS = 0;
+            for rS = 1:R
+                if sum(space_srv(rowS,(Ks(rS)+1):(Ks(rS)+K(rS)))) > 0
+                    srvclassS = rS;
+                    break
                 end
-                varS = State.pollingSet(pinfoS, space_var(rowS,:), class, kdestS, 0);
-                outspace = [outspace; space_buf(rowS,:), space_srv(rowS,:), varS];
-                outrate = [outrate; D0S(swkS,kdestS)];
-                outprob = [outprob; 1];
             end
-            % absorption: the server arrives at buffer `class` and either opens
-            % a visit there or walks on
-            rateS = sum(D1S(swkS,:));
-            if rateS <= 0
-                continue
-            end
+            cS = State.pollingGetFull(pinfoS, space_var(rowS,:), srvclassS);
             nbufS = space_buf(rowS,1:R);
-            [qS, modeS, budgetS] = State.pollingNext(pinfoS, class, nbufS, R, true);
-            [rowsS, probsS] = State.pollingLand(pinfoS, qS, modeS, budgetS, ...
-                space_buf(rowS,:), space_srv(rowS,:), space_var(rowS,:), K, Ks, pie{ist}, R);
-            for jS = 1:size(rowsS,1)
-                % A switchover that completes over an empty buffer starts the
-                % next leg at once, and when that leg re-enters the same phase
-                % of the same switchover (the single-buffer case, or any
-                % memoryless switchover) the landing state is the departure
-                % state. Such a self-loop is not a transition: emitting it would
-                % add a spurious rate to the row and inflate the exit rate.
-                if isequal(rowsS(jS,:), inspace(rowS,:))
-                    continue
+            % (a) the switchover into buffer `class`
+            if srvclassS == 0 && cS(2) > 0
+                if pinfoS.ld
+                    destS = cS(1);
+                    lawS = cS(4);
+                else
+                    destS = pinfoS.ring(cS(1));
+                    lawS = cS(1);
                 end
-                outspace = [outspace; rowsS(jS,:)];
-                outrate = [outrate; rateS*probsS(jS)];
-                outprob = [outprob; 1];
-                % A completed switchover that opens a visit (mode 1) pulls a
-                % waiting class-qS job into the server, so it starts service
-                % just as an ARV or a DEP promotion does. This is the one
-                % service start a polling station reaches through neither, and
-                % leaving it untagged would break startRate == TN + preemptRate
-                % there for no reason other than the name of the carrier event.
-                if modeS == 1
-                    outstart = State.tagArc(outstart, size(outspace,1), 1, R, qS);
+                if destS == class
+                    swkS = cS(2);
+                    D0S = pinfoS.swD0{lawS};
+                    D1S = pinfoS.swD1{lawS};
+                    % internal transitions of the switchover phase-type
+                    for kdestS = setdiff(1:pinfoS.Ksw(lawS), swkS)
+                        if D0S(swkS,kdestS) <= 0
+                            continue
+                        end
+                        cK = cS; cK(2) = kdestS;
+                        varS = State.pollingSetFull(pinfoS, space_var(rowS,:), cK);
+                        outspace = [outspace; space_buf(rowS,:), space_srv(rowS,:), varS];
+                        outrate = [outrate; D0S(swkS,kdestS)];
+                        outprob = [outprob; 1];
+                    end
+                    % absorption: the server arrives at buffer `class` and either
+                    % opens a visit there or walks on
+                    rateS = sum(D1S(swkS,:));
+                    if rateS > 0
+                        BS = State.pollingAdvance(pinfoS, cS, nbufS, true);
+                        [rowsS, probsS, startsS] = State.pollingLandAll(pinfoS, BS, ...
+                            space_buf(rowS,:), space_srv(rowS,:), space_var(rowS,:), K, Ks, pie{ist});
+                        for jS = 1:size(rowsS,1)
+                            % A switchover that completes over an empty buffer
+                            % starts the next leg at once, and when that leg
+                            % re-enters the same phase of the same switchover
+                            % (the single-buffer case, or any memoryless
+                            % switchover) the landing state is the departure
+                            % state. Such a self-loop is not a transition:
+                            % emitting it would add a spurious rate to the row
+                            % and inflate the exit rate.
+                            if isequal(rowsS(jS,:), inspace(rowS,:))
+                                continue
+                            end
+                            outspace = [outspace; rowsS(jS,:)];
+                            outrate = [outrate; rateS*probsS(jS)];
+                            outprob = [outprob; 1];
+                            % A completed switchover that opens a visit pulls a
+                            % waiting job into the server, so it starts service
+                            % just as an ARV or a DEP promotion does. This is the
+                            % one service start a polling station reaches through
+                            % neither, and leaving it untagged would break
+                            % startRate == TN + preemptRate there for no reason
+                            % other than the name of the carrier event.
+                            if startsS(jS) > 0
+                                outstart = State.tagArc(outstart, size(outspace,1), 1, R, startsS(jS));
+                            end
+                        end
+                    end
                 end
             end
+            % (b) the visit timer of a server serving buffer `class`
+            if pinfoS.tmode ~= PollingTimer.NONE && srvclassS == class && cS(5) > 0
+                thtS = cS(5);
+                D0T = pinfoS.tD0{class};
+                D1T = pinfoS.tD1{class};
+                for kdestS = setdiff(1:pinfoS.tK(class), thtS)
+                    if D0T(thtS,kdestS) <= 0
+                        continue
+                    end
+                    cK = cS; cK(5) = kdestS;
+                    varS = State.pollingSetFull(pinfoS, space_var(rowS,:), cK);
+                    outspace = [outspace; space_buf(rowS,:), space_srv(rowS,:), varS];
+                    outrate = [outrate; D0T(thtS,kdestS)];
+                    outprob = [outprob; 1];
+                end
+                rateT = sum(D1T(thtS,:));
+                if rateT > 0
+                    cX = cS; cX(5) = 0;
+                    if ~pinfoS.tpreempt
+                        % non-preemptive: the job in service completes and the
+                        % visit ends at that completion (see the DEP handler)
+                        varS = State.pollingSetFull(pinfoS, space_var(rowS,:), cX);
+                        outspace = [outspace; space_buf(rowS,:), space_srv(rowS,:), varS];
+                        outrate = [outrate; rateT];
+                        outprob = [outprob; 1];
+                    else
+                        % preemptive: the job in service returns to the head of
+                        % its buffer, where it restarts its service at the next
+                        % visit (preemptive repeat, resampled phase), and the
+                        % server leaves at once
+                        srvX = space_srv(rowS,:);
+                        srvX(1,(Ks(class)+1):(Ks(class)+K(class))) = 0;
+                        bufX = space_buf(rowS,:);
+                        bufX(1,class) = bufX(1,class) + 1;
+                        nbufX = bufX(1,1:R);
+                        BX = State.pollingAdvance(pinfoS, cX, nbufX, false);
+                        [rowsX, probsX, startsX] = State.pollingLandAll(pinfoS, BX, ...
+                            bufX, srvX, space_var(rowS,:), K, Ks, pie{ist});
+                        for jX = 1:size(rowsX,1)
+                            outspace = [outspace; rowsX(jX,:)];
+                            outrate = [outrate; rateT*probsX(jX)];
+                            outprob = [outprob; 1];
+                            outpreempt = State.tagArc(outpreempt, size(outspace,1), 1, R, class);
+                            if startsX(jX) > 0
+                                outstart = State.tagArc(outstart, size(outspace,1), 1, R, startsX(jX));
+                            end
+                        end
+                    end
+                end
+            end
+            % (c) the token rotation timer of buffer `class` (GLOBAL)
+            if pinfoS.tmode == PollingTimer.GLOBAL && cS(5+class) > 0
+                trtS = cS(5+class);
+                D0T = pinfoS.tD0{class};
+                D1T = pinfoS.tD1{class};
+                for kdestS = setdiff(1:pinfoS.tK(class), trtS)
+                    if D0T(trtS,kdestS) <= 0
+                        continue
+                    end
+                    cK = cS; cK(5+class) = kdestS;
+                    varS = State.pollingSetFull(pinfoS, space_var(rowS,:), cK);
+                    outspace = [outspace; space_buf(rowS,:), space_srv(rowS,:), varS];
+                    outrate = [outrate; D0T(trtS,kdestS)];
+                    outprob = [outprob; 1];
+                end
+                rateR = sum(D1T(trtS,:));
+                if rateR > 0
+                    cK = cS; cK(5+class) = 0; % the token will be late at `class`
+                    varS = State.pollingSetFull(pinfoS, space_var(rowS,:), cK);
+                    outspace = [outspace; space_buf(rowS,:), space_srv(rowS,:), varS];
+                    outrate = [outrate; rateR];
+                    outprob = [outprob; 1];
+                end
+            end
+        end
+        if isSimulation && size(outspace,1) > 1
+            % One SWITCH event can carry several clocks at once (a GLOBAL
+            % token rotation timer runs while the server walks or serves), and
+            % a landing can fan out over entry phases. A sample path takes one
+            % successor, drawn by rate, as the DEP handler does.
+            outstart = State.tagPad(outstart, size(outspace,1), R);
+            outpreempt = State.tagPad(outpreempt, size(outspace,1), R);
+            cum_rate = cumsum(outrate) / sum(outrate);
+            firing_ctr = 1 + max([0,find( rand > cum_rate' )]);
+            outspace = outspace(firing_ctr,:);
+            outstart = outstart(firing_ctr,:);
+            outpreempt = outpreempt(firing_ctr,:);
+            outrate = sum(outrate);
+            outprob = 1;
         end
     case EventType.RENEGE
         % Exponential-patience reneging: each waiting (queued, not-in-service)
@@ -2051,25 +2293,40 @@ switch event
                     outprob = 1;
                 end
             end
+        elseif orbit_r > 0 && isfield(sn,'orbitPersistProb') && ~isempty(sn.orbitPersistProb) ...
+                && sn.orbitPersistProb(ist,class) < 1
+            % Non-persistent orbit (Phung-Duc 2019, Sec. 2): a retrial that
+            % finds every server busy abandons with probability
+            % 1-orbitPersistProb, so one orbiting class-r job leaves the
+            % system at rate retrialRate*(1-orbitPersistProb). With
+            % probability orbitPersistProb it returns to the orbit, a
+            % self-loop that is not generated.
+            slot = find(space_buf == class, 1, 'first');
+            if ~isempty(slot)
+                space_buf_k = space_buf;
+                space_buf_k(slot) = [];
+                space_buf_k = [0, space_buf_k];
+                retrialRate = orbit_r * sn.retrialMu(ist,class);
+                if isfield(sn,'retrialPolicy') && ~isempty(sn.retrialPolicy) ...
+                        && size(sn.retrialPolicy,1) >= ist && size(sn.retrialPolicy,2) >= class ...
+                        && sn.retrialPolicy(ist,class) == RetrialPolicy.CONSTANT
+                    retrialRate = sn.retrialMu(ist,class);
+                end
+                outspace = [space_buf_k, space_srv, space_var];
+                outrate = retrialRate * (1 - sn.orbitPersistProb(ist,class));
+                outprob = 1;
+            end
         end
 end
 
-% True BAS: when the front job is already blocked (completed, held at the server), this
-% DEP is the *instant transfer* of that job downstream — fire at rate 1e7 (effectively
-% instant) and clear the blocked marker in the successor. The complementary become-blocked
-% transition (b:0->1 when the destination is full) is added by the CTMC generator / SSA
-% engine, since only they can see the destination's occupancy. Blocked marker = last state
-% column when this station declares it (nvars col 2*R+1 == 1).
-% The blocked marker shares nvars col 2*R+1 with the polling controller, so gate on
-% the dedicated sn.isbasblocking field (set for the blocking station under BOTH the
-% upstream and destination declaration forms) rather than the station's own drop
-% rule, which fails for a destination-declared BAS. See BUG-83.
-if event == EventType.DEP && ~isempty(sn.isbasblocking) && numel(sn.isbasblocking) >= ind ...
-        && sn.isbasblocking(ind) == 1 ...
-        && ~isempty(inspace) && inspace(1,end) == 1 && ~isempty(outspace)
-    outspace(:,end) = 0;
-    outrate(:) = 1e7;
-end
+% True BAS (BUG-110): the held-job block (one counter per target code,
+% State.basCodes) is carried through unchanged. Splitting a DEP at a blocking
+% station into the instant transfer of a held job and a fresh completion of a
+% job still in service, and the become-blocked arc, belong to the caller (the
+% CTMC generator, State.basDepVariants / State.basBlockArc), which alone sees
+% the destination's occupancy. The former post-process that turned any DEP
+% from a blocked row into a 1e7 transfer is gone: with several held jobs it
+% fired the wrong job and lost probability mass.
 
 % Degraded service while the server is down: the scheduling handlers computed the
 % completion rate from the up-server service process, so rescale it to the
@@ -2079,4 +2336,80 @@ if downRateScale ~= 1 && ~isempty(outrate)
     outrate = outrate * downRateScale;
 end
 
+end
+
+function [outspace, outrate, outprob, outstart, outpreempt] = orbitalSearchSplit(sn, ist, R, K, Ks, pie, nbuf, nsrv, outspace, outrate, outprob, outstart, outpreempt)
+% Orbital search split of the DEP successors of a retrial station. Each
+% successor frees one server (a retrial station never promotes from the
+% orbit). With probability orbitSearchProb(ist,s) the server immediately
+% takes a class-s orbiting job (entry phase drawn from pie), provided the
+% successor's class-s orbit is not empty; with the remaining probability it
+% stays idle. Rates are split, so the total DEP rate is unchanged.
+theta = sn.orbitSearchProb(ist,:);
+nrows = size(outspace,1);
+if size(outspace,2) < nbuf + nsrv
+    line_error(mfilename, sprintf('Orbital search at station ''%s'': a departure successor has %d columns, fewer than the %d buffer and server columns.', ...
+        sn.nodenames{sn.stationToNode(ist)}, size(outspace,2), nbuf + nsrv));
+end
+outstart = State.tagPad(outstart, nrows, R);
+outpreempt = State.tagPad(outpreempt, nrows, R);
+if numel(outprob) == 1 && nrows > 1
+    outprob = outprob * ones(nrows,1);
+end
+newspace = []; newrate = []; newprob = []; newstart = []; newpreempt = [];
+for j = 1:nrows
+    row = outspace(j,:);
+    buf = row(1:nbuf);
+    busy = sum(row(nbuf+1:nbuf+nsrv));
+    if busy >= sn.nservers(ist)
+        continue % no free server in this successor
+    end
+    keep = 1;
+    for sc = find(theta > 0)
+        slot = find(buf == sc, 1, 'first');
+        if isempty(slot)
+            continue % empty class-s orbit: the search finds nobody
+        end
+        keep = keep - theta(sc);
+        buf_k = buf;
+        buf_k(slot) = [];
+        buf_k = [0, buf_k];
+        pentry = pie{ist}{sc};
+        if all(isnan(pentry))
+            pentry = ones(size(pentry)) / length(pentry);
+        end
+        for kentry = 1:K(sc)
+            if pentry(kentry) <= 0
+                continue
+            end
+            row_k = row;
+            row_k(1:nbuf) = buf_k;
+            row_k(nbuf+Ks(sc)+kentry) = row_k(nbuf+Ks(sc)+kentry) + 1;
+            newspace = [newspace; row_k]; %#ok<AGROW>
+            newrate = [newrate; outrate(j) * theta(sc) * pentry(kentry)]; %#ok<AGROW>
+            newprob = [newprob; outprob(j)]; %#ok<AGROW>
+            st = outstart(j,:);
+            st(sc) = st(sc) + 1;
+            newstart = [newstart; st]; %#ok<AGROW>
+            newpreempt = [newpreempt; outpreempt(j,:)]; %#ok<AGROW>
+        end
+    end
+    outrate(j) = outrate(j) * keep;
+end
+if ~isempty(newspace)
+    outspace = [outspace; newspace];
+    outrate = [outrate; newrate];
+    outprob = [outprob; newprob];
+    outstart = [outstart; newstart];
+    outpreempt = [outpreempt; newpreempt];
+end
+% drop arcs whose whole rate moved to the search branches (orbitSearchProb = 1)
+live = outrate > 0;
+if ~all(live)
+    outspace = outspace(live,:);
+    outrate = outrate(live);
+    outprob = outprob(live);
+    outstart = outstart(live,:);
+    outpreempt = outpreempt(live,:);
+end
 end

@@ -26,6 +26,7 @@ import numpy as np
 
 from ...api.sn.network_struct import NodeType
 from ...lang.base import DropStrategy, ReplacementStrategy
+from .nc_multiserver import nc_multiserver_policy
 
 __all__ = ['nc_method_refusal', 'nc_is_lossn_model', 'nc_is_normal_usage']
 
@@ -50,13 +51,8 @@ def _param(nodeparam, name, default=None):
 
 
 def _is_slotted(options) -> bool:
-    cfg = getattr(options, 'config', None) if options is not None else None
-    if cfg is None and isinstance(options, dict):
-        cfg = options.get('config')
-    if not cfg:
-        return False
-    slotted = cfg.get('slotted') if isinstance(cfg, dict) else getattr(cfg, 'slotted', None)
-    return bool(slotted)
+    from ..slotted_request import slotted_request
+    return options is not None and slotted_request(options)[0] == 'discrete'
 
 
 def nc_is_lossn_model(sn):
@@ -188,7 +184,54 @@ def nc_is_normal_usage(sn, form='lattice') -> bool:
         if Ztot[j] > 0:
             r[:, j] = Lq[:, j] / Ztot[j]
     alpha = 1.0 - (r @ Nchain) / muq[:, Nt - 1]
-    return bool(np.min(alpha) > 0)
+    if not np.min(alpha) > 0:
+        return False
+    if not seidmann:
+        # Normal usage is necessary, not sufficient: pfqn_panaceald also
+        # returns NaN when the retained terms of its asymptotic series do not
+        # decrease, which happens at small populations close to saturation.
+        # The run evaluates the constant at N and at every N-e_r, so the
+        # report asks the kernel itself at those populations.
+        from ...api.pfqn.ncld import pfqn_panaceald
+        if np.isnan(pfqn_panaceald(Lq, Nchain, Ztot, muq)[1]):
+            return False
+        for jr in np.flatnonzero(Nchain > 0):
+            Nr = Nchain.copy()
+            Nr[jr] -= 1
+            if np.isnan(pfqn_panaceald(Lq, Nr, Ztot, muq)[1]):
+                return False
+    return True
+
+
+def _nc_lc_refusal(sn, method) -> str:
+    """Why 'lc'/'lc.ue' (Birman-Kogan load concealment) cannot run, or ''.
+
+    Refused when a populated closed chain with no think demand has its whole
+    demand at one queueing station that another populated chain also visits:
+    that station is always busy and the concealment's residual capacity for
+    the other chains is zero. Mirrors the MATLAB nc_method_refusal block.
+    """
+    from ...api.sn.demands import sn_get_demands_chain
+    dem = sn_get_demands_chain(sn)
+    Lchain = np.asarray(dem.Lchain, dtype=float)
+    Nchain = np.asarray(dem.Nchain, dtype=float).flatten()
+    M = int(sn.nstations)
+    nservers = np.asarray(sn.nservers, dtype=float).flatten()[:M]
+    is_is = np.isinf(nservers)
+    popd = np.isfinite(Nchain) & (Nchain > 0)
+    Lq = Lchain[~is_is, :]
+    Lz = np.sum(Lchain[is_is, :], axis=0) if np.any(is_is) else np.zeros(Nchain.size)
+    for jr in np.flatnonzero(popd):
+        at = np.flatnonzero(Lq[:, jr] > 0)
+        others = popd.copy()
+        others[jr] = False
+        if at.size == 1 and not Lz[jr] > 0 and np.any(Lq[at[0], others] > 0):
+            return ("Method '%s' (Birman-Kogan load concealment) does not apply: a closed "
+                    "chain with no think time is confined to a single queueing station shared "
+                    "with other chains, so that station is always busy and the residual "
+                    "capacity the concealment hands the other chains is zero. Use 'exact', "
+                    "'default' or another approximate method instead." % method)
+    return ''
 
 
 def _closed_queueing_stations(sn) -> int:
@@ -223,6 +266,61 @@ def _is_noreentrant_cache(sn) -> bool:
         return False
     return sorted(nt.tolist()) == sorted([int(NodeType.SOURCE), int(NodeType.CACHE),
                                           int(NodeType.SINK)])
+
+
+def nc_lcfs_refusal(sn) -> str:
+    """May the paired LCFS / LCFS-PR route of solver_nc run on this model?
+
+    '' when it may (or when the model has no LCFS station), otherwise the
+    reason. A non-preemptive LCFS station is served by the lcfsqn convolution
+    alone (pfqn_lcfsqn_ca), on the closed two-station network of one LCFS and
+    one LCFS-PR station: it reads the two stations' per-class rates and the
+    per-class populations and nothing else, so a third station, a self-loop, a
+    server count above one, a rate lattice, a switching class or an open chain
+    has no term in the product form. Mirrors MATLAB nc_lcfs_refusal.m, rule for
+    rule and in its order.
+    """
+    from ...lang.base import SchedStrategy
+    sched = getattr(sn, 'sched', None) or {}
+    M = int(sn.nstations)
+
+    def _named(i, name):
+        return getattr(sched.get(i), 'name', None) == name
+
+    lcfs = [i for i in range(M) if _named(i, SchedStrategy.LCFS.name)]
+    if not lcfs:
+        return ''
+    lcfspr = [i for i in range(M) if _named(i, SchedStrategy.LCFSPR.name)]
+    if not lcfspr:
+        return 'LCFS scheduling requires a paired LCFS-PR station.'
+    if len(lcfs) != 1 or len(lcfspr) != 1:
+        return 'LCFS NC requires exactly one LCFS and one LCFS-PR station.'
+    if M != 2:
+        return ('LCFS NC requires a two-station network: pfqn_lcfsqn_ca convolves the LCFS and '
+                'LCFS-PR stations only, so any other station would be dropped from the answer.')
+    if np.any(np.isinf(np.asarray(sn.njobs, dtype=float))) or _has_nodetype(sn, NodeType.FORK):
+        return 'LCFS NC requires a closed queueing network.'
+    K = int(sn.nclasses)
+    if int(sn.nchains) != K:
+        return ('LCFS NC requires one class per chain: the convolution is over per-class '
+                'populations with one rate per class at each station, which a switching chain has not.')
+    rt = np.asarray(sn.rt)
+    for ist in (lcfs[0], lcfspr[0]):
+        isf = int(sn.stationToStateful[ist])
+        for r in range(K):
+            if rt[isf * K + r, isf * K + r] > 0:
+                return 'LCFS NC does not support self-loops at stations.'
+    nservers = np.asarray(sn.nservers, dtype=float).ravel()
+    if any(float(nservers[i]) != 1.0 for i in (lcfs[0], lcfspr[0])):
+        return ('LCFS NC requires single-server LCFS and LCFS-PR stations: the order-dependent '
+                'product form is stated for one server at each, and the convolution reads no server count.')
+    lld = getattr(sn, 'lldscaling', None)
+    if (lld is not None and np.size(lld) > 0) or getattr(sn, 'cdscaling', None) \
+            or getattr(sn, 'jdscaling', None):
+        return ('LCFS NC does not support load-, class- or joint-dependent rates: those routes '
+                '(solver_ncld, solver_nc_conv) never reach the LCFS arm and would serve the station as '
+                'an ordinary product-form queue.')
+    return ''
 
 
 def nc_method_refusal(sn, method, options=None, for_report=True) -> str:
@@ -321,6 +419,24 @@ def nc_method_refusal(sn, method, options=None, for_report=True) -> str:
             return ("SolverNC: method '%s' cannot represent the rank rate mu(n) of an order-independent "
                     "station; use method 'default' or 'exact' (pfqn_ncoi), 'is', SolverMVA, or "
                     "SolverCTMC." % method)
+        # What each OI route then refuses on its own shape (a finite buffer at
+        # an open OI station, an open model under the sampler, ...) is in
+        # nc_oi_refusal, which the analyzers ask too (MATLAB nc_method_refusal.m).
+        from .solver_nc_oi_analyzer import nc_oi_refusal
+        return nc_oi_refusal(sn, 'pas' if m in ('is', 'sampling') else 'oi')
+
+    # -- the paired LCFS network -------------------------------------------
+    # A non-preemptive LCFS station is served by the lcfsqn convolution alone,
+    # on the closed two-station LCFS + LCFS-PR shape of nc_lcfs_refusal, and
+    # that convolution reads no method name.
+    lcfs_reason = nc_lcfs_refusal(sn)
+    if lcfs_reason:
+        return lcfs_reason
+    if any(getattr(v, 'name', None) == 'LCFS' for v in (getattr(sn, 'sched', None) or {}).values()):
+        if m not in ('default', 'exact'):
+            return ("Method '%s' has no route on the paired LCFS / LCFS-PR network, which "
+                    "solver_nc_lcfsqn answers by its own convolution (pfqn_lcfsqn_ca) whatever the method "
+                    "says. Use 'default' or 'exact'." % method)
         return ''
 
     # -- caches ------------------------------------------------------------
@@ -399,11 +515,17 @@ def nc_method_refusal(sn, method, options=None, for_report=True) -> str:
     # -- loss networks and finite capacity regions -------------------------
     is_lossn, has_lossn_shape = nc_is_lossn_model(sn)
     if is_lossn:
-        return ''  # 'ms', 'erlangfp', 'rec' and 'default' all have a route here
+        # The loss-network analyzer switches on its seven method names and would
+        # answer any other name with the residue transform ('exact') under that name.
+        if m not in ('default', 'exact', 'ms', 'erlangfp', 'asy', 'rec', 'mci'):
+            return ("Method '%s' has no route on a loss network, which solver_nc_lossn_analyzer "
+                    "would answer with the residue transform under that name. Use 'default', "
+                    "'exact' (or 'ms'), 'rec', 'erlangfp', 'asy' or 'mci'." % method)
+        return ''
     if has_lossn_shape:
         return ("SolverNC does not support finite capacity regions with WAITQ (blocking) policy. "
                 "Use DROP policy instead.")
-    if m in ('ms', 'erlangfp'):
+    if m in ('ms', 'erlangfp', 'asy'):
         return ("SolverNC: method %s is admissible only on a loss network (open model, one DROP region "
                 "holding a single Delay)." % method)
     if m == 'rec':
@@ -466,7 +588,8 @@ def nc_method_refusal(sn, method, options=None, for_report=True) -> str:
         lld = getattr(sn, 'lldscaling', None)
         reaches_ld_kernel = m == 'panald' or (lld is not None and np.size(lld) > 0)
         if not diverted_to_conv and reaches_ld_kernel and not nc_is_normal_usage(sn):
-            reason = ("The model is not in normal usage, so the 'panald' asymptotic expansion "
+            reason = ("The model is not in normal usage, or the retained terms of the 'panald' "
+                      "asymptotic series do not decrease at this population, so the expansion "
                       "does not apply. Use 'exact', 'clw' or an approximate load-dependent method "
                       "instead.")
             if m == 'pana':
@@ -482,6 +605,21 @@ def nc_method_refusal(sn, method, options=None, for_report=True) -> str:
             return ("The model is not in normal usage, so the 'pana' asymptotic expansion "
                     "does not apply (pfqn_panacea returns NaN and the analyzer an empty table). "
                     "Use 'exact', 'clw' or 'default' instead.")
+
+    # -- Birman-Kogan load concealment ---------------------------------------
+    # pfqn_bklc solves each chain as a single-chain network on the RESIDUAL
+    # capacity 1 - (sum of the other chains' utilizations) of every station. A
+    # closed chain whose whole demand sits at ONE queueing station with no
+    # think demand (a SelfLoopingClass, or a chain routed only there) keeps
+    # that station busy all the time, so its single-chain MVA takes X = A/L and
+    # the residual left to every other chain sharing the station is zero. Those
+    # chains then collapse to X ~ FineTol and R ~ 1e7 (R = 6.7e7 against an
+    # exact 2.0 on a repairman model with a two-job SelfLoopingClass at its
+    # queue): a structural limit of the approximation, refused on both paths.
+    if m in ('lc', 'lc.ue'):
+        reason = _nc_lc_refusal(sn, m)
+        if reason:
+            return reason
 
     # -- the single-queueing-station recursions ------------------------------
     # Two families are stated for a model with a delay and ONE queueing station,
@@ -522,9 +660,15 @@ def nc_method_refusal(sn, method, options=None, for_report=True) -> str:
         nservers = np.asarray(sn.nservers, dtype=float).flatten()
         njobs = np.asarray(sn.njobs, dtype=float).flatten()
         multiserver = bool(np.any(nservers[np.isfinite(nservers)] > 1))
-        if multiserver and np.any(np.isinf(njobs)):
+        # An open or mixed multiserver model IS served exactly: the 'exact' arm
+        # represents each c-server station as mu(n)=min(n,c) and solver_ncld's
+        # mixed route solves it (nc_method_refusal.m). Only
+        # config.multiserver='seidmann' keeps the surrogate, which is not exact.
+        if (multiserver and np.any(np.isinf(njobs)) and options is not None
+                and nc_multiserver_policy(options) == 'seidmann'):
             return ("SolverNC: NC solver cannot provide exact solutions for open or mixed queueing "
-                    "networks. Remove the 'exact' option.")
+                    "networks under config.multiserver='seidmann'. Remove the 'exact' option "
+                    "or the config.multiserver setting.")
         # The fork-join fixed point hands the inner NC solve the MMT image, whose parallelism
         # rides on OPEN auxiliary classes, so the inner model is mixed (nc_method_refusal.m:462).
         if multiserver and _has_nodetype(sn, NodeType.FORK):

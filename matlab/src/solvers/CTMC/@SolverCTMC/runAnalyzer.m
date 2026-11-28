@@ -20,17 +20,15 @@ if self.isChainSolver()
     self.result.runtime = runtime;
     return
 end
-% Wall-clock time-budget launch marker (see options.timeout / lineTimeoutExceeded)
-options.timeout_tic = T0;
-% Session-level deadline for budget checkpoints in deep utilities that have no
-% options argument (e.g. multichoose during state-space generation). Cleared
-% automatically when this analyzer returns or errors.
-if isfield(options,'timeout') && ~isempty(options.timeout) && isfinite(options.timeout) && options.timeout > 0
-    setappdata(0, 'LINEtimeoutDeadline', struct('tic', T0, 'budget', options.timeout));
-    timeoutDeadlineCleanup = onCleanup(@() setappdata(0, 'LINEtimeoutDeadline', [])); %#ok<NASGU>
+% A LAL Composition: exact finite CTMC enumeration or MDD aggregation, with
+% state and action tables in place of station-class averages.
+if isa(self.model, 'Composition')
+    lal_ctmc_run(self, options);
+    runtime = toc(T0);
+    self.result.runtime = runtime;
+    return
 end
-
-[pyHandled, options, pyRuntime] = self.runAnalyzerPreamble(options, 'CTMC');
+[pyHandled, options, pyRuntime, timeoutGuard] = self.runAnalyzerPreamble(options, 'CTMC'); %#ok<ASGLU> disarms options.timeout on return
 if pyHandled
     runtime = pyRuntime;
     return
@@ -96,6 +94,7 @@ if isfield(options.config,'fes_stations') && ~isempty(options.config.fes_station
     T = getAvgTputHandles(self);
     AN = sn_get_arvr_from_tput(sn, TN, T);
     self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,[options.method '/fes']);
+    self.flagTimeout(options); % a stage solve may have stopped on the shared budget
     return
 end
 
@@ -113,6 +112,7 @@ if isfield(options.config,'chain_aggregation') && options.config.chain_aggregati
     T = getAvgTputHandles(self);
     AN = sn_get_arvr_from_tput(sn, TN, T);
     self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,[options.method '/chainaggr']);
+    self.flagTimeout(options); % a stage solve may have stopped on the shared budget
     return
 end
 
@@ -126,9 +126,7 @@ if strcmpi(options.method, 'mdd')
     [TN,~,RN] = sn_pn_avg_rates(sn, QN, TN, [], RN);
     AN = sn_get_arvr_from_tput(sn, TN, T);
     self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,options.method);
-    if lineTimeoutExceeded(options)
-        self.result.Avg.timedOut = true;
-    end
+    self.flagTimeout(options);
     return
 end
 
@@ -143,6 +141,12 @@ if isFJ
     end
     [sn, fjctx] = solver_tr_fjtag_analyzer(self, 'expand', sn, options);
     options.config.state_space_gen = 'reachable';
+    % a LAL embedding keys its actions by class name: hand it the map from
+    % each auxiliary sibling class to its original (0 = original class)
+    if isfield(options, 'lal_collect') && isa(options.lal_collect, 'containers.Map')
+        sink = options.lal_collect;
+        sink('fjclassmap') = fjctx.fjclassmap;
+    end
 end
 
 % Convert non-Markovian distributions to PH
@@ -260,12 +264,12 @@ if isinf(options.timespan(1))
     else
         [TN,~,RN] = sn_pn_avg_rates(sn, QN, TN, [], RN);
         AN=sn_get_arvr_from_tput(sn, TN, T);
+        if isfield(DfiltAux, 'trigArvN')
+            AN = AN + DfiltAux.trigArvN; % jobs moved by TRIGGER signals
+        end
     end
     self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,options.method);
-    if lineTimeoutExceeded(options)
-        self.result.Avg.timedOut = true;
-        line_warning(mfilename,'Solver exceeded the wall-clock time budget (options.timeout=%gs).\n', options.timeout);
-    end
+    self.flagTimeout(options);
 else
     line_debug(options, 'Transient analysis: timespan=[%f,%f]', options.timespan(1), options.timespan(2));
     lastSol= [];

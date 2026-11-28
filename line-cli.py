@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
 
-__version__ = "3.0.9"
+__version__ = "3.0.10"
 
 # =============================================================================
 # Data Models

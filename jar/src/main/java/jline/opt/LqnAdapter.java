@@ -145,7 +145,17 @@ public final class LqnAdapter {
      * does not flood stdout.
      */
     public static SolverLN makeLqnSolver(LayeredNetwork model) {
-        SolverOptions options = new SolverOptions(SolverType.LN);
+        return makeLqnSolver(model, null);
+    }
+
+    /**
+     * Construct a quiet SolverLN with the caller's SolverLN options, for example
+     * {@code options.config.put("warmstart", "mol")}. The options are copied, so
+     * the caller's object is never modified, and the copy is made SILENT; null
+     * solves with SolverLN's defaults.
+     */
+    public static SolverLN makeLqnSolver(LayeredNetwork model, SolverOptions lnOptions) {
+        SolverOptions options = (lnOptions == null) ? new SolverOptions(SolverType.LN) : lnOptions.copy();
         options.verbose = VerboseLevel.SILENT;
         return new SolverLN(model, options);
     }

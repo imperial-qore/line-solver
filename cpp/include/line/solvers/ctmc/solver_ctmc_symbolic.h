@@ -187,7 +187,7 @@ inline void apply_timeout(const std::shared_ptr<sym::SymEngine>& engine, int tim
 inline std::string backend_missing(const std::string& what) {
     return std::string("SolverCTMC: ") + what +
            " needs a computer-algebra backend, and none is available. Start one with\n  docker "
-           "run -d -p 8080:8080 " +
+           "run -d -p 29204:8080 " +
            sym::SYM_DOCKER_IMAGE + "\npoint the " + sym::SYM_URL_ENV +
            " environment variable at a running service, or set the backend to its URL";
 }

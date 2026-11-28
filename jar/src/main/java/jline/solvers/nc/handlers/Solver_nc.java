@@ -150,6 +150,9 @@ public final class Solver_nc {
         String method = null;
 
         while (tmp_eta.elementMax() > options.iter_tol && it < options.iter_max) {
+            if (it > 0 && jline.util.LineTimeout.exceeded()) {
+                break; // wall-clock budget: keep the last non-exponential iterate
+            }
             it++;
             eta_1 = eta;
 
@@ -169,7 +172,9 @@ public final class Solver_nc {
                         if (Utils.isInf(NK.get((int) inchain.get(0, col)))) { isOpenChain = true; break; }
                     }
                     for (int i = 0; i < M; i++) {
-                        if (isOpenChain && FastMath.abs(i - sn.refstat.get((int) inchain.get(0))) < 1e-6) {
+                        if (isOpenChain && FastMath.abs(i - sn.refstat.get((int) inchain.get(0))) < 1e-6
+                                && STchain.get(i, c) > 0) {
+                            // a chain Disabled at its source has rate 0, not 1/0 (solver_nc.m)
                             lambda.set(c, 1.0 / STchain.get(i, c));
                         }
                     }

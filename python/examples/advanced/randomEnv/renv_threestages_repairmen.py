@@ -106,13 +106,19 @@ for e in range(E):
 # %%
 # Create solvers for each submodel using CTMC
 # soptions.verbose = 0 in the MATLAB twin: the inner solver's banner must not
-# precede the environment's own table
+# precede the environment's own table. soptions.stiff = false and
+# timespan = [0,Inf] are the twin's too: the stage transient is then MATLAB's
+# ode23 on its own steps, cut at 30/minrate by ENV, and the environment
+# iteration stops at the twin's iter_tol = 0.05.
 solvers = np.empty(E, dtype=object)
 for e in range(E):
-    solvers[e] = CTMC(envSubModel[e], verbose=False)
+    solvers[e] = CTMC(envSubModel[e], verbose=False, stiff=False,
+                      timespan=[0, float('inf')])
 
 # Create environment solver
-envSolver = ENV(envModel, solvers)
+envSolver = ENV(envModel, solvers,
+                {'iter_max': 100, 'iter_tol': 0.05, 'method': 'default',
+                 'timespan': [0, float('inf')]})
 
 # Get results
 # Get the generator (infinitesimal generator matrix)

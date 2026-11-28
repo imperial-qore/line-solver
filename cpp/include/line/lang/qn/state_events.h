@@ -30,6 +30,7 @@
 #include <limits>
 #include <algorithm>
 #include <functional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -37,7 +38,9 @@
 #include "line/lang/qn/network_struct.h"
 #include "line/api/sn/sn_patience_handles.h"
 #include "line/api/mam/map_moment.h"
+#include "line/lang/qn/ctmc_blocks.h"
 #include "line/lang/qn/polling_info.h"
+#include "line/lang/qn/rr_info.h"
 #include "line/lang/qn/state.h"
 #include "line/util/error.h"
 
@@ -382,6 +385,27 @@ void polling_land(const NetworkStruct<T>& sn, std::size_t ist, const PollingInfo
                   const std::vector<T>& srv, const std::vector<T>& var, const RowLayout<T>& L,
                   std::vector<std::vector<T>>& rows, std::vector<T>& probs);
 
+/** The outcomes of `State.pollingAdvance`: full controller rows with weights. */
+template <class T>
+struct PollingAdvance {
+    std::vector<std::vector<long>> C;  ///< full controller vectors, width 5+R
+    std::vector<int> mode;             ///< 1 visit, 2 switchover, 0 park
+    std::vector<std::size_t> q;        ///< the class a visit serves
+    std::vector<T> prob;
+};
+template <class T>
+std::vector<long> polling_get_full(const PollingInfo<T>& pi, const std::vector<T>& var, std::size_t srvclass);
+template <class T>
+std::vector<T> polling_set_full(const PollingInfo<T>& pi, std::vector<T> var, const std::vector<long>& c);
+template <class T>
+PollingAdvance<T> polling_advance(const PollingInfo<T>& pi, std::vector<long> c, const std::vector<long>& nbuf,
+                                  bool arrived);
+template <class T>
+void polling_land_all(const NetworkStruct<T>& sn, std::size_t ist, const PollingInfo<T>& pi,
+                      const PollingAdvance<T>& B, const std::vector<T>& buf, const std::vector<T>& srv,
+                      const std::vector<T>& var, const RowLayout<T>& L, std::vector<std::vector<T>>& rows,
+                      std::vector<T>& probs, std::vector<std::size_t>& starts);
+
 /** Defined below; the reply block subtracts held servers in the ARV branch. */
 template <class T>
 double reply_blocked(const NetworkStruct<T>& sn, std::size_t ind, const std::vector<T>& var);
@@ -389,6 +413,11 @@ double reply_blocked(const NetworkStruct<T>& sn, std::size_t ind, const std::vec
 /** Defined below; the departure branch records a server held for a reply. */
 template <class T>
 ReplyBlockInfo reply_block_info(const NetworkStruct<T>& sn, std::size_t ind);
+
+/** Defined below; servers held for pending replies, weighted by server parallelism. */
+template <class T>
+double reply_held_servers(const NetworkStruct<T>& sn, std::size_t ind, const std::vector<T>& var,
+                          const std::vector<double>& par);
 
 /** Defined below; the ARV and DEP branches divert to it before any slicing. */
 template <class T>
@@ -469,6 +498,15 @@ EventOutcome<T> after_event_station_arv(const NetworkStruct<T>& sn, std::size_t 
             pentry[t] = static_cast<long>(t) + 1 == hA ? one : zero;
     }
 
+    // Setup and delay-off (ctmc_blocks.h): a server OFF, setting up or in
+    // delay-off is not an idle server; the arrival's own wake-up is applied
+    // before this handler runs (`setup_arrival_variants`). Server parallelism:
+    // the job starts only when nobody waits and its servers are free.
+    const std::size_t setupw =
+        sched == SchedStrategy::FCFS && sn.setupparam.count(ist) ? ctmc_tail_width(sn, ind) : 0;
+    const std::vector<double> parA =
+        sched == SchedStrategy::FCFS ? parallelism_of(sn, ind) : std::vector<double>();
+
     for (std::size_t kentry = 0; kentry < L.K[cls - 1]; ++kentry) {
         if (mcA && num_traits<T>::to_double(pentry[kentry]) == 0) continue;
         std::vector<T> buf(inspace.begin(), inspace.begin() + L.bufw);
@@ -524,6 +562,7 @@ EventOutcome<T> after_event_station_arv(const NetworkStruct<T>& sn, std::size_t 
             // arises with an empty station and immediate switchovers: it
             // reaches the arriving job in zero time and opens a visit at once.
             const PollingInfo<T> pinfo = polling_info(sn, ind);
+            polling_require_ph(pinfo);
             std::size_t srvclass = 0;
             for (std::size_t r = 1; r <= R; ++r) {
                 double tot = 0;
@@ -531,31 +570,44 @@ EventOutcome<T> after_event_station_arv(const NetworkStruct<T>& sn, std::size_t 
                     tot += num_traits<T>::to_double(srv[L.Ks[r - 1] + p]);
                 if (tot > 0) { srvclass = r; break; }
             }
-            std::size_t pos = 0, swk = 0;
-            long ctr = 0;
-            polling_get(pinfo, var, srvclass, pos, swk, ctr);
-            if (srvclass == 0 && swk == 0) {
+            const std::vector<long> cA = polling_get_full(pinfo, var, srvclass);
+            if (srvclass == 0 && cA[1] == 0) {
+                // Parked. In a fixed visit order the walk resolves to a visit
+                // on the arriving class; under a load-dependent order the
+                // server waits at the buffer it left, so the job may instead
+                // wait for the switchover out of that buffer.
                 std::vector<long> nbuf(R, 0);
                 for (std::size_t r = 0; r < R && r < L.bufw; ++r)
                     nbuf[r] = static_cast<long>(num_traits<T>::to_double(buf[r]));
                 nbuf[cls - 1] += 1;
-                std::size_t q = 0;
-                int mode = 0;
-                long budget = 0;
-                polling_next(pinfo, pos, nbuf, R, true, q, mode, budget);
-                srv[L.Ks[cls - 1] + kentry] += one;
-                var = polling_set(pinfo, var, q, 0, budget);
-                cand_start.push_back(cls);  // a parked server takes it at once
+                const PollingAdvance<T> BA = polling_advance(pinfo, cA, nbuf, true);
+                for (std::size_t b = 0; b < BA.mode.size(); ++b) {
+                    std::vector<T> bufA = buf, srvA = srv;
+                    if (BA.mode[b] == 1) {
+                        srvA[L.Ks[cls - 1] + kentry] += one;
+                        cand_start.push_back(cls);  // a parked server takes it at once
+                    } else {
+                        bufA[cls - 1] += one;
+                        cand_start.push_back(0);
+                    }
+                    const std::vector<T> varA = polling_set_full(pinfo, var, BA.C[b]);
+                    cand_preempt.push_back(0);
+                    cand_prob.push_back(T(pentry[kentry] * BA.prob[b]));
+                    std::vector<T> row = bufA;
+                    row.insert(row.end(), srvA.begin(), srvA.end());
+                    row.insert(row.end(), varA.begin(), varA.end());
+                    cand.push_back(row);
+                }
             } else {
                 buf[cls - 1] += one;
                 cand_start.push_back(0);
+                cand_preempt.push_back(0);
+                cand_prob.push_back(pentry[kentry]);
+                std::vector<T> row = buf;
+                row.insert(row.end(), srv.begin(), srv.end());
+                row.insert(row.end(), var.begin(), var.end());
+                cand.push_back(row);
             }
-            cand_preempt.push_back(0);
-            cand_prob.push_back(pentry[kentry]);
-            std::vector<T> row = buf;
-            row.insert(row.end(), srv.begin(), srv.end());
-            row.insert(row.end(), var.begin(), var.end());
-            cand.push_back(row);
         } else if (sched == SchedStrategy::SIRO || sched == SchedStrategy::SEPT ||
                    sched == SchedStrategy::LEPT) {
             // Test the SERVER occupancy, not the total count: the two agree in
@@ -583,7 +635,24 @@ EventOutcome<T> after_event_station_arv(const NetworkStruct<T>& sn, std::size_t 
             // arriving job, so a job may already have to wait while the raw
             // occupancy is below the server count. Zero for every model
             // without reply signals.
-            const double seff = S - reply_blocked(sn, ind, var);
+            double seff = S - reply_blocked(sn, ind, var);
+            for (std::size_t k = 0; k < setupw && k < var.size(); ++k)
+                seff -= num_traits<T>::to_double(var[var.size() - setupw + k]);
+            if (!parA.empty()) {
+                // python `parallel_seff`: one more than the jobs in service when
+                // the job may start, the jobs in service otherwise
+                double busy = 0;
+                for (std::size_t r = 0; r < R; ++r)
+                    for (std::size_t k = 0; k < L.K[r]; ++k)
+                        busy += parA[r] * num_traits<T>::to_double(srv[L.Ks[r] + k]);
+                bool waiting = false;
+                for (std::size_t b = 0; b < L.bufw && !waiting; ++b)
+                    waiting = num_traits<T>::to_double(buf[b]) > 0;
+                // servers held by pending synchronous calls, n_r per call
+                const double held = reply_held_servers(sn, ind, var, parA);
+                const bool fits = busy + held + parA[cls - 1] <= S;
+                seff = (fits && !waiting) ? occ + 1 : occ;
+            }
             if (occ < seff) {
                 srv[L.Ks[cls - 1] + kentry] += one;
                 if (mcA && !mcA->single)
@@ -1039,7 +1108,13 @@ EventOutcome<T> after_event_station_dep(const NetworkStruct<T>& sn, std::size_t 
                     markof > 0 && markof <= d.Dmark.size() ? d.Dmark[markof - 1] : d.D1;
                 for (std::size_t ke = 0; ke < L.K[phcls - 1]; ++ke) {
                     const T arv = D1k(k, ke);
-                    if (num_traits<T>::to_double(arv) <= 0) continue;
+                    // ZERO is the only entry skipped. A matrix-exponential
+                    // arrival process (the CME surrogate of a Gamma or Uniform
+                    // source) carries NEGATIVE D1 entries that belong to the
+                    // balance equations; dropping them inflates the arrival
+                    // rate. For a MAP every entry is nonnegative, so nothing
+                    // changes there. See _kb/07-cross-language-parity.md.
+                    if (num_traits<T>::to_double(arv) == 0) continue;
                     std::vector<T> row = inspace;
                     row[L.bufw + L.Ks[phcls - 1] + k] -= one;
                     row[L.bufw + L.Ks[phcls - 1] + ke] += one;
@@ -1158,7 +1233,13 @@ EventOutcome<T> after_event_station_dep(const NetworkStruct<T>& sn, std::size_t 
                 }
             }
             const double nb = reply_blocked(sn, ind, var);
-            const bool has_waiting = ni > (S - nb) && !suppress_promote && !holds_reply;
+            // At a setup/delay-off station servers may be OFF or setting up while
+            // jobs wait, so the count test does not say whether a job waits; the
+            // buffer does, and the freed (ACTIVE) server takes its head.
+            bool waiting_now = ni > (S - nb);
+            if (sched == SchedStrategy::FCFS && sn.setupparam.count(ist) && ctmc_tail_width(sn, ind) > 0)
+                waiting_now = L.bufw > 0 && num_traits<T>::to_double(buf[L.bufw - 1]) > 0;
+            const bool has_waiting = waiting_now && !suppress_promote && !holds_reply;
             // Pair form: the completion rate is done(k) and the class memory is left as it is. A single
             // server instead records the phase kd the completion leaves the MAP in.
             const CtmcMapc<T>* mcD = sn.mapc_of(ist, cls);
@@ -1226,13 +1307,13 @@ EventOutcome<T> after_event_station_dep(const NetworkStruct<T>& sn, std::size_t 
             // another job of the same class; when it ends, the server walks the
             // cyclic order to the next tangible controller state.
             const PollingInfo<T> pinfo = polling_info(sn, ind);
+            polling_require_ph(pinfo);
             const T rate = T(mu[k] * phi[k] * kir);
             if (num_traits<T>::to_double(rate) <= 0) continue;
-            std::size_t pos = 0, swk = 0;
-            long ctr = 0;
-            polling_get(pinfo, var, cls, pos, swk, ctr);
+            const std::vector<long> cD = polling_get_full(pinfo, var, cls);
+            const long ctr = cD[2];
             // No job can complete while the server is walking.
-            if (swk != 0) continue;
+            if (cD[1] != 0) continue;
             std::vector<long> nbuf(R, 0);
             for (std::size_t r = 0; r < R && r < L.bufw; ++r)
                 nbuf[r] = static_cast<long>(num_traits<T>::to_double(buf[r]));
@@ -1245,6 +1326,7 @@ EventOutcome<T> after_event_station_dep(const NetworkStruct<T>& sn, std::size_t 
                     goon = nbuf[cls - 1] > 0;  // the visit ends when it drains
                     break;
                 case lang::PollingType::GATED:
+                case lang::PollingType::GLIMITED:
                     ctrnext = ctr - 1;  // one of the gated jobs completed
                     goon = ctrnext > 0;
                     break;
@@ -1257,20 +1339,31 @@ EventOutcome<T> after_event_station_dep(const NetworkStruct<T>& sn, std::size_t 
                     goon = nbuf[cls - 1] > ctr;
                     break;
             }
-            std::size_t q = cls;
-            int mode = 1;
-            long budget = ctrnext;
-            if (!goon) polling_next(pinfo, cls, nbuf, R, false, q, mode, budget);
+            // A visit timer that expired during this service ends the visit
+            // with it, whatever the discipline.
+            if (pinfo.tmode != lang::PollingTimer::NONE && cD[4] == 0) goon = false;
+            PollingAdvance<T> BD;
+            if (goon) {
+                std::vector<long> cg = cD;
+                cg[2] = ctrnext;
+                BD.C.push_back(cg);
+                BD.mode.push_back(1);
+                BD.q.push_back(cls);
+                BD.prob.push_back(one);
+            } else {
+                BD = polling_advance(pinfo, cD, nbuf, false);
+            }
             std::vector<std::vector<T>> rows;
             std::vector<T> probs;
-            polling_land(sn, ist, pinfo, q, mode, budget, buf, srv, var, L, rows, probs);
+            std::vector<std::size_t> starts;
+            polling_land_all(sn, ist, pinfo, BD, buf, srv, var, L, rows, probs, starts);
             for (std::size_t j = 0; j < rows.size(); ++j) {
                 out.space.push_back(rows[j]);
                 out.rate.push_back(T(lld * rate * probs[j]));
                 out.prob.push_back(one);
-                // mode 1 opens a visit, pulling a waiting class-q job into the
-                // server; a switchover or a park starts nobody
-                tag_last(out, mode == 1 ? q : 0, 0);
+                // a visit pulls a waiting job into the server; a switchover or
+                // a park starts nobody
+                tag_last(out, starts[j], 0);
             }
         } else if (state_detail::buffer_is_tag_phase_pairs(sched)) {
             // THE PREEMPT-RESUME / PREEMPT-INDEPENDENT FAMILY, all eight members.
@@ -1389,9 +1482,34 @@ EventOutcome<T> after_event_station_dep(const NetworkStruct<T>& sn, std::size_t 
                 out.prob.push_back(one);
                 continue;
             }
+            // SEPT and LEPT share SIRO's buffer layout but NOT its draw: the
+            // freed server takes the waiting class with the shortest (SEPT) or
+            // longest (LEPT) mean service time, deterministically, as
+            // afterEventStation.m does through the schedparam rank. A tie goes
+            // to the lowest class index.
+            std::size_t ept_pick = 0;
+            if (sched == SchedStrategy::SEPT || sched == SchedStrategy::LEPT) {
+                const bool sept = sched == SchedStrategy::SEPT;
+                double best = 0;
+                for (std::size_t r = 1; r <= R; ++r) {
+                    if (num_traits<T>::to_double(buf[r - 1]) <= 0) continue;
+                    double v = num_traits<T>::to_double(sn.rates(ist - 1, r - 1));
+                    if (!std::isfinite(v))
+                        v = sept ? -std::numeric_limits<double>::infinity()
+                                 : std::numeric_limits<double>::infinity();
+                    if (ept_pick == 0 || (sept ? v > best : v < best)) {
+                        ept_pick = r;
+                        best = v;
+                    }
+                }
+            }
             for (std::size_t r = 1; r <= R; ++r) {
-                const double nb = num_traits<T>::to_double(buf[r - 1]);
+                double nb = num_traits<T>::to_double(buf[r - 1]);
                 if (nb <= 0) continue;
+                if (ept_pick != 0) {
+                    if (r != ept_pick) continue;
+                    nb = waiting;  // the ranked class is promoted with probability one
+                }
                 const std::vector<T> pentry = entry_phase_dist(sn, ist, r);
                 for (std::size_t ke = 0; ke < L.K[r - 1]; ++ke) {
                     std::vector<T> b2 = buf, s2 = srv;
@@ -1574,9 +1692,28 @@ std::string state_impatience_unsupported(const NetworkStruct<T>& sn, const std::
             if (rp.retrial_proc[r].type != lang::ProcessType::EXP)
                 return solver + " supports only exponential (memoryless) retrial delay. Use "
                        "SolverLDES for a non-exponential retrial delay (SolverMAM requires an exponential one too).";
-            if (r < rp.max_attempts.size() && rp.max_attempts[r] > 0)
-                return solver + " supports only unlimited retrials. Use SolverLDES for finite "
-                       "max-attempts.";
+            if (r < rp.max_attempts.size() && rp.max_attempts[r] > 0) {
+                // A finite maxAttempts is an attempt-level block of the CTMC
+                // (ctmc_blocks.h), served for an OPEN class under the LINEAR
+                // policy with persistent customers and no orbital search
+                // (python `_finite_attempts_refusal`).
+                if (solver != "SolverCTMC")
+                    return solver + " supports only unlimited retrials (maxAttempts=-1). Use SolverCTMC "
+                           "or SolverLDES for a finite maxAttempts.";
+                const std::string& name = st.name;
+                if (std::isfinite(sn.njobs()[r]))
+                    return solver + " cannot lose closed-class jobs after their last retrial at " + name +
+                           ": the chain would empty. A finite maxAttempts needs an open class.";
+                if (r < rp.policy.size() && rp.policy[r] == 2)
+                    return solver + " serves a finite maxAttempts only under the LINEAR retrial policy at " +
+                           name + ": the CONSTANT policy retries the oldest orbiting job. Use SolverLDES.";
+                if (st.orbit_persist_of(r) < num_traits<T>::from_int(1))
+                    return solver + " does not combine a finite maxAttempts with non-persistent customers at " +
+                           name + ". Use SolverLDES.";
+                if (st.orbit_search_of(r) > num_traits<T>::from_int(0))
+                    return solver + " does not combine a finite maxAttempts with orbital search at " + name +
+                           ". Use SolverLDES.";
+            }
             if (r < st.orbit_impatience.size() && !st.orbit_impatience[r].disabled)
                 return solver + " does not model abandonment from the retrial orbit "
                        "(set_orbit_impatience). Use SolverMAM or SolverLDES.";
@@ -1664,6 +1801,135 @@ void apply_station_balking(const NetworkStruct<T>& sn, std::size_t ind,
     out.rate.push_back(num_traits<T>::from_int(-1));
     out.prob.push_back(pbalk);
     pad_tags(out);
+}
+
+/** True when station `ist` (1-based) has a retrial process for some class. */
+template <class T>
+bool station_is_retrial(const NetworkStruct<T>& sn, std::size_t ist) {
+    const typename std::map<std::size_t, RetrialParam<T>>::const_iterator rit =
+        sn.retrialparam.find(ist);
+    if (rit == sn.retrialparam.end()) return false;
+    for (std::size_t r = 0; r < rit->second.retrial_proc.size(); ++r)
+        if (!rit->second.retrial_proc[r].disabled) return true;
+    return false;
+}
+
+/**
+ * Non-persistent retrial customers, the ARV half (Phung-Duc 2019, Sec. 2): at a
+ * retrial station a fresh class-`cls` arrival that finds every server busy joins
+ * the orbit with probability `orbit_join` and is lost otherwise, so the station
+ * row is left unchanged on the lost branch. Same form as the balking branch,
+ * and applied after it, as `afterEventStation.m` does.
+ */
+template <class T>
+void apply_station_orbit_join(const NetworkStruct<T>& sn, std::size_t ind,
+                              const std::vector<T>& inspace, std::size_t cls, EventOutcome<T>& out) {
+    const std::size_t ist = sn.nodes[ind - 1].station;
+    if (ist == 0 || out.space.empty() || !station_is_retrial(sn, ist)) return;
+    const T one = num_traits<T>::from_int(1);
+    const T p = sn.stations[ist - 1].orbit_join_of(cls - 1);
+    if (!(p < one)) return;
+    const RowLayout<T> L = row_layout(sn, ind, inspace.size());
+    double occ = 0;
+    for (std::size_t j = 0; j < L.srvw; ++j) occ += num_traits<T>::to_double(inspace[L.bufw + j]);
+    if (occ < sn.stations[ist - 1].nservers) return;
+    for (std::size_t i = 0; i < out.prob.size(); ++i) out.prob[i] = T(out.prob[i] * p);
+    std::vector<T> inrow = inspace;
+    std::size_t wmax = 0;
+    for (std::size_t i = 0; i < out.space.size(); ++i) wmax = std::max(wmax, out.space[i].size());
+    if (wmax > inrow.size()) inrow.insert(inrow.begin(), wmax - inrow.size(), num_traits<T>::from_int(0));
+    out.space.push_back(inrow);
+    out.rate.push_back(num_traits<T>::from_int(-1));
+    out.prob.push_back(T(one - p));
+    pad_tags(out);
+}
+
+/**
+ * Orbital search (Artalejo, Joshua and Krishnamoorthy 2002), the DEP half: port
+ * of `orbitalSearchSplit` in `afterEventStation.m`. Each DEP successor of a
+ * retrial station frees one server (a retrial station never promotes from the
+ * orbit). With probability `orbit_search[s]` the server immediately takes a
+ * class-s orbiting job (entry phase drawn from pie), provided the successor's
+ * class-s orbit is not empty; with the remaining probability it stays idle.
+ * Rates are split, so the total DEP rate is unchanged.
+ */
+template <class T>
+void apply_station_orbital_search(const NetworkStruct<T>& sn, std::size_t ind,
+                                  const std::vector<T>& inspace, EventOutcome<T>& out) {
+    const std::size_t ist = sn.nodes[ind - 1].station;
+    if (ist == 0 || out.space.empty() || !station_is_retrial(sn, ist)) return;
+    const std::size_t R = sn.nclasses;
+    const Station<T>& st = sn.stations[ist - 1];
+    const T zero = num_traits<T>::from_int(0);
+    const T one = num_traits<T>::from_int(1);
+    bool any = false;
+    for (std::size_t r = 0; r < R; ++r) any = any || st.orbit_search_of(r) > zero;
+    if (!any) return;
+    const RowLayout<T> L = row_layout(sn, ind, inspace.size());
+    const std::size_t nbuf = L.bufw, nsrv = L.srvw;
+    pad_tags(out);
+    if (out.prob.size() == 1 && out.space.size() > 1) out.prob.assign(out.space.size(), out.prob[0]);
+    EventOutcome<T> add;
+    const std::size_t nrows = out.space.size();
+    for (std::size_t j = 0; j < nrows; ++j) {
+        const std::vector<T>& row = out.space[j];
+        if (row.size() < nbuf + nsrv)
+            throw InputError("Orbital search at station '" + sn.nodes[ind - 1].name +
+                             "': a departure successor has " + std::to_string(row.size()) +
+                             " columns, fewer than the " + std::to_string(nbuf + nsrv) +
+                             " buffer and server columns.");
+        // the successor may be left-padded wider than the input row
+        const std::size_t off = row.size() - inspace.size();
+        const std::size_t b0 = off, bufw = nbuf;
+        double busy = 0;
+        for (std::size_t c = 0; c < nsrv; ++c) busy += num_traits<T>::to_double(row[b0 + bufw + c]);
+        if (busy >= st.nservers) continue;  // no free server in this successor
+        T keep = one;
+        for (std::size_t sc = 0; sc < R; ++sc) {
+            const T theta = st.orbit_search_of(sc);
+            if (!(theta > zero)) continue;
+            const T tag = num_traits<T>::from_int(static_cast<long>(sc + 1));
+            std::size_t slot = bufw;
+            for (std::size_t b = 0; b < bufw; ++b)
+                if (row[b0 + b] == tag) { slot = b; break; }
+            if (slot == bufw) continue;  // empty class-s orbit: the search finds nobody
+            keep = T(keep - theta);
+            const std::vector<T> pentry = entry_phase_dist(sn, ist, sc + 1);
+            for (std::size_t ke = 0; ke < L.K[sc]; ++ke) {
+                if (!(num_traits<T>::to_double(pentry[ke]) > 0)) continue;
+                std::vector<T> rk = row;
+                for (std::size_t b = slot; b > 0; --b) rk[b0 + b] = rk[b0 + b - 1];
+                rk[b0] = zero;
+                rk[b0 + bufw + L.Ks[sc] + ke] += one;
+                add.space.push_back(rk);
+                add.rate.push_back(T(out.rate[j] * theta * pentry[ke]));
+                add.prob.push_back(out.prob[j]);
+                std::vector<std::size_t> stg = out.start[j];
+                stg.push_back(sc + 1);
+                add.start.push_back(stg);
+                add.preempt.push_back(out.preempt[j]);
+            }
+        }
+        out.rate[j] = T(out.rate[j] * keep);
+    }
+    for (std::size_t i = 0; i < add.space.size(); ++i) {
+        out.space.push_back(add.space[i]);
+        out.rate.push_back(add.rate[i]);
+        out.prob.push_back(add.prob[i]);
+        out.start.push_back(add.start[i]);
+        out.preempt.push_back(add.preempt[i]);
+    }
+    // drop arcs whose whole rate moved to the search branches (orbit_search = 1)
+    EventOutcome<T> live;
+    for (std::size_t i = 0; i < out.space.size(); ++i) {
+        if (!(out.rate[i] > zero)) continue;
+        live.space.push_back(out.space[i]);
+        live.rate.push_back(out.rate[i]);
+        live.prob.push_back(out.prob[i]);
+        live.start.push_back(out.start[i]);
+        live.preempt.push_back(out.preempt[i]);
+    }
+    out = live;
 }
 
 /**
@@ -1754,7 +2020,13 @@ EventOutcome<T> after_event_station_retry(const NetworkStruct<T>& sn, std::size_
                          num_traits<T>::to_double(m.sir[cls - 1]);
     double occ = 0;
     for (std::size_t j = 0; j < L.srvw; ++j) occ += num_traits<T>::to_double(inspace[L.bufw + j]);
-    if (orbit <= 0 || occ >= S) return out;
+    if (orbit <= 0) return out;
+    // Non-persistent orbit (Phung-Duc 2019, Sec. 2): a retrial that finds every
+    // server busy abandons with probability 1 - orbit_persist, so one orbiting
+    // job leaves the system at (aggregate retrial rate) * (1 - q). With
+    // probability q it returns to the orbit, a self-loop that is not generated.
+    const T q = sn.stations[ist - 1].orbit_persist_of(cls - 1);
+    if (occ >= S && !(q < one)) return out;
 
     const T tag = num_traits<T>::from_int(static_cast<long>(cls));
     std::size_t slot = L.bufw;
@@ -1762,13 +2034,23 @@ EventOutcome<T> after_event_station_retry(const NetworkStruct<T>& sn, std::size_
         if (inspace[b] == tag) { slot = b; break; }
     if (slot == L.bufw) return out;
 
-    const std::vector<T> pentry = entry_phase_dist(sn, ist, cls);
     // The station's own retrialMu and policy unless the caller supplies a rate, as for breakdowns.
     const bool from_struct = !(retrial_mu > num_traits<T>::from_int(0));
     const T mu = from_struct ? station_retrial_mu(sn, ist, cls) : retrial_mu;
     if (!(mu > num_traits<T>::from_int(0))) return out;
     const bool constant = from_struct ? station_retrial_constant(sn, ist, cls) : constant_policy;
     const T agg = constant ? mu : T(num_traits<T>::from_double(orbit) * mu);
+    if (occ >= S) {
+        std::vector<T> row = inspace;
+        for (std::size_t b = slot; b > 0; --b) row[b] = row[b - 1];
+        row[0] = num_traits<T>::from_int(0);
+        out.space.push_back(row);
+        out.rate.push_back(T(agg * (one - q)));
+        out.prob.push_back(one);
+        pad_tags(out);
+        return out;
+    }
+    const std::vector<T> pentry = entry_phase_dist(sn, ist, cls);
     for (std::size_t ke = 0; ke < L.K[cls - 1]; ++ke) {
         if (num_traits<T>::to_double(pentry[ke]) <= 0) continue;
         std::vector<T> row = inspace;
@@ -1849,6 +2131,20 @@ EventOutcome<T> after_event_fork(const NetworkStruct<T>& sn, std::size_t ind,
     if (inspace.size() < R)
         throw InputError("after_event_fork: the Fork state row at node '" + sn.nodes[ind - 1].name +
                          "' is narrower than the class set");
+    // An OPEN chain's fork-join section is truncated at its tag pool (the CTMC
+    // cutoff, `fj_tag`): a parent arriving while that many already wait for a
+    // tag is not held, as python `after_event_fork` refuses it.
+    if (!std::isfinite(sn.njobs()[cls - 1])) {
+        for (std::map<std::size_t, FjJoinParam>::const_iterator jt = sn.fjjoinparam.begin();
+             jt != sn.fjjoinparam.end(); ++jt) {
+            if (jt->second.fork != ind) continue;
+            const std::map<std::size_t, std::vector<std::vector<std::size_t>>>::const_iterator ax =
+                jt->second.auxmatrix.find(cls);
+            if (ax == jt->second.auxmatrix.end() || ax->second.empty()) continue;
+            const double pool = static_cast<double>(ax->second[0].size());
+            if (num_traits<T>::to_double(inspace[inspace.size() - R + cls - 1]) >= pool) return out;
+        }
+    }
     std::vector<T> row = inspace;
     // The counts are the LAST R columns, which is where `from_marginal_node`
     // puts them and where `after_fj_event` reads them.
@@ -1886,20 +2182,41 @@ EventOutcome<T> after_event_join(const NetworkStruct<T>& sn, std::size_t ind,
         throw InputError("after_event_join: the Join state row at node '" + sn.nodes[ind - 1].name +
                          "' is narrower than the class set");
     const std::size_t off = inspace.size() - R;
+    const typename std::map<std::size_t, FjJoinParam>::const_iterator jit =
+        sn.fjjoinparam.find(ind);
+    const FjJoinParam* fjp = jit == sn.fjjoinparam.end() ? 0 : &jit->second;
 
     if (event == EventType::ARV) {
         std::vector<T> row = inspace;
-        row[off + cls - 1] += one;
+        // A straggler of a tag whose QUORUM already fired is discarded here: the
+        // row's leading debt counters (one per tag, `fj_tag`) say how many of
+        // that tag's siblings are still on the branches.
+        std::size_t slot = static_cast<std::size_t>(-1);
+        if (fjp && fjp->debtwidth > 0)
+            for (std::size_t x = 0; x < fjp->origclasses.size() && slot == static_cast<std::size_t>(-1); ++x) {
+                const std::size_t r = fjp->origclasses[x];
+                const std::map<std::size_t, std::size_t>::const_iterator q = fjp->quorum.find(r);
+                const std::map<std::size_t, std::vector<std::vector<std::size_t>>>::const_iterator ax =
+                    fjp->auxmatrix.find(r);
+                if (q == fjp->quorum.end() || ax == fjp->auxmatrix.end()) continue;
+                for (std::size_t b = 0; b < ax->second.size() && slot == static_cast<std::size_t>(-1); ++b)
+                    for (std::size_t t = 0; t < ax->second[b].size(); ++t)
+                        if (ax->second[b][t] == cls) {
+                            slot = fjp->debtoff.at(r) + t;
+                            break;
+                        }
+            }
+        if (slot != static_cast<std::size_t>(-1) && slot < off &&
+            num_traits<T>::to_double(row[slot]) > 0)
+            row[slot] -= one;
+        else
+            row[off + cls - 1] += one;
         out.space.push_back(row);
         out.rate.push_back(num_traits<T>::from_int(-1));
         out.prob.push_back(one);
         return out;
     }
     if (event != EventType::DEP) return out;
-
-    const typename std::map<std::size_t, FjJoinParam>::const_iterator jit =
-        sn.fjjoinparam.find(ind);
-    const FjJoinParam* fjp = jit == sn.fjjoinparam.end() ? 0 : &jit->second;
 
     if (fjp) {
         for (std::size_t x = 0; x < fjp->origclasses.size(); ++x) {
@@ -1933,6 +2250,30 @@ EventOutcome<T> after_event_join(const NetworkStruct<T>& sn, std::size_t ind,
     const std::vector<std::size_t>& req = rit->second;
     if (aux.empty()) return out;
     const std::size_t B = aux.size(), Tt = aux[0].size();
+    // QUORUM (JoinStrategy.PARTIAL): the join fires on the lowest FRESH tag
+    // (no stragglers pending) holding k siblings in total, whichever branches
+    // they came from; they are consumed, and the tag's debt counter records how
+    // many of its siblings are still on the branches (python after_event_join).
+    const std::map<std::size_t, std::size_t>::const_iterator qit = fjp->quorum.find(cls);
+    if (qit != fjp->quorum.end()) {
+        const std::size_t doff = fjp->debtoff.at(cls);
+        double total = 0;
+        for (std::size_t b = 0; b < req.size(); ++b) total += static_cast<double>(req[b]);
+        for (std::size_t t = 0; t < Tt; ++t) {
+            if (doff + t >= off || num_traits<T>::to_double(inspace[doff + t]) != 0) continue;
+            double held = 0;
+            for (std::size_t b = 0; b < B; ++b) held += num_traits<T>::to_double(inspace[off + aux[b][t] - 1]);
+            if (held < static_cast<double>(qit->second)) continue;
+            std::vector<T> row = inspace;
+            for (std::size_t b = 0; b < B; ++b) row[off + aux[b][t] - 1] = num_traits<T>::from_int(0);
+            row[doff + t] = num_traits<T>::from_int(static_cast<long>(total - held + 0.5));
+            out.space.push_back(row);
+            out.rate.push_back(imm);
+            out.prob.push_back(one);
+            return out;  // the LOWEST fresh tag only
+        }
+        return out;
+    }
     for (std::size_t t = 0; t < Tt; ++t) {
         bool complete = true;
         for (std::size_t b = 0; b < B && complete; ++b) {
@@ -1959,10 +2300,12 @@ EventOutcome<T> after_event_join(const NetworkStruct<T>& sn, std::size_t ind,
  * Port of `State.afterEventStation`'s dispatch: the successors of one event at
  * one station.
  *
- * The event-specific rates that are not derivable from `sn` alone -- patience,
- * retrial and breakdown -- are passed in, because the reference reads them from
- * fields (`impatienceMu`, `retrialMu`, `breakdownMu`) that this port has not
- * yet grown. Every rate that IS derivable is computed from the struct.
+ * The event-specific rates -- patience, retrial and breakdown -- are read from
+ * the struct, as the reference reads `impatienceMu`, `retrialMu` and
+ * `breakdownMu`/`repairMu`: `station_renege_mu`, `station_retrial_mu` and the
+ * station's `breakdownparam` failure/repair rates are the default, and a
+ * positive rate passed by the caller overrides them. Every other rate is
+ * likewise computed from the struct.
  */
 template <class T>
 void rr_advance_row(const NetworkStruct<T>& sn, std::size_t ind, std::size_t cls,
@@ -2278,11 +2621,290 @@ EventOutcome<T> after_event_station_pool(const NetworkStruct<T>& sn, std::size_t
     return out;
 }
 
+namespace rr_detail {
+
+/**
+ * `sub_bufpush`: put (class R, phase K) at the TAIL of a paired buffer, the
+ * rightmost empty pair (the oldest job is on the right). A full buffer is
+ * widened by one pair on the LEFT, which is how the reference grows it; the
+ * state-space walkers left-pad every row to the node's widest one, and every
+ * block is measured from the right, so the extra pair shifts nothing.
+ */
 template <class T>
-EventOutcome<T> after_event_station(const NetworkStruct<T>& sn, std::size_t ind,
-                                    const std::vector<T>& inspace, EventType event,
-                                    std::size_t cls, bool no_promote = false,
-                                    const T& aux_rate = num_traits<T>::from_int(0)) {
+std::vector<T> bufpush(std::vector<T> buf, std::size_t r, std::size_t k) {
+    std::size_t e = static_cast<std::size_t>(-1);
+    for (std::size_t j = 0; 2 * j + 1 < buf.size(); ++j)
+        if (num_traits<T>::to_double(buf[2 * j]) == 0) e = j;
+    if (e == static_cast<std::size_t>(-1)) {
+        buf.insert(buf.begin(), 2, num_traits<T>::from_int(0));
+        e = 0;
+    }
+    buf[2 * e] = num_traits<T>::from_int(static_cast<long>(r));
+    buf[2 * e + 1] = num_traits<T>::from_int(static_cast<long>(k));
+    return buf;
+}
+
+/** One successor of `promote`: the row, its probability and the started class (0 for none). */
+template <class T>
+struct Promoted {
+    std::vector<T> row;
+    T prob;
+    std::size_t start;
+};
+
+/**
+ * `sub_promote`: move the HEAD of the buffer (its rightmost non-empty pair)
+ * into service with a fresh quantum, one successor per quantum entry phase.
+ * With an empty buffer the row is returned unchanged with probability 1.
+ */
+template <class T>
+std::vector<Promoted<T>> promote(const std::vector<T>& y, std::size_t bufw, std::size_t srv0,
+                                 const std::vector<std::size_t>& Ks, std::size_t rroff,
+                                 const RrInfo<T>& ri) {
+    const T one = num_traits<T>::from_int(1);
+    std::vector<Promoted<T>> out;
+    std::size_t h = static_cast<std::size_t>(-1);
+    for (std::size_t j = 0; 2 * j + 1 < bufw; ++j)
+        if (num_traits<T>::to_double(y[2 * j]) > 0) h = j;
+    if (h == static_cast<std::size_t>(-1)) {
+        out.push_back(Promoted<T>{y, one, 0});
+        return out;
+    }
+    const std::size_t c = static_cast<std::size_t>(num_traits<T>::to_double(y[2 * h]));
+    const std::size_t kc = static_cast<std::size_t>(num_traits<T>::to_double(y[2 * h + 1]));
+    std::vector<T> z = y;
+    // buf = [0, 0, buf before the head, buf after the head]
+    for (std::size_t b = 2 * h + 1; b >= 2; --b) z[b] = z[b - 2];
+    z[0] = num_traits<T>::from_int(0);
+    z[1] = num_traits<T>::from_int(0);
+    z[srv0 + Ks[c - 1] + (kc - 1)] += one;
+    const std::vector<T>& qa = ri.qa[c - 1];
+    for (std::size_t q = 0; q < ri.Q[c - 1]; ++q) {
+        if (!(num_traits<T>::to_double(qa[q]) > 0)) continue;
+        std::vector<T> w = z;
+        w[rroff + ri.col(c - 1, kc - 1, q)] += one;
+        out.push_back(Promoted<T>{w, qa[q], c});
+    }
+    return out;
+}
+
+}  // namespace rr_detail
+
+/**
+ * Port of `State.afterEventStationRR`: round robin with a finite quantum
+ * (Haverkort 1998, Sect. 6.4) at one state row.
+ *
+ * The row is the FCFS preempt-resume layout [paired buffer | server | vars],
+ * with the quantum block m(r,k,q) inside the vars (`rr_info`). The events:
+ *
+ *   ARV    an idle server takes the job in its entry phase k and a quantum
+ *          entry phase q (prob pie(k)*qa(q)); a busy one queues it at the tail.
+ *   DEP    a completion in (k,q) at rate scale*m*mu(k)*phi(k), then the head
+ *          of the buffer enters service with a fresh quantum.
+ *   PHASE  a service phase move k->kd at rate scale*m*D0(k,kd), a quantum
+ *          phase move q->qd at rate m*T(q,qd), and the quantum EXPIRY at rate
+ *          m*t(q): with nobody waiting the job simply restarts its quantum,
+ *          otherwise it is preempted (phase kept) to the tail and the head is
+ *          promoted. The quantum runs in real time, so it is not scaled by the
+ *          load or class dependence.
+ *
+ * Refused by name: a non-phase-type quantum (LINE:unsupported:Det), a
+ * Markov-modulated service (LINE:unsupported:MAP), signal arrivals, balking,
+ * and every other event (LINE:unsupported:SchedStrategy_RR).
+ */
+template <class T>
+EventOutcome<T> after_event_station_rr(const NetworkStruct<T>& sn, std::size_t ind,
+                                       const std::vector<T>& x, EventType event, std::size_t cls) {
+    const std::size_t R = sn.nclasses;
+    const std::size_t ist = sn.nodes[ind - 1].station;
+    const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
+    const std::string& nodename = sn.nodes[ind - 1].name;
+    EventOutcome<T> out;
+
+    const RrInfo<T> ri = rr_info(sn, ind);
+    for (std::size_t r = 0; r < R; ++r)
+        if (!ri.markovian[r])
+            throw UnsupportedError(ErrorKind{"Det"},
+                "The quantum of class " + sn.classes[r].name + " at round-robin station " + nodename +
+                " has no renewal phase-type form, so it has no state-space representation. Use a "
+                "phase-type quantum (Exp, Erlang, HyperExp, APH, Coxian, PH) or simulate the model.");
+    for (std::size_t r = 0; r < R && r < sn.nvars[ind - 1].size(); ++r)
+        if (sn.nvars[ind - 1][r] > 0)
+            throw UnsupportedError(ErrorKind{"MAP"},
+                "Round-robin station " + nodename + " has a Markov-modulated (MAP) service, whose "
+                "modulating phase would have to survive the quantum preemptions; this is not encoded.");
+    if (event != EventType::ARV && event != EventType::DEP && event != EventType::PHASE)
+        throw UnsupportedError(ErrorKind{"SchedStrategy_RR"},
+            std::string("Event ") + lang::event_to_text(event) + " is not supported at round-robin station " +
+            nodename + " (no reneging, retrial, breakdown or switchover at an RR queue).");
+
+    const RowLayout<T> L = row_layout(sn, ind, x.size());
+    const std::size_t bufw = L.bufw;
+    const std::size_t srv0 = bufw;
+    const std::size_t rroff = bufw + L.srvw + ri.boff;
+    const std::size_t c0 = cls - 1;
+    const auto srvc = [&](std::size_t r0, std::size_t k0) { return srv0 + L.Ks[r0] + k0; };
+    const auto blk = [&](std::size_t r0, std::size_t k0, std::size_t q0) { return rroff + ri.col(r0, k0, q0); };
+    const auto push = [&](const std::vector<T>& row, const T& rate, const T& prob, std::size_t st,
+                          std::size_t pr) {
+        out.space.push_back(row);
+        out.rate.push_back(rate);
+        out.prob.push_back(prob);
+        tag_last(out, st, pr);
+    };
+
+    std::size_t nbufjobs = 0;
+    double nsrv = 0;
+    std::vector<T> nir(R, zero);
+    for (std::size_t b = 0; b + 1 < bufw; b += 2) {
+        const double tag = num_traits<T>::to_double(x[b]);
+        if (tag > 0) {
+            ++nbufjobs;
+            const std::size_t c = static_cast<std::size_t>(tag);
+            if (c >= 1 && c <= R) nir[c - 1] += one;
+        }
+    }
+    for (std::size_t r = 0; r < R; ++r)
+        for (std::size_t k = 0; k < L.K[r]; ++k) {
+            nsrv += num_traits<T>::to_double(x[srvc(r, k)]);
+            nir[r] += x[srvc(r, k)];
+        }
+    const double ni = static_cast<double>(nbufjobs) + nsrv;
+    const double S = sn.stations[ist - 1].nservers;
+    const T scale = ni <= 0 ? one : T(lld_factor(sn, ist, ni) * cd_factor(sn, ist, nir, cls));
+
+    switch (event) {
+        case EventType::ARV: {
+            if (sn.issignal.size() >= cls && sn.issignal[c0])
+                throw UnsupportedError(ErrorKind{"Signal"},
+                    "Signal (negative customer) arrivals are not supported at round-robin station " + nodename + ".");
+            const Station<T>& st = sn.stations[ist - 1];
+            if (st.balking.size() > c0 && st.balking[c0].strategy != lang::BalkingStrategy::NONE)
+                throw UnsupportedError(ErrorKind{"Balking"},
+                    "Balking is not supported at round-robin station " + nodename + ".");
+            const double cap = sn.cap.size() >= ist ? sn.cap[ist - 1] : std::numeric_limits<double>::infinity();
+            const double ccap = (sn.classcap.size() >= ist && sn.classcap[ist - 1].size() > c0)
+                                    ? sn.classcap[ist - 1][c0]
+                                    : std::numeric_limits<double>::infinity();
+            if (ni + 1 > cap || num_traits<T>::to_double(nir[c0]) + 1 > ccap) {
+                // LOST: a self-loop, so the offered job reaches the arrival
+                // statistic. BLOCKED, or beyond the cutoff: no successor.
+                if (is_physical_capacity(sn, ist, cls) && arrival_is_lost(sn, ist, cls))
+                    push(x, T(-one), one, 0, 0);
+                break;
+            }
+            const std::vector<T> pie = entry_phase_dist(sn, ist, cls);
+            const std::vector<T> buf(x.begin(), x.begin() + static_cast<std::ptrdiff_t>(bufw));
+            for (std::size_t ke = 0; ke < pie.size() && ke < L.K[c0]; ++ke) {
+                if (!(num_traits<T>::to_double(pie[ke]) > 0)) continue;
+                if (nsrv < S) {
+                    const std::vector<T>& qa = ri.qa[c0];
+                    for (std::size_t q = 0; q < ri.Q[c0]; ++q) {
+                        if (!(num_traits<T>::to_double(qa[q]) > 0)) continue;
+                        std::vector<T> y = x;
+                        y[srvc(c0, ke)] += one;
+                        y[blk(c0, ke, q)] += one;
+                        push(y, T(-one), T(pie[ke] * qa[q]), cls, 0);
+                    }
+                } else {
+                    std::vector<T> y = rr_detail::bufpush(buf, cls, ke + 1);
+                    y.insert(y.end(), x.begin() + static_cast<std::ptrdiff_t>(bufw), x.end());
+                    push(y, T(-one), pie[ke], 0, 0);
+                }
+            }
+            break;
+        }
+        case EventType::DEP: {
+            const std::pair<std::vector<T>, std::vector<T>> mp = phase_rates(sn, ist, cls);
+            for (std::size_t k = 0; k < mp.first.size() && k < L.K[c0]; ++k) {
+                const T tk = T(mp.first[k] * mp.second[k]);
+                if (!(num_traits<T>::to_double(tk) > 0)) continue;
+                for (std::size_t q = 0; q < ri.Q[c0]; ++q) {
+                    const T m = x[blk(c0, k, q)];
+                    if (!(num_traits<T>::to_double(m) > 0)) continue;
+                    std::vector<T> y = x;
+                    y[srvc(c0, k)] -= one;
+                    y[blk(c0, k, q)] -= one;
+                    const std::vector<rr_detail::Promoted<T>> ys = rr_detail::promote(y, bufw, srv0, L.Ks, rroff, ri);
+                    for (std::size_t j = 0; j < ys.size(); ++j)
+                        push(ys[j].row, T(scale * m * tk * ys[j].prob), one, ys[j].start, 0);
+                }
+            }
+            break;
+        }
+        case EventType::PHASE: {
+            const Matrix<T>& D0 = sn.service[ist - 1][c0].D0;
+            const Matrix<T>& QT = ri.qT[c0];
+            const std::vector<T>& tq = ri.qt[c0];
+            const std::vector<T>& qa = ri.qa[c0];
+            const std::size_t Kc = L.K[c0], Qc = ri.Q[c0];
+            for (std::size_t k = 0; k < Kc; ++k)
+                for (std::size_t q = 0; q < Qc; ++q) {
+                    const T m = x[blk(c0, k, q)];
+                    if (!(num_traits<T>::to_double(m) > 0)) continue;
+                    // service phase move, the quantum phase kept
+                    for (std::size_t kd = 0; kd < Kc && k < D0.rows(); ++kd) {
+                        if (kd == k || kd >= D0.cols() || !(num_traits<T>::to_double(D0(k, kd)) > 0)) continue;
+                        std::vector<T> y = x;
+                        y[srvc(c0, k)] -= one;
+                        y[srvc(c0, kd)] += one;
+                        y[blk(c0, k, q)] -= one;
+                        y[blk(c0, kd, q)] += one;
+                        push(y, T(scale * m * D0(k, kd)), one, 0, 0);
+                    }
+                    // quantum phase move, the service phase kept
+                    for (std::size_t qd = 0; qd < Qc; ++qd) {
+                        if (qd == q || !(num_traits<T>::to_double(QT(q, qd)) > 0)) continue;
+                        std::vector<T> y = x;
+                        y[blk(c0, k, q)] -= one;
+                        y[blk(c0, k, qd)] += one;
+                        push(y, T(m * QT(q, qd)), one, 0, 0);
+                    }
+                    // quantum expiry
+                    if (!(num_traits<T>::to_double(tq[q]) > 0)) continue;
+                    std::vector<T> y = x;
+                    y[srvc(c0, k)] -= one;
+                    y[blk(c0, k, q)] -= one;
+                    if (nbufjobs == 0) {
+                        // nobody waits: the job keeps the server with a fresh
+                        // quantum; a restart in the same phase is a self-loop
+                        for (std::size_t qd = 0; qd < Qc; ++qd) {
+                            if (qd == q || !(num_traits<T>::to_double(qa[qd]) > 0)) continue;
+                            std::vector<T> z = y;
+                            z[srvc(c0, k)] += one;
+                            z[blk(c0, k, qd)] += one;
+                            push(z, T(m * tq[q] * qa[qd]), one, 0, 0);
+                        }
+                    } else {
+                        const std::vector<rr_detail::Promoted<T>> ys = rr_detail::promote(y, bufw, srv0, L.Ks, rroff, ri);
+                        for (std::size_t j = 0; j < ys.size(); ++j) {
+                            const std::vector<T> b(ys[j].row.begin(),
+                                                   ys[j].row.begin() + static_cast<std::ptrdiff_t>(bufw));
+                            std::vector<T> z = rr_detail::bufpush(b, cls, k + 1);
+                            z.insert(z.end(), ys[j].row.begin() + static_cast<std::ptrdiff_t>(bufw), ys[j].row.end());
+                            push(z, T(m * tq[q] * ys[j].prob), one, ys[j].start, cls);
+                        }
+                    }
+                }
+            break;
+        }
+        default:
+            break;
+    }
+    // One width per outcome, left-padded as the reference's `sub_append` does.
+    std::size_t wmax = 0;
+    for (std::size_t i = 0; i < out.space.size(); ++i) wmax = std::max(wmax, out.space[i].size());
+    for (std::size_t i = 0; i < out.space.size(); ++i)
+        if (out.space[i].size() < wmax) out.space[i].insert(out.space[i].begin(), wmax - out.space[i].size(), zero);
+    pad_tags(out);
+    return out;
+}
+
+template <class T>
+EventOutcome<T> after_event_station_base(const NetworkStruct<T>& sn, std::size_t ind,
+                                         const std::vector<T>& inspace, EventType event,
+                                         std::size_t cls, bool no_promote = false,
+                                         const T& aux_rate = num_traits<T>::from_int(0)) {
     // SERVER BREAKDOWN, `afterEventStation.m:36-65`. A down server (trailing
     // status 0) does not serve, so DEP and PHASE produce nothing -- unless a
     // degraded down-server rate is configured for the class, in which case the
@@ -2306,7 +2928,7 @@ EventOutcome<T> after_event_station(const NetworkStruct<T>& sn, std::size_t ind,
         std::vector<T> upspace = inspace;
         upspace.back() = num_traits<T>::from_int(1);
         EventOutcome<T> o =
-            after_event_station(sn, ind, upspace, event, cls, no_promote, aux_rate);
+            after_event_station_base(sn, ind, upspace, event, cls, no_promote, aux_rate);
         const T scale = T(down / upr);
         for (std::size_t i = 0; i < o.space.size(); ++i) {
             if (!o.space[i].empty()) o.space[i].back() = num_traits<T>::from_int(0);
@@ -2318,6 +2940,21 @@ EventOutcome<T> after_event_station(const NetworkStruct<T>& sn, std::size_t ind,
     if ((event == EventType::ARV || event == EventType::DEP || event == EventType::PHASE) &&
         !sn.ctmcpool.empty() && sn.ctmcpool.count(ind))
         return after_event_station_pool(sn, ind, inspace, event, cls);
+    // ROUND ROBIN with a finite quantum keeps a quantum-phase block next to the
+    // FCFS preempt-resume layout and is handled on its own, as
+    // `afterEventStation.m` hands it to `afterEventStationRR`.
+    {
+        const std::size_t ist = sn.nodes[ind - 1].station;
+        if (ist != 0 && sn.stations[ist - 1].sched == SchedStrategy::RR) {
+            if (no_promote)
+                throw UnsupportedError(ErrorKind{"SchedStrategy_RR"},
+                    "Immediate feedback (a self-loop that keeps the server) is not supported at "
+                    "round-robin station " + sn.nodes[ind - 1].name + ".");
+            EventOutcome<T> out = after_event_station_rr(sn, ind, inspace, event, cls);
+            if (event == EventType::DEP) rr_advance_row(sn, ind, cls, out.space);
+            return out;
+        }
+    }
     switch (event) {
         case EventType::ARV:
             // A signal class arriving is not an arrival at all: it removes
@@ -2337,10 +2974,14 @@ EventOutcome<T> after_event_station(const NetworkStruct<T>& sn, std::size_t ind,
             {
                 EventOutcome<T> out = after_event_station_arv(sn, ind, inspace, cls);
                 apply_station_balking(sn, ind, inspace, cls, out);
+                apply_station_orbit_join(sn, ind, inspace, cls, out);
                 return out;
             }
         case EventType::DEP: {
             EventOutcome<T> out = after_event_station_dep(sn, ind, inspace, cls, no_promote);
+            // Orbital search at a retrial station: the freed server may take an
+            // orbiting job instead of staying idle (afterEventStation.m DEP).
+            if (!no_promote) apply_station_orbital_search(sn, ind, inspace, out);
             // ROUND-ROBIN DISPATCH advances on every completion, which is what
             // makes the next destination deterministic; the generator then reads
             // the pointer OUT OF THIS SUCCESSOR to pick the link. Without the
@@ -2348,31 +2989,13 @@ EventOutcome<T> after_event_station(const NetworkStruct<T>& sn, std::size_t ind,
             // same link, which is random routing with the wrong support rather
             // than round robin. Reference: `afterEventStation.m:632-658`.
             rr_advance_row(sn, ind, cls, out.space);
-            // TRUE BAS, the departure half. When the marker is already set the
-            // front job has COMPLETED and is being held, so this DEP is not a
-            // service completion at all -- it is the instant transfer of that
-            // held job downstream, which the generator only offers when the
-            // destination has room. It therefore fires at the Immediate rate and
-            // CLEARS the marker; the complementary become-blocked edge (0 -> 1) is
-            // added by the generator, the only place that can see the
-            // destination's occupancy.
-            //
-            // Gate on `isbasblocking`, not on this station's own drop rule: under
-            // the destination declaration form the rule is not here.
-            if (ind <= sn.isbasblocking.size() && sn.isbasblocking[ind - 1] &&
-                !inspace.empty() && num_traits<T>::to_double(inspace.back()) == 1 &&
-                !out.space.empty()) {
-                // 1e7 VERBATIM, not GlobalConstants::Immediate (1e8). The rate is
-                // large but FINITE, so the blocked states keep a proportional
-                // share of the stationary mass and the analyzer's queue-length
-                // shift reads it; using 1e8 would divide that share by ten and
-                // move every reported queue length. The reference hardcodes 1e7.
-                const T imm = num_traits<T>::from_double(1e7);
-                for (std::size_t i = 0; i < out.space.size(); ++i) {
-                    out.space[i].back() = num_traits<T>::from_int(0);
-                    out.rate[i] = imm;
-                }
-            }
+            // TRUE BAS: the held-job block (one counter per target code, see
+            // NetworkStruct::bas_marker_codes) rides through this event
+            // UNCHANGED. Splitting a departure into the transfer of a held job
+            // (1e7, decrementing its code) and a fresh completion (rate scaled by
+            // the free share of the class in service) is the caller's job, since
+            // only the caller sees the destination's occupancy and which target
+            // the outcome reaches (BUG-110; solver_ctmc.h, bas_dep_variants).
             return out;
         }
         case EventType::PHASE:
@@ -2394,6 +3017,456 @@ EventOutcome<T> after_event_station(const NetworkStruct<T>& sn, std::size_t ind,
                                    lang::event_to_text(event) +
                                    " event is not ported yet");
     }
+}
+
+namespace blocks_events {
+
+/** Jobs in service in a station row: the server block's total. */
+template <class T>
+double srv_count(const RowLayout<T>& L, const std::vector<T>& row) {
+    double c = 0;
+    for (std::size_t j = 0; j < L.srvw; ++j) c += num_traits<T>::to_double(row[L.bufw + j]);
+    return c;
+}
+
+template <class T>
+bool buffer_empty(const RowLayout<T>& L, const std::vector<T>& row) {
+    for (std::size_t b = 0; b < L.bufw; ++b)
+        if (num_traits<T>::to_double(row[b]) > 0) return false;
+    return true;
+}
+
+template <class T>
+double block_sum(const std::vector<T>& row, std::size_t w) {
+    double s = 0;
+    for (std::size_t k = 0; k < w; ++k) s += num_traits<T>::to_double(row[row.size() - w + k]);
+    return s;
+}
+
+/**
+ * Servers held at `ind` by synchronous calls awaiting a REPLY (python
+ * `setup_delayoff._held`). A held server is neither idle nor in the setup
+ * block: it finished a job and waits for the reply, so an arrival cannot take
+ * it and a departure cannot start its delay-off.
+ */
+template <class T>
+double held_servers(const NetworkStruct<T>& sn, std::size_t ind, const RowLayout<T>& L,
+                    const std::vector<T>& row) {
+    if (row.size() <= L.bufw + L.srvw) return 0.0;
+    const std::vector<T> var(row.begin() + L.bufw + L.srvw, row.end());
+    return reply_blocked(sn, ind, var);
+}
+
+/**
+ * The calling class whose held server a REPLY of class `cls` releases at `ind`,
+ * or 0 when `cls` answers no call held there (python `_calling_class`).
+ */
+template <class T>
+std::size_t calling_class(const NetworkStruct<T>& sn, std::size_t ind, std::size_t cls) {
+    if (ind == 0 || sn.replyblock.size() < ind) return 0;
+    const std::vector<bool>& rb = sn.replyblock[ind - 1];
+    for (std::size_t r = 1; r <= rb.size() && r <= sn.syncreply.size(); ++r)
+        if (sn.syncreply[r - 1] == cls && rb[r - 1]) return r;
+    return 0;
+}
+
+/** True when a class-`cls` departure from `ind` keeps its server for a synchronous call. */
+template <class T>
+bool holds_call(const NetworkStruct<T>& sn, std::size_t ind, std::size_t cls) {
+    return ind >= 1 && sn.replyblock.size() >= ind && sn.replyblock[ind - 1].size() >= cls &&
+           cls >= 1 && sn.replyblock[ind - 1][cls - 1];
+}
+
+/** Append one successor with its tags. */
+template <class T>
+void push(EventOutcome<T>& out, const std::vector<T>& row, const T& rate, const T& prob,
+          const std::vector<std::size_t>& start, const std::vector<std::size_t>& preempt) {
+    out.space.push_back(row);
+    out.rate.push_back(rate);
+    out.prob.push_back(prob);
+    out.start.push_back(start);
+    out.preempt.push_back(preempt);
+}
+
+/**
+ * Pre-arrival moves of the setup block (python `setup_arrival_variants`): with
+ * an idle ACTIVE server the row is unchanged; with none, a DELAYOFF server
+ * (uniformly among them) is woken and serves the job at once; with none in
+ * DELAYOFF, an OFF server starts the ARRIVING class's setup in a phase drawn
+ * from its initial vector, and the job waits.
+ */
+template <class T>
+std::vector<std::pair<std::vector<T>, T>> setup_arrival_variants(const NetworkStruct<T>& sn,
+                                                                 std::size_t ind,
+                                                                 const SetupInfo<T>& si,
+                                                                 const RowLayout<T>& L,
+                                                                 const std::vector<T>& row,
+                                                                 std::size_t cls) {
+    const T one = num_traits<T>::from_int(1);
+    std::vector<std::pair<std::vector<T>, T>> out;
+    if (calling_class(sn, ind, cls) > 0) {
+        // a REPLY brings back the server its call held: it wakes nobody
+        out.push_back(std::make_pair(row, one));
+        return out;
+    }
+    const std::size_t base = row.size() - si.width;
+    // servers held for pending replies are neither idle nor in the block
+    const double active =
+        static_cast<double>(si.c) - block_sum(row, si.width) - held_servers(sn, ind, L, row);
+    if (srv_count(L, row) < active) {
+        out.push_back(std::make_pair(row, one));
+        return out;
+    }
+    double nd = 0;
+    for (typename std::map<std::size_t, SetupLaw<T>>::const_iterator it = si.delay.begin();
+         it != si.delay.end(); ++it)
+        for (std::size_t k = 0; k < it->second.S.rows(); ++k)
+            nd += num_traits<T>::to_double(row[base + it->second.off + k]);
+    if (nd > 0) {
+        for (typename std::map<std::size_t, SetupLaw<T>>::const_iterator it = si.delay.begin();
+             it != si.delay.end(); ++it)
+            for (std::size_t k = 0; k < it->second.S.rows(); ++k) {
+                const double n = num_traits<T>::to_double(row[base + it->second.off + k]);
+                if (!(n > 0)) continue;
+                std::vector<T> nr = row;
+                nr[base + it->second.off + k] -= one;
+                out.push_back(std::make_pair(nr, num_traits<T>::from_double(n / nd)));
+            }
+        return out;
+    }
+    const typename std::map<std::size_t, SetupLaw<T>>::const_iterator su = si.setup.find(cls);
+    if (num_traits<T>::to_double(row[base]) > 0 && su != si.setup.end()) {
+        for (std::size_t k = 0; k < su->second.S.rows(); ++k) {
+            if (!(num_traits<T>::to_double(su->second.alpha[k]) > 0)) continue;
+            std::vector<T> nr = row;
+            nr[base] -= one;
+            nr[base + su->second.off + k] += one;
+            out.push_back(std::make_pair(nr, su->second.alpha[k]));
+        }
+        return out;
+    }
+    out.push_back(std::make_pair(row, one));
+    return out;
+}
+
+/**
+ * Post-departure moves (python `setup_departure_variants`): a server freed onto
+ * an empty buffer starts the DEPARTING class's delay-off.
+ *
+ * Synchronous calls: a REPLY leaving releases the server its call held, and
+ * that server finished a job of the CALLING class, whose delay-off law it
+ * follows; a calling class's own departure keeps its server for the reply, so
+ * it frees none and starts no delay-off.
+ */
+template <class T>
+std::vector<std::pair<std::vector<T>, T>> setup_departure_variants(const NetworkStruct<T>& sn,
+                                                                   std::size_t ind,
+                                                                   const SetupInfo<T>& si,
+                                                                   const RowLayout<T>& L,
+                                                                   const std::vector<T>& row,
+                                                                   std::size_t cls) {
+    const T one = num_traits<T>::from_int(1);
+    std::vector<std::pair<std::vector<T>, T>> out;
+    const std::size_t caller = calling_class(sn, ind, cls);
+    if (caller > 0) {
+        cls = caller;
+    } else if (holds_call(sn, ind, cls)) {
+        out.push_back(std::make_pair(row, one));
+        return out;
+    }
+    const typename std::map<std::size_t, SetupLaw<T>>::const_iterator dl = si.delay.find(cls);
+    if (!buffer_empty(L, row) || dl == si.delay.end() ||
+        srv_count(L, row) >= static_cast<double>(si.c) - block_sum(row, si.width) -
+                                 held_servers(sn, ind, L, row)) {
+        // a job still waits, or no ACTIVE server idles (the freed one took a
+        // waiting job, or is held for a reply)
+        out.push_back(std::make_pair(row, one));
+        return out;
+    }
+    const std::size_t base = row.size() - si.width;
+    for (std::size_t k = 0; k < dl->second.S.rows(); ++k) {
+        if (!(num_traits<T>::to_double(dl->second.alpha[k]) > 0)) continue;
+        std::vector<T> nr = row;
+        nr[base + dl->second.off + k] += one;
+        out.push_back(std::make_pair(nr, dl->second.alpha[k]));
+    }
+    return out;
+}
+
+}  // namespace blocks_events
+
+/**
+ * after_event at a setup/delay-off station (python `_after_event_setup`): the
+ * block moves wrap the ordinary FCFS arrival and departure, and SETUP and
+ * DELAYOFF are the block's own clocks (python `setup_local_event`).
+ */
+template <class T>
+EventOutcome<T> after_event_setup(const NetworkStruct<T>& sn, std::size_t ind,
+                                  const std::vector<T>& inspace, EventType event, std::size_t cls,
+                                  bool no_promote, const T& aux_rate, const SetupInfo<T>& si) {
+    const T one = num_traits<T>::from_int(1);
+    const std::size_t ist = si.ist;
+    const RowLayout<T> L = row_layout(sn, ind, inspace.size());
+    EventOutcome<T> out;
+    if (event == EventType::SETUP || event == EventType::DELAYOFF) {
+        const std::map<std::size_t, SetupLaw<T>>& table =
+            event == EventType::SETUP ? si.setup : si.delay;
+        const typename std::map<std::size_t, SetupLaw<T>>::const_iterator it = table.find(cls);
+        if (it == table.end()) return out;
+        const SetupLaw<T>& law = it->second;
+        const std::size_t base = inspace.size() - si.width;
+        const std::size_t nph = law.S.rows();
+        for (std::size_t k = 0; k < nph; ++k) {
+            const T n = inspace[base + law.off + k];
+            if (!(num_traits<T>::to_double(n) > 0)) continue;
+            for (std::size_t j = 0; j < nph; ++j) {
+                if (j == k || !(num_traits<T>::to_double(law.S(k, j)) > 0)) continue;
+                std::vector<T> nr = inspace;
+                nr[base + law.off + k] -= one;
+                nr[base + law.off + j] += one;
+                blocks_events::push(out, nr, T(n * law.S(k, j)), one, std::vector<std::size_t>(),
+                                    std::vector<std::size_t>());
+            }
+            if (!(num_traits<T>::to_double(law.exit[k]) > 0)) continue;
+            std::vector<T> nr = inspace;
+            nr[base + law.off + k] -= one;
+            const T rate = T(n * law.exit[k]);
+            if (event == EventType::DELAYOFF) {
+                nr[base] += one;  // the delay-off expires: the server turns OFF
+                blocks_events::push(out, nr, rate, one, std::vector<std::size_t>(),
+                                    std::vector<std::size_t>());
+                continue;
+            }
+            // the server that finished its setup is ACTIVE and takes the head-of-line job
+            const double headv = L.bufw > 0 ? num_traits<T>::to_double(nr[L.bufw - 1]) : 0.0;
+            if (!(headv > 0)) {
+                blocks_events::push(out, nr, rate, one, std::vector<std::size_t>(),
+                                    std::vector<std::size_t>());
+                continue;
+            }
+            const std::size_t hc = static_cast<std::size_t>(headv + 0.5);
+            const std::vector<T> pie = entry_phase_dist(sn, ist, hc);
+            for (std::size_t ke = 0; ke < L.K[hc - 1]; ++ke) {
+                if (!(ke < pie.size() && num_traits<T>::to_double(pie[ke]) > 0)) continue;
+                std::vector<T> pr = nr;
+                for (std::size_t b = L.bufw - 1; b > 0; --b) pr[b] = nr[b - 1];
+                pr[0] = num_traits<T>::from_int(0);
+                pr[L.bufw + L.Ks[hc - 1] + ke] += one;
+                blocks_events::push(out, pr, rate, pie[ke], std::vector<std::size_t>(1, hc),
+                                    std::vector<std::size_t>());
+            }
+        }
+        return out;
+    }
+    if (event == EventType::ARV) {
+        const std::vector<std::pair<std::vector<T>, T>> vs =
+            blocks_events::setup_arrival_variants(sn, ind, si, L, inspace, cls);
+        for (std::size_t v = 0; v < vs.size(); ++v) {
+            EventOutcome<T> o =
+                after_event_station_base(sn, ind, vs[v].first, event, cls, no_promote, aux_rate);
+            pad_tags(o);
+            for (std::size_t i = 0; i < o.space.size(); ++i)
+                blocks_events::push(out, o.space[i], o.rate[i], T(vs[v].second * o.prob[i]),
+                                    o.start[i], o.preempt[i]);
+        }
+        return out;
+    }
+    // DEP
+    EventOutcome<T> o = after_event_station_base(sn, ind, inspace, event, cls, no_promote, aux_rate);
+    pad_tags(o);
+    for (std::size_t i = 0; i < o.space.size(); ++i) {
+        const RowLayout<T> Li = row_layout(sn, ind, o.space[i].size());
+        const std::vector<std::pair<std::vector<T>, T>> vs =
+            blocks_events::setup_departure_variants(sn, ind, si, Li, o.space[i], cls);
+        for (std::size_t v = 0; v < vs.size(); ++v)
+            blocks_events::push(out, vs[v].first, o.rate[i], T(o.prob[i] * vs[v].second),
+                                o.start[i], o.preempt[i]);
+    }
+    return out;
+}
+
+/**
+ * ARV and RETRY at a finite-attempt retrial station (python `after_event_attempts`).
+ *
+ * The orbit stays where the unlimited retrial keeps it, as class tokens in the
+ * buffer; the trailing block counts the orbiting jobs per failed-retry level.
+ * Under the LINEAR policy each orbiting job carries its own clock, so level a
+ * retries at n[a]*mu: a success takes a level-a job into service, a failure
+ * moves it to level a+1, or loses it from the last level.
+ */
+template <class T>
+EventOutcome<T> after_event_attempts(const NetworkStruct<T>& sn, std::size_t ind,
+                                     const std::vector<T>& inspace, EventType event, std::size_t cls,
+                                     bool no_promote, const T& aux_rate, const AttemptsLayout& ai) {
+    const T one = num_traits<T>::from_int(1);
+    const std::size_t R = sn.nclasses;
+    const std::size_t ist = ai.ist, M = ai.M;
+    EventOutcome<T> out;
+    const auto orbit_size = [&](const std::vector<T>& row) -> double {
+        const RowLayout<T> L = row_layout(sn, ind, row.size());
+        std::vector<std::size_t> ph(R, 1), shift(R, 0);
+        for (std::size_t r = 0; r < R; ++r) {
+            ph[r] = L.K[r];
+            shift[r] = L.Ks[r];
+        }
+        const Marginal<T> m = to_marginal(sn, ist, row, ph, shift, L.nvar);
+        return std::floor(num_traits<T>::to_double(m.nir[ai.cls - 1]) -
+                          num_traits<T>::to_double(m.sir[ai.cls - 1]) + 0.5);
+    };
+    if (event == EventType::ARV) {
+        EventOutcome<T> o = after_event_station_base(sn, ind, inspace, event, cls, no_promote, aux_rate);
+        pad_tags(o);
+        const double before = cls == ai.cls ? orbit_size(inspace) : 0.0;
+        for (std::size_t i = 0; i < o.space.size(); ++i) {
+            std::vector<T> nr = o.space[i];
+            // the arrival found every server busy: it joins the orbit at level 0
+            if (cls == ai.cls && orbit_size(nr) > before) nr[nr.size() - M] += one;
+            blocks_events::push(out, nr, o.rate[i], o.prob[i], o.start[i], o.preempt[i]);
+        }
+        return out;
+    }
+    // RETRY of the retrial class
+    if (cls != ai.cls) return out;
+    const std::size_t n = inspace.size();
+    std::vector<double> blk(M, 0.0);
+    double orbit = 0;
+    for (std::size_t a = 0; a < M; ++a) {
+        blk[a] = num_traits<T>::to_double(inspace[n - M + a]);
+        orbit += blk[a];
+    }
+    if (!(orbit > 0)) return out;
+    EventOutcome<T> o = after_event_station_base(sn, ind, inspace, event, cls, no_promote, aux_rate);
+    pad_tags(o);
+    const RowLayout<T> L = row_layout(sn, ind, n);
+    const bool server_free = blocks_events::srv_count(L, inspace) < sn.stations[ist - 1].nservers;
+    if (!o.space.empty() && server_free) {
+        // the ordinary retry fired the whole orbit at orbit * mu; split it over
+        // the levels by their share of the orbit
+        for (std::size_t i = 0; i < o.space.size(); ++i)
+            for (std::size_t a = 0; a < M; ++a) {
+                if (!(blk[a] > 0)) continue;
+                std::vector<T> nr = o.space[i];
+                nr[nr.size() - M + a] -= one;
+                blocks_events::push(out, nr, T(o.rate[i] * num_traits<T>::from_double(blk[a] / orbit)),
+                                    one, o.start[i], std::vector<std::size_t>());
+            }
+        return out;
+    }
+    // every server busy: each level-a job fails at its own rate
+    const T mu = aux_rate > num_traits<T>::from_int(0) ? aux_rate : station_retrial_mu(sn, ist, ai.cls);
+    for (std::size_t a = 0; a < M; ++a) {
+        if (!(blk[a] > 0)) continue;
+        std::vector<T> nr = inspace;
+        nr[n - M + a] -= one;
+        if (a + 1 < M) {
+            nr[n - M + a + 1] += one;
+        } else if (state_detail::buffer_is_class_tag(sn.stations[ist - 1].sched)) {
+            // the job failed its last allowed retry: it leaves the orbit, lost
+            const T tag = num_traits<T>::from_int(static_cast<long>(ai.cls));
+            std::size_t slot = L.bufw;
+            for (std::size_t b = 0; b < L.bufw; ++b)
+                if (nr[b] == tag) { slot = b; break; }
+            if (slot == L.bufw) continue;
+            for (std::size_t b = slot; b > 0; --b) nr[b] = nr[b - 1];
+            nr[0] = num_traits<T>::from_int(0);
+        } else {
+            nr[ai.cls - 1] -= one;  // a per-class-count buffer
+        }
+        blocks_events::push(out, nr, T(num_traits<T>::from_double(blk[a]) * mu), one,
+                            std::vector<std::size_t>(), std::vector<std::size_t>());
+    }
+    return out;
+}
+
+/**
+ * Hand freed servers to the head-of-line jobs while the head fits (python
+ * `promote_fitting`): `(row, prob, started classes)` over the entry phases drawn.
+ */
+template <class T>
+void promote_fitting(const NetworkStruct<T>& sn, std::size_t ind, const std::vector<double>& par,
+                     const std::vector<T>& row, const T& p, std::vector<std::size_t> started,
+                     std::vector<std::pair<std::pair<std::vector<T>, T>, std::vector<std::size_t>>>& out) {
+    const std::size_t R = sn.nclasses;
+    const std::size_t ist = sn.nodes[ind - 1].station;
+    const RowLayout<T> L = row_layout(sn, ind, row.size());
+    const double headv = L.bufw > 0 ? num_traits<T>::to_double(row[L.bufw - 1]) : 0.0;
+    if (!(headv > 0)) {
+        out.push_back(std::make_pair(std::make_pair(row, p), started));
+        return;
+    }
+    const std::size_t h = static_cast<std::size_t>(headv + 0.5);
+    double busy = 0;
+    for (std::size_t r = 0; r < R; ++r)
+        for (std::size_t k = 0; k < L.K[r]; ++k)
+            busy += par[r] * num_traits<T>::to_double(row[L.bufw + L.Ks[r] + k]);
+    // servers held by pending synchronous calls are not free either, n_r per call
+    const std::vector<T> var(row.begin() + L.bufw + L.srvw, row.end());
+    const double held = reply_held_servers(sn, ind, var, par);
+    if (busy + held + par[h - 1] > sn.stations[ist - 1].nservers) {
+        out.push_back(std::make_pair(std::make_pair(row, p), started));
+        return;
+    }
+    const std::vector<T> pie = entry_phase_dist(sn, ist, h);
+    for (std::size_t k = 0; k < L.K[h - 1]; ++k) {
+        if (!(k < pie.size() && num_traits<T>::to_double(pie[k]) > 0)) continue;
+        std::vector<T> nr = row;
+        for (std::size_t b = L.bufw - 1; b > 0; --b) nr[b] = row[b - 1];
+        nr[0] = num_traits<T>::from_int(0);
+        nr[L.bufw + L.Ks[h - 1] + k] += num_traits<T>::from_int(1);
+        std::vector<std::size_t> st = started;
+        if (std::find(st.begin(), st.end(), h) == st.end()) st.push_back(h);
+        promote_fitting(sn, ind, par, nr, T(p * pie[k]), st, out);
+    }
+}
+
+/**
+ * A departure at a station with server parallelism (python `after_event`'s
+ * parallel arm): it frees its job's servers without the ordinary one-for-one
+ * promotion, which `promote_fitting` replaces.
+ */
+template <class T>
+EventOutcome<T> after_event_parallel(const NetworkStruct<T>& sn, std::size_t ind,
+                                     const std::vector<T>& inspace, std::size_t cls,
+                                     const T& aux_rate, const std::vector<double>& par) {
+    EventOutcome<T> out;
+    EventOutcome<T> o = after_event_station_base(sn, ind, inspace, EventType::DEP, cls, true, aux_rate);
+    pad_tags(o);
+    for (std::size_t i = 0; i < o.space.size(); ++i) {
+        std::vector<std::pair<std::pair<std::vector<T>, T>, std::vector<std::size_t>>> pf;
+        promote_fitting(sn, ind, par, o.space[i], num_traits<T>::from_int(1), o.start[i], pf);
+        for (std::size_t x = 0; x < pf.size(); ++x)
+            blocks_events::push(out, pf[x].first.first, o.rate[i], T(pf[x].first.second * o.prob[i]),
+                                pf[x].second, o.preempt[i]);
+    }
+    return out;
+}
+
+/**
+ * Port of `State.afterEventStation`: the station dispatcher, with the CTMC
+ * station blocks of ctmc_blocks.h wrapped around the ordinary handlers
+ * (`after_event_station_base`), in the order of python `after_event`: setup
+ * and delay-off, retrial attempt levels, server parallelism.
+ */
+template <class T>
+EventOutcome<T> after_event_station(const NetworkStruct<T>& sn, std::size_t ind,
+                                    const std::vector<T>& inspace, EventType event,
+                                    std::size_t cls, bool no_promote = false,
+                                    const T& aux_rate = num_traits<T>::from_int(0)) {
+    const std::size_t tailw = ctmc_tail_width(sn, ind);
+    if (tailw > 0 && (event == EventType::ARV || event == EventType::DEP ||
+                      event == EventType::SETUP || event == EventType::DELAYOFF)) {
+        const SetupInfo<T> si = setup_info(sn, ind);
+        if (si.valid) return after_event_setup(sn, ind, inspace, event, cls, no_promote, aux_rate, si);
+    }
+    if (tailw > 0 && (event == EventType::ARV || event == EventType::RETRY)) {
+        const AttemptsLayout ai = attempts_info(sn, ind);
+        if (ai.valid) return after_event_attempts(sn, ind, inspace, event, cls, no_promote, aux_rate, ai);
+    }
+    if (event == EventType::DEP && !no_promote) {
+        const std::vector<double> par = parallelism_of(sn, ind);
+        if (!par.empty()) return after_event_parallel(sn, ind, inspace, cls, aux_rate, par);
+    }
+    return after_event_station_base(sn, ind, inspace, event, cls, no_promote, aux_rate);
 }
 
 /**
@@ -2961,6 +4034,14 @@ EventOutcome<T> after_event_station_pas(const NetworkStruct<T>& sn, std::size_t 
     }
     const std::vector<T> var(inspace.begin() + W, inspace.end());
     const double cap = sn.cap[ist - 1];
+    // An uncapped OI/PAS station has no fixed-width list, so it has no state
+    // space (afterEventStationPAS.m). Its empty state is the one-slot list
+    // from_marginal hands the analytical routes; filling that slot here would
+    // block every second arrival silently, so the event is refused by name.
+    if (!std::isfinite(cap))
+        throw InputError(
+            "after_event_station_pas: PAS stations require finite capacity for state-space "
+            "generation");
 
     if (event == EventType::ARV) {
         // The arrival joins at the BACK of the list, which is what records the
@@ -3069,6 +4150,26 @@ double reply_blocked(const NetworkStruct<T>& sn, std::size_t ind, const std::vec
 }
 
 /**
+ * Servers node `ind` holds for pending replies (MATLAB `State.ctmcHeldServers`,
+ * python `server_parallelism._held_servers`). Under server parallelism a
+ * pending call of class r holds the `par[r-1]` servers its job seized, not one;
+ * with `par` empty (every class seizes one server) it is `reply_blocked`.
+ */
+template <class T>
+double reply_held_servers(const NetworkStruct<T>& sn, std::size_t ind, const std::vector<T>& var,
+                          const std::vector<double>& par) {
+    const ReplyBlockInfo ri = reply_block_info(sn, ind);
+    double h = 0;
+    for (std::size_t i = 0; i < ri.classes.size(); ++i) {
+        const std::size_t r = ri.classes[i];
+        const std::size_t s = ri.slot[r - 1];
+        if (s == static_cast<std::size_t>(-1) || s >= var.size()) continue;
+        h += (r - 1 < par.size() ? par[r - 1] : 1.0) * num_traits<T>::to_double(var[s]);
+    }
+    return h;
+}
+
+/**
  * Port of `State.afterEventStationReply`: a REPLY signal completes a
  * synchronous call at the station holding the server for it.
  *
@@ -3124,7 +4225,21 @@ EventOutcome<T> after_event_station_reply(const NetworkStruct<T>& sn, std::size_
     const double seff = S - reply_blocked(sn, ind, var);
     double occ = 0;
     for (std::size_t j = 0; j < srv.size(); ++j) occ += num_traits<T>::to_double(srv[j]);
-    if (occ < seff) {
+    bool fits = occ < seff;
+    // Server parallelism counts SERVERS: n_r per job in service and per call
+    // still held, plus the n of the reply's own class (MATLAB
+    // `sub_joinReply`, python `parallel_fits`).
+    const std::vector<double> par = sn.stations[ist - 1].sched == SchedStrategy::FCFS
+                                        ? parallelism_of(sn, ind)
+                                        : std::vector<double>();
+    if (!par.empty()) {
+        double busy = 0;
+        for (std::size_t r = 0; r < R; ++r)
+            for (std::size_t k = 0; k < L.K[r]; ++k)
+                busy += par[r] * num_traits<T>::to_double(srv[L.Ks[r] + k]);
+        fits = busy + reply_held_servers(sn, ind, var, par) + par[cls - 1] <= S;
+    }
+    if (fits) {
         const std::vector<T> pentry = entry_phase_dist(sn, ist, cls);
         for (std::size_t ke = 0; ke < L.K[cls - 1]; ++ke) {
             if (num_traits<T>::to_double(pentry[ke]) <= 0) continue;
@@ -3166,7 +4281,9 @@ void polling_get(const PollingInfo<T>& pi, const std::vector<T>& var, std::size_
                  std::size_t& pos, std::size_t& swk, long& ctr) {
     pos = pi.ipos != static_cast<std::size_t>(-1)
               ? static_cast<std::size_t>(num_traits<T>::to_double(var[pi.off + pi.ipos]))
-              : (srvclass > 0 ? srvclass : 1);
+              : (srvclass > 0 && srvclass <= pi.pos_of.size() && pi.pos_of[srvclass - 1] > 0
+                     ? pi.pos_of[srvclass - 1]
+                     : (pi.canon_pos > 0 ? pi.canon_pos : 1));
     swk = pi.iswk != static_cast<std::size_t>(-1)
               ? static_cast<std::size_t>(num_traits<T>::to_double(var[pi.off + pi.iswk]))
               : 0;
@@ -3196,6 +4313,7 @@ long polling_budget(const PollingInfo<T>& pi, long nbufq) {
         case lang::PollingType::GATED: return nbufq;   // exactly those found
         case lang::PollingType::KLIMITED: return static_cast<long>(pi.pk);
         case lang::PollingType::DECREMENTING: return nbufq - 1;
+        case lang::PollingType::GLIMITED: return std::min(static_cast<long>(pi.pk), nbufq);
         default: throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"}, "polling_budget: unsupported polling type");
     }
 }
@@ -3286,6 +4404,251 @@ void polling_land(const NetworkStruct<T>& sn, std::size_t ist, const PollingInfo
 }
 
 
+/** Port of `State.pollingGetFull`: [pos, swk, ctr, src, tht, trt_1..R]. */
+template <class T>
+std::vector<long> polling_get_full(const PollingInfo<T>& pi, const std::vector<T>& var, std::size_t srvclass) {
+    const std::size_t R = pi.polled.size();
+    std::vector<long> c(5 + R, 0);
+    std::size_t pos = 0, swk = 0;
+    long ctr = 0;
+    polling_get(pi, var, srvclass, pos, swk, ctr);
+    c[0] = static_cast<long>(pos);
+    c[1] = static_cast<long>(swk);
+    c[2] = ctr;
+    const std::size_t npos = static_cast<std::size_t>(-1);
+    auto rd = [&](std::size_t i) { return static_cast<long>(num_traits<T>::to_double(var[pi.off + i])); };
+    if (pi.isrc != npos)
+        c[3] = rd(pi.isrc);
+    else if (c[1] > 0)
+        c[3] = static_cast<long>(pi.src_default);
+    if (pi.itht != npos) c[4] = rd(pi.itht);
+    for (std::size_t r = 0; r < R && r < pi.itrt.size(); ++r)
+        if (pi.itrt[r] != npos) c[5 + r] = rd(pi.itrt[r]);
+    return c;
+}
+
+/** Port of `State.pollingSetFull`: write the materialized entries back. */
+template <class T>
+std::vector<T> polling_set_full(const PollingInfo<T>& pi, std::vector<T> var, const std::vector<long>& c) {
+    var = polling_set(pi, var, static_cast<std::size_t>(c[0]), static_cast<std::size_t>(c[1]), c[2]);
+    const std::size_t npos = static_cast<std::size_t>(-1);
+    if (pi.isrc != npos) var[pi.off + pi.isrc] = num_traits<T>::from_int(c[3]);
+    if (pi.itht != npos) var[pi.off + pi.itht] = num_traits<T>::from_int(c[4]);
+    for (std::size_t r = 0; r < pi.itrt.size(); ++r)
+        if (pi.itrt[r] != npos) var[pi.off + pi.itrt[r]] = num_traits<T>::from_int(c[5 + r]);
+    return var;
+}
+
+/** Port of `State.pollingChoose`: the next buffer under a load-dependent order, 0 if none. */
+template <class T>
+std::size_t polling_choose(const PollingInfo<T>& pi, std::size_t i, const std::vector<long>& nbuf) {
+    const std::size_t R = pi.polled.size();
+    auto skip_empty = [&]() -> std::size_t {
+        std::size_t p = i;
+        for (std::size_t step = 0; step < R; ++step) {
+            p = p % R + 1;
+            if (pi.polled[p - 1] && nbuf[p - 1] > 0) return p;
+        }
+        return 0;
+    };
+    switch (pi.order) {
+        case lang::PollingOrder::THRESHOLD:
+            if (nbuf[pi.thr_class - 1] > pi.thr_l) return pi.thr_class;
+            return skip_empty();
+        case lang::PollingOrder::SKIPEMPTY:
+            return skip_empty();
+        case lang::PollingOrder::LQF: {
+            long best = 0;
+            std::size_t j = 0, p = i;
+            for (std::size_t step = 0; step < R; ++step) {
+                p = p % R + 1;
+                if (pi.polled[p - 1] && nbuf[p - 1] > best) {
+                    best = nbuf[p - 1];
+                    j = p;
+                }
+            }
+            return j;
+        }
+        default:
+            throw InternalError(ErrorKind{"Invariant"}, "polling_choose called for a cyclic polling order.");
+    }
+}
+
+namespace polling_detail {
+
+template <class T>
+void add_row(PollingAdvance<T>& B, const std::vector<long>& c, int mode, std::size_t q, T prob) {
+    B.C.push_back(c);
+    B.mode.push_back(mode);
+    B.q.push_back(q);
+    B.prob.push_back(prob);
+}
+
+template <class T>
+void add_visit(const PollingInfo<T>& pi, PollingAdvance<T>& B, std::vector<long> c, std::size_t p,
+               std::size_t r, const std::vector<long>& nbuf, T prob) {
+    c[0] = static_cast<long>(p);
+    c[1] = 0;
+    c[3] = 0;
+    c[2] = polling_budget(pi, nbuf[r - 1]);
+    if (pi.tmode == lang::PollingTimer::LOCAL) {
+        for (std::size_t k = 0; k < pi.tk[r - 1]; ++k) {
+            if (num_traits<T>::to_double(pi.t_pie[r - 1][k]) <= 0) continue;
+            std::vector<long> ck = c;
+            ck[4] = static_cast<long>(k + 1);
+            add_row(B, ck, 1, r, T(prob * pi.t_pie[r - 1][k]));
+        }
+    } else {
+        add_row(B, c, 1, r, prob);
+    }
+}
+
+template <class T>
+void arrive_at(const PollingInfo<T>& pi, PollingAdvance<T>& B, const std::vector<long>& c,
+               const std::vector<long>& nbuf, std::size_t p, T prob, std::vector<std::vector<long>>& passC,
+               std::vector<T>& passP) {
+    const std::size_t r = pi.ring[p - 1];
+    if (pi.tmode == lang::PollingTimer::GLOBAL) {
+        const long trt = c[5 + r - 1];
+        for (std::size_t k = 0; k < pi.tk[r - 1]; ++k) {
+            if (num_traits<T>::to_double(pi.t_pie[r - 1][k]) <= 0) continue;
+            std::vector<long> ck = c;
+            ck[5 + r - 1] = static_cast<long>(k + 1);  // TRT_r restarts at every token arrival
+            const T pk = T(prob * pi.t_pie[r - 1][k]);
+            if (trt > 0 && nbuf[r - 1] > 0) {
+                ck[0] = static_cast<long>(p);
+                ck[2] = polling_budget(pi, nbuf[r - 1]);
+                ck[4] = trt;
+                add_row(B, ck, 1, r, pk);
+            } else {
+                passC.push_back(ck);
+                passP.push_back(pk);
+            }
+        }
+        return;
+    }
+    if (nbuf[r - 1] > 0) {
+        add_visit(pi, B, c, p, r, nbuf, prob);
+    } else {
+        passC.push_back(c);
+        passP.push_back(prob);
+    }
+}
+
+template <class T>
+void walk(const PollingInfo<T>& pi, PollingAdvance<T>& B, std::vector<long> c, const std::vector<long>& nbuf,
+          std::size_t p, bool arrived, std::size_t steps_left, T prob, std::size_t startpos) {
+    if (arrived) {
+        std::vector<std::vector<long>> passC;
+        std::vector<T> passP;
+        arrive_at(pi, B, c, nbuf, p, prob, passC, passP);
+        for (std::size_t b = 0; b < passC.size(); ++b)
+            walk(pi, B, passC[b], nbuf, p, false, steps_left, passP[b], startpos);
+        return;
+    }
+    if (steps_left == 0) {
+        c[0] = static_cast<long>(startpos);
+        add_row(B, c, 0, 0, prob);
+        return;
+    }
+    const std::size_t p2 = p % pi.M + 1;
+    if (!pi.polled[pi.ring[p2 - 1] - 1]) {
+        walk(pi, B, c, nbuf, p2, false, steps_left - 1, prob, startpos);
+        return;
+    }
+    if (pi.has_sw[p2 - 1]) {
+        for (std::size_t k = 0; k < pi.ksw[p2 - 1]; ++k) {
+            if (num_traits<T>::to_double(pi.sw_pie[p2 - 1][k]) <= 0) continue;
+            std::vector<long> ck = c;
+            ck[0] = static_cast<long>(p2);
+            ck[1] = static_cast<long>(k + 1);
+            add_row(B, ck, 2, 0, T(prob * pi.sw_pie[p2 - 1][k]));
+        }
+        return;
+    }
+    walk(pi, B, c, nbuf, p2, true, steps_left - 1, prob, startpos);
+}
+
+}  // namespace polling_detail
+
+/**
+ * Port of `State.pollingAdvance`: every tangible controller configuration the
+ * server reaches from `c` (pos = the position it LEAVES, or, with `arrived`,
+ * the one it has just reached), with its probability.
+ */
+template <class T>
+PollingAdvance<T> polling_advance(const PollingInfo<T>& pi, std::vector<long> c, const std::vector<long>& nbuf,
+                                  bool arrived) {
+    PollingAdvance<T> B;
+    const T one = num_traits<T>::from_int(1);
+    c[1] = 0;
+    c[2] = 0;  // the visit budget is reset with the walk
+    c[3] = 0;
+    c[4] = 0;
+    if (pi.ld) {
+        const std::size_t i = static_cast<std::size_t>(c[0]);
+        if (arrived && nbuf[i - 1] > 0) {
+            polling_detail::add_visit(pi, B, c, i, i, nbuf, one);
+            return B;
+        }
+        const std::size_t j = polling_choose(pi, i, nbuf);
+        if (j == 0) {
+            polling_detail::add_row(B, c, 0, 0, one);  // wait at the buffer just left
+        } else if (j == i || !pi.has_sw[i - 1]) {
+            polling_detail::add_visit(pi, B, c, j, j, nbuf, one);
+        } else {
+            for (std::size_t k = 0; k < pi.ksw[i - 1]; ++k) {
+                if (num_traits<T>::to_double(pi.sw_pie[i - 1][k]) <= 0) continue;
+                std::vector<long> ck = c;
+                ck[0] = static_cast<long>(j);
+                ck[1] = static_cast<long>(k + 1);
+                ck[3] = static_cast<long>(i);
+                polling_detail::add_row(B, ck, 2, 0, pi.sw_pie[i - 1][k]);
+            }
+        }
+        return B;
+    }
+    const std::size_t p = static_cast<std::size_t>(c[0]);
+    polling_detail::walk(pi, B, c, nbuf, p, arrived, pi.M, one, p);
+    return B;
+}
+
+/** Port of `State.pollingLandAll`: the state rows the advance outcomes land in. */
+template <class T>
+void polling_land_all(const NetworkStruct<T>& sn, std::size_t ist, const PollingInfo<T>& pi,
+                      const PollingAdvance<T>& B, const std::vector<T>& buf, const std::vector<T>& srv,
+                      const std::vector<T>& var, const RowLayout<T>& L, std::vector<std::vector<T>>& rows,
+                      std::vector<T>& probs, std::vector<std::size_t>& starts) {
+    const T one = num_traits<T>::from_int(1);
+    for (std::size_t b = 0; b < B.mode.size(); ++b) {
+        const std::vector<T> v2 = polling_set_full(pi, var, B.C[b]);
+        if (B.mode[b] == 1) {
+            const std::size_t q = B.q[b];
+            std::vector<T> b2 = buf;
+            b2[q - 1] -= one;
+            const std::vector<T> pentry = entry_phase_dist(sn, ist, q);
+            for (std::size_t ke = 0; ke < L.K[q - 1]; ++ke) {
+                if (num_traits<T>::to_double(pentry[ke]) <= 0) continue;
+                std::vector<T> s2 = srv;
+                s2[L.Ks[q - 1] + ke] += one;
+                std::vector<T> row = b2;
+                row.insert(row.end(), s2.begin(), s2.end());
+                row.insert(row.end(), v2.begin(), v2.end());
+                rows.push_back(row);
+                probs.push_back(T(B.prob[b] * pentry[ke]));
+                starts.push_back(q);
+            }
+        } else {
+            std::vector<T> row = buf;
+            row.insert(row.end(), srv.begin(), srv.end());
+            row.insert(row.end(), v2.begin(), v2.end());
+            rows.push_back(row);
+            probs.push_back(B.prob[b]);
+            starts.push_back(0);
+        }
+    }
+}
+
 /**
  * Port of the SWITCH branch: a polling server advances its switchover timer.
  *
@@ -3304,62 +4667,132 @@ EventOutcome<T> after_event_station_switch(const NetworkStruct<T>& sn, std::size
     EventOutcome<T> out;
     if (ist == 0) throw InputError("after_event_station_switch: node is not a station");
     const PollingInfo<T> pinfo = polling_info(sn, ind);
-    if (!pinfo.valid || !pinfo.has_sw[cls - 1]) return out;
+    polling_require_ph(pinfo);
+    if (!pinfo.valid || !pinfo.swclass[cls - 1]) return out;
     const RowLayout<T> L = row_layout(sn, ind, inspace.size());
 
     const std::vector<T> buf(inspace.begin(), inspace.begin() + L.bufw);
     const std::vector<T> srv(inspace.begin() + L.bufw, inspace.begin() + L.bufw + L.srvw);
     const std::vector<T> var(inspace.begin() + L.bufw + L.srvw, inspace.end());
-
-    std::size_t pos = 0, swk = 0;
-    long ctr = 0;
-    polling_get(pinfo, var, 0, pos, swk, ctr);
-    // The server must actually be inside the switchover into this buffer.
-    if (pos != cls || swk == 0) return out;
-
-    // Internal transitions of the switchover phase-type.
-    for (std::size_t kd = 0; kd < pinfo.ksw[cls - 1]; ++kd) {
-        if (kd + 1 == swk) continue;
-        const T r0 = pinfo.sw_d0[cls - 1](swk - 1, kd);
-        if (num_traits<T>::to_double(r0) <= 0) continue;
-        std::vector<T> row = buf;
-        row.insert(row.end(), srv.begin(), srv.end());
-        const std::vector<T> v2 = polling_set(pinfo, var, cls, kd + 1, 0);
-        row.insert(row.end(), v2.begin(), v2.end());
-        out.space.push_back(row);
-        out.rate.push_back(r0);
-        out.prob.push_back(one);
-    }
-    // Absorption: the server arrives and either opens a visit or walks on.
-    T rate = num_traits<T>::from_int(0);
-    for (std::size_t j = 0; j < pinfo.ksw[cls - 1]; ++j) rate += pinfo.sw_d1[cls - 1](swk - 1, j);
-    if (num_traits<T>::to_double(rate) <= 0) return out;
+    std::size_t srvclass = 0;
+    for (std::size_t r = 1; r <= R && srvclass == 0; ++r)
+        for (std::size_t p = 0; p < L.K[r - 1]; ++p)
+            if (num_traits<T>::to_double(srv[L.Ks[r - 1] + p]) > 0) {
+                srvclass = r;
+                break;
+            }
+    const std::vector<long> cS = polling_get_full(pinfo, var, srvclass);
     std::vector<long> nbuf(R, 0);
     for (std::size_t r = 0; r < R && r < L.bufw; ++r)
         nbuf[r] = static_cast<long>(num_traits<T>::to_double(buf[r]));
-    std::size_t q = 0;
-    int mode = 0;
-    long budget = 0;
-    polling_next(pinfo, cls, nbuf, R, true, q, mode, budget);
-    std::vector<std::vector<T>> rows;
-    std::vector<T> probs;
-    polling_land(sn, ist, pinfo, q, mode, budget, buf, srv, var, L, rows, probs);
-    for (std::size_t j = 0; j < rows.size(); ++j) {
-        // A switchover completing over an empty buffer starts the next leg at
-        // once, and when that leg re-enters the SAME phase of the same
-        // switchover the landing state IS the departure state. Such a self-loop
-        // is not a transition: emitting it would inflate the row's exit rate.
-        if (rows[j] == inspace) continue;
-        out.space.push_back(rows[j]);
-        out.rate.push_back(T(rate * probs[j]));
+    auto emit = [&](const std::vector<T>& b, const std::vector<T>& sv, const std::vector<long>& c, T rate) {
+        const std::vector<T> v2 = polling_set_full(pinfo, var, c);
+        std::vector<T> row = b;
+        row.insert(row.end(), sv.begin(), sv.end());
+        row.insert(row.end(), v2.begin(), v2.end());
+        out.space.push_back(row);
+        out.rate.push_back(rate);
         out.prob.push_back(one);
-        // A completed switchover that opens a visit pulls a waiting class-q job
-        // into the server, so it starts service just as an ARV or a DEP
-        // promotion does. This is the one service start a polling station
-        // reaches through neither, and leaving it untagged would break
-        // startRate == TN + preemptRate there for no reason other than the name
-        // of the carrier event.
-        tag_last(out, mode == 1 ? q : 0, 0);
+        tag_last(out, 0, 0);
+    };
+
+    // (a) The switchover the server is walking, when it leads to `cls`.
+    if (srvclass == 0 && cS[1] > 0) {
+        const std::size_t dest = pinfo.ld ? static_cast<std::size_t>(cS[0]) : pinfo.ring[cS[0] - 1];
+        const std::size_t law = pinfo.ld ? static_cast<std::size_t>(cS[3]) : static_cast<std::size_t>(cS[0]);
+        if (dest == cls) {
+            const std::size_t swk = static_cast<std::size_t>(cS[1]);
+            const Matrix<T>& D0 = pinfo.sw_d0[law - 1];
+            const Matrix<T>& D1 = pinfo.sw_d1[law - 1];
+            for (std::size_t kd = 0; kd < pinfo.ksw[law - 1]; ++kd) {
+                if (kd + 1 == swk) continue;
+                if (num_traits<T>::to_double(D0(swk - 1, kd)) <= 0) continue;
+                std::vector<long> cK = cS;
+                cK[1] = static_cast<long>(kd + 1);
+                emit(buf, srv, cK, D0(swk - 1, kd));
+            }
+            T rate = num_traits<T>::from_int(0);
+            for (std::size_t kd = 0; kd < pinfo.ksw[law - 1]; ++kd) rate += D1(swk - 1, kd);
+            if (num_traits<T>::to_double(rate) > 0) {
+                const PollingAdvance<T> BS = polling_advance(pinfo, cS, nbuf, true);
+                std::vector<std::vector<T>> rows;
+                std::vector<T> probs;
+                std::vector<std::size_t> starts;
+                polling_land_all(sn, ist, pinfo, BS, buf, srv, var, L, rows, probs, starts);
+                for (std::size_t j = 0; j < rows.size(); ++j) {
+                    // A leg re-entering the same phase of the same switchover
+                    // lands in the departure state: a self-loop, not a transition.
+                    if (rows[j] == inspace) continue;
+                    out.space.push_back(rows[j]);
+                    out.rate.push_back(T(rate * probs[j]));
+                    out.prob.push_back(one);
+                    tag_last(out, starts[j], 0);
+                }
+            }
+        }
+    }
+
+    // (b) The visit timer of the class in service.
+    if (pinfo.tmode != lang::PollingTimer::NONE && srvclass == cls && cS[4] > 0) {
+        const std::size_t tht = static_cast<std::size_t>(cS[4]);
+        const Matrix<T>& D0 = pinfo.t_d0[cls - 1];
+        const Matrix<T>& D1 = pinfo.t_d1[cls - 1];
+        for (std::size_t kd = 0; kd < pinfo.tk[cls - 1]; ++kd) {
+            if (kd + 1 == tht) continue;
+            if (num_traits<T>::to_double(D0(tht - 1, kd)) <= 0) continue;
+            std::vector<long> cK = cS;
+            cK[4] = static_cast<long>(kd + 1);
+            emit(buf, srv, cK, D0(tht - 1, kd));
+        }
+        T rate = num_traits<T>::from_int(0);
+        for (std::size_t kd = 0; kd < pinfo.tk[cls - 1]; ++kd) rate += D1(tht - 1, kd);
+        if (num_traits<T>::to_double(rate) > 0) {
+            std::vector<long> cX = cS;
+            cX[4] = 0;
+            if (!pinfo.tpreempt) {
+                emit(buf, srv, cX, rate);
+            } else {
+                // The job in service returns to its buffer and the server moves on.
+                std::vector<T> srvX = srv;
+                for (std::size_t p = 0; p < L.K[cls - 1]; ++p) srvX[L.Ks[cls - 1] + p] = num_traits<T>::from_int(0);
+                std::vector<T> bufX = buf;
+                bufX[cls - 1] += one;
+                std::vector<long> nbufX = nbuf;
+                nbufX[cls - 1] += 1;
+                const PollingAdvance<T> BX = polling_advance(pinfo, cX, nbufX, false);
+                std::vector<std::vector<T>> rows;
+                std::vector<T> probs;
+                std::vector<std::size_t> starts;
+                polling_land_all(sn, ist, pinfo, BX, bufX, srvX, var, L, rows, probs, starts);
+                for (std::size_t j = 0; j < rows.size(); ++j) {
+                    out.space.push_back(rows[j]);
+                    out.rate.push_back(T(rate * probs[j]));
+                    out.prob.push_back(one);
+                    tag_last(out, starts[j], cls);
+                }
+            }
+        }
+    }
+
+    // (c) The target rotation timer of `cls` under a timed token.
+    if (pinfo.tmode == lang::PollingTimer::GLOBAL && cS[5 + cls - 1] > 0) {
+        const std::size_t trt = static_cast<std::size_t>(cS[5 + cls - 1]);
+        const Matrix<T>& D0 = pinfo.t_d0[cls - 1];
+        const Matrix<T>& D1 = pinfo.t_d1[cls - 1];
+        for (std::size_t kd = 0; kd < pinfo.tk[cls - 1]; ++kd) {
+            if (kd + 1 == trt) continue;
+            if (num_traits<T>::to_double(D0(trt - 1, kd)) <= 0) continue;
+            std::vector<long> cK = cS;
+            cK[5 + cls - 1] = static_cast<long>(kd + 1);
+            emit(buf, srv, cK, D0(trt - 1, kd));
+        }
+        T rate = num_traits<T>::from_int(0);
+        for (std::size_t kd = 0; kd < pinfo.tk[cls - 1]; ++kd) rate += D1(trt - 1, kd);
+        if (num_traits<T>::to_double(rate) > 0) {
+            std::vector<long> cK = cS;
+            cK[5 + cls - 1] = 0;  // the token will be late at `cls`
+            emit(buf, srv, cK, rate);
+        }
     }
     pad_tags(out);
     return out;
@@ -4324,8 +5757,12 @@ std::vector<Sync<T>> refresh_sync(
         const std::size_t ist = nd.station;
         for (std::size_t r = 1; r <= R; ++r) {
             // A phase-change action exists only for a multi-phase service:
-            // with one phase there is no internal transition to make.
-            if (ist != 0 && sn.phases_of(ist, r) > 1) {
+            // with one phase there is no internal transition to make. A
+            // ROUND-ROBIN station is the exception: its quantum clock moves
+            // (and expires) whatever the service phase count, as in
+            // `refreshSync.m`.
+            if (ist != 0 && (sn.phases_of(ist, r) > 1 ||
+                             (sn.stations[ist - 1].sched == SchedStrategy::RR && sn.phases_of(ist, r) > 0))) {
                 Sync<T> s;
                 s.active = SyncEvent<T>{EventType::PHASE, ind, r, one};
                 s.passive = SyncEvent<T>{EventType::LOCAL, local, r, one};
@@ -4370,11 +5807,30 @@ std::vector<Sync<T>> refresh_sync(
                     sync.push_back(rp);
                 }
             }
+            // Setup and delay-off clocks (ctmc_blocks.h): one local action per
+            // class whose setup or delay-off law the station's block holds, only
+            // where SolverCTMC appended the block (python refresh_sync).
+            if (ist != 0 && ctmc_tail_width(sn, ind) > 0 && sn.setupparam.count(ist)) {
+                const SetupInfo<T> si = setup_info(sn, ind);
+                if (si.valid && si.setup.count(r)) {
+                    Sync<T> s2;
+                    s2.active = SyncEvent<T>{EventType::SETUP, ind, r, one};
+                    s2.passive = SyncEvent<T>{EventType::LOCAL, local, r, one};
+                    sync.push_back(s2);
+                }
+                if (si.valid && si.delay.count(r)) {
+                    Sync<T> s2;
+                    s2.active = SyncEvent<T>{EventType::DELAYOFF, ind, r, one};
+                    s2.passive = SyncEvent<T>{EventType::LOCAL, local, r, one};
+                    sync.push_back(s2);
+                }
+            }
             // A polling station needs a SWITCH action per buffer whose
             // entering switchover is a real (non-immediate) walk.
             if (ist != 0 && sn.stations[ist - 1].sched == SchedStrategy::POLLING) {
                 const PollingInfo<T> pinfo = polling_info(sn, ind);
-                if (pinfo.valid && pinfo.has_sw[r - 1]) {
+                polling_require_ph(pinfo);
+                if (pinfo.valid && pinfo.swclass[r - 1]) {
                     Sync<T> s2;
                     s2.active = SyncEvent<T>{EventType::SWITCH, ind, r, one};
                     s2.passive = SyncEvent<T>{EventType::LOCAL, local, r, one};

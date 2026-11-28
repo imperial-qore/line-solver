@@ -124,7 +124,12 @@ struct MvaSolution {
      * when the analyzer supplies none. The open retrieval analyzers book the fetches to the READ class, which
      * sn.rt does not route from the Cache, so they set the fetch-station rows from their traffic equations.
      */
-    Matrix<T> AN;
+    Matrix<T> AN;    /**
+     * Finite capacity region row (1 x K each), filled by solver_oqnrc alone and EMPTY otherwise:
+     * jobs in the region plus WAITQ arrivals waiting to enter it, carried throughput, their ratio,
+     * and the rate of arrivals lost under DROP.
+     */
+    std::vector<T> QNfcr, TNfcr, RNfcr, DropRateNfcr;
 };
 
 /*

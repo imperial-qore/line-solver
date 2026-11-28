@@ -115,50 +115,18 @@ end
 
 
 function [eta, beta] = iltcme_euler_weights(maxFnEvals)
-% Euler summation of the Bromwich integral: binomial weights accumulated in
-% log space so the factorials do not overflow, on geometric abscissae.
-nEuler = floor((maxFnEvals - 1) / 2);
-
-eta = zeros(1, 2 * nEuler + 1);
-eta(1) = 0.5;
-eta(2:nEuler+1) = 1.0;
-eta(2 * nEuler + 1) = 2^(-nEuler);
-for k = 1:nEuler-1
-    eta(2 * nEuler - k + 1) = eta(2 * nEuler - k + 2) + ...
-        exp(sum(log(1:nEuler)) - nEuler * log(2) ...
-            - sum(log(1:k)) - sum(log(1:(nEuler - k))));
-end
-
-k = 0:2 * nEuler;
-beta = nEuler * log(10) / 3 + 1i * pi * k;
-eta = 10^(nEuler / 3) * (1 - 2 * mod(k, 2)) .* eta;
+% Euler summation of the Bromwich integral on 2*floor((maxFnEvals-1)/2)+1
+% nodes. The nodes and weights are the shared api/lti ones, so this file and
+% LAPLACE_INVERT_EULER cannot drift apart.
+n = 2 * floor((maxFnEvals - 1) / 2) + 1;
+beta = euler_get_alpha(n);
+eta = euler_get_omega(n);
 end
 
 
 function [eta, beta] = iltcme_gaver_weights(maxFnEvals)
-% Gaver functional with Stehfest's weights: real logarithmic abscissae, and
-% the summand formed in log space for the same overflow reason.
-if mod(maxFnEvals, 2) == 1
-    maxFnEvals = maxFnEvals - 1;
-end
-ndiv2 = maxFnEvals / 2;
-
-eta = zeros(1, maxFnEvals);
-beta = zeros(1, maxFnEvals);
-ln2 = log(2);
-
-for k = 1:maxFnEvals
-    insideSum = 0;
-    for j = floor((k + 1) / 2):min(k, ndiv2)
-        insideSum = insideSum + ...
-            exp((ndiv2 + 1) * log(j) ...
-                - sum(log(1:(ndiv2 - j))) ...
-                + sum(log(1:2 * j)) ...
-                - 2 * sum(log(1:j)) ...
-                - sum(log(1:(k - j))) ...
-                - sum(log(1:(2 * j - k))));
-    end
-    eta(k) = ln2 * (-1)^(k + ndiv2) * insideSum;
-    beta(k) = k * ln2;
-end
+% Gaver functional with Stehfest's weights on real logarithmic abscissae; the
+% shared api/lti generators, which round an odd budget down to even.
+beta = gaver_stehfest_get_alpha(maxFnEvals);
+eta = gaver_stehfest_get_omega(maxFnEvals);
 end

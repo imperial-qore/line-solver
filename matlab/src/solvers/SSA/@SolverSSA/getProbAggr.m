@@ -26,6 +26,7 @@ end
 
 function ProbAggr = getProbAggr_impl(self, node, state)
 % GETPROBAGGR_IMPL Implementation of GETPROBAGGR; see the wrapper above.
+lal_ssa_refuse_states(self, 'getProbAggr');
 
 
 % lang='cpp' answers from -a prob and lang='python' from the native solver's

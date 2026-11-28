@@ -87,6 +87,10 @@ def _auto_must_propagate(exc: BaseException, candidate) -> bool:
     """
     if is_error_category(exc, INPUT) or is_error_category(exc, INTERNAL):
         return True
+    # The candidates share ONE wall-clock budget (options.timeout), so the next
+    # one would start with none left (MATLAB candidateFailed.m).
+    if error_id_of(exc) == 'LINE:numerical:Timeout':
+        return True
     if is_error_category(exc, NUMERICAL):
         # The candidate ran and failed, so say so (MATLAB candidateFailed.m); a refusal stays quiet
         line_warning('SolverAUTO', 'candidate %s failed numerically (%s); trying the next one.' % (candidate, exc))
@@ -329,10 +333,14 @@ class SolverAUTOOptions:
             # - 'ai': AI-based selection (not yet available)
         forced_solver: Force a specific solver by name
         verbose: Enable verbose output
+        timeout: Wall-clock budget in seconds shared by all candidates (inf = none)
     """
     selection_method: str = 'default'
     forced_solver: Optional[str] = None
     verbose: bool = field(default_factory=default_verbose)
+    # Wall-clock budget (s) for the WHOLE selection: every candidate draws on
+    # this one deadline, so a fallback never restarts the clock. inf = none.
+    timeout: float = float('inf')
 
 
 class SolverAUTO(NetworkSolver):
@@ -389,6 +397,8 @@ class SolverAUTO(NetworkSolver):
         # was a string, so the selection lines printed whatever the caller asked
         if 'verbose' in kwargs:
             self.options.verbose = kwargs['verbose']
+        if kwargs.get('timeout') is not None:
+            self.options.timeout = float(kwargs['timeout'])
         # The SAME token given by keyword, which is how the CLI passes -s: it
         # calls LINE(model, method=solver_str). Without this it landed in
         # kwargs, runAnalyzer resolved the untouched default, and every named
@@ -976,6 +986,28 @@ class SolverAUTO(NetworkSolver):
         """Selection entry point: the ranked heuristic."""
         return self._select_solver_heuristic()
 
+    def _ispn_preferred(self) -> bool:
+        """True for a pure stochastic Petri net with an open class.
+
+        Every node is a Place, a Transition, a Source or a Sink, at least one is
+        a Place, and some class is open, so some place may grow without bound:
+        the shape the 'ispn' method of SolverMAM solves exactly. Its structural
+        requirements (one unbounded place, level-independent rates) are checked
+        by spn_ispn when it runs. Mirrors MATLAB SolverAUTO.ispnPreferred.
+        """
+        sn = self._sn
+        nt = getattr(sn, 'nodetype', None) if sn is not None else None
+        if nt is None:
+            return False
+        kinds = [int(t) for t in np.asarray(nt).ravel()]
+        if int(NodeType.PLACE) not in kinds:
+            return False
+        net = {int(NodeType.PLACE), int(NodeType.TRANSITION), int(NodeType.SOURCE), int(NodeType.SINK)}
+        if any(k not in net for k in kinds):
+            return False
+        njobs = getattr(sn, 'njobs', None)
+        return njobs is not None and bool(np.any(np.isinf(np.asarray(njobs, dtype=float))))
+
     def _select_solver_heuristic(self) -> str:
         """Ranked choice for mean-value metrics.
 
@@ -985,6 +1017,14 @@ class SolverAUTO(NetworkSolver):
         """
         if self.options.forced_solver:
             return self.options.forced_solver.upper()
+
+        # A stochastic Petri net with an open class goes to the iSPN analyzer of
+        # SolverMAM (Haverkort ch. 17), the one exact solver of an unbounded net;
+        # if the net breaks an iSPN requirement, MAM refuses and the fallback
+        # ladder moves on. The same rule as MATLAB/Java/C++ SolverAUTO.
+        if self._ispn_preferred() and 'MAM' in self._candidate_solvers:
+            self._pinned_methods['MAM'] = 'ispn'
+            return 'MAM'
 
         analyzer = self._analyzer
         traits = self._traits()
@@ -2877,7 +2917,9 @@ class SolverAUTO(NetworkSolver):
                        'pb.upper', 'pb.lower', 'sb.upper', 'sb.lower', 'mw.upper', 'mw.lower',
                        'pbh.upper', 'pbh.lower', 'bjbh.upper', 'bjbh.lower', 'cbh.upper', 'cbh.lower',
                        'ssd.upper', 'ssd.lower', 'cub.upper', 'mbjb.lower', 'sib.upper', 'sib.lower',
-                       'scb.upper', 'scb.lower', 'ldac.lower', 'qr', 'lr', 'qrf.mmi', 'qrf.mem',
+                       'scb.upper', 'scb.lower', 'ldac.lower',
+                       'kriz.upper', 'kriz.lower', 'ibjb.upper', 'ibjb.lower',
+                       'ldsy.upper', 'ldsy.lower', 'qr', 'lr', 'qrf.mmi', 'qrf.mem',
                        'qrf.bethe', 'qrf.mmi.ld', 'qrf.mmi.linear', 'qrf.bas.mmi', 'qrf.bas.mem',
                        'qrf.bas.bethe', 'qrf.bas', 'qrf.rsrd')
 

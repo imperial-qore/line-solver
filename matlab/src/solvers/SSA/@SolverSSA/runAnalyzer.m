@@ -7,18 +7,30 @@ if nargin<2 %~exist('options','var')
     options = self.getOptions;
 end
 if strcmp(options.method,'mlmc')
-    error('LINE:MLMC:Getter','SSA MLMC estimates finite-horizon rewards; use getTranReward.');
+    error('LINE:unsupported:Analysis','SSA MLMC estimates finite-horizon rewards; use getTranReward.');
 end
-% Wall-clock time-budget launch marker (see options.timeout / lineTimeoutExceeded)
-options.timeout_tic = T0;
-
+if strcmp(options.method,'tstep') && nargout > 1
+    % tstep advances aggregate counts on a fixed grid and draws no event path
+    line_error('LINE:unsupported:Method', mfilename, ...
+        'SSA ''tstep'' returns steady-state averages only; it records no sample path (use another SSA method for sampleSysAggr/sample).');
+end
 % options.events (DES event budget) overrides options.samples when set;
 % samples remains accepted as a deprecated alias for the event budget.
 if isfield(options,'events') && ~isempty(options.events) && isfinite(options.events) && options.events > 0
     options.samples = round(options.events);
 end
 
-[pyHandled, options, pyRuntime] = self.runAnalyzerPreamble(options, 'SSA');
+if isa(self.model, 'Composition')
+    % A LAL composition: on-demand serial Gillespie or next-reaction run.
+    if nargout > 1
+        lal_ssa_refuse_path(self);
+    end
+    lal_ssa_run(self, options);
+    runtime = toc(T0);
+    self.result.runtime = runtime;
+    return
+end
+[pyHandled, options, pyRuntime, timeoutGuard] = self.runAnalyzerPreamble(options, 'SSA'); %#ok<ASGLU> disarms options.timeout on return
 if pyHandled
     % THE DELEGATED BACKENDS ANSWER AN AVGTABLE; the transient trajectory is on
     % neither bridge, and SAMPLESYSAGGR and SAMPLE ask for it as the second and
@@ -87,7 +99,7 @@ switch options.lang
             options.method = 'serial';
         end
         switch options.method
-            case {'default','serial','parallel'}
+            case {'default','serial','parallel','tstep'}
                 switch options.method
                     case 'default'
                         options.verbose = VerboseLevel.SILENT;
@@ -176,10 +188,7 @@ switch options.lang
             self.result.runLengthPlan = ssa_plan_run_length(options, QN, QNCI, ...
                 confintLevel, numel(tranSysState{1}));
         end
-        if lineTimeoutExceeded(options)
-            self.result.Avg.timedOut = true;
-            line_warning(mfilename,'Solver stopped after the wall-clock time budget (options.timeout=%gs) was exceeded; returning the interim solution.\n', options.timeout);
-        end
+        self.flagTimeout(options);
 end
 end
 

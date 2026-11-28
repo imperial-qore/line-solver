@@ -4,6 +4,7 @@ Generic damped successive-substitution driver for decomposition-aggregation
 """
 
 import numpy as np
+from line_solver import _timeutil
 
 __all__ = ['da_fpi']
 
@@ -59,4 +60,8 @@ def da_fpi(iterfun, x0, iter_max, iter_tol, damping=1.0, norm=None,
                 break
             elif nanstop and np.isnan(delta):
                 break
+        # Wall-clock budget (line_solver._timeutil): stop with the last iterate,
+        # which the caller reports as interim (converged stays False).
+        if _timeutil.exceeded():
+            break
     return x, it, converged

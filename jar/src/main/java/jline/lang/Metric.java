@@ -66,6 +66,14 @@ public class Metric {
                 case "measureType":
                     this.metricType = MetricType.toMetricType(nodeValue);
                     break;
+                case "type":
+                    // JMT >= 1.5.0 writes the measure kind of a result file as
+                    // "type" (its XSD still says measureType). Releases before
+                    // 1.5.0 never write this attribute on a result measure.
+                    if (this.metricType == null) {
+                        this.metricType = MetricType.toMetricType(nodeValue);
+                    }
+                    break;
                 case "nodeType":
                     this.nodeType = nodeValue;
                     break;

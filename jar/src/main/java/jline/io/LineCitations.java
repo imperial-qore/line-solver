@@ -6,6 +6,7 @@
 package jline.io;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -49,6 +50,21 @@ public final class LineCitations {
     }
 
     private static final Map<String, Citation> REGISTRY = new HashMap<String, Citation>();
+
+    /**
+     * A method whose credit is split between two papers keeps one registry entry
+     * per token, and its second paper is reached through a companion token
+     * resolved right after it.
+     */
+    private static final Map<String, List<String>> COMPANIONS = new HashMap<String, List<String>>();
+
+    static {
+        COMPANIONS.put("ddpp", Arrays.asList("ddpp.rmftool"));
+        COMPANIONS.put("fld.ddpp", Arrays.asList("ddpp.rmftool"));
+        COMPANIONS.put("oi", Arrays.asList("oi.qr", "oi.saturation"));
+        COMPANIONS.put("oi.trunc", Arrays.asList("oi.qr", "oi.saturation"));
+        COMPANIONS.put("oi.loss", Arrays.asList("oi.qr"));
+    }
 
     private static void add(String token, String key, String ref, String covers) {
         REGISTRY.put(token, new Citation(key, ref, covers));
@@ -317,6 +333,12 @@ public final class LineCitations {
         add("nhppks", "KimW14",
             "S.-H. Kim, W. Whitt, \"Are Call Center and Hospital Arrivals Well Modeled by Nonhomogeneous Poisson Processes?\", M&SOM 16(3), 2014",
             "the conditional-uniform KS test and the Durbin-transformed Lewis variant that gives it power");
+        add("nnpp", "lewi.shed79",
+            "P. A. W. Lewis, G. S. Shedler, \"Simulation of Nonhomogeneous Poisson Processes by Thinning\", Naval Res. Logist. Q. 26(3), 1979",
+            "the thinning of a majorizing Poisson stream by acceptance probability lambda(t)/lambda_max(t) that generates an NNPP arrival stream");
+        add("sciata", "liu.ea15",
+            "R. Liu, M. E. Kuhl, Y. Liu, J. R. Wilson, \"Combined Inversion and Thinning Methods for Simulating Nonstationary Non-Poisson Arrival Processes\", Proc. Winter Simulation Conference, 2015",
+            "SCIATA: the piecewise-constant majorizer, the Weibull equilibrium renewal process inverted through the majorizing mean-value function, and the thinning that gives an NNPP its dispersion ratio");
         add("maxima", "CroGW07",
             "C. Crow, D. Goldberg, W. Whitt, \"Two-Moment Approximations for Maxima\", Operations Research 55(3), 2007",
             "the extreme-value form of the maximum from two moments, its n* validity threshold and the fitted-distribution route");
@@ -411,6 +433,9 @@ public final class LineCitations {
         add("ctmc.fes", "ChaHW75",
             "K. M. Chandy, U. Herzog, L. Woo, \"Parametric Analysis of Queuing Networks\", IBM J. Res. Dev. 19(1), 1975",
             "hierarchical decomposition: the reduced chain is enumerated with the subnetwork replaced by its flow-equivalent server, and the collapsed stations are recovered by conditioning on its population");
+        add("ctmc.fes.nonpf", "LazZGS84",
+            "E. D. Lazowska, J. Zahorjan, G. S. Graham, K. C. Sevcik, \"Quantitative System Performance\", Prentice-Hall, 1984",
+            "flow-equivalent server rates taken from a solve of a non-product-form subsystem, the decomposition then approximate (Sections 8.3-8.5)");
         add("ctmc.chainaggr", "ReiL80",
             "M. Reiser, S. S. Lavenberg, \"Mean-Value Analysis of Closed Multichain Queuing Networks\", J. ACM 27(2), 1980",
             "the chain, not the class, as the unit a product-form network is solved in, which is what makes chain aggregation exact and the alpha-weighted deaggregation its inverse");
@@ -493,6 +518,12 @@ public final class LineCitations {
         add("erlangfp", "Kelly91",
             "F. P. Kelly, \"Loss Networks\", Ann. Appl. Probab. 1(3), 1991",
             "reduced-load (Erlang fixed point) approximation of link blocking");
+        add("lossn.asy", "Kelly91",
+            "F. P. Kelly, \"Loss Networks\", Ann. Appl. Probab. 1(3), 1991",
+            "large-capacity limit of link blocking, from the convex dual of the fluid optimization");
+        add("nc.asy", "Kelly91",
+            "F. P. Kelly, \"Loss Networks\", Ann. Appl. Probab. 1(3), 1991",
+            "large-capacity limit of link blocking, from the convex dual of the fluid optimization");
         add("lossn.mci", "RosWan92",
             "K. W. Ross, J. Wang, \"Monte Carlo Summation Applied to Product-Form Loss Networks\", Prob. Eng. Inf. Sci. 6, 1992",
             "Monte Carlo summation of the loss-network normalizing constant");
@@ -620,6 +651,9 @@ public final class LineCitations {
         add("mvaldmx", "AfBaBr84",
             "S. C. Bruell, G. Balbo, P. V. Afshari, \"Mean value analysis of mixed, multiple class BCMP networks with load dependent service stations\", Perform. Eval. 4, 1984",
             "the same effective-capacity recursion reached from MVA rather than NC: pfqn_mvams sends any model with an open class and a multiserver station to pfqn_mvaldms, so SolverMVA method exact evaluates Bruell-Balbo-Afshari there and Reiser-Lavenberg everywhere else");
+        add("mvams_closed", "Rei81",
+            "M. Reiser, \"Mean-Value Analysis and Convolution Method for Queue-Dependent Servers in Closed Queueing Networks\", Perform. Eval. 1, 1981",
+            "exact closed multiserver MVA with marginals only up to c-1 per station (limited queue-dependent servers, Sec. 6.4) and the empty-station probability from the complement system (eq. 27) rather than by subtraction: pfqn_mvams sends any closed model with a multiserver station here, so SolverMVA method exact evaluates it there");
         add("kt", "KneT92",
             "C. Knessl, C. Tier, \"Asymptotic Expansions for Large Closed Queueing Networks with Multiple Job Classes\", IEEE TC 41(4), 1992",
             "asymptotic expansion for large populations");
@@ -674,6 +708,12 @@ public final class LineCitations {
         add("mvablo", "Aky88",
             "I. F. Akyildiz, \"Mean Value Analysis for Blocking Queueing Networks\", IEEE Trans. Softw. Eng. 14(4), 1988",
             "approximate MVA for closed networks with Blocking-After-Service (BAS): blocking time charged upstream of each full station, its own arrival term dropped");
+        add("debemva", "dNDL19",
+            "V. de Nitto Persone, A. Di Lonardo, \"Approximating finite resources: An approach based on MVA\", Performance Evaluation 131, 2019",
+            "approximate MVA for closed networks with finite Blocking-After-Service (BAS) buffers: arrival job function and blocking time moved upstream of each full station");
+        add("oqnrc", "BvHZ97",
+            "R. Buitenhek, G.-J. van Houtum, H. Zijm, \"Approximate MVA algorithms for open queueing networks with restricted capacity\", Memorandum, University of Twente, 1997",
+            "approximate MVA for open networks inside a finite capacity region (token pools with a load-dependent synchronization station; WAITQ or DROP)");
         add("conv", "Sau83",
             "C. H. Sauer, \"Computational Algorithms for State-Dependent Queueing Networks\", ACM TOCS 1(1), 1983",
             "convolution with chain-dependent service rates");
@@ -704,6 +744,12 @@ public final class LineCitations {
         add("bjb.lower", "CasMS08",
             "G. Casale, R. R. Muntz, G. Serazzi, \"Geometric Bounds: A Noniterative Analysis Technique for Closed Queueing Networks\", IEEE TC 57(6), 2008",
             "geometric and balanced-job bounds");
+        add("aba.open", "LazZGS84",
+            "E. D. Lazowska, J. Zahorjan, G. S. Graham, K. C. Sevcik, \"Quantitative System Performance\", Prentice-Hall, 1984",
+            "asymptotic bounds for an open (transaction) workload: lambda_sat = 1/Dmax and R >= D (Table 5.1)");
+        add("bjb.open", "ZahSEG82",
+            "J. Zahorjan, K. C. Sevcik, D. L. Eager, B. Galler, \"Balanced Job Bound Analysis of Queueing Networks\", Commun. ACM 25(2), 1982",
+            "balanced job bounds for an open (transaction) workload: D/(1-lambda*Davg) <= R <= D/(1-lambda*Dmax) (Lazowska et al. 1984, Table 5.2)");
         add("gb.upper", "CasMS08",
             "G. Casale, R. R. Muntz, G. Serazzi, \"Geometric Bounds: A Noniterative Analysis Technique for Closed Queueing Networks\", IEEE TC 57(6), 2008",
             "geometric and balanced-job bounds");
@@ -757,13 +803,13 @@ public final class LineCitations {
             "convolutional bound hierarchy: column M-LEVEL of Buzen's g-array is filled with balanced-job-bound estimates and the remaining stations are convolved exactly, exact once LEVEL reaches M");
         add("sib", "Sri85",
             "V. Srinivasan, \"Successively Improving Bounds on Performance Measures for Single Class Product Form Queueing Networks\", IEEE Trans. Computers C-34(11), 1985",
-            "successively improving closed-form hierarchy on the cycle time W(N) and the throughput X(N), built from the power sums S_i of the relative utilizations (Thm 2.1 at level 1, Thms 3.5 and 3.6 above it); never looser than the balanced job bounds");
+            "successively improving closed-form hierarchy on the cycle time W(N) and the throughput X(N), built from the power sums S_i of the relative utilizations (Thm 2.1 at level 1, Thms 3.5 and 3.6 above it), with a delay station through the Section-3.2 substitution rho~_m = L_m/(Z+L); never looser than the balanced job bounds");
         add("sib.upper", "Sri85",
             "V. Srinivasan, \"Successively Improving Bounds on Performance Measures for Single Class Product Form Queueing Networks\", IEEE Trans. Computers C-34(11), 1985",
-            "successively improving closed-form hierarchy on the cycle time W(N) and the throughput X(N), built from the power sums S_i of the relative utilizations (Thm 2.1 at level 1, Thms 3.5 and 3.6 above it); never looser than the balanced job bounds");
+            "successively improving closed-form hierarchy on the cycle time W(N) and the throughput X(N), built from the power sums S_i of the relative utilizations (Thm 2.1 at level 1, Thms 3.5 and 3.6 above it), with a delay station through the Section-3.2 substitution rho~_m = L_m/(Z+L); never looser than the balanced job bounds");
         add("sib.lower", "Sri85",
             "V. Srinivasan, \"Successively Improving Bounds on Performance Measures for Single Class Product Form Queueing Networks\", IEEE Trans. Computers C-34(11), 1985",
-            "successively improving closed-form hierarchy on the cycle time W(N) and the throughput X(N), built from the power sums S_i of the relative utilizations (Thm 2.1 at level 1, Thms 3.5 and 3.6 above it); never looser than the balanced job bounds");
+            "successively improving closed-form hierarchy on the cycle time W(N) and the throughput X(N), built from the power sums S_i of the relative utilizations (Thm 2.1 at level 1, Thms 3.5 and 3.6 above it), with a delay station through the Section-3.2 substitution rho~_m = L_m/(Z+L); never looser than the balanced job bounds");
         add("rgf", "HarL04",
             "P. G. Harrison, T. T. Lee, \"A New Recursive Algorithm for Computing Generating Functions in Closed Multi-Class Queueing Networks\", IEEE MASCOTS, 2004",
             "residue elimination of one class at a time (Harrison-Coury 2002, Thm 1) down to the grouped single-class convolution of Coury-Harrison 1997 Property 1, with think times carried by the Bertozzi-McKenna 1993 truncation that neither RGF paper has");
@@ -782,6 +828,9 @@ public final class LineCitations {
         add("momlin", "AkyS91",
             "I. F. Akyildiz, J. C. Strelen, \"Moment Analysis for Load-Dependent Mixed Product Form Queueing Networks\", IEEE Trans. Commun. 39(6), 1991",
             "covariance identity Cov[n(i,r),n(j,s)] = D(j,s) dQ(i,r)/dD(j,s), evaluated with the demand derivatives of the linearized Schweitzer-Bard fixed point instead of the exact recursion");
+        add("momldmx", "AkyS91",
+            "I. F. Akyildiz, J. C. Strelen, \"Moment Analysis for Load-Dependent Mixed Product Form Queueing Networks\", IEEE Trans. Commun. 39(6), 1991",
+            "exact queue-length moments up to order three and class-group covariances of a load-dependent mixed product-form network (Theorem 1), by second-order differentiation of the mixed load-dependent MVA recursion");
         add("sens", "SouM88",
             "E. de Souza e Silva, R. R. Muntz, \"Simple Relationships Among Moments of Queue Lengths in Product Form Queueing Networks\", IEEE Trans. Comput. 37(9), 1988",
             "exact queue-length moments obtained by differentiating the MVA recursion");
@@ -824,6 +873,35 @@ public final class LineCitations {
         add("ldac.lower", "AnsC08",
             "J. Anselmi, P. Cremonesi, \"On the Property of Product-Form Queueing Networks with Load-Dependent Stations\", Perform. Eval. 65(11-12), 2008",
             "lower throughput bound (upper response time) of a closed single-class BCMP network from the asymptotic closed-open equivalence (eq. 15), refined to a monotone fixed point by Algorithm 1; applicable at N >= Qhat");
+        // Kriz (1984), Dallery (1987) and Shanthikumar-Yao (1988) closed-network
+        // throughput bounds (Pfqn_kriz_bounds, Pfqn_ibjb_bounds, Pfqn_ldsy_bounds).
+        add("kriz", "Kri84",
+            "J. Kriz, \"Throughput Bounds for Closed Queueing Networks\", Perform. Eval. 4(1), 1984",
+            "closed-form throughput bounds with delay servers: square-root bounds (Thms 5.1, 5.2), the exponentiation upper bound (Thm 4.2, eq. 22) and the balanced-bound hierarchy (Thm 3.2)");
+        add("kriz.upper", "Kri84",
+            "J. Kriz, \"Throughput Bounds for Closed Queueing Networks\", Perform. Eval. 4(1), 1984",
+            "upper throughput bound: bottleneck, square-root (eq. 26b), exponentiation (eqs. 21, 28) and the Thm 3.2 balanced upper bound at the level");
+        add("kriz.lower", "Kri84",
+            "J. Kriz, \"Throughput Bounds for Closed Queueing Networks\", Perform. Eval. 4(1), 1984",
+            "lower throughput bound: square-root (eq. 26a) and the Thm 3.2 balanced lower bound at the level");
+        add("ibjb", "Dal87",
+            "Y. Dallery, \"An Improved Balanced Job Bound Analysis of Closed Queueing Networks\", Oper. Res. Lett. 6(2), 1987",
+            "improved balanced job bounds: the tight upper BJB N/(R0+(N-1)Lc), Lc = sum L^2/R0, and its delay-station form (Thms 1, 2)");
+        add("ibjb.upper", "Dal87",
+            "Y. Dallery, \"An Improved Balanced Job Bound Analysis of Closed Queueing Networks\", Oper. Res. Lett. 6(2), 1987",
+            "tight upper balanced job bound N/(R0+(N-1)Lc) and its delay-station form min(N/(R0+Z+(N-1)Ld), N/(R0+(N-1)Lc)) (Thms 1, 2)");
+        add("ibjb.lower", "Dal87",
+            "Y. Dallery, \"An Improved Balanced Job Bound Analysis of Closed Queueing Networks\", Oper. Res. Lett. 6(2), 1987",
+            "lower balanced job bound N/(R0+Z+(N-1)Lb) (Thms 1, 2)");
+        add("ldsy", "ShaY88",
+            "J. G. Shanthikumar, D. D. Yao, \"Throughput Bounds for Closed Queueing Networks with Queue-Dependent Service Rates\", Perform. Eval. 9(1), 1988",
+            "throughput bounds for arbitrary queue-dependent service rates by likelihood-ratio ordering: fixed-rate envelopes (Thm 3.1), population reduction for increasing rates (Thm 3.2), linear envelopes (Thm 3.3), multiserver disaggregation (Thm 4.2) and K-replication (Sec. 4.2)");
+        add("ldsy.upper", "ShaY88",
+            "J. G. Shanthikumar, D. D. Yao, \"Throughput Bounds for Closed Queueing Networks with Queue-Dependent Service Rates\", Perform. Eval. 9(1), 1988",
+            "upper throughput bound for queue-dependent rates: maximum-rate envelope (Thm 3.1), linear envelope (Thm 3.3) and the balanced-load K-replication bound (Sec. 4.2)");
+        add("ldsy.lower", "ShaY88",
+            "J. G. Shanthikumar, D. D. Yao, \"Throughput Bounds for Closed Queueing Networks with Queue-Dependent Service Rates\", Perform. Eval. 9(1), 1988",
+            "lower throughput bound for queue-dependent rates: minimum-rate envelope (Thm 3.1), population reduction (Thm 3.2), linear envelope (Thm 3.3) and multiserver disaggregation (Thm 4.2)");
         add("sb", "Harel1999",
             "A. Harel, S. Namn, J. Sturm, \"Simple bounds for closed queueing networks\", Queueing Systems 31, 1999",
             "simple closed-network bounds");
@@ -907,12 +985,24 @@ public final class LineCitations {
         add("inapinf", "MarinRB12",
             "A. Marin, S. Rota Bulo, S. Balsamo, \"A numerical algorithm for the decomposition of cooperating structured Markov processes\", IEEE MASCOTS, 2012",
             "matrix-geometric decomposition on the infinite state space");
+        add("rcat", "Har03",
+            "P. G. Harrison, \"Turning back time in Markovian process algebra\", Theoretical Computer Science 290(3), 2003",
+            "the Reversed Compound Agent Theorem: the product-form conditions and reversed rates the exact LAL certificate verifies");
         add("rcat.qbd", "Neu81",
             "M. F. Neuts, \"Matrix-Geometric Solutions in Stochastic Models: An Algorithmic Approach\", Johns Hopkins University Press, 1981",
             "quasi-birth-death form of each isolated RCAT component -- level = queue length, phase = (arrival phase, service phase) -- and the rate matrix R of its geometric tail");
         add("ldqbd", "PhungDuc10",
             "T. Phung-Duc, H. Masuyama, S. Kasahara, Y. Takahashi, \"A Simple Algorithm for the Rate Matrices of Level-Dependent QBD Processes\", QTNA, 2010",
             "rate matrices and stationary vector of the level-dependent quasi-birth-death process");
+        add("ispn", "Hav98",
+            "B. R. Haverkort, \"Performance of Computer Communication Systems: A Model-Based Approach\", Wiley, 1998",
+            "infinite-state stochastic Petri nets (ch. 17): one unbounded place whose firings move it by at most one token, solved as a quasi-birth-death process with a multi-level boundary");
+        add("ispn.qbd", "HavO97",
+            "B. R. Haverkort, A. Ost, \"Steady-state analysis of infinite stochastic Petri nets: comparing the spectral expansion and the matrix-geometric method\", PNPM, 1997",
+            "matrix-geometric steady state of the infinite-state SPN: the repeating blocks A0/A1/A2 above the threshold level, the boundary equations and the closed-form measures through the sums of powers of R");
+        add("ispn.logred", "LatR93",
+            "G. Latouche, V. Ramaswami, \"A logarithmic reduction algorithm for quasi-birth-death processes\", J. Appl. Probab. 30(3), 1993",
+            "logarithmic reduction for the rate matrix R of the repeating portion");
         add("ldqbd_mphc", "AsmM01",
             "S. Asmussen, J. R. Moller, \"Calculation of the steady state waiting time distribution in GI/PH/c and MAP/PH/c queues\", Queueing Systems 37(1), 2001",
             "exact multiserver phase-type chain inside the level-dependent QBD: the level carries the MULTISET of the phases the min(n,c) busy servers sit in, of order nchoosek(min(n,c)+p-1,p-1) rather than p^min(n,c)");
@@ -925,6 +1015,9 @@ public final class LineCitations {
         add("mam.setupdelayoff.mmk", "gand.harc.adan10",
             "A. Gandhi, M. Harchol-Balter, I. Adan, \"Server farms with setup costs\", Performance Evaluation 67(11), 2010",
             "multi-server pool with setup and delayed-off servers (M/M/k/setup/delayedoff), solved exactly as a finite CTMC over its reachable states under the SetupTask admission rules: a warm idle server first, then one counting down its delay-off, else queue and wake one off server");
+        add("censor", "BaeABO22",
+            "N. Baer, A. Al Hanbali, R. J. Boucherie, J.-K. van Ommeren, \"A successive censoring algorithm for a system of connected LDQBD-processes\", Annals of Operations Research 310, 2022",
+            "stationary distribution of the network CTMC read as connected level-dependent QBDs in one station's queue length, by successive censoring of the sets (ldqbd_censor)");
         add("sync.faster", "German25",
             "R. German, \"On Synchronous Approximations of Non-Markovian Processes with Dual Bounds\", EPEW, 2025",
             "synchronized faster M/G/c/K model, every service shortened or kept, solved by its embedded Markov chain (lower bounds)");
@@ -961,12 +1054,39 @@ public final class LineCitations {
         add("mmapgk1", "He01",
             "Q.-M. He, \"The versatility of MMAP[K] and the MMAP[K]/G[K]/1 queue\", Queueing Systems 38(4), 2001",
             "per-type actual waiting times of the marked queue with class-dependent GENERAL service: Thm 4.1 workload transform, eq (4.4)-(4.5) and Thm 4.2 for the idle vector, Thm 5.1 for the per-type bias; single customer per arrival, his Special case 3.3");
+        add("mam.lcfspr", "Takine02",
+            "T. Takine, \"Matrix product-form solution for an LCFS-PR single-server queue with multiple arrival streams governed by a Markov chain\", Queueing Systems 42(2), 2002",
+            "MMAP[K]/G[K]/1 LCFS-PR station of the dec.source decomposition: the matrix product form y(n) = sum_k y(n-e_k) R_k (Thm 1), per-class marginals and means, and the sojourn transform via the busy-period matrix Q*(s)");
         add("dt.dec", "Dad01",
             "H. Daduna, \"Queueing Networks with Discrete Time Scale\", LNCS 2046, Springer, 2001",
             "slotted time scale, the LA/DA event ordering within a slot and the geometric-server product form the decomposition reproduces on tandem networks");
         add("dt.dec.mg1", "BinMS06",
             "D. A. Bini, B. Meini, S. Steffe, B. Van Houdt, \"Structured Markov chains solver: software tools\", SMCtools, 2006",
             "M/G/1-type solution of each slotted station under batch arrivals, via the Ramaswami recursion");
+        add("gimc", "Tak62",
+            "L. Takacs, \"Introduction to the Theory of Queues\", Oxford University Press, 1962",
+            "exact GI/M/c queue: the root omega of the embedded chain, the boundary terms and the waiting-time law");
+        add("mg1kk", "Tak62",
+            "L. Takacs, \"Introduction to the Theory of Queues\", Oxford University Press, 1962",
+            "finite-source M/G/1/K/K queue utilization and its departure-epoch embedded chain");
+        add("ddckk", "Szt21",
+            "J. Sztrik, \"Basic Queueing Theory\", University of Debrecen, 2021",
+            "periodic regime of the deterministic finite-source D/D/c/K/K queue");
+        add("mmckk", "Szt21",
+            "J. Sztrik, \"Basic Queueing Theory\", University of Debrecen, 2021",
+            "finite-source M/M/c/K/K machine repair queue, its arrival-epoch law and waiting-time distribution");
+        add("mg1.prio.pr", "Szt21",
+            "J. Sztrik, \"Basic Queueing Theory\", University of Debrecen, 2021",
+            "per-class response times of the M/G/1 queue with preemptive-resume priorities");
+        add("mmc.prio", "Cob54",
+            "A. Cobham, \"Priority assignment in waiting line problems\", J. Oper. Res. Soc. Am. 2(1), 1954",
+            "per-class waiting times of the M/M/c queue with non-preemptive priorities and a common service rate");
+        add("mmc.prio.tard", "HafGK13",
+            "M. Hafizoglu, E. S. Gel, P. Keskinocak, \"Expected tardiness computations in multiclass priority M/M/c queues\", INFORMS J. Comput. 25(2), 2013",
+            "exact expected tardiness, tardiness probability and expected tardiness at arrival of the multiclass priority M/M/c queue (non-preemptive and preemptive-resume)");
+        add("mg1.sjf", "Phi56",
+            "T. E. Phipps, \"Machine repair as a priority waiting-line problem\", Oper. Res. 4(1), 1956",
+            "mean waiting time of a job of size x under non-preemptive shortest job first in the M/G/1 queue");
         add("mg1.fb", "WieH03",
             "A. Wierman, M. Harchol-Balter, \"Classifying scheduling policies with respect to unfairness in an M/GI/1\", ACM SIGMETRICS, 2003",
             "size-based M/G/1 scheduling response times");
@@ -1003,6 +1123,21 @@ public final class LineCitations {
         add("mg1.setf", "NuyW08",
             "M. Nuyens, A. Wierman, \"The Foreground-Background queue: A survey\", Perform. Eval. 65, 2008",
             "foreground-background M/G/1 response times");
+        add("mxg1", "Hav98",
+            "B. R. Haverkort, \"Performance of Computer Communication Systems: A Model-Based Approach\", Wiley, 1998",
+            "mean waiting time of the M^X/G/1 queue with batch Poisson arrivals (eq. 5.31)");
+        add("mg1.vacation", "Hav98",
+            "B. R. Haverkort, \"Performance of Computer Communication Systems: A Model-Based Approach\", Wiley, 1998",
+            "M/G/1 and M^X/G/1 queues with server vacations (Sec. 5.5.1-5.5.2): the vacation residual added to the queue without vacations");
+        add("mg1.breakdown", "AviN63",
+            "B. Avi-Itzhak, P. Naor, \"Some Queuing Problems with the Service Station Subject to Breakdown\", Operations Research 11(3), 1963",
+            "M/G/1 queue whose server also fails when idle, with preemptive-resume repairs: the completion-time moments");
+        add("mg1.breakdown.gaver", "Gav62",
+            "D. P. Gaver, \"A Waiting Line with Interrupted Service, Including Priorities\", J. Royal Stat. Soc. B 24(1), 1962",
+            "completion time of a service interrupted by exponential breakdowns");
+        add("mg1.breakdown.welch", "Wel64",
+            "P. D. Welch, \"On a Generalized M/G/1 Queuing Process in Which the First Customer of Each Busy Period Receives Exceptional Service\", Operations Research 12(5), 1964",
+            "mean queue length of the M/G/1 with an exceptional first service, which carries the repair in progress when a job arrives to an idle server");
         add("setf", "NuyW08",
             "M. Nuyens, A. Wierman, \"The Foreground-Background queue: A survey\", Perform. Eval. 65, 2008",
             "foreground-background M/G/1 response times");
@@ -1130,6 +1265,30 @@ public final class LineCitations {
         add("bicgstab", "Vor92",
             "H. A. van der Vorst, \"Bi-CGSTAB: A Fast and Smoothly Converging Variant of Bi-CG for the Solution of Nonsymmetric Linear Systems\", SIAM J. Sci. Stat. Comput. 13(2), 1992",
             "short-recurrence Krylov solution of the stationary balance equations, tried when restarted GMRES stagnates");
+        add("power", "Ste94",
+            "W. J. Stewart, \"Introduction to the Numerical Solution of Markov Chains\", Princeton University Press, 1994",
+            "power method on the uniformised chain P = I + Q/q for the stationary balance equations");
+        add("jacobi", "Ste94",
+            "W. J. Stewart, \"Introduction to the Numerical Solution of Markov Chains\", Princeton University Press, 1994",
+            "Jacobi iteration on the stationary balance equations");
+        add("gaussseidel", "Ste94",
+            "W. J. Stewart, \"Introduction to the Numerical Solution of Markov Chains\", Princeton University Press, 1994",
+            "Gauss-Seidel iteration on the stationary balance equations");
+        add("sor", "Ste94",
+            "W. J. Stewart, \"Introduction to the Numerical Solution of Markov Chains\", Princeton University Press, 1994",
+            "successive over-relaxation of the stationary balance equations, with an adaptively estimated relaxation factor");
+        add("gth", "GraTH85",
+            "W. K. Grassmann, M. I. Taksar, D. P. Heyman, \"Regenerative analysis and steady state distributions for Markov chains\", Operations Research 33(5), 1985",
+            "subtraction-free GTH elimination for the stationary vector, with small relative error on stiff chains");
+        add("cesaro", "AgaC00",
+            "R. P. Agaev, P. Yu. Chebotarev, \"The matrix of maximum out forests of a digraph and its applications\", Automation and Remote Control 61(9), 2000",
+            "limit (Cesaro) matrix of a reducible or periodic chain, from every initial state");
+        add("ctmc.ssd", "Wic09",
+            "J. R. Wicks, \"An algorithm to compute the stochastically stable distribution of a perturbed Markov matrix\", PhD thesis, Brown University, 2009",
+            "exact eps -> 0 limit of the stationary vector of a perturbed chain (stochastically stable distribution)");
+        add("ctmc.accumulated", "ReiT89",
+            "A. Reibman, K. S. Trivedi, \"Transient analysis of cumulative measures of Markov model behavior\", Communications in Statistics - Stochastic Models 5(4), 1989",
+            "accumulated state probabilities and cumulative rewards over [0,t] by uniformisation");
         add("courtois", "Cou77",
             "P. J. Courtois, \"Decomposability: Queueing and Computer System Applications\", Academic Press, 1977",
             "nearly-completely-decomposable aggregation of the chain");
@@ -1193,9 +1352,45 @@ public final class LineCitations {
         add("spn.sinvariants", "MarS82",
             "J. Martinez, M. Silva, \"A simple and fast algorithm to obtain all invariants of a generalised Petri net\", Application and Theory of Petri Nets, 1982",
             "the Farkas algorithm on the incidence matrix for the minimal-support S-invariants");
+        add("spn.tinvariants", "MarS82",
+            "J. Martinez, M. Silva, \"A simple and fast algorithm to obtain all invariants of a generalised Petri net\", Application and Theory of Petri Nets, 1982",
+            "the same Farkas algorithm on the transposed incidence matrix for the minimal-support T-invariants");
+        add("spn.siphons", "CorFP05",
+            "R. Cordone, L. Ferrarini, L. Piroddi, \"Enumeration algorithms for minimal siphons in Petri nets based on place constraints\", IEEE Trans. Syst. Man Cybern. A 35(6), 2005",
+            "the branch and bound over place constraints that enumerates the minimal siphons and, on the reverse net, the minimal traps");
+        add("spn.structprops", "SilTC98",
+            "M. Silva, E. Teruel, J. M. Colom, \"Linear algebraic and linear programming techniques for the analysis of place/transition net systems\", Lectures on Petri Nets I, LNCS 1491, 1998",
+            "the linear programs for structural boundedness, conservativeness, consistency and repetitiveness");
+        add("spn.properties", "Mur89",
+            "T. Murata, \"Petri Nets: Properties, Analysis and Applications\", Proc. IEEE 77(4), 1989",
+            "the behavioural properties on the reachability graph, the net classes and Commoner's siphon-trap condition for deadlock freedom and liveness");
         add("oi", "BonP03",
             "T. Bonald, A. Proutiere, \"Insensitive bandwidth sharing in data networks\", Queueing Systems 44(1), 2003",
             "balanced-fairness balance function of the order-independent station");
+        add("oi.qr", "BerKK95",
+            "S. A. Berezner, C. F. Kriel, A. E. Krzesinski, \"Quasi-reversible multiclass queues with order independent departure rates\", Queueing Systems 19(4), 1995",
+            "quasi-reversibility of the order-independent queue, hence the product form of closed, open and mixed networks of OI stations");
+        add("oi.saturation", "BonCM17",
+            "T. Bonald, C. Comte, F. Mathieu, \"Performance of balanced fairness in resource pools: a recursive approach\", Proc. ACM Meas. Anal. Comput. Syst. 1(2), 2017",
+            "recursive evaluation of the infinite normalizing sum of an open OI station, generalized in Pfqn_oi_open/Pfqn_oi_mixed from class subsets to saturation macrostates");
+        add("oi.trunc", "BonCM17",
+            "T. Bonald, C. Comte, F. Mathieu, \"Performance of balanced fairness in resource pools: a recursive approach\", Proc. ACM Meas. Anal. Comput. Syst. 1(2), 2017",
+            "saturation recursion applied to a rate frozen at a doubling cutoff, for an open OI rate that never saturates");
+        add("oi.loss", "BerK96",
+            "S. A. Berezner, A. E. Krzesinski, \"Order independent loss queues\", Queueing Systems 23(1-4), 1996",
+            "product form of the OI loss queue as the OI law renormalized over the admissible set (Qsys_oi_loss)");
+        add("pfqn_oi_respt", "GarR20",
+            "K. Gardner, R. Righter, \"Product forms for FCFS queueing models with arbitrary server-job compatibilities: an overview\", Queueing Systems 96(1-2), 2020",
+            "per-class sojourn-time law of a nested collaborative pool (Thm 4.5), the phase-type laws of SolverNC.getCdfRespT on open OI networks");
+        add("qsys_fcfs_alis", "AdaW14",
+            "I. Adan, G. Weiss, \"A skill based parallel service system under FCFS-ALIS: steady state, overloads, and abandonments\", Stochastic Systems 4(1), 2014",
+            "partially aggregated product form of the isolated noncollaborative FCFS-ALIS pool, from which qsys_fcfs_alis derives per-class means and matching rates");
+        add("qsys_mm1_transient", "Rub20",
+            "G. Rubino, \"Transient analysis of Markovian queueing systems: a survey with focus on closed-forms and uniformization\", in Advanced Trends in Queueing Theory 2, ISTE/Wiley, 2020",
+            "uniformization closed form of the M/M/1 transient distribution (eqs. 4.1-4.6) and the classical Bessel form (eq. 3.3) behind qsys_mm1_transient");
+        add("qsys_mm1k_transient", "Rub20",
+            "G. Rubino, \"Transient analysis of Markovian queueing systems: a survey with focus on closed-forms and uniformization\", in Advanced Trends in Queueing Theory 2, ISTE/Wiley, 2020",
+            "Takacs eigen-expansion of the M/M/1/K transient distribution (eqs. 3.5-3.6) and the uniformization error control (Sec. 2.2) behind qsys_mm1k_transient");
         add("compat", "DorG24",
             "J.-P. Dorsman, K. Gardner, \"New directions in pass-and-swap queues\", Queueing Systems 107(3), 2024",
             "activated-server rate of a compatibility structure, the order-independent reading used by SnCompatRate");
@@ -1214,6 +1409,9 @@ public final class LineCitations {
         add("gd", "Whi85",
             "P. Whittle, \"Partial balance and insensitivity\", J. Appl. Prob. 22(1), 1985",
             "balance property of a globally state-dependent rate phi(n) (setGlobalDependence), which yields the reversible product form and insensitivity");
+        add("rr", "Hav98",
+            "B. R. Haverkort, \"Performance of Computer Communication Systems: A Model-Based Approach\", Wiley, 1998, Sect. 6.4",
+            "round-robin scheduling with a finite quantum: on expiry the job in service is preempted and rejoins the queue tail, with a fresh quantum at every entry into service");
         add("pas", "ComD21",
             "C. Comte, J.-P. Dorsman, \"Pass-and-swap queues\", Queueing Systems, 2021 (arXiv:2009.12299)",
             "per-communicating-class product form of the pass-and-swap network");
@@ -1304,6 +1502,7 @@ public final class LineCitations {
             "Z. Liu, \"Performance Analysis of Stochastic Timed Petri Nets Using Linear Programming Approach\", IEEE Trans. Software Engineering 24(11), 1998",
             "variant dropping the second-moment, covariance and Little's law constraints");
         add("mlmc", "AndH11", "D. F. Anderson and D. J. Higham, \"Multi-level Monte Carlo for continuous time Markov chains, with applications in biochemical kinetics\", arXiv:1107.2181, 2011", "split-coupled tau-leap reward estimation and the exact terminal correction");
+        add("tstep", "WanSH23", "T. Wang, Y. Song and L. J. Hong, \"Fast approximation to discrete-event simulation of Markovian queueing networks\", Proc. Winter Simulation Conference (WSC), pp. 3613-3624, 2023", "fixed-increment time-stepped simulation with per-step binomial departures and multinomial routing");
         add("ssa", "Gill77",
             "D. T. Gillespie, \"Exact stochastic simulation of coupled chemical reactions\", J. Phys. Chem. 81(25), 1977",
             "stochastic simulation of the Markov process sample path");
@@ -1518,12 +1717,27 @@ public final class LineCitations {
         add("minnormal.lattice", "Niederreiter92",
             "H. Niederreiter, \"Random Number Generation and Quasi-Monte Carlo Methods\", SIAM, 1992",
             "deterministic Richtmyer lattice rule frac(k*sqrt(p_j)) integrating the transformed unit cube, so the three codebases return the same number");
+        add("mnrefined", "GastVH17",
+            "N. Gast, B. Van Houdt, \"A Refined Mean Field Approximation\", Proc. ACM Meas. Anal. Comput. Syst. 1(2), 2017",
+            "O(1/N) refinement term added to the mean-field fixed point, after the min-normal moment closure has converged");
         add("refined", "GastVH17",
             "N. Gast, B. Van Houdt, \"A Refined Mean Field Approximation\", Proc. ACM Meas. Anal. Comput. Syst. 1(2), 2017",
-            "O(1/N) refinement term added to the mean-field fixed point");
+            "alias of ddpp (rmf on a Cache model): O(1/N) correction of the steady-state matrix fluid fixed point");
+        add("fld.mnrefined", "GastVH17",
+            "N. Gast, B. Van Houdt, \"A Refined Mean Field Approximation\", Proc. ACM Meas. Anal. Comput. Syst. 1(2), 2017",
+            "O(1/N) refinement term added to the mean-field fixed point, after the min-normal moment closure has converged");
         add("fld.refined", "GastVH17",
             "N. Gast, B. Van Houdt, \"A Refined Mean Field Approximation\", Proc. ACM Meas. Anal. Comput. Syst. 1(2), 2017",
-            "O(1/N) refinement term added to the mean-field fixed point");
+            "alias of ddpp (rmf on a Cache model): O(1/N) correction of the steady-state matrix fluid fixed point");
+        add("ddpp", "GastVH17",
+            "N. Gast, B. Van Houdt, \"A Refined Mean Field Approximation\", Proc. ACM Meas. Anal. Comput. Syst. 1(2), 2017",
+            "O(1/N) correction of the steady-state matrix fluid fixed point, from the drift Jacobian, its analytic Hessian and the stationary covariance of the jump noise");
+        add("ddpp.rmftool", "AllmeierG22",
+            "S. Allmeier, N. Gast, \"rmf_tool -- A library to Compute (Refined) Mean Field Approximation(s)\", ACM SIGMETRICS Perform. Eval. Rev. 49(4), 2022",
+            "the density-dependent population process form of the drift and the solution of the Lyapunov and refinement equations on an orthonormal basis of the jump span, after rmf_tool");
+        add("fld.ddpp", "GastVH17",
+            "N. Gast, B. Van Houdt, \"A Refined Mean Field Approximation\", Proc. ACM Meas. Anal. Comput. Syst. 1(2), 2017",
+            "O(1/N) correction of the steady-state matrix fluid fixed point, from the drift Jacobian, its analytic Hessian and the stationary covariance of the jump noise");
         // the bare "softmin" method name is AMVA's queue-dependent method, so the fluid
         // smoothing is registered under its family-qualified name
         add("fld.softmin", "RuuskanenBAC21",
@@ -1613,6 +1827,9 @@ public final class LineCitations {
         add("lqn_export_nlp.fork", "Thomasian14",
             "A. Thomasian, \"Analysis of Fork/Join and Related Queueing Systems\", ACM Comput. Surv. 47(2), 2014",
             "the closure export_nlp(fork='exp') prices an AND-fork by: the entry is held for the largest order statistic of its concurrent branches, taken as exponential with the means the program solves for, since E[max] is not a function of the branch means alone and the program carries no branch shape of its own");
+        add("lqn_focus", "IslPW22",
+            "F. Islam, D. Petriu, M. Woodside, \"Focused Layered Performance Modelling by Aggregation\", ACM Trans. Model. Perform. Eval. Comput. Syst. 7(2-4), Article 7, 2022",
+            "focused-model reduction of a layered network (FSPT): saturation-based focus selection (SAT/ACC), dependency groups, aggregate tasks and shadow hosts");
         add("lqn_export_nlp.little", "Little1961",
             "J. D. C. Little, \"A Proof for the Queuing Formula: L = lambda W\", Operations Research 9(3), 1961",
             "the bilinear products forming the objective: queue lengths and busy threads as rate times time");
@@ -1684,6 +1901,9 @@ public final class LineCitations {
         add("firquest", "lolo.ea25",
             "A. Lolos, C. Alexopoulos, D. Goldsman, K. D. Dingec, A. C. Mokashi, J. R. Wilson, \"A Fixed-Sample-Size Procedure for Estimating Steady-State Quantiles Based on Independent Replications\", Proc. Winter Simulation Conference, 2025",
             "the same interval pooled over independent replications");
+        add("emcfd", "li.lam20",
+            "H. Li, H. Lam, \"Optimally Tuning Finite-Difference Estimators\", Proc. Winter Simulation Conference, 2020",
+            "EM-CFD: the pilot regression estimate of the third-derivative bias and the noise variance, and the MSE-optimal central-difference step of the simulation sensitivities");
         add("sts", "alex.ea23",
             "C. Alexopoulos, D. Goldsman, A. Lolos, K. D. Dingec, J. R. Wilson, \"Steady-State Quantile Estimation Using Standardized Time Series\", 2023",
             "standardized time series variance-parameter estimators of the batched quantile process");
@@ -1702,6 +1922,9 @@ public final class LineCitations {
         add("willink", "will05",
             "R. Willink, \"A Confidence Interval and Test for the Mean of an Asymmetric Distribution\", Commun. Statist. Theory Methods 34, 2005",
             "skewness adjustment of the fallback interval");
+        add("prio_tailquantile", "guan.ea22",
+            "J. Guang, G. Hong, X. Chen, X. Peng, L. Chen, B. Bai, G. Zhang, \"Tail Quantile Estimation for Non-Preemptive Priority Queues\", Proc. Winter Simulation Conference, 2022",
+            "importance-sampled regenerative estimator of an extreme sojourn-time quantile per class of a non-preemptive priority M/M/1 queue, with cross-entropy rates and a switching change of measure");
 
         // Matrix permanent library (jline.lib.perm, api/perm, util/perm.m)
         add("perm", "ryse63",
@@ -1805,6 +2028,14 @@ public final class LineCitations {
             "Y. Inoue, H. Masuyama, T. Takine, T. Tanaka, \"A General Formula for the Stationary Distribution of the Age of Information and Its Application to Single-Server Queues\", IEEE Trans. Inf. Theory 65(12), 2019",
             "mean, peak and transform of the age of information of the non-preemptive LCFS GI/M/1 queue without discarding (Thm. 35(iv), Cor. 36(iv))");
 
+        // Polling-system station-time extensions (api/polling, Solver_mva_polling_analyzer)
+        add("polling.table", "Eis72",
+            "M. Eisenberg, \"Queues with Periodic Service and Changeover Time\", Operations Research 20(2), 1972",
+            "exact mean waiting times of an exhaustive or gated polling table by the buffer-occupancy recursion over the table positions");
+        add("polling.klimited", "Fuh85",
+            "S. W. Fuhrmann, \"Symmetric Queues Served in Cyclic Order\", Operations Research Letters 4(3), 1985",
+            "k-limited mean waiting times from the exhaustive ones, the K>1 form of the limited-service relation");
+
         // Workflow nets (api/wfn)
         add("wfn_soundness", "Van98",
             "W. M. P. van der Aalst, \"The Application of Petri Nets to Workflow Management\", J. Circuits Syst. Comput. 8(1), 1998",
@@ -1815,6 +2046,56 @@ public final class LineCitations {
         add("wfn_reduction", "Mur89",
             "T. Murata, \"Petri Nets: Properties, Analysis and Applications\", Proc. IEEE 77(4), 1989",
             "series and parallel reduction rules behind the block-structure test, toWorkflow and the fork-join compilation");
+        add("nhppfit", "nels.leem20",
+            "B. L. Nelson, L. M. Leemis, \"The Ease of Fitting but Futility of Testing a Nonstationary Poisson Process from One Sample Path\", Proc. Winter Simulation Conference, 2020",
+            "the single-path NHPP fit (step-function estimator and its interval, power-law MLE with observed-information intervals), the time-transformation KS test of a given rate, and why Poissonness cannot be tested from the path the rate was fitted to");
+        add("nhppleemis", "leem91",
+            "L. M. Leemis, \"Nonparametric Estimation of the Cumulative Intensity Function for a Nonhomogeneous Poisson Process\", Management Science 37(7), 1991",
+            "the piecewise-linear integrated rate estimator through the arrival epochs, whose rate is piecewise constant and so is an NHPP schedule");
+
+        // COSIMLA stationary expectations of large Markov chains (api/mc)
+        add("cosimla", "glyn.zhen23",
+            "P. W. Glynn, Z. Zheng, \"COSIMLA with General Regeneration Set to Compute Markov Chain Stationary Expectations\", Proc. Winter Simulation Conference, 2023",
+            "linear algebra on a finite center combined with simulated excursions back to a general regeneration set, with a confidence interval for a stationary expectation");
+        add("ctmc_cosimla", "glyn.zhen23",
+            "P. W. Glynn, Z. Zheng, \"COSIMLA with General Regeneration Set to Compute Markov Chain Stationary Expectations\", Proc. Winter Simulation Conference, 2023",
+            "linear algebra on a finite center combined with simulated excursions back to a general regeneration set, with a confidence interval for a stationary expectation");
+        add("dtmc_cosimla", "glyn.zhen23",
+            "P. W. Glynn, Z. Zheng, \"COSIMLA with General Regeneration Set to Compute Markov Chain Stationary Expectations\", Proc. Winter Simulation Conference, 2023",
+            "linear algebra on a finite center combined with simulated excursions back to a general regeneration set, with a confidence interval for a stationary expectation");
+        add("cosimla.single", "zhen.infa.glyn22",
+            "Z. Zheng, A. Infanger, P. W. Glynn, \"Combining Numerical Linear Algebra with Simulation to Compute Stationary Distributions\", Proc. Winter Simulation Conference, 2022",
+            "the original COSIMLA scheme with a single regeneration state");
+
+        // Hitting-time distribution of a rare set by regenerative simulation (api/mc)
+        add("ctmc_hitting_dist", "glyn.naka.tuff20",
+            "P. W. Glynn, M. K. Nakayama, B. Tuffin, \"Comparing Regenerative-Simulation-Based Estimators of the Distribution of the Hitting Time to a Rarely Visited Set\", Proc. Winter Simulation Conference, 2020",
+            "the five regenerative estimators (exponential, convolution, corrected convolution, gamma, bootstrap) of the distribution of the hitting time to a rarely visited set, built from crude and importance-sampled cycles");
+        add("hitting_dist", "glyn.naka.tuff20",
+            "P. W. Glynn, M. K. Nakayama, B. Tuffin, \"Comparing Regenerative-Simulation-Based Estimators of the Distribution of the Hitting Time to a Rarely Visited Set\", Proc. Winter Simulation Conference, 2020",
+            "the five regenerative estimators (exponential, convolution, corrected convolution, gamma, bootstrap) of the distribution of the hitting time to a rarely visited set, built from crude and importance-sampled cycles");
+        add("hitting_dist.msis", "goya.ea92",
+            "A. Goyal, P. Shahabuddin, P. Heidelberger, V. F. Nicola, P. W. Glynn, \"A Unified Framework for Simulating Markovian Models of Highly Dependable Systems\", IEEE Trans. Computers 41(1), 1992",
+            "measure-specific importance sampling: the mean hitting time as the ratio E[T ^ tau]/P(T < tau), with numerator and denominator estimated from separate crude and importance-sampled cycles");
+        add("hitting_dist.corr", "blan.glyn07",
+            "J. Blanchet, P. W. Glynn, \"Uniform Renewal Theory with Applications to Expansions of Random Geometric Sums\", Adv. Appl. Probab. 39(4), 2007",
+            "the corrected exponential approximation of the geometric sum of cycle lengths, and the expansion of its rate and prefactor in powers of p");
+
+        // DETS waiting-time distribution under time-varying staffing (api/qsys)
+        add("qsys_mtmstm_dets", "konr.liu23",
+            "K. Konrad, Y. Liu, \"Real-Time Estimations for the Waiting-Time Distribution in Time-Varying Queues\", Proc. Winter Simulation Conference, 2023",
+            "waiting-time distribution of the Mt/M/st+M queue under a known staffing plan, as a product of matrix exponentials across the staffing changes, for the preemptive, exhaustive-completion and exhaustive-handoff work-releasing policies");
+        add("dets", "konr.liu23",
+            "K. Konrad, Y. Liu, \"Real-Time Estimations for the Waiting-Time Distribution in Time-Varying Queues\", Proc. Winter Simulation Conference, 2023",
+            "waiting-time distribution of the Mt/M/st+M queue under a known staffing plan, as a product of matrix exponentials across the staffing changes, for the preemptive, exhaustive-completion and exhaustive-handoff work-releasing policies");
+
+        // St-monotone upper bounds of Markov chains (api/mc)
+        add("ctmc_stmonotone", "abu.vinc98",
+            "O. Abu-Amsha, J.-M. Vincent, \"An Algorithm to Bound Functionals of Markov Chains with Large State Space\", 4th INFORMS Conference on Telecommunications, 1998",
+            "st-monotone upper bound of a generator, by applying the st-monotone bound to its uniformized chain and mapping the bound back to a generator");
+        add("dtmc_stmonotone", "abu.vinc98",
+            "O. Abu-Amsha, J.-M. Vincent, \"An Algorithm to Bound Functionals of Markov Chains with Large State Space\", 4th INFORMS Conference on Telecommunications, 1998",
+            "st-monotone upper bound of a stochastic matrix in the strong stochastic order, built by filling the row tails from the last column backwards (Busic and Fourneau, SAINT-W 2005, Algorithm 1)");
     }
 
     /**
@@ -1834,16 +2115,27 @@ public final class LineCitations {
         if (tokens == null) {
             return out;
         }
-        for (String token : tokens) {
+        List<String> queue = new ArrayList<String>(tokens);
+        for (int i = 0; i < queue.size(); i++) {
+            String token = queue.get(i);
             if (token == null || token.trim().isEmpty()) {
                 continue;
             }
             String t = token.trim().toLowerCase();
+            String hit = t;
             Citation c = REGISTRY.get(t);
             if (c == null && t.indexOf('.') >= 0) {
-                c = REGISTRY.get(t.substring(t.indexOf('.') + 1));
+                hit = t.substring(t.indexOf('.') + 1);
+                c = REGISTRY.get(hit);
             }
-            if (c == null || seen.contains(c.key)) {
+            if (c == null) {
+                continue;
+            }
+            List<String> extra = COMPANIONS.get(hit);
+            if (extra != null) {
+                queue.addAll(i + 1, extra);
+            }
+            if (seen.contains(c.key)) {
                 continue;
             }
             seen.add(c.key);

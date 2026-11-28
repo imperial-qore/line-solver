@@ -32,7 +32,12 @@ public final class Solver_ag_metrics {
         for (int ist = 0; ist < M; ist++) {
             for (int r = 0; r < K; r++) {
                 int p = (int) processMap.get(ist, r);
-                if (p >= 0 && p < pi.size() && pi.get(p).getNumCols() > 0) {
+                if (inapResult.ovr != null && p >= 0 && p < inapResult.ovr.length
+                        && !Double.isNaN(inapResult.ovr[p][0])) {
+                    QN.set(ist, r, inapResult.ovr[p][0]);
+                    UN.set(ist, r, inapResult.ovr[p][1]);
+                    TN.set(ist, r, inapResult.ovr[p][2]);
+                } else if (p >= 0 && p < pi.size() && pi.get(p).getNumCols() > 0) {
                     int mph = rcat.mph[p];
 
                     if (isGeomProc != null && p < isGeomProc.length && isGeomProc[p]) {

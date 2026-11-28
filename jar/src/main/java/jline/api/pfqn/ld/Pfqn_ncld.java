@@ -347,8 +347,9 @@ public final class Pfqn_ncld {
             method = "panald";
             if (Double.isNaN(lG)) {
                 // normal usage (1 - lambda_i/mu_i(Ntot) > 0 at every queueing
-                // center) is the domain of the expansion, not a numerical failure
-                throw new LineUnsupportedException(ErrorId.unsupported("NormalUsage"), "The model is not in normal usage, so the \"panald\" asymptotic expansion does not apply. Use \"exact\", \"clw\" or an approximate load-dependent method instead.");
+                // center) with decreasing retained series terms is the domain of
+                // the expansion, not a numerical failure
+                throw new LineUnsupportedException(ErrorId.unsupported("NormalUsage"), "The model is not in normal usage, or the retained terms of the \"panald\" asymptotic series do not decrease at this population, so the expansion does not apply. Use \"exact\", \"clw\" or an approximate load-dependent method instead.");
             }
         } else if ("divdiff".equals(options.method)) {
             // Divided-difference closed form with the limited load-dependent kernel of

@@ -20,7 +20,7 @@
  * the alternating binomial sum. Two lattice laws close the tail sum:
  *
  *   geometric, P(X = k) = (1-p) p^k:
- *     m_K = ceil(-ln K / ln p),  M_K = m_K + K p^(m_K+1)/(1-p),
+ *     P(X > m) = p^(m+1), so m_K = ceil(-ln K / ln p) - 1,  M_K = m_K + K p^(m_K+1)/(1-p),
  *     exact E[Y_K] = sum_k C(K,k) (-1)^(k+1) p^k/(1-p^k);
  *   Poisson:
  *     M_K = m_K (1 - K P(X > m_K)) + K theta P(X > m_K - 1).
@@ -66,10 +66,10 @@ FJCharMaxDiscreteResult<T> fj_char_max_discrete(unsigned K, FJDiscreteDist dist,
         const T p = par;
         if (!(p > zero) || !(p < one))
             throw InputError("fj_char_max_discrete: the geometric parameter must lie in (0,1)");
-        // Smallest integer k with p^k <= 1/K
+        // Smallest integer m with P(X > m) = p^(m+1) <= 1/K
         const double mkd = -std::log(static_cast<double>(K)) /
                            std::log(num_traits<T>::to_double(p));
-        long mk = static_cast<long>(std::ceil(mkd - 1e-12));
+        long mk = static_cast<long>(std::ceil(mkd - 1e-12)) - 1;
         if (mk < 0) mk = 0;
         out.mK = static_cast<unsigned>(mk);
         T pw = one;

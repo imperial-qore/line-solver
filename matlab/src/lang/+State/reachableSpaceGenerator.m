@@ -51,8 +51,8 @@ maxstatesz = zeros(1,nstateful);
 while 1
     % Cooperative wall-clock budget checkpoint (options.timeout): a partial
     % reachable space would give silently wrong results, so abort the solve.
-    if lineTimeoutExceeded(options)
-        line_error('LINE:numerical:Timeout', mfilename,'Reachable state space generation exceeded the wall-clock time budget (options.timeout=%gs).', options.timeout);
+    if lineTimeoutExceeded()
+        line_error('LINE:numerical:Timeout', mfilename,'Reachable state space generation exceeded the wall-clock time budget (options.timeout).');
     end
     if isempty(stack)
         %Q = ctmc_makeinfgen(Q);

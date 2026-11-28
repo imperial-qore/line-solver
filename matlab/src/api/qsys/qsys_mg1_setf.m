@@ -14,13 +14,20 @@ function [W, rho_total] = qsys_mg1_setf(lambda, mu, cs)
 % The difference from FB/LAS is that arriving jobs with less attained service
 % must wait until the currently serving job completes, rather than preempting it.
 %
-% For SETF, the mean response time follows a modified FB formula that accounts
-% for the non-preemptive nature. The formula includes an additional residual
-% service time term due to the non-preemptive blocking:
+% A job that waits under SETF has never been served (service is never
+% interrupted), so every waiting job has attained service 0 and the ranking
+% reduces to the tie break, arrival order. SETF on a single server is
+% therefore FCFS, and the per-class mean response time is the exact M/G/1
+% Pollaczek-Khinchine value for any size law:
 %
-%   E[T(x)]^SETF = E[T(x)]^FB + E[R] / (1 - rho_x)
+%   E[T_k]^SETF = lambda*E[X^2]/(2*(1-rho)) + E[S_k]
 %
-% where E[R] is the mean residual service time and rho_x is the truncated load.
+% with E[X^2] = sum_i (lambda_i/lambda) (1+cs_i^2)/mu_i^2. This is also what
+% SolverLDES simulates (attained-service comparator, FCFS tie break).
+%
+% This function used to return E[T(x)]^FB + E[R]/(1-rho_x) evaluated at the
+% single size x = 1/mu_k, which is neither a class mean nor SETF: on M/M/1
+% with lambda=1, mu=2 it gave 1.6033 against the exact 1/(mu-lambda) = 1.
 %
 % PARAMETERS:
 %   lambda : Vector of arrival rates per class
@@ -71,71 +78,10 @@ if rho_total >= 1
         sprintf('System is unstable: utilization rho = %g >= 1', rho_total));
 end
 
-% Compute mean residual service time for the mixture distribution
-% E[R] = sum_i (lambda_i / lambda_total) * E[S_i^2] / (2 * E[S_i])
-%      = sum_i (lambda_i / lambda_total) * (1 + cs_i^2) / (2 * mu_i)
+% FCFS (Pollaczek-Khinchine) mean response time per class
 lambda_total = sum(lambda);
-E_R = 0;
-for i = 1:K
-    p_i = lambda(i) / lambda_total;
-    E_S_i = 1 / mu(i);
-    E_S2_i = (1 + cs(i)^2) / mu(i)^2;
-    E_R = E_R + p_i * E_S2_i / (2 * E_S_i);
-end
-
-% Compute response times using SETF formula
-% SETF adds a non-preemptive penalty term to the FB formula
-W = zeros(K, 1);
-
-for k = 1:K
-    % Mean service time for this class (job size x)
-    x = 1 / mu(k);
-
-    % For SETF formula (similar to FB but with residual):
-    % rho_x = lambda * integral_0^x F_bar(t)dt
-    rho_x = 0;
-    for i = 1:K
-        if cs(i) == 1  % Exponential case
-            % integral_0^x exp(-mu_i*t)dt = (1 - exp(-mu_i*x)) / mu_i
-            integral_Fbar = (1 - exp(-mu(i)*x)) / mu(i);
-        else
-            % For non-exponential, approximate using mean and variance
-            % This is an approximation; exact requires knowing distribution
-            integral_Fbar = min(x, 1/mu(i));  % Bounded approximation
-        end
-        rho_x = rho_x + lambda(i) * integral_Fbar;
-    end
-
-    % Numerator integral: lambda * integral_0^x t*F_bar(t)dt
-    numerator = 0;
-    for i = 1:K
-        if cs(i) == 1  % Exponential case
-            % integral_0^x t*exp(-mu_i*t)dt
-            % = 1/mu_i^2 * (1 - exp(-mu_i*x)*(1 + mu_i*x))
-            mu_i = mu(i);
-            integral_tFbar = (1 - exp(-mu_i*x)*(1 + mu_i*x)) / mu_i^2;
-        else
-            % Approximation for non-exponential
-            integral_tFbar = min(x^2/2, 1/mu(i)^2);
-        end
-        numerator = numerator + lambda(i) * integral_tFbar;
-    end
-
-    % SETF formula: E[T(x)]^SETF = E[T(x)]^FB + E[R] / (1 - rho_x)
-    % where E[T(x)]^FB = numerator / (1-rho_x)^2 + x / (1-rho_x)
-    if rho_x >= 1
-        W(k) = Inf;
-    else
-        % FB waiting term
-        fb_waiting_term = numerator / (1 - rho_x)^2;
-        % FB service term (slowdown)
-        fb_service_term = x / (1 - rho_x);
-        % Non-preemptive penalty: residual service time adjusted
-        np_penalty = E_R / (1 - rho_x);
-
-        W(k) = fb_waiting_term + fb_service_term + np_penalty;
-    end
-end
+E_X2 = sum((lambda / lambda_total) .* (1 + cs.^2) ./ mu.^2);
+W = lambda_total * E_X2 / (2 * (1 - rho_total)) + 1 ./ mu;
 
 % Compute rhohat = Q/(1+Q) to match qsys convention
 Q = sum(lambda .* W);

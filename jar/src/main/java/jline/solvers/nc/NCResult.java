@@ -21,6 +21,13 @@ public class NCResult extends SolverResult {
     public Matrix missProb;
     /** Product-form certificate of a Petri net, set by Solver_nc_spn_analyzer. */
     public jline.api.spn.Spn_pf.SpnPfResult spnpf;
+    /**
+     * Inputs of the loss network solved by Solver_nc_lossn_analyzer (offered
+     * loads, requirement matrix, capacities, link names, method, options), null
+     * for every other model. Read by SolverNC.getAvgLinkTable; mirrors MATLAB
+     * {@code result.LossN}.
+     */
+    public jline.solvers.nc.analyzers.Solver_nc_lossn_analyzer.LossnInfo lossn;
 
     /**
      * Perfect-sampling output of the {@code cftp} and {@code cftp.approx}

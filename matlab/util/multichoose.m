@@ -18,7 +18,7 @@ tochk = tochk + 1;
 if tochk >= 4096
     tochk = 0;
     if lineTimeoutExceeded()
-        line_error(mfilename,'Enumeration exceeded the wall-clock time budget (options.timeout).');
+        line_error('LINE:numerical:Timeout', mfilename,'Enumeration exceeded the wall-clock time budget (options.timeout).');
     end
 end
 if n==1

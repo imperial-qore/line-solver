@@ -7,6 +7,7 @@ package jline.lang.state;
 
 import jline.io.ErrorId;
 import jline.io.LineNumericalException;
+import jline.io.LineUnsupportedException;
 import static jline.GlobalConstants.Inf;
 import static jline.GlobalConstants.NegInf;
 
@@ -402,6 +403,25 @@ public class State implements Serializable {
      * the cache key so immediate-feedback and ordinary departures never collide.
      */
     public static Ret.EventResult afterEvent(NetworkStruct sn, int ind, Matrix inspace, EventType event, int jobClass, boolean isSimulation, EventCache eventCache, AfterEventContext ctx, boolean noPromote) {
+        // Station blocks a CTMC solve declares on its private struct (Solver_ctmc_extras):
+        // server setup and delay-off, retrial with a finite number of attempts, and server
+        // parallelism wrap the ordinary handlers, which they call back with a guard. Each
+        // answers null when the station or the event is not one of theirs.
+        if (!isSimulation && sn.isstation != null && sn.isstation.get(ind) == 1) {
+            Ret.EventResult wrapped = SetupDelayOff.afterEvent(sn, ind, inspace, event, jobClass, isSimulation,
+                    eventCache, ctx, noPromote);
+            if (wrapped == null) {
+                wrapped = RetrialAttempts.afterEvent(sn, ind, inspace, event, jobClass, isSimulation, eventCache, ctx,
+                        noPromote);
+            }
+            if (wrapped == null) {
+                wrapped = ServerParallelism.afterEvent(sn, ind, inspace, event, jobClass, isSimulation, eventCache,
+                        ctx, noPromote);
+            }
+            if (wrapped != null) {
+                return wrapped;
+            }
+        }
         EventCacheKey key = new EventCacheKey(ind, inspace, event, jobClass, isSimulation, noPromote);
 
         if (eventCache.contains(key) && eventCache.isEnabled()) {
@@ -602,6 +622,20 @@ public class State implements Serializable {
                 Ret.EventResult pasResult = AfterEventStation.afterEventStationPas(sn, ind, ist, inspace, event, jobClass, R, Vp, isSimulation);
                 eventCache.put(key, pasResult);
                 return pasResult;
+            }
+            // Round robin with a finite quantum (Haverkort 1998, Sect. 6.4).
+            if (sn.sched.get(sn.stations.get(ist)) == SchedStrategy.RR) {
+                if (noPromote) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_RR"),
+                            "Immediate feedback is not supported at round-robin station " + sn.nodenames.get(ind) + ".");
+                }
+                int Vr = (int) Matrix.extractRows(sn.nvars, ind, ind + 1, null).elementSum();
+                Ret.EventResult rrResult = RoundRobin.afterEventStationRR(sn, ind, ist, inspace, event, jobClass,
+                        isSimulation, R, K, lldscaling, lldlimit, cdscaling, Vr);
+                if (!isSimulation) {
+                    eventCache.put(key, rrResult);
+                }
+                return rrResult;
             }
             // Heterogeneous server pools, as rewritten for the CTMC by Solver_ctmc_pools.
             if (AfterEventStationPool.isPooled(sn, ind)

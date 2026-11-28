@@ -34,7 +34,7 @@ from ...sn import (
     sn_region_members,
 )
 from .signal_util import signal_lossy_classes, busy_fraction
-from ....constants import ProcessType, GlobalConstants, VerboseLevel
+from ....constants import ProcessType, GlobalConstants, VerboseLevel, EventType
 from ...mc import ctmc_solve, ctmc_makeinfgen, ctmc_solve_reducible_blkdecomp
 from ...io import console as _console
 from ...mc.dtmc import dtmc_stochcomp
@@ -57,6 +57,40 @@ class SolverCTMCOptions:
     timeout: float = float('inf')  # Wall-clock budget (s) for state-space generation; inf = unbounded
     ctmc_max_states: int = 3_000_000  # Hard cap on enumerated global states
     memory_safety_fraction: float = 0.6  # Fraction of available memory the pre-gate may target
+    # Internal, not a user option: a dict that the LAL Network embedding passes
+    # to receive the per-event arcs of the sync builder (see _build_generator_sync).
+    collect: Optional[dict] = None
+
+
+class RegionArrival:
+    """An arrival record of an arc of the finite capacity region generator.
+
+    The region generator of ``_build_fcr_waitq_ssg`` settles each sync action
+    into one of several outcomes, and LAL labels each arc with the events that
+    actually happened on it: the action's passive arrival is ``admitted`` into
+    the region, or the job is ``parked`` in the region's waiting queue (WAITQ)
+    or destroyed (DROP) and arrives nowhere; and a transition that frees
+    capacity ``released`` the head-of-line jobs it let in, each an arrival at
+    its destination. A BMAP batch arc uses the same records: a batch member
+    that its destination refuses is ``parked`` (lost, arriving nowhere). The
+    attributes mirror a sync record's passive part
+    (``node``, ``job_class``, ``event``), so the embedding reads it the same way.
+    """
+    __slots__ = ('node', 'job_class', 'event', 'prob', 'parked', 'released')
+
+    def __init__(self, node, job_class, parked=False, released=False, prob=None):
+        from ....constants import EventType
+        self.node = int(node)
+        self.job_class = int(job_class)
+        self.event = EventType.ARV
+        self.prob = prob
+        self.parked = bool(parked)
+        self.released = bool(released)
+
+
+class CollectedForLAL(Exception):
+    """Raised by solver_ctmc_basic once it has filled ``options.collect`` with
+    ``stop=True``: the LAL embedding needs the generator's arcs, not a solution."""
 
 
 @dataclass
@@ -162,11 +196,15 @@ def _refresh_phase_fields(sn, immediate_as_rate=False):
             is_marked_ir = (getattr(sn, 'markidx', None) is not None
                             and ist < sn.markidx.shape[0]
                             and sn.markidx[ist, r] > 0)
+            # a BMAP cell [D0, D1, D_1..D_B] keeps its batch blocks at 2..B+1
+            # the same way, for _batch_arrival_arcs to read
+            is_batch_ir = (getattr(sn, 'procid', None) is not None
+                           and np.asarray(sn.procid, dtype=object)[ist, r] == ProcessType.BMAP)
 
             if sn.proc is not None and ist < len(sn.proc) and r < len(sn.proc[ist]):
                 proc_ir = sn.proc[ist][r]
                 if proc_ir is not None:
-                    if is_marked_ir and isinstance(proc_ir, (list, tuple)) and len(proc_ir) >= 2:
+                    if (is_marked_ir or is_batch_ir) and isinstance(proc_ir, (list, tuple)) and len(proc_ir) >= 2:
                         # Marked (M3A) class: the cell keeps per-mark matrices at
                         # 2..K+1, so read D0/D1 positionally and leave it alone.
                         D0 = np.atleast_2d(np.array(proc_ir[0], dtype=float))
@@ -185,7 +223,7 @@ def _refresh_phase_fields(sn, immediate_as_rate=False):
                             n_phases = 1
 
             # converted (D0,D1) stored back into sn.proc for afterEvent handlers, except marked classes (M3A cell keeps per-mark matrices at 2..K+1).
-            if D0 is not None and not is_marked_ir:
+            if D0 is not None and not is_marked_ir and not is_batch_ir:
                 proc_ir = sn.proc[ist][r] if (ist < len(sn.proc) and r < len(sn.proc[ist])) else None
                 if isinstance(proc_ir, dict):
                     sn.proc[ist][r] = [D0, D1]
@@ -407,9 +445,18 @@ def _build_generator_sync(
     state_space: np.ndarray,
     state_space_hashed: np.ndarray,
     options: SolverCTMCOptions,
+    collect: Optional[dict] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, List]:
     """
     Build the infinitesimal generator matrix using sync-action-based architecture.
+
+    ``collect``, when a dict, is filled with the per-event arcs AFTER the
+    vanishing-row purge, for the LAL embedding of a Network
+    (line_solver/lal/embed.py), which must reproduce this generator exactly:
+    ``events`` is a list of ``(csr, active_events, passive_events, immediate)``
+    where the event lists hold the ``SyncEvent``/``ModeEvent`` records (an fjsync
+    firing carries its dict entry instead), and ``vanishing`` holds the rows
+    solver_ctmc_basic eliminates by stochastic complementation. Nothing else changes when it is None.
 
     This uses the afterEvent dispatch mechanism (matching MATLAB/JAR). Each sync
     action pairs an active event (DEP/PHASE/READ) with a passive event
@@ -433,7 +480,8 @@ def _build_generator_sync(
     from ...state.after_event import (after_event, after_event_hashed,
                                       after_event_hashed_from_space, build_space_hash,
                                       immfeed_self_loop)
-    from ...state.ctmc_ssg import _is_bas_station
+    from ...state.ctmc_ssg import (_is_bas_station, bas_block_arc, bas_marker_codes,
+                                   bas_dep_variants)
     from ....lang.sync import refresh_sync
     from ...mc import ctmc_makeinfgen
     from ....constants import EventType
@@ -500,6 +548,11 @@ def _build_generator_sync(
             _ae_hashed_cache[key] = res
         return res
 
+    # BMAP Source classes emit a batch of jobs per epoch, routed independently,
+    # which one (active, passive) pair cannot express: their departure actions
+    # are left out of the per-action loop and expanded by _batch_arrival_arcs.
+    bmap_groups = _bmap_source_groups(sn, sync, nnodes)
+
     for a in range(A):
         act = sync[a]
         node_a = act.active.node
@@ -511,6 +564,8 @@ def _build_generator_sync(
         event_p = act.passive.event
 
         if not sn.isstateful[node_a]:
+            continue
+        if event_a == EventType.DEP and (int(node_a), int(class_a)) in bmap_groups:
             continue
         isf_a = int(sn.nodeToStateful[node_a])
 
@@ -527,6 +582,9 @@ def _build_generator_sync(
         # just left free. CTMC reaches the state machine only through
         # after_event_hashed, so the flag has to be carried in here explicitly.
         immfeed_a = immfeed_self_loop(sn, event_a, node_a, node_p, class_p)
+        bas_a = (event_a == EventType.DEP and bool(sn.isstation[node_a])
+                 and _is_bas_station(sn, int(sn.nodeToStation[node_a])))
+        bas_codes_a = bas_marker_codes(sn, int(node_a)) if bas_a else []
 
         for s in range(n_states):
             state = state_space_hashed[s].copy().astype(int)
@@ -551,6 +609,24 @@ def _build_generator_sync(
                 new_state_a = np.zeros(rawspace_a.shape[0], dtype=int)
                 if rawspace_a.size == 0:
                     continue
+            elif bas_a and not is_local:
+                # True BAS (BUG-110): the trailing block counts the held jobs per target
+                # (class, destination station, arriving class), so whether this DEP is a
+                # held job's transfer or a completion still in service depends on the
+                # action's passive side; each yields its own variant of the active
+                # outcome. A held row fires as the same row with its block cleared.
+                rawspace_a = None
+                _fired = []
+
+                def _fire(_r):
+                    _o = _cached_after_event_hashed(node_a, _r, event_a, class_a)
+                    _fired.append(_o)
+                    return _o[0], _o[1]
+                variants, _ = bas_dep_variants(sn, node_a, bas_codes_a, isf_a, state_a,
+                                               hash_maps, class_a, node_p, class_p, _fire)
+                if not variants:
+                    continue
+                _, _, outprob_a, start_a, preempt_a = _fired[0]
             else:
                 rawspace_a = None
                 new_state_a, rate_a, outprob_a, start_a, preempt_a = _cached_after_event_hashed(
@@ -559,11 +635,16 @@ def _build_generator_sync(
                 if np.all(new_state_a < 0):
                     continue
 
+            if not (bas_a and not is_local):
+                variants = [(new_state_a, rate_a, False)]
             if gd_factor is not None and sn.isstation[node_a] and event_a in (EventType.DEP, EventType.PHASE):
-                # PHASE is scaled too, or phase-type service would advance unscaled
-                rate_a = rate_a * gd_factor[s, int(sn.nodeToStation[node_a]), class_a]
+                # PHASE is scaled too, or phase-type service would advance unscaled;
+                # a BAS transfer is immediate and is not
+                _g = gd_factor[s, int(sn.nodeToStation[node_a]), class_a]
+                variants = [(v[0], v[1] if v[2] else v[1] * _g, v[2]) for v in variants]
 
-            for ia in range(len(new_state_a)):
+            for new_state_a, rate_a, bas_transfer in variants:
+              for ia in range(len(new_state_a)):
                 if new_state_a[ia] < 0 or rate_a[ia] == 0:
                     continue
 
@@ -626,6 +707,8 @@ def _build_generator_sync(
                         else:
                             prob_sync = float(act.passive.prob) if act.passive.prob is not None else 1.0
 
+                        if bas_transfer:
+                            prob_sync = 1.0  # route already drawn when the job blocked
                         prob_sync *= outprob_p[ip] if ip < len(outprob_p) else 1.0
 
                         # Build new global state
@@ -646,27 +729,46 @@ def _build_generator_sync(
                             _add_aux_filt(DfiltStart, DfiltPreempt, sn, int(node_p), s, ns,
                                           w_aux, start_p, preempt_p, ip)
 
-                    # true-BAS become-blocked arc: hold completed job (marker 0->1) at mu; in basBlockQ only, not Dfilt; see _kb/06-solver-catalog.md True BAS blocking.
-                    if (event_a == EventType.DEP
-                            and _is_bas_station(sn, int(sn.nodeToStation[node_a]))
+                    # true-BAS become-blocked arc: hold the completed job, one more held
+                    # job for target (class, destination, arriving class), at the rate of
+                    # this completion times the probability of routing to THIS target; in
+                    # basBlockQ only, not Dfilt. See _kb/06-solver-catalog.md True BAS blocking.
+                    blk = None
+                    if (bas_a and not bas_transfer
                             and all(new_state_p[ip2] < 0 for ip2 in range(len(new_state_p)))):
-                        curVec = sn.space[isf_a][state[isf_a]]
-                        if curVec[-1] == 0:
-                            blockedVec = curVec.copy()
-                            blockedVec[-1] = 1
-                            matches = np.where((sn.space[isf_a] == blockedVec).all(axis=1))[0]
-                            if len(matches) > 0:
-                                nsb_state = state.copy()
-                                nsb_state[isf_a] = matches[0]
-                                nsb = global_hash.get(tuple(nsb_state), -1)
-                                if nsb >= 0:
-                                    basBlockQ.add(s, nsb, rate_a[ia])
+                        blk = bas_block_arc(sn, node_a, bas_codes_a, sn.space[isf_a][state[isf_a]],
+                                            class_a, node_p, class_p)
+                    if blk is not None:
+                        blockedVec = blk[1].astype(int)
+                        nsb_row = hash_maps.get(isf_a, {}).get(tuple(blockedVec), -1)
+                        if nsb_row >= 0:
+                            if callable(act.passive.prob):
+                                sb = [sn.space[i][state[i]:state[i] + 1] if i in sn.space else np.array([[]])
+                                      for i in range(nstateful)]
+                                sa = list(sb)
+                                sa[isf_a] = sn.space[isf_a][new_state_a[ia]:new_state_a[ia] + 1]
+                                pblk = act.passive.prob(sb, sa)
+                                pblk = float(np.ravel(pblk)[0]) if isinstance(pblk, np.ndarray) else float(pblk)
+                            else:
+                                pblk = float(act.passive.prob) if act.passive.prob is not None else 1.0
+                            nsb_state = state.copy()
+                            nsb_state[isf_a] = nsb_row
+                            nsb = global_hash.get(tuple(nsb_state), -1)
+                            if nsb >= 0 and pblk > 0:
+                                basBlockQ.add(s, nsb, rate_a[ia] * pblk)
+
+    # BMAP batch emissions: one arc per (state, batch, entry phase, allocation
+    # outcome), kept per outcome so the rates count jobs, not epochs.
+    batch_groups = _batch_arrival_arcs(sn, sync, bmap_groups, state_space_hashed, global_hash,
+                                       _cached_after_event_hashed, DfiltStart, DfiltPreempt, gd_factor)
 
     # Dfilt summed into Q; DEP/ARV accounting deferred until after the vanishing-row purge below.
     for a in range(A):
         Q.extend(Dfilt[a])
         if immAction[a]:
             Qimm.extend(Dfilt[a])
+    for _bg in batch_groups:
+        Q.extend(_bg['arcs'])
     # Fold in true-BAS become-blocked transitions (not counted as departures).
     Q.extend(basBlockQ)
 
@@ -677,6 +779,7 @@ def _build_generator_sync(
         sn.gsync = _refresh_gsync(sn)
     G = len(sn.gsync) if sn.gsync is not None else 0
     DfiltGsyncComp = [_Arcs(n_states) for _ in range(G)]
+    DfiltGsync = [_Arcs(n_states) for _ in range(G)] if collect is not None else None
     immGsync = [False] * G
 
     for g in range(G):
@@ -743,6 +846,8 @@ def _build_generator_sync(
                     continue
 
                 Q.add(s, ns, eff)
+                if DfiltGsync is not None:
+                    DfiltGsync[g].add(s, ns, eff)
                 if immGsync[g]:
                     Qimm.add(s, ns, eff)
                 if bool(result.is_completion[io]):
@@ -797,9 +902,12 @@ def _build_generator_sync(
     DfiltPreempt = [[m.tocsr() for m in row] for row in DfiltPreempt]
     DfiltGsyncComp = [d.tocsr() for d in DfiltGsyncComp]
     Dfilt_fjsync = [d.tocsr() for d in Dfilt_fjsync]
+    for _bg in batch_groups:
+        _bg['arcs'] = _bg['arcs'].tocsr()
 
     # vanishing-row purge; see _kb/06-solver-catalog.md Vanishing states: the row purge before stochastic complementation.
     _, imm_rows = _find_immediate_states_sync(sn, state_space_hashed)
+    _purged = np.zeros(0, dtype=int)
     if imm_rows:
         _immidx = np.asarray(imm_rows, dtype=int)
         # a vanishing state with empty Qimm row means predicate and provenance tagging drifted apart; left unpurged (gap reported), not made absorbing.
@@ -812,6 +920,7 @@ def _build_generator_sync(
                 "the vanishing predicate and the immediate-arc tagging disagree, "
                 "so those rows keep their timed arcs." % _gap.size)
             _immidx = np.setdiff1d(_immidx, _gap)
+        _purged = _immidx
         # Row selection as a diagonal product: writing whole rows into a CSR
         # matrix rebuilds its index arrays once per row.
         _purge = np.zeros(n_states)
@@ -825,6 +934,40 @@ def _build_generator_sync(
         for g in range(G):
             if not immGsync[g]:
                 DfiltGsyncComp[g] = (_kept @ DfiltGsyncComp[g]).tocsr()
+        for _bg in batch_groups:
+            _bg['arcs'] = (_kept @ _bg['arcs']).tocsr()
+
+    if collect is not None:
+        _keep = np.ones(n_states)
+        _keep[_purged] = 0.0
+        _keepd = diags(_keep)
+        events = []
+        for a in range(A):
+            if not sn.isstateful[sync[a].active.node]:
+                continue
+            passive = [] if sync[a].passive.node >= nnodes else [sync[a].passive]
+            events.append((Dfilt[a], [sync[a].active], passive, bool(immAction[a])))
+        # true-BAS become-blocked arcs carry no event of their own
+        events.append(((_keepd @ basBlockQ.tocsr()).tocsr(), [], [], False))
+        for g in range(G):
+            glevent = sn.gsync[g]
+            if not glevent.active:
+                continue
+            mat = DfiltGsync[g].tocsr()
+            if not immGsync[g]:
+                mat = (_keepd @ mat).tocsr()
+            events.append((mat, list(glevent.active), list(glevent.passive), bool(immGsync[g])))
+        for k in range(FJ):
+            events.append((Dfilt_fjsync[k], [fjsync[k]], [], True))
+        # A batch arc departs b jobs and lands each accepted one where it was
+        # routed, so it repeats the DEP once per job and carries one passive
+        # record per job (a lost job's record parked: it arrived nowhere).
+        for _bg in batch_groups:
+            events.append((_bg['arcs'], [_bg['active']] * _bg['b'], list(_bg['passives']), False))
+        collect['events'] = events
+        # complemented set, as solver_ctmc_basic recomputes it (gap rows included)
+        collect['vanishing'] = np.asarray(imm_rows if imm_rows else [], dtype=int)
+        collect['sync'] = sync
 
     # Deferred DEP/ARV accounting, computed from the purged filters.
     for a in range(A):
@@ -843,6 +986,14 @@ def _build_generator_sync(
             depRates[:, isf_a, act.active.job_class] += row_sums
         if not is_local and act.passive.event == EventType.ARV and isf_p >= 0:
             arvRates[:, isf_p, act.passive.job_class] += row_sums
+
+    # Batch arcs count every job: b departures at the Source and one arrival per
+    # accepted job at its destination.
+    for _bg in batch_groups:
+        row_sums = np.asarray(_bg['arcs'].sum(axis=1)).ravel()
+        depRates[:, _bg['isf_src'], _bg['class_src']] += _bg['b'] * row_sums
+        for (isf_p, class_p), cnt in _bg['accepted'].items():
+            arvRates[:, isf_p, class_p] += cnt * row_sums
 
     for g in range(G):
         glevent = sn.gsync[g]
@@ -870,6 +1021,153 @@ def _build_generator_sync(
     # DfiltGsyncComp lets the rate complement recover firings that occur only in vanishing markings.
     return (Q, arvRates, depRates, Dfilt, Dfilt_fjsync, sync, DfiltGsyncComp,
             DfiltStart, DfiltPreempt)
+
+
+def _bmap_source_groups(sn, sync, nnodes):
+    """``{(source node, class): [action, ...]}`` of the BMAP Source classes.
+
+    Each listed action pairs the class's Source departure with one routing
+    destination. State-dependent routing out of such a Source is refused: its
+    weights are drawn per departure from the pre-event state, which a batch of
+    several jobs leaving at once does not define.
+    """
+    from ...state.batch_source import is_bmap_source_class
+    groups = {}
+    for a, act in enumerate(sync):
+        node_a = int(act.active.node)
+        if act.active.event != EventType.DEP or not sn.isstation[node_a]:
+            continue
+        r = int(act.active.job_class)
+        if not is_bmap_source_class(sn, int(sn.nodeToStation[node_a]), r):
+            continue
+        if int(act.passive.node) >= nnodes:
+            continue
+        if callable(act.passive.prob):
+            raise LineUnsupportedError(
+                f'SolverCTMC cannot route the BMAP arrivals of class {sn.classnames[r]} by a '
+                f'state-dependent rule at {sn.nodenames[node_a]}: a batch leaves at once, so a '
+                'per-departure rule does not define where its jobs go. Use PROB or RAND routing.',
+                error_id='LINE:unsupported:Routing')
+        groups.setdefault((node_a, r), []).append(a)
+    return groups
+
+
+def _batch_arrival_arcs(sn, sync, bmap_groups, state_space_hashed, global_hash, after_hashed,
+                        start_filt, preempt_filt, gd_factor=None):
+    """Arcs of the BMAP Source emissions, grouped by outcome.
+
+    From each state, a BMAP emission of ``b`` jobs at rate ``D_b[k, j]`` is
+    split over the allocations of its jobs to the Source's routing
+    destinations (multinomial in the routing probabilities, each job routed
+    independently). The arrivals are applied one after another; a job the
+    destination refuses is lost, while the emission and its phase move still
+    happen, as for a single arrival lost at a full station.
+
+    Returns a list of groups, one per (Source class, batch size, accepted and
+    lost counts per destination), each a dict with the ``arcs`` (an _Arcs over
+    states), the Source ``active`` record, its stateful index ``isf_src`` and
+    class ``class_src``, ``b``, the ``accepted`` arrivals per (stateful
+    destination, class) and the per-job passive records for the LAL collect.
+    """
+    from ...state.batch_source import source_batch_departures, multinomial_allocations
+    n_states = state_space_hashed.shape[0]
+    groups = {}
+    for (node_src, r), acts in bmap_groups.items():
+        isf_src = int(sn.nodeToStateful[node_src])
+        probs = [float(sync[a].passive.prob) if sync[a].passive.prob is not None else 1.0 for a in acts]
+        dests = []
+        for a in acts:
+            node_p = int(sync[a].passive.node)
+            dests.append((node_p, int(sn.nodeToStateful[node_p]) if sn.isstateful[node_p] else -1,
+                          int(sync[a].passive.job_class)))
+        for s in range(n_states):
+            state = state_space_hashed[s].astype(int)
+            src_row = np.atleast_2d(sn.space[isf_src])[int(state[isf_src])]
+            # global dependence re-times a Source emission as it re-times the
+            # single-arrival Source departure in the per-action loop
+            gscale = 1.0 if gd_factor is None else float(gd_factor[s, int(sn.nodeToStation[node_src]), r])
+            for new_src, rate, b in source_batch_departures(sn, node_src, src_row, r):
+                rate = rate * gscale
+                src_idx = _space_row_index(sn, isf_src, new_src)
+                if src_idx < 0:
+                    continue
+                for counts, pmult in multinomial_allocations(b, probs):
+                    jobs = [i for i, c in enumerate(counts) for _ in range(c)]
+                    base = state.copy()
+                    base[isf_src] = src_idx
+                    for ns_state, w, outcome, tags in _apply_batch(sn, base, jobs, dests, after_hashed):
+                        ns = global_hash.get(tuple(int(x) for x in ns_state), -1)
+                        if ns < 0:
+                            continue
+                        eff = rate * pmult * w
+                        key = (node_src, r, b, outcome)
+                        g = groups.get(key)
+                        if g is None:
+                            g = _new_batch_group(sn, sync, acts, dests, node_src, isf_src, r, b, outcome,
+                                                 n_states)
+                            groups[key] = g
+                        g['arcs'].add(s, ns, eff)
+                        for (node_p, start_p, preempt_p, ip) in tags:
+                            _add_aux_filt(start_filt, preempt_filt, sn, node_p, s, ns, eff,
+                                          start_p, preempt_p, ip)
+    return list(groups.values())
+
+
+def _space_row_index(sn, isf, row):
+    """Index of ``row`` in the local space of stateful node ``isf`` (-1 if absent)."""
+    space = np.atleast_2d(sn.space[isf])
+    hits = np.flatnonzero(np.all(np.isclose(space, np.asarray(row, dtype=float)), axis=1))
+    return int(hits[0]) if hits.size else -1
+
+
+def _apply_batch(sn, state, jobs, dests, after_hashed):
+    """Land a batch's jobs one at a time; yield ``(state, prob, outcome, tags)``.
+
+    ``outcome`` is a tuple of (accepted, lost) per destination and ``tags``
+    the START/PREEMPT annotations of the accepted arrivals.
+    """
+    ndest = len(dests)
+
+    def rec(i, st, w, acc, lost, tags):
+        if i == len(jobs):
+            yield st, w, tuple(zip(acc, lost)), tags
+            return
+        d = jobs[i]
+        node_p, isf_p, class_p = dests[d]
+        out = None if isf_p < 0 else after_hashed(node_p, int(st[isf_p]), EventType.ARV, class_p)
+        nxt = [] if out is None else [(ip, int(h)) for ip, h in enumerate(np.ravel(out[0])) if h >= 0]
+        if not nxt:
+            lost2 = list(lost)
+            lost2[d] += 1
+            yield from rec(i + 1, st, w, acc, lost2, tags)
+            return
+        outprob = np.ravel(out[2]) if out[2] is not None else np.ones(len(np.ravel(out[0])))
+        for ip, h in nxt:
+            p = float(outprob[ip]) if ip < outprob.size else 1.0
+            if p <= 0:
+                continue
+            st2 = st.copy()
+            st2[isf_p] = h
+            acc2 = list(acc)
+            acc2[d] += 1
+            yield from rec(i + 1, st2, w * p, acc2, lost,
+                           tags + [(node_p, out[3], out[4], ip)])
+
+    yield from rec(0, state.copy(), 1.0, [0] * ndest, [0] * ndest, [])
+
+
+def _new_batch_group(sn, sync, acts, dests, node_src, isf_src, r, b, outcome, n_states):
+    accepted = {}
+    passives = []
+    for i, a in enumerate(acts):
+        n_acc, n_lost = outcome[i]
+        node_p, isf_p, class_p = dests[i]
+        if n_acc:
+            accepted[(isf_p, class_p)] = accepted.get((isf_p, class_p), 0) + n_acc
+        passives += [sync[a].passive] * n_acc
+        passives += [RegionArrival(node_p, class_p, parked=True, prob=sync[a].passive.prob)] * n_lost
+    return {'arcs': _Arcs(n_states), 'active': sync[acts[0]].active, 'isf_src': isf_src,
+            'class_src': r, 'b': b, 'accepted': accepted, 'passives': passives}
 
 
 def _add_aux_filt(start_filt, preempt_filt, sn, node, s, ns, w, start_tag, preempt_tag, row):
@@ -924,6 +1222,41 @@ def _is_immediate_passthrough_node(sn, ind):
     return False
 
 
+def _fork_may_wait(sn):
+    """True when a Fork's parents may wait for a tag (ModelAdapter.fjtag).
+
+    That is an open chain through a Fork, or a quorum join, whose stragglers
+    keep their tag after the parent has left; in both the tag pool is a
+    truncation, not the population.
+    """
+    njobs = np.asarray(sn.njobs, dtype=float).ravel()
+    for p in (sn.nodeparam.values() if isinstance(getattr(sn, 'nodeparam', None), dict) else []):
+        fj = p.get('fj') if isinstance(p, dict) else None
+        if fj is None:
+            continue
+        if 'classes' in fj and any(not np.isfinite(njobs[int(r)]) for r in fj['classes']):
+            return True
+        if fj.get('debtwidth'):
+            return True
+    return False
+
+
+def _fork_fires(sn, ind, hashed_row):
+    """True when some fork firing of Fork ``ind`` is enabled in this global state."""
+    from ...state.after_fj_event import after_fj_event
+    glspace = []
+    for isf in range(int(sn.nstateful)):
+        space_isf = np.atleast_2d(sn.space[isf])
+        glspace.append(space_isf[int(hashed_row[isf])])
+    for entry in (sn.fjsync or []):
+        if int(entry['fork']) != ind:
+            continue
+        out, _, _ = after_fj_event(sn, entry, glspace, False)
+        if len(out) > 0:
+            return True
+    return False
+
+
 def _find_immediate_states_sync(sn, state_space_hashed):
     """
     Find immediate states for stochastic complementation (sync-based path).
@@ -973,10 +1306,16 @@ def _find_immediate_states_sync(sn, state_space_hashed):
         if not imm_st:
             continue
 
+        # An OPEN chain's Fork may hold a parent while every tag is in use
+        # (ModelAdapter.fjtag): no firing is enabled, time passes, and the
+        # state is tangible. Only a state with an enabled firing is vanishing.
+        fj_check = _isFJ and nt_val == fork_val and _fork_may_wait(sn)
         # Find global states where this node's hash is in imm_st
         for s in range(n_states):
             h = int(state_space_hashed[s, isf])
             if h in imm_st:
+                if fj_check and not _fork_fires(sn, ind, state_space_hashed[s]):
+                    continue
                 imm_set.add(s)
 
     # a Join holding a complete sibling set fires immediately (vanishing); incomplete sets are genuine sync-delay states. Mirrors solver_ctmc.m:493-518.
@@ -1310,6 +1649,10 @@ def _compute_metrics_sync(sn, pi, arvRates, depRates, state_space_aggr,
 
                     if mean_s > 0:
                         UN[ist, k] = TN[ist, k] * mean_s / S_eff
+                        # a job holding n servers keeps n of them busy
+                        _par = (getattr(sn, '_parallel_info', None) or {}).get(ind)
+                        if _par is not None:
+                            UN[ist, k] *= float(_par['par'][k])
 
         # T*E[S]/c exact only for exp service under destructive signal; busy-server occupancy from states (lld/cd branch accumulates it; INF: queue length).
         if not _has_sd and sched != SchedStrategy.INF:
@@ -1370,49 +1713,43 @@ def _compute_metrics_sync(sn, pi, arvRates, depRates, state_space_aggr,
                 else:
                     UN[ist, k] = 0.0
 
-    # BUG-82 BAS dest-convention QLen attribution (reporting only); see _kb/06-solver-catalog.md True BAS blocking, _kb/04-networkstruct.md isbasblocking.
+    # BUG-82 BAS dest-convention QLen attribution (reporting only): a held job is
+    # reported at the station it waits for, in the class it enters as. The trailing
+    # block counts held jobs per target code (BUG-110), so the mean count of each
+    # target moves from (ist, r) to (jst, s). See _kb/06-solver-catalog.md True BAS
+    # blocking, _kb/04-networkstruct.md isbasblocking.
     isb = getattr(sn, 'isbasblocking', None)
-    if (isb is not None and np.asarray(isb).size > 0
-            and getattr(sn, 'connmatrix', None) is not None
-            and sn.space is not None):
+    if isb is not None and np.asarray(isb).size > 0 and sn.space is not None:
+        from ...state.ctmc_ssg import bas_marker_codes as _bmc, bas_decode as _bdec, \
+            bas_ncols as _bnc
         isb = np.asarray(isb).flatten()
         for ist in range(M):
             ind = int(sn.stationToNode[ist])
             if ind >= len(isb) or int(isb[ind]) != 1:
-                continue  # no blocked marker at this station
-            # destinations: stations j with connmatrix(ind, j) == 1
-            dests = [j for j in range(sn.nnodes)
-                     if sn.connmatrix[ind, j] == 1 and int(sn.isstation[j]) == 1]
-            if len(dests) != 1:
-                continue  # ambiguous destination: leave the job where it sits
-            jst = int(sn.nodeToStation[dests[0]])
-            if jst < 0:
+                continue  # no held-job block at this station
+            codes = _bmc(sn, ind)
+            if not codes:
                 continue
             isf = int(sn.stationToStateful[ist])
             if isf not in sn.space or sn.space[isf] is None:
                 continue
             space_isf = np.atleast_2d(sn.space[isf])
-            if space_isf.shape[1] == 0:
+            nc = _bnc(codes)
+            if space_isf.shape[1] < nc:
                 continue
-            # marker is the trailing column of the station's local state block
-            blocked = np.zeros(n_states, dtype=bool)
-            for s_idx in range(n_states):
-                row = int(state_space_hashed[s_idx, isf])
-                if 0 <= row < space_isf.shape[0]:
-                    blocked[s_idx] = space_isf[row, -1] == 1
-            if not np.any(blocked):
-                continue
-            for k in range(K):
-                col = ist * K + k
-                if col >= state_space_aggr.shape[1]:
-                    continue
-                # a blocked state holds exactly ONE completed job, so cap the
-                # per-state count at 1: only the held job moves, not the queue.
-                counts = np.minimum(state_space_aggr[blocked, col], 1.0)
-                shift = float(np.dot(pi[blocked], counts))
+            rows = state_space_hashed[:, isf].astype(int)
+            ok = (rows >= 0) & (rows < space_isf.shape[0])
+            for kk, code in enumerate(codes):
+                r, jst, s2 = _bdec(sn, code)
+                col = space_isf.shape[1] - nc + kk
+                held = np.zeros(n_states)
+                held[ok] = space_isf[rows[ok], col]
+                shift = float(np.dot(pi, held))
                 if shift > 0:
-                    QN[ist, k] -= shift
-                    QN[jst, k] += shift
+                    QN[ist, r] -= shift
+                    QN[jst, s2] += shift
+                    if int(sn.sched[ist]) == int(SchedStrategy.INF):
+                        UN[ist, r] -= shift  # a delay's Util is its QLen; a held job does no work
 
     # Synchronous calls (REPLY signals): a caller that is blocked awaiting a
     # reply still HOLDS its server and, by the LDES/LQN convention, still owns
@@ -1434,13 +1771,16 @@ def _compute_metrics_sync(sn, pi, arvRates, depRates, state_space_aggr,
             space_isf = np.atleast_2d(sn.space[isf])
             rows = state_space_hashed[:, isf].astype(int)
             S_ist = float(sn.nservers[ist])
+            # under server parallelism a pending call holds the n_r servers its
+            # job seized (state/server_parallelism.py), not one
+            _par = (getattr(sn, '_parallel_info', None) or {}).get(ind)
             pos = 0
             for r in rinfo.classes:
                 col = space_isf.shape[1] - rinfo.width + pos
                 pos += 1
                 bmean = float(np.dot(pi, space_isf[rows, col]))
                 QN[ist, r] += bmean
-                UN[ist, r] += bmean / S_ist
+                UN[ist, r] += bmean * (float(_par['par'][r]) if _par is not None else 1.0) / S_ist
                 QNblocked[ist, r] = bmean
 
     # Response time via Little's law
@@ -1733,7 +2073,8 @@ def _warn_if_stationary_not_unique(Q, reach):
         'admits no overtaking freezes the relative service order at time zero, so '
         'declaring the classes in a different order gives a different, equally valid '
         'answer. Product-form results (MVA, NC) normalize over the whole space instead '
-        'and will not agree.', stranded, n)
+        'and will not agree; when the routing alone splits a chain into closed sets '
+        'they refuse the model (sn_reducible_chain_refusal).', stranded, n)
 
 
 def _count_bscc(arcs, scc_labels, nscc):
@@ -1778,6 +2119,45 @@ def _warn_if_unseeded_mixture(nbscc):
         'on a reducible chain the stationary distribution is determined only by the '
         'initial state. Call setState on the stations (or setInitialState) so the '
         'class the model actually starts in is the one solved.', nbscc)
+
+
+def _spn_breaks_conservation(sn):
+    """True when a closed Petri net has a mode that changes a chain's token count.
+
+    The population lattice (ctmc_ssg) holds only the states whose closed chains
+    sum to their populations. A Transition mode whose firing emits a different
+    number of tokens of a chain than it consumes (a fork transition, 1 in and 2
+    out) leaves that set at its first firing: on the fork-join net of
+    test_solver_ba_spnlp every successor of the initial marking fell outside it,
+    the initial state was absorbing and every throughput came out 0. Such a net
+    needs the reachability generator, exactly as fork-join does. The check is
+    restricted to models with closed classes only, since the reachability
+    generator has no cutoff for an open class. Mirrors MATLAB
+    ctmc_spn_breaks_conservation.
+    """
+    from ....constants import NodeType
+    njobs = np.asarray(sn.njobs, dtype=float).ravel()
+    if njobs.size == 0 or not np.all(np.isfinite(njobs)):
+        return False
+    chains = np.atleast_2d(np.asarray(sn.chains, dtype=float))
+    trans_val = int(NodeType.TRANSITION.value) if hasattr(NodeType.TRANSITION, 'value') \
+        else int(NodeType.TRANSITION)
+    for ind in range(int(sn.nnodes)):
+        nt = sn.nodetype[ind]
+        nt = int(nt.value) if hasattr(nt, 'value') else int(nt)
+        if nt != trans_val:
+            continue
+        p = sn.nodeparam[ind]
+        enabling = getattr(p, 'enabling', None) if not isinstance(p, dict) else p.get('enabling')
+        firing = getattr(p, 'firing', None) if not isinstance(p, dict) else p.get('firing')
+        if enabling is None or firing is None:
+            continue
+        for m in range(min(len(enabling), len(firing))):
+            d = (np.asarray(firing[m], dtype=float).sum(axis=0)
+                 - np.asarray(enabling[m], dtype=float).sum(axis=0)).ravel()
+            if np.any(np.abs(chains[:, :d.size] @ d) > 0):
+                return True
+    return False
 
 
 def _seed_nonstation_states(sn):
@@ -1838,19 +2218,39 @@ def _initial_state_index(sn, state_space_hashed):
             return None
         ns = np.atleast_2d(np.asarray(node_space, dtype=float))
         target = np.atleast_1d(np.asarray(node_state, dtype=float)).ravel()
+        # A round-robin node's declared row omits its trailing routing pointer
+        # (RROBIN/WRROBIN at a station). Seed it as the WAITQ builder and the
+        # SSA engine do: left-pad the declared part to the server width and
+        # append the first local-variable row. This is tried FIRST: padding the
+        # whole row on the left puts the declared tail where the pointer lives
+        # and can match an unrelated local state (a Delay holding 2 jobs, row
+        # [2], read as [0 jobs, pointer 2]).
+        idx = -1
+        if ns.shape[1] > target.shape[0]:
+            from ...state.ctmc_ssg import _space_local_vars
+            lv = _space_local_vars(sn, int(sn.statefulToNode[isf]), first_only=True)
+            if lv is not None and np.atleast_2d(lv).size > 0:
+                lv0 = np.atleast_2d(lv)[0].astype(float)
+                wsrv = ns.shape[1] - lv0.size
+                if 0 <= target.shape[0] <= wsrv:
+                    seeded = np.concatenate([np.zeros(wsrv - target.shape[0]), target, lv0])
+                    for r in range(ns.shape[0]):
+                        if np.allclose(ns[r], seeded):
+                            idx = r
+                            break
         # The per-station initial row carries only as many buffer slots as the
         # initial population needs, while the enumerated local space is sized
         # for the full capacity. Left-pad to the space width (empty buffer slots
         # pad the left, so the server-phase and local-variable tail stays
         # aligned); without this the lookup fails and any pruning keyed on the
         # initial state is silently skipped.
-        if ns.shape[1] > target.shape[0]:
-            target = np.concatenate([np.zeros(ns.shape[1] - target.shape[0]), target])
-        idx = -1
-        for r in range(ns.shape[0]):
-            if ns.shape[1] == target.shape[0] and np.allclose(ns[r], target):
-                idx = r
-                break
+        if idx < 0:
+            if ns.shape[1] > target.shape[0]:
+                target = np.concatenate([np.zeros(ns.shape[1] - target.shape[0]), target])
+            for r in range(ns.shape[0]):
+                if ns.shape[1] == target.shape[0] and np.allclose(ns[r], target):
+                    idx = r
+                    break
         if idx < 0:
             return None
         init_hashed[isf] = idx
@@ -1890,6 +2290,7 @@ def _build_fcr_waitq_ssg(sn, options):
     from ....lang.sync import refresh_sync
     from ....constants import EventType, NodeType
     from ....lang.base import DropStrategy as BaseDropStrategy
+    from ...state.ctmc_ssg import bas_marker_codes, bas_dep_variants, bas_block_arc
 
     nstateful = int(sn.nstateful)
     K = int(sn.nclasses)
@@ -2052,15 +2453,22 @@ def _build_fcr_waitq_ssg(sn, options):
     keymap = {tuple(row0): 0}
     SSH = [row0.copy()]
     frontier = [0]
-    trips = []  # (a, src, dst, w)
+    trips = []  # (a, src, dst, w, tag)
 
-    def emit(a, src, newh, newbufs, w, pend=None):
-        """Release cascade + optional pending gated re-entry, then register."""
+    def emit(a, src, newh, newbufs, w, pend=None, admitted=True):
+        """Release cascade + optional pending gated re-entry, then register.
+
+        ``admitted`` says whether the action's passive arrival entered its
+        node (False when the region parked or dropped the job). Each settled
+        arc is tagged ``(admitted, releases)``, where ``releases`` lists the
+        (destination, class) of every head-of-line job the cascade let in, so
+        the LAL collect can label the arc with the events that happened on it.
+        """
         if w <= 0:
             return
-        work = [(newh.copy(), [list(b) for b in newbufs], 1.0, pend)]
+        work = [(newh.copy(), [list(b) for b in newbufs], 1.0, pend, admitted, ())]
         while work:
-            hh, bb, pw, pd = work.pop(0)
+            hh, bb, pw, pd, adm, rel = work.pop(0)
             progressed = False
             for f in range(F):
                 if not bb[f]:
@@ -2086,7 +2494,8 @@ def _build_fcr_waitq_ssg(sn, options):
                     hh2[isf_d] = int(hd[idd])
                     bb2 = [list(b) for b in bb]
                     bb2[f].pop(0)
-                    work.append((hh2, bb2, pw * (opd[idd] if idd < opd.size else 1.0), pd))
+                    work.append((hh2, bb2, pw * (opd[idd] if idd < opd.size else 1.0), pd, adm,
+                                 rel + ((dest, r),)))
                 progressed = True
                 break
             if progressed:
@@ -2110,7 +2519,8 @@ def _build_fcr_waitq_ssg(sn, options):
                                 continue
                             hh2 = hh.copy()
                             hh2[isf_d] = int(hd[idd])
-                            work.append((hh2, [list(b) for b in bb], pw * (opd[idd] if idd < opd.size else 1.0), None))
+                            work.append((hh2, [list(b) for b in bb], pw * (opd[idd] if idd < opd.size else 1.0), None,
+                                         True, rel))
                             admitted = True
                 if not admitted:
                     if pd_waitq:
@@ -2118,10 +2528,10 @@ def _build_fcr_waitq_ssg(sn, options):
                             continue  # a full class-cls FIFO truncates the arc, as at the blocked-arrival boundary
                         bb2 = [list(b) for b in bb]
                         bb2[f].append(dest * K + cls)
-                        work.append((hh.copy(), bb2, pw, None))
+                        work.append((hh.copy(), bb2, pw, None, False, rel))
                     else:
                         # DROP: the switching job is destroyed
-                        work.append((hh.copy(), [list(b) for b in bb], pw, None))
+                        work.append((hh.copy(), [list(b) for b in bb], pw, None, False, rel))
                 continue
             # settled: register augmented state and transition
             rr_ = -np.ones(width, dtype=int)
@@ -2137,7 +2547,7 @@ def _build_fcr_waitq_ssg(sn, options):
                 keymap[kk] = dst
                 SSH.append(rr_.copy())
                 frontier.append(dst)
-            trips.append((a, src, dst, w * pw))
+            trips.append((a, src, dst, w * pw, (adm, rel)))
 
     if any(violates(f, region_aggr(h0, f)) for f in range(F)):
         raise LineInputError('The initial state violates the finite capacity region constraints.', error_id='LINE:input:Model')
@@ -2183,6 +2593,32 @@ def _build_fcr_waitq_ssg(sn, options):
                 # placeholder hashes: the passive half writes the same slot and wins
                 new_state_a = np.zeros(rawspace_a.shape[0], dtype=int)
                 rate_a = np.asarray(rate_a, dtype=float).ravel()
+            node_p = int(act.passive.node)
+            is_local = node_p >= nnodes
+            # True BAS (BUG-110), as in _build_generator_sync: one flat list of the
+            # held-job transfer and the in-service completion outcomes, flagged.
+            bas_xfer = None
+            bas_codes_a = []
+            bas_a = (not immfeed_a and not is_local and event_a == EventType.DEP
+                     and isb_nodes is not None and node_a < isb_nodes.size
+                     and int(isb_nodes[node_a]) == 1)
+            if immfeed_a:
+                pass
+            elif bas_a:
+                rawspace_a = None
+                bas_codes_a = bas_marker_codes(sn, node_a)
+
+                def _fire(_r):
+                    _o = after_event_hashed(sn, node_a, _r, event_a, class_a, hash_maps)
+                    return _o[0], _o[1]
+                _vars, _ = bas_dep_variants(sn, node_a, bas_codes_a, isf_a, int(h[isf_a]),
+                                            hash_maps, class_a, node_p,
+                                            int(act.passive.job_class), _fire)
+                if not _vars:
+                    continue
+                new_state_a = np.concatenate([v[0] for v in _vars])
+                rate_a = np.concatenate([v[1] for v in _vars])
+                bas_xfer = np.concatenate([np.full(v[0].size, v[2]) for v in _vars])
             else:
                 rawspace_a = None
                 new_state_a, rate_a, _, _, _ = after_event_hashed(sn, node_a, int(h[isf_a]), event_a, class_a, hash_maps)
@@ -2190,8 +2626,6 @@ def _build_fcr_waitq_ssg(sn, options):
                     continue
                 new_state_a = np.asarray(new_state_a).ravel()
                 rate_a = np.asarray(rate_a, dtype=float).ravel()
-            node_p = int(act.passive.node)
-            is_local = node_p >= nnodes
             for ia in range(new_state_a.size):
                 if new_state_a[ia] < 0 or not np.isfinite(rate_a[ia]) or rate_a[ia] <= 0:
                     continue
@@ -2242,13 +2676,16 @@ def _build_fcr_waitq_ssg(sn, options):
                     prob_p = float(prob_p)
                 else:
                     prob_p = float(act.passive.prob) if act.passive.prob is not None else 1.0
+                transfer_ia = bas_xfer is not None and bool(bas_xfer[ia])
+                if transfer_ia:
+                    prob_p = 1.0  # the route was drawn when the job blocked
                 if prob_p <= 0:
                     continue  # this destination is not the one routed to from this state
                 if droppedf >= 0:
                     # DROP rule (JMT): only the active part applies, job vanishes
                     newh = h.copy()
                     newh[isf_a] = int(new_state_a[ia])
-                    emit(a, s, newh, bufs, float(rate_a[ia]) * prob_p)
+                    emit(a, s, newh, bufs, float(rate_a[ia]) * prob_p, admitted=False)
                     continue
                 if switchf >= 0:
                     newh = h.copy()
@@ -2263,7 +2700,7 @@ def _build_fcr_waitq_ssg(sn, options):
                     newh[isf_a] = int(new_state_a[ia])
                     newbufs = [list(b) for b in bufs]
                     newbufs[blockedf].append(node_p * K + class_p)
-                    emit(a, s, newh, newbufs, float(rate_a[ia]) * prob_p)
+                    emit(a, s, newh, newbufs, float(rate_a[ia]) * prob_p, admitted=False)
                     continue
                 # normal passive application
                 if node_p == node_a and immfeed_a:
@@ -2279,15 +2716,13 @@ def _build_fcr_waitq_ssg(sn, options):
                 refused = new_state_p is None or np.all(np.asarray(new_state_p).ravel() < 0)
                 if refused:
                     # become-blocked arc on refusal: hold job, not void departure (re-serving now understates throughput); see _kb/06-solver-catalog.md True BAS blocking.
-                    if (event_a == EventType.DEP and isb_nodes is not None
-                            and node_a < isb_nodes.size and int(isb_nodes[node_a]) == 1):
-                        space_a = np.atleast_2d(sn.space[isf_a])
-                        cur_vec_a = space_a[int(h[isf_a])]
-                        if cur_vec_a.size > 0 and cur_vec_a[-1] == 0:
-                            blocked_vec = cur_vec_a.copy()
-                            blocked_vec[-1] = 1
+                    if bas_a and not transfer_ia:
+                        blk = bas_block_arc(sn, node_a, bas_codes_a,
+                                            np.atleast_2d(sn.space[isf_a])[int(h[isf_a])],
+                                            class_a, node_p, class_p)
+                        if blk is not None:
                             blocked_idx = hash_maps.get(isf_a, {}).get(
-                                tuple(np.asarray(blocked_vec, dtype=float)), -1)
+                                tuple(np.asarray(blk[1], dtype=float)), -1)
                             if blocked_idx >= 0:
                                 newh = h.copy()
                                 newh[isf_a] = int(blocked_idx)
@@ -2304,7 +2739,7 @@ def _build_fcr_waitq_ssg(sn, options):
                         pr_ = act.passive.prob(state_cell, new_cell)
                         if isinstance(pr_, np.ndarray):
                             pr_ = pr_.ravel()[0]
-                        psync = float(pr_) * (outprob_p[ip] if ip < outprob_p.size else 1.0)
+                        psync = (1.0 if transfer_ia else float(pr_)) * (outprob_p[ip] if ip < outprob_p.size else 1.0)
                     else:
                         psync = prob_p * (outprob_p[ip] if ip < outprob_p.size else 1.0)
                     if psync <= 0:
@@ -2323,11 +2758,34 @@ def _build_fcr_waitq_ssg(sn, options):
     # Sentinel action -1 collects the true-BAS become-blocked arcs: part of the
     # generator, but not a departure of any action, so kept out of Dfilt.
     basBlockQ = _Arcs(n)
-    for (a, i, j, v) in trips:
+    for (a, i, j, v, _tag) in trips:
         if a < 0:
             basBlockQ.add(i, j, v)
         else:
             Dfilt[a].add(i, j, v)
+    # LAL collect: one event per (action, outcome), so each arc carries the
+    # events that happened on it (see RegionArrival). This generator has no
+    # vanishing states: it refuses fork-join and Petri-net transitions above.
+    collect = getattr(options, 'collect', None)
+    if collect is not None:
+        groups = {}
+        for (a, i, j, v, tag) in trips:
+            groups.setdefault((a, tag), _Arcs(n)).add(i, j, v)
+        events = []
+        for (a, (adm, rel)), arcs in groups.items():
+            if a < 0:
+                events.append((arcs.tocsr(), [], [], False))   # true-BAS become-blocked arcs
+                continue
+            act = sync[a]
+            passives = []
+            if int(act.passive.node) < nnodes:
+                p = act.passive
+                passives.append(p if adm else RegionArrival(p.node, p.job_class, parked=True, prob=p.prob))
+            passives.extend(RegionArrival(d, r, released=True) for (d, r) in rel)
+            events.append((arcs.tocsr(), [act.active], passives, False))
+        collect['events'] = events
+        collect['vanishing'] = np.zeros(0, dtype=int)
+        collect['sync'] = sync
     Qacc = _Arcs(n)
     for a in range(A):
         Qacc.extend(Dfilt[a])
@@ -2400,44 +2858,21 @@ def _ctmc_cutoff_truncates(sn, cutoff):
                 return True
     return False
 
-def solver_ctmc_basic(
-    sn: NetworkStruct,
-    options: Optional[SolverCTMCOptions] = None
-) -> SolverCTMCReturn:
-    """
-    Basic CTMC solver using state-space enumeration.
+def _ctmc_sync_space(sn, options):
+    """Prepare the struct and enumerate the state space the sync builder reads.
 
-    Enumerates all valid states, builds the infinitesimal generator,
-    and solves for steady-state distribution.
-
-    Args:
-        sn: Network structure
-        options: Solver options
+    Extracted from solver_ctmc_basic so that the LAL embedding of a Network
+    (line_solver/lal/embed.py) enumerates EXACTLY the space SolverCTMC does.
+    Mutates the caller's sn as solver_ctmc_basic always did (cache routing and
+    sn.rt refresh), then works on a private copy, which it returns.
 
     Returns:
-        SolverCTMCReturn with performance metrics
+        (sn, state_space, state_space_aggr, state_space_hashed, fcr), where fcr
+        is None unless the finite-capacity-region WAITQ builder ran, in which
+        case it carries (Q, arvRates, depRates, Dfilt, sync) from that builder.
     """
-    start_time = time.time()
-
-    if options is None:
-        options = SolverCTMCOptions()
-
     M = sn.nstations
     K = sn.nclasses
-
-    # Same host-aware pre-gate the analyzer runs, so a direct call to this
-    # handler is bounded by memory rather than by a fixed state count.
-    from .memory_guard import (ctmc_memory_gate, state_space_log_size,
-                               DEFAULT_SAFETY_FRACTION)
-    log_nstates = state_space_log_size(sn, options)
-    gate_ok, gate_msg = ctmc_memory_gate(
-        log_nstates, force=bool(getattr(options, 'force', False)), verbose=False,
-        safety_fraction=float(getattr(options, 'memory_safety_fraction',
-                                      DEFAULT_SAFETY_FRACTION)))
-    if not gate_ok:
-        raise MemoryError(gate_msg)
-
-    # LCFS+LCFSPR networks use the standard state-space/generator path (buffer ordering already handles LCFS correctly).
 
     # Detect Cache nodes early (needed for visits refresh and rt recomputation)
     has_cache = False
@@ -2543,124 +2978,226 @@ def solver_ctmc_basic(
     M = int(sn.nstations)
     K = int(sn.nclasses)
 
+    from ...state.ctmc_ssg import ctmc_ssg as ctmc_ssg_fn
+    # generator on a private sn copy: sync builder mutates phase fields and per-node state spaces in place, must not corrupt the struct shared downstream.
+    import copy as _copy
+    sn = _copy.deepcopy(sn)
+
+    # Mandatory truncation warning for open/mixed models, unless every capacity already bounds the chain within the cutoff
+    if sn_has_open_classes(sn) and _ctmc_cutoff_truncates(sn, options.cutoff):
+        # line_printf in MATLAB: a progress line, so it honours verbose=False
+        # (the truncation warning below stays mandatory)
+        if getattr(options.verbose, 'value', options.verbose):
+            print(f"CTMC solver using state space cutoff = {options.cutoff} for open/mixed model.")
+        warnings.warn(
+            "State space truncation may cause inaccurate results. "
+            "Consider varying cutoff to assess sensitivity.",
+            UserWarning
+        )
+
+    # immediate_as_rate=True gives an Immediate class fast mu (~1e8), DEP fires; complementation folds immediate pass-through NODES, not station service.
+    _refresh_phase_fields(sn, immediate_as_rate=True)
+    # multiserver MAP service: pair phases carrying the landing phase of each draw (solver_ctmc_mapc.m)
+    from .mapc import ctmc_mapc
+    ctmc_mapc(sn)
+    # heterogeneous server pools: per-pool phase blocks and the bookkeeping the state handlers read (pools.py)
+    from .pools import ctmc_pools
+    ctmc_pools(sn)
+    # server setup and delay-off: a trailing block of server states per station
+    # (state/setup_delayoff.py); its states are generated by reachability
+    from ...state.setup_delayoff import ctmc_setup
+    _has_setup = ctmc_setup(sn)
+    # retrial with a finite number of attempts: an attempt-level block per
+    # station, enumerated by ctmc_ssg (state/retrial_attempts.py)
+    from ...state.retrial_attempts import ctmc_retrial_attempts
+    ctmc_retrial_attempts(sn)
+    # server parallelism: a job holds several servers, so idle servers can sit
+    # next to waiting jobs, which only reachability enumerates
+    from ...state.server_parallelism import ctmc_parallelism
+    _has_setup = ctmc_parallelism(sn) or _has_setup
+
+    # native fork-join breaks per-chain population conservation, so it uses the reachability-based generator instead of the population-lattice ctmc_ssg.
+    _isFJ = getattr(sn, 'fjsync', None) is not None and len(sn.fjsync) > 0
+    # the handler options carry it as a field; the solver-level options (which callers such as
+    # renv_container_terminal pass straight in) carry it in config, where solver_ctmc.m reads it
+    _ssg = getattr(options, 'state_space_gen', None)
+    if _ssg is None:
+        _ssg = (getattr(options, 'config', None) or {}).get('state_space_gen', 'default')
+    _ssg = str(_ssg)
+    if _ssg not in ('default', 'full', 'reachable'):
+        raise ValueError("options.config['state_space_gen'] must be 'default', 'full' or 'reachable', got %r." % _ssg)
+    # 'reachable' (solver_ctmc.m): only the states reachable from the initial state, as fork-join always needs,
+    # and as a closed Petri net does whose modes do not conserve the tokens of a chain (see _spn_breaks_conservation).
+    # A setup/delay-off station holds waiting jobs while servers set up, rows the
+    # population lattice does not enumerate, so its space is generated by reachability.
+    # BMAP batch arcs are built by _build_generator_sync only: neither the
+    # reachable generator nor the region builder knows them, and both would
+    # collapse every batch to one job, so the combinations are refused.
+    _bmap_src = [int(sn.stationToNode[i]) for i in range(int(sn.nstations)) for r in range(int(sn.nclasses))
+                 if np.asarray(sn.procid, dtype=object)[i, r] == ProcessType.BMAP
+                 and int(getattr(sn.nodetype[int(sn.stationToNode[i])], 'value', sn.nodetype[int(sn.stationToNode[i])]))
+                 == int(NodeType.SOURCE.value)] if getattr(sn, 'procid', None) is not None else []
+    if _bmap_src:
+        _why = None
+        if getattr(sn, 'nregions', 0) and int(sn.nregions) > 0:
+            _why = 'a finite capacity region'
+        elif _isFJ or _ssg == 'reachable' or _has_setup or _spn_breaks_conservation(sn):
+            _why = ('fork-join, setup/delay-off, server parallelism or another model whose states '
+                    'are generated by reachability')
+        if _why:
+            raise LineUnsupportedError(
+                'SolverCTMC does not combine BMAP batch arrivals with %s: that generator would '
+                'release every batch as a single job. Use SolverLDES.' % _why,
+                error_id='LINE:unsupported:BMAP')
+    if _isFJ or _ssg == 'reachable' or _has_setup or _spn_breaks_conservation(sn):
+        from ...state.reachable_ssg import reachable_ssg
+        state_space, state_space_aggr, state_space_hashed, sn = reachable_ssg(sn, options)
+    else:
+        # options carries the wall-clock budget and ctmc_max_states cap; without it the enumeration is unbounded.
+        state_space, state_space_aggr, state_space_hashed, sn = ctmc_ssg_fn(sn, options.cutoff, options)
+
+    _seed_nonstation_states(sn)
+
+    if state_space_hashed.size == 0:
+        raise RuntimeError("CTMC sync builder: empty state space generated.")
+
+    # FCR DROP cuts over-cap states at lookup (exact for memoryless); WAITQ censoring-inexact, augmented _build_fcr_waitq_ssg; solver_ctmc_fcr_waitq.m.
+    _fcr_waitq = bool(getattr(sn, 'nregions', 0) and int(sn.nregions) > 0)
+    fcr = None
+    if _fcr_waitq:
+        (state_space, state_space_aggr, state_space_hashed, Q, arvRates,
+         depRates, Dfilt, _fj_sync) = _build_fcr_waitq_ssg(sn, options)
+        fcr = (Q, arvRates, depRates, Dfilt, _fj_sync)
+    if (not _fcr_waitq) and getattr(sn, 'nregions', 0) and int(sn.nregions) > 0 and getattr(sn, 'region', None):
+        Kf = int(sn.nclasses)
+        nS = state_space_hashed.shape[0]
+        feas = np.ones(nS, dtype=bool)
+        for f in range(int(sn.nregions)):
+            Rmat = np.asarray(sn.region[f], dtype=float)  # M x (K+1)
+            M = Rmat.shape[0]
+            # membership: any job-count cap OR the region memory budget set
+            # on the station row (a memory-only region has all caps at -1)
+            memvec = -np.ones(M)
+            if (getattr(sn, 'regionmaxmem', None) and len(sn.regionmaxmem) > f
+                    and sn.regionmaxmem[f] is not None and np.size(sn.regionmaxmem[f]) > 0):
+                mv_ = np.asarray(sn.regionmaxmem[f], dtype=float).ravel()[:M]
+                memvec[:mv_.size] = mv_
+            members = list(np.flatnonzero(sn_region_members(sn, f, Rmat, memvec)))
+            if not members:
+                continue
+            xagg = np.zeros((nS, Kf))
+            for i in members:
+                for r in range(Kf):
+                    col = i * Kf + r
+                    if col < state_space_aggr.shape[1]:
+                        xagg[:, r] += state_space_aggr[:, col]
+            for r in range(Kf):
+                capvals = [Rmat[i, r] for i in members if Rmat[i, r] != -1]
+                if capvals:
+                    feas &= (xagg[:, r] <= min(capvals))
+            gvals = [Rmat[i, Kf] for i in members if Rmat[i, Kf] != -1]
+            if gvals:
+                feas &= (xagg.sum(axis=1) <= min(gvals))
+            if (getattr(sn, 'regionmaxmem', None) and len(sn.regionmaxmem) > f
+                    and sn.regionmaxmem[f] is not None and np.size(sn.regionmaxmem[f]) > 0):
+                memmat = np.asarray(sn.regionmaxmem[f], dtype=float).ravel()
+                mvals = [memmat[i] for i in members if i < len(memmat) and memmat[i] != -1]
+                if mvals:
+                    if getattr(sn, 'regionsz', None) is not None and np.size(sn.regionsz) > 0:
+                        szrow = np.asarray(sn.regionsz, dtype=float)[f].ravel()
+                    else:
+                        szrow = np.ones(Kf)
+                    feas &= (xagg.dot(szrow[:Kf]) <= min(mvals))
+        if not feas.all():
+            if not feas.any():
+                raise LineInputError("Finite Capacity Region constraints leave no feasible "
+                                   "state; check the region caps and the initial state.", error_id='LINE:input:Model')
+            state_space = state_space[feas]
+            state_space_aggr = state_space_aggr[feas]
+            state_space_hashed = state_space_hashed[feas]
+
+    return sn, state_space, state_space_aggr, state_space_hashed, fcr
+
+
+def solver_ctmc_basic(
+    sn: NetworkStruct,
+    options: Optional[SolverCTMCOptions] = None,
+    stationary_fcn=None
+) -> SolverCTMCReturn:
+    """
+    Basic CTMC solver using state-space enumeration.
+
+    Enumerates all valid states, builds the infinitesimal generator,
+    and solves for steady-state distribution.
+
+    Args:
+        sn: Network structure
+        options: Solver options
+        stationary_fcn: Optional callable (Q, state_space, state_space_aggr, sn)
+            returning the stationary vector of Q. It replaces the block
+            decomposition solve and nothing else, so the chain and the metric
+            extraction are SolverCTMC's own (SolverMAM 'censor' uses it). None
+            keeps the default solve.
+
+    Returns:
+        SolverCTMCReturn with performance metrics
+    """
+    start_time = time.time()
+
+    if options is None:
+        options = SolverCTMCOptions()
+
+    M = sn.nstations
+    K = sn.nclasses
+
+    # Same host-aware pre-gate the analyzer runs, so a direct call to this
+    # handler is bounded by memory rather than by a fixed state count.
+    from .memory_guard import (ctmc_memory_gate, state_space_log_size,
+                               DEFAULT_SAFETY_FRACTION)
+    log_nstates = state_space_log_size(sn, options)
+    gate_ok, gate_msg = ctmc_memory_gate(
+        log_nstates, force=bool(getattr(options, 'force', False)), verbose=False,
+        safety_fraction=float(getattr(options, 'memory_safety_fraction',
+                                      DEFAULT_SAFETY_FRACTION)))
+    if not gate_ok:
+        raise MemoryError(gate_msg)
+
+    # LCFS+LCFSPR networks use the standard state-space/generator path (buffer ordering already handles LCFS correctly).
+
+    M = int(sn.nstations)
+    K = int(sn.nclasses)
+
     # The sync (sync-action) builder is the CTMC state-space generator for every
     # model; it has been validated against MATLAB across the full example suite.
     options.gen_method = 'sync'
 
     # ---- Sync-action-based builder path ----
     if options.gen_method == 'sync':
-        from ...state.ctmc_ssg import ctmc_ssg as ctmc_ssg_fn
-        # generator on a private sn copy: sync builder mutates phase fields and per-node state spaces in place, must not corrupt the struct shared downstream.
-        import copy as _copy
-        sn = _copy.deepcopy(sn)
-
-        # Mandatory truncation warning for open/mixed models, unless every capacity already bounds the chain within the cutoff
-        if sn_has_open_classes(sn) and _ctmc_cutoff_truncates(sn, options.cutoff):
-            # line_printf in MATLAB: a progress line, so it honours verbose=False
-            # (the truncation warning below stays mandatory)
-            if getattr(options.verbose, 'value', options.verbose):
-                print(f"CTMC solver using state space cutoff = {options.cutoff} for open/mixed model.")
-            warnings.warn(
-                "State space truncation may cause inaccurate results. "
-                "Consider varying cutoff to assess sensitivity.",
-                UserWarning
-            )
-
-        # immediate_as_rate=True gives an Immediate class fast mu (~1e8), DEP fires; complementation folds immediate pass-through NODES, not station service.
-        _refresh_phase_fields(sn, immediate_as_rate=True)
-        # multiserver MAP service: pair phases carrying the landing phase of each draw (solver_ctmc_mapc.m)
-        from .mapc import ctmc_mapc
-        ctmc_mapc(sn)
-        # heterogeneous server pools: per-pool phase blocks and the bookkeeping the state handlers read (pools.py)
-        from .pools import ctmc_pools
-        ctmc_pools(sn)
-
-        # native fork-join breaks per-chain population conservation, so it uses the reachability-based generator instead of the population-lattice ctmc_ssg.
-        _isFJ = getattr(sn, 'fjsync', None) is not None and len(sn.fjsync) > 0
-        # the handler options carry it as a field; the solver-level options (which callers such as
-        # renv_container_terminal pass straight in) carry it in config, where solver_ctmc.m reads it
-        _ssg = getattr(options, 'state_space_gen', None)
-        if _ssg is None:
-            _ssg = (getattr(options, 'config', None) or {}).get('state_space_gen', 'default')
-        _ssg = str(_ssg)
-        if _ssg not in ('default', 'full', 'reachable'):
-            raise ValueError("options.config['state_space_gen'] must be 'default', 'full' or 'reachable', got %r." % _ssg)
-        # 'reachable' (solver_ctmc.m): only the states reachable from the initial state, as fork-join always needs.
-        if _isFJ or _ssg == 'reachable':
-            from ...state.reachable_ssg import reachable_ssg
-            state_space, state_space_aggr, state_space_hashed, sn = reachable_ssg(sn, options)
-        else:
-            # options carries the wall-clock budget and ctmc_max_states cap; without it the enumeration is unbounded.
-            state_space, state_space_aggr, state_space_hashed, sn = ctmc_ssg_fn(sn, options.cutoff, options)
-
-        _seed_nonstation_states(sn)
-
-        if state_space_hashed.size == 0:
-            raise RuntimeError("CTMC sync builder: empty state space generated.")
-
-        # FCR DROP cuts over-cap states at lookup (exact for memoryless); WAITQ censoring-inexact, augmented _build_fcr_waitq_ssg; solver_ctmc_fcr_waitq.m.
-        _fcr_waitq = bool(getattr(sn, 'nregions', 0) and int(sn.nregions) > 0)
+        sn, state_space, state_space_aggr, state_space_hashed, _fcr = _ctmc_sync_space(sn, options)
+        _fcr_waitq = _fcr is not None
         if _fcr_waitq:
-            (state_space, state_space_aggr, state_space_hashed, Q, arvRates,
-             depRates, Dfilt, _fj_sync) = _build_fcr_waitq_ssg(sn, options)
+            Q, arvRates, depRates, Dfilt, _fj_sync = _fcr
             Dfilt_fjsync, _DfiltGsyncComp = [], []
-        if (not _fcr_waitq) and getattr(sn, 'nregions', 0) and int(sn.nregions) > 0 and getattr(sn, 'region', None):
-            Kf = int(sn.nclasses)
-            nS = state_space_hashed.shape[0]
-            feas = np.ones(nS, dtype=bool)
-            for f in range(int(sn.nregions)):
-                Rmat = np.asarray(sn.region[f], dtype=float)  # M x (K+1)
-                M = Rmat.shape[0]
-                # membership: any job-count cap OR the region memory budget set
-                # on the station row (a memory-only region has all caps at -1)
-                memvec = -np.ones(M)
-                if (getattr(sn, 'regionmaxmem', None) and len(sn.regionmaxmem) > f
-                        and sn.regionmaxmem[f] is not None and np.size(sn.regionmaxmem[f]) > 0):
-                    mv_ = np.asarray(sn.regionmaxmem[f], dtype=float).ravel()[:M]
-                    memvec[:mv_.size] = mv_
-                members = list(np.flatnonzero(sn_region_members(sn, f, Rmat, memvec)))
-                if not members:
-                    continue
-                xagg = np.zeros((nS, Kf))
-                for i in members:
-                    for r in range(Kf):
-                        col = i * Kf + r
-                        if col < state_space_aggr.shape[1]:
-                            xagg[:, r] += state_space_aggr[:, col]
-                for r in range(Kf):
-                    capvals = [Rmat[i, r] for i in members if Rmat[i, r] != -1]
-                    if capvals:
-                        feas &= (xagg[:, r] <= min(capvals))
-                gvals = [Rmat[i, Kf] for i in members if Rmat[i, Kf] != -1]
-                if gvals:
-                    feas &= (xagg.sum(axis=1) <= min(gvals))
-                if (getattr(sn, 'regionmaxmem', None) and len(sn.regionmaxmem) > f
-                        and sn.regionmaxmem[f] is not None and np.size(sn.regionmaxmem[f]) > 0):
-                    memmat = np.asarray(sn.regionmaxmem[f], dtype=float).ravel()
-                    mvals = [memmat[i] for i in members if i < len(memmat) and memmat[i] != -1]
-                    if mvals:
-                        if getattr(sn, 'regionsz', None) is not None and np.size(sn.regionsz) > 0:
-                            szrow = np.asarray(sn.regionsz, dtype=float)[f].ravel()
-                        else:
-                            szrow = np.ones(Kf)
-                        feas &= (xagg.dot(szrow[:Kf]) <= min(mvals))
-            if not feas.all():
-                if not feas.any():
-                    raise LineInputError("Finite Capacity Region constraints leave no feasible "
-                                       "state; check the region caps and the initial state.", error_id='LINE:input:Model')
-                state_space = state_space[feas]
-                state_space_aggr = state_space_aggr[feas]
-                state_space_hashed = state_space_hashed[feas]
 
         if GlobalConstants.getVerbose() == VerboseLevel.DEBUG:
             print(f"CTMC sync state space size: {state_space_hashed.shape[0]} states, "
                   f"{state_space_hashed.shape[1]} stateful nodes")
 
         # Build generator matrix using sync actions
+        # A network with a finite capacity region was built by
+        # _build_fcr_waitq_ssg, which fills the LAL collect itself.
+        _collect = getattr(options, 'collect', None)
         if not _fcr_waitq:
             (Q, arvRates, depRates, Dfilt, Dfilt_fjsync, _fj_sync, _DfiltGsyncComp,
              DfiltStart, DfiltPreempt) = _build_generator_sync(
-                sn, state_space, state_space_hashed, options)
+                sn, state_space, state_space_hashed, options, collect=_collect)
+        if _collect is not None:
+            _collect['sn'] = sn
+            _collect['state_space'] = state_space
+            _collect['state_space_hashed'] = state_space_hashed
+            _collect['initial_index'] = _initial_state_index(sn, state_space_hashed)
+            if _collect.get('stop', False):
+                raise CollectedForLAL()
 
         if GlobalConstants.getVerbose() == VerboseLevel.DEBUG:
             print(f"  Q matrix shape: {Q.shape}, nnz: {_nnz(Q)}")
@@ -2930,8 +3467,21 @@ def solver_ctmc_basic(
         elif getattr(options.verbose, 'value', options.verbose) == 2:
             # diagnostic only (VerboseLevel.DEBUG); MATLAB does not print it at all
             print('  ' + _scc_line)
-        _console.step('solving the reducible generator by block decomposition')
-        pi = ctmc_solve_reducible_blkdecomp(Q, _pi0)
+        if stationary_fcn is not None:
+            # a caller-supplied stationary solver (SolverMAM 'censor') over the
+            # same chain; the metric extraction below is shared, as in MATLAB
+            # solver_ctmc_analyzer(sn, options, stationaryFcn)
+            _console.step('solving for the stationary distribution (caller-supplied solver)')
+            pi = np.asarray(stationary_fcn(Q, state_space, state_space_aggr, sn),
+                            dtype=float).ravel()
+            # clamp removes residues, but an ME stationary vector is genuinely
+            # SIGNED, so clamping would delete real mass
+            if _sn_all_phasetype(sn):
+                pi[pi < GlobalConstants.Zero] = 0.0
+            pi = pi / np.sum(pi)
+        else:
+            _console.step('solving the reducible generator by block decomposition')
+            pi = ctmc_solve_reducible_blkdecomp(Q, _pi0)
 
         # Compute metrics from sync-based data
         metrics = _compute_metrics_sync(
@@ -3036,7 +3586,8 @@ def solver_ctmc_basic(
 
 def solver_ctmc(
     sn: NetworkStruct,
-    options: Optional[SolverCTMCOptions] = None
+    options: Optional[SolverCTMCOptions] = None,
+    stationary_fcn=None
 ) -> SolverCTMCReturn:
     """
     Main CTMC solver handler.
@@ -3046,6 +3597,8 @@ def solver_ctmc(
     Args:
         sn: Network structure
         options: Solver options
+        stationary_fcn: Optional stationary solver passed to solver_ctmc_basic
+            (see there); None keeps the default solve.
 
     Returns:
         SolverCTMCReturn with performance metrics
@@ -3064,12 +3617,12 @@ def solver_ctmc(
     # 'exact' is an explicit alias for the default state-space path and must take
     # the identical branch; see listValidMethods in SolverCTMC.
     if method in ['default', 'exact', 'basic']:
-        return solver_ctmc_basic(sn, options)
+        return solver_ctmc_basic(sn, options, stationary_fcn)
     else:
         # Unknown method - use basic
         if options.verbose:
             print(f"Warning: Unknown CTMC method '{method}'. Using basic.")
-        return solver_ctmc_basic(sn, options)
+        return solver_ctmc_basic(sn, options, stationary_fcn)
 
 
 __all__ = [

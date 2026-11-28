@@ -156,6 +156,8 @@ classdef Model
                         node_object = javaObject('jline.lang.nodes.Queue', jnetwork, line_node.getName, jline.lang.constant.SchedStrategy.GPSPRIO);
                     case SchedStrategy.POLLING
                         node_object = javaObject('jline.lang.nodes.Queue', jnetwork, line_node.getName, jline.lang.constant.SchedStrategy.POLLING);
+                    case SchedStrategy.RR
+                        node_object = javaObject('jline.lang.nodes.Queue', jnetwork, line_node.getName, jline.lang.constant.SchedStrategy.RR);
                     case SchedStrategy.SRPT
                         node_object = javaObject('jline.lang.nodes.Queue', jnetwork, line_node.getName, jline.lang.constant.SchedStrategy.SRPT);
                     case SchedStrategy.SRPTPRIO
@@ -387,6 +389,8 @@ classdef Model
                         node_object = Queue(model, jline_node.getName.toCharArray', SchedStrategy.FCFSPIPRIO);
                     case 'POLLING'
                         node_object = Queue(model, jline_node.getName.toCharArray', SchedStrategy.POLLING);
+                    case 'RR'
+                        node_object = Queue(model, jline_node.getName.toCharArray', SchedStrategy.RR);
                     case 'EDD'
                         node_object = Queue(model, jline_node.getName.toCharArray', SchedStrategy.EDD);
                     case 'EDF'
@@ -1146,10 +1150,12 @@ classdef Model
                                 jPollingType = jline.lang.constant.PollingType.KLIMITED;
                             case PollingType.DECREMENTING
                                 jPollingType = jline.lang.constant.PollingType.DECREMENTING;
+                            case PollingType.GLIMITED
+                                jPollingType = jline.lang.constant.PollingType.GLIMITED;
                             otherwise
                                 line_error('LINE:unsupported:Backend', 'JLINE', sprintf('Unsupported polling type for the Java backend: %d.', PollingType.toId(pollingType)));
                         end
-                        if pollingType == PollingType.KLIMITED && ~isempty(line_nodes{n}.pollingPar)
+                        if (pollingType == PollingType.KLIMITED || pollingType == PollingType.GLIMITED) && ~isempty(line_nodes{n}.pollingPar)
                             jnodes{n}.setPollingType(jPollingType, int32(line_nodes{n}.pollingPar));
                         else
                             jnodes{n}.setPollingType(jPollingType);
@@ -1165,6 +1171,18 @@ classdef Model
                                 end
                             end
                         end
+                    end
+                end
+            end
+
+            % Round-robin time slices (quantum), per class
+            for n = 1: length(jnodes)
+                if isempty(jnodes{n}) || ~isa(line_nodes{n}, 'Queue') || line_nodes{n}.schedStrategy ~= SchedStrategy.RR
+                    continue;
+                end
+                for r = 1:length(line_classes)
+                    if length(line_nodes{n}.quantum) >= r && ~isempty(line_nodes{n}.quantum{r})
+                        jnodes{n}.setQuantum(jclasses{r}, JLINE.from_line_distribution(line_nodes{n}.quantum{r}));
                     end
                 end
             end
@@ -1726,6 +1744,20 @@ classdef Model
             for n = 1 : network_nodes.size
                 if isempty(line_nodes{n}); continue; end
                 JLINE.set_line_service(network_nodes.get(n-1), line_nodes{n}, job_classes, line_classes);
+            end
+
+            % Round-robin time slices (quantum), per class
+            for n = 1 : network_nodes.size
+                if isempty(line_nodes{n}) || ~isa(line_nodes{n}, 'Queue') || line_nodes{n}.schedStrategy ~= SchedStrategy.RR
+                    continue;
+                end
+                jq = network_nodes.get(n-1);
+                for r = 1:length(line_classes)
+                    jqd = jq.getQuantum(job_classes.get(r-1));
+                    if ~isempty(jqd)
+                        line_nodes{n}.setQuantum(line_classes{r}, JLINE.from_jline_distribution(jqd));
+                    end
+                end
             end
 
             % Configure Transition modes (distributions, enabling/inhibiting/firing, etc.)

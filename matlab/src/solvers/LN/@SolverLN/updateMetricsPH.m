@@ -135,10 +135,21 @@ for t = 1:lqn.ntasks
     end
     for r = 1:size(L.openArrivals,1)
         tag = L.openArrivals(r,2);
-        if tag >= 0
+        if tag == 0
             continue
         end
         k = L.openArrivals(r,1);
+        if tag > 0
+            % entry arrival served on its task layer. Its rate enters the entry
+            % shares and the thread-cycle demand that closes the processor layer;
+            % the processor layer's thread chain then carries it, so it is NOT
+            % added to taskTput, which that chain already reports
+            X = sum(res.TN(qs,k));
+            if isfinite(X) && X > 0
+                openTput(tag) = openTput(tag) + X;
+            end
+            continue
+        end
         cidx = -tag;
         eidx = lqn.callpair(cidx,2);
         X = sum(res.TN(qs,k));
@@ -290,6 +301,13 @@ function n = phLayerPop(self, L, idx)
 % job can queue behind. Under 'flat.ph' that is every caller of the single
 % network and not only the callers of this one station, which is why it is taken
 % from the layer record rather than recomputed from the callers here.
+% A server that also takes an OPEN stream has no such bound: a job can queue
+% behind any number of open jobs, so capping the inflation at the closed
+% population would erase exactly the wait the open stream causes.
+if isfield(L,'openArrivals') && ~isempty(L.openArrivals)
+    n = Inf;
+    return
+end
 if isfield(L,'npop') && isfinite(L.npop) && L.npop >= 1
     n = L.npop;
     return

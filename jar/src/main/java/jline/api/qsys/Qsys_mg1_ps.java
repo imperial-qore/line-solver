@@ -6,6 +6,8 @@ import org.apache.commons.math3.complex.Complex;
 import jline.io.ErrorId;
 import jline.io.LineNumericalException;
 import jline.io.LineUnsupportedException;
+import jline.lib.lti.iltcme;
+
 /**
  * Sojourn time distribution of the M/G/1 processor-sharing queue.
  *
@@ -85,6 +87,24 @@ public class Qsys_mg1_ps {
      */
     public static QsysMg1PsResult qsys_mg1_ps(double lambda, double[] alpha, final double[][] T,
                                               double[] x, double[] s, double[] t, int nterms) {
+        return qsys_mg1_ps(lambda, alpha, T, x, s, t, nterms, null);
+    }
+
+    /**
+     * Sojourn time distribution with phase-type service PH(alpha,T) for a TAGGED job
+     * whose requirement is PH(tagAlpha,T).
+     *
+     * <p>The arrival stream still mixes requirements as PH(alpha,T), which fixes rho and
+     * the conditional sojourn V(x); the unconditional outputs remove the conditioning
+     * against the tagged law instead, and m1/m2 are its moments. A multiclass Poisson
+     * stream at one PS server is this queue with alpha the rate-weighted mix of the class
+     * blocks, and one class's block as tagAlpha gives that class's exact law.</p>
+     *
+     * @param tagAlpha initial vector of the tagged requirement, null for alpha
+     */
+    public static QsysMg1PsResult qsys_mg1_ps(double lambda, double[] alpha, final double[][] T,
+                                              double[] x, double[] s, double[] t, int nterms,
+                                              double[] tagAlpha) {
         checkCommon(lambda, nterms);
         final int n = alpha.length;
         if (T.length != n) {
@@ -199,8 +219,53 @@ public class Qsys_mg1_ps {
         for (Complex ev : mT.eig()) {
             minrate = Math.min(minrate, -ev.getReal());
         }
-        double ymax = Math.max(40 * m1, 40 / minrate);
-        return build(lambda, m1, m2, true, db, nb, bhat, bpdf, ymax, x, s, t, nterms);
+        // the arrival mix fixes the load and the denominator; a tagged job of a
+        // different requirement law only changes what the conditioning is removed against
+        double m1mix = m1;
+        ServiceLST bhatTag = bhat;
+        if (tagAlpha != null) {
+            if (tagAlpha.length != n) {
+                throw new RuntimeException("qsys_mg1_ps: tagAlpha must have " + n + " entries to match T");
+            }
+            double tsum = 0;
+            for (int i = 0; i < n; i++) {
+                if (tagAlpha[i] < -1e-12) {
+                    throw new RuntimeException("qsys_mg1_ps: tagAlpha must be a probability vector");
+                }
+                tsum += tagAlpha[i];
+            }
+            if (Math.abs(tsum - 1) > 1e-8) {
+                throw new RuntimeException("qsys_mg1_ps: tagAlpha must be a probability vector");
+            }
+            m1 = 0;
+            m2 = 0;
+            for (int i = 0; i < n; i++) {
+                m1 += tagAlpha[i] * v1[i];
+                m2 += 2 * tagAlpha[i] * v2[i];
+            }
+            final double[] tagCopy = tagAlpha.clone();
+            bhatTag = new ServiceLST() {
+                public Complex value(Complex tau) {
+                    return phLst(tagCopy, T, exitrate, tau);
+                }
+            };
+            bpdf = new ServicePDF() {
+                public double value(double y) {
+                    Matrix E = mTf.scale(y).expm();
+                    double acc = 0;
+                    for (int i = 0; i < n; i++) {
+                        double r = 0;
+                        for (int j = 0; j < n; j++) {
+                            r += E.get(i, j) * exitrate[j];
+                        }
+                        acc += tagCopy[i] * r;
+                    }
+                    return acc;
+                }
+            };
+        }
+        double ymax = Math.max(40 * Math.max(m1, m1mix), 40 / minrate);
+        return build(lambda, m1mix, m1, m2, true, db, nb, bhat, bhatTag, bpdf, ymax, x, s, t, nterms);
     }
 
     /**
@@ -225,7 +290,7 @@ public class Qsys_mg1_ps {
         if (!Double.isFinite(m1) || m1 <= 0) {
             throw new RuntimeException("qsys_mg1_ps: the mean service time must be a finite positive scalar");
         }
-        return build(lambda, m1, Double.NaN, false, null, null, bhat, pdf, 60 * m1, x, s, null, nterms);
+        return build(lambda, m1, m1, Double.NaN, false, null, null, bhat, bhat, pdf, 60 * m1, x, s, null, nterms);
     }
 
     private static void checkCommon(double lambda, int nterms) {
@@ -237,10 +302,11 @@ public class Qsys_mg1_ps {
         }
     }
 
-    private static QsysMg1PsResult build(double lambda, double m1, double m2, boolean isPH,
-                                         double[] db, double[] nb, ServiceLST bhat, ServicePDF bpdf,
-                                         double ymax, double[] x, double[] s, double[] t, int nterms) {
-        double rho = lambda * m1;
+    private static QsysMg1PsResult build(double lambda, double m1mix, double m1, double m2, boolean isPH,
+                                         double[] db, double[] nb, ServiceLST bhat, ServiceLST bhatTag,
+                                         ServicePDF bpdf, double ymax, double[] x, double[] s, double[] t,
+                                         int nterms) {
+        double rho = lambda * m1mix;
         if (rho >= 1) {
             throw new LineNumericalException(ErrorId.numerical("Instability"), String.format("qsys_mg1_ps: system is unstable: utilization %.6f >= 1", rho));
         }
@@ -255,9 +321,9 @@ public class Qsys_mg1_ps {
         res.bhat = bhat;
         res.bpdf = bpdf;
         res.nterms = nterms;
-        res.shift = 0.25 * (1 - rho) / m1;
+        res.shift = 0.25 * (1 - rho) / m1mix;
         res.meanUncond = m1 / (1 - rho);
-        res.atomUncond = (1 - rho) * bhat.value(new Complex(lambda, 0)).getReal();
+        res.atomUncond = (1 - rho) * bhatTag.value(new Complex(lambda, 0)).getReal();
         res.x = x == null ? new double[0] : x.clone();
         res.s = s == null ? new double[0] : s.clone();
         res.t = t == null ? new double[0] : t.clone();
@@ -566,26 +632,18 @@ public class Qsys_mg1_ps {
 
     /**
      * Abate-Whitt Euler inversion, symmetrized so that complex-valued time functions
-     * are handled as well as real-valued ones.
+     * are handled as well as real-valued ones. The nodes and weights are the shared
+     * Euler ones of {@link iltcme#abateWhittWeights}; only the symmetrized sum
+     * (F(beta) + F(conj beta))/2, in place of Re F(beta), is specific to this file.
      */
     static Complex ilt(LaplaceFun fun, double t, int nterms) {
-        int ne = (nterms - 1) / 2;
-        double[] eta = new double[2 * ne + 1];
-        eta[0] = 0.5;
-        for (int i = 1; i <= ne; i++) {
-            eta[i] = 1.0;
-        }
-        eta[2 * ne] = Math.pow(2.0, -ne);
-        for (int k = 1; k < ne; k++) {
-            eta[2 * ne - k] = eta[2 * ne - k + 1]
-                    + Math.exp(lgamma(ne + 1) - ne * Math.log(2) - lgamma(k + 1) - lgamma(ne - k + 1));
-        }
-        double pre = Math.pow(10.0, ne / 3.0);
+        Complex[][] w = iltcme.abateWhittWeights(nterms, "euler");
+        Complex[] eta = w[0];
+        Complex[] beta = w[1];
         Complex g = Complex.ZERO;
-        for (int k = 0; k <= 2 * ne; k++) {
-            double e = pre * (1 - (k % 2) * 2) * eta[k];
-            Complex bj = new Complex(ne * Math.log(10) / 3 / t, Math.PI * k / t);
-            g = g.add(fun.value(bj).add(fun.value(bj.conjugate())).multiply(0.5 * e));
+        for (int k = 0; k < eta.length; k++) {
+            Complex bj = beta[k].divide(t);
+            g = g.add(fun.value(bj).add(fun.value(bj.conjugate())).multiply(eta[k].multiply(0.5)));
         }
         return g.divide(t);
     }
@@ -856,13 +914,5 @@ public class Qsys_mg1_ps {
             }
         }
         return C;
-    }
-
-    private static double lgamma(int k) {
-        double acc = 0;
-        for (int i = 2; i < k; i++) {
-            acc += Math.log(i);
-        }
-        return acc;
     }
 }

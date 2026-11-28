@@ -22,6 +22,10 @@ function [W, rho_total] = qsys_mg1_fb(lambda, mu, cs)
 %
 % For exponential service, the expected response time for class k is computed
 % by integrating E[T(x)] over the exponential distribution of class k sizes.
+% Otherwise each class size law is fitted to its mean and cs (exponential,
+% balanced H2, Tijms Erlang mixture, or a point mass at cs = 0, as in
+% qsys_mg1_srpt) and E[T(x)] is integrated exactly against that law
+% (private/qsys_mg1_sizequad).
 %
 % CLASSIFICATION (Wierman-Harchol-Balter 2003):
 %   FB is "Always Unfair" - some job size is treated unfairly under all
@@ -80,7 +84,7 @@ if all(abs(cs - 1) < 1e-6)
     % Use specialized formula for exponential service
     W = qsys_mg1_fb_exp(lambda, mu);
 else
-    % General case: use original approximation
+    % General case: exact over the two-moment fit of each class size law
     W = qsys_mg1_fb_general(lambda, mu, cs);
 end
 
@@ -185,43 +189,9 @@ end
 end
 
 function W = qsys_mg1_fb_general(lambda, mu, cs)
-% General FB formula for non-exponential service (deterministic class sizes)
-
-K = length(lambda);
-
-W = zeros(K, 1);
-
-for k = 1:K
-    x = 1 / mu(k);
-
-    rho_x = 0;
-    for i = 1:K
-        if abs(cs(i) - 1) < 1e-6  % Exponential case
-            integral_Fbar = (1 - exp(-mu(i)*x)) / mu(i);
-        else
-            integral_Fbar = min(x, 1/mu(i));
-        end
-        rho_x = rho_x + lambda(i) * integral_Fbar;
-    end
-
-    numerator = 0;
-    for i = 1:K
-        if abs(cs(i) - 1) < 1e-6  % Exponential case
-            mu_i = mu(i);
-            integral_tFbar = (1 - exp(-mu_i*x)*(1 + mu_i*x)) / mu_i^2;
-        else
-            integral_tFbar = min(x^2/2, 1/mu(i)^2);
-        end
-        numerator = numerator + lambda(i) * integral_tFbar;
-    end
-
-    if rho_x >= 1
-        W(k) = Inf;
-    else
-        waiting_term = numerator / (1 - rho_x)^2;
-        service_term = x / (1 - rho_x);
-        W(k) = waiting_term + service_term;
-    end
-end
-
+% General FB: exact integration over the two-moment fit of each class size law.
+% This used to evaluate a single job of size 1/mu_k and replace every
+% non-exponential class by min(x,1/mu_i), ignoring cs, so cs = [2 0.5] gave
+% W = [1.9527 0.7778] against the exact [1.5017 0.6891].
+W = qsys_mg1_sizequad(lambda, mu, cs, 'fb');
 end

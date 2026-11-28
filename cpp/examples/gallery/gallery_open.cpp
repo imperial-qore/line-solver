@@ -546,8 +546,8 @@ Net gallery_erlerl1_reentrant() {
     queue.set_service(c2, Exp(10.0));
     Routing P;
     P.set(c1, c1, source, queue, 1.0);
-    P.set(c1, c2, queue, queue, 0.5);
-    P.set(c2, c2, queue, sink, 0.5);
+    P.set(c1, c2, queue, queue, 1.0);
+    P.set(c2, c2, queue, sink, 1.0);
     m.link(P);
     return m;
 }

@@ -1,7 +1,7 @@
 function tbl = firingdep_scaling_table(g, slotIdx, caps, nnodes, nclasses)
 % Materialize the firing-rate dependence handle g(M) over the box lattice of the
-% enabling (place,class) slots, 0 <= count(s) <= caps(s). M is the full
-% node-indexed marking matrix (nnodes x nclasses); only the enabling slots vary,
+% (input place,class) slots, 0 <= count(s) <= caps(s). M is the full
+% node-indexed marking matrix (nnodes x nclasses); only the tabulated slots vary,
 % all other entries are held at 0. Keyed by the comma-joined 0-based slot counts,
 % matching the JAR/Python readers. g returns a positive scalar multiplier.
 %

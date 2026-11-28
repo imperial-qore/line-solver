@@ -46,7 +46,7 @@ QsysResult<T> qsys_gig1_approx_klb(const T& lambda, const T& mu, const T& ca, co
     const T three = num_traits<T>::from_int(3);
     const T four = num_traits<T>::from_int(4);
     const T rho = lambda / mu;
-    detail::require_no_pole(T(one - rho), "qsys_gig1_approx_klb");
+    if (detail::saturated(rho, "qsys_gig1_approx_klb")) return {detail::num_inf<T>(), one};
     const T ca2 = num_pow_int(ca, 2);
     const T cs2 = num_pow_int(cs, 2);
     T g;

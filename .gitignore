@@ -42,6 +42,7 @@ _trial_tmp/
 _trial_temp.lock
 .claude/
 .swp
+*.sw[a-p]
 claude_prompts/
 maven/
 release/*.zip
@@ -185,3 +186,7 @@ chaos/results_*/
 # javac @argfile dumps, written beside the module when a compile spills its
 # command line (jar/javac.<timestamp>.args). Regenerated per invocation.
 jar/javac.*.args
+
+# Crash dumps (lqsim, MATLAB). Not a bare "core": python/line_solver/core is a package.
+core.[0-9]*
+/matlab/core

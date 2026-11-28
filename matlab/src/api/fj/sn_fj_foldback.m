@@ -14,9 +14,17 @@ function [QN,UN,RN,TN,CN,XN] = sn_fj_foldback(QN,UN,RN,TN,CN,XN,fjclassmap,Korig
 % All rights reserved.
 
 Kaug = length(fjclassmap);
+% (station, class) cells that absorbed a sibling column: only there is the
+% solver's own response time no longer the class's, and Little's law over the
+% folded QN/TN is recomputed. Elsewhere the solver's value stands, which
+% matters where it is NOT QN/TN: a station holding servers for synchronous
+% calls counts the call in QN while the job is at the callee and excludes
+% that time from RN.
+folded = false(size(QN));
 for a=1:Kaug
     r = fjclassmap(a);
     if r > 0
+        folded(:,r) = folded(:,r) | QN(:,a) ~= 0 | TN(:,a) ~= 0;
         QN(:,r) = QN(:,r) + QN(:,a);
         UN(:,r) = UN(:,r) + UN(:,a);
         TN(:,r) = TN(:,r) + TN(:,a);
@@ -25,10 +33,13 @@ end
 QN = QN(:,1:Korig);
 UN = UN(:,1:Korig);
 TN = TN(:,1:Korig);
+RNin = RN;
 RN = zeros(size(QN));
 for r=1:Korig
     for ist=1:size(QN,1)
-        if TN(ist,r) > 0
+        if ~folded(ist,r) && ist <= size(RNin,1) && r <= size(RNin,2)
+            RN(ist,r) = RNin(ist,r);
+        elseif TN(ist,r) > 0
             RN(ist,r) = QN(ist,r) / TN(ist,r);
         end
     end

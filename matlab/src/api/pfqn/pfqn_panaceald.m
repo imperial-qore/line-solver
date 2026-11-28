@@ -15,7 +15,8 @@
  % @param mu Load-dependent rate matrix (Mx sum(N)).
  % @param terms Number of terms in the normal-usage asymptotic series
  %        (1, 2, or 3; default 3), as in pfqn_panacea.
- % @return Gn Normalizing constant.
+ % @return Gn Normalizing constant, NaN outside normal usage or when the
+ %         retained series terms do not decrease in magnitude.
  % @return lGn Logarithm of normalizing constant.
 %}
 %}
@@ -133,6 +134,18 @@ if terms>=3
                 A(3) = A(3) + 0.5 * N(j) * N(k) * pseudonet(r,m,mups);
             end
         end
+    end
+end
+% The expansion is ASYMPTOTIC, not convergent: a truncation is meaningful only
+% while the retained terms decrease. Normal usage (alpha>0) alone does not
+% guarantee that at small populations: on a two-class repairman model with
+% N=(1,1) and alpha=0.13 the coefficients are 1, -27.25, 2484.4 and the
+% truncated sums give G=7.5, a negative value and 18436 against the exact
+% 2.1333. Outside this regime the expansion has no accuracy to offer, so it
+% reports NaN (the caller's 'not in normal usage' refusal) instead of a number.
+for k=2:terms
+    if abs(A(k)) >= abs(A(k-1))
+        return
     end
 end
 I = sum(A(1:terms));

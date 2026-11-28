@@ -18,13 +18,13 @@
  * DIVERGENCE INSIDE MATLAB: trace_acf.m has two branches. When the Signal
  * Processing Toolbox is present it uses xcorr(...,'coeff'), whose estimator
  * divides every lag by the same n (the biased estimator); otherwise it falls
- * back to autocov, which divides lag p by n-p. The two therefore differ by
- * the factor n/(n-p) at lag p -- the same trace gives different acf values
- * depending on which toolboxes are installed. Measured on the trace
- * 1,2,3,4,5: MATLAB with the toolbox returns 0.4 and -0.1 at lags 1 and 2,
- * while the JAR and the MATLAB fallback return 1/2 and -1/6. The JAR ports
- * the fallback branch, and so does this header -- it is the branch the two
- * codebases share, and the one whose lag-0 value is the sample variance.
+ * back to autocov, which divides lag p by n-1-p. The two therefore differ by
+ * the factor (n-1)/(n-1-p) at lag p -- the same trace gives different acf
+ * values depending on which toolboxes are installed. On the trace 1,2,3,4,5: MATLAB with the toolbox returns 0.4 and -0.1 at lags
+ * 1 and 2, while the MATLAB fallback (and the Python port) returns 8/15 and
+ * -1/5. The JAR ports the fallback branch, and so does this header -- it is
+ * the branch every codebase shares, and the one whose lag-0 value is the
+ * sample variance.
  *
  * OUT-OF-RANGE LAGS: MATLAB clamps them to n-2 and then deletes the clamped
  * entries, the JAR filters out every lag outside (0, n-2]. Both silently

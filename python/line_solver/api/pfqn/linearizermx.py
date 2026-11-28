@@ -173,7 +173,8 @@ def pfqn_linearizermx(
         # Reference: MATLAB pfqn_linearizermx.m lines 104-108
         for ist in range(M):
             for idx, r in enumerate(closed_classes):
-                UN[ist, r] = XN[r] * L[ist, r]
+                # per-server utilization U = X*D/c, as in pfqn_linearizerms
+                UN[ist, r] = XN[r] * L[ist, r] / nservers_arr[ist]
     else:
         QNc = np.empty((M, 0))
         totiter = 0

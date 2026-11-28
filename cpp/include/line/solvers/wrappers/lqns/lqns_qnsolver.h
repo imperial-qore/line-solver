@@ -71,6 +71,7 @@
 #include "line/solvers/wrappers/lqns/solver_lqns.h"
 #include "line/util/error.h"
 #include "line/util/subprocess.h"
+#include "line/util/line_timeout.h"
 #include "line/util/tempdir.h"
 
 namespace line {
@@ -494,7 +495,8 @@ mva::AvgResult<T> qnsolver_engine(const qn::NetworkStruct<T>& L, const QnsOption
     argv.push_back(result_file);
 
     line::util::LineConsole::step("running the qnsolver binary as a subprocess");
-    const util::ProcResult pr = util::capture(argv, opt.timeout);
+    const util::ProcResult pr = util::capture(argv, util::timeout_kill_bound(opt.timeout));
+    if (pr.timedOut) util::timeout_raise_if_killed_on_budget("SolverLQNS: qnsolver");
     if (pr.timedOut)
         throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: qnsolver did not finish within " +
                            std::to_string(opt.timeout) + "s and was killed");

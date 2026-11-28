@@ -71,6 +71,11 @@ public class NetworkSensitivityTable extends AvgTable {
     String method;
 
     /**
+     * Relative finite-difference step of each row, null on the exact branch
+     */
+    List<Double> step;
+
+    /**
      * Number of decimal digits to display
      */
     int nDigits = 5;
@@ -256,6 +261,27 @@ public class NetworkSensitivityTable extends AvgTable {
      */
     public void setMethod(String method) {
         this.method = method;
+    }
+
+    /**
+     * Returns the relative finite-difference step used for each row, the counterpart
+     * of MATLAB's {@code SensTable.Properties.UserData.step}: the fixed step, or, on
+     * the simulator central branch, the step tuned by
+     * {@link jline.api.sim.SimFdEmcfd}. Null on the exact branch.
+     *
+     * @return the per-row steps, or null
+     */
+    public List<Double> getStep() {
+        return step;
+    }
+
+    /**
+     * Sets the per-row finite-difference steps.
+     *
+     * @param step the per-row steps, or null
+     */
+    public void setStep(List<Double> step) {
+        this.step = step;
     }
 
     /**

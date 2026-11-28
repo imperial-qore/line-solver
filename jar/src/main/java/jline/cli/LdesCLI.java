@@ -59,6 +59,8 @@ public class LdesCLI {
         System.out.println("                         station,class,remaining,elapsed,qage,sage,order[,id]");
         System.out.println("  --trackjobs            Export the final job-level state and tagged departures");
         System.out.println("  --trajectory           Request trajectory data");
+        System.out.println("  --sample-path <N>      Export the exact sample path: N rows of events and LINE State");
+        System.out.println("                         (one replication, no warmup removal)");
         System.out.println("  --respt-samples        Export per-job response time samples (empirical CDF input);");
         System.out.println("                         per (station, class) for a Network, per ENTRY for an LQN");
         System.out.println("  --busyperiod <K>       Measure busy periods of orders 1..K per station and class");
@@ -452,6 +454,22 @@ public class LdesCLI {
                 case "--trackjobs":
                     opts.track_jobs = true;
                     break;
+                case "--sample-path":
+                    if (i + 1 >= args.length) {
+                        System.err.println("Error: --sample-path requires the number of rows.");
+                        return 1;
+                    }
+                    try {
+                        opts.samplePathEvents = Integer.parseInt(args[++i]);
+                    } catch (NumberFormatException e) {
+                        System.err.println("Error: Invalid sample-path value.");
+                        return 1;
+                    }
+                    if (opts.samplePathEvents <= 0) {
+                        System.err.println("Error: --sample-path requires a positive number of rows.");
+                        return 1;
+                    }
+                    break;
                 default:
                     if (args[i].startsWith("-")) {
                         System.err.println("Error: Unknown option: " + args[i]);
@@ -505,6 +523,11 @@ public class LdesCLI {
                             + "engine records no station-level sample path.");
                     return 1;
                 }
+                if (opts.samplePathEvents > 0) {
+                    System.err.println("Error: --sample-path is a Network-path option; the layered "
+                            + "engine has no LINE State layout to record.");
+                    return 1;
+                }
                 LayeredNetwork lnModel = (LayeredNetwork) loaded;
                 SolverLDES lnSolver = new SolverLDES(lnModel, opts);
                 lnSolver.getAvg();
@@ -528,6 +551,10 @@ public class LdesCLI {
             // now averages the per-bucket transient series across replications.
             if (timespan != null) {
                 opts.timespan = timespan;
+            }
+            if (opts.samplePathEvents > 0) {
+                // A sample path is one realisation: never an average of replications.
+                opts.replications = 1;
             }
             SolverLDES solver = new SolverLDES(model, opts);
             if (timespan != null) {

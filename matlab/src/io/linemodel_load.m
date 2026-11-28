@@ -339,6 +339,11 @@ if isfield(data, 'nodes')
                     cls = model.getClasses();
                     for ci = 1:length(cls)
                         if strcmp(cls{ci}.name, cname)
+                            % Inf padding, not the zero gap-fill (a zero reads as
+                            % "class not served", see Station.setClassCapacity)
+                            if numel(node.classCap) < ci - 1
+                                node.classCap((numel(node.classCap)+1):(ci-1)) = Inf;
+                            end
                             node.classCap(ci) = ccData.(cname);
                             break;
                         end
@@ -360,6 +365,20 @@ if isfield(data, 'nodes')
                             node.dropRule(ci) = str_to_droprule(drData.(cname));
                             break;
                         end
+                    end
+                end
+            end
+        end
+
+        % Round robin: the per-class time slice (quantum)
+        if isfield(nd, 'quantum') && ~isempty(nd.quantum) && isa(node, 'Queue') && node.schedStrategy == SchedStrategy.RR
+            qFields = fieldnames(nd.quantum);
+            for f = 1:length(qFields)
+                cname = qFields{f};
+                if isKey(class_map, cname)
+                    qd = linemodel.DistCodec.decode(nd.quantum.(cname));
+                    if ~isempty(qd)
+                        node.setQuantum(class_map{cname}, qd);
                     end
                 end
             end
@@ -611,6 +630,15 @@ if isfield(data, 'nodes')
                     node.setOrbit(jc, delayDist, policy, maxOrbit);
                 else
                     node.setRetrial(jc, delayDist, maxAttempts);
+                end
+                if isfield(rjc, 'joinProb') || isfield(rjc, 'persistProb')
+                    joinProb = 1; persistProb = 1;
+                    if isfield(rjc, 'joinProb'), joinProb = rjc.joinProb; end
+                    if isfield(rjc, 'persistProb'), persistProb = rjc.persistProb; end
+                    node.setOrbitPersistence(jc, joinProb, persistProb);
+                end
+                if isfield(rjc, 'searchProb')
+                    node.setOrbitalSearch(jc, rjc.searchProb);
                 end
             end
         end
@@ -919,7 +947,7 @@ for ni = 1:length(ndsSo)
     if isfield(nd, 'pollingType') && ~isempty(nd.pollingType)
         nodeObj = node_map{nd.name};
         ptId = PollingType.fromName(nd.pollingType);
-        if ptId == PollingType.KLIMITED
+        if ptId == PollingType.KLIMITED || ptId == PollingType.GLIMITED
             if isfield(nd, 'pollingPar') && ~isempty(nd.pollingPar)
                 nodeObj.setPollingType(ptId, nd.pollingPar);
             else
@@ -957,6 +985,56 @@ for ni = 1:length(ndsSo)
                 nodeObj.setSwitchover(fromCls, dist);
             end
         end
+    end
+
+    % Polling table, load-dependent order and visit timers (classes by name)
+    if isfield(nd, 'pollingTable') && ~isempty(nd.pollingTable)
+        nodeObj = node_map{nd.name};
+        tabArr = nd.pollingTable;
+        if ~iscell(tabArr)
+            tabArr = num2cell(tabArr);
+        end
+        tab = zeros(1, numel(tabArr));
+        swl = cell(1, numel(tabArr));
+        for t = 1:numel(tabArr)
+            tab(t) = class_map{tabArr{t}.class}.index;
+            if isfield(tabArr{t}, 'switchover') && ~isempty(tabArr{t}.switchover)
+                swl{t} = linemodel.DistCodec.decode(tabArr{t}.switchover);
+            end
+        end
+        nodeObj.setPollingTable(tab, swl);
+    end
+    if isfield(nd, 'pollingOrder') && ~isempty(nd.pollingOrder)
+        nodeObj = node_map{nd.name};
+        poId = PollingOrder.fromName(nd.pollingOrder);
+        if poId == PollingOrder.THRESHOLD
+            nodeObj.setPollingOrder(poId, class_map{nd.pollingOrderClass}, nd.pollingOrderThreshold);
+        else
+            nodeObj.setPollingOrder(poId);
+        end
+    end
+    if isfield(nd, 'pollingTimer') && ~isempty(nd.pollingTimer)
+        nodeObj = node_map{nd.name};
+        tm = nd.pollingTimer;
+        tdArr = tm.distributions;
+        if ~iscell(tdArr)
+            tdArr = num2cell(tdArr);
+        end
+        clsAll = model.getClasses();
+        tlist = cell(1, numel(clsAll));
+        for ti = 1:numel(tdArr)
+            tlist{class_map{tdArr{ti}.class}.index} = linemodel.DistCodec.decode(tdArr{ti}.distribution);
+        end
+        % classes the station does not serve carry no timer; any positive
+        % placeholder keeps setPollingTimer's per-class contract
+        firstT = tlist(~cellfun(@isempty, tlist));
+        for r = 1:numel(tlist)
+            if isempty(tlist{r})
+                tlist{r} = firstT{1};
+            end
+        end
+        preempt = isfield(tm, 'preemptive') && logical(tm.preemptive);
+        nodeObj.setPollingTimer(tlist, PollingTimer.fromName(tm.scope), preempt);
     end
 end
 
@@ -1370,6 +1448,10 @@ if isfield(data, 'tasks')
         % Replication
         if isfield(td, 'replication') && td.replication > 1
             task.setReplication(td.replication);
+        end
+        % HOL priority (written when non-zero, as the JAR LineModelIO does)
+        if isfield(td, 'priority')
+            task.setPriority(td.priority);
         end
         % Admission constraints name their operands, so they can be replayed
         % before the entries they reference exist; getStruct resolves them.

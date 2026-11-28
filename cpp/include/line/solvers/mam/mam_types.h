@@ -127,12 +127,54 @@ struct MamOptions {
      */
     std::size_t mapmsg_quantization = 81;
     /**
+     * `options.config.ispn_place`: the unbounded level of the 'ispn' method, a
+     * place name or 'place.class' in a multiclass net. Empty (the default) takes
+     * the single level that no non-negative S-invariant covers.
+     */
+    std::string ispn_place;
+    /**
+     * `options.config.ispn_maxlevel`: the largest level window the 'ispn'
+     * method explores before refusing the net. 0 keeps spn_ispn's default, 200.
+     */
+    std::size_t ispn_maxlevel = 0;
+    /**
+     * `options.config.censor_level` given as a STATION NAME: the level station
+     * of the 'censor' method (`solver_mam_censor.h`). Empty means not given.
+     */
+    std::string censor_level;
+    /**
+     * `options.config.censor_level` given as a 1-based STATION INDEX. It is
+     * kept as the number the caller wrote, so a non-integer or out-of-range
+     * value is refused (`LINE:input:Argument`) exactly where the reference
+     * refuses it. At most one of `censor_level` and this may be set; with
+     * neither, every station is tried in decreasing order of its job-count range.
+     */
+    std::optional<double> censor_level_index;
+    /**
+     * `options.config.censor_states_max`: the largest generated CTMC the
+     * 'censor' method solves, since its level blocks are dense. 0 selects the
+     * default of 10000; a larger chain is refused as LINE:unsupported:StateSpace.
+     * Unlike MATLAB, the JAR and Python, the C++ SolverMAM has no worst-case
+     * state-space estimator, so it does not screen the method before the chain
+     * is built.
+     */
+    std::size_t censor_states_max = 0;
+    /**
      * `options.config.timescale`: "auto", "discrete" or "continuous". "auto"
      * lets the distributions decide whether the model is slotted; the other two
      * force the reading and raise when the model does not admit it.
      */
     std::string timescale = "auto";
-    /** `options.config.slotlength`: the slot in model time units. */
+    /**
+     * `options.config.slotted`: true asks for the discrete time scale, the same
+     * as timescale "discrete" (solvers::slotted_request, shared with NC and LDES).
+     */
+    bool slotted = false;
+    /**
+     * `options.config.slotlength`: the slot in model time units, the lattice
+     * unit d. It never rescales a law: Geometric, DiscreteUniform and DMAP need
+     * 1/d integral, Det(v) needs v/d integral.
+     */
     double slotlength = 1.0;
     /**
      * `options.timespan`: the transient horizon. SolverOptions('MAM') defaults
@@ -148,9 +190,10 @@ struct MamOptions {
      *
      * 'bgchain' builds a phase-type MIXTURE of the open service laws and has
      * no deterministic-service branch at all, so a Det that survives to it
-     * arrives with no (D0,D1) pair to mix. It therefore needs the Det FITTED
-     * to PH, which is what `solver_mam_analyzer.m:47` says by defaulting
-     * `preserveDet` to `~strcmpi(options.method,'bgchain')`. Every other
+     * arrives with no (D0,D1) pair to mix. 'censor' solves the network CTMC,
+     * which carries no deterministic clock either. Both therefore need the Det
+     * FITTED to PH, which is what `solver_mam_analyzer.m:68` says by defaulting
+     * `preserveDet` to `~any(strcmpi(method,{'bgchain','censor'}))`. Every other
      * method wants the Det preserved so the exact MAP/D/c branch can claim it.
      *
      * The method name is compared exactly, not case-insensitively as the
@@ -159,7 +202,7 @@ struct MamOptions {
      * time an analyzer reads this.
      */
     bool preserve_det_resolved() const {
-        return preserve_det.value_or(method != "bgchain");
+        return preserve_det.value_or(method != "bgchain" && method != "censor");
     }
 };
 

@@ -151,8 +151,10 @@ for ist = 1:M
             else
                 arrival_rate_to_queue = 0;
                 for src_ist = 1:M
-                    if source_arrivals(src_ist, r) > 0
-                        arrival_rate_to_queue = arrival_rate_to_queue + source_arrivals(src_ist, r) * P((src_ist - 1) * K + r, (ist - 1) * K + r);
+                    for s = 1:K % summed over the source class: see solver_fluid_matrix
+                        if source_arrivals(src_ist, s) > 0
+                            arrival_rate_to_queue = arrival_rate_to_queue + source_arrivals(src_ist, s) * P((src_ist - 1) * K + s, (ist - 1) * K + r);
+                        end
                     end
                 end
                 if arrival_rate_to_queue > 0

@@ -3,8 +3,7 @@ clear solver AvgTable;
 % Flat counterpart of lqn_fork_open_arrival.m: one fork-join traversed by an
 % open class (Poisson rate 0.1) and by a closed class (1 job, think time 1), so
 % the same fork carries exogenous and closed traffic at once. The MVA fork-join
-% transform solves this; the layered builder refuses the analogous LQN because
-% the transform's auxiliary Source collides with the layer's open-stream Source.
+% transform solves this, and SolverLN solves the analogous LQN.
 %
 % Reference (SolverJMT, seed 23000, 2e5 samples): Branch1 open RespT 0.362,
 % Branch1 closed RespT 0.310, Join open RespT 0.215, closed tput 0.540.

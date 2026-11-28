@@ -3,6 +3,7 @@ function [QNn,UNn,RNn,TNn,ANn,WNn] = getAvgNode(self, Q, U, R, T, A, W)
 %
 % Compute average utilizations at steady-state for all nodes
 
+self.assertNetworkQuery('getAvgNode');
 if nargin == 1 % no parameter
     if   isempty(self.model.handles) || ~isfield(self.model.handles,'Q') || ...
         ~isfield(self.model.handles,'U') || ~isfield(self.model.handles,'R') || ...

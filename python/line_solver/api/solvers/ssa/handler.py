@@ -11,6 +11,7 @@ keeps the public result/options dataclasses and the method dispatcher; the
 retained as thin delegators to the unified engine.
 """
 
+import warnings
 import numpy as np
 from dataclasses import dataclass
 from typing import Optional, Dict, List, Tuple
@@ -35,6 +36,7 @@ class SolverSSAOptions:
     timeout: float = float('inf')  # Wall-clock time budget in seconds (inf = no budget)
     nreplicas: Optional[int] = None  # options.config.nreplicas: replications of the parallel method (None = 8)
     state_space_gen: str = 'default'  # options.config.state_space_gen: 'full' reads metrics off the simulated state space (NRM)
+    timestep: Optional[float] = None  # options.timestep: fixed step h of the 'tstep' method (None = default rule)
 
 
 @dataclass
@@ -168,6 +170,8 @@ def _solver_ssa_engines(
     - ``parallel`` / ``para``            -> seeded serial replicas
     - ``nrm``                            -> dedicated next-reaction method
                                             (falls back to serial if unsupported)
+    - ``tstep``                          -> fixed-increment time-stepped
+                                            approximation (WanSH23), no fallback
     """
     if options is None:
         options = SolverSSAOptions()
@@ -187,6 +191,12 @@ def _solver_ssa_engines(
         options = _dc.replace(options, warmupfrac=_wf)
     else:
         options.warmupfrac = _wf
+
+    # Fixed-increment time-stepped approximation (WanSH23): its own engine, no
+    # sample path and no fallback; ssa_tstep_refusal is enforced inside it.
+    if method in ('tstep', 'ssa.tstep'):
+        from .tstep import solver_ssa_tstep
+        return solver_ssa_tstep(sn, options)
 
     # A FLUID PETRI NET HAS ONE ENGINE, the NRM Petri runner (ssa_fluid_refusal), so it is sent there under every
     # method that can reach it and refused by name under the rest, before any arm below can pick the serial engine.
@@ -249,6 +259,16 @@ def _solver_ssa_engines(
             supported = False
         # State-dependent routing draws from sn.rtfun, which only the serial engine evaluates.
         if supported and not _sdr_nrm_ok(sn):
+            supported = False
+        # Non-persistent retrial customers and orbital search have no reaction form.
+        from .nrm import _orbitext_nrm_ok
+        if supported and not _orbitext_nrm_ok(sn):
+            supported = False
+        # True BAS holds a refused job at the blocking station; only the serial
+        # engine has the held-job arcs (BUG-110).
+        from .nrm import _bas_nrm_ok
+        if supported and not _bas_nrm_ok(sn):
+            warnings.warn("NRM has no held-job arcs for true BAS blocking; falling back to the serial method.")
             supported = False
         if supported:
             return solver_ssa_nrm_dispatch(sn, options)

@@ -168,6 +168,12 @@ public class LINE extends SolverAUTO {
             case "scb.upper":
             case "scb.lower":
             case "ldac.lower":
+            case "kriz.upper":
+            case "kriz.lower":
+            case "ibjb.upper":
+            case "ibjb.lower":
+            case "ldsy.upper":
+            case "ldsy.lower":
             case "qr":
             case "lr":
             case "qrf.mmi":

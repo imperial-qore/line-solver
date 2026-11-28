@@ -89,6 +89,11 @@ if isfield(sn,'replyblock') && ~isempty(sn.replyblock) && size(sn.replyblock,1) 
     end
     space = unique(space,'rows');
     space = space(end:-1:1,:);
+    % Rows with fewer held servers first, so the first row (the default initial
+    % state, initFromMarginal) holds none: a marginal places no job at a callee,
+    % and a server held for a call nobody is serving is never released.
+    [~, ord] = sort(sum(space(:, end-numel(rclasses)+1:end), 2));
+    space = space(ord,:);
     return
 end
 
@@ -247,7 +252,7 @@ switch sn.nodetype(ind)
                         space = [space; state];
                     end
                 end
-            case {SchedStrategy.FCFSPI, SchedStrategy.FCFSPR, SchedStrategy.FCFSPIPRIO, SchedStrategy.FCFSPRPRIO, SchedStrategy.LCFSPI, SchedStrategy.LCFSPR, SchedStrategy.LCFSPIPRIO, SchedStrategy.LCFSPRPRIO, SchedStrategy.EDF}
+            case {SchedStrategy.FCFSPI, SchedStrategy.FCFSPR, SchedStrategy.FCFSPIPRIO, SchedStrategy.FCFSPRPRIO, SchedStrategy.LCFSPI, SchedStrategy.LCFSPR, SchedStrategy.LCFSPIPRIO, SchedStrategy.LCFSPRPRIO, SchedStrategy.EDF, SchedStrategy.RR}
                 sizeEstimator = multinomialln(n) - gammaln(sum(n)) + gammaln(1+sn.cap(ist));
                 sizeEstimator = round(sizeEstimator/log(10));
                 if sizeEstimator > 3
@@ -477,7 +482,16 @@ switch sn.nodetype(ind)
                 % PAS/OI: local state is the full ordered class-index list, left-aligned and zero-padded -- see _kb/04-networkstruct.md
                 W = sn.cap(ist);
                 if isinf(W)
-                    line_error(mfilename,'PAS stations require finite capacity for state-space generation.');
+                    % An uncapped OI station has no fixed-width ordered list, so it
+                    % has no state space; an EMPTY one still has a state, the empty
+                    % list, which is all the analytical routes (open OI networks,
+                    % SOLVER_OI_OPEN_ANALYZER) need from the default initial state.
+                    % Any state-space solver that tries to fill it is refused here or
+                    % in AFTEREVENTSTATIONPAS.
+                    if sum(n) > 0
+                        line_error(mfilename,'PAS stations require finite capacity for state-space generation.');
+                    end
+                    W = 1;    % the empty list, one zero-padded slot (a 1x0 row would read as no state)
                 end
                 if sum(n) == 0
                     space = zeros(1, W);
@@ -503,15 +517,27 @@ switch sn.nodetype(ind)
         % The polling controller trails the routing variables, matching the
         % nvars column order (modulation, routing, node block).
         space = State.pollingSpace(sn, ind, space);
-        % True BAS blocked marker (nvars col 2*R+1): gate on sn.isbasblocking, not the station's own drop rule (BUG-83) -- see _kb/04-networkstruct.md
+        % Round robin: the quantum phases of the jobs in service, which own
+        % the node block exactly as the polling controller does elsewhere.
+        space = State.rrSpace(sn, ind, space);
+        % True BAS held-job block (nvars col group 2*R+1): gate on sn.isbasblocking, not the station's own drop rule (BUG-83) -- see _kb/04-networkstruct.md
+        % BUG-110: one counter per target code (State.basCodes); each row is
+        % expanded by every held vector its in-service jobs admit.
         if ~isempty(sn.isbasblocking) && numel(sn.isbasblocking) >= ind ...
-                && sn.isbasblocking(ind) == 1 && sum(n) > 0
-            space = State.cartesian(space, [0;1]);
+                && sn.isbasblocking(ind) == 1
+            space = State.basExpandSpace(sn, ind, space);
         end
         % Server breakdown status (nvars col 2*R+1): enumerated for EVERY marginal incl. empty -- see _kb/04-networkstruct.md
         if isfield(sn,'hasbreakdown') && ~isempty(sn.hasbreakdown) && numel(sn.hasbreakdown) >= ind ...
                 && sn.hasbreakdown(ind) == 1
             space = State.cartesian(space, [0;1]);
+        end
+        % Retrial with a finite number of attempts (SolverCTMC copy only, see
+        % solver_ctmc_attempts): the orbit split over its attempt levels, every
+        % composition of each row's orbit size, LAST so the block trails the row.
+        if isfield(sn,'ctmcstate') && numel(sn.ctmcstate) >= ind && isstruct(sn.ctmcstate{ind}) ...
+                && isfield(sn.ctmcstate{ind},'attempts')
+            space = sub_attempts(sn, ind, space, phases);
         end
     case NodeType.Cache
         switch sn.sched(ist)
@@ -534,6 +560,36 @@ space = unique(space,'rows'); % do not comment, required to sort empty state as 
 space = space(end:-1:1,:); % so that states with jobs in phase 1 comes earlier
 end
 
+function out = sub_attempts(sn, ind, space, phases)
+% Expand each row by every split of its orbit (the retrial class tokens in
+% the buffer) over the attempt levels of solver_ctmc_attempts.
+info = sn.ctmcstate{ind}.attempts;
+M = info.M;
+bw = size(space,2) - sum(phases) - (sum(sn.nvars(ind,:)) - M);
+out = [];
+for i = 1:size(space,1)
+    o = 0;
+    if bw > 0
+        o = sum(space(i,1:bw) == info.cls);
+    end
+    comps = sub_compositions(o, M);
+    out = [out; repmat(space(i,:), size(comps,1), 1), comps]; %#ok<AGROW>
+end
+end
+
+function C = sub_compositions(total, parts)
+% nonnegative integer vectors of length PARTS summing to TOTAL
+if parts == 1
+    C = total;
+    return
+end
+C = zeros(0, parts);
+for first = total:-1:0
+    rest = sub_compositions(total - first, parts - 1);
+    C = [C; repmat(first, size(rest,1), 1), rest]; %#ok<AGROW>
+end
+end
+
 function space = sub_trailingvars(sn, ind, R, space, n)
 % Append the shared trailing local-variable column (nvars col 2*R+1) on the
 % empty-station early-return paths, which bypass the general appends at the end
@@ -543,10 +599,15 @@ if isfield(sn,'hasbreakdown') && ~isempty(sn.hasbreakdown) ...
         && numel(sn.hasbreakdown) >= ind && sn.hasbreakdown(ind) == 1
     % Server status enumerated for the empty station too (unlike BAS/polling), else queue length inflates by ~1 job -- see _kb/04-networkstruct.md
     space = State.cartesian(space, [0;1]);
-elseif size(sn.nvars,2) >= 2*R+1 && sn.nvars(ind, 2*R+1) == 1
-    % True BAS: keep the empty-station state width consistent (blocked=0); a
-    % job can only be held at the server when the station is non-empty.
-    space = State.cartesian(space, 0);
+elseif sn.isstation(ind) && sn.sched(sn.nodeToStation(ind)) == SchedStrategy.RR
+    % Round robin: an empty station has an all-zero quantum block.
+    space = State.rrSpace(sn, ind, space);
+elseif ~isempty(sn.isbasblocking) && numel(sn.isbasblocking) >= ind ...
+        && sn.isbasblocking(ind) == 1
+    % True BAS: keep the empty-station state width consistent (no held job,
+    % one zero per target code); a job can only be held at the server when
+    % the station is non-empty.
+    space = State.cartesian(space, zeros(1, sn.nvars(ind, 2*R+1)));
 end
 end
 

@@ -17,7 +17,7 @@ else:
 import sys
 sys.path.append('../')
 sys.path.append('.')
-import src.rmf_tool as rmf
+import src.rmftool as rmf
 
 def cacheModel(N, M, alpha):
     """

@@ -87,6 +87,11 @@ public class LineModelIO {
         JsonObject modelObj = new JsonObject();
         modelObj.addProperty("type", "Network");
         modelObj.addProperty("name", model.getName());
+        // The directory every Logger writes into, model-level as MATLAB keeps it
+        // (Network.setLogPath) and as C++ network_writer writes it.
+        if (model.getLogPath() != null && model.getLogPath().length() > 0) {
+            modelObj.addProperty("logPath", model.getLogPath());
+        }
 
         // Nodes
         modelObj.add("nodes", serializeNetworkNodes(model));
@@ -929,6 +934,19 @@ public class LineModelIO {
                         nodeObj.add("swapGraph", sgRows);
                     }
                 }
+                // Round robin: per-class time slice (quantum), {className: distribution}
+                if (queue.getSchedStrategy() == SchedStrategy.RR) {
+                    JsonObject qObj = new JsonObject();
+                    for (JobClass jc : model.getClasses()) {
+                        Distribution qd = queue.getQuantum(jc);
+                        if (qd != null) {
+                            qObj.add(jc.getName(), serializeDistribution(qd));
+                        }
+                    }
+                    if (qObj.size() > 0) {
+                        nodeObj.add("quantum", qObj);
+                    }
+                }
 
                 // Heterogeneous server types
                 if (queue.isHeterogeneous()) {
@@ -1003,6 +1021,19 @@ public class LineModelIO {
                         int maxOrbit = queue.getOrbitMaxJobs(jc);
                         if (maxOrbit >= 0) {
                             rjc.addProperty("maxOrbit", maxOrbit);
+                        }
+                        // non-persistence (p, q) and orbital search, only when not default
+                        double joinProb = queue.getOrbitJoinProbability(jc);
+                        if (joinProb < 1) {
+                            rjc.addProperty("joinProb", joinProb);
+                        }
+                        double persistProb = queue.getOrbitPersistProbability(jc);
+                        if (persistProb < 1) {
+                            rjc.addProperty("persistProb", persistProb);
+                        }
+                        double searchProb = queue.getOrbitalSearch(jc);
+                        if (searchProb > 0) {
+                            rjc.addProperty("searchProb", searchProb);
                         }
                         retObj.add(jc.getName(), rjc);
                     }
@@ -1136,7 +1167,7 @@ public class LineModelIO {
                     PollingType pt = ps.getPollingType();
                     if (pt != null) {
                         nodeObj.addProperty("pollingType", pt.name());
-                        if (pt == PollingType.KLIMITED) {
+                        if (pt == PollingType.KLIMITED || pt == PollingType.GLIMITED) {
                             nodeObj.addProperty("pollingPar", ps.getPollingK());
                         }
                     }
@@ -1169,6 +1200,50 @@ public class LineModelIO {
                 }
                 if (soArr.size() > 0) {
                     nodeObj.add("switchoverTimes", soArr);
+                }
+                // Polling table, load-dependent order and visit timers, classes by name
+                if (queue.getSchedStrategy() == SchedStrategy.POLLING) {
+                    java.util.List<JobClass> ptab = queue.getPollingTable();
+                    if (ptab != null && !ptab.isEmpty()) {
+                        java.util.List<Distribution> psw = queue.getPollingTableSw();
+                        JsonArray tabArr = new JsonArray();
+                        for (int t = 0; t < ptab.size(); t++) {
+                            JsonObject te = new JsonObject();
+                            te.addProperty("class", ptab.get(t).getName());
+                            if (psw != null && psw.size() > t && psw.get(t) != null) {
+                                te.add("switchover", serializeDistribution(psw.get(t)));
+                            }
+                            tabArr.add(te);
+                        }
+                        nodeObj.add("pollingTable", tabArr);
+                    }
+                    jline.lang.constant.PollingOrder po = queue.getPollingOrder();
+                    if (po != null && po != jline.lang.constant.PollingOrder.CYCLIC) {
+                        nodeObj.addProperty("pollingOrder", jline.lang.constant.PollingOrder.toName(po));
+                        if (po == jline.lang.constant.PollingOrder.THRESHOLD) {
+                            nodeObj.addProperty("pollingOrderClass", queue.getPollingOrderClass().getName());
+                            nodeObj.addProperty("pollingOrderThreshold", queue.getPollingOrderThreshold());
+                        }
+                    }
+                    jline.lang.constant.PollingTimer pts = queue.getPollingTimerScope();
+                    if (pts != null && pts != jline.lang.constant.PollingTimer.NONE) {
+                        JsonObject tm = new JsonObject();
+                        tm.addProperty("scope", jline.lang.constant.PollingTimer.toName(pts));
+                        tm.addProperty("preemptive", queue.getPollingTimerPreempt());
+                        JsonArray tdArr = new JsonArray();
+                        Map<JobClass, Distribution> ptm = queue.getPollingTimer();
+                        for (JobClass jc : classes) {
+                            Distribution td = ptm == null ? null : ptm.get(jc);
+                            if (td != null) {
+                                JsonObject tdj = new JsonObject();
+                                tdj.addProperty("class", jc.getName());
+                                tdj.add("distribution", serializeDistribution(td));
+                                tdArr.add(tdj);
+                            }
+                        }
+                        tm.add("distributions", tdArr);
+                        nodeObj.add("pollingTimer", tm);
+                    }
                 }
 
             } else if (node instanceof Fork) {
@@ -1445,8 +1520,12 @@ public class LineModelIO {
                             }
                         }
                         // Marking-dependent firing-rate multiplier g_mode(marking),
-                        // materialized over the enabling (place,class) box lattice.
-                        // Timed modes only; a null handle is omitted (unit multiplier).
+                        // materialized over the box lattice of EVERY class of every
+                        // input place of the mode, the domain g is documented to read
+                        // (a class-A mode may be scaled by the class-B count of its
+                        // input place; the enabling slots alone flattened such a g to
+                        // g(0)). Mirrors linemodel_save.m. Timed modes only; a null
+                        // handle is omitted (unit multiplier).
                         SerializableFunction<Matrix, Double> gmod = trans.getFiringRateDependence(mode);
                         Matrix ecMatMod = trans.enablingConditions.get(mode);
                         if (gmod != null && ts != TimingStrategy.IMMEDIATE && ecMatMod != null) {
@@ -1455,18 +1534,30 @@ public class LineModelIO {
                             JsonArray slotArr = new JsonArray();
                             JsonArray cutArr = new JsonArray();
                             for (int ni = 0; ni < ecMatMod.getNumRows(); ni++) {
+                                boolean isInput = false;
                                 for (int ci = 0; ci < ecMatMod.getNumCols(); ci++) {
                                     if (ecMatMod.get(ni, ci) > 0) {
-                                        double pcap = allNodes.get(ni).getCap();
-                                        int cap = (Double.isFinite(pcap) && pcap < Integer.MAX_VALUE) ? (int) Math.round(pcap) : 10;
-                                        slotIdx.add(new int[]{ni, ci});
-                                        slotCap.add(new int[]{cap});
-                                        JsonObject sm = new JsonObject();
-                                        sm.addProperty("node", allNodes.get(ni).getName());
-                                        sm.addProperty("class", classes.get(ci).getName());
-                                        slotArr.add(sm);
-                                        cutArr.add(cap);
+                                        isInput = true;
                                     }
+                                }
+                                if (!isInput) {
+                                    continue;
+                                }
+                                double pcap = allNodes.get(ni).getCap();
+                                if (!Double.isFinite(pcap) || pcap >= Integer.MAX_VALUE) {
+                                    pcap = Double.POSITIVE_INFINITY;
+                                }
+                                for (int ci = 0; ci < classes.size(); ci++) {
+                                    double cc = (classes.get(ci) instanceof ClosedClass)
+                                            ? ((ClosedClass) classes.get(ci)).getPopulation() : 10;
+                                    int cap = (int) Math.round(Math.min(pcap, cc));
+                                    slotIdx.add(new int[]{ni, ci});
+                                    slotCap.add(new int[]{cap});
+                                    JsonObject sm = new JsonObject();
+                                    sm.addProperty("node", allNodes.get(ni).getName());
+                                    sm.addProperty("class", classes.get(ci).getName());
+                                    slotArr.add(sm);
+                                    cutArr.add(cap);
                                 }
                             }
                             if (!slotIdx.isEmpty()) {
@@ -1565,6 +1656,9 @@ public class LineModelIO {
                     nodeObj.add("modes", modesArr);
                 }
 
+            } else if (node instanceof Logger) {
+                nodeObj.addProperty("type", "Logger");
+                encodeLogger((Logger) node, nodeObj);
             } else {
                 nodeObj.addProperty("type", node.getClass().getSimpleName());
             }
@@ -1606,6 +1700,27 @@ public class LineModelIO {
         return nodesArr;
     }
 
+    /**
+     * Reference station a closed bare {@link Signal} placeholder resolves to, as
+     * MATLAB resolveSignals and Python {@code _closed_signal_refstat} pick it: the
+     * target class's reference station when set, else the first Delay, the first
+     * Queue, or the first station.
+     */
+    private static Station closedSignalRefStation(Network model, Signal sg) {
+        JobClass target = sg.getTargetJobClass();
+        if (target != null && target.getReferenceStation() != null) {
+            return target.getReferenceStation();
+        }
+        List<Station> stations = model.getStations();
+        for (Station st : stations) {
+            if (st instanceof Delay) return st;
+        }
+        for (Station st : stations) {
+            if (st instanceof Queue && !(st instanceof Delay)) return st;
+        }
+        return stations.isEmpty() ? null : stations.get(0);
+    }
+
     private static JsonArray serializeNetworkClasses(Network model) {
         JsonArray classesArr = new JsonArray();
         List<JobClass> classes = model.getClasses();
@@ -1644,6 +1759,34 @@ public class LineModelIO {
                 }
                 if (cs.getRemovalPolicy() != null && cs.getRemovalPolicy() != RemovalPolicy.RANDOM) {
                     classObj.addProperty("removalPolicy", RemovalPolicy.toText(cs.getRemovalPolicy()));
+                }
+            } else if (jc instanceof Signal) {
+                // Bare Signal placeholder (not yet resolved to OpenSignal/ClosedSignal).
+                // Without this branch the class was written with no "type" and no
+                // reader could load it back. It is resolved here as Python's
+                // save_model and MATLAB's resolveSignals do: open iff the model has a
+                // Source; a closed one gets the refNode the C++ reader requires (its
+                // target class's reference station, else the first Delay, the first
+                // Queue, or the first station).
+                Signal sg = (Signal) jc;
+                classObj.addProperty("type", "Signal");
+                boolean sigOpen = model.getIndexSourceNode() >= 0;
+                classObj.addProperty("openOrClosed", sigOpen ? "Open" : "Closed");
+                if (!sigOpen) {
+                    Station sigRef = closedSignalRefStation(model, sg);
+                    if (sigRef != null) {
+                        classObj.addProperty("refNode", sigRef.getName());
+                    }
+                }
+                classObj.addProperty("signalType", SignalType.toText(sg.getSignalType()));
+                if (sg.getTargetJobClass() != null) {
+                    classObj.addProperty("targetClass", sg.getTargetJobClass().getName());
+                }
+                if (sg.getRemovalDistribution() != null) {
+                    classObj.add("removalDistribution", serializeDistribution(sg.getRemovalDistribution()));
+                }
+                if (sg.getRemovalPolicy() != null && sg.getRemovalPolicy() != RemovalPolicy.RANDOM) {
+                    classObj.addProperty("removalPolicy", RemovalPolicy.toText(sg.getRemovalPolicy()));
                 }
             } else if (jc instanceof OpenClass) {
                 classObj.addProperty("type", "Open");
@@ -2506,11 +2649,19 @@ public class LineModelIO {
             params.addProperty("a", ((Number) dist.getParam(1).getValue()).doubleValue());
             params.addProperty("b", ((Number) dist.getParam(2).getValue()).doubleValue());
             obj.add("params", params);
-        } else if ("Weibull".equals(name)) {
+        } else if ("Weibull".equals(name) || "LogLogistic".equals(name)) {
+            // both: alpha = scale (param 1), beta = shape (param 2)
             JsonObject params = new JsonObject();
             params.addProperty("alpha", ((Number) dist.getParam(1).getValue()).doubleValue());
             params.addProperty("beta", ((Number) dist.getParam(2).getValue()).doubleValue());
             obj.add("params", params);
+        } else if ("MassAtOrigin".equals(name) || "Defective".equals(name)) {
+            // {"params": {"p0" | "pInf": p}, "dist": {...}}, inner law encoded recursively
+            JsonObject params = new JsonObject();
+            params.addProperty("MassAtOrigin".equals(name) ? "p0" : "pInf",
+                    ((Number) dist.getParam(1).getValue()).doubleValue());
+            obj.add("params", params);
+            obj.add("dist", serializeDistribution((Distribution) dist.getParam(2).getValue()));
         } else if ("Pareto".equals(name)) {
             JsonObject params = new JsonObject();
             params.addProperty("alpha", ((Number) dist.getParam(1).getValue()).doubleValue());
@@ -2746,6 +2897,29 @@ public class LineModelIO {
                 ep.addProperty("lft", lft);
             }
             obj.add("expolynomial", ep);
+        } else if (dist instanceof NNPP) {
+            // All fields inside "params", like NHPP: the NNPP wire format is
+            // {"type":"NNPP","params":{"rate":{kind,...},"horizon","dispersion","cyclic","Q"}}.
+            obj.addProperty("type", "NNPP");
+            NNPP nn = (NNPP) dist;
+            JsonObject rateObj = new JsonObject();
+            rateObj.addProperty("kind", nn.getKind());
+            if (nn.getKindCode() == NNPP.KIND_EPTMP) {
+                rateObj.add("alpha", doublesToJsonArray(nn.getAlpha()));
+                rateObj.add("gamma", doublesToJsonArray(nn.getGamma()));
+                rateObj.add("omega", doublesToJsonArray(nn.getOmega()));
+                rateObj.add("phi", doublesToJsonArray(nn.getPhi()));
+            } else {
+                rateObj.add("times", doublesToJsonArray(nn.getTimes()));
+                rateObj.add("rates", doublesToJsonArray(nn.getRates()));
+            }
+            JsonObject nnParams = new JsonObject();
+            nnParams.add("rate", rateObj);
+            nnParams.addProperty("horizon", nn.getHorizon());
+            nnParams.addProperty("dispersion", nn.getDispersion());
+            nnParams.addProperty("cyclic", nn.isCyclic());
+            nnParams.addProperty("Q", nn.getQ());
+            obj.add("params", nnParams);
         } else if (dist instanceof NHPP) {
             obj.addProperty("type", "NHPP");
             NHPP nhppDist = (NHPP) dist;
@@ -3062,6 +3236,10 @@ public class LineModelIO {
             return new Expolynomial(density, eft, lft);
         }
 
+        if ("NNPP".equals(type)) {
+            return deserializeNNPP(obj);
+        }
+
         // see _kb/09-ldes-and-cache.md (fit-specification vs explicit-parameters precedence)
         if (!obj.has("params") && obj.has("fit")) {
             return deserializeFit(type, obj.getAsJsonObject("fit"));
@@ -3126,6 +3304,21 @@ public class LineModelIO {
             double alpha = params.get("alpha").getAsDouble();  // scale
             double beta = params.get("beta").getAsDouble();    // shape
             return new Weibull(beta, alpha);  // constructor: Weibull(shape, scale)
+        } else if ("LogLogistic".equals(type)) {
+            JsonObject params = requireParams(obj, type);
+            double alpha = params.get("alpha").getAsDouble();  // scale
+            double beta = params.get("beta").getAsDouble();    // shape
+            return new LogLogistic(beta, alpha);  // constructor: LogLogistic(shape, scale)
+        } else if ("MassAtOrigin".equals(type) || "Defective".equals(type)) {
+            JsonObject params = requireParams(obj, type);
+            if (!obj.has("dist") || !obj.get("dist").isJsonObject()) {
+                throw new IllegalArgumentException(type + " requires a nested \"dist\" object");
+            }
+            Distribution inner = deserializeDistribution(obj.getAsJsonObject("dist"));
+            if ("MassAtOrigin".equals(type)) {
+                return new MassAtOrigin(inner, params.get("p0").getAsDouble());
+            }
+            return new Defective(inner, params.get("pInf").getAsDouble());
         } else if ("Pareto".equals(type)) {
             JsonObject params = requireParams(obj, type);
             double alpha = params.get("alpha").getAsDouble();
@@ -3347,8 +3540,10 @@ public class LineModelIO {
             }
             return new jline.lang.processes.BMAP(D0, Db);
         } else if ("MarkedMMPP".equals(type)) {
-            // Process cell in M3A layout {D0, D1_agg, D11..D1K}, taken verbatim.
-            // Under "params", as above.
+            // The cell is {D0, D11..D1K} (MATLAB, Python) or the M3A layout
+            // {D0, D1_agg, D11..D1K} (this writer), and the mark count K tells
+            // them apart exactly as MATLAB MarkedMMPP(D,K) does. Taking the cell
+            // verbatim read MATLAB's bare form as M3A, i.e. D11 as the aggregate.
             JsonArray dArr = blockArray(obj, "D");
             if (dArr == null || dArr.size() < 2) {
                 throw new IllegalArgumentException("MarkedMMPP requires at least D0 and D1");
@@ -3356,6 +3551,11 @@ public class LineModelIO {
             jline.util.matrix.MatrixCell cell = new jline.util.matrix.MatrixCell();
             for (int k = 0; k < dArr.size(); k++) {
                 cell.set(k, jsonToMatrix2DLenient(dArr.get(k)));
+            }
+            JsonObject mmppParams = obj.has("params") && obj.get("params").isJsonObject()
+                    ? obj.getAsJsonObject("params") : obj;
+            if (mmppParams.has("K")) {
+                return new jline.lang.processes.MarkedMMPP(cell, mmppParams.get("K").getAsInt());
             }
             return new jline.lang.processes.MarkedMMPP(cell);
         } else if ("EmpiricalCDF".equals(type) || "EmpiricalCdf".equals(type)) {
@@ -3518,12 +3718,80 @@ public class LineModelIO {
     }
 
     // ========================================================================
+    // LOGGER CODEC
+    // ========================================================================
+
+    /*
+     * A Logger travels as its file name, its own directory and the seven trace
+     * columns, the keys C++ network_writer/network_reader use. The defaults are
+     * MATLAB's Logger constructor (timestamp, jobID and jobClass on, the rest
+     * off): a flag is written only where it leaves that default, and a missing
+     * flag reads as it, so a document from any writer means the same trace. The
+     * directory falls back to the model-level logPath at run time, the native
+     * engine's rule, and a Logger with no file name writes logger_<name>.csv.
+     */
+    private static final boolean LOGGER_DEF_START_TIME = jline.lang.nodes.Logger.DEFAULT_START_TIME;
+    private static final boolean LOGGER_DEF_LOGGER_NAME = jline.lang.nodes.Logger.DEFAULT_LOGGER_NAME;
+    private static final boolean LOGGER_DEF_TIMESTAMP = jline.lang.nodes.Logger.DEFAULT_TIMESTAMP;
+    private static final boolean LOGGER_DEF_JOB_ID = jline.lang.nodes.Logger.DEFAULT_JOB_ID;
+    private static final boolean LOGGER_DEF_JOB_CLASS = jline.lang.nodes.Logger.DEFAULT_JOB_CLASS;
+    private static final boolean LOGGER_DEF_TIME_SAME_CLASS = jline.lang.nodes.Logger.DEFAULT_TIME_SAME_CLASS;
+    private static final boolean LOGGER_DEF_TIME_ANY_CLASS = jline.lang.nodes.Logger.DEFAULT_TIME_ANY_CLASS;
+
+    private static void encodeLogger(Logger lg, JsonObject nodeObj) {
+        if (lg.getFileName() != null && lg.getFileName().length() > 0) {
+            nodeObj.addProperty("fileName", lg.getFileName());
+        }
+        if (lg.getFilePath() != null && lg.getFilePath().length() > 0) {
+            nodeObj.addProperty("filePath", lg.getFilePath());
+        }
+        if (lg.getStartTime() != LOGGER_DEF_START_TIME) nodeObj.addProperty("startTime", lg.getStartTime());
+        if (lg.getLoggerName() != LOGGER_DEF_LOGGER_NAME) nodeObj.addProperty("loggerName", lg.getLoggerName());
+        if (lg.getTimestamp() != LOGGER_DEF_TIMESTAMP) nodeObj.addProperty("timestamp", lg.getTimestamp());
+        if (lg.getJobID() != LOGGER_DEF_JOB_ID) nodeObj.addProperty("jobID", lg.getJobID());
+        if (lg.getJobClass() != LOGGER_DEF_JOB_CLASS) nodeObj.addProperty("jobClass", lg.getJobClass());
+        if (lg.getTimeSameClass() != LOGGER_DEF_TIME_SAME_CLASS) {
+            nodeObj.addProperty("timeSameClass", lg.getTimeSameClass());
+        }
+        if (lg.getTimeAnyClass() != LOGGER_DEF_TIME_ANY_CLASS) {
+            nodeObj.addProperty("timeAnyClass", lg.getTimeAnyClass());
+        }
+    }
+
+    private static boolean loggerFlag(JsonObject nodeObj, String key, boolean def) {
+        return (nodeObj.has(key) && !nodeObj.get(key).isJsonNull()) ? nodeObj.get(key).getAsBoolean() : def;
+    }
+
+    private static Logger decodeLogger(Network model, String nodeName, JsonObject nodeObj) {
+        String fileName = (nodeObj.has("fileName") && !nodeObj.get("fileName").isJsonNull())
+                ? nodeObj.get("fileName").getAsString() : "";
+        String filePath = (nodeObj.has("filePath") && !nodeObj.get("filePath").isJsonNull())
+                ? nodeObj.get("filePath").getAsString() : "";
+        Logger lg = new Logger(model, nodeName, fileName);
+        // Set both parts directly: the constructor splits one path, and an empty
+        // file name or a separate directory would not survive that split.
+        lg.fileName = fileName;
+        lg.filePath = filePath;
+        lg.setStartTime(loggerFlag(nodeObj, "startTime", LOGGER_DEF_START_TIME));
+        lg.setLoggerName(loggerFlag(nodeObj, "loggerName", LOGGER_DEF_LOGGER_NAME));
+        lg.setTimestamp(loggerFlag(nodeObj, "timestamp", LOGGER_DEF_TIMESTAMP));
+        lg.setJobID(loggerFlag(nodeObj, "jobID", LOGGER_DEF_JOB_ID));
+        lg.setJobClass(loggerFlag(nodeObj, "jobClass", LOGGER_DEF_JOB_CLASS));
+        lg.setTimeSameClass(loggerFlag(nodeObj, "timeSameClass", LOGGER_DEF_TIME_SAME_CLASS));
+        lg.setTimeAnyClass(loggerFlag(nodeObj, "timeAnyClass", LOGGER_DEF_TIME_ANY_CLASS));
+        return lg;
+    }
+
+    // ========================================================================
     // NETWORK LOAD
     // ========================================================================
 
     private static Network loadNetwork(JsonObject modelObj) throws IOException {
         String name = modelObj.has("name") ? modelObj.get("name").getAsString() : "model";
         Network model = new Network(name);
+        if (modelObj.has("logPath") && !modelObj.get("logPath").isJsonNull()) {
+            model.setLogPath(modelObj.get("logPath").getAsString());
+        }
 
         JsonArray nodesArr = modelObj.getAsJsonArray("nodes");
         JsonArray classesArr = modelObj.getAsJsonArray("classes");
@@ -3648,6 +3916,8 @@ public class LineModelIO {
                 }
             } else if ("Transition".equals(nodeType)) {
                 node = new Transition(model, nodeName);
+            } else if ("Logger".equals(nodeType) || "LogTunnel".equals(nodeType)) {
+                node = decodeLogger(model, nodeName, nodeObj);
             } else {
                 // Unknown node type; skip
                 continue;
@@ -3993,6 +4263,15 @@ public class LineModelIO {
                         }
                     }
                 }
+                if (nodeObj.has("quantum") && queue.getSchedStrategy() == SchedStrategy.RR) {
+                    JsonObject qObj = nodeObj.getAsJsonObject("quantum");
+                    for (Map.Entry<String, JsonElement> qe : qObj.entrySet()) {
+                        JobClass jc = classMap.get(qe.getKey());
+                        if (jc != null) {
+                            queue.setQuantum(jc, deserializeDistribution(qe.getValue().getAsJsonObject()));
+                        }
+                    }
+                }
                 // see _kb/12-interfaces-and-docs.md for the PAS/OI service-rate reconstruction rationale
                 if (nodeObj.has("oiServiceRate") &&
                         (queue.getSchedStrategy() == SchedStrategy.PAS
@@ -4332,6 +4611,14 @@ public class LineModelIO {
                         } else {
                             queue.setRetrial(jc, delayDist, maxAttempts);
                         }
+                        if (rjc.has("joinProb") || rjc.has("persistProb")) {
+                            double joinProb = rjc.has("joinProb") ? rjc.get("joinProb").getAsDouble() : 1.0;
+                            double persistProb = rjc.has("persistProb") ? rjc.get("persistProb").getAsDouble() : 1.0;
+                            queue.setOrbitPersistence(jc, joinProb, persistProb);
+                        }
+                        if (rjc.has("searchProb")) {
+                            queue.setOrbitalSearch(jc, rjc.get("searchProb").getAsDouble());
+                        }
                     }
                 }
 
@@ -4436,8 +4723,10 @@ public class LineModelIO {
                 // see _kb/09-ldes-and-cache.md (readers must restore pollingType before switchoverTimes)
                 if (nodeObj.has("pollingType")) {
                     PollingType pt = PollingType.valueOf(nodeObj.get("pollingType").getAsString());
-                    if (pt == PollingType.KLIMITED) {
-                        int k = nodeObj.has("pollingPar") ? nodeObj.get("pollingPar").getAsInt() : 1;
+                    if (pt == PollingType.KLIMITED || pt == PollingType.GLIMITED) {
+                        // rounded, not truncated: State.pollingInfo reads round(pollingPar)
+                        int k = nodeObj.has("pollingPar")
+                                ? (int) Math.round(nodeObj.get("pollingPar").getAsDouble()) : 1;
                         queue.setPollingType(pt, k);
                     } else {
                         queue.setPollingType(pt);
@@ -4461,6 +4750,59 @@ public class LineModelIO {
                             queue.setSwitchover(fromJc, soDist);
                         }
                     }
+                }
+                // Polling table, load-dependent order and visit timers (classes by name)
+                if (nodeObj.has("pollingTable") && nodeObj.get("pollingTable").isJsonArray()
+                        && nodeObj.getAsJsonArray("pollingTable").size() > 0) {
+                    JsonArray tabArr = nodeObj.getAsJsonArray("pollingTable");
+                    java.util.List<JobClass> ptab = new java.util.ArrayList<JobClass>();
+                    java.util.List<Distribution> psw = new java.util.ArrayList<Distribution>();
+                    for (int t = 0; t < tabArr.size(); t++) {
+                        JsonObject te = tabArr.get(t).getAsJsonObject();
+                        JobClass jc = classMap.get(te.get("class").getAsString());
+                        if (jc == null) {
+                            throw new IOException("Polling table of '" + nodeName + "' names class '"
+                                    + te.get("class").getAsString() + "', which is not a class of this document.");
+                        }
+                        ptab.add(jc);
+                        psw.add(te.has("switchover") && te.get("switchover").isJsonObject()
+                                ? deserializeDistribution(te.getAsJsonObject("switchover")) : null);
+                    }
+                    queue.setPollingTable(ptab, psw);
+                }
+                if (nodeObj.has("pollingOrder")) {
+                    jline.lang.constant.PollingOrder po =
+                            jline.lang.constant.PollingOrder.fromName(nodeObj.get("pollingOrder").getAsString());
+                    if (po == jline.lang.constant.PollingOrder.THRESHOLD) {
+                        queue.setPollingOrder(po, classMap.get(nodeObj.get("pollingOrderClass").getAsString()),
+                                (int) Math.round(nodeObj.get("pollingOrderThreshold").getAsDouble()));
+                    } else {
+                        queue.setPollingOrder(po);
+                    }
+                }
+                if (nodeObj.has("pollingTimer") && nodeObj.get("pollingTimer").isJsonObject()) {
+                    JsonObject tm = nodeObj.getAsJsonObject("pollingTimer");
+                    Map<JobClass, Distribution> ptm = new HashMap<JobClass, Distribution>();
+                    Distribution firstT = null;
+                    JsonArray tdArr = tm.has("distributions") ? tm.getAsJsonArray("distributions") : new JsonArray();
+                    for (int ti = 0; ti < tdArr.size(); ti++) {
+                        JsonObject tdj = tdArr.get(ti).getAsJsonObject();
+                        JobClass jc = classMap.get(tdj.get("class").getAsString());
+                        if (jc == null) continue;
+                        Distribution td = deserializeDistribution(tdj.getAsJsonObject("distribution"));
+                        ptm.put(jc, td);
+                        if (firstT == null) firstT = td;
+                    }
+                    // classes the station does not serve carry no timer; any positive
+                    // placeholder keeps setPollingTimer's per-class contract
+                    if (firstT != null) {
+                        for (JobClass jc : jobClasses) {
+                            if (!ptm.containsKey(jc)) ptm.put(jc, firstT);
+                        }
+                    }
+                    boolean preempt = tm.has("preemptive") && tm.get("preemptive").getAsBoolean();
+                    queue.setPollingTimer(ptm,
+                            jline.lang.constant.PollingTimer.fromName(tm.get("scope").getAsString()), preempt);
                 }
             } else if ("Join".equals(nodeType)) {
                 Join join = (Join) node;
@@ -6957,6 +7299,60 @@ public class LineModelIO {
         }
     }
 
+    private static JsonArray doublesToJsonArray(double[] v) {
+        JsonArray a = new JsonArray();
+        if (v != null) {
+            for (double d : v) {
+                a.add(d);
+            }
+        }
+        return a;
+    }
+
+    /**
+     * Reads an NNPP record. The fields are read from the "params" object; only
+     * when "params" is absent are top-level fields accepted as a fallback.
+     * Absent dispersion, cyclic and Q default to 1, true, 200.
+     * For pwlinear the redundant horizon must equal the last knot time.
+     */
+    private static NNPP deserializeNNPP(JsonObject obj) {
+        JsonObject src = obj.has("params") && obj.get("params").isJsonObject()
+                ? obj.getAsJsonObject("params") : obj;
+        if (!src.has("rate") || !src.get("rate").isJsonObject()) {
+            throw new IllegalArgumentException("NNPP record has no 'rate' object");
+        }
+        JsonObject rate = src.getAsJsonObject("rate");
+        String kind = rate.has("kind") ? rate.get("kind").getAsString() : "";
+        double C = src.has("dispersion") ? src.get("dispersion").getAsDouble() : 1.0;
+        boolean cyclic = !src.has("cyclic") || src.get("cyclic").getAsBoolean();
+        int Q = src.has("Q") ? src.get("Q").getAsInt() : NNPP.DEFAULT_Q;
+        if ("eptmp".equalsIgnoreCase(kind)) {
+            if (!src.has("horizon")) {
+                throw new IllegalArgumentException("NNPP eptmp record has no 'horizon'");
+            }
+            double S = src.get("horizon").getAsDouble();
+            double[] alpha = jsonToDoubles(rate.get("alpha"));
+            double[] gamma = rate.has("gamma") ? jsonToDoubles(rate.get("gamma")) : new double[0];
+            double[] omega = rate.has("omega") ? jsonToDoubles(rate.get("omega")) : new double[0];
+            double[] phi = rate.has("phi") ? jsonToDoubles(rate.get("phi")) : new double[0];
+            return NNPP.eptmp(alpha, gamma, omega, phi, S, C, cyclic, Q);
+        } else if ("pwlinear".equalsIgnoreCase(kind)) {
+            double[] times = jsonToDoubles(rate.get("times"));
+            double[] rates = jsonToDoubles(rate.get("rates"));
+            if (src.has("horizon") && times.length > 0) {
+                double S = src.get("horizon").getAsDouble();
+                double last = times[times.length - 1];
+                if (Math.abs(S - last) > 1e-12 * Math.max(1.0, Math.abs(last))) {
+                    throw new IllegalArgumentException("NNPP pwlinear record: horizon " + S
+                            + " differs from the last knot time " + last);
+                }
+            }
+            return NNPP.piecewiseLinear(times, rates, C, cyclic, Q);
+        }
+        throw new IllegalArgumentException("NNPP record has unknown rate kind '" + kind
+                + "' (expected 'eptmp' or 'pwlinear')");
+    }
+
     private static double[] jsonToDoubles(JsonElement el) {
         if (el.isJsonArray()) {
             JsonArray a = el.getAsJsonArray();
@@ -7006,7 +7402,7 @@ public class LineModelIO {
     /**
      * Rebuild a marking-dependent firing-rate dependence handle g(M) from the
      * materialized lattice written by the transition-mode serializer. M is the
-     * node-indexed marking matrix; the enabling (place,class) slots are read off,
+     * node-indexed marking matrix; the tabulated (input place,class) slots are read off,
      * clamped to the cutoffs, and the tabulated scalar multiplier is looked up
      * (default 1 outside the tabulated range). Mirrors firingdep_table_to_handle
      * in linemodel_load.m and the Python reader.

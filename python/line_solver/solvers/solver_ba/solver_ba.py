@@ -135,7 +135,7 @@ THE MODULATED LAWS 'MAP' AND 'MMPP2' ARE IN THE BASE ENVELOPE FOR THE
             # renewal service laws: the bounds need the mean, the QRF reduction
             # needs the PH form, and sn.proc carries both
             'APH', 'Coxian', 'Cox2', 'Erlang', 'Exp', 'HyperExp', 'PH',
-            'Det', 'Lognormal', 'Pareto', 'Uniform', 'Weibull',
+            'Det', 'Lognormal', 'Pareto', 'Uniform', 'Weibull', 'LogLogistic', 'MassAtOrigin',
             # modulated service, for mapamva/qrf/snc; see the note above
             'MAP', 'MMPP2',
             'SchedStrategy_INF', 'SchedStrategy_PS',
@@ -177,12 +177,19 @@ THE MODULATED LAWS 'MAP' AND 'MMPP2' ARE IN THE BASE ENVELOPE FOR THE
         ba_method_refusal instead.
 
         DELAY STATIONS. 'sb' and 'lr' reject an infinite-server station
-        outright, and 'harel', 'sib' and 'scb' reject a nonzero think time,
-        which on these models is the same station: harel extrapolates the exact
-        normalizing constant of a delay-free network, SIB Section 3.2 is the
-        extension that would carry Z and is not implemented, and SCB Theorem 3
-        rests on the delay-free balanced-network throughput. The three OPEN
-        families reject one too, each being derived for one server per station.
+        outright, and 'harel' and 'scb' reject a nonzero think time, which on
+        these models is the same station: harel extrapolates the exact
+        normalizing constant of a delay-free network, and SCB Theorem 3 rests on
+        the delay-free balanced-network throughput. 'sib' accepts one through
+        its Section-3.2 substitution for terminal-driven systems
+        (rho~_m = L_m/(Z+L)). The three OPEN families reject one too, each being
+        derived for one server per station.
+
+        LOAD DEPENDENCE. 'ldsy' (Shanthikumar-Yao 1988) is derived for an
+        ARBITRARY queue-dependent rate function and reads
+        mu(n) = lldscaling(n)*min(n,c), so it takes 'LoadDependence' and
+        'MultiServer'. The two load-dependent QRF arms take 'LoadDependence'
+        in MATLAB; this envelope does not grant it to them yet.
 
         CLASS TYPES. The three OPEN families drop ClosedClass, which is the
         whole of their class premise. The MIRROR delta -- dropping OpenClass
@@ -226,8 +233,8 @@ THE MODULATED LAWS 'MAP' AND 'MMPP2' ARE IN THE BASE ENVELOPE FOR THE
                 # about the SERVICE only, which no feature name can say, so it
                 # lives in ba_method_refusal instead.
                 feats -= {'APH', 'Coxian', 'Cox2', 'Erlang', 'HyperExp', 'PH',
-                          'Det', 'Lognormal', 'Pareto', 'Uniform', 'Weibull'}
-        elif fam in ('sb', 'harel', 'sib', 'scb', 'lr'):
+                          'Det', 'Lognormal', 'Pareto', 'Uniform', 'Weibull', 'LogLogistic', 'MassAtOrigin'}
+        elif fam in ('sb', 'harel', 'scb', 'lr'):
             feats -= {'Delay', 'DelayStation', 'SchedStrategy_INF'}
         # MODULATED SERVICE, THE ONE DELTA THAT RUNS THE OTHER WAY. 'MAP' and
         # 'MMPP2' sit in the base envelope so that the families reading the
@@ -257,8 +264,13 @@ THE MODULATED LAWS 'MAP' AND 'MMPP2' ARE IN THE BASE ENVELOPE FOR THE
         # fixed-rate form runs on the c-server rate law), 'auto' (which picks
         # among them) and the two load-dependent QRF arms, whose alpha(i,n) IS
         # min(n,c).
-        if fam in ('ssd', 'ldac', 'auto') or resolved in ('qrf.mmi.ld', 'qrf.mmi.linear'):
+        if fam in ('ssd', 'ldac', 'auto', 'ldsy') or resolved in ('qrf.mmi.ld', 'qrf.mmi.linear'):
             feats.add('MultiServer')
+        # LOAD DEPENDENCE: the two load-dependent QRF arms read lldscaling
+        # through sn_to_qrf_alpha and 'ldsy' through _ld_scaling, so they are
+        # the bound methods a setLoadDependence model has (MATLAB SolverBA).
+        if fam == 'ldsy' or resolved in ('qrf.mmi.ld', 'qrf.mmi.linear'):
+            feats.add('LoadDependence')
         # FINITECAPACITY (registry name since 2026-09-05): only the QRF blocking
         # bounds carry the buffer (the MM, MM1, ZZ, ZM, BB, F tables), which is
         # the same split ba_ignores_blocking makes; the structural refusal keeps
@@ -286,7 +298,7 @@ THE MODULATED LAWS 'MAP' AND 'MMPP2' ARE IN THE BASE ENVELOPE FOR THE
 
     resolve_method = resolveMethod
 
-    def supportsModelMethod(self, method):
+    def supportsModelMethod(self, method, for_run=False):
         """The base gate, NOT SolverMVA's.
 
         Skipping SolverMVA in the chain is deliberate and is not only about the
@@ -324,7 +336,10 @@ THE MODULATED LAWS 'MAP' AND 'MMPP2' ARE IN THE BASE ENVELOPE FOR THE
             return ok, reason
         # A bound that APPLIES but says nothing is not offered either; see
         # ba_method_degenerate for why that is a separate question and why the
-        # analyzer is still allowed to answer it when asked by name.
+        # analyzer is still allowed to answer it when asked by name (FOR_RUN,
+        # MATLAB supportsModelMethod(method, true)).
+        if for_run:
+            return True, reason
         degen_reason = ba_method_degenerate(self.model.get_struct(), method)
         if degen_reason:
             return False, degen_reason
@@ -412,9 +427,14 @@ THE MODULATED LAWS 'MAP' AND 'MMPP2' ARE IN THE BASE ENVELOPE FOR THE
         if not self._is_bpt_feasible():
             methods = [m for m in methods
                        if m not in ('bpt.lower', 'bgt.upper', 'snc.upper')]
+        # The open-only families, and the open (transaction) forms of ABA and
+        # BJB (Lazowska et al. 1984, Tables 5.1-5.2), whose own refusal and
+        # degeneracy checks have already run above ('aba.upper' is vacuous
+        # there and was withheld by ba_method_degenerate).
         if self._is_fully_open():
             methods = [m for m in methods
-                       if m in ('bpt.lower', 'bgt.upper', 'snc.upper')]
+                       if m in ('bpt.lower', 'bgt.upper', 'snc.upper', 'aba.lower',
+                                'aba.upper', 'bjb.lower', 'bjb.upper')]
         # 'spnlp.*' is the only family indexed by a MARKING rather than by
         # demands and a population, and the split is total in both directions:
         # on a Petri net nothing else has a representation of the model, and off
@@ -563,6 +583,23 @@ THE MODULATED LAWS 'MAP' AND 'MMPP2' ARE IN THE BASE ENVELOPE FOR THE
         # terms as the native path, and after the aliases so 'default' is
         # judged as the gb.upper it resolves to.
         method = self._check_blocking(str(getattr(self, 'method', 'default')).lower())
+        # THE GATE, THE SAME ONE MODEL.HELP REPORTS (MATLAB @SolverBA/runAnalyzer).
+        # Without it the feature envelope was report-only here: a load-dependent
+        # model refused by findSolver was still bounded by gb/kriz/sib on its
+        # base rates when the method was asked for by name. Structural predicate
+        # first, envelope second; a vacuous bound is still published when named.
+        if getattr(self, 'enableChecks', True):
+            ok, reason = self.supportsModelMethod(method, for_run=True)
+            if not ok:
+                requested = str(getattr(self, 'method', 'default')).lower()
+                if method == requested:
+                    msg = 'This model contains features not supported by the solver. %s' % reason
+                else:
+                    msg = ("This model contains features not supported by the solver's '%s' method. %s"
+                           % (method, reason))
+                # LineUnsupportedValueError: the analyzer raised these refusals as
+                # ValueError before the gate existed, and callers catch that.
+                raise LineUnsupportedValueError(msg, error_id=self.unsupported_refusal_id(method, reason))
         # lang='cpp' delegates to the C++ line-cli (-s ba); an absent binary is the
         # only automatic fallback, a bound family the port lacks propagates by name.
         # There is no lang='java' counterpart: the JAR CLI has no `ba` token.

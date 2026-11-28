@@ -3,6 +3,7 @@ function stationStateAggr = sampleAggr(self, node, numEvents, markActivePassive)
 
 
 
+lal_ssa_refuse_path(self);
 if GlobalConstants.DummyMode
     stationStateAggr = NaN;
     return
@@ -27,36 +28,27 @@ if nargin >= 3, args = {node, numEvents}; else, args = {node}; end
 if ~served
 options = self.getOptions;
 if strcmp(options.method,'mlmc')
-    error('LINE:MLMC:Getter','SSA MLMC estimates rewards; use getTranReward.');
+    error('LINE:unsupported:Analysis','SSA MLMC estimates rewards; use getTranReward.');
+end
+if strcmp(options.method,'tstep')
+    line_error('LINE:unsupported:Method', mfilename, 'SSA ''tstep'' returns steady-state averages only; it records no sample path.');
 end
 switch options.method
     case {'default','serial'}
-        options.samples = numEvents;
-        options.force = true;
-        options.method = 'serial'; % nrm does not support tran*
-        if ~isfield(options.config, 'warmupfrac') || isempty(options.config.warmupfrac)
-            options.config.warmupfrac = 0; % a sample path keeps its initial transient (ssa_warmupfrac)
+        if nargin < 3
+            numEvents = options.samples;
         end
-        [tranSystemState, event] = self.trajectory(options);
+        % the sample* contract (_kb/07): numEvents rows, the node's own events,
+        % PHASE/DROP filled from the successor state (ssa_sample_path)
         sn = self.getStruct;
         isf = sn.nodeToStateful(node.index);
-        [~,nir]=State.toMarginal(sn,sn.statefulToNode(isf),tranSystemState{1+isf});
+        [t, blocks, ev] = ssa_sample_path(self, options, numEvents);
+        [~,nir] = State.toMarginal(sn, sn.statefulToNode(isf), blocks{isf});
         stationStateAggr = struct();
         stationStateAggr.handle = node;
-        stationStateAggr.t = tranSystemState{1};
+        stationStateAggr.t = t;
         stationStateAggr.state = nir;
-        sn = self.getStruct;
-        stationStateAggr.event = {};
-        for e = 1:length(event)
-            for a=1:length(sn.sync{event(e)}.active)
-                stationStateAggr.event{end+1} = sn.sync{event(e)}.active{a};
-                stationStateAggr.event{end}.t = stationStateAggr.t(e);
-            end
-            for p=1:length(sn.sync{event(e)}.passive)
-                stationStateAggr.event{end+1} = sn.sync{event(e)}.passive{p};
-                stationStateAggr.event{end}.t = stationStateAggr.t(e);
-            end
-        end       
+        stationStateAggr.event = ev(cellfun(@(e) e.node == node.index, ev));
         stationStateAggr.isaggregate = true;
     otherwise
         line_error('LINE:unsupported:Analysis', mfilename,'sampleAggr is not available in SolverSSA with the chosen method.');

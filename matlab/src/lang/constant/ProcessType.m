@@ -59,6 +59,19 @@ classdef (Sealed) ProcessType
         % is flat, and like MPH it keeps an id of its own so a solver that
         % cannot release batches refuses it by name.
         BMMAPT = 39;
+        % Reliability families (Trivedi-Bobbio 2017, Sec. 3.2.7, 3.2.10-11).
+        % LOGLOGISTIC is a general law read through its parameters, like
+        % WEIBULL. MASSATORIGIN and DEFECTIVE WRAP another distribution, adding
+        % an atom at zero and a mass at infinity respectively; a Defective law
+        % has an infinite mean, so no solver accepts it in a Network.
+        LOGLOGISTIC = 40;
+        MASSATORIGIN = 41;
+        DEFECTIVE = 42;
+        % NNPP: nonstationary non-Poisson process, a Weibull renewal process of
+        % mean 1 and SCV C run in the majorizing mean-value space of a smooth
+        % (EPTMP) or piecewise-linear intensity and thinned back to it
+        % (Lewis-Shedler 1979 when C = 1, SCIATA of Liu et al. 2015 otherwise).
+        NNPP = 43;
     end
     
     methods (Static)
@@ -173,7 +186,9 @@ classdef (Sealed) ProcessType
                     t = ProcessType.PH;
                 case 'APH'
                     t = ProcessType.APH;
-                case 'MAP'
+                case {'MAP', 'MMPP'}
+                    % the general MMPP(Q, lambda) IS a MAP; refreshProcessTypes passes
+                    % the class name, so the subclass is listed explicitly (as CME is)
                     t = ProcessType.MAP;
                 case 'Uniform'
                     t = ProcessType.UNIFORM;
@@ -199,6 +214,12 @@ classdef (Sealed) ProcessType
                     t = ProcessType.WEIBULL;
                 case 'Lognormal'
                     t = ProcessType.LOGNORMAL;
+                case 'LogLogistic'
+                    t = ProcessType.LOGLOGISTIC;
+                case 'MassAtOrigin'
+                    t = ProcessType.MASSATORIGIN;
+                case 'Defective'
+                    t = ProcessType.DEFECTIVE;
                 case 'DiscreteUniform'
                     t = ProcessType.DUNIFORM;
                 case 'Bernoulli'
@@ -250,6 +271,8 @@ classdef (Sealed) ProcessType
                     t = ProcessType.MMAPT;
                 case 'MPHt'
                     t = ProcessType.MPHT;
+                case 'NNPP'
+                    t = ProcessType.NNPP;
                 otherwise
                     line_error(mfilename, sprintf('Unrecognized process type: %s', text));
             end
@@ -294,6 +317,12 @@ classdef (Sealed) ProcessType
                     text = 'Weibull';
                 case ProcessType.LOGNORMAL
                     text = 'Lognormal';
+                case ProcessType.LOGLOGISTIC
+                    text = 'LogLogistic';
+                case ProcessType.MASSATORIGIN
+                    text = 'MassAtOrigin';
+                case ProcessType.DEFECTIVE
+                    text = 'Defective';
                 case ProcessType.DUNIFORM
                     text = 'DiscreteUniform';
                 case ProcessType.BERNOULLI
@@ -336,6 +365,8 @@ classdef (Sealed) ProcessType
                     text = 'MPHt';
                 case ProcessType.EMPIRICALCDF
                     text = 'EmpiricalCDF';
+                case ProcessType.NNPP
+                    text = 'NNPP';
                 otherwise
                     if isnan(t)
                         text = 'Unknown';

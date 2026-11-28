@@ -82,20 +82,29 @@ public final class Solver_mna_closed {
         int it_out = 0;
         Matrix lambda_lb = new Matrix(1, K, K);
         Matrix lambda_ub = new Matrix(1, K, K);
+        // The bracket is the bottleneck bound on the throughput at the reference
+        // station: a finite-server station i saturates class k at
+        // nservers(i)*rate(i,k)/V(i,k). With unit visits this is the former
+        // min(rates); the former ignored the visits, so a class visiting a station
+        // 3.3 times per cycle started at U = 3.3 there, the PS geometric term
+        // U - U^(N+1) went negative, the bisection read that as "too few jobs"
+        // and never left the infeasible bound. The loop ranges over STATIONS
+        // (sn.visits rows are stateful nodes, mapped through stationToStateful).
         for (int kk = 0; kk < K; kk++) {
-            // The reference bounds the throughput by min(rates(nservers<Inf, k)),
-            // which ranges over STATIONS; ranging over nodes instead read past the
-            // end of nservers as soon as link() inserted a ClassSwitch node.
+            double best = Double.POSITIVE_INFINITY;
             for (int i = 0; i < M; i++) {
-                if (sn.nservers.get(i) != Double.POSITIVE_INFINITY) {
-                    if (lambda_ub.get(kk) == 0.0) {
-                        lambda_ub.set(kk, sn.rates.get(i, kk));
-                    } else {
-                        lambda_ub.set(kk, Math.min(lambda_ub.get(kk), sn.rates.get(i, kk)));
-                    }
+                double vik = V.get((int) sn.stationToStateful.get(i), kk);
+                double rate = sn.rates.get(i, kk);
+                if (vik > 0 && !Double.isNaN(rate) && !Double.isInfinite(rate) && rate > 0
+                        && sn.nservers.get(i) != Double.POSITIVE_INFINITY) {
+                    best = Math.min(best, sn.nservers.get(i) * rate / vik);
                 }
             }
+            if (!Double.isInfinite(best)) {
+                lambda_ub.set(kk, best);
+            }
         }
+        final Matrix lambda_ub0 = lambda_ub.copy();
 
         // outer bisection on the class throughputs, driven against the closed
         // population target QNc by the generic DA driver
@@ -122,6 +131,18 @@ public final class Solver_mna_closed {
                         lambda_lb.set(kk, lambda.get(kk));
                     } else {
                         lambda_ub.set(kk, lambda.get(kk));
+                    }
+                    // the classes share stations, so a bracket end set while the
+                    // other classes' throughputs were still far off can go stale:
+                    // once the bracket has collapsed with the population target
+                    // still missed, reopen the side that was crossed
+                    if (lambda_ub.get(kk) - lambda_lb.get(kk) <= GlobalConstants.FineTol * lambda_ub0.get(kk)
+                            && Math.abs(QNprev.get(kk) - QNc.get(kk)) > options.iter_tol) {
+                        if (QNprev.get(kk) < QNc.get(kk)) {
+                            lambda_ub.set(kk, lambda_ub0.get(kk));
+                        } else {
+                            lambda_lb.set(kk, 0.0);
+                        }
                     }
                     lambda.set(kk, (lambda_ub.get(kk) + lambda_lb.get(kk)) / 2);
                 }
@@ -248,7 +269,7 @@ public final class Solver_mna_closed {
                                         int kk = (int) inchain.get(k1);
                                         T.set(ist, kk, a1.get(ist, kk));
                                         U.set(ist, kk, S.get(ist, kk) * T.get(ist, kk));
-                                        Q.set(ist, kk, T.get(ist, kk) * S.get(ist, kk) * V.get(ist, kk));
+                                        Q.set(ist, kk, T.get(ist, kk) * S.get(ist, kk)); // T is already visit-weighted
                                         R.set(ist, kk, Q.get(ist, kk) / T.get(ist, kk));
                                     }
                                 }
@@ -264,7 +285,13 @@ public final class Solver_mna_closed {
                                     for (int k1 = 0; k1 < inchain.length(); k1++) {
                                         int kk = (int) inchain.get(k1);
                                         double Nc = sn.njobs.get(c);
-                                        Q.set(ist, kk, (U.get(ist, kk) - Math.pow(U.get(ist, kk), Nc + 1)) / (1 - Uden));
+                                        // geometric approximation truncated at the chain population:
+                                        // the station's total queue Uden(1-Uden^Nc)/(1-Uden) split in
+                                        // proportion to U_k; for one class it is (U-U^(Nc+1))/(1-U).
+                                        // The former per-class numerator U-U^(Nc+1) is zero at U = 1,
+                                        // negative above it and, with several classes, not monotone
+                                        // in U_k, so the throughput bisection stalled or never converged
+                                        Q.set(ist, kk, U.get(ist, kk) * (1 - Math.pow(Uden, Nc)) / (1 - Uden));
                                         R.set(ist, kk, Q.get(ist, kk) / T.get(ist, kk));
                                     }
                                 }

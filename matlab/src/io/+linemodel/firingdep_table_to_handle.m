@@ -1,7 +1,7 @@
 function g = firingdep_table_to_handle(frm, node_map, class_map)
 % Rebuild the firing-rate dependence handle g(M) from the materialized lattice
 % written by FIRINGMOD_SCALING_TABLE (linemodel_save). M is the node-indexed
-% marking matrix; the enabling (place,class) slots are read off, clamped to the
+% marking matrix; the tabulated (input place,class) slots are read off, clamped to the
 % cutoffs, and the tabulated multiplier is looked up (default 1 outside range).
 %
 % Copyright (c) 2012-2026, Imperial College London

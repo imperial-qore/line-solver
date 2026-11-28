@@ -14,10 +14,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.ejml.data.DMatrixSparseCSC;
-import org.ejml.data.DMatrixSparseTriplet;
-import org.ejml.ops.DConvertMatrixStruct;
-
 import jline.util.matrix.Matrix;
 
 import jline.io.ErrorId;
@@ -112,96 +108,217 @@ public final class Qsys_mm1_dps {
     }
 
     /**
-     * Enumerates the states with total population &lt;= N, builds the sparse
-     * linear system A = Q'; A(1,:) = 1; b = e_1 and solves pi = A \\ b, as the
-     * MATLAB solveTrunc does.
+     * Stationary mean counts of the chain truncated at total population N.
+     *
+     * The linear system is the one MATLAB's solveTrunc hands to backslash
+     * (pi Q = 0, pi e = 1), solved here by exact block elimination over the
+     * population LEVELS instead of a generic sparse LU. A transition changes
+     * the total population by exactly one, so Q is block tridiagonal in the
+     * levels with a DIAGONAL centre block D_n, and with pi_{n+1} = pi_n R_n
+     *
+     *   R_{N-1} = A0_{N-1} (-D_N)^{-1}
+     *   R_{n-1} = A0_{n-1} (-(D_n + R_n A2_{n+1}))^{-1},   0 &lt; n &lt; N
+     *
+     * where A0_n carries the arrivals out of level n and A2_n the departures.
+     * EJML's sparse LU has no fill-reducing ordering and filled in until the
+     * heap was gone at N = 184 (2026-11-10); this costs sum_n L_n^3 flops with
+     * L_n the level size, and each pivot block is a nonsingular M-matrix.
      */
     private static double[] solveTruncated(Matrix lambda, Matrix mu, Matrix w, int K, int N) {
-        // enumerate states with total population <= N
-        List<int[]> states = new ArrayList<int[]>();
-        enumerate(new int[K], 0, N, states);
-        int n = states.size();
-        Map<Long, Integer> index = new HashMap<Long, Integer>(2 * n);
-        for (int i = 0; i < n; i++) {
-            index.put(key(states.get(i), N), Integer.valueOf(i));
-        }
-        // A = Q' with the first row replaced by ones (normalization), b = e_1
-        final int normRow = 0;
-        DMatrixSparseTriplet triplet = new DMatrixSparseTriplet(n, n, (2 * K + 2) * n);
-        double[] diag = new double[n];
-        for (int i = 0; i < n; i++) {
-            int[] s = states.get(i);
-            int tot = 0;
-            double den = 0.0;
-            for (int k = 0; k < K; k++) {
-                tot += s[k];
-                den += s[k] * w.get(k);
+        // states by level, each level in a fixed enumeration order
+        List<List<int[]>> levels = new ArrayList<List<int[]>>(N + 1);
+        List<Map<Long, Integer>> index = new ArrayList<Map<Long, Integer>>(N + 1);
+        for (int n = 0; n <= N; n++) {
+            List<int[]> states = new ArrayList<int[]>();
+            enumerateLevel(new int[K], 0, n, states);
+            Map<Long, Integer> idx = new HashMap<Long, Integer>(2 * states.size());
+            for (int i = 0; i < states.size(); i++) {
+                idx.put(key(states.get(i), N), Integer.valueOf(i));
             }
-            if (tot < N) {
-                // arrivals in class k (blocked at the truncation level)
+            levels.add(states);
+            index.add(idx);
+        }
+        // up[n][i][k]: index in level n+1 after a class-k arrival (n < N)
+        // dn[n][i][k]: index in level n-1 after a class-k departure, -1 if none
+        // dr[n][i][k]: that departure's rate (DPS capacity split)
+        // dg[n][i]:    total outflow rate of the state, i.e. -D_n(i,i)
+        int[][][] up = new int[N + 1][][];
+        int[][][] dn = new int[N + 1][][];
+        double[][][] dr = new double[N + 1][][];
+        double[][] dg = new double[N + 1][];
+        for (int n = 0; n <= N; n++) {
+            List<int[]> states = levels.get(n);
+            int L = states.size();
+            up[n] = new int[L][K];
+            dn[n] = new int[L][K];
+            dr[n] = new double[L][K];
+            dg[n] = new double[L];
+            for (int i = 0; i < L; i++) {
+                int[] st = states.get(i);
+                double den = 0.0;
                 for (int k = 0; k < K; k++) {
-                    s[k]++;
-                    int j = index.get(key(s, N)).intValue();
-                    s[k]--;
-                    double r = lambda.get(k);
-                    diag[i] -= r;
-                    if (j != normRow) {
-                        triplet.addItem(j, i, r); // A(j,i) = Q(i,j)
+                    den += st[k] * w.get(k);
+                }
+                for (int k = 0; k < K; k++) {
+                    if (n < N) {
+                        st[k]++;
+                        up[n][i][k] = index.get(n + 1).get(key(st, N)).intValue();
+                        st[k]--;
+                        dg[n][i] += lambda.get(k);
+                    }
+                    if (st[k] > 0) {
+                        double r = mu.get(k) * st[k] * w.get(k) / den;
+                        st[k]--;
+                        dn[n][i][k] = index.get(n - 1).get(key(st, N)).intValue();
+                        st[k]++;
+                        dr[n][i][k] = r;
+                        dg[n][i] += r;
+                    } else {
+                        dn[n][i][k] = -1;
                     }
                 }
             }
-            if (tot > 0) {
-                // departures in class k (DPS capacity split)
-                for (int k = 0; k < K; k++) {
-                    if (s[k] > 0) {
-                        double r = mu.get(k) * s[k] * w.get(k) / den;
-                        s[k]--;
-                        int j = index.get(key(s, N)).intValue();
-                        s[k]++;
-                        diag[i] -= r;
-                        if (j != normRow) {
-                            triplet.addItem(j, i, r); // A(j,i) = Q(i,j)
+        }
+        // Backward sweep. R_n is L_n x L_{n+1} and only the latest one is kept:
+        // the forward pass pi_{n+1} = pi_n R_n is folded into the same sweep by
+        // carrying, for each linear functional f wanted of pi (the total mass
+        // and the K class counts), the vector m_n = f_n + R_n m_{n+1}, so that
+        // the answer is m_0 at the single state of level 0. Keeping every R_n
+        // instead costs sum_n L_n L_{n+1} doubles, 1.9 GB at K = 2, N = 898.
+        double[][] m = new double[K + 1][];
+        for (int f = 0; f <= K; f++) {
+            m[f] = levelFunctional(levels.get(N), f);
+        }
+        double[][] Rnext = null;
+        for (int n = N - 1; n >= 0; n--) {
+            int Ln = levels.get(n).size();
+            int L1 = levels.get(n + 1).size();
+            // U = -(D_{n+1} + R_{n+1} A2_{n+2})
+            double[][] U = new double[L1][L1];
+            for (int i = 0; i < L1; i++) {
+                U[i][i] = dg[n + 1][i];
+            }
+            if (n + 1 < N) {
+                double[][] Rn1 = Rnext;
+                int L2 = levels.get(n + 2).size();
+                for (int i = 0; i < L1; i++) {
+                    double[] Ri = Rn1[i];
+                    double[] Ui = U[i];
+                    for (int c = 0; c < L2; c++) {
+                        double v = Ri[c];
+                        if (v == 0.0) continue;
+                        for (int k = 0; k < K; k++) {
+                            int j = dn[n + 2][c][k];
+                            if (j >= 0) {
+                                Ui[j] -= v * dr[n + 2][c][k];
+                            }
                         }
                     }
                 }
             }
-        }
-        for (int i = 0; i < n; i++) {
-            if (i != normRow && diag[i] != 0.0) {
-                triplet.addItem(i, i, diag[i]);
+            double[][] Uinv = invert(U);
+            // R_n = A0_n U^{-1}: A0_n has one entry lambda_k per class in each row
+            double[][] Rn = new double[Ln][L1];
+            for (int i = 0; i < Ln; i++) {
+                double[] Rni = Rn[i];
+                for (int k = 0; k < K; k++) {
+                    double lk = lambda.get(k);
+                    double[] row = Uinv[up[n][i][k]];
+                    for (int j = 0; j < L1; j++) {
+                        Rni[j] += lk * row[j];
+                    }
+                }
             }
-            triplet.addItem(normRow, i, 1.0); // A(1,:) = 1
+            for (int f = 0; f <= K; f++) {
+                double[] mf = levelFunctional(levels.get(n), f);
+                double[] mnext = m[f];
+                for (int i = 0; i < Ln; i++) {
+                    double[] Rni = Rn[i];
+                    double acc = 0.0;
+                    for (int j = 0; j < L1; j++) {
+                        acc += Rni[j] * mnext[j];
+                    }
+                    mf[i] += acc;
+                }
+                m[f] = mf;
+            }
+            Rnext = Rn;
         }
-        Matrix A = new Matrix(DConvertMatrixStruct.convert(triplet, (DMatrixSparseCSC) null));
-        Matrix b = new Matrix(n, 1);
-        b.set(normRow, 0, 1.0);
-        // pi = A \ b: a direct sparse solve at every truncation level, as MATLAB's
-        // backslash (a Krylov solve is only accurate to ~1e-8 here, which would keep
-        // the doubling loop from ever meeting the tol=1e-10 stability test)
-        Matrix pi = new Matrix(n, 1);
-        Matrix.solve(A, b, pi);
+        // level 0 is the single empty state, with pi_0 = 1 before normalization
         double[] en = new double[K];
-        for (int i = 0; i < n; i++) {
-            int[] s = states.get(i);
-            for (int k = 0; k < K; k++) {
-                en[k] += pi.get(i) * s[k];
-            }
+        for (int k = 0; k < K; k++) {
+            en[k] = m[k + 1][0] / m[0][0];
         }
         return en;
     }
 
-    private static void enumerate(int[] cur, int pos, int remaining, List<int[]> out) {
-        if (pos == cur.length - 1) {
-            for (int v = 0; v <= remaining; v++) {
-                int[] s = cur.clone();
-                s[pos] = v;
-                out.add(s);
+    /** Values on one level of functional f: 1 for f = 0, the class-(f-1) count otherwise. */
+    private static double[] levelFunctional(List<int[]> states, int f) {
+        double[] v = new double[states.size()];
+        for (int i = 0; i < v.length; i++) {
+            v[i] = f == 0 ? 1.0 : states.get(i)[f - 1];
+        }
+        return v;
+    }
+
+    /** Dense inverse by Gauss-Jordan elimination with partial pivoting; A is overwritten. */
+    private static double[][] invert(double[][] A) {
+        int n = A.length;
+        double[][] B = new double[n][n];
+        for (int i = 0; i < n; i++) {
+            B[i][i] = 1.0;
+        }
+        for (int c = 0; c < n; c++) {
+            int piv = c;
+            double best = Math.abs(A[c][c]);
+            for (int r = c + 1; r < n; r++) {
+                double v = Math.abs(A[r][c]);
+                if (v > best) {
+                    best = v;
+                    piv = r;
+                }
             }
+            if (best == 0.0) {
+                throw new LineNumericalException(ErrorId.numerical("Singular"),
+                        "qsys_mm1_dps: singular level block in the truncated chain");
+            }
+            if (piv != c) {
+                double[] t = A[piv]; A[piv] = A[c]; A[c] = t;
+                t = B[piv]; B[piv] = B[c]; B[c] = t;
+            }
+            double[] Ac = A[c];
+            double[] Bc = B[c];
+            double d = Ac[c];
+            for (int j = 0; j < n; j++) {
+                Ac[j] /= d;
+                Bc[j] /= d;
+            }
+            for (int r = 0; r < n; r++) {
+                if (r == c) continue;
+                double f = A[r][c];
+                if (f == 0.0) continue;
+                double[] Ar = A[r];
+                double[] Br = B[r];
+                for (int j = 0; j < n; j++) {
+                    Ar[j] -= f * Ac[j];
+                    Br[j] -= f * Bc[j];
+                }
+            }
+        }
+        return B;
+    }
+
+    /** All states with total population exactly `remaining`, appended to out. */
+    private static void enumerateLevel(int[] cur, int pos, int remaining, List<int[]> out) {
+        if (pos == cur.length - 1) {
+            int[] st = cur.clone();
+            st[pos] = remaining;
+            out.add(st);
             return;
         }
         for (int v = 0; v <= remaining; v++) {
             cur[pos] = v;
-            enumerate(cur, pos + 1, remaining - v, out);
+            enumerateLevel(cur, pos + 1, remaining - v, out);
         }
         cur[pos] = 0;
     }

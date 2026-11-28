@@ -259,7 +259,9 @@ for c = callers(:)'
     self.servt_classes_updmap{idx}(end+1,:) = [idx, c, model.getNodeIndex(srvStation{1}), cls.index];
 end
 
-% --- open classes: entry arrivals on a host layer, async calls on a task layer
+% --- open classes: entry arrivals and async calls on the task layer of their
+% target; an entry arrival falls back on the host layer only when its task has
+% no task layer at all
 openArrivals = zeros(0,2);  % [class index, entry index] or [class index, -call index]
 hasSource = false;
 sourceStation = [];
@@ -272,6 +274,16 @@ if ishost
         % chain is the representation that honours the thread pool, so it is kept
         % and closed on the arrival rate instead -- see updateThinkTimesPH.
         if phOpenArrivalOnly(lqn, c)
+            continue
+        end
+        % A task that HAS a task layer takes its entry arrivals there, where an
+        % open request holds one of the task's threads for the whole entry (host
+        % residence plus calls) exactly as a sync request does. Served here
+        % instead, the request only ever met the processor: it never queued for
+        % a thread, so the sync callers saw a thread pool the open stream did not
+        % use, and the task reported more throughput than its threads deliver
+        % (test_ln_fork_openarrival: OE 0.1109 against an arrival rate of 0.1).
+        if phHasTaskLayer(self, lqn, c)
             continue
         end
         for eidx = lqn.entriesof{c}
@@ -292,6 +304,25 @@ if ishost
         end
     end
 else
+    % entry arrivals of this task: an open stream that holds a thread for the
+    % composed entry law (host residence plus calls), refreshed with that law in
+    % updateLayersPH; its arrival process is the model's own and stays static
+    for eidx = lqn.entriesof{idx}
+        if ~phHasOpenArrival(lqn, eidx)
+            continue
+        end
+        [hasSource, sourceStation, sinkStation, model] = ensureSource(hasSource, sourceStation, sinkStation, model);
+        ocls = OpenClass(model, [lqn.hashnames{eidx},'.Open'], 0);
+        ocls.attribute = [LayeredNetworkElement.ENTRY, eidx];
+        sourceStation.setArrival(ocls, lqn.arrival{eidx});
+        clientDelay.setService(ocls, Disabled.getInstance());
+        for m = 1:nreplicas
+            srvStation{m}.setService(ocls, Exp.fitMean(max(GlobalConstants.FineTol, self.ph.entrymean(eidx))));
+        end
+        openArrivals(end+1,:) = [ocls.index, eidx]; %#ok<AGROW>
+        model.attribute.entries(end+1,:) = [ocls.index, eidx];
+        self.arvproc_classes_updmap{idx}(end+1,:) = [idx, -eidx, model.getNodeIndex(sourceStation), ocls.index];
+    end
     for cidx = asyncCallsInto(lqn, idx)
         [hasSource, sourceStation, sinkStation, model] = ensureSource(hasSource, sourceStation, sinkStation, model);
         ocls = OpenClass(model, lqn.callhashnames{cidx}, 0);
@@ -768,6 +799,15 @@ for eidx = lqn.entriesof{tidx}
         return
     end
 end
+end
+
+% ------------------------------------------------------------------------
+function tf = phHasTaskLayer(self, lqn, tidx)
+% True when the per-layer 'srvn.ph' builder gives task TIDX a task layer: the
+% same test the build loop applies, so an entry arrival moved off the host layer
+% always lands on a layer that is built
+tf = ~self.ignore(tidx) && ~lqn.isref(tidx) && ...
+    (~isempty(taskLayerCallers(self, lqn, tidx)) || ~isempty(asyncCallsInto(lqn, tidx)));
 end
 
 % ------------------------------------------------------------------------

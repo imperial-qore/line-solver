@@ -58,5 +58,14 @@ public enum EventType {
      * <p>Spelled in full because PRE already names the Petri-net pre-arc.
      * Like START, an instantaneous tag on an existing arc.</p>
      */
-    PREEMPT
+    PREEMPT,
+    /**
+     * An arriving job is lost: a full buffer or region, or balking. Emitted
+     * only by simulation event logs (the LDES sample path).
+     */
+    DROP,
+    /** A station server's setup clock moves a phase or completes (Queue.setDelayOff). */
+    SETUP,
+    /** A station server's delay-off clock moves a phase or expires, turning it OFF. */
+    DELAYOFF
 }

@@ -9,16 +9,16 @@ function example_fluid_momentclosure()
 %
 %   'minnormal'  min-normal closure (Guenther, Stefanek, Bradley), mean and
 %                covariance solved self-consistently
-%   'refined'    O(1/N) refined mean field on the mean-field fixed point
+%   'mnrefined'  O(1/N) refined mean field on the mean-field fixed point
 %
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
 Nvals = [2 4 6 8];
-methods = {'closing','minnormal','refined'};
+methods = {'closing','minnormal','mnrefined'};
 
 fprintf('Closed model: Delay(Z=1) -> Queue(PS, mu=1, c=2), sweeping population\n\n');
-fprintf('%4s %10s %10s %10s %10s\n','N','CTMC Q2','closing','minnormal','refined');
+fprintf('%4s %10s %10s %10s %10s\n','N','CTMC Q2','closing','minnormal','mnrefined');
 
 for N = Nvals
     model = local_model(N);
@@ -38,7 +38,7 @@ end
 % is the stationary distribution of the birth-death chain this model reduces
 % to, with birth rate (N-n) and death rate min(n,2)
 fprintf('\nQueue-length standard deviation at the server (exact vs closures)\n');
-fprintf('%4s %10s %10s %10s\n','N','exact','minnormal','refined');
+fprintf('%4s %10s %10s %10s\n','N','exact','minnormal','mnrefined');
 for N = Nvals
     model = local_model(N);
     p = ones(1,N+1);
@@ -50,7 +50,7 @@ for N = Nvals
     stdExact = sqrt(sum(p.*n.^2) - sum(p.*n)^2);
 
     row = zeros(1,2);
-    ms = {'minnormal','refined'};
+    ms = {'minnormal','mnrefined'};
     for m = 1:2
         solver = SolverFLD(model,'method',ms{m});
         solver.getAvg();
@@ -65,11 +65,11 @@ end
 % closing family evaluates alpha; the other FLD methods refuse the model.
 alpha = [1.0 1.7 2.2 2.5 2.6 2.65];
 fprintf('\nLoad-dependent server, alpha = %s\n', mat2str(alpha));
-fprintf('%4s %10s %10s %10s %10s\n','N','exact','closing','minnormal','refined');
+fprintf('%4s %10s %10s %10s %10s\n','N','exact','closing','minnormal','mnrefined');
 for N = 2:6
     model = local_ld_model(N, alpha);
     qexact = SolverCTMC(model).getAvgTable.QLen(2);
-    row = zeros(1,3); ms = {'closing','minnormal','refined'};
+    row = zeros(1,3); ms = {'closing','minnormal','mnrefined'};
     for m = 1:3
         row(m) = SolverFLD(model,'method',ms{m}).getAvgTable.QLen(2);
     end

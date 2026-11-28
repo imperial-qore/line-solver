@@ -301,6 +301,9 @@ totiter = 0;
 relax = 0.5;
 
 while max(max(abs(TN - TN_1))) > tol && totiter < options.iter_max
+    if totiter > 0 && lineTimeoutExceeded()
+        break % wall-clock budget: keep the last outer iterate
+    end
     totiter = totiter + 1;
     TN_1 = TN;
 

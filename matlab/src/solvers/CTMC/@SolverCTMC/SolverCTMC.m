@@ -12,6 +12,10 @@ classdef SolverCTMC < NetworkSolver
         chainModel = [];
     end
 
+    methods (Access = protected)
+        AvgTable = getCompositionAvgTable(self);
+    end
+
     methods
         function self = SolverCTMC(model,varargin)
             % SOLVERCTMC Create a CTMC solver instance
@@ -37,6 +41,11 @@ classdef SolverCTMC < NetworkSolver
                 % Chain mode: the state space and the generator are given, so
                 % there is nothing to translate to another language backend.
                 self.chainModel = model;
+                return
+            end
+            if isa(model,'Composition')
+                % A LAL composition is solved natively in MATLAB (exact
+                % finite CTMC or MDD aggregation); no language backend.
                 return
             end
             self.setLang();
@@ -86,7 +95,7 @@ classdef SolverCTMC < NetworkSolver
         Pn = getProbSysAggr(self)
         [Pi_t, SSsysa] = getTranProbSysAggr(self)   
         [Pi_t, SSnode_a] = getTranProbAggr(self, node)
-        [Pi_t, SSsys] = getTranProbSys(self)     
+        [Pi_t, SSsys] = getTranProbSys(self, t)   
         [Pi_t, SSnode] = getTranProb(self, node)
         RD = getCdfRespT(self, R)
         RD = getCdfSysRespT(self)
@@ -100,6 +109,7 @@ classdef SolverCTMC < NetworkSolver
 
         % Reward computation methods
         [Rt, t, names] = getTranReward(self, rewardName)
+        [Rt, t, names] = getAccReward(self, rewardName)
         [R, names] = getAvgReward(self)
         [V, t, names, stateSpace] = runRewardAnalyzer(self)
         
@@ -141,6 +151,10 @@ classdef SolverCTMC < NetworkSolver
 
             % Get data structure summarizing the model
             self.assertChainMode('getStruct', false);
+            if isa(self.model,'Composition')
+                sn = self.model.getStruct();
+                return
+            end
             sn = self.model.getStruct(true);
         end
         
@@ -226,6 +240,7 @@ classdef SolverCTMC < NetworkSolver
                     'Fork','Join','Forker','Joiner','JoinPartial','ForkFanoutVector', ...
                     'Router', ...
                     'Balking','Reneging','Retrial','Breakdown', ...
+                    'RetrialNonPersistent','OrbitalSearch', ...
                     'Cache','CacheClassSwitcher','CacheRetrieval', ...
                     'ReplacementStrategy_RR','ReplacementStrategy_FIFO','ReplacementStrategy_SFIFO', ...
                     'ReplacementStrategy_LRU','ReplacementStrategy_HLRU', ...
@@ -233,12 +248,15 @@ classdef SolverCTMC < NetworkSolver
                     'Region', ...
                     'LoadDependence','ClassDependence','JointDependence','GlobalDependence', ...
                     'OpenSignal','ClosedSignal','SignalType_NEGATIVE','SignalType_REPLY', ...
-                    'SignalType_CATASTROPHE','SignalBatchRemoval','SignalRemovalPolicy', ...
-                    'SchedStrategy_POLLING','SchedStrategy_PAS','SchedStrategy_OI', ...
+                    'SignalType_CATASTROPHE','SignalType_TRIGGER','SignalBatchRemoval','SignalRemovalPolicy', ...
+                    'SchedStrategy_POLLING','SchedStrategy_PAS','SchedStrategy_OI','SchedStrategy_RR', ...
                     'HeteroServers', ...
                     ... % the level decomposition reads rates, servers and phases
                     ... % and no sn.cap/classcap, so a buffer would be dropped
-                    'FiniteCapacity'});
+                    'FiniteCapacity', ...
+                    ... % the explicit generator's station blocks: the descriptor
+                    ... % would serve the plain station and drop them silently
+                    'SetupDelayOff','ServerParallelism'});
             end
         end
 
@@ -262,6 +280,10 @@ classdef SolverCTMC < NetworkSolver
             % Asking the feature gate first would replace the mdd refusal
             % with '(feature: OpenClass)' on the very run the caller is about
             % to make.
+            if isa(self.model, 'Composition')
+                [bool, reason] = lal_ctmc_supports(self.model, method);
+                return
+            end
             if isa(self.model, 'Network')
                 if strcmp(method, 'mdd')
                     [bool, reason] = solver_ctmc_mdd_supports(self.model.getStruct(), self.getOptions());
@@ -283,7 +305,8 @@ classdef SolverCTMC < NetworkSolver
                 % cannot state it -- Fork and Join are declared and the rules
                 % are about how they are wired -- so it is structural, and it is
                 % the validator's own body of rules rather than a copy.
-                [bool, reason] = sn_fj_supports(self.model.getStruct());
+                % (an open chain is truncated at the cutoff, see fjTagPool)
+                [bool, reason] = sn_fj_supports(self.model.getStruct(), SolverCTMC.fjTagPool(self.getOptions()));
                 if ~bool
                     return
                 end
@@ -321,7 +344,15 @@ classdef SolverCTMC < NetworkSolver
             featSupported.setTrue({'Source','Sink',...
                 'ClassSwitch','Delay','DelayStation','Queue','Router',...
                 'MAP','APH','MMPP2','MMAP','MPH','PH','Coxian','Erlang','Exp','HyperExp','ME',...
-                'Det','Gamma','Lognormal','Pareto','Uniform','Weibull',...
+                ... % BMAP ARRIVALS: a Source emission of b jobs routed independently
+                ... % (solver_ctmc_bmap_batches). A BMAP SERVICE is a bulk server and is
+                ... % refused by name in solver_ctmc_state_supports.
+                'BMAP',...
+                ... % server setup and delay-off at an FCFS station (solver_ctmc_setup)
+                'SetupDelayOff',...
+                ... % a job seizing several servers of an FCFS station (solver_ctmc_parallelism)
+                'ServerParallelism',...
+                'Det','Gamma','Lognormal','Pareto','Uniform','Weibull','LogLogistic','MassAtOrigin',...
                 'StatelessClassSwitcher','InfiniteServer','SharedServer','Buffer','Dispatcher',...
                 ... % Finite capacity regions: CTMC represents them exactly (the
                 ... % blocked-job overflow buffer is part of the chain), verified by
@@ -346,7 +377,9 @@ classdef SolverCTMC < NetworkSolver
                 'SchedStrategy_LPS',...
                 'SchedStrategy_PAS',...
                 'SchedStrategy_OI',...
+                'SchedStrategy_RR',...
                 'SchedStrategy_POLLING',...
+                'PollingTable','PollingOrder','PollingTimer',...
                 'RoutingStrategy_RROBIN',...
                 'RoutingStrategy_WRROBIN',...
                 'RoutingStrategy_JSQ',...
@@ -358,14 +391,19 @@ classdef SolverCTMC < NetworkSolver
                 'ClosedClass','SelfLoopingClass','OpenClass','Replayer',...
                 'OpenSignal','ClosedSignal',...
                 'SignalType_NEGATIVE','SignalType_CATASTROPHE','SignalType_REPLY',...
+                'SignalType_TRIGGER',... % MATLAB-only prototype, see ctmc_trigger_split
                 'SignalBatchRemoval','SignalRemovalPolicy',...
                 'Place','Transition','Linkage','Enabling','Inhibiting','Timing','Firing','Storage',...
                 'Fork','Join','Forker','Joiner',...
+                ... % a quorum join: the first k siblings of a tag fire it, the
+                ... % stragglers are discarded on arrival (ModelAdapter.fjtag debt)
+                'JoinPartial',...
                 ... % A per-destination tasks-per-link vector is carried as one integer
                 ... % weight per branch by the tag construction (fjtag, State.afterFJEvent);
                 ... % a random count or a branch probability is not (sn_fj_validate).
                 'ForkFanoutVector',...
                 'Balking','Reneging','Retrial','Breakdown',...
+                'RetrialNonPersistent','OrbitalSearch',...
                 'LoadDependence','ClassDependence','JointDependence','GlobalDependence',...
                 ... % c-server stations and binding buffers are both State
                 ... % constructs (State.fromMarginal / afterEventStation): served
@@ -375,9 +413,27 @@ classdef SolverCTMC < NetworkSolver
                 'HeteroServers'});
         end
         
+        function T = fjTagPool(options)
+            % T = FJTAGPOOL(OPTIONS) tag pool SolverCTMC gives an open chain
+            % through a Fork, or the sibling groups of a quorum join: the
+            % largest finite cutoff, [] when there is none (ModelAdapter.fjtag
+            % then refuses the model)
+            T = [];
+            if isfield(options, 'cutoff') && ~isempty(options.cutoff)
+                cut = options.cutoff(isfinite(options.cutoff));
+                if ~isempty(cut)
+                    T = max(cut(:));
+                end
+            end
+        end
+
         function [bool, featSupported, featUsed] = supports(model)
             % [BOOL, FEATSUPPORTED, FEATUSED] = SUPPORTS(MODEL)
-            
+            if isa(model, 'Composition')
+                % Every finite LAL composition has an explicit CTMC.
+                bool = true; featSupported = []; featUsed = [];
+                return
+            end
             featUsed = model.getUsedLangFeatures();
             featSupported = SolverCTMC.getFeatureSet();
             bool = SolverFeatureSet.supports(featSupported, featUsed);
