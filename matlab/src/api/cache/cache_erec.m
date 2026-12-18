@@ -39,7 +39,7 @@
 %}
 function E=cache_erec(gamma,m,sigma,k)
 if nargin<3 || isempty(sigma) || isempty(k)
-    E = sub_cache_erec(gamma,m,length(gamma));
+    E = sub_cache_erec(gamma,m,size(gamma,1)); % item count is the row count; length() is max(n,h)
 else
     E = sub_cache_erec_cost(gamma,m,sigma(:).',k(:).');
 end

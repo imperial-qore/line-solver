@@ -1045,9 +1045,6 @@ public class SolverJMT extends NetworkSolver {
                 case "jmva.dmlin":
                     setAlgTypeName(algTypeElement, sn, options.method, "De Souza-Muntz Linearizer");
                     break;
-                //case "jmva.ls":
-                //    algTypeElement.setAttribute("name", "Logistic Sampling");
-                //    break;
                 default:
                     algTypeElement.setAttribute("name", "MVA");
                     break;
@@ -1221,10 +1218,12 @@ public class SolverJMT extends NetworkSolver {
                 stationsElem.appendChild(statElem);
             }
 
+            // JMVA carries one reference station per chain, so the chain anchor is what
+            // the document can express
+            Matrix refstatchainM = jline.api.sn.SnGetRefstatChain.snGetRefstatChain(sn);
             int[] refstatchain = new int[C];
             for (int c = 0; c < sn.nchains; c++) {
-                Matrix inchain = sn.inchain.get(c);
-                refstatchain[c] = (int) sn.refstat.get((int) inchain.get(0));
+                refstatchain[c] = (int) refstatchainM.get(c, 0);
             }
             for (int c = 0; c < sn.nchains; c++) {
                 Element classRefElem = mvaDoc.createElement("Class");
@@ -1824,7 +1823,18 @@ public class SolverJMT extends NetworkSolver {
             return Pr;
         }
         try {
-            Matrix state_a = sn.state.get(this.model.getStations().get((int) sn.stationToStateful.get((int) sn.nodeToStation.get(node.getNodeIndex()))));
+            // The target is the node's declared state DECODED into per-class job
+            // counts, the row space sampleAggr reports in. A raw state row equals
+            // those counts only at a PS/INF station; at an FCFS station
+            // (buffer + server blocks, as initFromMarginal writes it) it is wider
+            // than the K count columns, so the comparison below never matched and
+            // getProbAggr answered 0 on statepr_allprobs_fcfs. The row was also
+            // looked up by its stateful index in the STATION list.
+            NetworkStruct snNow = getStruct();
+            int ind = node.getNodeIndex();
+            StatefulNode sfn = snNow.stateful.get((int) snNow.nodeToStateful.get(ind));
+            Matrix row = snNow.state.get(sfn);
+            Matrix state_a = ToMarginal.toMarginal(snNow, ind, row, null, null, null, null, null).nir;
             return getProbAggr(node, state_a);
         } catch (Exception e) {
             line_error(mfilename(new Object(){}), "Exception in getProbAggr(): " + e.getMessage());
@@ -1858,7 +1868,6 @@ public class SolverJMT extends NetworkSolver {
             lNormConst = NaN;
             return new ProbabilityResult(lNormConst, true);
         }
-        //case "jmva.ls":
         try {
             switch (options.method) {
                 case "jmva":
@@ -1878,7 +1887,7 @@ public class SolverJMT extends NetworkSolver {
                     break;
                 default:
                     lNormConst = NaN;
-                    line_error(ErrorId.unsupported("Method"), mfilename(new Object(){}), "Selected solver method does not compute normalizing constants. Choose either jmva.recal, jmva.comom, or jmva.ls.");
+                    line_error(ErrorId.unsupported("Method"), mfilename(new Object(){}), "Selected solver method does not compute normalizing constants. Choose either jmva, jmva.recal or jmva.comom.");
             }
         } catch (ParserConfigurationException e) {
             // was catch (Exception): it also swallowed the line_error just above and returned NaN
@@ -2354,6 +2363,8 @@ public class SolverJMT extends NetworkSolver {
                 Matrix STchain = demands.STchain;
                 Matrix Vchain = demands.Vchain;
                 Matrix alpha = demands.alpha;
+                // Vchain is normalized at the chain anchor; sn.refstat is per CLASS
+                Matrix refstatchain = jline.api.sn.SnGetRefstatChain.snGetRefstatChain(sn);
 
                 // ST = 1./rates, with a NaN rate meaning "class absent here" -> 0.
                 Matrix ST = new Matrix(sn.rates.getNumRows(), sn.rates.getNumCols());
@@ -2432,7 +2443,7 @@ public class SolverJMT extends NetworkSolver {
                                 metric.setAnalyzedSamples(Integer.MAX_VALUE);
                                 metric.setNodeType("station");
 
-                                int refk = (int) sn.refstat.get(k);
+                                int refk = (int) refstatchain.get(c, 0); // chain anchor
                                 double chainValue = metric.getMeanValue();
                                 // The share this class takes of its chain's demand at i.
                                 double share = ST.get(i, k) / STchain.get(i, c)
@@ -2992,63 +3003,36 @@ public class SolverJMT extends NetworkSolver {
      * @return Array of matrices containing response time data per class
      */
     private Matrix[][] parseTranRespT(java.util.List<String[]> arvData, java.util.List<String[]> depData, Network model) {
-        // Following MATLAB approach: combine all events and sort by jobID then timestamp
-        java.util.List<JobEvent> allEvents = new java.util.ArrayList<>();
-        
-        // Parse arrival data (type = +1)
+        // Passages paired by job id, as MATLAB JMTIO.parseTranRespT does: one
+        // sample per visit, none for a dropped job or for a job already at the
+        // node when logging started; see JMTIO.pairLogPassages for the rules.
+        java.util.List<double[]> arrivals = new java.util.ArrayList<>();
+        java.util.List<double[]> departures = new java.util.ArrayList<>();
         for (String[] row : arvData) {
             if (row.length >= 4) {
-                double timestamp = Double.parseDouble(row[1]);
-                int jobId = (int) Double.parseDouble(row[2]);
-                String className = row[3];
-                int classId = getClassIndex(model, className);
-                allEvents.add(new JobEvent(timestamp, jobId, classId, 1)); // +1 for arrival
+                arrivals.add(new double[]{Double.parseDouble(row[1]),
+                        Math.floor(Double.parseDouble(row[2])), getClassIndex(model, row[3])});
             }
         }
-        
-        // Parse departure data (type = -1)
         for (String[] row : depData) {
             if (row.length >= 4) {
-                double timestamp = Double.parseDouble(row[1]);
-                int jobId = (int) Double.parseDouble(row[2]);
-                String className = row[3];
-                int classId = getClassIndex(model, className);
-                allEvents.add(new JobEvent(timestamp, jobId, classId, -1)); // -1 for departure
+                departures.add(new double[]{Double.parseDouble(row[1]),
+                        Math.floor(Double.parseDouble(row[2])), getClassIndex(model, row[3])});
             }
         }
-        
-        // Sort by jobId, then by timestamp
-        allEvents.sort((a, b) -> {
-            if (a.jobId != b.jobId) return Integer.compare(a.jobId, b.jobId);
-            return Double.compare(a.timestamp, b.timestamp);
-        });
-        
-        // Process events per job ID to compute response times
+
         int nclasses = model.getNumberOfClasses();
         java.util.List<java.util.List<Double>> classRespTimes = new java.util.ArrayList<>();
         for (int i = 0; i < nclasses; i++) {
             classRespTimes.add(new java.util.ArrayList<>());
         }
-        
-        int currentJobId = -1;
-        java.util.List<JobEvent> currentJobEvents = new java.util.ArrayList<>();
-        
-        for (JobEvent event : allEvents) {
-            if (event.jobId != currentJobId) {
-                // Process previous job's events
-                if (!currentJobEvents.isEmpty()) {
-                    processJobEvents(currentJobEvents, classRespTimes);
-                }
-                currentJobId = event.jobId;
-                currentJobEvents = new java.util.ArrayList<>();
+        for (double[] p : jline.solvers.wrappers.jmt.io.JMTIO.pairLogPassages(arrivals, departures)) {
+            int classId = (int) p[2];
+            if (classId >= 0 && classId < nclasses) {
+                classRespTimes.get(classId).add(p[1]);
             }
-            currentJobEvents.add(event);
         }
-        // Process last job's events
-        if (!currentJobEvents.isEmpty()) {
-            processJobEvents(currentJobEvents, classRespTimes);
-        }
-        
+
         // Convert to result format
         Matrix[][] classRespTData = new Matrix[nclasses][];
         for (int r = 0; r < nclasses; r++) {
@@ -3065,56 +3049,6 @@ public class SolverJMT extends NetworkSolver {
         return classRespTData;
     }
     
-    // Helper method to process events for a single job
-    private void processJobEvents(java.util.List<JobEvent> events, java.util.List<java.util.List<Double>> classRespTimes) {
-        // Find first arrival and last departure
-        int firstArrival = -1;
-        int lastDeparture = -1;
-        
-        for (int i = 0; i < events.size(); i++) {
-            if (events.get(i).type > 0 && firstArrival < 0) {
-                firstArrival = i;
-            }
-            if (events.get(i).type < 0) {
-                lastDeparture = i;
-            }
-        }
-        
-        if (firstArrival >= 0 && lastDeparture >= firstArrival) {
-            // Process events between first arrival and last departure
-            java.util.List<JobEvent> relevantEvents = events.subList(firstArrival, lastDeparture + 1);
-            
-            // Pair arrivals with departures
-            for (int i = 0; i < relevantEvents.size() - 1; i += 2) {
-                if (i + 1 < relevantEvents.size() && 
-                    relevantEvents.get(i).type > 0 && 
-                    relevantEvents.get(i + 1).type < 0) {
-                    // We have an arrival followed by a departure
-                    double respTime = relevantEvents.get(i + 1).timestamp - relevantEvents.get(i).timestamp;
-                    int classId = relevantEvents.get(i).classId;
-                    if (respTime >= 0 && classId >= 0 && classId < classRespTimes.size()) {
-                        classRespTimes.get(classId).add(respTime);
-                    }
-                }
-            }
-        }
-    }
-    
-    // Helper class for job events
-    private static class JobEvent {
-        double timestamp;
-        int jobId;
-        int classId;
-        int type; // +1 for arrival, -1 for departure
-        
-        JobEvent(double timestamp, int jobId, int classId, int type) {
-            this.timestamp = timestamp;
-            this.jobId = jobId;
-            this.classId = classId;
-            this.type = type;
-        }
-    }
-    
     /**
      * Helper method to get class index from class name.
      * 
@@ -3129,6 +3063,215 @@ public class SolverJMT extends NetworkSolver {
             }
         }
         return 0; // Default to first class if not found
+    }
+
+    /**
+     * The per-event trace of one logged node, mirroring MATLAB
+     * {@code JMTIO.parseTranState} (the {@code evtype/evclass/evjob} outputs).
+     *
+     * <p>Arrivals followed by departures are stably sorted on the timestamp, and
+     * instantaneous events of one job that JMT logged out of causal order (two
+     * successive arrivals, or two successive departures, of the same job at one
+     * timestamp) are repaired the way MATLAB repairs them: the event type and job
+     * id of the offending row are swapped with the job's next instantaneous row,
+     * while the class column is left where it was (MATLAB swaps the state row,
+     * timestamp included, the job id and the type, not the class). The INIT row MATLAB prepends is
+     * not returned: it carries no class and no job, so MATLAB's per-class loop
+     * never turns it into an Event.</p>
+     *
+     * @param arvData rows of the {@code -Arv.csv} log
+     * @param depData rows of the {@code -Dep.csv} log
+     * @param model   the model the logs belong to (class names)
+     * @return one row per ARV/DEP event, {@code [t, class (0-based), event code, jobId]}
+     */
+    private java.util.List<double[]> parseTranEvents(java.util.List<String[]> arvData,
+                                                     java.util.List<String[]> depData, Network model) {
+        final int arvCode = Ret.SampleResult.codeOf(jline.lang.constant.EventType.ARV);
+        final int depCode = Ret.SampleResult.codeOf(jline.lang.constant.EventType.DEP);
+        java.util.List<double[]> rows = new java.util.ArrayList<double[]>();
+        for (String[] row : arvData) {
+            if (row.length >= 4) {
+                rows.add(new double[]{Double.parseDouble(row[1]), getClassIndex(model, row[3]),
+                        arvCode, Double.parseDouble(row[2])});
+            }
+        }
+        for (String[] row : depData) {
+            if (row.length >= 4) {
+                rows.add(new double[]{Double.parseDouble(row[1]), getClassIndex(model, row[3]),
+                        depCode, Double.parseDouble(row[2])});
+            }
+        }
+        // sortrows(state,1) is stable, and so is List.sort
+        rows.sort((a, b) -> Double.compare(a[0], b[0]));
+
+        // MATLAB's rows 2..n of evtype/evjob; row 1 is the INIT row at t = 0 with no job.
+        // Here index k stands for MATLAB row k+2, and the INIT row is virtual: it is
+        // a candidate "instantaneous" row only when the first event is at t = 0, and
+        // then its job is NaN so no repair applies.
+        int n = rows.size();
+        // ev_inst = find(diff(state(:,1)) == 0) is taken ONCE, before any swap, as in MATLAB
+        java.util.List<Integer> instantaneous = new java.util.ArrayList<Integer>();
+        for (int k = 0; k + 1 < n; k++) {
+            if (rows.get(k + 1)[0] == rows.get(k)[0]) {
+                instantaneous.add(k);
+            }
+        }
+        for (int k : instantaneous) {
+            double ej = rows.get(k)[3];
+            int et = (int) rows.get(k)[2];
+            int prev = -1;
+            for (int p = k - 1; p >= 0; p--) {
+                if (rows.get(p)[3] == ej) {
+                    prev = p;
+                    break;
+                }
+            }
+            int next = -1;
+            for (int p = k + 1; p < n; p++) {
+                if (rows.get(p)[3] == ej) {
+                    next = p;
+                    break;
+                }
+            }
+            if (prev < 0 || next < 0) {
+                // MATLAB would index an empty `next_ev_ej` here only when the
+                // job has no later row, in which case there is nothing to swap with.
+                continue;
+            }
+            int prevType = (int) rows.get(prev)[2];
+            if ((et == arvCode && prevType == arvCode) || (et == depCode && prevType == depCode)) {
+                double[] a = rows.get(k);
+                double[] b = rows.get(next);
+                // the whole state row is swapped in MATLAB, its timestamp included, as are
+                // the job id and the type; the class column stays where it was
+                double tTime = a[0];
+                double tType = a[2];
+                double tJob = a[3];
+                a[0] = b[0];
+                a[2] = b[2];
+                a[3] = b[3];
+                b[0] = tTime;
+                b[2] = tType;
+                b[3] = tJob;
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * Active/passive view of a sampled event matrix, as the {@code markActivePassive}
+     * branch of MATLAB sampleAggr/sampleSysAggr. Interval k is (t(k), t(k+1)] and is
+     * closed by the events stamped t(k+1): the last ARV among them is its passive event
+     * and the last event of any other type its active one (MATLAB overwrites, so the
+     * last one wins). An event stamped t(1), or at no sampled epoch, closes no interval
+     * and falls away. MATLAB returns one {active, passive} struct per interval; this
+     * matrix carries the same view flattened as SolverSSA does, interval by interval,
+     * the active row then the passive row, an empty slot contributing no row.
+     *
+     * @param ev the event matrix, one row per event with the time in column 0 and the
+     *           event code in column 2
+     * @param t  the sampled epochs (one column)
+     * @return the flattened active/passive event matrix, with the columns of {@code ev}
+     */
+    private static Matrix markActivePassive(Matrix ev, Matrix t) {
+        int numIntervals = t.getNumRows() - 1;
+        int numCols = ev.getNumCols() > 0 ? ev.getNumCols() : 6;
+        if (numIntervals <= 0) {
+            return new Matrix(0, numCols);
+        }
+        final int arvCode = Ret.SampleResult.codeOf(jline.lang.constant.EventType.ARV);
+        int[] active = new int[numIntervals];
+        int[] passive = new int[numIntervals];
+        java.util.Arrays.fill(active, -1);
+        java.util.Arrays.fill(passive, -1);
+        for (int e = 0; e < ev.getNumRows(); e++) {
+            double te = ev.get(e, 0);
+            for (int ti = 0; ti < numIntervals; ti++) {
+                if (te == t.get(ti + 1, 0)) {
+                    if ((int) ev.get(e, 2) == arvCode) {
+                        passive[ti] = e;
+                    } else {
+                        active[ti] = e;
+                    }
+                    break;
+                }
+            }
+        }
+        java.util.List<Integer> order = new java.util.ArrayList<Integer>();
+        for (int ti = 0; ti < numIntervals; ti++) {
+            if (active[ti] >= 0) {
+                order.add(active[ti]);
+            }
+            if (passive[ti] >= 0) {
+                order.add(passive[ti]);
+            }
+        }
+        Matrix out = new Matrix(new org.ejml.data.DMatrixRMaj(order.size(), numCols));
+        for (int i = 0; i < order.size(); i++) {
+            for (int c = 0; c < numCols; c++) {
+                out.set(i, c, ev.get(order.get(i), c));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The six-column event matrix {@code [t, node, code, class, jobId, phase]} (0-based
+     * node and class, the layout every sample* producer uses) of the JMT logs of the
+     * given nodes, following MATLAB sampleAggr/sampleSysAggr: for each node the events
+     * are taken class by class, and the lot is stably sorted on time.
+     *
+     * @param model       the logged copy of the model
+     * @param isNodeLogged which nodes have logs
+     * @param logNodes    node indices (in {@code model}) whose logs are read
+     * @param reportNodes node index written in the node column for each of them
+     * @param tMax        events later than this are dropped (MATLAB: {@code event_t <= max(t)})
+     * @param cut         whether to apply {@code tMax}
+     * @return the event matrix, 0 x 6 when nothing was logged
+     */
+    private Matrix traceEventMatrix(Network model, boolean[] isNodeLogged, int[] logNodes, int[] reportNodes,
+                                    double tMax, boolean cut) {
+        int nclasses = model.getNumberOfClasses();
+        java.util.List<double[]> all = new java.util.ArrayList<double[]>();
+        for (int k = 0; k < logNodes.length; k++) {
+            int ind = logNodes[k];
+            if (ind < 0 || ind >= isNodeLogged.length || !isNodeLogged[ind]) {
+                continue;
+            }
+            String nodeName = model.getNodeNames().get(ind);
+            String logFileArv = model.getLogPath() + "/" + nodeName + "-Arv.csv";
+            String logFileDep = model.getLogPath() + "/" + nodeName + "-Dep.csv";
+            if (!new java.io.File(logFileArv).exists() || !new java.io.File(logFileDep).exists()) {
+                continue;
+            }
+            java.util.List<double[]> rows;
+            try {
+                rows = parseTranEvents(parseCSVLog(logFileArv), parseCSVLog(logFileDep), model);
+            } catch (java.io.IOException e) {
+                throw new RuntimeException("cannot read the JMT logs of node " + nodeName + ": " + e.getMessage(), e);
+            }
+            for (int r = 0; r < nclasses; r++) {
+                for (double[] row : rows) {
+                    if ((int) row[1] == r) {
+                        all.add(new double[]{row[0], reportNodes[k], row[2], r, row[3], 0});
+                    }
+                }
+            }
+        }
+        all.sort((a, b) -> Double.compare(a[0], b[0]));
+        java.util.List<double[]> kept = new java.util.ArrayList<double[]>();
+        for (double[] row : all) {
+            if (!cut || row[0] <= tMax) {
+                kept.add(row);
+            }
+        }
+        Matrix m = new Matrix(new org.ejml.data.DMatrixRMaj(kept.size(), 6));
+        for (int i = 0; i < kept.size(); i++) {
+            for (int c = 0; c < 6; c++) {
+                m.set(i, c, kept.get(i)[c]);
+            }
+        }
+        return m;
     }
 
     /**
@@ -3255,7 +3398,9 @@ public class SolverJMT extends NetworkSolver {
                             tranData[ni] = parseTransientQueueLength(arvData, depData, model, isNodeClassLogged[ni]);
                             break;
                         case Util:
-                            tranData[ni] = parseTransientUtilization(arvData, depData, model, isNodeClassLogged[ni]);
+                            int istU = (int) sn.nodeToStation.get(ni);
+                            double nsrvU = istU >= 0 ? sn.nservers.get(istU) : 1.0;
+                            tranData[ni] = parseTransientUtilization(arvData, depData, model, isNodeClassLogged[ni], nsrvU);
                             break;
                         case Tput:
                             tranData[ni] = parseTransientThroughput(depData, model, isNodeClassLogged[ni]);
@@ -3364,11 +3509,15 @@ public class SolverJMT extends NetworkSolver {
     }
 
     /**
-     * Parses transient utilization data (simplified - assumes server utilization proportional to queue occupancy).
+     * Parses transient utilization data from the per-class queue-length trajectory,
+     * with the occupancy rule of MATLAB @SolverJMT/runAnalyzer (transient branch):
+     * at a station of c servers the class-r utilization at time t is
+     * min(Q_r(t), c) / c, and at an infinite-server station it is Q_r(t).
+     *
+     * @param nservers number of servers of the logged station (Inf for a delay)
      */
-    private Matrix[][] parseTransientUtilization(java.util.List<String[]> arvData, java.util.List<String[]> depData, Network model, boolean[] isClassLogged) {
-        // For simplicity, approximate utilization as min(queueLength, 1) for single server stations
-        // This is a simplification - proper utilization would require service time tracking
+    private Matrix[][] parseTransientUtilization(java.util.List<String[]> arvData, java.util.List<String[]> depData, Network model, boolean[] isClassLogged, double nservers) {
+        boolean infServer = Double.isInfinite(nservers) || nservers >= Integer.MAX_VALUE;
         Matrix[][] qlenData = parseTransientQueueLength(arvData, depData, model, isClassLogged);
         
         if (qlenData != null) {
@@ -3378,7 +3527,7 @@ public class SolverJMT extends NetworkSolver {
                     Matrix uMatrix = new Matrix(qMatrix.getNumRows(), qMatrix.getNumCols());
                     for (int i = 0; i < qMatrix.getNumRows(); i++) {
                         double qlen = qMatrix.get(i, 0);
-                        double util = Math.min(qlen, 1.0); // Simplified utilization
+                        double util = infServer ? qlen : Math.min(qlen, nservers) / nservers;
                         uMatrix.set(i, 0, util); // value
                         uMatrix.set(i, 1, qMatrix.get(i, 1)); // time
                     }
@@ -3703,105 +3852,6 @@ public class SolverJMT extends NetworkSolver {
         return MethodRegistry.methods("JMT");
     }
 
-    public double probSysStateAggr() {
-        if (GlobalConstants.DummyMode) {
-            return NaN;
-        }
-        
-        try {
-            NetworkStruct sn = this.getStruct();
-            
-            // Get system state samples
-            SampleResult tranSysStateAggr = this.sampleSysAggr();
-            if (tranSysStateAggr == null || tranSysStateAggr.state == null) {
-                return 0.0;
-            }
-            
-            // Extract time and state data
-            Matrix timeData = tranSysStateAggr.t;
-            Object stateDataObj = tranSysStateAggr.state;
-            
-            if (timeData == null || stateDataObj == null) {
-                return 0.0;
-            }
-            
-            // Cast state data to Matrix (assuming single node sampling)
-            Matrix stateData;
-            if (stateDataObj instanceof Matrix) {
-                stateData = (Matrix) stateDataObj;
-            } else {
-                return 0.0; // Cannot handle list format for this operation
-            }
-            
-            // Convert time differences (like MATLAB: TSS(:,1)=[diff(TSS(:,1));0])
-            Matrix timeDiffs = new Matrix(timeData.getNumRows(), 1);
-            for (int i = 0; i < timeData.getNumRows() - 1; i++) {
-                timeDiffs.set(i, 0, timeData.get(i + 1, 0) - timeData.get(i, 0));
-            }
-            timeDiffs.set(timeDiffs.getNumRows() - 1, 0, 0.0); // Last element is 0
-            
-            // Get current network state in marginal form
-            Matrix currentStateMarginal = getCurrentStateMarginal(sn);
-            
-            // Find rows in stateData that match the current state
-            double totalTimeInState = 0.0;
-            double totalTime = timeDiffs.elementSum();
-            
-            for (int i = 0; i < stateData.getNumRows(); i++) {
-                boolean stateMatches = true;
-                for (int j = 0; j < currentStateMarginal.length() && j < stateData.getNumCols(); j++) {
-                    if (Math.abs(stateData.get(i, j) - currentStateMarginal.get(j)) > 1e-10) {
-                        stateMatches = false;
-                        break;
-                    }
-                }
-                
-                if (stateMatches) {
-                    totalTimeInState += timeDiffs.get(i, 0);
-                }
-            }
-            
-            if (totalTime > 0) {
-                return totalTimeInState / totalTime;
-            } else {
-                return 0.0;
-            }
-            
-        } catch (Exception e) {
-            line_warning("SolverJMT", "The state was not seen during the simulation.");
-            return 0.0;
-        }
-    }
-    
-    private Matrix getCurrentStateMarginal(NetworkStruct sn) {
-        // Convert current network state to marginal representation
-        // This is a simplified implementation - may need refinement
-        Matrix marginal = new Matrix(sn.nstateful * sn.nclasses, 1);
-        int idx = 0;
-        
-        for (int isf = 0; isf < sn.nstateful; isf++) {
-            int ind = (int) sn.statefulToNode.get(isf);
-            // Get marginal state for this stateful node
-            if (sn.state != null && sn.state.size() > isf && sn.state.get(isf) != null) {
-                Matrix nodeState = sn.state.get(isf);
-                State.StateMarginalStatistics stats = ToMarginal.toMarginal(sn, ind, nodeState, null, null, null, null, null);
-                if (stats != null && stats.nir != null) {
-                    for (int r = 0; r < Math.min(sn.nclasses, stats.nir.getNumCols()); r++) {
-                        if (idx < marginal.length()) {
-                            marginal.set(idx++, 0, stats.nir.get(0, r));
-                        }
-                    }
-                }
-            } else {
-                // Fill with zeros if state not available
-                for (int r = 0; r < sn.nclasses && idx < marginal.length(); r++) {
-                    marginal.set(idx++, 0, 0.0);
-                }
-            }
-        }
-        
-        return marginal;
-    }
     @Override
     public boolean supportsTransientAnalysis() {
         // Transient averages are available (simulation restricted to options.timespan).
@@ -3880,10 +3930,8 @@ public class SolverJMT extends NetworkSolver {
             options.samples = 10000;
             line_debug(options.verbose, "JMT: samples not set, defaulting to 10000");
         } else if (options.samples < 5000) {
-            //if (!options.method.equalsIgnoreCase("jmva.ls")) {
             line_warning(mfilename(new Object() {
             }), String.format("JMT requires at least 5000 samples for each metric, the current value is %d. Starting the simulation with 5000 samples.%n", options.samples));
-            //}
             options.samples = 5000;
         }
         if (options.seed == 0) {
@@ -4270,6 +4318,111 @@ public class SolverJMT extends NetworkSolver {
     }
 
     /**
+     * The rows a JSIM sample run preloads, drawn from the state priors (decision of 2026-12-06,
+     * TODO "JSIM preload follows stateprior"). The rule is shared by the four codebases (MATLAB
+     * setDrawnPreload in @SolverJMT/sampleSysAggr.m and sampleAggr.m, python
+     * solver_jmt.jmt_preload_draw, C++ jmt::jmt_preload_draw), so they preload the same states:
+     * <ul>
+     * <li>stream: MT19937 seeded with the run's JSIM seed by init_genrand (seed 0 is read as
+     * 5489, as MATLAB's RandStream reads it), which is commons-math3 {@code MersenneTwister(int)};
+     * each u from two 32-bit outputs a, b as genrand_res53,
+     * u = ((a &gt;&gt;&gt; 5) * 2^26 + (b &gt;&gt;&gt; 6)) / 2^53 (NOT its nextDouble, which is not res53);
+     * the transient ensemble steps the seed per replication;</li>
+     * <li>order: the stateful nodes in ascending stateful index; a node takes ONE u when its
+     * prior has more than one non-zero entry, and none otherwise;</li>
+     * <li>inverse CDF: the row is the first k with u * sum(prior) &lt; cumsum(prior)[k].</li>
+     * </ul>
+     *
+     * @param priors per stateful node in stateful order, its prior (null or empty for none)
+     * @param seed   the run's JSIM seed
+     * @return stateful index to the drawn 0-based row, only for the nodes that drew
+     */
+    public static Map<Integer, Integer> preloadDraw(List<Matrix> priors, long seed) {
+        Map<Integer, Integer> out = new java.util.LinkedHashMap<Integer, Integer>();
+        org.apache.commons.math3.random.MersenneTwister mt =
+                new org.apache.commons.math3.random.MersenneTwister((int) (seed == 0 ? 5489L : seed));
+        for (int isf = 0; isf < priors.size(); isf++) {
+            Matrix p = priors.get(isf);
+            if (p == null || p.getNumElements() == 0) {
+                continue;
+            }
+            int nz = 0;
+            double[] c = new double[p.getNumElements()];
+            double acc = 0.0;
+            for (int k = 0; k < c.length; k++) {
+                if (p.get(k) > 0) {
+                    nz++;
+                }
+                acc += p.get(k);
+                c[k] = acc;
+            }
+            if (nz <= 1) {
+                continue;
+            }
+            double a = (double) (mt.nextInt() >>> 5);
+            double b = (double) (mt.nextInt() >>> 6);
+            double u = (a * 67108864.0 + b) / 9007199254740992.0;
+            int row = c.length - 1;
+            for (int k = 0; k < c.length; k++) {
+                if (u * c[c.length - 1] < c[k]) {
+                    row = k;
+                    break;
+                }
+            }
+            out.put(isf, row);
+        }
+        return out;
+    }
+
+    /**
+     * Gives every node of a sample run's logged copy that has several candidate initial rows a
+     * single one, before the copy is written: the row a prior with one non-zero entry names, or
+     * the row {@link #preloadDraw} draws from a prior with more, at this solver's seed. The JSIM
+     * writer then preloads it and the log parser (snGetStateAggr of the copy) starts from it.
+     *
+     * @param sn        this solver's model struct
+     * @param modelCopy the logged copy
+     */
+    private void setDrawnPreload(NetworkStruct sn, Network modelCopy) {
+        if (sn.stateful == null || sn.state == null) {
+            return;
+        }
+        List<Matrix> priors = new ArrayList<Matrix>();
+        for (int isf = 0; isf < sn.stateful.size(); isf++) {
+            StatefulNode nd = sn.stateful.get(isf);
+            Matrix s0 = sn.state.get(nd);
+            Matrix prior = sn.stateprior == null ? null : sn.stateprior.get(nd);
+            boolean candidates = s0 != null && s0.getNumRows() > 1 && prior != null
+                    && prior.getNumElements() == s0.getNumRows();
+            priors.add(candidates ? prior : null);
+        }
+        Map<Integer, Integer> drawn = preloadDraw(priors, this.options.seed);
+        for (int isf = 0; isf < sn.stateful.size(); isf++) {
+            Matrix prior = priors.get(isf);
+            if (prior == null) {
+                continue;
+            }
+            int row;
+            if (drawn.containsKey(isf)) {
+                row = drawn.get(isf);
+            } else {
+                row = 0;
+                for (int k = 0; k < prior.getNumElements(); k++) {
+                    if (prior.get(k) > 0) {
+                        row = k;
+                        break;
+                    }
+                }
+            }
+            StatefulNode nd = sn.stateful.get(isf);
+            Node target = modelCopy.getNodeByName(nd.getName());
+            if (target instanceof StatefulNode) {
+                ((StatefulNode) target).setState(sn.state.get(nd).getRow(row));
+            }
+        }
+    }
+
+    /**
      * Replications of the last transient ensemble that produced a usable sample path.
      *
      * @return the number of replications averaged, or 0 before any ensemble ran
@@ -4340,6 +4493,8 @@ public class SolverJMT extends NetworkSolver {
             
             String logPath = SysUtils.lineTempName("jmt_sample_aggr_logs");
             modelCopy.linkAndLog(Plinked, isNodeLogged, logPath, true);
+            // start from the prior's row, drawn per run when the prior has several
+            setDrawnPreload(sn, modelCopy);
             
             // Force the struct to be rebuilt after linkAndLog resets it
             modelCopy.refreshStruct(false);
@@ -4371,35 +4526,16 @@ public class SolverJMT extends NetworkSolver {
             int copyNodeInd = modelCopy.getNodeIndex(node.getName());
             int nodeInd = this.model.getNodeIndex(node.getName());
             
-            // Get the stateful index - this maps the node to its stateful node index
-            // Handle potential mismatch between original and copied model
-            int isf = -1;
-            
-            
-            // see _kb/12-interfaces-and-docs.md (Wrappers: JAR subprocess-bridge notes: stateful-index lookup defensiveness)
-            if (copyNodeInd >= 0 && copyNodeInd < copySn.nnodes) {
-                // Check if this is a stateful node
-                if (copySn.isstateful != null && copyNodeInd < copySn.isstateful.getNumRows() && 
-                    copySn.isstateful.get(copyNodeInd, 0) == 1.0) {
-                    
-                    // Get the stateful index
-                    // nodeToStateful is a row vector (1 x nnodes), not a column vector!
-                    if (copySn.nodeToStateful != null && copyNodeInd < copySn.nodeToStateful.getNumCols()) {
-                        isf = (int) copySn.nodeToStateful.get(0, copyNodeInd);  // Row 0, column copyNodeInd
-                    } else {
-                        // Fallback: use the original model's mapping
-                        if (sn.nodeToStateful != null && nodeInd < sn.nodeToStateful.getNumCols()) {
-                            isf = (int) sn.nodeToStateful.get(0, nodeInd);  // Row 0, column nodeInd
-                        }
-                    }
-                }
+            // The copy was re-linked (linkAndLog) and its struct rebuilt just above, so
+            // its node-indexed fields cover every node of the copy: the logger nodes are
+            // appended after the original ones, whose indices are therefore unchanged.
+            if (copyNodeInd < 0 || copyNodeInd >= copySn.nnodes) {
+                throw new IOException("Node '" + node.getName() + "' is not a node of the model being sampled");
             }
-            
-            // If we couldn't get a valid stateful index, the node cannot be sampled
-            if (isf < 0) {
-                throw new IOException("Node '" + node.getName() + "' cannot be sampled (not a stateful node or missing state mapping)");
+            if (copySn.isstateful.get(copyNodeInd) != 1.0) {
+                throw new IOException("Node '" + node.getName() + "' cannot be sampled (not a stateful node)");
             }
-            
+
             Matrix t = null;
             Matrix[] nir = new Matrix[sn.nclasses];
             List<List<Object>> eventLists = new ArrayList<List<Object>>();
@@ -4548,8 +4684,13 @@ public class SolverJMT extends NetworkSolver {
                 stationStateAggr.state = new Matrix(1, sn.nclasses);
             }
             
-            // Event processing is unavailable from JMT output: JMT is an external simulator that does not expose event-level data via its results interface.
-            stationStateAggr.event = new Matrix(0, 0);
+            // The events come from the same per-node CSV logs (parseTranEvents), as in MATLAB
+            // sampleAggr: class-major, sorted on time, and cut at the last sampled epoch.
+            stationStateAggr.event = traceEventMatrix(modelCopy, isNodeLogged, new int[]{copyNodeInd}, new int[]{nodeInd},
+                    t != null ? stationStateAggr.t.elementMax() : Double.NEGATIVE_INFINITY, true);
+            if (markActivePassive) {
+                stationStateAggr.event = markActivePassive(stationStateAggr.event, stationStateAggr.t);
+            }
 
             cleanupDir(logPath);
             return stationStateAggr;
@@ -4621,6 +4762,8 @@ public class SolverJMT extends NetworkSolver {
             }
 
             modelCopy.linkAndLog(P, isNodeLogged, logPath, true);
+            // start from the prior's row, drawn per run when the prior has several
+            setDrawnPreload(sn, modelCopy);
 
             // Create solver options for the copy. ONE JSIM run: 'default' at a finite horizon would
             // start the transient ensemble, which calls back here once per replication.
@@ -4639,6 +4782,9 @@ public class SolverJMT extends NetworkSolver {
             // Get initial state aggregation like MATLAB's sn_get_state_aggr
             java.util.Map<StatefulNode, Matrix> initialStateAggr = jline.api.sn.SnGetStateAggr.snGetStateAggr(sampleSn);
             SampleResult result = parseSystemStateFromLogs(modelCopy, isNodeLogged, sampleSn, initialStateAggr);
+            if (result != null && markActivePassive) {
+                result.event = markActivePassive(result.event, result.t);
+            }
             // Remove the sampling log folder (kept out of getFilePath) unless the
             // user opted to keep intermediate files.
             cleanupDir(logPath);
@@ -4865,7 +5011,21 @@ public class SolverJMT extends NetworkSolver {
         result.t = timeMatrix;
         result.state = stateMatrix;
         result.isAggregate = true;
-        result.event = new Matrix(0, 0);
+        // Event list of MATLAB sampleSysAggr: every logged non-Source station, class by class,
+        // sorted on time and not cut (that method applies no horizon to its events).
+        java.util.List<Integer> eventNodes = new java.util.ArrayList<Integer>();
+        for (int ist = 0; ist < nstations; ist++) {
+            int nodeIndex = (int) sn.stationToNode.get(ist);
+            if (nodeIndex < isNodeLogged.length && isNodeLogged[nodeIndex]
+                    && sn.nodetype.get(nodeIndex) != NodeType.Source) {
+                eventNodes.add(nodeIndex);
+            }
+        }
+        int[] evNodes = new int[eventNodes.size()];
+        for (int k = 0; k < evNodes.length; k++) {
+            evNodes[k] = eventNodes.get(k);
+        }
+        result.event = traceEventMatrix(model, isNodeLogged, evNodes, evNodes, 0.0, false);
 
         return result;
     }
@@ -5253,7 +5413,40 @@ public class SolverJMT extends NetworkSolver {
         for (int c = 0; c < sn.nchains; c++) {
             if (sn.chains.get(c, r) > 0) {
                 Matrix v = sn.visits.get(c);
-                return ist < v.getNumRows() && v.get(ist, r) == 0.0;
+                if (ist < v.getNumRows() && v.get(ist, r) == 0.0) {
+                    return true;
+                }
+                return ist < v.getNumRows() && !jmtClassArrivesAtJoin(sn, c, ist, r);
+            }
+        }
+        return false;
+    }
+
+    /**
+     * False only at a Join that class r departs without ever arriving in (getResults.m).
+     * A Join is the one station where visits and presence part: sn.visits counts the
+     * parents it RELEASES, while the jobs it holds are the siblings that ARRIVE. When the
+     * parent's class differs from the class its siblings arrive in (a class switch after
+     * the Fork, fj_cs_postfork), the parent's class departs the Join without ever waiting
+     * there, so its unmeasured queue measures are exactly 0. A class arrives iff a station
+     * it visits routes into the Join in that class.
+     */
+    private static boolean jmtClassArrivesAtJoin(NetworkStruct sn, int c, int ist, int r) {
+        int nd = (int) sn.stationToNode.get(ist);
+        if (sn.nodetype.get(nd) != NodeType.Join) {
+            return true;
+        }
+        int K = sn.nclasses;
+        Matrix v = sn.visits.get(c);
+        int jsf = (int) sn.stationToStateful.get(ist);
+        for (int s = 0; s < K; s++) {
+            if (!(sn.chains.get(c, s) > 0)) {
+                continue;
+            }
+            for (int src = 0; src < v.getNumRows(); src++) {
+                if (v.get(src, s) > 0 && sn.rt.get(src * K + s, jsf * K + r) > 0) {
+                    return true;
+                }
             }
         }
         return false;
@@ -5661,12 +5854,13 @@ public class SolverJMT extends NetworkSolver {
             Element stationPopulationsNode = null;
 
             if (sn.nodetype.get(nodeIndex) != NodeType.Source && sn.nodetype.get(nodeIndex) != NodeType.Join) {
-                State.StateMarginalStatistics sms = ToMarginal.toMarginal(sn, nodeIndex, s0.get(this.model.getStatefulNodes().get(isf)), null, null, null, null, null);
+                StatefulNode sfNode = this.model.getStatefulNodes().get(isf);
+                Matrix row = jline.io.QN2JSIMG.preloadRow(sn, nodeIndex, s0.get(sfNode),
+                        sn.stateprior == null ? null : sn.stateprior.get(sfNode));
+                State.StateMarginalStatistics sms = ToMarginal.toMarginal(sn, nodeIndex, row, null, null, null, null, null);
                 stationPopulationsNode = xml.simDoc.createElement("stationPopulations");
                 stationPopulationsNode.setAttribute("stationName", sn.nodenames.get(nodeIndex));
 
-                // TODO: here we assume that the current state is the one on top of the state data structure
-                // however it could be that stateprior places the mass on another (or multiple other) states
                 for (int r = 0; r < numOfClasses; r++) {
                     Element classPopulationNode = xml.simDoc.createElement("classPopulation");
 

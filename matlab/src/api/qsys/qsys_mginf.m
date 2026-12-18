@@ -38,7 +38,12 @@ varargout{5} = p0;
 % If k is provided, compute and return P(k customers in system)
 if nargin >= 3
     k = varargin{1};
-    pk = exp(-rho) * rho^k / factorial(k);
+    validateattributes(k,{'numeric'},{'scalar','integer','nonnegative','finite'});
+    if k == 0
+        pk = p0;
+    else
+        pk = exp(-rho + k * log(rho) - gammaln(k+1));
+    end
     varargout{6} = pk;
 end
 end

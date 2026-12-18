@@ -814,7 +814,7 @@ class NetworkGenerator {
                 if (!std::isfinite(num_traits<T>::to_double(sn.classes[ic[x] - 1].population)))
                     closed = false;
             if (!closed) continue;
-            const std::size_t rs = sn.classes[ic[0] - 1].refstat;
+            const std::size_t rs = ::line::api::sn_get_refstat_chain(sn)[c];  // chain anchor
             if (rs == 0 || rs > sn.station_to_node.size()) continue;
             const std::size_t node = sn.station_to_node[rs - 1];
             if (c >= sn.nodevisits.size() || node == 0 || node > sn.nodevisits[c].rows()) continue;

@@ -165,6 +165,7 @@ public final class Solver_nc {
                 Vchain = ret.Vchain;
                 alpha = ret.alpha;
                 Nchain = ret.Nchain;
+                Matrix refstatchain = ret.refstatchain;
                 for (int c = 0; c < C; c++) {
                     Matrix inchain = sn.inchain.get(c);
                     boolean isOpenChain = false;
@@ -172,7 +173,7 @@ public final class Solver_nc {
                         if (Utils.isInf(NK.get((int) inchain.get(0, col)))) { isOpenChain = true; break; }
                     }
                     for (int i = 0; i < M; i++) {
-                        if (isOpenChain && FastMath.abs(i - sn.refstat.get((int) inchain.get(0))) < 1e-6
+                        if (isOpenChain && FastMath.abs(i - refstatchain.get(c, 0)) < 1e-6
                                 && STchain.get(i, c) > 0) {
                             // a chain Disabled at its source has rate 0, not 1/0 (solver_nc.m)
                             lambda.set(c, 1.0 / STchain.get(i, c));

@@ -41,6 +41,7 @@
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/mva/mva_types.h"
 #include "line/util/error.h"
+#include "line/util/line_warning.h"
 #include "line/util/matrix.h"
 
 namespace line {
@@ -97,6 +98,12 @@ std::vector<Matrix<T> > da_cacheqn_itemprob(const CacheqnInfo<T>& info) {
                 info.lambda_cache[ci], info.Rcost[ci], mT,
                 num_traits<T>::from_double(lang::GlobalConstants::FineTol));
         } else if (ni > 10) {
+            // da_cacheqn_itemprob.m's line_warning, verbatim.
+            line::util::LineWarnings::addf(
+                "da_cacheqn_itemprob",
+                "Per-item cache occupancy (getAvgItemTable) requires the exact algorithm for RR/FIFO "
+                "and is skipped for caches with more than 10 items (%d items); reporting NaN.",
+                static_cast<int>(ni));
             out[ci] = Matrix<T>(ni, hi + 1,
                                 num_traits<T>::from_double(
                                     std::numeric_limits<double>::quiet_NaN()));

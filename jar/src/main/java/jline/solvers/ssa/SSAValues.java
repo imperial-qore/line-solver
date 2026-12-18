@@ -34,6 +34,13 @@ public class SSAValues {
      * rows with kind 0 = START and 1 = PREEMPT. Null when the engine did not record them.
      */
     public Map<Integer, int[][]> tranTags;
+    /**
+     * Unique-state index of each kept step: row t of tranSysState was spent in
+     * state tranStateIdx[t], the row of SSq and of the rate matrices pi weights.
+     * Lets a batch of steps be re-weighted into its own state distribution
+     * (Solver_ssa_analyzer_serial batch means). Mirrors MATLAB solver_ssa's tranStateIdx.
+     */
+    public int[] tranStateIdx;
 
     public SSAValues(Matrix pi, Matrix SSq, Map<Integer, Matrix> arvRates, Map<Integer, Matrix> depRates,
                      Map<Integer, Matrix> tranSysState, Matrix tranSync, NetworkStruct sn) {

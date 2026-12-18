@@ -400,7 +400,9 @@ class Workflow:
 
     Supports:
     - Serial composition (sequence of activities)
-    - Parallel composition (AND-fork/join)
+    - Parallel composition (AND-fork/join). A join with quorum K of N
+      branches (a partial join) releases its successor at the K-th branch
+      completion, so its law is the K-th order statistic of the branches
     - Probabilistic branching (OR-fork/join)
     - Loops whose body repeats a geometric number of times
 
@@ -540,20 +542,19 @@ class Workflow:
                 if float(np.ravel(prec.post_params)[0]) <= 0:
                     return False, "Loop count must be a positive number."
 
-        # Partial (quorum) AND-joins are refused rather than silently served as
-        # full joins, which would be a different law
+        # The quorum of a partial AND-join counts branches, so it must be a
+        # whole number. A quorum of 0 (or none) or of at least the number of
+        # branches is a full join
         for prec in self._precedences:
             if prec.pre_type == ActivityPrecedenceType.PRE_AND and prec.pre_params is not None:
                 params = np.ravel(np.asarray(prec.pre_params, dtype=float))
                 if params.size == 0:
                     continue
                 quorum = params[0]
-                if 0 < quorum < len(prec.pre_acts):
+                if 0 < quorum < len(prec.pre_acts) and quorum != round(quorum):
                     return False, (
-                        "AND-join with quorum %d of %d is not supported by Workflow: "
-                        "a partial join is not the maximum of the branches. Use a full "
-                        "join, or SolverLN with method='default', which routes the join "
-                        "explicitly." % (int(quorum), len(prec.pre_acts)))
+                        "AND-join quorum must be a whole number of branches (got %g of %d)."
+                        % (quorum, len(prec.pre_acts)))
 
         return True, ""
 
@@ -854,6 +855,7 @@ class Workflow:
         branch_nodes = [0] * nb
         bstatus = [''] * nb
         bstop = [-1] * nb
+        quorum = 0.0  # 0 is a full join; K in 1..nb-1 a partial one
 
         for b in range(nb):
             bkids, st, sa, okb = self._spParseSeq(S, branch_heads[b], stop_set)
@@ -882,6 +884,10 @@ class Workflow:
             if len(post_inds) != 1 or post_inds[0] < 0:
                 return -1, -1, False
             next_act = post_inds[0]
+            if is_and and join_prec.pre_params is not None:
+                qp = np.ravel(np.asarray(join_prec.pre_params, dtype=float))
+                if qp.size > 0 and 0 < qp[0] < nb:
+                    quorum = float(qp[0])
         elif all(st == 'end' for st in bstatus):
             # Branches terminate the workflow. An AND-fork with no join still
             # synchronises at the end of the workflow
@@ -893,7 +899,8 @@ class Workflow:
             return -1, -1, False
 
         if is_and:
-            knode = self._spAddNode(S, 'par', -1, branch_nodes, None, 0.0)
+            # The count slot of a 'par' node carries the quorum of its join
+            knode = self._spAddNode(S, 'par', -1, branch_nodes, None, quorum)
         else:
             knode = self._spAddNode(S, 'or', -1, branch_nodes, probs, 0.0)
         return knode, next_act, True
@@ -1011,10 +1018,21 @@ class Workflow:
                 a2, T2 = self._composeNode(kids[i])
                 alpha, T = Workflow._composeSerial(alpha, T, a2, T2)
         elif ntype == 'par':
-            alpha, T = self._composeNode(kids[0])
-            for i in range(1, len(kids)):
-                a2, T2 = self._composeNode(kids[i])
-                alpha, T = Workflow._composeParallel(alpha, T, a2, T2)
+            quorum = float(tree['count'][k])
+            if 0 < quorum < len(kids):
+                # Partial join: the quorum-th order statistic of the branches
+                alphas = []
+                Ts = []
+                for c in kids:
+                    ai, Ti = self._composeNode(c)
+                    alphas.append(ai)
+                    Ts.append(Ti)
+                alpha, T = Workflow._composeOrderStatistic(alphas, Ts, int(round(quorum)))
+            else:
+                alpha, T = self._composeNode(kids[0])
+                for i in range(1, len(kids)):
+                    a2, T2 = self._composeNode(kids[i])
+                    alpha, T = Workflow._composeParallel(alpha, T, a2, T2)
         elif ntype == 'or':
             alphas = []
             Ts = []
@@ -1131,10 +1149,16 @@ class Workflow:
                 })
 
             if prec.pre_type == ActivityPrecedenceType.PRE_AND:
+                quorum = len(pre_indices)
+                if prec.pre_params is not None:
+                    qp = np.ravel(np.asarray(prec.pre_params, dtype=float))
+                    if qp.size > 0 and qp[0] > 0:
+                        quorum = float(qp[0])
                 joins.append({
                     'type': 'and',
                     'pre_acts': pre_indices,
-                    'post_act': post_indices[0]
+                    'post_act': post_indices[0],
+                    'quorum': quorum
                 })
             elif prec.pre_type == ActivityPrecedenceType.PRE_OR:
                 joins.append({
@@ -1254,9 +1278,10 @@ class Workflow:
                     pre_idx = fork['pre_act']
                     post_idx = matching_join['post_act']
 
-                    # Compose parallel block
+                    # Compose parallel block, the order statistic of a partial join
                     par_alpha, par_T = self._composeAndForkBlock(
-                        fork['post_acts'], block_alpha, block_T
+                        fork['post_acts'], block_alpha, block_T,
+                        matching_join.get('quorum')
                     )
 
                     if not block_updated[pre_idx]:
@@ -1354,8 +1379,17 @@ class Workflow:
 
     def _composeAndForkBlock(self, parallel_inds: List[int],
                              block_alpha: List[np.ndarray],
-                             block_T: List[np.ndarray]) -> Tuple[np.ndarray, np.ndarray]:
-        """Compose parallel activities (AND-fork)."""
+                             block_T: List[np.ndarray],
+                             quorum: Optional[float] = None) -> Tuple[np.ndarray, np.ndarray]:
+        """Compose parallel activities (AND-fork).
+
+        A quorum in 1..N-1 makes the join partial, whose law is the quorum-th
+        order statistic of the N branches.
+        """
+        if quorum is not None and 0 < quorum < len(parallel_inds):
+            return Workflow._composeOrderStatistic(
+                [block_alpha[i] for i in parallel_inds],
+                [block_T[i] for i in parallel_inds], int(round(quorum)))
         alpha = block_alpha[parallel_inds[0]]
         T = block_T[parallel_inds[0]]
 
@@ -1460,6 +1494,79 @@ class Workflow:
                 both_idx = i * n2 + j
                 alpha_out[0, both_idx] = alpha1_flat[i] * alpha2_flat[j]
 
+        return alpha_out, T_out
+
+    @staticmethod
+    def _composeOrderStatistic(alphas: List[np.ndarray], Ts: List[np.ndarray],
+                               k: int) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        K-th order statistic of independent PH laws.
+
+        Time until k of the N branches (alphas[i], Ts[i]), started together,
+        have absorbed: the law of a partial AND-join of quorum k, the minimum
+        for k = 1 and the maximum for k = N. The chain is the product of the
+        branch chains, with a branch either in one of its phases or done,
+        restricted to the tuples with fewer than k done branches; it absorbs
+        on the k-th completion.
+
+        A state is the tuple (s_1, ..., s_N), s_i in 0..n_i-1 an active phase
+        and s_i = n_i the done marker, listed in lexicographic order with s_1
+        the slowest digit (the state order of MATLAB composeOrderStatistic). A
+        defective alphas[i] starts branch i done with probability
+        1 - sum(alphas[i]); the mass on tuples that start with k or more done
+        branches is the atom at zero of the result.
+        """
+        nb = len(Ts)
+        k = int(round(k))
+        if k < 1 or k > nb:
+            raise ValueError("Order statistic %d of %d branches is undefined." % (k, nb))
+        Ts = [np.atleast_2d(np.asarray(Ti, dtype=float)) for Ti in Ts]
+        nph = [Ti.shape[0] for Ti in Ts]
+        radix = [n + 1 for n in nph]
+        place = [1] * nb
+        for i in range(nb - 2, -1, -1):
+            place[i] = place[i + 1] * radix[i + 1]
+        ntuples = place[0] * radix[0]
+
+        state_of = [-1] * ntuples
+        tuples = []
+        for lin in range(ntuples):
+            s = [(lin // place[i]) % radix[i] for i in range(nb)]
+            if sum(1 for i in range(nb) if s[i] == nph[i]) < k:
+                state_of[lin] = len(tuples)
+                tuples.append(s)
+        ns = len(tuples)
+
+        abs_rate = [-(Ts[i] @ np.ones(nph[i])) for i in range(nb)]
+        w = []
+        for i in range(nb):
+            ai = np.ravel(np.asarray(alphas[i], dtype=float))
+            w.append(np.concatenate([ai, [1.0 - float(np.sum(ai))]]))
+
+        T_out = np.zeros((ns, ns))
+        alpha_out = np.zeros((1, ns))
+        for st, s in enumerate(tuples):
+            ndone = sum(1 for i in range(nb) if s[i] == nph[i])
+            p = 1.0
+            for i in range(nb):
+                p *= w[i][s[i]]
+            alpha_out[0, st] = p
+            lin0 = sum(s[i] * place[i] for i in range(nb))
+            for i in range(nb):
+                j = s[i]
+                if j == nph[i]:
+                    continue  # branch i is done
+                for jj in range(nph[i]):
+                    if jj == j:
+                        T_out[st, st] += Ts[i][j, j]
+                    elif Ts[i][j, jj] != 0.0:
+                        dst = state_of[lin0 + (jj - j) * place[i]]
+                        T_out[st, dst] += Ts[i][j, jj]
+                if ndone + 1 < k and abs_rate[i][j] != 0.0:
+                    # branch i completes and the quorum is still short
+                    dst = state_of[lin0 + (nph[i] - j) * place[i]]
+                    T_out[st, dst] += abs_rate[i][j]
+                # otherwise its completion is the k-th: implicit absorption
         return alpha_out, T_out
 
     @staticmethod

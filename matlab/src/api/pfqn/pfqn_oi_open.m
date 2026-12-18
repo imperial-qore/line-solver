@@ -1,5 +1,5 @@
-function [Q, Usir, P0, stable, tau, method] = pfqn_oi_open(lambda, mu, options)
-% [Q, USIR, P0, STABLE, TAU, METHOD] = PFQN_OI_OPEN(LAMBDA, MU, OPTIONS)
+function [Q, Usir, P0, stable, tau, method] = pfqn_oi_open(lambda, mu, options, admissible)
+% [Q, USIR, P0, STABLE, TAU, METHOD] = PFQN_OI_OPEN(LAMBDA, MU, OPTIONS, ADMISSIBLE)
 %
 % Exact steady-state means of an OPEN order-independent (OI) station fed by
 % Poisson traffic. An OI queue is quasi-reversible (Berezner, Kriel and
@@ -56,6 +56,15 @@ function [Q, Usir, P0, stable, tau, method] = pfqn_oi_open(lambda, mu, options)
 %               tol       relative tolerance of the 'oi.trunc' branch (1e-8)
 %               taumax    per-class cutoff search limit (64)
 %               maxstates macrostate budget of the 'oi.trunc' branch (2e6)
+%   admissible - optional function handle ADMISSIBLE(n) on the per-class count
+%             vector (1 x R). When given, the station holds only the states
+%             with ADMISSIBLE(n) true and an arrival that would leave the set
+%             is lost (an OI loss queue). The set must contain 0 and be closed
+%             under removing a job; the law is the unrestricted one renormalized
+%             over it, so Q, Usir and P0 are those of the loss queue. Example:
+%             the FCFM non-bipartite matching model (Comte 2022) is
+%             mu(n) = lambda(N(supp n)) with ADMISSIBLE(n) true when supp n is
+%             an independent set of the compatibility graph. See PFQN_OI_MIXED.
 %
 % Returns:
 %   Q      - (1 x R) mean number of class-r jobs E[n_r] (Inf when unstable).
@@ -71,6 +80,10 @@ function [Q, Usir, P0, stable, tau, method] = pfqn_oi_open(lambda, mu, options)
 %   order independent departure rates. Queueing Systems 19:345-359.
 %   Bonald, Comte, Mathieu (2017). Performance of balanced fairness in resource
 %   pools: a recursive approach. POMACS 1(2), Art. 41.
+%   Berezner, Krzesinski (1996). Order independent loss queues. Queueing
+%   Systems 23:331-335.
+%   Comte (2022). Stochastic non-bipartite matching models and order-independent
+%   loss queues. Stochastic Models 38(1):1-36.
 %
 % See also PFQN_NCOI, PFQN_OI_INSVC, SATURATION_CUTOFFS.
 %
@@ -80,10 +93,13 @@ function [Q, Usir, P0, stable, tau, method] = pfqn_oi_open(lambda, mu, options)
 if nargin < 3 || isempty(options)
     options = struct();
 end
+if nargin < 4
+    admissible = [];
+end
 lambda = lambda(:)';
 R = numel(lambda);
 % the open station is the mixed table with no closed class: a one-point lattice
-[W, H, S, stable, tau, method] = pfqn_oi_mixed(lambda, Inf(1, R), mu, options);
+[W, H, S, stable, tau, method] = pfqn_oi_mixed(lambda, Inf(1, R), mu, options, admissible);
 if ~stable
     Q = Inf(1, R);
     Q(lambda <= 0) = 0;

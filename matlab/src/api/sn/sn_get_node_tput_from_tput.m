@@ -43,10 +43,11 @@ end
 
 TNn = zeros(I,R);
 if ~isempty(TH) && ~isempty(TN)
+    refstatchain = sn_get_refstat_chain(sn);
     for ind=1:I
         for c = 1:C
             inchain = sn.inchain{c};
-            refstat = sn.refstat(c);
+            refstat = refstatchain(c); % chain anchor station (sn.refstat is per CLASS, c is a chain)
             for r = inchain
                 if sn.nodetype(ind) ~= NodeType.Source
                     switch sn.nodetype(ind)
@@ -81,7 +82,12 @@ if ~isempty(TH) && ~isempty(TN)
                                     else
                                         arvTput = 0; % read class outside this chain
                                     end
-                                    if hitclass(origClass) == r && origClass <= length(actualHitProb) && ~isnan(actualHitProb(origClass))
+                                    % actualHitProb is 1 x nclasses whenever it is non-empty
+                                    % (Cache.padPerClass at the setter, and every analyzer that
+                                    % writes sn.nodeparam directly fills k = 1..nclasses), and
+                                    % origClass runs over hitclass, which is 1 x nclasses too,
+                                    % so it is indexed without a length test.
+                                    if hitclass(origClass) == r && ~isnan(actualHitProb(origClass))
                                         % This is a hit class - use hit probability
                                         % (true hits plus delayed hits)
                                         dh = 0;

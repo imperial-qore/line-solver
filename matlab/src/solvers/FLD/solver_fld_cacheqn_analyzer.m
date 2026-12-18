@@ -38,13 +38,8 @@ lastMoments = [];
 QN = res.QN; UN = res.UN; RN = res.RN; TN = res.TN; XN = res.XN;
 t = res.t; QNt = res.QNt; UNt = res.UNt; TNt = res.TNt; xvec_iter = res.xvec_iter;
 
-% Compute CN
-CN = zeros(1, K);
-for k = 1:K
-    if sn.refstat(k) > 0
-        CN(k) = sn.njobs(k) ./ XN(k);
-    end
-end
+% Closed classes N/X, open classes the sum of their residence times
+CN = fluid_sys_resptime(sn, RN, XN);
 
 % The moment report: the queueing fields as any other model returns them, plus
 % the cache occupancy covariance evaluated at the converged isolated-cache

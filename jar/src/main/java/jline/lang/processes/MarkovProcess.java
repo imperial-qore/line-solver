@@ -9,7 +9,7 @@ import jline.io.Ret;
 import jline.util.matrix.Matrix;
 import jline.util.RandomManager;
 import jline.util.Triple;
-import jline.api.mc.Ctmc_multi;
+import jline.api.mc.Ctmc_multigrid;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -20,7 +20,7 @@ import static jline.api.mc.Ctmc_courtois.ctmc_courtois;
 import static jline.api.mc.Ctmc_foxglynn.ctmc_foxglynn;
 import static jline.api.mc.Ctmc_isfeasible.ctmc_isfeasible;
 import static jline.api.mc.Ctmc_kms.ctmc_kms;
-import static jline.api.mc.Ctmc_multi.ctmc_multi;
+import static jline.api.mc.Ctmc_multigrid.ctmc_multigrid;
 import static jline.api.mc.Ctmc_relsolve.ctmc_relsolve;
 import static jline.api.mc.Ctmc_takahashi.ctmc_takahashi;
 import static jline.api.mc.Ctmc_makeinfgen.ctmc_makeinfgen;
@@ -255,7 +255,7 @@ public class MarkovProcess extends Process {
             if (param == null) {
                 throw new RuntimeException("The 'multi' method requires the second-level partition MSS.");
             }
-            Ctmc_multi.CtmcMultiResult res = ctmc_multi(infGen, MS, (List<List<Integer>>) param);
+            Ctmc_multigrid.CtmcMultigridResult res = ctmc_multigrid(infGen, MS, (List<List<Integer>>) param);
             return new Triple<Matrix, Double, Double>(res.p, res.eps, res.epsMAX);
         }
         throw new RuntimeException("Unknown aggregation method '" + method + "'.");

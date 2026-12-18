@@ -51,9 +51,11 @@ struct TraceBinsResult {
  */
 template <class T>
 TraceBinsResult trace_iat2bins(const std::vector<T>& S, const T& scale) {
-    detail::require_nonempty(S, "trace_iat2bins");
+    // Both refusals are LINE:input:Argument, as the JAR (Trace_var) and native
+    // Python raise them, not the unclassified kind of detail::require_nonempty.
+    if (S.empty()) throw InputError(ErrorKind{"Argument"}, "trace_iat2bins: the trace is empty");
     if (scale <= num_traits<T>::from_int(0))
-        throw InputError("trace_iat2bins: the bin width must be positive");
+        throw InputError(ErrorKind{"Argument"}, "trace_iat2bins: the bin width must be positive");
     const long n = static_cast<long>(S.size());
     const std::vector<T> cs = detail::cumsum0(S);  // cs[k] = MATLAB CS(k)
 

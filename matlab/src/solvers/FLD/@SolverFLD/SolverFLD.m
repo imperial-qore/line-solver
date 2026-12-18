@@ -78,10 +78,6 @@ classdef SolverFLD < NetworkSolver
             % of them, so the gate refused names the solver served. 'aoi' (the
             % age-of-information reading of the MFQ branch) is an alias of
             % 'mfq', which is how native python spells it.
-            % 'fld.default', which the JAR, native python and C++ take, is
-            % NOT listed: the qn sanity goldens baseline every name on this
-            % list, so a new one needs its block generated first
-            % (genMissingSanityBaselines), and 'default' is the same run.
             % The names and their order are this solver's row of the method
             % registry (doc/line-methods.json, lineMethodRegistry).
             allMethods = lineMethodRegistry('FLD');

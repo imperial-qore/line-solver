@@ -94,7 +94,20 @@ public final class Pfqn_mva_ilock {
         QN = new Matrix(M, R);
         CN = new Matrix(M, R);
         if (InfServ == 1.0) {
-            Z = Z.columnMajorOrder().transpose();
+            // A (K x R) Z carries one row per delay station, as Solver_mva passes it: the
+            // per-class think time is the column sum, as in Pfqn_mvams. Flattening it read
+            // entries of the wrong rows once K >= 2.
+            if (Z.getNumCols() == R) {
+                Matrix Zsum = new Matrix(1, R);
+                for (int k = 0; k < Z.getNumRows(); k++) {
+                    for (int r = 0; r < R; r++) {
+                        Zsum.set(0, r, Zsum.get(0, r) + Z.get(k, r));
+                    }
+                }
+                Z = Zsum;
+            } else {
+                Z = Z.columnMajorOrder().transpose();
+            }
         } else {
             Z = new Matrix(1, R);
         }

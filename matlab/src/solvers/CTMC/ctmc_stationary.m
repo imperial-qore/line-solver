@@ -1,5 +1,5 @@
-function pi = ctmc_stationary(Q, StateSpace, sn, options)
-% PI = CTMC_STATIONARY(Q, STATESPACE, SN, OPTIONS)
+function pi = ctmc_stationary(Q, StateSpace, sn, options, pi0seed)
+% PI = CTMC_STATIONARY(Q, STATESPACE, SN, OPTIONS, PI0SEED)
 %
 % Single entry point for the stationary distribution of a CTMC generated from a
 % NetworkStruct.
@@ -10,6 +10,11 @@ function pi = ctmc_stationary(Q, StateSpace, sn, options)
 % zero. The block decomposition handles the irreducible case as the degenerate
 % one BSCC / no transient states, so every CTMC solve goes through it and no
 % dispatch can disagree with the algorithm about whether a chain is reducible.
+%
+% PI0SEED (optional) is the first-entry distribution solver_ctmc carries for
+% a VANISHING initial state (DfiltAux.pi0): stochastic complementation removed
+% the declared state, so it is the distribution the chain actually starts
+% from, and it seeds the absorption when the point-mass lookup misses.
 %
 % See _kb/11-conventions-and-gotchas.md.
 
@@ -26,7 +31,15 @@ if nargin < 2
     StateSpace = [];
 end
 
+if nargin < 5
+    pi0seed = [];
+end
+
 pi0 = ctmc_initial_distribution(Q, StateSpace, sn, options);
+if isempty(pi0) && numel(pi0seed) == size(Q,1)
+    pi0 = pi0seed(:)';
+    line_debug('Seeding absorption from the first-entry distribution of the vanishing initial state');
+end
 if isempty(pi0)
     warn_if_unseeded_mixture(Q);
 end

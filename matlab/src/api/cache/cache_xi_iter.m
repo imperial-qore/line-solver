@@ -14,7 +14,7 @@
  % @par Syntax:
  % @code
  % z = cache_xi_iter(gamma, m)
- % z = cache_xi_iter(gamma, m, tmax)
+ % z = cache_xi_iter(gamma, m, xi0)
  % @endcode
  %
  % @par Parameters:
@@ -22,7 +22,9 @@
  % <tr><th>Name<th>Description
  % <tr><td>gamma<td>Item popularity probabilities
  % <tr><td>m<td>Cache capacity
- % <tr><td>tmax<td>(Optional) Maximum time limit
+ % <tr><td>xi0<td>(Optional) Initial guess (1 x h) for the multipliers, e.g. the
+ %     multipliers of a neighbouring instance; it seeds the sweep and does not
+ %     move the fixed point. Empty means the cold start z = 1.
  % </table>
  %
  % @par Returns:
@@ -31,11 +33,7 @@
  % <tr><td>z<td>Converged Lagrange multipliers
  % </table>
 %}
-function z=cache_xi_iter(gamma,m,tmax)
-if nargin<3
-    tmax=Inf;
-end
-
+function z=cache_xi_iter(gamma,m,xi0)
 n=size(gamma,1);
 f=m./n;
 h=size(f,2);
@@ -48,6 +46,12 @@ end
 
 z_old=zeros(1,h+1);
 z=ones(1,h+1);
+if nargin>=3 && ~isempty(xi0)
+    if numel(xi0)~=h || any(~isfinite(xi0(:))) || any(xi0(:)<0)
+        line_error('LINE:input:Argument',mfilename,'xi0 must be a finite, nonnegative vector with one entry per list.');
+    end
+    z(2:end)=xi0(:)'; % warm start: seeds the sweep, the fixed point is unchanged
+end
 
 while (max(abs(z-z_old)) > 10^(-12)*max(abs(z_old)))
     z_old=z;

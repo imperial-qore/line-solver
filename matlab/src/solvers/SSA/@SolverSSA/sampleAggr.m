@@ -24,7 +24,7 @@ end
 % A backend that samples the trajectory itself (lang='cpp') answers here; the
 % markActivePassive rearrangement below applies to its event cell unchanged.
 if nargin >= 3, args = {node, numEvents}; else, args = {node}; end
-[served, stationStateAggr] = LineBackend.serve(self, 'sampleAggr', args{:});
+[served, stationStateAggr] = LineBackend.serve(self, 'ssaSampleAggr', args{:});
 if ~served
 options = self.getOptions;
 if strcmp(options.method,'mlmc')

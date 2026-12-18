@@ -206,18 +206,12 @@ end
 end
 
 function iref = zeroPopRefNode(sn, k)
-% node index of the reference station of zero-population closed class K: the chain's refstat, else the first station serving K
-% refreshRoutingMatrix rejects a chain whose classes name different reference stations, so the chain's choice wins
+% node index of the reference station of zero-population closed class K: its own refstat, else the first station serving K
+% classes within a chain may name different reference stations, so K keeps its own rather than the chain's
 iref = 0;
 ist = 0;
-chain = find(sn.chains(:, k), 1);
-if ~isempty(chain) && isfield(sn, 'refstat') && numel(sn.refstat) >= k
-    inchain = find(sn.chains(chain, :));
-    cand = sn.refstat(inchain(sn.njobs(inchain) > 0 & isfinite(sn.njobs(inchain))));
-    if isempty(cand)
-        cand = sn.refstat(k);
-    end
-    cand = cand(1);
+if isfield(sn, 'refstat') && numel(sn.refstat) >= k
+    cand = sn.refstat(k);
     if isfinite(cand) && cand >= 1 && cand <= sn.nstations && cand == round(cand)
         ist = cand;
     end

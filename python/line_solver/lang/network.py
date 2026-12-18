@@ -565,6 +565,29 @@ class Network(NetworkBase, Element):
                 "[{0}] The total routing probability for jobs leaving node {1} is {2:g}, "
                 "which is greater than 1.0.".format(self.name, _name(nodes, i), total))
 
+    def _warn_ambiguous_cache_classes(self) -> None:
+        """link.m: warn when a cache's hit and miss classes coincide for every class.
+
+        The two vectors are indexed by input class and compared padded with the unset
+        marker, as MATLAB compares its zero-padded sparse vectors; a cache with
+        neither set is not flagged (MATLAB starts both empty).
+        """
+        from .nodes import Cache
+        from line_solver.api.io.logging import line_warning
+
+        def _cidx(c):
+            return c._index if hasattr(c, '_index') else self._classes.index(c)
+
+        for node in self._nodes:
+            if not isinstance(node, Cache):
+                continue
+            hit = {_cidx(k): _cidx(v) for k, v in getattr(node, '_hit_class', {}).items() if v is not None}
+            miss = {_cidx(k): _cidx(v) for k, v in getattr(node, '_miss_class', {}).items() if v is not None}
+            idx = set(hit) | set(miss)
+            if idx and all(hit.get(i, -1) == miss.get(i, -1) for i in idx):
+                line_warning('link', 'Ambiguous use of hitClass and missClass at cache, it is '
+                                     'recommended to use different classes.\n')
+
     def link(self, routing_matrix) -> None:
         """
         Set the routing matrix for the network.
@@ -579,6 +602,7 @@ class Network(NetworkBase, Element):
                 in some class exceeds 1.
         """
         self._validate_routing_probabilities(routing_matrix)
+        self._warn_ambiguous_cache_classes()
 
         if isinstance(routing_matrix, RoutingMatrix):
             self._routing_matrix = routing_matrix
@@ -1146,9 +1170,9 @@ class Network(NetworkBase, Element):
         state to initialize here. See _kb/11-conventions-and-gotchas.md.
         """
         from .base import DropStrategy, RoutingStrategy, SchedStrategy, Station
-        from .nodes import (Cache, Delay, Fork, Join, Place, Queue, Sink, Source,
-                            Transition)
-        from ..distributions import Disabled, Immediate
+        from .nodes import (Cache, Delay, Fork, Join, Matching, Place, Queue, Sink,
+                            Source, Transition)
+        from ..distributions import Disabled, Exp, Immediate
 
         classes = list(self._classes)
 
@@ -1168,6 +1192,29 @@ class Network(NetworkBase, Element):
             elif isinstance(node, Sink):
                 for k in classes:
                     node.set_routing(k, RoutingStrategy.DISABLED)
+            elif isinstance(node, Matching):
+                # A Matching node has no service time. Each class slot gets a
+                # representative rate, as a PAS node does from mu(c):
+                # Exp(lambda(N(r))), the rate at which a lone waiting class-r job
+                # is matched, so the rates/procid stay consistent. A class with
+                # no compatible class cannot use the node. Mirrors MATLAB sanitize.
+                G = node.get_compatibility(len(classes))
+                src = next((nd for nd in self._nodes if isinstance(nd, Source)), None)
+                lam = np.zeros(len(classes))
+                for r, k in enumerate(classes):
+                    a = getattr(src, '_arrival_process', {}).get(k) if src is not None else None
+                    if not _disabled(a):
+                        m = float(a.get_mean())
+                        lam[r] = 1.0 / m if m > 0 else 0.0
+                for r, k in enumerate(classes):
+                    if np.any(G[r, :]):
+                        rate_r = float(np.sum(lam[G[r, :]]))
+                        if not (np.isfinite(rate_r) and rate_r > 0):
+                            rate_r = 1.0
+                        node._service_process[k] = Exp(rate_r)
+                    else:
+                        node._service_process[k] = Disabled()
+                    node._sched_param[k] = 0
             elif isinstance(node, (Queue, Delay)):
                 # Place and Transition are NOT filled here. MATLAB fills their
                 # internal `server.serviceProcess` cell, which Python does not
@@ -1402,12 +1449,20 @@ class Network(NetworkBase, Element):
                 node._prob_routing = {}
 
         # Iterate through all routes in the routing matrix
+        from .base import RoutingStrategy as _RS
         for (class_src, class_dst), routes in self._routing_matrix._routes.items():
             for (node_src, node_dst), prob in routes.items():
                 if prob > 0:
                     # Set _prob_routing on the source node
                     # This ensures routing strategy will be PROB instead of RAND
                     node_src.set_prob_routing(class_src, node_dst, prob)
+                    # link(P) wins over a strategy declared BEFORE it, as in MATLAB, where
+                    # setProbRouting is setRouting(class, PROB, ...): a routed (node, class)
+                    # turns back into PROB with the rows of P. A strategy declared AFTER
+                    # link() overwrites this entry and keeps its own rtnodes row.
+                    if hasattr(node_src, '_routing_strategies'):
+                        jc = self._classes[class_src] if isinstance(class_src, (int, np.integer)) else class_src
+                        node_src._routing_strategies[jc] = _RS.PROB
 
     def _insert_auto_class_switches(self) -> None:
         """
@@ -1439,10 +1494,9 @@ class Network(NetworkBase, Element):
 
         # Build class switching matrix for each (src_node, dst_node) pair
         # csnodematrix[i][j][r][s] = probability of class r -> class s when going from node i to j
+        # Only the (i, j) pairs the routing uses are allocated: an absent pair would normalise to the identity,
+        # which is diagonal and creates no ClassSwitch (nnodes^2 dense KxK blocks exhausted memory on 51-replication-flat)
         csnodematrix = {}
-        for i in range(nnodes):
-            for j in range(nnodes):
-                csnodematrix[(i, j)] = np.zeros((nclasses, nclasses))
 
         # Populate from routing matrix
         for (class_src, class_dst), routes in self._routing_matrix._routes.items():
@@ -1461,33 +1515,29 @@ class Network(NetworkBase, Element):
                 dst_node_idx = node_dst._node_index if hasattr(node_dst, '_node_index') else nodes.index(node_dst)
 
                 if prob > 0:
-                    csnodematrix[(src_node_idx, dst_node_idx)][src_class_idx, dst_class_idx] = prob
+                    csmat = csnodematrix.get((src_node_idx, dst_node_idx))
+                    if csmat is None:
+                        csmat = csnodematrix[(src_node_idx, dst_node_idx)] = np.zeros((nclasses, nclasses))
+                    csmat[src_class_idx, dst_class_idx] = prob
 
         # Normalize each row of the switching matrix and check if non-diagonal
         # (jobs that go from node i to node j, conditional on going to j)
         FINE_TOL = 1e-10
         cs_nodes_to_create = {}  # (src_idx, dst_idx) -> normalized switching matrix
 
-        for (i, j), csmat in csnodematrix.items():
+        for (i, j), csmat in sorted(csnodematrix.items()):  # (i, j) order: the CS nodes are created in this order
             # Normalize rows and add identity for classes with no switching
             # (matches MATLAB link.m lines 191-197)
-            for r in range(nclasses):
-                row_sum = np.sum(csmat[r, :])
-                if row_sum > FINE_TOL:
-                    csmat[r, :] = csmat[r, :] / row_sum
-                else:
-                    # Class r has no switching through this edge - add identity (pass-through)
-                    csmat[r, r] = 1.0
+            row_sums = csmat.sum(axis=1)
+            routed = row_sums > FINE_TOL
+            csmat[routed, :] = csmat[routed, :] / row_sums[routed, None]
+            unrouted = np.flatnonzero(~routed)
+            csmat[unrouted, unrouted] = 1.0
 
             # Check if non-diagonal (has actual class switching)
-            is_diagonal = True
-            for r in range(nclasses):
-                for s in range(nclasses):
-                    if r != s and csmat[r, s] > FINE_TOL:
-                        is_diagonal = False
-                        break
-                if not is_diagonal:
-                    break
+            offdiag = csmat.copy()
+            np.fill_diagonal(offdiag, 0.0)
+            is_diagonal = not np.any(offdiag > FINE_TOL)
 
             if not is_diagonal:
                 cs_nodes_to_create[(i, j)] = csmat.copy()
@@ -1665,6 +1715,31 @@ class Network(NetworkBase, Element):
                 from_node_idx = from_node._node_index if hasattr(from_node, '_node_index') else self._nodes.index(from_node)
                 to_node_idx = to_node._node_index if hasattr(to_node, '_node_index') else self._nodes.index(to_node)
                 rtorig[from_idx][to_idx][from_node_idx, to_node_idx] = prob
+
+        if getattr(self._routing_matrix, '_from_node_routing', False):
+            # The table was assembled from the nodes' own set_prob_routing
+            # calls, not by link(), so a (node, class) row routed by add_link
+            # alone (RAND, or any non-PROB strategy) is absent from it, and a
+            # caller would read that row as "routes nowhere": ModelAdapter.mmt
+            # then lost the fork rows of an open fork-join whose Source alone
+            # was routed PROB and gave each branch lambda/fanout. Take those
+            # rows from sn.rtnodes, where the struct has resolved them (MATLAB
+            # mmt reads the whole table off rtnodes when the model was not
+            # linked). A Sink row stays empty, as in a linked table: rtnodes
+            # closes open chains Sink->Source only for the visit DTMC.
+            from .nodes import Sink as _Sink
+            rtnodes = getattr(self._sn, 'rtnodes', None) if self._sn is not None else None
+            if rtnodes is not None and np.asarray(rtnodes).shape[0] >= nnodes * nclasses:
+                rtnodes = np.asarray(rtnodes)
+                for i in range(nnodes):
+                    if isinstance(self._nodes[i], _Sink):
+                        continue
+                    for r in range(nclasses):
+                        if any(rtorig[r][s][i, :].any() for s in range(nclasses)):
+                            continue
+                        for s in range(nclasses):
+                            for j in range(nnodes):
+                                rtorig[r][s][i, j] = rtnodes[i * nclasses + r, j * nclasses + s]
 
         return rtorig
 
@@ -2450,7 +2525,9 @@ class Network(NetworkBase, Element):
         for node in self._nodes:
             node_type = type(node).__name__
 
-            if node_type == 'Queue':
+            # A Matching node is a Queue subclass whose SchedStrategy_FCFM gates
+            # every solver that cannot represent it.
+            if node_type in ('Queue', 'Matching'):
                 self.set_used_lang_feature('Queue')
                 # Check scheduling strategy
                 if hasattr(node, '_sched_strategy') and node._sched_strategy is not None:
@@ -3084,12 +3161,16 @@ class Network(NetworkBase, Element):
         # Build fork-join relationship matrix
         self._refresh_fork_joins()
 
+        # sn.isbasblocking / sn.isbasdestination are derived in the refresh, as MATLAB, the JAR and C++ do
+        from ..api.state.ctmc_ssg import _populate_isbasblocking
+        _populate_isbasblocking(self._sn)
+
         # struct marked built before fork-join nodevisits adjustment, to break mmt() -> get_linked_routing_matrix() -> _build_struct_from_scratch() recursion.
         self._has_struct = True
 
-        # MMT nodevisits adjustment skipped on FJ tag-augmented copies (ModelAdapter.fjtag already overwrote them).
-        if not getattr(self, 'is_fj_augmented', False):
-            self._refresh_fork_join_nodevisits()
+        # Fork-join corrections of the visits; a step of its own because a caller
+        # that re-runs _refresh_chains on a compiled model must repeat it.
+        self._refresh_fork_join_visits()
 
         # Marked-arrival mark indices, before the default initial state reads them
         self._refresh_markidx()
@@ -3102,6 +3183,12 @@ class Network(NetworkBase, Element):
         # once sn.replyblock is known. Seeded without it, the row was one column
         # short and the reachable generator dropped every held server.
         self._refresh_syncreply()
+
+        # Server breakdown flags, before the default state: fromMarginal appends
+        # the breakdown status column to a station's row only once
+        # sn.hasbreakdown is known, so seeded without it the default row of an
+        # uninitialized model was one column short of sn.nvars.
+        self._refresh_hasbreakdown()
 
         # Extract initial state (for SPNs)
         self._refresh_state()
@@ -3536,7 +3623,9 @@ class Network(NetworkBase, Element):
         sn.impatienceMu = np.zeros((M, K), dtype=float)
 
         # breakdown/repair are per-station (server property); degraded service is per (station,class).
-        sn.hasbreakdown = np.zeros(sn.nnodes, dtype=int)
+        # sn.hasbreakdown is filled earlier by _refresh_hasbreakdown (it must be
+        # known before the default state is built); _refresh_breakdown sets the
+        # same flags again, from the same stations, and changes nothing.
         sn.breakdownMu = np.zeros(M, dtype=float)
         sn.repairMu = np.zeros(M, dtype=float)
         sn.breakdownProc = [None for _ in range(M)]
@@ -3677,6 +3766,25 @@ class Network(NetworkBase, Element):
                         get_d1 = getattr(rdist, 'getD1', None)
                         if get_d0 is not None and get_d1 is not None:
                             sn.retrialProc[i][r] = (np.array(get_d0()), np.array(get_d1()))
+                    if sn.retrialProc[i][r] is None:
+                        # A non-Markovian delay has neither, and leaving the entry
+                        # None made the orbit invisible: every reader takes
+                        # "retrialProc non-empty" to mean "retrial configured"
+                        # (MATLAB fills it from getProcess for EVERY law), so
+                        # solver_ctmc_state_supports never saw the non-exponential
+                        # delay it refuses and CTMC/SSA solved the station without
+                        # its orbit, as a loss queue. Store MATLAB's getProcess
+                        # parameters, the same lists _extract_process_params keeps
+                        # in sn.proc, and the {mean, SCV} pair for any other law.
+                        params = {
+                            'Det': ('_value',), 'Gamma': ('_shape', '_scale'),
+                            'Uniform': ('_min', '_max'), 'Pareto': ('_alpha', '_scale'),
+                            'Weibull': ('_shape', '_scale'), 'Lognormal': ('_mu', '_sigma'),
+                        }.get(cname)
+                        if params is not None:
+                            sn.retrialProc[i][r] = [float(getattr(rdist, a)) for a in params]
+                        else:
+                            sn.retrialProc[i][r] = [1.0 / sn.retrialMu[i, r], float(sn.retrialPhi[i, r])]
                     sn.retrialMaxAttempts[i, r] = int(rmax)
                 # Orbit impatience (abandonment from the retrial orbit); store (D0,D1) process
                 odist = None
@@ -3714,6 +3822,24 @@ class Network(NetworkBase, Element):
                         if get_mean is not None:
                             m = get_mean()
                             sn.impatienceMu[i, r] = (1.0 / m) if m and m > 0 else float('inf')
+
+    def _refresh_hasbreakdown(self) -> None:
+        """`sn.hasbreakdown`: 1 at the node of every Queue whose server is
+        subject to breakdowns (Queue.set_breakdown), else 0.
+
+        A step of its own, run BEFORE _refresh_state, because the default row
+        fromMarginal builds for such a station carries the breakdown status
+        column only when this flag is known (as _refresh_markidx runs early for
+        the marked-arrival columns). Reads only the station list and
+        sn.stationToNode. _refresh_breakdown fills the rates afterwards and sets
+        the same flags again from the same stations.
+        """
+        from .nodes import Queue
+        sn = self._sn
+        sn.hasbreakdown = np.zeros(sn.nnodes, dtype=int)
+        for ist, node in enumerate(self._stations):
+            if isinstance(node, Queue) and node.has_breakdown():
+                sn.hasbreakdown[int(sn.stationToNode[ist])] = 1
 
     def _refresh_breakdown(self, sn) -> None:
         """Populate the server breakdown / repair fields of sn.
@@ -3801,6 +3927,26 @@ class Network(NetworkBase, Element):
             rb = getattr(sn, 'replyblock', None)
             if rb is not None and np.size(rb) > 0 and ind < np.shape(rb)[0]:
                 nvars[ind, 2 * R + 1:3 * R + 1] = (np.asarray(rb)[ind, :R] > 0).astype(int)
+            # Server breakdown status (1 = up, 0 = down): one column in the
+            # shared controller slot, as MATLAB refreshLocalVars
+            # (nvars(ind, 2R+1) = 1). fromMarginal appends it to every row, so
+            # an installed state is [buffer | server | status]. Round robin and
+            # polling own the slot themselves, so a breakdown there is refused,
+            # with the ids and messages of MATLAB refreshLocalVars.
+            hb = getattr(sn, 'hasbreakdown', None)
+            if hb is not None and ind < np.size(hb) and int(np.ravel(hb)[ind]) == 1:
+                if sched == int(SchedStrategy.POLLING.value):
+                    raise LineUnsupportedError(
+                        "Server breakdowns are not supported at a polling station (%s): the polling "
+                        "controller and the breakdown status share one local-state column."
+                        % sn.nodenames[ind], error_id='LINE:unsupported:SchedStrategy_POLLING')
+                if sched == int(SchedStrategy.RR.value):
+                    raise LineUnsupportedError(
+                        "Server breakdowns are not supported at a round-robin station (%s): the quantum "
+                        "phases of the jobs in service and the breakdown status share one local-state column."
+                        % sn.nodenames[ind], error_id='LINE:unsupported:SchedStrategy_RR')
+                nvars[ind, 2 * R] = 1
+                continue
             if sched == int(SchedStrategy.RR.value):
                 # Round-robin quantum block m(r, k, q), column 2R as in MATLAB
                 # refreshLocalVars.m (Haverkort 1998, Sect. 6.4).
@@ -4794,7 +4940,9 @@ class Network(NetworkBase, Element):
         """Extract load-dependent scaling from stations.
 
         Mirrors MATLAB getLimitedLoadDependence.m: the lattice width is the
-        LONGEST user-supplied lldScaling vector, shorter rows stay at 1, and
+        LONGEST user-supplied lldScaling vector, a shorter row is clamped to its
+        last entry (alpha(n) = alpha(end) beyond its table, as every consumer
+        extends a table), a station with no load dependence stays at 1, and
         zeros are replaced by ones. It does NOT depend on the closed population:
         sizing by sum(njobs) instead dropped the handle entirely for all-OPEN
         models (total_pop == 0), silently returning the load-independent answer.
@@ -4821,6 +4969,7 @@ class Network(NetworkBase, Element):
             if ld is not None and len(ld) > 0:
                 ld_array = _as_1d(ld)
                 lldscaling[i, :len(ld_array)] = ld_array
+                lldscaling[i, len(ld_array):] = ld_array[-1]
                 lldscaling[i, lldscaling[i, :] == 0] = 1.0
 
         self._sn.lldscaling = lldscaling
@@ -5098,12 +5247,26 @@ class Network(NetworkBase, Element):
         for node in self._nodes:
             if not isinstance(node, _ForkNode):
                 continue
+            # The LARGEST count any one link can carry: the node-wide scalar, a
+            # per-link override, or the top of a jobs-per-link distribution's
+            # support. Reading the scalar alone under-bounds a fork whose links
+            # differ, and a simulator then drops a closed job at the heavy branch.
+            w = 1
             tpl = node.get_tasks_per_link()
-            if tpl is None:
-                continue
-            tpl = np.atleast_1d(np.asarray(tpl, dtype=float))
-            if tpl.size > 0 and np.isfinite(tpl.flat[0]):
-                factor *= max(1, int(round(float(tpl.flat[0]))))
+            if tpl is not None:
+                tpl = np.atleast_1d(np.asarray(tpl, dtype=float))
+                if tpl.size > 0 and np.isfinite(tpl.flat[0]):
+                    w = max(w, int(round(float(tpl.flat[0]))))
+            for _dest, _cls, value in getattr(node, '_tasks_per_link_by_dest', []):
+                if np.isfinite(value):
+                    w = max(w, int(round(float(value))))
+            for _dest, _cls, dist in getattr(node, '_tasks_per_link_dist', []):
+                support = np.ravel(np.asarray(dist._values, dtype=float))
+                probs = np.ravel(np.asarray(dist._probs, dtype=float))
+                support = support[probs > 0] if probs.size == support.size else support
+                if support.size > 0 and np.all(np.isfinite(support)):
+                    w = max(w, int(round(float(np.max(support)))))
+            factor *= w
         return factor
 
     def _refresh_capacity(self) -> None:
@@ -5327,6 +5490,10 @@ class Network(NetworkBase, Element):
                             # Add to routing matrix using addRoute(class, src_node, dst_node, prob)
                             if self._routing_matrix is None:
                                 self._routing_matrix = RoutingMatrix(self)
+                                # assembled here from per-node set_prob_routing,
+                                # not by link(): get_linked_routing_matrix must
+                                # not read it as a complete linked table
+                                self._routing_matrix._from_node_routing = True
                             self._routing_matrix.addRoute(jobclass, node, dest_node, prob)
 
         # Get station-indexed routing matrix from RoutingMatrix
@@ -5356,6 +5523,26 @@ class Network(NetworkBase, Element):
                         dst_idx = node_dst._node_index if hasattr(node_dst, '_node_index') else self._nodes.index(node_dst)
                         self._sn.connmatrix[src_idx, dst_idx] = 1
 
+        # (node, class) rows routed by a DECLARED non-PROB strategy, which sn.routing
+        # reports over any linked probability (see the sn.routing build below). Their
+        # rtnodes row comes from that strategy (weights for WRROBIN, uniform for the
+        # rest), never from link(P), as the strategy arms of MATLAB getRoutingMatrix.m
+        # and JAR Network.getRoutingMatrix do; the linked 0.5/0.5 row of a 2:1 WRROBIN
+        # used to fix the visits, hence ArvR and ResidT, at an even split.
+        from .base import RoutingStrategy as _RSrt
+        from .nodes import ClassSwitch as _CSrt
+        _strategy_arm_values = {int(_RSrt.RAND), int(_RSrt.RROBIN), int(_RSrt.WRROBIN),
+                                int(_RSrt.JSQ), int(_RSrt.SQ), int(_RSrt.SDR)}
+        strategy_rows = set()
+        for _ind, _node in enumerate(self._nodes):
+            if isinstance(_node, _CSrt):
+                continue  # a ClassSwitch is forced to PROB below
+            for _jc, _st in (getattr(_node, '_routing_strategies', None) or {}).items():
+                _sv = _st.value if hasattr(_st, 'value') else int(_st)
+                if _sv in _strategy_arm_values:
+                    _k = _jc._index if hasattr(_jc, '_index') else self._classes.index(_jc)
+                    strategy_rows.add((_ind, _k))
+
         # Build set of (node_idx, class_idx) pairs that have explicit PROB routing
         # These pairs should NOT get default RAND routing
         has_explicit_routing = set()
@@ -5376,7 +5563,8 @@ class Network(NetworkBase, Element):
                     src_node_idx = node_src._node_index if hasattr(node_src, '_node_index') else self._nodes.index(node_src)
                     dst_node_idx = node_dst._node_index if hasattr(node_dst, '_node_index') else self._nodes.index(node_dst)
                     if prob > 0:
-                        has_explicit_routing.add((src_node_idx, src_class_idx))
+                        if (src_node_idx, src_class_idx) not in strategy_rows:
+                            has_explicit_routing.add((src_node_idx, src_class_idx))
                         # Track incoming routes - destination class at destination node
                         has_incoming_route.add((dst_node_idx, dst_class_idx))
 
@@ -5583,6 +5771,8 @@ class Network(NetworkBase, Element):
                 for (node_src, node_dst), prob in routes.items():
                     src_node_idx = node_src._node_index if hasattr(node_src, '_node_index') else self._nodes.index(node_src)
                     dst_node_idx = node_dst._node_index if hasattr(node_dst, '_node_index') else self._nodes.index(node_dst)
+                    if (src_node_idx, src_class_idx) in strategy_rows:
+                        continue  # row filled by its declared strategy above
 
                     i = src_node_idx * nclasses + src_class_idx
                     j = dst_node_idx * nclasses + dst_class_idx
@@ -6058,6 +6248,32 @@ class Network(NetworkBase, Element):
                     stack.append((j, sIdx))
         return reached
 
+    def _refresh_fork_join_visits(self) -> None:
+        """Apply the fork-join corrections to the visits of a compiled model (refreshForkJoinVisits.m).
+
+        The single-token station visits of every chain crossing a Fork, then the
+        node visits of the MMT auxiliary classes summed into the classes they
+        mirror. The routing solve of _refresh_chains knows neither, so the step
+        runs at the end of refresh_struct AND after every standalone
+        _refresh_chains on a compiled model, which would otherwise leave
+        mean-flow visits and double or halve ResidT at the stations of a branch.
+        """
+        # Station visits of a chain crossing a Fork come from the single-token
+        # Petri net (sn_fj_visits_spn): the mean-flow rule above puts 1 at every
+        # visited station, which is wrong under a routing choice, a loop or a
+        # bypass inside a branch, a partial fork or a random task count. It runs
+        # here, after _refresh_nodeparam, because it reads the Fork and Join
+        # parameters. The MMT model has no Fork, so it is skipped there.
+        if (not getattr(self, 'is_fj_augmented', False)
+                and not getattr(self, '_skip_fj_nodevisits', False)
+                and not getattr(self, '_skip_fj_visits_spn', False)):
+            from ..api.sn.sn_fj_visits_spn import sn_fj_visits_spn_apply
+            sn_fj_visits_spn_apply(self._sn)
+
+        # MMT nodevisits adjustment skipped on FJ tag-augmented copies (ModelAdapter.fjtag already overwrote them).
+        if not getattr(self, 'is_fj_augmented', False):
+            self._refresh_fork_join_nodevisits()
+
     def _refresh_chains(self) -> None:
         """
         Compute chains and visit ratios.
@@ -6176,19 +6392,11 @@ class Network(NetworkBase, Element):
         self._sn.chains = chains
         self._sn.inchain = inchain
 
-        # All classes in a chain must share one reference station
-        # (matches the hard error in MATLAB refreshRoutingMatrix.m)
-        refstat = self._sn.refstat.flatten() if self._sn.refstat is not None else np.zeros(nclasses, dtype=int)
-        for chain_id in range(nchains):
-            classes_in_chain = inchain[chain_id]
-            if len(classes_in_chain) > 0:
-                first_refstat = int(refstat[classes_in_chain[0]]) if classes_in_chain[0] < len(refstat) else 0
-                for k in classes_in_chain:
-                    if k < len(refstat) and int(refstat[k]) != first_refstat:
-                        raise ValueError(
-                            f"Classes within chain {chain_id} "
-                            f"(classes: {[int(x) for x in classes_in_chain]}) "
-                            f"have different reference stations.")
+        # classes within a chain may each name their own reference station: chain
+        # visits are gauged at the chain anchor (sn_get_refstat_chain) while class
+        # throughput and cycle time are read at that class's own station
+        from ..api.sn.refstat_chain import sn_get_refstat_chain
+        refstatchain = sn_get_refstat_chain(self._sn, inchain)
 
         # Compute visit ratios for each chain
         self._sn.visits = {}
@@ -6312,9 +6520,7 @@ class Network(NetworkBase, Element):
                     # keep only states a chain job can reach: an unreachable pass-through row whose successor is
                     # dropped turns absorbing and steals mass from the real chain (cache hit/miss classes at the delay)
                     from ..api.sn.transforms import _chain_seeds, _chain_reachable, _retrieval_edges
-                    _refst = int(self._sn.refstat[classes_in_chain[0]])
-                    visited &= _chain_reachable(P_chain, _chain_seeds(self._sn, classes_in_chain, _refst,
-                                                                      int(self._sn.stationToStateful[_refst])),
+                    visited &= _chain_reachable(P_chain, _chain_seeds(self._sn, classes_in_chain, True),
                                                 _retrieval_edges(self._sn, classes_in_chain, True,
                                                                  self._retrieval_maps()))
 
@@ -6386,9 +6592,8 @@ class Network(NetworkBase, Element):
                                 visits_chain[isf, k] = pi[idx]
                             idx += 1
 
-                    # normalize by the SUM of visits at the chain's reference station over all its classes; mirrors MATLAB sn_refresh_visits.m:118-121.
-                    ref_class = classes_in_chain[0]
-                    ref_stat = int(self._sn.refstat[ref_class])  # station index
+                    # normalize by the SUM of visits at the chain anchor over all its classes; mirrors MATLAB sn_refresh_visits.m.
+                    ref_stat = int(refstatchain[chain_id])  # station index
                     ref_sf = int(self._sn.stationToStateful[ref_stat])  # stateful index
                     norm_sum = np.sum(visits_chain[ref_sf, classes_in_chain])
                     if norm_sum > 1e-10:
@@ -6489,9 +6694,7 @@ class Network(NetworkBase, Element):
                     # Find visited nodes
                     nodes_visited = np.asarray(nodes_Pchain.sum(axis=1)).ravel() > 0
                     from ..api.sn.transforms import _chain_seeds, _chain_reachable, _retrieval_edges
-                    _refst = int(self._sn.refstat[classes_in_chain[0]])
-                    nodes_visited &= _chain_reachable(nodes_Pchain, _chain_seeds(self._sn, classes_in_chain, _refst,
-                                                                                 int(self._sn.stationToNode[_refst])),
+                    nodes_visited &= _chain_reachable(nodes_Pchain, _chain_seeds(self._sn, classes_in_chain, False),
                                                       _retrieval_edges(self._sn, classes_in_chain, False,
                                                                        self._retrieval_maps()))
 
@@ -6544,9 +6747,8 @@ class Network(NetworkBase, Element):
                                 nodevisits_chain[ind, k] = nodes_alpha[idx]
                             idx += 1
 
-                    # normalize by the visits at the reference station's NODE; refstat is a STATION index
-                    ref_class = classes_in_chain[0]
-                    ref_node = int(self._sn.stationToNode[int(self._sn.refstat[ref_class])])
+                    # normalize by the visits at the chain anchor's NODE; the anchor is a STATION index
+                    ref_node = int(self._sn.stationToNode[int(refstatchain[chain_id])])
                     node_norm_sum = np.sum(nodevisits_chain[ref_node, classes_in_chain])
                     if node_norm_sum > 1e-10:
                         nodevisits_chain = nodevisits_chain / node_norm_sum
@@ -6891,6 +7093,14 @@ class Network(NetworkBase, Element):
                 nodeparam[node_idx]['swapGraph'] = np.asarray(swap_graph, dtype=float)
                 nodeparam[node_idx]['svcRateFun'] = node.get_service_rate_function()
 
+        # Matching (FCFM) nodes carry the class compatibility graph.
+        from .nodes import Matching as _Matching
+        for node_idx, node in enumerate(self._nodes):
+            if isinstance(node, _Matching):
+                if node_idx not in nodeparam or not isinstance(nodeparam[node_idx], dict):
+                    nodeparam[node_idx] = {}
+                nodeparam[node_idx]['compatibility'] = node.get_compatibility(nclasses)
+
         # Round-robin (RR) queues: the per-class time slice (quantum). The (D0, D1)
         # pair of a phase-type quantum is what the state space reads (D0 drives the
         # quantum phases, D1 the expiry); a Det quantum keeps only its distribution
@@ -7151,11 +7361,45 @@ class Network(NetworkBase, Element):
                 # link ordinal so a relink cannot silently permute them.
                 I = len(self._nodes)
                 K = len(self._classes)
+                # connected destinations PER CLASS, as MATLAB refreshLocalVars
+                # reads them off outputStrategy{r}{3}: a class routed PROB
+                # emits only on the links its routing names, so on a fork whose
+                # classes route to different subsets of links a class is not
+                # marked on a link it never takes
                 connrc = np.zeros((I, K), dtype=bool)
+                routing_strat = getattr(self._sn, 'routing', None)
+                if self._routing_matrix is not None:
+                    for (cls_src, _cls_dst), routes in self._routing_matrix._routes.items():
+                        if isinstance(cls_src, (int, np.integer)):
+                            r = int(cls_src)
+                        elif hasattr(cls_src, '_index'):
+                            r = int(cls_src._index)
+                        else:
+                            r = self._classes.index(cls_src)
+                        if routing_strat is not None and \
+                                int(routing_strat[node_idx, r]) != RoutingStrategy.PROB.value:
+                            continue
+                        for (node_src, node_dst), prob in routes.items():
+                            if not prob > 0:
+                                continue
+                            # by index, as the connection-matrix build reads
+                            # them: a copied model's table keeps the node
+                            # objects of the model it was copied from
+                            src_i = node_src._node_index if hasattr(node_src, '_node_index') \
+                                else self._nodes.index(node_src)
+                            if src_i != node_idx:
+                                continue
+                            dst_i = node_dst._node_index if hasattr(node_dst, '_node_index') \
+                                else self._nodes.index(node_dst)
+                            connrc[dst_i, r] = True
+                # a class with no PROB destination (a fork routed RAND, which is
+                # what add_link alone gives it) still emits on every connected
+                # link: it takes the fork's row of the connection matrix
                 if self._sn.connmatrix is not None:
-                    for kdest in range(I):
-                        if self._sn.connmatrix[node_idx, kdest] > 0:
-                            connrc[kdest, :] = True
+                    connfork = np.asarray(self._sn.connmatrix)[node_idx, :I] > 0
+                    for r in range(K):
+                        if not connrc[:, r].any():
+                            connrc[:, r] = connfork
                 fan_out_link = np.zeros((I, K))
                 fan_out_prob = np.zeros((I, K))
                 fan_out_dist = [[None] * K for _ in range(I)]
@@ -7893,16 +8137,17 @@ class Network(NetworkBase, Element):
         # Delegate to initFromMarginal which generates per-node state spaces
         # and state priors (needed for CTMC/FLD transient analysis)
         self.init_from_marginal(n0)
-        # Server breakdown status trails the row (fromMarginal does not append it here): start up, as MATLAB initDefault
+        # Server breakdown status: fromMarginal already appends it (up first, so
+        # the installed row starts up, as MATLAB initDefault). initDefault keeps
+        # only the up rows in the station's state space, as MATLAB's
+        # State.cartesian(state_i, 1) does.
         for station in self._stations:
             if not (hasattr(station, 'has_breakdown') and station.has_breakdown()):
                 continue
-            row = np.ravel(np.asarray(station.get_state(), dtype=float))
             space = station.get_state_space() if hasattr(station, 'get_state_space') else None
             if space is not None and len(space) > 0:
                 space = np.atleast_2d(np.asarray(space, dtype=float))
-                station.set_state_space(np.hstack([space, np.ones((space.shape[0], 1))]))
-            station.set_state(np.append(row, 1.0))
+                self._assign_station_state(station, space[space[:, -1] == 1], None, None)
         # Round-robin quantum block trails the row, as MATLAB initDefault: the
         # state space enumerates every quantum phase, the initial state starts a
         # fresh quantum for every job in service.
@@ -8121,7 +8366,8 @@ class Network(NetworkBase, Element):
             s_row = s_by_node[node_idx, :nclasses]
             self._assert_pas_placement_given(sn, station, node_idx, n_row)
             state_i = fromMarginalAndRunning(sn, node_idx, n_row, s_row, {'representative': True})
-            if state_i is None or len(np.atleast_2d(state_i)) == 0:
+            # np.atleast_2d of an empty space is (1, 0), so test the size
+            if state_i is None or np.asarray(state_i).size == 0:
                 raise ValueError('Invalid state assignment for station %d' % i)
             self._assign_station_state(station, state_i, n_row, s_row)
 

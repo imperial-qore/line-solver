@@ -40,8 +40,10 @@ y = zeros(1,n);
 for i=1:n
     y(i)=N*log(Z+L*gausslegendreNodes(i))';
 end
-g = log(gausslegendreWeights(1:n))-gausslegendreNodes(1:n)+y(:);
-coeff = - sum(factln(N))- factln(m-1) + (m-1)*sum(log(gausslegendreNodes(1:n)));
+% the multiplicity factor u^(m-1) sits inside the integral, so it is a per-node
+% term of the integrand, not one constant added to lG
+g = log(gausslegendreWeights(1:n))-gausslegendreNodes(1:n)+y(:)+(m-1)*log(gausslegendreNodes(1:n));
+coeff = - sum(factln(N))- factln(m-1);
 lG = log(sum(exp(g))) + coeff;
 if ~isfinite(lG) % if numerical difficulties switch to logsumexp trick
     lG = logsumexp(g) + coeff;

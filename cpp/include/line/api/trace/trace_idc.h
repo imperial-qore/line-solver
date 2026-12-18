@@ -14,11 +14,9 @@
  * Templated port of matlab/lib/kpctoolbox/trace/trace_idc.m, cross-checked
  * against `jar/src/main/java/jline/api/trace/Trace_var.java#trace_idc`.
  *
- * DIVERGENCE, MATLAB vs JAR: the aggregation level is
- * min(1000, ceil(n/30)) in MATLAB but min(1000, n/30) with integer division
- * in the JAR. They differ on every trace whose length is not a multiple of
- * 30, and for n < 30 the JAR asks for k = 0, which its trace_idi turns into a
- * division by zero (NaN). MATLAB is the reference.
+ * The aggregation level is min(1000, ceil(n/30)) in all four codebases (the
+ * JAR and Python used integer division n/30 until 2026-12-03, which asked for
+ * k = 0, hence NaN, on any trace shorter than 30).
  *
  * ARITHMETIC: as trace_idi, exact in Rational.
  */

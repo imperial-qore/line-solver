@@ -3,7 +3,7 @@
 % This tutorial demonstrates how to analyze queueing models with parameter
 % uncertainty using the Posterior solver. The Posterior solver works with
 % Prior distributions that represent uncertainty about model parameters,
-% computing posterior distributions of performance metrics.
+% computing prior-weighted distributions of conditional mean metrics.
 %
 % Scenario: An M/M/1 queue where the service rate is uncertain. We model
 % this uncertainty using a Prior distribution with 30 alternatives,
@@ -64,13 +64,13 @@ avgTable = post.getAvgTable()
 postTable = post.getPosteriorTable()
 
 %% Block 7: Extract posterior distributions for different metrics
-% Get posterior distribution of response time at the queue
+% Get the prior distribution of the conditional mean response time at the queue
 respDist = post.getPosteriorDist('R', queue, jobClass);
 
-% Get posterior distribution of queue length at the queue
+% Get the prior distribution of the conditional mean queue length at the queue
 qlenDist = post.getPosteriorDist('Q', queue, jobClass);
 
-% Get posterior distribution of utilization at the queue
+% Get the prior distribution of conditional utilization at the queue
 utilDist = post.getPosteriorDist('U', queue, jobClass);
 
 %% Block 8: Extract values and probabilities from the EmpiricalCDF objects
@@ -122,7 +122,7 @@ if ~isempty(medianIdx)
 end
 
 %% Block 10: Create PDF plots
-figure('Name', 'Posterior Distribution PDFs', 'Position', [100, 100, 1200, 400]);
+figure('Name', 'Prior distributions of conditional means', 'Position', [100, 100, 1200, 400]);
 
 % Plot 1: Response Time PDF
 subplot(1, 3, 1);
@@ -130,9 +130,9 @@ bar(respValues, respProbs, 1.0, 'FaceColor', [0.2, 0.6, 0.8], 'EdgeColor', [0.1,
 hold on;
 xline(expectedR, 'r-', 'LineWidth', 2.5);
 hold off;
-xlabel('Response Time (R)');
+xlabel('Conditional mean response time');
 ylabel('Probability');
-title('Posterior PDF: Response Time');
+title('Prior distribution of mean response time');
 legend({'P(R)', sprintf('E[R] = %.3f', expectedR)}, 'Location', 'best');
 grid on;
 
@@ -144,7 +144,7 @@ xline(expectedQ, 'r-', 'LineWidth', 2.5);
 hold off;
 xlabel('Queue Length (Q)');
 ylabel('Probability');
-title('Posterior PDF: Queue Length');
+title('Prior distribution of mean queue length');
 legend({'P(Q)', sprintf('E[Q] = %.3f', expectedQ)}, 'Location', 'best');
 grid on;
 
@@ -156,22 +156,22 @@ xline(expectedU, 'r-', 'LineWidth', 2.5);
 hold off;
 xlabel('Utilization (U)');
 ylabel('Probability');
-title('Posterior PDF: Utilization');
+title('Prior distribution of utilization');
 legend({'P(U)', sprintf('E[U] = %.3f', expectedU)}, 'Location', 'best');
 grid on;
 
-sgtitle('Posterior Distribution PDFs for M/M/1 with Uncertain Service Rate');
+sgtitle('Prior distributions of conditional means for M/M/1 with Uncertain Service Rate');
 
 %% Block 11: Posterior PDF (density) of the response time
 % Difference the empirical CDF into probability masses, then normalise by the
 % bin width to obtain a density estimate over the unequally spaced values.
-figure('Name', 'Response Time: Posterior PDF', 'Position', [150, 150, 700, 400]);
+figure('Name', 'Conditional mean response time', 'Position', [150, 150, 700, 400]);
 
 edges = [respValues(1); (respValues(1:end-1) + respValues(2:end)) / 2; respValues(end)];
 widths = diff(edges);
 density = respProbs ./ widths;
 
-bar(respValues, density, 'histc');
+histogram('BinEdges', edges(:).', 'BinCounts', density(:).');
 hold on;
 xline(expectedR, 'k--', 'LineWidth', 2);
 medianIdx = find(respCdf >= 0.5, 1, 'first');
@@ -183,9 +183,9 @@ else
     legend({'f(R)', sprintf('mean = %.3f', expectedR)}, 'Location', 'best');
 end
 hold off;
-xlabel('Response Time (R)');
-ylabel('Posterior PDF f(R)');
-title('Posterior PDF of Response Time');
+xlabel('Conditional mean response time');
+ylabel('Prior mass per unit mean response time');
+title('Prior distribution of mean response time');
 grid on;
 
 sgtitle('Response Time Posterior Distribution');

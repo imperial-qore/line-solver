@@ -539,15 +539,18 @@ FluidImmediateMatrix<T> fluid_eliminate_immediate_matrix(
  *
  * `stiff` is `options.stiff`, the reference's choice between its accurate and
  * its fast stiff solver. THAT CHOICE DOES NOT SURVIVE THE PORT as a choice of
- * method: MATLAB picks between ode15s and ode23s, and this port has exactly one
- * stiff method, so claiming either name would be a fiction. What the two arms
+ * method: MATLAB picks between ode15s and ode23s, and this port's default stiff
+ * method is one Rosenbrock4, so claiming either name for it would be a fiction.
+ * MATLAB's ode23s is carried as `ode_rosenbrock23` in util/ode.h and is
+ * selectable BY THAT NAME (`solver = "ode23s"`, since 2026-11-29), since it is
+ * the same published scheme with MATLAB's step control. What the two arms
  * differ in that IS expressible here is the NonNegative handling, which the
  * reference clears for the fast arm because ode23s cannot honour it, and that
  * is what the flag selects below. Tolerances come from the caller on both arms,
  * as they do in the reference.
  */
 struct FluidStiffOptions {
-    /** Refuses any named MATLAB solver: see the gate below. */
+    /** `default`/`rosenbrock4`, or `ode23s`; any other named MATLAB solver is refused. */
     std::string solver = "default";
     bool stiff = true;             ///< options.stiff: keep the nonnegativity projection
     double rtol = 1e-4;            ///< the value solver_fluid.h hands LSODA, FluidOptions::tol
@@ -565,7 +568,8 @@ struct FluidStiffOptions {
  * are function handles a caller may point at any MATLAB integrator. There is no
  * such registry here and no way to honour an arbitrary one, so a solver asked
  * for BY NAME is refused rather than served by the method that happens to be
- * present under a name it does not have.
+ * present under a name it does not have. The one MATLAB name honoured is
+ * `ode23s`, which IS carried (`ode_rosenbrock23`).
  *
  * THE NONNEGATIVITY IS A PROJECTION, NOT A CONSTRAINT. MATLAB's NonNegative
  * option is enforced by the step controller, which rejects a step that would
@@ -578,11 +582,13 @@ struct FluidStiffOptions {
 inline OdeSolution<double> fluid_ode_solve_stiff(
     const std::function<void(double, const double*, double*)>& f, double t0, double t1,
     const std::vector<double>& y0, const FluidStiffOptions& opt = FluidStiffOptions()) {
-    if (!(opt.solver == "default" || opt.solver == "rosenbrock4"))
+    const bool ode23s = opt.solver == "ode23s";
+    if (!(opt.solver == "default" || opt.solver == "rosenbrock4" || ode23s))
         throw UnsupportedError(ErrorKind{"Option"},
             "fluid_ode_solve_stiff: the '" + opt.solver +
-            "' integrator is a MATLAB solver handle this port does not carry; the stiff arm here "
-            "is one four-stage L-stable Rosenbrock method (util/ode.h), asked for as 'default'");
+            "' integrator is a MATLAB solver handle this port does not carry; the stiff arms here "
+            "are a four-stage L-stable Rosenbrock method, asked for as 'default', and MATLAB's "
+            "ode23s (util/ode.h)");
     if (y0.empty()) throw InputError("fluid_ode_solve_stiff: the initial state is empty");
     if (!(t1 > t0))
         throw InputError(
@@ -604,7 +610,8 @@ inline OdeSolution<double> fluid_ode_solve_stiff(
         f(t, y.data(), dy.data());
         return dy;
     };
-    OdeSolution<double> sol = ode_rosenbrock4<double>(g, t0, t1, y0, o);
+    OdeSolution<double> sol = ode23s ? ode_rosenbrock23<double>(g, t0, t1, y0, o)
+                                     : ode_rosenbrock4<double>(g, t0, t1, y0, o);
     if (opt.stiff)
         for (std::size_t i = 0; i < sol.y.size(); ++i)
             for (std::size_t j = 0; j < sol.y[i].size(); ++j)

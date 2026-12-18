@@ -15,8 +15,11 @@ from typing import Optional
 from scipy import special
 from typing import Tuple
 
+from line_solver.api.io.errors import LineInputError
+
 
 def cache_xi_iter(gamma: np.ndarray, m: np.ndarray,
+                  xi0: Optional[np.ndarray] = None,
                   tol: float = 1e-12, max_iter: int = 1000) -> np.ndarray:
     """
     Compute cache xi terms using iterative method from Gast-van Houdt.
@@ -28,6 +31,9 @@ def cache_xi_iter(gamma: np.ndarray, m: np.ndarray,
     Args:
         gamma: Cache access factors matrix (n x h).
         m: Cache capacity vector (h,).
+        xi0: Optional initial multipliers (h,), e.g. those of a neighbouring
+            instance (MATLAB's third argument). They seed the sweep and do not
+            move the fixed point; None means the cold start z = 1.
         tol: Convergence tolerance (default: 1e-12).
         max_iter: Maximum iterations (default: 1000).
 
@@ -52,6 +58,13 @@ def cache_xi_iter(gamma: np.ndarray, m: np.ndarray,
 
     z_old = np.zeros(h + 1)
     z = np.ones(h + 1)
+    if xi0 is not None and np.size(xi0) > 0:
+        xi0 = np.asarray(xi0, dtype=np.float64).ravel()
+        if xi0.size != h or not np.all(np.isfinite(xi0)) or np.any(xi0 < 0):
+            raise LineInputError(
+                "cache_xi_iter: xi0 must be a finite, nonnegative vector with one entry per list.",
+                error_id='LINE:input:Argument')
+        z[1:] = xi0  # warm start: seeds the sweep, the fixed point is unchanged
 
     iteration = 0
     while np.max(np.abs(z - z_old)) > tol * np.max(np.abs(z_old)) and iteration < max_iter:
@@ -106,7 +119,8 @@ def cache_xi_iter(gamma: np.ndarray, m: np.ndarray,
     return z[1:]
 
 
-def cache_spm(gamma: np.ndarray, m: np.ndarray
+def cache_spm(gamma: np.ndarray, m: np.ndarray,
+              xi0: Optional[np.ndarray] = None
               ) -> Tuple[float, float, np.ndarray]:
     """
     Approximate the normalizing constant using SPM method.
@@ -117,6 +131,8 @@ def cache_spm(gamma: np.ndarray, m: np.ndarray
     Args:
         gamma: Cache access factors matrix (n x h).
         m: Cache capacity vector (h,).
+        xi0: Optional initial multipliers (h,), indexed like m: the warm
+            start of cache_xi_iter. They do not move the saddle point.
 
     Returns:
         Tuple of (Z, lZ, xi) where:
@@ -161,7 +177,15 @@ def cache_spm(gamma: np.ndarray, m: np.ndarray
     mk = m[keep]
 
     # Compute xi terms
-    xik = cache_xi_iter(gk, mk)
+    if xi0 is None or np.size(xi0) == 0:
+        xik = cache_xi_iter(gk, mk)
+    else:
+        # xi0 is indexed like m (one entry per list), so it is cut to the kept lists
+        xi0 = np.asarray(xi0, dtype=np.float64).ravel()
+        if xi0.size != h:
+            raise LineInputError("cache_spm: xi0 must have one entry per list.",
+                                 error_id='LINE:input:Argument')
+        xik = cache_xi_iter(gk, mk, xi0[keep])
     xi[keep] = xik
 
     # Compute S_k = sum_l gamma[k, l] * xi[l]

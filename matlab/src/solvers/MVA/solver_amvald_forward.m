@@ -1,4 +1,4 @@
-function [Wchain, STeff] = solver_amvald_forward(M, K, nservers, schedparam, lldscaling, cdscaling, jdscaling, sched, classprio, gamma, tau, Xchain_ref, Qchain_in, Xchain_in, Uchain_in, STchain_in, Vchain_in, Nchain_in, SCVchain_in, options, fjauxchain)
+function [Wchain, STeff] = solver_amvald_forward(M, K, nservers, schedparam, lldscaling, cdscaling, jdscaling, sched, classprio, gamma, tau, Xchain_ref, Qchain_in, Xchain_in, Uchain_in, STchain_in, Vchain_in, Nchain_in, SCVchain_in, options, fjauxchain, relax)
 
 % Xchain_ref is the throughput vector the tau differences were taken against.
 % tau(s,r) = X_r(N-1_s) - Xchain_ref(r), so Xchain_ref(r) + tau(s,r) is an
@@ -8,6 +8,11 @@ function [Wchain, STeff] = solver_amvald_forward(M, K, nservers, schedparam, lld
 %
 % fjauxchain is a (1,K) mask of chains that are open only because the fork-join
 % transform made them so; empty or all-false means no chain is.
+%
+% relax (default false) turns on the saturation relaxation at the end of this
+% function. solver_amvald sets it only on the rerun it makes when the plain
+% iteration did not converge, so every model that converges without it keeps
+% its answer bit for bit.
 
 %Uhiprio = zeros(M,K); % utilization due to "permanent jobs" in DPS
 
@@ -452,7 +457,9 @@ for ir=1:length(nnzclasses)
                         if Utot < 0.75 % light-load case
                             Bk = Utot * ones(1,K);
                         else % high-load case
-                            Bk = Utot^(nservers(k)-1) * ones(1,K);
+                            % Bk is P(all servers busy): a transient Utot > 1 must not be raised to c-1
+                            % (it diverged a saturated station, see _kb/06-solver-catalog.md)
+                            Bk = min(Utot,1)^(nservers(k)-1) * ones(1,K);
                         end
                     else
                         Bk = ones(1,K);
@@ -623,9 +630,9 @@ for ir=1:length(nnzclasses)
                         else % high-load case
                             switch options.config.multiserver
                                 case 'softmin'
-                                    Bk = Utot^nservers(k) * ones(1,K); % Rolia
+                                    Bk = min(Utot,1)^nservers(k) * ones(1,K); % Rolia
                                 case {'default','seidmann'}
-                                    Bk = Utot^(nservers(k)-1) * ones(1,K); % Rolia, as at FCFS
+                                    Bk = min(Utot,1)^(nservers(k)-1) * ones(1,K); % Rolia, as at FCFS, capped as a probability
                                 case 'suri'
                                     Bk = ones(1,K); % not used; suriFactor handles multiserver correction
                             end
@@ -702,6 +709,39 @@ for ir=1:length(nnzclasses)
                 end
 
         end
+    end
+end
+
+%% fixed-point-preserving relaxation at a loaded FCFS multiserver station
+% Only on solver_amvald's rerun of a non-converged solve (relax = true).
+% Near saturation Bk = min(U,1)^(c-1) makes W a very steep function of the
+% throughput (slope ~ (c-1)*Bk), and the 0.5 under-relaxation of the outer loop
+% cannot contain it: Delay Z=2 + FCFS c=24 S=10 N=72 ('qd') cycles with period
+% 3 (X 2.741 -> 2.138 -> 3.661) and the answer depends on iter_max. The waiting
+% time is therefore moved from the one the previous iterate implies,
+% Q_in/(X_in*V), towards the new one by theta = 1/(1+(c-1)*min(U,1)^(c-1)),
+% the inverse of that slope. Every fixed point of the loop has
+% Q = X*V*W, so the relaxation leaves the fixed points where they were and
+% changes only the path to them (and so, where there are several, which one is
+% reached). U is the station load of the previous iterate.
+if nargin >= 22 && ~isempty(relax) && relax
+    switch options.config.multiserver
+        case {'default','seidmann'}
+            for k=1:M
+                if isfinite(nservers(k)) && nservers(k) > 1 && ...
+                        any(sched(k) == [SchedStrategy.FCFS, SchedStrategy.SIRO, SchedStrategy.LCFSPR])
+                    Uk = sum(Xchain_in(nnzclasses) .* Vchain_in(k,nnzclasses) .* STeff(k,nnzclasses));
+                    if Uk >= 0.75
+                        theta = 1 / (1 + (nservers(k)-1) * min(Uk,1)^(nservers(k)-1));
+                        for r=ccl
+                            if Xchain_in(r) > 0 && Vchain_in(k,r) > 0
+                                Wprev = Qchain_in(k,r) / (Xchain_in(r) * Vchain_in(k,r));
+                                Wchain(k,r) = Wprev + theta * (Wchain(k,r) - Wprev);
+                            end
+                        end
+                    end
+                end
+            end
     end
 end
 end

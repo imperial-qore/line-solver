@@ -16,7 +16,12 @@ from typing import List, Tuple, Dict, Any, Set, Optional
 from dataclasses import dataclass
 
 from .sequence_detector import detect_sequences
-from .parallel_detector import detect_parallel
+from .parallel_detector import (
+    detect_parallel,
+    _build_adjacency_map,
+    _is_valid_fork_join_pair,
+    _find_parallel_services,
+)
 from .loop_detector import detect_loops, get_loop_probability
 from .branch_detector import detect_branches, BranchPattern
 
@@ -67,7 +72,8 @@ def update_patterns(
 
     # Step 2: Simplify parallel patterns
     parallels = detect_parallel(current_matrix, service_nodes, fork_nodes, join_nodes)
-    current_matrix = _update_parallel_patterns(current_matrix, parallels, service_nodes, current_params)
+    current_matrix = _update_parallel_patterns(current_matrix, parallels, service_nodes,
+                                               fork_nodes, join_nodes, current_params)
 
     # Step 3: Simplify loop patterns
     loops = detect_loops(current_matrix, service_nodes, router_nodes, join_nodes)
@@ -136,6 +142,8 @@ def _update_parallel_patterns(
     link_matrix: np.ndarray,
     parallels: List[List[int]],
     service_nodes: List[int],
+    fork_nodes: List[int],
+    join_nodes: List[int],
     service_params: Dict[int, ServiceParameters]
 ) -> np.ndarray:
     """Update workflow by simplifying parallel patterns."""
@@ -149,7 +157,8 @@ def _update_parallel_patterns(
             first_node = parallel[0]
 
             # Find fork and join nodes for this parallel pattern
-            fork_node, join_node = _find_fork_join_for_parallel(updated_matrix, parallel)
+            fork_node, join_node = _find_fork_join_for_parallel(
+                updated_matrix, parallel, service_nodes, fork_nodes, join_nodes)
 
             if fork_node is not None and join_node is not None:
                 # Remove all connections involving parallel nodes
@@ -301,10 +310,34 @@ def _find_rows_involving_nodes(matrix: np.ndarray, nodes: List[int]) -> List[int
 
 def _find_fork_join_for_parallel(
     matrix: np.ndarray,
-    parallel: List[int]
+    parallel: List[int],
+    service_nodes: List[int],
+    fork_nodes: List[int],
+    join_nodes: List[int]
 ) -> Tuple[Optional[int], Optional[int]]:
-    """Find fork and join nodes for parallel pattern."""
-    # Simplified implementation
+    """
+    Find the fork and join that bracket a parallel pattern.
+
+    The pair is the one ``detect_parallel`` would report for this pattern on
+    the CURRENT matrix: the first (fork, join), fork-major and join-minor, that
+    is joined by more than one path (never through another fork or join) and
+    whose parallel service set equals ``parallel``. Re-detecting on the current
+    matrix matters because an earlier collapse may have rewired the edges; a
+    pattern no pair produces any more is left alone, returned as (None, None).
+    """
+    if matrix.size == 0:
+        return (None, None)
+    target = set(int(n) for n in parallel)
+    fork_set = set(fork_nodes)
+    join_set = set(join_nodes)
+    adjacency = _build_adjacency_map(matrix)
+    for fork in fork_nodes:
+        for join in join_nodes:
+            if not _is_valid_fork_join_pair(fork, join, adjacency, fork_set, join_set):
+                continue
+            services = _find_parallel_services(matrix, service_nodes, fork, join)
+            if set(services) == target:
+                return (fork, join)
     return (None, None)
 
 

@@ -5,7 +5,7 @@
 
     <groupId>org.qore</groupId>
     <artifactId>jline</artifactId>
-    <version>3.0.10</version>
+    <version>3.0.11</version>
     <properties>
         <!-- Skip tests by default (mvn package skips tests, mvn test -DskipTests=false runs them) -->
         <skipTests>true</skipTests>
@@ -504,9 +504,12 @@
                                     <goal>testCompile</goal>
                                 </goals>
                                 <configuration>
-                                    <testCompileSourceRoots>
-                                        <testCompileSourceRoot>${project.basedir}/src/test/java</testCompileSourceRoot>
-                                    </testCompileSourceRoots>
+                                    <!-- Skipped, as in the b and ldes profiles. testCompileSourceRoots is a
+                                         read-only compiler parameter, so restricting it to src/test/java did not
+                                         stop build-helper adding ${line.test.dir}/jar/src/test/java, and that
+                                         tree (Java 11+ test code: Files.readString, List.of) then failed at
+                                         release 8. A deploy runs no tests, so it needs no test classes. -->
+                                    <skip>true</skip>
                                 </configuration>
                             </execution>
                         </executions>

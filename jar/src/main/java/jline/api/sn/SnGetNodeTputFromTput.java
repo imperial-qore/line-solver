@@ -33,10 +33,11 @@ public final class SnGetNodeTputFromTput {
         }
 
         // Process Cache hit/miss classes using nodevisits formula
+        Matrix refstatchain = SnGetRefstatChain.snGetRefstatChain(sn);
         for (int ind = 0; ind < I; ind++) {
             for (int c = 0; c < C; c++) {
                 Matrix inchain = sn.inchain.get(c);
-                int refstat = (int) sn.refstat.get(c);
+                int refstat = (int) refstatchain.get(c); // chain anchor station (sn.refstat is per CLASS, c is a chain)
                 for (int r = 0; r < inchain.length(); r++) {
                     int rIdx = (int) inchain.get(r);
                     if (sn.nodetype.get(ind) != NodeType.Source) {

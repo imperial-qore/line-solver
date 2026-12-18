@@ -1528,14 +1528,12 @@ void tut16_queueing_petri_net() {
     think.set_service(jobs, Exp(0.5));
 
     Transition to_cpu(model, "toCPU");
-    const std::size_t mode1 = to_cpu.add_mode("m1");
-    to_cpu.set_timing_strategy(mode1, lang::TimingStrategy::IMMEDIATE);
+    const std::size_t mode1 = to_cpu.add_mode("m1", lang::TimingStrategy::IMMEDIATE);
     to_cpu.set_enabling_conditions(mode1, jobs, think, 1);
     to_cpu.set_firing_outcome(mode1, jobs, cpu, 1);
 
     Transition to_think(model, "toThink");
-    const std::size_t mode2 = to_think.add_mode("m2");
-    to_think.set_timing_strategy(mode2, lang::TimingStrategy::IMMEDIATE);
+    const std::size_t mode2 = to_think.add_mode("m2", lang::TimingStrategy::IMMEDIATE);
     to_think.set_enabling_conditions(mode2, jobs, cpu, 1);
     to_think.set_firing_outcome(mode2, jobs, think, 1);
 
@@ -1593,8 +1591,7 @@ void tut17_colored_gspn() {
     const double weights[2] = {2.0, 1.0};
     const double rates[2] = {3.0, 1.5};
     for (int k = 0; k < 2; ++k) {
-        const std::size_t mode = admit.add_mode(names[k]);
-        admit.set_timing_strategy(mode, lang::TimingStrategy::IMMEDIATE);
+        const std::size_t mode = admit.add_mode(names[k], lang::TimingStrategy::IMMEDIATE);
         admit.set_enabling_conditions(mode, *token_classes[k], buffer, 1);
         admit.set_inhibiting_conditions(mode, gold, server, 1);
         admit.set_inhibiting_conditions(mode, silver, server, 1);
@@ -1604,8 +1601,7 @@ void tut17_colored_gspn() {
 
     // Timed service, one exponential mode per color
     for (int k = 0; k < 2; ++k) {
-        const std::size_t mode = serve.add_mode(names[k]);
-        serve.set_distribution(mode, Exp(rates[k]));
+        const std::size_t mode = serve.add_mode(names[k], lang::TimingStrategy::TIMED, Exp(rates[k]));
         serve.set_enabling_conditions(mode, *token_classes[k], server, 1);
         serve.set_firing_outcome(mode, *token_classes[k], buffer, 1);
     }

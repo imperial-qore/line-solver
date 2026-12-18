@@ -30,10 +30,8 @@ def foreign_error_id(text: Any, tool: str, payload: Optional[dict] = None) -> st
         m = FOREIGN_ID.search(text if isinstance(text, str) else str(text))
         if m is not None:
             ident = m.group(1)
-    if ident is not None:
-        ident = normalize_error_id(ident)
-        if ident not in ('LINE:Error', 'LINE:internal:BadErrorId'):
-            return ident
+    if ident is not None and ident != 'LINE:Error' and normalize_error_id(ident) == ident:
+        return ident
     return error_id('external', tool)
 
 

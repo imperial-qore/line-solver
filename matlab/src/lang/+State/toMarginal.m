@@ -102,6 +102,21 @@ if nargin < 5
     phaseshift = sn.phaseshift(ist,:);
 end
 
+if sn.sched(ist) == SchedStrategy.FCFM
+    % Matching node: ordered word of (class, patience phase) pairs, see
+    % State.matchingSpace. Every job waits; none is in service.
+    Vp = sum(sn.nvars(ind,:));
+    wordcols = state_i(:,1:2:(end-Vp));
+    nir = zeros(size(state_i,1),R);
+    for r=1:R
+        nir(:,r) = sum(wordcols==r,2);
+    end
+    sir = zeros(size(state_i,1),R);
+    kir = zeros(size(state_i,1),R,max(phasesz));
+    ni = sum(nir,2);
+    return
+end
+
 if sn.sched(ist) == SchedStrategy.PAS
     % PAS/OI: the state is the ordered list of class indices (no server split).
     Vp = sum(sn.nvars(ind,:));
@@ -219,6 +234,13 @@ switch sn.sched(ist)
             nir(:,r) = sir(:,r) + space_buf(:,r); % class-r jobs in station
         end
     case SchedStrategy.SRPTPRIO
+        for r=1:R
+            nir(:,r) = sir(:,r) + space_buf(:,r); % class-r jobs in station
+        end
+    case {SchedStrategy.SETF, SchedStrategy.FSP, SchedStrategy.PSJF, SchedStrategy.FB, SchedStrategy.LRPT}
+        % fromMarginal/fromMarginalAndStarted build the SIRO layout for
+        % these (per-class buffer counts, then server), so the buffered
+        % jobs are counted here as in the SIRO arm
         for r=1:R
             nir(:,r) = sir(:,r) + space_buf(:,r); % class-r jobs in station
         end

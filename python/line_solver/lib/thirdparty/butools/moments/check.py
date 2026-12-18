@@ -10,10 +10,9 @@ import scipy.linalg as la
 # Use local butools settings instead of external package
 from .. import checkPrecision, checkInput
 # Create a butools-like namespace for backward compatibility
-class _butools_settings:
-    checkPrecision = checkPrecision
-    checkInput = checkInput
-butools = _butools_settings()
+# The package itself, so that its flags (checkInput, checkPrecision, verbose)
+# are read when used; a class copying them here froze them at import time.
+from ... import butools
 
 def CheckMoments (m, prec=1e-14):
     r"""

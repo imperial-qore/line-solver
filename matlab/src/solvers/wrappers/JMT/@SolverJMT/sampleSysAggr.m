@@ -6,17 +6,20 @@ if GlobalConstants.DummyMode
     return
 end
 
-% The trajectory is read back from the per-node CSV logs linkAndLog asks JMT to
-% write, which neither the JAR nor line-cli hands back; both backends refuse it
-% by name (the probability getters ARE served). See jmtSampleSysAggr.
-LineBackend.serve(self, 'jmtSampleSysAggr');
-
 if nargin<2 %~exist('numEvents','var')
     numEvents = self.options.samples;
 end
 
 if nargin<3
     markActivePassive = false;
+end
+
+% lang='java' / lang='cpp': the backend's own JMT sample-path route (the JAR's
+% SolverJMT.sampleSysAggr, or line-cli's JMT run); see JavaBackend.jmtSampleSysAggr
+% and CppBackend.jmtSampleSysAggr. A backend that does not define it falls back here.
+[served, sysStateAggr] = LineBackend.serve(self, 'jmtSampleSysAggr', numEvents, markActivePassive);
+if served
+    return
 end
 
 sn = self.getStruct;
@@ -48,6 +51,8 @@ Plinked = sn.rtorig;
 isNodeLogged = max(isNodeClassLogged,[],2);
 logpath = lineTempDir;
 modelCopy.linkAndLog(Plinked, isNodeLogged, logpath, true);
+% start from the prior's row, drawn per run when the prior has several (setDrawnPreload)
+setDrawnPreload(self, sn, modelCopy);
 
 % simulate the model copy and retrieve log data
 options = self.getOptions;
@@ -190,18 +195,23 @@ for ii=1:size(event,1)
     for jj=1:size(event,2)
         cellij = event{ii,jj};
         if iscell(cellij) && ~isempty(cellij)
-            for kk=1:numel(cellij)
-                if isa(cellij{kk}, 'Event')
-                    flatEvents{end+1,1} = cellij{kk};
-                end
+            % A slot holding a plain double (the [] of a class that saw no
+            % event there) cannot be an Event, so isa is asked only of the rest.
+            isEv = ~cellfun('isclass', cellij, 'double');
+            for kk=find(isEv(:)')
+                isEv(kk) = isa(cellij{kk}, 'Event');
             end
+            flatEvents = [flatEvents; reshape(cellij(isEv), [], 1)]; %#ok<AGROW>
         end
     end
 end
 if isempty(flatEvents)
     sysStateAggr.event = cell(0,1);
 else
-    event_t = cellfun(@(c) c.t, flatEvents);
+    event_t = zeros(size(flatEvents));
+    for kk=1:numel(flatEvents)
+        event_t(kk) = flatEvents{kk}.t;
+    end
     [~,I] = sort(event_t);
     sysStateAggr.event = flatEvents(I);
 end
@@ -214,17 +224,64 @@ if markActivePassive
     for ti = 1:length(apevent)
         apevent{ti} = struct('active',[],'passive',[]);
     end
+    % apevent{k} is the interval (t(k), t(k+1)] and holds the event that closes
+    % it, i.e. the one stamped t(k+1). An event stamped t(1) closes no interval
+    % of this view (it precedes the first recorded state), so it is matched
+    % against t(2:end) only and falls away instead of indexing apevent{0}.
     for e=1:length(sysStateAggr.event)
-        ti = find(sysStateAggr.event{e}.t == sysStateAggr.t);
+        ti = find(sysStateAggr.event{e}.t == sysStateAggr.t(2:end), 1, 'first');
         if ~isempty(ti)
         switch sysStateAggr.event{e}.event
             case EventType.ARV
-                apevent{ti-1}.passive = sysStateAggr.event{e};
+                apevent{ti}.passive = sysStateAggr.event{e};
             otherwise
-                apevent{ti-1}.active = sysStateAggr.event{e};
+                apevent{ti}.active = sysStateAggr.event{e};
         end
         end
     end
     sysStateAggr.event = apevent';
+end
+end
+
+function setDrawnPreload(self, sn, modelCopy)
+% SETDRAWNPRELOAD(SELF, SN, MODELCOPY) The state a sample run starts from.
+%
+% A JSIM document preloads ONE state per station (writeJSIM refuses a prior
+% with more than one non-zero entry), so every node with several candidate
+% rows gets a single one on the logged copy before it is written: the row a
+% prior with one non-zero entry names, or a row DRAWN from a prior with more
+% (decision of 2026-12-06, TODO "JSIM preload follows stateprior"). parseLogs
+% then starts the counts from the same row. The draw is the rule shared with
+% the JAR (SolverJMT.preloadDraw), python (solver_jmt.jmt_preload_draw) and C++
+% (jmt::jmt_preload_draw):
+%   stream: MT19937 seeded with the run's JSIM seed by init_genrand (seed 0
+%     read as 5489), u by genrand_res53, i.e. RandStream('mt19937ar') and rand;
+%     the transient ensemble steps the seed per replication;
+%   order: the stateful nodes in ascending index, ONE u per node whose prior
+%     has more than one non-zero entry, none otherwise;
+%   inverse CDF: the first row k with u*sum(prior) < cumsum(prior)(k).
+% A private stream, so the global one is left alone.
+seed = self.options.seed;
+if seed == 0
+    seed = 5489;
+end
+rs = RandStream('mt19937ar', 'Seed', seed);
+for isf = 1:sn.nstateful
+    s0 = sn.state{isf};
+    prior = sn.stateprior{isf};
+    if size(s0, 1) <= 1 || numel(prior) ~= size(s0, 1)
+        continue
+    end
+    nz = find(prior(:) > 0);
+    if numel(nz) > 1
+        c = cumsum(prior(:)');
+        k = find(rand(rs) * c(end) < c, 1);
+    elseif numel(nz) == 1
+        k = nz;
+    else
+        k = 1;
+    end
+    ind = sn.statefulToNode(isf);
+    modelCopy.nodes{modelCopy.getNodeIndex(sn.nodenames{ind})}.setState(s0(k, :));
 end
 end

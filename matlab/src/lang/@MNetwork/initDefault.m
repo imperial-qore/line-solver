@@ -66,6 +66,15 @@ for ind=nodes
             s0(r) = min(n0(r),s);
             s = s - s0(r);
         end
+        % A synchronous-call (REPLY) blocked-server block is the TAIL of the
+        % row (State.replyBlockInfo): State.fromMarginalAndStarted appends it,
+        % and State.fromMarginal puts it after every other local variable.
+        % The Cache and Place rows below are built here, without that block.
+        nrep = 0;
+        if isfield(sn,'replyblock') && ~isempty(sn.replyblock) && size(sn.replyblock,1) >= ind ...
+                && sn.nodetype(ind) ~= NodeType.Cache && sn.nodetype(ind) ~= NodeType.Place
+            nrep = sum(sn.replyblock(ind,:) > 0);
+        end
         switch sn.nodetype(ind)
             case NodeType.Cache
                 state_i = State.fromMarginalAndStarted(sn,ind,n0(:)',s0(:)');
@@ -138,20 +147,35 @@ for ind=nodes
                         for r=1:sn.nclasses
                             switch sn.procid(sn.nodeToStation(ind),r)
                                 case {ProcessType.MAP, ProcessType.MMPP2}
-                                    % Markov-modulated service: append the phase-restart
-                                    % slot tracked in sn.nvars (see refreshLocalVars)
-                                    %state_i = State.cartesian(state_i, [1:sn.phases(i,r)]');
-                                    state_i = State.cartesian(state_i, 1);
+                                    % Markov-modulated service: the phase-restart slot
+                                    % tracked in sn.nvars (see refreshLocalVars), ahead
+                                    % of the REPLY block as State.fromMarginal has it
+                                    state_i = [state_i(:,1:end-nrep), ones(size(state_i,1),1), state_i(:,end-nrep+1:end)];
                             end
                         end
                     end
                 end
         end
+        % The REPLY block is set aside here and put back after the routing
+        % variables, the polling controller, the round-robin quantum block and
+        % the breakdown status; appended after it, each of them was read in
+        % the wrong column and the default state was not a row of the space.
+        if nrep > 0 && ~isempty(state_i)
+            state_rep = state_i(:, end-nrep+1:end);
+            state_i = state_i(:, 1:end-nrep);
+        else
+            nrep = 0;
+        end
         for r=1:sn.nclasses
             switch sn.routing(ind,r)
-                case {RoutingStrategy.RROBIN, RoutingStrategy.WRROBIN}
-                    % start from first connected queue
-                    state_i = [state_i, find(sn.connmatrix(ind,:),1)];
+                case RoutingStrategy.RROBIN
+                    % RR slot holds the destination node: start from the first
+                    % connected node
+                    state_i = State.cartesian(state_i, find(sn.connmatrix(ind,:),1));
+                case RoutingStrategy.WRROBIN
+                    % WRR slot holds the POSITION in weighted_outlinks (as
+                    % State.fromMarginal enumerates it): start at 1
+                    state_i = State.cartesian(state_i, 1);
             end
         end
         if sn.sched(ist) == SchedStrategy.POLLING
@@ -172,8 +196,14 @@ for ind=nodes
             state_i = State.rrSpace(sn, ind, state_i, true);
         end
         if isfield(sn,'hasbreakdown') && numel(sn.hasbreakdown) >= ind && sn.hasbreakdown(ind) == 1
-            % Server breakdown status (nvars col 2*R+1, exclusive with polling): start up
+            % Server breakdown status (nvars col 2*R+1, exclusive with polling): start up.
+            % It goes just ahead of the REPLY block, where State.fromMarginal and
+            % State.afterEventStation read it.
             state_i = State.cartesian(state_i, 1);
+        end
+        if nrep > 0
+            % the REPLY blocked-server block back at the tail (no call held)
+            state_i = [state_i, repmat(state_rep(1,:), size(state_i,1), 1)];
         end
         if isempty(state_i)
             line_error(mfilename,sprintf('Default initialization failed on station %d.',ind));

@@ -354,7 +354,7 @@ struct Mm1TransientResult {
  * @param nmax   last state reported; NaN for the smallest index beyond which the
  *               mass is <= tol at every requested time
  * @param tol    truncation tolerance in (0, 1)
- * @param method 'auto', 'uniformization' or 'bessel'
+ * @param method_in 'auto', 'uniformization' or 'bessel'
  */
 inline Mm1TransientResult qsys_mm1_transient(double lambda, double mu, double n0, const std::vector<double>& t,
                                              double nmax = std::numeric_limits<double>::quiet_NaN(),

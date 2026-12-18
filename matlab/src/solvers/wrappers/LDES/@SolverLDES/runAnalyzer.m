@@ -40,6 +40,14 @@ if isa(self.model, 'LayeredNetwork')
     if isfield(options, 'respt_samples') && options.respt_samples
         extraFlags = {'--respt-samples'};
     end
+    % A finite timespan asks for the LAYERED TRANSIENT (2026-12-14, ldes.jar only):
+    % the document then carries a `transient` block, parsed into LN.Tran.
+    lnTransient = isfield(options, 'timespan') && numel(options.timespan) >= 2 && ...
+        isfinite(options.timespan(2));
+    if lnTransient
+        extraFlags = [extraFlags, {'--timespan', ...
+            sprintf('%.10g,%.10g', max(0, options.timespan(1)), options.timespan(2)), '--trajectory'}];
+    end
     LineConsole.step('serializing the layered model to JSON and running the LDES engine');
     [data, engine] = self.solveCli(options, extraFlags);
     self.options.lang = engine;
@@ -171,6 +179,29 @@ if isfield(data, 'entryRespTimeSamples')
     end
     LN.entryRespTimeSamples = cellfun(@(x) double(x(:)), s(:), 'UniformOutput', false);
 end
+% The layered transient block (--timespan): t, and [ntimes x nidx] series whose
+% ROW is the instant and COLUMN the element (1-based here, as LN.QLN). ULNt is raw
+% like ULN; the *CI matrices are half-widths across LN.Tran.replications paths.
+LN.Tran = [];
+if isfield(data, 'transient') && ~isempty(data.transient)
+    tr = data.transient;
+    Tran = struct();
+    Tran.t = ldesJson2matRaw(tr, 't');
+    Tran.t = Tran.t(:);
+    Tran.replications = 1;
+    if isfield(tr, 'replications') && ~isempty(tr.replications)
+        Tran.replications = double(tr.replications);
+    end
+    nt = numel(Tran.t);
+    for k = {'QLNt','ULNt','TLNt','QLNtCI','ULNtCI','TLNtCI'}
+        M = ldesJson2matRaw(tr, k{1});
+        if ~isempty(M) && size(M, 1) ~= nt && size(M, 2) == nt
+            M = M';  % one time point per row, whatever jsondecode packed
+        end
+        Tran.(k{1}) = M;
+    end
+    LN.Tran = Tran;
+end
 end
 
 function v = lnVec(blk, key)
@@ -231,7 +262,9 @@ end
 % parked outside the station rows and would trip the check spuriously. Fork-join
 % models are excluded too: a forked job is counted once per sibling task, so the
 % rows sum to more than the population by construction (JMT reports the same).
-if sn.nregions == 0 && ~any(sn.nodetype == NodeType.Fork)
+% So are Petri nets with a transition mode that does not conserve a class (an
+% AND-fork or AND-join mode, a token minted or destroyed, as LQN2PN generates).
+if sn.nregions == 0 && ~any(sn.nodetype == NodeType.Fork) && ~spnChangesTokenCount(sn)
     for nc = 1:sn.nchains
         inchain = find(sn.chains(nc,:));
         njobs_chain = sum(sn.njobs(inchain));
@@ -499,4 +532,19 @@ end
 FJ.QLen(~isfinite(FJ.QLen)) = 0;
 FJ.RespT(~isfinite(FJ.RespT)) = 0;
 FJ.Tput(~isfinite(FJ.Tput)) = 0;
+end
+
+function tf = spnChangesTokenCount(sn)
+% True when a transition mode fires a different number of tokens of some class
+% than it consumes, so that class is not conserved by the net.
+tf = false;
+for ind = find(sn.nodetype(:)' == NodeType.Transition)
+    tp = sn.nodeparam{ind};
+    for m = 1:numel(tp.enabling)
+        if any(abs(sum(tp.firing{m}, 1) - sum(tp.enabling{m}, 1)) > 0)
+            tf = true;
+            return;
+        end
+    end
+end
 end

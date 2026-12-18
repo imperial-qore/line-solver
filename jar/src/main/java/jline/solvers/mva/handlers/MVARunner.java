@@ -6,6 +6,8 @@
 package jline.solvers.mva.handlers;
 
 import jline.api.sn.SnIsMm1kLoss;
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 import jline.io.Ret;
 import jline.lang.JobClass;
 import jline.lang.Network;
@@ -129,7 +131,7 @@ public class MVARunner {
             // One resolution rule, shared with SolverMVA.resolveMethod: gating on
             // a name the analyzer would not dispatch is how a supported model
             // gets refused.
-            String gateMethod = SolverMVA.resolveMethodForStruct(this.sn, this.options.method);
+            String gateMethod = SolverMVA.resolveMethodForModel(this.model, this.sn, this.options.method);
             // The struct form of the table, not the name-only one: the M/M/1/K
             // FiniteCapacity grant is judged on the model, and the dispatch below
             // claims that shape by shape rather than by name.
@@ -791,7 +793,7 @@ public class MVARunner {
                         case "mw.lower":
                             // Bounds are served by the dedicated SolverBA solver,
                             // as in MATLAB. Redirect rather than silently answer.
-                            throw new RuntimeException("Bound method '" + method + "' is served by SolverBA, "
+                            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "Bound method '" + method + "' is served by SolverBA, "
                                     + "not SolverMVA. Use SolverBA(model, \"method\", \"" + method + "\").");
                         default: // this is the main solution block for standard queueing networks
                             if ((this.sn.lldscaling != null && !this.sn.lldscaling.isEmpty()) ||

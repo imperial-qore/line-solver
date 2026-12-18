@@ -981,9 +981,17 @@ public class ClosingAndStateDepMethodsAnalyzer implements FluidAnalyzer {
                                     r++;
                                 }
 
-                                result.TN.set(i, k, result.TN.get(i, k)
-                                        + (((lambdaIKF * phiIKF * w.get(0, k)) / wxi.value())
-                                                * xvec_it.get(0, idx + f) * FastMath.min(xi, sn.nservers.get(i, 0))));
+                                // THE DRIFT PROJECTS THE WEIGHTED SHARE onto 0 <= r_j <= x_j,
+                                // sum(r) = psi (FluidClosures.projectRate), so a heavily weighted
+                                // class with little mass is served by at most its own mass. Reading
+                                // the unprojected share reported a TN that violated flow balance
+                                // (cqn_scheduling_dps Queue2/Class2: TN 0.2414 against arrivals 0.1).
+                                // As solver_fluid_closing.m, the transient TNt keeps the plug-in share.
+                                double[] rproj = dpsProjectedShare(sn, xvec_it, i, w,
+                                        FastMath.min(xi, sn.nservers.get(i, 0)));
+                                int base = (int) sn.phases.sumSubMatrix(0, i, 0, K);
+                                double rIKF = rproj[idx + f - base];
+                                result.TN.set(i, k, result.TN.get(i, k) + lambdaIKF * phiIKF * rIKF);
 
                                 Matrix tmpTNT = new Matrix(xvec_t.getNumRows(), 1);
                                 Matrix.extractColumn(xvec_t, idx + f, tmpTNT);
@@ -998,9 +1006,7 @@ public class ClosingAndStateDepMethodsAnalyzer implements FluidAnalyzer {
                                     row++;
                                 }
 
-                                Xservice[i][k].set(f, 0,
-                                        ((lambdaIKF * w.get(0, k) / wxi.value())
-                                                * FastMath.min(xi, sn.nservers.get(i, 0)) * xvec_it.get(0, idx + f)));
+                                Xservice[i][k].set(f, 0, lambdaIKF * rIKF);
                             } else if (ss == SchedStrategy.FCFS || ss == SchedStrategy.SIRO || ss == SchedStrategy.LCFS) {
                                 Matrix tmpTNT = new Matrix(xvec_t.getNumRows(), 1);
                                 Matrix.extractColumn(xvec_t, idx + f, tmpTNT);
@@ -1273,6 +1279,56 @@ public class ClosingAndStateDepMethodsAnalyzer implements FluidAnalyzer {
             }
             result.TN.set(i, k, result.TN.get(i, k) + extra);
         }
+    }
+
+    /**
+     * Projected number in service per phase coordinate of DPS station {@code i}, as
+     * {@code local_dps_projected} in {@code solver_fluid_closing.m}: the weighted share
+     * {@code w_k x_j / sum_l w_l x_l} times the capacity {@code psi}, projected onto
+     * {@code 0 <= r_j <= x_j}, {@code sum(r) = psi} exactly as the closing drift does
+     * ({@link jline.solvers.fluid.moments.FluidClosures#projectRate}). The upper bound
+     * is dropped at a load-dependent station, as in the drift.
+     *
+     * @return the station block, indexed from the station's first phase coordinate
+     */
+    private static double[] dpsProjectedShare(NetworkStruct sn, Matrix xvec, int i, Matrix w, double psi) {
+        int K = sn.nclasses;
+        int base = (int) sn.phases.sumSubMatrix(0, i, 0, K);
+        int n = (int) sn.phases.sumSubMatrix(i, i + 1, 0, K);
+        double[] xb = new double[n];
+        double[] wv = new double[n];
+        int pos = 0;
+        for (int k = 0; k < K; k++) {
+            for (int f = 0; f < (int) sn.phases.get(i, k); f++) {
+                xb[pos] = xvec.get(0, base + pos);
+                wv[pos] = w.get(0, k);
+                pos++;
+            }
+        }
+        double wx = 0.0;
+        double sx = 0.0;
+        for (int j = 0; j < n; j++) {
+            sx += xb[j];
+            wx += wv[j] * xb[j];
+        }
+        double[] r = new double[n];
+        if (!(sx > 0) || !(wx > 0)) {
+            return r;
+        }
+        for (int j = 0; j < n; j++) {
+            r[j] = wv[j] * xb[j] / wx * psi;
+        }
+        boolean capped = true;
+        if (sn.lldscaling != null && i < sn.lldscaling.getNumRows()) {
+            for (int j = 0; j < sn.lldscaling.getNumCols(); j++) {
+                if (FastMath.abs(sn.lldscaling.get(i, j) - 1.0) > GlobalConstants.Zero) {
+                    capped = false;
+                    break;
+                }
+            }
+        }
+        jline.solvers.fluid.moments.FluidClosures.projectRate(r, xb, capped, psi);
+        return r;
     }
 
 }

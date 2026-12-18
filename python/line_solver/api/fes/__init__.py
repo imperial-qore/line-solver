@@ -1359,9 +1359,10 @@ def fes_compute_metrics(isolated_model, cutoffs, K):
         if nvec.sum() == 0:
             continue  # an empty subnetwork holds nothing and serves nothing
         # `mi` is the additive C=L*(mi+Qarv) term of pfqn_mva, not a server
-        # count: multiservers go through pfqn_mvams. Its UN is per STATION on
-        # the closed multiserver branch and per station-class elsewhere, so it
-        # is not read here -- utilization is recomputed analytically as U=X*L/S,
+        # count: multiservers go through pfqn_mvams. Its UN is the per-class
+        # (M x R) utilization on every branch (since 2026-12-05 the closed
+        # multiserver branch returns X(r)*D(i,r)/c(i) too), but it is not read
+        # here -- utilization is recomputed analytically as U=X*L/S,
         # the [0,1] convention LINE uses at every queueing station whatever its
         # multiplicity. See _kb/03-api-layer.md (pfqn_mva: mi is not S).
         XN, QN, _UN, _CN, _lG = pfqn_mvams(

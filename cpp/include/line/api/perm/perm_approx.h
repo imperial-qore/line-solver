@@ -270,6 +270,7 @@ inline double perm_heur(const Matrix<double>& m, double tolerance = 1e-10,
  * textbook form against the reference's 325.7, both below the exact 1092 and
  * so both bounds, but only one of them the reference's. Transcribed as written.
  *
+ * @param m             square nonnegative matrix whose permanent is bounded
  * @param epsilon       squared message change below which the iteration stops
  * @param max_iteration cap on the message passing
  */

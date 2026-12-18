@@ -412,16 +412,19 @@ public class RMFAnalyzer implements FluidAnalyzer {
             }
         }
 
-        // Compute CN
-        result.CN = new Matrix(1, K);
+        // Compute CN: closed classes N/X where the class moves (0 where it does
+        // not), open classes the sum of their residence times (FluidSysRespT)
         Matrix XN = new Matrix(1, K);
         for (int k = 0; k < K; k++) {
             int refstat = (int) sn.refstat.get(k);
             if (refstat >= 0) {
                 XN.set(0, k, result.TN.get(refstat, k));
-                if (XN.get(0, k) > 0) {
-                    result.CN.set(0, k, sn.njobs.get(k) / XN.get(0, k));
-                }
+            }
+        }
+        result.CN = jline.solvers.fluid.FluidSysRespT.compute(sn, result.RN, XN);
+        for (int k = 0; k < K; k++) {
+            if (!Double.isInfinite(sn.njobs.get(k)) && !(XN.get(0, k) > 0)) {
+                result.CN.set(0, k, 0.0);
             }
         }
         result.XN = XN;

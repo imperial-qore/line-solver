@@ -16,6 +16,7 @@ import jline.io.Ret;
 import jline.lang.NetworkStruct;
 import jline.lang.constant.NodeType;
 import jline.lang.constant.SchedStrategy;
+import jline.lang.constant.ProcessType;
 import jline.solvers.SolverOptions;
 import jline.solvers.mva.MVAResult;
 import jline.util.matrix.Matrix;
@@ -106,7 +107,7 @@ public final class Solver_mva_qsys_sizebased_analyzer {
             lambda.set(0, k, sn.rates.get(source_ist, k) * visits[k]);
             mu.set(0, k, sn.rates.get(queue_ist, k));
             double scv = sn.scv.get(queue_ist, k);
-            cs.set(0, k, (Double.isFinite(scv) && scv > 0) ? FastMath.sqrt(scv) : 1.0);
+            cs.set(0, k, (Double.isFinite(scv) && scv >= 0) ? FastMath.sqrt(scv) : 1.0);
         }
 
         for (int k = 0; k < K; k++) {
@@ -146,8 +147,39 @@ public final class Solver_mva_qsys_sizebased_analyzer {
             actualmethod = "mg1.setf";
         } else if (schedType == SchedStrategy.SJF) {
             // non-preemptive shortest job first (Phipps 1956)
-            W = jline.api.qsys.Qsys_mg1_sjf.qsys_mg1_sjf(lambda.toArray1D(), mu.toArray1D(), cs.toArray1D()).W;
+            java.util.List<Integer> owners = new java.util.ArrayList<>();
+            java.util.List<Double> weights = new java.util.ArrayList<>();
+            java.util.List<Double> arrivals = new java.util.ArrayList<>();
+            java.util.List<Double> rates = new java.util.ArrayList<>();
+            java.util.List<Double> cvs = new java.util.ArrayList<>();
             actualmethod = "mg1.sjf";
+            for (int k = 0; k < K; ++k) {
+                ProcessType law = sn.procid.get(sn.stations.get(queue_ist)).get(sn.jobclasses.get(k));
+                if (law == ProcessType.HYPEREXP) {
+                    jline.util.matrix.MatrixCell d = sn.proc.get(sn.stations.get(queue_ist)).get(sn.jobclasses.get(k));
+                    Matrix d0 = d.get(0), d1 = d.get(1);
+                    for (int b = 0; b < d0.getNumRows(); ++b) {
+                        double p = d1.get(0, b) / -d0.get(0, 0);
+                        if (p > 0) {
+                            owners.add(k); weights.add(p); arrivals.add(lambda.get(k) * p);
+                            rates.add(-d0.get(b, b)); cvs.add(1.0);
+                        }
+                    }
+                } else {
+                    if (law != ProcessType.DET && law != ProcessType.EXP) actualmethod = "mg1.sjf.fit";
+                    owners.add(k); weights.add(1.0); arrivals.add(lambda.get(k));
+                    rates.add(mu.get(k)); cvs.add(cs.get(k));
+                }
+            }
+            Matrix wb = jline.api.qsys.Qsys_mg1_sjf.qsys_mg1_sjf(
+                arrivals.stream().mapToDouble(Double::doubleValue).toArray(),
+                rates.stream().mapToDouble(Double::doubleValue).toArray(),
+                cvs.stream().mapToDouble(Double::doubleValue).toArray()).W;
+            W = new Matrix(K, 1);
+            for (int b = 0; b < owners.size(); ++b) {
+                int k = owners.get(b);
+                W.set(k, W.get(k) + weights.get(b) * wb.get(b));
+            }
         } else {
             actualmethod = null;
             line_error(ErrorId.unsupported("Scheduling"), "solver_mva_qsys_sizebased_analyzer",

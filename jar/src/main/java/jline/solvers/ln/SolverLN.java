@@ -814,7 +814,12 @@ public class SolverLN extends EnsembleSolver {
                 if (!hard && hasInterlock()) {
                     // srvn.ph switches the interlock correction off; see hasInterlock
                     line_debug(options.verbose, "LN: method=srvn takes srvn.cs, the model is interlocked");
-                } else if (hard || probeSrvnPH()) {
+                } else if (!hard && probeSrvnPH() && phMixedBursts()) {
+                    // srvn.ph queues a call burst as ONE visit; see phMixedBursts
+                    this.phLawsReady = false;
+                    line_debug(options.verbose, "LN: method=srvn takes srvn.cs, callers queue mixed "
+                            + "call bursts at a server that does not share");
+                } else if (hard || this.phLawsReady) {
                     this.lnmethod = "srvn.ph";
                     assertWarmstartEncoding();
                     buildLayersPH();
@@ -2062,27 +2067,20 @@ public class SolverLN extends EnsembleSolver {
         Matrix jobPosKey = new Matrix(1, lqn.nidx);
         Map<Integer, JobClass> curClassKey = new HashMap<>(lqn.nidx);
         final Map<Integer, Map<Integer, Queue>> curStationKey = new HashMap<>(lqn.nidx);
-        // Fan-out check: when all callers have fan-out >= nreplicas for this task,
-        // each replica sees the full caller traffic (fork-join semantics).
-        // Model a single representative replica; updateThinkTimes multiplies by K.
-        // For host layers: if all caller tasks have the same replication as the host,
-        // the host is co-replicated with the task, so also use single-replica modeling.
+        // Representative-replica check (MATLAB buildLayersRecursive.m). Only a HOST
+        // layer whose callers are all co-replicated with it is reduced to one
+        // representative replica: replica i of the task runs on replica i of the
+        // host. A TASK layer is never reduced on fan-out: a call mean is the TOTAL
+        // over the callee replicas (one call reaches one member of the fan-out
+        // block, as in LDES and LQN2QN), so a representative fed the caller's whole
+        // stream and then scaled by the replica count charged every call once per
+        // replica -- lqn_atom_icdcs19's FrontEnd read 2x its Router.
         final int nreplicas;
         {
             int rawReplicas = (int) lqn.repl.get(0, idx);
             boolean reduceFanout = false;
             if (!flat && rawReplicas > 1 && !callers.isEmpty()) {
-                if (!ishostlayer && lqn.fanout != null) {
-                    // Task layer: check if all callers fan-out to all replicas
-                    reduceFanout = true;
-                    for (int caller : callers) {
-                        double fo = lqn.fanout.get(caller, idx);
-                        if (fo < rawReplicas) {  // 0 means not set (default=1)
-                            reduceFanout = false;
-                            break;
-                        }
-                    }
-                } else if (ishostlayer) {
+                if (ishostlayer) {
                     // Host layer: if all caller tasks have the same replication as the host,
                     // model a single representative host replica (co-replicated with tasks)
                     reduceFanout = true;
@@ -6393,27 +6391,23 @@ public class SolverLN extends EnsembleSolver {
         line_debug(options.verbose, String.format("LN init: nlayers=%d, iter_max=%d, iter_tol=%e",
             nlayers, options.iter_max, options.iter_tol));
 
-        List<Double> numSet = new ArrayList<Double>();
-        if (this.route_prob_updmap.getNonZeroLength() == 0) {
-            this.unique_route_prob_updmap = this.route_prob_updmap;
-        } else {
-            this.unique_route_prob_updmap = this.route_prob_updmap.uniqueInCol(1);
-//            for (int i = 1; i < this.route_prob_updmap.getNumRows(); i++) {
-//                boolean unique = true;
-//                // check if this.route_prob_updmap.get(i, 1) is already in numSet
-//                for (double j : numSet) {
-//                    if (this.route_prob_updmap.get(i, 1) == j) {
-//                        unique = false;
-//                        break;
-//                    }
-//                }
-//                // add it if not
-//                if (unique)
-//                    numSet.add(this.route_prob_updmap.get(i, 1));
-//            }
-//            unique_route_prob_updmap = new Matrix(1, numSet.size(), numSet.size());
-//            for (int k = 0; k < numSet.size(); k++)
-//                this.unique_route_prob_updmap.set(k, numSet.get(k));
+        // MATLAB: unique(self.route_prob_updmap(:,1)). Row 0 of route_prob_updmap is the
+        // all-zero padding row integerMapToMatrix writes, so it must be skipped: layer keys
+        // are 0-based here and layer 0 (the first host) is a real key. Reading the padding
+        // row as a key made a single-layer map {0} look empty, and the routing of a
+        // multi-entry task in the first host's layer then stayed at its uniform seed
+        // (srvn.cs on lqn_ofbiz: every entry at X_task/6).
+        java.util.TreeSet<Integer> layerKeys = new java.util.TreeSet<Integer>();
+        for (int i = 1; i < this.route_prob_updmap.getNumRows(); i++) {
+            layerKeys.add((int) this.route_prob_updmap.get(i, 1));
+        }
+        this.unique_route_prob_updmap = new Matrix(layerKeys.size(), 1, layerKeys.size());
+        {
+            int k = 0;
+            for (int key : layerKeys) {
+                this.unique_route_prob_updmap.set(k, 0, key);
+                k++;
+            }
         }
 
         // Use row vectors (1 x nidx) consistently for all metric arrays
@@ -9212,17 +9206,16 @@ public class SolverLN extends EnsembleSolver {
     }
 
     public void updateRoutingProbabilities(int it) {
-        int map_length = 0;
-        if (unique_route_prob_updmap.getNumRows() != 0 && unique_route_prob_updmap.getNumCols() != 0) {
-            map_length = unique_route_prob_updmap.length() - 1;
-        }
+        // unique_route_prob_updmap holds the layer keys only (init() drops the padding
+        // row of route_prob_updmap), so every element is a layer to update
+        int map_length = unique_route_prob_updmap.getNumRows();
 
-        for (int u = 1; u <= map_length; u++) {
+        for (int u = 0; u < map_length; u++) {
             int idx;
             if (it != 0) { // same as mod(it,0)
-                idx = (int) this.unique_route_prob_updmap.get(u);
+                idx = (int) this.unique_route_prob_updmap.get(u, 0);
             } else {
-                idx = (int) this.unique_route_prob_updmap.get(this.unique_route_prob_updmap.length() - u + 1);
+                idx = (int) this.unique_route_prob_updmap.get(map_length - 1 - u, 0);
             }
             boolean idx_updated = false;
             java.util.Set<String> updatedArcs = new java.util.HashSet<>();
@@ -9237,6 +9230,9 @@ public class SolverLN extends EnsembleSolver {
             Matrix tmp_rpu_find = tmp_rpu.countEachRow(idx).find();
             for (int i = 0; i < tmp_rpu_find.length(); i++) {
                 int r = (int) tmp_rpu_find.get(i);
+                if (r == 0) {
+                    continue; // padding row of integerMapToMatrix, not a map entry
+                }
 
                 double host = this.route_prob_updmap.get(r, 1);
                 double tidx_caller = this.route_prob_updmap.get(r, 2);
@@ -10521,6 +10517,22 @@ public class SolverLN extends EnsembleSolver {
     }
 
     /**
+     * Registers a layer solver for layer {@code e}, silenced as MATLAB {@code SolverLN.setSolver} does.
+     */
+    @Override
+    public NetworkSolver setSolver(NetworkSolver solver, int e) {
+        return super.setSolver(silenced(solver), e);
+    }
+
+    /**
+     * Registers a layer solver for every layer, silenced as MATLAB {@code SolverLN.setSolver} does.
+     */
+    @Override
+    public NetworkSolver setSolver(NetworkSolver solver) {
+        return super.setSolver(silenced(solver));
+    }
+
+    /**
      * Sets a layer solver to {@link VerboseLevel#SILENT} and returns it.
      *
      * <p>A LAYER SOLVER NEVER NARRATES. The fixed point runs every layer once
@@ -11335,6 +11347,12 @@ public class SolverLN extends EnsembleSolver {
          * this one station, so it is recorded here rather than recomputed.
          */
         public double npop;
+        /**
+         * Closed population of each class of the model this server sits in, by
+         * class index (1-based, 0 unused). With svcmeanByClass it gives the most
+         * work a job can find at the station (phLayerWork).
+         */
+        public double[] popByClass;
     }
 
 
@@ -11386,6 +11404,66 @@ public class SolverLN extends EnsembleSolver {
      *
      * @return true when the layers can be built as composed phase-type ones
      */
+    /**
+     * True when some task that does not share its threads is reached in call bursts of
+     * different sizes.
+     *
+     * <p>'srvn.ph' folds the calls an invocation makes to a server into ONE service law, so
+     * the server layer queues a whole burst as one visit. A real caller returns to the queue
+     * after every reply, so at a server that serves in arrival order (FCFS, LCFS, SIRO, HOL)
+     * the two differ as soon as the bursts differ: a caller making a single call then waits
+     * behind the whole burst of another rather than behind one of its calls. On 1 + 3 callers
+     * making 1 and 3 calls of mean 0.1 to a one-thread FCFS task, the encoding gave
+     * X1 = 0.987 against LDES 2.141, while 'srvn.cs', which carries the calls as visits, gave
+     * 2.139. Equal bursts (3 and 3) and a PS task agree under both encodings, so the 'srvn'
+     * alias takes 'srvn.cs' only here.
+     *
+     * <p>A burst is the expected number of synchronous calls ONE invocation of a caller ENTRY
+     * makes to the task, from the static execution counts of its workflow; a caller task
+     * whose entries make different numbers of calls is a mixed burst as well, since the
+     * encoding mixes them into one class. Read after probeSrvnPH, which composes the
+     * workflows. Mirrors MATLAB SolverLN.phMixedBursts.
+     */
+    private boolean phMixedBursts() {
+        for (int t = 0; t < lqn.ntasks; t++) {
+            int tidx = lqn.tshift + t;
+            SchedStrategy sch = lqn.sched.get(tidx);
+            if (this.ignore.get(tidx) != 0 || lqn.isref.get(tidx) != 0
+                    || sch == SchedStrategy.INF || sch == SchedStrategy.REF || sch == SchedStrategy.PS
+                    || sch == SchedStrategy.DPS || sch == SchedStrategy.GPS || sch == SchedStrategy.PSPRIO
+                    || sch == SchedStrategy.DPSPRIO || sch == SchedStrategy.GPSPRIO
+                    || Double.isInfinite(lqn.mult.get(0, tidx))) {
+                continue;
+            }
+            double bmin = Double.POSITIVE_INFINITY;
+            double bmax = 0;
+            for (int e = 0; e < lqn.nentries; e++) {
+                int eidx = lqn.eshift + e;
+                double[] ex = phExecs[eidx];
+                if (ex == null) {
+                    continue;
+                }
+                double b = 0;
+                for (int aidx : phActsOf(eidx)) {
+                    for (int cidx : phCallsOf(aidx)) {
+                        if (lqn.calltype.get(cidx) == CallType.SYNC
+                                && (int) lqn.parent.get(0, (int) lqn.callpair.get(cidx, 1)) == tidx) {
+                            b += ex[aidx] * lqn.callproc_mean.getOrDefault(cidx, 0.0);
+                        }
+                    }
+                }
+                if (b > GlobalConstants.FineTol) {
+                    bmin = FastMath.min(bmin, b);
+                    bmax = FastMath.max(bmax, b);
+                }
+            }
+            if (bmax > 0 && bmax - bmin > GlobalConstants.CoarseTol * bmax) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private boolean probeSrvnPH() {
         try {
             assertSrvnPHSupported();
@@ -11648,6 +11726,7 @@ public class SolverLN extends EnsembleSolver {
         int[] classOfCaller = new int[lqn.nidx + 1];
         Arrays.fill(classOfCaller, -1);
         double npop = 0;
+        double[] popOfCaller = new double[lqn.nidx + 1];
         for (int c : allCallers) {
             // phFlatServerSet has refused every replicated element, so the
             // per-replica reduction the srvn builder makes is the identity here
@@ -11657,6 +11736,7 @@ public class SolverLN extends EnsembleSolver {
             cls.setAttribute(new Integer[]{LayeredNetworkElement.TASK, c});
             classOfCaller[c] = cls.getIndex();
             model.getAttribute().addTasks(new Integer[]{cls.getIndex(), c});
+            popOfCaller[c] = cls.getPopulation();
             npop += njobsC;
             clientDelay.setService(cls, Exp.fitMean(FastMath.max(GlobalConstants.FineTol, refThinkTime(lqn, c))));
             // A station this caller never reaches must say so with Disabled, NOT
@@ -11814,6 +11894,10 @@ public class SolverLN extends EnsembleSolver {
             List<int[]> oa = openArrivalsOf.get(idx);
             L.openArrivals = oa.toArray(new int[0][]);
             L.npop = npop < 1 ? 1 : npop;
+            L.popByClass = new double[nclasses + 1];
+            for (int c : allCallers) {
+                L.popByClass[classOfCaller[c]] = popOfCaller[c];
+            }
             phLayers[idx] = L;
         }
         phFlatModel = model;
@@ -11910,6 +11994,7 @@ public class SolverLN extends EnsembleSolver {
         // --- closed class per caller task
         int[] classOfCaller = new int[lqn.nidx + 1];
         Arrays.fill(classOfCaller, -1);
+        double[] popOfCaller = new double[lqn.nidx + 1];
         for (int c : callers) {
             double njobs = phLayerPopulation(idx, c, nreplicas);
             this.njobs.set(c, idx, njobs);
@@ -11917,6 +12002,7 @@ public class SolverLN extends EnsembleSolver {
             cls.setReferenceClass(true);
             cls.setAttribute(new Integer[]{LayeredNetworkElement.TASK, c});
             classOfCaller[c] = cls.getIndex();
+            popOfCaller[c] = cls.getPopulation();
             model.getAttribute().addTasks(new Integer[]{cls.getIndex(), c});
             clientDelay.setService(cls, Exp.fitMean(FastMath.max(GlobalConstants.FineTol, refThinkTime(lqn, c))));
             for (int m = 1; m <= nreplicas; m++) {
@@ -12077,6 +12163,10 @@ public class SolverLN extends EnsembleSolver {
             }
         }
         L.npop = np < 1 ? 1 : np;
+        L.popByClass = new double[model.getNumberOfClasses() + 1];
+        for (int c : callers) {
+            L.popByClass[classOfCaller[c]] = popOfCaller[c];
+        }
         phLayers[idx] = L;
         return model;
     }
@@ -12654,13 +12744,16 @@ public class SolverLN extends EnsembleSolver {
             }
             PHLayer L = phLayers[hidx];
             SolverResult res = phLastResult(this.idxhash.get(hidx).intValue() - 1);
-            double npop = phLayerPop(L, hidx);
+            double wmax = phLayerWork(L);
+            // disciplines whose waiting time is blind to the length of the burst
+            SchedStrategy hsched = lqn.sched.get(hidx);
+            boolean commonWait = hsched == SchedStrategy.FCFS || hsched == SchedStrategy.SIRO || hsched == SchedStrategy.LCFS;
             for (int c : L.callers) {
                 int k = L.classOfCaller[c];
                 int kc = k - 1; // result matrices index classes from zero
                 double X = phSumOver(res.TN, L.qstations, kc);
                 double R = phResidence(phSumOver(res.QN, L.qstations, kc), X, res.RN.get(L.qstations[0] - 1, kc));
-                double f = phInflationOf(R, L.svcmeanByClass[k], npop);
+                double f = phInflationOf(R, L.svcmeanByClass[k], wmax, L.npop);
                 if (Double.isNaN(X) || Double.isInfinite(X) || X < 0) {
                     X = 0;
                 }
@@ -12675,9 +12768,18 @@ public class SolverLN extends EnsembleSolver {
                     rc = 1;
                 }
                 taskTput[c] += rc * X;
+                double S = L.svcmeanByClass[k];
                 for (int eidx : phEntriesOf(c)) {
                     double w = FastMath.max(phShare[eidx], 0) * X;
-                    inflNum[eidx] += w * f;
+                    double fe = f;
+                    if (commonWait && phHostmean[eidx] > GlobalConstants.FineTol) {
+                        // one visit of this class is one execution of SOME entry of c, and a
+                        // FCFS, SIRO or LCFS processor makes every entry wait the same (f-1)*S
+                        // before its own burst, so the entry is stretched by 1 + (f-1)*S/hostmean,
+                        // not by f, which is the PS law (updateMetricsPH.m)
+                        fe = 1.0 + (f - 1.0) * S / phHostmean[eidx];
+                    }
+                    inflNum[eidx] += w * fe;
                     inflDen[eidx] += w;
                 }
             }
@@ -12694,7 +12796,7 @@ public class SolverLN extends EnsembleSolver {
                     continue;
                 }
                 double f = phInflationOf(phResidence(phSumOver(res.QN, L.qstations, kc), X,
-                        res.RN.get(L.qstations[0] - 1, kc)), L.svcmeanByClass[k], npop);
+                        res.RN.get(L.qstations[0] - 1, kc)), L.svcmeanByClass[k], wmax, L.npop);
                 inflNum[eidx] += X * f;
                 inflDen[eidx] += X;
                 openTput[eidx] += X;
@@ -12725,7 +12827,7 @@ public class SolverLN extends EnsembleSolver {
             }
             PHLayer L = phLayers[tidx];
             SolverResult res = phLastResult(this.idxhash.get(tidx).intValue() - 1);
-            double npop = phLayerPop(L, tidx);
+            double wmax = phLayerWork(L);
             for (int c : L.callers) {
                 int k = L.classOfCaller[c];
                 int kc = k - 1;
@@ -12734,7 +12836,7 @@ public class SolverLN extends EnsembleSolver {
                     X = 0;
                 }
                 double g = phInflationOf(phResidence(phSumOver(res.QN, L.qstations, kc), X,
-                        res.RN.get(L.qstations[0] - 1, kc)), L.svcmeanByClass[k], npop);
+                        res.RN.get(L.qstations[0] - 1, kc)), L.svcmeanByClass[k], wmax, L.npop);
                 for (int cidx : phSyncCallsBetween(c, tidx)) {
                     int eidx = (int) lqn.callpair.get(cidx, 1);
                     double v = lqn.callproc_mean.getOrDefault(cidx, 0.0) * g * phEntrymean[eidx];
@@ -13431,9 +13533,9 @@ public class SolverLN extends EnsembleSolver {
     }
 
     /**
-     * Replicas of the server station, with the same fan-out reduction as the
-     * default builder: a caller that reaches every replica sees one
-     * representative.
+     * Replicas of the server station, with the same reduction as the default
+     * builder: only a host co-replicated with all its callers is solved as one
+     * representative replica.
      */
     private int phReplicaCount(int idx, List<Integer> callers, boolean ishost) {
         int raw = (int) lqn.repl.get(0, idx);
@@ -13441,15 +13543,9 @@ public class SolverLN extends EnsembleSolver {
             return FastMath.max(1, raw);
         }
         boolean reduce = false;
-        if (!ishost && lqn.fanout != null) {
-            reduce = true;
-            for (int c : callers) {
-                if (lqn.fanout.get(c, idx) < raw) {
-                    reduce = false;
-                    break;
-                }
-            }
-        } else if (ishost) {
+        // only a host layer co-replicated with all its callers is reduced; a task
+        // layer is never reduced on fan-out (see the default builder)
+        if (ishost) {
             reduce = true;
             for (int c : callers) {
                 if ((int) lqn.repl.get(0, c) != raw) {
@@ -13494,25 +13590,45 @@ public class SolverLN extends EnsembleSolver {
         return njobs;
     }
 
-    /** Total closed population of a phLayers, i.e. how many jobs a job can queue behind. */
-    private double phLayerPop(PHLayer L, int idx) {
-        // A server that also takes an OPEN stream has no such bound: a job can queue
-        // behind any number of open jobs, so capping the inflation at the closed
-        // population would erase exactly the wait the open stream causes.
+    /**
+     * Most work a job can find at the station of a phLayers, its own included:
+     * every closed job of the MODEL the server sits in, each holding the mean of
+     * its own class's service law there.
+     *
+     * <p>The bound is on WORK and not on job count. A cap of N service times of
+     * the job's OWN class is right only when every class holds the server equally
+     * long: a caller making one call queues behind callers making three, and
+     * capping its inflation at N erased the difference, so the caller layers
+     * demanded more than the server layer completed (1 + 3 callers, 1 and 3 calls
+     * of mean 0.1: demand 10.7 against a server rate of 9.7). With equal means the
+     * bound is N service times, exactly the old cap.
+     *
+     * <p>WORK bounds a job that nobody overtakes (FCFS). Under processor sharing
+     * a short job finishes and comes back while a long one is still in service,
+     * so the long job can stay longer than the work it first found: there the
+     * bound is the job COUNT, at most N jobs sharing the server (1 + 3 callers,
+     * mean bursts 0.1 and 0.3 at a PS server: R/S = 3.48 for the long burst
+     * against W/S = 3.33). phInflationOf takes the larger of the two, which holds
+     * under either discipline.
+     *
+     * <p>A server that also takes an OPEN stream has no such bound: a job can
+     * queue behind any number of open jobs, so capping the inflation at the closed
+     * population would erase exactly the wait the open stream causes.
+     */
+    private static double phLayerWork(PHLayer L) {
         if (L.openArrivals != null && L.openArrivals.length > 0) {
             return Double.POSITIVE_INFINITY;
         }
-        if (L.npop >= 1) {
-            return L.npop;
-        }
-        double n = 0;
-        for (int c : L.callers) {
-            double v = this.njobs.get(c, idx);
-            if (!Double.isNaN(v) && !Double.isInfinite(v) && v > 0) {
-                n += v;
+        double w = 0;
+        for (int k = 1; k < L.popByClass.length && k < L.svcmeanByClass.length; k++) {
+            double n = L.popByClass[k];
+            double sk = L.svcmeanByClass[k];
+            if (!Double.isNaN(n) && !Double.isInfinite(n) && n > 0
+                    && !Double.isNaN(sk) && !Double.isInfinite(sk) && sk > 0) {
+                w += n * sk;
             }
         }
-        return n < 1 ? 1 : n;
+        return w;
     }
 
     /**
@@ -13531,10 +13647,13 @@ public class SolverLN extends EnsembleSolver {
 
     /**
      * Ratio of a phResidence time to the mean of the law it was measured against,
-     * bounded above by the phLayers population: a job can wait behind at most every
-     * other job in a closed phLayers.
+     * bounded above by max(npop, wmax/S): wmax is the most work a job can find
+     * at the station including its own (phLayerWork), the bound when nobody
+     * overtakes it, and npop the closed population of the model, the bound when
+     * at most npop jobs share the server. An open stream makes wmax infinite and
+     * removes the cap.
      */
-    private static double phInflationOf(double R, double S, double npop) {
+    private static double phInflationOf(double R, double S, double wmax, double npop) {
         double f = 1;
         if (S > GlobalConstants.FineTol && !Double.isNaN(R) && !Double.isInfinite(R) && R > 0) {
             f = R / S;
@@ -13542,8 +13661,11 @@ public class SolverLN extends EnsembleSolver {
         if (Double.isNaN(f) || Double.isInfinite(f) || f < 1) {
             f = 1;
         }
-        if (!Double.isNaN(npop) && !Double.isInfinite(npop) && npop >= 1 && f > npop) {
-            f = npop;
+        if (S > GlobalConstants.FineTol && !Double.isNaN(wmax) && !Double.isInfinite(wmax)) {
+            double cap = FastMath.max(npop, wmax / S);
+            if (!Double.isNaN(cap) && !Double.isInfinite(cap) && cap >= 1 && f > cap) {
+                f = cap;
+            }
         }
         return f;
     }

@@ -614,21 +614,22 @@ public class PassageTimeODE implements FirstOrderDifferentialEquations {
                                         if (rt.get(i * K + c, j * K + l) > 0) {
                                             for (int kicIdx = 0; kicIdx < Kic.get(i, c); kicIdx++) {
                                                 for (int kjl = 0; kjl < Kic.get(j, l); kjl++) {
-                                                    if (j != i) {
-                                                        double rate =
-                                                                phi.get(sn.stations.get(i)).get(sn.jobclasses.get(c)).get(kicIdx, 0)
-                                                                        * mu.get(sn.stations.get(i))
-                                                                        .get(sn.jobclasses.get(c))
-                                                                        .get(kicIdx, 0)
-                                                                        * rt.get(i * K + c, j * K + l)
-                                                                        * pie.get(0, kjl);
-                                                        dxdt.set(
-                                                                xic + kicIdx,
-                                                                0,
-                                                                dxdt.get(xic + kicIdx, 0) - (x[xic + kicIdx] * rate));
-                                                        dxdt.set(
-                                                                xjl + kjl, 0, dxdt.get(xjl + kjl, 0) + (x[xic + kicIdx] * rate));
-                                                    }
+                                                    // j == i is NOT skipped: a delay self-loop that switches class or restarts a
+                                                    // phase-type moves mass, and dropping it left the last phase draining at the
+                                                    // exit rate alone. A same-class exponential self-loop cancels exactly.
+                                                    double rate =
+                                                            phi.get(sn.stations.get(i)).get(sn.jobclasses.get(c)).get(kicIdx, 0)
+                                                                    * mu.get(sn.stations.get(i))
+                                                                    .get(sn.jobclasses.get(c))
+                                                                    .get(kicIdx, 0)
+                                                                    * rt.get(i * K + c, j * K + l)
+                                                                    * pie.get(0, kjl);
+                                                    dxdt.set(
+                                                            xic + kicIdx,
+                                                            0,
+                                                            dxdt.get(xic + kicIdx, 0) - (x[xic + kicIdx] * rate));
+                                                    dxdt.set(
+                                                            xjl + kjl, 0, dxdt.get(xjl + kjl, 0) + (x[xic + kicIdx] * rate));
                                                 }
                                             }
                                         }
@@ -955,21 +956,22 @@ public class PassageTimeODE implements FirstOrderDifferentialEquations {
                                         if (rt.get(i * K + c, j * K + l) > 0) {
                                             for (int kicIdx = 0; kicIdx < Kic.get(i, c); kicIdx++) {
                                                 for (int kjl = 0; kjl < Kic.get(j, l); kjl++) {
-                                                    if (j != i) {
-                                                        double rate =
-                                                                phi.get(sn.stations.get(i)).get(sn.jobclasses.get(c)).get(kicIdx, 0)
-                                                                        * mu.get(sn.stations.get(i))
-                                                                        .get(sn.jobclasses.get(c))
-                                                                        .get(kicIdx, 0)
-                                                                        * rt.get(i * K + c, j * K + l)
-                                                                        * pie.get(0, kjl);
-                                                        dxdt.set(
-                                                                xic + kicIdx,
-                                                                0,
-                                                                dxdt.get(xic + kicIdx, 0) - (x[xic + kicIdx] * rate));
-                                                        dxdt.set(
-                                                                xjl + kjl, 0, dxdt.get(xjl + kjl, 0) + (x[xic + kicIdx] * rate));
-                                                    }
+                                                    // j == i is NOT skipped: a delay self-loop that switches class or restarts a
+                                                    // phase-type moves mass, and dropping it left the last phase draining at the
+                                                    // exit rate alone. A same-class exponential self-loop cancels exactly.
+                                                    double rate =
+                                                            phi.get(sn.stations.get(i)).get(sn.jobclasses.get(c)).get(kicIdx, 0)
+                                                                    * mu.get(sn.stations.get(i))
+                                                                    .get(sn.jobclasses.get(c))
+                                                                    .get(kicIdx, 0)
+                                                                    * rt.get(i * K + c, j * K + l)
+                                                                    * pie.get(0, kjl);
+                                                    dxdt.set(
+                                                            xic + kicIdx,
+                                                            0,
+                                                            dxdt.get(xic + kicIdx, 0) - (x[xic + kicIdx] * rate));
+                                                    dxdt.set(
+                                                            xjl + kjl, 0, dxdt.get(xjl + kjl, 0) + (x[xic + kicIdx] * rate));
                                                 }
                                             }
                                         }

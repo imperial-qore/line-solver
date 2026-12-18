@@ -14,6 +14,8 @@ import jline.solvers.mva.MVA;
 import jline.solvers.nc.NC;
 import jline.solvers.ssa.SSA;
 import jline.solvers.ldes.LDES;
+import jline.solvers.Solver;
+import jline.solvers.SolverOptions;
 import java.util.Scanner;
 
 /**
@@ -220,7 +222,7 @@ public class MixedExamples {
      * - Large closed population (100 jobs) with 4 FCFS queues
      * - High-variability APH arrivals (mean=3, SCV=64) for open class
      * - CTMC/SSA avoided due to infinite state space with high population
-     * - Multiple solver comparison (JMT, MVA, NC, MAM)
+     * - Multiple solver comparison (JMT, MVA, NC, LDES), as in the MATLAB reference
      * 
      * @throws Exception if solver fails
      */
@@ -243,17 +245,22 @@ public class MixedExamples {
         }
         
         try {
-            NC solverNC = new NC(model, "keep", false, "verbose", true, "seed", 23000);
+            // The MATLAB reference runs SolverNC on the generic Solver.defaultOptions,
+            // whose config.highvar is 'default' (SolverNC's own default is 'interp'),
+            // so the generic SolverOptions are passed here rather than NC's defaults.
+            SolverOptions ncOptions = Solver.parseOptions(new SolverOptions(),
+                    "keep", false, "verbose", true, "cutoff", 3, "seed", 23000);
+            NC solverNC = new NC(model, ncOptions);
             solverNC.getAvgTable().print();
         } catch (Exception e) {
             System.out.println("NC solver not available: " + e.getMessage());
         }
         
         try {
-            MAM solverMAM = new MAM(model, "keep", false, "verbose", true, "seed", 23000);
-            solverMAM.getAvgTable().print();
+            LDES solverLDES = new LDES(model, "cutoff", 3, "keep", false, "verbose", true, "seed", 23000, "samples", 20000);
+            solverLDES.getAvgTable().print();
         } catch (Exception e) {
-            System.out.println("MAM solver not available: " + e.getMessage());
+            System.out.println("LDES solver not available: " + e.getMessage());
         }
         pauseForUser();
     }

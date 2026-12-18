@@ -53,7 +53,6 @@ classdef Signal < JobClass
         removalDistribution  % DiscreteDistribution for number of removals (empty = remove exactly 1)
         removalPolicy        % RemovalPolicy constant (RANDOM, FCFS, LCFS)
         triggerRouting = struct('from', {}, 'to', {}, 'prob', {}) % TRIGGER only: where a removed job moves (see setTriggerRouting)
-        model                % Reference to the Network model
     end
 
     methods

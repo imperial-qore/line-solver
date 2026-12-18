@@ -236,8 +236,9 @@ public final class MMAPPH1FCFS {
                         clo.mult(pi0.mult(clo).inv()), Matrix.ones(N * Ns, 1));
                 Matrix Bmi = Bm.inv();
                 Matrix A = Bm.mult(T).mult(Bmi);
-                pi0.mult(Bmi);
-                result.get("stDistrME_alpha").put(Integer.valueOf(k), alpha);
+                // alpha = pi0*Bmi (BuTools MMAPPH1FCFS "stDistrME"), not the arrival-side alpha
+                Matrix alphaME = pi0.mult(Bmi);
+                result.get("stDistrME_alpha").put(Integer.valueOf(k), alphaME);
                 result.get("stDistrME_A").put(Integer.valueOf(k), A);
             }
 
@@ -255,32 +256,23 @@ public final class MMAPPH1FCFS {
                 double[] nzArr = new double[nz.size()];
                 for (int n = 0; n < nz.size(); n++) nzArr[n] = nz.get(n).doubleValue();
                 Matrix delta = Matrix.diag(nzArr);
+                // BuTools MMAPPH1FCFS "stDistrPH": cl = -T*clo/(pi0*clo), alpha = cl(nz)'*delta,
+                // A = inv(delta)*T(nz,nz)'*delta, all in the COMPACT indexing of the retained phases
                 Matrix neg_T = T.copy();
                 neg_T.scaleEq(-1.0);
                 Matrix cl = neg_T.mult(clo);
-                cl.scaleEq(pi0.mult(clo).value());
-                Matrix alpha_stDistrPH = new Matrix(0, 0, 0);
-                for (int n = 0; n < nz_index.size(); n++) {
-                    if (alpha_stDistrPH.length() == 0) {
-                        alpha_stDistrPH = Matrix.extractRows(cl, nz_index.get(n).intValue(),
-                                nz_index.get(n).intValue() + 1, null);
-                    } else {
-                        Matrix.concatRows(alpha_stDistrPH,
-                                Matrix.extractRows(cl, nz_index.get(n).intValue(),
-                                        nz_index.get(n).intValue() + 1, null),
-                                null);
-                    }
-                }
-                Matrix A = new Matrix(nz_index.size(), nz_index.size(),
-                        (int) Math.pow((double) nz_index.size(), 2.0));
-                for (int n = 0; n < nz_index.size(); n++) {
-                    for (int m = 0; m < nz_index.size(); m++) {
-                        A.set(nz_index.get(n).intValue(), nz_index.get(m).intValue(),
-                                T.get(nz_index.get(n).intValue(), nz_index.get(m).intValue()));
+                cl.scaleEq(1.0 / pi0.mult(clo).get(0));
+                int nnz = nz_index.size();
+                Matrix alphaPH = new Matrix(1, nnz);
+                Matrix A = new Matrix(nnz, nnz);
+                for (int n = 0; n < nnz; n++) {
+                    alphaPH.set(0, n, cl.get(nz_index.get(n).intValue(), 0) * nzArr[n]);
+                    for (int m = 0; m < nnz; m++) {
+                        A.set(n, m, T.get(nz_index.get(n).intValue(), nz_index.get(m).intValue()));
                     }
                 }
                 A = delta.inv().mult(A.transpose()).mult(delta);
-                result.get("stDistrPH_alpha").put(Integer.valueOf(k), alpha);
+                result.get("stDistrPH_alpha").put(Integer.valueOf(k), alphaPH);
                 result.get("stDistrPH_A").put(Integer.valueOf(k), A);
             }
 

@@ -704,6 +704,8 @@ class SchedStrategy(IntEnum):
     FCFSPI = 43    # FCFS Preemptive Identical
     # appended for the same reason: 44 is the first id free in this enum
     RR = 44        # Round robin with a finite time slice (quantum), preemptive-resume to the queue tail (Haverkort 1998, Sect. 6.4)
+    # appended: first id free in this enum (MATLAB uses 41, which LAS reserves here)
+    FCFM = 45      # First-come-first-matched (stochastic matching node over a class compatibility graph)
 
     @staticmethod
     def fromString(obj):
@@ -782,6 +784,7 @@ _SCHED_FEATURE_BY_NAME = {
     'PAS': 'SchedStrategy_PAS',
     'OI': 'SchedStrategy_OI',
     'RR': 'SchedStrategy_RR',
+    'FCFM': 'SchedStrategy_FCFM',
 }
 
 
@@ -858,7 +861,7 @@ class SchedStrategyType(IntEnum):
 _SCHED_POLICY_BY_NAME = {}
 
 for _name in ('INF', 'FCFS', 'LCFS', 'SIRO', 'RAND', 'SJF', 'LJF', 'SEPT',
-              'LEPT', 'EDD', 'SETF', 'PAS', 'OI', 'POLLING'):
+              'LEPT', 'EDD', 'SETF', 'PAS', 'OI', 'POLLING', 'FCFM'):
     _SCHED_POLICY_BY_NAME[_name] = SchedStrategyType.NP
 
 for _name in ('PS', 'DPS', 'GPS', 'LPS', 'LCFSPR', 'FCFSPR', 'EDF', 'SRPT',
@@ -1119,7 +1122,7 @@ class GlobalConstants:
     FineTol = 1e-8  # Match MATLAB's default
     Immediate = 1e8  # 1/FineTol - large but finite rate for immediate service (matches MATLAB)
     MaxInt = 2**31 - 1
-    Version = "3.0.10"
+    Version = "3.0.11"
     DummyMode = False
     # Latch for the once-per-session library attribution printed by the solvers
     # (mirrors MATLAB GlobalConstants and jline.lang.GlobalConstants).

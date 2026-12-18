@@ -300,7 +300,11 @@ public final class Solver_mam_passage_time {
                         Matrix D0K = D0.get(k);
                         Matrix negD0K = D0K.copy();
                         negD0K.scaleEq(-1.0);
-                        Matrix D1K = negD0K.mult(Matrix.ones(alphaK.length(), 1)).mult(alphaK.transpose());
+                        // alpha{k}(:)' in solver_mam_passage_time.m: a ROW whichever way MMAPPH1FCFS hands it
+                        // over (BuTools returns a row; transposing that one made D1 a column product and threw
+                        // on every multi-phase FCFS queue)
+                        Matrix alphaRow = alphaK.getNumRows() == 1 ? alphaK : alphaK.transpose();
+                        Matrix D1K = negD0K.mult(Matrix.ones(alphaK.length(), 1)).mult(alphaRow);
                         double variance = Map_var.map_var(D0K, D1K);
                         double meanResp = Map_mean.map_mean(D0K, D1K);
                         double sigma = Math.sqrt(variance);
@@ -326,8 +330,8 @@ public final class Solver_mam_passage_time {
                 }
             }
         } else {
-            InputOutput.line_warning(InputOutput.mfilename(new Object()),
-                    "This model is not supported by SolverMAM yet. Returning with no result.");
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"),
+                    "SolverMAM cannot compute passage times for this model.");
         }
         return RD;
     }

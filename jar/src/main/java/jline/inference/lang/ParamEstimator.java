@@ -5,6 +5,7 @@
 package jline.inference.lang;
 
 import jline.io.ErrorId;
+import jline.io.LineInputException;
 import jline.io.LineUnsupportedException;
 import jline.inference.api.Infer_compute_ql_at_arrival;
 import jline.inference.api.Infer_fmlps;
@@ -811,7 +812,7 @@ public class ParamEstimator {
                 V.set(n, r, esn.visits.get(c).get(isf, r));
             }
         }
-        return mcmcData(avgQL, V, experiments, options.iterMax, P, Z);
+        return mcmcData(avgQL, V, experiments, options.iterMax, P, Z, options.prior);
     }
 
     private Matrix estimatorMle(List<Station> nodes) {
@@ -1544,7 +1545,7 @@ public class ParamEstimator {
     }
 
     private Matrix mcmcData(Matrix avgQL, Matrix V, int experiments, int iterMax,
-                             double[] P, double[] Z) {
+                             double[] P, double[] Z, java.util.function.DoubleUnaryOperator prior) {
         int M = avgQL.getNumRows();
         int R = avgQL.getNumCols();
         int N = experiments;
@@ -1571,6 +1572,29 @@ public class ParamEstimator {
         double[] steps = new double[nsteps];
         for (int st = 0; st < nsteps; st++) steps[st] = st * thetaStep;
         double logPrior = Math.log(thetaStep / upper);
+        // log prior of each grid demand: the uniform default adds the same
+        // constant everywhere; options.prior is a density that must be finite
+        // and nonnegative on [0, upper] and positive somewhere on it
+        double[] logPriorSteps = new double[nsteps];
+        if (prior == null) {
+            Arrays.fill(logPriorSteps, logPrior);
+        } else {
+            boolean anyPositive = false;
+            for (int st = 0; st < nsteps; st++) {
+                double pv = prior.applyAsDouble(steps[st]);
+                if (Double.isNaN(pv) || Double.isInfinite(pv) || pv < 0.0) {
+                    anyPositive = false;
+                    break;
+                }
+                if (pv > 0.0) anyPositive = true;
+                logPriorSteps[st] = Math.log(pv);
+            }
+            if (!anyPositive) {
+                throw new LineInputException(ErrorId.input("Option"),
+                        "estimator_mcmc: options.prior must return a finite, nonnegative density on the demand grid [0, "
+                                + upper + "], positive somewhere on it.");
+            }
+        }
 
         Matrix popMatrix = new Matrix(1, R);
         Matrix thinkMatrix = new Matrix(1, R);
@@ -1611,7 +1635,7 @@ public class ParamEstimator {
                             lG = jline.api.pfqn.nc.Pfqn_nc.pfqn_nc(new Matrix(1, R), candTheta, popMatrix,
                                     thinkMatrix, ncOptions, false).lG;
                         }
-                        logPosteriors[st] = N * avgQL.get(i, c) * Math.log(stepTheta) - N * lG + logPrior;
+                        logPosteriors[st] = N * avgQL.get(i, c) * Math.log(stepTheta) - N * lG + logPriorSteps[st];
                     }
 
                     double maxLogPost = Double.NEGATIVE_INFINITY;

@@ -1079,14 +1079,12 @@ public class GettingStarted {
         think.setService(jobs, new Exp(0.5));
 
         Transition toCPU = new Transition(model, "toCPU");
-        Mode mode1 = toCPU.addMode("m1");
-        toCPU.setTimingStrategy(mode1, TimingStrategy.IMMEDIATE);
+        Mode mode1 = toCPU.addMode("m1", TimingStrategy.IMMEDIATE);
         toCPU.setEnablingConditions(mode1, jobs, think, 1);
         toCPU.setFiringOutcome(mode1, jobs, cpu, 1);
 
         Transition toThink = new Transition(model, "toThink");
-        Mode mode2 = toThink.addMode("m2");
-        toThink.setTimingStrategy(mode2, TimingStrategy.IMMEDIATE);
+        Mode mode2 = toThink.addMode("m2", TimingStrategy.IMMEDIATE);
         toThink.setEnablingConditions(mode2, jobs, cpu, 1);
         toThink.setFiringOutcome(mode2, jobs, think, 1);
 
@@ -1140,8 +1138,7 @@ public class GettingStarted {
         double[] weights = new double[]{2.0, 1.0};
         double[] rates = new double[]{3.0, 1.5};
         for (int k = 0; k < 2; k++) {
-            Mode mode = admit.addMode(names[k]);
-            admit.setTimingStrategy(mode, TimingStrategy.IMMEDIATE);
+            Mode mode = admit.addMode(names[k], TimingStrategy.IMMEDIATE);
             admit.setEnablingConditions(mode, tokenClasses[k], buffer, 1);
             admit.setInhibitingConditions(mode, gold, server, 1);
             admit.setInhibitingConditions(mode, silver, server, 1);
@@ -1151,8 +1148,7 @@ public class GettingStarted {
 
         // Timed service, one exponential mode per color
         for (int k = 0; k < 2; k++) {
-            Mode mode = serve.addMode(names[k]);
-            serve.setDistribution(mode, new Exp(rates[k]));
+            Mode mode = serve.addMode(names[k], TimingStrategy.TIMED, new Exp(rates[k]));
             serve.setEnablingConditions(mode, tokenClasses[k], server, 1);
             serve.setFiringOutcome(mode, tokenClasses[k], buffer, 1);
         }

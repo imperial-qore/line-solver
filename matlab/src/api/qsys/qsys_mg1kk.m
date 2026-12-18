@@ -1,4 +1,4 @@
-function result = qsys_mg1kk(alpha, K, svc, ES)
+function result = qsys_mg1kk(alpha, K, svc, ES, meansonly)
 % QSYS_MG1KK Exact analysis of the finite-source M/G/1/K/K (machine repair) queue.
 %
 % RESULT = QSYS_MG1KK(ALPHA, K, SVC) analyzes K sources, each operating for an
@@ -8,6 +8,13 @@ function result = qsys_mg1kk(alpha, K, svc, ES)
 %
 % RESULT = QSYS_MG1KK(ALPHA, K, LST, ES) gives the service law as a function
 % handle LST(s) = E[exp(-s S)] and its mean ES.
+%
+% RESULT = QSYS_MG1KK(ALPHA, K, SVC, ES, MEANSONLY) with MEANSONLY true skips
+% the departure-epoch chain below (ES may be [] when SVC is a Distribution).
+% The means are the Takacs sum and never read the chain, so a caller wanting
+% only them (the MVA finite-source analyzer) pays O(K) rather than O(K^3) and
+% gets no accuracy warning; queueLengthDist, arrivalDist and varQueueLength
+% are then NaN, as when the chain is withdrawn.
 %
 % Utilization (Takacs 1962): with B_0 = 1, B_n = prod_{i=1}^{n} (1 - LST(i ALPHA))/LST(i ALPHA),
 %
@@ -52,6 +59,9 @@ end
 if ~isnumeric(K) || ~isscalar(K) || K < 1 || floor(K) ~= K
     line_error(mfilename, 'K must be a positive integer');
 end
+if nargin < 5 || isempty(meansonly)
+    meansonly = false;
+end
 if isa(svc, 'Distribution')
     lst = @(s) svc.evalLST(s);
     ES = svc.getMean();
@@ -70,17 +80,38 @@ for k = 0:K
 end
 
 % Takacs utilization
+cK = binomRow(K-1);              % cK(n+1) = binom(K-1, n)
 Bn = 1; S = 1;                   % n = 0 term
 for nn = 1:K-1
     Bn = Bn * (1 - Bs(nn+1)) / Bs(nn+1);
-    S = S + nchoosek_r(K-1, nn) * Bn;
+    S = S + cK(nn+1) * Bn;
 end
 P0 = 1 / (1 + K*alpha*ES*S);
 X = (1 - P0) / ES;
 ET = K/X - 1/alpha;
 EW = ET - ES;
 
-% Departure-epoch embedded chain on {0..K-1}
+result = struct();
+result.meanQueueLength = X * ET;
+result.varQueueLength = NaN;
+result.meanQueueLengthQ = X * EW;
+result.meanWaitingTime = EW;
+result.meanSojournTime = ET;
+result.throughput = X;
+result.utilization = 1 - P0;
+result.meanOperating = K - X * ET;
+result.queueLengthDist = NaN(1, K+1);
+result.arrivalDist = NaN(1, K);
+result.analyzer = sprintf('exact:M/G/1/%d/%d', K, K);
+if meansonly
+    return
+end
+
+% Departure-epoch embedded chain on {0..K-1}; binomial rows 0..K-1 once
+C = cell(1, K);
+for nn = 0:K-1
+    C{nn+1} = binomRow(nn);
+end
 P = zeros(K, K);
 for j = 0:K-1
     if j == 0
@@ -91,9 +122,9 @@ for j = 0:K-1
     for i = 0:nop
         acc = 0;
         for l = 0:i
-            acc = acc + (-1)^l * nchoosek_r(i, l) * Bs(nop-i+l+1);
+            acc = acc + (-1)^l * C{i+1}(l+1) * Bs(nop-i+l+1);
         end
-        P(j+1, base+i+1) = P(j+1, base+i+1) + nchoosek_r(nop, i) * acc;
+        P(j+1, base+i+1) = P(j+1, base+i+1) + C{nop+1}(i+1) * acc;
     end
 end
 P = max(P, 0);
@@ -118,21 +149,22 @@ else
 end
 
 n = 0:K;
-result = struct();
-result.meanQueueLength = X * ET;
 result.varQueueLength = (n.^2) * pn(:) - (n * pn(:))^2;
-result.meanQueueLengthQ = X * EW;
-result.meanWaitingTime = EW;
-result.meanSojournTime = ET;
-result.throughput = X;
-result.utilization = 1 - P0;
-result.meanOperating = K - X * ET;
 result.queueLengthDist = pn;
 result.arrivalDist = Pi;
-result.analyzer = sprintf('exact:M/G/1/%d/%d', K, K);
 end
 
-function v = nchoosek_r(n, k)
-v = exp(gammaln(n+1) - gammaln(k+1) - gammaln(n-k+1));
-v = round(v * (v < 2^52)) + v * (v >= 2^52);
+function c = binomRow(n)
+% C = BINOMROW(N) The row binom(N, 0..N) by C(N,k) = C(N,k-1) (N-k+1)/k, each
+% entry rounded to the integer it is while that integer is exact in double.
+% While C(N,k-1)(N-k+1) < 2^53 every step is exact, so this is the integer row
+% without a gammaln triple per entry (and without its rounding error).
+c = ones(1, n+1);
+for k = 1:n
+    v = c(k) * (n - k + 1) / k;
+    if v < 2^52
+        v = round(v);
+    end
+    c(k+1) = v;
+end
 end

@@ -133,10 +133,10 @@ def solver_mam_analyzer(
         - 'mna': Matrix-normalizing approximation (auto-selects mna_open or
           mna_closed; rejects mixed models)
         - 'ldqbd': Level-dependent QBD (single-class Delay/Queue networks)
-        - 'inap': RCAT iterative numerical approximation
-        - 'inaprc': RCAT INAP+ (weighted rates, no normalization)
-        - 'inapinf': RCAT INAP with matrix-geometric isolated components
-        - 'exact': Exact analysis via RCAT
+
+    The RCAT names ('inap', 'inaprc', 'inapinf', 'exact') moved to SolverAG
+    and are refused here with LINE:unsupported:Method and that forwarding
+    address.
 
     Args:
         sn: Network structure
@@ -225,12 +225,19 @@ def solver_mam_analyzer(
         ret = solver_mam_basic_mmap(sn, options)
         result.method = 'dec.source.mmap'
 
-    elif method in ['mna', 'mna_open', 'mna_closed', 'inap', 'inaprc',
-                    'inapinf', 'exact', 'ldqbd']:
-        # MNA, the RCAT family (inap/inaprc/inapinf/exact) and the LD-QBD all
-        # have dedicated algorithms; mirrors the MATLAB solver_mam_analyzer
-        # dispatch to solver_mna_*/solver_mam_ag/solver_mam_ldqbd. Imported
-        # lazily: the algorithm package imports back into
+    elif method in ('inap', 'inaprc', 'inapinf', 'exact'):
+        # The RCAT family moved to SolverAG, and MATLAB solver_mam_analyzer.m has
+        # no case for it (its otherwise branch refuses the name). This branch
+        # used to import INAP algorithm classes that no longer exist, so the
+        # names died with an ImportError instead of being refused.
+        from ....solvers.solver_mam import SolverMAM
+        raise LineUnsupportedError(SolverMAM.unsupportedMethodReason(None, method),
+                                   error_id='LINE:unsupported:Method')
+
+    elif method in ['mna', 'mna_open', 'mna_closed', 'ldqbd']:
+        # MNA and the LD-QBD have dedicated algorithms; mirrors the MATLAB
+        # solver_mam_analyzer dispatch to solver_mna_*/solver_mam_ldqbd.
+        # Imported lazily: the algorithm package imports back into
         # api.solvers.mam.handler, so a module-level import would cycle.
         if method == 'mna':
             if is_open and is_closed:
@@ -242,16 +249,11 @@ def solver_mam_analyzer(
         if options.verbose:
             print(f"Using {method_impl} method")
         from ....solvers.solver_mam.algorithms import (
-            INAPAlgorithm, INAPRCAlgorithm, INAPInfAlgorithm, LDQBDAlgorithm,
-            MNAOpenAlgorithm, MNAClosedAlgorithm,
+            LDQBDAlgorithm, MNAOpenAlgorithm, MNAClosedAlgorithm,
         )
         algo_class = {
             'mna_open': MNAOpenAlgorithm,
             'mna_closed': MNAClosedAlgorithm,
-            'inap': INAPAlgorithm,
-            'exact': INAPAlgorithm,
-            'inaprc': INAPRCAlgorithm,
-            'inapinf': INAPInfAlgorithm,
             'ldqbd': LDQBDAlgorithm,
         }[method_impl]
         algo_result = algo_class().solve(sn, options)

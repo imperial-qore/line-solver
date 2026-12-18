@@ -890,4 +890,34 @@ public class LayeredExamplesTest {
         boolean hasPositiveUtil = util.stream().anyMatch(v -> !Double.isNaN(v) && v > 0);
         assertTrue(hasPositiveUtil, "Utilization should have positive values");
     }
+
+    @Test
+    @Timeout(300)  // 5 minute timeout for SolverLN iteration
+    public void testLqnAtomIcdcs19() throws Exception {
+        LayeredNetwork model = LayeredModel.lqn_atom_icdcs19();
+
+        final AvgTable[] avgTableHolder = new AvgTable[1];
+        withSuppressedOutput(() -> {
+            SolverLN solver = new SolverLN(model, SolverType.MVA);
+            avgTableHolder[0] = solver.getAvgTable();
+        });
+        AvgTable avgTable = avgTableHolder[0];
+
+        assertNotNull(avgTable);
+        assertTrue(avgTable instanceof LayeredNetworkAvgTable);
+
+        LayeredNetworkAvgTable lnAvgTable = (LayeredNetworkAvgTable) avgTable;
+
+        // 7 processors + 7 tasks + 20 entries + 27 activities = 61
+        assertEquals(61, lnAvgTable.getQLen().size(),
+            "Expected 61 entries (7 processors, 7 tasks, 20 entries, 27 activities)");
+
+        List<Double> tput = lnAvgTable.getTput();
+        boolean hasPositiveTput = tput.stream().anyMatch(v -> !Double.isNaN(v) && v > 0);
+        assertTrue(hasPositiveTput, "Throughput should have positive values");
+
+        List<Double> util = lnAvgTable.getUtil();
+        boolean hasPositiveUtil = util.stream().anyMatch(v -> !Double.isNaN(v) && v > 0);
+        assertTrue(hasPositiveUtil, "Utilization should have positive values");
+    }
 }

@@ -52,6 +52,8 @@ public final class SnGetProductFormParams {
             S.set(i, 0, sn.nservers.get((int) sn.nodeToStation.get(queueIndices.get(i))));
             if (Double.isFinite(S.get(i, 0)) && S.get(i, 0) > Smax) Smax = S.get(i, 0);
         }
+        // the reference-class demand normalization is a chain-level gauge
+        Matrix refstatchain = SnGetRefstatChain.snGetRefstatChain(sn);
         Matrix D = new Matrix(Mq, R);
         double Nct = 0.0;
         for (int i = 0; i < N.getNumRows(); i++) {
@@ -67,11 +69,11 @@ public final class SnGetProductFormParams {
                     if (sn.chains.get(c, r) != 0.0) break;
                     c++;
                 }
-                if (sn.refclass.get(c) > 0) {
+                if (sn.refclass.get(c) >= 0) { // 0-based class index, -1 when the chain has none
                     D.set(ist, r,
                         sn.visits.get(c).get((int) sn.nodeToStateful.get(queueIndices.get(ist)), r)
                             / sn.rates.get((int) sn.nodeToStation.get(queueIndices.get(ist)), r)
-                            / sn.visits.get(c).get((int) sn.stationToStateful.get((int) sn.refstat.get(r)), (int) sn.refclass.get(c)));
+                            / sn.visits.get(c).get((int) sn.stationToStateful.get((int) refstatchain.get(c, 0)), (int) sn.refclass.get(c)));
                 } else {
                     D.set(ist, r,
                         sn.visits.get(c).get((int) sn.nodeToStateful.get(queueIndices.get(ist)), r)
@@ -90,11 +92,11 @@ public final class SnGetProductFormParams {
                     if (sn.chains.get(c, r) != 0.0) break;
                     c++;
                 }
-                if (sn.refclass.get(c) > 0) {
+                if (sn.refclass.get(c) >= 0) { // 0-based class index, -1 when the chain has none
                     Z.set(ist, r,
                         sn.visits.get(c).get((int) sn.nodeToStateful.get(delayIndices.get(ist)), r)
                             / sn.rates.get((int) sn.nodeToStation.get(delayIndices.get(ist)), r)
-                            / sn.visits.get(c).get((int) sn.stationToStateful.get((int) sn.refstat.get(r)), (int) sn.refclass.get(c)));
+                            / sn.visits.get(c).get((int) sn.stationToStateful.get((int) refstatchain.get(c, 0)), (int) sn.refclass.get(c)));
                 } else {
                     Z.set(ist, r,
                         sn.visits.get(c).get((int) sn.nodeToStateful.get(delayIndices.get(ist)), r)

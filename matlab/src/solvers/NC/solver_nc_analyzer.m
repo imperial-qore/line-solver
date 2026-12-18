@@ -93,7 +93,14 @@ if any(eta>GlobalConstants.FineTol)
     T = Tf +  eta .* (Tc-Tf);
     C = Cf +  eta .* (Cc-Cf);
     X = Xf +  eta .* (Xc-Xf);
-    lG = lGf +  eta .* (lGf-lGc);
+    % lG is interpolated in log space between the floor and the ceiling solve.
+    % It used to read lGf + eta.*(lGf-lGc), which extrapolates AWAY from the
+    % ceiling (a single queue of demand L gives lG = N*log(L) exactly, and that
+    % form returned (floor(N)-eta)*log(L)) and is a vector when several classes
+    % are fractional. The weight is the mean fraction over the fractional
+    % classes, i.e. the position of sum(N) between sum(floor(N)) and sum(ceil(N)).
+    w = mean(eta(eta > GlobalConstants.FineTol));
+    lG = lGf + w * (lGc - lGf);
     iter = iterc + iterf;
     line_debug('NC interpolation complete: used %d + %d iterations', iterf, iterc);
 else % if integers or open model

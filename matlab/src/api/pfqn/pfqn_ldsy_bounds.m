@@ -189,7 +189,8 @@ function [ub, cap] = ldsy_sec42(L, mu, isld, K, N, nvec)
 % Section 4.2: every load-dependent station is replaced by K single servers of
 % rate max_n (n+K-1) mu(n)/n. Returns the balanced-load upper bound UB(K) of
 % the paper and the bottleneck bound 1/Dmax of the same network.
-Dfix = L(~isld);
+% a station whose rate is constant on 1..N serves at that rate, not at 1
+Dfix = L(~isld) ./ mu(~isld,1);
 muld = mu(isld,:);
 muStar = max((repmat(nvec, size(muld,1), 1) + K - 1) .* muld ./ repmat(nvec, size(muld,1), 1), [], 2);
 Dk = L(isld) ./ muStar;            % demand of each of the K replicas

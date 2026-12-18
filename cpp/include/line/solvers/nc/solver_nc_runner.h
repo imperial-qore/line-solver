@@ -62,6 +62,7 @@
 #include "line/solvers/nc/solver_nc_spn.h"
 #include "line/solvers/nc/solver_nc_mem.h"
 #include "line/solvers/nc/solver_nc_oi.h"
+#include "line/solvers/nc/solver_nc_matching.h"
 #include "line/solvers/nc/solver_nc_dps.h"
 #include "line/solvers/nc/solver_nc_retrieval.h"
 #include "line/solvers/nc/nc_types.h"
@@ -578,6 +579,16 @@ std::string nc_method_refusal(const qn::NetworkStruct<T>& sn, const std::string&
     // a finite buffer at an open OI station is a loss queue that only the
     // isolated Source -> OI -> Sink shape answers, a Fork or a declared
     // load/class/joint dependence has no OI route.
+    // A Matching (FCFM) node has one route, the exact product form of Comte
+    // (2022) through qsys_match_fcfm, which takes no method of its own.
+    if (sn_is_matching_model(sn)) {
+        if (m != "default" && m != "exact")
+            return "SolverNC: method '" + m +
+                   "' has no route for a Matching node; use method 'default' or 'exact' "
+                   "(qsys_match_fcfm), or SolverCTMC.";
+        return sn_matching_refusal(sn);
+    }
+
     if (nc_is_oi_model(sn)) {
         if (m != "default" && m != "exact" && m != "is" && m != "sampling")
             return "SolverNC: method '" + m +
@@ -1015,7 +1026,11 @@ NcSolution<T> solver_nc_solve(const qn::NetworkStruct<T>& L_in, const NcSolverOp
         // sn_is_oi_loss), reached through the OI route (SolverNC.m).
         const bool oi_loss =
             (opt.method == "default" || opt.method == "exact") && api::sn_is_oi_loss(L);
-        if (!mem_blocking && !mm1k_closed_form && !oi_loss) qn::check_binding_capacity("SolverNC", L);
+        // The Matching node's capacity is part of its own product form (the
+        // loss version of qsys_match_fcfm), so it is honoured, not ignored.
+        const bool matching = sn_is_matching_model(L);
+        if (!mem_blocking && !mm1k_closed_form && !oi_loss && !matching)
+            qn::check_binding_capacity("SolverNC", L);
     }
 
     if (L.has_fork()) {
@@ -1075,6 +1090,9 @@ NcSolution<T> solver_nc_solve(const qn::NetworkStruct<T>& L_in, const NcSolverOp
         // station is multiserver but is not a plain min(n,c) load-dependent
         // station, so the rewrite would send it down a path that cannot
         // represent its rate function.
+        // A Matching (FCFM) node: the exact FCFM product form (Comte 2022).
+        if (sn_is_matching_model(L) && (opt.method == "default" || opt.method == "exact"))
+            return solver_nc_matching_analyzer(L);
         if (nc_is_oi_model(L) && (opt.method == "default" || opt.method == "exact"))
             return solver_nc_oi_analyzer(L, opt);
 
@@ -1172,9 +1190,10 @@ NcSolution<T> solver_nc_solve(const qn::NetworkStruct<T>& L_in, const NcSolverOp
                 // and the model keeps Seidmann's approximation, as it always has.
                 if (detail::multiserver_to_lld(L)) anyLld = true;
             }
-        } else if (opt.method == "exact" || opt.method == "is" || opt.method == "panald") {
-            // 'is' and 'panald' need the same model as 'exact', i.e. the same
-            // multiserver conversion.
+        } else if (opt.method == "exact" || opt.method == "is" || opt.method == "panald" ||
+                   opt.method == "enum") {
+            // 'is', 'panald' and 'enum' need the same model as 'exact', i.e. the
+            // same multiserver conversion.
             //
             // 'is' on an OI / P&S model is the specialised sampler, not the
             // generic one: an OI station is multiserver but not min(n,c), and a
@@ -1283,7 +1302,8 @@ NcSolution<T> solver_nc_solve(const qn::NetworkStruct<T>& L_in, const NcSolverOp
         if (anyLld || nc::detail::has_scaling(L)) {
             res = solver_ncld_analyzer(L, opt);
         } else if (opt.method == "rd" || opt.method == "nrp" || opt.method == "nrl" ||
-                   opt.method == "nre" || opt.method == "comomld" || opt.method == "panald") {
+                   opt.method == "nre" || opt.method == "comomld" || opt.method == "panald" ||
+                   opt.method == "enum") {
             res = solver_ncld_analyzer(L, opt);
         } else {
             res = solver_nc_analyzer(L, opt);
@@ -1348,12 +1368,13 @@ mva::AvgResult<T> solver_nc_avg_table(const qn::NetworkStruct<T>& L_in, const Nc
     out.AN = mva::filter_metric(L, mva::sn_get_arvr_from_tput(refL, out.TN), mva::MetricKind::ArvR,
                                 &srcmask);
     mva::apply_analyzer_arvr(out.AN, s.AN);
-    // The saturated open-station rule of getAvg.m, applied AFTER out.WN so the
-    // residence times keep their pre-saturation value. Without it SolverNC
+    // The saturated open-station rule of getAvg.m, applied AFTER out.WN as the
+    // reference orders it (it sets the saturated open WN cells Inf). Without it SolverNC
     // reported the mixed formula's raw `QLen 3.05, Util 61.8` for a station
     // MATLAB and SolverMVA both call saturated (chaos seed 215).
     std::string satwarn;
-    if (mva::cap_unstable_open_stations(L, out.QN, out.UN, out.RN, out.TN))
+    if (mva::cap_unstable_open_stations(L, out.QN, out.UN, out.RN, out.TN,
+                                         &out.AN, &out.WN))
         satwarn = mva::unstable_open_warning();
     out.CN = s.C;
     out.XN = s.X;

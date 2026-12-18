@@ -45,8 +45,10 @@
  * `detail::fluid_dispatch`). `solver_fluid_closing` below is the reference
  * function's SHAPE -- seed the initial condition, gate the method, integrate --
  * over that machinery, so there is one copy of the metric rules and not two.
- * The reference's second output, the expanded `state` cell, is not ported: no
- * caller in `solver_fluid_analyzer.m` reads it.
+ * The reference function no longer has an expanded `state` cell output: its
+ * outputs are the tables, the converged fluid state (`xvec_it`, here
+ * `FluidSolution::xvec`), the transient trajectory and the iteration count and
+ * runtime, all of which `FluidSolution` carries.
  */
 
 #include <cmath>

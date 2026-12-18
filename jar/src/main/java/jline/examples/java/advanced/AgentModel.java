@@ -197,9 +197,9 @@ public class AgentModel {
     }
 
     /**
-     * Creates a G-network (Gelenbe network) with negative customers.
+     * Creates a network with signals that remove customers.
      *
-     * G-networks extend standard queueing networks with "negative customers"
+     * Networks with signals extend standard queueing networks with "negative customers"
      * (signals) that remove jobs from queues upon arrival. This models
      * scenarios like job cancellations or service interrupts.
      *
@@ -238,7 +238,7 @@ public class AgentModel {
         queue2.setService(posClass, new Exp(mu2));
 
         // Negative signal class (removes jobs from target queue)
-        // Using Signal class with SignalType.NEGATIVE for automatic G-network handling
+        // Using Signal class with SignalType.NEGATIVE for automatic signal handling
         Signal negClass = new Signal(model, "Negative", SignalType.NEGATIVE);
         source.setArrival(negClass, new Exp(lambdaNeg));
         queue1.setService(negClass, new Exp(mu1));  // Signals also get "served"

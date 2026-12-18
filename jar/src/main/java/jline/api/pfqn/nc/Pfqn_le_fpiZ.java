@@ -23,6 +23,23 @@ public final class Pfqn_le_fpiZ {
      * @return fixed point
      */
     public static Ret.pfqnLeFpiZ pfqn_le_fpiZ(Matrix L, Matrix N, Matrix Z) {
+        return pfqn_le_fpiZ(L, N, Z, 1e-10, Integer.MAX_VALUE);
+    }
+
+    /**
+     * Fixed-point iteration with think times and an explicit stopping rule: iterate
+     * while the 1-norm of the update of u exceeds tol and fewer than maxIter updates
+     * were made. Pfqn_le keeps its own rule (1e-10, no cap); the Pfqn_aghq warm start
+     * passes MATLAB pfqn_aghq_fpiZ's rule (1e-11, 100000).
+     *
+     * @param L demands at all stations
+     * @param N number of jobs for each class
+     * @param Z think time for each class
+     * @param tol tolerance on the 1-norm of the update
+     * @param maxIter maximum number of updates
+     * @return fixed point
+     */
+    public static Ret.pfqnLeFpiZ pfqn_le_fpiZ(Matrix L, Matrix N, Matrix Z, double tol, int maxIter) {
         int M = L.getNumRows();
         int R = L.getNumCols();
         double eta = N.elementSum() + M;
@@ -43,7 +60,9 @@ public final class Pfqn_le_fpiZ {
             u_abs_diff.set(i, FastMath.abs(u.get(i) - u_1.get(i)));
         }
 
-        while (u_abs_diff.elementSum() > 1e-10) {
+        int it = 0;
+        while (u_abs_diff.elementSum() > tol && it < maxIter) {
+            it++;
             u_1 = u.copy();
             v_1 = v;
             for (int i = 0; i < M; i++) {

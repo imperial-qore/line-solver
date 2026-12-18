@@ -1545,7 +1545,7 @@ public class Ret {
         public Matrix pij;   // Matrix representing the cache state probabilities for specific items and levels
         public Matrix x;     // Matrix representing additional metric data
         public Matrix u;     // Matrix representing another computed metric
-        public int E;        // Integer representing an additional metric or counter
+        public double E;     // Normalizing constant, equal to cache_erec(gamma, m)
 
         /**
          * Constructor for initializing the cacheMVAReturn object.
@@ -1555,9 +1555,9 @@ public class Ret {
          * @param pij - Matrix representing the cache state probabilities for specific items and levels.
          * @param x   - Matrix representing additional metric data.
          * @param u   - Matrix representing another computed metric.
-         * @param E   - Integer representing an additional metric or counter.
+         * @param E   - Normalizing constant, equal to cache_erec(gamma, m).
          */
-        public cacheMVA(Matrix pi, Matrix pi0, Matrix pij, Matrix x, Matrix u, int E) {
+        public cacheMVA(Matrix pi, Matrix pi0, Matrix pij, Matrix x, Matrix u, double E) {
             this.pi = pi;
             this.pi0 = pi0;
             this.pij = pij;
@@ -2190,6 +2190,7 @@ public class Ret {
          * Each cell contains a matrix with [quantile, value] pairs.
          */
         public List<List<Matrix>> cdfData;
+        public String[][] methods;  // Per-cell distribution provenance, when supplied.
         
         /**
          * Number of stations in the model.

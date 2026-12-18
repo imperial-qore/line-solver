@@ -164,8 +164,9 @@ public final class Solver_amva {
 
         // The closed-population AMVA family (Bard-Schweitzer, SQNI, Tay, SCAT, AQL,
         // QSA, Bard LCP, JMT Chow, Hsieh-Lam PAM, clustering, Improved Linearizer,
-        // Akyildiz-Bolch, Schmidt) lives ONLY in the product-form branch below. The
-        // same predicate the report gates on decides here, so a name the report
+        // Akyildiz-Bolch, Schmidt) lives ONLY in the product-form branch below, save
+        // Bard-Schweitzer, whose name Solver_amvald's plain arms implement and which
+        // therefore takes the non-product-form tail as well. The same predicate the report gates on decides here, so a name the report
         // offers is a name that runs and a name it withholds errors rather than
         // falling through to Solver_amvald and returning the qd-family answer -- or
         // a table of zeros -- under a method the caller did not ask for.
@@ -534,7 +535,11 @@ public final class Solver_amva {
                         schedStrategies.add(SchedStrategy.INF);
                     }
                 }
-                Ret.pfqnAMVAMS abres = Pfqn_ab_amva.ab_amva(STchain, N, V, sn.nservers, schedStrategies, false, "ab");
+                // DEMANDS with a 0/1 visit INDICATOR, as solver_amva.m passes D_full and
+                // V_full: the kernel's cycle time is sum_i v(i,r)*W(i,r), so handing it the
+                // visit ratios as well counts them twice, and U = X*D/c needs demands.
+                Matrix abVis = visitIndicator(V, sn, delayIdx);
+                Ret.pfqnAMVAMS abres = Pfqn_ab_amva.ab_amva(abDemands(STchain, V), N, abVis, sn.nservers, schedStrategies, false, "ab");
                 X = abres.X;
                 // ONE ROW PER STATION, AND THE DELAYS COME FROM THE KERNEL.
                 // STchain, V, sn.nservers and schedStrategies are all indexed by
@@ -570,10 +575,13 @@ public final class Solver_amva {
                     }
                 }
                 Matrix schmidtRates = schmidtChainRates(sn, STchain);
-                // pfqn_schmidt takes DEMANDS (D = V ./ rates), as solver_amva.m passes D_full
+                // pfqn_schmidt takes DEMANDS (D = V ./ rates), as solver_amva.m passes D_full,
+                // and therefore a 0/1 visit INDICATOR (V_full): passing the visit ratios
+                // too counted them twice.
+                Matrix schmidtVis = visitIndicator(V, sn, delayIdx);
                 Ret.pfqnAMVASchmidt schmidtres = (schmidtRates == null)
-                        ? Pfqn_schmidt_amva.pfqn_schmidt(schmidtDemands(sn.rates, V), sn.njobs, sn.nservers, V, schedStrategies)
-                        : Pfqn_schmidt_amva.pfqn_schmidt(schmidtDemands(schmidtRates, V), N, sn.nservers, V, schedStrategies);
+                        ? Pfqn_schmidt_amva.pfqn_schmidt(schmidtDemands(sn.rates, V), sn.njobs, sn.nservers, schmidtVis, schedStrategies)
+                        : Pfqn_schmidt_amva.pfqn_schmidt(schmidtDemands(schmidtRates, V), N, sn.nservers, schmidtVis, schedStrategies);
                 X = schmidtres.X;
                 // ONE ROW PER STATION, AND THE DELAYS COME FROM THE KERNEL; see
                 // the 'ab' arm above, which carries the same off-by-nDelays risk.
@@ -682,9 +690,6 @@ public final class Solver_amva {
                         }
                         X = res.X;
                         totiter = res.totiter;
-                    } else if ("erlang".equals(mss)) {
-                        options.config.multiserver = "default";
-                        return Solver_amvald.solver_amvald(sn, options);
                     } else if ("krzesinski".equals(mss)) {
                         SchedStrategy[] schdi = new SchedStrategy[queueIdx.size()];
                         int idx = 0;
@@ -710,8 +715,27 @@ public final class Solver_amva {
                         }
                         X = res.X;
                         totiter = res.totiter;
-                    } else if ("default".equals(mss) || "softmin".equals(mss) || "seidmann".equals(mss) || "rolia".equals(mss) || "suri".equals(mss)) {
-                        return Solver_amvald.solver_amvald(sn, options);
+                    } else if ("default".equals(mss) || "softmin".equals(mss) || "seidmann".equals(mss)
+                            || "rolia".equals(mss) || "suri".equals(mss) || "erlang".equals(mss)) {
+                        String origMss = mss;
+                        if ("erlang".equals(mss)) {
+                            options.config.multiserver = "default";
+                        }
+                        MVAResult res = Solver_amvald.solver_amvald(sn, options);
+                        // Re-solve unconverged population-violating iterates with Conway (mirrors solver_amva.m:369)
+                        if (res.converged != null && !res.converged.booleanValue()
+                                && allFinite(Nchain) && !amvaConservesPopulation(sn, res.QN, Nchain)) {
+                            InputOutput.line_warning("solver_amva",
+                                    "AMVA (%s multiserver) did not converge and violates the closed populations; "
+                                            + "re-solving with the Conway multiserver linearizer.\n",
+                                    origMss);
+                            SolverOptions cwOpts = options.copy();
+                            cwOpts.config.multiserver = "conway";
+                            MVAResult cwRes = solver_amva(sn, cwOpts);
+                            cwRes.iter += res.iter;
+                            return cwRes;
+                        }
+                        return res;
                     }
                 }
             } else {
@@ -814,19 +838,65 @@ public final class Solver_amva {
             }
             return result;
         } else {
-            // Nothing of the closed-population family can reach here: it is refused
-            // above by SolverMVA.closedPopulationReason, the one predicate the
-            // report also gates on. Keeping a second copy of that rule here is what
-            // let the two drift, so that "bs", "sqni", "ab" and the two Schmidt arms
-            // fell through to Solver_amvald and returned the qd-family answer under
-            // their name while "aql", "qsa", "tay" and the Chapter-2 survey
-            // algorithms errored.
+            // Of the closed-population family only "bs" reaches here: Solver_amvald's
+            // plain arms are Bard-Schweitzer's (N_r-1)/N_r estimate with the het-FCFS
+            // and multiserver corrections. The rest are refused above by
+            // SolverMVA.closedPopulationReason, the one predicate the report also
+            // gates on; keeping a second copy of that rule here is what let "sqni",
+            // "ab" and the two Schmidt arms fall through and return a Schweitzer
+            // answer under their name while "aql", "qsa", "tay" and the Chapter-2
+            // survey algorithms errored.
             String mss = options.config.multiserver;
             if ("conway".equals(mss) || "erlang".equals(mss) || "krzesinski".equals(mss)) {
                 options.config.multiserver = "default";
             }
             return Solver_amvald.solver_amvald(sn, options);
         }
+    }
+
+    private static boolean allFinite(Matrix v) {
+        if (v == null) {
+            return false;
+        }
+        for (int i = 0; i < v.length(); i++) {
+            if (!Double.isFinite(v.get(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** True when class-level queue lengths Q sum chain by chain to closed populations Nchain. */
+    private static boolean amvaConservesPopulation(NetworkStruct sn, Matrix Q, Matrix Nchain) {
+        if (Q == null || Q.isEmpty() || sn.chains == null || sn.chains.isEmpty()) {
+            return true;
+        }
+        int nchains = sn.chains.getNumRows();
+        int nclasses = sn.chains.getNumCols();
+        for (int c = 0; c < nchains; c++) {
+            if (c >= Nchain.length()) {
+                continue;
+            }
+            double nc = Nchain.get(c);
+            if (!Double.isFinite(nc) || nc <= 0.0) {
+                continue;
+            }
+            double qc = 0.0;
+            for (int r = 0; r < nclasses; r++) {
+                if (sn.chains.get(c, r) > 0.0) {
+                    for (int i = 0; i < Q.getNumRows(); i++) {
+                        double val = Q.get(i, r);
+                        if (!Double.isNaN(val)) {
+                            qc += val;
+                        }
+                    }
+                }
+            }
+            if (!Double.isFinite(qc) || Math.abs(qc - nc) > 1e-3 * nc) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -864,6 +934,40 @@ public final class Solver_amva {
             }
         }
         return out;
+    }
+
+    /**
+     * The 0/1 visit indicator solver_amva.m passes as V_full to pfqn_ab_amva and
+     * pfqn_schmidt: 1 at a delay row and wherever the chain visits the station, 0
+     * elsewhere. The demands handed with it already carry the visit ratios.
+     */
+    private static Matrix visitIndicator(Matrix V, NetworkStruct sn, List<Integer> delayIdx) {
+        Matrix out = new Matrix(V.getNumRows(), V.getNumCols());
+        for (int i = 0; i < V.getNumRows(); i++) {
+            for (int c = 0; c < V.getNumCols(); c++) {
+                out.set(i, c, V.get(i, c) > 0 ? 1.0 : 0.0);
+            }
+        }
+        for (Integer dd : delayIdx) {
+            int ist = (int) sn.nodeToStation.get(dd);
+            for (int c = 0; c < V.getNumCols(); c++) {
+                out.set(ist, c, 1.0);
+            }
+        }
+        return out;
+    }
+
+    /** Service demands D = STchain .* V (0 where the chain does not visit or the time is not finite), as solver_amva.m passes D_full = [Z0; L0]. */
+    private static Matrix abDemands(Matrix STchain, Matrix V) {
+        Matrix D = new Matrix(STchain.getNumRows(), STchain.getNumCols());
+        for (int i = 0; i < STchain.getNumRows(); i++) {
+            for (int c = 0; c < STchain.getNumCols(); c++) {
+                double st = STchain.get(i, c);
+                double vis = V.get(i, c);
+                D.set(i, c, (vis > 0 && Double.isFinite(st)) ? st * vis : 0.0);
+            }
+        }
+        return D;
     }
 
     /** Service demands D = V ./ rates (0 where the rate is zero, NaN or infinite), as solver_amva.m passes D_full. */

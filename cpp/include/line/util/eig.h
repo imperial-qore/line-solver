@@ -31,6 +31,8 @@
  * what is missing instead of receiving a silently substituted answer.
  */
 
+#include <algorithm>
+#include <cmath>
 #include <complex>
 #include <cstddef>
 #include <vector>
@@ -312,9 +314,66 @@ inline RealSchur schur_reorder(const RealSchur& s, const std::vector<double>& ke
 #endif
 }
 
-/** Numerical rank at the standard max(m,n) eps sigma_1 threshold. */
+namespace detail {
+/**
+ * Singular values of a small matrix by one-sided (Hestenes) Jacobi, descending.
+ * The column rotations converge quadratically and give every singular value to
+ * high relative accuracy, so the rank threshold reads the same values LAPACK's
+ * dgesvd would, within a few ulps. Used for the phase-sized matrices that the
+ * renewal and rank tests see, where opening LAPACK cost more than the answer.
+ */
+inline std::vector<double> svd_values_jacobi(const Matrix<double>& A) {
+    const bool tr = A.cols() > A.rows();
+    const std::size_t m = tr ? A.cols() : A.rows(), n = tr ? A.rows() : A.cols();
+    std::vector<double> u(m * n);  // column-major, m >= n
+    for (std::size_t i = 0; i < m; ++i)
+        for (std::size_t j = 0; j < n; ++j) u[j * m + i] = tr ? A(j, i) : A(i, j);
+    const double eps = 2.220446049250313e-16;
+    for (int sweep = 0; sweep < 60; ++sweep) {
+        bool rotated = false;
+        for (std::size_t p = 0; p + 1 < n; ++p)
+            for (std::size_t q = p + 1; q < n; ++q) {
+                double alpha = 0.0, beta = 0.0, gamma = 0.0;
+                for (std::size_t i = 0; i < m; ++i) {
+                    const double x = u[p * m + i], y = u[q * m + i];
+                    alpha += x * x;
+                    beta += y * y;
+                    gamma += x * y;
+                }
+                if (gamma == 0.0 || std::fabs(gamma) <= eps * std::sqrt(alpha * beta)) continue;
+                rotated = true;
+                const double zeta = (beta - alpha) / (2.0 * gamma);
+                const double t = (zeta >= 0.0 ? 1.0 : -1.0) / (std::fabs(zeta) + std::sqrt(1.0 + zeta * zeta));
+                const double c = 1.0 / std::sqrt(1.0 + t * t), sn = c * t;
+                for (std::size_t i = 0; i < m; ++i) {
+                    const double x = u[p * m + i], y = u[q * m + i];
+                    u[p * m + i] = c * x - sn * y;
+                    u[q * m + i] = sn * x + c * y;
+                }
+            }
+        if (!rotated) break;
+    }
+    std::vector<double> s(n);
+    for (std::size_t j = 0; j < n; ++j) {
+        double nrm = 0.0;
+        for (std::size_t i = 0; i < m; ++i) nrm += u[j * m + i] * u[j * m + i];
+        s[j] = std::sqrt(nrm);
+    }
+    std::sort(s.begin(), s.end(), [](double x, double y) { return x > y; });
+    return s;
+}
+}  // namespace detail
+
+/**
+ * Numerical rank at the standard max(m,n) eps sigma_1 threshold. A matrix of at
+ * most 16 columns or rows on its short side takes the LAPACK-free Jacobi path:
+ * the renewal test (sn_renewal_lst) asks this of every phase-sized D1, and
+ * routing that through dgesvd made a process that needed no other LAPACK call
+ * open the library (and, before lapack.h pinned it, start OpenBLAS's pool).
+ */
 inline std::size_t matrix_rank(const Matrix<double>& A) {
-    const std::vector<double> s = svd_values(A);
+    const std::size_t shortside = A.rows() < A.cols() ? A.rows() : A.cols();
+    const std::vector<double> s = shortside <= 16 ? detail::svd_values_jacobi(A) : svd_values(A);
     if (s.empty()) return 0;
     const std::size_t dim = A.rows() > A.cols() ? A.rows() : A.cols();
     const double tol = static_cast<double>(dim) * 2.220446049250313e-16 * s[0];

@@ -45,12 +45,16 @@
  * therefore not expressible; this port raises InputError on it instead of
  * relying on an index-out-of-range.
  *
- * ONE-USER REDUCTION: the MATLAB signature takes a (u x n x h+1) array but its
- * body reads lambda(1,i,j) only, so every user beyond the first is ignored.
- * The port takes the (n x h+1) matrix that MATLAB actually uses, which makes
- * the reduction explicit rather than silent. The caller in
- * solver_mva_cache_analyzer.m passes per-user rates whose relevant slice is
- * already the aggregate.
+ * SEVERAL USERS SUPERPOSE: the MATLAB signature takes a (u x n x h+1) array
+ * and, when u > 1, first merges the users' Poisson read streams into one: the
+ * rate of item i at node j is sum_v lambda(v,i,j), and its routing row is the
+ * rate-weighted mix sum_v lambda(v,i,j) R{v,i}(j,:) / sum_v lambda(v,i,j) (a
+ * row with no rate keeps user 1's, and a single row of R is shared by every
+ * user). The second overload below does the same merge over a per-user
+ * vector and hands the aggregate (n x h+1) matrix to the first, which solves
+ * the one-stream system. The MVA cache analyzer (solver_mva_cache.h) passes
+ * the per-user rates and access graphs of da_cache_isolate to that overload,
+ * as solver_mva_cache_analyzer.m passes its full array.
  */
 
 #include <cstddef>

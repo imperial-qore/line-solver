@@ -70,7 +70,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # that parks the build behind unrelated jobs. A distributed tree builds in its
 # own cpp/build, locks inside that directory, and never queues. The line is its
 # own statement with no leading whitespace so the substitution is exact.
-distributed=1
+distributed=0
 if [ "$distributed" = 1 ]; then
     build="${LINE_MP_BUILD_DIR:-${here}/build}"
 else
@@ -91,6 +91,15 @@ tests=OFF
 # compiled -- that compile is most of what proves the tree builds -- without
 # spending that run here.
 run_tests=1
+# `-C` (with -t) CONFIGURES the doctest target but does not compile it. That is
+# what the suite driver's C++ BUILD phase uses since 2026-12-13: it used to
+# compile line_mp_tests as well (-t -n), ~563 units and the larger part of the
+# phase, yet every wave-2 phase waited for that compile and only the C++ TEST
+# phase reads the result, which compiles it again whenever it lands on another
+# host (each host has its own build directory). The directory is still
+# configured with LINE_MP_BUILD_TESTS=ON, so a TEST phase on the same host
+# builds incrementally instead of reconfiguring.
+build_tests=1
 
 # UNOPTIMIZED IN A DEVELOPMENT TREE, agent session or human shell alike. Nearly
 # every build here exists to read the NUMBERS -- a parity row, a refusal
@@ -106,7 +115,7 @@ run_tests=1
 # ships, and a silently unoptimized release binary is the one failure this
 # default could otherwise cause. The line is its own statement with no leading
 # whitespace so the release-time substitution is exact.
-quick_default=0
+quick_default=1
 quick="$quick_default"
 # The third mode is never a default, in a released tree either, and since the
 # -O2 link failure of 2026-09-07 nothing asks for it by name either.
@@ -162,6 +171,7 @@ while [ $# -gt 0 ]; do
         -r|--reconfigure) reconf=1 ;;
         -t|--tests)  tests=ON ;;
         -n|--no-run) run_tests=0 ;;
+        -C|--configure-tests-only) run_tests=0; build_tests=0 ;;
         -I|--no-install) install_common=0 ;;
         -q|--quick)  quick=1 ;;
         -O|--optimized) quick=0; o2=0 ;;
@@ -178,6 +188,9 @@ while [ $# -gt 0 ]; do
             echo "      what the suite driver's C++ BUILD phase uses: it compiles"
             echo "      everything, installs into common/, and leaves the run to the"
             echo "      separate C++ TEST phase, which can then go to another machine."
+            echo "  -C  with -t, CONFIGURE the doctest target but neither compile nor"
+            echo "      run it: the C++ BUILD phase, which installs line-cli, ldes and"
+            echo "      line-examples and leaves the doctest compile to the TEST phase."
             echo "  -I  build, but do NOT install into common/. For the C++ TEST"
             echo "      phase only: the BUILD phase installed those binaries"
             echo "      already, and the other phases are executing them by then."
@@ -422,7 +435,9 @@ if [ "$install_common" = 1 ]; then
     mv -f "${common}/.line-examples.new" "${common}/line-examples"
 fi
 
-if [ "$tests" = ON ]; then
+if [ "$tests" = ON ] && [ "$build_tests" = 0 ]; then
+    echo "line_mp_tests -> configured in ${build}, not compiled (-C): the C++ TEST phase builds it"
+elif [ "$tests" = ON ]; then
     queue_cmake flock "$cmakelock" "$cmake_bin" --build "$build" -j "$jobs" --target line_mp_tests
     if [ "$run_tests" = 1 ]; then
         queue_run "${build}/line_mp_tests"

@@ -35,8 +35,10 @@
  * THE CLOSED BRANCH is likewise an approximation the reference is explicit
  * about: the arrival process is a single-phase MMAP built from the CONVERGED
  * PER-CLASS THROUGHPUTS, i.e. a Poisson surrogate at the fixed point, and
- * `getProbMarg` then reads class r's marginal off the aggregate distribution
- * truncated at N(r). Both are reproduced; neither is repaired.
+ * `getProbMarg` then reads class r's marginal ('classes', r), truncated at N(r).
+ * Both are reproduced. The reference's closed getProbMarg branch passes no
+ * 'classes' and so reads class 1's law for every r; its open branch, the JAR
+ * and Python read class r, and so does this port in both branches.
  */
 
 #include <algorithm>
@@ -114,12 +116,16 @@ std::vector<PhService<T>> station_services(const qn::NetworkStruct<T>& L, std::s
     return svc;
 }
 
-/** The aggregate queue-length marginal, normalized, as both accessors take it. */
+/**
+ * One class's queue-length law from MMAPPH1FCFS('ncDistr'), normalized. `cls`
+ * (1-based) is the class read: getProb.m reads class 1, getProbMarg.m the
+ * requested class ('classes', jobclass).
+ */
 template <class T>
 std::vector<T> level_marginal(const qn::NetworkStruct<T>& L, const MamOptions& opt,
                               std::size_t ist, const mva::AvgResult<T>& avg,
                               std::vector<PhService<T>>& svc, std::vector<T>& classLambda,
-                              bool& closed) {
+                              bool& closed, std::size_t cls = 1) {
     using lang::GlobalConstants;
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     const std::size_t K = L.nclasses;
@@ -196,13 +202,14 @@ std::vector<T> level_marginal(const qn::NetworkStruct<T>& L, const MamOptions& o
         }
     }
 
-    // Both accessors capture ONE output of MMAPPH1FCFS('ncDistr'), i.e. class
-    // 1's marginal, and renormalize it. Reproduced.
+    // Both accessors capture ONE output of MMAPPH1FCFS('ncDistr'), class `cls`'s
+    // marginal, and renormalize it.
     const std::vector<std::vector<T>> d = mmapph1fcfs_ncdistr(arr, svc, maxLevel);
-    std::vector<T> p(d[0].size(), zero);
+    const std::vector<T>& dc = d[cls - 1];
+    std::vector<T> p(dc.size(), zero);
     T mass = zero;
-    for (std::size_t n = 0; n < d[0].size(); ++n) {
-        p[n] = num_abs(d[0][n]);
+    for (std::size_t n = 0; n < dc.size(); ++n) {
+        p[n] = num_abs(dc[n]);
         mass += p[n];
     }
     if (mass > zero)
@@ -338,7 +345,7 @@ std::vector<T> solver_mam_getprobmarg(const qn::NetworkStruct<T>& L, const MamOp
     std::vector<T> classLambda;
     bool closed = false;
     const std::vector<T> p =
-        prob_detail::level_marginal(L, opt, ist, avg, svc, classLambda, closed);
+        prob_detail::level_marginal(L, opt, ist, avg, svc, classLambda, closed, jobclass);
 
     if (p.empty()) {
         const std::size_t levels =

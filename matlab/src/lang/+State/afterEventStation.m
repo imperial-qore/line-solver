@@ -15,7 +15,7 @@ end
 % freed server is NOT filled from the orbit (no promotion); orbiting jobs
 % re-enter only through RETRY events at the memoryless retrial rate.
 isRetrialStation = isfield(sn,'retrialProc') && ~isempty(sn.retrialProc) ...
-    && ist > 0 && any(~cellfun(@isempty, sn.retrialProc(ist,:)));
+    && ist > 0 && ~all(cellfun('isempty', sn.retrialProc(ist,:)));
 % Multiserver MAP service in pair form (solver_ctmc_mapc): a server phase is a pair
 % (i,j) with landing j fixed at the start, and the memory is the landing of the last start.
 mapc = cell(1, R);
@@ -37,6 +37,12 @@ outpreempt = [];
 % representation and rate function mu(c); handle them separately.
 if sn.sched(ist) == SchedStrategy.PAS
     [outspace, outrate, outprob, eventCache, outstart, outpreempt] = State.afterEventStationPAS(sn, ind, ist, inspace, event, class, isSimulation, eventCache, R, V, key);
+    return;
+end
+% Matching (FCFM) stations keep an ordered word of (class, patience phase)
+% pairs and pair jobs off on arrival; see State.afterEventStationMatching.
+if sn.sched(ist) == SchedStrategy.FCFM
+    [outspace, outrate, outprob, eventCache, outstart, outpreempt] = State.afterEventStationMatching(sn, ind, ist, inspace, event, class, isSimulation, eventCache, R, V, key);
     return;
 end
 % Round robin with a finite quantum keeps a quantum-phase block next to the
@@ -66,8 +72,15 @@ end
 isBreakdownStation = isfield(sn,'hasbreakdown') && ~isempty(sn.hasbreakdown) ...
     && numel(sn.hasbreakdown) >= ind && sn.hasbreakdown(ind) == 1;
 downRateScale = 1;
+% The status trails every local variable EXCEPT a synchronous-call (REPLY)
+% blocked-server block, which State.fromMarginal appends after it as the tail
+% of the row (State.replyBlockInfo), so the status sits just ahead of it.
+bdcol = size(inspace,2);
+if isBreakdownStation
+    bdcol = bdcol - State.replyBlockInfo(sn, ind).width;
+end
 if isBreakdownStation && ~isempty(inspace) && (event == EventType.DEP || event == EventType.PHASE)
-    if inspace(1,end) == 0 % server down
+    if inspace(1,bdcol) == 0 % server down
         downRate = 0;
         if ~isempty(sn.downServiceRates) && size(sn.downServiceRates,1) >= ist ...
                 && size(sn.downServiceRates,2) >= class
@@ -96,9 +109,9 @@ switch event
         outspace = [];
         outrate = [];
         outprob = [];
-        if isBreakdownStation && ~isempty(inspace) && inspace(1,end) == 1
+        if isBreakdownStation && ~isempty(inspace) && inspace(1,bdcol) == 1
             outspace = inspace;
-            outspace(:,end) = 0;
+            outspace(:,bdcol) = 0;
             outrate = sn.breakdownMu(ist);
             outprob = 1;
         end
@@ -107,9 +120,9 @@ switch event
         outspace = [];
         outrate = [];
         outprob = [];
-        if isBreakdownStation && ~isempty(inspace) && inspace(1,end) == 0
+        if isBreakdownStation && ~isempty(inspace) && inspace(1,bdcol) == 0
             outspace = inspace;
-            outspace(:,end) = 1;
+            outspace(:,bdcol) = 1;
             outrate = sn.repairMu(ist);
             outprob = 1;
         end
@@ -887,9 +900,9 @@ switch event
                                 outprob = [outprob; ones(size(rate(en,:),1),1)];
                                 %                                    end
                             case SchedStrategy.PSPRIO
-                                % unclear if LD scaling should be with
-                                % ni or with niprio, for now left as ni
-                                % for consistency with HOL multiserver
+                                % load-dependent scaling reads ni while every
+                                % job fits in the servers, and niprio, the size
+                                % of the most urgent group sharing them, otherwise
                                 if all(ni(en) <= S(ist))
                                     % n <= c: all jobs get service, priority doesn't matter
                                     space_srv(en,Ks(class)+k) = space_srv(en,Ks(class)+k) - 1; % record departure

@@ -49,10 +49,11 @@ if ~isempty(TH) && ~isempty(TN)
         ind = sn.stationToNode(ist);
         ANn(ind,:) = AN(ist,:);
     end
+    refstatchain = sn_get_refstat_chain(sn);
     for ind=1:I
         for c = 1:C
             inchain = sn.inchain{c};
-            refstat = sn.refstat(c);
+            refstat = refstatchain(c); % chain anchor station (sn.refstat is per CLASS, c is a chain)
             for r = inchain
                 if sn.nodetype(ind) ~= NodeType.Source
                     switch sn.nodetype(ind)

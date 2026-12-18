@@ -10,6 +10,7 @@ import pandas as pd
 from typing import Optional, Dict, Any, List, Type
 from dataclasses import dataclass, field
 from contextlib import contextmanager
+from itertools import chain
 from ...constants import default_verbose, ProcessType
 from enum import Enum
 
@@ -489,8 +490,10 @@ class SolverAUTO(NetworkSolver):
     @staticmethod
     def selectionIntents() -> List[str]:
         """Tokens that state what the solution is for, rather than naming an
-        algorithm."""
-        return ['default', 'heur', 'sim', 'exact', 'fast', 'accurate', 'bound']
+        algorithm: the AUTO row of doc/line-methods.json without the 'auto'
+        alias, which resolveMethodToken maps to 'default' first."""
+        from line_solver.solvers import method_registry
+        return [m for m in method_registry.methods('AUTO') if m != 'auto']
 
     selection_intents = selectionIntents
 
@@ -609,12 +612,14 @@ class SolverAUTO(NetworkSolver):
         SolverAUTO, which would drift. Mirrors MATLAB familyDeclaringMethod.m.
         """
         for family in self.familyNames():
+            if not self.familyAcceptsModelClass(family, self.model):
+                continue
             try:
                 probe = self._build_family_solver(family, 'default', probe=True)
                 declared = probe.listValidMethods()
-            except Exception:  # noqa: BLE001 - AUTO probe/fallback ladder: any candidate failure moves to the next
-                # A family that cannot even be instantiated on this model cannot
-                # own the token; the next one is asked instead.
+            except Exception as exc:
+                if _auto_must_propagate(exc, family):
+                    raise
                 continue
             if declared and any(token.lower() == str(d).lower() for d in declared):
                 return family
@@ -780,7 +785,10 @@ class SolverAUTO(NetworkSolver):
                             **_forward_options(kw, SolverMVAOptions, _BA_EXTRA_OPTIONS, options=self.options))
         if family == 'lqns':
             from ..wrappers.solver_lqns import SolverLQNS
-            return SolverLQNS(self.model, **kw)
+            # mkw, not kw: the resolved submethod ('qns.conway', 'lqsim', ...)
+            # must reach SolverLQNS, or a pinned 'lqns.qns.conway' ran
+            # qnsolver under the default multiserver pragma (rolia).
+            return SolverLQNS(self.model, **mkw)
         # The three COMPOSITE families used to be handed the inner factory and
         # NOTHING ELSE, so every option the caller stated was dropped before it
         # reached them: `LINE(lqn, method='ln', iter_max=5)` ran the layered
@@ -898,8 +906,15 @@ class SolverAUTO(NetworkSolver):
             traits['map'] = any(n in ('MAP', 'MMPP2') for n in names)
         sched = getattr(sn, 'sched', None)
         if sched is not None:
-            names = [str(getattr(s, 'name', s)).upper() for s in np.asarray(sched).flatten()]
-            if any(n in ('FCFSPRPRIO', 'FCFSPIPRIO', 'LCFSPRPRIO', 'LCFSPIPRIO') for n in names):
+            # sn.sched is a station -> SchedStrategy dict. Flattening the dict
+            # itself through np.asarray yielded one object (the dict), so no
+            # name ever matched and the trait was 'none' on every model.
+            names = [str(getattr(s, 'name', s)).upper() for s in sched.values()]
+            # The split follows SchedStrategyType: 'hol' is exactly NPPrio,
+            # 'ps' the PS family of PRPrio, and 'preempt' the rest of PRPrio
+            # and PNRPrio, SRPTPRIO included.
+            if any(n in ('FCFSPRPRIO', 'FCFSPIPRIO', 'LCFSPRPRIO', 'LCFSPIPRIO',
+                         'SRPTPRIO') for n in names):
                 traits['prio'] = 'preempt'
             elif any(n in ('PSPRIO', 'DPSPRIO', 'GPSPRIO') for n in names):
                 traits['prio'] = 'ps'
@@ -925,17 +940,17 @@ class SolverAUTO(NetworkSolver):
                 verdict = solver.supports(self.model)
             else:
                 verdict = True
-            if isinstance(verdict, tuple):
-                verdict = verdict[0]
-            ok = bool(verdict)
+            ok = self._gate_verdict(verdict)
             if ok and name == 'CTMC':
                 # Feature support is necessary but not sufficient for CTMC:
                 # the chain must also fit memory.
                 from ..solver_ctmc import SolverCTMC
                 ok = bool(SolverCTMC.isStateSpaceTractable(
                     self.model, getattr(solver, 'options', None))[0])
-        except Exception:  # noqa: BLE001 - AUTO probe/fallback ladder: any candidate failure moves to the next
-            ok = False
+        except Exception as exc:
+            if _auto_must_propagate(exc, name):
+                raise
+            return False
         self._supports_cache[name] = ok
         return ok
 
@@ -947,6 +962,9 @@ class SolverAUTO(NetworkSolver):
         feature set cannot express live (product form for 'exact', finite
         capacity, NC 'mem' applicability).
         """
+        return next(self._ranked_candidates(order, method_token), None)
+
+    def _ranked_candidates(self, order, method_token=None):
         for name in order:
             if name not in self._candidate_solvers:
                 continue
@@ -959,8 +977,7 @@ class SolverAUTO(NetworkSolver):
             # exactness-gated choice would still run the solver's default
             # (approximate) method.
             self._pinned_methods[name.upper()] = method_token or 'default'
-            return name
-        return None
+            yield name
 
     def _solver_supports_method(self, name: str, method_token: str) -> bool:
         """Method-level gate for a candidate name."""
@@ -968,12 +985,11 @@ class SolverAUTO(NetworkSolver):
             solver = self._create_solver(name)
             if not hasattr(solver, 'supportsModelMethod'):
                 return True
-            verdict = solver.supportsModelMethod(method_token)
-            if isinstance(verdict, tuple):
-                verdict = verdict[0]
-            return bool(verdict)
-        except Exception:  # noqa: BLE001 - AUTO probe/fallback ladder: any candidate failure moves to the next
-            return True
+            return self._gate_verdict(solver.supportsModelMethod(method_token))
+        except Exception as exc:
+            if _auto_must_propagate(exc, name):
+                raise
+            return False
 
     def _selection_mode(self) -> str:
         """Dispatch mode requested by the caller, lowercased."""
@@ -1076,6 +1092,9 @@ class SolverAUTO(NetworkSolver):
         return choice or 'MVA'
 
     def _select_solver_exact(self, method_name: str = 'getAvg') -> Optional[str]:
+        return next(self._exact_candidates(method_name), None)
+
+    def _exact_candidates(self, method_name):
         """Ranked choice restricted to exact solvers.
 
         Exactness overrides the global MVA > NC order. Mirrors MATLAB
@@ -1083,17 +1102,20 @@ class SolverAUTO(NetworkSolver):
         """
         analyzer = self._analyzer
         if method_name.startswith('sample'):
-            order = ['SSA', 'LDES']
-        elif (method_name.startswith('getTranProb') or method_name.startswith('getCdf')
+            # Event-path sampling runs each simulator's native method.
+            return self._ranked_candidates(['SSA', 'LDES'])
+        if (method_name.startswith('getTranProb') or method_name.startswith('getCdf')
               or method_name.startswith('getTranCdf') or method_name == 'getPerctRespT'
               or method_name == 'getTranAvg'):
             order = ['CTMC']
         elif method_name.startswith('getProb'):
             order = ['NC', 'CTMC'] if analyzer.has_product_form() else ['CTMC']
         elif analyzer.has_product_form() and not analyzer.has_multi_server():
-            order = ['NC', 'CTMC']
+            order = ['NC', 'CTMC', 'MVA']
         else:
-            order = ['CTMC', 'NC']
+            order = ['CTMC', 'NC', 'MVA']
+        if analyzer.has_cache():
+            order = [name for name in order if name not in ('NC', 'MVA')]
         # An OPEN class makes the CTMC a TRUNCATED chain (a cutoff on every
         # station), which is an approximation, so it cannot answer an exact
         # request: an M/M/1 came back at QLen 0.9946 under the name exact. MVA is
@@ -1101,21 +1123,24 @@ class SolverAUTO(NetworkSolver):
         sn = getattr(self, '_sn', None)
         if sn is not None and np.any(np.isinf(np.asarray(sn.njobs, dtype=float))):
             order = [s for s in order if s != 'CTMC']
-            if analyzer.has_product_form():
+            if 'NC' in order and analyzer.has_product_form():
                 order = ['MVA'] + [s for s in order if s != 'MVA']
         # Gate on the method-level rule, not just the feature set: NC and MVA
         # reject 'exact' on a non-product-form model, which a flat feature set
         # cannot express.
-        return self._choose_ranked(order, 'exact')
+        return self._ranked_candidates(order, 'exact')
 
     def _select_solver_sim(self, method_name: str = 'getAvg') -> Optional[str]:
+        return next(self._sim_candidates(method_name), None)
+
+    def _sim_candidates(self, method_name):
         """Ranked choice restricted to simulators: LDES leads, SSA leads for
         event-level sampling. Mirrors MATLAB chooseSolverSim.m."""
         if method_name in ('sample', 'sampleSys'):
             order = ['SSA', 'LDES']
         else:
             order = ['LDES', 'SSA']
-        return self._choose_ranked(order)
+        return self._ranked_candidates(order)
 
     def _ctmc_solver(self):
         """The CTMC candidate, built on demand.
@@ -1260,6 +1285,8 @@ class SolverAUTO(NetworkSolver):
         # solver it picks narrates its own analysis rather than being nested
         # and silenced. It announces the choice instead.
         from line_solver.api.io import console as _console
+        self._result = None
+        self._selected_solver = None
         _console.step('AUTO selecting a solver for this model')
         line_debug("AUTO solver starting: method=%s, model=%s",
                    self.options.selection_method,
@@ -1297,16 +1324,15 @@ class SolverAUTO(NetworkSolver):
             self._solver_method = 'default'
 
         # Handle high-level selection methods
-        if solver_part == 'sim':
-            self._selected_solver_name = self._select_solver_sim() or 'LDES'
-        elif solver_part == 'exact':
-            # An exact request must not silently return an approximation.
-            choice = self._select_solver_exact()
-            if choice is None:
-                raise LineUnsupportedError("SolverAUTO: no exact solver supports this model; "
+        remaining_candidates = None
+        if solver_part in ('exact', 'sim'):
+            remaining_candidates = (self._exact_candidates('getAvg') if solver_part == 'exact'
+                                    else self._sim_candidates('getAvg'))
+            self._selected_solver_name = next(remaining_candidates, None)
+            if self._selected_solver_name is None:
+                raise LineUnsupportedError(f"SolverAUTO: no {solver_part} solver supports this model; "
                                            "use method 'default' for the approximate heuristic",
                                            error_id='LINE:unsupported:Method')
-            self._selected_solver_name = choice
         elif solver_part == 'fast':
             self._selected_solver_name = self._choose_ranked(
                 ['MVA', 'NC', 'Fluid', 'MAM']) or self._select_solver_heuristic()
@@ -1334,44 +1360,32 @@ class SolverAUTO(NetworkSolver):
                 print(f"SolverAUTO: Using method '{self._solver_method}'")
             print(f"SolverAUTO: Candidates were {self._candidate_solvers}")
 
-        # Create and run solver
-        line_debug("AUTO attempting solver: %s", self._selected_solver_name, options=self.options)
-        try:
-            self._selected_solver = self._create_solver(self._selected_solver_name, self._solver_method)
-            _console.substep('chose Solver%s', self._selected_solver_name)
-            # the delegate narrates its own run: it calls runAnalyzer directly,
-            # so its console run is opened by _ensureAvgResults on the accessor
-            if hasattr(self._selected_solver, '_ensureAvgResults'):
-                self._selected_solver._ensureAvgResults()
-            else:
-                self._selected_solver.runAnalyzer()
-            self._result = self._selected_solver
-        except Exception as e:
-            # An explicit 'bound' request must not silently degrade to a point
-            # estimate from the candidate pool.
-            if self._selected_solver_name == 'BA':
-                raise
-            if _auto_must_propagate(e, self._selected_solver_name):
-                raise
-            # Try fallback to other candidates
-            for candidate in self._candidate_solvers:
-                if candidate != self._selected_solver_name:
-                    try:
-                        if self.options.verbose:
-                            print(f"SolverAUTO: Trying fallback to '{candidate}'")
-                        self._selected_solver = self._create_solver(candidate, self._solver_method)
-                        self._selected_solver.runAnalyzer()
-                        self._selected_solver_name = candidate
-                        self._result = self._selected_solver
-                        break
-                    except Exception as ce:  # noqa: BLE001 - AUTO fallback ladder, decided by category
-                        if _auto_must_propagate(ce, candidate):
-                            raise
-                        continue
-            else:
-                raise make_line_error(f"All solver candidates failed. Last error: {e}", error_id_of(e))
+        first = self._selected_solver_name
+        if remaining_candidates is None:
+            remaining_candidates = (name for name in self._candidate_solvers if name != first)
 
-        return self
+        last_error = None
+        for candidate in chain((first,), remaining_candidates):
+            try:
+                line_debug("AUTO attempting solver: %s", candidate, options=self.options)
+                solver = self._create_solver(candidate, self._solver_method)
+                _console.substep('chose Solver%s', candidate)
+                if hasattr(solver, '_ensureAvgResults'):
+                    solver._ensureAvgResults()
+                else:
+                    solver.runAnalyzer()
+            except Exception as exc:
+                if first == 'BA' or _auto_must_propagate(exc, candidate):
+                    raise
+                last_error = exc
+                continue
+            self._selected_solver_name = candidate
+            self._selected_solver = solver
+            self._result = solver
+            return self
+
+        raise make_line_error(f"All solver candidates failed. Last error: {last_error}",
+                              error_id_of(last_error)) from last_error
 
     # ------------------------------------------------------------------
     # Family-resolved accessors.
@@ -1594,7 +1608,7 @@ class SolverAUTO(NetworkSolver):
                 last_error = e
                 continue
         raise make_line_error("SolverAUTO: no %s candidate could solve this model. "
-                              "Last error: %s" % (model_family, last_error), error_id_of(last_error))
+                              "Last error: %s" % (model_family, last_error), error_id_of(last_error)) from last_error
 
     def _run_family(self, family: str, method: str = 'default'):
         """Build and run the pinned family's solver, with no candidate ranking.
@@ -1615,10 +1629,11 @@ class SolverAUTO(NetworkSolver):
                 % (family, needs, type(self.model).__name__), error_id='LINE:unsupported:Method')
         self._selected_solver_name = family.upper()
         self._solver_method = method
-        self._selected_solver = self._build_family_solver(family, method)
-        if hasattr(self._selected_solver, 'runAnalyzer'):
-            self._selected_solver.runAnalyzer()
-        self._result = self._selected_solver
+        solver = self._build_family_solver(family, method)
+        if hasattr(solver, 'runAnalyzer'):
+            solver.runAnalyzer()
+        self._selected_solver = solver
+        self._result = solver
         # DEBUG only, as in MATLAB: the delegate's banner already names the solver
         line_debug("SolverAUTO: family '%s' (method '%s')", family, method, options=self.options)
         return self
@@ -1719,8 +1734,9 @@ class SolverAUTO(NetworkSolver):
                 if hasattr(solver, 'supports') and callable(solver.supports):
                     if solver.supports(model):
                         return True
-            except Exception:  # noqa: BLE001, S110 - AUTO probe/fallback ladder: any candidate failure moves to the next
-                pass
+            except Exception as exc:
+                if _auto_must_propagate(exc, candidate):
+                    raise
 
         # No candidate supports the model. This previously returned
         # len(self._candidate_solvers) > 0, i.e. True whenever any candidate
@@ -1774,7 +1790,7 @@ class SolverAUTO(NetworkSolver):
             Sorted list of accepted method names.
         """
         from line_solver.solvers import method_registry
-        methods = list(self.selectionIntents()) + ['auto']
+        methods = list(method_registry.methods('AUTO'))  # the intents and the 'auto' alias
         for family in self.familyNames():
             try:
                 # Built only to learn whether the family can be INSTANTIATED
@@ -2119,7 +2135,12 @@ class SolverAUTO(NetworkSolver):
                 continue
             try:
                 probe = self._build_family_solver(family, 'default', probe=True)
-                declared = probe.listValidMethods()
+                # SolverFLD narrows its listValidMethods by the model, as MATLAB
+                # does, but its gate EXPLAINS the single-station limits it drops
+                # (no patience law, no horizon), so the report keeps a row for
+                # every method it declares and lets the gate give the reason
+                declared_fn = getattr(type(probe), '_declaredMethods', None)
+                declared = declared_fn() if declared_fn is not None else probe.listValidMethods()
             except Exception:  # noqa: BLE001 - AUTO probe/fallback ladder: any candidate failure moves to the next
                 # A family that cannot even be instantiated here (SolverLQNS
                 # without the lqns binary, SolverLN on a flat Network)
@@ -2238,10 +2259,15 @@ class SolverAUTO(NetworkSolver):
         """
         gate = getattr(probe, 'supportsModelMethod', None)
         if gate is None:
+            supports = getattr(probe, 'supports', None)
+            # A composite such as ENV has no flat model to test with supports().
+            model = getattr(probe, 'model', None)
+            if supports is None or model is None:
+                return True, ''
             try:
-                return bool(probe.supports(probe.model)), ''
-            except Exception:  # noqa: BLE001 - probe of an arbitrary family solver, see docstring
-                return True, ''  # no claim, no gate
+                return SolverAUTO._gate_verdict(supports(model)), ''
+            except Exception as exc:  # noqa: BLE001 - report the failed probe to findSolver
+                return False, str(exc)
         try:
             answer = gate(method)
         except Exception as e:  # noqa: BLE001 - probe of an arbitrary family solver, see docstring
@@ -2336,7 +2362,8 @@ class SolverAUTO(NetworkSolver):
         Returns:
             Sorted list of method names this model can run.
         """
-        methods = list(self.selectionIntents()) + ['auto']
+        from line_solver.solvers import method_registry
+        methods = list(method_registry.methods('AUTO'))  # the intents and the 'auto' alias
         T = self.findSolver()
         for _, row in T.iterrows():
             methods.append(row['Method'])
@@ -2428,40 +2455,26 @@ class SolverAUTO(NetworkSolver):
         if self._selected_solver is None:
             self.runAnalyzer()
 
-        # Determine proposed solvers to try
-        proposed_solvers = []
+        mode = self.options.selection_method
+        if self._pinned_family is not None or mode == 'bound':
+            candidates = (self._selected_solver_name,)
+        elif mode == 'exact':
+            candidates = self._exact_candidates(method_name)
+        elif mode == 'sim':
+            candidates = self._sim_candidates(method_name)
+        else:
+            best = self._choose_solver_for_method(method_name)
+            candidates = dict.fromkeys([best, self._selected_solver_name, *self._candidate_solvers])
 
-        # First priority: method-specific best solver
-        best_for_method = self._choose_solver_for_method(method_name)
-        if best_for_method and best_for_method != self._selected_solver_name:
-            try:
-                best_solver = self._create_solver(best_for_method)
-                if best_solver.supports(self.model) if hasattr(best_solver, 'supports') else True:
-                    proposed_solvers.append(best_solver)
-            except Exception:  # noqa: BLE001, S110 - AUTO probe/fallback ladder: any candidate failure moves to the next
-                pass  # If can't create, skip to next
-
-        # Second priority: currently selected solver
-        proposed_solvers.append(self._selected_solver)
-
-        # Third priority: other candidates
-        for candidate in self._candidate_solvers:
-            if candidate != self._selected_solver_name and candidate != best_for_method:
-                try:
-                    solver = self._create_solver(candidate)
-                    proposed_solvers.append(solver)
-                except Exception:  # noqa: BLE001, S110 - AUTO probe/fallback ladder: any candidate failure moves to the next
-                    pass  # Skip if can't create
-
-        # Try each proposed solver in order
         last_error = None
-        for solver in proposed_solvers:
+        for candidate in candidates:
+            if candidate is None:
+                continue
             try:
-                if not (hasattr(solver, 'supports') and callable(solver.supports)):
-                    # Solver doesn't support method or check fails, try anyway
-                    pass
-                elif not solver.supports(self.model):
-                    # Skip this solver if it doesn't support the model
+                solver = (self._selected_solver if candidate == self._selected_solver_name
+                          else self._create_solver(candidate))
+                supports = getattr(solver, 'supports', None)
+                if callable(supports) and not self._gate_verdict(supports(self.model)):
                     continue
 
                 if not hasattr(solver, method_name):
@@ -2478,25 +2491,26 @@ class SolverAUTO(NetworkSolver):
                     print(f"SolverAUTO: Method '{method_name}' succeeded with {solver.__class__.__name__}")
 
                 # Update selected solver if different
-                if solver != self._selected_solver:
+                if solver is not self._selected_solver:
                     self._selected_solver = solver
-                    self._selected_solver_name = solver.__class__.__name__.replace('SolverNative', '').replace('Solver', '')
+                    self._result = solver
+                    self._selected_solver_name = candidate
 
                 return result
 
             except Exception as e:  # noqa: BLE001 - AUTO fallback ladder, decided by category
-                if _auto_must_propagate(e, solver.__class__.__name__):
+                if _auto_must_propagate(e, candidate):
                     raise
                 last_error = e
                 if self.options.verbose:
-                    print(f"SolverAUTO: {solver.__class__.__name__} failed for '{method_name}': {str(e)}")
+                    print(f"SolverAUTO: {candidate} failed for '{method_name}': {str(e)}")
                 continue
 
         # All solvers failed
         error_msg = f"All solvers failed for method '{method_name}'"
-        if last_error:
-            error_msg += f". Last error: {str(last_error)}"
-        raise make_line_error(error_msg, error_id_of(last_error) if last_error is not None else None)
+        if last_error is None:
+            raise LineUnsupportedError(error_msg, error_id='LINE:unsupported:NoCandidate')
+        raise make_line_error(f"{error_msg}. Last error: {last_error}", error_id_of(last_error)) from last_error
 
     # ========== Basic Metric Methods ==========
 

@@ -182,9 +182,13 @@ public class InitStateModel {
         System.out.println("\nMethod 3: Uniform prior over states with same job counts");
         model.initFromMarginal(new Matrix("[0,0;4,1]"));
         System.out.println("Initial state: Uniform distribution over all valid states with same job counts");
-        
-        // Note: Setting uniform prior requires access to state space methods
-        // This is a simplified version showing the concept
+
+        // Spread the prior evenly over every state of the queue that holds these
+        // job counts, as the MATLAB and Python twins do
+        Matrix prior = node[1].getStatePrior();
+        Matrix uniform = new Matrix(prior.getNumRows(), prior.getNumCols());
+        uniform.fill(1.0 / prior.length());
+        node[1].setStatePrior(uniform);
         try {
             FLD solverFluid3 = new FLD(model, options);
             System.out.println("Fluid solver completed for uniform prior initialization");

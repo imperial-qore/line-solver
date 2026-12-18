@@ -14,7 +14,7 @@ retained as thin delegators to the unified engine.
 import warnings
 import numpy as np
 from dataclasses import dataclass
-from typing import Optional, Dict, List, Tuple
+from typing import Any, Optional, Dict, List, Tuple
 
 from ...sn import NetworkStruct, NodeType
 
@@ -37,6 +37,7 @@ class SolverSSAOptions:
     nreplicas: Optional[int] = None  # options.config.nreplicas: replications of the parallel method (None = 8)
     state_space_gen: str = 'default'  # options.config.state_space_gen: 'full' reads metrics off the simulated state space (NRM)
     timestep: Optional[float] = None  # options.timestep: fixed step h of the 'tstep' method (None = default rule)
+    confint: Any = False          # options.confint: batch-means confidence intervals (True = 95%, or a level in (0, 1))
 
 
 @dataclass
@@ -80,6 +81,18 @@ class SolverSSAReturn:
     uniqStates: Optional[List] = None
     pi: Optional[np.ndarray] = None
     timedOut: bool = False
+    # Per-batch estimates of the engine that ran, dict of (B, M, K) arrays 'Q', 'U', 'T', 'R': the
+    # input of the batch-means intervals (ssa_batch_ci). None when the engine kept no batches
+    # (parallel replications, the state-space NRM, a Petri net, or a path too short).
+    batch_stats: Optional[Dict] = None
+    # Batch-means confidence half-widths (M x K), None unless options.confint asked for them
+    # and the engine kept batches.
+    QNCI: Optional[np.ndarray] = None
+    UNCI: Optional[np.ndarray] = None
+    RNCI: Optional[np.ndarray] = None
+    TNCI: Optional[np.ndarray] = None
+    ANCI: Optional[np.ndarray] = None
+    WNCI: Optional[np.ndarray] = None
 
 
 def _has_cache_nodes(sn: NetworkStruct) -> bool:
@@ -156,7 +169,34 @@ def solver_ssa(
     if ret is not None and ret.T is not None and ret.X is not None:
         from .imm_tput_balance import ssa_imm_tput_balance
         ssa_imm_tput_balance(sn, ret.Q, ret.R, ret.T, ret.C, ret.X, ret.A)
+    _ssa_confint(sn, options, ret)
     return ret
+
+
+def _ssa_confint(sn, options, ret) -> None:
+    """Batch-means half-widths from the batches the engine kept (MATLAB ssa_confint).
+
+    When an interval was asked for and the engine kept no batches (the parallel
+    replications, the state-space NRM variant, a Petri net under NRM, or a path too short
+    for 20 batches of 10 events), say so instead of reporting none silently or a width of
+    zero. The tstep engine has no sample path at all and says nothing, as in MATLAB.
+    """
+    from ....solvers.base import parse_confint
+    enabled, level = parse_confint(getattr(options, 'confint', False))
+    if not enabled or ret is None:
+        return
+    if str(getattr(ret, 'method', '')).lower() == 'tstep':
+        return
+    from .batch_ci import ssa_batch_ci
+    cis = ssa_batch_ci(ret.batch_stats, level, sn)
+    if cis[0] is None:
+        from ...io.logging import line_warning
+        line_warning('solver_ssa_analyzer',
+                     "No confidence interval: the %s run kept no batch means (see ssa_batch_ci); "
+                     "rerun with method='serial' or 'nrm' and more samples.", getattr(ret, 'method', 'ssa'))
+        return
+    ret.QNCI, ret.UNCI, ret.RNCI, ret.TNCI, ret.ANCI, ret.WNCI = cis
+    ret.Q_ci, ret.U_ci, ret.R_ci, ret.T_ci = ret.QNCI, ret.UNCI, ret.RNCI, ret.TNCI
 
 
 def _solver_ssa_engines(
@@ -167,7 +207,7 @@ def _solver_ssa_engines(
     """SSA engine dispatcher. Routes by ``options.method``.
 
     - ``default`` / ``serial`` / ``ssa`` -> afterEvent serial engine
-    - ``parallel`` / ``para``            -> seeded serial replicas
+    - ``parallel`` / ``para`` / ``pana`` -> seeded serial replicas (NRM when eligible)
     - ``nrm``                            -> dedicated next-reaction method
                                             (falls back to serial if unsupported)
     - ``tstep``                          -> fixed-increment time-stepped
@@ -212,8 +252,11 @@ def _solver_ssa_engines(
     if getattr(options, 'record_events', False):
         return solver_ssa_basic(sn, options, model)
 
-    if method in ('parallel', 'para', 'ssa.parallel'):
-        # NRM-eligible model runs on the fast single-run NRM rather than replicated serial.
+    if method in ('parallel', 'para', 'pana', 'ssa.parallel'):
+        # 'pana' is a third spelling of 'parallel', as in MATLAB solver_ssa_analyzer
+        # (case {'para','pana','parallel'}), the JAR and C++; it is NOT the PANACEA
+        # expansion of SolverNC. NRM-eligible model runs on the fast single-run NRM
+        # rather than replicated serial.
         from .nrm import solver_ssa_nrm_dispatch, _nrm_eligible
         if _nrm_eligible(sn):
             return solver_ssa_nrm_dispatch(sn, options)
@@ -221,15 +264,11 @@ def _solver_ssa_engines(
     if method == 'nrm':
         from .nrm import (solver_ssa_nrm_dispatch, _ALLOWED_SCHED, _fcr_nrm_ok,
                           _impatience_nrm_ok, _phase_nrm_ok,
-                          _cache_nrm_ok, _gd_nrm_ok, _reply_nrm_ok, _sdr_nrm_ok,
-                          firingdep_reason)
-        # A marking-dependent firing rate is REFUSED under an explicit 'nrm', not
-        # served by the serial fallback below: the caller named the engine whose
-        # reactions have constant propensities (as in C++ and MATLAB). 'default'
-        # and 'parallel' run the serial engine instead (_nrm_eligible).
-        fd_why = firingdep_reason(sn)
-        if fd_why:
-            raise LineUnsupportedError(fd_why, error_id='LINE:unsupported:FiringRateDependence')
+                          _cache_nrm_ok, _gd_nrm_ok, _sdr_nrm_ok)
+        # A marking-dependent firing rate is SERVED under an explicit 'nrm': the
+        # SPN run loop multiplies each mode's propensity by g(input-place
+        # marking) at every refresh (rec.gdep). 'default' and 'parallel' keep
+        # preferring the serial engine for it (_nrm_eligible).
         try:
             supported = all(
                 (sn.sched.get(ist) if isinstance(sn.sched, dict) else sn.sched[ist]) in _ALLOWED_SCHED
@@ -253,10 +292,8 @@ def _solver_ssa_engines(
         # the per-station propensity closures do not receive.
         if supported and not _gd_nrm_ok(sn):
             supported = False
-        # A synchronous call holds the caller's server until its REPLY returns;
-        # the reaction network has no counter for the hold.
-        if supported and not _reply_nrm_ok(sn):
-            supported = False
+        # A synchronous call holds the caller's server until its REPLY returns; the
+        # NRM carries the hold as a per-(caller, calling class) counter (nrm._Rep).
         # State-dependent routing draws from sn.rtfun, which only the serial engine evaluates.
         if supported and not _sdr_nrm_ok(sn):
             supported = False
@@ -264,11 +301,12 @@ def _solver_ssa_engines(
         from .nrm import _orbitext_nrm_ok
         if supported and not _orbitext_nrm_ok(sn):
             supported = False
-        # True BAS holds a refused job at the blocking station; only the serial
-        # engine has the held-job arcs (BUG-110).
+        # True BAS holds a refused job at the blocking station; the NRM carries it
+        # as a held-job counter per (station, target) (nrm._Bas), except at an
+        # order-independent (PAS) blocking station, which keeps no waiting buffer.
         from .nrm import _bas_nrm_ok
         if supported and not _bas_nrm_ok(sn):
-            warnings.warn("NRM has no held-job arcs for true BAS blocking; falling back to the serial method.")
+            warnings.warn("NRM cannot read the in-service count of a PAS true-BAS station; falling back to the serial method.")
             supported = False
         if supported:
             return solver_ssa_nrm_dispatch(sn, options)

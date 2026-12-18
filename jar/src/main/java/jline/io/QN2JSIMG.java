@@ -44,12 +44,44 @@ import static jline.lang.state.ToMarginal.toMarginal;
 public class QN2JSIMG {
 
     /**
-     * Writes a Network model to JSIMG format at a temporary location.
+     * The state row a JSIM document preloads at a station (MATLAB writeJSIM.m, preload block).
      *
-     * @param model The Network model to export
-     * @return Path to the generated JSIMG file
-     * @throws ParserConfigurationException if XML parsing fails
+     * <p>JSIM preloads ONE state. Several candidate rows are weighted by the node's prior: a
+     * prior with a single non-zero entry selects that row, and a prior with more than one is
+     * refused, since one document cannot hold a distribution (decision of 2026-12-06, TODO
+     * "JSIM preload follows stateprior"). The transient ensemble and the sample paths DRAW each
+     * run's row from the prior first ({@code SolverJMT.preloadDraw}), so they reach here with a
+     * single row. Without candidates the node's own state is returned unchanged.
+     *
+     * @param sn        the network struct
+     * @param nodeIndex the station's node index (0-based)
+     * @param s0        the node's state rows
+     * @param prior     the node's prior over those rows (may be null or empty)
+     * @return the one-row state the preload carries
      */
+    public static Matrix preloadRow(NetworkStruct sn, int nodeIndex, Matrix s0, Matrix prior) {
+        if (s0 == null || s0.getNumRows() <= 1 || prior == null || prior.getNumElements() != s0.getNumRows()) {
+            return s0;
+        }
+        int first = -1;
+        int nz = 0;
+        for (int k = 0; k < prior.getNumElements(); k++) {
+            if (prior.get(k) > 0) {
+                if (first < 0) {
+                    first = k;
+                }
+                nz++;
+            }
+        }
+        if (nz > 1) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Analysis"),
+                    "Station " + sn.nodenames.get(nodeIndex) + " has " + nz + " initial states with non-zero prior, "
+                            + "but a JSIM run preloads a single state. Use getTranAvg or sample*, which draw each "
+                            + "replication's initial state from the prior, or set a prior with one non-zero entry.");
+        }
+        return s0.getRow(nz == 1 ? first : 0);
+    }
+
     /**
      * JMT has no round-robin (time-slice) server: refuse RR stations rather than
      * export a model JMT would simulate under a different discipline.
@@ -69,6 +101,13 @@ public class QN2JSIMG {
         }
     }
 
+    /**
+     * Writes a Network model to JSIMG format at a temporary location.
+     *
+     * @param model The Network model to export
+     * @return Path to the generated JSIMG file
+     * @throws ParserConfigurationException if XML parsing fails
+     */
     public static String writeJSIM(Network model) throws ParserConfigurationException {
         return writeJSIM(model, model.getStruct(), null);
     }
@@ -296,12 +335,13 @@ public class QN2JSIMG {
             org.w3c.dom.Element stationPopulationsNode = null;
 
             if (sn.nodetype.get(nodeIndex) != NodeType.Source && sn.nodetype.get(nodeIndex) != NodeType.Join) {
-                State.StateMarginalStatistics sms = toMarginal(sn, nodeIndex, s0.get(model.getStatefulNodes().get(isf)), null, null, null, null, null);
+                jline.lang.nodes.StatefulNode sfNode = model.getStatefulNodes().get(isf);
+                Matrix row = preloadRow(sn, nodeIndex, s0.get(sfNode),
+                        sn.stateprior == null ? null : sn.stateprior.get(sfNode));
+                State.StateMarginalStatistics sms = toMarginal(sn, nodeIndex, row, null, null, null, null, null);
                 stationPopulationsNode = xml.simDoc.createElement("stationPopulations");
                 stationPopulationsNode.setAttribute("stationName", sn.nodenames.get(nodeIndex));
 
-                // TODO: here we assume that the current state is the one on top of the state data structure
-                // however it could be that stateprior places the mass on another (or multiple other) states
                 for (int r = 0; r < numOfClasses; r++) {
                     org.w3c.dom.Element classPopulationNode = xml.simDoc.createElement("classPopulation");
 

@@ -25,7 +25,7 @@ import numpy as np
 from typing import Dict, List, Tuple, Optional, Any
 from dataclasses import dataclass
 from enum import Enum
-from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError, LineUnsupportedValueError
 from line_solver.api.mam.map_analysis import map_lambda
 
 
@@ -297,10 +297,8 @@ class RetrialQueueResult:
 
 class RetrialQueueAnalyzer:
     """
-    Framework for analyzing BMAP/PH/N/N retrial queues.
-
-    Provides the foundation for future full solver implementation,
-    including topology detection, parameter extraction, and QBD setup.
+    Analyzer for BMAP/PH/N/N retrial queues: topology detection, parameter
+    extraction, and the solution by the qsys_bmapphnn_retrial engine.
 
     Example::
 
@@ -316,12 +314,14 @@ class RetrialQueueAnalyzer:
 
         Args:
             sn: NetworkStruct with queue configuration
-            options: Analysis options (tolerance, max iterations, etc.)
+            options: Analysis options: 'tolerance' (default 1e-8) and
+                'max_retrial_orbit' (fixed orbit truncation level). The
+                BMAP/PH/N/N engine solves the truncated chain directly, so it
+                takes no iteration count.
         """
         self.sn = sn
         self.options = options or {}
         self.tolerance = self.options.get('tolerance', 1e-8)
-        self.max_iterations = self.options.get('max_iterations', 1000)
         self.max_retrial_orbit = self.options.get('max_retrial_orbit', 100)
 
     def detect_queue_type(self) -> QueueType:
@@ -564,270 +564,43 @@ class RetrialQueueAnalyzer:
 
         return params
 
-    def build_qbd_statespace(self,
-                            bmap: BmapMatrix,
-                            ph_service: PhDistribution,
-                            retrial_params: Dict[str, float]
-                            ) -> Optional[QbdStatespace]:
-        """
-        Build QBD state space for the retrial queue.
-
-        This constructs the generator matrix blocks for the QBD process
-        following the BMAP/PH/N/N retrial queue formulation.
-
-        Args:
-            bmap: BMAP arrival process
-            ph_service: PH service distribution
-            retrial_params: Retrial parameters (alpha, gamma, p, R, N)
-
-        Returns:
-            QbdStatespace instance or None if construction fails
-        """
-        if bmap is None or ph_service is None or retrial_params is None:
-            return None
-
-        # Extract parameters
-        D0 = bmap.D0
-        D1 = bmap.D_batch[0] if bmap.D_batch else np.zeros_like(D0)
-        beta = ph_service.beta
-        S = ph_service.S
-        alpha = retrial_params['alpha']
-        gamma = retrial_params.get('gamma', 0.0)
-        N = retrial_params.get('N', 1)
-
-        # Dimensions
-        m_a = D0.shape[0]  # BMAP phases
-        m_s = S.shape[0]   # Service phases
-        phase_dim = m_a * m_s * N  # Combined phase dimension
-
-        # Exit rate vector for service
-        e_s = np.ones(m_s)
-        S0 = -S @ e_s
-
-        # Identity matrices
-        I_a = np.eye(m_a)
-        I_s = np.eye(m_s)
-
-        # see _kb/03-api-layer.md for rationale
-
-        # Simplified construction for single-server case
-        if N == 1:
-            # Phase = (arrival phase, service phase, server state)
-            # Server state: 0 = idle, 1 = busy
-
-            # Build A0 (arrivals when server busy - go to orbit)
-            A0 = np.kron(D1, I_s)
-
-            # Build A2 (retrials from orbit when server becomes free)
-            A2 = alpha * np.kron(I_a, np.outer(S0, beta))
-
-            # Build A1 (internal transitions + arrivals when idle)
-            A1 = np.kron(D0, I_s) + np.kron(I_a, S)
-
-            # Add impatience (customers leaving orbit)
-            if gamma > 0:
-                A1 = A1 + gamma * np.eye(phase_dim)
-
-            # Boundary block B0
-            B0 = np.kron(D0 + D1, I_s) + np.kron(I_a, S)
-
-        else:
-            # Multi-server case - more complex construction
-            # Placeholder: return None for now
-            return None
-
-        return QbdStatespace(
-            A0=A0,
-            A1=A1,
-            A2=A2,
-            B0=B0,
-            max_level=self.max_retrial_orbit,
-            phase_dim=phase_dim
-        )
-
     def analyze(self) -> RetrialQueueResult:
         """
         Analyze the retrial queue.
 
-        This is the main entry point for analysis:
-        1. Detect queue type
-        2. Extract arrival and service parameters
-        3. Build QBD state space
-        4. Solve for stationary distribution using matrix-analytic methods
-        5. Compute performance metrics
+        A RETRIAL topology (qsys_is_retrial) is solved by the BMAP/PH/N/N engine
+        qsys_bmapphnn_retrial (Dudin et al., Mathematics 2025), for any number
+        of servers N, with the parameters extracted exactly as SolverMAM
+        extracts them (solver_mam_retrial). This method used to build a QBD of
+        its own that existed only for N = 1 and returned an empty, non-converged
+        result for every multi-server queue.
 
         Returns:
             RetrialQueueResult with performance metrics
+
+        Raises:
+            ValueError: for a STANDARD queue (no retrial or reneging)
+            LineUnsupportedError: for a queue with reneging (queue
+                abandonment), whose MAP/M/s+G solution SolverMAM returns as
+                station metrics rather than as a RetrialQueueResult
         """
         queue_type = self.detect_queue_type()
 
         if queue_type == QueueType.STANDARD:
             raise ValueError("Standard queue - use standard analyzer")
+        if queue_type != QueueType.RETRIAL:
+            from ..io.errors import LineUnsupportedError
+            raise LineUnsupportedError(
+                'RetrialQueueAnalyzer solves BMAP/PH/N/N retrial queues; a queue with '
+                'reneging is solved by SolverMAM (solver_mam_retrial).',
+                error_id='LINE:unsupported:Analysis')
 
-        # Extract parameters
-        bmap = self.extract_bmap()
-        ph_service = self.extract_ph_service()
-        retrial_params = self.extract_retrial_parameters()
-
-        if bmap is None or ph_service is None or retrial_params is None:
-            return RetrialQueueResult(
-                queue_type=queue_type,
-                L_orbit=0.0,
-                N_server=0.0,
-                utilization=0.0,
-                throughput=0.0,
-                P_idle=1.0,
-                P_empty_orbit=1.0,
-                converged=False,
-                error=np.inf
-            )
-
-        # Build QBD state space
-        qbd = self.build_qbd_statespace(bmap, ph_service, retrial_params)
-
-        if qbd is None:
-            return RetrialQueueResult(
-                queue_type=queue_type,
-                L_orbit=0.0,
-                N_server=0.0,
-                utilization=0.0,
-                throughput=0.0,
-                P_idle=1.0,
-                P_empty_orbit=1.0,
-                converged=False,
-                error=np.inf
-            )
-
-        # Solve QBD using matrix-geometric method
-        try:
-            pi, R, converged, iterations, error = self._solve_qbd_matrix_geometric(qbd)
-        except np.linalg.LinAlgError:  # singular QBD blocks: reported as converged=False, error=inf
-            return RetrialQueueResult(
-                queue_type=queue_type,
-                L_orbit=0.0,
-                N_server=0.0,
-                utilization=0.0,
-                throughput=0.0,
-                P_idle=1.0,
-                P_empty_orbit=1.0,
-                converged=False,
-                error=np.inf
-            )
-
-        # Compute performance metrics
-        N = retrial_params.get('N', 1)
-        arrival_rate = bmap.arrival_rate
-        service_rate = ph_service.rate if hasattr(ph_service, 'rate') else 1.0 / ph_service.mean
-
-        # Expected number in orbit (sum over levels weighted by level)
-        L_orbit = 0.0
-        for level in range(len(pi)):
-            L_orbit += level * np.sum(pi[level])
-
-        # Server utilization
-        P_idle = np.sum(pi[0]) if len(pi) > 0 else 1.0
-        utilization = 1.0 - P_idle
-
-        # Throughput via departure rate
-        throughput = utilization * N * service_rate
-
-        # Expected number being served
-        N_server = utilization * N
-
-        # Probability orbit is empty
-        P_empty_orbit = np.sum(pi[0]) if len(pi) > 0 else 1.0
-
-        return RetrialQueueResult(
-            queue_type=queue_type,
-            L_orbit=L_orbit,
-            N_server=N_server,
-            utilization=utilization,
-            throughput=throughput,
-            P_idle=P_idle,
-            P_empty_orbit=P_empty_orbit,
-            stationary_dist=pi if converged else None,
-            truncation_level=len(pi) - 1 if pi is not None else 0,
-            converged=converged,
-            iterations=iterations,
-            error=error
-        )
-
-    def _solve_qbd_matrix_geometric(self, qbd: QbdStatespace) -> Tuple[np.ndarray, np.ndarray, bool, int, float]:
-        """
-        Solve QBD process using matrix-geometric method.
-
-        The rate matrix R satisfies: A0 + R*A1 + R^2*A2 = 0
-
-        Args:
-            qbd: QBD state space with generator blocks
-
-        Returns:
-            Tuple of (stationary distribution, R matrix, converged, iterations, error)
-        """
-        A0 = qbd.A0
-        A1 = qbd.A1
-        A2 = qbd.A2
-        n = A0.shape[0]
-
-        # Initialize R matrix
-        R = np.zeros((n, n))
-
-        # Iteration for R: R = -A0 * (A1 + R*A2)^{-1}
-        converged = False
-        iterations = 0
-        error = np.inf
-
-        for it in range(self.max_iterations):
-            iterations = it + 1
-
-            try:
-                # Compute (A1 + R*A2)^{-1}
-                inv_term = np.linalg.inv(A1 + R @ A2)
-                R_new = -A0 @ inv_term
-            except np.linalg.LinAlgError:
-                break
-
-            # Check convergence
-            error = np.max(np.abs(R_new - R))
-            R = R_new
-
-            if error < self.tolerance:
-                converged = True
-                break
-
-        if not converged:
-            return None, R, False, iterations, error
-
-        # Compute boundary probabilities
-        # pi_0 satisfies: pi_0 * (B0 + R*A2) = 0, sum(pi_0) * (I - R)^{-1} * e = 1
-        try:
-            B = qbd.B0 + R @ A2
-            # Find null space
-            eigvals, eigvecs = np.linalg.eig(B.T)
-            null_idx = np.argmin(np.abs(eigvals))
-            pi_0 = np.real(eigvecs[:, null_idx])
-            pi_0 = np.abs(pi_0)
-
-            # Normalize
-            I_minus_R_inv = np.linalg.inv(np.eye(n) - R)
-            e = np.ones(n)
-            norm_factor = pi_0 @ I_minus_R_inv @ e
-            if norm_factor > 0:
-                pi_0 = pi_0 / norm_factor
-        except np.linalg.LinAlgError:
-            return None, R, False, iterations, error
-
-        # Build stationary distribution up to truncation level
-        pi = [pi_0]
-        current = pi_0
-        for level in range(1, qbd.max_level + 1):
-            current = current @ R
-            if np.sum(current) < self.tolerance:
-                break
-            pi.append(current.copy())
-
-        return np.array(pi), R, converged, iterations, error
-
+        options = {'tol': self.tolerance}
+        if 'max_retrial_orbit' in self.options:
+            options['config'] = {'orbit_maxlevel': self.max_retrial_orbit}
+        perf = solver_mam_retrial(self.sn, options)[7]
+        perf.queue_type = queue_type
+        return perf
 
 def qsys_bmapphnn_retrial(
     arrival_matrix: Dict[str, np.ndarray],
@@ -1213,7 +986,7 @@ def _solve_at_level(ctx: '_RetrialCtx', trunc_level: int, Vd: int,
     Port from: solveAtLevel in matlab/src/api/qsys/qsys_bmapphnn_retrial.m
     """
     from scipy.sparse import coo_matrix, diags
-    from scipy.sparse.linalg import spsolve
+    from scipy.sparse.linalg import splu
 
     total_dim = (trunc_level + 1) * Vd
 
@@ -1305,7 +1078,17 @@ def _solve_at_level(ctx: '_RetrialCtx', trunc_level: int, Vd: int,
     if total_dim > 5000:
         if verbose:
             print("Using sparse representation")
-        pi_flat = spsolve(A.T.tocsc(), b_vec)
+        # A.T is the transposed generator with its last row replaced by ones.
+        # The generator rows sum to zero, so the transpose is column
+        # diagonally dominant and elimination in the natural (level) order
+        # needs no pivoting: the factors stay inside the block band. SuperLU's
+        # default partial pivoting instead pulled the dense row of ones up
+        # once the pivots of a heavily loaded orbit became small, filling the
+        # factors quadratically in the dimension (16 GB at rho = 1 before the
+        # MaxDim cap of the adaptive refinement was even reached).
+        lu = splu(A.T.tocsc(), permc_spec='NATURAL', diag_pivot_thresh=0.0,
+                  options=dict(SymmetricMode=True))
+        pi_flat = lu.solve(b_vec)
     else:
         pi_flat = np.linalg.solve(A.toarray().T, b_vec)
 
@@ -2189,19 +1972,22 @@ def extract_ph_params(proc: Any) -> Tuple[Optional[np.ndarray], Optional[np.ndar
     # Extract alpha from D1 = S0 * alpha
     idx = np.where(S0 > 1e-10)[0]
     if len(idx) == 0:
-        # All rows have zero exit rate - use uniform
-        beta = np.ones(n) / n
-    else:
-        # alpha = D1(idx,:) / S0(idx)
-        beta = D1[idx[0], :] / S0[idx[0]]
+        # no phase can complete service: D0 is not a subgenerator of a PH
+        raise LineInputError(
+            "The service process has no exit rate (-D0*e has no positive entry), "
+            "so it is not a phase-type distribution.",
+            error_id='LINE:input:Model')
+    # alpha = D1(idx,:) / S0(idx)
+    beta = D1[idx[0], :] / S0[idx[0]]
 
-    # Ensure beta is row vector and sums to 1
+    # A valid {D0,D1} has zero row sums, so the recovered entry vector sums to
+    # one; anything else is a malformed service process, not a vector to rescale
     beta = beta.flatten()
     if abs(np.sum(beta) - 1) > 1e-6:
-        if np.sum(beta) > 0:
-            beta = beta / np.sum(beta)
-        else:
-            beta = np.ones(n) / n
+        raise LineInputError(
+            "The PH entry vector recovered from the service process sums to %g, "
+            "not 1: the rows of D0+D1 must sum to zero." % np.sum(beta),
+            error_id='LINE:input:Model')
 
     return beta, S
 

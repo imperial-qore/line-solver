@@ -289,17 +289,50 @@ bool bgchain_applies(const qn::NetworkStruct<T>& L, const MamOptions& opt) {
 }
 
 /**
+ * Whether `d` is a renewal phase-type law: a Markovian (D0,D1) pair whose D1 has
+ * rank one, the only service laws the phased background chain represents exactly
+ * (it starts every service from the entry vector of D0 and never carries the
+ * phase across services). The reference's `bgchainRenewalPh`.
+ */
+template <class T>
+bool bgchain_renewal_ph(const lang::Distrib<T>& d) {
+    if (d.disabled || !d.has_map()) return false;
+    const std::size_t n = d.D0.rows();
+    if (d.D0.cols() != n || d.D1.rows() != n || d.D1.cols() != n) return false;
+    for (std::size_t a = 0; a < n; ++a)
+        for (std::size_t b = 0; b < n; ++b)
+            if (!std::isfinite(num_traits<T>::to_double(d.D0(a, b))) ||
+                !std::isfinite(num_traits<T>::to_double(d.D1(a, b))))
+                return false;
+    Map<T> m;
+    m.D0 = d.D0;
+    m.D1 = d.D1;
+    return basic_detail::is_markovian_map(m) && basic_detail::is_renewal_map(m);
+}
+
+/**
  * The reference's `bgchainClosedExact`: whether the background chain represents
  * this closed model's service laws exactly.
  *
  * A station that is not PS or INF must satisfy BOTH conditions below, because the
  * background chain makes two separate first-moment substitutions there.
  *
- *   1  mam_bgchain_ctmc builds its generator from the MEAN service time alone.
- *      That is exact at a PS or INF station, which is insensitive to the service
- *      law beyond its first moment, and exact under any discipline when the law
- *      IS exponential. Measured on a closed Delay+FCFS cycle with Erlang-3
- *      service, the mean-only chain reads 2.8% off SolverCTMC.
+ *   1  mam_bgchain_ctmc builds a station from the MEAN service time alone,
+ *      which is exact at a PS or INF station (insensitive to the service law
+ *      beyond its first moment) and under any discipline when the law IS
+ *      exponential. At a FCFS station, and at an HOL or FCFSPRPRIO one, which
+ *      bgchain admits only with a single priority level, the chain carries the
+ *      phases of the jobs in service instead (mam_bgchain_ctmc_phased), which
+ *      is EXACT when the model has ONE closed class (ruled 2026-12-05). A
+ *      non-exponential law is therefore accepted at such a station when the
+ *      model has a single closed class and the law is a renewal phase-type: a
+ *      Markovian (D0,D1) pair of rank-one D1 (is_markovian_map,
+ *      is_renewal_map), since the phased chain restarts every service from
+ *      the entry vector and reads only D0. A correlated MAP, an ME or RAP
+ *      representation, a Det kept unfitted, and every other discipline are
+ *      still refused here. solver_mam_runner has run sn_nonmarkov_toph by the
+ *      time this is read, so a Gamma or a Lognormal arrives as its PH or ME
+ *      fit, as in the reference.
  *   2  The capacity a station's closed jobs hold is split over the background
  *      classes in proportion to their COUNTS, which is service in random order.
  *      That is exact under PS, and exact under FCFS only when the classes are
@@ -313,16 +346,30 @@ bool bgchain_applies(const qn::NetworkStruct<T>& L, const MamOptions& opt) {
  */
 template <class T>
 bool bgchain_closed_exact(const qn::NetworkStruct<T>& L) {
+    // Clause 1 is relaxed only for a model with a single closed class, the case
+    // in which the phased chain is exact.
+    std::size_t nclosed = 0;
+    for (const qn::JobClass& c : L.classes)
+        if (std::isfinite(c.population)) ++nclosed;
+    const bool single_closed = nclosed == 1;
     for (std::size_t i = 0; i < L.nstations; ++i) {
         const lang::SchedStrategy sc = L.stations[i].sched;
         if (sc == lang::SchedStrategy::INF || sc == lang::SchedStrategy::PS ||
             sc == lang::SchedStrategy::EXT)
             continue;
+        const bool phased_sched = sc == lang::SchedStrategy::FCFS ||
+                                  sc == lang::SchedStrategy::HOL ||
+                                  sc == lang::SchedStrategy::FCFSPRPRIO;
         double rate_here = std::numeric_limits<double>::quiet_NaN();
         for (std::size_t r = 0; r < L.nclasses; ++r) {
             const double rate = num_traits<T>::to_double(L.rates(i, r));
             if (!std::isfinite(rate) || rate <= 0.0) continue;
-            if (L.service[i][r].type != lang::ProcessType::EXP) return false;
+            if (L.service[i][r].type != lang::ProcessType::EXP) {
+                if (!(single_closed && phased_sched &&
+                      L.service[i][r].type != lang::ProcessType::DET &&
+                      bgchain_renewal_ph(L.service[i][r])))
+                    return false;
+            }
             if (std::isnan(rate_here)) {
                 rate_here = rate;
             } else if (std::fabs(rate - rate_here) > 1e-3 * rate_here) {

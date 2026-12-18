@@ -49,7 +49,7 @@ from ...state.reply_block import reply_width as _reply_width
 # the cap only bounds the pathological case.
 _AE_MEMO_MAX = 50000
 from ...sn import sn_region_members
-from line_solver.api.io.errors import LineNumericalError, LineUnsupportedError
+from line_solver.api.io.errors import LineInputError, LineNumericalError, LineUnsupportedError
 
 
 def _gd_factor_now(sn, cur_state):
@@ -149,8 +149,9 @@ def _recompute_capacity(sn, cutoff):
         # sum(capacityc) < cap with no cutoff involved, misreporting capacity.
         if not np.all(is_physical_cap[ist, :]) and np.sum(capacityc[ist, :]) < cap[ist]:
             is_physical_cap[ist, :] = False
-        if _sched_name(sn, ist) == 'PAS' and np.isfinite(cap[ist]):
-            cap_sum = float(cap[ist])   # PAS: single OI buffer of total size cap
+        if _sched_name(sn, ist) in ('PAS', 'FCFM') and np.isfinite(cap[ist]):
+            # PAS: single OI buffer of total size cap; FCFM: the matching word
+            cap_sum = float(cap[ist])
         if _sched_name(sn, ist) == 'EXT':
             # Source: keep a finite server count so int(nservers) stays well-defined.
             nservers[ist] = float(max(1, R))
@@ -194,12 +195,12 @@ def _eval_state_dep_prob(pprob, cur_state, isf_a, row_a, isf_p, row_p, nstateful
     return float(val)
 
 
-def solver_ssa_serial(sn, options, seed=None):
+def solver_ssa_serial(sn, options, seed=None, grid=None):
     """Run the afterEvent/sync-action Gillespie simulation.
 
     Returns ``(pi, SSq, arvRates, depRates, dlyRates, total_time, event_log,
     state_log, startRates, preemptRates, tag_log, sys_dt, sys_rows,
-    uniq_states)``
+    uniq_states, step_trace)``
     where ``pi`` is the normalized time-occupancy over unique visited states,
     ``SSq`` the (nuniq x M*R) marginal-count matrix, and ``arvRates``/``depRates``
     the per-state (nuniq x nstateful x R) rate tensors.
@@ -209,9 +210,13 @@ def solver_ssa_serial(sn, options, seed=None):
     ev_active, ev_passive), ...]`` of every fired sync action, consumed by
     ``SolverSSA.sample`` (station indices, then stateful indices; ``-1`` where
     there is no active / passive node; the two EventTypes, the passive one
-    ``None`` for a local action), ``state_log`` the
+    LOCAL for a local action, whose passive stateful index is ``-1``), ``state_log`` the
     matching pre-fire (M x R) marginal counts, and ``tag_log`` the START/PREEMPT
     tags ``(t, st, k, kind, isf)``. All are ``None`` otherwise.
+
+    ``step_trace`` is ``(state index, holding time)`` of every post-warmup step, the index into
+    ``uniq_states``/``pi``, and is recorded only when ``options.confint`` is on (``None``
+    otherwise); it feeds the batch-means intervals.
     """
     if seed is None:
         seed = int(getattr(options, 'seed', 0) or 0)
@@ -389,7 +394,7 @@ def solver_ssa_serial(sn, options, seed=None):
             nparam = sn.nodeparam[ind]
             # A marking-dependent firing rate needs nothing here: after_global_event
             # scales the mode's rate by firingdep[m](marking) on every step, as for
-            # SolverCTMC. Only the NRM refuses it (nrm.firingdep_reason).
+            # SolverCTMC. The NRM serves it too, in its SPN runner (rec.gdep).
             nmodes_t = int(getattr(nparam, 'nmodes', 0) if not isinstance(nparam, dict)
                            else nparam.get('nmodes', 0))
             fphases = np.asarray(getattr(nparam, 'firingphases', np.array([])), dtype=float)
@@ -448,9 +453,25 @@ def solver_ssa_serial(sn, options, seed=None):
             cur_state[isf] = row
             continue
         if _sched_name(sn, ist) == 'PAS':
-            # PAS: ordered-list state of fixed width = total OI buffer capacity.
+            # PAS: ordered-list state of fixed width = total OI buffer capacity,
+            # holding the jobs the model starts with (a closed chain whose
+            # reference station is the PAS queue starts there). The first ordered
+            # row of fromMarginal is the one SolverCTMC and MATLAB solver_ssa
+            # (init_state row 1) start from. An empty list stays the zero row.
             captot = sn.cap[ist]
-            cur_state[isf] = np.zeros(int(captot) if np.isfinite(captot) else 0)
+            nir0 = _init_nir.get(isf)
+            if nir0 is None:
+                nir0 = np.ravel(toMarginal(sn, ind, np.atleast_2d(sn.state[isf])[0])[1])[:R]
+            if np.sum(nir0) > 0:
+                _rows0 = np.atleast_2d(fromMarginal(sn, ind, nir0)).astype(float)
+                if _rows0.shape[0] == 0:
+                    raise LineInputError(
+                        "solver_ssa: the initial population %s does not fit the capacity %s "
+                        "of PAS station '%s'." % (np.ravel(nir0).tolist(), captot, sn.nodenames[ind]),
+                        error_id='LINE:input:Model')
+                cur_state[isf] = _rows0[0].copy()
+            else:
+                cur_state[isf] = np.zeros(int(captot) if np.isfinite(captot) else 0)
             if isf in _bas_marker:
                 cur_state[isf] = np.concatenate([cur_state[isf],
                                                  np.zeros(bas_ncols(_bas_codes[ind]))])
@@ -520,6 +541,13 @@ def solver_ssa_serial(sn, options, seed=None):
     tally = {}            # key -> [dwell, nir_vec, depRates, arvRates, dlyRates, visits, startRates, preemptRates]
     total_time = 0.0
     cur_time = 0.0
+    if grid is not None:
+        from ...state.after_event_station import _get_sched_weights
+        curves = np.zeros((3, len(grid), M, R))
+        point = 0
+        station_layout = [(int(sn.stationToNode[i]), int(sn.stationToStateful[i]),
+                           _sched_name(sn, i), float(np.asarray(sn.nservers).ravel()[i]))
+                          for i in range(M)]
 
     # see _kb/09-ldes-and-cache.md (SSA: "delayed-hit rate from the merge transition").
     # Cache row layout is [srv(R) | var(V)], so the srv block ends V columns
@@ -545,6 +573,11 @@ def solver_ssa_serial(sn, options, seed=None):
     record_syspath = bool(getattr(options, 'record_syspath', False))
     sys_dt = [] if record_syspath else None
     sys_rows = [] if record_syspath else None
+    # Batch means (options.confint): the tally key and holding time of every post-warmup step,
+    # which ssa_serial_batches re-weights into one state distribution per batch.
+    from ....solvers.base import parse_confint as _parse_confint
+    step_keys = [] if _parse_confint(getattr(options, 'confint', False))[0] else None
+    step_dts = [] if step_keys is not None else None
     # (time, station, class, kind) rows with kind 0 = START and 1 = PREEMPT
     tag_log = [] if record_events else None
     sf2st = np.asarray(sn.statefulToStation, dtype=int).reshape(-1)
@@ -773,7 +806,9 @@ def solver_ssa_serial(sn, options, seed=None):
                     cand_rates.append(eff_loc)
                     cand_states.append((isf_a, row_a, -1, None))
                     if cand_meta is not None:
-                        cand_meta.append((isf_a, ca, -1, -1, ea, None))
+                        # the passive half is the sync's LOCAL event (no
+                        # stateful node, class cp), which sample.m expands too
+                        cand_meta.append((isf_a, ca, -1, cp, ea, ep))
                         cand_tags.append(_tag_rows(isf_a, sa_tag, pa_tag, ia, R))
                     if ea == EventType.DEP:
                         dep_acc[isf_a, ca] += eff_loc
@@ -973,35 +1008,68 @@ def solver_ssa_serial(sn, options, seed=None):
                 isf_bh = int(sn.nodeToStateful[int(branchheads[b])])
                 arv_acc[isf_bh, int(auxclasses[b])] += eff
 
-        if not cand_rates:
-            break   # deadlock / absorbing
         rates = np.asarray(cand_rates, dtype=float)
         tot = float(rates.sum())
         if tot <= 0:
-            break
+            if grid is None:
+                break
+            dt = np.inf
+        else:
+            # GILLESPIE DIRECT, IN THE REFERENCE'S DRAW ORDER: the ACTION first, the
+            # holding time second. `solver_ssa.m:578` selects the transition against
+            # `cumsum(enabled_rates)/tot_rate` and only then, at line 615, draws
+            # `dt = -log(rand)/tot_rate`. Drawing them the other way round consumes
+            # the same MT19937 stream in the opposite order, and from the second step
+            # onward the two engines are on DIFFERENT sample paths -- distributionally
+            # identical, so nothing looks wrong until a seeded golden is compared. The
+            # streams themselves already agree: `rng(s,'twister')` and
+            # `np.random.seed(s)` both init_genrand(s) and both take 53 bits per
+            # double, so seed 1 gives 0.417022004702574 in either (s = 0 is MATLAB's
+            # one special case, remapped to 5489).
+            #
+            # The comparison mirrors the reference exactly, normalized cumulative
+            # against a raw uniform, rather than `rand*tot` against the unnormalized
+            # sum: the two differ in the last bits and that is enough to pick a
+            # different transition at a boundary.
+            cum = np.cumsum(rates) / tot
+            sel = int(np.searchsorted(cum, np.random.random()))
+            if sel >= len(cand_states):
+                sel = len(cand_states) - 1
 
-        # GILLESPIE DIRECT, IN THE REFERENCE'S DRAW ORDER: the ACTION first, the
-        # holding time second. `solver_ssa.m:578` selects the transition against
-        # `cumsum(enabled_rates)/tot_rate` and only then, at line 615, draws
-        # `dt = -log(rand)/tot_rate`. Drawing them the other way round consumes
-        # the same MT19937 stream in the opposite order, and from the second step
-        # onward the two engines are on DIFFERENT sample paths -- distributionally
-        # identical, so nothing looks wrong until a seeded golden is compared. The
-        # streams themselves already agree: `rng(s,'twister')` and
-        # `np.random.seed(s)` both init_genrand(s) and both take 53 bits per
-        # double, so seed 1 gives 0.417022004702574 in either (s = 0 is MATLAB's
-        # one special case, remapped to 5489).
-        #
-        # The comparison mirrors the reference exactly, normalized cumulative
-        # against a raw uniform, rather than `rand*tot` against the unnormalized
-        # sum: the two differ in the last bits and that is enough to pick a
-        # different transition at a boundary.
-        cum = np.cumsum(rates) / tot
-        sel = int(np.searchsorted(cum, np.random.random()))
-        if sel >= len(cand_states):
-            sel = len(cand_states) - 1
+            dt = -np.log(np.random.random()) / tot
 
-        dt = -np.log(np.random.random()) / tot
+        if grid is not None:
+            end = np.searchsorted(grid, cur_time + dt, side='left')
+            if end > point:
+                for ist, (ind, isf, sched, servers) in enumerate(station_layout):
+                    if isf < 0:
+                        continue
+                    curves[2, point:end, ist] = dep_acc[isf]
+                    if sched == 'EXT':
+                        continue
+                    _, jobs, busy, _ = toMarginal(sn, ind, np.atleast_2d(cur_state[isf]))
+                    if sched == 'INF':
+                        busy = jobs
+                    elif sched in ('PS', 'PSPRIO', 'DPS', 'DPSPRIO', 'GPS', 'GPSPRIO'):
+                        active = np.ravel(jobs).copy()
+                        if sched.endswith('PRIO') and active.sum() > servers:
+                            priority = np.ravel(sn.classprio)
+                            active[priority != np.min(priority[active > 0])] = 0
+                        if sched.startswith('PS'):
+                            busy = active / max(servers, active.sum())
+                        else:
+                            if sched.startswith('GPS'):
+                                active = (active > 0).astype(float)
+                            active *= _get_sched_weights(sn, ist, R)
+                            total = active.sum()
+                            busy = active / total if total > 0 else active
+                    elif np.isfinite(servers) and servers > 0:
+                        busy = busy / servers
+                    curves[0, point:end, ist] = np.ravel(jobs)
+                    curves[1, point:end, ist] = np.ravel(busy)
+                point = end
+                if point == len(grid):
+                    return curves
 
         if n_drop and _it == n_drop:
             # see _kb/06-solver-catalog.md (SSA: "Warmup discard, and cache
@@ -1014,8 +1082,14 @@ def solver_ssa_serial(sn, options, seed=None):
             if record_syspath:
                 sys_dt.clear()
                 sys_rows.clear()
+            if step_keys is not None:
+                step_keys.clear()
+                step_dts.clear()
 
         key = _state_key(cur_state)
+        if step_keys is not None:
+            step_keys.append(key)
+            step_dts.append(dt)
         ent = tally.get(key)
         if ent is None:
             tally[key] = [dt, _state_nir_vector(sn, cur_state, M, R),
@@ -1102,6 +1176,11 @@ def solver_ssa_serial(sn, options, seed=None):
         if cur_time > t_end:
             break
 
+    if grid is not None:
+        raise LineInputError(
+            'SSA path did not reach the transient horizon. Increase events or the timeout.',
+            error_id='LINE:input:Option')
+
     # ---- assemble per-unique-state arrays ----
     nuniq = len(tally)
     pi = np.zeros(nuniq)
@@ -1130,8 +1209,13 @@ def solver_ssa_serial(sn, options, seed=None):
             preemptRates[s] = ent[7].reshape(nstateful, R)
     if pi.sum() > 0:
         pi = pi / pi.sum()
+    step_trace = None
+    if step_keys is not None:
+        _pos = {k_: s_ for s_, k_ in enumerate(tally)}
+        step_trace = (np.fromiter((_pos[k_] for k_ in step_keys), dtype=np.int64, count=len(step_keys)),
+                      np.asarray(step_dts, dtype=float))
     return (pi, SSq, arvRates, depRates, dlyRates, total_time, event_log, state_log,
-            startRates, preemptRates, tag_log, sys_dt, sys_rows, uniq_states)
+            startRates, preemptRates, tag_log, sys_dt, sys_rows, uniq_states, step_trace)
 
 
 def _map_memory_seed(sn, ind, ist, row, phasessz, phaseshift):
@@ -1442,6 +1526,29 @@ def _add_reply_held(sn, pi, uniq_states, QN, UN, RN, TN):
             RN[ist, r] = (QN[ist, r] - bmean[pos]) / TN[ist, r] if TN[ist, r] > 0 else 0.0
 
 
+def _add_matching_tput(sn, pi, uniq_states, QN, UN, RN, TN):
+    """Throughput and response time at Matching (FCFM) stations, in place.
+
+    A Matching station fires no DEP: matched jobs leave inside the ARV
+    transition. Its throughput is the time average, over the visited states, of
+    the per-state matching rates (matching_tput), as SolverCTMC computes it
+    from pi; RespT is QLen over the accepted arrival rate. Port of the FCFM
+    block of MATLAB solver_ssa_analyzer.
+    """
+    if len(uniq_states) == 0:
+        return
+    from ...state.after_event_station_matching import matching_tput
+    for ist in range(sn.nstations):
+        if _sched_name(sn, ist) != 'FCFM':
+            continue
+        isf = int(sn.stationToStateful[ist])
+        rows = np.array([np.ravel(row[isf]) for row in uniq_states], dtype=float)
+        X, acc, _ = matching_tput(sn, ist, rows, pi)
+        TN[ist, :] = X
+        UN[ist, :] = 0.0
+        RN[ist, :] = np.where(acc > 0, QN[ist, :] / np.where(acc > 0, acc, 1.0), 0.0)
+
+
 def _add_bas_held(sn, pi, uniq_states, QN, UN, RN, TN):
     """Count a true-BAS held job in QLen at its DESTINATION, not where it is held.
 
@@ -1485,6 +1592,38 @@ def _add_bas_held(sn, pi, uniq_states, QN, UN, RN, TN):
         RN[i, r] = QN[i, r] / TN[i, r] if TN[i, r] > 0 else 0.0
 
 
+def _ssa_serial_batches(sn, step_trace, nuniq, point):
+    """Batch means of the serial engine (MATLAB ssa_serial_batches).
+
+    The path (already past its warmup discard) is cut into ssa_batch_count() contiguous
+    stretches of equal step count, the last taking the remainder. Each is re-weighted into its
+    own state distribution through the step-to-state map and passed to ``point``, the SAME
+    estimator the point value goes through. None when a stretch would hold fewer than 10 steps.
+    """
+    if step_trace is None:
+        return None
+    from .batch_ci import ssa_batch_count, MIN_BATCH_EVENTS
+    idx, dt = step_trace
+    nrows = len(idx)
+    B = ssa_batch_count()
+    L = nrows // B
+    if L < MIN_BATCH_EVENTS:
+        return None
+    M, K = sn.nstations, sn.nclasses
+    out = {k: np.zeros((B, M, K)) for k in ('Q', 'U', 'T', 'R')}
+    for b in range(B):
+        rows = slice(b * L, (b + 1) * L if b < B - 1 else nrows)
+        w = np.bincount(idx[rows], weights=dt[rows], minlength=nuniq)
+        if w.sum() <= 0:
+            return None
+        # a state this batch never visited has weight 0, and 0 * inf at the Source row of SSq is nan
+        # where the whole-run weights give inf; _analyze maps either to 0, so the warning is moot
+        with np.errstate(invalid='ignore'):
+            _x, Ub, Qb, Rb, Tb, _c = point(w / w.sum())
+        out['Q'][b], out['U'][b], out['T'][b], out['R'][b] = (np.nan_to_num(x_, nan=0.0) for x_ in (Qb, Ub, Tb, Rb))
+    return out
+
+
 def solver_ssa_run(sn, options, method='serial', seed=None):
     """Run the serial engine and return a populated SolverSSAReturn."""
     from .handler import SolverSSAReturn
@@ -1501,15 +1640,22 @@ def solver_ssa_run(sn, options, method='serial', seed=None):
         with _timeutil.arm(_timeutil.budget_of(options)) as _tscope:
             (pi, SSq, arvRates, depRates, dlyRates, total_time, event_log, state_log,
              startRates, preemptRates, tag_log, sys_dt, sys_rows,
-             uniq_states) = solver_ssa_serial(sn, options, seed=seed)
+             uniq_states, step_trace) = solver_ssa_serial(sn, options, seed=seed)
         _compute_cache_hitprob(sn, pi, depRates, dlyRates)
-        # Pre-preamble USER capacities so the BUG-12 canDropClass guard sees
-        # real finite-capacity stations, not the cutoff-derived truncation.
-        XN, UN, QN, RN, TN, CN = _analyze(sn, pi, SSq, arvRates, depRates,
-                                          user_cap=_orig['cap'],
-                                          user_classcap=_orig['classcap'])
-        _add_bas_held(sn, pi, uniq_states, QN, UN, RN, TN)
-        _add_reply_held(sn, pi, uniq_states, QN, UN, RN, TN)
+
+        def _point(pi_):
+            # Pre-preamble USER capacities so the BUG-12 canDropClass guard sees
+            # real finite-capacity stations, not the cutoff-derived truncation.
+            XN_, UN_, QN_, RN_, TN_, CN_ = _analyze(sn, pi_, SSq, arvRates, depRates,
+                                                    user_cap=_orig['cap'],
+                                                    user_classcap=_orig['classcap'])
+            _add_bas_held(sn, pi_, uniq_states, QN_, UN_, RN_, TN_)
+            _add_reply_held(sn, pi_, uniq_states, QN_, UN_, RN_, TN_)
+            _add_matching_tput(sn, pi_, uniq_states, QN_, UN_, RN_, TN_)
+            return XN_, UN_, QN_, RN_, TN_, CN_
+
+        XN, UN, QN, RN, TN, CN = _point(pi)
+        batch_stats = _ssa_serial_batches(sn, step_trace, len(pi), _point)
         M, R = sn.nstations, sn.nclasses
         AN = np.zeros((M, R))
         st2sf = np.asarray(sn.stationToStateful, dtype=int).reshape(-1)
@@ -1541,6 +1687,7 @@ def solver_ssa_run(sn, options, method='serial', seed=None):
     res.tranSysState = _assemble_sys_path(sn, sys_dt, sys_rows)
     res.uniqStates = uniq_states
     res.pi = pi
+    res.batch_stats = batch_stats
     # set by the stop (the tripped latch), never by the elapsed time; the
     # solver's runAnalyzer warns once
     res.timedOut = _tscope.tripped
@@ -1617,15 +1764,24 @@ def _parallel_replication(sn, options, per_rep_samples, seed, cache_orig, cache_
     rep_options = _copy.copy(options)
     rep_options.samples = per_rep_samples
     for ind, npar in _cache_params(sn):  # a stale value must not count as this replication's
-        for fld in ('actualhitprob', 'actualmissprob', 'actualdelayedhitprob'):
+        for fld in ('actualhitprob', 'actualmissprob', 'actualdelayedhitprob', 'actualresidt'):
             if getattr(npar, fld, None) is not None:
                 cache_orig.setdefault((ind, fld), getattr(npar, fld))
                 setattr(npar, fld, None)
+    rep_options.confint = False  # replications keep no batch means (as MATLAB)
     r = solver_ssa_run(sn, rep_options, method='parallel', seed=seed)
+    # the retrieval-system expected latency of this replication, read off its own
+    # visited states (MATLAB solver_ssa_analyzer_parallel run_replica)
+    from ....solvers.solver_ssa.solver_ssa import ssa_retrieval_latency
+    for ind, npar in _cache_params(sn):
+        lat, _ = ssa_retrieval_latency(sn, npar, ind, r.T, r.Q,
+                                       getattr(r, 'pi', None), getattr(r, 'uniqStates', None))
+        if lat is not None:
+            npar.actualresidt = lat
     # each replication overwrites the Cache nodes' measured hit/miss split; keep
     # every one so the split reported is the replication average (as MATLAB)
     for ind, npar in _cache_params(sn):
-        for fld in ('actualhitprob', 'actualmissprob', 'actualdelayedhitprob'):
+        for fld in ('actualhitprob', 'actualmissprob', 'actualdelayedhitprob', 'actualresidt'):
             v = getattr(npar, fld, None)
             if v is not None:
                 cache_acc.setdefault((ind, fld), []).append(np.asarray(v, dtype=float).copy())

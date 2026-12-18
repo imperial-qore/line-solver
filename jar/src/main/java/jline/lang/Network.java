@@ -36,6 +36,7 @@ import jline.util.SerializableFunction;
 import org.apache.commons.math3.complex.Complex;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
+import jline.util.matrix.MatrixEntry;
 import org.apache.commons.math3.util.FastMath;
 
 import javax.xml.parsers.ParserConfigurationException;
@@ -137,6 +138,9 @@ public class Network extends Model implements Copyable {
     private boolean hasStruct;
     // true when sn.rtorig was rebuilt from rtnodes (no link()), so explicit ClassSwitch rows carry the switch folded in
     private boolean rtorigFromRtnodes;
+    // the routing passed to link(), parked here by resetStruct() while sn is discarded and put back into sn.rtorig by
+    // the next refresh, as MATLAB resetStruct.m keeps sn.rtorig; null when there is nothing to keep
+    private Map<JobClass, Map<JobClass, Matrix>> keptLinkedRtorig;
     // set by setService/setArrival once a struct exists; getStruct then refreshes the rates in place (MATLAB ratesDirty)
     private boolean ratesDirty = false;
     public boolean isFJAugmented = false; // true on FJ tag-augmented copies (see ModelAdapter.fjtag)
@@ -1616,7 +1620,9 @@ public class Network extends Model implements Copyable {
         if (this.connections == null || this.connections.isEmpty())
             this.connections = new Matrix(this.getNumberOfNodes(), this.getNumberOfNodes());
         if (this.connections.getNumCols() < this.getNumberOfNodes() || this.connections.getNumRows() < this.getNumberOfNodes())
-            this.connections.expandMatrix(this.getNumberOfNodes(), this.getIndexSourceNode(), this.getNumberOfNodes() * this.getNumberOfNodes());
+            // pad to nnodes x nnodes: a node added after the matrix was sized (e.g. an
+            // auto-added ClassSwitch) must still get its row AND its column
+            this.connections.expandMatrix(this.getNumberOfNodes(), this.getNumberOfNodes(), this.getNumberOfNodes() * this.getNumberOfNodes());
         return this.connections;
     }
 
@@ -2072,7 +2078,15 @@ public class Network extends Model implements Copyable {
             Matrix mu = mus.get(i);
             if (!mu.isEmpty()) {
                 Matrix.extract(mu, 0, 1, 0, mu.length(), alpha, i, 0);
-                for (int j = 0; j < mu.length(); j++) {
+                // A row SHORTER than the longest one is clamped to its last entry,
+                // alpha(n) = alpha(end) beyond its table, as getLimitedLoadDependence.m
+                // does and as every consumer extends a table; padding with ones dropped the
+                // station back to unit rate where only a longer table reached.
+                double last = mu.get(mu.length() - 1);
+                for (int j = mu.length(); j < maxsize; j++) {
+                    alpha.set(i, j, last);
+                }
+                for (int j = 0; j < maxsize; j++) {
                     if (alpha.get(i, j) == 0) alpha.set(i, j, 1.0);
                 }
             }
@@ -2149,7 +2163,8 @@ public class Network extends Model implements Copyable {
      * are (nnodes x nclasses) and indexed by DESTINATION NODE, so a relink
      * cannot permute them; connectivity is read off the fork's own output
      * strategies, which is where the destinations live before {@code connmatrix}
-     * is rebuilt.</p>
+     * is rebuilt, and a class that has no PROB destination list (RAND) takes
+     * the fork's row of the model connection matrix.</p>
      *
      * <p>When any override is present the scalar {@code fanOut} is reset to the
      * mean over the connected links, so a solver that has not been taught the
@@ -2172,6 +2187,24 @@ public class Network extends Model implements Copyable {
             connrc[k][r] = true;
             fanOutLink.set(k, r, forker.tasksPerLink);
             fanOutProb.set(k, r, 1.0);
+        }
+        // A class with no PROB destination list (a fork routed RAND, which is what addLink
+        // alone gives it) still emits on every connected link: take its links from the
+        // connection matrix, as the LDES engine and native Python do, or every per-link override
+        // of that class would be dropped silently.
+        int forkIdx = this.getNodeIndex(node);
+        Matrix conn = this.getConnectionMatrix();
+        for (int r = 0; r < K; r++) {
+            boolean hasDest = false;
+            for (int k = 0; k < I && !hasDest; k++) hasDest = connrc[k][r];
+            if (hasDest || forkIdx < 0 || forkIdx >= conn.getNumRows()) continue;
+            for (int k = 0; k < I && k < conn.getNumCols(); k++) {
+                if (conn.get(forkIdx, k) > 0) {
+                    connrc[k][r] = true;
+                    fanOutLink.set(k, r, forker.tasksPerLink);
+                    fanOutProb.set(k, r, 1.0);
+                }
+            }
         }
 
         for (Forker.ForkOverride ov : forker.tasksPerLinkByDest)
@@ -2738,21 +2771,31 @@ public class Network extends Model implements Copyable {
                     }
                 }
 
-                for (int jnd = 0; jnd < I; jnd++) {
-                    Matrix Pij = new Matrix(K, K, K * K);
-                    Matrix.extract(Pi, 0, K, K * jnd, K * (jnd + 1), Pij, 0, 0);
-                    //diag(Pij)'
-                    Matrix diagPij = new Matrix(1, K, K);
-                    Matrix.extractDiag(Pij, diagPij);
-                    //repmat(diag(Pij)', K, 1)
-                    Matrix repmatPij = diagPij.repmat(K, 1);
-                    //rtnodes(((ind-1)*K+1) : ((ind-1)*K+K),(jnd-1)*K+(1:K)) = Pcs.*repmat(diag(Pij)',K,1);
+                //rtnodes(((ind-1)*K+1) : ((ind-1)*K+K),(jnd-1)*K+(1:K)) = Pcs.*repmat(diag(Pij)',K,1) for every jnd.
+                // Only the diagonal entries Pij(s,s) = Pi(s, jnd*K+s) can make a product non-zero, so the K rows are
+                // cleared and rewritten from those entries alone: the dense K x K sweep per jnd cost I*K^2 sparse
+                // lookups per class switch (most of getStruct on a materialised replicated LQN, 51-replication-flat).
+                double[] diagPi = new double[I * K];
+                List<int[]> storedPi = new ArrayList<int[]>();
+                Iterator<MatrixEntry> nzPi = Pi.nonZeroIterator();
+                while (nzPi.hasNext()) {
+                    MatrixEntry e = nzPi.next();
+                    storedPi.add(new int[]{e.row, e.col});
+                    if (e.col % K == e.row) {
+                        diagPi[e.col] = e.value;
+                    }
+                }
+                for (int[] rc : storedPi) {
+                    rtnodes.remove(i * K + rc[0], rc[1]);
+                }
+                for (int col = 0; col < I * K; col++) {
+                    if (diagPi[col] == 0) {
+                        continue;
+                    }
+                    int s = col % K;
                     for (int row = 0; row < K; row++) {
-                        for (int col = 0; col < K; col++) {
-                            double val = repmatPij.get(row, col) * Pcs.get(row, col);
-                            if (val != 0) rtnodes.set(i * K + row, jnd * K + col, val);
-                            else rtnodes.remove(i * K + row, jnd * K + col);
-                        }
+                        double val = diagPi[col] * Pcs.get(row, s);
+                        if (val != 0) rtnodes.set(i * K + row, col, val);
                     }
                 }
             } else if (node.getServer() instanceof StatefulClassSwitcher) {
@@ -3830,12 +3873,14 @@ public class Network extends Model implements Copyable {
                         if (nserv > 1 && nserv < Integer.MAX_VALUE) {
                             setUsedLangFeature("MultiServer");
                         }
+                        // The station TYPE is not marked: MNetwork.getUsedLangFeatures marks the
+                        // discipline and the routing of a Queue or Delay but never its class name
+                        // (addNode's marks are discarded by initUsedFeatures), so the two codebases
+                        // gate on the same names.
                         String sched = "";
                         if (n instanceof Delay) {
-                            setUsedLangFeature("Delay");
                             sched = SchedStrategy.toFeature(((Delay) n).getSchedStrategy());
                         } else {
-                            setUsedLangFeature("Queue");
                             sched = SchedStrategy.toFeature(((Queue) n).getSchedStrategy());
                             // Polling extensions (Queue.setPollingTable / setPollingOrder /
                             // setPollingTimer): a solver that reads only the polling type
@@ -3897,7 +3942,9 @@ public class Network extends Model implements Copyable {
                     setUsedLangFeature("Join");
                     setUsedLangFeature("Joiner");
                 } else if (n instanceof Sink) {
-                    setUsedLangFeature("JobSink");
+                    // the node name, as MNetwork.getUsedLangFeatures; every featset declaring
+                    // the input section "JobSink" declares "Sink" as well
+                    setUsedLangFeature("Sink");
                 } else if (n instanceof Cache) {
                     setUsedLangFeature("CacheClassSwitcher");
                     setUsedLangFeature("Cache");
@@ -4526,11 +4573,12 @@ public class Network extends Model implements Copyable {
                     if (Prs != null && !Prs.isEmpty()) {
                         int nRows = Math.min(I, Prs.getNumRows());
                         int nCols = Math.min(I, Prs.getNumCols());
-                        for (int i = 0; i < nRows; i++) {
-                            for (int j = 0; j < nCols; j++) {
-                                if (Prs.get(i, j) > 0) {
-                                    adjMatrix.set(i, j, 1.0);
-                                }
+                        // only the stored entries can be positive: scan them instead of all nRows x nCols cells
+                        Iterator<MatrixEntry> nz = Prs.nonZeroIterator();
+                        while (nz.hasNext()) {
+                            MatrixEntry e = nz.next();
+                            if (e.row < nRows && e.col < nCols && e.value > 0) {
+                                adjMatrix.set(e.row, e.col, 1.0);
                             }
                         }
                     }
@@ -4549,11 +4597,12 @@ public class Network extends Model implements Copyable {
                     if (Prs != null && !Prs.isEmpty()) {
                         int nRows = Math.min(I, Prs.getNumRows());
                         int nCols = Math.min(I, Prs.getNumCols());
-                        for (int i = 0; i < nRows; i++) {
-                            for (int j = 0; j < nCols; j++) {
-                                if (Prs.get(i, j) > 0) {
-                                    adjMatrix.set(i, j, 1.0);
-                                }
+                        // only the stored entries can be positive: scan them instead of all nRows x nCols cells
+                        Iterator<MatrixEntry> nz = Prs.nonZeroIterator();
+                        while (nz.hasNext()) {
+                            MatrixEntry e = nz.next();
+                            if (e.row < nRows && e.col < nCols && e.value > 0) {
+                                adjMatrix.set(e.row, e.col, 1.0);
                             }
                         }
                     }
@@ -5450,6 +5499,38 @@ public class Network extends Model implements Copyable {
         
         sanitize();
 
+        // MATLAB link.m: a cache whose hit and miss classes coincide cannot tell the
+        // two outcomes apart. The retrieval system extends missClass past hitClass, so
+        // both are compared padded (with the unset marker) to one length.
+        for (Node node : this.nodes) {
+            if (node instanceof Cache) {
+                Matrix hitCls = ((Cache) node).getHitClass();
+                Matrix missCls = ((Cache) node).getMissClass();
+                int hl = hitCls == null ? 0 : hitCls.getNumCols();
+                int ml = missCls == null ? 0 : missCls.getNumCols();
+                int len = Math.max(hl, ml);
+                // MATLAB starts both empty and extends them as classes are set, so a cache with
+                // neither set has length 0 there; here both start filled with -1, which is the same state
+                boolean same = len > 0;
+                boolean anySet = false;
+                for (int c = 0; same && c < len; c++) {
+                    double h = c < hl ? hitCls.get(0, c) : -1;
+                    double m = c < ml ? missCls.get(0, c) : -1;
+                    if (h != m) {
+                        same = false;
+                    }
+                    if (h != -1 || m != -1) {
+                        anySet = true;
+                    }
+                }
+                same = same && anySet;
+                if (same) {
+                    line_warning(mfilename(new Object() {
+                    }), "Ambiguous use of hitClass and missClass at cache, it is recommended to use different classes.");
+                }
+            }
+        }
+
         // see _kb/04-networkstruct.md (Routing-matrix validation) for rationale
         if (this.enableChecks) {
             validateRoutingProbabilities(P);
@@ -6058,10 +6139,34 @@ public class Network extends Model implements Copyable {
         double forkTaskFactor = 1.0;
         for (Node node : this.nodes) {
             if (!(node instanceof Fork) || !(node.getOutput() instanceof Forker)) continue;
-            double tpl = ((Forker) node.getOutput()).tasksPerLink;
+            // The LARGEST count any one link can carry: the node-wide scalar, a
+            // per-link override, or the top of a jobs-per-link distribution's
+            // support. The scalar alone under-bounds a fork whose links differ,
+            // and a simulator then drops a closed job at the heavy branch.
+            Forker forker = (Forker) node.getOutput();
+            double w = 1.0;
+            double tpl = forker.tasksPerLink;
             if (!Double.isNaN(tpl) && tpl >= 1) {
-                forkTaskFactor *= Math.max(1.0, Math.round(tpl));
+                w = Math.max(w, Math.round(tpl));
             }
+            for (Forker.ForkOverride ov : forker.tasksPerLinkByDest) {
+                if (!Double.isNaN(ov.value) && !Double.isInfinite(ov.value)) {
+                    w = Math.max(w, Math.round(ov.value));
+                }
+            }
+            for (Forker.ForkOverride ov : forker.tasksPerLinkDist) {
+                if (ov.dist == null) continue;
+                Matrix pmf = (Matrix) ov.dist.getParam(1).getValue();
+                Matrix support = (Matrix) ov.dist.getParam(2).getValue();
+                for (int e = 0; e < support.length(); e++) {
+                    if (e < pmf.length() && !(pmf.get(e) > 0)) continue;
+                    double x = support.get(e);
+                    if (!Double.isNaN(x) && !Double.isInfinite(x)) {
+                        w = Math.max(w, Math.round(x));
+                    }
+                }
+            }
+            forkTaskFactor *= w;
         }
 
         for (int c = 0; c < C; c++) {
@@ -6259,6 +6364,15 @@ public class Network extends Model implements Copyable {
     }
 
     public void refreshChains(boolean propagate) {
+        refreshChains(propagate, true);
+    }
+
+    /**
+     * @param forkjoin reapply the fork-join visit corrections on a compiled model;
+     *                 refreshStruct passes false and runs refreshForkJoinVisits
+     *                 itself once the node parameters are built
+     */
+    private void refreshChains(boolean propagate, boolean forkjoin) {
         propagate = true;
         refreshRoutingMatrix(this.sn.rates);
         Matrix rt = this.sn.rt;
@@ -6324,7 +6438,12 @@ public class Network extends Model implements Copyable {
             refreshCapacity();
         }
 
-        // Populate rtorig from rtnodes if not already set (when link() was not called)
+        // A struct discarded by resetStruct() after link() gets the linked routing back; otherwise
+        // populate rtorig from rtnodes if not already set (when link() was not called)
+        if ((this.sn.rtorig == null || this.sn.rtorig.isEmpty()) && this.keptLinkedRtorig != null) {
+            this.sn.rtorig = this.keptLinkedRtorig;
+            this.keptLinkedRtorig = null;
+        }
         if (this.sn.rtorig == null || this.sn.rtorig.isEmpty()) {
             jline.util.Pair<List<List<Matrix>>, Matrix> rtorigResult = snRtnodesToRtorig(this.sn);
             List<List<Matrix>> rtorigcell = rtorigResult.getFirst();
@@ -6343,6 +6462,11 @@ public class Network extends Model implements Copyable {
             this.sn.rtorig = rtorigMap;
             this.rtorigFromRtnodes = true;
         }
+
+        // fork-join corrections, which snRefreshVisits has just overwritten
+        if (forkjoin && this.hasStruct) {
+            refreshForkJoinVisits();
+        }
     }
 
     public void refreshJobs() {
@@ -6358,6 +6482,98 @@ public class Network extends Model implements Copyable {
         this.sn.nclosedjobs = Math.toIntExact(FastMath.round(njobsSum));
         this.sn.njobs = njobs.transpose();
 
+    }
+
+    /**
+     * sn.lst entry of a Source: the arrival law's transform, E[exp(-sA)] at a
+     * complex s. A NAMED public class rather than a lambda on purpose: MATLAB's
+     * Java bridge cannot return a lambda object (its class is VM-anonymous), so
+     * jlinebridge.Result reading sn.lst through Map.get failed with "output
+     * arguments not assigned" on every model while the entries were lambdas.
+     */
+    public static final class ArrivalLST implements SerializableFunction<Complex, Complex> {
+        private static final long serialVersionUID = 1L;
+        private final Distribution distr;
+
+        public ArrivalLST(Distribution distr) {
+            this.distr = distr;
+        }
+
+        @Override
+        public Complex apply(Complex s) {
+            return distr.evalLST(s);
+        }
+    }
+
+    /**
+     * sn.lst entry of a service station: the service law's transform at a
+     * complex s, looked up on the server at every call, so a later
+     * setService is seen exactly as the former lambda saw it. Named for the
+     * reason given on {@link ArrivalLST}.
+     */
+    public static final class ServiceLST implements SerializableFunction<Complex, Complex> {
+        private static final long serialVersionUID = 1L;
+        private final Station station;
+        private final JobClass jobclass;
+
+        public ServiceLST(Station station, JobClass jobclass) {
+            this.station = station;
+            this.jobclass = jobclass;
+        }
+
+        @Override
+        public Complex apply(Complex s) {
+            return station.getServer().getServiceDistribution(jobclass).evalLST(s);
+        }
+    }
+
+    /**
+     * sn.rtfun: the stateful-lumped routing matrix as a function of the states
+     * before and after an event. Under state-dependent routing each node-level
+     * entry is evaluated on the pair and the result is stochastically
+     * complemented onto the stateful nodes; otherwise the static rtnodes is
+     * complemented. A NAMED public class rather than a lambda for the reason
+     * given on {@link ArrivalLST}: jlinebridge.Result reads sn.rtfun, and a
+     * lambda in that field failed every from_jline_struct with "Reference to
+     * rtfun in class jline.lang.NetworkStruct failed".
+     */
+    public static final class RoutingFunction implements SerializableFunction<Pair<Map<Node, Matrix>, Map<Node, Matrix>>, Matrix> {
+        private static final long serialVersionUID = 1L;
+        private final Map<Integer, Map<Integer, SerializableFunction<Pair<Map<Node, Matrix>, Map<Node, Matrix>>, Double>>> rtnodefuncell;
+        private final Matrix rtnodes;
+        private final int M;
+        private final int K;
+        private final List<Integer> statefulNodeClasses;
+
+        public RoutingFunction(Map<Integer, Map<Integer, SerializableFunction<Pair<Map<Node, Matrix>, Map<Node, Matrix>>, Double>>> rtnodefuncell,
+                               Matrix rtnodes, int M, int K, List<Integer> statefulNodeClasses) {
+            this.rtnodefuncell = rtnodefuncell;
+            this.rtnodes = rtnodes;
+            this.M = M;
+            this.K = K;
+            this.statefulNodeClasses = statefulNodeClasses;
+        }
+
+        @Override
+        public Matrix apply(Pair<Map<Node, Matrix>, Map<Node, Matrix>> pair) {
+            if (rtnodefuncell == null) {
+                return dtmc_stochcomp(rtnodes, statefulNodeClasses);
+            }
+            Matrix cellfunnodes = new Matrix(M * K, M * K);
+            for (int ind = 0; ind < M; ind++) {
+                for (int jnd = 0; jnd < M; jnd++) {
+                    for (int r = 0; r < K; r++) {
+                        for (int s = 0; s < K; s++) {
+                            int row = ind * K + r;
+                            int col = jnd * K + s;
+                            double val = rtnodefuncell.get(row).get(col).apply(pair);
+                            if (val != 0) cellfunnodes.set(row, col, val);
+                        }
+                    }
+                }
+            }
+            return dtmc_stochcomp(cellfunnodes, statefulNodeClasses);
+        }
     }
 
     public void refreshLST(List<Integer> statSet, List<Integer> classSet) {
@@ -6395,12 +6611,12 @@ public class Network extends Model implements Copyable {
                     Distribution distr = ((Source) station).getArrivalDistribution(jobclass);
                     if (distr instanceof Disabled) map.put(jobclass, null);
                     // see _kb/04-networkstruct.md (refreshStruct.m field-population notes) for rationale
-                    else map.put(jobclass, e -> distr.evalLST(e));  // the Complex overload
+                    else map.put(jobclass, new ArrivalLST(distr));  // the Complex overload
                 } else {
                     //line 45-46 is ignored since Fork is not station
                     if (station instanceof Join) map.put(jobclass, null);
                     else
-                        map.put(jobclass, e -> station.getServer().getServiceDistribution(jobclass).evalLST(e));
+                        map.put(jobclass, new ServiceLST(station, jobclass));
                 }
             }
             lst.put(station, map);
@@ -6833,6 +7049,11 @@ public class Network extends Model implements Copyable {
                         queueParam.svcRateFun = queue.getServiceRateFunction();
                     }
 
+                    // Matching (FCFM) nodes carry the class compatibility graph.
+                    if (queue instanceof Matching) {
+                        queueParam.compatibility = ((Matching) queue).getCompatibility(R);
+                    }
+
                     // Round robin (Haverkort 1998, Sect. 6.4): the time slice of each
                     // class; the RR node block is sized in the second pass below.
                     if (queue.getSchedStrategy() == SchedStrategy.RR) {
@@ -7065,7 +7286,7 @@ public class Network extends Model implements Copyable {
                             + "local-state column. Remove the BAS drop rule or the breakdown.");
                 }
                 if (((Station) node).getSchedStrategy() == SchedStrategy.POLLING) {
-                    throw new LineUnsupportedException(ErrorId.unsupported("Breakdown"), "Server breakdowns are not supported at a polling station ("
+                    throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_POLLING"), "Server breakdowns are not supported at a polling station ("
                             + node.getName() + "): the polling controller and the breakdown status share one "
                             + "local-state column.");
                 }
@@ -7871,11 +8092,30 @@ public class Network extends Model implements Copyable {
                     phi_val.set(0, 0, scv);
                     retrialPhi.get(station).put(jobclass, phi_val);
 
-                    // Extract process representation for PH-type distributions
+                    // Process representation, for EVERY configured law: readers take
+                    // "retrialProc non-null" to mean "retrial configured" (MATLAB fills
+                    // it from getProcess for every law), so leaving a non-Markovian
+                    // delay out made the orbit invisible: CtmcStateSupports skipped the
+                    // non-exponential delay it refuses and CTMC/SSA solved the station
+                    // without its orbit. Same arms as the service process in Station.
+                    MatrixCell proc_val;
                     if (retrialDist instanceof jline.lang.processes.Markovian) {
-                        MatrixCell proc_val = ((jline.lang.processes.Markovian) retrialDist).getProcess();
-                        retrialProc.get(station).put(jobclass, proc_val);
+                        proc_val = ((jline.lang.processes.Markovian) retrialDist).getProcess();
+                    } else if (retrialDist instanceof Det) {
+                        proc_val = ((Det) retrialDist).getRepresentation();
+                    } else if ((retrialDist instanceof Uniform) || (retrialDist instanceof Lognormal)
+                            || (retrialDist instanceof Weibull) || (retrialDist instanceof Gamma)
+                            || (retrialDist instanceof Pareto)
+                            || (retrialDist instanceof jline.lang.processes.LogLogistic)
+                            || (retrialDist instanceof jline.lang.processes.MassAtOrigin)) {
+                        proc_val = ((ContinuousDistribution) retrialDist).getProcess();
+                    } else {
+                        // any other law: the {mean, SCV} pair
+                        proc_val = new MatrixCell();
+                        proc_val.set(0, Matrix.singleton(mean));
+                        proc_val.set(1, Matrix.singleton(scv));
                     }
+                    retrialProc.get(station).put(jobclass, proc_val);
 
                     // Store max attempts
                     int maxAttempts = station.getMaxRetrialAttempts(jobclass);
@@ -8529,27 +8769,8 @@ public class Network extends Model implements Copyable {
             }
         }
 
-        SerializableFunction<Pair<Map<Node, Matrix>, Map<Node, Matrix>>, Matrix> rtfun = null;
-        if (isStateDep) {
-            rtfun = (pair) -> {
-                Matrix cellfunnodes = new Matrix(M * K, M * K);
-                for (int ind = 0; ind < M; ind++) {
-                    for (int jnd = 0; jnd < M; jnd++) {
-                        for (int r = 0; r < K; r++) {
-                            for (int s = 0; s < K; s++) {
-                                int row = ind * K + r;
-                                int col = jnd * K + s;
-                                double val = rtnodefuncell.get(row).get(col).apply(pair);
-                                if (val != 0) cellfunnodes.set(row, col, val);
-                            }
-                        }
-                    }
-                }
-                return dtmc_stochcomp(cellfunnodes, statefulNodeClasses);
-            };
-        } else {
-            rtfun = ((pair) -> dtmc_stochcomp(rtnodes, statefulNodeClasses));
-        }
+        SerializableFunction<Pair<Map<Node, Matrix>, Map<Node, Matrix>>, Matrix> rtfun =
+                new RoutingFunction(isStateDep ? rtnodefuncell : null, rtnodes, M, K, statefulNodeClasses);
 
         int nchains = chains.getNumRows();
         Map<Integer, Matrix> inchain = new HashMap<Integer, Matrix>();
@@ -8566,14 +8787,9 @@ public class Network extends Model implements Copyable {
         this.sn.chains = chains;
         this.sn.nchains = nchains;
         this.sn.inchain = inchain;
-        for (int c = 0; c < nchains; c++) {
-            Matrix inchain_c = inchain.get(c);
-            double val = this.sn.refstat.get((int) inchain_c.value(), 0);
-            for (int col = 1; col < inchain_c.getNumCols(); col++) {
-                if (val != this.sn.refstat.get((int) inchain_c.get(0, col), 0))
-                    throw new RuntimeException("Classes within chain have different reference station");
-            }
-        }
+        // classes within a chain may each name their own reference station: chain
+        // visits are gauged at the chain anchor (SnGetRefstatChain) while class
+        // throughput and cycle time are read at that class's own station
     }
 
     public void refreshScheduling() {
@@ -9047,7 +9263,7 @@ public class Network extends Model implements Copyable {
         }
 
         jline.io.LineConsole.compileDetail("computing the routing table and the chains");
-        refreshChains(!sn.nodetype.contains(NodeType.Cache));
+        refreshChains(!sn.nodetype.contains(NodeType.Cache), false);
         jline.io.LineConsole.compileDetail("found %s over %s",
                 jline.io.LineConsole.plural(sn.nchains, "chain", "chains"),
                 jline.io.LineConsole.plural(sn.nclasses, "class", "classes"));
@@ -9090,6 +9306,38 @@ public class Network extends Model implements Copyable {
         for (Integer r : this.fjAuxClasses) {
             if (r != null && r >= 0 && r < this.sn.nclasses) {
                 this.sn.fjauxclass.set(0, r, 1.0);
+            }
+        }
+
+        // Fork-join corrections of the visits; a step of its own because
+        // refreshChains repeats it whenever it recomputes the visits of a
+        // compiled model.
+        refreshForkJoinVisits();
+
+        // Needs the visit ratios, so it runs after refreshChains.
+        checkServiceReachable();
+    }
+
+    /**
+     * Applies the fork-join corrections to the visits of a compiled model: the
+     * single-token station visits of every chain crossing a Fork, and the node
+     * visits of the MMT auxiliary classes summed into the classes they mirror
+     * (refreshForkJoinVisits.m). snRefreshVisits knows neither, so the step runs
+     * at the end of refreshStruct AND after every later refreshChains: a caller
+     * that re-solves the routing chain of a compiled model (SolverLN on a layer,
+     * the solvers after a routing update) would otherwise be left with mean-flow
+     * visits, which doubles or halves ResidT at the stations of a branch.
+     */
+    private void refreshForkJoinVisits() {
+        if (!this.isFJAugmented) {
+            // Station visits of a chain crossing a Fork come from the single-token
+            // Petri net: the mean-flow rule of snRefreshVisits puts 1 at every
+            // visited station, which is wrong under a routing choice, a loop or a
+            // bypass inside a branch, a partial fork or a random task count. It
+            // runs here because it reads the Fork and Join parameters. The MMT
+            // model has no Fork, so it never recurses.
+            for (String msg : jline.api.sn.SnFjVisitsSpn.snFjVisitsSpnApply(this.sn)) {
+                line_warning("Network.refreshStruct", "%s keeps the mean-flow visits.", msg);
             }
         }
 
@@ -9183,9 +9431,6 @@ public class Network extends Model implements Copyable {
 
             // see _kb/04-networkstruct.md (refreshStruct.m field-population notes) for rationale
         }
-
-        // Needs the visit ratios, so it runs after refreshChains.
-        checkServiceReachable();
     }
 
     /**
@@ -9491,13 +9736,31 @@ public class Network extends Model implements Copyable {
                     synct.passive.put(0, new Event(EventType.LOCAL, local, r, 1.0, new Matrix(0, 0), NaN, NaN));
                     sync.put(sync.size(), synct);
                 }
+                // Matching (FCFM) node: any phase-type patience runs on the word of
+                // (class, patience phase) pairs (MatchingStation.afterEvent), so it
+                // emits PHASE for a multi-phase patience and RENEGE for every law.
+                boolean isMatchingPatience = false;
+                if (sn.isstation.get(i, 0) > 0) {
+                    int mist = (int) sn.nodeToStation.get(0, i);
+                    if (jline.lang.state.MatchingStation.isMatching(sn, mist)
+                            && jline.lang.state.MatchingStation.hasPatience(sn, mist, r)) {
+                        isMatchingPatience = true;
+                        Matrix[] proc = jline.lang.state.MatchingStation.patienceProc(sn, mist, r);
+                        if (proc[0].getNumRows() > 1) {
+                            Sync synct = new Sync();
+                            synct.active.put(0, new Event(EventType.PHASE, i, r, NaN, new Matrix(0, 0), NaN, NaN));
+                            synct.passive.put(0, new Event(EventType.LOCAL, local, r, 1.0, new Matrix(0, 0), NaN, NaN));
+                            sync.put(sync.size(), synct);
+                        }
+                    }
+                }
                 // see _kb/04-networkstruct.md (refreshGlobalSync/refreshSync section) for rationale
-                if (sn.isstation.get(i, 0) > 0 && sn.impatienceType != null) {
+                if (sn.isstation.get(i, 0) > 0 && (sn.impatienceType != null || isMatchingPatience)) {
                     jline.lang.nodes.Station rst = sn.stations.get((int) sn.nodeToStation.get(0, i));
                     jline.lang.JobClass rjc = sn.jobclasses.get(r);
-                    Map<JobClass, ProcessType> imap = sn.impatienceType.get(rst);
+                    Map<JobClass, ProcessType> imap = sn.impatienceType != null ? sn.impatienceType.get(rst) : null;
                     ProcessType itype = (imap != null) ? imap.get(rjc) : null;
-                    if (itype == ProcessType.EXP) {
+                    if (isMatchingPatience || itype == ProcessType.EXP) {
                         Sync synct = new Sync();
                         synct.active.put(0, new Event(EventType.RENEGE, i, r, NaN, new Matrix(0, 0), NaN, NaN));
                         synct.passive.put(0, new Event(EventType.LOCAL, local, r, 1.0, new Matrix(0, 0), NaN, NaN));
@@ -9653,7 +9916,13 @@ public class Network extends Model implements Copyable {
                             Matrix inhibitingMatrix = transParam.inhibiting.get(m);
                             List<Integer> inhibitingPlaces = new ArrayList<>();
                             for (int ip = 0; ip < inhibitingMatrix.getNumRows(); ip++) {
-                                if (inhibitingMatrix.get(ip, 0) < Double.POSITIVE_INFINITY && !enablingPlaces.contains(ip)) {
+                                // an inhibitor arc of ANY class makes the place a passive input,
+                                // as MATLAB find(~isinf(...)) and Python np.any(isfinite, axis=1)
+                                boolean anyInhClass = false;
+                                for (int rr = 0; rr < inhibitingMatrix.getNumCols(); rr++) {
+                                    if (inhibitingMatrix.get(ip, rr) < Double.POSITIVE_INFINITY) { anyInhClass = true; break; }
+                                }
+                                if (anyInhClass && !enablingPlaces.contains(ip)) {
                                     inhibitingPlaces.add(ip);
                                 }
                             }
@@ -9705,7 +9974,11 @@ public class Network extends Model implements Copyable {
                             Matrix firingInhibitingMatrix = transParam.inhibiting.get(m);
                             List<Integer> firingInhibitingPlaces = new ArrayList<>();
                             for (int ip = 0; ip < firingInhibitingMatrix.getNumRows(); ip++) {
-                                if (firingInhibitingMatrix.get(ip, 0) < Double.POSITIVE_INFINITY
+                                boolean anyInhClassF = false;
+                                for (int rr = 0; rr < firingInhibitingMatrix.getNumCols(); rr++) {
+                                    if (firingInhibitingMatrix.get(ip, rr) < Double.POSITIVE_INFINITY) { anyInhClassF = true; break; }
+                                }
+                                if (anyInhClassF
                                         && !enablingPlaces.contains(ip) && !firingPlaces.contains(ip)) {
                                     firingInhibitingPlaces.add(ip);
                                 }
@@ -9789,6 +10062,7 @@ public class Network extends Model implements Copyable {
      */
     public void updateRtorig(Map<JobClass, Map<JobClass, Matrix>> rtorig) {
         this.rtorigFromRtnodes = false;
+        this.keptLinkedRtorig = null;
         if (this.sn != null) {
             this.sn.rtorig = rtorig;
         } else {
@@ -9890,9 +10164,18 @@ public class Network extends Model implements Copyable {
     }
 
     /**
-     * Resets the struct of a given network
+     * Resets the struct of a given network.
+     *
+     * <p>The routing passed to link() is a model input parked in sn, not derived from it, so it survives
+     * the discard as in resetModel and MATLAB resetStruct.m: a setPriority, setPatience or other setter
+     * that resets the struct after link() must not replace it by the table rebuilt from rtnodes, which
+     * carries the switch of an explicit ClassSwitch folded in. A table that was itself rebuilt from rtnodes
+     * is not kept, since the topology it was derived from may be what changed.</p>
      */
     public void resetStruct() {
+        if (this.sn != null && this.sn.rtorig != null && !this.sn.rtorig.isEmpty() && !this.rtorigFromRtnodes) {
+            this.keptLinkedRtorig = this.sn.rtorig;
+        }
         this.sn = null;
         this.hasStruct = false;
     }
@@ -10006,6 +10289,47 @@ public class Network extends Model implements Copyable {
                             delay.setSchedStrategyPar(this.jobClasses.get(k), svcTime.get(k));
                     } else {
                         continue;
+                    }
+                } else if (node instanceof Matching) {
+                    // A Matching node has no service time. Each class slot gets a
+                    // representative rate, as PAS does (setServiceRateFunction):
+                    // Exp(lambda(N(r))), the rate at which a lone waiting class-r
+                    // job is matched, so the rate/procid tables stay consistent. A
+                    // class with no compatible class cannot use the node.
+                    Matching match = (Matching) node;
+                    Matrix G = match.getCompatibility(K);
+                    double[] lam = new double[K];
+                    int srcIdx = this.getIndexSourceNode();
+                    if (srcIdx >= 0) {
+                        Source src = (Source) this.nodes.get(srcIdx);
+                        for (int k = 0; k < K; k++) {
+                            jline.lang.processes.Distribution a = src.getArrivalDistribution(this.jobClasses.get(k));
+                            if (a != null && !(a instanceof Disabled)) {
+                                double mean = a.getMean();
+                                lam[k] = mean > 0 ? 1.0 / mean : 0.0;
+                            }
+                        }
+                    }
+                    for (int k = 0; k < K; k++) {
+                        JobClass jobclass = this.jobClasses.get(k);
+                        boolean any = false;
+                        double rateK = 0.0;
+                        for (int j = 0; j < K; j++) {
+                            if (G.get(k, j) != 0) {
+                                any = true;
+                                rateK += lam[j];
+                            }
+                        }
+                        if (any) {
+                            if (!(Double.isFinite(rateK) && rateK > 0)) {
+                                rateK = 1.0;
+                            }
+                            match.setRepresentativeService(jobclass, new jline.lang.processes.Exp(rateK));
+                        } else {
+                            match.setRepresentativeService(jobclass, new Disabled());
+                            match.setRouting(jobclass, RoutingStrategy.DISABLED);
+                        }
+                        match.setSchedStrategyPar(jobclass, 0);
                     }
                 } else if (node instanceof Queue) {
                     Queue queue = (Queue) node;
@@ -10265,10 +10589,17 @@ public class Network extends Model implements Copyable {
      * signal class, leaving its fork-join auxiliary class with no routing.
      */
     private void rekeyRtorig(JobClass oldKey, JobClass newKey) {
+        // the table parked by resetStruct() is the same routing passed to link() and is keyed the same way
+        if (this.keptLinkedRtorig != null) {
+            rekeyRtorigMap(this.keptLinkedRtorig, oldKey, newKey);
+        }
         if (this.sn == null || this.sn.rtorig == null) {
             return;
         }
-        Map<JobClass, Map<JobClass, Matrix>> rtorig = this.sn.rtorig;
+        rekeyRtorigMap(this.sn.rtorig, oldKey, newKey);
+    }
+
+    private static void rekeyRtorigMap(Map<JobClass, Map<JobClass, Matrix>> rtorig, JobClass oldKey, JobClass newKey) {
         Map<JobClass, Matrix> outer = rtorig.remove(oldKey);
         if (outer != null) {
             rtorig.put(newKey, outer);

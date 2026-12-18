@@ -215,12 +215,18 @@ public final class Wf_branch_detector {
         for (int i = 0; i < sortedProbs.size(); i++) {
             gini += (2 * (i + 1) - n - 1) * sortedProbs.get(i);
         }
-        gini /= (n - 1) * sumProbs;
+        // wf_calculate_branch_diversity.m normalizes only when n > 1 and the
+        // probabilities have a positive sum (a single alternative has Gini 0)
+        if (n > 1 && sumProbs > 0) {
+            gini /= (n - 1) * sumProbs;
+        }
         metrics.put("gini", Math.abs(gini));
 
-        double maxProb = 0.0;
+        // MATLAB: maxProb = 1 for an empty pattern, else max(probs);
+        // balance = 1/maxProb when maxProb > 0, else 0
+        double maxProb = probs.isEmpty() ? 1.0 : Double.NEGATIVE_INFINITY;
         for (Double p : probs) if (p > maxProb) maxProb = p;
-        metrics.put("balance", 1.0 / (maxProb == 0.0 ? 1.0 : maxProb));
+        metrics.put("balance", maxProb > 0 ? 1.0 / maxProb : 0.0);
         return metrics;
     }
 

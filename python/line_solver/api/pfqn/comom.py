@@ -62,9 +62,11 @@ def pfqn_comom(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
     else:
         Z = np.asarray(Z, dtype=float).flatten()
 
-    # Rescale demands for numerical stability
+    # Rescale demands for numerical stability. Z is one think time per class,
+    # so a zero demand takes the think time of its column, as in MATLAB.
     Lmax = L.copy()
-    Lmax[Lmax < atol] = Z[Lmax < atol]
+    Zrows = np.broadcast_to(Z, (M, R))
+    Lmax[Lmax < atol] = Zrows[Lmax < atol]
     Lmax = np.max(Lmax, axis=0)
     Lmax[Lmax < atol] = 1.0
     L = L / Lmax

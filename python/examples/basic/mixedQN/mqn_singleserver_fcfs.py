@@ -53,7 +53,8 @@ if __name__ == "__main__":
     # FLD is very slow with APH arrivals in mixed networks due to ODE stiffness
     # solver = np.append(solver, FLD(model, keep=False, verbose=True, cutoff=3, seed=23000))
     solver = np.append(solver, MVA(model, method='lin'))
-    solver = np.append(solver, NC(model, keep=False, verbose=True, cutoff=3, seed=23000))
+    # config highvar 'default' is what the MATLAB example's generic Solver.defaultOptions carry
+    solver = np.append(solver, NC(model, keep=False, verbose=True, cutoff=3, seed=23000, config={'highvar': 'default'}))
     solver = np.append(solver, LDES(model, keep=False, verbose=True, cutoff=3, seed=23000, samples=20000))
 
     avg_table = np.empty(len(solver), dtype=object)

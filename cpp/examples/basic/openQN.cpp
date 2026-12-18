@@ -7,10 +7,10 @@
  * `python/examples/basic/openQN`: the open-network half of the basic gallery.
  *
  * Every entry is its reference script's model and its `__main__` block, in the
- * same order and with the same solvers. Three of them ask for something this
+ * same order and with the same solvers. Two of them ask for something this
  * port does not carry and say so BY NAME rather than answering with a
- * neighbour: JMT and LDES, which have no C++ engine at all, `getAvgNodeTable`,
- * and `oqn_cs_routing`'s per-(station, class) CTMC cutoff. The last two are
+ * neighbour: `getAvgNodeTable` and `oqn_cs_routing`'s per-(station, class) CTMC
+ * cutoff (JMT and LDES are called through `jmt_avg` and `ldes_avg`). These are
  * no longer missing from the C++ library: `CtmcOptions::cutoff_mat`
  * (solver_ctmc_analyzer.h) carries the cutoff matrix whole, and
  * `node_metrics` (solver_node_tables.h) builds the node table from any

@@ -424,7 +424,38 @@ public class Ensemble extends Model {
 
             if (Pm == null || Pm.isEmpty()) {
                 // Fall back to outputStrategy-based extraction if no linked matrix
-                // This is a simplified fallback - the linked matrix approach is preferred
+                // (MATLAB Ensemble.merge): every output strategy that names a
+                // destination contributes its probability, class-preserving,
+                // between the mapped source and destination nodes.
+                for (Node oldNode : nodes) {
+                    if (oldNode.getOutput() == null || oldNode.getOutput().getOutputStrategies() == null) {
+                        continue;
+                    }
+                    // Skip auto-added ClassSwitch
+                    if (oldNode instanceof ClassSwitch && ((ClassSwitch) oldNode).autoAdded) {
+                        continue;
+                    }
+                    if (!currentNodeMap.containsKey(oldNode.getName())) {
+                        continue;
+                    }
+                    Node newSrcNode = currentNodeMap.get(oldNode.getName());
+                    for (OutputStrategy os : oldNode.getOutput().getOutputStrategies()) {
+                        JobClass oldClass = os.getJobClass();
+                        Node destNode = os.getDestination();
+                        if (oldClass == null || destNode == null) {
+                            continue;
+                        }
+                        if (!classes.contains(oldClass) || !currentClassMap.containsKey(oldClass.getName())) {
+                            continue;
+                        }
+                        if (!currentNodeMap.containsKey(destNode.getName())) {
+                            continue;
+                        }
+                        JobClass newClass = currentClassMap.get(oldClass.getName());
+                        Node newDestNode = currentNodeMap.get(destNode.getName());
+                        P.set(newClass, newClass, newSrcNode, newDestNode, os.getProbability());
+                    }
+                }
                 continue;
             }
 

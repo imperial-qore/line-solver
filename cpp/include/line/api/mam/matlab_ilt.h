@@ -24,12 +24,10 @@
  *  - **euler**: binomial (Euler) weights, no table.
  *  - **gaver**: Gaver-Stehfest weights, no table.
  *
- * WHY cme IS NOT INTERCHANGEABLE WITH THE OTHER TWO, since it is tempting to
- * reach for a table-free variant: they are different quadratures with different
- * error behaviour, so substituting one for another changes the answer. The
- * reference defaults to cme; a port that quietly used euler would produce
- * numbers that are not the reference's while reporting the same method. That is
- * why the table is vendored rather than avoided.
+ * cme IS NOT INTERCHANGEABLE WITH THE OTHER TWO: they are different quadratures
+ * with different error behaviour, so substituting one for another changes the
+ * answer. The reference defaults to cme, and so does this port; euler and gaver
+ * are served on request, through the shared `api/lti/ilt_weights.h` generators.
  *
  * ARITHMETIC. Double only, and deliberately: the transform is evaluated at
  * COMPLEX arguments, and the whole route is transcendental. The signature takes
@@ -44,6 +42,7 @@
 #include <functional>
 #include <vector>
 
+#include "line/api/lti/ilt_weights.h"
 #include "line/api/mam/iltcme_table.h"
 #include "line/util/error.h"
 
@@ -92,17 +91,26 @@ inline std::vector<double> matlab_ilt(
             eta.emplace_back(best->a[k] * mu1, best->b[k] * mu1);
             beta.emplace_back(mu1, mu1 * static_cast<double>(k + 1) * best->omega);
         }
+    } else if (method == IltMethod::Euler) {
+        // Euler summation of the Bromwich integral on 2*floor((m-1)/2)+1 nodes;
+        // nodes and weights are the shared api/lti generators, as in the reference.
+        if (maxFnEvals < 1) throw InputError("matlab_ilt: the evaluation budget must be positive");
+        const std::size_t n = 2 * ((maxFnEvals - 1) / 2) + 1;
+        const std::vector<std::complex<double>> a = lti::euler_get_alpha(n);
+        const std::vector<std::complex<double>> w = lti::euler_get_omega(n);
+        beta.assign(a.begin(), a.end());
+        eta.assign(w.begin(), w.end());
     } else {
-        // The reference also carries table-free 'euler' and 'gaver' weights.
-        // Neither is ported: `solver_mam_transient_qbd` is the only caller and
-        // it takes the default, so those branches are unreachable here, and an
-        // unreachable branch is an untested one. They are NOT a substitute for
-        // cme in any case -- different quadratures with different error -- which
-        // is exactly why the cme table was vendored rather than avoided.
-        throw UnsupportedError(ErrorKind{"Method"},
-            "matlab_ilt: only the CME weights are ported; the reference's 'euler' and 'gaver' "
-            "variants are unreachable from this tree and are different quadratures, not "
-            "substitutes for cme");
+        // Gaver functional with Stehfest weights on real logarithmic abscissae;
+        // an odd budget is rounded down to even by the generators.
+        const std::vector<double> a = lti::gaver_stehfest_get_alpha(maxFnEvals);
+        const std::vector<double> w = lti::gaver_stehfest_get_omega(maxFnEvals);
+        beta.reserve(a.size());
+        eta.reserve(w.size());
+        for (std::size_t k = 0; k < a.size(); ++k) {
+            beta.emplace_back(a[k], 0.0);
+            eta.emplace_back(w[k], 0.0);
+        }
     }
 
     std::vector<double> out(times.size(), 0.0);

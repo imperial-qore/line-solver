@@ -183,7 +183,8 @@ AoiTopology aoi_is_aoi(const qn::NetworkStruct<T>& sn) {
     }
 
     const std::size_t rt_idx = t.queue * K + t.cls;
-    if (rt_idx < sn.rt.rows() && num_traits<T>::to_double(sn.rt(rt_idx, rt_idx)) > 0.0) {
+    const Matrix<T> rtc = sn.rt_compact();  // station-indexed, as rt was before every Router was stateful
+    if (rt_idx < rtc.rows() && num_traits<T>::to_double(rtc(rt_idx, rt_idx)) > 0.0) {
         t.error = "Self-loop detected at queue - violates AoI model assumptions";
         return t;
     }

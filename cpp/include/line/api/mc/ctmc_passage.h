@@ -192,6 +192,7 @@ std::vector<bool> reaches_target(const Matrix<T>& Q, const std::vector<std::size
 /**
  * Phase-type representation of the first passage time from `pi0` into `target`.
  *
+ * @param Q generator of the chain (row sums zero)
  * @param pi0 empty selects the conditional stationary law on the complement
  * @param target 0-based state indices (1-based in the MATLAB reference)
  */
@@ -739,10 +740,16 @@ PassageTaboo<T> taboo_partition(const Matrix<T>& Q, const std::vector<T>& pi0,
  * negative one zero. With an empty `taboo`, F equals the CDF of
  * `ctmc_passage_time`.
  *
+ * @param Q generator of the chain (row sums zero)
  * @param pi0 empty selects the conditional stationary law on the complement of B
  * @param target 0-based state indices of B (1-based in the MATLAB reference)
  * @param taboo 0-based state indices of C; a state also in B counts as B
+ * @param tset time grid on which F and f are evaluated; empty returns the
+ *             reach probability alone, and an infinite entry gives F = reach
+ *             probability
  * @param method "expm" (default) or "lt", as in `ctmc_passage_time`
+ * @param lti_method Laplace inversion algorithm used by the "lt" route, as in
+ *             `ctmc_passage_time` (default "euler")
  *
  * Reference: C. Baier, B. Haverkort, H. Hermanns, J.-P. Katoen, "Model-checking
  * algorithms for continuous-time Markov chains", IEEE TSE 29(6), 2003.
@@ -948,8 +955,13 @@ PassageTabooMoments<T> ctmc_passage_taboo_moments(const Matrix<T>& Q, const std:
  * which are the derivatives at the origin of 1/h*_i(s). Cheaper than Eq. 6
  * because it needs no per-pair moments.
  *
+ * @param P    (nstates x nstates) embedded transition matrix, rows summing to one
  * @param hmom (nstates x nmax): hmom(i,r-1) is the r-th moment of the sojourn
  *             in state i
+ * @param pi0  initial law over the states; empty returns only the per-state
+ *             moments, leaving the weighted ones empty as in the reference
+ * @param target 0-based state indices of the target set B
+ * @param nmax number of moments to compute (at least one)
  */
 template <class T>
 PassageMoments<T> smp_passage_moments(const Matrix<T>& P, const Matrix<T>& hmom,
@@ -1048,6 +1060,11 @@ PassageMoments<T> smp_passage_moments(const Matrix<T>& P, const Matrix<T>& hmom,
  *             the r-th moment of the sojourn in i given the next state k, and
  *             the entries are expected to already carry the P(i,k) weight, as in
  *             the reference
+ * @param P    (nstates x nstates) embedded transition matrix, rows summing to one
+ * @param pi0  initial law over the states; empty returns only the per-state
+ *             moments, leaving the weighted ones empty as in the reference
+ * @param target 0-based state indices of the target set B
+ * @param nmax number of moments to compute (at least one)
  */
 template <class T>
 PassageMoments<T> smp_passage_moments(const Matrix<T>& P,
@@ -1139,8 +1156,13 @@ PassageMoments<T> smp_passage_moments(const Matrix<T>& P,
  *
  * so (I - R*_AA(s)) L_A(s) = R*_AB(s) 1, one linear system per value of s.
  *
+ * @param P    (nstates x nstates) embedded transition matrix
  * @param hlst per-state sojourn transforms h*_i(s), so r*_ik(s) = P(i,k) h*_i(s)
  *             and the complex numbers stay on the DIAGONAL of the system
+ * @param pi0  initial law over the states; empty weights the non-target states
+ *             uniformly by 1/nstates, with no atom in the target
+ * @param target 0-based state indices of the target set B
+ * @param s    the complex points at which the transform is evaluated
  */
 template <class T>
 std::vector<std::complex<double>> smp_passage_lst(
@@ -1197,8 +1219,13 @@ std::vector<std::complex<double>> smp_passage_lst(
  *
  * with R*(s) the matrix of those transforms, and P is read only for its size.
  *
+ * @param P    (nstates x nstates) matrix read only for the number of states
  * @param hlst (nstates x nstates) table of transforms, empty where the kernel
  *             has no mass
+ * @param pi0  initial law over the states; empty weights the non-target states
+ *             uniformly by 1/nstates, with no atom in the target
+ * @param target 0-based state indices of the target set B
+ * @param s    the complex points at which the transform is evaluated
  */
 template <class T>
 std::vector<std::complex<double>> smp_passage_lst(

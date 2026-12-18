@@ -14,6 +14,8 @@ import org.apache.commons.math3.linear.EigenDecomposition;
 import org.apache.commons.math3.linear.LUDecomposition;
 import org.apache.commons.math3.linear.RealMatrix;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 import jline.util.matrix.Matrix;
 
 public final class ComputeT_Sylvester {
@@ -44,11 +46,15 @@ public final class ComputeT_Sylvester {
 
         Matrix Tnew = S.copy();
         Matrix Told = Matrix.zeros(m, m);
-        double tolerance = 1e-12;
-        int maxIter = 200;
+        // computeT.m's tolerance, 1e-10, and a cap of 500 steps (far past the
+        // linear convergence of any admitted model). A stall is reported by name:
+        // the former loop stopped silently after 200 steps and returned an
+        // unconverged T.
+        double tolerance = 1e-10;
+        int maxIter = 500;
         int iter = 0;
 
-        while (iter < maxIter) {
+        while (true) {
             double maxDiff = 0.0;
             for (int i = 0; i < m; i++) {
                 for (int j = 0; j < m; j++) {
@@ -58,6 +64,11 @@ public final class ComputeT_Sylvester {
 
             if (maxDiff <= tolerance) {
                 break;
+            }
+            if (iter >= maxIter) {
+                throw new LineNumericalException(ErrorId.numerical("NonConvergence"),
+                        "computeT: the Sylvester iteration for the T matrix did not reach 1e-10 in "
+                        + maxIter + " steps; use the NARE route (T_Mode = 'NARE')");
             }
 
             Told = Tnew.copy();

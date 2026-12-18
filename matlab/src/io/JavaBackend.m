@@ -40,6 +40,33 @@ classdef JavaBackend < LineBackend
     end
 
     methods
+        function ssaTranAvg(~, solver)
+            options = LineBackend.budgetOptions(solver.options);
+            js = JLINE.SolverSSA(LINE2JLINE(solver.model), options);
+            jsOptions = js.getOptions();
+            jsOptions.timespan = options.timespan(:)';
+            if ~isempty(options.timestep)
+                jsOptions.timestep = java.lang.Double(options.timestep);
+            end
+            if isfield(options, 'events') && ~isempty(options.events) && isfinite(options.events) && options.events > 0
+                jsOptions.events = int32(options.events);
+            end
+            js.getTranAvg();
+            res = js.getResults();
+            sn = solver.getStruct();
+            Q = cell(sn.nstations, sn.nclasses);
+            U = Q;
+            T = Q;
+            for i = 1:sn.nstations
+                for r = 1:sn.nclasses
+                    Q{i,r} = JLINE.from_jline_matrix(res.QNt(i,r));
+                    U{i,r} = JLINE.from_jline_matrix(res.UNt(i,r));
+                    T{i,r} = JLINE.from_jline_matrix(res.TNt(i,r));
+                end
+            end
+            solver.setTranAvgResults(Q, U, {}, T, {}, {}, res.runtime);
+        end
+
         function res = getAvg(~, solver, options, varargin)
             p = inputParser;
             p.addParameter('Prepare', []);
@@ -200,29 +227,154 @@ classdef JavaBackend < LineBackend
             probSysStateAggr = double(solver.obj.getProbSysAggr().getScalarProbability());
         end
 
-        function varargout = jmtSampleAggr(~, solver, varargin)
-            % THE TRAJECTORY, NOT THE PROBABILITY. getProbAggr IS served (see
-            % jmtGetProbAggr). What has no twin is sampleAggr's RETURN VALUE, a
-            % MATLAB struct whose .state is one cell per class and whose .event
-            % carries Event objects; jline's SampleResult keeps the state as one
-            % matrix and reports no events at all ("Event processing is
-            % unavailable from JMT output"), so a marshalled struct would be
-            % missing the field callers index and silently shaped like the real
-            % thing.
-            JLINE.javaUnsupported(solver.name, 'sampleAggr (event trace)', ...
-                ['jline SampleResult carries no per-event data and shapes the state as one matrix ' ...
-                'rather than one cell per class; getProbAggr IS served over the bridge']);
+        function stationStateAggr = jmtSampleAggr(~, solver, node, numEvents, markActivePassive)
+            % The JAR's own trajectory: jline SolverJMT.sampleAggr links and logs a copy of the
+            % model, runs jsim and parses the per-node CSVs (arrivals, departures) back, as the
+            % MATLAB method does, and reports the six-column event matrix
+            % [t, node, code, class, jobId, phase] that convertSampleResult turns into Event
+            % objects. The state is the same (samples x classes) matrix MATLAB returns.
+            if nargin < 4 || isempty(numEvents)
+                numEvents = -1; % MATLAB: no explicit budget, the JAR falls back to options.samples
+            end
+            if nargin < 5 || isempty(markActivePassive)
+                markActivePassive = false;
+            end
+            JavaBackend.refreshModelObj(solver);
+            jnode = solver.model.obj.getNodeByIndex(node.index - 1);
+            jres = solver.obj.sampleAggr(jnode, int32(numEvents), false);
+            stationStateAggr = JLINE.convertSampleResult(jres);
+            stationStateAggr.handle = node;
+            stationStateAggr.isaggregate = true;
+            stationStateAggr = rmfield(stationStateAggr, {'nodeIndex', 'numEvents'});
+            if markActivePassive
+                stationStateAggr.event = JavaBackend.markActivePassiveEvents(stationStateAggr.event, stationStateAggr.t);
+            end
         end
 
-        function varargout = jmtSampleSysAggr(~, solver, varargin)
-            % SAME AS jmtSampleAggr: getProbSysAggr IS served, the raw trajectory
-            % is not. jline's SampleResult holds the whole system state in one
-            % station-major matrix and carries no event column, while
-            % sampleSysAggr returns one cell per station plus an event list.
-            JLINE.javaUnsupported(solver.name, 'sampleSysAggr (event trace)', ...
-                ['jline SampleResult carries no per-event data and shapes the system state as one ' ...
-                'station-major matrix rather than one cell per station; getProbSysAggr IS served ' ...
-                'over the bridge']);
+        function sysStateAggr = jmtSampleSysAggr(~, solver, numEvents, markActivePassive)
+            % SolverJMT.sampleSysAggr of the JAR (same linkAndLog/jsim/CSV route). Its state is one
+            % station-major block (samples x stations*classes); MATLAB returns one cell per station,
+            % with Inf for a Source, so it is split here. The time grid is the JAR's: the initial
+            % state at 0 and then every epoch at which a logged station changed, which is the union
+            % MATLAB builds station by station.
+            if nargin < 3 || isempty(numEvents)
+                numEvents = solver.options.samples;
+            end
+            if nargin < 4 || isempty(markActivePassive)
+                markActivePassive = false;
+            end
+            JavaBackend.refreshModelObj(solver);
+            sn = solver.getStruct();
+            jres = solver.obj.sampleSysAggr(int64(numEvents), false);
+            if isempty(jres)
+                line_error('LINE:unsupported:Backend', solver.name, ...
+                    'sampleSysAggr: the JAR run logged no event, so no trajectory can be returned');
+            end
+            res = JLINE.convertSampleResult(jres);
+            sysStateAggr = struct();
+            sysStateAggr.handle = solver.model.stations';
+            sysStateAggr.t = res.t;
+            blocks = cell(1, sn.nstations);
+            for i = 1:sn.nstations
+                if sn.nodetype(sn.stationToNode(i)) == NodeType.Source
+                    blocks{i} = Inf;
+                else
+                    blocks{i} = res.state(:, (i-1)*sn.nclasses + (1:sn.nclasses));
+                end
+            end
+            sysStateAggr.state = blocks;
+            sysStateAggr.event = res.event;
+            if isempty(sysStateAggr.event)
+                sysStateAggr.event = cell(0,1);
+            end
+            sysStateAggr.isaggregate = true;
+            if markActivePassive
+                sysStateAggr.event = JavaBackend.markActivePassiveEvents(sysStateAggr.event, sysStateAggr.t);
+            end
+        end
+
+        function apevent = markActivePassiveEvents(event, t)
+            % The markActivePassive view of an event list, as @SolverJMT/sampleAggr and
+            % sampleSysAggr build it: one {active, passive} struct per epoch after the first,
+            % an ARV event being the passive side and any other the active one.
+            apevent = cell(1, length(t)-1);
+            for ti = 1:length(apevent)
+                apevent{ti} = struct('active',[],'passive',[]);
+            end
+            % apevent{k} is the interval (t(k), t(k+1)] and holds the event stamped
+            % t(k+1); an event stamped t(1) closes no interval and falls away.
+            for e = 1:length(event)
+                ti = find(event{e}.t == t(2:end), 1, 'first');
+                if ~isempty(ti)
+                    switch event{e}.event
+                        case EventType.ARV
+                            apevent{ti}.passive = event{e};
+                        otherwise
+                            apevent{ti}.active = event{e};
+                    end
+                end
+            end
+            apevent = apevent';
+        end
+
+        %% SolverCTMC
+
+        function S = sample(~, solver, node, numEvents)
+            % The JAR's SolverCTMC.sample: ONE marked path of the CTMC, started
+            % from the initial state and drawn from java.util.Random(options.seed),
+            % sliced to the node's phase-detailed block, as sample.m slices
+            % sampleSys. The layout is sample.m's: handle, t, state, a 1-by-K
+            % event cell of Event objects and isaggregate=false. The events are
+            % those of the whole system path (sample.m keeps them all, its node
+            % filter is commented out); the JAR's per-node result carries them
+            % without their EventType, so they are read from sampleSys, which
+            % redraws the SAME path from the same seed.
+            numEvents = JavaBackend.ctmcNumEvents(solver, numEvents);
+            JavaBackend.refreshModelObj(solver);
+            jnode = solver.model.obj.getNodeByIndex(node.index - 1);
+            jres = solver.obj.sample(jnode, int32(numEvents));
+            S = JavaBackend.ctmcNodeSample(solver, node, jres, numEvents, false);
+        end
+
+        function S = sampleAggr(~, solver, node, numEvents)
+            % SolverCTMC.sampleAggr of the JAR: sample collapsed to per-class job
+            % counts by ToMarginal.toMarginal, the twin of the State.toMarginal
+            % call in sampleAggr.m.
+            numEvents = JavaBackend.ctmcNumEvents(solver, numEvents);
+            JavaBackend.refreshModelObj(solver);
+            jnode = solver.model.obj.getNodeByIndex(node.index - 1);
+            jres = solver.obj.sampleAggr(jnode, int32(numEvents));
+            S = JavaBackend.ctmcNodeSample(solver, node, jres, numEvents, true);
+        end
+
+        function S = sampleSys(~, solver, numEvents)
+            % SolverCTMC.sampleSys of the JAR. Its state is ONE joint matrix,
+            % stateful node after stateful node; sampleSys.m returns one cell per
+            % stateful node, so it is split at the widths of the JAR's own local
+            % state spaces.
+            JavaBackend.ctmcRefuseChain(solver, 'sampleSys');
+            numEvents = JavaBackend.ctmcNumEvents(solver, numEvents);
+            JavaBackend.refreshModelObj(solver);
+            jres = solver.obj.sampleSys(int32(numEvents));
+            jlss = solver.obj.getStateSpace().localStateSpace;
+            widths = zeros(1, jlss.size());
+            for isf = 1:jlss.size()
+                widths(isf) = jlss.get(isf-1).getNumCols();
+            end
+            S = JavaBackend.ctmcSysSample(solver, jres, widths, false);
+        end
+
+        function S = sampleSysAggr(~, solver, numEvents)
+            % SolverCTMC.sampleSysAggr of the JAR: each stateful node's block
+            % collapsed to its R per-class counts, so the joint matrix splits into
+            % blocks of R columns, as sampleSysAggr.m returns them.
+            JavaBackend.ctmcRefuseChain(solver, 'sampleSysAggr');
+            numEvents = JavaBackend.ctmcNumEvents(solver, numEvents);
+            JavaBackend.refreshModelObj(solver);
+            jres = solver.obj.sampleSysAggr(int32(numEvents));
+            nsf = length(solver.model.getStatefulNodes());
+            R = solver.model.getNumberOfClasses();
+            S = JavaBackend.ctmcSysSample(solver, jres, R*ones(1, nsf), true);
         end
 
         %% SolverLN
@@ -275,6 +427,76 @@ classdef JavaBackend < LineBackend
                 solver.model.obj = [];
                 solver.setLang();
             end
+        end
+
+        function numEvents = ctmcNumEvents(solver, numEvents)
+            % The event budget of a CTMC sample getter: options.samples when the
+            % call names none.
+            if isempty(numEvents)
+                numEvents = solver.options.samples;
+            end
+        end
+
+        function ctmcRefuseChain(solver, getter)
+            % A chain given directly to SolverCTMC is not a Network, so there is
+            % no Java model to sample.
+            if ismethod(solver, 'isChainSolver') && solver.isChainSolver()
+                line_error('LINE:unsupported:Backend', solver.name, sprintf(['%s: lang=''java'' samples ' ...
+                    'a Network; a chain given directly to SolverCTMC has no Java model.'], getter));
+            end
+        end
+
+        function events = ctmcEvents(jev)
+            % The 1-by-K Event cell of a CTMC sample path from the JAR's event
+            % matrix [t, node, code, class] (0-based node and class; the code is
+            % the wire code, which IS the MATLAB EventType value).
+            events = {};
+            if isempty(jev)
+                return
+            end
+            E = JLINE.from_jline_matrix(jev);
+            events = cell(1, size(E,1));
+            for k = 1:size(E,1)
+                events{k} = Event(E(k,3), E(k,2)+1, E(k,4)+1, NaN, [], E(k,1));
+            end
+        end
+
+        function S = ctmcNodeSample(solver, node, jres, numEvents, isaggregate)
+            % sample.m / sampleAggr.m layout of the JAR's per-node CTMC result.
+            if isempty(jres)
+                line_error('LINE:unsupported:Backend', solver.name, ...
+                    'sample: the JAR returned no trajectory');
+            end
+            S = struct();
+            S.handle = node;
+            S.t = JLINE.from_jline_matrix(jres.t);
+            S.state = JLINE.from_jline_matrix(jres.state);
+            S.event = JavaBackend.ctmcEvents(solver.obj.sampleSys(int32(numEvents)).event);
+            S.isaggregate = isaggregate;
+        end
+
+        function S = ctmcSysSample(solver, jres, widths, isaggregate)
+            % sampleSys.m / sampleSysAggr.m layout of the JAR's joint CTMC result:
+            % the joint state is cut into one block per stateful node at WIDTHS.
+            if isempty(jres) || isempty(jres.state)
+                line_error('LINE:unsupported:Backend', solver.name, ...
+                    'sampleSys: the JAR returned no trajectory');
+            end
+            joint = JLINE.from_jline_matrix(jres.state);
+            if size(joint,2) ~= sum(widths)
+                line_error('LINE:internal:Invariant', solver.name, sprintf(['sampleSys: the JAR state has %d ' ...
+                    'columns, the stateful node blocks %d'], size(joint,2), sum(widths)));
+            end
+            S = struct();
+            S.handle = solver.model.getStatefulNodes()';
+            S.t = JLINE.from_jline_matrix(jres.t);
+            S.state = cell(1, length(widths));
+            cols = cumsum([0, widths]);
+            for isf = 1:length(widths)
+                S.state{isf} = joint(:, cols(isf)+1:cols(isf+1));
+            end
+            S.event = JavaBackend.ctmcEvents(jres.event);
+            S.isaggregate = isaggregate;
         end
 
         function opt = parseSensOptions(varargin)

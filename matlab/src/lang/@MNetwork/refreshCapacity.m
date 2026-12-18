@@ -98,9 +98,36 @@ for i0 = 1:length(self.nodes)
     if ~isa(nodeObj,'Fork') || isempty(nodeObj.output) || ~isprop(nodeObj.output,'tasksPerLink')
         continue
     end
+    % The LARGEST count any one link can carry: the node-wide scalar, a per-link
+    % override, or the top of a jobs-per-link distribution's support. The scalar
+    % alone under-bounds a fork whose links differ, and a simulator then drops a
+    % closed job at the heavy branch.
+    w = 1;
     if ~isempty(nodeObj.output.tasksPerLink)
-        forkTaskFactor = forkTaskFactor * max(1, round(nodeObj.output.tasksPerLink(1)));
+        w = max(w, round(nodeObj.output.tasksPerLink(1)));
     end
+    if isprop(nodeObj.output,'tasksPerLinkByDest')
+        for e = 1:length(nodeObj.output.tasksPerLinkByDest)
+            v = nodeObj.output.tasksPerLinkByDest(e).value;
+            if isfinite(v)
+                w = max(w, round(v));
+            end
+        end
+    end
+    if isprop(nodeObj.output,'tasksPerLinkDist')
+        for e = 1:length(nodeObj.output.tasksPerLinkDist)
+            d = nodeObj.output.tasksPerLinkDist(e).dist;
+            pmf = d.getParam(1).paramValue(:);
+            support = d.getParam(2).paramValue(:);
+            if numel(pmf) == numel(support)
+                support = support(pmf > 0);
+            end
+            if ~isempty(support) && all(isfinite(support))
+                w = max(w, round(max(support)));
+            end
+        end
+    end
+    forkTaskFactor = forkTaskFactor * w;
 end
 for c = 1:C
     inchain = sn.inchain{c};

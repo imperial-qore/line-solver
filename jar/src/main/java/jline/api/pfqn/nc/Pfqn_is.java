@@ -22,9 +22,9 @@ import jline.util.matrix.Matrix;
  * Z(q_p)/p; for an OI/P&amp;S station it is the reciprocal rank rate
  * 1/mu_i(supp(q_1..q_p)).
  *
- * <p>Writing ell = sum(N), an ordering c of all ell jobs is drawn by placing a
- * uniformly random present class at each step (probability p(c) = product of the
- * reciprocal branching factors), and the sum over ALL ways of cutting c into
+ * <p>Writing ell = sum(N), an ordering c of all ell jobs is drawn as a uniform
+ * shuffle of the jobs (class r with probability proportional to its remaining
+ * jobs, so p(c) = prod_r(N_r!)/ell!), and the sum over ALL ways of cutting c into
  * contiguous per-station segments is computed exactly by dynamic programming:
  * G(N) = E_{C~p}[ S(C)/p(C) ], which is unbiased for the exact constant of
  * {@link Pfqn_nc}.
@@ -49,5 +49,13 @@ public final class Pfqn_is {
      */
     public static Ret.pfqnNc pfqn_is(Matrix L, Matrix N, Matrix Z, SolverOptions options) {
         return Pfqn_ld_is.pfqn_ld_is(L, N, Z, null, options);
+    }
+
+    /**
+     * Same estimate with an explicit ordering proposal: "counts" (default),
+     * "uniform" or "mixture"; see {@link Pfqn_ld_is}.
+     */
+    public static Ret.pfqnNc pfqn_is(Matrix L, Matrix N, Matrix Z, SolverOptions options, String proposal) {
+        return Pfqn_ld_is.pfqn_ld_is(L, N, Z, null, options, proposal);
     }
 }

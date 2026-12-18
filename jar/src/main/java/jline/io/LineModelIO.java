@@ -1254,6 +1254,49 @@ public class LineModelIO {
                 if (tpl > 1) {
                     nodeObj.addProperty("tasksPerLink", tpl);
                 }
+                // Variable forking levels, as MATLAB ForkCodec writes them: `dest` is
+                // a node name ("" for every link) and `class` a 1-based index. Each
+                // list is emitted only when non-empty, so a plain fork is unchanged.
+                if (!fkr.tasksPerLinkByDest.isEmpty()) {
+                    JsonArray ovs = new JsonArray();
+                    for (Forker.ForkOverride ov : fkr.tasksPerLinkByDest) {
+                        JsonObject o = new JsonObject();
+                        o.addProperty("dest", ov.dest);
+                        o.addProperty("class", ov.jobClass);
+                        o.addProperty("value", ov.value);
+                        ovs.add(o);
+                    }
+                    nodeObj.add("fanOutByDest", ovs);
+                }
+                if (!fkr.tasksPerLinkDist.isEmpty()) {
+                    JsonArray ovs = new JsonArray();
+                    for (Forker.ForkOverride ov : fkr.tasksPerLinkDist) {
+                        JsonObject o = new JsonObject();
+                        o.addProperty("dest", ov.dest);
+                        o.addProperty("class", ov.jobClass);
+                        Matrix pmf = (Matrix) ov.dist.getParam(1).getValue();
+                        Matrix support = (Matrix) ov.dist.getParam(2).getValue();
+                        JsonArray pa = new JsonArray();
+                        for (int e = 0; e < pmf.length(); e++) pa.add(pmf.get(e));
+                        JsonArray xa = new JsonArray();
+                        for (int e = 0; e < support.length(); e++) xa.add(support.get(e));
+                        o.add("p", pa);
+                        o.add("x", xa);
+                        ovs.add(o);
+                    }
+                    nodeObj.add("fanOutDist", ovs);
+                }
+                if (!fkr.branchProb.isEmpty()) {
+                    JsonArray ovs = new JsonArray();
+                    for (Forker.ForkOverride ov : fkr.branchProb) {
+                        JsonObject o = new JsonObject();
+                        o.addProperty("dest", ov.dest);
+                        o.addProperty("class", ov.jobClass);
+                        o.addProperty("value", ov.value);
+                        ovs.add(o);
+                    }
+                    nodeObj.add("fanOutProb", ovs);
+                }
 
             } else if (node instanceof Join) {
                 nodeObj.addProperty("type", "Join");
@@ -1533,10 +1576,19 @@ public class LineModelIO {
                             List<int[]> slotCap = new ArrayList<>();
                             JsonArray slotArr = new JsonArray();
                             JsonArray cutArr = new JsonArray();
+                            // a place reached only through an inhibitor arc is read too:
+                            // the solvers evaluate g over every passive place of the mode,
+                            // and LQN2PN's PS rate min(1, c/n) counts its other phase places
+                            // that way
+                            Matrix icMatMod = trans.inhibitingConditions.get(mode);
                             for (int ni = 0; ni < ecMatMod.getNumRows(); ni++) {
                                 boolean isInput = false;
                                 for (int ci = 0; ci < ecMatMod.getNumCols(); ci++) {
                                     if (ecMatMod.get(ni, ci) > 0) {
+                                        isInput = true;
+                                    }
+                                    if (icMatMod != null && ni < icMatMod.getNumRows() && ci < icMatMod.getNumCols()
+                                            && Double.isFinite(icMatMod.get(ni, ci))) {
                                         isInput = true;
                                     }
                                 }
@@ -2596,6 +2648,143 @@ public class LineModelIO {
     // DISTRIBUTION SERIALIZATION
     // ========================================================================
 
+    /**
+     * The factory theta -> Distribution of a continuous Prior as a template: the
+     * distribution it builds, with the parameter left in the slots it fills (the
+     * twin of MATLAB PriorCodec.factory). Probing at two quantiles of the parameter
+     * law identifies the slots; a factory that transforms the parameter rather than
+     * placing it, switches family or ignores it is refused by name.
+     */
+    private static JsonObject priorFactoryToJson(Prior prior) {
+        double tol = 1e-12;
+        double t1 = Prior.quantile(prior.getParamDist(), 1.0 / 3.0);
+        double t2 = Prior.quantile(prior.getParamDist(), 2.0 / 3.0);
+        if (!(t2 > t1 * (1 + tol))) {
+            throw new UnsupportedOperationException("A continuous Prior whose parameter law is concentrated "
+                    + "at one point cannot be encoded: the two probes of the factory coincide, so the "
+                    + "parameter slot cannot be identified. Use the discrete form Prior({dist}, 1) instead.");
+        }
+        Distribution d1 = prior.getDistFactory().apply(t1);
+        Distribution d2 = prior.getDistFactory().apply(t2);
+        if (d1 == null || d2 == null) {
+            throw new IllegalArgumentException("The distribution factory of a Prior must return a Distribution object");
+        }
+        JsonObject j1 = serializeDistribution(d1);
+        JsonObject j2 = serializeDistribution(d2);
+        String type1 = j1.get("type").getAsString();
+        String type2 = j2.get("type").getAsString();
+        if (!type1.equals(type2)) {
+            throw new UnsupportedOperationException("The distribution factory of a Prior returned a " + type1
+                    + " at one parameter value and a " + type2 + " at another; a factory that switches "
+                    + "family cannot be encoded. Split the model into one Prior alternative per family.");
+        }
+        if (!j1.has("params") || !j2.has("params")) {
+            throw new UnsupportedOperationException("A " + type1 + " carries its parameters as a fitted or "
+                    + "phase-type representation, not as named parameters, so a Prior factory returning one "
+                    + "has no parameter slot to encode. Use a family with explicit parameters (Exp, Erlang, "
+                    + "Det, Gamma, Uniform, Pareto, Weibull, Lognormal).");
+        }
+        JsonObject p1 = j1.getAsJsonObject("params");
+        JsonObject p2 = j2.getAsJsonObject("params");
+        java.util.List<String> keys = new ArrayList<String>();
+        for (Map.Entry<String, JsonElement> e : p1.entrySet()) {
+            keys.add(e.getKey());
+        }
+        Collections.sort(keys);
+        JsonArray slots = new JsonArray();
+        for (String key : keys) {
+            JsonElement v1 = p1.get(key);
+            JsonElement v2 = p2.get(key);
+            if (isJsonNumber(v1) && isJsonNumber(v2)) {
+                double a1 = v1.getAsDouble();
+                double a2 = v2.getAsDouble();
+                if (Math.abs(a1 - t1) <= tol * Math.max(1, Math.abs(t1))
+                        && Math.abs(a2 - t2) <= tol * Math.max(1, Math.abs(t2))) {
+                    slots.add(key);
+                    continue;
+                }
+            }
+            if (!jsonSameNumeric(v1, v2, tol)) {
+                throw new UnsupportedOperationException("The distribution factory of a Prior makes the \"" + key
+                        + "\" parameter of " + type1 + " a function of the parameter rather than the parameter "
+                        + "itself. Only a slot filled verbatim can be encoded: reparameterize the Prior on that "
+                        + "slot, e.g. Prior(rateLaw, lambda -> Exp(lambda)) instead of Prior(meanLaw, m -> Exp(1/m)).");
+            }
+        }
+        if (slots.size() == 0) {
+            throw new UnsupportedOperationException("The distribution factory of a Prior ignores its parameter: "
+                    + "every parameter of the returned " + type1 + " is the same at two different parameter "
+                    + "values. Use the discrete form if the alternative does not depend on the parameter.");
+        }
+        JsonObject f = new JsonObject();
+        f.add("template", j1);
+        f.add("slots", slots);
+        return f;
+    }
+
+    private static boolean isJsonNumber(JsonElement e) {
+        return e != null && e.isJsonPrimitive() && e.getAsJsonPrimitive().isNumber();
+    }
+
+    /** True when two JSON parameter values are numerically equal (scalars or equally shaped arrays). */
+    private static boolean jsonSameNumeric(JsonElement a, JsonElement b, double tol) {
+        if (a == null || b == null) {
+            return false;
+        }
+        if (isJsonNumber(a) && isJsonNumber(b)) {
+            double x = a.getAsDouble();
+            return Math.abs(x - b.getAsDouble()) <= tol * Math.max(1, Math.abs(x));
+        }
+        if (a.isJsonArray() && b.isJsonArray()) {
+            JsonArray aa = a.getAsJsonArray();
+            JsonArray bb = b.getAsJsonArray();
+            if (aa.size() != bb.size()) {
+                return false;
+            }
+            for (int i = 0; i < aa.size(); i++) {
+                if (!jsonSameNumeric(aa.get(i), bb.get(i), tol)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Reader side of the continuous Prior's factory: theta is placed into each named
+     * slot of the template's params and the result is read as an ordinary
+     * distribution record (MATLAB PriorCodec.slotSubst). Serializable, since UQ
+     * deep-copies the model; the template is held as JSON text because gson trees are not.
+     */
+    private static final class PriorSlotFactory implements SerializableFunction<Double, Distribution> {
+        private static final long serialVersionUID = 1L;
+        private final String templateJson;
+        private final String[] slots;
+
+        PriorSlotFactory(String templateJson, String[] slots) {
+            this.templateJson = templateJson;
+            this.slots = slots;
+        }
+
+        @Override
+        public Distribution apply(Double theta) {
+            JsonObject tmpl = JsonParser.parseString(templateJson).getAsJsonObject();
+            if (!tmpl.has("params")) {
+                throw new IllegalArgumentException("A continuous Prior factory template carries a \"params\" object");
+            }
+            JsonObject params = tmpl.getAsJsonObject("params");
+            for (String slot : slots) {
+                if (!params.has(slot)) {
+                    throw new IllegalArgumentException("A continuous Prior factory names \"" + slot
+                            + "\" as a parameter slot, but the template has no such parameter");
+                }
+                params.addProperty(slot, theta);
+            }
+            return deserializeDistribution(tmpl);
+        }
+    }
+
     private static JsonObject serializeDistribution(Distribution dist) {
         JsonObject obj = new JsonObject();
         String name = dist.getName();
@@ -3033,8 +3222,16 @@ public class LineModelIO {
             obj.add("params", schedParams);
         } else if (dist instanceof Prior) {
             obj.addProperty("type", "Prior");
-            obj.addProperty("kind", "discrete");
             Prior priorDist = (Prior) dist;
+            if (priorDist.isContinuousPrior()) {
+                // getNumAlternatives has no value here, so the discrete branch would emit
+                // an EMPTY alternative set; the parameter law and the factory's template go instead
+                obj.addProperty("kind", "continuous");
+                obj.add("paramDist", serializeDistribution(priorDist.getParamDist()));
+                obj.add("factory", priorFactoryToJson(priorDist));
+                return obj;
+            }
+            obj.addProperty("kind", "discrete");
             JsonArray distsArr = new JsonArray();
             for (int i = 0; i < priorDist.getNumAlternatives(); i++) {
                 distsArr.add(serializeDistribution(priorDist.getAlternative(i)));
@@ -3676,11 +3873,22 @@ public class LineModelIO {
             // discrete set would be a null alternative array
             String priorKind = obj.has("kind") ? obj.get("kind").getAsString() : "discrete";
             if ("continuous".equals(priorKind)) {
-                throw new RuntimeException(
-                        "a continuous Prior (paramDist plus a factory template) is carried by the "
-                        + "MATLAB and C++ codebases only; the JAR Prior is discrete. Re-save the "
-                        + "model with the Prior expanded by Prior.discretize, or solve it in "
-                        + "MATLAB or C++");
+                if (!obj.has("paramDist") || !obj.has("factory")) {
+                    throw new IllegalArgumentException("A continuous Prior carries \"paramDist\" and "
+                            + "\"factory\" (a template distribution plus the parameter slots it fills)");
+                }
+                JsonObject fac = obj.getAsJsonObject("factory");
+                if (!fac.has("template") || !fac.has("slots")) {
+                    throw new IllegalArgumentException(
+                            "A continuous Prior factory carries \"template\" and \"slots\"");
+                }
+                JsonArray slotsArr = fac.getAsJsonArray("slots");
+                String[] slots = new String[slotsArr.size()];
+                for (int i = 0; i < slots.length; i++) {
+                    slots[i] = slotsArr.get(i).getAsString();
+                }
+                return new Prior(deserializeDistribution(obj.getAsJsonObject("paramDist")),
+                        new PriorSlotFactory(fac.getAsJsonObject("template").toString(), slots));
             }
             JsonArray distsArr = obj.getAsJsonArray("distributions");
             JsonArray probsArr = obj.getAsJsonArray("probabilities");
@@ -3845,6 +4053,41 @@ public class LineModelIO {
                 node = new Fork(model, nodeName);
                 if (nodeObj.has("tasksPerLink")) {
                     ((Fork) node).setTasksPerLink(nodeObj.get("tasksPerLink").getAsInt());
+                }
+                // Variable forking levels. Restored onto the output section directly
+                // rather than through the setters, which take class and node OBJECTS
+                // that do not exist yet at this point in the load.
+                Forker loadedForker = (Forker) node.getOutput();
+                if (nodeObj.has("fanOutByDest")) {
+                    for (JsonElement el : nodeObj.getAsJsonArray("fanOutByDest")) {
+                        JsonObject o = el.getAsJsonObject();
+                        loadedForker.tasksPerLinkByDest.add(new Forker.ForkOverride(
+                                o.has("dest") ? o.get("dest").getAsString() : "",
+                                o.get("class").getAsInt(), o.get("value").getAsDouble()));
+                    }
+                }
+                if (nodeObj.has("fanOutDist")) {
+                    for (JsonElement el : nodeObj.getAsJsonArray("fanOutDist")) {
+                        JsonObject o = el.getAsJsonObject();
+                        JsonArray pa = o.getAsJsonArray("p");
+                        JsonArray xa = o.getAsJsonArray("x");
+                        double[] pv = new double[pa.size()];
+                        double[] xv = new double[xa.size()];
+                        for (int e = 0; e < pv.length; e++) pv[e] = pa.get(e).getAsDouble();
+                        for (int e = 0; e < xv.length; e++) xv[e] = xa.get(e).getAsDouble();
+                        DiscreteSampler ds = new DiscreteSampler(pv, xv);
+                        loadedForker.tasksPerLinkDist.add(new Forker.ForkOverride(
+                                o.has("dest") ? o.get("dest").getAsString() : "",
+                                o.get("class").getAsInt(), ds.getMean(), ds));
+                    }
+                }
+                if (nodeObj.has("fanOutProb")) {
+                    for (JsonElement el : nodeObj.getAsJsonArray("fanOutProb")) {
+                        JsonObject o = el.getAsJsonObject();
+                        loadedForker.branchProb.add(new Forker.ForkOverride(
+                                o.has("dest") ? o.get("dest").getAsString() : "",
+                                o.get("class").getAsInt(), o.get("value").getAsDouble()));
+                    }
                 }
             } else if ("Join".equals(nodeType)) {
                 node = new Join(model, nodeName);
@@ -4828,8 +5071,13 @@ public class LineModelIO {
                     JoinStrategy js = JoinStrategy.STD;
                     try {
                         // Map aliases from other codebases
+                        // "PARTIAL" is the wire name and JoinStrategy.PARTIAL the
+                        // value every consumer switches on (the JSIM writer, the
+                        // MMT transform). It used to load as the legacy Quorum,
+                        // for which the JSIM writer has no case: the Join section
+                        // came out empty and JMT died on a null joinStrategies.
                         if ("PARTIAL".equals(jsStr) || "QUORUM".equals(jsStr)) {
-                            js = JoinStrategy.Quorum;
+                            js = JoinStrategy.PARTIAL;
                         } else {
                             js = JoinStrategy.valueOf(jsStr);
                         }
@@ -6388,6 +6636,8 @@ public class LineModelIO {
         if (ds == DropStrategy.Drop) return "drop";
         if (ds == DropStrategy.WaitingQueue) return "waitingQueue";
         if (ds == DropStrategy.BlockingAfterService) return "blockingAfterService";
+        if (ds == DropStrategy.BlockingBeforeService) return "blockingBeforeService";
+        if (ds == DropStrategy.ReServiceOnRejection) return "resamplingRepetitiveService";
         if (ds == DropStrategy.Retrial) return "retrial";
         if (ds == DropStrategy.RetrialWithLimit) return "retrialWithLimit";
         return "waitingQueue";
@@ -7482,6 +7732,8 @@ public class LineModelIO {
         if ("drop".equals(str)) return DropStrategy.Drop;
         if ("waitingQueue".equals(str)) return DropStrategy.WaitingQueue;
         if ("blockingAfterService".equals(str)) return DropStrategy.BlockingAfterService;
+        if ("blockingBeforeService".equals(str)) return DropStrategy.BlockingBeforeService;
+        if ("resamplingRepetitiveService".equals(str)) return DropStrategy.ReServiceOnRejection;
         if ("retrial".equals(str)) return DropStrategy.Retrial;
         if ("retrialWithLimit".equals(str)) return DropStrategy.RetrialWithLimit;
         return DropStrategy.WaitingQueue;

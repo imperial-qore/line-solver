@@ -73,6 +73,15 @@ AoiLstResult<T> aoi_lcfss_mgi1(const T& lambda, const Lst<T>& H_lst, const T& E_
         return T(lambda / (s + lambda) * Hs *
                  (rho * hres_s + (one - rho) * (s + lambda) * (one - Hs + HsL) / (s + lambda * HsL)));
     };
+    if constexpr (std::is_same<T, double>::value)
+        lstAoI.set_complex([lambda, H_lst, E_H, rho](const std::complex<double>& s) {
+            if (std::abs(s) < 1e-12) return std::complex<double>(1.0, 0.0);
+            const std::complex<double> Hs = H_lst(s);
+            const std::complex<double> HsL = H_lst(s + lambda);
+            const std::complex<double> hres_s = (1.0 - Hs) / (s * E_H);
+            return lambda / (s + lambda) * Hs *
+                   (rho * hres_s + (1.0 - rho) * (s + lambda) * (1.0 - Hs + HsL) / (s + lambda * HsL));
+        });
     return {meanAoI, peakAoI, lstAoI, true};
 }
 

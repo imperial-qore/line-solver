@@ -374,6 +374,20 @@ def _str2double(text):
         return float('nan')
 
 
+def _lqnx_calls_mean(call_elem, act_name, kind):
+    """The calls-mean of an .lqnx <synch-call>/<asynch-call>, as parseXML.m's calls_mean_from_lqnx.
+
+    lqn-core.xsd requires it and, unlike an absent host-demand-mean (read as 0, a documented LINE extension), no
+    default is sound for it, so an absent or empty value is LINE:input:Format in all four codebases.
+    """
+    text = call_elem.get('calls-mean')
+    if text is None or not text.strip():
+        raise LineInputError(
+            'Activity "%s" has a <%s> to entry "%s" with no calls-mean attribute; lqn-core.xsd requires it.'
+            % (act_name, kind, call_elem.get('dest', '')), error_id='LINE:input:Format')
+    return _str2double(text.strip())
+
+
 def _lqnx_host_demand(mean, scv, phase_activity):
     """Host demand of an .lqnx activity from its host-demand-mean and host-demand-cvsq, branch for branch as parseXML.m.
 
@@ -4614,14 +4628,14 @@ class LayeredNetwork:
                             # Parse calls within phase activity
                             for call_elem in act_elem.findall('./synch-call'):
                                 dest = call_elem.get('dest', '')
-                                mean_calls = float(call_elem.get('calls-mean', '1'))
+                                mean_calls = _lqnx_calls_mean(call_elem, act_name, 'synch-call')
                                 if not hasattr(activity, '_pending_calls'):
                                     activity._pending_calls = []
                                 activity._pending_calls.append((dest, mean_calls, CallType.SYNC))
 
                             for call_elem in act_elem.findall('./asynch-call'):
                                 dest = call_elem.get('dest', '')
-                                mean_calls = float(call_elem.get('calls-mean', '1'))
+                                mean_calls = _lqnx_calls_mean(call_elem, act_name, 'asynch-call')
                                 if not hasattr(activity, '_pending_calls'):
                                     activity._pending_calls = []
                                 activity._pending_calls.append((dest, mean_calls, CallType.ASYNC))
@@ -4693,14 +4707,14 @@ class LayeredNetwork:
 
                         for call_elem in act_elem.findall('./synch-call'):
                             dest = call_elem.get('dest', '')
-                            mean_calls = float(call_elem.get('calls-mean', '1'))
+                            mean_calls = _lqnx_calls_mean(call_elem, act_name, 'synch-call')
                             if not hasattr(activity, '_pending_calls'):
                                 activity._pending_calls = []
                             activity._pending_calls.append((dest, mean_calls, CallType.SYNC))
 
                         for call_elem in act_elem.findall('./asynch-call'):
                             dest = call_elem.get('dest', '')
-                            mean_calls = float(call_elem.get('calls-mean', '1'))
+                            mean_calls = _lqnx_calls_mean(call_elem, act_name, 'asynch-call')
                             if not hasattr(activity, '_pending_calls'):
                                 activity._pending_calls = []
                             activity._pending_calls.append((dest, mean_calls, CallType.ASYNC))

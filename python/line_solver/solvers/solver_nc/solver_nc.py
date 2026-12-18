@@ -41,7 +41,7 @@ class SolverNCOptions:
     verbose: bool = field(default_factory=default_verbose)
     seed: int = 1  # Random seed (for compatibility, NC is deterministic)
     keep: bool = False  # Keep intermediate data (for compatibility)
-    cutoff: Optional[int] = None  # State space cutoff (for compatibility)
+    cutoff: Optional[int] = None  # open-chain truncation of method 'enum', scalar or (stations x classes)
     samples: Optional[int] = None  # Samples (for compatibility)
     timeout: float = float('inf')  # Wall-clock time budget in seconds (inf = no budget)
     lang: str = field(default_factory=lambda: os.environ.get('LINE_SOLVER_LANG', 'python'))  # env LINE_SOLVER_LANG overrides; 'python' (native), 'java' (jline.jar via JSON) or 'cpp' (line-cli via JSON)
@@ -54,6 +54,27 @@ class SolverNCOptions:
     # options.config.slotted; config['slotlength'] gives the slot length in
     # model time units.
     config: Optional[dict] = None
+
+
+def _nc_highvar(options) -> str:
+    """options.config.highvar for the NC handlers, as solver_nc.m and
+    solver_ncld.m read it.
+
+    SolverNC's own default is 'interp' (SolverOptions('NC')); a caller passing
+    the generic solver options carries 'default', a no-op. The handlers used to
+    hard-wire 'interp', so an explicit request was silently ignored and MATLAB
+    lang='python' answered mqn_singleserver_fcfs with the interpolation while
+    MATLAB itself, given Solver.defaultOptions, ran without it (rel 1.5e-3 at
+    Queue2 ClosedClass QLen).
+    """
+    cfg = getattr(options, 'config', None)
+    if isinstance(cfg, dict):
+        hv = cfg.get('highvar', None)
+    elif cfg is not None:
+        hv = getattr(cfg, 'highvar', None)
+    else:
+        hv = None
+    return str(hv) if hv else 'interp'
 
 
 def _is_lossn_fcr_case(sn) -> bool:
@@ -137,6 +158,60 @@ class _CFTPResult:
         self.spaceAggr = SSq
         self.cftpSamples = samples
         self.cftpHorizon = horizon
+
+
+
+def _nc_fractional_blend(handler, sn, handler_options, load_dependent):
+    """Run an NC handler, interpolating a fractional closed population.
+
+    solver_nc_analyzer.m / solver_ncld_analyzer.m: a closed class whose
+    population is not an integer is solved at the floor and at the ceiling
+    population, the metrics are blended per class with eta = N - floor(N), and
+    lG is interpolated in log space, lG = lGf + w*(lGc - lGf) with w the mean
+    fraction over the fractional classes. The load-dependent analyzer refuses
+    'exact' on such a population, as the reference does. An integer (or open)
+    population calls the handler once, unchanged.
+    """
+    from dataclasses import replace as _dc_replace
+    from ...constants import GlobalConstants
+    tol = GlobalConstants.FineTol
+    njobs = sn.njobs
+    if njobs is None:
+        return handler(sn, handler_options)
+    nj = np.asarray(njobs, dtype=float)
+    fin = np.isfinite(nj)
+    eta = np.zeros_like(nj)
+    eta[fin] = np.abs(nj[fin] - np.floor(nj[fin]))
+    if not np.any(eta > tol):
+        return handler(sn, handler_options)
+    if load_dependent and str(handler_options.method).lower() in ('exact', 'enum'):
+        raise LineUnsupportedError(
+            "NC load-dependent solver cannot provide exact solutions for fractional populations.",
+            error_id='LINE:unsupported:Structure')
+    sn_floor = sn.copy()
+    sn_ceil = sn.copy()
+    sn_floor.njobs = np.where(fin, np.floor(nj), nj).reshape(nj.shape)
+    sn_ceil.njobs = np.where(fin, np.ceil(nj), nj).reshape(nj.shape)
+    rf = handler(sn_floor, handler_options)
+    rc = handler(sn_ceil, handler_options)
+    # per-class weights, broadcast over the station rows of Q/U/R/T and over X
+    w_eta = eta.ravel()
+
+    def _mix(a, b):
+        if a is None or b is None:
+            return None
+        a = np.asarray(a, dtype=float)
+        b = np.asarray(b, dtype=float)
+        return a + w_eta * (b - a)
+
+    w = float(np.mean(eta[eta > tol]))
+    changes = dict(Q=_mix(rf.Q, rc.Q), U=_mix(rf.U, rc.U), R=_mix(rf.R, rc.R),
+                   T=_mix(rf.T, rc.T), X=_mix(rf.X, rc.X),
+                   lG=rf.lG + w * (rc.lG - rf.lG),
+                   it=rf.it + rc.it, runtime=rf.runtime + rc.runtime)
+    if hasattr(rc, 'C'):
+        changes['C'] = _mix(getattr(rf, 'C', None), rc.C)
+    return _dc_replace(rc, **changes)
 
 
 class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
@@ -546,6 +621,29 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             line_debug("Non-reentrant cache (Source-Cache-Sink), routing to nc_cache_analyzer", options=self.options)
             return self._runCacheAnalyzer()
 
+        # Matching (FCFM) node -> solver_nc_matching_analyzer, the exact
+        # order-independent product form of Comte (2022) via qsys_match_fcfm.
+        from .solver_nc_matching_analyzer import sn_is_matching_model, solver_nc_matching_analyzer
+        if sn is not None and sn_is_matching_model(sn)[0]:
+            from ...api.solvers.nc.handler import SolverNCReturn
+            line_debug("NC: Matching node, routing to solver_nc_matching_analyzer", options=self.options)
+            QN, UN, RN, TN, CN, XN, lG, m_rt, m_it, m_method, m_res = solver_nc_matching_analyzer(sn, self.options)
+            self._result = SolverNCReturn(
+                Q=QN, U=UN, R=RN, T=TN,
+                nchains=int(getattr(sn, 'nchains', 1)),
+                X=XN, lG=float(lG),
+                STeff=np.zeros_like(QN), it=int(m_it),
+                runtime=m_rt, method=m_method,
+            )
+            self._result.Match = m_res   # MATLAB solver.result.Match
+            self._extract_names()
+            if self.options.verbose:
+                import sys
+                py_version = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+                from line_solver.solvers.base import print_solver_banner
+                print_solver_banner(f"NC analysis [method: {method_label(self.options.method, m_method)}; type: {method_type('NC', method_label(self.options.method, m_method))}; lang: python; env: {py_version}] completed in {self._result.runtime:.6f}s.")
+            return self
+
         # see _kb/06-solver-catalog.md (NC: "Analyzer routing order: OI exact,
         # PAS/OI importance sampling, MEM")
         from .solver_nc_oi_analyzer import nc_is_oi_model, solver_nc_oi_analyzer
@@ -810,13 +908,13 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             self.options, warn=lambda m: line_warning("SolverNC", m))
 
         # see _kb/06-solver-catalog.md (NC: "Multiserver -> load-dependent conversion")
-        if (method in ('exact', 'is', 'panald') and not _is_pas and has_multiserver
+        if (method in ('exact', 'is', 'panald', 'enum') and not _is_pas and has_multiserver
                 and ms_policy == 'seidmann'):
             # config.multiserver='seidmann' asks for Seidmann's approximation on
             # this arm too, so the conversion below is skipped. Off by default
             line_debug("%s method: config.multiserver=seidmann, keeping Seidmann "
                        "approximation for multiserver stations" % method, options=self.options)
-        elif (method in ('exact', 'is', 'panald') and not _is_pas and has_multiserver
+        elif (method in ('exact', 'is', 'panald', 'enum') and not _is_pas and has_multiserver
               and (getattr(sn, 'lldscaling', None) is None or np.size(sn.lldscaling) == 0)):
             # Only when no limited load dependence is declared, as in MATLAB
             # (isempty(sn.lldscaling)): overwriting a declared row dropped it.
@@ -922,7 +1020,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             use_ld_solver = True
 
         # load-dependent normalizing-constant methods always route to ncld
-        if method in ('rd', 'nrp', 'nrl', 'nre', 'comomld', 'panald'):
+        if method in ('rd', 'nrp', 'nrl', 'nre', 'comomld', 'panald', 'enum'):
             use_ld_solver = True
 
         # see _kb/06-solver-catalog.md (NC: "Class-dependent (beta) scaling")
@@ -944,8 +1042,10 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             iter_max=self.options.iter_max,
             iter_tol=self.options.iter_tol,
             verbose=1 if self.options.verbose else 0,
+            highvar=_nc_highvar(self.options),
             samples=int(self.options.samples) if getattr(self.options, 'samples', None) else 100000,
             seed=getattr(self.options, 'seed', None),
+            cutoff=getattr(self.options, 'cutoff', None),
         )
 
         # Run the appropriate solver
@@ -955,10 +1055,10 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             self._result = solver_nc_conv(sn, handler_options)
         elif use_ld_solver:
             line_debug("Load-dependent scaling detected, routing to ncld_analyzer", options=self.options)
-            self._result = solver_ncld(sn, handler_options)
+            self._result = _nc_fractional_blend(solver_ncld, sn, handler_options, True)
         else:
             line_debug("NC method=%s, routing to nc_analyzer", self.options.method, options=self.options)
-            self._result = solver_nc(sn, handler_options)
+            self._result = _nc_fractional_blend(solver_nc, sn, handler_options, False)
 
         # Extract station and class names
         self._extract_names()
@@ -1085,6 +1185,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             iter_max=self.options.iter_max,
             iter_tol=self.options.iter_tol,
             verbose=1 if self.options.verbose else 0,
+            highvar=_nc_highvar(self.options),
             samples=int(self.options.samples) if getattr(self.options, 'samples', None) else 100000,
             seed=getattr(self.options, 'seed', None),
         )
@@ -1507,11 +1608,6 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         from line_solver.api.sn.network_struct import NodeType
 
         sn = self.model.getStruct()
-        if int(sn.nchains) > 1:
-            raise LineUnsupportedValueError(
-                'The busy period of a subnetwork is defined for single-chain models '
-                'only. Section 5 of Daduna (1988) sketches the multichain extension, '
-                'which is not implemented.', error_id='LINE:unsupported:MultiClass')
 
         subnet = []
         if not isinstance(stations, (list, tuple, np.ndarray)):
@@ -1523,10 +1619,12 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                 subnet.append(int(self.model.get_station_index(st)) - 1)
 
         demands = sn_get_demands_chain(sn)
+        rtst, Vst = sn_rt_stations(sn)
+        if int(sn.nchains) > 1:
+            return self._busyp_multichain(sn, subnet, n, demands, rtst, Vst)
         STchain = np.asarray(demands.STchain, dtype=float)[:, 0]
         Vchain = np.asarray(demands.Vchain, dtype=float)[:, 0]
         Nchain = np.asarray(demands.Nchain, dtype=float).flatten()
-        rtst, Vst = sn_rt_stations(sn)
         M = int(sn.nstations)
         K = int(sn.nclasses)
 
@@ -1582,6 +1680,103 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                               [remap[s] for s in subnet], n, gamma)
 
         return pfqn_busyp(Vchain, ratefun, Pst, Nchain[0], subnet, n)
+
+    @staticmethod
+    def _busyp_multichain(sn, subnet, n, demands, rtst, Vst):
+        """Multichain busy period, the Section 5 extension of Daduna (1988).
+
+        Port of the multichain arm of @SolverNC/getAvgBusyPeriod.m: the level
+        set counts the jobs of every chain and pfqn_busyp_multiclass evaluates
+        it over the per-chain population lattice. Each chain carries its own
+        station routing (the class blocks of its classes weighted by their
+        visits), visit ratios and rates; the load-dependent scaling is shared,
+        in the solver_ncld precedence (infinite server, lldscaling, min(k,c)).
+        An open chain enters through its Source, which is dropped from the node
+        set as in the single-chain arm.
+        """
+        from line_solver.api.pfqn.busyp_multiclass import pfqn_busyp_multiclass
+        from line_solver.api.sn.network_struct import NodeType
+
+        M = int(sn.nstations)
+        K = int(sn.nclasses)
+        C = int(sn.nchains)
+        STchain = np.asarray(demands.STchain, dtype=float).reshape(M, C)
+        Vchain = np.asarray(demands.Vchain, dtype=float).reshape(M, C)
+        Nchain = np.asarray(demands.Nchain, dtype=float).flatten()
+        rtst = np.asarray(rtst, dtype=float)
+        Vst = np.asarray(Vst, dtype=float)
+        inchain = [np.asarray(sn.inchain[c], dtype=int).flatten() for c in range(C)]
+
+        # per-chain station-to-station routing, a flow balance over the chain's classes
+        Pc = []
+        for c in range(C):
+            ic = inchain[c]
+            Pr = np.zeros((M, M))
+            for i in range(M):
+                vtot = float(Vst[i, ic].sum())
+                if vtot <= 0:
+                    continue
+                for j in range(M):
+                    blk = rtst[i * K + ic, j * K:(j + 1) * K]
+                    Pr[i, j] = float(Vst[i, ic] @ blk.sum(axis=1)) / vtot
+            Pc.append(Pr)
+
+        mu = np.zeros((M, C))
+        pos = (STchain > 0) & np.isfinite(STchain)
+        mu[pos] = 1.0 / STchain[pos]
+
+        open_chain = ~np.isfinite(Nchain)
+        nservers = np.asarray(sn.nservers, dtype=float).flatten()
+        lld = getattr(sn, 'lldscaling', None)
+        has_lld = lld is not None and np.size(lld) > 0
+        lld = np.atleast_2d(np.asarray(lld, dtype=float)) if has_lld else None
+        # width of the scaling table: a narrower table repeats its last column,
+        # which is exact for a saturating server and, past this width, negligible
+        # for an infinite server holding open jobs (rho^k/k!)
+        fin_ns = nservers[np.isfinite(nservers)]
+        W = max(1, int(Nchain[~open_chain].sum()),
+                int(fin_ns.max()) if fin_ns.size else 1,
+                lld.shape[1] if has_lld else 1)
+        if open_chain.any() and np.isinf(nservers).any():
+            W += 8192
+        kk = np.arange(1, W + 1, dtype=float)
+        phi = np.ones((M, W))
+        for j in range(M):
+            if np.isinf(nservers[j]):
+                phi[j, :] = kk
+            elif has_lld:
+                cols = lld.shape[1]
+                phi[j, :] = lld[j, np.minimum(kk.astype(int), cols) - 1]
+            else:
+                phi[j, :] = np.minimum(kk, nservers[j])
+
+        if not open_chain.any():
+            return pfqn_busyp_multiclass(Vchain, mu, Pc, Nchain, subnet, n, None, phi)
+
+        source = None
+        for i in range(M):
+            if int(sn.nodetype[int(sn.stationToNode[i])]) == NodeType.SOURCE:
+                source = i
+                break
+        if source is None:
+            raise ValueError('An open model must own a Source station.')
+        if source in subnet:
+            raise ValueError('The Source cannot belong to the subnetwork.')
+        keep = [i for i in range(M) if i != source]
+        remap = {v: t for t, v in enumerate(keep)}
+        rates = np.asarray(sn.rates, dtype=float)[source, :]
+        alpha = np.zeros((len(keep), C))
+        gamma = np.zeros((len(keep), C))
+        for c in range(C):
+            if open_chain[c]:
+                lam = float(np.nansum(rates[inchain[c]]))
+                alpha[:, c] = lam * Vchain[keep, c] / Vchain[source, c]
+                gamma[:, c] = lam * Pc[c][source, keep]
+            else:
+                alpha[:, c] = Vchain[keep, c]
+        Pk = [Pr[np.ix_(keep, keep)] for Pr in Pc]
+        return pfqn_busyp_multiclass(alpha, mu[keep, :], Pk, Nchain,
+                                     [remap[s] for s in subnet], n, gamma, phi[keep, :])
 
     def getEffectiveServiceTimes(self) -> np.ndarray:
         """
@@ -1824,7 +2019,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
 
         PercRT = []
         rows = []
-        perc_col_names = [f'P{int(p)}' for p in percentiles]
+        perc_col_names = [f"P{np.format_float_positional(float(p), trim='-')}" for p in percentiles]
 
         # Extract from the CDF, as @NetworkSolver/getPerctRespT.m:70 does.
         # This MUST read getCdfRespT rather than re-derive an exponential fit:
@@ -1889,7 +2084,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             - 'sampling': Monte Carlo sampling
             - 'propfair': Proportionally fair allocation
             - 'divdiff': divided-difference closed form (Casale, SIGMETRICS 2017),
-              no think time; load-dependent rates go through the limited
+              a think time entering by its Cor. 3.4; load-dependent rates go through the limited
               load-dependent kernel of Casale-Harrison-Ong (Perform. Eval. 2021)
             - 'rgf': Recursion by generating functions (single-class, grouped stations)
             - 'ger': Gerasimov residue closed form (free in the eliminated
@@ -1987,14 +2182,10 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             feats.discard('JointDependence')
         elif m == 'exact':
             feats.discard('JointDependence')
-        if m == 'divdiff':
-            # The divided-difference closed form of Casale (SIGMETRICS 2017),
-            # Eqs. (15)-(16), covers load-independent queues; a think time would
-            # ask for the integral form of Cor. 3.4, which is not implemented, so
-            # pfqn_nc and pfqn_ncld both refuse one by name. An infinite server is
-            # where a think time comes from, so the envelope drops it.
-            feats.discard('SchedStrategy_INF')
-        elif m in ('rd', 'nrp', 'nrl', 'nre', 'comomld', 'panald'):
+        # 'divdiff' keeps SchedStrategy_INF: pfqn_nc and pfqn_ncld fold a think
+        # time into the divided-difference closed form as the delay convolution of
+        # Cor. 3.4 of Casale (SIGMETRICS 2017).
+        if m in ('rd', 'nrp', 'nrl', 'nre', 'comomld', 'panald'):
             # The load-dependent normalizing-constant evaluators are reached by
             # solver_ncld only on its CLOSED branch, where pfqn_ncld reads the
             # method name. An open chain sends the model to the mixed route
@@ -2007,6 +2198,13 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             # solver_nc_analyzer refuses one by name. Use 'sampling'
             # (pfqn_mci/pfqn_ls) for an open or mixed model.
             feats.discard('OpenClass')
+        if m == 'enum':
+            # Direct summation (pfqn_ncenum) through solver_ncld on both of its
+            # branches, so an open chain stays: it is truncated at
+            # options.cutoff. A fork-join model does not: fjFixedPoint would hand
+            # the summation the MMT image, whose open auxiliary classes the caller
+            # never gave a cutoff for (SolverNC.m getMethodFeatureSet).
+            feats -= {'Fork', 'Forker', 'Join', 'Joiner', 'JoinPartial'}
         if m in ('cftp', 'cftp.approx'):
             # PERFECT SAMPLING FROM A BALANCE FUNCTION, not a normalizing
             # constant: the sampler encodes the closed single-class product form
@@ -2036,7 +2234,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                 'SchedStrategy_LCFSPIPRIO', 'SchedStrategy_FCFSPIPRIO',
                 'SchedStrategy_PSPRIO', 'SchedStrategy_DPSPRIO', 'SchedStrategy_GPSPRIO',
                 'SchedStrategy_LPS', 'SchedStrategy_PAS', 'SchedStrategy_OI',
-                'SchedStrategy_POLLING',
+                'SchedStrategy_FCFM', 'SchedStrategy_POLLING',
                 # The one-phase-per-station rule is deliberately NOT spelled as
                 # a list of distribution names. The sampler refuses
                 # sn.phases[i, 0] > 1, and a name is not a phase count: a
@@ -2135,8 +2333,8 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             return (not reason), reason
         model = getattr(self, 'model', None)
         # The per-method envelope, not the flat one: 'divdiff' drops
-        # SchedStrategy_INF and the closed-population evaluators drop OpenClass,
-        # which is how "no think time" and "closed only" are said in the registry.
+        # MultiServer and the closed-population evaluators drop OpenClass,
+        # which is how "single server" and "closed only" are said in the registry.
         ok, reason = NetworkSolver.supportsModelMethod(self, method)
         if not ok and _is_lossn_fcr_case(getattr(self, '_sn', None)):
             # NC solves the OPEN single-Delay loss network exactly (Erlang fixed
@@ -2154,7 +2352,9 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             from ...api.sn.predicates import sn_is_mm1k_loss as _sn_is_mm1k_loss
             from ...api.sn.predicates import sn_is_oi_loss as _sn_is_oi_loss
             _sn_gate = getattr(self, '_sn', None) or model.getStruct()
-            if not _sn_is_mm1k_loss(_sn_gate) and not _sn_is_oi_loss(_sn_gate):
+            from .solver_nc_matching_analyzer import sn_is_matching_model as _sn_is_matching
+            if not _sn_is_mm1k_loss(_sn_gate) and not _sn_is_oi_loss(_sn_gate) \
+                    and not _sn_is_matching(_sn_gate)[0]:
                 ok, reason = NetworkSolver.checkBindingCapacity(model, 'SolverNC')
                 if not ok:
                     return ok, reason
@@ -2181,7 +2381,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         exempt (pfqn_pas_is). Product form has no registry feature name, so the
         check cannot live in getMethodFeatureSet. Mirrors MATLAB
         SolverNC.supportsModelMethod."""
-        if str(method).lower() not in ('exact', 'is', 'panald'):
+        if str(method).lower() not in ('exact', 'is', 'panald', 'enum'):
             return True, ''
         if model.hasProductFormSolution():
             return True, ''
@@ -2293,6 +2493,8 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             'SchedStrategy_LCFS', 'SchedStrategy_LCFSPR',
             'RoutingStrategy_PROB', 'RoutingStrategy_RAND', 'RoutingStrategy_SDR',
             'SchedStrategy_FCFS', 'SchedStrategy_OI', 'SchedStrategy_PAS',
+            # Matching node: Comte product form (solver_nc_matching_analyzer)
+            'SchedStrategy_FCFM',
             'ClosedClass', 'SelfLoopingClass',
             'Cache', 'CacheClassSwitcher', 'OpenClass', 'CacheRetrieval', 'CacheItemSize',
             # NC only supports RR and FIFO replacement, not LRU
@@ -2518,7 +2720,10 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
 
         N = np.ravel(sn.njobs).astype(float)
         if not np.all(np.isfinite(N)):
-            raise LineUnsupportedValueError("getProbMarg is not implemented for models with open classes", error_id='LINE:unsupported:OpenClass')
+            # open or mixed: the product-form marginal with the open classes
+            # entering through their utilizations (solver_nc_marg_mixed.m)
+            from line_solver.api.solvers.nc.prob import solver_nc_marg_mixed
+            return solver_nc_marg_mixed(sn, int(ist))
         Ntotal = int(round(float(np.sum(N))))
 
         method = str(getattr(self.options, 'method', 'default') or 'default').lower()
@@ -2671,8 +2876,9 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         from line_solver.api.solvers.nc import solver_nc_jointmarg
 
         if getattr(self.options, 'lang', 'python') == 'cpp':
-            raise LineUnsupportedError(
-                "getProbSysMarg is not available under lang='cpp'; use lang='python'", error_id='LINE:unsupported:Lang')
+            from ..cpp_dispatch import prob_sys_marg_via_cpp
+            self.lastPermEngine = str(engine).lower() if engine else 'exact'
+            return prob_sys_marg_via_cpp(self, nvec, engine)
 
         # see _kb/06-solver-catalog.md ("Python NC: shared-reference sn")
         self.model.reset_struct()

@@ -19,12 +19,21 @@ handles = self.handles;
 % difficult class switching cases, hence we recompute it at the
 % level of the NetworkSolver class to preserve consistency.
 
-% Save tardiness metrics
-if isfield(handles,'Tard') && ~isempty(handles.Tard)
-    [simElem, simDoc] = saveMetric(self, simElem, simDoc, handles.Tard);
+% Save tardiness metrics, ONLY for the classes that declare a finite
+% deadline. JMT measures station tardiness against the job's current station
+% soft deadline, which stays at its initial -1.0 wherever <classSoftDeadlines>
+% is absent, so for a class without a deadline it read now+1 and grew with the
+% clock; system tardiness is measured against the <userClass softDeadline>
+% attribute, which saveClasses writes as 0.0 for such a class, so it read the
+% system response time. A class without a deadline has zero tardiness by
+% definition and keeps the 0 getResults initializes, without asking JMT.
+sn = self.getStruct;
+hasDeadline = isfinite(sn.classdeadline(:)');
+if isfield(handles,'Tard') && ~isempty(handles.Tard) && any(hasDeadline)
+    [simElem, simDoc] = saveMetric(self, simElem, simDoc, handles.Tard(:, hasDeadline));
 end
-if isfield(handles,'SysTard') && ~isempty(handles.SysTard)
-    [simElem, simDoc] = saveMetric(self, simElem, simDoc, handles.SysTard);
+if isfield(handles,'SysTard') && ~isempty(handles.SysTard) && any(hasDeadline)
+    [simElem, simDoc] = saveMetric(self, simElem, simDoc, handles.SysTard(:, hasDeadline));
 end
 
 % Save FCR (blocking region) metrics

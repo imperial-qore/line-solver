@@ -67,6 +67,10 @@ classdef SolverENV < EnsembleSolver
         % Analyzer strategy: which inter-stage coupling to use.
         analyzerMode = 'meanfield';                  % 'meanfield' (default) | 'statevec'
         analyzerFcn = @solver_env_meanfield_analyzer; % phase-dispatched analyzer handle
+        % Mean-field analyzer, discrete (CTMC) stages: the mean-preserving
+        % entry prior of each stage, struct('states',{...},'probs',[...]),
+        % built by dependentRoundingPrior. Empty until the first handoff.
+        stagePrior = {};
         % State-vector analyzer working data (options.method='statevec' only)
         Qgen;        % Cell{E}: per-stage infinitesimal generator
         SS;          % Cell{E}: per-stage state space (rows = states)
@@ -225,7 +229,7 @@ classdef SolverENV < EnsembleSolver
                     for i = 1:nMacro
                         MSS{i} = i;
                     end
-                    [p, ~, ~, eps, epsMax] = ctmc_multi(Q, MS, MSS);
+                    [p, ~, ~, eps, epsMax] = ctmc_multigrid(Q, MS, MSS);
                     q = 1.05 * max(max(abs(Q)));
                 otherwise
                     line_error('LINE:unsupported:Method', mfilename, sprintf('Unknown decomposition method: %s', method));
@@ -343,6 +347,7 @@ classdef SolverENV < EnsembleSolver
                 self.uncompressed = [];
             end
             self.envObj.init();
+            self.stagePrior = cell(1, self.getNumberOfModels);
 
             % Initialize ServerNum and SRates (flat station x class tables used
             % only by the statevec analyzer; skipped for LQN stages).
@@ -420,6 +425,7 @@ classdef SolverENV < EnsembleSolver
             else
                 self.analyzerMode = 'meanfield';
                 self.analyzerFcn = @solver_env_meanfield_analyzer;
+                self.warnNonSmpCompetingArcs_();
             end
 
             % SMPMethod (method 'smp') or newMethod: the semi-Markov stage
@@ -1981,6 +1987,159 @@ classdef SolverENV < EnsembleSolver
             bool = true;
         end
 
+        function warnNonSmpCompetingArcs_(self)
+            % WARNNONSMPCOMPETINGARCS_()
+            % The mean-field coupling without 'smp' averages a stage's exit
+            % over the holding-time CDF alone, whatever the destination. That
+            % is exact when the competing transitions are exponential (the
+            % race leaves the exit time independent of the winner) and biased
+            % otherwise. The numbers are kept (owner decision 2026-12-06) and
+            % the user is pointed at setSMPMethod(true), whose exits are
+            % resolved by destination. The stages named are exactly those the
+            % 'smp' coupling resolves (destResolved_ in the analyzer).
+            if self.SMPMethod
+                return
+            end
+            if isfield(self.options,'sojourn') && strcmpi(self.options.sojourn,'deterministic')
+                return % every exit is read at d_e, by destination or not
+            end
+            E = self.getNumberOfModels;
+            stages = [];
+            for e = 1:E
+                if nnz(self.envObj.probEmb(e,:) > 0) < 2
+                    continue
+                end
+                flag = self.envObj.isKernelStage(e);
+                if ~flag
+                    arcs = self.envObj.getStageArcs(e);
+                    for h = 1:numel(arcs)
+                        if ~isempty(arcs{h}) && ~isa(arcs{h}, 'Exp')
+                            flag = true;
+                            break
+                        end
+                    end
+                end
+                if flag
+                    stages(end+1) = e; %#ok<AGROW>
+                end
+            end
+            if ~isempty(stages)
+                % unsuppressed: a correctness limitation is flagged for every model
+                line_warning_always(mfilename, ['The mean-field coupling weights the exit of stage(s) %s ' ...
+                    'by the holding-time distribution alone, which is exact only for competing ' ...
+                    'exponential transitions; these stages have two or more destinations and a ' ...
+                    'non-exponential transition. Call setSMPMethod(true) to weight each exit by ' ...
+                    'its destination.'], strjoin(arrayfun(@num2str, stages, 'UniformOutput', false), ', '));
+            end
+        end
+
+        function [states, probs] = dependentRoundingPrior(self, Q, snRef) %#ok<INUSL>
+            % [STATES, PROBS] = DEPENDENTROUNDINGPRIOR(Q, SNREF)
+            % Mean-preserving state prior for a discrete (CTMC) stage, built
+            % from its fractional entry marginal Q (station x class) by
+            % SYSTEMATIC DEPENDENT ROUNDING (Madow, Ann. Math. Stat. 20, 1949;
+            % the systematic member of the dependent-rounding family of
+            % Srinivasan, FOCS 2001). Within each chain the cells are laid out
+            % station-major, class-minor, as roundMarginalPreservingChains
+            % lays them out; their fractional parts f are cumulated into S_k,
+            % and cell k is rounded up iff an integer lies in
+            % (S_{k-1}-U, S_k-U] for ONE uniform U shared by all chains. Every
+            % U gives a lattice state, and the prior is the exact law of that
+            % state, enumerated over the intervals between the breakpoints
+            % frac(S_k): nothing is sampled and nothing needs a seed.
+            %   E[n(i,r)] = Q(i,r) for every cell (cell k is up with
+            %   probability f_k), and a closed chain holds exactly its
+            %   population in every state (the cells rounded up number the
+            %   chain's integer residual). At most one state more than there
+            %   are fractional cells. The same rule is applied by the JAR,
+            %   Python and C++ SolverENV.
+            [M, K] = size(Q);
+            Q = max(Q, 0);
+            F = floor(Q);
+            f = Q - F;
+            nch = snRef.nchains;
+            cells = cell(1, nch);
+            cums = cell(1, nch);
+            targets = nan(1, nch);
+            bps = [0; 1];
+            for c = 1:nch
+                cls = find(snRef.chains(c,:) > 0);
+                cls = cls(cls <= K);
+                if isempty(cls)
+                    continue
+                end
+                lin = sub2ind([M, K], kron((1:M)', ones(numel(cls),1)), repmat(cls(:), M, 1));
+                fc = f(lin);
+                N = sum(snRef.njobs(cls));
+                if isfinite(N)
+                    % The entry marginal is a mixture of transient means, so
+                    % its chain total carries the integrator's drift; the
+                    % fractional parts are rescaled onto the integer residual
+                    % the chain must hold.
+                    targets(c) = round(N - sum(F(lin)));
+                    s = sum(fc);
+                    if targets(c) < 0 || targets(c) > numel(fc) || (s <= 0 && targets(c) > 0)
+                        line_error('LINE:internal:Invariant', mfilename, sprintf(['The entry marginal of chain %d ' ...
+                            'holds %g jobs and cannot be placed on a lattice state of population %g.'], c, sum(Q(lin)), N));
+                    end
+                    if s > 0
+                        fc = min(fc * (targets(c) / s), 1);
+                    end
+                end
+                S = cumsum(fc);
+                cells{c} = lin;
+                cums{c} = S;
+                bps = [bps; S - floor(S)]; %#ok<AGROW>
+            end
+            bps = unique(min(max(bps, 0), 1));
+            states = {};
+            probs = [];
+            for m = 1:numel(bps)-1
+                len = bps(m+1) - bps(m);
+                if len <= 1e-9
+                    continue % a breakpoint split by rounding noise
+                end
+                U = (bps(m) + bps(m+1)) / 2;
+                n = F;
+                for c = 1:nch
+                    if isempty(cells{c})
+                        continue
+                    end
+                    S = cums{c};
+                    up = ceil(S - U) - ceil([0; S(1:end-1)] - U);
+                    n(cells{c}) = n(cells{c}) + up;
+                    if isfinite(targets(c)) && sum(up) ~= targets(c)
+                        line_error('LINE:internal:Invariant', mfilename, ...
+                            sprintf('Dependent rounding lost the population of chain %d.', c));
+                    end
+                end
+                states{end+1} = n; %#ok<AGROW>
+                probs(end+1) = len; %#ok<AGROW>
+            end
+            probs = probs / sum(probs);
+        end
+
+        function [QNt, UNt, TNt] = stagePriorTranAvg_(self, e, Qt, Ut, Tt)
+            % [QNT, UNT, TNT] = STAGEPRIORTRANAVG_(E, QT, UT, TT)
+            % Transient of stage E from its entry PRIOR: one stage solve per
+            % lattice state of self.stagePrior{e}, mixed by the prior. A CTMC
+            % transient is linear in its initial law, so the mixture IS the
+            % transient from the prior. Each solve keeps its own time grid;
+            % the mixture is taken on their union, as SolverCTMC mixes the
+            % rows of a node's own state prior.
+            P = self.stagePrior{e};
+            ns = numel(P.probs);
+            Qs = cell(1, ns); Us = cell(1, ns); Ts = cell(1, ns);
+            for s = 1:ns
+                self.ensemble{e}.initFromMarginal(P.states{s});
+                self.solvers{e}.reset();
+                [Qs{s}, Us{s}, Ts{s}] = self.solvers{e}.getTranAvg(Qt, Ut, Tt);
+            end
+            QNt = SolverENV.mixTran_(Qs, P.probs);
+            UNt = SolverENV.mixTran_(Us, P.probs);
+            TNt = SolverENV.mixTran_(Ts, P.probs);
+        end
+
         function Q = roundMarginalForDiscreteSolver(self, Q, snRef) %#ok<INUSL>
             % ROUNDMARGINALFORDISCRETESOLVER Round fractional queue lengths
             % to integers using the largest remainder method, preserving
@@ -1997,6 +2156,47 @@ classdef SolverENV < EnsembleSolver
     end
 
     methods (Static)
+
+        function X = mixTran_(Xs, probs)
+            % X = MIXTRAN_(XS, PROBS)
+            % Prior-weighted mixture of transient metric cells (as returned
+            % by getTranAvg) on the union of their time grids. A cell that
+            % some solve carries no trajectory for is left as the first
+            % solve returned it.
+            X = Xs{1};
+            for j = 1:numel(X)
+                ok = true;
+                for s = 1:numel(Xs)
+                    xs = Xs{s}{j};
+                    if ~(isstruct(xs) && isfield(xs, 't') && isfield(xs, 'metric') && ~isempty(xs.t))
+                        ok = false;
+                        break
+                    end
+                end
+                if ~ok
+                    continue
+                end
+                tu = [];
+                for s = 1:numel(Xs)
+                    tu = union(tu, Xs{s}{j}.t(:));
+                end
+                v = zeros(numel(tu), 1);
+                for s = 1:numel(Xs)
+                    [ts, iu] = unique(Xs{s}{j}.t(:));
+                    ms = Xs{s}{j}.metric(:);
+                    ms = ms(iu);
+                    if numel(ts) == 1
+                        vs = repmat(ms, numel(tu), 1);
+                    else
+                        % beyond a grid's last instant its trajectory is held
+                        vs = interp1(ts, ms, min(max(tu, ts(1)), ts(end)), 'linear');
+                    end
+                    v = v + probs(s) * vs;
+                end
+                X{j}.t = tu;
+                X{j}.metric = v;
+            end
+        end
 
         function [bool, featSupported] = supports(model)
             % [BOOL, FEATSUPPORTED] = SUPPORTS(MODEL)

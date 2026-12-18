@@ -278,7 +278,11 @@ ClassicalResult<T> ctmc_gaussseidel(const Matrix<T>& Q, double tol = CLASSICAL_D
 
 /**
  * @brief Successive over-relaxation on Q' x = 0 with renormalisation.
+ * @param Q generator (row sums zero)
+ * @param tol residual tolerance on ||p Q||_1 / max|q_ii| (<= 0 for 1e-12)
+ * @param maxiter sweep cap (<= 0 for 10000)
  * @param omega relaxation factor in (0,2); <= 0 selects the adaptive rule
+ * @param p0 initial vector, empty for uniform
  */
 template <class T>
 ClassicalResult<T> ctmc_sor(const Matrix<T>& Q, double tol = CLASSICAL_DEFAULT_TOL,

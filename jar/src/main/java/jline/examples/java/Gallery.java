@@ -529,8 +529,58 @@ public class Gallery {
         return model;
     }
 
+    /**
+     * MAP/M/1 with the fixed MAP of the MATLAB reference ({@code gallery_mapm1.m}), so
+     * repeated calls build the same model in every codebase.
+     */
     public static Network gallery_mapm1() {
-        return gallery_mapm1(MAP.rand(2));
+        Matrix D0 = new Matrix(new double[][]{
+                {-0.6984901916396979, 0.45234650636128054},
+                {0.34690024319398277, -0.8194057961021199}});
+        Matrix D1 = new Matrix(new double[][]{
+                {0.2125067546435463, 0.033636930634871165},
+                {0.4441520099524867, 0.028353542955650513}});
+        return gallery_mapm1(new MAP(D0, D1));
+    }
+
+    /**
+     * MATLAB {@code rng(seed); MAP.rand(order)}: {@code map_rand} draws D1 = rand(K,K) and then
+     * D0 = rand(K,K), each filled column by column, and {@code map_normalize} sets each diagonal
+     * entry of D0 to minus the off-diagonal D0 row sum and then minus the D1 row sum. Drawn from
+     * {@link MatlabRandom}, whose stream after {@code rng(seed)} is MATLAB's, in MATLAB's
+     * summation order, so the gallery models below are the reference's own.
+     *
+     * @param seed  MATLAB {@code rng} seed
+     * @param order number of phases
+     * @return the MAP MATLAB draws after {@code rng(seed)}
+     */
+    static MAP matlabSeededMapRand(long seed, int order) {
+        MatlabRandom.rng(seed);
+        Matrix D1 = new Matrix(order, order);
+        Matrix D0 = new Matrix(order, order);
+        for (int j = 0; j < order; j++) {
+            for (int i = 0; i < order; i++) {
+                D1.set(i, j, MatlabRandom.rand());
+            }
+        }
+        for (int j = 0; j < order; j++) {
+            for (int i = 0; i < order; i++) {
+                D0.set(i, j, MatlabRandom.rand());
+            }
+        }
+        for (int n = 0; n < order; n++) {
+            D0.set(n, n, 0.0);
+            double s0 = 0.0;
+            for (int j = 0; j < order; j++) {
+                s0 += D0.get(n, j);
+            }
+            double s1 = 0.0;
+            for (int j = 0; j < order; j++) {
+                s1 += D1.get(n, j);
+            }
+            D0.set(n, n, (0.0 - s0) - s1);
+        }
+        return new MAP(D0, D1);
     }
 
     public static Network gallery_mapm1(MAP map) {
@@ -545,8 +595,12 @@ public class Gallery {
         return model;
     }
 
+    /**
+     * MAP/M/2 with the MAP drawn from the fixed seed 23000, as {@code gallery_mapmk.m} does
+     * with no MAP given.
+     */
     public static Network gallery_mapmk() {
-        return gallery_mapmk(MAP.rand(2), 2);
+        return gallery_mapmk(matlabSeededMapRand(23000L, 2), 2);
     }
 
     public static Network gallery_mapmk(MAP map) {
@@ -1110,8 +1164,12 @@ public class Gallery {
         return model;
     }
 
+    /**
+     * M/MAP/1 with the MAP drawn from the fixed seed 23000 and rescaled to mean 0.5, as
+     * {@code gallery_mmap1.m} does with no MAP given, so repeated calls build the same model.
+     */
     public static Network gallery_mmap1() {
-        MAP map = MAP.rand();
+        MAP map = matlabSeededMapRand(23000L, 2);
         map.setMean(0.5);
         return gallery_mmap1(map);
     }
@@ -1128,10 +1186,15 @@ public class Gallery {
         return model;
     }
 
+    /**
+     * Two-class M/MAP/1 with an order-2 MAP drawn from the fixed seed 23000 and an order-3 MAP
+     * drawn from seed 23001, each rescaled to mean 0.5, as {@code gallery_mmap1_multiclass.m}
+     * does with no MAPs given, so repeated calls build the same model.
+     */
     public static Network gallery_mmap1_multiclass() {
-        MAP map1 = MAP.rand();
+        MAP map1 = matlabSeededMapRand(23000L, 2);
         map1.setMean(0.5);
-        MAP map2 = MAP.rand();
+        MAP map2 = matlabSeededMapRand(23001L, 3);
         map2.setMean(0.5);
         return gallery_mmap1_multiclass(map1, map2);
     }
@@ -1153,14 +1216,18 @@ public class Gallery {
         return model;
     }
 
+    /**
+     * M/MAP/2 with the MAP drawn from the fixed seed 23000, as {@code gallery_mmapk.m} does
+     * with no MAP given; FCFS and named "M/MAP/k", as in the reference.
+     */
     public static Network gallery_mmapk() {
-        return gallery_mmapk(MAP.rand(), 2);
+        return gallery_mmapk(matlabSeededMapRand(23000L, 2), 2);
     }
 
     public static Network gallery_mmapk(MAP map, int k) {
-        Network model = new Network("M/MAP/1");
+        Network model = new Network("M/MAP/k");
         Source source = new Source(model, "mySource");
-        Queue queue = new Queue(model, "myQueue", SchedStrategy.PS);
+        Queue queue = new Queue(model, "myQueue", SchedStrategy.FCFS);
         Sink sink = new Sink(model, "mySink");
         OpenClass oclass = new OpenClass(model, "myClass");
         source.setArrival(oclass, new Exp(1));

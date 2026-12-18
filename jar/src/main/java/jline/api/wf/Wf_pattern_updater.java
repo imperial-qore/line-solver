@@ -62,7 +62,7 @@ public final class Wf_pattern_updater {
         currentMatrix = updateSequencePatterns(currentMatrix, sequences, serviceNodes, currentParams);
 
         List<List<Integer>> parallels = Wf_parallel_detector.detectParallel(currentMatrix, serviceNodes, forkNodes, joinNodes);
-        currentMatrix = updateParallelPatterns(currentMatrix, parallels, serviceNodes, currentParams);
+        currentMatrix = updateParallelPatterns(currentMatrix, parallels, serviceNodes, forkNodes, joinNodes, currentParams);
 
         List<Integer> loops = Wf_loop_detector.detectLoops(currentMatrix, serviceNodes, routerNodes, joinNodes);
         currentMatrix = updateLoopPatterns(currentMatrix, loops, serviceNodes, routerNodes, currentParams);
@@ -123,6 +123,8 @@ public final class Wf_pattern_updater {
             Matrix linkMatrix,
             List<List<Integer>> parallels,
             List<Integer> serviceNodes,
+            List<Integer> forkNodes,
+            List<Integer> joinNodes,
             Map<Integer, ServiceParameters> serviceParams) {
         if (parallels.isEmpty()) return linkMatrix;
         Matrix updatedMatrix = linkMatrix.copy();
@@ -130,7 +132,7 @@ public final class Wf_pattern_updater {
         for (List<Integer> parallel : parallels) {
             if (parallel.size() >= 2) {
                 int firstNode = parallel.get(0);
-                int[] forkJoin = findForkJoinForParallel(updatedMatrix, parallel);
+                int[] forkJoin = findForkJoinForParallel(updatedMatrix, parallel, serviceNodes, forkNodes, joinNodes);
                 Integer forkNode = forkJoin[0] == -1 ? null : forkJoin[0];
                 Integer joinNode = forkJoin[1] == -1 ? null : forkJoin[1];
 
@@ -276,7 +278,32 @@ public final class Wf_pattern_updater {
         return rowsToRemove;
     }
 
-    private static int[] findForkJoinForParallel(Matrix matrix, List<Integer> parallel) {
+    /**
+     * The fork and join bracketing a parallel pattern: the first pair, fork-major
+     * and join-minor, that {@link Wf_parallel_detector#detectParallel} would
+     * report for this pattern on the CURRENT matrix, i.e. joined by more than one
+     * path (never through another fork or join) and with a parallel service set
+     * equal to {@code parallel}. Re-detecting matters because an earlier collapse
+     * may have rewired the edges; a pattern no pair produces any more is left
+     * alone, returned as {-1, -1}.
+     */
+    private static int[] findForkJoinForParallel(Matrix matrix, List<Integer> parallel,
+                                                 List<Integer> serviceNodes,
+                                                 List<Integer> forkNodes, List<Integer> joinNodes) {
+        if (matrix.getNumRows() == 0) return new int[]{-1, -1};
+        Set<Integer> target = new HashSet<Integer>(parallel);
+        Set<Integer> forkSet = new HashSet<Integer>(forkNodes);
+        Set<Integer> joinSet = new HashSet<Integer>(joinNodes);
+        Map<Integer, List<Integer>> adjacency = Wf_parallel_detector.buildAdjacencyMap(matrix);
+        for (Integer fork : forkNodes) {
+            for (Integer join : joinNodes) {
+                if (!Wf_parallel_detector.isValidForkJoinPair(fork, join, adjacency, forkSet, joinSet)) continue;
+                List<Integer> services = Wf_parallel_detector.findParallelServices(matrix, serviceNodes, fork, join);
+                if (new HashSet<Integer>(services).equals(target)) {
+                    return new int[]{fork, join};
+                }
+            }
+        }
         return new int[]{-1, -1};
     }
 

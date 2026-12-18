@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "line-solver"
-version = "3.0.10.0"
+version = "3.0.11.0"
 description = "Simulation and algorithms for queueing theory"
 authors = [
     "Giuliano Casale <g.casale@imperial.ac.uk>"
@@ -70,6 +70,8 @@ nbconvert = "^7.16.6"
 ipykernel = "^6.30.1"
 # Runs the [tool.ruff.lint] BLE001/S110 check below: ruff check --select BLE001,S110 line_solver
 ruff = "^0.16.10"
+# Type checks line_solver/api/sn per [tool.mypy] below: cd python && mypy
+mypy = "^2.4.1"
 
 [tool.poetry.scripts]
 line = "line_solver.cli:main"
@@ -107,3 +109,21 @@ filterwarnings = [
 # (a CLI/MCP boundary, a reported fallback) carries `# noqa: BLE001` with its reason.
 [tool.ruff.lint]
 extend-select = ["BLE001", "S110"]
+
+# mypy rollout, step 1 (TODO.md Part 3, Python 5): api/sn/ only. Baseline measured
+# 2026-11-29 with mypy 2.4.1 and numpy 2.x: 91 errors in 11 of 23 files (transforms.py
+# 50, predicates.py 12, getters.py 11; by code index 35, assignment 18,
+# return-value 14, union-attr 10). Fix those down to zero before widening `files`
+# to lang/; do not reach zero by excluding modules or by blanket ignore_errors.
+# follow_imports = "silent" type-checks api/sn against the rest of the package
+# without reporting the rest's own errors. scipy ships no stubs; nothing else is
+# exempted.
+[tool.mypy]
+python_version = "3.11"
+files = ["line_solver/api/sn"]
+follow_imports = "silent"
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["scipy", "scipy.*"]
+ignore_missing_imports = true

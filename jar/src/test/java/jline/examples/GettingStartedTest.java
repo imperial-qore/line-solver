@@ -8,10 +8,16 @@ package jline.examples;
 import jline.GlobalConstants;
 import jline.VerboseLevel;
 import jline.examples.java.GettingStarted;
+import jline.io.ErrorId;
+import jline.io.LineException;
+import jline.io.LineUnsupportedException;
 import jline.lang.Environment;
 import jline.lang.Network;
 import jline.lang.layered.LayeredNetwork;
 import jline.solvers.NetworkAvgTable;
+import jline.solvers.SolverOptions;
+import jline.solvers.auto.SolverAUTO;
+import jline.solvers.ctmc.SolverCTMC;
 import jline.solvers.mva.SolverMVA;
 import jline.solvers.nc.SolverNC;
 import jline.util.Maths;
@@ -97,6 +103,43 @@ public class GettingStartedTest {
             assertEquals(2, model.getNumberOfNodes(), "Model should have 2 nodes (Delay, Queue)");
             assertEquals(1, model.getNumberOfClasses(), "Model should have 1 job class");
         });
+    }
+
+    @Test
+    public void repairmenPassageTimePreservesExactAndPinnedRefusals() {
+        Network model = GettingStarted.tut03_repairmen();
+        LineUnsupportedException direct = assertThrows(LineUnsupportedException.class,
+                () -> new SolverCTMC(model).getCdfPassT());
+        for (String method : new String[]{"exact", "ctmc"}) {
+            SolverAUTO auto = new SolverAUTO(model, method);
+            LineUnsupportedException refusal = assertThrows(LineUnsupportedException.class, auto::getCdfPassT);
+            assertEquals(ErrorId.unsupported("Analysis"), refusal.getErrorId());
+            assertEquals(direct.getMessage(), refusal.getMessage());
+        }
+    }
+
+    @Test
+    public void repairmenSolverSearchPreservesTerminalProbeFailures() {
+        Network model = GettingStarted.tut03_repairmen();
+        for (ErrorId id : new ErrorId[]{ErrorId.input("Model"), ErrorId.internal("Invariant"),
+                ErrorId.numerical("Timeout")}) {
+            LineException failure = LineException.create(id, "probe failed", null);
+            SolverAUTO auto = new SolverAUTO(model) {
+                @Override
+                public Object buildFamilySolver(String family, SolverOptions options) {
+                    if ("mva".equals(family)) {
+                        return new SolverMVA(model, options) {
+                            @Override
+                            public ResolvedVerdict supportsResolvedMethod(SolverOptions options) {
+                                throw failure;
+                            }
+                        };
+                    }
+                    return super.buildFamilySolver(family, options);
+                }
+            };
+            assertSame(failure, assertThrows(LineException.class, auto::findSolver));
+        }
     }
 
     @Test

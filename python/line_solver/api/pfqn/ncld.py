@@ -1321,17 +1321,12 @@ def _compute_norm_const_ld(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
     elif method == 'divdiff':
         # Divided-difference closed form with the limited load-dependent kernel
         # of Casale-Harrison-Ong (Perform. Eval. 2021), Theorem 1. A think time
-        # would have to enter g_sigma, whose closed form covers queues only, so
-        # it is refused here as pfqn_nc refuses it in the fixed-rate case.
+        # enters g_sigma as a delay, Corollary 3.4 of Casale (SIGMETRICS 2017)
+        # at one class (see pfqn_explicit_ld).
         # Unlike the default route this one keeps pfqn_explicit_ld's warnings,
         # since a caller that named the method has no fallback.
         from .explicit_ld import pfqn_explicit_ld
-        if np.sum(Z) > 0:
-            raise ValueError(
-                "The 'divdiff' method requires a model without think time, "
-                "which needs the integral form of Corollary 3.4. Use 'exact' "
-                "or 'default'.")
-        lG, _, expr, _ = pfqn_explicit_ld(L, N, mu)
+        lG, _, expr, _ = pfqn_explicit_ld(L, N, mu, Z=np.sum(np.atleast_2d(Z), axis=0))
         method = 'divdiff.ld/' + expr
 
     else:
@@ -1647,8 +1642,9 @@ def pfqn_ld_is(L, N, Z=None, mu=None, options=None) -> PfqnNcResult:
     because summing over the orderings of each segment independently reproduces
     prod_m F_m(n_m), and each count split is realized exactly once.
 
-    Estimator. An ordering c is drawn by placing, at each step, a uniformly random
-    present class; p(c) is the product of the reciprocal branching factors. For the
+    Estimator. An ordering c is drawn by placing, at each step, class r with
+    probability proportional to its remaining jobs (a uniform shuffle of the jobs,
+    so p(c) = prod_r(N_r!)/ell! for every c; see ``proposal``). For the
     sampled c the inner sum over ALL cut vectors is computed exactly by the dynamic
     program A_0(0)=1, A_m(k) = sum_{j<=k} A_{m-1}(j) * w_m(c_{j+1..k}), so
     S(c)=A_S(ell) in O(S*ell^2) time (no cut enumeration). Then
@@ -1667,7 +1663,11 @@ def pfqn_ld_is(L, N, Z=None, mu=None, options=None) -> PfqnNcResult:
         holding k jobs. None for the load-independent case mu(i,k)=1 (see
         :func:`pfqn_is`).
     options : dict or options object, optional
-        Fields ``samples`` (default 1e4) and ``seed`` (optional).
+        Fields ``samples`` (default 1e4), ``seed`` (optional) and ``proposal``:
+        ``'counts'`` (default: class r with probability proportional to its
+        remaining jobs), ``'uniform'`` (uniformly random present class at each
+        step) or ``'mixture'`` (each ordering drawn by one of the two, chosen by a
+        fair coin, and weighted by the 50/50 mixture density). All are unbiased.
 
     Returns
     -------
@@ -1706,6 +1706,11 @@ def pfqn_ld_is(L, N, Z=None, mu=None, options=None) -> PfqnNcResult:
     nsamples = int(round(_opt(options, 'samples', 10000)))
     seed = _opt(options, 'seed', None)
     rng = np.random.default_rng(seed if seed is not None else None)
+    proposal = str(_opt(options, 'proposal', None) or 'counts').lower()
+    if proposal not in ('uniform', 'counts', 'mixture'):
+        raise ValueError("options.proposal must be 'uniform', 'counts' or 'mixture'.")
+    use_counts = proposal == 'counts'
+    use_mix = proposal == 'mixture'
 
     if ell == 0:
         return PfqnNcResult(G=1.0, lG=0.0, method='is')
@@ -1740,19 +1745,39 @@ def pfqn_ld_is(L, N, Z=None, mu=None, options=None) -> PfqnNcResult:
     Bl = B.tolist()
     N0 = N.tolist()
     rint = rng.integers
+    rand = rng.random
+    # 'counts' is a uniform shuffle of the jobs: p(c) = prod(N_r!)/ell! for every c
+    logpc = sum(lgamma(n + 1) for n in N.tolist()) - lgamma(ell + 1)
     acc = 0.0
     for _ in range(nsamples):
-        # ---- draw an ordering c (uniformly random present class each step) --
+        # ---- draw an ordering c according to the proposal --------------------
         x = list(N0)
         c = [0] * ell
-        logp = 0.0
+        logpu = 0.0                                 # log p(c) under 'uniform'
+        draw_counts = (rand() < 0.5) if use_mix else use_counts
         for ppos in range(ell):
             avail = [r for r in range(R) if x[r] > 0]
             na = len(avail)
-            pick = avail[int(rint(na))]
+            if draw_counts:
+                # class r with probability x_r / (jobs left)
+                u = rand() * (ell - ppos)
+                cum = 0
+                pick = avail[-1]
+                for r in avail:
+                    cum += x[r]
+                    if u < cum:
+                        pick = r
+                        break
+            else:
+                pick = avail[int(rint(na))]
             c[ppos] = pick
-            logp -= log(na)
+            logpu -= log(na)
             x[pick] -= 1
+        if use_mix:                                 # defensive mixture density
+            hi = max(logpu, logpc)
+            logp = hi + log(0.5 * exp(logpu - hi) + 0.5 * exp(logpc - hi))
+        else:
+            logp = logpc if use_counts else logpu
 
         # see _kb/03-api-layer.md for rationale
         A = [0.0] * (ell + 1)
@@ -1795,15 +1820,18 @@ def pfqn_panaceald(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
         N: Population vector (R,)
         Z: Think time vector (R,) or matrix (D x R), summed over rows
         mu: Load-dependent rate matrix (M x sum(N))
-        terms: Number of terms in the normal-usage asymptotic series (1, 2 or 3)
+        terms: Number of terms in the normal-usage asymptotic series, a
+            positive integer (default 3); orders past the third follow from
+            the general recursion of pfqn_panacea's series (nc._panacea_series)
 
     Returns:
         Tuple (G, lG) - normalizing constant and its log, both NaN when the
         model is not in normal usage
     """
-    if terms not in (1, 2, 3):
-        raise LineInputError("The terms parameter must be 1, 2, or 3 "
-                         "(higher-order coefficients are not implemented).", error_id='LINE:input:Argument')
+    if isinstance(terms, bool) or not float(terms).is_integer() or terms < 1:
+        raise LineInputError("The terms parameter must be a positive integer.",
+                             error_id='LINE:input:Argument')
+    terms = int(terms)
     L = np.atleast_2d(np.asarray(L, dtype=float))
     N = np.asarray(N, dtype=float).flatten()
     M, R = L.shape
@@ -1896,6 +1924,16 @@ def pfqn_panaceald(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
                 k2[j] = 2
                 k2[s] = 2
                 A[2] += 0.5 * N[j] * N[s] * _pseudonet(r, k2, mups)
+    if terms >= 4:
+        # orders 3.. by the general recursion, with N_j in place of beta_j and
+        # the pseudonetwork in place of pfqn_ca, as for orders 1..2 above
+        from .nc import _panacea_series
+        series = _panacea_series(R, terms - 1)
+        for n in range(3, terms):
+            An = 0.0
+            for c, a, m in series[n]:
+                An += c * float(np.prod(N ** a)) * _pseudonet(r, m.astype(int), mups)
+            A.append(An)
     # The expansion is ASYMPTOTIC, not convergent: a truncation is meaningful
     # only while the retained terms decrease. Normal usage alone does not
     # guarantee that at small populations: on a two-class repairman model with

@@ -208,12 +208,17 @@ classdef JNetwork < Model
         
         function classes = getClasses(self)
             % CLASSES = GETCLASSES()
+            % The classes as MNetwork returns them: an R-by-1 cell of MATLAB
+            % OpenClass/ClosedClass/... objects with their index, priority,
+            % population and reference station. They are read off the MATLAB
+            % view of the Java model (JLINE.jline_to_line, which converts every
+            % class type) rather than built by the class constructors, which
+            % would register a second Java class with self.obj; each keeps
+            % its Java class in .obj.
             javaClasses = self.obj.getClasses();
-            classes = {};
-            for i = 0:javaClasses.size()-1
-                jClass = javaClasses.get(i);
-                % Note: Java object wrapping for classes not implemented
-                classes{end+1} = jClass;
+            classes = JLINE.jline_to_line(self.obj).getClasses();
+            for r = 1:numel(classes)
+                classes{r}.obj = javaClasses.get(r-1);
             end
         end
         
@@ -286,12 +291,13 @@ classdef JNetwork < Model
         
         function class = getClassByName(self, name)
             % CLASS = GETCLASSBYNAME(NAME)
+            % The MATLAB class object, as MNetwork.getClassByName returns it
             javaClass = self.obj.getClassByName(name);
             if isempty(javaClass)
                 class = NaN;
             else
-                % Note: Java object wrapping for classes not implemented
-                class = javaClass;
+                classes = self.getClasses();
+                class = classes{self.obj.getJobClassIndex(javaClass) + 1};
             end
         end
         
@@ -317,12 +323,12 @@ classdef JNetwork < Model
         
         function class = getClassByIndex(self, idx)
             % CLASS = GETCLASSBYINDEX(IDX)
-            javaClass = self.obj.getClassByIndex(idx-1); % Java uses 0-based indexing
-            if isempty(javaClass)
-                class = NaN;
+            % The MATLAB class object, as MNetwork.getClassByIndex returns it
+            if idx > 0 && idx <= self.obj.getNumberOfClasses()
+                classes = self.getClasses();
+                class = classes{idx};
             else
-                % Note: Java object wrapping for classes not implemented
-                class = javaClass;
+                class = NaN;
             end
         end
         
@@ -484,17 +490,18 @@ classdef JNetwork < Model
         
         function used = getUsedLangFeatures(self)
             % USED = GETUSEDLANGFEATURES()
+            % The SolverFeatureSet MNetwork returns, marked with the features
+            % the JAR marks. The registry names are the same in both codebases
+            % (SolverFeatureSet.fields mirrors jline.lang.FeatureSet).
             javaFeatureSet = self.obj.getUsedLangFeatures();
-            
-            % Convert Java FeatureSet to MATLAB struct
-            % Note: This is a simplified conversion - may need refinement
-            % based on the actual FeatureSet structure
-            used = struct();
-            
-            % If the Java FeatureSet has accessible fields/methods,
-            % we would convert them here. For now, return the Java object
-            % This may need custom conversion logic depending on FeatureSet implementation
-            used = javaFeatureSet;
+            used = SolverFeatureSet;
+            names = javaFeatureSet.featureNames().toArray();
+            for k = 1:numel(names)
+                name = char(names(k));
+                if javaFeatureSet.inspectFeature(name)
+                    used.setTrue(name);
+                end
+            end
         end
         
         function summary(self)
@@ -533,12 +540,11 @@ classdef JNetwork < Model
         
         function P = getLinkedRoutingMatrix(self)
             % P = GETLINKEDROUTINGMATRIX()
-            javaP = self.obj.getLinkedRoutingMatrix();
-            % Convert Java Map<JobClass, Map<JobClass, Matrix>> to MATLAB cell array
-            P = {};
-            % Note: This is a complex conversion - simplified implementation
-            % May need custom conversion logic based on how MATLAB expects this data
-            P = javaP; % Direct return for now - may need refinement
+            % sn.rtorig, as MNetwork returns it: an R-by-R cell of node-by-node
+            % routing matrices, {} when the model was not instantiated by link().
+            % The JAR's getLinkedRoutingMatrix is getStruct(false).rtorig too.
+            sn = self.getStruct(false);
+            P = sn.rtorig;
         end
         
         function connections = getConnectionMatrix(self)

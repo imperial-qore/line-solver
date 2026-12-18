@@ -82,7 +82,9 @@ for r=1:numOfClasses
     classStratNode2.setAttribute('classPath', 'jmt.engine.NetStrategies.ForkStrategies.OutPath');
     classStratNode2.setAttribute('name', 'EmpiricalEntryArray');
     switch sn.routing(i,r)
-        case RoutingStrategy.PROB
+        case {RoutingStrategy.PROB, RoutingStrategy.RAND}
+            % a fork emits on every connected link whatever its routing: a RAND
+            % fork (addLink alone) is exported with the same branch list
             % One OutPathEntry per outgoing link. An earlier version built the
             % entry inside this loop but appended it outside, so only the last
             % connected node survived; that was invisible because

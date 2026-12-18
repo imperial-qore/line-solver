@@ -29,13 +29,17 @@
  * arithmetic rather than offered at exact arithmetic, where a "1e-14" cutoff
  * would be a rounding-free computation of a rounded answer.
  *
- * REFERENCE DEFECT (both codebases): the optional initial-xi argument is
- * inert. MATLAB writes `xi=zeros(1,h);` before testing `nargin<3`, discarding
- * the caller's vector, and in any case the first statement of the loop
- * recomputes xi from pi0, so no initial xi can influence the result. The JAR
- * has the same structure. The argument is therefore not offered here.
+ * WARM START: the state of the iteration is pi0 (xi is recomputed from it
+ * first thing in every sweep), so an initial xi0 enters through the pi0 it
+ * implies, pi0(k) = max(tol, 1 - sum_l pij(k,l)) with pij from xi0, instead of
+ * pi0 = 1/(h+1), as in MATLAB, the JAR and Python since 2026-12-04 (before,
+ * every codebase overwrote the initial xi, so it was inert). It does not move
+ * the fixed point; started at the fixed point the iteration stops after one
+ * sweep. An empty xi0 means the default start; a non-finite or negative
+ * entry, or the wrong length, is an InputError.
  */
 
+#include <cmath>
 #include <cstddef>
 #include <vector>
 
@@ -60,9 +64,11 @@ struct CacheXiFpResult {
  *
  * @param gamma (n x h) access factors
  * @param m     (h) list capacities
+ * @param xi0   (h) initial multipliers, or empty for the default start
  */
 template <class T>
-CacheXiFpResult<T> cache_xi_fp(const Matrix<T>& gamma, const std::vector<int>& m) {
+CacheXiFpResult<T> cache_xi_fp(const Matrix<T>& gamma, const std::vector<int>& m,
+                               const std::vector<T>& xi0 = std::vector<T>()) {
     static_assert(num_traits<T>::has_transcendental,
                   "cache_xi_fp requires transcendental arithmetic");
     const std::size_t n = gamma.rows();
@@ -76,6 +82,27 @@ CacheXiFpResult<T> cache_xi_fp(const Matrix<T>& gamma, const std::vector<int>& m
     std::vector<T> pi0(n, one / num_traits<T>::from_int(static_cast<long>(h + 1)));
     std::vector<T> xi(h, zero);
     Matrix<T> pij(n, h, zero);
+    if (!xi0.empty()) {
+        if (xi0.size() != h)
+            throw InputError(ErrorKind{"Argument"},
+                             "cache_xi_fp: xi must be a finite, nonnegative vector with one entry per list");
+        for (std::size_t l = 0; l < h; ++l)
+            if (!std::isfinite(num_traits<T>::to_double(xi0[l])) || xi0[l] < zero)
+                throw InputError(ErrorKind{"Argument"},
+                                 "cache_xi_fp: xi must be a finite, nonnegative vector with one entry per list");
+        for (std::size_t k = 0; k < n; ++k) {
+            T s = zero;
+            for (std::size_t l = 0; l < h; ++l) s += gamma(k, l) * xi0[l];
+            const T den = num_abs(T(one + s));
+            T hits = zero;
+            for (std::size_t l = 0; l < h; ++l) {
+                pij(k, l) = num_abs(T(gamma(k, l) * xi0[l])) / den;
+                hits += pij(k, l);
+            }
+            const T v = one - hits;
+            pi0[k] = v > tol ? v : tol;
+        }
+    }
 
     int it = 1;
     for (; it <= 10000; ++it) {

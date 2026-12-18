@@ -1650,12 +1650,14 @@ struct OpCftp {
 };
 
 /**
- * The options object of pfqn_is and pfqn_ld_is: {samples (1e4), seed}. The
- * seed is required there as everywhere else in this family.
+ * The options object of pfqn_is and pfqn_ld_is: {samples (1e4), seed,
+ * proposal ('counts' default, 'uniform' or 'mixture')}. The seed is required
+ * there as everywhere else in this family.
  */
 struct IsOptions {
     std::size_t samples = 10000;
     std::uint64_t seed = 0;
+    pfqn::IsProposal proposal = pfqn::IsProposal::Counts;
 };
 
 inline IsOptions read_is_options(Args& a, const std::string& fn) {
@@ -1667,6 +1669,15 @@ inline IsOptions read_is_options(Args& a, const std::string& fn) {
     IsOptions o;
     o.samples = op.count("samples", o.samples);
     o.seed = required_seed(op, fn, "options.seed");
+    const std::string prop = op.text("proposal", "counts");
+    if (prop == "counts")
+        o.proposal = pfqn::IsProposal::Counts;
+    else if (prop == "uniform")
+        o.proposal = pfqn::IsProposal::Uniform;
+    else if (prop == "mixture")
+        o.proposal = pfqn::IsProposal::Mixture;
+    else
+        throw InputError(fn + ": options.proposal must be 'uniform', 'counts' or 'mixture'");
     op.done();
     return o;
 }
@@ -1681,7 +1692,7 @@ struct OpIs {
         const IsOptions o = read_is_options(a, "pfqn_is");
         a.done();
         pfqn::McRng rng(o.seed);
-        const pfqn::NcResult<T> r = pfqn::pfqn_is(L, N, Z, o.samples, rng);
+        const pfqn::NcResult<T> r = pfqn::pfqn_is(L, N, Z, o.samples, rng, o.proposal);
         return g_lg(r.G, r.lG);
     }
 };
@@ -1697,7 +1708,7 @@ struct OpLdIs {
         const IsOptions o = read_is_options(a, "pfqn_ld_is");
         a.done();
         pfqn::McRng rng(o.seed);
-        const pfqn::NcResult<T> r = pfqn::pfqn_ld_is(L, N, Z, mu, o.samples, rng);
+        const pfqn::NcResult<T> r = pfqn::pfqn_ld_is(L, N, Z, mu, o.samples, rng, o.proposal);
         return g_lg(r.G, r.lG);
     }
 };

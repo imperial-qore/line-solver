@@ -216,7 +216,7 @@ public final class Pfqn_clw {
                 int c = 0;
                 for (int i = 0; i < qd; i++) {
                     double denom = 1.0 - used[i];
-                    if (denom <= 0) denom = Double.MIN_VALUE;
+                    if (denom <= 0) denom = Math.ulp(1.0); // MATLAB: denom(denom <= 0) = eps
                     eAll[i] = Lv[i][j] / denom;
                     if (Lv[i][j] > 0) {
                         idx[c++] = i;
@@ -328,7 +328,7 @@ public final class Pfqn_clw {
                         x += rhoS[i][j] * r[j];
                     }
                     double pole = 1.0 - x;
-                    if (!(pole > 0)) pole = Double.MIN_VALUE;
+                    if (pole < Double.MIN_NORMAL) pole = Double.MIN_NORMAL; // MATLAB: pole(pole < realmin) = realmin
                     o -= mv[i] * Math.log(pole);
                 }
                 off[b] = o;

@@ -60,6 +60,7 @@
 #include "line/api/pfqn/pfqn_nc_sanitize.h"
 #include "line/api/pfqn/pfqn_ncld.h"
 #include "line/api/pfqn/pfqn_ncldmx.h"
+#include "line/api/pfqn/pfqn_ncenum.h"
 #include "line/api/pfqn/pfqn_nintmva.h"
 #include "line/api/pfqn/pfqn_nre.h"
 #include "line/api/pfqn/pfqn_nrl.h"
@@ -647,6 +648,35 @@ struct OpNcldmx {
         out["XN"] = encode_vector(r.XN);
         out["QN"] = encode_matrix(r.QN);
         out["EC"] = encode_matrix(r.EC);
+        return out;
+    }
+};
+
+/**
+ * pfqn_ncenum: direct summation of the mixed limited load-dependent product
+ * form. Double only: the sum is formed in the log domain with running-max
+ * rescaling, which an exact arithmetic would not use. N carries open chains as
+ * Inf; Z, mu and cutoff may be omitted (no delay, load-independent, no open
+ * chain), and cutoff is a scalar or a stations x chains matrix.
+ */
+struct OpNcenum {
+    static Json run(Args& a) {
+        const std::vector<double> lambda = a.vector<double>("lambda");
+        const Matrix<double> L = a.matrix<double>("L");
+        const std::vector<int> N = pop_with_open(a, "N");
+        const std::vector<double> Z = a.vector_or_empty<double>("Z");
+        const Matrix<double> mu = a.matrix_or_empty<double>("mu");
+        const Matrix<double> cm = a.matrix_or_empty<double>("cutoff");
+        a.done();
+        std::vector<std::vector<double>> cutoff(cm.rows(), std::vector<double>(cm.cols()));
+        for (std::size_t i = 0; i < cm.rows(); ++i)
+            for (std::size_t j = 0; j < cm.cols(); ++j) cutoff[i][j] = cm(i, j);
+        const pfqn::NcenumResult<double> r = pfqn::pfqn_ncenum(lambda, L, N, Z, mu, cutoff);
+        Json out;
+        out["lG"] = r.lG;
+        out["XN"] = encode_vector(r.XN);
+        out["QN"] = encode_matrix(r.QN);
+        out["QZ"] = encode_vector(r.QZ);
         return out;
     }
 };
@@ -2516,6 +2546,7 @@ void register_api_pfqn_b(DispatchTable& t) {
     t["pfqn_nc_sanitize"] = make<OpNcSanitize>();
     t["pfqn_ncld"] = make<OpNcld>();
     t["pfqn_ncldmx"] = make<OpNcldmx>();
+    t["pfqn_ncenum"] = make<DoubleOnly<OpNcenum> >();
     t["pfqn_perm"] = make<OpPerm>();
     t["pfqn_mcub"] = make<OpMcub>();
     t["pfqn_mmint2"] = make<NeedsTranscendental<OpMmint2> >();

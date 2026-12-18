@@ -71,19 +71,10 @@ public class SequenceDiagramExporter {
         sb.append(generateLifelines());
         sb.append("\n");
 
-        // Generate combined fragments first (they need to wrap interactions)
-        // For now, we'll output fragments as comments/annotations
-        if (!fragments.isEmpty()) {
-            sb.append("% Combined Fragments\n");
-            for (SequenceDiagramTraverser.Fragment frag : fragments) {
-                sb.append(generateFragment(frag));
-            }
-            sb.append("\n");
-        }
-
-        // Generate interactions (messages)
+        // Interactions (messages), each combined fragment wrapping the messages
+        // whose activity level falls in its [startLevel, endLevel] range
         sb.append("% Interactions\n");
-        sb.append(generateInteractions(interactions));
+        sb.append(generateInteractions(interactions, fragments));
         sb.append("\n");
 
         sb.append("\\end{sequencediagram}\n");
@@ -194,8 +185,35 @@ public class SequenceDiagramExporter {
     /**
      * Generates interaction messages.
      */
-    private String generateInteractions(List<SequenceDiagramTraverser.Interaction> interactions) {
+    private String generateInteractions(List<SequenceDiagramTraverser.Interaction> interactions,
+                                        List<SequenceDiagramTraverser.Fragment> fragments) {
         StringBuilder sb = new StringBuilder();
+
+        // The span of each fragment over the interaction list: the first and the
+        // last message whose level lies in the fragment's level range. A fragment
+        // that frames no message is drawn as an empty box ahead of the messages.
+        int nf = fragments.size();
+        int[] first = new int[nf];
+        int[] last = new int[nf];
+        for (int f = 0; f < nf; f++) {
+            first[f] = -1;
+            last[f] = -1;
+            SequenceDiagramTraverser.Fragment frag = fragments.get(f);
+            for (int i = 0; i < interactions.size(); i++) {
+                int lv = interactions.get(i).level;
+                if (lv >= frag.startLevel && lv <= frag.endLevel) {
+                    if (first[f] < 0) first[f] = i;
+                    last[f] = i;
+                }
+            }
+            if (first[f] < 0) {
+                sb.append(openFragment(frag)).append(closeFragment(frag));
+            }
+        }
+        // Fragments currently open, innermost last. LaTeX environments must nest,
+        // so a fragment closing under a still-open inner one closes the inner
+        // ones first and reopens them afterwards (drawn as a continued box).
+        List<Integer> open = new ArrayList<>();
 
         // Group synchronous calls with their potential replies
         Map<String, List<SequenceDiagramTraverser.Interaction>> callsBySource = new LinkedHashMap<>();
@@ -208,17 +226,59 @@ public class SequenceDiagramExporter {
         }
 
         // Generate calls
-        for (SequenceDiagramTraverser.Interaction interaction : interactions) {
+        for (int idx = 0; idx < interactions.size(); idx++) {
+            SequenceDiagramTraverser.Interaction interaction = interactions.get(idx);
+            // open the fragments starting here, the widest (latest-ending) first
+            List<Integer> starting = new ArrayList<>();
+            for (int f = 0; f < nf; f++) {
+                if (first[f] == idx) starting.add(f);
+            }
+            final int[] lastF = last;
+            starting.sort((a, b) -> Integer.compare(lastF[b], lastF[a]));
+            for (int f : starting) {
+                sb.append(openFragment(fragments.get(f)));
+                open.add(f);
+            }
+            sb.append(generateInteraction(interaction));
+            // close the fragments ending here, innermost first
+            for (int pos = open.size() - 1; pos >= 0; pos--) {
+                int f = open.get(pos);
+                if (last[f] != idx) continue;
+                List<Integer> inner = new ArrayList<>(open.subList(pos + 1, open.size()));
+                for (int k = inner.size() - 1; k >= 0; k--) {
+                    sb.append(closeFragment(fragments.get(inner.get(k))));
+                }
+                sb.append(closeFragment(fragments.get(f)));
+                while (open.size() > pos) open.remove(open.size() - 1);
+                for (int g : inner) {
+                    sb.append(openFragment(fragments.get(g)));
+                    open.add(g);
+                }
+            }
+        }
+        for (int pos = open.size() - 1; pos >= 0; pos--) {
+            sb.append(closeFragment(fragments.get(open.get(pos))));
+        }
+
+        return sb.toString();
+    }
+
+    /**
+     * Emits one interaction (a call, an asynchronous message or a self-call).
+     */
+    private String generateInteraction(SequenceDiagramTraverser.Interaction interaction) {
+        StringBuilder sb = new StringBuilder();
+        {
             String sourceId = sanitizeId(interaction.sourceTask.getName());
             String targetId = sanitizeId(interaction.targetTask.getName());
 
-            // Skip self-calls for now (they need special handling)
+            // a self-call is drawn with pgf-umlsd's callself environment
             if (sourceId.equals(targetId)) {
                 sb.append("% Self-call from ").append(sourceId).append("\n");
                 sb.append("\\begin{callself}{").append(sourceId).append("}{")
                   .append(formatMessageLabel(interaction)).append("}\n");
                 sb.append("\\end{callself}\n");
-                continue;
+                return sb.toString();
             }
 
             if (interaction.type == SequenceDiagramTraverser.Interaction.Type.SYNCH_CALL) {
@@ -269,39 +329,37 @@ public class SequenceDiagramExporter {
     }
 
     /**
-     * Generates a combined fragment (loop, par, alt).
+     * Opens a combined fragment (loop, par, alt, opt) as a pgf-umlsd environment.
      */
-    private String generateFragment(SequenceDiagramTraverser.Fragment fragment) {
+    private String openFragment(SequenceDiagramTraverser.Fragment fragment) {
         StringBuilder sb = new StringBuilder();
-
         switch (fragment.type) {
             case LOOP:
                 sb.append("\\begin{sdloop}{").append(escapeLatex(fragment.label)).append("}\n");
-                sb.append("  % Loop body activities at levels ")
-                  .append(fragment.startLevel).append("-").append(fragment.endLevel).append("\n");
-                sb.append("\\end{sdloop}\n");
                 break;
-
-            case PAR:
-                sb.append("\\begin{sdblock}{").append(escapeLatex(fragment.label)).append("}{}\n");
-                sb.append("  % Parallel activities at levels ")
-                  .append(fragment.startLevel).append("-").append(fragment.endLevel).append("\n");
-                sb.append("\\end{sdblock}\n");
-                break;
-
             case ALT:
                 sb.append("\\begin{sdblock}{").append(escapeLatex(fragment.label)).append("}{}\n");
-                for (SequenceDiagramTraverser.Fragment operand : fragment.operands) {
-                    sb.append("  % Alternative: ").append(operand.label).append("\n");
+                if (fragment.operands != null) {
+                    for (SequenceDiagramTraverser.Fragment operand : fragment.operands) {
+                        sb.append("  % Alternative: ").append(sanitizeName(String.valueOf(operand.label))).append("\n");
+                    }
                 }
-                sb.append("\\end{sdblock}\n");
                 break;
-
+            case PAR:
+            case OPT:
             default:
-                sb.append("% Unknown fragment type\n");
+                sb.append("\\begin{sdblock}{").append(escapeLatex(fragment.label)).append("}{}\n");
+                break;
         }
-
         return sb.toString();
+    }
+
+    /**
+     * Closes a combined fragment opened by {@link #openFragment}.
+     */
+    private String closeFragment(SequenceDiagramTraverser.Fragment fragment) {
+        return fragment.type == SequenceDiagramTraverser.Fragment.FragmentType.LOOP
+                ? "\\end{sdloop}\n" : "\\end{sdblock}\n";
     }
 
     /**

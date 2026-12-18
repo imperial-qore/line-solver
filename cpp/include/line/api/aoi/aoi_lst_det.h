@@ -38,7 +38,10 @@ Lst<T> aoi_lst_det(const T& d) {
     static_assert(num_traits<T>::has_transcendental,
                   "aoi_lst_det requires transcendental arithmetic");
     detail::require_positive(d, "aoi_lst_det", "the constant d");
-    return [d](const T& s) { return detail::num_exp(T(-s * d)); };
+    Lst<T> lst = [d](const T& s) { return detail::num_exp(T(-s * d)); };
+    if constexpr (std::is_same<T, double>::value)
+        lst.set_complex([d](const std::complex<double>& s) { return std::exp(-s * d); });
+    return lst;
 }
 
 }  // namespace aoi

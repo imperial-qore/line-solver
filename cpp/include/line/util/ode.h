@@ -490,6 +490,224 @@ OdeSolution<T> ode_rosenbrock4(const F& f, const T& t0, const T& t1, const std::
         t0, t1, y0, opt);
 }
 
+/**
+ * MATLAB `ode23s`: the modified Rosenbrock pair of order 2(3) of Shampine and
+ * Reichelt (SIAM J. Sci. Comput. 18(1), 1997), the reference's fast stiff solver
+ * (`options.odesolvers.fastStiffOdeSolver`).
+ *
+ * Transcribed from the published scheme, with MATLAB's step control: the
+ * error is `h/6 (k1 - 2 k2 + k3)` measured in the infinity norm against
+ * `max(max(|y|,|ynew|), atol/rtol)`, a step is accepted when that is at most
+ * `rtol`; an accepted step with no rejected attempt grows h by
+ * `min(5, 0.8 (rtol/err)^(1/3))`, one that needed retries keeps h, the first
+ * rejection of a step shrinks it by `max(0.5, 0.8 (rtol/err)^(1/3))` and every
+ * further one halves it. The
+ * Jacobian is taken once per accepted step and reused through rejections. The
+ * initial step is the reference's `1 / (||f0 / max(|y|, thr)||_inf /
+ * (0.8 rtol^(1/3)))`, and the largest step is a tenth of the span. df/dt is a
+ * central difference here (the reference's numjac differences forward), which
+ * is zero for the autonomous systems the fluid solver feeds it.
+ */
+template <class T, class F, class J>
+OdeSolution<T> ode_rosenbrock23(const F& f, const J& jac, const T& t0, const T& t1,
+                                const std::vector<T>& y0, const OdeOptions<T>& opt) {
+    static_assert(num_traits<T>::has_transcendental,
+                  "ode_rosenbrock23 requires transcendental arithmetic: its coefficients are "
+                  "irrational and its step size is chosen by a tolerance comparison");
+    const std::size_t n = y0.size();
+    if (n == 0) throw InputError("ode_rosenbrock23: empty initial state");
+    if (!(t1 > t0)) throw InputError("ode_rosenbrock23: the final time must exceed the initial time");
+    if (!(opt.rtol > num_traits<T>::from_int(0)) || !(opt.atol > num_traits<T>::from_int(0)))
+        throw InputError("ode_rosenbrock23: rtol and atol must both be positive");
+
+    using std::pow;
+    const T zero = num_traits<T>::from_int(0);
+    const T one = num_traits<T>::from_int(1);
+    const T two = num_traits<T>::from_int(2);
+    const T sqrt2 = ode_detail::num_sqrt(two);
+    const T d = one / (two + sqrt2);
+    const T e32 = num_traits<T>::from_int(6) + sqrt2;
+    const T third = num_traits<T>::from_rational(1, 3);
+    const T half = num_traits<T>::from_rational(1, 2);
+    const T c08 = num_traits<T>::from_rational(4, 5);
+    const T c125 = num_traits<T>::from_rational(5, 4);
+    const T c02 = num_traits<T>::from_rational(1, 5);
+    const T five = num_traits<T>::from_int(5);
+    const T thr = T(opt.atol / opt.rtol);
+    const T span = t1 - t0;
+    const T hmax = opt.h_max > zero ? opt.h_max : T(span / num_traits<T>::from_int(10));
+
+    OdeSolution<T> sol;
+    std::vector<T> y = y0;
+    T t = t0;
+    sol.t.push_back(t);
+    sol.y.push_back(y);
+
+    std::vector<T> f0 = f(t, y);
+    ++sol.f_evals;
+    if (f0.size() != n)
+        throw InputError("ode_rosenbrock23: the right-hand side returned the wrong dimension");
+
+    // initial step, MATLAB ode23s
+    T absh = hmax < span ? hmax : span;
+    if (opt.h_init > zero) {
+        absh = opt.h_init;
+    } else {
+        T rh = zero;
+        for (std::size_t i = 0; i < n; ++i) {
+            const T ay = num_abs(y[i]);
+            const T r = num_abs(f0[i]) / (ay > thr ? ay : thr);
+            if (r > rh) rh = r;
+        }
+        rh = T(rh / (c08 * pow(opt.rtol, third)));
+        if (absh * rh > one) absh = T(one / rh);
+    }
+
+    bool need_new_j = true, done = false;
+    // ode23s's `nofailed`: true until an attempt at the CURRENT step is rejected
+    bool nofailed = true;
+    Matrix<T> Jm;
+    std::vector<T> ft(n, zero);
+    std::vector<T> k1(n), k2(n), k3(n), f1(n), f2(n), ystage(n), ynew(n), rhs(n);
+
+    while (!done) {
+        if (sol.steps >= opt.max_steps)
+            throw NumericError(ErrorKind{"NonConvergence"},
+                               "ode_rosenbrock23: step budget exhausted before reaching t1");
+        T hmin = T(ode_detail::num_eps<T>() * num_traits<T>::from_int(16) *
+                   (num_abs(t) > one ? num_abs(t) : one));
+        if (opt.h_min > zero) hmin = opt.h_min;
+        if (absh > hmax) absh = hmax;
+        if (absh < hmin) absh = hmin;
+        T h = absh;
+        const T remaining = t1 - t;
+        bool last_step = false;
+        if (T(num_traits<T>::from_rational(11, 10) * absh) >= remaining) {
+            h = remaining;
+            absh = remaining;
+            last_step = true;
+        }
+
+        if (need_new_j) {
+            Jm = jac(t, y);
+            ++sol.jacobians;
+            if (Jm.rows() != n || Jm.cols() != n)
+                throw InputError("ode_rosenbrock23: the Jacobian has the wrong shape");
+            T tmag = num_abs(t);
+            if (tmag < one) tmag = one;
+            const T dt = pow(ode_detail::num_eps<T>(), third) * tmag;
+            const std::vector<T> fp = f(T(t + dt), y);
+            const std::vector<T> fm = f(T(t - dt), y);
+            sol.f_evals += 2;
+            const T den = (t + dt) - (t - dt);
+            for (std::size_t i = 0; i < n; ++i) ft[i] = (fp[i] - fm[i]) / den;
+            need_new_j = false;
+        }
+
+        Matrix<T> W(n, n, zero);
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j)
+                W(i, j) = (i == j ? one : zero) - h * d * Jm(i, j);
+        const std::vector<std::size_t> piv = lu_factor(W);
+
+        for (std::size_t i = 0; i < n; ++i) rhs[i] = f0[i] + h * d * ft[i];
+        k1 = rhs;
+        lu_solve(W, piv, k1);
+        for (std::size_t i = 0; i < n; ++i) ystage[i] = y[i] + half * h * k1[i];
+        f1 = f(T(t + half * h), ystage);
+        ++sol.f_evals;
+        for (std::size_t i = 0; i < n; ++i) rhs[i] = f1[i] - k1[i];
+        k2 = rhs;
+        lu_solve(W, piv, k2);
+        for (std::size_t i = 0; i < n; ++i) k2[i] += k1[i];
+
+        const T tnew = last_step ? t1 : T(t + h);
+        for (std::size_t i = 0; i < n; ++i) ynew[i] = y[i] + h * k2[i];
+        f2 = f(tnew, ynew);
+        ++sol.f_evals;
+        for (std::size_t i = 0; i < n; ++i)
+            rhs[i] = f2[i] - e32 * (k2[i] - f1[i]) - two * (k1[i] - f0[i]) + h * d * ft[i];
+        k3 = rhs;
+        lu_solve(W, piv, k3);
+
+        T err = zero;
+        for (std::size_t i = 0; i < n; ++i) {
+            const T ay = num_abs(y[i]);
+            const T an = num_abs(ynew[i]);
+            T w = ay > an ? ay : an;
+            if (w < thr) w = thr;
+            const T r = num_abs(T(absh / num_traits<T>::from_int(6) * (k1[i] - two * k2[i] + k3[i]))) / w;
+            if (r > err) err = r;
+        }
+
+        // Step control of MATLAB ode23s (Shampine & Reichelt 1997): after an
+        // accepted step with no rejected attempt, absh / (1.25 (err/rtol)^(1/3)),
+        // growing at most 5x (the 5x branch also covers err == 0); after a step
+        // that needed retries, absh is kept. The first rejection of a step
+        // shrinks by max(0.5, 0.8 (rtol/err)^(1/3)), any further one by 0.5.
+        if (err <= opt.rtol) {
+            t = tnew;
+            y = ynew;
+            f0 = f2;
+            ++sol.steps;
+            need_new_j = true;
+            if (opt.store_trajectory || last_step) {
+                sol.t.push_back(t);
+                sol.y.push_back(y);
+            } else {
+                sol.t.back() = t;
+                sol.y.back() = y;
+            }
+            if (last_step) {
+                done = true;
+            } else if (opt.step_stop && opt.step_stop(t, y)) {
+                if (opt.store_trajectory) {
+                    sol.t.push_back(t1);
+                    sol.y.push_back(y);
+                } else {
+                    sol.t.back() = t1;
+                }
+                done = true;
+            }
+            if (nofailed) {
+                const T temp = T(c125 * pow(T(err / opt.rtol), third));
+                if (temp > c02) absh = T(absh / temp);
+                else absh = T(five * absh);
+            }
+            nofailed = true;
+        } else {
+            ++sol.rejected;
+            if (absh <= hmin)
+                throw NumericError(ErrorKind{"Singular"},
+                                   "ode_rosenbrock23: the step size fell below h_min; the problem is "
+                                   "either singular or the tolerances are unreachable");
+            if (nofailed) {
+                nofailed = false;
+                T factor = T(c08 * pow(T(opt.rtol / err), third));
+                if (factor < half) factor = half;
+                absh = T(absh * factor);
+            } else {
+                absh = T(half * absh);
+            }
+            if (absh < hmin) absh = hmin;
+            done = false;
+        }
+    }
+    return sol;
+}
+
+/** `ode_rosenbrock23` with a numeric Jacobian by central differences. */
+template <class T, class F>
+OdeSolution<T> ode_rosenbrock23(const F& f, const T& t0, const T& t1, const std::vector<T>& y0,
+                                const OdeOptions<T>& opt) {
+    return ode_rosenbrock23(
+        f,
+        [&f](const T& t, const std::vector<T>& y) {
+            return ode_numeric_jacobian<T>(f, t, y, std::vector<T>());
+        },
+        t0, t1, y0, opt);
+}
+
 /** Integrate with the default options and return only the state at t1. */
 template <class T, class F>
 std::vector<T> ode_rosenbrock4_endpoint(const F& f, const T& t0, const T& t1,

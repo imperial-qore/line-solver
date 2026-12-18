@@ -1,4 +1,4 @@
-function [QN, UN, RN, TN, CN, XN, lG, sn, StartN, PreemptN] = solver_ssa_nrm(sn, options)
+function [QN, UN, RN, TN, CN, XN, lG, sn, StartN, PreemptN, batchStats] = solver_ssa_nrm(sn, options)
 % SOLVER_SSA_NRM   Steady‑state analysis via the Next‑Reaction Method (SSA)
 %
 %   [QN, UN, RN, TN, CN, XN, LG, SN] = SOLVER_SSA_NRM(SN, OPTIONS)
@@ -174,6 +174,7 @@ end
 if any(sn.nodetype == NodeType.Transition)
     [QN, UN, RN, TN, CN, XN] = solver_ssa_nrm_spn(sn, options, phOff, nph, NS, smap);
     lG = 0;
+    batchStats = []; % the Petri-net runners keep no batch tallies (no CI)
     % A Petri net holds tokens in places and fires transitions: there is no
     % service facility to seize or be displaced from, so both derived rates
     % are structurally zero rather than unmeasured.
@@ -258,9 +259,10 @@ for ind = 1:I
                 Srow(fromIdx(k))   = -Inf;
             else
                 Srow(fromIdx(k)) = -1;
+                rtRow = immfeedRouteRow(sn, ind, r, R, I);
                 for jnd = 1:I
                     for s = 1:R
-                        p = sn.rtnodes((ind-1)*R+r, (jnd-1)*R+s);
+                        p = rtRow((jnd-1)*R+s);
                         if p > 0
                             if bufPHClass(jnd,s)
                                 % A job arriving at a buffered-PH destination lands
@@ -1106,7 +1108,7 @@ lG = 0; % Not computed in SSA
 % ---------------------------------------------------------------------
 % Run SSA/NRM with direct metric computation
 % ---------------------------------------------------------------------
-[QN, UN, RN, TN, CN, XN, cacheProd, StartN, PreemptN, cacheDly] = next_reaction_method_direct(S, D, a, nvec0, buffers0, samples, options, sn, fromIdx, fromIR, mi, fcr, balk, isRenegeRx, sig, rr, isRetryRx, phOff, nph, nDepRx, isPhaseRx, smap, poll, isPollSwRx, pollSwNode, svcph0, isBufSvcRx, bufPHClass, bufPHNode, depPhase, phaseFrom, phaseTo, isCacheRx, cacheHitSlot, cacheMissSlot, isCacheNode, cacheRetrDest);
+[QN, UN, RN, TN, CN, XN, cacheProd, StartN, PreemptN, cacheDly, batchStats, cacheBavg, simTime] = next_reaction_method_direct(S, D, a, nvec0, buffers0, samples, options, sn, fromIdx, fromIR, mi, fcr, balk, isRenegeRx, sig, rr, isRetryRx, phOff, nph, nDepRx, isPhaseRx, smap, poll, isPollSwRx, pollSwNode, svcph0, isBufSvcRx, bufPHClass, bufPHNode, depPhase, phaseFrom, phaseTo, isCacheRx, cacheHitSlot, cacheMissSlot, isCacheNode, cacheRetrDest);
 % Write the measured hit/miss probabilities back into sn so the analyzer can set
 % them on each Cache node (State.afterEventCache convention: actualhitprob(r) =
 % hit throughput / (hit+miss) throughput at the cache, per read class r).
@@ -1149,6 +1151,49 @@ for ind = 1:I
                 end
             end
         end
+        % Retrieval-system expected latency (eq. latency tot), the same
+        % estimator as solver_ssa_analyzer_serial: by Little's law over the
+        % retrieval sub-system,
+        %
+        %   Z_r = (inflight_r + d_r) / (hit_r + miss_r departure rate),
+        %
+        % where inflight_r is the population of the retrieval classes of read
+        % class r (QN), d_r the time average of block B (the requests merged
+        % onto an in-flight fetch, CACHEBAVG, integrated over the path by the
+        % NRM loop) and the denominator the hit-class plus miss-class
+        % departure rate at the cache, which already holds the released
+        % delayed hits. A read class without a retrieval system reports NaN.
+        for r = 1:min(R, numel(np.hitclass))
+            expectedLatency = NaN;
+            if isfield(np, 'retrievalSystemQueueIndices') ...
+                    && isKey(np.retrievalSystemQueueIndices, int32(r-1)) ...
+                    && ~isempty(np.retrievalSystemQueueIndices{int32(r-1)})
+                inflightr = 0;
+                if isfield(np,'retrievalClasses') && size(np.retrievalClasses,2) >= r
+                    for i = 1:size(np.retrievalClasses,1)
+                        rc = np.retrievalClasses(i,r);
+                        if rc > 0 && rc <= size(QN,2)
+                            inflightr = inflightr + sum(QN(:,rc));
+                        end
+                    end
+                end
+                readRate = 0;
+                if simTime > 0
+                    if np.hitclass(r) > 0
+                        readRate = readRate + cacheProd(ind, np.hitclass(r)) / simTime;
+                    end
+                    if r <= numel(np.missclass) && np.missclass(r) > 0
+                        readRate = readRate + cacheProd(ind, np.missclass(r)) / simTime;
+                    end
+                end
+                if readRate > GlobalConstants.Zero
+                    expectedLatency = (inflightr + cacheBavg(ind, r)) / readRate;
+                else
+                    line_warning(mfilename, 'Cache receives no read requests; reporting NaN expected latency.');
+                end
+            end
+            np.actualresidt(r) = expectedLatency;
+        end
         sn.nodeparam{ind} = np;
     end
 end
@@ -1158,7 +1203,7 @@ end  % solver_ssa_nrm
 % ======================================================================
 % Next-Reaction Method with direct metric computation
 % ======================================================================
-function [QN, UN, RN, TN, CN, XN, cacheProd, StartN, PreemptN, cacheDly] = next_reaction_method_direct(S, D, a, nvec0, buffers0, samples, options, sn, fromIdx, fromIR, mi, fcr, balk, isRenegeRx, sig, rr, isRetryRx, phOff, nph, nDepRx, isPhaseRx, smap, poll, isPollSwRx, pollSwNode, svcph0, isBufSvcRx, bufPHClass, bufPHNode, depPhase, phaseFrom, phaseTo, isCacheRx, cacheHitSlot, cacheMissSlot, isCacheNode, cacheRetrDest)
+function [QN, UN, RN, TN, CN, XN, cacheProd, StartN, PreemptN, cacheDly, batchStats, cacheBavg, simTime] = next_reaction_method_direct(S, D, a, nvec0, buffers0, samples, options, sn, fromIdx, fromIR, mi, fcr, balk, isRenegeRx, sig, rr, isRetryRx, phOff, nph, nDepRx, isPhaseRx, smap, poll, isPollSwRx, pollSwNode, svcph0, isBufSvcRx, bufPHClass, bufPHNode, depPhase, phaseFrom, phaseTo, isCacheRx, cacheHitSlot, cacheMissSlot, isCacheNode, cacheRetrDest)
 
 numReactions = size(S,2);
 R = sn.nclasses;
@@ -1228,6 +1273,27 @@ buffers = buffers0; % working copy of the per-node ordered buffers
 svcph = svcph0;     % working copy of the in-service phase multiset (buffered-PH)
 cacheProd = zeros(numel(buffers0), sn.nclasses); % per (cache node, PRODUCED class) count
 cacheDly = zeros(numel(buffers0), sn.nclasses);  % per (cache node, READ class) delayed hits
+% Time integral of block B of every retrieval cache, per (cache node, READ
+% class): the requests merged onto an in-flight fetch, the d_k term of the
+% retrieval-system expected latency. Block B trails the cache local state
+% (State.cacheRetrievalClassMap orders its columns); pure bookkeeping, it
+% draws nothing.
+cacheBint = zeros(numel(buffers0), sn.nclasses);
+cacheBnodes = zeros(1, 0);
+cacheBorig = cell(numel(buffers0), 1);
+for ind = 1:numel(buffers0)
+    if isCacheNode(ind)
+        npB = sn.nodeparam{ind};
+        if isfield(npB,'retrievalSystemCapacity') && ~isempty(npB.retrievalSystemCapacity) ...
+                && any(npB.retrievalSystemCapacity > 0)
+            [~, ~, rcOrigB] = State.cacheRetrievalClassMap(sn, ind);
+            if ~isempty(rcOrigB)
+                cacheBnodes(end+1) = ind; %#ok<AGROW>
+                cacheBorig{ind} = rcOrigB(:)';
+            end
+        end
+    end
+end
 % Seed each polling controller into the auxiliary buffer of its node. The seed
 % is a member of the reachable controller space (State.pollingInit's rule): the
 % server walks from a canonical position and settles on the first tangible
@@ -1293,10 +1359,48 @@ end
 % Closed-class destination blocking; inert (blk.on false) unless some station
 % carries a cap a closed class can actually reach. See capacityBlock.
 blk = blockPrecompute(sn, R);
+% True-BAS held jobs (basPrecompute) and servers held for a pending REPLY
+% (repPrecompute): both inert (on false) unless the model declares them.
+% MIEFF is the effective server count the buffer logic reads: a held REPLY
+% server serves nobody, so it is taken out of mi while held.
+bas = basPrecompute(sn, fromIR, nDepRx, isPhaseRx, numReactions);
+rep = repPrecompute(sn);
+miEff = mi;
+xferCount = zeros(sn.nnodes, R);   % true-BAS transfers, departures the propensity integral misses
+Hint = zeros(M, K);                % REPLY held-server time integral (QLen, not RespT)
+% Station classes whose departures a full destination can refuse report the
+% rate form T/mu/c, as the serial analyzer does (the busy-time integral counts a
+% blocked or holding server as serving).
+rateUtil = rateUtilMask(sn, blk, P, nDepRx, isPhaseRx, fromIR, smap, R);
 
 % Warmup discard (ssa_warmupfrac): the tallies restart once nWarm firings have
 % been drawn, so the initial transient enters no estimate. The path itself runs on.
 nWarm = ssaNrmWarmup(options, samples);
+% Batch means for the confidence intervals: the running integrals are
+% snapshotted every bm.every firings after the warmup reset, so batch b is the
+% difference of two snapshots and goes through the SAME normalization as the
+% point estimate (nrmNormalize). See ssa_batch_ci.
+bm = nrmBatchInit(samples, nWarm, M, K);
+% Departure reactions of each (station, class), in ascending order: the
+% throughput tally below adds their propensities in exactly this order. The
+% reaction table is fixed for the whole run, so the filter is applied once here
+% instead of on every firing.
+depRxOf = cell(M, K);
+for ist = 1:M
+    ind = sn.stationToNode(ist);
+    for k = 1:K
+        sel = zeros(1, 0);
+        for jd = 1:nDepRx
+            if fromIR(jd,1) == ind && fromIR(jd,2) == k && ~isPhaseRx(jd)
+                sel(end+1) = jd; %#ok<AGROW>
+            end
+        end
+        depRxOf{ist,k} = sel;
+    end
+end
+% Whether a progress row can be written at all is fixed for the run; see
+% print_progress.
+progressOn = LineConsole.isActive() || (isfield(options,'verbose') && options.verbose && ~batchStartupOptionUsed);
 n = 1;
 while n <= samples
     % Wall-clock budget (lineTimeoutArm), read every 1024 firings: a stop
@@ -1308,6 +1412,7 @@ while n <= samples
     if n == nWarm + 1 && nWarm > 0
         QN(:) = 0; UN(:) = 0; TN(:) = 0; totalTime = 0;
         startCount(:) = 0; preemptCount(:) = 0; blockCount(:) = 0; cacheProd(:) = 0; cacheDly(:) = 0;
+        xferCount(:) = 0; Hint(:) = 0; cacheBint(:) = 0;
     end
     [dt, kfire] = min(tau);
     if isinf(dt), line_error('LINE:numerical:Deadlock', mfilename,'Deadlock. Quitting nrm method.'); end
@@ -1317,10 +1422,11 @@ while n <= samples
     % Accumulate state-dependent metrics during this time interval
     for ist = 1:M
         ind = sn.stationToNode(ist);
+        npopIst = []; % per-class populations of this station, computed at most once per step
         for k = 1:K
             % nvec counts jobs per phase now, so the class population is the
             % sum over that class's phases.
-            currentPop = classPop(nvec, phOff, nph, ind, k);
+            currentPop = sum(nvec((phOff(ind,k)+1):(phOff(ind,k)+nph(ind,k)))); % classPop, inlined
 
             % Accumulate queue length (QN)
             QN(ist, k) = QN(ist, k) + currentPop * dt;
@@ -1331,10 +1437,8 @@ while n <= samples
             % summed. Phase-change reactions move no job and are excluded, as
             % are the appended renege/retry columns.
             depRate = 0;
-            for jd = 1:nDepRx
-                if fromIR(jd,1) == ind && fromIR(jd,2) == k && ~isPhaseRx(jd)
-                    depRate = depRate + Ak(jd);
-                end
+            for jd = depRxOf{ist,k} % ascending, so the sum keeps its order
+                depRate = depRate + Ak(jd);
             end
             TN(ist, k) = TN(ist, k) + depRate * dt;
 
@@ -1349,7 +1453,8 @@ while n <= samples
                 case {SchedStrategy.INF, SchedStrategy.EXT}
                     UN(ist, k) = UN(ist, k) + currentPop * dt;
                 case {SchedStrategy.PS, SchedStrategy.LPS}
-                    totalPop = sum(classCounts(nvec, phOff, nph, ind, R));
+                    if isempty(npopIst), npopIst = classCounts(nvec, phOff, nph, ind, R); end
+                    totalPop = sum(npopIst);
                     if totalPop > 0
                         utilization = (currentPop / totalPop) * min(servers(ist), totalPop) / servers(ist);
                     else
@@ -1357,19 +1462,24 @@ while n <= samples
                     end
                     UN(ist, k) = UN(ist, k) + utilization * dt;
                 case SchedStrategy.DPS
-                    npop = classCounts(nvec, phOff, nph, ind, R);
+                    if isempty(npopIst), npopIst = classCounts(nvec, phOff, nph, ind, R); end
+                    npop = npopIst;
                     UN(ist, k) = UN(ist, k) + dpsshare(wnorm(ist,:), npop, k) / servers(ist) * dt;
                 case SchedStrategy.GPS
-                    npop = classCounts(nvec, phOff, nph, ind, R);
+                    if isempty(npopIst), npopIst = classCounts(nvec, phOff, nph, ind, R); end
+                    npop = npopIst;
                     UN(ist, k) = UN(ist, k) + gpsshare(wnorm(ist,:), npop, k) / servers(ist) * dt;
                 case SchedStrategy.PSPRIO
-                    npop = classCounts(nvec, phOff, nph, ind, R);
+                    if isempty(npopIst), npopIst = classCounts(nvec, phOff, nph, ind, R); end
+                    npop = npopIst;
                     UN(ist, k) = UN(ist, k) + psprioshare(npop, k, servers(ist), classprio) / servers(ist) * dt;
                 case SchedStrategy.DPSPRIO
-                    npop = classCounts(nvec, phOff, nph, ind, R);
+                    if isempty(npopIst), npopIst = classCounts(nvec, phOff, nph, ind, R); end
+                    npop = npopIst;
                     UN(ist, k) = UN(ist, k) + dpsprioshare(wnorm(ist,:), npop, k, servers(ist), classprio) / servers(ist) * dt;
                 case SchedStrategy.GPSPRIO
-                    npop = classCounts(nvec, phOff, nph, ind, R);
+                    if isempty(npopIst), npopIst = classCounts(nvec, phOff, nph, ind, R); end
+                    npop = npopIst;
                     UN(ist, k) = UN(ist, k) + gpsprioshare(wnorm(ist,:), npop, k, servers(ist), classprio) / servers(ist) * dt;
                 case SchedStrategy.PAS
                     % Pass-and-swap / order-independent: utilization is the
@@ -1400,6 +1510,55 @@ while n <= samples
         end
     end
 
+    % True BAS: a held job counts at its DESTINATION (BUG-82 convention,
+    % ssa_bas_held), and at an INF holder it stops counting as busy.
+    if bas.on
+        for ind = bas.nodes
+            h = bas.held{ind};
+            if ~any(h > 0)
+                continue
+            end
+            ista = sn.nodeToStation(ind);
+            for kc = find(h > 0)
+                rH = bas.dec{ind}(kc,1); jstH = bas.dec{ind}(kc,2); sH = bas.dec{ind}(kc,3);
+                QN(ista, rH) = QN(ista, rH) - h(kc) * dt;
+                QN(jstH, sH) = QN(jstH, sH) + h(kc) * dt;
+                if bas.isInf(ind)
+                    UN(ista, rH) = UN(ista, rH) - h(kc) * dt;
+                end
+            end
+        end
+    end
+    % REPLY: a held server counts in QLen and Util of the calling class, and is
+    % taken out of RespT below (ssa_reply_held).
+    if rep.on
+        for ind = rep.nodes
+            hr = rep.held(ind, :);
+            if ~any(hr > 0)
+                continue
+            end
+            istr = sn.nodeToStation(ind);
+            QN(istr, :) = QN(istr, :) + hr * dt;
+            UN(istr, :) = UN(istr, :) + hr / servers(istr) * dt;
+            Hint(istr, :) = Hint(istr, :) + hr * dt;
+        end
+    end
+    % Block B of every retrieval cache (merged requests), per read class.
+    for ind = cacheBnodes
+        rcOrigB = cacheBorig{ind};
+        bufB = buffers{ind};
+        nrcB = numel(rcOrigB);
+        offB = numel(bufB) - nrcB;
+        % one scalar index at a time: several retrieval classes share a read
+        % class, and a vector assignment with repeated indices keeps only one
+        for jB = 1:nrcB
+            vB = bufB(offB + jB);
+            if vB ~= 0
+                cacheBint(ind, rcOrigB(jB)) = cacheBint(ind, rcOrigB(jB)) + vB * dt;
+            end
+        end
+    end
+
     t  = t + dt;
 
     % update aggregate state
@@ -1409,6 +1568,7 @@ while n <= samples
     % source departs either way), or it is BLOCKED -- cancelled outright, with
     % the source keeping the job and no slot, buffer or controller changing.
     firingBlocked = false;
+    blockedDest = 0;   % destination slot that refused the firing (true-BAS become-blocked)
     if isCacheRx(kfire)
         % Cache access. The read-class job at the cache reads an item drawn from
         % pread, and the cache contents (carried in buffers{cacheNode}) decide a
@@ -1558,6 +1718,9 @@ while n <= samples
         % before any gate that would consume it, because a job that cannot
         % leave its station never gets the chance to balk or to be dropped.
         firingBlocked = blk.on && capacityBlock(blk, nvec, toIdxCell{kfire}(r), fromIdx(kfire), R, smap);
+        if firingBlocked
+            blockedDest = toIdxCell{kfire}(r);
+        end
         balked = false;
         if ~firingBlocked && balk.on
             balked = balkDraw(balk, nvec, toIdxCell{kfire}(r), R, smap);
@@ -1598,7 +1761,7 @@ while n <= samples
         elseif sig.on && sigIsSignalArrival(sig, toIdxCell{kfire}(r), R, smap)
             % the signal is annihilated on arrival: it never joins the station
             nvec(fromIdxCell{kfire}) = nvec(fromIdxCell{kfire}) - 1;
-            [nvec, buffers] = sigApply(sig, nvec, buffers, toIdxCell{kfire}(r), R, mi, smap);
+            [nvec, buffers] = sigApply(sig, nvec, buffers, toIdxCell{kfire}(r), R, miEff, smap);
             destPos = [];
         else
             nvec(fromIdxCell{kfire}) = nvec(fromIdxCell{kfire}) - 1;
@@ -1625,6 +1788,9 @@ while n <= samples
             && ~(kfire <= numel(isRenegeRx) && isRenegeRx(kfire)) ...
             && ~(kfire <= numel(isRetryRx) && isRetryRx(kfire)) ...
             && capacityBlock(blk, nvec, dpos(1), fromIdx(kfire), R, smap);
+        if firingBlocked
+            blockedDest = dpos(1);
+        end
         balked = false;
         if ~firingBlocked && balk.on && ~isempty(dpos) && ~isPhaseFire
             balked = balkDraw(balk, nvec, dpos(1), R, smap);
@@ -1667,7 +1833,7 @@ while n <= samples
         elseif sig.on && ~isempty(dpos) && sigIsSignalArrival(sig, dpos(1), R, smap)
             % the signal is annihilated on arrival: it never joins the station
             nvec(fromIdx(kfire)) = nvec(fromIdx(kfire)) - 1;
-            [nvec, buffers] = sigApply(sig, nvec, buffers, dpos(1), R, mi, smap);
+            [nvec, buffers] = sigApply(sig, nvec, buffers, dpos(1), R, miEff, smap);
             destPos = [];
             dpos = [];
         else
@@ -1687,9 +1853,26 @@ while n <= samples
 
     % maintain the buffers given the source/destination of this firing
     svcChanged = false;
+    basChanged = false;
+    repChanged = false;
     if firingBlocked
         % nothing moved, so no buffer, controller or service phase may change
         blockCount(fromIR(kfire,1), fromIR(kfire,2)) = blockCount(fromIR(kfire,1), fromIR(kfire,2)) + 1;
+        % True BAS become-blocked: the completed job stays on its server, held
+        % for the refusing target (one more job in that code's counter); it is
+        % not a departure, so it stays netted out of TN through blockCount. A
+        % refusal for a target that is not one of the station's codes is an
+        % ordinary disabled departure (State.basBlockArc returns nothing).
+        if bas.on && bas.isDepRx(kfire) && blockedDest > 0
+            indB = fromIR(kfire,1); rB = fromIR(kfire,2);
+            jndB = smap.node(blockedDest);
+            codeB = 1 + (rB-1) + R*((smap.class(blockedDest)-1) + R*(sn.nodeToStation(jndB)-1));
+            kcB = find(bas.codes{indB} == codeB, 1);
+            if ~isempty(kcB)
+                bas.held{indB}(kcB) = bas.held{indB}(kcB) + 1;
+                basChanged = true;
+            end
+        end
     elseif kfire <= numel(isRetryRx) && isRetryRx(kfire)
         % A successful retry moves one orbiting job into the free server. The
         % population is unchanged (it was already counted at the station), so
@@ -1729,7 +1912,33 @@ while n <= samples
         % and moved the job to the hit/miss class in the firing block above; there
         % is no job buffer to maintain at a cache node.
     else
-        [buffers, svcph, svcChanged, startCount, preemptCount] = updateBuffers(kfire, nvec, buffers, fromIR, destPos, mi, R, sn, smap, svcph, bufPHNode, isBufSvcRx, depPhase, startCount, preemptCount);
+        % Synchronous calls (repPrecompute). A departure of a calling class
+        % keeps its server for the REPLY, so nothing is promoted into it; a
+        % REPLY arriving where its call holds a server takes that server at
+        % once. The calling-departure update comes first, then the release,
+        % then the buffer update.
+        noPromote = false;
+        arrInSvc = false;
+        if rep.on
+            indC = fromIR(kfire,1); rC = fromIR(kfire,2);
+            if kfire <= nDepRx && ~isPhaseRx(kfire) && rep.isCall(indC, rC)
+                rep.held(indC, rC) = rep.held(indC, rC) + 1;
+                miEff(indC) = miEff(indC) - 1;
+                noPromote = true;
+                repChanged = true;
+            end
+            if ~isempty(destPos) && destPos > 0
+                jndR = smap.node(destPos);
+                cr = rep.replyTo(jndR, smap.class(destPos));
+                if cr > 0 && rep.held(jndR, cr) > 0
+                    rep.held(jndR, cr) = rep.held(jndR, cr) - 1;
+                    miEff(jndR) = miEff(jndR) + 1;
+                    arrInSvc = true;
+                    repChanged = true;
+                end
+            end
+        end
+        [buffers, svcph, svcChanged, startCount, preemptCount] = updateBuffers(kfire, nvec, buffers, fromIR, destPos, miEff, R, sn, smap, svcph, bufPHNode, isBufSvcRx, depPhase, startCount, preemptCount, noPromote, arrInSvc);
     end
 
     % Polling controller advance. The controller of each polling node lives in
@@ -1817,8 +2026,18 @@ while n <= samples
     nReleased = 0;
     if fcr.on && fcr.anyWaitq && ~firingBlocked
         [nvec, buffers, fcrBuf, nReleased, svcph, relChanged, startCount, preemptCount] = ...
-            fcrReleaseCascade(fcr, nvec, buffers, fcrBuf, mi, R, sn, smap, svcph, bufPHNode, startCount, preemptCount);
+            fcrReleaseCascade(fcr, nvec, buffers, fcrBuf, miEff, R, sn, smap, svcph, bufPHNode, startCount, preemptCount);
         svcChanged = svcChanged || relChanged;
+    end
+
+    % True BAS: every held job whose target now admits it transfers, in zero
+    % time (the serial transfer arc runs at the immediate rate).
+    if bas.on && ~firingBlocked && basAnyHeld(bas)
+        [nvec, buffers, svcph, startCount, preemptCount, xferCount, bas, basMoved, xferSvc] = ...
+            basTransferCascade(bas, blk, nvec, buffers, svcph, fromIR, fromIdx, nDepRx, isPhaseRx, ...
+            miEff, R, sn, smap, bufPHNode, isBufSvcRx, depPhase, startCount, preemptCount, xferCount);
+        basChanged = basChanged || basMoved;
+        svcChanged = svcChanged || xferSvc;
     end
 
     Tk = Tk + Ak * dt;
@@ -1828,13 +2047,21 @@ while n <= samples
     % static dependency set of the fired reaction (a switchover reaction has an
     % all-zero stoichiometry column, and a controller move flips service gates),
     % so either forces a full refresh.
-    if nReleased > 0 || pollChanged || svcChanged || cacheChanged
+    if nReleased > 0 || pollChanged || svcChanged || cacheChanged || basChanged || repChanged
         for k=1:numReactions
             Ak(k) = a{k}(nvec, buffers, svcph);
+        end
+        if bas.on
+            for k = find(bas.isDepRx(:)')
+                Ak(k) = Ak(k) * basFreeShare(bas, k, fromIR, nvec, buffers, smap);
+            end
         end
     else
         for k=D{kfire}
             Ak(k) = a{k}(nvec, buffers, svcph);
+            if bas.on && bas.isDepRx(k)
+                Ak(k) = Ak(k) * basFreeShare(bas, k, fromIR, nvec, buffers, smap);
+            end
         end
     end
 
@@ -1845,30 +2072,126 @@ while n <= samples
 
     % do not count immediate events
     n = n + 1;
-    print_progress(options, n, t);
+    if bm.on && n - 1 > nWarm && mod(n - 1 - nWarm, bm.every) == 0 && bm.k < bm.B
+        bm.k = bm.k + 1;
+        bm.Q(bm.k, :) = QN(:)';
+        bm.U(bm.k, :) = UN(:)';
+        bm.T(bm.k, :) = reshape(TN - blockCount(sn.stationToNode, :) + xferCount(sn.stationToNode, :), 1, []);
+        bm.H(bm.k, :) = Hint(:)';
+        bm.t(bm.k) = totalTime;
+    end
+    if progressOn
+        print_progress(options, n, t);
+    end
 end % while
 % The counter row is closed here rather than newline-terminated:
 % line_printf already ends an open row, so an explicit newline was a
 % SECOND one and showed as a blank row before the completion banner.
 LineStatus.close();
 
-% Normalize metrics by total time
+% Normalize metrics by total time, netting the blocked firings out of the
+% departure-rate integral (nrmNormalize also applies the cd/jd/lld overrides)
 StartN = zeros(M, K);
 PreemptN = zeros(M, K);
+[QN, UN, TN] = nrmNormalize(QN, UN, TN - blockCount(sn.stationToNode, :) + xferCount(sn.stationToNode, :), totalTime, sn, servers, rateUtil);
+% REPLY held servers enter QLen but not RespT (ssa_reply_held).
+if totalTime > 0
+    Hn = Hint / totalTime;
+else
+    Hn = zeros(M, K);
+end
 if totalTime > 0
     for ist = 1:M
         ind = sn.stationToNode(ist);
         for k = 1:K
-            QN(ist, k) = QN(ist, k) / totalTime;
-            UN(ist, k) = UN(ist, k) / totalTime;
-            % net the blocked firings out of the departure-rate integral
-            TN(ist, k) = (TN(ist, k) - blockCount(ind, k)) / totalTime;
             % counts of events over the simulated time: a rate, like TN
             StartN(ist, k) = startCount(ind, k) / totalTime;
             PreemptN(ist, k) = preemptCount(ind, k) / totalTime;
         end
     end
 end
+batchStats = nrmBatchStats(bm, sn, servers, rateUtil);
+% time average of block B per (cache node, read class), and the simulated time
+% the cache production counts are divided by
+simTime = totalTime;
+if totalTime > 0
+    cacheBavg = cacheBint / totalTime;
+else
+    cacheBavg = zeros(size(cacheBint));
+end
+
+% Compute derived metrics
+for k = 1:K
+    % System throughput at reference station
+    XN(1, k) = TN(sn.refstat(k), k);
+
+    % Response times
+    for ist = 1:M
+        if TN(ist, k) > 0
+            RN(ist, k) = (QN(ist, k) - Hn(ist, k)) / TN(ist, k);
+        else
+            RN(ist, k) = 0;
+        end
+    end
+
+    % Cycle times
+    if XN(1, k) > 0
+        CN(1, k) = NK(k) / XN(1, k);
+    end
+end
+
+% Handle NaN values
+QN(isnan(QN)) = 0;
+UN(isnan(UN)) = 0;
+RN(isnan(RN)) = 0;
+XN(isnan(XN)) = 0;
+TN(isnan(TN)) = 0;
+CN(isnan(CN)) = 0;
+
+    function print_progress(opt, samples_collected, tnow)
+        if LineConsole.isActive() % the console owns the line; see solver_ssa
+            every = max(1,round(opt.samples/20));
+            if mod(samples_collected, every) == 0
+                LineConsole.iter(samples_collected/every, ...
+                    'simulated %d of %g samples (%.0f%%), simulated time %.4g', ...
+                    samples_collected, opt.samples, ...
+                    100*samples_collected/opt.samples, tnow);
+            end
+            return
+        end
+        if ~isfield(opt,'verbose') || ~opt.verbose || batchStartupOptionUsed, return; end
+        % ONE REWRITTEN FIELD, not a fixed-width one. LineStatus rewinds by
+        % the width it actually wrote, so a counter that only grows needs no
+        % padding at all and leaves no trailing blanks -- a fixed %-9d field
+        % showed its pad as "SSA samples: 100000   ". It also cannot desync
+        % the way a hardcoded run of backspaces does once the count outgrows
+        % the field. line_printf closes the row, so the completion banner
+        % terminates it without help.
+        if opt.verbose == 2 || (samples_collected > 0 && mod(samples_collected,1e3) == 0)
+            LineStatus.set('SSA samples: %d', samples_collected);
+        end
+    end
+end  % next_reaction_method_direct
+
+% ======================================================================
+% Normalization of the running integrals, shared by the point estimate and
+% by every batch of the confidence interval
+% ======================================================================
+function [QN, UN, TN] = nrmNormalize(QN, UN, TN, totalTime, sn, servers, rateUtil)
+% QN, UN are time integrals and TN the departure-rate integral net of the
+% blocked firings, all over a span of length TOTALTIME. RATEUTIL (optional, see
+% rateUtilMask) marks the station classes whose Util takes the rate form T/mu/c.
+if nargin < 7
+    rateUtil = [];
+end
+M = sn.nstations;
+K = sn.nclasses;
+if totalTime > 0
+    QN = QN / totalTime;
+    UN = UN / totalTime;
+    TN = TN / totalTime;
+end
+
 
 % Class-dependent stations report utilization as T*S/peak, where peak is the
 % declared per-class peak rate scaling (sn.cdscalingpeak). This matches the
@@ -1926,63 +2249,81 @@ if ~isempty(sn.lldscaling)
     end
 end
 
-% Compute derived metrics
-for k = 1:K
-    % System throughput at reference station
-    XN(1, k) = TN(sn.refstat(k), k);
-
-    % Response times
-    for ist = 1:M
-        if TN(ist, k) > 0
-            RN(ist, k) = QN(ist, k) / TN(ist, k);
-        else
-            RN(ist, k) = 0;
+% A station class whose departures a full destination can refuse reports the
+% rate form T/mu/c (rateUtilMask), as the serial analyzer does: its busy-time
+% integral counted a server holding a refused job, or sitting behind a disabled
+% departure, as serving (1.0 against the exact 0.444 at Q1 of a closed BBS
+% tandem).
+if ~isempty(rateUtil)
+    [ru, rk] = find(rateUtil);
+    for q = 1:numel(ru)
+        ist = ru(q); k = rk(q);
+        c = servers(ist);
+        if isfinite(sn.rates(ist, k)) && sn.rates(ist, k) > 0 && isfinite(c) && c > 0
+            UN(ist, k) = TN(ist, k) / sn.rates(ist, k) / c;
         end
-    end
-
-    % Cycle times
-    if XN(1, k) > 0
-        CN(1, k) = NK(k) / XN(1, k);
     end
 end
+end
 
-% Handle NaN values
-QN(isnan(QN)) = 0;
-UN(isnan(UN)) = 0;
-RN(isnan(RN)) = 0;
-XN(isnan(XN)) = 0;
-TN(isnan(TN)) = 0;
-CN(isnan(CN)) = 0;
+function bm = nrmBatchInit(samples, nWarm, M, K)
+% Snapshot schedule of the batch means: ssa_batch_count() batches of equal
+% firing count over the post-warmup path, or none below 10 firings a batch.
+bm.B = ssa_batch_count();
+bm.every = floor((samples - nWarm) / bm.B);
+bm.on = bm.every >= 10;
+bm.k = 0;
+bm.Q = zeros(bm.B, M*K);
+bm.U = zeros(bm.B, M*K);
+bm.T = zeros(bm.B, M*K);
+bm.H = zeros(bm.B, M*K);   % REPLY held-server time integral (QLen, not RespT)
+bm.t = zeros(bm.B, 1);
+end
 
-    function print_progress(opt, samples_collected, tnow)
-        if LineConsole.isActive() % the console owns the line; see solver_ssa
-            every = max(1,round(opt.samples/20));
-            if mod(samples_collected, every) == 0
-                LineConsole.iter(samples_collected/every, ...
-                    'simulated %d of %g samples (%.0f%%), simulated time %.4g', ...
-                    samples_collected, opt.samples, ...
-                    100*samples_collected/opt.samples, tnow);
-            end
-            return
-        end
-        if ~isfield(opt,'verbose') || ~opt.verbose || batchStartupOptionUsed, return; end
-        % ONE REWRITTEN FIELD, not a fixed-width one. LineStatus rewinds by
-        % the width it actually wrote, so a counter that only grows needs no
-        % padding at all and leaves no trailing blanks -- a fixed %-9d field
-        % showed its pad as "SSA samples: 100000   ". It also cannot desync
-        % the way a hardcoded run of backspaces does once the count outgrows
-        % the field. line_printf closes the row, so the completion banner
-        % terminates it without help.
-        if opt.verbose == 2 || (samples_collected > 0 && mod(samples_collected,1e3) == 0)
-            LineStatus.set('SSA samples: %d', samples_collected);
-        end
+function batchStats = nrmBatchStats(bm, sn, servers, rateUtil)
+% Per-batch QN/UN/TN/RN (B x M x K) from the snapshots, or [] when fewer than
+% two batches closed (a short path or a wall-clock stop). Each batch goes
+% through the same normalization as the point estimate (RATEUTIL included), and
+% its RespT leaves out the REPLY held-server time (bm.H), as the point RespT does.
+if nargin < 4
+    rateUtil = [];
+end
+batchStats = [];
+if ~bm.on || bm.k < 2
+    return
+end
+M = sn.nstations;
+K = sn.nclasses;
+B = bm.k;
+batchStats.Q = zeros(B, M, K);
+batchStats.U = zeros(B, M, K);
+batchStats.T = zeros(B, M, K);
+batchStats.R = zeros(B, M, K);
+prevQ = zeros(1, M*K); prevU = prevQ; prevT = prevQ; prevH = prevQ; prevt = 0;
+for b = 1:B
+    [Qb, Ub, Tb] = nrmNormalize(reshape(bm.Q(b,:) - prevQ, M, K), ...
+        reshape(bm.U(b,:) - prevU, M, K), reshape(bm.T(b,:) - prevT, M, K), ...
+        bm.t(b) - prevt, sn, servers, rateUtil);
+    dtb = bm.t(b) - prevt;
+    if dtb > 0
+        Hb = reshape(bm.H(b,:) - prevH, M, K) / dtb;
+    else
+        Hb = zeros(M, K);
     end
-end  % next_reaction_method_direct
+    Rb = zeros(M, K);
+    Rb(Tb > 0) = (Qb(Tb > 0) - Hb(Tb > 0)) ./ Tb(Tb > 0);
+    batchStats.Q(b,:,:) = Qb;
+    batchStats.U(b,:,:) = Ub;
+    batchStats.T(b,:,:) = Tb;
+    batchStats.R(b,:,:) = Rb;
+    prevQ = bm.Q(b,:); prevU = bm.U(b,:); prevT = bm.T(b,:); prevH = bm.H(b,:); prevt = bm.t(b);
+end
+end
 
 % ======================================================================
 % Buffer maintenance for FCFS/LCFS nodes
 % ======================================================================
-function [buffers, svcph, svcChanged, startCount, preemptCount] = updateBuffers(kfire, nvec, buffers, fromIR, destPos, mi, R, sn, smap, svcph, bufPHNode, isBufSvcRx, depPhase, startCount, preemptCount)
+function [buffers, svcph, svcChanged, startCount, preemptCount] = updateBuffers(kfire, nvec, buffers, fromIR, destPos, mi, R, sn, smap, svcph, bufPHNode, isBufSvcRx, depPhase, startCount, preemptCount, noPromote, arrivalInService)
 % Maintain the ordered per-node buffers when reaction KFIRE fires. A departure
 % frees a server, so the buffered job selected by the station's discipline is
 % promoted into service and leaves the buffer; an arrival at a buffered
@@ -1990,6 +2331,17 @@ function [buffers, svcph, svcChanged, startCount, preemptCount] = updateBuffers(
 % node the same events also move jobs in and out of the in-service phase multiset
 % svcph, and SVCCHANGED flags that so the caller forces a full propensity refresh
 % (svcph is not part of the stoichiometry, so the static dependency set misses it).
+%
+% NOPROMOTE (default false): the departure is a synchronous call that keeps its
+% server for the pending REPLY (repPrecompute), so no waiting job is promoted.
+% ARRIVALINSERVICE (default false): the arrival is a REPLY that takes the server
+% its call held, so it enters service at once and never joins the buffer.
+if nargin < 16
+    noPromote = false;
+end
+if nargin < 17
+    arrivalInService = false;
+end
 ind = fromIR(kfire,1); % source node of the firing
 svcChanged = false;
 
@@ -2000,6 +2352,23 @@ if bufPHNode(ind) && isBufSvcRx(kfire)
     r = fromIR(kfire,2);
     svcph{ind}(r, depPhase(kfire)) = svcph{ind}(r, depPhase(kfire)) - 1;
     svcChanged = true;
+end
+
+% Immediate feedback (sn.immfeed, State.immfeedSyncMask): a departure routed
+% straight back to its own buffered station, in a class the station holds its
+% server for, keeps the server. The vacated server is NOT given to a waiting
+% job and the fed-back job seizes it again at once, as State.afterEvent does
+% under NOPROMOTE: the buffer is untouched, the fed-back job starts a fresh
+% service (a START, and a fresh entry phase at a buffered-PH node).
+if isImmfeedSelfLoop(ind, destPos, sn, smap) && isBuffered(ind, sn)
+    s = smap.class(destPos);
+    startCount(ind, s) = startCount(ind, s) + 1;
+    if bufPHNode(ind)
+        ke = drawEntryPhase(sn, ind, s, smap.nph(ind, s));
+        svcph{ind}(s, ke) = svcph{ind}(s, ke) + 1;
+        svcChanged = true;
+    end
+    return
 end
 
 % An order-independent station keeps the full ordered list, so a departure is
@@ -2015,14 +2384,16 @@ if isListSched(ind, sn) && ~isempty(buffers{ind})
     % from a zero increment to a positive one -- the same rule
     % State.afterEventStationPAS tags. See its sub_startedHere.
     startCount(ind,:) = startCount(ind,:) + oiStarted(sn, ind, oldList, buffers{ind}, R);
-    return
+    % No early return: the arrival half below must still run, so a PAS
+    % departure routed to a buffered station joins that station's buffer. The
+    % promotion block is skipped because it excludes list-scheduled stations.
 end
 
 % Handle departure from a buffered source node: promote one waiting job. A
 % retrial station is the exception -- the freed server is NOT filled from the
 % orbit, orbiting jobs re-enter only through RETRY events at the memoryless
 % retrial rate (State.afterEventStation suppresses promotion likewise).
-if isBuffered(ind, sn) && ~isempty(buffers{ind}) && ~isRetrialStation(ind, sn) ...
+if ~noPromote && isBuffered(ind, sn) && ~isempty(buffers{ind}) && ~isRetrialStation(ind, sn) ...
         && ~isListSched(ind, sn)
     pos = pickFromBuffer(buffers{ind}, sn, sn.nodeToStation(ind));
     promoted = buffers{ind}(pos);
@@ -2038,11 +2409,348 @@ if isBuffered(ind, sn) && ~isempty(buffers{ind}) && ~isRetrialStation(ind, sn) .
 end
 
 % Handle arrival at a buffered destination node
-if ~isempty(destPos) && destPos > 0
+if ~isempty(destPos) && destPos > 0 && arrivalInService ...
+        && isBuffered(smap.node(destPos), sn) && ~isListSched(smap.node(destPos), sn)
+    % A REPLY passes through: it takes the server its call held, never the
+    % buffer, even when jobs wait (State.afterEventStationReply).
+    jnd = smap.node(destPos);
+    s = smap.class(destPos);
+    startCount(jnd, s) = startCount(jnd, s) + 1;
+    if bufPHNode(jnd)
+        ke = drawEntryPhase(sn, jnd, s, smap.nph(jnd, s));
+        svcph{jnd}(s, ke) = svcph{jnd}(s, ke) + 1;
+        svcChanged = true;
+    end
+elseif ~isempty(destPos) && destPos > 0
     [buffers, svcph, arrChanged, startCount, preemptCount] = applyArrivalBuffer(smap.node(destPos), smap.class(destPos), ...
         nvec, buffers, mi, R, sn, smap, svcph, bufPHNode, startCount, preemptCount);
     svcChanged = svcChanged || arrChanged;
 end
+end
+
+function row = immfeedRouteRow(sn, ind, r, R, I)
+% Routing row of departures of class R at node IND. At a station with an
+% immediate-feedback class the ClassSwitch nodes that link() inserts for a
+% class-switching self-loop are FOLDED into the row, as refreshSync folds them
+% into sn.rt for the serial engine: a ClassSwitch is a zero-time pass-through,
+% so the fold leaves the routing law unchanged and lets the departure land
+% directly on (IND, s), where updateBuffers recognises the self-loop. Every
+% other node's row is sn.rtnodes unchanged.
+row = sn.rtnodes((ind-1)*R+r, :);
+if ~sn.isstation(ind) || ~isfield(sn, 'immfeed') || isempty(sn.immfeed)
+    return
+end
+ist = sn.nodeToStation(ind);
+if ist > size(sn.immfeed, 1) || ~any(sn.immfeed(ist, :))
+    return
+end
+for pass = 1:I
+    moved = false;
+    for jnd = 1:I
+        if sn.nodetype(jnd) ~= NodeType.ClassSwitch
+            continue
+        end
+        for c = 1:R
+            w = row((jnd-1)*R+c);
+            if w <= 0
+                continue
+            end
+            row((jnd-1)*R+c) = 0;
+            row = row + w * sn.rtnodes((jnd-1)*R+c, :);
+            moved = true;
+        end
+    end
+    if ~moved
+        break
+    end
+end
+end
+
+function tf = isImmfeedSelfLoop(ind, destPos, sn, smap)
+% True when the firing at node IND routes its job back to IND in a class the
+% station holds its server for (sn.immfeed). The class read is the destination
+% one, as State.immfeedSyncMask reads the passive class of the synchronization.
+tf = false;
+if isempty(destPos) || destPos <= 0 || ~sn.isstation(ind) ...
+        || ~isfield(sn, 'immfeed') || isempty(sn.immfeed)
+    return
+end
+if smap.node(destPos) ~= ind
+    return
+end
+ist = sn.nodeToStation(ind);
+s = smap.class(destPos);
+if ist >= 1 && ist <= size(sn.immfeed, 1) && s >= 1 && s <= size(sn.immfeed, 2)
+    tf = logical(sn.immfeed(ist, s));
+end
+end
+
+function bas = basPrecompute(sn, fromIR, nDepRx, isPhaseRx, numReactions)
+% True-BAS held jobs of the NRM (BUG-110), the reaction-network twin of the
+% held-job block the serial engine and SolverCTMC carry (State.basCodes).
+%
+% STATE. One counter per (blocking station node IND, target code), HELD{IND}(K)
+% for the code CODES{IND}(K) = 1+(r-1)+R*((s-1)+R*(jst-1)): the completed class-r
+% jobs IND holds for station JST, which they will enter as class s. A held job
+% stays in the population of its station (nvec, and svcph at a buffered-PH node,
+% in the phase it completed from) and keeps its server; it is not in the buffer.
+%
+% REACTIONS. A departure of class r at a blocking station fires at its ordinary
+% propensity times the free share (nr-hr)/nr (basFreeShare, ssa_bas_enabled's
+% "fresh" arc). A departure whose routing draw meets a refusing destination that
+% is one of the station's codes is the BECOME-BLOCKED move (one more held job,
+% nothing else changes, not a departure). A held job transfers in zero time as
+% soon as its target admits it (basTransferCascade; the serial transfer arc runs
+% at the immediate rate 1e7).
+%
+% BAS.ISDEPRX marks the reactions the free share scales: the departure (not
+% phase-change) reactions of a blocking node. Reneging and retry reactions sit
+% after nDepRx and are not scaled.
+bas.on = false;
+bas.nodes = zeros(1,0);
+bas.codes = cell(1, sn.nnodes);
+bas.held = cell(1, sn.nnodes);
+bas.dec = cell(1, sn.nnodes);
+bas.single = false(1, sn.nnodes);
+bas.isInf = false(1, sn.nnodes);
+bas.isDepRx = false(numReactions, 1);
+if ~isfield(sn,'isbasblocking') || isempty(sn.isbasblocking) || ~any(sn.isbasblocking(:) == 1)
+    return
+end
+for ind = 1:sn.nnodes
+    if ~sn.isstation(ind)
+        continue
+    end
+    codes = State.basCodes(sn, ind);
+    if isempty(codes)
+        continue
+    end
+    ist = sn.nodeToStation(ind);
+    bas.nodes(end+1) = ind;
+    bas.codes{ind} = codes;
+    bas.held{ind} = zeros(1, numel(codes));
+    dec = zeros(numel(codes), 3);
+    for kc = 1:numel(codes)
+        [rk, jstk, sk] = State.basDecode(sn, codes(kc));
+        dec(kc, :) = [rk, jstk, sk];
+    end
+    bas.dec{ind} = dec;
+    bas.single(ind) = State.basSingleServer(sn, ist);
+    bas.isInf(ind) = any(sn.sched(ist) == [SchedStrategy.INF, SchedStrategy.EXT]);
+end
+if isempty(bas.nodes)
+    return
+end
+bas.on = true;
+for k = 1:min(nDepRx, numReactions)
+    if ~isPhaseRx(k) && any(bas.nodes == fromIR(k,1))
+        bas.isDepRx(k) = true;
+    end
+end
+end
+
+function tf = basAnyHeld(bas)
+% True when some blocking station holds at least one job.
+tf = false;
+for ind = bas.nodes
+    if any(bas.held{ind} > 0)
+        tf = true;
+        return
+    end
+end
+end
+
+function f = basFreeShare(bas, k, fromIR, nvec, buffers, smap)
+% Free share (nr-hr)/nr of the class-r departure reaction K at its blocking
+% node: nr the class-r jobs there minus those waiting in the buffer (held ones
+% included, State.basFree), hr the class-r jobs held over every target. A single
+% server holding any job does not complete at all (ssa_bas_enabled: the fresh
+% arc is absent), and the factor is 1 while nothing is held there.
+f = 1;
+if ~bas.isDepRx(k)
+    return
+end
+ind = fromIR(k,1); r = fromIR(k,2);
+h = bas.held{ind};
+if ~any(h > 0)
+    return
+end
+if bas.single(ind)
+    f = 0;
+    return
+end
+waiting = sum(buffers{ind} == r);
+nr = classPop(nvec, smap.phOff, smap.nph, ind, r) - waiting;
+hr = sum(h(bas.dec{ind}(:,1) == r));
+if nr <= 0 || nr - hr <= 0
+    f = 0;
+else
+    f = (nr - hr) / nr;
+end
+end
+
+function [nvec, buffers, svcph, startCount, preemptCount, xferCount, bas, moved, svcChanged] = ...
+    basTransferCascade(bas, blk, nvec, buffers, svcph, fromIR, fromIdx, nDepRx, isPhaseRx, ...
+    mi, R, sn, smap, bufPHNode, isBufSvcRx, depPhase, startCount, preemptCount, xferCount)
+% Move every held job whose target now admits it, in zero time. Each round
+% collects the (station, code) pairs with a held job whose target slot passes the
+% destination gate (capacityBlock, probing the class slot of the target with the
+% source slot of the held class), picks one uniformly (equal 1e7 transfer rates),
+% takes the job from a uniformly drawn occupied departure reaction of its class
+% (one serial transfer arc per DEP outcome row), moves it, and runs the ordinary
+% buffer update of that departure (promotion at the source with its START, the
+% arrival buffering at the target). The transfer is a departure of the blocking
+% station (XFERCOUNT, added to TN). Repeats until no held job can enter.
+moved = false;
+svcChanged = false;
+while true
+    cand = zeros(0, 2);
+    for ind = bas.nodes
+        h = bas.held{ind};
+        for kc = find(h > 0)
+            r = bas.dec{ind}(kc,1); jst = bas.dec{ind}(kc,2); s = bas.dec{ind}(kc,3);
+            jnd = sn.stationToNode(jst);
+            probe = smap.phOff(jnd, s) + 1;
+            src = smap.phOff(ind, r) + 1;
+            if capacityBlock(blk, nvec, probe, src, R, smap)
+                continue
+            end
+            cand(end+1, :) = [ind, kc]; %#ok<AGROW>
+        end
+    end
+    if isempty(cand)
+        return
+    end
+    if size(cand, 1) > 1
+        pick = cand(min(size(cand,1), floor(rand * size(cand,1)) + 1), :);
+    else
+        pick = cand(1, :);
+    end
+    ind = pick(1); kc = pick(2);
+    r = bas.dec{ind}(kc,1); jst = bas.dec{ind}(kc,2); s = bas.dec{ind}(kc,3);
+    jjs = zeros(1, 0);
+    for jj = 1:nDepRx
+        if fromIR(jj,1) ~= ind || fromIR(jj,2) ~= r || isPhaseRx(jj)
+            continue
+        end
+        if bufPHNode(ind) && isBufSvcRx(jj)
+            if svcph{ind}(r, depPhase(jj)) > 0
+                jjs(end+1) = jj; %#ok<AGROW>
+            end
+        elseif nvec(fromIdx(jj)) > 0
+            jjs(end+1) = jj; %#ok<AGROW>
+        end
+    end
+    if isempty(jjs)
+        line_error('LINE:internal:Invariant', mfilename, ...
+            sprintf('A true-BAS held job of class %d at node %d occupies no phase.', r, ind));
+    end
+    if numel(jjs) > 1
+        jj = jjs(min(numel(jjs), floor(rand * numel(jjs)) + 1));
+    else
+        jj = jjs(1);
+    end
+    jnd = sn.stationToNode(jst);
+    if smap.nph(jnd, s) <= 1 || bufPHNode(jnd)
+        dslot = smap.phOff(jnd, s) + 1;
+    else
+        dslot = smap.phOff(jnd, s) + drawEntryPhase(sn, jnd, s, smap.nph(jnd, s));
+    end
+    bas.held{ind}(kc) = bas.held{ind}(kc) - 1;
+    nvec(fromIdx(jj)) = nvec(fromIdx(jj)) - 1;
+    nvec(dslot) = nvec(dslot) + 1;
+    xferCount(ind, r) = xferCount(ind, r) + 1;
+    [buffers, svcph, ~, startCount, preemptCount] = updateBuffers(jj, nvec, buffers, fromIR, dslot, ...
+        mi, R, sn, smap, svcph, bufPHNode, isBufSvcRx, depPhase, startCount, preemptCount);
+    moved = true;
+    svcChanged = true;
+end
+end
+
+function rateUtil = rateUtilMask(sn, blk, P, nDepRx, isPhaseRx, fromIR, smap, R)
+% (M x R) mask of the non-INF station classes with a departure reaction one of
+% whose destinations the gate can refuse (blk.can). Their Util is reported in
+% the rate form T/mu/c after normalization (nrmNormalize), as the serial
+% analyzer does: the busy-time integral would count a server that holds a
+% refused job (BAS) or sits behind a disabled departure (BBS, RSRD, closed
+% blocking) as serving. Empty when no such class exists.
+rateUtil = [];
+if ~blk.on
+    return
+end
+M = sn.nstations;
+mask = false(M, R);
+for k = 1:min(nDepRx, size(P, 2))
+    if isPhaseRx(k)
+        continue
+    end
+    ind = fromIR(k,1); r = fromIR(k,2);
+    if ~sn.isstation(ind)
+        continue
+    end
+    ist = sn.nodeToStation(ind);
+    if any(sn.sched(ist) == [SchedStrategy.INF, SchedStrategy.EXT])
+        continue
+    end
+    for d = find(P(:,k) > 0)'
+        jnd = smap.node(d);
+        if ~sn.isstation(jnd)
+            continue
+        end
+        jst = sn.nodeToStation(jnd);
+        if jst >= 1 && blk.can(jst, smap.class(d))
+            mask(ist, r) = true;
+            break
+        end
+    end
+end
+if any(mask(:))
+    rateUtil = mask;
+end
+end
+
+function rep = repPrecompute(sn)
+% Servers held for a pending REPLY (synchronous call), the NRM twin of the reply
+% block the serial engine carries (State.replyBlockInfo, ssa_reply_held).
+%
+% STATE. REP.HELD(IND, R), one counter per (caller node IND, calling class R)
+% with sn.replyblock(IND,R) > 0: the servers of IND kept by class-R jobs that left
+% for their callee and wait for the REPLY class sn.syncreply(R)+1 (0-based in the
+% struct). While held a server serves nobody, so the effective server count the
+% buffer logic reads (miEff in the run loop) drops by the total held there.
+%
+% REACTIONS (run loop). A departure of a calling class R from IND, whatever its
+% destination, holds one server and promotes nobody into it. An arrival at IND of
+% the REPLY class of R while HELD(IND,R) > 0 releases it and enters service at
+% once (never the buffer, even if jobs wait). A reply matching no held call is an
+% ordinary arrival.
+%
+% MEASURES. The held time integral enters QLen and Util (over the server count)
+% of (IND, R), and is left out of RespT.
+R = sn.nclasses;
+rep.on = false;
+rep.nodes = zeros(1,0);
+rep.held = zeros(sn.nnodes, R);
+rep.isCall = false(sn.nnodes, R);
+rep.replyTo = zeros(sn.nnodes, R);   % (node, reply class) -> calling class, 0 if none
+if ~isfield(sn,'replyblock') || isempty(sn.replyblock) || ~any(sn.replyblock(:) > 0)
+    return
+end
+for ind = 1:min(sn.nnodes, size(sn.replyblock, 1))
+    if ~sn.isstation(ind) || ~any(sn.replyblock(ind,:) > 0)
+        continue
+    end
+    for r = 1:min(R, size(sn.replyblock, 2))
+        if sn.replyblock(ind, r) > 0 && r <= numel(sn.syncreply) && sn.syncreply(r) >= 0
+            rep.isCall(ind, r) = true;
+            rep.replyTo(ind, sn.syncreply(r) + 1) = r;
+        end
+    end
+    if any(rep.isCall(ind, :))
+        rep.nodes(end+1) = ind;
+    end
+end
+rep.on = ~isempty(rep.nodes);
 end
 
 function st = oiStarted(sn, ind, cold, cnew, R)
@@ -2486,9 +3194,24 @@ sig = struct('on', false);
 if ~isfield(sn,'issignal') || isempty(sn.issignal) || ~any(sn.issignal)
     return
 end
+issig = logical(sn.issignal(:)');
+% A REPLY signal is not a negative customer: it completes a synchronous call,
+% releasing the server its caller holds (repPrecompute), and then joins as an
+% ordinary job, as State.afterEventStation routes it. It is never annihilated.
+if isfield(sn,'signaltype') && ~isempty(sn.signaltype)
+    for r = 1:numel(issig)
+        if issig(r) && numel(sn.signaltype) >= r && ~isempty(sn.signaltype{r}) ...
+                && ~any(isnan(sn.signaltype{r})) && sn.signaltype{r} == SignalType.REPLY
+            issig(r) = false;
+        end
+    end
+end
+if ~any(issig)
+    return
+end
 sig.on = true;
 sig.sn = sn;                       % signalBatchPMF and isCatastropheSignal need it
-sig.issignal = logical(sn.issignal(:)');
+sig.issignal = issig;
 sig.nonsignal = find(~sig.issignal);
 end
 
@@ -2743,8 +3466,9 @@ function blk = blockPrecompute(sn, R)
 % which is why the two now agree.
 %
 % The gate is deliberately NARROWER than State.afterEventStation's: it fires
-% only for a CLOSED class, so every open-class drop path -- M/M/1/K included --
-% keeps the sample path it had. A cap that cannot bind (the usual cap = N
+% for a CLOSED class, and for an OPEN class only at a destination whose drop
+% rule blocks (BAS, BBS, RSRD, or sn.isbasdestination), so every open-class
+% drop path -- M/M/1/K included -- keeps the sample path it had. A cap that cannot bind (the usual cap = N
 % default) never enters BLK.CAN, so BLK.ON stays false and the mechanism costs
 % nothing on models that do not need it.
 M = sn.nstations;
@@ -2777,8 +3501,22 @@ closedTotal = sum(njobs(isfinite(njobs)));
 anyOpen = any(isinf(njobs));
 for ist = 1:M
     for r = 1:R
-        if r > numel(njobs) || isinf(njobs(r))
-            continue % open class: refusal LOSES, handled by capacityLoss
+        if r > numel(njobs)
+            continue
+        end
+        if isinf(njobs(r))
+            % An OPEN class LOSES a refused arrival (capacityLoss), unless the
+            % destination asks for blocking (a BAS, BBS or RSRD drop rule, or
+            % the upstream BAS form sn.isbasdestination, State.arrivalIsLost):
+            % then the arrival is not enabled and the upstream departure waits,
+            % as State.afterEventStation removes the row. Without this the NRM
+            % fired into the full station (an open BBS tandem with a capacity-1
+            % second queue held 0.97 there against the exact 0.30).
+            if (isfinite(blk.cap(ist)) || isfinite(blk.ccap(ist, r))) ...
+                    && ~State.arrivalIsLost(sn, ist, r)
+                blk.can(ist, r) = true;
+            end
+            continue
         end
         bindsSt = isfinite(blk.cap(ist)) && (anyOpen || blk.cap(ist) < closedTotal);
         bindsCl = isfinite(blk.ccap(ist, r)) && blk.ccap(ist, r) < njobs(r);
@@ -3485,15 +4223,10 @@ for ind = 1:I
     end
     np = sn.nodeparam{ind};
     for m = 1:np.nmodes
-        % Marking-dependent firing rates change the propensity with the marking;
-        % the NRM does not apply the g(marking) multiplier (the serial engine,
-        % CTMC and LDES do), so reject rather than silently simulate the nominal
-        % rate. The sentence is SSA_FIRINGDEP_REFUSAL's, which the gate and the
-        % analyzer ask first; this is the enableChecks=false path.
-        [fdOk, fdWhy] = ssa_firingdep_refusal(sn);
-        if ~fdOk
-            line_error('LINE:unsupported:Structure', mfilename, fdWhy);
-        end
+        % A marking-dependent firing rate (setFiringRateDependence) is carried on
+        % the record (rec.gdep, read on the input places) and applied to the
+        % propensity at every refresh of the run loop (spnPropG), as the serial
+        % engine's State.afterGlobalEvent applies it on the marking it leaves.
         rec = spnBuildMode(sn, ind, m, phOff, NS, fq);
         if np.timing(m) == TimingStrategy.IMMEDIATE
             imm(end+1) = rec; %#ok<AGROW>
@@ -3641,13 +4374,14 @@ end
 % ---------------------------------------------------------------------
 % Next-Reaction Method run loop
 % ---------------------------------------------------------------------
-nvec = spnCollapse(nvec0, imm, maxImmSteps);
+immIdx = spnImmIndex(imm);
+nvec = spnCollapse(nvec0, imm, maxImmSteps, immIdx);
 if hasPlaceCaps
     nvec = applyPlaceCaps(nvec, (1:NS)', pcapSlot, placeTotalCaps);
 end
 Ak = zeros(1, nR);
 for k = 1:nR
-    Ak(k) = spnProp(nvec, rx(k));
+    Ak(k) = spnPropG(nvec, rx(k), phOff, nph, I, K);
 end
 Pk = -log(rand(1, nR));
 Tk = zeros(1, nR);
@@ -3711,7 +4445,7 @@ while n <= samples
     if hasPlaceCaps
         nvec = applyPlaceCaps(nvec, depSlots{kfire}, pcapSlot, placeTotalCaps);
     end
-    nvec = spnCollapse(nvec, imm, maxImmSteps);
+    nvec = spnCollapse(nvec, imm, maxImmSteps, immIdx);
 
     % Advance the Gibson & Bruck clocks with the pre-firing propensities, then
     % refresh every propensity from the new marking. A firing plus its
@@ -3720,7 +4454,7 @@ while n <= samples
     % this removes any dependency-graph blind spot.
     Tk = Tk + Ak * dt;
     for k = 1:nR
-        Ak(k) = spnProp(nvec, rx(k));
+        Ak(k) = spnPropG(nvec, rx(k), phOff, nph, I, K);
     end
     Pk(kfire) = Pk(kfire) - log(rand);
     tau = (Pk - Tk) ./ Ak;
@@ -3889,6 +4623,16 @@ else
 end
 end
 
+function a = spnPropG(nvec, rx, phOff, nph, I, K)
+% spnProp times the marking-dependent firing multiplier g(marking) of the mode,
+% evaluated on the (I x K) input-place marking matrix the serial engine passes
+% to the handle. A disabled mode is not evaluated.
+a = spnProp(nvec, rx);
+if a > 0 && ~isempty(rx.gdep)
+    a = a * double(rx.gdep(spnMarkMat(nvec, rx.gdepRead, phOff, nph, I, K)));
+end
+end
+
 function nvec = applyPlaceCaps(nvec, deposited, pcapSlot, placeTotalCaps)
 % Drop tokens a firing pushed above a Place per-class or total capacity. Only the
 % just-deposited slots (Svec > 0) can overflow, so the clamp is local. Mirrors the
@@ -3919,40 +4663,63 @@ for p = 1:size(placeTotalCaps, 1)
 end
 end
 
-function nvec = spnCollapse(nvec, imm, maxsteps)
+function ix = spnImmIndex(imm)
+% Arc tables of the immediate modes, one row per mode, so that spnCollapse
+% tests all of them against a marking at once instead of extracting each mode
+% record from the struct array. A mask marks the real arcs of each row; the
+% padding entries point at slot 1 and are never read through the mask.
+n = numel(imm);
+ni = 0; ne = 0;
+for m = 1:n
+    ni = max(ni, numel(imm(m).inhSlot));
+    ne = max(ne, numel(imm(m).enSlot));
+end
+ix.inhSlot = ones(n, ni); ix.inhThr = zeros(n, ni); ix.inhMask = false(n, ni);
+ix.enSlot = ones(n, ne); ix.enW = ones(n, ne); ix.enMask = false(n, ne);
+ix.prio = zeros(1, n); ix.weight = zeros(1, n); ix.Svec = cell(1, n);
+for m = 1:n
+    k = numel(imm(m).inhSlot);
+    ix.inhSlot(m, 1:k) = imm(m).inhSlot(:)';
+    ix.inhThr(m, 1:k) = imm(m).inhThr(1:k);
+    ix.inhMask(m, 1:k) = true;
+    k = numel(imm(m).enSlot);
+    ix.enSlot(m, 1:k) = imm(m).enSlot(:)';
+    ix.enW(m, 1:k) = imm(m).enW(1:k);
+    ix.enMask(m, 1:k) = true;
+    ix.prio(m) = imm(m).prio;
+    ix.weight(m) = imm(m).weight;
+    ix.Svec{m} = imm(m).Svec;
+end
+end
+
+function nvec = spnCollapse(nvec, imm, maxsteps, ix)
 % Vanishing-marking elimination. Fire enabled immediate transitions until the
 % marking is tangible: highest firing priority first, ties resolved in
 % proportion to firing weight. Immediate firings take zero time and advance no
 % clock, so the timed race only ever samples from tangible markings.
+% IX is spnImmIndex(imm). A mode is enabled when no inhibitor arc is active and
+% every input arc holds at least its weight, i.e. spnEnDegree(nvec, mode) >= 1
+% (floor(tokens/weight) >= 1 exactly when tokens/weight >= 1).
 if isempty(imm)
     return
 end
 steps = 0;
 while true
-    enabled = [];
-    for m = 1:numel(imm)
-        if spnEnDegree(nvec, imm(m)) >= 1
-            enabled(end+1) = m; %#ok<AGROW>
-        end
-    end
+    inhibited = any((reshape(nvec(ix.inhSlot), size(ix.inhSlot)) >= ix.inhThr) & ix.inhMask, 2);
+    fed = all((reshape(nvec(ix.enSlot), size(ix.enSlot)) ./ ix.enW >= 1) | ~ix.enMask, 2);
+    enabled = find(~inhibited & fed)';
     if isempty(enabled)
         return
     end
-    prios = zeros(1, numel(enabled));
-    for i = 1:numel(enabled)
-        prios(i) = imm(enabled(i)).prio;
-    end
+    prios = ix.prio(enabled);
     top = enabled(prios == max(prios));  % larger firing priority = more urgent
     if numel(top) == 1
         pick = top;
     else
-        w = zeros(1, numel(top));
-        for i = 1:numel(top)
-            w(i) = imm(top(i)).weight;
-        end
+        w = ix.weight(top);
         pick = top(spnWeightedDraw(w));
     end
-    nvec = nvec + imm(pick).Svec;
+    nvec = nvec + ix.Svec{pick};
     steps = steps + 1;
     if steps > maxsteps
         line_error('LINE:numerical:Deadlock', mfilename, 'Immediate-transition livelock: the vanishing-marking collapse did not reach a tangible marking.');

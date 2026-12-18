@@ -68,56 +68,39 @@ def to_marginal_aggr(
     state_i: Optional[np.ndarray] = None
 ) -> StateMarginalStatistics:
     """
-    Compute aggregated marginal statistics for a station.
+    Per-class job counts of station ``ist`` in its current state.
 
-    Extracts the number of jobs per class from the station state.
-    This is a simplified version for aggregated (queue length) states.
+    The station state is read as MATLAB's solver_nc_margaggr reads it,
+    ``state{sn.stationToStateful(ist)}``, and decoded by
+    ``State.toMarginalAggr`` at node ``sn.stationToNode(ist)``, so every state
+    layout (FCFS/LCFS buffers, phase counts, per-class servers) gives the counts
+    the other solvers see.
 
     Args:
         sn: Network structure
         ist: Station index (0-based)
-        state_i: State vector for the station (optional, uses sn.state if None)
+        state_i: State row(s) of the station; ``sn.state`` is read when None
 
     Returns:
-        StateMarginalStatistics with job counts per class
+        StateMarginalStatistics with ni (rows, 1) and nir (rows, R)
     """
-    K = sn.nclasses
+    from ...state.marginal import toMarginalAggr
 
-    # Get state for this station
+    ind = int(np.asarray(sn.stationToNode).flatten()[ist])
     if state_i is None:
-        # Try to get state from sn.state (can be list or dict)
-        if sn.state is not None:
-            if isinstance(sn.state, dict):
-                # Dict keyed by node index
-                if sn.stationToStateful is not None and len(sn.stationToStateful) > ist:
-                    isf = int(sn.stationToStateful[ist])
-                    if sn.statefulToNode is not None and len(sn.statefulToNode) > isf:
-                        stateful_node = int(sn.statefulToNode[isf])
-                        state_i = sn.state.get(stateful_node, None)
-            elif isinstance(sn.state, (list, np.ndarray)) and ist < len(sn.state):
-                # List indexed by station
-                state_i = sn.state[ist]
-
-        if state_i is None:
-            # Default: empty state (all zeros)
-            state_i = np.zeros(K)
-
-    # Ensure state_i is 1D or 2D
-    if state_i.ndim == 1:
-        state_i = state_i.reshape(1, -1)
-
-    nrows = state_i.shape[0]
-    ncols = state_i.shape[1] if state_i.ndim > 1 else len(state_i)
-
-    # For aggregated state, assume state contains queue lengths per class
-    # State format: [n_class1, n_class2, ..., n_classK, <optional phase info>]
-    nir = np.zeros((nrows, K))
-
-    for r in range(K):
-        if r < ncols:
-            nir[:, r] = state_i[:, r] if state_i.ndim > 1 else state_i[r]
-
-    ni = np.sum(nir, axis=1, keepdims=True)
+        if sn.state is None:
+            raise ValueError("the model has no state; initialize it (e.g. initDefault or initFromMarginal) "
+                             "before asking for a state probability")
+        isf = int(np.asarray(sn.stationToStateful).flatten()[ist])
+        if isinstance(sn.state, dict):
+            if isf not in sn.state:
+                raise ValueError("station %d has no state entry (stateful index %d)" % (ist, isf))
+            state_i = sn.state[isf]
+        else:
+            state_i = sn.state[isf]
+    ni, nir = toMarginalAggr(sn, ind, np.atleast_2d(np.asarray(state_i, dtype=float)))
+    nir = np.atleast_2d(np.asarray(nir, dtype=float))
+    ni = np.asarray(ni, dtype=float).reshape(-1, 1)
 
     return StateMarginalStatistics(
         ni=ni,
@@ -645,9 +628,26 @@ def solver_nc_jointaggr(
             samples=int(getattr(options, 'samples', 100000) or 100000),
             seed=getattr(options, 'seed', None),
         ) if options is not None else _HandlerOptions())
-        lG = nc_sol.lG
         if nc_sol.STeff is not None and np.asarray(nc_sol.STeff).shape == ST.shape:
             ST = np.asarray(nc_sol.STeff, dtype=float)
+        # The constant is taken on the same load-dependent lattice mu as the
+        # per-station numerators, at the effective service times of the
+        # approximate solve (solver_nc_jointaggr.m). solver_nc's own lG is the
+        # Seidmann surrogate at a multiserver station and ignores lldscaling, so
+        # mixing it with these numerators did not sum to one: on Delay -> PS ->
+        # PS(c=2), N=3 SolverCTMC gives P(1,1,1) = 0.16518 and this returned
+        # 0.15060 (0.15697 against 0.10668 with lldscaling [1 1.7 2.2 2.5]).
+        sn_eff = sn.copy()
+        rates_eff = np.asarray(sn.rates, dtype=float).copy()
+        with np.errstate(divide='ignore'):
+            r_new = 1.0 / ST
+        ok = np.isfinite(r_new)
+        rates_eff[ok] = r_new[ok]
+        sn_eff.rates = rates_eff
+        d_eff = sn_get_demands_chain(sn_eff)
+        Lchain_eff = np.asarray(d_eff.Lchain, dtype=float)
+        Lchain_eff[~np.isfinite(Lchain_eff)] = 0.0
+        lG = pfqn_ncld(Lchain_eff, Nchain.reshape(1, -1), np.zeros((1, C)), mu).lG
     G = exp(lG)
 
     # Build chains matrix for aggregation
@@ -846,3 +846,198 @@ __all__ = [
     'solver_nc_margaggr',
     'solver_nc_jointaggr',
 ]
+
+
+def solver_nc_marg_mixed(sn: NetworkStruct, ist: int, tol: float = 1e-12) -> np.ndarray:
+    """Total queue-length distribution at station ``ist`` (0-based) of an OPEN
+    or MIXED product-form network, the open-class arm of @SolverNC/getProbMarg.m
+    (solver_nc_marg_mixed.m).
+
+    The open chains enter through their utilizations rho_j = sum_c lambda_c
+    L(j,c). Summing the open count out of every station leaves the closed
+    network with the single-server demands deflated to L/(1-rho_j) and a
+    constant 1/(1-rho_j) per station (exp(rho_j) at an infinite server). Station
+    ``ist`` keeps its open count, so with G the deflated normalizing constant
+    over the closed-chain lattice
+
+      single server: P(n) = (1-rho_i) sum_c n!/(prod c_r! (n-|c|)!)
+                            prod L_ir^c_r rho_i^(n-|c|) G_-i(N-c)/G(N)
+      infinite server: P(n) = exp(-rho_i) sum_c prod (L_ir^c_r/c_r!)
+                            rho_i^(n-|c|)/(n-|c|)! G_-i(N-c)/G(N)
+
+    The support is unbounded; the vector stops at the first n where the
+    remaining mass falls below ``tol`` and is NOT renormalized. A station with
+    an open class and several servers or a load-dependent rate has no such
+    closed form and is refused, as is a non-product-form FCFS station.
+    """
+    from line_solver.api.io.errors import LineUnsupportedError
+    from math import lgamma
+
+    M = int(sn.nstations)
+    K = int(sn.nclasses)
+    C = int(sn.nchains)
+    d = sn_get_demands_chain(sn)
+    Lchain = np.asarray(d.Lchain, dtype=float).reshape(M, C).copy()
+    Vchain = np.asarray(d.Vchain, dtype=float).reshape(M, C)
+    Nchain = np.asarray(d.Nchain, dtype=float).flatten()
+    Lchain[~np.isfinite(Lchain)] = 0.0
+    open_c = ~np.isfinite(Nchain)
+    closed_c = np.where(~open_c)[0]
+    nservers = np.asarray(sn.nservers, dtype=float).flatten()
+    nodetype = [int(sn.nodetype[int(sn.stationToNode[i])]) for i in range(M)]
+    from ...sn.network_struct import NodeType as _NT
+    is_source = [nt == int(_NT.SOURCE) for nt in nodetype]
+    if is_source[ist]:
+        raise ValueError('getProbMarg: the Source holds no jobs.')
+    source = [i for i in range(M) if is_source[i]]
+    rates = np.asarray(sn.rates, dtype=float)
+    lam = np.zeros(C)
+    for c in np.where(open_c)[0]:
+        ic = np.asarray(sn.inchain[c], dtype=int).flatten()
+        for s in source:
+            rr = rates[s, ic]
+            vs = Vchain[s, c]
+            if vs > 0:
+                lam[c] += float(np.nansum(rr[np.isfinite(rr)]))
+                Lchain[:, c] = Lchain[:, c] / vs
+    rho = np.zeros(M)
+    for j in range(M):
+        if not is_source[j]:
+            rho[j] = float(np.sum(lam[open_c] * Lchain[j, open_c]))
+    lld = getattr(sn, 'lldscaling', None)
+    has_lld = lld is not None and np.size(lld) > 0
+    ST = np.zeros((M, K))
+    with np.errstate(divide='ignore'):
+        rr = np.asarray(sn.rates, dtype=float)
+        ok = np.isfinite(rr) & (rr > 0)
+        ST[ok] = 1.0 / rr[ok]
+    phases = getattr(sn, 'phases', None)
+    stations = [j for j in range(M) if not is_source[j]]
+    Lc = Lchain[:, closed_c]
+    for j in stations:
+        busy = rho[j] > 0 or np.any(Lc[j, :] > 0)
+        if not busy:
+            continue
+        if np.isinf(nservers[j]):
+            continue
+        if nservers[j] > 1 or (has_lld and np.any(np.asarray(lld)[j, :] != 1)):
+            raise LineUnsupportedError(
+                'getProbMarg: a station with several servers or a load-dependent rate has no '
+                'product-form marginal in an open or mixed model.',
+                error_id='LINE:unsupported:Structure')
+        sched = sn.sched[j] if sn.sched is not None else None
+        sname = getattr(sched, 'name', str(sched)).upper()
+        if sname in ('FCFS', 'SIRO'):
+            vis = ST[j, :] > 0
+            if np.any(vis) and np.ptp(ST[j, vis]) > 0:
+                raise LineUnsupportedError(
+                    'getProbMarg: the product-form solution requires identical service times '
+                    'at FCFS nodes.', error_id='LINE:unsupported:Structure')
+            if phases is not None and np.any(np.asarray(phases)[j, vis] > 1):
+                raise LineUnsupportedError(
+                    'getProbMarg: the product-form solution requires exponential service times '
+                    'at FCFS nodes.', error_id='LINE:unsupported:Structure')
+        elif sname not in ('PS', 'LCFSPR'):
+            raise LineUnsupportedError(
+                'getProbMarg: scheduling %s has no product-form marginal.' % sname,
+                error_id='LINE:unsupported:Structure')
+        if rho[j] >= 1:
+            raise LineUnsupportedError(
+                'getProbMarg: the open classes saturate station %d (utilization %g).'
+                % (j + 1, rho[j]), error_id='LINE:unsupported:Structure')
+
+    Nc = Nchain[closed_c].astype(int)
+    R = len(Nc)
+    # per-chain rescaling: G(m) scales by s^m, which the ratio cancels
+    scale = np.ones(R)
+    for r in range(R):
+        col = np.abs(Lc[stations, r])
+        scale[r] = col.max() if col.size and col.max() > 0 else 1.0
+    Ls = Lc / scale
+    stride = np.ones(R, dtype=int)
+    for r in range(1, R):
+        stride[r] = stride[r - 1] * (Nc[r - 1] + 1)
+    size = int(np.prod(Nc + 1)) if R > 0 else 1
+    mvec = np.zeros((size, R), dtype=int)
+    for idx in range(size):
+        t = idx
+        for r in range(R):
+            mvec[idx, r] = t % (Nc[r] + 1)
+            t //= (Nc[r] + 1)
+
+    def conv(js):
+        g = np.zeros(size)
+        g[0] = 1.0
+        for j in js:
+            if np.isinf(nservers[j]):
+                gn = np.zeros(size)
+                for a in range(size):
+                    if g[a] == 0:
+                        continue
+                    for b in range(size):
+                        s = mvec[a] + mvec[b]
+                        if np.all(s <= Nc):
+                            w = 1.0
+                            for r in range(R):
+                                w *= Ls[j, r] ** mvec[b, r] / np.exp(lgamma(mvec[b, r] + 1))
+                            gn[int(s @ stride)] += g[a] * w
+                g = gn
+            else:
+                defl = 1.0 / (1.0 - rho[j])
+                for idx in range(size):
+                    acc = g[idx]
+                    for r in range(R):
+                        if mvec[idx, r] > 0:
+                            acc += Ls[j, r] * defl * g[idx - stride[r]]
+                    g[idx] = acc
+        return g
+
+    others = [j for j in stations if j != ist]
+    G = conv(stations)
+    Gm = conv(others)
+    full = int(Nc @ stride) if R > 0 else 0
+    GN = G[full]
+    infs = bool(np.isinf(nservers[ist]))
+    ri = rho[ist]
+    out = []
+    total = 0.0
+    n = 0
+    while True:
+        p = 0.0
+        for idx in range(size):
+            c = mvec[idx]
+            m = int(c.sum())
+            if m > n:
+                continue
+            rest = Nc - c
+            gm = Gm[int(rest @ stride)] if R > 0 else 1.0
+            if gm == 0:
+                continue
+            lw = 0.0
+            for r in range(R):
+                if c[r] > 0:
+                    if Ls[ist, r] <= 0:
+                        lw = -np.inf
+                        break
+                    lw += c[r] * np.log(Ls[ist, r]) - lgamma(c[r] + 1)
+            if not np.isfinite(lw):
+                continue
+            o = n - m
+            if o > 0:
+                if ri <= 0:
+                    continue
+                lw += o * np.log(ri) - lgamma(o + 1)
+            if not infs:
+                lw += lgamma(n + 1)
+            p += np.exp(lw) * gm / GN
+        p *= np.exp(-ri) if infs else (1.0 - ri)
+        out.append(p)
+        total += p
+        n += 1
+        if total >= 1.0 - tol or (n > int(Nc.sum()) and ri <= 0):
+            break
+        if n > 10 ** 6:
+            raise LineUnsupportedError(
+                'getProbMarg: the open queue-length tail did not converge.',
+                error_id='LINE:numerical:Instability')
+    return np.asarray(out)

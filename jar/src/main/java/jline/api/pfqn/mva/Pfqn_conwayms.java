@@ -158,13 +158,29 @@ public final class Pfqn_conwayms {
             // throughput exceeds the station's own service capacity.
             double moved = Double.POSITIVE_INFINITY;
             if (Wlast != null) {
-                moved = Math.max(Q.copy().sub(Qlast).norm(), W.copy().sub(Wlast).norm());
+                moved = Math.max(spectralNorm(Q.copy().sub(Qlast)), spectralNorm(W.copy().sub(Wlast)));
             }
             Wlast = W.copy();
             if (moved < tol || iter > maxiter) hasConverged = true;
             iter++;
         }
         return Ret.LinearizerResult.withX(Q, W, T, P, PB, iter);
+    }
+
+    /**
+     * The 2-norm (largest singular value) of A, as MATLAB's norm(A) in the
+     * convergence test of pfqn_conwayms.m. A matrix holding NaN or Inf has no
+     * singular values to compute; its Frobenius norm (NaN or Inf) is returned,
+     * which fails the convergence test exactly as MATLAB's does. Same rule as
+     * Pfqn_linearizerms.spectralNorm.
+     */
+    private static double spectralNorm(Matrix A) {
+        double fro = A.norm();
+        if (!Double.isFinite(fro) || fro == 0.0) {
+            return fro;
+        }
+        return new org.apache.commons.math3.linear.SingularValueDecomposition(
+                org.apache.commons.math3.linear.MatrixUtils.createRealMatrix(A.toArray2D())).getNorm();
     }
 
     public static Ret.pfqnEstimate pfqn_conwayms_estimate(int M, int R, Matrix N_1, int[] nservers,

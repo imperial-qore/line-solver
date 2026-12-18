@@ -144,9 +144,11 @@ inline std::string exact_denominator<Rational>(const Rational& v) {
  * the identifier, which will not change with wording.
  */
 inline const char* error_id(const Error& e) {
-    if (dynamic_cast<const InputError*>(&e) != nullptr) return "line:input";
-    if (dynamic_cast<const NumericError*>(&e) != nullptr) return "line:numeric";
-    if (dynamic_cast<const UnsupportedError*>(&e) != nullptr) return "line:unsupported";
+    const std::string category = e.category();
+    if (category == "input") return "line:input";
+    if (category == "numerical") return "line:numeric";
+    if (category == "unsupported") return "line:unsupported";
+    if (category == "internal") return "line:internal";
     return "line:error";
 }
 

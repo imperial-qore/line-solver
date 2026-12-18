@@ -329,9 +329,22 @@ def refresh_sync(sn) -> List[SyncAction]:
                             active=SyncEvent(EventType.PHASE, ind, r, float('nan')),
                             passive=SyncEvent(EventType.LOCAL, local, r, 1.0)
                         ))
+                # Matching (FCFM) node: any phase-type patience. PHASE moves
+                # between its transient phases, RENEGE abandons from any phase
+                # (after_event_station_matching).
+                is_matching_patience = (
+                    getattr(sn.sched[ist], 'name', None) == 'FCFM'
+                    and getattr(sn, 'impatienceClass', None) is not None
+                    and int(sn.impatienceClass[ist, r]) == 1  # ImpatienceType.RENEGING
+                    and sn.impatienceProc[ist][r] is not None)
+                if is_matching_patience and np.asarray(sn.impatienceProc[ist][r][0]).shape[0] > 1:
+                    sync.append(SyncAction(
+                        active=SyncEvent(EventType.PHASE, ind, r, float('nan')),
+                        passive=SyncEvent(EventType.LOCAL, local, r, 1.0)
+                    ))
                 # Reneging action (exponential patience): a waiting class-r job
                 # abandons the queue at a memoryless per-job rate (passive LOCAL).
-                if (getattr(sn, 'impatienceType', None) is not None
+                if is_matching_patience or (getattr(sn, 'impatienceType', None) is not None
                         and int(sn.impatienceType[ist, r]) == int(ProcessType.EXP.value)):
                     sync.append(SyncAction(
                         active=SyncEvent(EventType.RENEGE, ind, r, float('nan')),

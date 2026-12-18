@@ -261,6 +261,8 @@ template <class T>
 struct CtmcSolution {
     CtmcResult<T> chain;
     std::vector<T> pi;               ///< stationary distribution over chain.space
+    std::vector<std::vector<std::size_t>> truncation_cutoff;
+    double boundary_mass = 0.0;
     CtmcAvg<T> avg;
     std::vector<std::size_t> cutoff; ///< the per-class cutoff actually used
     std::string actualmethod = "default";
@@ -484,9 +486,15 @@ void ctmc_check_support(const NetworkStruct<T>& sn) {
     //   a random redraw of the destination. The server freezes with the job in
     //   it, which is the right occupancy but not the right sample path for RSRD.
     //
-    // `solver_ctmc_waitq` still refuses all three on ITS path: the WAITQ
-    // generator augments the state with a per-region token FIFO and would have to
-    // carry the marker through that augmentation as well.
+    // On ITS path (a WAITQ finite capacity region model) `solver_ctmc_waitq`
+    // serves station-level true BAS with the same held-job block: the walk
+    // emits the transfer, fresh-completion and become-blocked arcs (the `basA`
+    // actions of solver_ctmc_fcr_waitq.m) wherever `refresh_bas_blocking`
+    // allocated the block (`isbasblocking` / `isbasdestination`). Station-level
+    // BBS and RSRD, and a BAS rule without that block, are refused there
+    // (`ctmc_check_waitq_support`, LINE:unsupported:FiniteCapacity), since
+    // voiding the departure inside the token FIFO walk would let the server
+    // re-serve the same job.
 }
 
 namespace analyzer_detail {
@@ -970,9 +978,24 @@ bool default_init_state(const NetworkStruct<T>& sn, NetState<T>& init) {
         // state at all, so only the one-row case is taken.
         const typename std::map<std::size_t, Matrix<T>>::const_iterator sp =
             sn.statespace.find(ind);
-        if (sp != sn.statespace.end() && sp->second.rows() == 1 && sp->second.cols() > 0) {
+        // A prior over several rows is read as the reference's steady-state arms read it
+        // (SolverCTMC runAnalyzer: `s0{isf}(maxpos(s0prior{isf}),:)`): the FIRST row of
+        // maximal prior is the initial state. The transient arms weight over the whole
+        // support through `init_state_distribution` and never reach this choice.
+        std::size_t r0 = 0;
+        const typename std::map<std::size_t, std::vector<T>>::const_iterator spr =
+            sn.stateprior.find(ind);
+        if (sp != sn.statespace.end() && spr != sn.stateprior.end() &&
+            spr->second.size() == sp->second.rows()) {
+            for (std::size_t q = 1; q < spr->second.size(); ++q)
+                if (num_traits<T>::to_double(spr->second[q]) >
+                    num_traits<T>::to_double(spr->second[r0]))
+                    r0 = q;
+        }
+        if (sp != sn.statespace.end() && sp->second.rows() >= 1 && sp->second.cols() > 0 &&
+            (sp->second.rows() == 1 || spr != sn.stateprior.end())) {
             std::vector<T> row(sp->second.cols());
-            for (std::size_t c = 0; c < sp->second.cols(); ++c) row[c] = sp->second(0, c);
+            for (std::size_t c = 0; c < sp->second.cols(); ++c) row[c] = sp->second(r0, c);
             strip_reference_source_column(sn, ind, row);
             // A ROW OF EXACTLY ONE ENTRY PER CLASS IS A MARGINAL, NOT AN
             // ENCODED ROW, and the two differ wherever a class is DISABLED at
@@ -1229,10 +1252,56 @@ CtmcResult<T> restrict_to(const CtmcResult<T>& r, const std::vector<std::size_t>
     // component have to come off the diagonal, or the rows no longer sum to zero
     // and the stationary solve is of a matrix that is not a chain.
     make_infgen(out.Q);
+    // the seed carry of a vanishing initial state follows the restriction
+    if (r.pi0_seed.size() == r.space.size()) {
+        out.pi0_seed.reserve(wset.size());
+        for (std::size_t a = 0; a < wset.size(); ++a) out.pi0_seed.push_back(r.pi0_seed[wset[a]]);
+    }
     return out;
 }
 
 }  // namespace analyzer_detail
+
+/** Stationary probability of the union of artificial station/class cutoff boundaries. */
+template <class T>
+void record_boundary_mass(const NetworkStruct<T>& sn, const CtmcOptions& opt,
+                          const CtmcResult<T>& chain, CtmcSolution<T>& out) {
+    std::vector<std::pair<std::size_t, std::size_t>> artificial;
+    const auto jobs = sn.njobs();
+    std::vector<std::size_t> limits = out.cutoff;
+    if (opt.cutoff_mat.empty() && opt.cutoff_vec.empty()) {
+        for (std::size_t k = 0; k < sn.nclasses; ++k) {
+            if (!std::isfinite(jobs[k])) {
+                std::fill(limits.begin(), limits.end(), out.cutoff[k]);
+                break;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < sn.nstations; ++i) {
+        if (sn.stations[i].nodetype == lang::NodeType::Source) continue;
+        for (std::size_t k = 0; k < sn.nclasses; ++k) {
+            const auto limit = opt.cutoff_mat.empty() ? limits[k] : opt.cutoff_mat[i][k];
+            const double cap = i < sn.cap.size() ? sn.cap[i] : std::numeric_limits<double>::infinity();
+            const double classcap = i < sn.classcap.size() && k < sn.classcap[i].size()
+                ? sn.classcap[i][k] : std::numeric_limits<double>::infinity();
+            if (!std::isfinite(jobs[k]) && std::min(cap, classcap) > limit)
+                artificial.emplace_back(i * sn.nclasses + k, limit);
+        }
+    }
+    if (!artificial.empty()) {
+        out.truncation_cutoff = opt.cutoff_mat.empty()
+            ? std::vector<std::vector<std::size_t>>(sn.nstations, limits) : opt.cutoff_mat;
+        const auto counts = ctmc_state_space_aggr(sn, chain.space);
+        for (std::size_t s = 0; s < out.pi.size(); ++s) {
+            for (const auto& cell : artificial) {
+                if (num_traits<T>::to_double(counts(s, cell.first)) >= cell.second) {
+                    out.boundary_mass += num_traits<T>::to_double(out.pi[s]);
+                    break;
+                }
+            }
+        }
+    }
+}
 
 /**
  * Build the chain of ONE struct, solve it, reduce it.
@@ -1362,7 +1431,10 @@ CtmcSolution<T> solve_struct(const NetworkStruct<T>& sn_arg, const CtmcOptions& 
     // `fj_tiny_closed`, the two extras carrying 6.1e-09 of the mass each. `-a avg`
     // agreed to the digits printed for exactly that reason, which is why the gap
     // stayed invisible unless the chain itself was asked for.
-    ctmc_eliminate_vanishing(r);
+    // The declared initial state is located BEFORE the elimination, so that a
+    // vanishing one can be carried through it as its first-entry distribution
+    // (`r.pi0_seed`), as MATLAB solver_ctmc and the JAR Solver_ctmc do.
+    ctmc_eliminate_vanishing(r, analyzer_detail::init_state_index(sn, r.space));
 
     const std::size_t npos = static_cast<std::size_t>(-1);
     // The initial state is looked up in the REDUCED space: the enumeration index
@@ -1375,6 +1447,13 @@ CtmcSolution<T> solve_struct(const NetworkStruct<T>& sn_arg, const CtmcOptions& 
         std::size_t pick;
         if (init != npos) {
             pick = comp[init];
+        } else if (r.pi0_seed.size() == comp.size()) {
+            // a vanishing initial state: its first-entry distribution lies in the
+            // component the chain actually starts in
+            std::size_t best = 0;
+            for (std::size_t s = 1; s < comp.size(); ++s)
+                if (r.pi0_seed[s] > r.pi0_seed[best]) best = s;
+            pick = comp[best];
         } else {
             // The initial state is not representable in this space -- an SPN
             // whose ENABLE states were folded away, for one -- so the reference
@@ -1420,11 +1499,12 @@ CtmcSolution<T> solve_struct(const NetworkStruct<T>& sn_arg, const CtmcOptions& 
                                std::to_string(r.Q.rows()) + " states");
     } else {
         line::util::LineConsole::step("solving for the stationary distribution");
-        const CtmcStationaryResult<T> st = ctmc_stationary(r.Q, init);
+        const CtmcStationaryResult<T> st = ctmc_stationary(r.Q, init, r.pi0_seed);
         out.pi = st.pi;
         out.warning = st.warning;
     }
     line::util::LineConsole::step("stationary distribution obtained, computing the mean metrics");
+    record_boundary_mass(sn, opt, r, out);
     out.avg = solver_ctmc_avg_from_pi(sn, r, out.pi);
     out.cache = analyzer_detail::cache_metrics(sn, r, out.pi, out.avg.QN);
     out.chain = r;

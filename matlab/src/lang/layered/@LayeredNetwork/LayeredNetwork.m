@@ -43,11 +43,17 @@ classdef LayeredNetwork < Model & Ensemble
     % Copyright (c) 2012-2026, Imperial College London
     % All rights reserved.
 
+    properties (Hidden, Transient)
+        % jline.lang.layered.LayeredNetwork mirror (set by Java-backed solvers).
+        % Transient so copy()/save do not push it through Java serialization;
+        % see the obj property of MNetwork.
+        obj = [];
+    end
+
     properties (Hidden)
         lsn;
         usedFeatures; % cell with structures of booleans listing the used classes
         % it must be accessed via getUsedLangFeatures
-        obj = []; % jline.lang.layered.LayeredNetwork mirror (set by Java-backed solvers)
         % Per-layer blocks of the warm start the LAST initFromMarginal split.
         % Kept and not merely applied: see getInitMarginalBlocks.
         initmarginalblocks = {};

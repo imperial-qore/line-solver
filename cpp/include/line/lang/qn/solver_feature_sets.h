@@ -476,6 +476,10 @@ inline FeatureSet nc_feature_set(const std::string& method) {
     f.set({Feature::RoutingStrategy_PROB, Feature::RoutingStrategy_RAND,
            Feature::RoutingStrategy_SDR});
     f.set({Feature::SchedStrategy_FCFS, Feature::SchedStrategy_OI, Feature::SchedStrategy_PAS});
+    // The Matching node (FCFM, Comte 2022): exact product form through
+    // qsys_match_fcfm; the runner refuses every method but default/exact and
+    // any structure other than Source -> Matching -> Sink without patience.
+    f.set(Feature::SchedStrategy_FCFM);
     // JoinPartial: the MMT fixed point charges the k-th branch completion
     // (fj_ordstat_exp), not the maximum
     f.set({Feature::Fork, Feature::Join, Feature::Forker, Feature::Joiner,
@@ -532,14 +536,10 @@ inline FeatureSet nc_feature_set(const std::string& method) {
     // removes 13 working rows. C++ is the one port where the downgrade is not
     // reached for every name: `pfqn_ncld` throws `unrecognized method` on
     // 'comom', which is a gap in that kernel, not a reason to refuse upstream.
-    if (method == "divdiff") {
-        // The divided-difference closed form of Casale (SIGMETRICS 2017), Eqs.
-        // (15)-(16), covers load-independent queues; a think time would ask for
-        // the integral form of Cor. 3.4, which is not implemented, so pfqn_nc and
-        // pfqn_ncld both refuse one by name. An infinite server is where a think
-        // time comes from, so the envelope drops it.
-        f.unset(Feature::SchedStrategy_INF);
-    } else if (method == "rd" || method == "nrp" || method == "nrl" || method == "nre" ||
+    // 'divdiff' keeps SchedStrategy_INF: pfqn_nc and pfqn_ncld fold a think time
+    // into the divided-difference closed form as the delay convolution of Cor. 3.4
+    // of Casale (SIGMETRICS 2017).
+    if (method == "rd" || method == "nrp" || method == "nrl" || method == "nre" ||
                method == "comomld" || method == "panald" || method == "is") {
         // The load-dependent normalizing-constant evaluators are reached by
         // `solver_ncld` only on its CLOSED branch, where pfqn_ncld reads the
@@ -549,6 +549,15 @@ inline FeatureSet nc_feature_set(const std::string& method) {
         // sample-an-ordering estimator integrates over a closed population
         // simplex and has no open-class form.
         f.unset(Feature::OpenClass);
+    } else if (method == "enum") {
+        // Direct summation (pfqn_ncenum) through `solver_ncld` on both of its
+        // branches, so an open chain stays: it is truncated at options.cutoff.
+        // A fork-join model does not: the MMT image's open auxiliary classes
+        // would reach the summation with no cutoff the caller gave
+        // (SolverNC.m getMethodFeatureSet).
+        for (Feature x : {Feature::Fork, Feature::Forker, Feature::Join, Feature::Joiner,
+                          Feature::JoinPartial})
+            f.unset(x);
     }
     // MULTISERVER, SolverNC.m:236-243: the divided-difference closed form of
     // 'divdiff' covers load-independent SINGLE-server queues, and
@@ -720,6 +729,9 @@ inline FeatureSet ctmc_feature_set(const std::string& method) {
     // quantum block of `rr_info`, enumerated by `append_local_vars` and moved by
     // `after_event_station_rr`. A Det quantum is refused by name there.
     f.set(Feature::SchedStrategy_RR);
+    // The Matching node: the ordered word of (class, patience phase) pairs of
+    // matching_station.h, finite capacity only (refused in the runner).
+    f.set(Feature::SchedStrategy_FCFM);
     // Polling extensions: the controller vector of State.pollingInfo carries
     // the table position, the load-dependent order and the visit timers.
     f.set({Feature::PollingTable, Feature::PollingOrder, Feature::PollingTimer});
@@ -751,6 +763,10 @@ inline FeatureSet ctmc_feature_set(const std::string& method) {
     f.set({Feature::Place, Feature::Transition, Feature::Linkage, Feature::Enabling,
            Feature::Inhibiting, Feature::Timing, Feature::Firing, Feature::Storage});
     f.set({Feature::Fork, Feature::Join, Feature::Forker, Feature::Joiner});
+    // A per-destination tasks-per-link vector is one integer weight per branch
+    // in the tag construction (fj_tag); a random count or a branch probability is
+    // not. As SolverCTMC.m.
+    f.set(Feature::ForkFanoutVector);
     // A quorum join: the first k siblings of a tag fire it and the stragglers are
     // discarded on arrival, through the debt counters `fj_tag` leads the Join row
     // with (python SolverCTMC.getFeatureSet).
@@ -815,6 +831,7 @@ inline FeatureSet ctmc_feature_set(const std::string& method) {
         f.unset(Feature::Forker);
         f.unset(Feature::Joiner);
         f.unset(Feature::JoinPartial);
+        f.unset(Feature::ForkFanoutVector);
         // the setup/delay-off block and the server degrees are State constructs too
         f.unset(Feature::SetupDelayOff);
         f.unset(Feature::ServerParallelism);
@@ -825,6 +842,8 @@ inline FeatureSet ctmc_feature_set(const std::string& method) {
         f.unset(Feature::HeteroServers);
         // so is the round-robin quantum block (SolverCTMC.m, method 'mdd')
         f.unset(Feature::SchedStrategy_RR);
+        // and so is the ordered word of a Matching node
+        f.unset(Feature::SchedStrategy_FCFM);
         // A cache's list state and its retrieval bitmap are State constructs too: the decision diagram holds
         // station marginals only (SolverCTMC.m, method 'mdd').
         for (Feature x : {Feature::Cache, Feature::CacheClassSwitcher, Feature::CacheRetrieval,
@@ -964,12 +983,17 @@ inline FeatureSet ssa_feature_set(const std::string& method) {
     // `after_event_station_rr`, the CTMC generator's handler; the NRM has no
     // reaction form for it (`ssa_check_scheduling`) and `default` falls back.
     f.set(Feature::SchedStrategy_RR);
+    // The Matching node, serial engine only: the NRM has no reaction form for
+    // the ordered word, so `default` falls back.
+    f.set(Feature::SchedStrategy_FCFM);
     // Polling extensions, serial engine only: the NRM refuses them by name
     // (ssa_check_pollext).
     f.set({Feature::PollingTable, Feature::PollingOrder, Feature::PollingTimer});
     // Fork-join, on the TAG-AUGMENTED copy the analyzer builds; the sibling
     // classes are folded back before the table is returned.
     f.set({Feature::Fork, Feature::Join, Feature::Forker, Feature::Joiner});
+    // The per-destination tasks-per-link vector rides the same tags (SolverSSA.m).
+    f.set(Feature::ForkFanoutVector);
     // Finite capacity regions: DROP censors the path exactly as it censors the
     // CTMC's space, and WAITQ runs the shared token-FIFO relation.
     f.set(Feature::Region);
@@ -1003,9 +1027,13 @@ inline FeatureSet ssa_feature_set(const std::string& method) {
            Feature::OpenClass});
     f.set({Feature::OpenSignal, Feature::ClosedSignal});
     f.set({Feature::SignalType_NEGATIVE, Feature::SignalType_CATASTROPHE});
-    // Synchronous calls, through the serial engine: `after_event` keeps the caller's server in
-    // the reply block and the analyzer adds the hold to QLen and Util (`reply_held`). The NRM
-    // refuses them (`ssa_check_reply`), so `default` falls back, as SolverSSA.m does.
+    // Synchronous calls. The serial engine's `after_event` keeps the caller's server in the
+    // reply block and the analyzer adds the hold to QLen and Util (`reply_held`). Since
+    // 2026-12-11 an explicit 'nrm' carries the hold in the NRM's held-server counter
+    // (`NrmEngine::rep_held_`) at a buffered (FCFS family) or INF caller; at any other caller
+    // it warns and runs the serial engine (`ssa_check_reply`, as `ssa_nrm_guards.replynrm`).
+    // `default` and `parallel` keep the serial engine for every REPLY model
+    // (`ssa_no_held_state`), so their seeded answers do not move, as SolverSSA.m does.
     f.set(Feature::SignalType_REPLY);
     f.set({Feature::SignalBatchRemoval, Feature::SignalRemovalPolicy});
     f.set(Feature::Retrial);
@@ -1978,7 +2006,9 @@ inline FeatureSet ba_feature_set(const std::string& method) {
     // that ground is gone: the spnlp relaxation is indexed by the MARKING,
     // reads the enabling, inhibiting and firing arcs out of the node
     // parameters, and refuses by name the modes it cannot carry (immediate,
-    // multi-server, marking-dependent, and phase-type on its Markovian side).
+    // multi-server, marking-dependent, and on its Markovian side a phase-type
+    // mode that another mode can disable before it fires; any other phase-type
+    // mode is expanded into the state machine of its phases).
     // QueueingPlace is deliberately absent: a place with an embedded queue has
     // local state the relaxation has no variable for. Same division nc draws.
     f.set({Feature::Place, Feature::Transition, Feature::Linkage, Feature::Enabling,

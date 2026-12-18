@@ -104,7 +104,8 @@ public class SolverUQ extends EnsembleSolver {
         }
 
         // Initialize ensemble arrays
-        int n = priorInfo.prior.getNumAlternatives();
+        // (a continuous Prior has none until it is discretized: init() sizes them to the design)
+        int n = priorInfo.prior.isContinuousPrior() ? 0 : priorInfo.prior.getNumAlternatives();
         this.ensemble = new Network[n];
         this.solvers = new NetworkSolver[n];
     }
@@ -209,7 +210,13 @@ public class SolverUQ extends EnsembleSolver {
         if (design != null) {
             return design.dists.size();
         }
-        return priorInfo != null ? priorInfo.prior.getNumAlternatives() : 0;
+        if (priorInfo == null) {
+            return 0;
+        }
+        if (priorInfo.prior.isContinuousPrior()) {
+            return getUQNodes();
+        }
+        return priorInfo.prior.getNumAlternatives();
     }
 
     /**
@@ -304,6 +311,10 @@ public class SolverUQ extends EnsembleSolver {
             buildDesign();
         }
         int n = design.dists.size();
+        // the design, not the Prior's alternative list, sets the ensemble size: an 'mc'
+        // design draws options.samples points and a continuous Prior has no list
+        this.ensemble = new Network[n];
+        this.solvers = new NetworkSolver[n];
 
         for (int i = 0; i < n; i++) {
             // Deep copy the original model
@@ -643,8 +654,11 @@ public class SolverUQ extends EnsembleSolver {
             int ist = (int) Math.round(sn.nodeToStation.get(priorInfo.nodeIdx));
             double lo = Double.POSITIVE_INFINITY;
             double up = Double.NEGATIVE_INFINITY;
-            for (int a = 0; a < priorInfo.prior.getNumAlternatives(); a++) {
-                double m = priorInfo.prior.getAlternative(a).getMean();
+            // the range of the quadrature design, exact for a discrete Prior (MATLAB
+            // UQ.priorMeanRange): an unbounded density is never reached at its tails
+            Prior.Design support = priorInfo.prior.discretize(getUQNodes(), "quad", null);
+            for (int a = 0; a < support.dists.size(); a++) {
+                double m = support.dists.get(a).getMean();
                 lo = Math.min(lo, m);
                 up = Math.max(up, m);
             }
@@ -727,7 +741,7 @@ public class SolverUQ extends EnsembleSolver {
      * @param why the condition that ruled out the exact path, kept on the result
      */
     public Interval intervalBySampling(String why) {
-        if (solvers[0] == null || solvers[0].result == null) {
+        if (solvers.length == 0 || solvers[0] == null || solvers[0].result == null) {
             iterate();
         }
         int n = getNumberOfModels();
@@ -892,12 +906,11 @@ public class SolverUQ extends EnsembleSolver {
      * @return PosteriorTable with all alternatives
      */
     public PosteriorTable getPosteriorTable() {
-        if (solvers[0] == null || solvers[0].result == null) {
+        if (solvers.length == 0 || solvers[0] == null || solvers[0].result == null) {
             iterate();
         }
 
-        Prior prior = priorInfo.prior;
-        int n = prior.getNumAlternatives();
+        int n = design.dists.size();
 
         List<PosteriorTableRow> rows = new ArrayList<>();
         List<Station> stations = originalModel.getStations();
@@ -905,7 +918,7 @@ public class SolverUQ extends EnsembleSolver {
 
         for (int i = 0; i < n; i++) {
             SolverResult r = solvers[i].result;
-            double prob = prior.getProbability(i);
+            double prob = design.weights[i];
 
             for (int m = 0; m < stations.size(); m++) {
                 for (int k = 0; k < classes.size(); k++) {
@@ -933,12 +946,11 @@ public class SolverUQ extends EnsembleSolver {
      * @return EmpiricalCDF representing the posterior distribution
      */
     public EmpiricalCDF getPosteriorDist(String metric, Station station, JobClass jobClass) {
-        if (solvers[0] == null || solvers[0].result == null) {
+        if (solvers.length == 0 || solvers[0] == null || solvers[0].result == null) {
             iterate();
         }
 
-        Prior prior = priorInfo.prior;
-        int n = prior.getNumAlternatives();
+        int n = design.dists.size();
 
         // Find station and class indices
         int stationIdx = originalModel.getStations().indexOf(station);
@@ -950,7 +962,7 @@ public class SolverUQ extends EnsembleSolver {
 
         // Collect values and probabilities
         double[] values = new double[n];
-        double[] probs = prior.getProbabilities();
+        double[] probs = design.weights;
 
         for (int i = 0; i < n; i++) {
             SolverResult r = solvers[i].result;

@@ -202,59 +202,72 @@ public final class Mapqn_qrf_noblo_mmi {
     }
 
     /**
-     * Tree-reweighted (Bethe) free entropy at the uniform spanning-tree weight,
-     * the objective of {@code qrf.bethe}.
+     * Convex perspective Bethe / tree-reweighted free entropy at the sharp
+     * global convexity threshold {@code lambda = 1/(M-1)}, the objective of
+     * {@code qrf.bethe}.
      *
-     * <p>With {@code lambda = 1/M} this is
-     * {@code lambda*sum_{i!=j} I(n_i;n_j) - sum_i H(n_i)}, the NEGATIVE of a
-     * tree-reweighted entropy with uniform edge weight {@code rho_ij = 2*lambda}
-     * on the complete station graph. {@code H_rho} is a convex combination of
-     * tree entropies -- hence concave on the local marginal polytope -- exactly
-     * when rho lies in the spanning tree polytope of K_M, whose uniform point is
-     * {@code rho_ij = 2/M}. So {@code lambda = 1/M} is the largest uniform weight
-     * for which minimising this is a CONVEX program: every local optimum is
-     * global and the answer stops depending on the start point. The Bethe weight
-     * {@code lambda = 1/2} is outside that polytope for every M &gt; 2.
+     * <p>On any feasible point satisfying SYMMETRY and MARGINALS (including
+     * multi-configuration BAS tensors with {@code MR >= 1}),
+     * {@code lambda*sum_{i!=j} I(X_i;X_j) - sum_i H(X_i)} equals the
+     * perspective form
+     * {@code c*sum_{m,i,x_i} p_ii*log(p_ii) + lambda*sum_{m,i!=j,x_i,x_j} p_ij*log(p_ij/p_ii)}
+     * with {@code c = 1 - (M-1)*lambda}. Each term {@code p_ij*log(p_ij/p_ii)}
+     * is jointly convex on the nonnegative orthant, and {@code c >= 0} iff
+     * {@code lambda <= 1/(M-1)} (Heskes 2006). At {@code lambda = 1/(M-1)} for
+     * {@code M >= 2}, {@code c = 0}.
      *
-     * <p>Two differences from {@link #mmiObjective}, both deliberate. The
-     * population loops start at {@code n = 0}, the range the AMPL source states
-     * ({@code ni, nj in 0..F}) and the one {@code mmiObjective} does not use, so
-     * the idle/idle cell is inside the sum; and the entropy term is
-     * {@link #memObjective}'s body over the same restored range, which already
-     * carries the sign a minimiser needs. Neither repair touches {@code qrf.mmi}
-     * or {@code qrf.mem}, whose values are pinned by tests.
+     * <p>Consistent mixture smoothing evaluates the perspective functional at
+     * {@code p_ii~ = (1-eps)*p_ii + eps*u_i}, {@code p_ij~ = (1-eps)*p_ij + eps*u_ij}
+     * with {@code S_i = (F_i+1)*K_i}, {@code u_i = 1/(S_i*MR)},
+     * {@code u_ij = 1/(S_i*S_j*MR)} and {@code eps = LOGTOL}, preserving
+     * marginal consistency and global convexity up to {@code p = 0}.
      */
     public static double betheObjective(double[] x, int M, int N, int[] K, int Kmax,
                                         int[] F, int MR) {
-        final double lambda = 1.0 / M;
+        final double eps = LOGTOL;
+        final double oneMEps = 1.0 - eps;
+        final double lambda = (M > 1) ? 1.0 / (M - 1) : 0.0;
+        final double c = 1.0 - (M - 1) * lambda;
+        final int[] S = new int[M];
+        for (int i = 0; i < M; i++) S[i] = (F[i] + 1) * K[i];
         double fobj = 0.0;
-        for (int m = 0; m < MR; m++) {
-            for (int i = 0; i < M; i++) {
-                for (int ki = 0; ki < K[i]; ki++) {
-                    for (int j = 0; j < M; j++) {
-                        if (i == j) continue;
-                        for (int kj = 0; kj < K[j]; kj++) {
-                            for (int ni = 0; ni <= F[i]; ni++) {
-                                double pii = x[p2Index(i, ni, ki, i, ni, ki, m, M, N, Kmax, MR)];
-                                double logPii = Math.log(LOGTOL + pii);
-                                for (int nj = 0; nj <= F[j]; nj++) {
-                                    double pij = x[p2Index(i, ni, ki, j, nj, kj, m, M, N, Kmax, MR)];
-                                    double pjj = x[p2Index(j, nj, kj, j, nj, kj, m, M, N, Kmax, MR)];
-                                    fobj += lambda * pij * (Math.log(LOGTOL + pij) - logPii
-                                            - Math.log(LOGTOL + pjj));
-                                }
-                            }
+        if (c != 0.0) {
+            for (int m = 0; m < MR; m++) {
+                for (int i = 0; i < M; i++) {
+                    double ui = 1.0 / ((double) S[i] * MR);
+                    for (int k = 0; k < K[i]; k++) {
+                        for (int ni = 0; ni <= F[i]; ni++) {
+                            double pt = oneMEps * x[p2Index(i, ni, k, i, ni, k, m, M, N, Kmax, MR)]
+                                    + eps * ui;
+                            fobj += c * pt * Math.log(pt);
                         }
                     }
                 }
             }
         }
-        for (int m = 0; m < MR; m++) {
-            for (int i = 0; i < M; i++) {
-                for (int k = 0; k < K[i]; k++) {
-                    for (int ni = 0; ni <= F[i]; ni++) {
-                        double p = x[p2Index(i, ni, k, i, ni, k, m, M, N, Kmax, MR)];
-                        fobj += p * Math.log(LOGTOL + p);
+        if (lambda != 0.0) {
+            for (int m = 0; m < MR; m++) {
+                for (int i = 0; i < M; i++) {
+                    double ui = 1.0 / ((double) S[i] * MR);
+                    for (int ki = 0; ki < K[i]; ki++) {
+                        for (int j = 0; j < M; j++) {
+                            if (i == j) continue;
+                            double uij = 1.0 / ((double) S[i] * S[j] * MR);
+                            for (int kj = 0; kj < K[j]; kj++) {
+                                for (int ni = 0; ni <= F[i]; ni++) {
+                                    double piiT = oneMEps
+                                            * x[p2Index(i, ni, ki, i, ni, ki, m, M, N, Kmax, MR)]
+                                            + eps * ui;
+                                    double logPiiT = Math.log(piiT);
+                                    for (int nj = 0; nj <= F[j]; nj++) {
+                                        double pijT = oneMEps
+                                                * x[p2Index(i, ni, ki, j, nj, kj, m, M, N, Kmax, MR)]
+                                                + eps * uij;
+                                        fobj += lambda * pijT * (Math.log(pijT) - logPiiT);
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -263,51 +276,58 @@ public final class Mapqn_qrf_noblo_mmi {
     }
 
     /**
-     * Gradient of {@link #betheObjective}, accumulated into {@code grad}.
+     * Exact free-variable gradient of {@link #betheObjective}, accumulated into {@code grad}.
      *
-     * <p>{@code df/dp_ij = lambda*(log p_ij' + p_ij/p_ij' - log p_ii' - log p_jj')}
-     * for {@code i != j}, and
-     * {@code df/dp_ii = log p_ii' + p_ii/p_ii' - (lambda/p_ii')*sum_{j!=i,kj,nj}(p_ij + p_ji)},
-     * a primed denominator standing for the LOGTOL-shifted value. The second sum
-     * is accumulated by the scatter below, which visits both orderings of every
-     * pair.
+     * <p>{@code dg/dp_ij = (1-eps)*lambda*(log p_ij~ - log p_ii~ + 1)} for {@code i != j},
+     * and {@code dg/dp_ii = (1-eps)*(c*(log p_ii~ + 1) - (lambda/p_ii~)*sum_{j!=i,kj,nj} p_ij~)}.
      */
     public static void betheGradient(double[] x, double[] grad, int M, int N, int[] K, int Kmax,
                                      int[] F, int MR) {
-        final double lambda = 1.0 / M;
-        for (int m = 0; m < MR; m++) {
-            for (int i = 0; i < M; i++) {
-                for (int ki = 0; ki < K[i]; ki++) {
-                    for (int j = 0; j < M; j++) {
-                        if (i == j) continue;
-                        for (int kj = 0; kj < K[j]; kj++) {
-                            for (int ni = 0; ni <= F[i]; ni++) {
-                                int idxII = p2Index(i, ni, ki, i, ni, ki, m, M, N, Kmax, MR);
-                                double pii = x[idxII];
-                                double logPii = Math.log(LOGTOL + pii);
-                                for (int nj = 0; nj <= F[j]; nj++) {
-                                    int idxIJ = p2Index(i, ni, ki, j, nj, kj, m, M, N, Kmax, MR);
-                                    int idxJJ = p2Index(j, nj, kj, j, nj, kj, m, M, N, Kmax, MR);
-                                    double pij = x[idxIJ];
-                                    double pjj = x[idxJJ];
-                                    grad[idxIJ] += lambda * (Math.log(LOGTOL + pij) - logPii
-                                            - Math.log(LOGTOL + pjj) + pij / (LOGTOL + pij));
-                                    grad[idxII] -= lambda * pij / (LOGTOL + pii);
-                                    grad[idxJJ] -= lambda * pij / (LOGTOL + pjj);
-                                }
-                            }
+        final double eps = LOGTOL;
+        final double oneMEps = 1.0 - eps;
+        final double lambda = (M > 1) ? 1.0 / (M - 1) : 0.0;
+        final double c = 1.0 - (M - 1) * lambda;
+        final int[] S = new int[M];
+        for (int i = 0; i < M; i++) S[i] = (F[i] + 1) * K[i];
+        if (c != 0.0) {
+            for (int m = 0; m < MR; m++) {
+                for (int i = 0; i < M; i++) {
+                    double ui = 1.0 / ((double) S[i] * MR);
+                    for (int k = 0; k < K[i]; k++) {
+                        for (int ni = 0; ni <= F[i]; ni++) {
+                            int idx = p2Index(i, ni, k, i, ni, k, m, M, N, Kmax, MR);
+                            double pt = oneMEps * x[idx] + eps * ui;
+                            grad[idx] += oneMEps * c * (Math.log(pt) + 1.0);
                         }
                     }
                 }
             }
         }
-        for (int m = 0; m < MR; m++) {
-            for (int i = 0; i < M; i++) {
-                for (int k = 0; k < K[i]; k++) {
-                    for (int ni = 0; ni <= F[i]; ni++) {
-                        int idx = p2Index(i, ni, k, i, ni, k, m, M, N, Kmax, MR);
-                        double p = x[idx];
-                        grad[idx] += Math.log(LOGTOL + p) + p / (LOGTOL + p);
+        if (lambda != 0.0) {
+            for (int m = 0; m < MR; m++) {
+                for (int i = 0; i < M; i++) {
+                    double ui = 1.0 / ((double) S[i] * MR);
+                    for (int ki = 0; ki < K[i]; ki++) {
+                        for (int j = 0; j < M; j++) {
+                            if (i == j) continue;
+                            double uij = 1.0 / ((double) S[i] * S[j] * MR);
+                            for (int kj = 0; kj < K[j]; kj++) {
+                                for (int ni = 0; ni <= F[i]; ni++) {
+                                    int idxII = p2Index(i, ni, ki, i, ni, ki, m, M, N, Kmax, MR);
+                                    double piiT = oneMEps * x[idxII] + eps * ui;
+                                    double logPiiT = Math.log(piiT);
+                                    double sumPijT = 0.0;
+                                    for (int nj = 0; nj <= F[j]; nj++) {
+                                        int idxIJ = p2Index(i, ni, ki, j, nj, kj, m, M, N, Kmax, MR);
+                                        double pijT = oneMEps * x[idxIJ] + eps * uij;
+                                        grad[idxIJ] += oneMEps * lambda
+                                                * (Math.log(pijT) - logPiiT + 1.0);
+                                        sumPijT += pijT;
+                                    }
+                                    grad[idxII] -= oneMEps * lambda * (sumPijT / piiT);
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -11,6 +11,8 @@ end
 % than restarting the clock (see lineTimeoutArm).
 timeoutGuard = lineTimeoutArm(options); %#ok<NASGU> disarms options.timeout on return
 
+self.result = [];
+
 % Reset random seed
 Solver.resetRandomGeneratorSeed(options.seed);
 
@@ -66,99 +68,5 @@ switch options.lang
         % Fall through to MATLAB implementation below
 end
 
-% Delegate to the appropriate solver
-switch class(self.model)
-    case 'Network'
-        % Select the best solver
-        if length(self.candidates) > 1
-            chosenSolver = self.chooseSolver('getAvg');
-            if chosenSolver.supports(self.model)
-                proposedSolvers = {chosenSolver, self.candidates{:}};
-            else
-                proposedSolvers = self.candidates;
-            end
-        else
-            proposedSolvers = {self.solvers{:}};
-        end
-        
-        % Try each proposed solver
-        line_debug('AUTO trying %d candidate solvers', length(proposedSolvers));
-        for s = 1:length(proposedSolvers)
-            try
-                solver = proposedSolvers{s};
-                line_debug('AUTO attempting solver: %s', solver.getName());
-                runtime = solver.runAnalyzer(options);
-                
-                % Copy results from the successful solver
-                if ~isempty(solver.result)
-                    self.result = solver.result;
-                    % Update the solver name to reflect AUTO solver
-                    self.result.('solver') = self.getName();
-                    self.result.SelectedSolver = solver.getName();
-                end
-                
-                if self.options.verbose
-                    line_printf('AUTO solver: analysis completed successfully by %s.\n', solver.getName());
-                end
-                return;
-            catch ME
-                if self.options.verbose
-                    line_printf('AUTO solver: %s failed with error: %s\n', proposedSolvers{s}.getName(), ME.message);
-                end
-                self.candidateFailed(ME, proposedSolvers{s}.getName());
-                lastError = ME;
-            end
-        end
-        
-        % If we get here, all solvers failed; the last failure's category is the run's
-        if isempty(proposedSolvers) || isempty(regexp(lastError.identifier, '^LINE:[a-z]+:', 'once'))
-            line_error(mfilename, 'All candidate solvers failed to analyze the model.');
-        end
-        line_error(lastError.identifier, mfilename, 'All candidate solvers failed to analyze the model.');
-        
-    case 'LayeredNetwork'
-        % Similar logic for LayeredNetwork
-        line_debug('AUTO handling LayeredNetwork model');
-        chosenSolver = self.chooseSolver('getAvg');
-        if chosenSolver.supports(self.model)
-            proposedSolvers = {chosenSolver, self.candidates{:}};
-        else
-            proposedSolvers = self.candidates;
-        end
-
-        line_debug('AUTO trying %d candidate solvers for LayeredNetwork', length(proposedSolvers));
-        for s = 1:length(proposedSolvers)
-            try
-                solver = proposedSolvers{s};
-                line_debug('AUTO attempting solver: %s', solver.getName());
-                runtime = solver.runAnalyzer(options);
-                
-                % Copy results from the successful solver
-                if ~isempty(solver.result)
-                    self.result = solver.result;
-                    % Update the solver name to reflect AUTO solver
-                    self.result.('solver') = self.getName();
-                    self.result.SelectedSolver = solver.getName();
-                end
-                
-                if self.options.verbose
-                    line_printf('AUTO solver: analysis completed successfully by %s.\n', solver.getName());
-                end
-                return;
-            catch ME
-                if self.options.verbose
-                    line_printf('AUTO solver: %s failed with error: %s\n', proposedSolvers{s}.getName(), ME.message);
-                end
-                self.candidateFailed(ME, proposedSolvers{s}.getName());
-                lastError = ME;
-            end
-        end
-        
-        % If we get here, all solvers failed; the last failure's category is the run's
-        if isempty(proposedSolvers) || isempty(regexp(lastError.identifier, '^LINE:[a-z]+:', 'once'))
-            line_error(mfilename, 'All candidate solvers failed to analyze the model.');
-        end
-        line_error(lastError.identifier, mfilename, 'All candidate solvers failed to analyze the model.');
-end
-
+runtime = self.delegate('runAnalyzer', 1, options);
 end

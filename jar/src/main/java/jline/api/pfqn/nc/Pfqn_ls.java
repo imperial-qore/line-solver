@@ -35,7 +35,7 @@ public final class Pfqn_ls {
         for (int i = 0; i < M; i++) {
             Matrix L_row_i = new Matrix(1, R);
             Matrix.extract(L, i, i + 1, 0, R, L_row_i, 0, 0);
-            if (Lsum.get(i) > GlobalConstants.CoarseTol) {
+            if (Lsum.get(i) > 1e-4) { // MATLAB pfqn_ls.m: L(Lsum > 1e-4,:)
                 L_new = Matrix.concatRows(L_new, L_row_i, null);
             }
         }
@@ -45,7 +45,7 @@ public final class Pfqn_ls {
         double lGn;
 
         if (L_new.isEmpty() || N.isEmpty() || N.elementSum() == 0.0
-                || L_new.elementSum() < GlobalConstants.CoarseTol) {
+                || L_new.elementSum() < 1e-4) {
             // Z can be empty here, and an empty class contributes 0, not 0*log(0).
             lGn = -Matrix.factln(N).elementSum();
             for (int r = 0; r < N.length(); r++) {

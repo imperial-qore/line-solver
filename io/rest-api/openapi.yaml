@@ -509,8 +509,30 @@ paths:
         - SRE
       summary: Import traces to model
       description: |
-        Imports distributed traces and generates a queueing network model.
-        Supports OpenTelemetry, Jaeger, and Zipkin formats.
+        Imports distributed traces and builds a model from what they measure.
+        Supports OpenTelemetry, Jaeger, and Zipkin formats; spans are grouped by
+        trace id, and a span with no service name is assigned `unknown_service`.
+
+        - A request is a root span (a span whose parent is not in its trace).
+        - Arrival rate = number of requests / observation window. The window is
+          `options.timeWindow` seconds when given, otherwise first span start to
+          last span end; when the spans carry no start times it is the summed
+          duration of the requests (an upper bound on the rate).
+        - Routing comes from the call trees: the kept spans of a request are
+          visited in call-graph pre-order (children after their parent, siblings
+          by start time), and the probability of going from service A to B (or
+          leaving) is the observed successor frequency, so visit ratios equal
+          span counts per request.
+        - Service time is the mean SELF (exclusive) time of a service's spans:
+          duration minus the time covered by the calls the span made.
+        - `minSpans` and `serviceFilter` drop services; a dropped span is folded
+          into its nearest kept caller.
+
+        `jsimg` output: an open network (Source, one FCFS single-server queue per
+        service with exponential self time, Sink) written by the JAR's JSIMG
+        writer. `lqnx` output: per service an FCFS processor hosting an
+        infinite-server task with one entry, Poisson open arrivals at the entries
+        where requests enter, and synchronous calls with mean = calls per span.
       requestBody:
         required: true
         content:
@@ -1082,28 +1104,87 @@ components:
           type: string
           enum: [jsimg, lqnx]
           default: jsimg
+        options:
+          type: object
+          properties:
+            minSpans:
+              type: integer
+              default: 1
+              description: Minimum number of timed spans for a service to be kept
+            serviceFilter:
+              type: string
+              description: Regular expression a kept service name must match in full
+            timeWindow:
+              type: integer
+              description: Observation window in seconds used for the arrival rate
 
     TraceImportResponse:
       type: object
       properties:
         status:
           type: string
-        model:
+          enum: [completed, failed]
+        runtime:
+          type: number
+        tracesProcessed:
+          type: integer
+          description: Number of traces (span groups by trace id)
+        spansProcessed:
+          type: integer
+          description: Number of spans read
+        servicesDetected:
+          type: integer
+        operationsDetected:
+          type: integer
+        outputFormat:
+          type: string
+        modelContent:
+          type: string
+          description: The generated JSIMG or LQNX document
+        modelSummary:
           type: object
           properties:
-            format:
+            type:
               type: string
-            content:
-              type: string
-        statistics:
-          type: object
-          properties:
-            spanCount:
+              enum: [queueing, layered]
+            stations:
               type: integer
-            serviceCount:
+            classes:
               type: integer
-            operationCount:
+            chains:
               type: integer
+        services:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              spanCount:
+                type: integer
+              operations:
+                type: array
+                items:
+                  type: string
+              avgDurationMs:
+                type: number
+                description: Mean span duration, calls included
+              p50DurationMs:
+                type: number
+              p95DurationMs:
+                type: number
+              p99DurationMs:
+                type: number
+              estimatedServiceRate:
+                type: number
+                description: 1 / mean self (exclusive) time, per second; 0 when the self time is 0
+              callerCounts:
+                type: object
+                additionalProperties:
+                  type: integer
+                description: Number of calls into this service, by calling service
+        error:
+          type: string
 
     MetricsResponse:
       type: object

@@ -60,6 +60,9 @@ inline const std::map<std::string, std::string>& method_type_registry() {
              // the isolated order-independent loss queue: the OI law renormalized
              // over a finite admissible set (qsys_oi_loss), summed exactly
              "oi.loss "
+             // FCFM matching node: product form over independent sets of classes
+             // (qsys_match_fcfm)
+             "matching "
              "uniformization exact.mapmap1 ispn jmva jmva.mva jmva.recal jmva.comom lossn.exact "
              // successive censoring: exact on SolverCTMC's (truncated) chain
              "censor "
@@ -75,7 +78,10 @@ inline const std::map<std::string, std::string>& method_type_registry() {
              "dt.bernoulli1 dt.cycle dt.cycleld "
              // mixed open/closed limited load dependence: the Bruell-Balbo-Afshari
              // effective-capacity MVA evaluates the product form itself, no expansion
-             "ncldmx"},
+             "ncldmx "
+             // direct summation of the product form: exact on a closed model; an
+             // open chain is truncated at options.cutoff, which the caller sets
+             "enum"},
             // coupling from the past samples the stationary law itself
             {"exact,randomized", "cftp nc.cftp"},
             // approximate MVA, open-network decomposition, expansions, mean-field,
@@ -90,7 +96,7 @@ inline const std::map<std::string, std::string>& method_type_registry() {
              // rate frozen at a doubling cutoff, stopped at a relative tolerance
              "oi.trunc "
              "balancedfairness stationtime fld fluid matrix closing statedep softmin pnorm "
-             "mfq rmf tbi minnormal refined kp "
+             "mg1.sjf.fit mfq rmf tbi minnormal refined kp "
              "mam dec mna inap inaprc inapinf ldqbd qbd qiu cdf "
              // synchronous approximation: one-sided by construction, proven only without losses
              "sync "
@@ -112,6 +118,23 @@ inline const std::map<std::string, std::string>& method_type_registry() {
              "mcmc nc.mcmc "
              // fixed-increment time-stepped simulation (SSA 'tstep', WanSH23)
              "tstep"},
+            // methods that had only the per-solver default (in step with
+            // line_method_type.m): M/GI/1 and GI/M/1 under their GI spellings,
+            // Erlang-A as its exact chain, the exact Mt/G/Inf mean, the
+            // loss-network residue transform 'ms' and the MDD CTMC
+            {"exact,deterministic", "mgi1 gim1 erlanga mtginf nc.ms mdd"},
+            // robust queueing, priority AMVA, QED limit, M/GI/s/r+GI; Birman-Kogan
+            // saddle point, uniform expansion and load concealment; cache ray/WKB
+            // expansion; Morrison's DPS expansion; many-server fluid limits with
+            // abandonment, modified offered load, 'aoi' (the 'mfq' alias); the
+            // environment's mean-field, state-vector and fast-switching analyzers;
+            // the UQ quadrature design ('dd' is its alias)
+            {"approximate,deterministic",
+             "rqt priomva qed mgisrgi bk bkue lc rayint morrison ggisgi ggingi tvms mol aoi "
+             "env.meanfield statevec env.avg uq.dd uq.quad"},
+            {"bound,deterministic", "snc mapamva"},
+            // multilevel Monte Carlo (SSA 'mlmc') and the sampled UQ design
+            {"approximate,randomized", "mlmc uq.mc"},
             // per-solver default for a method with no entry of its own; '#' keeps the
             // solver name out of the method namespace, since 'mva' is also a method
             {"exact,deterministic", "#ctmc"},

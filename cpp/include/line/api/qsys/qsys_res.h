@@ -232,6 +232,24 @@ inline double nchoosek_r(double n, double k) {
     return v < 4503599627370496.0 ? std::round(v) : v;
 }
 
+/**
+ * The row C(n, 0..n) by the multiplicative recurrence C(n,k) = C(n,k-1)(n-k+1)/k,
+ * each entry rounded to the integer it is while that integer is exact in double,
+ * as nchoosek_r rounds. While C(n,k-1)(n-k+1) < 2^53 every step is exact, so the
+ * row IS the integers nchoosek_r means to return, without three lgamma calls per
+ * entry (and without their rounding error, which can move nchoosek_r off the
+ * integer once C(n,k) nears 2^52). MATLAB binomRow, JAR binomRow, Python _binom_row.
+ */
+inline std::vector<double> binom_row(unsigned n) {
+    std::vector<double> c(n + 1);
+    c[0] = 1.0;
+    for (unsigned k = 1; k <= n; ++k) {
+        const double v = c[k - 1] * static_cast<double>(n - k + 1) / static_cast<double>(k);
+        c[k] = v < 4503599627370496.0 ? std::round(v) : v;
+    }
+    return c;
+}
+
 /** A percentile vector checked against (0, 100), MATLAB's LINE:Error refusal. */
 inline void check_percentiles(const std::vector<double>& pct, const char* fn) {
     for (double p : pct)

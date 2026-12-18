@@ -1968,7 +1968,10 @@ def mmap_modulate(P: np.ndarray, HT: List, MMAP: List) -> List[np.ndarray]:
         HT_j = [np.asarray(HT[j][i], dtype=np.float64) for i in range(len(HT[j]))]
         MMAP_j = [np.asarray(MMAP[j][i], dtype=np.float64) for i in range(len(MMAP[j]))]
 
-        Q_j[0] = np.kron(HT_j[0], MMAP_j[0])
+        # krons: the holding-time and arrival clocks run together (Kronecker
+        # sum, as in m3a mmap_modulate.m), not a Kronecker product.
+        Q_j[0] = (np.kron(HT_j[0], np.eye(nm[j]))
+                  + np.kron(np.eye(nh[j]), MMAP_j[0]))
         Q_j[2] = np.kron(HT_j[1], np.eye(nm[j]))
 
         for k in range(K):

@@ -27,12 +27,12 @@
  * so the exact instantiation carries the whole sweep in rationals; the
  * conservation law sum_l pij(k,l) + pi0(k) = 1 then holds identically.
  *
- * REFERENCE DEFECT (both codebases): the normalizing constant E of the return
- * list is initialized to 1 and never updated -- MATLAB sets `E=1;` before the
- * sweep and returns it, and the JAR mirrors that with `int E = 1;`. The value
- * is therefore not the cache normalizing constant (use cache_erec for that).
- * It is reproduced here for interface compatibility and flagged in the result
- * struct, not silently recomputed, since callers may rely on the constant.
+ * The normalizing constant follows the same sweep: from E(0) = 1,
+ *
+ *   E(m) = E(m - e_l) m(l) / x(l)   for any list l with m(l) > 0,
+ *
+ * the cache analogue of X(N) = G(N-1)/G(N), and it equals cache_erec(gamma, m).
+ * (MATLAB and the JAR returned a literal 1 before 2026-11-29.)
  */
 
 #include <cstddef>
@@ -53,7 +53,7 @@ struct CacheMvaResult {
     Matrix<T> pij;       ///< (n x h) probability that item k sits in list l
     std::vector<T> x;    ///< (h) per-list throughput
     Matrix<T> u;         ///< (n x h) utilization, x(l) gamma(k,l)
-    T E;                 ///< always 1: see the reference defect noted above
+    T E;                 ///< normalizing constant, equal to cache_erec(gamma, m)
 };
 
 /**
@@ -86,6 +86,7 @@ CacheMvaResult<T> cache_mva(const Matrix<T>& gamma, const std::vector<int>& m) {
     Matrix<T> pi(total, n, zero);
     std::vector<Matrix<T>> pij(total, Matrix<T>(n, h, zero));
     std::vector<T> x(h, zero);
+    std::vector<T> Es(total, one);
 
     std::vector<int> mcur(h, 0);
     for (std::size_t s = 0; s < total; ++s) {
@@ -103,6 +104,7 @@ CacheMvaResult<T> cache_mva(const Matrix<T>& gamma, const std::vector<int>& m) {
                 pij[s](k, l) = p;
                 pi(s, k) += p;
             }
+            Es[s] = Es[s_l] * num_traits<T>::from_int(static_cast<long>(mcur[l])) / x[l];
         }
         // advance the mixed-radix counter
         for (std::size_t l = 0; l < h; ++l) {
@@ -124,7 +126,7 @@ CacheMvaResult<T> cache_mva(const Matrix<T>& gamma, const std::vector<int>& m) {
     r.u = Matrix<T>(n, h, zero);
     for (std::size_t l = 0; l < h; ++l)
         for (std::size_t k = 0; k < n; ++k) r.u(k, l) = x[l] * gamma(k, l);
-    r.E = one;
+    r.E = Es[sfin];
     return r;
 }
 

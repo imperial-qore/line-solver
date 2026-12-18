@@ -1,7 +1,7 @@
 """
-G-Network (Gelenbe Network) with Negative Customers
+Network with Signals That Remove Customers
 
-This example demonstrates SolverAG, the agent-based solver, on a G-network with negative customers.
+This example demonstrates SolverAG, the agent-based solver, on a network with signals that remove customers.
 Negative customers (signals) remove jobs from queues when they arrive,
 modeling job cancellations or service interrupts.
 
@@ -58,7 +58,7 @@ P.set(negClass, negClass, queue2, sink, 1.0)
 model.link(P)
 
 # Solve with AG using INAP method
-print('=== G-Network with Negative Customers ===\n')
+print('=== Network with Signals That Remove Customers ===\n')
 solver_ag = AG(model, 'inap')
 avg_table = solver_ag.get_avg_table()
 

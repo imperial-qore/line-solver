@@ -34,9 +34,11 @@
 #include <vector>
 
 #include "line/util/line_console.h"
+#include "line/api/sn/sn_join_droprate.h"
 #include "line/api/sn/sn_node_metrics.h"
 #include "line/solvers/config_schema.h"
 #include "line/solvers/solver_node_tables.h"
+#include "line/solvers/slotted_request.h"
 #include "line/api/sn/sn_state.h"
 #include "line/api/sym/sym_engines.h"
 #include "line/io/docker_image.h"
@@ -81,14 +83,17 @@
 #include "line/solvers/map_env.h"
 #include "line/solvers/map_env_stages.h"
 #include "line/solvers/mva/solver_mva_prob.h"
+#include "line/solvers/mva/solver_mva_qsys_prio_tardiness.h"
 #include "line/solvers/mva/solver_mva_runner.h"
 #include "line/solvers/nc/solver_nc_busyp.h"
+#include "line/util/line_warning.h"
 #include "line/solvers/nc/solver_nc_cdf.h"
 #include "line/solvers/nc/solver_nc_prob.h"
 #include "line/solvers/nc/solver_nc_runner.h"
 #include "line/solvers/sens/solver_sens_table.h"
 #include "line/solvers/solver_chain_tables.h"
 #include "line/solvers/ssa/solver_ssa_getters.h"
+#include "line/solvers/ssa/solver_ssa_transient.h"
 #include "line/solvers/ssa/ssa_dispatch.h"
 #include "line/solvers/uq/uq_dispatch.h"
 #include "line/solvers/wrappers/ldes/solver_ldes.h"
@@ -100,6 +105,7 @@
 #include "line/io/marshal.h"
 #include "line/util/error.h"
 #include "line/util/websocket.h"
+#include "line/util/platform.h"
 
 namespace {
 
@@ -108,7 +114,7 @@ namespace {
 // different versions depending on which entry point is asked. It sat at 0.1.0
 // while everything else said 3.0.8, because `release/post-release.sh` bumped a
 // list this file was not on; it is on that list now, and on its straggler scan.
-const char* kVersion = "3.0.10";
+const char* kVersion = "3.0.11";
 
 /**
  * Whether `-a avg` prints its table as JSON, i.e. `-o json`.
@@ -243,6 +249,12 @@ struct Knobs {
     // 500 is a different number reported as theirs, which is why it travels
     // rather than being dropped the way the execution backends are.
     long long max_states = -1;
+    // --exec, --nworkers, --endpoints: the execution backend of the SolverAG sweep
+    // (config 'exec', 'nworkers', 'endpoints'). They place the work and do not
+    // change the iterates. Empty / < 0 = not given, so AgOptions keeps serial.
+    std::string ag_exec;
+    long long ag_nworkers = -1;
+    std::string ag_endpoints;
     // --multiserver, the AMVA rule that decides WHICH algorithm serves a
     // multiserver model. Empty = not given, so the solver keeps its default:
     // a rule this CLI silently dropped made every delegated solve answer under
@@ -253,6 +265,12 @@ struct Knobs {
     // keeps 'default' (the MMT transform); 'ht' is Heidelberger-Trivedi, which
     // is a different answer to the same model rather than a faster one.
     std::string fork_join;
+    // --highvar, `options.config.highvar`: the high-variability correction
+    // SolverNC applies to a non-product-form FCFS station (`npfqn_nonexp_approx`).
+    // Empty = not given, so SolverNC keeps its 'interp' default; 'default' and
+    // 'none' leave the demands as declared, which is what an example built on
+    // the generic Solver.defaultOptions runs.
+    std::string highvar;
     // The solver console has NO knob of its own: it IS VerboseLevel::DEBUG,
     // so `-v debug` is what asks for the running progress log.
     std::size_t samples = 0;   // 0 = not given
@@ -292,6 +310,10 @@ struct Knobs {
     // refuses a non-integer or out-of-range one as the reference does).
     std::string censor_level;               // empty = not given
     std::optional<double> censor_level_index;  // unset = not given
+    // --censor-states-max, `options.config.censor_states_max` of the MAM
+    // 'censor' method: the largest CTMC it solves (the solver's default, 10000,
+    // when not given), since its level blocks are dense.
+    long censor_states_max = -1;            // -1 = not given
     // --mapmsg-quantization, `options.config.mapmsg_quantization` of the MAM
     // MAP/M/s+G reneging analyzer: the regime count of the patience CDF.
     int mapmsg_quantization = -1;  // -1 = not given
@@ -346,6 +368,9 @@ struct Knobs {
     // < 0 = not given, left unset: `ssa_resolve_warmupfrac` then picks 0.2 for a
     // model with an open class and 0 otherwise.
     double warmupfrac = -1.0;
+    // --confint <level>, `options.confint`: batch-means confidence intervals of -s ssa at this level, in
+    // (0,1). 0 = not asked, and the point estimates are then untouched.
+    double confint = 0.0;
     // --pstar, `options.config.pstar`: the exponent of the fluid p-norm
     // smoothing (Ruuskanen et al., PEVA 151 (2021), eq. (26)). It selects the
     // DRIFT the matrix method integrates, so a solve that never receives it
@@ -416,9 +441,15 @@ struct Knobs {
     std::string interlock_method;
     double interlock_maxpaths = -1.0;
     std::string interlock_refpath_scope;
+    // --relax / --relax-factor / --relax-min / --relax-history: config.relax* of SolverLN.
+    std::string relax;
+    double relax_factor = -1.0;
+    double relax_min = -1.0;
+    long relax_history = -1;
     bool interlock_knobs_given() const {
         return !interlock_method.empty() || interlock_maxpaths >= 0.0 ||
-               !interlock_refpath_scope.empty();
+               !interlock_refpath_scope.empty() || !relax.empty() || relax_factor >= 0.0 ||
+               relax_min >= 0.0 || relax_history >= 0;
     }
     // --lld STATION=EXPR (repeatable), --nlp-alpha, --nlp-warm, --nlp-maxiter,
     // --nlp-fork, --warmstart, --mol-iter-max, --mol-iter-tol,
@@ -533,6 +564,7 @@ struct Knobs {
      * ensemble of -a tran / -a tranprob averages over. 0 keeps the engine default of 10.
      */
     int jmt_replications = 0;
+    std::size_t ssa_replications = 0;
     // ---- the JAR CLI's own five, ported so `line-cli` answers every question
     // `jline.cli.LineCLI` answers ------------------------------------------
     /**
@@ -546,6 +578,16 @@ struct Knobs {
      * marginal law needs the first. Empty = not given.
      */
     std::vector<long> state;
+    /**
+     * `--state-aggr`, the AGGREGATED state of the node named by `--node`: one
+     * job count per class, `getProbAggr(node, state_a)`'s second argument under
+     * `-s ssa -a prob`. It is NOT `--state`, which is the node's ENCODED row:
+     * `@@SolverSSA/getProbAggr.m` matches the caller's vector against the
+     * per-class counts of `sampleSysAggr`, so a per-class vector sent as
+     * `--state` would be read as a row of the wrong width or, worse, as a
+     * different state of the right width. Empty = not given.
+     */
+    std::vector<long> state_aggr;
     /**
      * `--events`, the length of a sampled trajectory, `options.samples` of
      * `@@SolverSSA/sample`. It is NOT `--samples`: the JAR keeps them apart
@@ -764,6 +806,12 @@ void reset_invocation_state(bool keep_stdin_override) {
     // narrate the one after it. LineConsole::reset() drops any open run; the
     // level is set again from g_verbosity by every entry point below.
     line::util::LineConsole::reset();
+    // The line_warning queue is process-wide, and `emit_json` drains it into
+    // the envelope's `warnings`. A fresh process starts with it empty; an
+    // in-process `cli::run` (or a server request) used to inherit whatever the
+    // host's earlier solves had queued, so a SolverENV warning raised by an
+    // unrelated caller rode in an MVA answer the binary prints without it.
+    line::util::LineWarnings::clear();
 }
 
 /**
@@ -791,36 +839,20 @@ void warn_priorities_ignored(line::qn::Network<T>& net) {
                  "Priorities will be ignored.\n");
 }
 
+/** Removes a staged model file after its reader returns or throws. */
+struct Unstage {
+    const std::string& path;
+    ~Unstage() { if (!path.empty()) std::remove(path.c_str()); }
+};
+
 /** Read the model named by `file`, or stdin when it is empty. */
 template <class T>
 line::qn::Network<T> read_model(const std::string& file) {
-    if (g_pnml_input) {
-        // The PNML reader walks a DOM and has no stdin form, so a piped document
-        // is staged to a temporary file, as the JSIM arm below does.
-        if (!file.empty()) {
-            line::qn::Network<T> net = line::io::pnml_load<T>(file);
-            warn_priorities_ignored(net);
-            return net;
-        }
-        const std::string tmp = line::io::jsim_stage_stdin(stdin_model_text());
-        line::qn::Network<T> net = line::io::pnml_load<T>(tmp);
-        std::remove(tmp.c_str());
-        warn_priorities_ignored(net);
-        return net;
-    }
-    if (g_jsim_input) {
-        // The JSIM reader walks a DOM and has no stdin form, so a piped JMT
-        // document is staged to a temporary file rather than refused: `cat
-        // model.jsimg | line-cli -i jsimg` is how the JAR CLI is used and the
-        // Docker image documents it.
-        if (!file.empty()) {
-            line::qn::Network<T> net = line::io::read_jsim<T>(file);
-            warn_priorities_ignored(net);
-            return net;
-        }
-        const std::string tmp = line::io::jsim_stage_stdin(stdin_model_text());
-        line::qn::Network<T> net = line::io::read_jsim<T>(tmp);
-        std::remove(tmp.c_str());
+    if (g_pnml_input || g_jsim_input) {
+        const std::string staged = file.empty() ? line::io::jsim_stage_stdin(stdin_model_text()) : "";
+        const Unstage cleanup{staged};
+        const std::string& path = file.empty() ? staged : file;
+        auto net = g_pnml_input ? line::io::pnml_load<T>(path) : line::io::read_jsim<T>(path);
         warn_priorities_ignored(net);
         return net;
     }
@@ -830,8 +862,7 @@ line::qn::Network<T> read_model(const std::string& file) {
         return net;
     }
     std::istringstream in(stdin_model_text());
-    line::io::detail::json root;
-    in >> root;
+    const auto root = line::io::detail::read_model_document(in, "stdin");
     line::qn::Network<T> net = line::io::build_network_from_json<T>(root);
     warn_priorities_ignored(net);
     return net;
@@ -842,8 +873,7 @@ template <class T>
 line::env::Environment<T> read_env_model(const std::string& file) {
     if (!file.empty()) return line::io::read_environment_json<T>(file);
     std::istringstream in(stdin_model_text());
-    line::io::detail::json root;
-    in >> root;
+    const auto root = line::io::detail::read_model_document(in, "stdin");
     return line::io::build_environment_from_json<T>(root);
 }
 
@@ -1047,6 +1077,20 @@ void emit_analysis(const char* key, const line::reg::Json& payload, const std::s
     out[key] = body;
     out["arith"] = line::num_traits<T>::name();
     if (!method.empty()) out["method"] = method;
+    // line_warning's queue (util/line_warning.h): the warnings of this run ride
+    // beside the answer, so a JSON consumer sees what a text reader sees on stderr.
+    const std::vector<line::util::LineWarningEntry> warned = line::util::LineWarnings::take();
+    if (!warned.empty()) {
+        line::reg::Json wj = line::reg::Json::array();
+        for (std::size_t i = 0; i < warned.size(); ++i) {
+            line::reg::Json w = line::reg::Json::object();
+            w["who"] = warned[i].who;
+            w["text"] = warned[i].text;
+            wj.push_back(w);
+            std::fprintf(stderr, "Warning: %s\n", warned[i].text.c_str());
+        }
+        out["warnings"] = wj;
+    }
     emit_document(dump_document(out));
 }
 
@@ -1471,6 +1515,35 @@ int solve_model_jmt_tranprob(const line::qn::NetworkStruct<double>& sn,
 }
 
 /**
+ * The logged events of a JMT sample path, COLUMNAR, as the `eventLog` block of
+ * the `-s jmt -a sample` payload: `t`, `node` (0-based), `type` ("ARV" or
+ * "DEP"), `class` (0-based) and `job` (JMT's job id). They are the rows
+ * `JMTIO.parseLogs` turns into `Event(type, node, class, NaN, [], t, job)`, and
+ * like it the INIT marker, which belongs to no class, is not one of them.
+ */
+line::reg::Json jmt_event_log_json(const std::vector<line::jmt::JmtEvent>& ev) {
+    line::reg::Json t = line::reg::Json::array(), nd = line::reg::Json::array(),
+                    ty = line::reg::Json::array(), cl = line::reg::Json::array(),
+                    jb = line::reg::Json::array();
+    for (std::size_t i = 0; i < ev.size(); ++i) {
+        if (ev[i].type == line::jmt::JmtEventType::INIT || ev[i].cls == 0 || ev[i].node == 0)
+            continue;
+        t.push_back(ev[i].t);
+        nd.push_back(ev[i].node - 1);
+        ty.push_back(ev[i].type == line::jmt::JmtEventType::ARV ? "ARV" : "DEP");
+        cl.push_back(ev[i].cls - 1);
+        jb.push_back(ev[i].job);
+    }
+    line::reg::Json out = line::reg::Json::object();
+    out["t"] = t;
+    out["node"] = nd;
+    out["type"] = ty;
+    out["class"] = cl;
+    out["job"] = jb;
+    return out;
+}
+
+/**
  * `-s jmt -a sample`: `sampleSysAggr`, one simulated trajectory; with `--node`,
  * that node's own block (`sampleAggr`) instead.
  *
@@ -1508,6 +1581,7 @@ int solve_model_jmt_sample(const line::qn::NetworkStruct<double>& sn,
             line::reg::Json cols = line::reg::Json::array();
             for (std::size_t c = 0; c < K; ++c) cols.push_back(sn.classes[c].name);
             p["columns"] = cols;
+            p["eventLog"] = jmt_event_log_json(tr.event);
             emit_analysis<double>("sample", p, std::string("jsim"));
             return 0;
         }
@@ -1551,6 +1625,7 @@ int solve_model_jmt_sample(const line::qn::NetworkStruct<double>& sn,
             for (std::size_t c = 0; c < K; ++c)
                 cols.push_back(sn.stations[i].name + "," + sn.classes[c].name);
         p["columns"] = cols;
+        p["eventLog"] = jmt_event_log_json(tr.event);
         emit_analysis<double>("sample", p, std::string("jsim"));
         return 0;
     }
@@ -1756,7 +1831,16 @@ int solve_model_jmt(const std::string& file, const Knobs& k, const std::string& 
     if (!r.RCI.empty()) ci["RNCI"] = matrix_json<double>(r.RCI);
     if (!r.TCI.empty()) ci["TNCI"] = matrix_json<double>(r.TCI);
     if (!r.ACI.empty()) ci["ANCI"] = matrix_json<double>(r.ACI);
-    if (!ci.empty()) avg_extra["CI"] = ci;
+    if (!ci.empty()) {
+        // (station x class) in THIS struct's order, which a host keys by name, as
+        // `-s ssa` does: without the names the block cannot be placed at all
+        line::reg::Json cst = line::reg::Json::array(), ccl = line::reg::Json::array();
+        for (std::size_t i = 0; i < sn.nstations; ++i) cst.push_back(sn.stations[i].name);
+        for (std::size_t c = 0; c < sn.nclasses; ++c) ccl.push_back(sn.classes[c].name);
+        ci["Station"] = cst;
+        ci["JobClass"] = ccl;
+        avg_extra["CI"] = ci;
+    }
     print_avg_table<double>(sn, table, avg_extra);
 
     // The readable rendering prints the half-widths beside the table rather
@@ -1843,17 +1927,30 @@ int solve_nc_cftp_avg(const line::qn::NetworkStruct<T>& sn, const line::nc::NcSo
 }
 
 /**
+ * `--cutoff` for SolverNC, in either spelling. Only method `enum` reads it: it
+ * truncates every open class at that many jobs per station (pfqn_ncenum), so a
+ * scalar or the (station x class) table is handed through unchanged.
+ */
+static void nc_apply_cutoff(line::nc::NcSolverOptions& opt, const Knobs& k) {
+    if (k.cutoff >= 0.0) opt.cutoff = k.cutoff;
+    for (const std::vector<std::size_t>& row : k.cutoff_mat)
+        opt.cutoff_mat.emplace_back(row.begin(), row.end());
+}
+
+/**
  * Solve a Network model.json with SolverNC and print the same table.
  *
  * `--samples` and `--seed` are wired because NC has stochastic methods that read
  * them ('mci', 'imci', 'ls', 'is', 'sampling' and 'mcmc'), and a run length nobody
- * can set is a method nobody can drive. `highvar` still has no flag and keeps its
- * SolverOptions('NC') default rather than being invented here.
+ * can set is a method nobody can drive. `highvar` comes from `--highvar` and otherwise
+ * keeps its SolverOptions('NC') default.
  */
 template <class T>
 int solve_model_nc(const std::string& file, const Knobs& k) {
     line::qn::Network<T> net = read_model<T>(file);
     line::nc::NcSolverOptions opt;
+    nc_apply_cutoff(opt, k);
+    if (!k.highvar.empty()) opt.highvar = k.highvar;
     if (!k.method.empty() && k.method != "default") opt.method = k.method;
     if (k.tol >= 0.0) opt.tol = k.tol;
     if (k.iter_tol >= 0.0) opt.iter_tol = k.iter_tol;
@@ -1940,6 +2037,18 @@ void apply_ag_knobs(const Knobs& k, line::ag::AgOptions& opt) {
     if (k.tol >= 0.0) opt.tol = k.tol;
     if (k.iter_max >= 0) opt.iter_max = k.iter_max;
     if (k.max_states > 0) opt.max_states = static_cast<std::size_t>(k.max_states);
+    if (!k.ag_exec.empty()) opt.exec = k.ag_exec;
+    if (k.ag_nworkers >= 0) opt.nworkers = static_cast<unsigned>(k.ag_nworkers);
+    if (!k.ag_endpoints.empty()) {
+        opt.endpoints.clear();
+        std::size_t b = 0;
+        while (b <= k.ag_endpoints.size()) {
+            std::size_t e = k.ag_endpoints.find(',', b);
+            if (e == std::string::npos) e = k.ag_endpoints.size();
+            if (e > b) opt.endpoints.push_back(k.ag_endpoints.substr(b, e - b));
+            b = e + 1;
+        }
+    }
     if (!k.nonmkv.empty()) opt.nonmkv = k.nonmkv;
 }
 
@@ -2004,6 +2113,8 @@ line::mam::MamOptions mam_options(const Knobs& k) {
     if (k.ispn_maxlevel >= 0) opt.ispn_maxlevel = static_cast<std::size_t>(k.ispn_maxlevel);
     if (!k.censor_level.empty()) opt.censor_level = k.censor_level;
     if (k.censor_level_index.has_value()) opt.censor_level_index = k.censor_level_index;
+    if (k.censor_states_max >= 0)
+        opt.censor_states_max = static_cast<std::size_t>(k.censor_states_max);
     if (k.mapmsg_quantization >= 0)
         opt.mapmsg_quantization = static_cast<std::size_t>(k.mapmsg_quantization);
     if (!k.timescale.empty()) opt.timescale = k.timescale;
@@ -2608,12 +2719,12 @@ int solve_model_lqns_network(const std::string& file, const Knobs& k) {
  */
 template <class T>
 int emit_default_cdf(const char* solver_name, const line::qn::NetworkStruct<T>& sn,
-                     const line::mva::AvgResult<T>& r) {
+                     const line::mva::AvgResult<T>& r, const std::vector<double>& percentiles = {}) {
     const std::vector<std::vector<line::solvers::DefaultCdfCurve>> RD =
-        line::solvers::solver_default_cdf_respt<T>(sn, r.RN);
+        line::solvers::solver_default_cdf_respt<T>(sn, r.RN, percentiles);
     if (g_json_output) {
         line::reg::Json p = line::reg::Json::object();
-        p["type"] = "CdfRespT";
+        p["type"] = percentiles.empty() ? "CdfRespT" : "PerctRespT";
         p["indexBase"] = 0;
         line::reg::Json arr = line::reg::Json::array();
         for (std::size_t i = 0; i < RD.size(); ++i)
@@ -2624,15 +2735,21 @@ int emit_default_cdf(const char* solver_name, const line::qn::NetworkStruct<T>& 
                 e["JobClass"] = sn.classes[c].name;
                 e["station"] = i;
                 e["jobclass"] = c;
+                e["method"] = RD[i][c].method;
+                if (!percentiles.empty()) {
+                    e["percentileLevels"] = percentiles;
+                    e["percentiles"] = RD[i][c].t;
+                }
                 e["t"] = line::reg::Json(RD[i][c].t);
                 e["F"] = line::reg::Json(RD[i][c].F);
                 arr.push_back(e);
             }
         p["respt"] = arr;
-        emit_analysis<T>("cdf", p, std::string());
+        if (!percentiles.empty()) p["percentileLevels"] = percentiles;
+        emit_analysis<T>(percentiles.empty() ? "cdf" : "perct", p, r.actualmethod);
         return 0;
     }
-    std::printf("%s arith=%s method=%s (exponential fallback with the solver's mean)\n",
+    std::printf("%s arith=%s method=%s (service law at delays, exponential fit elsewhere)\n",
                 solver_name, line::num_traits<T>::name(), r.actualmethod.c_str());
     std::printf("%-16s %-14s %14s %14s\n", "Station", "JobClass", "Time", "F(t)");
     for (std::size_t i = 0; i < RD.size(); ++i)
@@ -2643,9 +2760,9 @@ int emit_default_cdf(const char* solver_name, const line::qn::NetworkStruct<T>& 
     return 0;
 }
 
-/** `-s mva -a cdf`: the inherited exponential fallback over the MVA means. */
+/** MVA quantiles from the delay service law or the mean-matched queue approximation. */
 template <class T>
-int solve_model_mva_cdf(const std::string& file, const Knobs& k) {
+int solve_model_mva_cdf(const std::string& file, const Knobs& k, bool perct) {
     line::qn::Network<T> net = read_model<T>(file);
     line::mva::MvaOptions opt;
     if (!k.method.empty() && k.method != "default") opt.method = k.method;
@@ -2656,7 +2773,13 @@ int solve_model_mva_cdf(const std::string& file, const Knobs& k) {
     if (!k.fork_join.empty()) opt.fork_join = k.fork_join;
     line::Matrix<T> init;
     const line::mva::AvgResult<T> r = line::mva::solver_mva_run_analyzer(net.get_struct(), opt, init);
-    return emit_default_cdf<T>("SolverMVA", net.get_struct(), r);
+    std::vector<double> levels;
+    if (perct) {
+        levels = percentile_levels(k);
+        // The CLI normalizes levels to probabilities. MVA accepts percentages.
+        for (double& level : levels) level *= 100.0;
+    }
+    return emit_default_cdf<T>("SolverMVA", net.get_struct(), r, levels);
 }
 
 /** `-s ag -a cdf`: the inherited exponential fallback over the RCAT means. */
@@ -2958,7 +3081,12 @@ int solve_ctmc_avg(const line::qn::NetworkStruct<T>& sn, const line::ctmc::CtmcO
     const line::ctmc::CtmcAnySolution<T> a = line::ctmc::solver_ctmc_analyzer_any(sn, opt);
     const line::mva::AvgResult<T> r = line::ctmc::solver_ctmc_avg_table(sn, a.sol, opt.method);
     print_ctmc_banner<T>(a.sol);
-    print_avg_table<T>(sn, r);
+    line::reg::Json extra = line::reg::Json::object();
+    if (!a.sol.truncation_cutoff.empty()) {
+        extra["truncation"]["cutoff"] = a.sol.truncation_cutoff;
+        extra["truncation"]["boundaryMass"] = a.sol.boundary_mass;
+    }
+    print_avg_table<T>(sn, r, extra);
     // A PARKED JOB IS IN NO QLen COLUMN: it left its station and sits in the
     // region's FIFO, so the model's population balances only once this is read
     // alongside the table rather than instead of it.
@@ -4256,7 +4384,23 @@ int solve_model_ssa_prob(const std::string& file, const Knobs& k) {
     if (k.seed) opt.seed = k.seed;
     if (k.warmupfrac >= 0.0) opt.warmupfrac = k.warmupfrac;
     if (k.cutoff >= 0.0) opt.cutoff = k.cutoff;
-    const line::ssa::SsaProbReport r = line::ssa::solver_ssa_prob<T>(sn, opt);
+    // `--state` with `--node`: getProb(node, state), the row being the node's whole encoded state.
+    std::vector<T> state_row;
+    if (!k.state.empty()) {
+        if (!k.node)
+            throw line::InputError(
+                "--state is the state of ONE node and needs --node to say which; a bare state "
+                "vector cannot be matched against a network whose nodes have different widths");
+        for (std::size_t i = 0; i < k.state.size(); ++i)
+            state_row.push_back(line::num_traits<T>::from_int(k.state[i]));
+    }
+    // `--state-aggr` with `--node`: getProbAggr(node, state_a), a per-class count.
+    std::vector<double> aggr_counts;
+    for (std::size_t i = 0; i < k.state_aggr.size(); ++i)
+        aggr_counts.push_back(static_cast<double>(k.state_aggr[i]));
+    const line::ssa::SsaProbReport r = line::ssa::solver_ssa_prob<T>(
+        sn, opt, k.state.empty() ? 0 : k.node, state_row, k.state_aggr.empty() ? 0 : k.node,
+        aggr_counts);
 
     if (g_json_output) {
         line::reg::Json p = line::reg::Json::object();
@@ -4292,6 +4436,45 @@ int solve_model_ssa_prob(const std::string& file, const Knobs& k) {
     for (std::size_t i = 0; i < sn.nstations; ++i)
         std::printf("%-20s %14.8g %14.8g\n", sn.stations[i].name.c_str(), r.marg[i].prob,
                     r.aggr[i].prob);
+    return 0;
+}
+
+int solve_model_ssa_tran(const std::string& file, const Knobs& k) {
+    auto net = read_model<double>(file);
+    const auto& sn = net.get_struct();
+    line::ssa::SsaSerialOptions opt;
+    if (!k.method.empty()) opt.method = k.method;
+    if (k.events || k.samples) opt.samples = k.events ? k.events : k.samples;
+    if (k.seed) opt.seed = k.seed;
+    if (k.cutoff >= 0.0) opt.cutoff = k.cutoff;
+    opt.timestep = k.timestep;
+    const auto tr = line::ssa::solver_ssa_get_tran_avg(sn, opt, k.t0, k.t1,
+        k.ssa_replications ? k.ssa_replications : 8);
+    line::reg::Json curves = line::reg::Json::array();
+    if (!g_json_output)
+        std::printf("%-16s %-14s %12s %12s %12s %12s\n", "Station", "JobClass", "Time", "QLen", "Util", "Tput");
+    for (std::size_t i = 0; i < sn.nstations; ++i) {
+        for (std::size_t r = 0; r < sn.nclasses; ++r) {
+            std::vector<double> q, u, x;
+            for (std::size_t p = 0; p < tr.t.size(); ++p) {
+                if (!g_json_output) {
+                    std::printf("%-16s %-14s %12.6g %12.6g %12.6g %12.6g\n",
+                        sn.stations[i].name.c_str(), sn.classes[r].name.c_str(),
+                        tr.t[p], tr.Q[p](i, r), tr.U[p](i, r), tr.T[p](i, r));
+                } else {
+                    q.push_back(tr.Q[p](i, r));
+                    u.push_back(tr.U[p](i, r));
+                    x.push_back(tr.T[p](i, r));
+                }
+            }
+            if (g_json_output)
+                curves.push_back({{"Station", sn.stations[i].name}, {"JobClass", sn.classes[r].name},
+                    {"station", i}, {"jobclass", r}, {"t", tr.t}, {"QLen", q}, {"Util", u}, {"Tput", x}});
+        }
+    }
+    if (g_json_output)
+        emit_analysis<double>("tran", {{"type", "TranAvgTable"}, {"indexBase", 0},
+            {"t0", k.t0}, {"t1", k.t1}, {"curves", curves}}, "serial");
     return 0;
 }
 
@@ -4425,6 +4608,7 @@ int solve_model_ssa(const std::string& file, const Knobs& k) {
     if (k.warmupfrac >= 0.0) opt.warmupfrac = k.warmupfrac;
     if (k.cutoff >= 0.0) opt.cutoff = k.cutoff;
     if (k.timestep > 0.0) opt.timestep = k.timestep;  // `--timestep`, the fixed step of -m tstep
+    opt.confint = k.confint;
     // The cache write-back is COLLECTED HERE, not only on the `-a node` path:
     // the realized hit and miss shares are what the sample path measured, and
     // `-a avg` is the arm MATLAB's lang='cpp' bridge calls. Without it
@@ -4473,6 +4657,26 @@ int solve_model_ssa(const std::string& file, const Knobs& k) {
     // (0.62372/1.02229 is 0.610, not the 0.3038 beside it). Taken on the
     // measured-cache-split struct for the same reason ResidT is.
     const line::Matrix<T> AN = line::mva::sn_get_arvr_from_tput<T>(snw, to_matrix<T>(r.TN));
+    // THE CONFIDENCE INTERVALS ride beside the table under the keys JMT and LDES use, so one host reader
+    // serves every simulator (batch means of the engine that ran, `ssa_batch_ci`).
+    if (r.QNCI.rows() > 0) {
+        line::reg::Json ci = line::reg::Json::object();
+        ci["QNCI"] = matrix_json<double>(r.QNCI);
+        ci["UNCI"] = matrix_json<double>(r.UNCI);
+        ci["RNCI"] = matrix_json<double>(r.RNCI);
+        ci["TNCI"] = matrix_json<double>(r.TNCI);
+        ci["ANCI"] = matrix_json<double>(r.ANCI);
+        ci["WNCI"] = matrix_json<double>(r.WNCI);
+        // the matrices are (station x class) in THIS struct's station order, which
+        // a host keys by name, as it keys the table rows
+        line::reg::Json cst = line::reg::Json::array(), ccl = line::reg::Json::array();
+        for (std::size_t i = 0; i < sn.nstations; ++i) cst.push_back(sn.stations[i].name);
+        for (std::size_t c = 0; c < sn.nclasses; ++c) ccl.push_back(sn.classes[c].name);
+        ci["Station"] = cst;
+        ci["JobClass"] = ccl;
+        extra["CI"] = ci;
+        extra["confint"] = opt.confint;
+    }
     emit_avg_table<T>(sn, r.method, [&](std::size_t i, std::size_t c) {
         AvgRow row;
         row.q = r.QN(i, c);
@@ -4487,6 +4691,16 @@ int solve_model_ssa(const std::string& file, const Knobs& k) {
                     : line::num_traits<T>::to_double(AN(i, c));
         return row;
     }, extra);
+    // The half-widths print beside the table, as the JMT arm does: the table keeps its six columns.
+    if (!g_json_output && r.QNCI.rows() > 0) {
+        std::printf("%-16s %-14s %12s %12s %12s %12s %12s %12s\n", "Station", "JobClass", "QLenCI",
+                    "UtilCI", "RespTCI", "ResidTCI", "ArvRCI", "TputCI");
+        for (std::size_t i = 0; i < sn.nstations && i < r.QNCI.rows(); ++i)
+            for (std::size_t c = 0; c < sn.nclasses; ++c)
+                std::printf("%-16s %-14s %12.6g %12.6g %12.6g %12.6g %12.6g %12.6g\n",
+                            sn.stations[i].name.c_str(), sn.classes[c].name.c_str(), r.QNCI(i, c),
+                            r.UNCI(i, c), r.RNCI(i, c), r.WNCI(i, c), r.ANCI(i, c), r.TNCI(i, c));
+    }
     return 0;
 }
 
@@ -4798,7 +5012,24 @@ int solve_model_env(const std::string& file, const Knobs& k) {
     // An ensemble built on SolverCTMC stages therefore has to say so, or the
     // engine answers the fluid ensemble under its name -- which is what the
     // hosts refused lang='cpp' for.
-    if (!k.stage_solver.empty()) opt.stage_solver = k.stage_solver;
+    if (!k.stage_solver.empty()) {
+        if (k.stage_solver.find(',') != std::string::npos) {
+            std::string cur;
+            for (std::size_t i = 0; i <= k.stage_solver.size(); ++i) {
+                if (i == k.stage_solver.size() || k.stage_solver[i] == ',') {
+                    std::string tok = cur;
+                    if (tok == "fld") tok = "fluid";
+                    opt.stage_solvers.push_back(tok);
+                    cur.clear();
+                } else {
+                    cur.push_back(k.stage_solver[i]);
+                }
+            }
+            if (!opt.stage_solvers.empty()) opt.stage_solver = opt.stage_solvers[0];
+        } else {
+            opt.stage_solver = (k.stage_solver == "fld") ? "fluid" : k.stage_solver;
+        }
+    }
     if (k.cutoff >= 0.0) opt.stage_cutoff = k.cutoff;
     // `--stiff`: the CTMC stages' transient integrator. It is part of the
     // answer: renv_threestages_repairmen states stiff = false on its stages.
@@ -4921,6 +5152,23 @@ int solve_model_fluid_var(const std::string& file, const Knobs& k) {
                 p["QStd"].push_back(r.moments.QStd(i, c));
             }
         p["Sigma"] = matrix_json<double>(r.moments.Sigma);
+        // The cache layer's second moment (`minnormal` on a cache model), one
+        // entry per cache in the shape of native Python's `moments['cache']`:
+        // node is the 0-based node index, as indexBase says.
+        if (!r.moments.cache.empty()) {
+            line::reg::Json cj = line::reg::Json::array();
+            for (std::size_t c = 0; c < r.moments.cache.size(); ++c) {
+                const line::fluid::FluidCacheMomentReport& cm = r.moments.cache[c];
+                line::reg::Json e = line::reg::Json::object();
+                e["node"] = cm.node;
+                e["pi0"] = cm.pi0;
+                e["Sigma"] = matrix_json<double>(cm.Sigma);
+                e["pi0Var"] = cm.pi0Var;
+                e["missProbVar"] = cm.missProbVar;
+                cj.push_back(e);
+            }
+            p["cache"] = cj;
+        }
         emit_analysis<T>("var", p, r.method);
         return 0;
     }
@@ -4933,6 +5181,16 @@ int solve_model_fluid_var(const std::string& file, const Knobs& k) {
             std::printf("%-16s %-14s %12.6g %12.6g\n", sn.stations[i].name.c_str(),
                         sn.classes[c].name.c_str(), r.moments.QVar(i, c), r.moments.QStd(i, c));
         }
+    for (std::size_t c = 0; c < r.moments.cache.size(); ++c) {
+        const line::fluid::FluidCacheMomentReport& cm = r.moments.cache[c];
+        std::printf("\nCache %s miss-indicator moments\n", sn.nodes[cm.node].name.c_str());
+        std::printf("%-8s %12s %12s\n", "Item", "pi0", "pi0Var");
+        for (std::size_t i = 0; i < cm.pi0.size() && i < cm.pi0Var.size(); ++i)
+            std::printf("%-8zu %12.6g %12.6g\n", i + 1, cm.pi0[i], cm.pi0Var[i]);
+        std::printf("%-14s %12s\n", "JobClass", "missProbVar");
+        for (std::size_t k = 0; k < cm.missProbVar.size() && k < sn.nclasses; ++k)
+            std::printf("%-14s %12.6g\n", sn.classes[k].name.c_str(), cm.missProbVar[k]);
+    }
     return 0;
 }
 
@@ -5106,6 +5364,13 @@ int solve_model_fluid_tranvar(const std::string& file, const Knobs& k) {
         for (std::size_t j = 0; j < tr.Sigma.size(); ++j)
             sig.push_back(matrix_json<double>(tr.Sigma[j]));
         p["Sigma"] = sig;
+        // `Sigma` aggregated onto station-class pairs, (M*K) x (M*K) per time point and indexed
+        // ir = r*M + i (0-based here, (r-1)*M + i in MATLAB): the QCOVT of getTranAvgVar, in an
+        // index space a caller can use without knowing the phase layout `Sigma` is in.
+        line::reg::Json qcov = line::reg::Json::array();
+        for (std::size_t j = 0; j < tr.QCov.size(); ++j)
+            qcov.push_back(matrix_json<double>(tr.QCov[j]));
+        p["QCov"] = qcov;
         emit_analysis<T>("tranvar", p, "kp");
         return 0;
     }
@@ -5646,6 +5911,8 @@ int solve_model_normconst(const std::string& file, const Knobs& k, const std::st
     std::string method;
     if (solver == "nc") {
         line::nc::NcSolverOptions opt;
+        nc_apply_cutoff(opt, k);
+        if (!k.highvar.empty()) opt.highvar = k.highvar;
         if (!k.method.empty() && k.method != "default") opt.method = k.method;
         if (k.tol >= 0.0) opt.tol = k.tol;
         if (k.iter_tol >= 0.0) opt.iter_tol = k.iter_tol;
@@ -5707,6 +5974,8 @@ int solve_model_nc_prob(const std::string& file, const Knobs& k) {
     } else {
         line::qn::Network<T> net = read_model<T>(file);
         line::nc::NcSolverOptions opt;
+        nc_apply_cutoff(opt, k);
+        if (!k.highvar.empty()) opt.highvar = k.highvar;
         if (!k.method.empty() && k.method != "default") opt.method = k.method;
         if (k.tol >= 0.0) opt.tol = k.tol;
         if (k.iter_tol >= 0.0) opt.iter_tol = k.iter_tol;
@@ -5860,6 +6129,8 @@ template <class T>
 int solve_model_nc_sysmarg(const std::string& file, const Knobs& k) {
     line::qn::Network<T> net = read_model<T>(file);
     line::nc::NcSolverOptions opt;
+    nc_apply_cutoff(opt, k);
+    if (!k.highvar.empty()) opt.highvar = k.highvar;
     if (!k.method.empty() && k.method != "default") opt.method = k.method;
     if (k.tol >= 0.0) opt.tol = k.tol;
     const line::qn::NetworkStruct<T>& sn = net.get_struct();
@@ -5937,6 +6208,8 @@ template <class T>
 int solve_model_nc_marg(const std::string& file, const Knobs& k) {
     line::qn::Network<T> net = read_model<T>(file);
     line::nc::NcSolverOptions opt;
+    nc_apply_cutoff(opt, k);
+    if (!k.highvar.empty()) opt.highvar = k.highvar;
     if (!k.method.empty() && k.method != "default") opt.method = k.method;
     if (k.tol >= 0.0) opt.tol = k.tol;
     if (k.iter_tol >= 0.0) opt.iter_tol = k.iter_tol;
@@ -5957,7 +6230,11 @@ int solve_model_nc_marg(const std::string& file, const Knobs& k) {
                                    "reported per station");
         ists.push_back(ist);
     } else {
-        for (std::size_t i = 0; i < sn.nstations; ++i) ists.push_back(i + 1);
+        // An OPEN model's Source is a station that holds no jobs and has no
+        // queue-length distribution, so the every-station listing skips it, as
+        // getProbMarg is asked of the queues only; --node on it still refuses.
+        for (std::size_t i = 0; i < sn.nstations; ++i)
+            if (sn.stations[i].nodetype != line::lang::NodeType::Source) ists.push_back(i + 1);
     }
 
     // Every curve first, for solve_model_marg's reason: a station the reference
@@ -6020,6 +6297,8 @@ int solve_model_nc_cdf(const std::string& file, const Knobs& k) {
     } else {
         line::qn::Network<T> net = read_model<T>(file);
         line::nc::NcSolverOptions opt;
+        nc_apply_cutoff(opt, k);
+        if (!k.highvar.empty()) opt.highvar = k.highvar;
         if (!k.method.empty() && k.method != "default") opt.method = k.method;
         if (k.tol >= 0.0) opt.tol = k.tol;
         if (k.iter_tol >= 0.0) opt.iter_tol = k.iter_tol;
@@ -6126,6 +6405,8 @@ template <class T>
 int solve_model_nc_sens(const std::string& file, const Knobs& k) {
     line::qn::Network<T> net = read_model<T>(file);
     line::nc::NcSolverOptions opt;
+    nc_apply_cutoff(opt, k);
+    if (!k.highvar.empty()) opt.highvar = k.highvar;
     if (!k.method.empty() && k.method != "default") opt.method = k.method;
     if (k.tol >= 0.0) opt.tol = k.tol;
     if (k.iter_tol >= 0.0) opt.iter_tol = k.iter_tol;
@@ -6200,6 +6481,22 @@ int solve_model_nc_sens(const std::string& file, const Knobs& k) {
 // ===================== SolverLDES, the simulator ==========================
 
 /**
+ * `options.config.slotted` / `timescale` / `slotlength` for SolverLDES, as the
+ * reference's solveCli.m and the JAR's `SlottedRequest.ldesSlotted` read them:
+ * the shared `--slotted`, `--slotlength` and `--timescale` (the config spelling,
+ * the C++ column of doc/line-config.schema.json) resolved through
+ * `solvers::slotted_request`, OR-ed with the engine's own `--ldes-slotted`. The
+ * config slot length wins over `--ldes-slotlength` when both are given, as
+ * `SlottedRequest.ldesSlotLength` has it.
+ */
+inline void apply_ldes_config_slotted(const Knobs& k, line::ldes::LdesOptions& o) {
+    const line::solvers::SlottedRequest req = line::solvers::slotted_request(
+        k.timescale, k.slotted, k.slotlength > 0.0 ? k.slotlength : 1.0);
+    if (req.discrete()) o.slotted = true;
+    if (o.slotted && k.slotlength > 0.0) o.slot_length = req.slot_length;
+}
+
+/**
  * The knobs one `-s ldes` invocation resolves to.
  *
  * `--samples` is the SERVICE-COMPLETION budget the engine stops at, `--seed` the
@@ -6228,6 +6525,7 @@ inline line::ldes::LdesOptions ldes_options(const Knobs& k) {
         o.slotted = true;
         o.slot_length = k.ldes_slotlength;
     }
+    apply_ldes_config_slotted(k, o);
     if (k.ldes_replications > 0) o.replications = k.ldes_replications;
     if (k.ldes_numthreads > 0) o.numthreads = k.ldes_numthreads;
     if (k.ldes_maxtime > 0.0) o.timeout = k.ldes_maxtime;
@@ -6333,7 +6631,13 @@ int solve_model_ldes_avg(const std::string& file, const Knobs& k) {
     if (!r.TNCI.empty()) ci["TNCI"] = matrix_json<double>(r.TNCI);
     if (!r.ANCI.empty()) ci["ANCI"] = matrix_json<double>(r.ANCI);
     if (!r.WNCI.empty()) ci["WNCI"] = matrix_json<double>(r.WNCI);
-    if (!ci.empty()) extra["CI"] = ci;
+    if (!ci.empty()) {
+        // in the ENGINE's station order, which can differ from the struct's (see
+        // the WN matching below), so the block names its own rows and columns
+        ci["Station"] = r.station_names;
+        ci["JobClass"] = r.class_names;
+        extra["CI"] = ci;
+    }
     if (!r.QNfcr.empty()) {
         line::reg::Json f = line::reg::Json::object();
         f["nregions"] = r.nregions;
@@ -6848,6 +7152,97 @@ int solve_model_ldes_reward(const std::string& file, const Knobs& k) {
 }
 
 /**
+ * `-s ldes -a busyperiod`: the mean busy period of a named subnetwork, measured
+ * on the sample path (`@@SolverLDES/getAvgBusyPeriod`), the simulated twin of the
+ * Daduna transform `-s nc -a busyperiod` evaluates.
+ *
+ * ONE SPELLING, TWO ENGINES: the orders and the subnetwork are the same
+ * `--busyperiod` / `--busyperiod-subnet` flags the NC arm takes, 1-BASED here as
+ * everywhere in this CLI (the engine's own flag is 0-based, which is what the
+ * wrapper writes). The all-classes aggregate of the set is reported, as the JAR
+ * CLI does with job class -1. A single station is a target the engine measures
+ * on its own; a set of several is declared to it as one more subnetwork. An order
+ * the run never completed has no observation and reports NaN, which rides as
+ * JSON null.
+ */
+int solve_model_ldes_busyp(const std::string& file, const Knobs& k) {
+    if (k.busy_subnet.empty())
+        throw line::InputError(
+            "-a busyperiod needs --busyperiod-subnet: the busy period is defined for a named "
+            "subnetwork of stations, and no default can choose one");
+    line::qn::Network<double> net = read_model<double>(file);
+    const line::qn::NetworkStruct<double>& sn = net.get_struct();
+    std::vector<std::size_t> subnet;
+    for (std::size_t t = 0; t < k.busy_subnet.size(); ++t) {
+        if (k.busy_subnet[t] < 1 || k.busy_subnet[t] > sn.nstations)
+            throw line::InputError("--busyperiod-subnet names station " +
+                                   std::to_string(k.busy_subnet[t]) + ", beyond the model's " +
+                                   std::to_string(sn.nstations));
+        subnet.push_back(k.busy_subnet[t] - 1);
+    }
+    std::vector<std::size_t> orders = k.busy_orders;
+    if (orders.empty()) orders.push_back(1);
+    std::size_t nmax = 0;
+    for (std::size_t t = 0; t < orders.size(); ++t) {
+        if (orders[t] < 1)
+            throw line::InputError("--busyperiod orders must be positive: order 1 is the ordinary "
+                                   "busy period");
+        nmax = std::max(nmax, orders[t]);
+    }
+
+    line::ldes::LdesOptions o = ldes_options(k);
+    o.busy_period_orders = static_cast<int>(nmax);
+    if (subnet.size() > 1) o.busy_period_subnets.push_back(subnet);
+    const line::ldes::LdesResult r = ldes_run(file, o, std::vector<std::string>());
+
+    std::vector<std::size_t> wanted = subnet;
+    std::sort(wanted.begin(), wanted.end());
+    const line::ldes::LdesResult::BusyPeriodTarget* tg = NULL;
+    for (std::size_t t = 0; t < r.busy_periods.size() && tg == NULL; ++t) {
+        std::vector<std::size_t> st = r.busy_periods[t].stations;
+        std::sort(st.begin(), st.end());
+        if (st == wanted && r.busy_periods[t].job_class < 0) tg = &r.busy_periods[t];
+    }
+    if (tg == NULL)
+        throw line::InputError(
+            "-s ldes -a busyperiod: the engine measured no busy period for this subnetwork "
+            "(a Source holds no service and is not a target)");
+    std::vector<double> b(orders.size(), std::numeric_limits<double>::quiet_NaN());
+    for (std::size_t t = 0; t < orders.size(); ++t) {
+        const std::size_t q = orders[t] - 1;
+        if (q < tg->mean.size() && q < tg->count.size() && tg->count[q] > 0.0) b[t] = tg->mean[q];
+    }
+
+    if (g_json_output) {
+        line::reg::Json p = line::reg::Json::object();
+        p["type"] = "BusyPeriod";
+        p["indexBase"] = 0;
+        line::reg::Json sj = line::reg::Json::array();
+        for (std::size_t t = 0; t < subnet.size(); ++t) sj.push_back(subnet[t]);
+        line::reg::Json oj = line::reg::Json::array();
+        for (std::size_t t = 0; t < orders.size(); ++t) oj.push_back(orders[t]);
+        line::reg::Json bj = line::reg::Json::array();
+        for (std::size_t t = 0; t < b.size(); ++t) bj.push_back(b[t]);
+        p["subnet"] = sj;
+        p["orders"] = oj;
+        p["b"] = bj;
+        const line::reg::Json env = ldes_envelope(r, o);
+        for (line::reg::Json::const_iterator it = env.begin(); it != env.end(); ++it)
+            p[it.key()] = it.value();
+        emit_analysis<double>("busyperiod", p, std::string());
+        return 0;
+    }
+    ldes_banner(r, o);
+    std::printf("busy period, subnetwork {");
+    for (std::size_t t = 0; t < k.busy_subnet.size(); ++t)
+        std::printf("%s%zu", t ? "," : "", k.busy_subnet[t]);
+    std::printf("}\n");
+    for (std::size_t t = 0; t < orders.size(); ++t)
+        std::printf("  order %zu   %.10g\n", orders[t], b[t]);
+    return 0;
+}
+
+/**
  * `-s ldes -a prob`: `getProb`, `getProbAggr`, `getProbSys` and `getProbSysAggr`,
  * all four read off the joint-state histogram of ONE run, as
  * `@@SolverLDES/getProb*.m` does through `ldesHistProb`.
@@ -6996,13 +7391,15 @@ int solve_model_ldes(const std::string& file, const Knobs& k, const std::string&
     if (analysis == "sample") return solve_model_ldes_sample(file, k);
     if (analysis == "reward") return solve_model_ldes_reward(file, k);
     if (analysis == "prob") return solve_model_ldes_prob(file, k);
+    if (analysis == "busyperiod") return solve_model_ldes_busyp(file, k);
     throw line::UnsupportedError(line::ErrorKind{"Analysis"},
         "SolverLDES ports -a avg (getAvg) and its four views -a node, -a sys, -a chain and "
         "-a nodechain, -a tran (getTranAvg), -a cdf / cdf-passt / "
         "tran-cdf-respt / tran-cdf-passt (the empirical passage law, one measurement under the "
         "four names the reference gives it), -a perct-respt (getPerctRespT with FQUEST / FIRQUEST "
         "confidence intervals), -a sample (sampleSys), -a reward "
-        "(getAvgReward) and -a prob (getProb, getProbAggr, getProbSys, getProbSysAggr); got '" +
+        "(getAvgReward), -a busyperiod (getAvgBusyPeriod) and -a prob (getProb, getProbAggr, getProbSys, "
+        "getProbSysAggr); got '" +
         analysis + "'");
 }
 
@@ -7036,6 +7433,7 @@ std::string auto_getter_of_analysis(const std::string& analysis) {
 struct AutoPlan {
     std::vector<std::string> order;  ///< CLI solver method names, chosen first
     std::string method;              ///< the method the chosen engine runs, "" for its default
+    std::string retry_method;
     std::string note;                ///< what the ranking preferred and this port cannot build
     /** Per entry of `order`, the `--stage-solver` of an Environment candidate; "" elsewhere. */
     std::vector<std::string> stage;
@@ -7086,25 +7484,11 @@ std::string auto_cli_token_of_family(const std::string& fam) {
  * document answers false, so the real reader reports the parse error.
  */
 bool model_is_environment(const std::string& file) {
-    try {
-        line::io::detail::json root;
-        if (file.empty()) {
-            std::istringstream in(stdin_model_text());
-            in >> root;
-        } else {
-            std::ifstream in(file.c_str());
-            if (!in) return false;
-            in >> root;
-        }
-        // The envelope may wrap the model, exactly as build_environment_from_json
-        // unwraps it; `type` is what that reader keys on, so this reads the same
-        // field rather than a second convention of its own.
-        if (!root.is_object()) return false;
-        const line::io::detail::json& model = root.contains("model") ? root.at("model") : root;
-        return model.is_object() && model.value("type", std::string()) == "Environment";
-    } catch (...) {
-        return false;
-    }
+    using line::io::detail::json;
+    if (file.empty())
+        return line::io::linemodel_type(json::parse(stdin_model_text(), nullptr, false)) == "Environment";
+    std::ifstream in(file.c_str());
+    return in && line::io::linemodel_type(json::parse(in, nullptr, false)) == "Environment";
 }
 
 /**
@@ -7145,6 +7529,19 @@ AutoPlan choose_auto_plan(const std::string& file, const std::string& analysis,
         return plan;
     }
 
+    if ((analysis == "avg" || analysis == "posterior" || analysis == "interval") &&
+        !model_is_environment(file)) {
+        // SolverAUTO's constructor wraps a model with uncertain parameters in
+        // SolverUQ under any selection intent (`SolverAUTO.hasPriorParameters`),
+        // the intent applying to each design point; the stage solver 'auto' of
+        // uq_dispatch.h is that per-point choice. A named family token returned
+        // above and is not wrapped, as in the reference.
+        line::qn::Network<T> pnet = read_model<T>(file);
+        if (!line::uq::uq_detect_priors(pnet.get_struct()).empty()) {
+            plan.order.push_back("uq");
+            return plan;
+        }
+    }
     const std::string getter = auto_getter_of_analysis(analysis);
     if (model_is_environment(file)) {
         const line::autosolver::AutoEnvChoice ec =
@@ -7166,6 +7563,7 @@ AutoPlan choose_auto_plan(const std::string& file, const std::string& analysis,
     const line::autosolver::AutoChoice c =
         line::autosolver::auto_choose_solver_mode(net.get_struct(), getter, tok.mode);
     plan.method = c.method;
+    if (tok.mode == line::autosolver::AutoMode::EXACT) plan.retry_method = c.method;
     const std::vector<line::autosolver::AutoSolver> proposed =
         line::autosolver::auto_proposed_solvers(net.get_struct(), getter, tok.mode);
     for (std::size_t i = 0; i < proposed.size(); ++i)
@@ -7276,6 +7674,10 @@ inline line::ln::LnOptions ln_options_from(const Knobs& k) {
     if (k.iter_tol >= 0.0) opt.iter_tol = k.iter_tol;
     if (k.no_interlocking) opt.interlocking = false;
     if (!k.interlock_method.empty()) opt.interlock_method = k.interlock_method;
+    if (!k.relax.empty()) opt.relax = k.relax;
+    if (k.relax_factor >= 0.0) opt.relax_factor = k.relax_factor;
+    if (k.relax_min >= 0.0) opt.relax_min = k.relax_min;
+    if (k.relax_history >= 0) opt.relax_history = static_cast<int>(k.relax_history);
     if (k.interlock_maxpaths >= 0.0) opt.interlock_maxpaths = k.interlock_maxpaths;
     if (!k.interlock_refpath_scope.empty()) opt.interlock_refpath_scope = k.interlock_refpath_scope;
     if (!k.layer_solver.empty()) opt.layer_solver = k.layer_solver;
@@ -7616,6 +8018,24 @@ int run_ln(const std::string& file, const std::string& output, const Knobs& k) {
 }
 
 /**
+ * The `--ldes-*` knobs the native LN engine honours (since 2026-12-06): the warmup filter and
+ * its fraction, the CI estimator, the slot lattice and the replication count. Unset knobs keep
+ * the engine's defaults, so a command without them runs exactly as before.
+ */
+void apply_ln_ldes_knobs(const Knobs& k, line::ldes::LdesOptions& o) {
+    if (!k.ldes_tranfilter.empty()) o.tranfilter = k.ldes_tranfilter;
+    if (k.ldes_warmupfrac >= 0.0) o.warmupfrac = k.ldes_warmupfrac;
+    if (!k.ldes_cimethod.empty()) o.cimethod = k.ldes_cimethod;
+    if (k.ldes_slotted) o.slotted = true;
+    if (k.ldes_slotlength > 0.0) {
+        o.slot_length = k.ldes_slotlength;
+        o.slotted = true;
+    }
+    apply_ldes_config_slotted(k, o);
+    if (k.ldes_replications > 0) o.replications = k.ldes_replications;
+}
+
+/**
  * `-i lqnx -s ldes -a cdf`: the SIMULATED response time distribution per entry.
  *
  * The measured counterpart of `run_ln_cdf`, which fits an APH to three moments of
@@ -7630,6 +8050,7 @@ int run_ln_ldes_cdf(const std::string& file, const std::string& output, const Kn
     ldes::LdesOptions o;
     if (k.samples) o.samples = k.samples;
     if (k.seed) o.seed = static_cast<long>(k.seed);
+    apply_ln_ldes_knobs(k, o);
 
     const ldes::engine::LnResult r = ldes::ldes_ln_engine_solve(model, o);
 
@@ -7727,12 +8148,13 @@ int run_ln_ldes(const std::string& file, const std::string& output, const Knobs&
     using namespace line;
     const lqn::LqnStruct<double> model = io::read_layered_model<double>(file);
 
-    // The engine reads THREE settings and no more (`o.samples`, `o.events`,
-    // `o.seed`); the dispatcher refuses the rest of the --ldes-* family rather
-    // than letting this function drop them silently.
+    // The engine reads `o.samples`, `o.events`, `o.seed` and the --ldes-* knobs of
+    // `apply_ln_ldes_knobs`; the dispatcher refuses the rest of the --ldes-* family
+    // rather than letting this function drop them silently.
     ldes::LdesOptions o;
     if (k.samples) o.samples = k.samples;
     if (k.seed) o.seed = static_cast<long>(k.seed);
+    apply_ln_ldes_knobs(k, o);
 
     // --repeat is a TIMING loop and stays honest here only because the stream is
     // seeded: every replication of one command walks the same sample path, so
@@ -8086,21 +8508,19 @@ int solve_lqn_dispatch(const std::string& arith, const std::string& solver,
             throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--method on the layered path names the LN UPDATE (default, moment3, mw.*); "
                 "-s ldes performs no update, it simulates the model (got '" + kk.method + "')");
-        // The --ldes-* family is the SUBPROCESS engine's settings. The native LN
-        // engine reads samples, events and seed and nothing else, so a warmup
-        // filter or a CI estimator passed here would be DROPPED rather than
-        // honoured -- and a dropped `--ldes-tranfilter none` reads as a run with
-        // no warmup removal that in fact removed one.
-        if (!kk.ldes_tranfilter.empty() || kk.ldes_warmupfrac >= 0.0 ||
-            !kk.ldes_cimethod.empty() || kk.ldes_cnvgon || kk.ldes_cnvgtol > 0.0 ||
-            kk.ldes_slotted || kk.ldes_slotlength > 0.0 || kk.ldes_replications > 0 ||
-            kk.ldes_numthreads > 0 || kk.ldes_maxtime > 0.0 || !kk.ldes_initsol.empty() ||
-            !kk.ldes_rest_url.empty())
+        // The native LN engine honours --ldes-tranfilter, --ldes-warmupfrac,
+        // --ldes-cimethod, --ldes-slotted/--ldes-slotlength and --ldes-replications
+        // (`apply_ln_ldes_knobs`, since 2026-12-06). The rest of the --ldes-* family
+        // configures the SUBPROCESS engine only, so it is refused here rather than
+        // DROPPED: a dropped knob reads as a run that honoured it.
+        if (kk.ldes_cnvgon || kk.ldes_cnvgtol > 0.0 || kk.ldes_numthreads > 0 ||
+            kk.ldes_maxtime > 0.0 || !kk.ldes_initsol.empty() || !kk.ldes_rest_url.empty())
             throw line::UnsupportedError(line::ErrorKind{"Option"},
-                "the --ldes-* flags configure the SUBPROCESS engine that answers -s ldes on a "
-                "Network (warmup filter, CI estimator, slot lattice, replications, warm-start "
-                "placement); the native LN engine behind -i lqnx -s ldes reads --samples and "
-                "--seed only");
+                "--ldes-cnvgon/--ldes-cnvgtol, --ldes-numthreads, --ldes-maxtime, --ldes-initsol and "
+                "--ldes-rest-url configure the SUBPROCESS engine that answers -s ldes on a Network; "
+                "the native LN engine behind -i lqnx -s ldes reads --samples, --seed, "
+                "--ldes-tranfilter, --ldes-warmupfrac, --ldes-cimethod, --ldes-slotted, "
+                "--ldes-slotlength and --ldes-replications");
         // The Network-only knobs the SolverLN ladder refuses below are refused
         // HERE TOO: this branch returns before that ladder runs, so a knob left
         // out of it would be silently dropped rather than refused.
@@ -8467,6 +8887,8 @@ line::mva::AvgResult<T> run_avg_engine(const line::qn::NetworkStruct<T>& sn, con
         }
     } else if (s == "nc") {
         line::nc::NcSolverOptions opt;
+        nc_apply_cutoff(opt, k);
+        if (!k.highvar.empty()) opt.highvar = k.highvar;
         if (!k.method.empty() && k.method != "default") opt.method = k.method;
         if (k.tol >= 0.0) opt.tol = k.tol;
         if (k.iter_tol >= 0.0) opt.iter_tol = k.iter_tol;
@@ -9139,10 +9561,271 @@ int solve_model_fj(const std::string& file, const Knobs& k, const std::string& s
     return 0;
 }
 
+/**
+ * One loss table: the STATION (or region) rows with offered traffic, the way `NetworkSolver.getAvgLossTable`
+ * lays it out (`AN`, `TN`, `LossRate`, `LossRatio`), printed or emitted as JSON.
+ */
+inline int emit_loss_table(const char* analysis, const char* first_col, const std::vector<std::string>& rows,
+                           const std::vector<std::string>& classes, const std::vector<double>& arvr,
+                           const std::vector<double>& tput, const std::vector<double>& lrate,
+                           const std::vector<double>& lratio, const std::string& method,
+                           const char* banner, const char* arith) {
+    if (g_json_output) {
+        line::reg::Json t = line::reg::Json::object();
+        t["type"] = "AvgLossTable";
+        auto strs = [](const std::vector<std::string>& v) {
+            line::reg::Json a = line::reg::Json::array();
+            for (std::size_t i = 0; i < v.size(); ++i) a.push_back(v[i]);
+            return a;
+        };
+        auto nums = [](const std::vector<double>& v) {
+            line::reg::Json a = line::reg::Json::array();
+            for (std::size_t i = 0; i < v.size(); ++i) a.push_back(v[i]);
+            return a;
+        };
+        t[first_col] = strs(rows);
+        t["JobClass"] = strs(classes);
+        t["ArvR"] = nums(arvr);
+        t["Tput"] = nums(tput);
+        t["LossRate"] = nums(lrate);
+        t["LossRatio"] = nums(lratio);
+        emit_analysis<double>(analysis, t, method);
+        return 0;
+    }
+    std::printf("%s arith=%s method=%s\n", banner, arith, method.c_str());
+    std::printf("%-16s %-14s %14s %14s %14s %14s\n", first_col, "JobClass", "ArvR", "Tput", "LossRate",
+                "LossRatio");
+    for (std::size_t i = 0; i < rows.size(); ++i)
+        std::printf("%-16s %-14s %14.6g %14.6g %14.6g %14.6g\n", rows[i].c_str(), classes[i].c_str(),
+                    arvr[i], tput[i], lrate[i], lratio[i]);
+    return 0;
+}
+
+/**
+ * `-a loss`: `getAvgLossTable`, `LossRate = ArvR - Tput` and `LossRatio = LossRate / ArvR` per
+ * (station, class) with offered traffic. A Join row takes the sibling-drop rate in place of the
+ * identity (`sn_join_droprate`), whose units differ: AN counts siblings, TN parents released.
+ */
+template <class T>
+int solve_model_loss(const std::string& file, const Knobs& k, const std::string& s) {
+    line::qn::Network<T> net = read_model<T>(file);
+    const line::qn::NetworkStruct<T>& sn = net.get_struct();
+    std::string banner, suffix;
+    const line::mva::AvgResult<T> r = run_avg_engine<T>(sn, k, s, banner, &suffix, &file);
+    const line::Matrix<T> dj = line::sn::sn_join_droprate<T>(sn, r.TN, r.AN);
+    std::vector<std::string> rows, classes;
+    std::vector<double> arvr, tput, lrate, lratio;
+    for (std::size_t i = 0; i < sn.nstations && i < r.AN.rows(); ++i)
+        for (std::size_t c = 0; c < sn.nclasses && c < r.AN.cols(); ++c) {
+            const double a = line::num_traits<T>::to_double(r.AN(i, c));
+            if (!std::isfinite(a) || a <= 0.0) continue;
+            const double t = line::num_traits<T>::to_double(r.TN(i, c));
+            const std::size_t node = sn.station_to_node[i];
+            const bool join = node >= 1 && node <= sn.nodes.size() &&
+                              sn.nodes[node - 1].nodetype == line::qn::NodeType::Join;
+            double lr, lc;
+            if (join) {
+                const double d = i < dj.rows() && c < dj.cols() ? line::num_traits<T>::to_double(dj(i, c)) : 0.0;
+                lr = std::max(0.0, d);
+                lc = lr / a;
+            } else {
+                lr = a - t;
+                lc = (a - t) / a;
+            }
+            rows.push_back(sn.stations[i].name);
+            classes.push_back(sn.classes[c].name);
+            arvr.push_back(a);
+            tput.push_back(t);
+            lrate.push_back(lr);
+            lratio.push_back(lc);
+        }
+    const std::string banner2 = banner + suffix;
+    return emit_loss_table("loss", "Station", rows, classes, arvr, tput, lrate, lratio, r.actualmethod,
+                           banner2.c_str(), line::num_traits<T>::name());
+}
+
+/**
+ * `-a region-loss`: `getAvgRegionLossTable`, the drop (loss) metrics per finite-capacity region and
+ * class. Offered = carried + drop rate. Empty for an engine that fills no region drop rate (the
+ * LDES simulation and `oqnrc` do).
+ */
+template <class T>
+int solve_model_region_loss(const std::string& file, const Knobs& k, const std::string& s) {
+    line::qn::Network<T> net = read_model<T>(file);
+    const line::qn::NetworkStruct<T>& sn = net.get_struct();
+    std::string banner, suffix;
+    const line::mva::AvgResult<T> r = run_avg_engine<T>(sn, k, s, banner, &suffix, &file);
+    std::vector<std::string> rows, classes;
+    std::vector<double> arvr, tput, lrate, lratio;
+    for (std::size_t c = 0; c < r.DropRateNfcr.size() && c < r.TNfcr.size(); ++c) {
+        const double t = line::num_traits<T>::to_double(r.TNfcr[c]);
+        const double d = line::num_traits<T>::to_double(r.DropRateNfcr[c]);
+        const double a = t + d;
+        if (!std::isfinite(a) || a <= 0.0) continue;
+        rows.push_back("FCRegion1");
+        classes.push_back(c < sn.nclasses ? sn.classes[c].name : "Class" + std::to_string(c + 1));
+        arvr.push_back(a);
+        tput.push_back(t);
+        lrate.push_back(d);
+        lratio.push_back(d / a);
+    }
+    const std::string banner2 = banner + suffix;
+    return emit_loss_table("region-loss", "Region", rows, classes, arvr, tput, lrate, lratio,
+                           r.actualmethod, banner2.c_str(), line::num_traits<T>::name());
+}
+
+/**
+ * `-a orbit`: `getAvgOrbitTable`. Each retrial (station, class) pair gets QLen, the in-service population
+ * `Tput * E[S]` (Little's law on the servers, valid for any service law and server count) and the orbit
+ * `max(0, QLen - InService)`, exactly as `getAvgOrbit.m` recovers it from the solved QN and TN. Any engine that
+ * solves the retrial model fills the table (CTMC, serial SSA, MAM, JMT, LDES); a model with no retrial station
+ * yields an empty table, as in the JAR and MATLAB, and an engine that cannot solve the retrial station refuses
+ * it by name before this point.
+ */
+template <class T>
+int solve_model_orbit(const std::string& file, const Knobs& k, const std::string& s) {
+    line::qn::Network<T> net = read_model<T>(file);
+    const line::qn::NetworkStruct<T>& sn = net.get_struct();
+    std::string banner, suffix;
+    const line::mva::AvgResult<T> r = run_avg_engine<T>(sn, k, s, banner, &suffix, &file);
+    std::vector<std::string> rows, classes;
+    std::vector<double> qlen, insvc, orbit;
+    for (std::size_t i = 0; i < sn.nstations && i < r.QN.rows(); ++i) {
+        const typename std::map<std::size_t, line::qn::RetrialParam<T> >::const_iterator it =
+            sn.retrialparam.find(i + 1);
+        if (it == sn.retrialparam.end()) continue;
+        for (std::size_t c = 0; c < sn.nclasses && c < r.QN.cols(); ++c) {
+            if (c >= it->second.retrial_proc.size() || it->second.retrial_proc[c].disabled) continue;
+            const double q = line::num_traits<T>::to_double(r.QN(i, c));
+            const double rate = line::num_traits<T>::to_double(sn.rates(i, c));
+            const double ins =
+                (std::isfinite(rate) && rate > 0.0) ? line::num_traits<T>::to_double(r.TN(i, c)) / rate : 0.0;
+            rows.push_back(sn.stations[i].name);
+            classes.push_back(sn.classes[c].name);
+            qlen.push_back(q);
+            insvc.push_back(ins);
+            // getAvgOrbit.m skips a class with no finite positive rate: its orbit stays 0
+            orbit.push_back((std::isfinite(rate) && rate > 0.0) ? std::max(0.0, q - ins) : 0.0);
+        }
+    }
+    if (g_json_output) {
+        line::reg::Json t = line::reg::Json::object();
+        t["type"] = "AvgOrbitTable";
+        line::reg::Json st = line::reg::Json::array(), cl = line::reg::Json::array(),
+                        ql = line::reg::Json::array(), is = line::reg::Json::array(),
+                        ob = line::reg::Json::array();
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            st.push_back(rows[i]);
+            cl.push_back(classes[i]);
+            ql.push_back(qlen[i]);
+            is.push_back(insvc[i]);
+            ob.push_back(orbit[i]);
+        }
+        t["Station"] = st;
+        t["JobClass"] = cl;
+        t["QLen"] = ql;
+        t["InService"] = is;
+        t["Orbit"] = ob;
+        emit_analysis<double>("orbit", t, r.actualmethod);
+        return 0;
+    }
+    const std::string banner2 = banner + suffix;
+    std::printf("%s arith=%s method=%s\n", banner2.c_str(), line::num_traits<T>::name(), r.actualmethod.c_str());
+    std::printf("%-16s %-14s %14s %14s %14s\n", "Station", "JobClass", "QLen", "InService", "Orbit");
+    for (std::size_t i = 0; i < rows.size(); ++i)
+        std::printf("%-16s %-14s %14.6g %14.6g %14.6g\n", rows[i].c_str(), classes[i].c_str(), qlen[i],
+                    insvc[i], orbit[i]);
+    return 0;
+}
+
+/** The tardiness arm is a double-precision computation (`qsys_mmc_prio_tardiness`): the double struct passes. */
+inline const line::qn::NetworkStruct<double>& tardiness_struct(const line::qn::NetworkStruct<double>& sn) {
+    return sn;
+}
+/** Any other arithmetic is refused by name rather than rounded through double. */
+template <class T>
+const line::qn::NetworkStruct<double>& tardiness_struct(const line::qn::NetworkStruct<T>&) {
+    throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
+        "-a deadline is the exact class-deadline tardiness of qsys_mmc_prio_tardiness, a double-precision "
+        "computation; rerun with --arith double");
+}
+
+/**
+ * `-a deadline`: `getDeadlineTable`, RespT with the mean class tardiness E[(R - D)^+] and the system
+ * tardiness against the JobClass deadlines. The only quantity the C++ engines compute is the exact MVA one
+ * (`solver_mva_qsys_prio_tardiness`: a single-station priority M/M/c or M/G/1 queue with exponential service
+ * of a common rate, Hafizoglu, Gel and Keskinocak 2013), which is what `NetworkSolver::avg_tard` returns and
+ * what the JAR and MATLAB publish too. No simulator reports deadline misses here (the LDES and JMT results
+ * carry no tardiness), so the arm refuses them by name, and so it does a model the MVA arm does not cover.
+ */
+template <class T>
+int solve_model_deadline(const std::string& file, const Knobs& k, const std::string& s) {
+    if (s != "mva")
+        throw line::UnsupportedError(line::ErrorKind{"Analysis"},
+            "-a deadline reports the exact class-deadline tardiness of the MVA priority arm "
+            "(mmc.prio, mg1.prio, mg1.prio.pr) and is read by -s mva (or auto resolving to it); -s " + s +
+            " computes no deadline-miss measure (the LDES and JMT results carry no tardiness)");
+    line::qn::Network<T> net = read_model<T>(file);
+    const line::qn::NetworkStruct<T>& sn = net.get_struct();
+    std::string banner, suffix;
+    const line::mva::AvgResult<T> r = run_avg_engine<T>(sn, k, s, banner, &suffix, &file);
+    const line::mva::QsysPrioTardiness td = line::mva::solver_mva_qsys_prio_tardiness(
+        tardiness_struct(sn), r.actualmethod);
+    if (td.empty())
+        throw line::UnsupportedError(line::ErrorKind{"Analysis"},
+            "-a deadline needs a single-station priority M/M/c or M/G/1 model solved by the MVA priority "
+            "arm (resolved method '" + r.actualmethod + "') with a finite deadline on a class, a Source "
+            "feeding the queue, exponential service of one common rate and the Immediate/priority "
+            "scheduling of mmc.prio, mg1.prio or mg1.prio.pr; this model gets no tardiness");
+    std::vector<std::string> rows, classes;
+    std::vector<double> rt, tard, sys;
+    for (std::size_t i = 0; i < sn.nstations; ++i)
+        for (std::size_t c = 0; c < sn.nclasses; ++c) {
+            const double rv = i < r.RN.rows() && c < r.RN.cols() ? line::num_traits<T>::to_double(r.RN(i, c)) : 0.0;
+            const double tv = td.Tard(i, c), sv = td.SysTard(0, c);
+            if (!(rv > 0.0 || tv > 0.0 || sv > 0.0)) continue;
+            rows.push_back(sn.stations[i].name);
+            classes.push_back(sn.classes[c].name);
+            rt.push_back(rv);
+            tard.push_back(tv);
+            sys.push_back(sv);
+        }
+    if (g_json_output) {
+        line::reg::Json t = line::reg::Json::object();
+        t["type"] = "DeadlineTable";
+        line::reg::Json st = line::reg::Json::array(), cl = line::reg::Json::array(),
+                        a = line::reg::Json::array(), b = line::reg::Json::array(),
+                        c2 = line::reg::Json::array();
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            st.push_back(rows[i]);
+            cl.push_back(classes[i]);
+            a.push_back(rt[i]);
+            b.push_back(tard[i]);
+            c2.push_back(sys[i]);
+        }
+        t["Station"] = st;
+        t["JobClass"] = cl;
+        t["RespT"] = a;
+        t["Tard"] = b;
+        t["SysTard"] = c2;
+        emit_analysis<double>("deadline", t, r.actualmethod);
+        return 0;
+    }
+    const std::string banner2 = banner + suffix;
+    std::printf("%s arith=%s method=%s\n", banner2.c_str(), line::num_traits<T>::name(), r.actualmethod.c_str());
+    std::printf("%-16s %-14s %14s %14s %14s\n", "Station", "JobClass", "RespT", "Tard", "SysTard");
+    for (std::size_t i = 0; i < rows.size(); ++i)
+        std::printf("%-16s %-14s %14.6g %14.6g %14.6g\n", rows[i].c_str(), classes[i].c_str(), rt[i], tard[i],
+                    sys[i]);
+    return 0;
+}
+
 /** The @@NetworkSolver tables that are VIEWS of one solved AvgResult (`fj` reads its fork-join block). */
 inline bool is_avg_view(const std::string& analysis) {
     return analysis == "node" || analysis == "sys" || analysis == "chain" ||
-           analysis == "nodechain" || analysis == "fj";
+           analysis == "nodechain" || analysis == "fj" || analysis == "loss" ||
+           analysis == "region-loss" || analysis == "orbit" ||
+           analysis == "deadline";
 }
 
 /** The solvers whose analyzer runs `sn_nonmarkov_toph`, so `--nonmkv` reaches them. */
@@ -9166,6 +9849,10 @@ int solve_avg_view(const std::string& file, const Knobs& k, const std::string& s
     if (analysis == "sys") return solve_model_sys<T>(file, k, s);
     if (analysis == "chain") return solve_model_chain<T>(file, k, s);
     if (analysis == "fj") return solve_model_fj<T>(file, k, s);
+    if (analysis == "loss") return solve_model_loss<T>(file, k, s);
+    if (analysis == "region-loss") return solve_model_region_loss<T>(file, k, s);
+    if (analysis == "orbit") return solve_model_orbit<T>(file, k, s);
+    if (analysis == "deadline") return solve_model_deadline<T>(file, k, s);
     return solve_model_nodechain<T>(file, k, s);
 }
 
@@ -9201,6 +9888,12 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
             "--fork-join selects the fork-join transform of the shared mean-value fixed point "
             "and is read by -s mva and -s nc; -s " + s +
             " either simulates or enumerates the fork and applies no transform");
+    // --highvar is SolverNC's config.highvar; no other arm of this port reads it, so it is
+    // refused by name rather than dropped.
+    if (!k.highvar.empty() && s != "nc")
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
+            "--highvar selects SolverNC's high-variability correction and is read by -s nc only "
+            "(got -s " + s + ")");
     // REFUSED BY NAME RATHER THAN IGNORED, on the same grounds as --fork-join
     // above: a knob silently dropped reports the DEFAULT arm's numbers under
     // the caller's choice, which is the one outcome stating the flag exists to
@@ -9210,6 +9903,12 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
             "--warmupfrac discards a leading fraction of a SIMULATED path before the means are "
             "taken and is read by -s ssa; -s " + s +
             " has no path to discard (the LDES engine takes --ldes-warmupfrac)");
+    // -s auto is checked once its plan names the engine (the auto branch below),
+    // and again by the re-entered dispatch under that engine's own token.
+    if (k.confint > 0.0 && s != "ssa" && s != "auto")
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
+            "--confint asks -s ssa for batch-means half-widths; -s " + s +
+            " reports its own intervals (JMT, LDES) or none");
     if (k.pstar > 0.0 && s != "fluid" && s != "fld")
         throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--pstar is the exponent of the fluid p-norm smoothing of the drift and is read by "
@@ -9283,15 +9982,25 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
             throw line::UnsupportedError(line::ErrorKind{"Analysis"},
                 "SolverENV reports -a avg, the environment-blended means; getEnsembleAvg is its "
                 "only metric entry in the reference too (got '" + analysis + "')");
-        if (k.samples || k.seed)
+        auto stage_has_token = [&](const std::string& tok) -> bool {
+            if (k.stage_solver.empty()) return false;
+            std::size_t p = 0;
+            while (p <= k.stage_solver.size()) {
+                const std::size_t c = k.stage_solver.find(',', p);
+                const std::string part =
+                    (c == std::string::npos) ? k.stage_solver.substr(p) : k.stage_solver.substr(p, c - p);
+                if (part == tok) return true;
+                if (c == std::string::npos) break;
+                p = c + 1;
+            }
+            return false;
+        };
+        if ((k.samples || k.seed) && !stage_has_token("ssa"))
             throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--samples and --seed describe a simulation; SolverENV iterates a fixed point over "
                 "transient stage solves and draws nothing");
-        // `--cutoff` IS ADMITTED WITH `--stage-solver ctmc`, and only then: every
-        // stage is then enumerated, and an open stage's chain has to be
-        // truncated somewhere. It stays refused for a fluid ensemble, which
-        // enumerates nothing.
-        if (k.has_cutoff() && k.stage_solver != "ctmc")
+        // `--cutoff` IS ADMITTED WITH `--stage-solver ctmc` (or `mam` under statevec), including mixed ensembles.
+        if (k.has_cutoff() && !stage_has_token("ctmc") && !stage_has_token("mam"))
             throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--cutoff bounds the open population of an enumerated state space and applies to "
                 "-s env only beside --stage-solver ctmc; the " +
@@ -9603,6 +10312,14 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         // the knobs of the solver that will actually run it. Only the first
         // attempt carries the method the ranking gated on ('exact'): a method
         // name is a solver's own vocabulary and does not travel to the next.
+        // --confint is judged against the engine the plan CHOSE, not the raw
+        // token, and is not allowed to steer the choice: a plan that does not
+        // open on SSA is refused here rather than retried until one does.
+        if (k.confint > 0.0 && (plan.order.empty() || plan.order[0] != "ssa"))
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
+                "--confint asks -s ssa for batch-means half-widths; -s auto resolved to -s " +
+                (plan.order.empty() ? std::string("nothing") : plan.order[0]) +
+                ", which reports its own intervals (JMT, LDES) or none");
         if (plan.order.size() == 1) {
             // A forced method name (a method family, or the Environment envelope)
             // leaves ONE solver, and its own diagnostic is then the whole
@@ -9612,13 +10329,15 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
             if (!nonmkv_reader(plan.order[0])) kk.nonmkv.clear();  // as the reference's chosen solver ignores it
             if (!plan.stage.empty() && !plan.stage[0].empty() && kk.stage_solver.empty())
                 kk.stage_solver = plan.stage[0];
+            // A Prior model: SolverUQ whose design points are each solved by AUTO.
+            if (plan.order[0] == "uq" && kk.uq_solver.empty()) kk.uq_solver = "auto";
             std::printf("SolverAUTO selected %s%s\n", plan.order[0].c_str(), plan.note.c_str());
             return solve_model_dispatch(arith, plan.order[0], analysis, file, kk);
         }
         std::string first_error, first_category, first_kind;
         for (std::size_t i = 0; i < plan.order.size(); ++i) {
             Knobs kk = k;
-            kk.method = (i == 0) ? plan.method : std::string();
+            kk.method = (i == 0) ? plan.method : plan.retry_method;
             if (!nonmkv_reader(plan.order[i])) kk.nonmkv.clear();
             // An Environment candidate names its ensemble, unless the caller already did.
             if (i < plan.stage.size() && !plan.stage[i].empty() && kk.stage_solver.empty())
@@ -9635,10 +10354,10 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
             } catch (const line::Error& e) {
                 // The category decides, not the message (_kb/17-error-vocabulary.md, "SolverAUTO"):
                 // input and internal failures propagate, since no other candidate can mend a
-                // malformed model or a bug; unsupported, numerical and external ones move on. An
+                // malformed model, a bug, or an exhausted budget. Other failures move on. An
                 // unclassified LINE:Error moves on too, but loudly: it may be a crash, not a refusal.
                 const std::string cat = e.category();
-                if (cat == "input" || cat == "internal") throw;
+                if (line::terminal_error_id(e.id())) throw;
                 if (cat.empty())
                     std::fprintf(stderr,
                                  "line-cli: warning: SolverAUTO candidate %s failed with an "
@@ -9731,10 +10450,10 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     if (k.t1 >= 0.0 &&
         !(s == "ctmc" &&
           (analysis == "tran" || analysis == "tranprob" || analysis == "tranreward")) &&
-        !(s == "fluid" || s == "fld") && !(s == "mam" && analysis == "tran"))
+        !(s == "fluid" || s == "fld") && !((s == "mam" || s == "ssa") && analysis == "tran"))
         throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--tspan sets the horizon of a transient analysis and applies to -s ctmc -a tran, "
-            "-a tranprob and -a tranreward, to -s mam -a tran and to -s fluid; '" + s + " / " +
+            "-a tranprob and -a tranreward, to -s mam/ssa -a tran and to -s fluid; '" + s + " / " +
             analysis + "' integrates no forward equation");
     // --node narrows an answer to one node's block of the state, which only the
     // per-node CTMC queries and the per-node MAM queue-length law have; every
@@ -9746,11 +10465,12 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     if (k.node && !(s == "ctmc" && (analysis == "tranprob" || analysis == "sample")) &&
         !(s == "ctmc" && analysis == "prob" && !k.state.empty()) &&
         !(s == "nc" && analysis == "prob" && !k.state.empty()) &&
+        !(s == "ssa" && analysis == "prob" && (!k.state.empty() || !k.state_aggr.empty())) &&
         !(s == "ssa" && analysis == "sample") && !(s == "mam" && analysis == "prob") &&
         !((s == "mva" || s == "nc") && analysis == "marg"))
         throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--node selects the stateful node a state query is labelled by and applies to -s ctmc "
-            "-a tranprob and -a sample, to -s ctmc|nc -a prob beside --state, to -s ssa -a sample, "
+            "-a tranprob and -a sample, to -s ctmc|nc -a prob beside --state, to -s ssa -a sample and -a prob beside --state or --state-aggr, "
             "to -s mam -a prob and to -s mva|nc -a marg; '" + s + " / " + analysis +
             "' reports the whole network");
     // --class and --marg-states are the remaining two arguments of getProbMarg,
@@ -9785,16 +10505,27 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // `getProbAggr(node, state_a)`'s per-class count. Both are "the state this
     // probability is about"; which encoding it is in follows the solver.
     if (!k.state.empty() &&
-        !(analysis == "prob" && (s == "ctmc" || s == "auto" || s == "jmt" || s == "nc")))
+        !(analysis == "prob" && (s == "ctmc" || s == "auto" || s == "jmt" || s == "nc" || s == "ssa")))
         throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--state names the state `getProb(node, state)` asks about and applies to -a prob "
             "under -s ctmc, -s nc and -s jmt, the arms whose answer is indexed by a state; '" + s +
             " / " + analysis + "' reports a mean or a law over all of them");
-    if (k.events && analysis != "sample")
+    // --state-aggr is getProbAggr's per-class count under SSA, the one arm
+    // whose aggregated answer is matched against a caller's vector by the
+    // per-class counts of its own trajectory. `-s auto` is not taken: it would
+    // have to resolve to ssa for the vector to mean anything.
+    if (!k.state_aggr.empty() && !(analysis == "prob" && s == "ssa"))
         throw line::UnsupportedError(line::ErrorKind{"Option"},
-            "--events is the length of ONE sampled trajectory and applies to -a sample; use "
+            "--state-aggr names the per-class job count `getProbAggr(node, state_a)` asks about "
+            "and applies to -s ssa -a prob; '" + s + " / " + analysis + "' does not take it");
+    if (!k.state_aggr.empty() && !k.node)
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
+            "--state-aggr is the per-class job count of ONE node and needs --node to say which");
+    if (k.events && analysis != "sample" && !(s == "ssa" && analysis == "tran"))
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
+            "--events is the event budget per path for -s ssa -a tran and -a sample; use "
             "--samples for a solver's run length ('" + s + " / " + analysis + "')");
-    if (!k.percentiles.empty() && !(s == "mam" && (analysis == "cdf" || analysis == "cdfpasst" ||
+    if (!k.percentiles.empty() && !(s == "mva" && analysis == "perct") && !(s == "mam" && (analysis == "cdf" || analysis == "cdfpasst" ||
                                                    analysis == "perct")))
         throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--percentiles names the levels getPerctRespT is read at and applies to -s mam -a "
@@ -9805,13 +10536,16 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
             "--reward-name selects which declared reward -a reward-value returns the value "
             "function of; -a reward returns every reward's steady-state expectation and needs no "
             "name ('" + s + " / " + analysis + "')");
+    if (k.ssa_replications && !(s == "ssa" && analysis == "tran"))
+        throw line::UnsupportedError(line::ErrorKind{"Option"}, "--ssa-replications applies to -s ssa -a tran");
     if (k.timestep > 0.0 &&
+        !(s == "ssa" && analysis == "tran") &&
         !(s == "ctmc" &&
           (analysis == "tran" || analysis == "tranprob" || analysis == "tranreward")) &&
         !(s == "ssa" && k.method == "tstep" && (analysis == "avg" || is_avg_view(analysis))))
         throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--timestep is the fixed output grid of a transient CTMC solve, `options.timestep` of "
-            "ctmc_transient.m, and applies to -s ctmc -a tran, -a tranprob and -a tranreward (and, as "
+            "ctmc_transient.m, and applies to -s ctmc -a tran, -a tranprob and -a tranreward, and to -s ssa -a tran (and, as "
             "the fixed simulation step, to -s ssa -m tstep -a avg); the "
             "fluid "
             "and simulated transients report the points their own integrator or engine produced "
@@ -9881,7 +10615,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     if (k.no_interlocking || k.interlock_knobs_given() || k.repeat > 0 || !k.layer_solver.empty() ||
         !k.ln_transient.empty() || !k.ln_transient_channels.empty() || k.nlp_knobs_given())
         throw line::UnsupportedError(line::ErrorKind{"Option"},
-            "--no-interlocking, --interlock-*, --repeat, --layer-solver, --ln-transient*, --lld, --nlp-*, "
+            "--no-interlocking, --interlock-*, --relax*, --repeat, --layer-solver, --ln-transient*, --lld, --nlp-*, "
             "--warmstart and --mol-* are options of the layered solver and apply to -i lqnx; a Network "
             "model has no layers to interlock");
     if (s == "ba" && (k.tol >= 0.0 || k.iter_tol >= 0.0 || k.iter_max >= 0))
@@ -9917,28 +10651,43 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // agents on the infinite state space. Accepting it elsewhere would be the
     // silent-acceptance defect these guards exist for -- a caller who passed it
     // to -s ctmc would believe a truncation applied that nothing truncated.
+    if ((!k.ag_exec.empty() || k.ag_nworkers >= 0 || !k.ag_endpoints.empty()) && s != "ag")
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
+            "--exec, --nworkers and --endpoints place the agent sweep of SolverAG and apply to -s ag; '" +
+            s + "' has no agents to place");
     if (k.max_states >= 0 && s != "ag")
         throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--max-states truncates the queue-length dimension of a SolverAG agent and applies "
             "to -s ag; '" + s + "' truncates no agent (use --cutoff for a CTMC state space)");
     // The cutoff BOUNDS A STATE SPACE, and only SolverCTMC and the MAM
     // queue-length law have one -- the latter because an OPEN queue's level
-    // process is unbounded and `getProb` has to stop somewhere. Accepting it
-    // elsewhere would be the silent-acceptance defect: a caller who passed it to
-    // -s mva would believe the answer was truncated when nothing truncated it.
-    if (k.has_cutoff() && s != "ctmc" && !(s == "mam" && analysis == "prob") && s != "env")
+    // process is unbounded and `getProb` has to stop somewhere. MAM 'censor'
+    // has one too: it solves SolverCTMC's own chain, open classes truncated at
+    // options.cutoff as there (solver_mam_censor.h), and its AvgTable is the
+    // only analysis that reaches it. Accepting it elsewhere would be the
+    // silent-acceptance defect: a caller who passed it to -s mva would believe
+    // the answer was truncated when nothing truncated it.
+    // SolverNC method 'enum' sums the product form over a state space of its
+    // own, every open class truncated at options.cutoff jobs per station
+    // (pfqn_ncenum), so it reads the cutoff in both spellings.
+    const bool ncEnum = (s == "nc" && k.method == "enum");
+    if (k.has_cutoff() && s != "ctmc" && !(s == "mam" && analysis == "prob") &&
+        !(s == "mam" && analysis == "avg" && k.method == "censor") && s != "env" && !ncEnum)
         throw line::UnsupportedError(line::ErrorKind{"Option"},
-            "--cutoff bounds the open population of a CTMC state space, and the level truncation "
-            "of -s mam -a prob; '" + s + " / " + analysis + "' enumerates no states");
+            "--cutoff bounds the open population of a CTMC state space, the level truncation "
+            "of -s mam -a prob, the CTMC truncation of -s mam --method censor -a avg and the "
+            "open-class truncation of -s nc --method enum; '" +
+            s + (k.method.empty() ? "" : "." + k.method) + " / " + analysis +
+            "' enumerates no states");
     // THE MATRIX SPELLING IS NARROWER THAN THE SCALAR ONE. Only the CTMC state
     // space is enumerated per station, so only it can honour a per-station
     // bound; the MAM level truncation and an environment's stage cutoff are one
     // number each. Refused rather than reduced to a maximum, because that
     // silently answers a LARGER chain than the caller asked for.
-    if (!k.cutoff_mat.empty() && s != "ctmc")
+    if (!k.cutoff_mat.empty() && s != "ctmc" && !ncEnum)
         throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--cutoff as a per-(station,class) matrix bounds an enumerated state space per "
-            "station and applies to -s ctmc; '" + s + "' takes one number");
+            "station and applies to -s ctmc and -s nc --method enum; '" + s + "' takes one number");
     // `--stage-solver` names the solver each STAGE of an environment is run
     // with, and nothing else has stages: a layer of an LQN takes
     // `--layer-solver`, which is a different set for a different reason (a
@@ -9951,14 +10700,22 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--stage-solver names the solver each stage of a random environment is run with and "
             "applies to -s env; '" + s + "' has no stages");
-    // `mva` and `nc` are admitted here and refused by the COUPLING when it needs
-    // a transient they lack (SolverENV.methodRefusal): they serve 'avg'/'dec'.
-    if (!k.stage_solver.empty() && k.stage_solver != "fluid" && k.stage_solver != "ctmc" &&
-        k.stage_solver != "mam" && k.stage_solver != "mva" && k.stage_solver != "nc")
-        throw line::UnsupportedError(line::ErrorKind{"Option"},
-            "--stage-solver '" + k.stage_solver +
-            "' is not available: the stage solvers of this port are fluid, ctmc, mam (statevec "
-            "only), mva and nc (the 'avg'/'dec' limits only)");
+    if (!k.stage_solver.empty()) {
+        std::size_t p = 0;
+        while (p <= k.stage_solver.size()) {
+            const std::size_t c = k.stage_solver.find(',', p);
+            const std::string tok =
+                (c == std::string::npos) ? k.stage_solver.substr(p) : k.stage_solver.substr(p, c - p);
+            if (tok != "fluid" && tok != "fld" && tok != "ctmc" && tok != "mam" &&
+                tok != "mva" && tok != "nc" && tok != "ssa" && tok != "ag")
+                throw line::UnsupportedError(line::ErrorKind{"Option"},
+                    "--stage-solver '" + tok +
+                    "' is not available: the stage solvers of this port are fluid, ctmc, mam, "
+                    "mva, nc, ssa and ag (comma-separated for mixed ensembles)");
+            if (c == std::string::npos) break;
+            p = c + 1;
+        }
+    }
     // The three `--map-env` knobs. Refused beside `-s ba`, whose bounds the
     // environment image does not bracket, and beside `-s env`, which IS the
     // environment solver and has a model with stages already.
@@ -9981,11 +10738,11 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // carries marginal means and reads them off a transient mean the LD-QBD
     // reduction does not produce; accepting it there would run the CTMC
     // ensemble under the MAM name.
-    if (k.stage_solver == "mam" && k.method != "statevec")
+    if (k.stage_solver == "mam" && k.method != "statevec" &&
+        k.method != "avg" && k.method != "dec" && k.method != "occupation")
         throw line::UnsupportedError(line::ErrorKind{"Option"},
-            "--stage-solver mam applies to -s env --method statevec: the LD-QBD backend flattens "
-            "its blocks into a generator the state-vector coupling propagates a distribution "
-            "across, and the mean-field coupling carries marginal MEANS instead");
+            "--stage-solver mam applies to -s env --method statevec (LD-QBD backend) or the "
+            "steady-state limits avg/dec/occupation, not the mean-field coupling");
     // The two FJ_codes knobs configure ONE analyzer, solver_mam_fj, which the
     // MAM dispatch reaches on a homogeneous fork-join model. Accepting them
     // anywhere else would let a caller believe an accuracy setting had been
@@ -10015,6 +10772,10 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--censor-level sets the level station of -s mam --method censor; it is not read by '" +
             s + (k.method.empty() ? "" : "." + k.method) + "'");
+    if (k.censor_states_max >= 0 && (s != "mam" || k.method != "censor"))
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
+            "--censor-states-max caps the chain of -s mam --method censor; it is not read by '" +
+            s + (k.method.empty() ? "" : "." + k.method) + "'");
     // --mapmsg-quantization configures the MAP/M/s+G reneging analyzer of -s mam
     // alone ('default' or 'retrial' reach it on a reneging queue).
     if (k.mapmsg_quantization >= 0 && s != "mam")
@@ -10025,10 +10786,11 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // has its own discrete product form and takes --slotted for it, so a
     // caller that names a time scale for any other solver is told rather than
     // silently answered on the continuous one.
-    if (!k.timescale.empty() && s != "mam")
+    if (!k.timescale.empty() && s != "mam" && s != "ldes")
         throw line::UnsupportedError(line::ErrorKind{"Option"},
-            "--timescale selects the time scale of the MAM discrete-time path and applies to "
-            "-s mam; '" + s + "' does not read it (SolverNC takes --slotted)");
+            "--timescale selects the time scale of the MAM discrete-time path and of the LDES "
+            "simulator and applies to -s mam and -s ldes; '" + s +
+            "' does not read it (SolverNC takes --slotted)");
     // ---- `-a node`, ahead of the per-solver whitelists ---------------------
     // getAvgNodeTable is @@NetworkSolver's, not any one solver's: it is the
     // station table scattered to the node index space plus the two flow columns
@@ -10048,7 +10810,9 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // validate knobs the ladder here knows nothing about, and LDES is handed the
     // model DOCUMENT rather than a parsed struct.
     if (analysis == "node" || analysis == "sys" || analysis == "chain" ||
-        analysis == "nodechain" || analysis == "cache" || analysis == "item" || analysis == "fj") {
+        analysis == "nodechain" || analysis == "cache" || analysis == "item" || analysis == "fj" ||
+        analysis == "loss" || analysis == "region-loss" || analysis == "orbit" ||
+        analysis == "deadline") {
         const bool is_sim_engine = (s == "ssa" || s == "fluid");
         // The two cache tables are read off the SAME solved result, so they
         // belong to the same group; SolverNC is the only engine here whose
@@ -10115,6 +10879,10 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         if (analysis == "chain") LINE_CLI_TABLE_LADDER(solve_model_chain);
         if (analysis == "nodechain") LINE_CLI_TABLE_LADDER(solve_model_nodechain);
         if (analysis == "fj") LINE_CLI_TABLE_LADDER(solve_model_fj);
+        if (analysis == "loss") LINE_CLI_TABLE_LADDER(solve_model_loss);
+        if (analysis == "region-loss") LINE_CLI_TABLE_LADDER(solve_model_region_loss);
+        if (analysis == "orbit") LINE_CLI_TABLE_LADDER(solve_model_orbit);
+        if (analysis == "deadline") LINE_CLI_TABLE_LADDER(solve_model_deadline);
         if (analysis == "cache") LINE_CLI_TABLE_LADDER(solve_model_cache);
         if (analysis == "item") LINE_CLI_TABLE_LADDER(solve_model_item);
 #undef LINE_CLI_TABLE_LADDER
@@ -10209,8 +10977,8 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         // port gap: `@@SolverSSA/getCdfRespT.m` raises the same error, since SSA
         // samples state trajectories and not per-job sojourn times.
         if (analysis == "cdf") line::ssa::ssa_cdf_respt_refuse();
-        if (analysis != "avg" && analysis != "prob" && analysis != "sample")
-            throw line::UnsupportedError(line::ErrorKind{"Analysis"}, "the SSA solver ports -a avg, -a prob and -a sample (got '" +
+        if (analysis != "avg" && analysis != "prob" && analysis != "sample" && analysis != "tran")
+            throw line::UnsupportedError(line::ErrorKind{"Analysis"}, "the SSA solver ports -a avg, -a prob, -a sample and -a tran (got '" +
                                          analysis + "')");
         // `tstep` advances aggregate counts on a fixed grid and draws no event path (@SolverSSA/sample*.m).
         if (k.method == "tstep" && analysis != "avg")
@@ -10223,6 +10991,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
                 "transcendental; rerun with --arith double (got '" + arith + "')");
         if (analysis == "prob") return solve_model_ssa_prob<double>(file, k);
         if (analysis == "sample") return solve_model_ssa_sample<double>(file, k);
+        if (analysis == "tran") return solve_model_ssa_tran(file, k);
         return solve_model_ssa<double>(file, k);
     }
     if (s == "nc") {
@@ -10472,17 +11241,16 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         if (arith == "real:256") return solve_model_normconst<line::Real<256> >(file, k, s);
         throw line::InputError("--arith '" + arith + "' is not a model-solve backend");
     }
-    if (analysis == "cdf") {
-        // The inherited base-class exponential fallback over the MVA means,
-        // as @@NetworkSolver/getCdfRespT.m serves it for SolverMVA
-        if (arith == "double") return solve_model_mva_cdf<double>(file, k);
-        if (arith == "exact") return solve_model_mva_cdf<line::Rational>(file, k);
-        if (arith == "real:16") return solve_model_mva_cdf<line::Real<16> >(file, k);
+    if (analysis == "cdf" || analysis == "perct") {
+        // Use the service law at delays and a mean-matched exponential at other stations.
+        if (arith == "double") return solve_model_mva_cdf<double>(file, k, analysis == "perct");
+        if (arith == "exact") return solve_model_mva_cdf<line::Rational>(file, k, analysis == "perct");
+        if (arith == "real:16") return solve_model_mva_cdf<line::Real<16> >(file, k, analysis == "perct");
         if (arith == "real" || arith == "real:32")
-            return solve_model_mva_cdf<line::Real<32> >(file, k);
-        if (arith == "real:64") return solve_model_mva_cdf<line::Real<64> >(file, k);
-        if (arith == "real:128") return solve_model_mva_cdf<line::Real<128> >(file, k);
-        if (arith == "real:256") return solve_model_mva_cdf<line::Real<256> >(file, k);
+            return solve_model_mva_cdf<line::Real<32> >(file, k, analysis == "perct");
+        if (arith == "real:64") return solve_model_mva_cdf<line::Real<64> >(file, k, analysis == "perct");
+        if (arith == "real:128") return solve_model_mva_cdf<line::Real<128> >(file, k, analysis == "perct");
+        if (arith == "real:256") return solve_model_mva_cdf<line::Real<256> >(file, k, analysis == "perct");
         throw line::InputError("--arith '" + arith + "' is not a model-solve backend");
     }
     if (analysis != "avg")
@@ -10609,9 +11377,13 @@ void print_help() {
         "                          ldes (the native in-process LN simulator, a\n"
         "                          sample path of the layered model itself and\n"
         "                          not a decomposition into layers; it takes\n"
-        "                          --samples and --seed, and NOT the --ldes-*\n"
-        "                          family, which configures the subprocess\n"
-        "                          engine that answers -s ldes on a Network)\n"
+        "                          --samples, --seed, --ldes-tranfilter,\n"
+        "                          --ldes-warmupfrac, --ldes-cimethod,\n"
+        "                          --ldes-slotted, --ldes-slotlength and\n"
+        "                          --ldes-replications, and refuses the rest of\n"
+        "                          the --ldes-* family, which configures the\n"
+        "                          subprocess engine that answers -s ldes on a\n"
+        "                          Network)\n"
         "                          environment: env (an Environment model.json)\n"
         "  -a, --analysis <type>   analysis: avg, node, sys, chain, nodechain,\n"
         "                          stage, cache, item, fj, prob, marg, cdf, cdf-passt,\n"
@@ -10619,7 +11391,7 @@ void print_help() {
         "                          tran-cdf-passt, tranprob, tranreward,\n"
         "                          reward-value, normconst, gen, states, sample,\n"
         "                          reward, sens, first-passt, odes, statevec,\n"
-        "                          var, tranvar, busyperiod,\n"
+        "                          var, tranvar, busyperiod, loss, region-loss, orbit, deadline,\n"
         "                          jacobian, aoi, internals, bounds, posterior,\n"
         "                          interval. A COMMA LIST runs several in order\n"
         "                          (`-a avg,sys`), emitting one -o json envelope\n"
@@ -10634,10 +11406,9 @@ void print_help() {
         "                          -a avg on a Network (one implicit stage).\n"
         "                          Which names a\n"
         "                          solver serves is stated by its own refusal;\n"
-        "                          ssa serves avg, prob and sample (prob and\n"
-        "                          sample run the SERIAL engine whatever -m\n"
-        "                          said, since the NRM simulates counts rather\n"
-        "                          than the state encoding)\n"
+        "                          ssa serves avg, prob, sample and tran. The\n"
+        "                          tran analysis averages serial SSA paths on a\n"
+        "                          finite --tspan.\n"
         "  -v, --verbosity <lvl>   silent | standard | debug; debug turns on\n"
         "                          the solver console, a running progress log\n"
         "                          of every solver run\n"
@@ -10646,6 +11417,9 @@ void print_help() {
         "      --warmupfrac <f>    SSA: leading fraction of the path discarded\n"
         "                          before the means are taken, in [0,1); unset,\n"
         "                          0.2 on a model with an open class, else 0\n"
+        "      --confint <level>   SSA: batch-means confidence half-widths at this\n"
+        "                          level in (0,1) (20 batches of the post-warmup\n"
+        "                          path; serial and nrm engines)\n"
         "      --pstar <p>         fluid: exponent of the p-norm smoothing of the\n"
         "                          drift; without it the hard min() is integrated\n"
         "      --fluid-boundary <m> fluid (Petri dae): reflect (default) reports a\n"
@@ -10696,18 +11470,28 @@ void print_help() {
         "                          own population instead, and --method inapinf\n"
         "                          ignores the level and solves the open agents on\n"
         "                          the infinite state space\n"
+        "      --exec <b>          serial (default) | parallel (alias para) |\n"
+        "                          cluster, where the SolverAG agent sweep runs;\n"
+        "                          the iterates are the same on every backend\n"
+        "      --nworkers <n>      thread-pool size of --exec parallel; 0 = one per\n"
+        "                          processor\n"
+        "      --endpoints <h:p,..> worker addresses of --exec cluster\n"
         "      --fork-join <arm>   which fork-join transform the mean-value fixed\n"
         "                          point takes (mva, nc): default|mmt|fjt is the\n"
         "                          MMT transform, ht|heidelberger-trivedi the\n"
         "                          Heidelberger-Trivedi one, which is CLOSED\n"
         "                          models only and a different answer to the same\n"
         "                          model rather than a faster route to one\n"
+        "      --highvar <h>       SolverNC's high-variability correction (nc):\n"
+        "                          interp (default) rescales non-exponential FCFS\n"
+        "                          demands; default|none|hvmva leave them as declared\n"
         "      --cutoff <n|matrix> open jobs per class in the CTMC state space;\n"
         "                          a matrix is per (station,class), '1,1,0;3,3,0;0,0,3'\n"
         "                          (ctmc); without it the reference's\n"
         "                          ceil(6000^(1/(M*K))) is used and reported.\n"
         "                          Also the level truncation of mam -a prob,\n"
-        "                          whose open queue has no bound of its own\n"
+        "                          whose open queue has no bound of its own,\n"
+        "                          and the CTMC truncation of mam --method censor\n"
         "      --fj-accuracy <n>   FJ_codes truncation C of the queue-length\n"
         "                          difference between the two fork-join\n"
         "                          branches (mam, homogeneous fork-join);\n"
@@ -10726,6 +11510,9 @@ void print_help() {
         "      --censor-level <s>  level station of mam --method censor, a station\n"
         "                          name or a 1-based station index; default: each\n"
         "                          station by decreasing job-count range\n"
+        "      --censor-states-max <n>\n"
+        "                          largest CTMC mam --method censor solves\n"
+        "                          (default 10000)\n"
         "      --mapmsg-quantization <n>\n"
         "                          patience regimes of the mam MAP/M/s+G reneging\n"
         "                          analyzer; default 81, at least 2\n"
@@ -10793,6 +11580,11 @@ void print_help() {
         "                          getProb(node, state)'s second argument; without\n"
         "                          it the query is about the model's default\n"
         "                          initial state\n"
+        "      --state-aggr <n,...> the per-class job count of the node named by\n"
+        "                          --node that -s ssa -a prob reports ProbAggr\n"
+        "                          for, getProbAggr(node, state_a)'s second\n"
+        "                          argument; without it, the counts of the\n"
+        "                          model's default initial state\n"
         "      --events <n>        length of ONE sampled trajectory (-a sample);\n"
         "                          default 1000. NOT --samples, which is a\n"
         "                          solver's run length\n"
@@ -10904,6 +11696,13 @@ void print_help() {
         "                          reference routes into it; default 32\n"
         "      --interlock-refpath-scope <s>  merging (default) | all, whether\n"
         "                          refpath also rewrites a lone-caller layer\n"
+        "      --relax <m>         none | fixed (default) | adaptive | auto, the\n"
+        "                          under-relaxation of the outer iteration\n"
+        "      --relax-factor <w>  omega of fixed/adaptive, and the omega auto\n"
+        "                          switches on at; default 0.5\n"
+        "      --relax-min <w>     floor of the adaptive omega; default 0.1\n"
+        "      --relax-history <k> window of error changes the adaptive and auto\n"
+        "                          modes read; default 5\n"
         "      --method nlp        (alias qdamva, qd-amva) build NO layers: root\n"
         "                          the QD-AMVA laws of the whole model as one\n"
         "                          nonlinear program (-a avg only)\n"
@@ -10979,13 +11778,18 @@ void print_help() {
         "  the results arrive as the text an external binary printed.\n"
         "\n"
         "The Java Modelling Tools wrapper (-s jmt) additionally takes:\n"
+        "      --ssa-replications <n> independent SSA paths for -s ssa -a tran (default 8)\n"
         "      --jmt-replications <n>  independent JSIM runs the transient ensemble\n"
         "                             of -a tran and -a tranprob averages over\n"
         "                             (options.config.replications, default 10),\n"
         "                             replication k seeded seed+k-1. A single path\n"
         "                             is NOT E[N](t); --method jsim is one run\n"
         "\n"
-        "Discrete-event simulation (-s ldes) additionally takes:\n"
+        "Discrete-event simulation (-s ldes) additionally takes the flags below.\n"
+        "  A layered model (-i lqnx -s ldes, the native in-process LN engine)\n"
+        "  takes --ldes-tranfilter, --ldes-warmupfrac, --ldes-cimethod,\n"
+        "  --ldes-slotted, --ldes-slotlength and --ldes-replications, with the\n"
+        "  same meaning, and refuses the other --ldes-* flags by name:\n"
         "      --ldes-tranfilter <f>  warmup filter: mser5 (default), fixed, none\n"
         "      --ldes-warmupfrac <x>  fraction the fixed filter discards (0.2)\n"
         "      --ldes-cimethod <m>    CI estimator: obm (default), bm, spectral,\n"
@@ -11026,10 +11830,10 @@ void print_help() {
         "\n"
         "Uncertainty quantification (-s uq) additionally takes:\n"
         "      --uq-solver <s>     the engine run at each design point: mva, nc,\n"
-        "                          mam, ba, ctmc, fluid or ssa. REQUIRED: UQ\n"
-        "                          computes nothing itself, and defaulting it\n"
-        "                          would attribute the numbers to an engine the\n"
-        "                          caller never chose\n"
+        "                          mam, ba, ctmc, fluid, ssa, ldes or auto.\n"
+        "                          REQUIRED: UQ computes nothing itself, and\n"
+        "                          defaulting it would attribute the numbers to\n"
+        "                          an engine the caller never chose\n"
         "  A model whose service or arrival process is a Prior is a FAMILY of\n"
         "  models. UQ discretizes each Prior, solves the tensor product of the\n"
         "  alternatives, and reports the prior-weighted expectation. Under -s uq\n"
@@ -11552,6 +12356,8 @@ std::string normalize_analysis(const std::string& a) {
     if (a == "reward-value" || a == "rewardvalue") return "rewardvalue";
     if (a == "node-chain" || a == "node-chain-table") return "nodechain";
     if (a == "fj-table" || a == "avg-fj" || a == "fjavgt") return "fj";
+    if (a == "orbit-table" || a == "avg-orbit" || a == "orbitavgt") return "orbit";
+    if (a == "deadline-table" || a == "avg-tard" || a == "deadlinetable") return "deadline";
     // The JAR's four probability getters and its four samplers, each answered
     // whole by one arm here. Collapsing them is not a loss: the arm emits every
     // one of the four, so a caller asking for the aggregate receives it beside
@@ -11771,6 +12577,14 @@ Options parse_args(int argc, char** argv) {
                     "--warmupfrac is the fraction of the path discarded before the means are "
                     "taken and must lie in [0,1) (got '" + v + "')");
             o.knobs.warmupfrac = f;
+        } else if (a == "--confint") {
+            const std::string v = next("--confint");
+            const double f = std::atof(v.c_str());
+            if (!(f > 0.0 && f < 1.0))
+                throw line::InputError(
+                    "--confint is the confidence level of the batch-means intervals and must lie "
+                    "in (0,1), e.g. 0.95 (got '" + v + "')");
+            o.knobs.confint = f;
         } else if (a == "--pstar") {
             const std::string v = next("--pstar");
             const double ps = std::atof(v.c_str());
@@ -11832,9 +12646,24 @@ Options parse_args(int argc, char** argv) {
                     "positive state count (got '" + v + "')");
             o.knobs.max_states = n;
         }
+        else if (a == "--exec") o.knobs.ag_exec = next("--exec");
+        else if (a == "--nworkers") {
+            const long long n = std::atoll(next("--nworkers").c_str());
+            if (n < 0) throw line::InputError("--nworkers takes a thread count of at least 0");
+            o.knobs.ag_nworkers = n;
+        }
+        else if (a == "--endpoints") o.knobs.ag_endpoints = next("--endpoints");
         else if (a == "--multiserver") o.knobs.multiserver = next("--multiserver");
         else if (a == "--fork-join" || a == "--fork_join")
             o.knobs.fork_join = next("--fork-join");
+        else if (a == "--highvar") {
+            const std::string v = next("--highvar");
+            if (v != "default" && v != "none" && v != "hvmva" && v != "interp")
+                throw line::InputError(
+                    "--highvar selects the high-variability correction and is default, none, hvmva "
+                    "or interp (got '" + v + "')");
+            o.knobs.highvar = v;
+        }
         else if (a == "--tran-points" || a == "--tran_points") {
             const std::string v = next("--tran-points");
             const long n = std::atol(v.c_str());
@@ -11910,6 +12739,15 @@ Options parse_args(int argc, char** argv) {
                 o.knobs.censor_level = v;
                 o.knobs.censor_level_index.reset();
             }
+        } else if (a == "--censor-states-max") {
+            const std::string v = next("--censor-states-max");
+            char* end = nullptr;
+            const long n = std::strtol(v.c_str(), &end, 10);
+            if (v.empty() || end == nullptr || *end != '\0' || n < 1)
+                throw line::InputError(
+                    "--censor-states-max is the largest CTMC the censor method solves and "
+                    "must be a positive integer (got '" + v + "')");
+            o.knobs.censor_states_max = n;
         } else if (a == "--mapmsg-quantization") {
             const std::string v = next("--mapmsg-quantization");
             char* end = nullptr;
@@ -12012,6 +12850,21 @@ Options parse_args(int argc, char** argv) {
                         "--state is the state vector -a prob asks about and takes a "
                         "comma-separated list of non-negative counts (got '" + v + "')");
                 o.knobs.state.push_back(std::atol(tok.c_str()));
+                if (comma == std::string::npos) break;
+                at = comma + 1;
+            }
+        } else if (a == "--state-aggr") {
+            const std::string v = next("--state-aggr");
+            std::size_t at = 0;
+            while (at <= v.size()) {
+                const std::size_t comma = v.find(',', at);
+                const std::string tok =
+                    v.substr(at, comma == std::string::npos ? std::string::npos : comma - at);
+                if (tok.empty() || tok.find_first_not_of("0123456789") != std::string::npos)
+                    throw line::InputError(
+                        "--state-aggr is the per-class job count getProbAggr asks about and takes "
+                        "a comma-separated list of non-negative counts (got '" + v + "')");
+                o.knobs.state_aggr.push_back(std::atol(tok.c_str()));
                 if (comma == std::string::npos) break;
                 at = comma + 1;
             }
@@ -12125,6 +12978,28 @@ Options parse_args(int argc, char** argv) {
             o.knobs.interlock_maxpaths = std::stod(next("--interlock-maxpaths"));
         else if (a == "--interlock-refpath-scope")
             o.knobs.interlock_refpath_scope = next("--interlock-refpath-scope");
+        else if (a == "--relax") {
+            const std::string v = next("--relax");
+            if (v != "none" && v != "fixed" && v != "adaptive" && v != "auto")
+                throw line::InputError("--relax must be none, fixed, adaptive or auto (got '" + v + "')");
+            o.knobs.relax = v;
+        } else if (a == "--relax-factor") {
+            const std::string v = next("--relax-factor");
+            const double x = std::stod(v);
+            if (!(x > 0.0 && x <= 1.0))
+                throw line::InputError("--relax-factor must lie in (0, 1] (got '" + v + "')");
+            o.knobs.relax_factor = x;
+        } else if (a == "--relax-min") {
+            const std::string v = next("--relax-min");
+            const double x = std::stod(v);
+            if (!(x > 0.0 && x <= 1.0))
+                throw line::InputError("--relax-min must lie in (0, 1] (got '" + v + "')");
+            o.knobs.relax_min = x;
+        } else if (a == "--relax-history") {
+            const long x = std::stol(next("--relax-history"));
+            if (x < 1) throw line::InputError("--relax-history must be at least 1");
+            o.knobs.relax_history = x;
+        }
         else if (a == "--lld") {
             // STATION=EXPR, repeatable; the expression is checked when the program is built
             const std::string v = next("--lld");
@@ -12281,6 +13156,14 @@ Options parse_args(int argc, char** argv) {
             o.knobs.ldes_slotlength = d;
             o.knobs.ldes_slotted = true;
         }
+        else if (a == "--ssa-replications") {
+            const std::string value = next("--ssa-replications");
+            char* tail = nullptr;
+            const long n = std::strtol(value.c_str(), &tail, 10);
+            if (*tail != '\0' || n < 1)
+                throw line::InputError("--ssa-replications must be a positive integer");
+            o.knobs.ssa_replications = static_cast<std::size_t>(n);
+        }
         else if (a == "--jmt-replications") {
             const std::string v = next("--jmt-replications");
             const long n = std::atol(v.c_str());
@@ -12386,9 +13269,18 @@ int find_solver_report(const Options& o) {
     if (o.output != "readable" && o.output != "json")
         throw line::InputError("unknown -o '" + o.output +
                                "'; --find-solver reports as: readable, json");
-    line::qn::Network<double> net = read_model<double>(o.file);
-    const std::vector<line::autosolver::SolverCandidate> rows = line::autosolver::auto_find_solver(
-        net.get_struct(), o.find_solver_metric, o.find_solver_all);
+    // A random Environment is a model of its own (`Environment.findSolver`): its only family is
+    // `env`, so the report is that family's methods gated against the stages.
+    std::vector<line::autosolver::SolverCandidate> rows;
+    if (model_is_environment(o.file)) {
+        const line::env::Environment<double> envmodel = read_env_model<double>(o.file);
+        rows = line::autosolver::auto_find_solver_environment(envmodel, o.find_solver_metric,
+                                                              o.find_solver_all);
+    } else {
+        line::qn::Network<double> net = read_model<double>(o.file);
+        rows = line::autosolver::auto_find_solver(net.get_struct(), o.find_solver_metric,
+                                                  o.find_solver_all);
+    }
     if (o.output != "json") {
         std::printf("%s", line::autosolver::auto_find_solver_table(rows).c_str());
         return 0;
@@ -12507,23 +13399,17 @@ int run_invocation(Options o) {
             // extension is staged, as its translation, to a temporary document the arms can read.
             std::string lqn_file = o.file;
             std::string staged;
+            const Unstage cleanup{staged};
             if (o.input == "srvn" && !o.file.empty() && !line::lqn::is_srvn_path(o.file)) {
                 const std::string doc = line::lqn::srvn_file_to_lqnx(o.file);
-                const char* tmpdir = std::getenv("TMPDIR");
-                std::string path = std::string(tmpdir && *tmpdir ? tmpdir : "/tmp") + "/line-cli-srvn-XXXXXX";
-                std::vector<char> buf(path.begin(), path.end());
-                buf.push_back('\0');
-                const int fd = ::mkstemp(&buf[0]);
+                std::string path = line::platform::temp_root() + "/line-cli-srvn-XXXXXX";
+                const int fd = line::platform::make_temp_file(path);
                 if (fd < 0) throw line::InputError(line::ErrorKind{"File"}, "cannot stage the SRVN translation of " + o.file);
-                ::close(fd);
-                staged.assign(&buf[0]);
+                line::platform::close_fd(fd);
+                staged = path;
                 std::ofstream(staged.c_str(), std::ios::binary) << doc;
                 lqn_file = staged;
             }
-            struct Unstage {
-                const std::string& p;
-                ~Unstage() { if (!p.empty()) std::remove(p.c_str()); }
-            } unstage{staged};
             if (o.output != "readable" && o.output != "json" && o.output != "layers")
                 throw line::InputError("unknown -o '" + o.output +
                                        "'; accepted forms on the layered path are: readable, "
@@ -12619,17 +13505,13 @@ class FdCapture {
   public:
     explicit FdCapture(int fd) : fd_(fd), saved_(-1), tfd_(-1) {
         if (fd_ < 0) return;  // "do not capture", so the object is inert
-        const char* tmpdir = std::getenv("TMPDIR");
-        std::string path =
-            std::string(tmpdir && *tmpdir ? tmpdir : "/tmp") + "/line-cli-cap-XXXXXX";
-        std::vector<char> buf(path.begin(), path.end());
-        buf.push_back('\0');
-        tfd_ = ::mkstemp(&buf[0]);
+        std::string path = line::platform::temp_root() + "/line-cli-cap-XXXXXX";
+        tfd_ = line::platform::make_temp_file(path);
         if (tfd_ < 0) return;
-        path_.assign(&buf[0]);
+        path_ = path;
         std::fflush(fd_ == 1 ? stdout : stderr);
-        saved_ = ::dup(fd_);
-        ::dup2(tfd_, fd_);
+        saved_ = line::platform::dup_fd(fd_);
+        line::platform::dup2_fd(tfd_, fd_);
     }
 
     // restore() closes the descriptor; only take() removes the backing file, so a
@@ -12663,11 +13545,11 @@ class FdCapture {
     void restore() {
         if (saved_ < 0) return;
         std::fflush(fd_ == 1 ? stdout : stderr);
-        ::dup2(saved_, fd_);
-        ::close(saved_);
+        line::platform::dup2_fd(saved_, fd_);
+        line::platform::close_fd(saved_);
         saved_ = -1;
         if (tfd_ >= 0) {
-            ::close(tfd_);
+            line::platform::close_fd(tfd_);
             tfd_ = -1;
         }
     }
@@ -12750,15 +13632,11 @@ int run_server(const Options& base) {
             const std::string argline = msg.substr(0, nl);
             const std::string model = msg.substr(nl + 1);
 
-            const char* tmpdir = std::getenv("TMPDIR");
-            std::string path =
-                std::string(tmpdir && *tmpdir ? tmpdir : "/tmp") + "/line-cli-req-XXXXXX";
-            std::vector<char> nb(path.begin(), path.end());
-            nb.push_back('\0');
-            const int mfd = ::mkstemp(&nb[0]);
+            std::string path = line::platform::temp_root() + "/line-cli-req-XXXXXX";
+            const int mfd = line::platform::make_temp_file(path);
             if (mfd < 0) return "line-cli: cannot stage the client model\n";
-            ::close(mfd);
-            path.assign(&nb[0]);
+            const Unstage cleanup{path};
+            line::platform::close_fd(mfd);
             {
                 std::ofstream mf(path.c_str());
                 mf << model;
@@ -12804,7 +13682,6 @@ int run_server(const Options& base) {
                     result = std::string("line-cli: [") + e.id() + "] " + e.what() + "\n";
                 }
             }
-            std::remove(path.c_str());
             return result;
         });
         // A dropped client is not a reason to stop serving, and it does not
@@ -13014,6 +13891,12 @@ Response run(const Request& req) {
         try {
             res.exit_code = dispatch(parse_args(static_cast<int>(argv.size()), &argv[0]),
                                      req.allow_server, req.argv.empty());
+            // what a text-mode run queued and no envelope carried, as main_body
+            // prints it; the reset below would otherwise drop it unseen
+            const std::vector<line::util::LineWarningEntry> warned =
+                line::util::LineWarnings::take();
+            for (std::size_t i = 0; i < warned.size(); ++i)
+                std::fprintf(stderr, "Warning: %s\n", warned[i].text.c_str());
         } catch (const InterruptRequested& e) {
             res.exit_code = 2;
             res.error = e.what();
@@ -13043,7 +13926,12 @@ Response run(const Request& req) {
 
 int main_body(int argc, char** argv) {
     try {
-        return dispatch(parse_args(argc, argv), true, argc == 1);
+        const int rc = dispatch(parse_args(argc, argv), true, argc == 1);
+        // whatever a text-mode run queued that emit_analysis did not already carry out
+        const std::vector<line::util::LineWarningEntry> warned = line::util::LineWarnings::take();
+        for (std::size_t i = 0; i < warned.size(); ++i)
+            std::fprintf(stderr, "Warning: %s\n", warned[i].text.c_str());
+        return rc;
     } catch (const line::Error& e) {
         std::fprintf(stderr, "line-cli: [%s] %s\n", e.id().c_str(), e.what());
         return 2;

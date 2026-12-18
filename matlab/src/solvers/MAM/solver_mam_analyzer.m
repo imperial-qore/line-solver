@@ -425,11 +425,20 @@ function tf = bgchainClosedExact(sn)
 % A station that is not PS or INF must satisfy BOTH conditions below, because the
 % background chain makes two separate first-moment substitutions there.
 %
-%   1. MAM_BGCHAIN_CTMC builds its generator from the MEAN service time alone.
-%      That is exact at a PS or INF station, which is insensitive to the service
-%      law beyond its first moment, and exact under any discipline when the law
-%      IS exponential. Measured on a closed Delay+FCFS cycle with Erlang-3
-%      service, the mean-only chain reads 2.8% off SolverCTMC.
+%   1. MAM_BGCHAIN_CTMC builds a station from the MEAN service time alone,
+%      which is exact at a PS or INF station (insensitive to the service law
+%      beyond its first moment) and under any discipline when the law IS
+%      exponential. At a FCFS station, and at an HOL or FCFSPRPRIO one, which
+%      bgchain admits only with a single priority level, the chain carries the
+%      phases of the jobs in service instead (MAM_BGCHAIN_PHASED,
+%      MAM_BGCHAIN_CTMC_PHASED), which is EXACT when the model has ONE closed
+%      class (ruled 2026-12-05). A non-exponential law is therefore accepted at
+%      such a station when the model has a single closed class and the law is a
+%      renewal phase-type: a Markovian (D0,D1) pair (MAM_IS_MARKOVIAN_MAP) of
+%      rank-one D1 (MAM_IS_RENEWAL_MAP), since the phased chain restarts every
+%      service from the entry vector and reads only D0. A correlated MAP, an ME
+%      or RAP representation, a Det kept unfitted, and every other discipline
+%      (LCFS, SIRO, ..., served at the mean) are still refused here.
 %   2. The capacity a station's closed jobs hold is split over the background
 %      classes in proportion to their COUNTS, which is service in random order.
 %      That is exact under PS, and exact under FCFS only when the classes are
@@ -443,18 +452,27 @@ function tf = bgchainClosedExact(sn)
 
 tf = false;
 
+% Clause 1 is relaxed only for a model with a single closed class, the case in
+% which the phased chain is exact.
+singleClosed = sum(isfinite(sn.njobs)) == 1;
+
 for ist = 1:sn.nstations
     if sn.sched(ist) == SchedStrategy.INF || sn.sched(ist) == SchedStrategy.PS ...
             || sn.sched(ist) == SchedStrategy.EXT
         continue;
     end
+    phasedSched = sn.sched(ist) == SchedStrategy.FCFS || sn.sched(ist) == SchedStrategy.HOL ...
+        || sn.sched(ist) == SchedStrategy.FCFSPRPRIO;
     rate_here = NaN;
     for r = 1:sn.nclasses
         if ~isfinite(sn.rates(ist, r)) || sn.rates(ist, r) <= 0
             continue;
         end
         if sn.procid(ist, r) ~= ProcessType.EXP
-            return;
+            if ~(singleClosed && phasedSched && sn.procid(ist, r) ~= ProcessType.DET ...
+                    && bgchainRenewalPh(sn.proc{ist}{r}))
+                return;
+            end
         end
         if isnan(rate_here)
             rate_here = sn.rates(ist, r);
@@ -466,4 +484,16 @@ end
 
 tf = true;
 
+end
+
+function tf = bgchainRenewalPh(PH)
+% BGCHAINRENEWALPH True when PH is a renewal phase-type law: a Markovian
+% (D0,D1) pair whose D1 has rank one, the only service laws the phased
+% background chain represents exactly (it starts every service from the entry
+% vector of D0 and never carries the phase across services).
+tf = false;
+if ~iscell(PH) || numel(PH) < 2 || isempty(PH{1}) || isempty(PH{2})
+    return;
+end
+tf = mam_is_markovian_map(PH{1}, PH{2}) && mam_is_renewal_map(PH{1}, PH{2});
 end

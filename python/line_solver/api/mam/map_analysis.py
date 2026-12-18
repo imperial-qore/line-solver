@@ -30,6 +30,7 @@ optimize = _LazyOptimize()
 
 # Import CTMC solver from mc module
 from ..mc import ctmc_solve
+from line_solver.api.io.errors import LineInputError, LineNumericalError
 
 
 def map_infgen(D0: np.ndarray, D1: np.ndarray) -> np.ndarray:
@@ -658,6 +659,12 @@ def map_cdf(D0: np.ndarray, D1: np.ndarray, points: np.ndarray) -> np.ndarray:
 
     F(t) = 1 - π_e * exp(D0*t) * e
 
+    The value is read from the absorbing column of the phase process with an
+    absorbing state appended, exp([D0 d; 0 0] t) with d = -D0 e, whose last
+    column holds (I - exp(D0 t)) e. This never forms a difference with 1,
+    which has no correct digit at small t, and it keeps full relative
+    accuracy over the whole range (as MATLAB map_cdf.m).
+
     Args:
         D0: Hidden transition matrix
         D1: Visible transition matrix
@@ -678,13 +685,16 @@ def map_cdf(D0: np.ndarray, D1: np.ndarray, points: np.ndarray) -> np.ndarray:
     e = np.ones(n)
     pie = map_pie(D0, D1)
 
+    A = np.zeros((n + 1, n + 1))
+    A[:n, :n] = D0
+    A[:n, n] = -D0 @ e
+
     cdf_vals = np.zeros(len(points))
     for i, t in enumerate(points):
         if t <= 0:
             cdf_vals[i] = 0.0
         else:
-            exp_D0t = linalg.expm(D0 * t)
-            cdf_vals[i] = 1.0 - pie @ exp_D0t @ e
+            cdf_vals[i] = pie @ linalg.expm(A * t)[:n, n]
 
     return cdf_vals
 
@@ -2080,10 +2090,167 @@ def map_feasblock(E1: float, E2: float, E3: float, G2: float,
     return map_block(E1, E2, E3, G2)
 
 
+def _map_block_cpw(b, e):
+    """b**e for an integer e >= 0 by repeated multiplication (as the C++ port)."""
+    r = np.complex128(1)
+    for _ in range(e):
+        r = r * b
+    return r
+
+
+def _map_block_rates(E1, E2, E3, G2):
+    """The four Maple rates (mu00, mu10, mu01, mu11) of matlab map_block.m.
+
+    The block below is GENERATED, not typed: it is a mechanical image of the
+    expression in cpp/include/line/api/mam/map_block.h, which
+    cpp/tools/matlab_expr_to_cpp.py transcribed from map_block.m. It must be
+    evaluated in complex arithmetic: the shared radicand goes negative on
+    feasible moment sets and the imaginary parts cancel in the rates.
+    """
+    _C = np.complex128
+    _cpw = _map_block_cpw
+    E1, E2, E3, G2 = _C(E1), _C(E2), _C(E3), _C(G2)
+    with np.errstate(all='ignore'):
+        # ---- BEGIN GENERATED (from map_block.h, map_block.m) ----
+        cse30 = (_C(216) * _cpw(E1, 7))
+        cse20 = (cse30 * _cpw(E2, 2))
+        cse21 = ((_C(24) * _cpw(E1, 5)) * _cpw(E3, 3))
+        cse24 = ((_C(6) * E1) * _cpw(E3, 3))
+        cse28 = (_C(162) * _cpw(E2, 7))
+        cse29 = (_C(567) * _cpw(E1, 2))
+        cse31 = ((_C(270) * E1) * E3)
+        cse34 = (_C(24) * _cpw(E1, 4))
+        cse35 = (_C(18) * _cpw(E1, 2))
+        cse47 = (_C(9) * _cpw(E2, 4))
+        cse18 = ((((((cse34 * E3) - ((_C(27) * _cpw(E1, 3)) * _cpw(E2, 2))) - ((cse35 * E2) * E3)) + ((_C(18) * E1) * _cpw(E2, 3))) + (_cpw(E3, 2) * E1)) + np.sqrt(((((((((((((((((((-_C(243)) * _cpw(E1, 6)) * _cpw(E2, 4)) - (cse24 * _cpw(E2, 2))) + cse28) + (cse47 * _cpw(E3, 2))) + cse21) + ((_C(648) * _cpw(E1, 4)) * _cpw(E2, 5))) - (cse29 * _cpw(E2, 6))) + (cse20 * E3)) + (((_C(144) * _cpw(E1, 6)) * _cpw(E3, 2)) * E2)) - (((_C(756) * _cpw(E1, 5)) * _cpw(E2, 3)) * E3)) - (((_C(270) * _cpw(E1, 4)) * _cpw(E3, 2)) * _cpw(E2, 2))) - (((_C(12) * _cpw(E1, 3)) * _cpw(E3, 3)) * E2)) + (((_C(810) * _cpw(E1, 3)) * E3) * _cpw(E2, 4))) + (((_C(108) * _cpw(E1, 2)) * _cpw(E3, 2)) * _cpw(E2, 3))) - (cse31 * _cpw(E2, 5))) + (_cpw(E3, 4) * _cpw(E1, 2)))))
+        cse19 = ((((((((((-_C(3)) * _cpw(E3, 2)) * _cpw(E2, 2)) + ((_C(48) * _cpw(E3, 2)) * _cpw(E1, 4))) + ((_C(81) * _cpw(E2, 4)) * _cpw(E1, 2))) - (((_C(36) * _cpw(E3, 2)) * _cpw(E1, 2)) * E2)) + (((_C(90) * _cpw(E2, 3)) * E3) * E1)) - (((_C(126) * _cpw(E2, 2)) * _cpw(E1, 3)) * E3)) - (_C(54) * _cpw(E2, 5))) + ((_C(2) * E1) * _cpw(E3, 3)))
+        cse0 = (((((_C(9072) * _cpw(E1, 9)) * _cpw(E2, 2)) * E3) * cse18) / cse19)
+        cse1 = (((((_C(1512) * _cpw(E1, 7)) * _cpw(E2, 2)) * E3) * cse18) / cse19)
+        cse2 = (((((_C(30) * _cpw(E1, 2)) * _cpw(E2, 4)) * E3) * cse18) / cse19)
+        cse3 = (((((_C(12) * E1) * _cpw(E3, 3)) * cse18) / cse19) * _cpw(E2, 2))
+        cse4 = (((((_C(2) * E1) * cse18) / cse19) * _cpw(E3, 2)) * _cpw(E2, 3))
+        cse5 = ((((_C(3456) * _cpw(E1, 10)) * _cpw(E3, 2)) * cse18) / cse19)
+        cse6 = (((((_C(378) * E1) * E3) * cse18) / cse19) * _cpw(E2, 5))
+        cse7 = ((((_C(576) * _cpw(E1, 8)) * _cpw(E3, 2)) * cse18) / cse19)
+        cse50 = (_C(4) * _cpw(E1, 2))
+        cse8 = (((cse50 * cse18) / cse19) * _cpw(E3, 4))
+        cse9 = ((((_C(9) * _cpw(E3, 2)) * cse18) / cse19) * _cpw(E2, 4))
+        cse10 = ((((_C(9) * E1) * _cpw(E2, 6)) * cse18) / cse19)
+        cse17 = ((_C(3) * cse18) / cse19)
+        cse16 = (cse17 * E3)
+        cse11 = (cse16 * _cpw(E2, 5))
+        cse12 = (((_C(5832) * _cpw(E1, 8)) * cse18) / cse19)
+        cse13 = (((_C(486) * cse18) / cse19) * _cpw(E2, 8))
+        cse14 = (((_C(162) * cse18) / cse19) * _cpw(E2, 7))
+        cse15 = (((_C(972) * _cpw(E1, 6)) * cse18) / cse19)
+        cse22 = (((_C(16) * _cpw(E1, 5)) * E3) * E2)
+        cse23 = ((_C(27) * E1) * _cpw(E2, 5))
+        cse25 = (cse47 * E3)
+        cse26 = (_C(1728) * _cpw(E1, 10))
+        cse27 = (_C(1296) * _cpw(E1, 9))
+        cse32 = (_C(648) * _cpw(E1, 3))
+        cse33 = (_C(288) * _cpw(E1, 8))
+        cse36 = (_C(16) * _cpw(E1, 7))
+        cse37 = (_C(12) * _cpw(E2, 4))
+        cse38 = (_C(36) * _cpw(E1, 3))
+        cse39 = (_C(36) * _cpw(E1, 5))
+        cse40 = (_C(84) * _cpw(E1, 4))
+        cse41 = (_C(40) * _cpw(E1, 5))
+        cse42 = (_C(72) * _cpw(E1, 6))
+        cse43 = (_C(16) * _cpw(E1, 3))
+        cse44 = (_C(32) * _cpw(E1, 7))
+        cse45 = (_C(96) * _cpw(E1, 5))
+        cse46 = (_C(72) * _cpw(E1, 2))
+        cse48 = (_C(3) * _cpw(E2, 2))
+        cse49 = (_C(3) * _cpw(E2, 5))
+        mu00 = ((((-((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((_C(6) * _cpw(E3, 4)) * _cpw(E2, 2)) * cse18) / cse19) + ((_C(6) * _cpw(E3, 3)) * _cpw(E2, 2))) + cse13) - ((((((_C(18) * E1) * _cpw(E3, 3)) * cse18) / cse19) * _cpw(E2, 3)) * G2)) + ((((((_C(5994) * _cpw(E1, 3)) * E3) * cse18) / cse19) * _cpw(E2, 5)) * G2)) - ((((((_C(810) * E1) * E3) * cse18) / cse19) * _cpw(E2, 6)) * G2)) - ((((((_C(216) * _cpw(E1, 5)) * _cpw(E3, 3)) * cse18) / cse19) * E2) * G2)) + ((((((_C(108) * _cpw(E1, 3)) * _cpw(E3, 3)) * cse18) / cse19) * _cpw(E2, 2)) * G2)) + ((((((_C(162) * _cpw(E1, 2)) * _cpw(E3, 2)) * cse18) / cse19) * _cpw(E2, 4)) * G2)) + ((((((_C(20088) * _cpw(E1, 7)) * _cpw(E2, 3)) * E3) * cse18) / cse19) * G2)) - ((((((_C(7776) * _cpw(E1, 8)) * _cpw(E3, 2)) * cse18) / cse19) * E2) * G2)) - (cse0 * G2)) + (((((_C(16848) * _cpw(E2, 4)) * E3) * cse18) / cse19) * _cpw(E1, 5))) + (cse5 * G2)) + (((((_C(9504) * _cpw(E1, 8)) * _cpw(E3, 2)) * cse18) / cse19) * E2)) + cse0) + (((((_C(3024) * _cpw(E1, 2)) * _cpw(E3, 2)) * cse18) / cse19) * _cpw(E2, 4))) - (((((_C(288) * E1) * _cpw(E3, 3)) * cse18) / cse19) * _cpw(E2, 3))) + ((((cse32 * E3) * cse18) / cse19) * _cpw(E2, 5))) - (((((_C(2430) * E1) * E3) * cse18) / cse19) * _cpw(E2, 6))) + ((((((_C(6264) * _cpw(E1, 6)) * _cpw(E3, 2)) * cse18) / cse19) * _cpw(E2, 2)) * G2)) - ((((((_C(2052) * _cpw(E1, 4)) * _cpw(E3, 2)) * cse18) / cse19) * _cpw(E2, 3)) * G2)) - (((((_C(828) * _cpw(E1, 3)) * _cpw(E3, 3)) * cse18) / cse19) * _cpw(E2, 2))) - (((((_C(3645) * cse18) / cse19) * _cpw(E2, 7)) * _cpw(E1, 2)) * G2)) - (((((_C(3024) * _cpw(E1, 6)) * _cpw(E3, 2)) * cse18) / cse19) * _cpw(E2, 2))) - (((((_C(5940) * _cpw(E1, 4)) * _cpw(E3, 2)) * cse18) / cse19) * _cpw(E2, 3))) + (((((_C(3024) * _cpw(E1, 5)) * _cpw(E3, 3)) * cse18) / cse19) * E2)) + (((((_C(10206) * _cpw(E1, 4)) * cse18) / cse19) * _cpw(E2, 6)) * G2)) + ((cse12 * G2) * _cpw(E2, 4))) - (((((_C(12636) * _cpw(E1, 6)) * cse18) / cse19) * G2) * _cpw(E2, 5))) - ((((((_C(16524) * _cpw(E2, 4)) * E3) * cse18) / cse19) * _cpw(E1, 5)) * G2)) - (((((_C(24624) * _cpw(E1, 7)) * _cpw(E2, 3)) * E3) * cse18) / cse19)) + (cse13 * G2)) - ((((_C(168) * _cpw(E1, 4)) * cse18) / cse19) * _cpw(E3, 4))) + ((((_C(135) * _cpw(E3, 2)) * cse18) / cse19) * _cpw(E2, 5))) - ((((_C(1872) * _cpw(E1, 7)) * _cpw(E3, 3)) * cse18) / cse19)) - ((((_C(12150) * _cpw(E1, 4)) * cse18) / cse19) * _cpw(E2, 6))) - (cse12 * _cpw(E2, 4))) - ((((_C(4) * E1) * cse18) / cse19) * _cpw(E3, 5))) + ((((_C(2187) * cse18) / cse19) * _cpw(E2, 7)) * _cpw(E1, 2))) + ((((_C(15552) * _cpw(E1, 6)) * cse18) / cse19) * _cpw(E2, 5))) + (((((_C(132) * _cpw(E1, 2)) * cse18) / cse19) * _cpw(E3, 4)) * E2)) + (((((_C(27) * _cpw(E3, 2)) * cse18) / cse19) * _cpw(E2, 5)) * G2)) + (((((_C(144) * _cpw(E1, 7)) * _cpw(E3, 3)) * cse18) / cse19) * G2)) - cse5) + (((_C(27) * E3) * _cpw(E2, 5)) * G2)) - ((_C(5184) * _cpw(E1, 5)) * _cpw(E2, 4))) + ((_C(4536) * _cpw(E1, 7)) * _cpw(E2, 3))) + ((_C(576) * _cpw(E1, 7)) * _cpw(E3, 2))) + ((_C(81) * E3) * _cpw(E2, 5))) + (cse26 * E3)) - (cse27 * _cpw(E2, 2))) - ((cse26 * G2) * E3)) + ((cse27 * G2) * _cpw(E2, 2))) - (((_C(5616) * _cpw(E1, 8)) * E2) * E3)) - (((_C(2592) * _cpw(E1, 7)) * _cpw(E2, 3)) * G2)) + (((_C(5832) * _cpw(E1, 6)) * _cpw(E2, 2)) * E3)) - (((_C(1080) * _cpw(E1, 5)) * _cpw(E3, 2)) * E2)) + (((_C(1944) * _cpw(E1, 5)) * G2) * _cpw(E2, 4))) - (((_C(2160) * _cpw(E1, 4)) * _cpw(E2, 3)) * E3)) + ((cse32 * _cpw(E3, 2)) * _cpw(E2, 2))) - ((cse32 * _cpw(E2, 5)) * G2)) - (((_C(24) * _cpw(E1, 2)) * _cpw(E3, 3)) * E2)) + (((_C(54) * _cpw(E1, 2)) * E3) * _cpw(E2, 4))) - (((_C(126) * E1) * _cpw(E3, 2)) * _cpw(E2, 3))) + (((_C(81) * E1) * _cpw(E2, 6)) * G2)) + (cse34 * _cpw(E3, 3))) + ((_C(2430) * _cpw(E1, 3)) * _cpw(E2, 5))) - ((_C(405) * E1) * _cpw(E2, 6))) + ((((_C(3888) * _cpw(E1, 8)) * E2) * G2) * E3)) - ((((_C(3456) * _cpw(E1, 6)) * E3) * G2) * _cpw(E2, 2))) + ((((_C(1512) * _cpw(E1, 4)) * E3) * _cpw(E2, 3)) * G2)) - ((((_C(324) * _cpw(E1, 2)) * E3) * G2) * _cpw(E2, 4)))) / (((_C(2) * E3) * E1) - cse48)) / ((((((_C(24) * E3) * _cpw(E1, 3)) - ((_C(27) * _cpw(E2, 2)) * _cpw(E1, 2))) - (((_C(18) * E3) * E2) * E1)) + _cpw(E3, 2)) + (_C(18) * _cpw(E2, 3)))) / ((((((((((-_C(12)) * _cpw(E1, 4)) + ((((_C(24) * cse18) / cse19) * _cpw(E1, 4)) * E3)) - ((((_C(36) * cse18) / cse19) * _cpw(E1, 3)) * _cpw(E2, 2))) - (((((_C(18) * cse18) / cse19) * _cpw(E1, 2)) * E2) * E3)) + ((_C(12) * E2) * _cpw(E1, 2))) + ((((_C(2) * cse18) / cse19) * _cpw(E3, 2)) * E1)) + ((((_C(27) * cse18) / cse19) * E1) * _cpw(E2, 3))) - (cse16 * _cpw(E2, 2))) - cse48))
+        mu10 = ((cse17 * ((_C(2) * _cpw(E1, 2)) - E2)) * (G2 - _C(1)))
+        mu01 = ((_C(9) * ((((((((((((((((((((((((((((((((((cse36 * E3) - ((cse37 * G2) * _cpw(E1, 2))) - ((_C(12) * _cpw(E2, 3)) * _cpw(E1, 4))) + (cse49 * G2)) - cse49) + cse4) + (cse10 * G2)) + (cse11 * G2)) + (cse37 * _cpw(E1, 2))) - ((((cse38 * _cpw(E2, 5)) * cse18) / cse19) * G2)) + ((((cse39 * _cpw(E2, 4)) * cse18) / cse19) * G2)) + cse2) - ((((cse40 * cse18) / cse19) * E3) * _cpw(E2, 3))) + ((((cse41 * cse18) / cse19) * _cpw(E3, 2)) * E2)) + (((cse38 * cse18) / cse19) * _cpw(E2, 5))) - cse10) + ((((cse42 * cse18) / cse19) * E3) * _cpw(E2, 2))) - ((((cse43 * _cpw(E3, 2)) * _cpw(E2, 2)) * cse18) / cse19)) + ((((cse44 * _cpw(E3, 2)) * cse18) / cse19) * G2)) - (cse4 * G2)) - (cse2 * G2)) - (((cse44 * cse18) / cse19) * _cpw(E3, 2))) + (((((cse43 * _cpw(E2, 2)) * _cpw(E3, 2)) * cse18) / cse19) * G2)) - (((((cse41 * E2) * _cpw(E3, 2)) * cse18) / cse19) * G2)) - (((cse39 * cse18) / cse19) * _cpw(E2, 4))) - cse11) + (((((cse40 * _cpw(E2, 3)) * E3) * cse18) / cse19) * G2)) - (((((cse42 * _cpw(E2, 2)) * E3) * cse18) / cse19) * G2)) + (((_C(4) * _cpw(E2, 2)) * _cpw(E1, 3)) * E3)) - ((cse36 * G2) * E3)) - cse22) + (((_C(12) * G2) * _cpw(E2, 3)) * _cpw(E1, 4))) + (cse22 * G2)) - ((((_C(4) * _cpw(E1, 3)) * G2) * E3) * _cpw(E2, 2)))) / (((((((((((((((((((((-_C(48)) * _cpw(E1, 5)) * _cpw(E3, 2)) + (((cse45 * _cpw(E3, 3)) * cse18) / cse19)) + (((_C(108) * _cpw(E1, 4)) * E3) * _cpw(E2, 2))) - (((((_C(396) * _cpw(E1, 4)) * _cpw(E3, 2)) * cse18) / cse19) * _cpw(E2, 2))) + ((cse38 * _cpw(E3, 2)) * E2)) - (((((_C(72) * _cpw(E1, 3)) * _cpw(E3, 3)) * cse18) / cse19) * E2)) + (((((_C(540) * _cpw(E2, 4)) * E3) * cse18) / cse19) * _cpw(E1, 3))) - ((_C(54) * _cpw(E1, 3)) * _cpw(E2, 4))) - ((cse46 * _cpw(E2, 3)) * E3)) - ((((_C(243) * _cpw(E1, 2)) * cse18) / cse19) * _cpw(E2, 6))) + (((((_C(288) * _cpw(E1, 2)) * _cpw(E3, 2)) * cse18) / cse19) * _cpw(E2, 3))) + cse8) - (((_C(6) * E1) * _cpw(E3, 2)) * _cpw(E2, 2))) - cse6) - cse3) + cse23) + cse9) + cse14) + cse25))
+        mu11 = ((-((((((((((((((((((((((((((((((((((((((((((((((((((((((((-_C(60)) * _cpw(E1, 3)) * _cpw(E3, 2)) * E2) + (((_C(198) * _cpw(E1, 2)) * _cpw(E2, 3)) * E3)) - (((_C(288) * _cpw(E1, 4)) * E3) * _cpw(E2, 2))) + cse25) - ((cse47 * G2) * E3)) - ((((_C(324) * _cpw(E1, 4)) * G2) * E3) * _cpw(E2, 2))) + ((((_C(90) * _cpw(E1, 2)) * G2) * _cpw(E2, 3)) * E3)) - ((_C(189) * E1) * _cpw(E2, 5))) - (((_C(12) * E1) * _cpw(E3, 2)) * _cpw(E2, 2))) - ((cse33 * G2) * E3)) + ((cse30 * G2) * _cpw(E2, 2))) - (((_C(216) * _cpw(E1, 6)) * E3) * E2)) - (((_C(324) * _cpw(E1, 5)) * _cpw(E2, 3)) * G2)) + (((_C(162) * _cpw(E1, 3)) * G2) * _cpw(E2, 4))) - (cse23 * G2)) - ((((_C(120) * _cpw(E1, 5)) * _cpw(E3, 3)) * cse18) / cse19)) - cse14) + (((((_C(84) * _cpw(E1, 3)) * _cpw(E3, 3)) * cse18) / cse19) * E2)) - ((((_C(81) * _cpw(E1, 2)) * cse18) / cse19) * _cpw(E2, 6))) - cse8) - cse9) - cse7) - (cse15 * _cpw(E2, 4))) + (((((_C(216) * _cpw(E1, 4)) * _cpw(E3, 2)) * cse18) / cse19) * _cpw(E2, 2))) - (((((_C(306) * _cpw(E1, 2)) * _cpw(E3, 2)) * cse18) / cse19) * _cpw(E2, 3))) + cse6) + cse3) + ((((_C(1134) * _cpw(E1, 4)) * cse18) / cse19) * _cpw(E2, 5))) - (((cse28 * cse18) / cse19) * G2)) - ((((((_C(1458) * _cpw(E1, 3)) * E3) * cse18) / cse19) * G2) * _cpw(E2, 4))) - (((((cse46 * _cpw(E3, 2)) * cse18) / cse19) * G2) * _cpw(E2, 3))) + ((((cse24 * cse18) / cse19) * G2) * _cpw(E2, 2))) + ((cse15 * G2) * _cpw(E2, 4))) + (((cse21 * cse18) / cse19) * G2)) - (((((_C(1836) * _cpw(E1, 5)) * _cpw(E2, 3)) * E3) * cse18) / cse19)) - (((((_C(1620) * _cpw(E1, 4)) * cse18) / cse19) * G2) * _cpw(E2, 5))) + (((((_C(891) * _cpw(E1, 2)) * cse18) / cse19) * _cpw(E2, 6)) * G2)) - (((((_C(9) * cse18) / cse19) * _cpw(E3, 2)) * _cpw(E2, 4)) * G2)) + (cse7 * G2)) + ((((((_C(540) * _cpw(E1, 4)) * _cpw(E3, 2)) * cse18) / cse19) * G2) * _cpw(E2, 2))) - ((((((_C(24) * _cpw(E1, 3)) * _cpw(E3, 3)) * cse18) / cse19) * G2) * E2)) + ((((cse31 * cse18) / cse19) * G2) * _cpw(E2, 5))) + cse1) + (((((_C(720) * _cpw(E1, 6)) * E2) * _cpw(E3, 2)) * cse18) / cse19)) + ((((((_C(2592) * _cpw(E1, 5)) * _cpw(E2, 3)) * E3) * cse18) / cse19) * G2)) - (cse1 * G2)) - ((((((_C(1008) * _cpw(E1, 6)) * E2) * _cpw(E3, 2)) * cse18) / cse19) * G2)) + ((((_C(504) * _cpw(E1, 6)) * E3) * E2) * G2)) + (cse45 * _cpw(E3, 2))) + ((_C(378) * _cpw(E1, 3)) * _cpw(E2, 4))) + (cse33 * E3)) - cse20) + (cse50 * _cpw(E3, 3)))) / ((((((((((((((((((((((((-_C(96)) * _cpw(E3, 2)) * _cpw(E1, 6)) + ((((_C(192) * _cpw(E1, 6)) * _cpw(E3, 3)) * cse18) / cse19)) - (((((_C(648) * _cpw(E1, 5)) * cse18) / cse19) * _cpw(E3, 2)) * _cpw(E2, 2))) + (((_C(108) * E3) * _cpw(E2, 2)) * _cpw(E1, 5))) + (((((_C(702) * _cpw(E1, 4)) * cse18) / cse19) * E3) * _cpw(E2, 4))) - (((((_C(192) * _cpw(E1, 4)) * _cpw(E3, 3)) * cse18) / cse19) * E2)) + (((_C(72) * _cpw(E3, 2)) * _cpw(E1, 4)) * E2)) - ((_C(4) * _cpw(E3, 3)) * _cpw(E1, 3))) + ((((_C(8) * _cpw(E1, 3)) * cse18) / cse19) * _cpw(E3, 4))) - ((((_C(243) * _cpw(E1, 3)) * cse18) / cse19) * _cpw(E2, 6))) + (((((_C(594) * _cpw(E1, 3)) * cse18) / cse19) * _cpw(E3, 2)) * _cpw(E2, 3))) + ((((cse35 * _cpw(E3, 3)) * cse18) / cse19) * _cpw(E2, 2))) - ((_C(81) * _cpw(E2, 5)) * _cpw(E1, 2))) - ((((cse29 * _cpw(E2, 5)) * E3) * cse18) / cse19)) - (((((_C(2) * E1) * _cpw(E3, 4)) * E2) * cse18) / cse19)) - (((((_C(81) * E1) * cse18) / cse19) * _cpw(E3, 2)) * _cpw(E2, 4))) + ((((_C(162) * E1) * _cpw(E2, 7)) * cse18) / cse19)) - (((_C(54) * E3) * _cpw(E2, 4)) * E1)) + ((((_C(54) * cse18) / cse19) * E3) * _cpw(E2, 6))) + (_C(54) * _cpw(E2, 6))) + ((_C(3) * _cpw(E2, 3)) * _cpw(E3, 2))) + ((((_C(3) * _cpw(E3, 3)) * cse18) / cse19) * _cpw(E2, 3))))
+        # ---- END GENERATED ----
+    return mu00, mu10, mu01, mu11
+
+
+def _map_block_checkfeasible(D0, D1, tol):
+    """MATLAB map_isfeasible.m's map_checkfeasible at one tolerance."""
+    n = D0.shape[0]
+    if not (np.all(np.isfinite(D0)) and np.all(np.isfinite(D1))):
+        return False
+    try:
+        P = np.linalg.solve(-D0, D1)
+    except LinAlgError:
+        return False
+    Q = D0 + D1
+    D0 = D0.copy()
+    D1 = D1.copy()
+    for A in (D0, D1, P, Q):
+        A[np.abs(A) < tol] = 0
+    off = ~np.eye(n, dtype=bool)
+    if (np.any(D0[off] < 0) or np.any(np.diag(D0) > 0) or np.any(D1 < 0)
+            or np.any(Q[off] < 0) or np.any(np.diag(Q) > 0) or np.any(P < 0)):
+        return False
+    for i in range(n):
+        sp = abs(np.sum(P[i, :]))
+        sq = abs(np.sum(Q[i, :]))
+        if sp < 1 - n * tol or sp > 1 + n * tol or sq < -n * tol or sq > n * tol:
+            return False
+    if np.sum(np.real(np.linalg.eigvals(Q)) > -tol) > 1:
+        return False
+    if np.sum(np.real(np.linalg.eigvals(P)) > 1 - tol) > 1:
+        return False
+    return True
+
+
+def _map_block_isfeasible(D0, D1):
+    """MATLAB map_isfeasible(MAP) with one argument: feasible at 10^-k, k > map_feastol."""
+    for k in range(15, 0, -1):
+        if _map_block_checkfeasible(D0, D1, 10.0 ** (-k)):
+            return k > map_feastol()
+    return False
+
+
+def _map_block_fallback(E1, E2, G2):
+    """map_block.m's fallback when the exact fit is infeasible: match E1 and E2 only.
+
+    SCV < 1 gives the exponential of mean E1. SCV >= 1 gives the balanced
+    hyperexponential MAP(2) with switching probability p = (1 - G2)/2, whose
+    first branch mean E1 (1 - sqrt((SCV-1)/2)) vanishes at SCV = 3 and is
+    negative above it; there the moment set is refused, as in every codebase.
+    """
+    SCV = (E2 - E1 ** 2) / E1 ** 2
+    if SCV < 1:
+        return np.array([[-1.0 / E1]]), np.array([[1.0 / E1]])
+    r = np.sqrt(max(-4 * E1 ** 2 + 2 * E2, 0.0))
+    mu1 = E1 - r / 2
+    mu2 = E1 + r / 2
+    if not mu1 > 0:
+        raise LineNumericalError(
+            "map_block: the moment set is infeasible for the exact fit, and the hyperexponential "
+            "fallback is defined only below SCV 3, where its first branch mean "
+            "E1 (1 - sqrt((SCV-1)/2)) is still positive. Supply a feasible third moment, or fit "
+            "with map_mmpp2", error_id=_MAP_BLOCK_ERROR_ID)
+    p = 0.5 - 0.5 * G2
+    D0 = np.array([[-1.0 / mu1, 0.0], [0.0, -1.0 / mu2]])
+    P = np.array([[1 - p, p], [p, 1 - p]])
+    return D0, -D0 @ P
+
+
+_MAP_BLOCK_ERROR_ID = 'LINE:numerical:Infeasible'
+
+
 def map_block(E1: float, E2: float, E3: float, G2: float,
               opt: str = '') -> Tuple[np.ndarray, np.ndarray]:
     """
-    Construct a MAP(2) from moments and autocorrelation.
+    Construct a MAP(2) from moments and autocorrelation (MATLAB map_block.m).
+
+    The four rates of D0 = diag(-mu00-mu01, -mu10-mu11), D1 = [mu00 mu01;
+    mu10 mu11] are the Maple closed-form inverse of (E1, E2, E3, G2),
+    evaluated in complex arithmetic. A fit with an imaginary residual above
+    1e-4, a negative or non-finite rate, or that fails map_isfeasible falls
+    back to a MAP matching E1 and E2 only: the exponential below SCV 1, the
+    balanced hyperexponential MAP(2) carrying G2 from SCV 1 to 3, and a
+    LineNumericalError (LINE:numerical:Infeasible) at SCV >= 3, where that
+    fallback is not a MAP.
 
     Args:
         E1: First moment
@@ -2094,29 +2261,26 @@ def map_block(E1: float, E2: float, E3: float, G2: float,
 
     Returns:
         MAP (D0, D1)
+
+    Raises:
+        LineNumericalError: LINE:numerical:Infeasible, the exact fit is
+            infeasible and SCV >= 3.
     """
-    if opt.lower() == 'scv':
+    if opt and opt.lower() == 'scv':
         E2 = (1 + E2) * E1 ** 2
 
-    SCV = (E2 - E1 ** 2) / E1 ** 2
-
-    if SCV >= 1:
-        # Hyperexponential case
-        mu1 = E1 - 0.5 * np.sqrt(max(0, 2 * E2 - 4 * E1 ** 2))
-        mu2 = E1 + 0.5 * np.sqrt(max(0, 2 * E2 - 4 * E1 ** 2))
-        mu1 = max(1e-10, np.real(mu1))
-        mu2 = max(1e-10, np.real(mu2))
-        p = 0.5 - 0.5 * G2
-
-        D0 = np.array([[-1 / mu1, 0], [0, -1 / mu2]])
-        D1 = np.array([[(1 - p) / mu1, p / mu1], [p / mu2, (1 - p) / mu2]])
-    else:
-        # Erlang-like case for SCV < 1
-        mu = 2 / E1
-        D0 = np.array([[-mu, mu * 0.5], [0, -mu]])
-        D1 = np.array([[0, 0], [mu, 0]])
-
-    return _map_normalize_generator(D0, D1)
+    mus = _map_block_rates(E1, E2, E3, G2)
+    for m in mus:
+        if not (np.isfinite(m.real) and np.isfinite(m.imag)) or abs(m.imag) > 1e-4:
+            return _map_block_fallback(E1, E2, G2)
+    mu00, mu10, mu01, mu11 = (float(m.real) for m in mus)
+    if mu00 < 0 or mu11 < 0 or mu01 < 0 or mu10 < 0:
+        return _map_block_fallback(E1, E2, G2)
+    D0 = np.array([[-mu00 - mu01, 0.0], [0.0, -mu10 - mu11]])
+    D1 = np.array([[mu00, mu01], [mu10, mu11]])
+    if not _map_block_isfeasible(D0, D1):
+        return _map_block_fallback(E1, E2, G2)
+    return D0, D1
 
 
 def map_largemap() -> int:

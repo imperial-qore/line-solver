@@ -99,7 +99,7 @@
 #include "line/api/mc/ctmc_gmres.h"
 #include "line/api/mc/ctmc_gmres_multi.h"
 #include "line/api/mc/ctmc_kms.h"
-#include "line/api/mc/ctmc_multi.h"
+#include "line/api/mc/ctmc_multigrid.h"
 #include "line/api/mc/ctmc_randomization.h"
 #include "line/api/mc/ctmc_sens.h"
 #include "line/api/mc/ctmc_solve_reducible.h"
@@ -405,6 +405,27 @@ struct OpPfqnProcomom {
         out["Pr"] = encode_matrix(r.Pr);
         out["Q"] = encode_vector(r.Q);
         out["rankdef"] = r.rankdef;
+        return out;
+    }
+};
+
+struct OpPfqnProcomom2 {
+    template <class T>
+    static Json run(Args& a) {
+        const std::vector<T> L = a.vector<T>("L");
+        const std::vector<int> N = a.ints("N");
+        const std::vector<T> Z = a.vector<T>("Z");
+        const std::vector<T> mu = a.vector_or_empty<T>("mu");
+        const int m = a.integer("m", 1);
+        a.done();
+        const pfqn::Procomom2Result<T> r = pfqn::pfqn_procomom2(L, N, Z, mu, m);
+        Json out;
+        out["pk"] = encode_vector(r.pk);
+        out["lG"] = r.lG;
+        out["G"] = encode_scalar(r.G);
+        out["T"] = encode_matrices(r.Tr);
+        out["F"] = encode_matrix(r.F);
+        out["B"] = encode_matrix(r.B);
         return out;
     }
 };
@@ -1864,13 +1885,14 @@ struct OpQsysMapg1 {
         Json out = qsys_map_results_moments(r);
         out["analyzer"] = r.analyzer;
         // WHICH LAW WAS FITTED IS PART OF THE ANSWER: the moments select an
-        // exponential, an Erlang, a hyperexponential or an acyclic PH, and a
+        // exponential, an Erlang mixture, a hyperexponential or an acyclic PH, or
+        // (cv2 = 0) no fit at all and the exact MAP/D/1 solve of qsys_mapd1, and a
         // caller comparing against MATLAB has to know which branch produced the
         // number before it can call a difference a discrepancy.
         const char* kind = "Acyclic";
         switch (r.fitKind) {
             case qsys::MapG1ServiceFit::Exponential: kind = "Exponential"; break;
-            case qsys::MapG1ServiceFit::Erlang: kind = "Erlang"; break;
+            case qsys::MapG1ServiceFit::Deterministic: kind = "Deterministic"; break;
             case qsys::MapG1ServiceFit::ErlangMixture: kind = "ErlangMixture"; break;
             case qsys::MapG1ServiceFit::Hyperexponential: kind = "Hyperexponential"; break;
             case qsys::MapG1ServiceFit::Acyclic: kind = "Acyclic"; break;
@@ -2304,7 +2326,7 @@ struct OpCtmcTakahashi {
     }
 };
 
-struct OpCtmcMulti {
+struct OpCtmcMultigrid {
     template <class T>
     static Json run(Args& a) {
         const Matrix<T> Q = a.matrix<T>("Q");
@@ -2313,8 +2335,8 @@ struct OpCtmcMulti {
         const bool given = a.has("q");
         const T q = a.scalar<T>("q", num_traits<T>::from_int(0));
         a.done();
-        const mc::MultiResult<T> r =
-            given ? mc::ctmc_multi(Q, MS, MSS, q) : mc::ctmc_multi(Q, MS, MSS);
+        const mc::MultigridResult<T> r =
+            given ? mc::ctmc_multigrid(Q, MS, MSS, q) : mc::ctmc_multigrid(Q, MS, MSS);
         Json out;
         out["p"] = encode_vector(r.p);
         out["pcourt"] = encode_vector(r.pcourt);
@@ -3029,6 +3051,7 @@ DispatchTable build_dispatch_table() {
         {"pfqn_comomrm_orig", make<OpPfqnComomrmOrig>()},
         {"pfqn_comomrm_ms", make<OpPfqnComomrmMs>()},
         {"pfqn_procomom", make<OpPfqnProcomom>()},
+        {"pfqn_procomom2", make<OpPfqnProcomom2>()},
         {"ctmc_solve", make<OpCtmcSolve>()},
         {"dtmc_solve", make<OpDtmcSolve>()},
         {"ctmc_makeinfgen", make<OpCtmcMakeinfgen>()},
@@ -3085,7 +3108,7 @@ DispatchTable build_dispatch_table() {
         {"ctmc_gmres", make<NeedsTranscendental<OpCtmcGmres>>()},
         {"ctmc_gmres_multi", make<NeedsTranscendental<OpCtmcGmresMulti>>()},
         {"ctmc_kms", make<NeedsTranscendental<OpCtmcKms>>()},
-        {"ctmc_multi", make<NeedsTranscendental<OpCtmcMulti>>()},
+        {"ctmc_multigrid", make<NeedsTranscendental<OpCtmcMultigrid>>()},
         {"ctmc_randomization", make<OpCtmcRandomization>()},
         {"ctmc_sens", make<OpCtmcSens>()},
         {"ctmc_solve_reducible", make<OpCtmcSolveReducible>()},

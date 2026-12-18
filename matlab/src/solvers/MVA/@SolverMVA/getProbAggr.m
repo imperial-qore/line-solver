@@ -49,7 +49,14 @@ N = sn.njobs;
 if all(isfinite(N))
     switch self.options.method
         case 'exact'
-            line_error('LINE:unsupported:Analysis', mfilename,'Exact marginal state probabilities not available yet in SolverMVA.');
+            % The exact product-form marginal, a ratio of normalizing
+            % constants: Pr[n_i] = F_i(n_i) G_{-i}(N - n_i) / G(N), as
+            % SolverNC's solver_nc_margaggr evaluates it on sn.state.
+            ncopt = SolverNC.defaultOptions;
+            ncopt.method = 'exact';
+            Pr = solver_nc_margaggr(sn, ncopt);
+            Pnir = Pr(ist);
+            logPnir = log(Pnir);
         otherwise
             state = sn.state{sn.stationToStateful(ist)};
             [~, nir, ~, ~] = State.toMarginal(sn, ist, state);

@@ -199,11 +199,30 @@ numOfStations = sn.nstations;
 for i=1:numOfStations
     isReferenceNode = false;
     if sn.nodetype(sn.stationToNode(i))~=NodeType.Source && sn.nodetype(sn.stationToNode(i))~=NodeType.Join
-        [~, nir] = State.toMarginal(sn, sn.stationToNode(i), s0{sn.stationToStateful(i)});
+        isf = sn.stationToStateful(i);
+        % JSIM preloads ONE state, so the station starts in the state its
+        % prior names. Several candidate rows are weighted by sn.stateprior:
+        % a prior with a single non-zero entry selects that row; a prior with
+        % more than one is refused here, since one document cannot hold a
+        % distribution (decision of 2026-12-06, TODO "JSIM preload follows
+        % stateprior"). The transient ensemble and the sample paths DRAW each
+        % replication's state from the prior before they write the document,
+        % so they reach here with a single row.
+        s0row = s0{isf}(1,:);
+        if size(s0{isf},1) > 1 && numel(sn.stateprior{isf}) == size(s0{isf},1)
+            nzPrior = find(sn.stateprior{isf}(:) > 0);
+            if numel(nzPrior) > 1
+                line_error('LINE:unsupported:Analysis', mfilename, sprintf(['Station %s has %d initial states with ' ...
+                    'non-zero prior, but a JSIM run preloads a single state. Use getTranAvg or sample*, which draw ' ...
+                    'each replication''s initial state from the prior, or set a prior with one non-zero entry.'], ...
+                    sn.nodenames{sn.stationToNode(i)}, numel(nzPrior)));
+            elseif numel(nzPrior) == 1
+                s0row = s0{isf}(nzPrior,:);
+            end
+        end
+        [~, nir] = State.toMarginal(sn, sn.stationToNode(i), s0row);
         stationPopulationsNode = simXMLDoc.createElement('stationPopulations');
         stationPopulationsNode.setAttribute('stationName', sn.nodenames{sn.stationToNode(i)});
-        % TODO: this assumes that the preloading comes from the first
-        % state, but it could be that stateprior is put on another
         for r=1:numOfClasses
             % Skip closed classes with 0 customers, unless state has jobs via class switching
             if isfinite(sn.njobs(r)) && sn.njobs(r) == 0 && nir(1,r) == 0

@@ -31,7 +31,7 @@ from scipy.special import gammaln, gammainc, gammaincc
 from scipy.integrate import cumulative_trapezoid, trapezoid
 
 from line_solver.api.io.logging import line_error, line_warning
-from ._exact_helpers import (ccdf_inverse, nchoosek_r, as_row, check_percentiles,
+from ._exact_helpers import (ccdf_inverse, nchoosek_r, _binom_row, as_row, check_percentiles,
                              erlmix_wait_ccdf, erlmix_sojourn_ccdf,
                              exp2_sojourn_ccdf, is_distribution)
 
@@ -179,7 +179,7 @@ def qsys_engset(alpha, mu, c, K):
     }
 
 
-def qsys_mg1kk(alpha, K, svc, ES=None):
+def qsys_mg1kk(alpha, K, svc, ES=None, means_only=False):
     """Exact analysis of the finite-source M/G/1/K/K queue (Takacs).
 
     K sources with Exp(alpha) operating times share one FCFS server whose
@@ -190,6 +190,12 @@ def qsys_mg1kk(alpha, K, svc, ES=None):
     meanWaitingTime, meanSojournTime, throughput, utilization, meanOperating,
     queueLengthDist, arrivalDist, analyzer. Raises LINE:numerical:Cancellation
     when the alternating arrival sums lose accuracy.
+
+    With ``means_only`` the departure-epoch chain is skipped: the means are the
+    Takacs sum and never read it, so a caller wanting only them (the MVA
+    finite-source analyzer) pays O(K) rather than O(K^3) and gets no accuracy
+    warning; queueLengthDist, arrivalDist and varQueueLength are then NaN, as
+    when the chain is withdrawn.
 
     Reference: L. Takacs, 1962; J. Sztrik, Basic Queueing Theory, Sec. 3.5.
     """
@@ -210,16 +216,35 @@ def qsys_mg1kk(alpha, K, svc, ES=None):
 
     Bs = np.array([float(np.real(lst(k * alpha))) for k in range(K + 1)])  # Bs[k] = LST(k alpha)
 
+    cK = _binom_row(K - 1)
     Bn = 1.0
     S = 1.0
     for nn in range(1, K):
         Bn = Bn * (1 - Bs[nn]) / Bs[nn]
-        S = S + nchoosek_r(K - 1, nn) * Bn
+        S = S + cK[nn] * Bn
     P0 = 1 / (1 + K * alpha * ES * S)
     X = (1 - P0) / ES
     ET = K / X - 1 / alpha
     EW = ET - ES
 
+    result = {
+        'meanQueueLength': X * ET,
+        'varQueueLength': np.nan,
+        'meanQueueLengthQ': X * EW,
+        'meanWaitingTime': EW,
+        'meanSojournTime': ET,
+        'throughput': X,
+        'utilization': 1 - P0,
+        'meanOperating': K - X * ET,
+        'queueLengthDist': np.full(K + 1, np.nan),
+        'arrivalDist': np.full(K, np.nan),
+        'analyzer': 'exact:M/G/1/%d/%d' % (K, K),
+    }
+    if means_only:
+        return result
+
+    # binomial rows 0..K-1, once: the chain reads them O(K^3) times
+    C = [_binom_row(n) for n in range(K)]
     P = np.zeros((K, K))
     for j in range(K):
         if j == 0:
@@ -231,8 +256,8 @@ def qsys_mg1kk(alpha, K, svc, ES=None):
         for i in range(nop + 1):
             acc = 0.0
             for l in range(i + 1):
-                acc += (-1) ** l * nchoosek_r(i, l) * Bs[nop - i + l]
-            P[j, base + i] += nchoosek_r(nop, i) * acc
+                acc += (-1) ** l * C[i][l] * Bs[nop - i + l]
+            P[j, base + i] += C[nop][i] * acc
     P = np.maximum(P, 0)
     P = P / np.sum(P, axis=1, keepdims=True)
     A = np.vstack([P.T - np.eye(K), np.ones((1, K))])
@@ -256,19 +281,10 @@ def qsys_mg1kk(alpha, K, svc, ES=None):
         pn[K] = max(pn[K], 0.0)
 
     n = np.arange(K + 1)
-    return {
-        'meanQueueLength': X * ET,
-        'varQueueLength': float((n ** 2) @ pn) - float(n @ pn) ** 2,
-        'meanQueueLengthQ': X * EW,
-        'meanWaitingTime': EW,
-        'meanSojournTime': ET,
-        'throughput': X,
-        'utilization': 1 - P0,
-        'meanOperating': K - X * ET,
-        'queueLengthDist': pn,
-        'arrivalDist': Pi,
-        'analyzer': 'exact:M/G/1/%d/%d' % (K, K),
-    }
+    result['varQueueLength'] = float((n ** 2) @ pn) - float(n @ pn) ** 2
+    result['queueLengthDist'] = pn
+    result['arrivalDist'] = Pi
+    return result
 
 
 def qsys_ddckk(EO, ES, c, K):
@@ -684,7 +700,8 @@ def qsys_mg1_sjf(lambda_val, mu, cs):
     rho_util = float(np.sum(lambda_val / mu))
     if rho_util >= 1:
         line_error('qsys_mg1_sjf', 'unstable system: rho = %g >= 1' % rho_util, 'LINE:input:Unstable')
-    if np.any(cs == 0):
+    if np.any(cs == 0) or np.all(cs == 1):
+        # The size quadrature evaluates exponential truncated moments analytically.
         # A deterministic class puts an atom in the size law, which the grid
         # below cannot carry (the Tijms fit needs cs > 0, and the trapezoid
         # rule smears the jump of rho(x)). Use the exact quadrature over the
@@ -699,7 +716,7 @@ def qsys_mg1_sjf(lambda_val, mu, cs):
                  - rho_util * lES2 / (2 * (1 - rho_util)))
         res = {'meanSojournTime': W, 'meanWaitingTime': Wq, 'meanQueueLength': lambda_val * W,
                'utilization': rho_util, 'conservationResidual': resid,
-               'analyzer': 'exact:M/G/1-SJF'}
+               'analyzer': 'exact:M/G/1-SJF' if np.all(cs == 0) else 'two-moment:M/G/1-SJF'}
         return W, Q / (1 + Q), res
     fits = [_srpt_fit(mu[r], cs[r]) for r in range(K)]
     rate_min = min(f['rate_min'] for f in fits)
@@ -731,7 +748,7 @@ def qsys_mg1_sjf(lambda_val, mu, cs):
         'utilization': rho_util,
         'conservationResidual': (lambda_total * trapezoid(x * fmix * Wx, x)
                                  - rho_util * lES2 / (2 * (1 - rho_util))),
-        'analyzer': 'exact:M/G/1-SJF',
+        'analyzer': 'two-moment:M/G/1-SJF',
     }
     return W, rho_total, res
 

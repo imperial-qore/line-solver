@@ -2,6 +2,13 @@
  * Trace analysis functions for the KPC-Toolbox.
  *
  * Ported from MATLAB: matlab/lib/kpctoolbox/trace/
+ *
+ * The canonical JAR implementation of these functions is jline.api.trace
+ * (Trace_var, TraceSkew, Mtrace_count). Since 2026-12-05 this class
+ * delegates to it wherever the canonical version follows MATLAB
+ * (trace_joint, trace_bicov, trace_gamma, trace_iat2counts and the order
+ * statistics and moments of trace_summary, and since 2026-12-07 trace_var and
+ * trace_scv, the canonical variance having moved to MATLAB's n-1).
  */
 package jline.lib.kpctoolbox.trace;
 
@@ -12,12 +19,10 @@ import java.util.List;
 import java.util.Random;
 import java.util.TreeSet;
 
+import jline.api.trace.Trace_var;
 import jline.util.Pair;
 import org.apache.commons.math3.complex.Complex;
 import org.apache.commons.math3.stat.StatUtils;
-import org.apache.commons.math3.stat.descriptive.moment.Kurtosis;
-import org.apache.commons.math3.stat.descriptive.moment.Skewness;
-import org.apache.commons.math3.stat.descriptive.rank.Percentile;
 import org.apache.commons.math3.transform.DftNormalization;
 import org.apache.commons.math3.transform.FastFourierTransformer;
 import org.apache.commons.math3.transform.TransformType;
@@ -31,13 +36,11 @@ public final class TraceAnalysis {
     }
 
     public static double trace_var(double[] S) {
-        return StatUtils.variance(S);
+        return Trace_var.trace_var(S);
     }
 
     public static double trace_scv(double[] S) {
-        double mean = trace_mean(S);
-        double variance = trace_var(S);
-        return variance / (mean * mean);
+        return Trace_var.trace_scv(S);
     }
 
     public static double[] autocov(double[] X) {
@@ -65,9 +68,13 @@ public final class TraceAnalysis {
 
         Complex[] result = fft.transform(product, TransformType.INVERSE);
 
+        // kpctoolbox autocov.m divides lag p by M-1-p (its lag-0 term is
+        // MATLAB's var), as Trace_var's autocov does; this divided by M-p
+        // until 2026-12-05, so trace_acf (and KPCFit) differed from MATLAB by
+        // (M-1)/M * (M-p)/(M-1-p) at lag p.
         double[] acv = new double[M - 1];
         for (int i = 0; i < M - 1; i++) {
-            acv[i] = result[i].getReal() / (M - i);
+            acv[i] = result[i].getReal() / (M - 1 - i);
         }
         return acv;
     }
@@ -136,54 +143,21 @@ public final class TraceAnalysis {
         return m3 * correction / FastMath.pow(s2, 1.5);
     }
 
+    /**
+     * Joint moment E[X_t^{k_1} X_{t+l_1}^{k_2} ...], delegated to
+     * Trace_var.trace_joint: a window longer than the trace gives NaN, the
+     * mean of an empty vector in trace_joint.m (this used to throw).
+     */
     public static double trace_joint(double[] S, int[] lags, int[] orders) {
         if (lags.length != orders.length) {
             throw new IllegalArgumentException("lags and orders must have same length");
         }
-        int[] cumLags = new int[lags.length];
-        int sum = 0;
-        for (int i = 0; i < lags.length; i++) {
-            sum += lags[i];
-            cumLags[i] = sum;
-        }
-        int minLag = Integer.MAX_VALUE;
-        for (int v : cumLags) if (v < minLag) minLag = v;
-        if (minLag == Integer.MAX_VALUE) minLag = 0;
-        for (int i = 0; i < cumLags.length; i++) cumLags[i] -= minLag;
-
-        int maxLag = 0;
-        for (int v : cumLags) if (v > maxLag) maxLag = v;
-
-        int n = S.length;
-        if (maxLag >= n) {
-            throw new IllegalArgumentException("Lag exceeds trace length");
-        }
-
-        double total = 0.0;
-        int validCount = n - maxLag;
-        for (int t = 0; t < validCount; t++) {
-            double product = 1.0;
-            for (int i = 0; i < cumLags.length; i++) {
-                product *= FastMath.pow(S[t + cumLags[i]], orders[i]);
-            }
-            total += product;
-        }
-        return total / validCount;
+        return Trace_var.trace_joint(S, lags, orders);
     }
 
+    /** Bicovariance on the [1,i,j] grid, delegated to Trace_var.trace_bicov. */
     public static Pair<double[], int[][]> trace_bicov(double[] S, int[] grid) {
-        List<int[]> lagPairs = new ArrayList<int[]>();
-        for (int i : grid) {
-            for (int j : grid) {
-                lagPairs.add(new int[]{1, i, j});
-            }
-        }
-        double[] bicov = new double[lagPairs.size()];
-        for (int idx = 0; idx < lagPairs.size(); idx++) {
-            bicov[idx] = trace_joint(S, lagPairs.get(idx), new int[]{1, 1, 1});
-        }
-        int[][] arr = lagPairs.toArray(new int[0][]);
-        return new Pair<double[], int[][]>(bicov, arr);
+        return Trace_var.trace_bicov(S, grid);
     }
 
     public static double[] trace_idi(double[] S, int[] kset) {
@@ -194,7 +168,10 @@ public final class TraceAnalysis {
                 idiValues[idx] = Double.NaN;
                 continue;
             }
-            int numSums = S.length - k;
+            // trace_idi.m fills length(S)-k-1 windows (ruled 2026-12-05);
+            // this used S.length-k. No window gives NaN (var of an empty
+            // vector), one window gives 0 (var of a scalar).
+            int numSums = S.length - k - 1;
             if (numSums <= 0) {
                 idiValues[idx] = Double.NaN;
                 continue;
@@ -217,7 +194,7 @@ public final class TraceAnalysis {
     }
 
     public static double trace_idi(double[] S) {
-        int k = Math.min(1000, S.length / 30);
+        int k = Math.min(1000, (int) Math.ceil(S.length / 30.0));
         if (k <= 0) return Double.NaN;
         return trace_idi(S, new int[]{k})[0];
     }
@@ -230,44 +207,14 @@ public final class TraceAnalysis {
         return trace_gamma(T, 1000);
     }
 
+    /**
+     * Autocorrelation decay rate GAMMA, delegated to Trace_var.trace_gamma
+     * (the robust nlinfit fit of rho0*gamma^k, as trace_gamma.m). This used a log-ratio average
+     * of its own, clamped to [0,1] and 0.5 when no lag qualified, which
+     * agreed with neither trace_gamma.m nor the canonical JAR function.
+     */
     public static double trace_gamma(double[] T, int limit) {
-        double M1 = trace_mean(T);
-        double[] sq = new double[T.length];
-        for (int i = 0; i < T.length; i++) sq[i] = T[i] * T[i];
-        double M2 = StatUtils.mean(sq);
-
-        int maxLag = Math.min(limit, T.length - 2);
-        if (maxLag <= 0) return Double.NaN;
-
-        int[] lags = new int[maxLag];
-        for (int i = 0; i < maxLag; i++) lags[i] = i + 1;
-        double[] rho = trace_acf(T, lags);
-
-        double variance = M2 - M1 * M1;
-        double scv = variance / (M1 * M1);
-        double rho0 = 0.5 * (1 - 1 / scv);
-
-        double sumLogRatio = 0.0;
-        int count = 0;
-        for (int i = 0; i < lags.length; i++) {
-            double rhoK = rho[i];
-            int k = lags[i];
-            if (rhoK > 0 && rhoK < 1) {
-                if (rho0 > 0 && rhoK / rho0 > 0) {
-                    sumLogRatio += FastMath.log(rhoK / rho0) / k;
-                    count++;
-                }
-            }
-        }
-
-        if (count > 0) {
-            double v = FastMath.exp(sumLogRatio / count);
-            if (v < 0.0) v = 0.0;
-            if (v > 1.0) v = 1.0;
-            return v;
-        } else {
-            return 0.5;
-        }
+        return Trace_var.trace_gamma(T, limit)[0];
     }
 
     public static double[] trace_shuffle(double[] S) {
@@ -282,59 +229,18 @@ public final class TraceAnalysis {
         return result;
     }
 
+    /** Counting process of S, delegated to Trace_var.trace_iat2counts. */
     public static int[] trace_iat2counts(double[] S, double scale) {
-        int n = S.length;
-        if (n <= 1) return new int[0];
-
-        double[] CS = new double[n];
-        CS[0] = S[0];
-        for (int i = 1; i < n; i++) {
-            CS[i] = CS[i - 1] + S[i];
-        }
-
-        List<Integer> counts = new ArrayList<Integer>();
-        for (int i = 0; i < n - 1; i++) {
-            int cur = i;
-            while (cur + 1 < n && CS[cur + 1] - CS[i] <= scale) {
-                cur++;
-            }
-            counts.add(cur - i);
-            if (cur >= n - 1) break;
-        }
-        int[] result = new int[counts.size()];
-        for (int i = 0; i < result.length; i++) result[i] = counts.get(i);
-        return result;
+        return Trace_var.trace_iat2counts(S, scale);
     }
 
+    /**
+     * Counts per bin and 1-based bin membership of S, delegated to
+     * Trace_var.trace_iat2bins (kpctoolbox trace_iat2bins.m, including the
+     * (bins+1)-th count; LINE:input:Argument for an empty trace or scale <= 0).
+     */
     public static Pair<int[], int[]> trace_iat2bins(double[] S, double scale) {
-        int n = S.length;
-        if (n == 0) return new Pair<int[], int[]>(new int[0], new int[0]);
-
-        double[] CS = new double[n];
-        CS[0] = S[0];
-        for (int i = 1; i < n; i++) CS[i] = CS[i - 1] + S[i];
-
-        double totalTime = CS[n - 1] - CS[0];
-        int numBins = (int) Math.ceil(totalTime / scale);
-        if (numBins <= 0) return new Pair<int[], int[]>(new int[0], new int[0]);
-
-        int[] counts = new int[numBins];
-        List<Integer> binMembership = new ArrayList<Integer>();
-
-        int cur = 0;
-        int last = 0;
-        for (int binIdx = 0; binIdx < numBins; binIdx++) {
-            double binEnd = (binIdx + 1) * scale;
-            while (cur + 1 < n && CS[cur + 1] <= binEnd) cur++;
-            counts[binIdx] = cur - last;
-            for (int j = 0; j < cur - last; j++) {
-                binMembership.add(binIdx + 1);
-            }
-            last = cur;
-        }
-        int[] bm = new int[binMembership.size()];
-        for (int i = 0; i < bm.length; i++) bm[i] = binMembership.get(i);
-        return new Pair<int[], int[]>(counts, bm);
+        return Trace_var.trace_iat2bins(S, scale);
     }
 
     public static Pair<double[], double[]> trace_pmf(double[] X) {
@@ -408,43 +314,29 @@ public final class TraceAnalysis {
         }
     }
 
+    /**
+     * Summary of trace_summary.m. The order statistics (prctile's rule), MAD
+     * (mad(m,1)), skewness (skewness(m), biased) and kurtosis (kurtosis(m),
+     * m4/m2^2) come from Trace_var.trace_summary, which follows MATLAB; this
+     * used commons-math's Percentile estimator and its bias-corrected
+     * Skewness and excess Kurtosis before 2026-12-05. SCV and IDC use the
+     * n-1 variance of trace_scv.m and trace_idi.m, the ACF lags 1..10 as
+     * MATLAB. Like the canonical function it needs at least six samples.
+     */
     public static TraceSummary trace_summary(double[] m) {
+        // [MEAN,SCV,MAD,SKEW,KURT,Q25,Q50,Q75,P95,MIN,MAX,IQR,ACF1-4,IDC/SCV]
+        double[] c = Trace_var.trace_summary(m);
         double mean = trace_mean(m);
         double scv = trace_scv(m);
-        double skewness = new Skewness().evaluate(m);
-        double kurtosis = new Kurtosis().evaluate(m);
-
-        Percentile percentile = new Percentile();
-        percentile.setData(m);
-        double q25 = percentile.evaluate(25.0);
-        double q50 = percentile.evaluate(50.0);
-        double q75 = percentile.evaluate(75.0);
-        double p95 = percentile.evaluate(95.0);
-        double iqr = q75 - q25;
-
-        double median = q50;
-        double[] absDeviations = new double[m.length];
-        for (int i = 0; i < m.length; i++) absDeviations[i] = FastMath.abs(m[i] - median);
-        double mad = new Percentile().evaluate(absDeviations, 50.0);
 
         int[] lags = new int[10];
         for (int i = 0; i < 10; i++) lags[i] = i + 1;
         double[] acf = trace_acf(m, lags);
         double idc = trace_idc(m);
 
-        double minVal = Double.POSITIVE_INFINITY, maxVal = Double.NEGATIVE_INFINITY;
-        for (double v : m) {
-            if (v < minVal) minVal = v;
-            if (v > maxVal) maxVal = v;
-        }
-        if (m.length == 0) {
-            minVal = Double.NaN;
-            maxVal = Double.NaN;
-        }
-
-        return new TraceSummary(mean, scv, mad, skewness, kurtosis,
-                new double[]{q25, q50, q75}, p95, minVal, maxVal,
-                iqr, acf, idc, m.length);
+        return new TraceSummary(mean, scv, c[2], c[3], c[4],
+                new double[]{c[5], c[6], c[7]}, c[8], c[9], c[10],
+                c[11], acf, idc, m.length);
     }
 
     public static double[] mtrace_mean(List<double[]> traces) {

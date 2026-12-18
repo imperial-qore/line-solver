@@ -36,7 +36,8 @@ public final class Qbd_R {
             Rprime = Fil.scale(-1.0).sub(R.mult(R).mult(BiL));
 
             Matrix diff = R.sub(Rprime);
-            if (diff.norm() <= 1e-12) {
+            // MATLAB qbd_R.m: norm(R-Rprime,1), the maximum absolute column sum
+            if (diff.norm1() <= 1e-12) {
                 break;
             }
         }

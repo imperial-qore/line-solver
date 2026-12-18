@@ -77,7 +77,7 @@ std::vector<std::vector<double> > nc_open_traffic(const qn::NetworkStruct<T>& sn
         for (std::size_t r = 0; r < K; ++r)
             if (sn.chains[c][r]) inchain.push_back(r);
         if (inchain.empty()) continue;
-        const std::size_t ref = sn.classes[inchain[0]].refstat - 1;
+        const std::size_t ref = ::line::api::sn_get_refstat_chain(sn)[c] - 1;  // chain anchor
         double lamc = 0.0;
         for (std::size_t r : inchain) {
             if (sn.disabled[ref][r]) continue;

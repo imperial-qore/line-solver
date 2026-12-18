@@ -66,7 +66,10 @@ public class OpenClass extends JobClass implements Serializable {
             }
         }
         this.model = model;
-        this.setPriority(priority);
+        // assigned, not set: setPriority discards the owner's cached struct, and the
+        // constructor that rebuilds a resolved Signal runs inside refreshStruct, where
+        // that wiped sn.rtorig (the linked routing) mid-build. MATLAB assigns it too.
+        this.priority = priority;
         this.setDeadline(deadline);
     }
 
@@ -111,7 +114,10 @@ public class OpenClass extends JobClass implements Serializable {
             this.refstat = model.getSource();
         }
         this.model = model;
-        this.setPriority(priority);
+        // assigned, not set: setPriority discards the owner's cached struct, and the
+        // constructor that rebuilds a resolved Signal runs inside refreshStruct, where
+        // that wiped sn.rtorig (the linked routing) mid-build. MATLAB assigns it too.
+        this.priority = priority;
         this.setDeadline(Double.POSITIVE_INFINITY);
     }
 
@@ -138,4 +144,11 @@ public class OpenClass extends JobClass implements Serializable {
         super.setReferenceStation(source);
     }
 
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    protected Network owningModel() {
+        return this.model;
+    }
 }

@@ -16,6 +16,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import jline.io.ErrorId;
+import jline.io.LineException;
 import jline.solvers.ag.handlers.RCATModel;
 import jline.util.matrix.Matrix;
 
@@ -149,7 +151,9 @@ public final class AgWorkerClient implements AutoCloseable {
         }
         JsonObject reply = new JsonParser().parse(line).getAsJsonObject();
         if (reply.has("error")) {
-            throw new IllegalStateException(reply.get("error").getAsString());
+            ErrorId id = reply.has("errorId") && !reply.get("errorId").isJsonNull()
+                    ? ErrorId.parse(reply.get("errorId").getAsString()) : ErrorId.external("AgWorker");
+            throw LineException.create(id, reply.get("error").getAsString(), null);
         }
         return reply;
     }

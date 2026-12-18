@@ -50,26 +50,30 @@
  *
  * REFERENCE DEFECTS, reproduced unless stated:
  *
- *  1. `mainFJ` LOOPS OVER `Cs` AND KEEPS ONLY THE LAST. `percentileRT_1` and
- *     `percentileRT_2` are overwritten each iteration and only the final C
- *     survives, so a vector of accuracies costs the full solve per entry and
- *     answers for one of them. Reproduced; LINE passes a scalar.
- *  2. `returnRT1` IS INSIDE THAT LOOP although it does not depend on C.
- *     Reproduced, and it is why a two-entry `Cs` doubles the MAP/PH/1 solve.
+ *  1. `mainFJ` LOOPED OVER `Cs` AND KEPT ONLY THE LAST. `percentileRT_1` and
+ *     `percentileRT_2` were overwritten each iteration and only the final C
+ *     survived. FIXED in all four codebases (2026-12-06): `fj_main` answers
+ *     every C, C-major (all K at Cs[0], then all K at Cs[1], ...), and each
+ *     row records its C; with one C (what LINE passes) nothing changed.
+ *  2. `returnRT1` WAS INSIDE THAT LOOP although it does not depend on C.
+ *     FIXED with defect 1: it runs once.
  *  3. `returnRT2` COMPUTES `percentileWait` AND DISCARDS IT. The waiting-time
  *     percentiles are a complete result of the same phase-type pair the
  *     response time is then built from. NOT reproduced: computing an unused
  *     percentile inversion is pure cost, and the inversion is the expensive
  *     step. `fj_return_rt2` returns the waiting-time PH pair instead, so a
  *     caller that wants those percentiles can invert it without a second solve.
- *  4. `returnPer` SCANS THE INVERSE CDF ON A FIXED 0.001 GRID downwards from
- *     3 * mean, which quantizes every percentile to a millisecond of model time
- *     regardless of the time scale of the model. Reproduced: the grid is the
- *     method's resolution and changing it would move every reported number.
- *  5. `returnPer` CAN FALL OFF ITS OWN SCAN. If the scan reaches t = 0 without
- *     the CDF dropping below the target, `temp_percentileRT` keeps the value
- *     from the PREVIOUS percentile, or is undefined on the first. NOT
- *     reproduced: this port reports it by name.
+ *  4. `returnPer` SCANNED THE INVERSE CDF ON A FIXED 0.001 GRID downwards from
+ *     3 * mean, which quantized every percentile to 0.001 time units whatever
+ *     the time scale of the model. FIXED in the reference (2026-12-06): each
+ *     percentile is the root of CDF(t) = p by bisection on [0, hi], hi doubled
+ *     from 3 * mean until it brackets the root, 60 halvings, as the JAR and
+ *     Python ports already did.
+ *  5. `returnPer` COULD FALL OFF ITS OWN SCAN and report the previous
+ *     percentile. Gone with defect 4: CDF(0) = 1 - mass <= p on that branch, so
+ *     [0, hi] always brackets the root. A CDF that never reaches p within 200
+ *     doublings, or a uniformized series that does not close in 2e6 terms, is
+ *     `LINE:numerical:NonConvergence` in all four codebases.
  *  6. `computeT`'s Sylvester iteration HAS NO ITERATION CAP. NOT reproduced:
  *     the loop is capped and a failure to converge is reported by name rather
  *     than hanging.
@@ -139,6 +143,7 @@ struct FjCodesWait {
 /** One line of `mainFJ`'s output cell: the percentiles of a K-node queue. */
 struct FjCodesPercentiles {
     std::size_t K = 0;
+    std::size_t C = 0;                ///< the truncation level the row was computed at
     std::vector<double> percentiles;  ///< in PERCENT, as the reference stores them
     std::vector<double> RTp;
 };
@@ -500,9 +505,9 @@ inline FjCodesWait fj_return_wait(double En1, const std::vector<double>& pi0,
  * The law is uniformized at c = max(-diag(A)) into P = A / c + I, the
  * absorption probability by time t is the Poisson mixture sum_k p_k(ct) a_k
  * with a_k = alpha P^k e, and the series is truncated where its partial sums
- * reach the total mass alpha (I - P)^-1 e. The percentile itself is then found
- * by scanning t downwards on a 0.001 grid from three times the mean, extending
- * the bracket by half a mean whenever the target is not yet reached. A target
+ * reach the total mass alpha (I - P)^-1 e. The percentile itself is then the
+ * root of CDF(t) = p by bisection on [0, hi], hi doubled from three times the
+ * mean until it brackets the root (60 halvings). A target
  * below the defect 1 - sum(alpha) is answered with zero, which is the
  * reference's convention for a percentile the law never attains.
  */
@@ -575,32 +580,25 @@ inline std::vector<double> fj_return_per(const std::vector<double>& vec, const M
     std::vector<double> out(pers.size(), 0.0);
     for (std::size_t p = 0; p < pers.size(); ++p) {
         if (pers[p] < 1.0 - a0) continue;  // the law never attains this percentile
-        double MaxTime = 3.0 * meanRT;
-        for (;;) {
-            if (cdf_at(MaxTime) < pers[p]) {
-                MaxTime += 0.5 * meanRT;
-                continue;
-            }
-            bool found = false;
-            // MATLAB's colon operator indexes the grid, it does not accumulate
-            // a subtraction, so t is formed as MaxTime - k * 0.001.
-            const std::size_t steps = static_cast<std::size_t>(MaxTime / 0.001);
-            for (std::size_t k = 0; k <= steps; ++k) {
-                const double t = MaxTime - static_cast<double>(k) * 0.001;
-                if (cdf_at(t) < pers[p]) {
-                    out[p] = t + 0.001;
-                    found = true;
-                    break;
-                }
-            }
-            if (!found)
-                throw NumericError(ErrorKind{"Degenerate"},
-                    "fj_return_per: the downward scan reached t = 0 without the response-time CDF "
-                    "falling below " + std::to_string(pers[p]) +
-                    ", so this percentile has no bracket; the reference silently reports the "
-                    "previous percentile here");
-            break;
+        // Bisection on CDF(t) = p, as returnPer.m, the JAR and Python do.
+        double hi = std::max(3.0 * meanRT, 1e-9);
+        int guard = 0;
+        while (cdf_at(hi) < pers[p]) {
+            if (++guard > 200)
+                throw NumericError(ErrorKind{"NonConvergence"},
+                    "fj_return_per: the response-time CDF does not reach the percentile " +
+                    std::to_string(pers[p]) + ", so it has no bracket");
+            hi *= 2.0;
         }
+        double lo = 0.0;
+        for (int it = 0; it < 60; ++it) {
+            const double mid = 0.5 * (lo + hi);
+            if (cdf_at(mid) < pers[p])
+                lo = mid;
+            else
+                hi = mid;
+        }
+        out[p] = 0.5 * (lo + hi);
     }
     return out;
 }
@@ -786,10 +784,16 @@ inline FjCodesRT2 fj_return_rt2(const FjDist<double>& arrival, const FjDist<doub
  * queue, interpolated between the exact one-node and the approximate two-node
  * results in log K.
  *
+ * @param arrival the arrival process in the reference's representation, as
+ *                built by `fj_dist2fj` with `FjDistKind::Arrival`
+ * @param service the service process, built by `fj_dist2fj` with
+ *                `FjDistKind::Service`
  * @param pers the target percentiles as PROBABILITIES in (0, 1)
  * @param K    one entry per fork-join width to report
- * @param Cs   the truncation levels; only the LAST one reaches the answer, as
- *             in the reference
+ * @param Cs   the truncation levels; the result holds Cs.size() * K.size()
+ *             rows, C-major, each recording its C
+ * @param mode the route `computeT.m` takes to the T matrix (the reference's
+ *             `T_Mode`: NARE by default, or Sylvester)
  */
 inline std::vector<FjCodesPercentiles> fj_main(const FjDist<double>& arrival,
                                                const FjDist<double>& service,
@@ -804,20 +808,21 @@ inline std::vector<FjCodesPercentiles> fj_main(const FjDist<double>& arrival,
     if (Cs.empty()) throw InputError("mainFJ: no truncation level C was given");
     if (pers.empty()) throw InputError("mainFJ: no percentile was requested");
 
-    std::vector<double> rt1, rt2;
-    for (std::size_t c = 0; c < Cs.size(); ++c) {
-        rt1 = fj_return_rt1(arrival, service, pers);
-        rt2 = fj_return_rt2(arrival, service, pers, Cs[c], mode).RTp;
-    }
+    const std::vector<double> rt1 = fj_return_rt1(arrival, service, pers);
 
-    std::vector<FjCodesPercentiles> out(K.size());
-    for (std::size_t k = 0; k < K.size(); ++k) {
-        out[k].K = K[k];
-        out[k].percentiles.resize(pers.size());
-        out[k].RTp.assign(pers.size(), 0.0);
-        for (std::size_t p = 0; p < pers.size(); ++p) {
-            out[k].percentiles[p] = 100.0 * pers[p];
-            out[k].RTp[p] = rt1[p] + (rt2[p] - rt1[p]) * log(static_cast<double>(K[k])) / log(2.0);
+    std::vector<FjCodesPercentiles> out(Cs.size() * K.size());
+    for (std::size_t c = 0; c < Cs.size(); ++c) {
+        const std::vector<double> rt2 = fj_return_rt2(arrival, service, pers, Cs[c], mode).RTp;
+        for (std::size_t k = 0; k < K.size(); ++k) {
+            FjCodesPercentiles& row = out[c * K.size() + k];
+            row.K = K[k];
+            row.C = Cs[c];
+            row.percentiles.resize(pers.size());
+            row.RTp.assign(pers.size(), 0.0);
+            for (std::size_t p = 0; p < pers.size(); ++p) {
+                row.percentiles[p] = 100.0 * pers[p];
+                row.RTp[p] = rt1[p] + (rt2[p] - rt1[p]) * log(static_cast<double>(K[k])) / log(2.0);
+            }
         }
     }
     return out;

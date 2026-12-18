@@ -14,14 +14,11 @@
  * cross-checked against jar/src/main/java/jline/api/wf/Wf_pattern_updater.java.
  * There is no MATLAB counterpart: `api/wf` exists in the JAR and in Python only.
  *
- * PYTHON IS THE REFERENCE HERE, NOT THE JAR. The JAR's four convolutions are
- * STUBS -- `convolveSequence`, `convolveParallel` and `convolveBranches` return
- * `params.get(0)` unchanged and `convolveLoop` returns its argument -- so the
- * Java class rewrites the link matrix and then reports the FIRST branch's
- * service law as the law of the collapsed pattern. Its `removeMatrixRows` is
- * also defective: the loop over the sorted row list `return`s inside its first
- * iteration, so at most one row is ever removed. Python implements the actual
- * phase-type algebra and removes every row, and that is what is ported.
+ * PYTHON IS THE REFERENCE HERE. The JAR used to carry STUB convolutions
+ * (`params.get(0)` returned unchanged) and a `removeMatrixRows` that removed at
+ * most one row; `Wf_pattern_updater.java` now implements the same phase-type
+ * algebra and removes every row, so the two agree. Python's is the text this
+ * port follows.
  *
  * THE FOUR CONVOLUTIONS, on representations (alpha, T) that need not be
  * honest phase types -- alpha may sum below one, and the deficit 1 - alpha e is
@@ -42,13 +39,13 @@
  *    block-diagonal T, with the probabilities renormalized (and made uniform
  *    when they sum to zero).
  *
- * `find_fork_join_for_parallel` returns "none" in BOTH references, so the
- * parallel arm of `update_patterns` never fires. That is reproduced rather than
- * invented: supplying a fork/join search here would collapse patterns neither
- * reference collapses, and the resulting workflow would not be the one any
- * other codebase produces. The convolution itself is implemented and reachable
- * through `convolve_parallel`, which is what a caller with its own fork/join
- * pairing needs.
+ * `find_fork_join_for_parallel` recovers the pair `detect_parallel` reports
+ * for a pattern, re-detected on the CURRENT matrix: the first (fork, join),
+ * fork-major and join-minor, joined by more than one path and whose parallel
+ * service set equals the pattern. All four codebases implement the same search
+ * (it was a stub returning "none" everywhere until 2026-12-13, so the parallel
+ * arm never fired). A pattern that an earlier collapse has rewired out of
+ * existence is left alone.
  *
  * ARITHMETIC: field. Block assembly, Kronecker products, and one division in
  * the probability renormalization, so it instantiates under Rational.
@@ -306,13 +303,39 @@ ServiceParameters<T> convolve_branches(const std::vector<ServiceParameters<T>>& 
 }
 
 /**
- * The fork and join bracketing a parallel pattern.
- *
- * BOTH references return "none" unconditionally, so the parallel arm of
- * `update_patterns` never fires. Reproduced deliberately; see the header note.
+ * The fork and join bracketing a parallel pattern: the first pair, fork-major
+ * and join-minor, that `detect_parallel` would report for it on `m`. Returns
+ * false when no pair produces exactly this service set any more.
  */
 template <class T>
-bool find_fork_join_for_parallel(const Matrix<T>&, const std::vector<int>&, int*, int*) {
+bool find_fork_join_for_parallel(const Matrix<T>& m, const std::vector<int>& par,
+                                 const std::vector<int>& serviceNodes,
+                                 const std::vector<int>& forkNodes,
+                                 const std::vector<int>& joinNodes,
+                                 int* forkNode, int* joinNode) {
+    if (m.rows() == 0) return false;
+    const std::set<int> target(par.begin(), par.end());
+    const std::set<int> forkSet(forkNodes.begin(), forkNodes.end());
+    const std::set<int> joinSet(joinNodes.begin(), joinNodes.end());
+    const std::set<int> serviceSet(serviceNodes.begin(), serviceNodes.end());
+    const std::map<int, std::vector<int>> adj = detail::wf_adjacency(m);
+    for (std::size_t a = 0; a < forkNodes.size(); ++a) {
+        for (std::size_t b = 0; b < joinNodes.size(); ++b) {
+            const int fork = forkNodes[a];
+            const int join = joinNodes[b];
+            if (!detail::wf_valid_fork_join_pair(fork, join, adj, forkSet, joinSet)) continue;
+            const std::set<int> fromFork = detail::wf_reachable(m, fork, join);
+            const std::set<int> toJoin = detail::wf_can_reach(m, join, fork);
+            std::set<int> services;
+            for (std::set<int>::const_iterator it = fromFork.begin(); it != fromFork.end(); ++it)
+                if (toJoin.count(*it) && serviceSet.count(*it)) services.insert(*it);
+            if (services == target) {
+                *forkNode = fork;
+                *joinNode = join;
+                return true;
+            }
+        }
+    }
     return false;
 }
 
@@ -370,7 +393,8 @@ UpdatedWorkflow<T> update_patterns(const Matrix<T>& linkMatrix,
         const std::vector<int>& par = parallels[p];
         if (par.size() < 2) continue;
         int forkNode = -1, joinNode = -1;
-        if (!find_fork_join_for_parallel(m, par, &forkNode, &joinNode)) continue;
+        if (!find_fork_join_for_parallel(m, par, serviceNodes, forkNodes, joinNodes, &forkNode, &joinNode))
+            continue;
         m = detail::wf_remove_rows(m, detail::wf_rows_involving(m, par));
         detail::wf_replace_node(m, forkNode, par.front());
         detail::wf_replace_node(m, joinNode, par.front());

@@ -49,6 +49,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <fstream>
 #include <iterator>
@@ -59,10 +60,6 @@
 #include <utility>
 #include <vector>
 
-#include <dirent.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
 #include "json.hpp"
 #include "line/io/line_ports.h"
 #include "line/lang/lqn/lqn_reader.h"
@@ -72,6 +69,7 @@
 #include "line/util/http.h"
 #include "line/util/line_timeout.h"
 #include "line/util/matrix.h"
+#include "line/util/platform.h"
 #include "line/util/subprocess.h"
 #include "line/util/tempdir.h"
 #include "line/util/xml.h"
@@ -174,18 +172,7 @@ inline double snap_to_tenth(double v) {
 inline std::string make_temp_dir(const std::string& tag) { return util::make_temp_dir(tag); }
 
 /** Remove a directory this wrapper created, with every file it holds. */
-inline void remove_temp_dir(const std::string& dir) {
-    DIR* d = ::opendir(dir.c_str());
-    if (d != nullptr) {
-        for (struct dirent* ent = ::readdir(d); ent != nullptr; ent = ::readdir(d)) {
-            const std::string name(ent->d_name);
-            if (name == "." || name == "..") continue;
-            ::unlink((dir + "/" + name).c_str());
-        }
-        ::closedir(d);
-    }
-    ::rmdir(dir.c_str());
-}
+inline void remove_temp_dir(const std::string& dir) { platform::remove_tree(dir); }
 
 }  // namespace detail
 
@@ -528,14 +515,25 @@ private:
         if (r.timedOut)
             throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: " + argv[0] + " did not finish within " +
                         std::to_string(opt_.timeout_seconds) + "s and was killed");
-        if (r.exitCode < 0)
+        // A negative code is not "not installed": an exec that cannot find the
+        // binary exits 127 (below). It is a child ended by a signal, which on a
+        // shared host is usually a memory guard, or a fork that failed; saying
+        // the binary is missing sent a run on picard06 (2026-12-13) looking for
+        // an install that was there.
+        if (r.exitCode < 0 && r.termSignal != 0)
+            throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: " + argv[0] + " was killed by signal " +
+                                std::to_string(r.termSignal));
+        if (r.exitCode < 0 && r.spawnErrno != 0)
+            throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: could not start " + argv[0] + ": " +
+                                std::string(std::strerror(r.spawnErrno)));
+        if (r.exitCode < 0 || r.exitCode == 127)
             throw UnsupportedError(ErrorKind{"LQNS"}, "SolverLQNS: could not run '" + argv[0] +
                                    "'; LINE ships no LQNS binary, so it must be installed and on "
                                    "the system path");
         if (opt_.verbose && !r.out.empty()) std::fprintf(stderr, "%s", r.out.c_str());
         // a model lqns rejects leaves no .lqxo; carry its own message instead of the reader's missing-file one
-        struct stat st;
-        if (r.exitCode != 0 || ::stat(resultfile.c_str(), &st) != 0) {
+        platform::FileStat st;
+        if (r.exitCode != 0 || !platform::stat_file(resultfile, st)) {
             std::string out = r.out;
             while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
             throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: the LQNS binary (exit status " + std::to_string(r.exitCode) +

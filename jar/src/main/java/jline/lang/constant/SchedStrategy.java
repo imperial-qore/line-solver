@@ -146,7 +146,10 @@ public enum SchedStrategy {
     OI,
 
     /** Round robin with a finite time slice (quantum): FCFS service, preempted at quantum expiry (preemptive resume) to the queue tail (Haverkort 1998, Sect. 6.4) */
-    RR;
+    RR,
+
+    /** First-come-first-matched: the stochastic Matching node (Comte 2022). An arrival is paired with the oldest waiting job of a compatible class, otherwise it waits */
+    FCFM;
 
     /**
      * Converts a LINE string representation to a SchedStrategy enum value.
@@ -247,6 +250,8 @@ public enum SchedStrategy {
                 return OI;
             case "rr":
                 return RR;
+            case "fcfm":
+                return FCFM;
             case "pri":
             case "pp":
                 // LQNS preemptive priority resume (SCHEDULE_PPR). lqns spells it
@@ -349,6 +354,8 @@ public enum SchedStrategy {
                 return "SchedStrategy_OI";
             case RR:
                 return "SchedStrategy_RR";
+            case FCFM:
+                return "SchedStrategy_FCFM";
             default:
                 return "";
         }
@@ -442,6 +449,8 @@ public enum SchedStrategy {
                 return "oi";
             case RR:
                 return "rr";
+            case FCFM:
+                return "fcfm";
             default:
                 return "";
         }

@@ -68,11 +68,13 @@ for i = 1:M
                                 if rt((i-1)*K+c,(j-1)*K+l) > 0
                                     for kic = 1 : Kic(i,c)
                                         for kjl = 1 : Kic(j,l)
-                                            if j~=i
-                                                rate = Phi{i}{c}(kic) * Mu{i}{c}(kic) * rt((i-1)*K+c,(j-1)*K+l) * pie(kjl);
-                                                dx(xic+kic-1) = dx(xic+kic-1) - x(xic+kic-1) * rate;
-                                                dx(xjl+kjl-1) = dx(xjl+kjl-1) + x(xic+kic-1) * rate;
-                                            end
+                                            % j == i is NOT skipped: a delay self-loop that switches class or
+                                            % restarts a phase-type moves mass, and dropping it left the last
+                                            % phase draining at the exit rate alone (Little's law failed at the
+                                            % delay). A same-class exponential self-loop cancels exactly.
+                                            rate = Phi{i}{c}(kic) * Mu{i}{c}(kic) * rt((i-1)*K+c,(j-1)*K+l) * pie(kjl);
+                                            dx(xic+kic-1) = dx(xic+kic-1) - x(xic+kic-1) * rate;
+                                            dx(xjl+kjl-1) = dx(xjl+kjl-1) + x(xic+kic-1) * rate;
                                         end
                                     end
                                 end
@@ -177,128 +179,13 @@ for i = 1:M
                 end
             end
 
-        case SchedStrategy.FCFS
-            idxIni = q_indices(i,1);
-            idxEnd = q_indices(i,K) + Kic(i,K) - 1;
-            ni = sum( x(idxIni:idxEnd) );
-            wni = GlobalConstants.FineTol;
-            for c=1:K
-                for kic = 1 : Kic(i,c)
-                    if enabled(i,c)
-                        xic = q_indices(i,c);
-                        w(c,kic) = -1/PH{i}{c}{1}(kic,kic);
-                        wni = wni + w(c,kic)*x(xic + kic - 1);
-                    end
-                end
-            end
-
-            % Compute p-norm smooth factor
-            if ni > 0 && nservers(i) > 0
-                ghat = pnorm_smooth(ni, nservers(i), p);
-            else
-                ghat = 1;
-            end
-
-            % phase changes
-            for c = 1:K
-                if enabled(i,c)
-                    xic = q_indices(i,c);
-                    for kic = 1 : (Kic(i,c) - 1)
-                        for kic_p = 1:Kic(i,c)
-                            if kic ~= kic_p
-                                rate = PH{i}{c}{1}(kic,kic_p) * ghat * w(c,kic) / wni;
-                                dx(xic+kic-1) = dx(xic+kic-1) - x(xic+kic-1)*rate;
-                                dx(xic+kic_p-1) = dx(xic+kic_p-1) + x(xic+kic-1)*rate;
-                            end
-                        end
-                    end
-                end
-            end
-            % service completions
-            for c = 1:K
-                if enabled(i,c)
-                    xic = q_indices(i,c);
-                    for j = 1 : M
-                        for l = 1:K
-                            xjl = q_indices(j,l);
-                            if enabled(j,l)
-                                pie = map_pie(PH{j}{l});
-                                if rt((i-1)*K+c,(j-1)*K+l) > 0
-                                    for kic = 1 : Kic(i,c)
-                                        for kjl = 1 : Kic(j,l)
-                                            rate = Phi{i}{c}(kic) * Mu{i}{c}(kic) * rt((i-1)*K+c,(j-1)*K+l) * pie(kjl);
-                                            rate = rate * ghat * w(c,kic) / wni;
-                                            dx(xic+kic-1) = dx(xic+kic-1) - x(xic+kic-1)*rate;
-                                            dx(xjl+kjl-1) = dx(xjl+kjl-1) + x(xic+kic-1)*rate;
-                                        end
-                                    end
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-
-        case SchedStrategy.DPS
-            w(i,:) = w(i,:)/sum(w(i,:));
-            % Compute weighted queue length for rate normalization
-            wni = GlobalConstants.FineTol;
-            for k=1:K
-                idxIni = q_indices(i,k);
-                idxEnd = q_indices(i,k) + Kic(i,k) - 1;
-                wni = wni + w(i,k) * sum(x(idxIni:idxEnd));
-            end
-            % Compute total queue length for ghat
-            idxIni = q_indices(i,1);
-            idxEnd = q_indices(i,K) + Kic(i,K) - 1;
-            ni = sum( x(idxIni:idxEnd) );
-
-            % Compute p-norm smooth factor using total queue length
-            if ni > 0 && nservers(i) > 0
-                ghat = pnorm_smooth(ni, nservers(i), p);
-            else
-                ghat = 1;
-            end
-
-            % phase changes
-            for c = 1:K
-                if enabled(i,c)
-                    xic = q_indices(i,c);
-                    for kic = 1 : (Kic(i,c) - 1)
-                        for kic_p = 1:Kic(i,c)
-                            if kic ~= kic_p
-                                rate = PH{i}{c}{1}(kic,kic_p) * ghat * w(i,c) / wni;
-                                dx(xic+kic-1) = dx(xic+kic-1) - x(xic+kic-1)*rate;
-                                dx(xic+kic_p-1) = dx(xic+kic_p-1) + x(xic+kic-1)*rate;
-                            end
-                        end
-                    end
-                end
-            end
-            % service completions
-            for c = 1:K
-                if enabled(i,c)
-                    xic = q_indices(i,c);
-                    for j = 1 : M
-                        for l = 1:K
-                            xjl = q_indices(j,l);
-                            if enabled(j,l)
-                                pie = map_pie(PH{j}{l});
-                                if rt((i-1)*K+c,(j-1)*K+l) > 0
-                                    for kic = 1 : Kic(i,c)
-                                        for kjl = 1 : Kic(j,l)
-                                            rate = Phi{i}{c}(kic) * Mu{i}{c}(kic) * rt((i-1)*K+c,(j-1)*K+l) * pie(kjl);
-                                            rate = rate * ghat * w(i,c) / wni;
-                                            dx(xic+kic-1) = dx(xic+kic-1) - x(xic+kic-1)*rate;
-                                            dx(xjl+kjl-1) = dx(xjl+kjl-1) + x(xic+kic-1)*rate;
-                                        end
-                                    end
-                                end
-                            end
-                        end
-                    end
-                end
-            end
+        otherwise
+            % FCFS and DPS had branches here of the ghat*w/wni shape, short by
+            % a factor n against statedep's min(n,c)*w/wni. They were never
+            % reachable ('pnorm' resolves to SOLVER_FLUID_MATRIX) and were
+            % deleted on 2026-12-06; a station this drift does not model is
+            % refused rather than left without dynamics.
+            line_error('LINE:unsupported:Scheduling', mfilename, sprintf('The p-norm drift does not model scheduling strategy %s.', SchedStrategy.toText(sched_id(i))));
     end
 end
 end

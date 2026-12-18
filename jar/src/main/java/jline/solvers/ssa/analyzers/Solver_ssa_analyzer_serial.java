@@ -1,8 +1,13 @@
 package jline.solvers.ssa.analyzers;
 
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+
+import org.ejml.data.DMatrixRMaj;
+import org.ejml.data.DMatrixSparseCSC;
+import org.ejml.ops.DConvertMatrixStruct;
 
 import jline.api.mam.Map_mean;
 import jline.io.InputOutput;
@@ -14,14 +19,107 @@ import jline.lang.nodes.Cache;
 import jline.lang.nodes.StatefulNode;
 import jline.lang.state.EventCache;
 import jline.solvers.SolverOptions;
+import jline.solvers.ssa.SSABatchStats;
 import jline.solvers.ssa.SSAResult;
 import jline.solvers.ssa.SSAValues;
 import jline.solvers.ssa.SolverSSA;
 import jline.solvers.ssa.handlers.Solver_ssa;
 import jline.util.matrix.Matrix;
+import jline.util.matrix.MatrixEntry;
 
 public final class Solver_ssa_analyzer_serial {
     private Solver_ssa_analyzer_serial() {}
+
+    public static void accumulateTransient(NetworkStruct sn, Map<StatefulNode, Matrix> initial,
+                                           SolverOptions options, SolverSSA solver,
+                                           Matrix grid, Matrix[][][] means) {
+        options.samples++;
+        SSAValues path = Solver_ssa.solver_ssa(sn, new EventCache(false, options.config.eventcache),
+                initial, options, solver, true);
+        Matrix epochs = path.tranSysState.get(0);
+        if (epochs.getNumRows() == 0 || epochs.get(epochs.getNumRows() - 1, 0) <= grid.get(grid.getNumRows() - 1, 0)) {
+            throw new jline.io.LineInputException(jline.io.ErrorId.input("Option"),
+                    "SSA path did not reach the transient horizon. Increase events or the timeout.");
+        }
+        int[] rows = new int[grid.getNumRows()];
+        int step = 0;
+        for (int p = 0; p < rows.length; p++) {
+            while (epochs.get(step, 0) <= grid.get(p, 0)) {
+                step++;
+            }
+            rows[p] = step;
+        }
+        double weight = 1.0 / options.config.nreplicas;
+        for (int i = 0; i < sn.nstations; i++) {
+            int node = (int) sn.stationToNode.get(i);
+            int sf = (int) sn.stationToStateful.get(i);
+            if (sf < 0) {
+                continue;
+            }
+            SchedStrategy sched = sn.sched.get(sn.stations.get(i));
+            double servers = sn.nservers.get(i);
+            Matrix raw = path.tranSysState.get(sf + 1);
+            Matrix states = new Matrix(rows.length, raw.getNumCols());
+            for (int p = 0; p < rows.length; p++) {
+                for (int c = 0; c < raw.getNumCols(); c++) {
+                    states.set(p, c, raw.get(rows[p], c));
+                }
+            }
+            jline.lang.state.State.StateMarginalStatistics marginal = sched == SchedStrategy.EXT ? null
+                    : jline.lang.state.ToMarginal.toMarginal(sn, node, states, null, null, null, null, null);
+            boolean sharing = sched == SchedStrategy.PS || sched == SchedStrategy.PSPRIO
+                    || sched == SchedStrategy.DPS || sched == SchedStrategy.DPSPRIO
+                    || sched == SchedStrategy.GPS || sched == SchedStrategy.GPSPRIO;
+            boolean prioritySharing = sched == SchedStrategy.PSPRIO || sched == SchedStrategy.DPSPRIO
+                    || sched == SchedStrategy.GPSPRIO;
+            boolean weighted = sharing && sched != SchedStrategy.PS && sched != SchedStrategy.PSPRIO;
+            boolean gps = sched == SchedStrategy.GPS || sched == SchedStrategy.GPSPRIO;
+            for (int p = 0; p < rows.length; p++) {
+                double total = 0;
+                double bestPriority = Double.POSITIVE_INFINITY;
+                double[] shares = new double[sn.nclasses];
+                if (sharing) {
+                    for (int k = 0; k < sn.nclasses; k++) {
+                        shares[k] = marginal.nir.get(p, k);
+                        total += shares[k];
+                        if (prioritySharing && shares[k] > 0) {
+                            bestPriority = Math.min(bestPriority, sn.classprio.get(k));
+                        }
+                    }
+                    boolean saturated = total > servers;
+                    total = 0;
+                    for (int k = 0; k < sn.nclasses; k++) {
+                        if (prioritySharing && saturated && sn.classprio.get(k) != bestPriority) {
+                            shares[k] = 0;
+                        }
+                        if (gps) {
+                            shares[k] = shares[k] > 0 ? 1 : 0;
+                        }
+                        if (weighted) {
+                            shares[k] *= sn.schedparam.get(i, k);
+                        }
+                        total += shares[k];
+                    }
+                }
+                for (int k = 0; k < sn.nclasses; k++) {
+                    double jobs = marginal == null ? 0 : marginal.nir.get(p, k);
+                    double busy = marginal == null ? 0 : marginal.sir.get(p, k);
+                    if (sched == SchedStrategy.INF) {
+                        busy = jobs;
+                    } else if (sharing) {
+                        double divisor = weighted ? total : Math.max(servers, total);
+                        busy = divisor > 0 ? shares[k] / divisor : 0;
+                    } else if (Double.isFinite(servers) && servers > 0) {
+                        busy /= servers;
+                    }
+                    double rate = path.depRates.get(k).get(path.tranStateIdx[rows[p]], sf);
+                    means[0][i][k].set(p, 0, means[0][i][k].get(p, 0) + weight * jobs);
+                    means[1][i][k].set(p, 0, means[1][i][k].get(p, 0) + weight * busy);
+                    means[2][i][k].set(p, 0, means[2][i][k].get(p, 0) + weight * rate);
+                }
+            }
+        }
+    }
 
     public static SSAResult solver_ssa_analyzer_serial(NetworkStruct sn, boolean hash,
                                                        Map<StatefulNode, Matrix> init_state,
@@ -29,11 +127,7 @@ public final class Solver_ssa_analyzer_serial {
         int M = sn.nstations;
         int K = sn.nclasses;
 
-        Matrix S = sn.nservers;
         Matrix NK = sn.njobs.transpose();
-        Map<jline.lang.nodes.Station, SchedStrategy> schedid = sn.sched;
-
-        Map<jline.lang.nodes.Station, Map<jline.lang.JobClass, jline.util.matrix.MatrixCell>> PH = sn.proc;
         Map<Integer, Matrix> tranSysState = new HashMap<Integer, Matrix>();
         Matrix tranSync = new Matrix(0, 0);
 
@@ -58,24 +152,262 @@ public final class Solver_ssa_analyzer_serial {
         SSAValues result = Solver_ssa.solver_ssa(sn, solverSSA.eventCache, init_state, options, solverSSA);
         Matrix probSysState = result.pi;
         Matrix StateSpaceAggr = result.SSq;
-        // derived START/PREEMPT rates, estimated exactly as TN is
-        Matrix StartN = new Matrix(M, K);
-        Matrix PreemptN = new Matrix(M, K);
-        StartN.zero();
-        PreemptN.zero();
         Map<Integer, Matrix> arvRates = result.arvRates;
         Map<Integer, Matrix> depRates = result.depRates;
         Map<Integer, Matrix> dlyRates = result.dlyRates;
         tranSysState = result.tranSysState;
         tranSync = result.tranSync;
 
+        SerialPoint pt = ssaSerialPoint(sn, probSysState, StateSpaceAggr, arvRates, depRates,
+                result.startRates, result.preemptRates, tranSysState, userCap, userClasscap);
+        XN = pt.XN; UN = pt.UN; QN = pt.QN; TN = pt.TN;
+        // derived START/PREEMPT rates, estimated exactly as TN is
+        Matrix StartN = pt.StartN;
+        Matrix PreemptN = pt.PreemptN;
+        Matrix QNheld = pt.QNheld;
+
+        for (int k = 0; k < K; k++) {
+            for (int i = 0; i < M; i++) {
+                if (TN.get(i, k) > 0) {
+                    RN.set(i, k, (QN.get(i, k) - QNheld.get(i, k)) / TN.get(i, k));
+                } else {
+                    RN.set(i, k, 0);
+                }
+            }
+            CN.set(k, NK.get(k) / XN.get(k));
+        }
+
+        // batch means for the confidence intervals, from the same point estimator
+        SSABatchStats batchStats = null;
+        if (options.confint > 0) {
+            batchStats = ssaSerialBatches(sn, result.tranStateIdx, StateSpaceAggr, arvRates, depRates,
+                    result.startRates, result.preemptRates, tranSysState, userCap, userClasscap);
+        }
+
+        // update routing probabilities in nodes with state-dependent routing
+        Matrix TNcache = new Matrix(sn.nstateful, K);
+        Matrix XNcache = new Matrix(sn.nstateful, K);
+        Matrix DNcache = new Matrix(sn.nstateful, K);
+        for (int k = 0; k < K; k++) {
+            for (int isf = 0; isf < sn.nstateful; isf++) {
+                // nodetype is node-indexed: map the stateful index to its node
+                if (sn.nodetype.get((int) sn.statefulToNode.get(isf)) == NodeType.Cache) {
+                    double TNcacheValue = probSysState.mult(Matrix.extractColumn(depRates.get(k), isf, null)).get(0);
+                    double XNcacheValue = probSysState.mult(Matrix.extractColumn(arvRates.get(k), isf, null)).get(0);
+                    TNcache.set(isf, k, TNcacheValue);
+                    XNcache.set(isf, k, XNcacheValue);
+                    if (dlyRates != null && dlyRates.get(k) != null) {
+                        DNcache.set(isf, k, probSysState.mult(Matrix.extractColumn(dlyRates.get(k), isf, null)).get(0));
+                    }
+                }
+            }
+        }
+
+        boolean retrievalLatencyWarned = false;
+        for (int k = 0; k < K; k++) {
+            for (int isf = 0; isf < sn.nstateful; isf++) {
+                // index the struct's own stateful list (on FJ tag-augmented
+                // structs it differs from the original model's)
+                StatefulNode statefulNode = sn.stateful.get(isf);
+                if (statefulNode instanceof Cache) {
+                    CacheNodeParam cacheNp = (CacheNodeParam) sn.nodeparam.get(statefulNode);
+                    if (cacheNp.hitclass.getNumCols() > k) {
+                        int h = (int) cacheNp.hitclass.get(k);
+                        int m = (int) cacheNp.missclass.get(k);
+
+                        if (cacheNp.actualhitprob == null) {
+                            cacheNp.actualhitprob = new Matrix(1, K);
+                            cacheNp.actualhitprob.fill(Double.NaN);
+                        }
+                        if (cacheNp.actualmissprob == null) {
+                            cacheNp.actualmissprob = new Matrix(1, K);
+                            cacheNp.actualmissprob.fill(Double.NaN);
+                        }
+
+                        double actualmissprobValue = Double.NaN;
+                        double actualhitprobValue = Double.NaN;
+                        double dly = DNcache.get(isf, k);
+                        if (h != -1 && m != -1) {
+                            double tot = TNcache.get(isf, h) + TNcache.get(isf, m);
+                            // The hit-class departure rate already contains the
+                            // released delayed hits: a request merged onto an
+                            // in-flight fetch is released in the hit class when that
+                            // fetch completes. Carve them out rather than adding a
+                            // fourth share.
+                            actualhitprobValue = Math.max(TNcache.get(isf, h) - dly, 0.0) / tot;
+                            actualmissprobValue = TNcache.get(isf, m) / tot;
+                            if (dly > 0) {
+                                if (cacheNp.actualdelayedhitprob == null) {
+                                    cacheNp.actualdelayedhitprob = new Matrix(1, K);
+                                    cacheNp.actualdelayedhitprob.fill(0.0);
+                                }
+                                cacheNp.actualdelayedhitprob.set(k, dly / tot);
+                            }
+                        }
+                        cacheNp.actualhitprob.set(k, actualhitprobValue);
+                        cacheNp.actualmissprob.set(k, actualmissprobValue);
+
+                        // Retrieval-system expected latency (eq. latency tot), by Little's law
+                        // over the retrieval sub-system, the sample-path twin of the exact
+                        // reward the CTMC reports (MATLAB solver_ssa_analyzer_serial.m):
+                        //   Z_k = (inflight_k + d_k) / (hit_k + delayed_k + miss_k)
+                        // inflight_k: the network population of read class k's retrieval
+                        // classes (QN); d_k: the time average over the recorded path of
+                        // block B of the cache local state (the merged secondary requests,
+                        // one trailing column per retrieval class in cacheRetrievalClassMap
+                        // order); denominator: the hit-class plus miss-class departure rate
+                        // at the cache, since delayed hits depart in the hit class.
+                        double actualresidt = Double.NaN;
+                        List<Integer> retrievalSystemQueueIndices =
+                                (cacheNp.retrievalSystemQueueIndices != null)
+                                        ? cacheNp.retrievalSystemQueueIndices.get(k) : null;
+                        if (retrievalSystemQueueIndices != null && !retrievalSystemQueueIndices.isEmpty()) {
+                            int cacheInd = (int) sn.statefulToNode.get(isf);
+                            int[] rcOrig = jline.lang.state.State.cacheRetrievalClassMap(sn, cacheInd)[2];
+                            double dk = blockBMean(tranSysState, isf, rcOrig, k);
+                            double inflightk = 0.0;
+                            Matrix rcm = cacheNp.retrievalClasses;
+                            if (rcm != null && rcm.getNumCols() > k) {
+                                for (int i = 0; i < rcm.getNumRows(); i++) {
+                                    int rc = (int) rcm.get(i, k);
+                                    if (rc >= 0 && rc < QN.getNumCols()) {
+                                        for (int ist = 0; ist < QN.getNumRows(); ist++) {
+                                            double q = QN.get(ist, rc);
+                                            if (!Double.isNaN(q)) {
+                                                inflightk += q;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            double readRate = 0.0;
+                            if (h >= 0) {
+                                readRate += TNcache.get(isf, h);
+                            }
+                            if (m >= 0) {
+                                readRate += TNcache.get(isf, m);
+                            }
+                            if (readRate > jline.GlobalConstants.Zero) {
+                                actualresidt = (inflightk + dk) / readRate;
+                            } else if (!retrievalLatencyWarned) {
+                                InputOutput.line_warning("solver_ssa_analyzer_serial",
+                                        "Cache receives no read requests; reporting NaN expected latency.");
+                                retrievalLatencyWarned = true;
+                            }
+                        }
+
+                        if (cacheNp.actualresidt == null) {
+                            cacheNp.actualresidt = new Matrix(1, K);
+                            cacheNp.actualresidt.fill(Double.NaN);
+                        }
+                        cacheNp.actualresidt.set(k, actualresidt);
+                    }
+                }
+            }
+        }
+
+        // matrices QN, CN, RN, UN, XN, TN, where they are Double.isNan set to 0
+        QN.apply(Double.NaN, 0.0, "equal");
+        CN.apply(Double.NaN, 0.0, "equal");
+        RN.apply(Double.NaN, 0.0, "equal");
+        UN.apply(Double.NaN, 0.0, "equal");
+        XN.apply(Double.NaN, 0.0, "equal");
+        TN.apply(Double.NaN, 0.0, "equal");
+
+        SSAResult ssaResult = new SSAResult(QN, UN, RN, TN, CN, XN, tranSysState, tranSync, sn);
+        ssaResult.startRate = StartN;
+        ssaResult.preemptRate = PreemptN;
+        ssaResult.tranTags = result.tranTags;
+        ssaResult.batchStats = batchStats;
+        return ssaResult;
+    }
+
+    /**
+     * Time average over the recorded path of block B of a retrieval cache, the
+     * secondary requests merged onto in-flight fetches, summed over the retrieval
+     * classes whose originating (read) class is k. Block B trails the cache local
+     * row, one column per retrieval class in State.cacheRetrievalClassMap order.
+     *
+     * @param tranSysState recorded trajectory: get(0) cumulative time, get(1+isf) the rows
+     * @param isf          stateful index of the cache
+     * @param rcOrig       originating class of each retrieval class (cacheRetrievalClassMap)
+     * @param k            read class (0-based)
+     * @return the mean merged secondary requests of class k, 0 without a trajectory
+     */
+    static double blockBMean(Map<Integer, Matrix> tranSysState, int isf, int[] rcOrig, int k) {
+        int nrc = rcOrig.length;
+        if (nrc == 0 || tranSysState == null || tranSysState.get(0) == null || tranSysState.get(1 + isf) == null) {
+            return 0.0;
+        }
+        double[] cumt = vectorValues(tranSysState.get(0));
+        int n = cumt.length;
+        Matrix X = tranSysState.get(1 + isf);
+        if (n == 0 || X.getNumCols() < nrc) {
+            return 0.0;
+        }
+        double[] dt = new double[n];
+        double prev = 0.0;
+        for (int t = 0; t < n; t++) {
+            dt[t] = cumt[t] - prev;
+            prev = cumt[t];
+        }
+        double total = prev;
+        if (total <= 0) {
+            return 0.0;
+        }
+        int b0 = X.getNumCols() - nrc;
+        double acc = 0.0;
+        for (int j = 0; j < nrc; j++) {
+            if (rcOrig[j] != k) {
+                continue;
+            }
+            for (int t = 0; t < n; t++) {
+                acc += dt[t] * X.get(t, b0 + j);
+            }
+        }
+        return acc / total;
+    }
+
+    /** One evaluation of the serial point estimator (see ssaSerialPoint). */
+    static final class SerialPoint {
+        Matrix XN, UN, QN, TN, StartN, PreemptN, QNheld;
+    }
+
+    /**
+     * The serial engine's steady-state point estimator: XN, UN, QN, TN and the
+     * derived START/PREEMPT rates from a state distribution {@code probSysState}
+     * over the unique states of the path, plus the BAS and REPLY corrections read
+     * from the trajectory {@code tranSysState}. Applied once to the whole path for
+     * the reported values and once per batch for the batch-means intervals, so
+     * each interval belongs to the estimator it is reported with. Port of MATLAB
+     * ssa_serial_point.
+     */
+    static SerialPoint ssaSerialPoint(NetworkStruct sn, Matrix probSysState, Matrix StateSpaceAggr,
+                                      Map<Integer, Matrix> arvRates, Map<Integer, Matrix> depRates,
+                                      Map<Integer, Matrix> startRates, Map<Integer, Matrix> preemptRates,
+                                      Map<Integer, Matrix> tranSysState, Matrix userCap, Matrix userClasscap) {
+        int M = sn.nstations;
+        int K = sn.nclasses;
+        Matrix S = sn.nservers;
+        Map<jline.lang.nodes.Station, SchedStrategy> schedid = sn.sched;
+        Map<jline.lang.nodes.Station, Map<jline.lang.JobClass, jline.util.matrix.MatrixCell>> PH = sn.proc;
+        Matrix XN = new Matrix(1, K);
+        XN.fill(Double.NaN);
+        Matrix UN = new Matrix(M, K);
+        UN.fill(Double.NaN);
+        Matrix QN = new Matrix(M, K);
+        QN.fill(Double.NaN);
+        Matrix TN = new Matrix(M, K);
+        TN.fill(Double.NaN);
+        Matrix StartN = new Matrix(M, K);
+        Matrix PreemptN = new Matrix(M, K);
+        StartN.zero();
+        PreemptN.zero();
+
         for (int k = 0; k < K; k++) {
             int refsf = (int) sn.stationToStateful.get((int) sn.refstat.get(k));
             Matrix departure = depRates.get(k);
-            Matrix dep_wset_refsf = new Matrix(StateSpaceAggr.getNumRows(), 1);
-            for (int i = 0; i < StateSpaceAggr.getNumRows(); i++) {
-                dep_wset_refsf.set(i, 0, departure.get(i, refsf));
-            }
+            Matrix dep_wset_refsf = Matrix.extractColumn(departure, refsf, null);
             // toDouble call since 1xn mult nx1
             XN.set(k, probSysState.mult(dep_wset_refsf).toDouble());
         }
@@ -84,21 +416,14 @@ public final class Solver_ssa_analyzer_serial {
             int isf = (int) sn.stationToStateful.get(i);
             for (int k = 0; k < K; k++) {
                 Matrix departure = depRates.get(k);
-                Matrix dep_wset_isf = new Matrix(StateSpaceAggr.getNumRows(), 1);
-                for (int j = 0; j < StateSpaceAggr.getNumRows(); j++) {
-                    dep_wset_isf.set(j, 0, departure.get(j, isf));
-                }
+                Matrix dep_wset_isf = Matrix.extractColumn(departure, isf, null);
                 TN.set(i, k, probSysState.mult(dep_wset_isf).toDouble());
                 // same time average as TN, over the derived tag rates
-                if (result.startRates != null) {
-                    Matrix startM = result.startRates.get(k);
-                    Matrix preemptM = result.preemptRates.get(k);
-                    Matrix start_wset = new Matrix(StateSpaceAggr.getNumRows(), 1);
-                    Matrix preempt_wset = new Matrix(StateSpaceAggr.getNumRows(), 1);
-                    for (int j = 0; j < StateSpaceAggr.getNumRows(); j++) {
-                        start_wset.set(j, 0, startM.get(j, isf));
-                        preempt_wset.set(j, 0, preemptM.get(j, isf));
-                    }
+                if (startRates != null) {
+                    Matrix startM = startRates.get(k);
+                    Matrix preemptM = preemptRates.get(k);
+                    Matrix start_wset = Matrix.extractColumn(startM, isf, null);
+                    Matrix preempt_wset = Matrix.extractColumn(preemptM, isf, null);
                     StartN.set(i, k, probSysState.mult(start_wset).toDouble());
                     PreemptN.set(i, k, probSysState.mult(preempt_wset).toDouble());
                 }
@@ -157,12 +482,7 @@ public final class Solver_ssa_analyzer_serial {
                         }
                         if (!fjVisitZeroPs && !PH.get(sn.stations.get(i)).get(sn.jobclasses.get(k)).isEmpty()) {
                             Matrix arrival = arvRates.get(k);
-                            Matrix arv_wset_isf = new Matrix(StateSpaceAggr.getNumRows(), 1);
-                            int c = 0;
-                            while (c < StateSpaceAggr.getNumRows()) {
-                                arv_wset_isf.set(c, 0, arrival.get(c, isf));
-                                c++;
-                            }
+                            Matrix arv_wset_isf = Matrix.extractColumn(arrival, isf, null);
                             // see _kb/06-solver-catalog.md for rationale
                             if (canDropClass[k] || sn.isfjaugmented) {
                                 UN.set(i, k, TN.get(i, k) / sn.rates.get(i, k) / S.get(i));
@@ -233,12 +553,7 @@ public final class Solver_ssa_analyzer_serial {
                         }
                         if (!fjVisitZero && !PH.get(sn.stations.get(i)).get(sn.jobclasses.get(k)).isEmpty()) {
                             Matrix arrival = arvRates.get(k);
-                            Matrix arv_wset_isf = new Matrix(StateSpaceAggr.getNumRows(), 1);
-                            int c = 0;
-                            while (c < StateSpaceAggr.getNumRows()) {
-                                arv_wset_isf.set(c, 0, arrival.get(c, isf));
-                                c++;
-                            }
+                            Matrix arv_wset_isf = Matrix.extractColumn(arrival, isf, null);
                             double map_mean = Map_mean.map_mean(
                                     PH.get(sn.stations.get(i)).get(sn.jobclasses.get(k)).get(0),
                                     PH.get(sn.stations.get(i)).get(sn.jobclasses.get(k)).get(1)) / S.get(i);
@@ -303,116 +618,119 @@ public final class Solver_ssa_analyzer_serial {
         Matrix QNheld = replyHeld(sn, tranSysState);
         addReplyHeld(QN, UN, QNheld, S);
 
-        for (int k = 0; k < K; k++) {
+        SerialPoint pt = new SerialPoint();
+        pt.XN = XN; pt.UN = UN; pt.QN = QN; pt.TN = TN;
+        pt.StartN = StartN; pt.PreemptN = PreemptN; pt.QNheld = QNheld;
+        return pt;
+    }
+
+    /**
+     * Batch means of the serial engine. The kept path (already past its warmup
+     * discard, see Solver_ssa) is cut into SSABatchStats.BATCHES contiguous
+     * stretches of equal step count; each is re-weighted into its own state
+     * distribution through the step-to-state map {@code idx} and passed to
+     * ssaSerialPoint with its own slice of the trajectory. RN per batch is the
+     * ratio (QN - held)/TN, as for the point value. Null when a stretch would
+     * hold fewer than SSABatchStats.MIN_BATCH_EVENTS steps. Port of MATLAB
+     * ssa_serial_batches.
+     */
+    static SSABatchStats ssaSerialBatches(NetworkStruct sn, int[] idx, Matrix StateSpaceAggr,
+                                          Map<Integer, Matrix> arvRates, Map<Integer, Matrix> depRates,
+                                          Map<Integer, Matrix> startRates, Map<Integer, Matrix> preemptRates,
+                                          Map<Integer, Matrix> tranSysState, Matrix userCap, Matrix userClasscap) {
+        if (idx == null || tranSysState == null || tranSysState.get(0) == null) {
+            return null;
+        }
+        int M = sn.nstations;
+        int K = sn.nclasses;
+        int nRows = idx.length;
+        int B = SSABatchStats.BATCHES;
+        int L = nRows / B;
+        if (L < SSABatchStats.MIN_BATCH_EVENTS) {
+            return null;
+        }
+        double[] cumt = vectorValues(tranSysState.get(0));
+        double[] dt = new double[nRows];
+        double prev = 0.0;
+        for (int t = 0; t < nRows; t++) {
+            double c = cumt[t];
+            dt[t] = c - prev;
+            prev = c;
+        }
+        int nU = StateSpaceAggr.getNumRows();
+        SSABatchStats bs = new SSABatchStats(B, M, K);
+        for (int b = 0; b < B; b++) {
+            int r0 = b * L;
+            int r1 = (b < B - 1) ? (b + 1) * L : nRows;
+            int nb = r1 - r0;
+            DMatrixRMaj wD = new DMatrixRMaj(1, nU);
+            double wsum = 0.0;
+            for (int t = r0; t < r1; t++) {
+                wD.data[idx[t]] += dt[t];
+                wsum += dt[t];
+            }
+            Matrix w = denseToSparse(wD);
+            if (wsum <= 0) {
+                return null;
+            }
+            w.scaleEq(1.0 / wsum);
+            Map<Integer, Matrix> slice = new HashMap<Integer, Matrix>();
+            DMatrixRMaj ctD = new DMatrixRMaj(nb, 1);
+            double acc = 0.0;
+            for (int t = r0; t < r1; t++) {
+                acc += dt[t];
+                ctD.data[t - r0] = acc;
+            }
+            slice.put(0, denseToSparse(ctD));
+            for (Map.Entry<Integer, Matrix> e : tranSysState.entrySet()) {
+                if (e.getKey() == 0) {
+                    continue;
+                }
+                Matrix X = e.getValue();
+                slice.put(e.getKey(), (X == null || X.isEmpty()) ? X
+                        : Matrix.extract(X, r0, r1, 0, X.getNumCols()));
+            }
+            SerialPoint pt = ssaSerialPoint(sn, w, StateSpaceAggr, arvRates, depRates,
+                    startRates, preemptRates, slice, userCap, userClasscap);
             for (int i = 0; i < M; i++) {
-                if (TN.get(i, k) > 0) {
-                    RN.set(i, k, (QN.get(i, k) - QNheld.get(i, k)) / TN.get(i, k));
-                } else {
-                    RN.set(i, k, 0);
-                }
-            }
-            CN.set(k, NK.get(k) / XN.get(k));
-        }
-
-        // update routing probabilities in nodes with state-dependent routing
-        Matrix TNcache = new Matrix(sn.nstateful, K);
-        Matrix XNcache = new Matrix(sn.nstateful, K);
-        Matrix DNcache = new Matrix(sn.nstateful, K);
-        for (int k = 0; k < K; k++) {
-            for (int isf = 0; isf < sn.nstateful; isf++) {
-                if (sn.nodetype.get(isf) == NodeType.Cache) {
-                    double TNcacheValue = probSysState.mult(depRates.get(k).getColumn(isf)).get(0);
-                    double XNcacheValue = probSysState.mult(arvRates.get(k).getColumn(isf)).get(0);
-                    TNcache.set(isf, k, TNcacheValue);
-                    XNcache.set(isf, k, XNcacheValue);
-                    if (dlyRates != null && dlyRates.get(k) != null) {
-                        DNcache.set(isf, k, probSysState.mult(dlyRates.get(k).getColumn(isf)).get(0));
-                    }
+                for (int k = 0; k < K; k++) {
+                    double q = nanToZero(pt.QN.get(i, k));
+                    double u = nanToZero(pt.UN.get(i, k));
+                    double tp = nanToZero(pt.TN.get(i, k));
+                    bs.Q[b][i][k] = q;
+                    bs.U[b][i][k] = u;
+                    bs.T[b][i][k] = tp;
+                    bs.R[b][i][k] = tp > 0 ? (q - pt.QNheld.get(i, k)) / tp : 0.0;
                 }
             }
         }
+        return bs;
+    }
 
-        boolean retrievalLatencyWarned = false;
-        for (int k = 0; k < K; k++) {
-            for (int isf = 0; isf < sn.nstateful; isf++) {
-                // index the struct's own stateful list (on FJ tag-augmented
-                // structs it differs from the original model's)
-                StatefulNode statefulNode = sn.stateful.get(isf);
-                if (statefulNode instanceof Cache) {
-                    CacheNodeParam cacheNp = (CacheNodeParam) sn.nodeparam.get(statefulNode);
-                    if (cacheNp.hitclass.getNumCols() > k) {
-                        int h = (int) cacheNp.hitclass.get(k);
-                        int m = (int) cacheNp.missclass.get(k);
-
-                        if (cacheNp.actualhitprob == null) {
-                            cacheNp.actualhitprob = new Matrix(1, K);
-                            cacheNp.actualhitprob.fill(Double.NaN);
-                        }
-                        if (cacheNp.actualmissprob == null) {
-                            cacheNp.actualmissprob = new Matrix(1, K);
-                            cacheNp.actualmissprob.fill(Double.NaN);
-                        }
-
-                        double actualmissprobValue = Double.NaN;
-                        double actualhitprobValue = Double.NaN;
-                        double dly = DNcache.get(isf, k);
-                        if (h != -1 && m != -1) {
-                            double tot = TNcache.get(isf, h) + TNcache.get(isf, m);
-                            // The hit-class departure rate already contains the
-                            // released delayed hits: a request merged onto an
-                            // in-flight fetch is released in the hit class when that
-                            // fetch completes. Carve them out rather than adding a
-                            // fourth share.
-                            actualhitprobValue = Math.max(TNcache.get(isf, h) - dly, 0.0) / tot;
-                            actualmissprobValue = TNcache.get(isf, m) / tot;
-                            if (dly > 0) {
-                                if (cacheNp.actualdelayedhitprob == null) {
-                                    cacheNp.actualdelayedhitprob = new Matrix(1, K);
-                                    cacheNp.actualdelayedhitprob.fill(0.0);
-                                }
-                                cacheNp.actualdelayedhitprob.set(k, dly / tot);
-                            }
-                        }
-                        cacheNp.actualhitprob.set(k, actualhitprobValue);
-                        cacheNp.actualmissprob.set(k, actualmissprobValue);
-
-                        // see _kb/06-solver-catalog.md for rationale
-                        double actualresidt = Double.NaN;
-                        List<Integer> retrievalSystemQueueIndices =
-                                (cacheNp.retrievalSystemQueueIndices != null)
-                                        ? cacheNp.retrievalSystemQueueIndices.get(k) : null;
-                        if (retrievalSystemQueueIndices != null && !retrievalSystemQueueIndices.isEmpty()) {
-                            if (!retrievalLatencyWarned) {
-                                InputOutput.line_warning("solver_ssa_analyzer_serial",
-                                        "Retrieval-system expected latency is not currently implemented; "
-                                        + "reporting NaN.");
-                                retrievalLatencyWarned = true;
-                            }
-                        }
-
-                        if (cacheNp.actualresidt == null) {
-                            cacheNp.actualresidt = new Matrix(1, K);
-                            cacheNp.actualresidt.fill(Double.NaN);
-                        }
-                        cacheNp.actualresidt.set(k, actualresidt);
-                    }
-                }
-            }
+    /**
+     * The entries of a row or column vector, read in one pass over its stored
+     * entries. A sparse (CSC) vector answers get(t) with a linear scan of its
+     * column, so reading a trajectory column entry by entry was quadratic in the
+     * sample count (_kb/07-cross-language-parity.md, "superlinear").
+     */
+    static double[] vectorValues(Matrix v) {
+        double[] out = new double[v.getNumElements()];
+        boolean isColumn = v.getNumCols() == 1;
+        Iterator<MatrixEntry> it = v.nonZeroIterator();
+        while (it.hasNext()) {
+            MatrixEntry e = it.next();
+            out[isColumn ? e.row : e.col] = e.value;
         }
+        return out;
+    }
 
-        // matrices QN, CN, RN, UN, XN, TN, where they are Double.isNan set to 0
-        QN.apply(Double.NaN, 0.0, "equal");
-        CN.apply(Double.NaN, 0.0, "equal");
-        RN.apply(Double.NaN, 0.0, "equal");
-        UN.apply(Double.NaN, 0.0, "equal");
-        XN.apply(Double.NaN, 0.0, "equal");
-        TN.apply(Double.NaN, 0.0, "equal");
+    /** Sparse copy of a dense matrix without its zeros, built in one pass. */
+    private static Matrix denseToSparse(DMatrixRMaj d) {
+        return new Matrix((org.ejml.data.DMatrix) DConvertMatrixStruct.convert(d, (DMatrixSparseCSC) null, 0.0));
+    }
 
-        SSAResult ssaResult = new SSAResult(QN, UN, RN, TN, CN, XN, tranSysState, tranSync, sn);
-        ssaResult.startRate = StartN;
-        ssaResult.preemptRate = PreemptN;
-        ssaResult.tranTags = result.tranTags;
-        return ssaResult;
+    private static double nanToZero(double v) {
+        return Double.isNaN(v) ? 0.0 : v;
     }
 
     /**
@@ -435,15 +753,15 @@ public final class Solver_ssa_analyzer_serial {
         if (!Solver_ssa_analyzer.hasReply(sn) || tranSysState == null || tranSysState.get(0) == null) {
             return held;
         }
-        Matrix cumt = tranSysState.get(0);
-        int n = cumt.getNumElements();
+        double[] cumt = vectorValues(tranSysState.get(0));
+        int n = cumt.length;
         if (n == 0) {
             return held;
         }
         double[] dt = new double[n];
         double prev = 0.0;
         for (int t = 0; t < n; t++) {
-            double c = cumt.get(t);
+            double c = cumt[t];
             dt[t] = c - prev;
             prev = c;
         }
@@ -469,9 +787,10 @@ public final class Solver_ssa_analyzer_serial {
             int c0 = X.getNumCols() - rinfo.width;
             int pos = 0;
             for (int r : rinfo.classes) {
+                double[] xc = vectorValues(Matrix.extractColumn(X, c0 + pos, null));
                 double acc = 0.0;
                 for (int t = 0; t < n; t++) {
-                    acc += dt[t] * X.get(t, c0 + pos);
+                    acc += dt[t] * xc[t];
                 }
                 held.set(ist, r, acc / total);
                 pos++;
@@ -493,15 +812,15 @@ public final class Solver_ssa_analyzer_serial {
         if (sn.isbasblocking == null || tranSysState == null || tranSysState.get(0) == null) {
             return;
         }
-        Matrix cumt = tranSysState.get(0);
-        int n = cumt.getNumElements();
+        double[] cumt = vectorValues(tranSysState.get(0));
+        int n = cumt.length;
         if (n == 0) {
             return;
         }
         double[] dt = new double[n];
         double prev = 0.0;
         for (int t = 0; t < n; t++) {
-            double c = cumt.get(t);
+            double c = cumt[t];
             dt[t] = c - prev;
             prev = c;
         }
@@ -525,9 +844,10 @@ public final class Solver_ssa_analyzer_serial {
             int c0 = X.getNumCols() - nc;
             boolean inf = sn.sched.get(sn.stations.get(ist)) == SchedStrategy.INF;
             for (int kk = 0; kk < codes.length; kk++) {
+                double[] xc = vectorValues(Matrix.extractColumn(X, c0 + kk, null));
                 double acc = 0.0;
                 for (int t = 0; t < n; t++) {
-                    acc += dt[t] * X.get(t, c0 + kk);
+                    acc += dt[t] * xc[t];
                 }
                 double shift = acc / total;
                 if (shift <= 0) {

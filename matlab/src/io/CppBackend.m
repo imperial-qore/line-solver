@@ -21,9 +21,54 @@ classdef CppBackend < LineBackend
         function res = getAvg(~, solver, options, varargin)
             % RES = GETAVG(SELF, SOLVER, OPTIONS) solve with line-cli -s <solver>;
             % per-chain metrics are not carried.
-            [QN,UN,RN,TN,AN,WN,runtime,method] = CPPLINE.getAvg(solver.name, solver.model, options);
+            token = CPPLINE.solverToken(solver.name);
+            if strcmp(token, 'nc') && ~isempty(CppBackend.highvarFlags(options))
+                % SolverNC's options.config.highvar travels as line-cli --highvar,
+                % which is the CALL's own flag here (the config schema places no
+                % cpp flag for it, so CPPLINE.configFlags does not send it).
+                Tstart = tic;
+                results = CPPLINE.solveViaCpp(solver.name, solver.model, options, 'avg', ...
+                    CppBackend.highvarFlags(options));
+                sn = solver.model.getStruct();
+                [QN,UN,RN,TN,AN,WN] = CPPLINE.avgMatrices(results, sn);
+                CPPLINE.restoreCacheResults(results, solver.model);
+                runtime = toc(Tstart);
+                method = '';
+                if isfield(results, 'method')
+                    method = char(results.method);
+                end
+                res = LineBackend.avgResult(QN,UN,RN,TN,AN,WN,[],[],runtime, ...
+                    LineBackend.resolvedMethod(options.method, method),NaN);
+                return
+            end
+            if ~strcmp(token, 'ssa')
+                [QN,UN,RN,TN,AN,WN,runtime,method] = CPPLINE.getAvg(solver.name, solver.model, options);
+                res = LineBackend.avgResult(QN,UN,RN,TN,AN,WN,[],[],runtime, ...
+                    LineBackend.resolvedMethod(options.method, method),NaN);
+                return
+            end
+            % SolverSSA: the same steps as CPPLINE.getAvg, keeping the payload so
+            % that its batch-means `CI` block (sent when options.confint asks for
+            % it) reaches setAvgResultsCI, as the native runAnalyzer stores QNCI..WNCI.
+            Tstart = tic;
+            results = CPPLINE.solveViaCpp(solver.name, solver.model, options, 'avg');
+            sn = solver.model.getStruct();
+            [QN,UN,RN,TN,AN,WN] = CPPLINE.avgMatrices(results, sn);
+            CPPLINE.restoreCacheResults(results, solver.model);
+            runtime = toc(Tstart);
+            method = '';
+            if isfield(results, 'method')
+                method = char(results.method);
+            end
             res = LineBackend.avgResult(QN,UN,RN,TN,AN,WN,[],[],runtime, ...
                 LineBackend.resolvedMethod(options.method, method),NaN);
+            confintEnabled = false;
+            if isfield(options, 'confint') && ~isempty(options.confint)
+                confintEnabled = Solver.parseConfInt(options.confint);
+            end
+            if confintEnabled && isfield(results.avg, 'CI')
+                res.CI = CppBackend.ssaAvgCI(results.avg.CI, sn);
+            end
         end
 
         %% Shared by every solver that reaches them
@@ -95,6 +140,29 @@ classdef CppBackend < LineBackend
 
         function S = sampleSysAggr(~, solver, numEvents)
             S = CPPLINE.sysSamplePath(solver.name, solver.model, solver.options, numEvents, true);
+        end
+
+        % SolverSSA asks for the ssa-prefixed names (as for ssaGetProb*), so a
+        % backend can serve SSA's sample paths without also claiming CTMC's;
+        % here both solvers go to the same line-cli sampler.
+
+        function S = ssaSample(self, solver, node, numEvents)
+            S = self.sample(solver, node, numEvents);
+        end
+
+        function S = ssaSampleAggr(self, solver, node, numEvents)
+            if nargin < 4
+                numEvents = solver.options.samples;
+            end
+            S = self.sampleAggr(solver, node, numEvents);
+        end
+
+        function S = ssaSampleSys(self, solver, numEvents)
+            S = self.sampleSys(solver, numEvents);
+        end
+
+        function S = ssaSampleSysAggr(self, solver, numEvents)
+            S = self.sampleSysAggr(solver, numEvents);
         end
 
         %% SolverCTMC
@@ -296,22 +364,23 @@ classdef CppBackend < LineBackend
         function Prob = ssaGetProb(~, solver, node, varargin)
             % The Prob column of -a prob, the DETAILED marginal at the state the
             % model carries.
-            CppBackend.refuseCallState(solver, 'getProb(node, state)', varargin, ...
-                'the occupancy of the state', 'one');
+            % A state named in the call travels as --node/--state, which `-s ssa -a prob`
+            % substitutes for that node's declared row, as the native getProb does.
             CPPLINE.assertSingleState(solver.name, 'getProb', solver.model);
             istc = CppBackend.nodeStation(solver, node); % the native reads nodeToStateful(node.index)
-            Prob = CPPLINE.probEntry(CPPLINE.probAggr(solver.name, solver.model, solver.options), ...
-                'Prob', istc, solver.name, 'getProb');
+            Prob = CPPLINE.probEntry(CPPLINE.probAggr(solver.name, solver.model, solver.options, ...
+                CppBackend.callStateFlags(node, varargin)), 'Prob', istc, solver.name, 'getProb');
         end
 
         function ProbAggr = ssaGetProbAggr(~, solver, node, varargin)
             % -a prob, the simulated occupancy of the state the model carries.
-            CppBackend.refuseCallState(solver, 'getProbAggr(node, state)', varargin, ...
-                'the occupancy of the state', 'one');
+            % A state named in the call is getProbAggr's PER-CLASS count, which the
+            % native matches against the node's columns of sampleSysAggr; it
+            % travels as --node/--state-aggr, not as --state (the ENCODED row).
             CPPLINE.assertSingleState(solver.name, 'getProbAggr', solver.model);
             istc = CppBackend.nodeStation(solver, node); % the native reads nodeToStateful(node.index)
-            ProbAggr = CPPLINE.probEntry(CPPLINE.probAggr(solver.name, solver.model, solver.options), ...
-                'ProbAggr', istc, solver.name, 'getProbAggr');
+            ProbAggr = CPPLINE.probEntry(CPPLINE.probAggr(solver.name, solver.model, solver.options, ...
+                CppBackend.callStateFlags(node, varargin, '--state-aggr')), 'ProbAggr', istc, solver.name, 'getProbAggr');
         end
 
         function Pn = ssaGetProbSys(self, solver)
@@ -518,9 +587,8 @@ classdef CppBackend < LineBackend
             % -s fluid -a tranvar, the same kp fluid AND diffusion limits over the horizon
             % the getter resolved. OPTIONS are those RESOLVED options, so both paths use the
             % same slowest-rate rule when the caller left the timespan unbounded. QCOVT is
-            % not carried: line-cli reports the phase-layout second moments only.
-            [t, QVart, Sigmat] = CPPLINE.tranAvgVar(solver.name, solver.model, options);
-            QCovt = [];
+            % the station-class aggregation line-cli reports as QCov.
+            [t, QVart, Sigmat, QCovt] = CPPLINE.tranAvgVar(solver.name, solver.model, options);
         end
 
         function [tex, sys] = fldExportODEs(~, solver, filename, notation)
@@ -615,26 +683,64 @@ classdef CppBackend < LineBackend
             end
         end
 
-        function varargout = jmtSampleAggr(~, solver, varargin)
-            % The trajectory is read back from the per-node CSV logs linkAndLog
-            % asks JMT to write, and line-cli's -s jmt arm reports an AvgTable
-            % rather than writing them.
-            CPPLINE.cppUnsupported(solver.name, 'sampleAggr/getProbAggr', ...
-                ['log-based sampling reads the per-node CSV logs linkAndLog asks JMT to write, and ' ...
-                'line-cli''s -s jmt arm reports an AvgTable rather than writing them']);
+        function S = jmtSampleAggr(~, solver, node, numEvents, markActivePassive)
+            % `-s jmt -a sample --node N`: line-cli drives JSIM with a Logger on every station and reads the
+            % per-node CSV logs back, as linkAndLog does. The payload's `eventLog` carries the logged arrivals
+            % and departures, which become the Event objects JMTIO.parseLogs builds.
+            % WITHOUT A COUNT NO --events IS SENT: @SolverJMT/sampleAggr then runs with maxEvents = -1 and
+            % truncates to 1 + options.samples rows afterwards, which line-cli does on its own when --events
+            % is absent. Sending options.samples as --events would instead cap the JSIM run at
+            % samples*nnodes*nclasses events, a different run.
+            if nargin < 5 || isempty(markActivePassive)
+                markActivePassive = false;
+            end
+            ind = node;
+            if isa(node, 'Node')
+                ind = node.index;
+            end
+            payload = CppBackend.jmtSamplePayload(solver, numEvents, ind);
+            S = struct();
+            S.handle = node;
+            S.t = CPPLINE.jsonNumericList(payload.t)';
+            S.state = CPPLINE.rowsToMatrix(payload.state);
+            S.event = CppBackend.jmtEventList(payload, max([S.t; 0]));
+            S.isaggregate = true;
+            if markActivePassive
+                S.event = JavaBackend.markActivePassiveEvents(S.event, S.t);
+            end
         end
 
-        function varargout = jmtSampleSysAggr(~, solver, varargin)
-            % SAME REASON, AND IT IS NOT THE STATE. line-cli's `-s jmt` arm
-            % neither writes the logs nor exports the logged copy's Logger nodes,
-            % so the delegated runAnalyzer would simulate a model without them
-            % (and, on a four-class chain, fail outright). Pinning the inner solve
-            % to lang='matlab' would answer with a MATLAB trajectory under a lang
-            % that is an assertion about which engine produced it, so the limit
-            % is named here.
-            CPPLINE.cppUnsupported(solver.name, 'sampleSysAggr/getProbSysAggr', ...
-                ['log-based sampling reads the per-node CSV logs linkAndLog asks JMT to write, and ' ...
-                'line-cli''s -s jmt arm reports an AvgTable rather than writing them']);
+        function S = jmtSampleSysAggr(~, solver, numEvents, markActivePassive)
+            % `-s jmt -a sample` without --node: every station's per-class count, station-major, cut here
+            % into the one (T x K) block per station that sampleSysAggr returns. A SOURCE's block is [Inf],
+            % as @SolverJMT/sampleSysAggr and JavaBackend return it: a Source is not logged, and the
+            % zero columns the station-major wire carries in its place are no count of anything.
+            if nargin < 3 || isempty(numEvents)
+                numEvents = solver.options.samples; % @SolverJMT/sampleSysAggr, nargin < 2
+            end
+            if nargin < 4 || isempty(markActivePassive)
+                markActivePassive = false;
+            end
+            payload = CppBackend.jmtSamplePayload(solver, numEvents, []);
+            P = CPPLINE.rowsToMatrix(payload.state);
+            sn = solver.getStruct();
+            K = sn.nclasses;
+            S = struct();
+            S.handle = solver.model.stations';
+            S.t = CPPLINE.jsonNumericList(payload.t)';
+            S.state = cell(1, sn.nstations);
+            for i = 1:sn.nstations
+                if sn.nodetype(sn.stationToNode(i)) == NodeType.Source
+                    S.state{i} = Inf;
+                else
+                    S.state{i} = P(:, (i-1)*K+1:i*K);
+                end
+            end
+            S.event = CppBackend.jmtEventList(payload, max([S.t; 0]));
+            S.isaggregate = true;
+            if markActivePassive
+                S.event = JavaBackend.markActivePassiveEvents(S.event, S.t);
+            end
         end
 
         %% SolverLN and SolverENV
@@ -644,11 +750,12 @@ classdef CppBackend < LineBackend
             [QN,UN,RN,TN,AN,WN] = CPPLINE.getEnsembleAvg(solver, solver.options);
         end
 
-        function varargout = lnGetSensitivityTable(~, ~, varargin)
-            CPPLINE.cppUnsupported('LN', 'getSensitivityTable', ...
-                ['the C++ layered path returns the converged AvgTable only, and the per-layer ' ...
-                'sensitivities would have to be differentiated here, from another engine''s ' ...
-                'layer solves']);
+        function [SensTable, sens] = lnGetSensitivityTable(~, solver, varargin)
+            % -s ln -a sens: the per-layer table under a leading Layer column. The
+            % optional arguments are getSensitivityTable's (method, step, scheme) and
+            % travel as --sens-method / --sens-step / --sens-scheme. The per-layer second
+            % outputs have no wire form, so SENS is empty.
+            [SensTable, sens] = CPPLINE.lnSensTable(solver, solver.options, varargin);
         end
 
         function [QN, UN, TN] = envGetAvg(~, solver)
@@ -733,6 +840,26 @@ classdef CppBackend < LineBackend
     end
 
     methods (Static, Access = private)
+        function f = highvarFlags(options)
+            % F = HIGHVARFLAGS(OPTIONS)
+            % {'--highvar', V} for an options.config.highvar other than 'interp'
+            % (line-cli's SolverNC default, so it needs no flag), {} otherwise, and
+            % {} as well once the config schema places a cpp flag for the key,
+            % since CPPLINE.configFlags then forwards it and a second copy would
+            % repeat the flag.
+            f = {};
+            if ~isstruct(options) || ~isfield(options, 'config') || ~isstruct(options.config) || ...
+                    ~isfield(options.config, 'highvar') || isempty(options.config.highvar) || ...
+                    strcmp(char(options.config.highvar), 'interp')
+                return
+            end
+            schema = lineConfigSchema();
+            if isKey(schema, 'highvar') && lineConfigPlaced(schema('highvar').cpp)
+                return
+            end
+            f = {'--highvar', char(options.config.highvar)};
+        end
+
         function g = storeGenerator(solver)
             % -a states, stored where the native getters keep the CTMC.
             g = CPPLINE.generator(solver.name, solver.model, solver.options);
@@ -750,6 +877,111 @@ classdef CppBackend < LineBackend
                 CPPLINE.cppUnsupported(solver.name, getter, ...
                     ['a chain given directly to SolverCTMC is not a Network, so there is no ' ...
                     'model.json for line-cli to read']);
+            end
+        end
+
+        function flags = callStateFlags(node, extra, stateFlag)
+            % FLAGS = CALLSTATEFLAGS(NODE, EXTRA): the --node/--state pair for a state
+            % named in the call (EXTRA{1}), empty when the call names none.
+            % FLAGS = CALLSTATEFLAGS(NODE, EXTRA, STATEFLAG) names the state flag,
+            % e.g. '--state-aggr' for a per-class count.
+            if nargin < 3, stateFlag = '--state'; end
+            flags = {};
+            if isempty(extra) || isempty(extra{1})
+                return
+            end
+            if ~isnumeric(node), ind = node.index; else, ind = node; end
+            st = extra{1};
+            flags = {'--node', num2str(ind), stateFlag, ...
+                strjoin(arrayfun(@(v) num2str(v), st(:)', 'UniformOutput', false), ',')};
+        end
+
+        function CI = ssaAvgCI(block, sn)
+            % CI = SSAAVGCI(BLOCK, SN): the `-s ssa` payload's CI block as the
+            % struct LineBackend.store hands to setAvgResultsCI (fields Q,U,R,T,A,W,
+            % each nstations x nclasses half-widths). The block's rows are in the
+            % C++ struct's station order and are placed here BY NAME, as
+            % avgMatrices places the table rows.
+            M = sn.nstations;
+            K = sn.nclasses;
+            stations = CPPLINE.jsonStringList(block.Station);
+            jobclasses = CPPLINE.jsonStringList(block.JobClass);
+            rowOf = zeros(1, numel(stations));
+            for i = 1:numel(stations)
+                ind = find(strcmp(sn.nodenames, stations{i}), 1);
+                if ~isempty(ind) && sn.nodeToStation(ind) >= 1
+                    rowOf(i) = sn.nodeToStation(ind);
+                end
+            end
+            colOf = zeros(1, numel(jobclasses));
+            for c = 1:numel(jobclasses)
+                r = find(strcmp(sn.classnames, jobclasses{c}), 1);
+                if ~isempty(r)
+                    colOf(c) = r;
+                end
+            end
+            keys = {'QNCI','Q'; 'UNCI','U'; 'RNCI','R'; 'TNCI','T'; 'ANCI','A'; 'WNCI','W'};
+            CI = struct();
+            for k = 1:size(keys, 1)
+                X = zeros(M, K);
+                if isfield(block, keys{k,1})
+                    W = CPPLINE.rowsToMatrix(block.(keys{k,1}));
+                    for i = 1:min(size(W,1), numel(rowOf))
+                        if rowOf(i) == 0, continue; end
+                        for c = 1:min(size(W,2), numel(colOf))
+                            if colOf(c) == 0, continue; end
+                            X(rowOf(i), colOf(c)) = W(i, c);
+                        end
+                    end
+                end
+                CI.(keys{k,2}) = X;
+            end
+        end
+
+        function payload = jmtSamplePayload(solver, numEvents, nodeIndex)
+            % PAYLOAD = JMTSAMPLEPAYLOAD(SOLVER, NUMEVENTS, NODEINDEX): the `-s jmt -a sample`
+            % payload. --events is sent only for a positive count, so an empty NUMEVENTS leaves
+            % line-cli's own default (an unbounded run truncated to 1 + --samples rows).
+            flags = {};
+            if ~isempty(numEvents) && numEvents > 0
+                flags = {'--events', sprintf('%d', round(numEvents))};
+            end
+            if ~isempty(nodeIndex)
+                flags = [flags, {'--node', sprintf('%d', round(nodeIndex))}];
+            end
+            payload = CPPLINE.analysisViaCpp(solver.name, solver.model, solver.options, 'sample', flags);
+        end
+
+        function event = jmtEventList(payload, tmax)
+            % EVENT = JMTEVENTLIST(PAYLOAD, TMAX): the payload's `eventLog` (0-based node and class)
+            % as the column cell of Event(type, node, class, NaN, [], t, job) that JMTIO.parseLogs
+            % builds, sorted by time and cut at TMAX as @SolverJMT/sampleAggr cuts it.
+            event = cell(0, 1);
+            if ~isfield(payload, 'eventLog') || isempty(payload.eventLog)
+                CPPLINE.cppUnsupported('SolverJMT', 'sample', ...
+                    'this line-cli predates the eventLog block of -s jmt -a sample, so no event list can be returned');
+            end
+            L = payload.eventLog;
+            t = CPPLINE.jsonNumericList(L.t);
+            if isempty(t)
+                return
+            end
+            nd = CPPLINE.jsonNumericList(L.node);
+            cl = CPPLINE.jsonNumericList(L.class);
+            jb = CPPLINE.jsonNumericList(L.job);
+            ty = cellstr(L.type);
+            keep = find(t <= tmax);
+            [~, I] = sort(t(keep));
+            keep = keep(I);
+            event = cell(numel(keep), 1);
+            for k = 1:numel(keep)
+                e = keep(k);
+                if strcmp(ty{e}, 'ARV')
+                    et = EventType.ARV;
+                else
+                    et = EventType.DEP;
+                end
+                event{k} = Event(et, nd(e)+1, cl(e)+1, NaN, [], t(e), jb(e));
             end
         end
 

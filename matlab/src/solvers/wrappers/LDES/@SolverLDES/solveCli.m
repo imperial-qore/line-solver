@@ -66,7 +66,7 @@ end
 % Resolve the ordered engine command prefixes (native binary, then jar).
 runners = {};
 if isempty(restUrl)
-    runners = SolverLDES.getLdesRunners();
+    runners = SolverLDES.getLdesRunners(true);
     if isempty(runners)
         line_error('LINE:external:LDES', mfilename, ['No runnable LDES engine found (neither the native ' ...
             'common/ldes binary nor a Java runtime for common/ldes.jar).']);
@@ -109,6 +109,11 @@ if numel(runners) > 1
                 break;
             end
         end
+    end
+    % The LAYERED TRANSIENT (--timespan on a LayeredNetwork) is the jar's alone: the
+    % native layered engine refuses it (ldes_cli.cpp), so the jar goes first.
+    if ~preferJar && isa(self.model, 'LayeredNetwork') && hasFlag(extraFlags, '--timespan')
+        preferJar = true;
     end
     if preferJar
         runners = runners(end:-1:1);
@@ -280,10 +285,13 @@ for ri = 1:numel(runners)
     end
     killPrefix = lineTimeoutKillPrefix(HARD_GRACE);
     cmd = sprintf('%s%s solve "%s" -o "%s" %s', killPrefix, runners{ri}, modelPath, resultPath, flags);
-    if ~contains(runners{ri}, '-jar')
+    % `-jar` (ldes.jar) or the LdesCLI class name (jline.jar) marks a JVM
+    % runner; the native binary is invoked as a bare path.
+    isJvm = contains(runners{ri}, '-jar') || contains(runners{ri}, 'jline.cli.LdesCLI');
+    if ~isJvm
         cmd = withoutMatlabLibs(cmd);
     end
-    [status, cmdout] = system(cmd);
+    [status, cmdout] = system([cmd ' 2>&1']);
     lastOut = cmdout;
     if lineTimeoutKilled(status, killPrefix)
         % No result document exists, so there is no interim answer to return.
@@ -291,9 +299,7 @@ for ri = 1:numel(runners)
             'wall-clock time budget (options.timeout) by more than %ds and was killed.'], HARD_GRACE));
     end
     if status == 0 && exist(resultPath, 'file') == 2
-        % `-jar` is what distinguishes the JVM runner; the native binary is
-        % invoked as a bare path.
-        if contains(runners{ri}, '-jar')
+        if isJvm
             engine = 'java';
         else
             engine = 'cpp';
@@ -314,8 +320,8 @@ for ri = 1:numel(runners)
     % A timeout is final: the runner spent the wall-clock budget, so the next
     % one would start with none left (the layered engine raises it when the
     % clock stopped the run before anything was measured past the warmup).
-    if strcmp(rid, 'LINE:numerical:Timeout')
-        line_error(rid, mfilename, sprintf('LDES engine stopped on the wall-clock budget: %s', strtrim(cmdout)));
+    if line_error_is_terminal(MException(rid, '%s', cmdout))
+        line_error(rid, mfilename, 'LDES engine failed: %s', strtrim(cmdout));
     end
     if isempty(refusalId) && strncmp(rid, 'LINE:unsupported:', 17)
         refusalId = rid;
@@ -386,7 +392,12 @@ wopts = weboptions('MediaType', 'application/json', 'ContentType', 'json', ...
 try
     resp = webwrite(url, req, wopts);
 catch ME
-    line_error('LINE:external:LDES', mfilename, sprintf('LDES REST request to %s failed: %s', url, ME.message));
+    id = 'LINE:external:LDES';
+    if lineTimeoutExceeded()
+        id = 'LINE:numerical:Timeout';
+    end
+    failure = MException(id, 'LDES REST request to %s failed: %s', url, ME.message);
+    throw(addCause(failure, ME));
 end
 
 if ~isstruct(resp) || ~isfield(resp, 'status')
@@ -401,7 +412,7 @@ if ~strcmpi(resp.status, 'ok')
     if isfield(resp, 'stderr') && ~isempty(resp.stderr)
         detail = sprintf(' Engine stderr: %s', strtrim(resp.stderr));
     end
-    line_error('LINE:external:LDES', mfilename, sprintf('LDES REST solve failed: %s.%s', msg, detail));
+    line_error(ldesErrorId(resp, [msg detail]), mfilename, 'LDES REST solve failed: %s.%s', msg, detail);
 end
 
 data = resp.result;

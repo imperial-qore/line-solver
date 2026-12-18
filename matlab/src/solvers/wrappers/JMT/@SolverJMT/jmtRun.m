@@ -47,7 +47,7 @@ if ~isempty(javaExe)
         line_printf('JMT command: %s\n', cmd);
     end
     [status, cmdout] = system(cmd);
-    jmtCheckBudget(status, killPrefix, mode);
+    jmtCheckBudget(lineTimeoutKilled(status, killPrefix), mode);
     return;
 end
 
@@ -210,10 +210,11 @@ if options.verbose == VerboseLevel.DEBUG
     line_printf('JMT command: %s\n', cmd);
 end
 [status, cmdout] = system(cmd);
-if lineTimeoutKilled(status, killPrefix)
+killed = lineTimeoutKilled(status, killPrefix);
+if killed
     system(['docker rm -f ', cname, ' >/dev/null 2>&1']);
 end
-jmtCheckBudget(status, killPrefix, mode);
+jmtCheckBudget(killed, mode);
 
 resultName = [base, ext, '-result.', jmtResultExt(mode)];
 staged_result = fullfile(workdir, resultName);
@@ -235,12 +236,12 @@ end
 end
 
 
-function jmtCheckBudget(status, killPrefix, mode)
-% JMTCHECKBUDGET(STATUS, KILLPREFIX, MODE)
+function jmtCheckBudget(killed, mode)
+% JMTCHECKBUDGET(KILLED, MODE)
 % A run killed by the hard bound left no result: raise. A JSIM run that reached
 % the end of the budget was aborted by -maxtime and wrote interim results: mark
 % the budget tripped, which flagTimeout turns into Avg.timedOut.
-if lineTimeoutKilled(status, killPrefix)
+if killed
     line_error('LINE:numerical:Timeout', mfilename, sprintf(['JMT (%s) overran the wall-clock ' ...
         'time budget (options.timeout) and was killed; no result was written.'], mode));
 end

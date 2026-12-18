@@ -210,6 +210,7 @@ public class Queue extends ServiceStation implements Serializable {
             case FSP:
             case PAS:
             case OI:
+            case FCFM:
                 this.server = new Server(model.getClasses());
                 break;
             case INF:

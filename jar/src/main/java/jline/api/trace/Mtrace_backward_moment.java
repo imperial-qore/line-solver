@@ -4,89 +4,62 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
+
+import jline.util.matrix.Matrix;
 
 public final class Mtrace_backward_moment {
     private Mtrace_backward_moment() {}
 
     /**
-     * Computes backward moments of a multi-class trace.
-     * Backward moments characterize the time until the previous arrival.
+     * Backward moments of a marked trace with the MATLAB default NORM = 1
+     * (the 3-argument form of mtrace_backward_moment.m): each class moment is
+     * divided by the class probability.
      *
-     * Returns a Double if classIndex specified, double[] if all classes.
+     * @param T      inter-arrival times
+     * @param A      class marks
+     * @param orders moment orders
+     * @return matrix B(c,i), classes in ascending mark order
      */
-    public static Object mtrace_backward_moment(double[] interArrivalTimes, int[] classLabels,
-                                                 int order, int classIndex) {
-        if (interArrivalTimes.length != classLabels.length) {
-            throw new IllegalArgumentException("Inter-arrival times and class labels must have same length");
-        }
-        if (order < 1) {
-            throw new IllegalArgumentException("Moment order must be >= 1");
-        }
-
-        int max = 0;
-        for (int i = 0; i < classLabels.length; i++) {
-            if (classLabels[i] > max) max = classLabels[i];
-        }
-        int numClasses = max + 1;
-
-        if (classIndex >= 0) {
-            return Double.valueOf(computeClassBackwardMoment(interArrivalTimes, classLabels, classIndex, order));
-        } else {
-            double[] result = new double[numClasses];
-            for (int c = 0; c < numClasses; c++) {
-                result[c] = computeClassBackwardMoment(interArrivalTimes, classLabels, c, order);
-            }
-            return result;
-        }
-    }
-
-    public static Object mtrace_backward_moment(double[] interArrivalTimes, int[] classLabels, int order) {
-        return mtrace_backward_moment(interArrivalTimes, classLabels, order, -1);
+    public static Matrix mtrace_backward_moment(double[] T, int[] A, int[] orders) {
+        return mtrace_backward_moment(T, A, orders, 1);
     }
 
     /**
-     * Compute backward moment for a specific class
+     * Backward moments of a marked trace as defined by the MATLAB reference
+     * (m3a/mtrace/mtrace_backward_moment.m): B(c,i) = E[T^k ; mark = c], divided by
+     * the class probability when norm is nonzero.
+     *
+     * @param T      inter-arrival times
+     * @param A      class marks
+     * @param orders moment orders
+     * @param norm   0 for the unnormalized moments, 1 to divide by the class probability
+     * @return matrix B(c,i), classes in ascending mark order
      */
-    private static double computeClassBackwardMoment(double[] interArrivalTimes, int[] classLabels,
-                                                      int targetClass, int order) {
-        List<Double> backwardTimes = new ArrayList<Double>();
-        double cumulativeTime = 0.0;
-        Map<Integer, Double> lastClassTime = new HashMap<Integer, Double>();
-
-        for (int i = 0; i < interArrivalTimes.length; i++) {
-            cumulativeTime += interArrivalTimes[i];
-            int currentClass = classLabels[i];
-
-            if (currentClass == targetClass) {
-                double backwardTime;
-                if (lastClassTime.containsKey(Integer.valueOf(targetClass))) {
-                    backwardTime = cumulativeTime - lastClassTime.get(Integer.valueOf(targetClass)).doubleValue();
-                } else {
-                    backwardTime = cumulativeTime;
+    public static Matrix mtrace_backward_moment(double[] T, int[] A, int[] orders, int norm) {
+        TreeSet<Integer> uniq = new TreeSet<Integer>();
+        for (int v : A) {
+            uniq.add(v);
+        }
+        Integer[] marks = uniq.toArray(new Integer[0]);
+        double[][] M = new double[marks.length][orders.length];
+        for (int j = 0; j < orders.length; j++) {
+            for (int c = 0; c < marks.length; c++) {
+                double sum = 0.0;
+                int count = 0;
+                for (int i = 0; i < T.length; i++) {
+                    if (A[i] == marks[c].intValue()) {
+                        sum += Math.pow(T[i], orders[j]);
+                        count++;
+                    }
                 }
-                backwardTimes.add(Double.valueOf(backwardTime));
+                M[c][j] = sum / T.length;
+                if (norm != 0) {
+                    M[c][j] = M[c][j] * T.length / count;
+                }
             }
-
-            lastClassTime.put(Integer.valueOf(currentClass), Double.valueOf(cumulativeTime));
         }
-
-        if (backwardTimes.isEmpty()) {
-            return 0.0;
-        }
-
-        if (order == 1) {
-            double sum = 0.0;
-            for (int i = 0; i < backwardTimes.size(); i++) {
-                sum += backwardTimes.get(i).doubleValue();
-            }
-            return sum / backwardTimes.size();
-        } else {
-            double sum = 0.0;
-            for (int i = 0; i < backwardTimes.size(); i++) {
-                sum += Math.pow(backwardTimes.get(i).doubleValue(), (double) order);
-            }
-            return sum / backwardTimes.size();
-        }
+        return new Matrix(M);
     }
 
     /**

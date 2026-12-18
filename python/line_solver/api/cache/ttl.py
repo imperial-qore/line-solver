@@ -289,14 +289,25 @@ def cache_ttl_lrua(lambd: np.ndarray, R: list, m: np.ndarray,
         result = least_squares(objective, x0, bounds=(0, np.inf))
         t = result.x
     else:
-        t, info, ier, mesg = fsolve(objective, x0, full_output=True)
+        # Solve on y = log(t). The characteristic times must stay positive, and
+        # far out in t the occupancy is flat (1 - exp(-lambda t) saturates), so
+        # a Newton step taken in raw t from MATLAB's random start overshoots to
+        # t < 0, is rejected, and fsolve stops at the start point reporting
+        # success with the capacity residual still large (measured: t = 5.27,
+        # residual -1.93 on a 4-item LRU(2), so every item read as cached). In
+        # log(t) every step is a positive time. The roots are the same.
+        def objective_log(y):
+            return objective(np.exp(y))
+
+        y, info, ier, mesg = fsolve(objective_log, np.log(x0), full_output=True)
 
         if ier != 1:
             for scale in [0.1, 0.5, 2.0, 5.0]:
-                t, info, ier, mesg = fsolve(objective, x0 * scale,
+                y, info, ier, mesg = fsolve(objective_log, np.log(x0 * scale),
                                             full_output=True)
                 if ier == 1:
                     break
+        t = np.exp(y)
 
     # Get final probabilities
     _, prob = ttl_tree_time(t)

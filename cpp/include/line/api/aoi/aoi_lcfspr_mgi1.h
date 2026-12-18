@@ -67,6 +67,11 @@ AoiLstResult<T> aoi_lcfspr_mgi1(const T& lambda, const Lst<T>& H_lst, const T& E
         const T f = lambda * H_lst(T(s + lambda));
         return T(f / (s + f));  // A*(0) = 1 identically
     };
+    if constexpr (std::is_same<T, double>::value)
+        lstAoI.set_complex([lambda, H_lst](const std::complex<double>& s) {
+            const std::complex<double> f = lambda * H_lst(s + lambda);
+            return f / (s + f);
+        });
     return {meanAoI, peakAoI, lstAoI, true};
 }
 

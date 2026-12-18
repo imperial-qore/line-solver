@@ -128,6 +128,48 @@ public final class Pfqn_ncldmx {
             lGopen += FastMath.log(E.get(i, 0));
         }
 
+        // A CLOSED CLASS GETS NO CAPACITY AT A SATURATED STATION (chaos I22, decided
+        // 2026-11-29, the rule getAvg applies above every solver). Where
+        // Lo_i C_i(b_i) >= 1 the open classes already offer the whole server, EC_i is
+        // the negative continuation and muEff = 1/EC would feed a negative rate to the
+        // closed recursion. A closed class with demand there is never served:
+        // throughput 0, its population held at the saturated stations it visits (split
+        // by demand), and it leaves the recursion, which the remaining closed classes
+        // then solve exactly. lG is theirs.
+        boolean[] sat = new boolean[M];
+        for (int i = 0; i < M; i++) {
+            sat[i] = E.get(i, 0) <= 0.0;
+        }
+        ArrayList<Integer> stuckClasses = new ArrayList<Integer>();
+        for (int r : closedClasses) {
+            if (N.get(r) <= 0) {
+                continue;
+            }
+            for (int i = 0; i < M; i++) {
+                if (sat[i] && D.get(i, r) > 0) {
+                    stuckClasses.add(r);
+                    break;
+                }
+            }
+        }
+        if (!stuckClasses.isEmpty()) {
+            closedClasses.removeAll(stuckClasses);
+            C = closedClasses.size();
+            Kc = 0;
+            for (int r : closedClasses) {
+                Kc += (int) N.get(r);
+            }
+            // no remaining closed class has demand at a saturated station, so its row
+            // of the recursion is empty and its rate is immaterial
+            for (int i = 0; i < M; i++) {
+                if (sat[i]) {
+                    for (int k = 0; k < EC.getNumCols(); k++) {
+                        EC.set(i, k, 1.0);
+                    }
+                }
+            }
+        }
+
         int ncol = Math.max(1, Kc);
         Matrix Dc = new Matrix(M, C);
         Matrix Nc = new Matrix(1, C);
@@ -168,6 +210,17 @@ public final class Pfqn_ncldmx {
         QN.zero();
         for (int r : openClasses) {
             XN.set(r, lambda.get(r));
+        }
+        for (int r : stuckClasses) {
+            double Dsum = 0.0;
+            for (int i = 0; i < M; i++) {
+                if (sat[i]) {
+                    Dsum += D.get(i, r);
+                }
+            }
+            for (int i = 0; i < M; i++) {
+                QN.set(i, r, sat[i] ? N.get(r) * D.get(i, r) / Dsum : 0.0);
+            }
         }
 
         double[] lGr = new double[Math.max(C, 1)];
@@ -221,6 +274,13 @@ public final class Pfqn_ncldmx {
         // open queue lengths, with the saturated tail of EC folded onto the closed mean
         if (!openClasses.isEmpty()) {
             for (int ist = 0; ist < M; ist++) {
+                if (sat[ist]) {
+                    // unbounded open backlog at a saturated station
+                    for (int r : openClasses) {
+                        QN.set(ist, r, D.get(ist, r) > 0 ? Double.POSITIVE_INFINITY : 0.0);
+                    }
+                    continue;
+                }
                 double Qtot = 0.0;
                 for (int rc = 0; rc < C; rc++) {
                     Qtot += QN.get(ist, closedClasses.get(rc));

@@ -253,6 +253,52 @@ PriorDesign<T> prior_discretize(const Distrib<T>& d) {
     return prior_discretize(d, kPriorDefaultNodes, "quad", rng);
 }
 
+/**
+ * `Prior.sample(n)`: n variates from the Prior, one scalar per draw.
+ *
+ * Exact in the sense of the reference. A discrete Prior picks the alternative
+ * index against its probabilities and then draws a variate from that
+ * alternative; a continuous Prior draws the PARAMETER from its law and then a
+ * variate from the distribution the factory builds, with no discretization in
+ * between (a quadrature approximation would be sampled instead of the prior).
+ * `Distrib` has no per-family sampler in this port, so every variate is the
+ * quantile of a uniform from `rng` (inverse-CDF sampling): the LAW is the
+ * reference's, the stream is not, exactly as for the Monte Carlo design.
+ */
+template <class T>
+std::vector<T> prior_sample(const Distrib<T>& d, std::size_t n, PriorRng& rng) {
+    if (!d.is_prior()) throw InputError("prior_sample: the distribution is not a Prior");
+    const PriorSpec<T>& sp = *d.prior;
+    std::vector<T> out;
+    out.reserve(n);
+    auto draw = [&rng](const Distrib<T>& alt) -> T {
+        return dist_quantile(alt, num_traits<T>::from_double(rng.uniform()));
+    };
+    if (sp.continuous) {
+        for (std::size_t i = 0; i < n; ++i) {
+            const T theta = draw(sp.param_dist);
+            const Distrib<T> alt = sp.factory(theta);
+            if (alt.disabled || alt.is_prior())
+                throw InputError("prior_sample: the factory returned an unusable Distribution");
+            out.push_back(draw(alt));
+        }
+        return out;
+    }
+    std::vector<double> cum(sp.probabilities.size(), 0.0);
+    double acc = 0.0;
+    for (std::size_t i = 0; i < sp.probabilities.size(); ++i) {
+        acc += num_traits<T>::to_double(sp.probabilities[i]);
+        cum[i] = acc;
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        const double r = rng.uniform();
+        std::size_t k = 0;
+        while (k + 1 < cum.size() && cum[k] < r) ++k;
+        out.push_back(draw(sp.alternatives[k]));
+    }
+    return out;
+}
+
 /** E[X] = sum_i p_i E[X_i], MATLAB `Prior.getMean`. */
 template <class T>
 T prior_mean(const Distrib<T>& d) {

@@ -305,7 +305,7 @@ void zero_offblock(Matrix<T>& A, const std::vector<std::vector<std::size_t>>& MS
 
 /**
  * Everything the Courtois construction produces before the macro-state chain is
- * solved. ctmc_multi differs from ctmc_courtois only in HOW that chain is
+ * solved. ctmc_multigrid differs from ctmc_courtois only in HOW that chain is
  * solved -- by a second Courtois decomposition rather than directly -- so the
  * shared part lives here and neither routine reimplements it.
  */

@@ -256,7 +256,7 @@ function [blocks, bad] = forkBlocks(lqn, fork)
 % its JOINED PREDECESSORS (actpretype = PRE_AND), with the quorum on the join
 % TARGET, so a block is recovered by grouping heads that share a predecessor
 % and following each to where the branches reconverge.
-blocks = struct('entry', {}, 'join', {}, 'tails', {}, 'branches', {}, 'label', {});
+blocks = struct('entry', {}, 'join', {}, 'tails', {}, 'branches', {}, 'quorum', {}, 'label', {});
 bad = {};
 ashift = lqn.ashift;
 nacts = lqn.nacts;
@@ -362,7 +362,7 @@ function [blk, why] = readBlock(lqn, A, H, srcs, succ, prd, post, pre, quo)
 % One candidate fork/join block, or the reason it cannot be read as one.
 POST_AND = ActivityPrecedenceType.POST_AND;
 PRE_AND = ActivityPrecedenceType.PRE_AND;
-blk = struct('entry', [], 'join', [], 'tails', [], 'branches', {{}}, 'label', '');
+blk = struct('entry', [], 'join', [], 'tails', [], 'branches', {{}}, 'quorum', [], 'label', '');
 why = '';
 nm = @(a) elemName(lqn, a);
 lbl = strjoin(arrayfun(nm, sort(H), 'UniformOutput', false), '+');
@@ -402,9 +402,17 @@ if numel(tails) ~= numel(H)
     return
 end
 q = atv(quo, j);
-if q ~= numel(H)
-    why = sprintf(['quorum join at %s fires on %d of %d branches; the k-th ' ...
-        'order statistic is a different closure'], nm(j), q, numel(H));
+if q < 1 || q > numel(H)
+    why = sprintf(['quorum join at %s fires on %d of %d branches, which no ' ...
+        'order statistic describes'], nm(j), q, numel(H));
+    return
+end
+if q < numel(H) && numel(H) > 15
+    % fj_ordstat_exp leaves its exact alternating sum for a genuine quorum over
+    % more than MAXEXACT = 15 branches (fj_quorum_moments), which the program
+    % could not differentiate by complex step
+    why = sprintf(['quorum join at %s fires on %d of %d branches; the k-th order ' ...
+        'statistic is exact only up to 15 branches'], nm(j), q, numel(H));
     return
 end
 
@@ -461,6 +469,7 @@ end
 blk.join = j;
 blk.tails = tails;
 blk.branches = branches;
+blk.quorum = q;
 end
 
 % ========================================================================
@@ -531,6 +540,7 @@ p.call_caller_task = p.act_task(p.call_act);
 p.fork_entry = arrayfun(@(b) b.entry - eshift, blocks);
 p.fork_branches = cell(1, numel(blocks));
 p.fork_label = cell(1, numel(blocks));
+p.fork_quorum = arrayfun(@(b) b.quorum, blocks);
 for b = 1:numel(blocks)
     p.fork_branches{b} = cellfun(@(br) br - ashift, blocks(b).branches, 'UniformOutput', false);
     p.fork_label{b} = blocks(b).label;
@@ -696,6 +706,7 @@ P.CALL_CALLER_TASK = p.call_caller_task;
 P.FORK_ENTRY = p.fork_entry;
 P.FORK_BRANCHES = p.fork_branches;
 P.FORK_LABEL = p.fork_label;
+P.FORK_QUORUM = p.fork_quorum;
 P.SOFTMIN_ALPHA = p.alpha;
 P.HOST_LLD = p.host_lld;
 P.TASK_LLD = p.task_lld;
@@ -1140,7 +1151,8 @@ for e = 1:P.NE
                 end
             end
         end
-        mnl{end+1} = {k, @lqn_nlp_fj_max_exp, -1.0, zeros(nb, 1), A}; %#ok<AGROW>
+        qb = P.FORK_QUORUM(b);
+        mnl{end+1} = {k, @(m) lqn_nlp_fj_max_exp(m, qb), -1.0, zeros(nb, 1), A}; %#ok<AGROW>
     end
 end
 
@@ -1308,7 +1320,7 @@ for e = P.ENTRY_ORDER
         s = compose(P, P.SEQ_ACTS_OF_ENTRY{e}, W, R);
         for b = P.BLOCKS_OF_ENTRY{e}
             m = cellfun(@(br) compose(P, br, W, R), P.FORK_BRANCHES{b});
-            s = s + lqn_nlp_fj_max_exp(m);
+            s = s + lqn_nlp_fj_max_exp(m, P.FORK_QUORUM(b));
         end
         S(e) = s;
     else

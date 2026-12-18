@@ -163,7 +163,13 @@ classdef SolverAUTO < handle
                             userOptions = SolverAUTO.optionsDelta(self.options, Solver.defaultOptions);
                             userOptions = SolverAUTO.withNamedOptions(userOptions, self.options, varargin);
                             for s=1:length(self.solvers)
-                                boolSolver(s) = self.solvers{s}.supports(self.model);
+                                try
+                                    boolSolver(s) = self.solvers{s}.supports(self.model);
+                                catch ME
+                                    self.candidateFailed(ME, class(self.solvers{s}));
+                                    self.solvers{s} = [];
+                                    continue
+                                end
                                 % SolverMAM.supports reads the queueing envelope; a
                                 % stochastic Petri net with an open class is its
                                 % 'ispn' method's (see ispnPreferred)
@@ -175,9 +181,10 @@ classdef SolverAUTO < handle
                                 catch ME
                                     % A candidate on another lang (LDES runs as 'java') that does not implement a
                                     % config key the caller set cannot honour the request, so it is not a candidate.
-                                    if ~line_error_is(ME, 'config')
+                                    if ~line_error_is(ME, 'unsupported', 'ConfigKey')
                                         rethrow(ME);
                                     end
+                                    self.solvers{s} = [];
                                     boolSolver(s) = false;
                                 end
                             end
@@ -388,7 +395,7 @@ classdef SolverAUTO < handle
             % have EXPLAINED with a flat "the method is unsupported by this
             % solver" -- the same distinction SolverBA draws between its own
             % listAllMethods and listValidMethods.
-            allMethods = [SolverAUTO.selectionIntents(), {'auto'}]; % 'ai' not yet available
+            allMethods = lineMethodRegistry('AUTO'); % the intents and the 'auto' alias
             families = SolverAUTO.familyNames();
             probeOptions = self.options;
             probeOptions.verbose = 0;
@@ -448,7 +455,7 @@ classdef SolverAUTO < handle
             % the per-method gate just returned. That falls out of the
             % projection, since a family with no runnable row contributes no
             % row to take its name from.
-            allMethods = [SolverAUTO.selectionIntents(), {'auto'}]; % 'ai' not yet available
+            allMethods = lineMethodRegistry('AUTO'); % the intents and the 'auto' alias
             T = self.findSolver();
             for k = 1:height(T)
                 allMethods{end+1} = T.Method{k}; %#ok<AGROW>
@@ -478,12 +485,16 @@ classdef SolverAUTO < handle
     methods
         function reset(self)
             for s=1:length(self.solvers)
-                self.solvers{s}.reset();
+                if ~isempty(self.solvers{s})
+                    self.solvers{s}.reset();
+                end
             end
         end
         function setChecks(self,bool)
             for s=1:length(self.solvers)
-                self.solvers{s}.setChecks(bool);
+                if ~isempty(self.solvers{s})
+                    self.solvers{s}.setChecks(bool);
+                end
             end
         end
     end
@@ -502,11 +513,7 @@ classdef SolverAUTO < handle
 
         function AvgChainTable = getAvgChainTable_impl(self)
             % GETAVGCHAINTABLE_IMPL Implementation of GETAVGCHAINTABLE; see the wrapper above.
-            try
-                AvgChainTable = self.delegate('getAvgChainTable', 1);
-            catch
-                line_error(mfilename, 'Fatal error in getAvgChainTable.')
-            end
+            AvgChainTable = self.delegate('getAvgChainTable', 1);
         end
 
         function varargout = getAvgQLenTable(self, varargin)
@@ -2270,8 +2277,10 @@ classdef SolverAUTO < handle
         function intents = selectionIntents()
             % INTENTS = SELECTIONINTENTS()
             % Tokens that state what the solution is for, rather than naming an
-            % algorithm.
-            intents = {'default','heur','sim','exact','fast','accurate','bound'};
+            % algorithm: the AUTO row of doc/line-methods.json without the
+            % 'auto' alias, which resolveMethodToken maps to 'default' first.
+            intents = lineMethodRegistry('AUTO');
+            intents = intents(~strcmp(intents, 'auto'));
         end
 
         function names = familyNames()
@@ -2739,19 +2748,14 @@ classdef SolverAUTO < handle
             featUsed = [];
             switch class(model)
                 case 'LayeredNetwork'
-                    bool = false;
-                    try
-                        bool = SolverLN.supports(model);
-                    catch
-                        bool = true;
+                    [bool, featSupported] = SolverLQNS.supports(model);
+                    if ~bool
+                        probe = SolverLN(model, @(stage) SolverMVA(stage));
+                        [bool, featSupported] = probe.supports(model);
                     end
                     return
                 case 'Environment'
-                    try
-                        [bool, featSupported] = SolverENV.supports(model);
-                    catch
-                        bool = true;
-                    end
+                    [bool, featSupported] = SolverENV.supports(model);
                     return
             end
             featUsed = model.getUsedLangFeatures();

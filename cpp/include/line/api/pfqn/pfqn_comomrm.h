@@ -43,7 +43,11 @@
  * exact, with h[R] the reference's h(end-(R-1)). The two formulations are
  * algebraically identical: MATLAB's lG = lG0 + log(h(end-(R-1))) + sum(log
  * scale) is the log of exactly that product, since h_scaled * prod(scale) is
- * the unscaled basis by construction.
+ * the unscaled basis by construction. That holds in the exact and the
+ * extended-precision arithmetics, whose range does not run out. In double the
+ * unscaled basis overflows at a few hundred jobs (N = [400 400] gave G = Inf
+ * and lG = NaN), so the double instantiation renormalizes after every step as
+ * the reference does and reports the reference's log-domain lG.
  *
  * Arithmetic: EXACT-CAPABLE. Every operation is an addition, a multiplication
  * or a division in the field of the inputs. The only transcendentals in the
@@ -52,7 +56,10 @@
  * factorials and is formed here directly.
  */
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <type_traits>
 #include <vector>
 
 #include "line/api/pfqn/pfqn_ca.h"
@@ -156,6 +163,15 @@ ComomResult<T> pfqn_comomrm(const Matrix<T>& L, const std::vector<int>& N, const
     // ---- iterate over the remaining classes ---------------------------------
     std::vector<T> hprev = h;
     Matrix<T> F1, F2;  // rebuilt once per class, reused across its jobs
+    // In double the unscaled basis overflows at a few hundred jobs (G = Inf,
+    // lG = NaN), so double renormalizes after every step exactly as the
+    // reference does: h <- abs(h)/abs(sum(sort(h))), the factors folded into
+    // lscale, and the carried-over entries of a basis expansion divided by the
+    // last factor. The exact and extended-precision arithmetics keep the
+    // unscaled basis, which neither overflows nor rounds.
+    constexpr bool rescale = std::is_same<T, double>::value;
+    double lscale = 0.0;
+    T lastScale = one;
     for (std::size_t r = nzt; r < R; ++r) {
         const std::size_t rr = r + 1;  // the reference's 1-based class index
         for (int Nr = 1; Nr <= san.N[r]; ++Nr) {
@@ -167,8 +183,8 @@ ComomResult<T> pfqn_comomrm(const Matrix<T>& L, const std::vector<int>& N, const
                     std::vector<T> hr(2 * rr, zero);
                     for (std::size_t i = 0; i < p; ++i) hr[i] = h[i];
                     for (std::size_t i = 0; i < p; ++i) hr[rr + i] = h[p + i];
-                    hr[p] = hprev[0];
-                    hr[2 * rr - 1] = hprev[p];
+                    hr[p] = T(hprev[0] / lastScale);
+                    hr[2 * rr - 1] = T(hprev[p] / lastScale);
                     h.swap(hr);
                 }
                 // A12 (rr x rr)
@@ -220,9 +236,33 @@ ComomResult<T> pfqn_comomrm(const Matrix<T>& L, const std::vector<int>& N, const
                 hn[i] = s;
             }
             h.swap(hn);
+            if constexpr (rescale) {
+                for (std::size_t i = 0; i < h.size(); ++i)
+                    if (h[i] < zero) h[i] = T(-h[i]);
+                std::vector<T> hs = h;
+                std::sort(hs.begin(), hs.end());
+                T sc = zero;
+                for (std::size_t i = 0; i < hs.size(); ++i) sc += hs[i];
+                if (sc < zero) sc = T(-sc);
+                for (std::size_t i = 0; i < h.size(); ++i) h[i] = T(h[i] / sc);
+                lastScale = sc;
+                lscale += num_traits<T>::log_as_double(sc);
+            }
         }
     }
 
+    if constexpr (rescale) {
+        // basis and G are reported unscaled, so they overflow where the
+        // reference's exp would; lG is the reference's log-domain value.
+        res.lG = san.lGremaind +
+                 num_traits<T>::log_as_double(h[h.size() - R]) + lscale;
+        res.basis.resize(h.size());
+        for (std::size_t i = 0; i < h.size(); ++i)
+            res.basis[i] = num_traits<T>::from_double(
+                std::exp(num_traits<T>::log_as_double(h[i]) + lscale));
+        res.G = num_traits<T>::from_double(std::exp(res.lG));
+        return res;
+    }
     res.basis = h;
     res.G = san.Gremaind * h[h.size() - R];
     res.lG = num_traits<T>::log_as_double(res.G);

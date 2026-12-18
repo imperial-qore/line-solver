@@ -47,6 +47,7 @@ ST(isnan(sn.rates))=0;
 SCV(isnan(SCV))=1;
 
 [~,STchain,Vchain,alpha,~,~] = sn_get_demands_chain(sn);
+refstatchain = sn_get_refstat_chain(sn); % chain anchor: Vchain is normalized there (sn.refstat is per CLASS)
 %%%
 statres = parsed.solutions.algorithm.stationresults;
 
@@ -187,7 +188,7 @@ for i=1:length(statres)
                         if isnan(chainTput)
                             line_error('LINE:external:JMT', mfilename,sprintf('The JMVA result file reports a Utilization at station %s with no Throughput measure alongside it; utilization is derived from the chain throughput and cannot be recovered from the reported value.',sn.nodenames{sn.stationToNode(i)}));
                         end
-                        s.meanValue = ST(i,k) * chainTput / Vchain(sn.refstat(k),c) * alpha(i,k);
+                        s.meanValue = ST(i,k) * chainTput / Vchain(refstatchain(c),c) * alpha(i,k);
                         % The divisor is the capacity WRITEJMVA exported, which is
                         % max(nservers, max(lldscaling)): a load-dependent station
                         % carries its c in the scaling and leaves sn.nservers at 1,
@@ -204,11 +205,11 @@ for i=1:length(statres)
                         s.meanValue = s.meanValue * alpha(i,k);
                     case 'Number of Customers'
                         % Q(i,k) = Rchain(i,c) * ST(i,k) / STchain(i,c) * Xchain(c) * Vchain(i,c) / Vchain(sn.refstat(k),c) * alpha(i,k);
-                        s.meanValue = s.meanValue * ST(i,k) / STchain(i,c) / Vchain(sn.refstat(k),c) * alpha(i,k);
+                        s.meanValue = s.meanValue * ST(i,k) / STchain(i,c) / Vchain(refstatchain(c),c) * alpha(i,k);
                     case 'Residence time'
                         s.('measureType') = 'Response Time';
                         s.meanValue = s.meanValue / sn.visits{c}(i,k); % this is to convert from JMVA's residence into LINE's response time per visit
-                        s.meanValue = s.meanValue * ST(i,k) / STchain(i,c) / Vchain(sn.refstat(k),c) * alpha(i,k);
+                        s.meanValue = s.meanValue * ST(i,k) / STchain(i,c) / Vchain(refstatchain(c),c) * alpha(i,k);
                     otherwise
                         s.('measureType') = classres(c).measure(m).ATTRIBUTE.measureType;
                 end

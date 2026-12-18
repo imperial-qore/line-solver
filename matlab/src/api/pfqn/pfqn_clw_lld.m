@@ -150,7 +150,6 @@ r = 10 .^ (-gam ./ (2 * l .* N));
 % see _kb/03-api-layer.md (pfqn/ family: scaling, log-domain switches, dispatch gates)
 Lt = L ./ cpole;               % q' x p, unit-pole intensities
 alpha = ones(1, p);
-alpha0 = ones(1, p);
 used = zeros(qd, 1);           % sum_{k<j} alpha_k rhotilde_{ki} r_k, per queue
 etaMat = double(L ~= 0);       % eta_{ki} = 1 iff rho_{ki} ~= 0 (eq. 5.46)
 for j = 1:p
@@ -187,7 +186,6 @@ for j = 1:p
         aj = 1;                           % chain with no demand anywhere
     end
     alpha(j) = aj;
-    alpha0(j) = exp(-aj * Z(j));
     used = used + aj * Lt(:, j) * r(j);   % deflate for subsequent chains
 end
 
@@ -207,7 +205,8 @@ ctx.chunk = 2e6;            % vectorization chunk for the innermost sum
 % run the nested inversion on the scaled generating function -> gbar(K)
 gbar = clw_lld_invert(1, zeros(1, 0), ctx);
 
-% recovery g(K) = prod alpha0_j^{-1} prod alpha_j^{-K_j} gbar(K) (eq. 7.1)
+% recovery g(K) = prod alpha0_j^{-1} prod alpha_j^{-K_j} gbar(K) (eq. 7.1),
+% with alpha0_j = exp(-alpha_j rho_{j0}) folded in as sum(ctx.arho0)
 lG = log(gbar) + sum(ctx.arho0) - sum(N .* log(alpha));
 if lG > 709
     G = Inf;

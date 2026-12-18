@@ -135,9 +135,11 @@ def pfqn_qdlin(L: np.ndarray,
         nservers: (M,) server counts; None means one server everywhere.
         tol: convergence tolerance on the queue lengths. Defaults to LINE's own
             ``iter_tol``, so the kernel matches SolverMVA as called by default.
-        maxiter: iteration budget, LINE's ``iter_max``. The outer sweep and each
-            inner sweep are capped at sqrt(maxiter) and the total number of
-            forward evaluations at min(maxiter, 10000), as in solver_amvald.
+        maxiter: iteration budget, LINE's ``iter_max``. Each outer pass takes
+            ONE damped sweep at every reduced population N-1_s, carried over
+            from the previous pass, and one at N; the passes are bounded only by
+            the total number of forward evaluations, min(maxiter, 10000), as in
+            solver_amvald.
         wtol: floor on the AMVA wait factor, LINE's ``options.tol``. This is a
             DIFFERENT knob from the convergence tolerance and keeps its own
             default: SolverMVA passes iter_tol through to the fixed point but
@@ -213,14 +215,34 @@ def pfqn_qdlin(L: np.ndarray,
     C = np.zeros(K)
     STeff = np.zeros((Ms, K))
 
-    max_sweep = np.sqrt(maxiter)
+    # ONE damped sweep per population per outer pass, each N-1_s iterate carried
+    # into the next pass, and the passes bounded by the sweep budget alone, as in
+    # solver_amvald for 'lin'/'qdlin'. Restarting the N-1_s solves from
+    # Q*(Nt-1)/Nt and cutting them at sqrt(maxiter) sweeps built gamma from
+    # unconverged iterates and made the recursion cycle. See
+    # _kb/06-solver-catalog.md.
     max_totiter = min(maxiter, 10000)
     totiter = 0
     outer_iter = 0
     Q_outer_1 = Q + np.inf
+    keep_s = [None] * K  # (Q, X) at N-1_s from the previous outer pass
+    sub_resid = np.zeros(K)  # residual of the last N-1_s sweep, per class s
+    inner_resid = np.inf  # residual of the last population-N sweep, population included
 
-    while (outer_iter < 2 or np.max(np.abs(Q - Q_outer_1)) > tol) \
-            and outer_iter < max_sweep and totiter <= max_totiter:
+    def _pop_resid(Qpop, Npop, Wpop):
+        # max_r |sum_k Q(k,r) - Npop(r)|, as in solver_amvald: one damped sweep
+        # can leave Q unmoved while X is still far from N/C, and a Q-only test
+        # would then stop on a population that is not conserved. A chain whose
+        # residence times all vanish is skipped.
+        res = 0.0
+        for r in nnzclasses:
+            if np.sum(Wpop[:, r]) > 0:
+                res = max(res, abs(float(np.sum(Qpop[:, r])) - float(Npop[r])))
+        return res
+
+    while (outer_iter < 2 or np.max(np.abs(Q - Q_outer_1)) > tol or np.max(sub_resid) > tol
+           or inner_resid > tol) \
+            and totiter <= max_totiter:
         outer_iter += 1
         Q_outer_1 = Q.copy()
         X_outer_1 = X.copy()
@@ -231,12 +253,16 @@ def pfqn_qdlin(L: np.ndarray,
                 continue
             N_s = N.copy()
             N_s[s] -= 1.0
-            scale = (Nt - 1.0) / Nt
-            Q_s, X_s = Q * scale, X * scale
+            if keep_s[s] is not None:
+                # continue from this population's iterate of the previous pass
+                Q_s, X_s = keep_s[s][0].copy(), keep_s[s][1].copy()
+            else:
+                scale = (Nt - 1.0) / Nt
+                Q_s, X_s = Q * scale, X * scale
 
             iter_s = 0
             Q_s_1 = Q_s + np.inf
-            while (iter_s < 2 or np.max(np.abs(Q_s - Q_s_1)) > tol) and iter_s <= max_sweep:
+            while iter_s < 1:
                 iter_s += 1
                 Q_s_1, X_s_1 = Q_s.copy(), X_s.copy()
 
@@ -258,6 +284,8 @@ def pfqn_qdlin(L: np.ndarray,
                             X_s[r] = X_s_1[r]
                     for k in range(Ms):
                         Q_s[k, r] = _OMICRON * X_s[r] * W_s[k, r] + (1 - _OMICRON) * Q_s_1[k, r]
+                sub_resid[s] = max(float(np.max(np.abs(Q_s - Q_s_1))), _pop_resid(Q_s, N_s, W_s))
+            keep_s[s] = (Q_s.copy(), X_s.copy())
 
             # class-aggregate correction into slice 0, see the module header
             if Nt > 1:
@@ -274,7 +302,7 @@ def pfqn_qdlin(L: np.ndarray,
         # sweep at the full population N
         inner_iter = 0
         Q_1 = Q + np.inf
-        while (inner_iter < 2 or np.max(np.abs(Q - Q_1)) > tol) and inner_iter <= max_sweep:
+        while inner_iter < 1:
             inner_iter += 1
             Q_1, X_1, U_1 = Q.copy(), X.copy(), U.copy()
 
@@ -299,6 +327,7 @@ def pfqn_qdlin(L: np.ndarray,
                     Q[k, r] = _OMICRON * X[r] * W[k, r] + (1 - _OMICRON) * Q_1[k, r]
                     T[k, r] = X[r]
                     U[k, r] = _OMICRON * STeff[k, r] * X[r] + (1 - _OMICRON) * U_1[k, r]
+            inner_resid = max(float(np.max(np.abs(Q - Q_1))), _pop_resid(Q, N, W))
 
     # Utilization capping, as in solver_amvald: a queueing station whose class
     # utilizations sum above one has them renormalized in proportion to STeff.

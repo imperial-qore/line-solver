@@ -268,8 +268,8 @@ public final class SnToQrfBlocking {
         boolean[] declared = new boolean[M];
         boolean any = false;
         if (sn.isbasblocking != null && sn.stationToNode != null) {
-            for (int i = 0; i < M && i < sn.stationToNode.getNumRows(); i++) {
-                int ind = (int) sn.stationToNode.get(i, 0);
+            for (int i = 0; i < M && i < sn.stationToNode.length(); i++) {
+                int ind = (int) sn.stationToNode.get(i);
                 if (ind >= 0 && ind < sn.isbasblocking.length()
                         && sn.isbasblocking.get(ind) == 1.0) {
                     declared[i] = true;
@@ -292,6 +292,10 @@ public final class SnToQrfBlocking {
         }
 
         int R = sn.nclasses;
+        // sn.rt is over STATEFUL nodes and i, f are STATIONS: read the
+        // station-to-station routing, with every non-station stateful node (a
+        // Router, a Cache) complemented away, as SolverBA reads its routing.
+        Matrix rtst = SnRtStations.snRtStations(sn).getLeft();
         List<Integer> out = new ArrayList<Integer>();
         for (int i = 0; i < M; i++) {
             if (i == f || !declared[i]) {
@@ -306,7 +310,7 @@ public final class SnToQrfBlocking {
             boolean routes = false;
             for (int r = 0; r < R && !routes; r++) {
                 for (int s = 0; s < R; s++) {
-                    if (sn.rt.get(i * R + r, f * R + s) > 0) {
+                    if (rtst.get(i * R + r, f * R + s) > 0) {
                         routes = true;
                         break;
                     }
@@ -445,8 +449,8 @@ public final class SnToQrfBlocking {
 
     private static String stationName(NetworkStruct sn, int ist) {
         if (sn.nodenames != null && sn.stationToNode != null
-                && ist < sn.stationToNode.getNumRows()) {
-            int ind = (int) sn.stationToNode.get(ist, 0);
+                && ist < sn.stationToNode.length()) {
+            int ind = (int) sn.stationToNode.get(ist);
             if (ind >= 0 && ind < sn.nodenames.size()) {
                 return sn.nodenames.get(ind);
             }

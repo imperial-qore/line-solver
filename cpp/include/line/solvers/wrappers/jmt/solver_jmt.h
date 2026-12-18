@@ -72,9 +72,6 @@
 #include <string>
 #include <vector>
 
-#include <sys/stat.h>
-#include <unistd.h>
-
 #include "line/api/sn/sn_predicates.h"
 #include "line/io/docker_image.h"
 #include "line/io/jmva_writer.h"
@@ -86,6 +83,7 @@
 #include "line/util/error.h"
 #include "line/util/http.h"
 #include "line/util/line_timeout.h"
+#include "line/util/platform.h"
 #include "line/util/sha256.h"
 #include "line/util/subprocess.h"
 #include "line/util/tempdir.h"
@@ -148,20 +146,11 @@ struct JmtOptions {
 
 namespace detail {
 
-inline bool is_file(const std::string& p) {
-    struct stat st;
-    return !p.empty() && ::stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
-}
+inline bool is_file(const std::string& p) { return platform::is_regular_file(p); }
 
-inline bool is_exec(const std::string& p) {
-    struct stat st;
-    return !p.empty() && ::stat(p.c_str(), &st) == 0 && ::access(p.c_str(), X_OK) == 0;
-}
+inline bool is_exec(const std::string& p) { return platform::is_executable(p); }
 
-inline bool is_dir(const std::string& p) {
-    struct stat st;
-    return !p.empty() && ::stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
-}
+inline bool is_dir(const std::string& p) { return platform::is_directory(p); }
 
 inline std::string env_or_empty(const char* name) {
     const char* v = std::getenv(name);
@@ -169,18 +158,12 @@ inline std::string env_or_empty(const char* name) {
 }
 
 inline std::string exe_dir() {
-    char buf[4096];
-    const ssize_t n = ::readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-    if (n <= 0) return std::string();
-    std::string p(buf, static_cast<std::size_t>(n));
+    const std::string p = platform::self_exe_path();
     const std::size_t s = p.find_last_of('/');
     return s == std::string::npos ? std::string() : p.substr(0, s);
 }
 
-inline std::string cwd() {
-    char buf[4096];
-    return ::getcwd(buf, sizeof(buf)) != nullptr ? std::string(buf) : std::string();
-}
+inline std::string cwd() { return platform::current_dir(); }
 
 /**
  * The `-Djava.io.tmpdir` switch that keeps one run's JMT scratch private.
@@ -236,12 +219,15 @@ inline std::string jmt_jar_path() {
 /** The first executable `name` on PATH; empty when there is none. */
 inline std::string which_on_path(const std::string& name) {
     const std::string path = env_or_empty("PATH");
+    const std::string suffixed = name + platform::exe_suffix();
     std::size_t b = 0;
     while (b <= path.size()) {
-        const std::size_t e = path.find(':', b);
+        const std::size_t e = path.find(platform::path_list_separator(), b);
         const std::string dir =
             path.substr(b, e == std::string::npos ? std::string::npos : e - b);
         if (!dir.empty() && is_exec(dir + "/" + name)) return dir + "/" + name;
+        if (!dir.empty() && suffixed != name && is_exec(dir + "/" + suffixed))
+            return dir + "/" + suffixed;
         if (e == std::string::npos) break;
         b = e + 1;
     }
@@ -253,7 +239,8 @@ inline std::string find_java() {
     const std::string forced = env_or_empty("LINE_JAVA");
     if (!forced.empty()) return is_exec(forced) ? forced : std::string();
     const std::string home = env_or_empty("JAVA_HOME");
-    if (!home.empty() && is_exec(home + "/bin/java")) return home + "/bin/java";
+    const std::string java = home + "/bin/java" + platform::exe_suffix();
+    if (!home.empty() && is_exec(java)) return java;
     return which_on_path("java");
 }
 
@@ -391,7 +378,7 @@ inline std::string jmt_download_jar() {
                          "before the digest authenticates the file");
 
     const std::string dir = jmt_download_dir();
-    if (!is_dir(dir) || ::access(dir.c_str(), W_OK) != 0)
+    if (!is_dir(dir) || !platform::is_writable(dir))
         throw InputError("SolverJMT: cannot write JMT.jar to '" + dir +
                          "': the directory does not exist or is not writable. Set LINE_JMT_DIR to "
                          "a directory that is");
@@ -404,13 +391,13 @@ inline std::string jmt_download_jar() {
                          dir + " by hand");
 
     const std::string dest = dir + "/JMT.jar";
-    const std::string part = dest + ".part-" + std::to_string(static_cast<long>(::getpid()));
-    ::unlink(part.c_str());
+    const std::string part = dest + ".part-" + std::to_string(platform::process_id());
+    platform::remove_file(part);
     std::printf("\nJava Modelling Tools cannot be found. Fetching %s (about 31 MiB) into %s\n",
                 url.c_str(), dir.c_str());
     std::fflush(stdout);
     if (!fetch_url(tool, url, part)) {
-        ::unlink(part.c_str());
+        platform::remove_file(part);
         throw InputError("SolverJMT: the download of " + url + " failed; see the transfer's own "
                          "message above");
     }
@@ -418,10 +405,9 @@ inline std::string jmt_download_jar() {
     const std::string want = expected_jar_sha256();
     const std::string got = util::sha256_file_hex(part);
     if (got != want) {
-        struct stat st;
-        const long long bytes = ::stat(part.c_str(), &st) == 0 ? static_cast<long long>(st.st_size)
-                                                               : -1;
-        ::unlink(part.c_str());
+        platform::FileStat st;
+        const long long bytes = platform::stat_file(part, st) ? st.size : -1;
+        platform::remove_file(part);
         throw InputError(
             "SolverJMT: the jar fetched from " + url + " is not the one this port pins.\n" +
             "  expected sha256 " + want + "\n" + "  received sha256 " +
@@ -432,8 +418,8 @@ inline std::string jmt_download_jar() {
             "it is the build you want, set LINE_JMT_SHA256 to it");
     }
 
-    if (::rename(part.c_str(), dest.c_str()) != 0) {
-        ::unlink(part.c_str());
+    if (!platform::rename_replace(part, dest)) {
+        platform::remove_file(part);
         throw InputError("SolverJMT: could not move the verified jar into place at '" + dest + "'");
     }
     std::printf("Verified sha256 %s and installed %s\n", got.c_str(), dest.c_str());
@@ -631,6 +617,8 @@ inline util::ProcResult jmt_solve_rest(const std::string& rest_url, const std::s
  *
  * @param mode "sim" or "mva"
  * @param model_path the document JMT is to read; the result lands beside it
+ * @param seed random seed handed to JMT as `-seed`
+ * @param opt JMT options (REST endpoint, container image, timeout)
  */
 inline util::ProcResult jmt_run(const std::string& mode, const std::string& model_path, long seed,
                                 const JmtOptions& opt) {
@@ -717,8 +705,15 @@ inline util::ProcResult jmt_run_docker(const std::string& image, const std::stri
     const std::string staged = work.path() + "/" + base;
     detail::write_file(staged, detail::read_file(model_path));
 
-    const std::string uid = std::to_string(static_cast<long>(::getuid()));
-    const std::string gid = std::to_string(static_cast<long>(::getgid()));
+    // On Windows the host path ("C:/Users/...") is no container path, so the
+    // directory is mounted at a fixed POSIX one; there is no uid to run as.
+    std::string user;
+    const bool as_user = platform::docker_user_spec(user);
+#ifdef _WIN32
+    const std::string cwork = "/line-work";
+#else
+    const std::string cwork = work.path();
+#endif
     std::vector<std::string> argv;
     argv.push_back("docker");
     argv.push_back("run");
@@ -726,16 +721,18 @@ inline util::ProcResult jmt_run_docker(const std::string& image, const std::stri
     // Named, because killing the `docker run` client on a bound leaves the
     // container itself running; the name is what `docker rm -f` reaps it by.
     static int jmt_container_seq = 0;
-    const std::string cname = "line-jmt-" + std::to_string(static_cast<long>(::getpid())) + "-" +
+    const std::string cname = "line-jmt-" + std::to_string(platform::process_id()) + "-" +
                               std::to_string(++jmt_container_seq);
     argv.push_back("--name");
     argv.push_back(cname);
-    argv.push_back("--user");
-    argv.push_back(uid + ":" + gid);
+    if (as_user) {
+        argv.push_back("--user");
+        argv.push_back(user);
+    }
     argv.push_back("-v");
-    argv.push_back(work.path() + ":" + work.path());
+    argv.push_back(work.path() + ":" + cwork);
     argv.push_back("-w");
-    argv.push_back(work.path());
+    argv.push_back(cwork);
     argv.push_back(image);
     argv.push_back(mode);
     argv.push_back(base);
@@ -1036,9 +1033,37 @@ JmtResult<T> jmt_map_measures(const qn::NetworkStruct<T>& sn,
                 bool in = false;
                 for (std::size_t q : sn.inchain[c]) in = in || (q == r);
                 if (!in) continue;
-                if (ist - 1 < sn.visits[c].rows() &&
-                    num_traits<T>::to_double(sn.visits[c](ist - 1, r - 1)) == 0.0)
+                // visits rows are STATEFUL: a Router is stateful and need not follow the stations
+                const std::size_t isf_v = sn.stateful_of_station(ist);
+                if (isf_v - 1 < sn.visits[c].rows() &&
+                    num_traits<T>::to_double(sn.visits[c](isf_v - 1, r - 1)) == 0.0)
                     unm = 0.0;
+                // A JOIN is the one station where visits and presence part: sn.visits
+                // counts the parents it RELEASES, while the jobs it holds are the
+                // siblings that ARRIVE. When the parent's class differs from the class
+                // its siblings arrive in (a class switch after the Fork,
+                // fj_cs_postfork), the parent's class departs the Join without ever
+                // waiting there, so its unmeasured queue measures are exactly 0. A
+                // class arrives iff a station it visits routes into the Join in it.
+                const std::size_t jnode = sn.station_to_node[ist - 1];
+                if (std::isnan(unm) && sn.nodes[jnode - 1].nodetype == qn::NodeType::Join) {
+                    const std::size_t K = sn.nclasses;
+                    std::size_t jsf = sn.stateful_nodes.size();
+                    for (std::size_t z = 0; z < sn.stateful_nodes.size(); ++z)
+                        if (sn.stateful_nodes[z] == jnode) jsf = z;
+                    // a struct this cannot index is left to the visit rule alone
+                    bool arrives = !(jsf < sn.stateful_nodes.size() && sn.rt.rows() == sn.stateful_nodes.size() * K);
+                    if (!arrives) {
+                        for (std::size_t q : sn.inchain[c]) {
+                            for (std::size_t src = 0; src < sn.visits[c].rows() && !arrives; ++src) {
+                                if (num_traits<T>::to_double(sn.visits[c](src, q - 1)) > 0.0 &&
+                                    num_traits<T>::to_double(sn.rt(src * K + (q - 1), jsf * K + (r - 1))) > 0.0)
+                                    arrives = true;
+                            }
+                        }
+                    }
+                    if (!arrives) unm = 0.0;
+                }
                 break;
             }
         }
@@ -1116,6 +1141,7 @@ void jmt_region_losses(const qn::NetworkStruct<T>& sn, JmtResult<T>& res) {
     const T zero = num_traits<T>::from_int(0);
     res.TNfcr = Matrix<T>(F, K, zero);
     res.DropRateNfcr = Matrix<T>(F, K, zero);
+    const Matrix<T> rtc = sn.rt_compact();  // pass-through Routers folded out
 
     for (std::size_t f = 0; f < F; ++f) {
         const typename qn::NetworkStruct<T>::Region& rg = sn.regions[f];
@@ -1123,7 +1149,8 @@ void jmt_region_losses(const qn::NetworkStruct<T>& sn, JmtResult<T>& res) {
             double acc = 0.0;
             // JMT's region Throughput is one value for all classes and its even split gave every class
             // the same carried rate; the per-class carried rate is the class-r flow LEAVING the region
-            // (departures to the Sink are routed to the Source in sn.rt).
+            // (departures to the Sink are routed to the Source in sn.rt). Read by STATION
+            // through `rtc`, as `rt` was before every Router was stateful.
             double carried = 0.0;
             for (std::size_t ii = 1; ii <= M; ++ii) {
                 if (!(ii <= rg.members.size() && rg.members[ii - 1])) continue;
@@ -1132,14 +1159,14 @@ void jmt_region_losses(const qn::NetworkStruct<T>& sn, JmtResult<T>& res) {
                     for (std::size_t rp = 1; rp <= K; ++rp) {
                         const std::size_t a = (j - 1) * K + (rp - 1);
                         const std::size_t b = (ii - 1) * K + (r - 1);
-                        if (sn.rt.rows() <= a || sn.rt.cols() <= b) continue;
-                        const double w = num_traits<T>::to_double(sn.rt(a, b));
+                        if (rtc.rows() <= a || rtc.cols() <= b) continue;
+                        const double w = num_traits<T>::to_double(rtc(a, b));
                         if (w != 0.0)
                             acc += num_traits<T>::to_double(res.avg.TN(j - 1, rp - 1)) * w;
                         const std::size_t ao = (ii - 1) * K + (r - 1), bo = (j - 1) * K + (rp - 1);
-                        if (ao < sn.rt.rows() && bo < sn.rt.cols())
+                        if (ao < rtc.rows() && bo < rtc.cols())
                             carried += num_traits<T>::to_double(res.avg.TN(ii - 1, r - 1)) *
-                                       num_traits<T>::to_double(sn.rt(ao, bo));
+                                       num_traits<T>::to_double(rtc(ao, bo));
                     }
                 }
             }
@@ -1387,11 +1414,10 @@ std::string jmva_document_refusal(const qn::NetworkStruct<T>& sn, const std::str
  * before 1.5.0, so the legacy path is the default. Cached by path, size and mtime.
  */
 inline std::string jmt_version(const std::string& jar) {
-    struct stat st;
-    if (jar.empty() || ::stat(jar.c_str(), &st) != 0) return std::string();
+    platform::FileStat st;
+    if (jar.empty() || !platform::stat_file(jar, st)) return std::string();
     static std::map<std::string, std::string> cache;
-    const std::string key = jar + "|" + std::to_string(static_cast<long long>(st.st_size)) + "|" +
-                            std::to_string(static_cast<long long>(st.st_mtime));
+    const std::string key = jar + "|" + std::to_string(st.size) + "|" + std::to_string(st.mtime);
     const auto hit = cache.find(key);
     if (hit != cache.end()) return hit->second;
     std::string version;

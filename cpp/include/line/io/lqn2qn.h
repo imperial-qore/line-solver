@@ -33,6 +33,8 @@
  *   declared quorum is below the branch count.
  * - A CacheTask becomes a Cache node whose read step switches into the hit and
  *   the miss class; delayed-hit retrieval adds a PS fetch station per replica.
+ *   A read activity with host demand, a think time or calls runs them first at
+ *   its processor and the lookup is a further `<act>_read` step on the node.
  * - Asynchronous calls are non-blocking visits, forwarding splits the reply
  *   exits of the forwarding entry, and the multiplicity of a non-reference task
  *   is a thread pool enforced by one finite capacity region with one linear
@@ -580,7 +582,6 @@ class Lqn2Qn {
         if (tidx < l_.iscache.size() && l_.iscache[tidx] && dbl(l_.graph.get(c.eidx, aidx)) > 0.0)
             cacheNode = cacheNodeOf(tidx, c.trep);
         std::pair<std::size_t, Port> se = makeActivitySteps(c, aidx, cacheNode);
-        const std::size_t entryStep = se.first;
         Port exitPort = se.second;
         c.visited[aidx] = se;
 
@@ -595,41 +596,10 @@ class Lqn2Qn {
         }
 
         // Phase 2 runs after the reply via sn.classspawn and needs a station departure in the step's own class
-        if (repliesHere) {
+        // A replying cache read with a hit/miss pair is phase 1, as the layered engine serves it:
+        // the branches reply at their chain ends and a delayed hit waits for its fetch before the reply
+        if (repliesHere && !(cacheNode != 0 && succ.size() >= 2)) {
             const Key hk = hostKey(tidx, c.trep);
-            if (cacheNode != 0 && succ.size() >= 2) {
-                // Phase 2 at a cache read: each hit/miss outcome routes through its own immediate trigger step
-                const std::size_t trigH =
-                    addStep(aidx, hk, Dist::disabled_dist(), sname(c, nm(aidx) + "_ph2h"), false, false, c.ref);
-                const std::size_t trigM =
-                    addStep(aidx, hk, Dist::disabled_dist(), sname(c, nm(aidx) + "_ph2m"), false, false, c.ref);
-                addCacheRoute(entryStep, trigH);
-                addCacheRoute(entryStep, trigM);
-                if (hasRetrieval(tidx))
-                    warn("Delayed-hit retrieval of " + nm(tidx) +
-                         " is not represented on a cache read with phase-2 successors.");
-                cacheWiring_.push_back(CacheWire{cacheNode, entryStep, trigH, trigM, c.eidx, 0,
-                                                 Dist::disabled_dist()});
-                c.replyExits.push_back(Exit{trigH, false, one});
-                c.replyExits.push_back(Exit{trigM, false, one});
-                const std::vector<Key> savedStack = threadStack_;
-                threadStack_.assign(1, Key(tidx, c.trep));
-                const std::size_t nT0 = c.terminals.size();
-                for (std::size_t hm = 0; hm < 2; ++hm) {
-                    std::size_t sEntry = walk(c, succ[hm]).first;
-                    if (steps_[sEntry].node != 0) {
-                        const std::size_t head = addStep(aidx, hk, Dist::disabled_dist(),
-                                                         sname(c, nm(aidx) + "_ph2b" + std::to_string(hm + 1)),
-                                                         false, false, c.ref);
-                        addRoute(Port(head, false), sEntry, one);
-                        sEntry = head;
-                    }
-                    spawnPairs_.push_back(std::make_pair(hm == 0 ? trigH : trigM, sEntry));
-                }
-                takePh2Terminals(c, nT0);
-                threadStack_ = savedStack;
-                return se;
-            }
             // Inside an AND-fork branch the lift applies only at the branch tail
             const bool okCtx = cacheNode == 0 && (c.forkOwnerStack.empty() || isAndJoinPre(aidx));
             // A merge step at the host station normalises a call-site exit to a station departure
@@ -693,8 +663,8 @@ class Lqn2Qn {
             } else {
                 const std::size_t hEntry = walk(c, succ[0]).first;
                 const std::size_t mEntry = walk(c, succ[1]).first;
-                addCacheRoute(entryStep, hEntry);
-                addCacheRoute(entryStep, mEntry);
+                addCacheRoute(exitPort.step, hEntry);
+                addCacheRoute(exitPort.step, mEntry);
                 std::size_t fetch = 0;
                 Dist fetchSvc = Dist::disabled_dist();
                 if (hasRetrieval(tidx)) {
@@ -707,7 +677,7 @@ class Lqn2Qn {
                              " stay outside the retrieval system, so they are not coalesced across "
                              "concurrent misses.");
                 }
-                cacheWiring_.push_back(CacheWire{cacheNode, entryStep, hEntry, mEntry, c.eidx, fetch, fetchSvc});
+                cacheWiring_.push_back(CacheWire{cacheNode, exitPort.step, hEntry, mEntry, c.eidx, fetch, fetchSvc});
                 return se;
             }
         }
@@ -810,15 +780,14 @@ class Lqn2Qn {
         const T one = num_traits<T>::from_int(1);
         const std::size_t tidx = c.tidx, trep = c.trep;
         const Key hidx = hostKey(tidx, trep);
-        if (cacheNode != 0) {
-            // A read step holds no demand and issues no call: the work is on the hit or miss branch
+        const bool readHasWork = !l_.callsof[aidx].empty() || timed(l_.hostdem[aidx]) ||
+                                 (aidx < l_.actthink.size() && timed(l_.actthink[aidx]));
+        if (cacheNode != 0 && !readHasWork) {
+            // A read with no demand, think time or call is the lookup alone: one instantaneous
+            // step on the Cache node, the work being on the hit or miss branch
             const std::size_t entryStep = addStep(aidx, hidx, Dist::disabled_dist(),
                                                   uniqueName(suffixed(nm(aidx), trep)), false, false, c.ref);
             steps_[entryStep].node = cacheNode;
-            if (!l_.callsof[aidx].empty())
-                warn("Calls issued by cache read activity " + nm(aidx) + " are ignored.");
-            if (timed(l_.hostdem[aidx]))
-                warn("Host demand of cache read activity " + nm(aidx) + " is ignored.");
             return std::make_pair(entryStep, Port(entryStep, false));
         }
         const Dist svc = timed(l_.hostdem[aidx]) ? l_.hostdem[aidx] : Dist::disabled_dist();
@@ -909,6 +878,17 @@ class Lqn2Qn {
                 for (const Exit& r : calleeReplies) addRoute(Port(r.step, r.sig), nxt, r.prob);
                 cur = Port(nxt, false);
             }
+        }
+        if (cacheNode != 0) {
+            // A read that does work executes it first, as the layered engine does (host demand,
+            // think time, calls), and the cache is accessed when the activity completes: the
+            // lookup is a last step on the Cache node, which the hit/miss wiring reads as the read step
+            const std::size_t readStep = addStep(aidx, hidx, Dist::disabled_dist(),
+                                                 uniqueName(suffixed(nm(aidx) + "_read", trep)), false,
+                                                 false, c.ref);
+            steps_[readStep].node = cacheNode;
+            addRoute(cur, readStep, one);
+            cur = Port(readStep, false);
         }
         return std::make_pair(entryStep, cur);
     }

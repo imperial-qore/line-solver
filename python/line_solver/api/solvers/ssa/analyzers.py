@@ -142,7 +142,7 @@ def solver_ssa_analyzer(
     elif method in ['default', 'serial']:
         ret = solver_ssa_basic(sn, options)
         result.method = 'serial'
-    elif method in ['parallel', 'para', 'ssa.parallel']:
+    elif method in ['parallel', 'para', 'pana', 'ssa.parallel']:
         # Worker-count-invariant replica averaging (mirrors MATLAB
         # solver_ssa_analyzer_parallel); see handler.solver_ssa_parallel.
         from .handler import solver_ssa_parallel

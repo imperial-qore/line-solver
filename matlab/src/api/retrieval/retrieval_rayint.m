@@ -39,14 +39,15 @@
  %
  % CONTINUUM (gamma given as a function handle v -> [numel(v) x h] on v in [0,1]).
  % The ray integrals are evaluated by composite Simpson quadrature on the profile
- % itself, which is the form written in the note; it costs roughly a factor two in
- % accuracy relative to the discrete form but does not need the n rows.
+ % itself, which is the form written in the note; it is as accurate as the discrete
+ % form at low occupancy and 1.3 to 1.5 times less accurate at moderate and high
+ % occupancy, but does not need the n rows.
  %
  % ACCURACY. The relative error is O(1/n) at fixed occupancy but is governed by the
  % smallest occupancy rather than by n, tracking
  %   0.14 * ( 1/min_j m_j + 1/(n - sum_j m_j) ),
- % so a per cent needs every m_j and n - sum_j m_j above about 15 and a part in a
- % thousand needs them above about 150. The estimate is returned in OUT.relerrEst.
+ % so a per cent needs every m_j and n - sum_j m_j above about 30 and a part in a
+ % thousand needs them above about 300. The estimate is returned in OUT.relerrEst.
  % Lists with m_j = 0 contribute nothing and are dropped before the saddle is
  % solved, so they neither degrade the expansion nor make it singular.
  %

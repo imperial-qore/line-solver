@@ -18,8 +18,10 @@ function result = qsys_bmapphnn_retrial(D, beta, S, N, alpha, gamma, p, R, varar
 %   ALPHA - Retrial rate per customer in orbit
 %   GAMMA - Impatience (abandonment) rate per customer in orbit
 %   P     - Probability of batch rejection when not enough servers
-%   R     - Admission threshold (scalar or 1 x V vector per BMAP state)
-%           When n > R(nu), arriving customers go to orbit
+%   R     - Retrial admission threshold (scalar or 1 x V vector per BMAP state).
+%           A retrial from the orbit succeeds only while n <= R(nu), n busy
+%           servers in BMAP state nu; above it the customer stays in orbit.
+%           R does not act on fresh arrivals, which always take a free server.
 %
 % Optional parameters:
 %   'MaxLevel'     - Fixed orbit truncation level. When empty or non-positive
@@ -27,7 +29,8 @@ function result = qsys_bmapphnn_retrial(D, beta, S, N, alpha, gamma, p, R, varar
 %                    until the mass retained at the top level contributes less
 %                    than 'TailTolerance' of the mean orbit length. A fixed
 %                    level disables the adaptive refinement.
-%   'Tolerance'    - Convergence tolerance (default: 1e-10)
+%   'Tolerance'    - Accepted for compatibility and not used: the truncated
+%                    chain is solved directly, with no iteration to stop
 %   'TailTolerance'- Relative orbit-truncation error target (default: 1e-6)
 %   'MaxDim'       - Cap on the total generator dimension explored by the
 %                    adaptive refinement (default: 2e5)
@@ -80,7 +83,6 @@ parse(parser, varargin{:});
 
 maxLevelParam = parser.Results.MaxLevel;
 retrialPolicy = parser.Results.RetrialPolicy;
-tol = parser.Results.Tolerance;
 tailTol = parser.Results.TailTolerance;
 dimMax = parser.Results.MaxDim;
 blockMax = parser.Results.MaxBlockSize;
@@ -767,10 +769,7 @@ end
 function C = computeC(ctx, n, k, nu, nuPrime)
 % C_{n,k}^(nu, nu') for partial batch admission to orbit
 if n < ctx.N - ctx.K + k
-    C = zeros(ctx.T(n+1), 1);
-    if ctx.T(n+1) > 1
-        C = zeros(ctx.T(n+1), 1);
-    end
+    C = zeros(ctx.T(n+1), ctx.T(ctx.N+1));
 elseif n < ctx.N
     batchSize = ctx.N - n + k;
     if batchSize >= 1 && batchSize <= ctx.K

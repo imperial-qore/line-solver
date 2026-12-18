@@ -9,6 +9,8 @@ package jline.lib.fjcodes;
 import java.util.ArrayList;
 import java.util.List;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 import jline.util.matrix.Matrix;
 
 public final class ReturnPer {
@@ -40,6 +42,11 @@ public final class ReturnPer {
         List<Double> akList = new ArrayList<Double>();
 
         while (Math.abs(sum_a - M) >= 1e-10) {
+            if (k >= 2000000) {
+                throw new LineNumericalException(ErrorId.numerical("NonConvergence"),
+                        "returnPer: the uniformized Poisson series did not reach the total absorption mass "
+                        + "in 2e6 terms, so the percentiles cannot be located");
+            }
             k++;
             double ak = vector.mult(vP).get(0, 0);
             akList.add(Double.valueOf(ak));
@@ -66,7 +73,12 @@ public final class ReturnPer {
                 // scan (which made percentile analysis prohibitively slow).
                 double hi = Math.max(3.0 * meanRT, 1e-9);
                 int guard = 0;
-                while (cdfAt(hi, c, a0, ak, K1) < pers[p] && guard++ < 200) {
+                while (cdfAt(hi, c, a0, ak, K1) < pers[p]) {
+                    if (++guard > 200) {
+                        throw new LineNumericalException(ErrorId.numerical("NonConvergence"),
+                                "returnPer: the response-time CDF does not reach the percentile " + pers[p]
+                                + ", so it has no bracket");
+                    }
                     hi *= 2.0;
                 }
                 double lo = 0.0;

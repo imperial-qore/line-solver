@@ -34,6 +34,8 @@ function percentileRT_K = mainFJ( arrival, service, pers, K, Cs, T_mode )
 % K: number of nodes, i.e., K-node FJ queue
 % percentiles: the targeted percentiles, e.g., 95-th percentile
 % RTp: response time percentiles according to percentiles
+% C: the truncation level the row was computed at (LINE: the cell is
+% numel(Cs) x numel(K), one row per entry of Cs)
 %
 % Script example.m shows an example of how to use this function.
 %
@@ -53,30 +55,31 @@ if (load >= 1)
     error('System not stable: mean arrival rate %d > mean service rate %d',arrival.lambda,service.mu);
 end
 
+% the RT percentiles for 1-node queue, exact and independent of C
+percentileRT_1  = returnRT1(arrival, service, pers);
+
+% LINE: one answer PER truncation level. The original loop recomputed both
+% the 1-node and the 2-node percentiles for every C and kept only the last
+% C's, so a vector Cs cost one full solve per entry and answered for one of
+% them. Row c of the cell now holds the K-node predictions at C = Cs(c); with
+% a scalar C (what LINE passes) the cell is 1 x numel(K), as before.
+percentileRT_K = cell(length(Cs),length(K));
 for c = 1 : length(Cs)
-    
     C = Cs(c);
-    
-    % the RT percentiles for 1-node queue
-    percentileRT_1  = returnRT1(arrival, service, pers);
-    
     % the RT percentiles for 2-node FJ queues
     percentileRT_2 = returnRT2(arrival, service, pers, C, T_mode);
-    
-end
 
-% predict the response time percentiles based on the results of the 1-node
-% and 2-node FJ queue with the same setting
-percentileRT_K = cell(1,length(K));
-for k = 1 : length(K)
-    percentileRT_K{k}.K = K(k);
-    percentileRT_K{k}.percentiles = 100*pers;
-    percentileRT_K{k}.RTp = zeros(1,length(pers));
-    for p = 1 : length(pers)
-        percentileRT_K{k}.RTp(p) = percentileRT_1(p,2)+(percentileRT_2(p,2)-percentileRT_1(p,2))*log(K(k))/log(2);
+    % predict the response time percentiles based on the results of the
+    % 1-node and 2-node FJ queue with the same setting
+    for k = 1 : length(K)
+        percentileRT_K{c,k}.K = K(k);
+        percentileRT_K{c,k}.C = C;
+        percentileRT_K{c,k}.percentiles = 100*pers;
+        percentileRT_K{c,k}.RTp = zeros(1,length(pers));
+        for p = 1 : length(pers)
+            percentileRT_K{c,k}.RTp(p) = percentileRT_1(p,2)+(percentileRT_2(p,2)-percentileRT_1(p,2))*log(K(k))/log(2);
+        end
     end
 end
 
 end
-
-

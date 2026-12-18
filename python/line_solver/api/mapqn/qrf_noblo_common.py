@@ -120,68 +120,66 @@ def mem_objective(x, M, N, K, F, MR):
 
 
 def bethe_objective(x, M, N, K, F, MR):
-    """Tree-reweighted (Bethe) free entropy at the uniform spanning-tree weight.
+    """Convex perspective Bethe / tree-reweighted free entropy at lambda = 1/(M-1).
 
-    With lambda = 1/M this is
+    On any feasible point satisfying SYMMETRY and MARGINALS (including
+    multi-configuration BAS tensors with MR >= 1),
 
-        lambda * sum_m sum_{i!=j} sum_{ki,kj} sum_{ni,nj>=0}
-                     p_ij*(log p_ij - log p_ii - log p_jj)
-              + sum_m sum_i sum_k sum_{n>=0} p_ii*log p_ii
+        lambda * sum_{i!=j} I(X_i; X_j) - sum_i H(X_i)
+            = c * sum_{m,i,x_i} p_ii log p_ii
+              + lambda * sum_{m,i!=j,x_i,x_j} p_ij log(p_ij / p_ii),
 
-    i.e. lambda*sum_{i!=j} I(n_i;n_j) - sum_i H(n_i), the NEGATIVE of a
-    tree-reweighted entropy with uniform edge weight rho_ij = 2*lambda on the
-    complete station graph.
+    where c = 1 - (M - 1) * lambda. Each term p_ij log(p_ij / p_ii) is the
+    perspective of x log x, hence jointly convex on the entire nonnegative
+    orthant, and c >= 0 iff lambda <= 1/(M - 1) (the sharp global convexity
+    threshold; Heskes 2006). At lambda = 1/(M - 1) for M >= 2, c = 0 and the
+    objective is a sum of conditional relative entropies.
 
-    WHY lambda = 1/M AND NOT THE BETHE 1/2. H_rho is a convex combination of
-    tree entropies, hence concave on the local marginal polytope, exactly when
-    rho lies in the spanning tree polytope of K_M. Its uniform point is
-    rho_ij = 2/M, so lambda = 1/M is the LARGEST uniform weight for which
-    minimising this is a CONVEX program -- every local optimum global, the
-    answer a property of the model rather than of the start point. The Bethe
-    weight lambda = 1/2 (total edge mass C(M,2) against the M-1 a spanning tree
-    can carry) is outside it for every M > 2 and coincides with 1/M at M = 2.
+    CONSISTENT MIXTURE SMOOTHING. Adding a uniform floor log(tau + p) breaks
+    marginal consistency and introduces negative Hessian curvature near
+    boundary zeros. Instead we evaluate the exact perspective functional at the
+    strictly positive, marginally consistent mixture
 
-    TWO DIFFERENCES FROM mmi_objective, BOTH DELIBERATE. The population loops
-    start at n = 0, the range the AMPL source states (`ni, nj in 0..F`) and the
-    one mmi_objective does not use, so the idle/idle cell -- the strongest
-    correlation in a closed chain -- is inside the sum; and the entropy term is
-    mem_objective's body over the same restored range, which already carries
-    the sign a minimiser needs. Neither repair touches qrf.mmi or qrf.mem,
-    whose values are pinned by tests.
+        p_ii~ = (1 - eps) * p_ii + eps * u_i,      u_i  = 1 / (S_i * MR),
+        p_ij~ = (1 - eps) * p_ij + eps * u_ij,     u_ij = 1 / (S_i * S_j * MR),
 
-    NUMERICAL NOTE. Restoring the n = 0 cells brings the structurally zero
-    entries inside the sum: they contribute 0*log(LOGTOL) = 0 to the VALUE but
-    log(LOGTOL) ~ -13.8 to the GRADIENT, so the value is insensitive to LOGTOL
-    while the descent direction is not. Measured over LOGTOL in
-    {1e-4, 1e-6, 1e-8} the optimum moves by under 1e-7 in U on the fixtures of
-    test_qrf_noblo_bethe.py, but do not freeze test digits below that.
+    where S_i = (F_i + 1) * K_i and eps = LOGTOL. Because sum_{x_j} u_ij = u_i,
+    the smoothed point stays in the interior of the local marginal polytope and
+    g_lambda^(eps)(p) is C^infinity and globally convex on R^d_{>=0} with a
+    bounded Lipschitz gradient up to p = 0.
     """
     p2, _ = sub_qrfvar(x, M, N, K, MR)
-    lam = 1.0 / M
+    eps = LOGTOL
+    one_m_eps = 1.0 - eps
+    lam = 1.0 / (M - 1) if M > 1 else 0.0
+    c = 1.0 - (M - 1) * lam
+    S = [(int(F[i]) + 1) * int(K[i]) for i in range(M)]
     fobj = 0.0
-    for m in range(MR):
-        for i in range(M):
-            for ki in range(K[i]):
-                for j in range(M):
-                    if i != j:
+    if c != 0.0:
+        for m in range(MR):
+            for i in range(M):
+                ui = 1.0 / (S[i] * MR)
+                for k in range(K[i]):
+                    for ni in range(0, F[i] + 1):
+                        pt = one_m_eps * p2[i, ni, k, i, ni, k, m] + eps * ui
+                        fobj += c * pt * np.log(pt)
+    if lam != 0.0:
+        for m in range(MR):
+            for i in range(M):
+                ui = 1.0 / (S[i] * MR)
+                for ki in range(K[i]):
+                    for j in range(M):
+                        if i == j:
+                            continue
+                        uij = 1.0 / (S[i] * S[j] * MR)
                         for kj in range(K[j]):
                             for ni in range(0, F[i] + 1):
+                                pii_t = one_m_eps * p2[i, ni, ki, i, ni, ki, m] + eps * ui
+                                log_pii_t = np.log(pii_t)
                                 for nj in range(0, F[j] + 1):
-                                    pij = p2[i, ni, ki, j, nj, kj, m]
-                                    pii = p2[i, ni, ki, i, ni, ki, m]
-                                    pjj = p2[j, nj, kj, j, nj, kj, m]
-                                    fobj += lam * pij * (
-                                        np.log(LOGTOL + pij)
-                                        - np.log(LOGTOL + pii)
-                                        - np.log(LOGTOL + pjj)
-                                    )
-    for m in range(MR):
-        for i in range(M):
-            for k in range(K[i]):
-                for ni in range(0, F[i] + 1):
-                    pval = p2[i, ni, k, i, ni, k, m]
-                    fobj += pval * np.log(LOGTOL + pval)
-    return fobj
+                                    pij_t = one_m_eps * p2[i, ni, ki, j, nj, kj, m] + eps * uij
+                                    fobj += lam * pij_t * (np.log(pij_t) - log_pii_t)
+    return float(fobj)
 
 
 def qrf_index_map(M, N, K, MR):
@@ -260,50 +258,56 @@ def mem_gradient(x, M, N, K, F, MR, idx=None):
 
 
 def bethe_gradient(x, M, N, K, F, MR, idx=None):
-    """Gradient of bethe_objective.
+    """Exact free-variable gradient of bethe_objective.
 
-    df/dp_ij = lam*(log p_ij' + p_ij/p_ij' - log p_ii' - log p_jj') for i != j,
-    df/dp_ii = log p_ii' + p_ii/p_ii'
-               - (lam/p_ii') * sum_{j!=i} sum_{kj,nj} (p_ij + p_ji),
+    With p_ii~ = (1 - eps) * p_ii + eps * u_i and
+    p_ij~ = (1 - eps) * p_ij + eps * u_ij (eps = LOGTOL),
 
-    a primed denominator standing for the LOGTOL-shifted value. The second sum
-    is accumulated by the scatter below, which visits both orderings of every
-    pair: (i,j) contributes p_ij to idx_ii and (j,i) contributes p_ji.
+        dg/dp_ij = (1 - eps) * lam * (log p_ij~ - log p_ii~ + 1),     i != j,
+        dg/dp_ii = (1 - eps) * (c * (log p_ii~ + 1)
+                                - (lam / p_ii~) * sum_{j!=i,kj,nj} p_ij~),
+
+    where lam = 1/(M - 1) for M > 1 (0 for M <= 1) and c = 1 - (M - 1) * lam.
     """
     if idx is None:
         idx = qrf_index_map(M, N, K, MR)
     p2, _ = sub_qrfvar(x, M, N, K, MR)
-    lam = 1.0 / M
+    eps = LOGTOL
+    one_m_eps = 1.0 - eps
+    lam = 1.0 / (M - 1) if M > 1 else 0.0
+    c = 1.0 - (M - 1) * lam
+    S = [(int(F[i]) + 1) * int(K[i]) for i in range(M)]
     g = np.zeros_like(np.asarray(x, dtype=float))
-    for m in range(MR):
-        for i in range(M):
-            ri = np.arange(0, F[i] + 1)
-            for ki in range(K[i]):
-                pii = p2[i, ri, ki, i, ri, ki, m]
-                log_pii = np.log(LOGTOL + pii)
-                idx_ii = idx[i, ri, ki, i, ri, ki, m]
-                for j in range(M):
-                    if i == j:
-                        continue
-                    rj = np.arange(0, F[j] + 1)
-                    for kj in range(K[j]):
-                        pjj = p2[j, rj, kj, j, rj, kj, m]
-                        log_pjj = np.log(LOGTOL + pjj)
-                        idx_jj = idx[j, rj, kj, j, rj, kj, m]
-                        pij = p2[i, ri[:, None], ki, j, rj[None, :], kj, m]
-                        idx_ij = idx[i, ri[:, None], ki, j, rj[None, :], kj, m]
-                        gij = lam * (np.log(LOGTOL + pij) - log_pii[:, None]
-                                     - log_pjj[None, :] + pij / (LOGTOL + pij))
-                        np.add.at(g, idx_ij.ravel(), gij.ravel())
-                        np.add.at(g, idx_ii, -lam * pij.sum(axis=1) / (LOGTOL + pii))
-                        np.add.at(g, idx_jj, -lam * pij.sum(axis=0) / (LOGTOL + pjj))
-    for m in range(MR):
-        for i in range(M):
-            ri = np.arange(0, F[i] + 1)
-            for k in range(K[i]):
-                p = p2[i, ri, k, i, ri, k, m]
-                np.add.at(g, idx[i, ri, k, i, ri, k, m],
-                          np.log(LOGTOL + p) + p / (LOGTOL + p))
+    if c != 0.0:
+        for m in range(MR):
+            for i in range(M):
+                ui = 1.0 / (S[i] * MR)
+                ri = np.arange(0, F[i] + 1)
+                for k in range(K[i]):
+                    pt = one_m_eps * p2[i, ri, k, i, ri, k, m] + eps * ui
+                    np.add.at(g, idx[i, ri, k, i, ri, k, m],
+                              one_m_eps * c * (np.log(pt) + 1.0))
+    if lam != 0.0:
+        for m in range(MR):
+            for i in range(M):
+                ui = 1.0 / (S[i] * MR)
+                ri = np.arange(0, F[i] + 1)
+                for ki in range(K[i]):
+                    pii_t = one_m_eps * p2[i, ri, ki, i, ri, ki, m] + eps * ui
+                    log_pii_t = np.log(pii_t)
+                    idx_ii = idx[i, ri, ki, i, ri, ki, m]
+                    for j in range(M):
+                        if i == j:
+                            continue
+                        uij = 1.0 / (S[i] * S[j] * MR)
+                        rj = np.arange(0, F[j] + 1)
+                        for kj in range(K[j]):
+                            pij_t = (one_m_eps * p2[i, ri[:, None], ki, j, rj[None, :], kj, m]
+                                     + eps * uij)
+                            idx_ij = idx[i, ri[:, None], ki, j, rj[None, :], kj, m]
+                            gij = one_m_eps * lam * (np.log(pij_t) - log_pii_t[:, None] + 1.0)
+                            np.add.at(g, idx_ij.ravel(), gij.ravel())
+                            np.add.at(g, idx_ii, -one_m_eps * lam * pij_t.sum(axis=1) / pii_t)
     return g
 
 

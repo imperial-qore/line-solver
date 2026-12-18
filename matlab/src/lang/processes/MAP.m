@@ -138,9 +138,16 @@ classdef MAP < MarkovModulated
         function self = setMean(self,MEAN)
             % UPDATEMEAN(SELF,MEAN)
             % Update parameters to match the given mean
+            % map_scale multiplies D0 and D1 by one factor, so the SCV and
+            % the autocorrelations are unchanged. The cached mean and the
+            % process must follow the parameters, as in Markovian.setMean:
+            % getMean reads self.mean and getProcess reads self.process.
             newMAP = map_scale(self.D,MEAN);
             self.params{1}.paramValue = newMAP{1};
             self.params{2}.paramValue = newMAP{2};
+            self.process = newMAP;
+            self.mean = MEAN;
+            self.immediate = MEAN < GlobalConstants.FineTol;
         end
 
         function bool = isImmediate(self)

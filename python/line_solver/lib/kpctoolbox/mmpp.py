@@ -215,18 +215,24 @@ def mmpp2_fit4(mean: float, scv: float, skew: float, acf1: float
     Args:
         mean: Mean inter-arrival time
         scv: Squared coefficient of variation
-        skew: Skewness (-1 for automatic)
+        skew: Skewness (-1, an automatic third moment, is refused)
         acf1: Lag-1 autocorrelation
 
     Returns:
         Tuple of (D0, D1) matrices
+
+    Raises:
+        LineInputError: skew == -1 (LINE:input:Argument). mmpp2_fit3 has no
+            automatic-third-moment sentinel and would match E3 = -1 literally,
+            which no MAP has; refused in all four codebases.
     """
+    if skew == -1:
+        from line_solver.api.io.errors import LineInputError
+        raise LineInputError('mmpp2_fit4: skew = -1 (automatic third moment) is not supported',
+                             error_id='LINE:input:Argument')
     E1 = mean
     E2 = (1 + scv) * E1**2
-    if skew == -1:
-        E3 = -1.0
-    else:
-        E3 = -(2 * E1**3 - 3 * E1 * E2 - skew * (E2 - E1**2)**1.5)
+    E3 = -(2 * E1**3 - 3 * E1 * E2 - skew * (E2 - E1**2)**1.5)
     rho0 = (1 - 1 / scv) / 2
     g2 = acf1 / rho0
     return mmpp2_fit3(E1, E2, E3, g2)

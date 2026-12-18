@@ -4,6 +4,8 @@ This explicitly enumerated method is not an RCAT or product-form solution.
 The reachable state space is decomposed into closed classes, with their weights
 determined by absorption probabilities from the specified initial state.
 """
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 import numpy as np

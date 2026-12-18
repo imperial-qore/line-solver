@@ -233,7 +233,6 @@ public class Det extends Distribution implements Serializable {
             ret_list[i] = ((double) this.getParam(1).getValue());
         }
         return ret_list;
-//        throw new RuntimeException("Not implemented");
     }
 
     // =================== PROPERTY ALIASES ===================

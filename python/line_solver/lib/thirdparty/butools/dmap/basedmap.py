@@ -135,9 +135,9 @@ def MarginalDistributionFromDMMAP (D):
 
 
 from .. import checkInput
-class _butools_settings:
-    checkInput = checkInput
-butools = _butools_settings()
+# The package itself, so that its flags (checkInput, checkPrecision, verbose)
+# are read when used; a class copying them here froze them at import time.
+from ... import butools
 
 
 def MarginalMomentsFromDRAP (H0, H1, K=0):

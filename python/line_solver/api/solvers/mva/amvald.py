@@ -10,6 +10,7 @@ References:
 """
 
 import functools
+import math
 import numpy as np
 from line_solver.api.io import console as _console
 from dataclasses import dataclass
@@ -219,6 +220,132 @@ class AmvaldResult:
 
 
 
+def _build_amvald_static_ctx(M, K, nservers, lldscaling, cdscaling, jdscaling, sched, classprio, options):
+    """Precompute loop-invariant station/option flags for _solver_amvald_forward_core."""
+    sched_eff = [SchedStrategy.INF if math.isinf(float(nservers[k])) else sched.get(k, SchedStrategy.FCFS)
+                 for k in range(M)]
+    has_hol = any(s == SchedStrategy.HOL for s in sched_eff) or any(
+        sched.get(k, SchedStrategy.FCFS) == SchedStrategy.HOL for k in range(M)
+    )
+    if lldscaling is None or lldscaling.size == 0:
+        has_nonunit_lld = False
+        has_lld = True  # matches legacy default lldscaling = np.ones((M, ceil(Nt)))
+    else:
+        has_nonunit_lld = bool(np.any(lldscaling != 1.0))
+        has_lld = bool(np.any(lldscaling != 0))
+    has_cd = cdscaling is not None and len(cdscaling) > 0
+    has_jd = jdscaling is not None and len(jdscaling) > 0
+    _method = options.method if hasattr(options, 'method') else 'default'
+    _is_lin = _method in ('lin', 'qdlin')
+    multiserver_config = (options.config.multiserver
+                          if hasattr(options, 'config') and options.config is not None
+                          else 'default')
+    cp_flat = np.asarray(classprio).flatten() if (classprio is not None and len(classprio) == K) else None
+    interlock_chain = getattr(getattr(options, 'config', None), 'interlock_chain', None)
+    if interlock_chain is not None and np.size(interlock_chain) > 0:
+        interlock_chain = np.asarray(interlock_chain, dtype=float)
+        if interlock_chain.shape != (K, K):
+            raise ValueError(f"the interlock matrix is {interlock_chain.shape} but the model has {K} chains")
+    else:
+        interlock_chain = None
+    fcfs_default_mask = [
+        k for k in range(M)
+        if sched.get(k, SchedStrategy.FCFS) in (SchedStrategy.FCFS, SchedStrategy.SIRO, SchedStrategy.LCFSPR)
+        and nservers[k] > 0 and not math.isinf(float(nservers[k]))
+    ]
+    inf_sched_mask = [
+        k for k in range(M)
+        if sched.get(k, SchedStrategy.FCFS) == SchedStrategy.INF
+    ]
+    return {
+        'sched_eff': sched_eff,
+        'has_hol': has_hol,
+        'has_priority': has_hol or SchedStrategy.FCFSPRPRIO in sched_eff,
+        'has_nonunit_lld': has_nonunit_lld,
+        'has_lld': has_lld,
+        'has_cd': has_cd,
+        'has_jd': has_jd,
+        'method': _method,
+        'is_lin': _is_lin,
+        'multiserver_config': multiserver_config,
+        'cp_flat': cp_flat,
+        'interlock_chain': interlock_chain,
+        'fcfs_default_mask': fcfs_default_mask,
+        'inf_sched_mask': inf_sched_mask,
+        'ones_M': np.ones(M, dtype=float),
+    }
+
+
+def _build_amvald_pop_ctx(K, Nchain_in, fjauxchain, static_ctx):
+    """Precompute population-dependent index sets for _solver_amvald_forward_core."""
+    fin_mask = np.isfinite(Nchain_in)
+    inf_mask = np.isinf(Nchain_in)
+    Nt = float(np.add.reduce(Nchain_in[fin_mask])) if np.any(fin_mask) else 0.0
+    if np.all(inf_mask):
+        delta = 1.0
+    else:
+        delta = (Nt - 1.0) / Nt if Nt > 0 else 0.0
+    deltaclass = np.zeros_like(Nchain_in, dtype=float)
+    valid_mask = fin_mask & (Nchain_in > 0)
+    deltaclass[valid_mask] = (Nchain_in[valid_mask] - 1.0) / Nchain_in[valid_mask]
+    deltaclass[inf_mask] = 1.0
+    deltaclass[Nchain_in == 0] = 0.0
+    ocl = np.where(inf_mask)[0]
+    ocl_set = set(ocl.tolist())
+    ccl = np.where(valid_mask)[0]
+    nnzclasses = np.where(Nchain_in > 0)[0]
+    if fjauxchain is None:
+        ocl_exo, ocl_aux = ocl, np.zeros(0, dtype=int)
+    else:
+        _aux = np.asarray(fjauxchain, dtype=bool)
+        ocl_exo = np.array([r for r in ocl if not (r < _aux.size and _aux[r])], dtype=int)
+        ocl_aux = np.array([r for r in ocl if r < _aux.size and _aux[r]], dtype=int)
+    sd_by_r = {int(r): nnzclasses[nnzclasses != r] for r in nnzclasses}
+    deltaclass_r_map = {}
+    for r in nnzclasses:
+        ri = int(r)
+        dr = np.ones(K, dtype=float)
+        dr[ri] = deltaclass[ri]
+        deltaclass_r_map[ri] = dr
+    nnzclasses_hprio = {}
+    nnzclasses_ehprio = {}
+    nnzclasses_eprio = {}
+    nnzclasses_lprio = {}
+    if static_ctx['has_priority']:
+        cp = static_ctx['cp_flat']
+        if cp is not None:
+            for r in nnzclasses:
+                prio_r = cp[r]
+                nnzclasses_hprio[r] = [c for c in nnzclasses if cp[c] < prio_r]
+                nnzclasses_ehprio[r] = [c for c in nnzclasses if cp[c] <= prio_r]
+                nnzclasses_eprio[r] = [c for c in nnzclasses if cp[c] == prio_r]
+                nnzclasses_lprio[r] = [c for c in nnzclasses if cp[c] > prio_r]
+        else:
+            nnz_list = list(nnzclasses)
+            for r in nnzclasses:
+                nnzclasses_hprio[r] = []
+                nnzclasses_ehprio[r] = nnz_list
+                nnzclasses_eprio[r] = nnz_list
+                nnzclasses_lprio[r] = []
+    return {
+        'Nt': Nt,
+        'delta': delta,
+        'deltaclass': deltaclass,
+        'ocl': ocl,
+        'ocl_set': ocl_set,
+        'ccl': ccl,
+        'nnzclasses': nnzclasses,
+        'ocl_exo': ocl_exo,
+        'ocl_aux': ocl_aux,
+        'sd_by_r': sd_by_r,
+        'deltaclass_r_map': deltaclass_r_map,
+        'nnzclasses_hprio': nnzclasses_hprio,
+        'nnzclasses_ehprio': nnzclasses_ehprio,
+        'nnzclasses_eprio': nnzclasses_eprio,
+        'nnzclasses_lprio': nnzclasses_lprio,
+    }
+
+
 @_divergence_is_expected
 def solver_amvald_forward(
     M: int, K: int,
@@ -243,91 +370,65 @@ def solver_amvald_forward(
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
     Forward step of AMVA-LD: compute waiting times from current estimates.
-
-    Args:
-        M: Number of stations
-        K: Number of chains
-        nservers: Number of servers at each station (M,)
-        schedparam: Scheduling parameters (weights for DPS/GPS) (M x K)
-        lldscaling: Load-dependent scaling matrix (M x Nmax)
-        cdscaling: Class-dependent scaling functions (list of callables per station)
-        jdscaling: Joint-dependent (non-product-form) scaling functions (list of callables per station)
-        sched: Scheduling strategy for each station
-        classprio: Class priorities (K,) - lower value = higher priority
-        gamma: Correction factors
-        tau: Throughput differences
-        Xchain_ref: throughput vector the tau differences were taken against, so that
-            Xchain_ref + tau[r, :] is an arrival-instant throughput from one and the same
-            sweep. Adding tau to the moving inner iterate instead mixes two sweeps and can
-            exceed the service capacity. None when no Linearizer recursion runs.
-        Qchain_in: Current queue length estimates (M x K)
-        Xchain_in: Current throughput estimates (K,)
-        Uchain_in: Current utilization estimates (M x K)
-        STchain_in: Service times (M x K)
-        Vchain_in: Visit ratios (M x K)
-        Nchain_in: Population per chain (K,)
-        options: Solver options
-        fjauxchain: (K,) mask of chains that are open only because the fork-join
-            transform made them so; None means no chain is.
-
-    Returns:
-        Wchain: Waiting times (M x K)
-        STeff: Effective service times (M x K)
     """
+    return _solver_amvald_forward_core(
+        M, K, nservers, schedparam, lldscaling, cdscaling, jdscaling, sched,
+        classprio, gamma, tau, Xchain_ref, Qchain_in, Xchain_in, Uchain_in,
+        STchain_in, Vchain_in, Nchain_in, options, fjauxchain, None, None
+    )
+
+
+def _solver_amvald_forward_core(
+    M: int, K: int,
+    nservers: np.ndarray,
+    schedparam: Optional[np.ndarray],
+    lldscaling: Optional[np.ndarray],
+    cdscaling: Optional[list],
+    jdscaling: Optional[list],
+    sched: Dict[int, int],
+    classprio: Optional[np.ndarray],
+    gamma: np.ndarray,
+    tau: np.ndarray,
+    Xchain_ref: Optional[np.ndarray],
+    Qchain_in: np.ndarray,
+    Xchain_in: np.ndarray,
+    Uchain_in: np.ndarray,
+    STchain_in: np.ndarray,
+    Vchain_in: np.ndarray,
+    Nchain_in: np.ndarray,
+    options: AmvaldOptions,
+    fjauxchain: Optional[np.ndarray] = None,
+    static_ctx: Optional[dict] = None,
+    pop_ctx: Optional[dict] = None,
+    relax: bool = False,
+) -> Tuple[np.ndarray, np.ndarray]:
     # Initialize gamma if empty
     if gamma.size == 0:
         gamma = np.zeros((M, K))
 
-    Nt = np.sum(Nchain_in[np.isfinite(Nchain_in)])
-    if np.all(np.isinf(Nchain_in)):
-        delta = 1.0
-    else:
-        delta = (Nt - 1) / Nt if Nt > 0 else 0.0
+    if static_ctx is None:
+        static_ctx = _build_amvald_static_ctx(
+            M, K, nservers, lldscaling, cdscaling, jdscaling, sched, classprio, options
+        )
+    if pop_ctx is None:
+        pop_ctx = _build_amvald_pop_ctx(K, Nchain_in, fjauxchain, static_ctx)
 
-    # Compute deltaclass safely, handling inf and zero cases before division
-    deltaclass = np.zeros_like(Nchain_in)
-    valid_mask = np.isfinite(Nchain_in) & (Nchain_in > 0)
-    deltaclass[valid_mask] = (Nchain_in[valid_mask] - 1) / Nchain_in[valid_mask]
-    deltaclass[np.isinf(Nchain_in)] = 1.0
-    deltaclass[Nchain_in == 0] = 0.0
-
-    # Find class types
-    ocl = np.where(np.isinf(Nchain_in))[0]  # open classes
-    ccl = np.where(np.isfinite(Nchain_in) & (Nchain_in > 0))[0]  # closed classes
-    nnzclasses = np.where(Nchain_in > 0)[0]  # non-zero classes
-    # Split the open chains into the EXOGENOUS ones and the fork-join auxiliary
-    # ones; only the former are open in the sense the arrival theorem means.
-    if fjauxchain is None:
-        ocl_exo, ocl_aux = ocl, np.zeros(0, dtype=int)
-    else:
-        _aux = np.asarray(fjauxchain, dtype=bool)
-        ocl_exo = np.array([r for r in ocl if not (r < _aux.size and _aux[r])], dtype=int)
-        ocl_aux = np.array([r for r in ocl if r < _aux.size and _aux[r]], dtype=int)
+    Nt = pop_ctx['Nt']
+    delta = pop_ctx['delta']
+    deltaclass = pop_ctx['deltaclass']
+    ocl = pop_ctx['ocl']
+    ocl_set = pop_ctx['ocl_set']
+    ccl = pop_ctx['ccl']
+    nnzclasses = pop_ctx['nnzclasses']
+    ocl_exo = pop_ctx['ocl_exo']
+    ocl_aux = pop_ctx['ocl_aux']
+    nnzclasses_hprio = pop_ctx['nnzclasses_hprio']
+    nnzclasses_ehprio = pop_ctx['nnzclasses_ehprio']
+    nnzclasses_eprio = pop_ctx['nnzclasses_eprio']
+    nnzclasses_lprio = pop_ctx['nnzclasses_lprio']
 
     if Xchain_ref is None:
         Xchain_ref = Xchain_in
-
-    # Priority groupings (lower value = higher priority): hprio = strictly
-    # higher, ehprio = equal-or-higher priority than r.
-    nnzclasses_hprio = {}
-    nnzclasses_ehprio = {}
-    nnzclasses_eprio = {}
-    nnzclasses_lprio = {}
-    if classprio is not None and len(classprio) == K:
-        classprio = np.asarray(classprio).flatten()
-        for r in nnzclasses:
-            prio_r = classprio[r]
-            nnzclasses_hprio[r] = [c for c in nnzclasses if classprio[c] < prio_r]
-            nnzclasses_ehprio[r] = [c for c in nnzclasses if classprio[c] <= prio_r]
-            nnzclasses_eprio[r] = [c for c in nnzclasses if classprio[c] == prio_r]
-            nnzclasses_lprio[r] = [c for c in nnzclasses if classprio[c] > prio_r]
-    else:
-        # No priorities: all classes have same priority
-        for r in nnzclasses:
-            nnzclasses_hprio[r] = []
-            nnzclasses_ehprio[r] = list(nnzclasses)
-            nnzclasses_eprio[r] = list(nnzclasses)
-            nnzclasses_lprio[r] = []
 
     # Compute arrival queue lengths
     interpTotArvlQlen = np.zeros(M)
@@ -335,92 +436,93 @@ def solver_amvald_forward(
     totArvlQlenSeenByClosed = np.zeros((M, K))
     stationaryQlen = np.zeros((M, K))
     totArvlQlenSeenByOpen = np.zeros((K, M))  # (r, k) order for open classes
-    # HOL-specific: queue length seen considering priority
-    totArvlQlenSeenByOpen_HOL = np.zeros((K, M))  # (r, k) order for open classes
-    totArvlQlenSeenByClosed_HOL = np.zeros((M, K))
+    has_hol = static_ctx['has_hol']
+    if has_hol:
+        totArvlQlenSeenByOpen_HOL = np.zeros((K, M))
+        totArvlQlenSeenByClosed_HOL = np.zeros((M, K))
+    else:
+        totArvlQlenSeenByOpen_HOL = None
+        totArvlQlenSeenByClosed_HOL = None
 
-    for k in range(M):
-        # sum over the non-empty classes at station k is invariant in r; hoist it
-        # out of the inner loop (it was recomputed at every class below)
-        sumQk = float(np.sum(Qchain_in[k, nnzclasses]))
-        # delta = (Nt-1)/Nt is the arrival theorem's CLOSED-population
-        # correction, so it may deflate only the closed classes' share. An open
-        # class has no such correction (deltaclass is 1 for it, and delta itself
-        # is forced to 1 when every chain is open), and deflating its queue
-        # length is what makes a mixed model with Nt = 1 read delta = 0 -- the
-        # multiserver term then evaluates at n = 1 and a c-server station serves
-        # the open traffic as if it had ONE server, diverging whenever the open
-        # demand exceeds it.
-        #
-        # An MMT AUXILIARY chain is the exception and counts as CLOSED here:
-        # it is open only as a modelling device, its arrivals being the sibling
-        # tasks of a job drawn from the finite population, so the correction
-        # does apply to it. Leaving it undeflated is what moved fj_cs_postfork
-        # off its baseline, away from the simulation on every row.
-        interpTotArvlQlen[k] = (delta * (float(np.sum(Qchain_in[k, ccl]))
-                                         + float(np.sum(Qchain_in[k, ocl_aux])))
-                                + float(np.sum(Qchain_in[k, ocl_exo])))
-        sched_k = sched.get(k, SchedStrategy.FCFS)
+    # PER-ROW SUMS, NOT ONE AXIS REDUCTION (bit-identical to per-row np.sum).
+    _add = np.add.reduce
+    sumQ = np.zeros(M)
+    if len(nnzclasses) == K and len(ccl) == K and len(ocl_aux) == 0 and len(ocl_exo) == 0:
+        _Qnnz = Qchain_in
+        for k in range(M):
+            sumQk = float(_add(Qchain_in[k]))
+            sumQ[k] = sumQk
+            interpTotArvlQlen[k] = delta * sumQk
+    else:
+        _Qnnz = np.ascontiguousarray(Qchain_in[:, nnzclasses])
+        _Qccl = np.ascontiguousarray(Qchain_in[:, ccl])
+        _Qaux = np.ascontiguousarray(Qchain_in[:, ocl_aux])
+        _Qexo = np.ascontiguousarray(Qchain_in[:, ocl_exo])
+        for k in range(M):
+            sumQk = float(_add(_Qnnz[k]))
+            sumQ[k] = sumQk
+            interpTotArvlQlen[k] = (delta * (float(_add(_Qccl[k]))
+                                             + float(_add(_Qaux[k])))
+                                    + float(_add(_Qexo[k])))
 
-        for r in nnzclasses:
-            selfArvlQlenSeenByClosed[k, r] = deltaclass[r] * Qchain_in[k, r]
-            totArvlQlenSeenByClosed[k, r] = (deltaclass[r] * Qchain_in[k, r] +
-                                              sumQk - Qchain_in[k, r])
-            stationaryQlen[k, r] = Qchain_in[k, r]
+    if len(nnzclasses) > 0:
+        if len(nnzclasses) == K:
+            _dq = deltaclass * _Qnnz
+            selfArvlQlenSeenByClosed = _dq
+            totArvlQlenSeenByClosed = (_dq + sumQ[:, None]) - _Qnnz
+            stationaryQlen = _Qnnz
+            totArvlQlenSeenByOpen[:] = sumQ[None, :]
+        else:
+            _dq = deltaclass[nnzclasses] * _Qnnz
+            selfArvlQlenSeenByClosed[:, nnzclasses] = _dq
+            totArvlQlenSeenByClosed[:, nnzclasses] = (_dq + sumQ[:, None]) - _Qnnz
+            stationaryQlen[:, nnzclasses] = _Qnnz
+            totArvlQlenSeenByOpen[nnzclasses, :] = sumQ[None, :]
 
-            # General totArvlQlenSeenByOpen (MATLAB line 54)
-            totArvlQlenSeenByOpen[r, k] = sumQk
-
-            # HOL-specific arrival queue lengths (only jobs with equal or higher priority)
-            if sched_k == SchedStrategy.HOL:
+    if has_hol:
+        for k in range(M):
+            if sched.get(k, SchedStrategy.FCFS) != SchedStrategy.HOL:
+                continue
+            for r in nnzclasses:
                 ehprio = nnzclasses_ehprio.get(r, list(nnzclasses))
                 ehprio_without_r = [c for c in ehprio if c != r]
-                # For open classes
                 totArvlQlenSeenByOpen_HOL[r, k] = np.sum(Qchain_in[k, ehprio])
-                # For closed classes: delta_r * Q[k,r] + sum(Q[k, ehprio - {r}])
                 totArvlQlenSeenByClosed_HOL[k, r] = (deltaclass[r] * Qchain_in[k, r] +
                                                      np.sum(Qchain_in[k, ehprio_without_r]))
 
-    # Initialize lldscaling if empty
-    if lldscaling is None or lldscaling.size == 0:
-        lldscaling = np.ones((M, max(1, int(np.ceil(Nt)))))
-
-    # Compute LLD term (using proper cubic interpolation like MATLAB)
-    # MATLAB: solver_amvald_forward.m lines 66-80
-    _method = options.method if hasattr(options, 'method') else 'default'
-    _is_lin = _method in ('lin', 'qdlin')
-    if _is_lin and len(nnzclasses) > 0 and len(ccl) > 0 and gamma.ndim == 3:
-        # Linearizer correction per station k uses gamma[r,k,:]; lldterm is
-        # per-class (M x K) here, per-station (M,) otherwise.
-        lldterm = np.ones((M, K))
-        for r in nnzclasses:
-            # gamma[r, :, ccl] is (|ccl|, M) under numpy advanced indexing
-            gcorr = Nchain_in[ccl] @ gamma[r, :, ccl] - gamma[r, :, r]
-            lldterm[:, r] = pfqn_lldfun(1 + interpTotArvlQlen + gcorr, lldscaling)
+    # Compute LLD term (skip allocation & pfqn_lldfun when lldscaling is empty/all-ones)
+    _method = static_ctx['method']
+    _is_lin = static_ctx['is_lin']
+    if static_ctx['has_nonunit_lld']:
+        if _is_lin and len(nnzclasses) > 0 and len(ccl) > 0 and gamma.ndim == 3:
+            lldterm = np.ones((M, K))
+            for r in nnzclasses:
+                gcorr = Nchain_in[ccl] @ gamma[r, :, ccl] - gamma[r, :, r]
+                lldterm[:, r] = pfqn_lldfun(1 + interpTotArvlQlen + gcorr, lldscaling)
+        else:
+            lldterm = pfqn_lldfun(1 + interpTotArvlQlen, lldscaling)
     else:
-        # gamma only for closed classes: with none, the Linearizer correction is zero.
-        lldterm = pfqn_lldfun(1 + interpTotArvlQlen, lldscaling)
+        lldterm = static_ctx['ones_M']
 
     # Compute multi-server term based on config.multiserver setting
-    # MATLAB: solver_amvald_forward.m lines 174-208
-    multiserver_config = options.config.multiserver if hasattr(options, 'config') and options.config is not None else 'default'
+    multiserver_config = static_ctx['multiserver_config']
 
     if multiserver_config == 'seidmann':
-        # Pure Seidmann: msterm = 1/nservers for all stations
         msterm = np.ones(M) / nservers
         msterm[msterm == 0] = 1  # infinite server case
     elif multiserver_config == 'suri':
-        # Suri: no demand scaling; multiserver handled via suriFactor in Wchain
-        msterm = np.ones(M)
+        msterm = static_ctx['ones_M'].copy()
     else:
-        # 'softmin' or 'default': compute msterm using pfqn_lldfun with gamma corrections
         if len(ccl) > 0 and gamma.size > 0 and Nt > 0:
-            method = options.method if hasattr(options, 'method') else 'default'
-            if method in ('lin', 'qdlin') and gamma.ndim == 3:
-                g = np.zeros((len(ccl), M))
-                for r in ccl:
-                    g = g + ((Nt - 1) / Nt) * Nchain_in[r] * gamma[ccl, :, r]
-                g_mean = np.mean(g, axis=0)
+            if _is_lin and gamma.ndim == 3:
+                if len(ccl) == 1:
+                    r0 = int(ccl[0])
+                    g_mean = ((Nt - 1.0) / Nt) * Nchain_in[r0] * gamma[r0, :, r0]
+                else:
+                    g = np.zeros((len(ccl), M))
+                    for r in ccl:
+                        g = g + ((Nt - 1) / Nt) * Nchain_in[r] * gamma[ccl, :, r]
+                    g_mean = np.mean(g, axis=0)
                 msterm = pfqn_lldfun(1 + interpTotArvlQlen + g_mean, None, nservers)
             else:
                 g = np.zeros(M)
@@ -432,62 +534,45 @@ def solver_amvald_forward(
             msterm = pfqn_lldfun(1 + interpTotArvlQlen, None, nservers)
 
         if multiserver_config == 'default':
-            # 'default': override FCFS-type stations with Seidmann approximation
-            for k in range(M):
-                sched_k = sched.get(k, SchedStrategy.FCFS)
-                if sched_k in [SchedStrategy.FCFS, SchedStrategy.SIRO, SchedStrategy.LCFSPR]:
-                    if nservers[k] > 0 and not np.isinf(nservers[k]):
-                        msterm[k] = 1.0 / nservers[k]
+            for k in static_ctx['fcfs_default_mask']:
+                msterm[k] = 1.0 / nservers[k]
 
-    # a finite pool solver_amvald re-marked INF (servers >= jobs) serves each job at full rate
-    for k in range(M):
-        if sched.get(k, SchedStrategy.FCFS) == SchedStrategy.INF:
-            msterm[k] = 1.0
+    for k in static_ctx['inf_sched_mask']:
+        msterm[k] = 1.0
 
     # Compute class-dependent scaling term (cdterm)
-    # MATLAB: solver_amvald_forward.m lines 82-104
-    cdterm = np.ones((M, K))
-    if cdscaling is not None and len(cdscaling) > 0:
-        method = options.method if hasattr(options, 'method') else 'default'
+    has_cd = static_ctx['has_cd']
+    cdterm = None
+    if has_cd:
+        cdterm = np.ones((M, K))
         for r in nnzclasses:
-            if np.isfinite(Nchain_in[r]):
-                # Closed class: use selfArvlQlenSeenByClosed
-                # MATLAB: cdterm(:,r) = pfqn_cdfun(1 + selfArvlQlenSeenByClosed + gself, cdscaling, r)
+            if r not in ocl_set:
                 nvec = 1 + selfArvlQlenSeenByClosed
-                if method in ('lin', 'qdlin') and gamma.ndim == 3:
-                    # self-fraction correction per station: entry k uses gamma[r,k,r]
+                if _is_lin and gamma.ndim == 3:
                     nvec = nvec + ((Nchain_in[r] - 1) * gamma[r, :, r])[:, None]
                 cdterm[:, r] = pfqn_cdfun(nvec, cdscaling, r)
             else:
-                # Open class: gamma=0 avoids Inf*0=NaN from the (Nchain-1) factor.
-                # MATLAB: cdterm(:,r) = pfqn_cdfun(1 + stationaryQlen, cdscaling, r)
                 cdterm[:, r] = pfqn_cdfun(1 + stationaryQlen, cdscaling, r)
 
-    # Compute joint-dependent scaling term (jdterm), non-product-form eta_i.
-    # Evaluated identically to cdterm; kept separate to preserve the
-    # product-form vs joint distinction. cd and jd are mutually exclusive per
-    # station, so at most one of cdterm/jdterm differs from 1 at any station.
-    jdterm = np.ones((M, K))
-    if jdscaling is not None and len(jdscaling) > 0:
-        method = options.method if hasattr(options, 'method') else 'default'
+    # Compute joint-dependent scaling term (jdterm)
+    has_jd = static_ctx['has_jd']
+    jdterm = None
+    if has_jd:
+        jdterm = np.ones((M, K))
         for r in nnzclasses:
-            # Arrival-theorem interpolation of eta_i: the arriving class-r job
-            # increments only its own coordinate (1 + delta_r Q_{k,r}); every other
-            # class s != r is read at its full mean Q_{k,s} (no phantom +1 on the
-            # non-arriving classes). This avoids forcing full support on a
-            # support-rank eta.
             nvec = stationaryQlen.copy()
-            if np.isfinite(Nchain_in[r]):
+            if r not in ocl_set:
                 nvec[:, r] = 1.0 + selfArvlQlenSeenByClosed[:, r]
-                if method in ('lin', 'qdlin') and gamma.ndim == 3:
+                if _is_lin and gamma.ndim == 3:
                     nvec[:, r] = nvec[:, r] + (Nchain_in[r] - 1) * gamma[r, :, r]
             else:
                 nvec[:, r] = 1.0 + stationaryQlen[:, r]
             jdterm[:, r] = pfqn_jdfun(nvec, jdscaling, r)
 
     # Compute Suri correction factor per station
-    suriFactor = np.ones(M)
+    suriFactor = None
     if multiserver_config == 'suri':
+        suriFactor = np.ones(M)
         suri_alpha = 4.464
         suri_beta = 0.676
         for k in range(M):
@@ -502,24 +587,32 @@ def solver_amvald_forward(
                 suriFactor[k] = 0.0
 
     # Compute effective service times
-    # MATLAB: STeff(k,r) = STchain_in(k,r) * lldterm(k,r) * msterm(k) * cdterm(k,r)
     Wchain = np.zeros((M, K))
     STeff = np.zeros((M, K))
 
-    # lldterm shape differs by path (see above); index accordingly, no tiled copy.
     _lld2d = lldterm.ndim == 2
-    for r in nnzclasses:
-        for k in range(M):
-            lld_kr = lldterm[k, r] if _lld2d else lldterm[k]
-            STeff[k, r] = STchain_in[k, r] * lld_kr * msterm[k] * cdterm[k, r] * jdterm[k, r]
+    if not has_cd and not has_jd:
+        if not _lld2d and len(nnzclasses) == K:
+            STeff = (STchain_in * lldterm[:, None]) * msterm[:, None]
+        else:
+            for r in nnzclasses:
+                lld_r = lldterm[:, r] if _lld2d else lldterm
+                STeff[:, r] = (STchain_in[:, r] * lld_r) * msterm
+    else:
+        for r in nnzclasses:
+            lld_r = lldterm[:, r] if _lld2d else lldterm
+            v = (STchain_in[:, r] * lld_r) * msterm
+            if has_cd:
+                v = v * cdterm[:, r]
+            if has_jd:
+                v = v * jdterm[:, r]
+            STeff[:, r] = v
 
-    # Port of solver_amvald_forward.m:174-240 (Wang-Sevcik qli/fli); must run
-    # after STeff is known. MATLAB quirks reproduced verbatim: qliden double-
-    # counts INF stations; HOL arm sums Qchain including class r itself.
-    if options.method in ('qli', 'fli'):
+    # Port of solver_amvald_forward.m:174-240 (Wang-Sevcik qli/fli)
+    if _method in ('qli', 'fli'):
         infset = [k for k in range(M)
                   if sched.get(k, SchedStrategy.FCFS) == SchedStrategy.INF
-                  or np.isinf(nservers[k])]
+                  or math.isinf(float(nservers[k]))]
         for k in range(M):
             sched_k = sched.get(k, SchedStrategy.FCFS)
             for r in nnzclasses:
@@ -536,7 +629,7 @@ def solver_amvald_forward(
                     for m in range(M):
                         qliden += STeff[m, r] * (1 + float(np.sum(Qchain_in[m, cls])) - Qchain_in[m, r])
                     ratio = (qlinum / qliden) if qliden != 0 else 0.0
-                    if options.method == 'qli':
+                    if _method == 'qli':
                         totArvlQlenSeenByClosed[k, r] = (
                             sumQk_cls - (1.0 / (Nchain_in[r] - 1)) * (Qchain_in[k, r] - ratio))
                     else:  # 'fli'
@@ -544,14 +637,8 @@ def solver_amvald_forward(
                             sumQk_cls - (2.0 / Nchain_in[r]) * Qchain_in[k, r] + ratio)
 
     # Interlocked flow (Franks 1999, Eq. 4.7)
-    # A request cannot queue behind work that its own submission caused, so the
-    # arrival-instant queue drops the interlocked share of every other chain. The
-    # own-class term is never removed.
-    _ILchain = getattr(getattr(options, 'config', None), 'interlock_chain', None)
-    if _ILchain is not None and np.size(_ILchain) > 0:
-        _ILchain = np.asarray(_ILchain, dtype=float)
-        if _ILchain.shape != (K, K):
-            raise ValueError(f"the interlock matrix is {_ILchain.shape} but the model has {K} chains")
+    _ILchain = static_ctx['interlock_chain']
+    if _ILchain is not None:
         for k in range(M):
             for r in nnzclasses:
                 ilqlen = 0.0
@@ -561,90 +648,83 @@ def solver_amvald_forward(
                 if ilqlen > 0:
                     totArvlQlenSeenByClosed[k, r] = max(selfArvlQlenSeenByClosed[k, r],
                                                         totArvlQlenSeenByClosed[k, r] - ilqlen)
-                    totArvlQlenSeenByClosed_HOL[k, r] = max(selfArvlQlenSeenByClosed[k, r],
-                                                            totArvlQlenSeenByClosed_HOL[k, r] - ilqlen)
+                    if has_hol:
+                        totArvlQlenSeenByClosed_HOL[k, r] = max(selfArvlQlenSeenByClosed[k, r],
+                                                                totArvlQlenSeenByClosed_HOL[k, r] - ilqlen)
 
     # Compute waiting times based on scheduling strategy
+    sched_eff = static_ctx['sched_eff']
+    has_lld = static_ctx['has_lld']
+    sd_by_r = pop_ctx['sd_by_r']
+    deltaclass_r_map = pop_ctx['deltaclass_r_map']
     for ir, r in enumerate(nnzclasses):
-        # other classes; nnzclasses is already sorted and unique, so a boolean
-        # mask is an exact but far cheaper substitute for np.setdiff1d here
-        sd = nnzclasses[nnzclasses != r]
+        ri = int(r)
+        sd = sd_by_r[ri]
+        deltaclass_r = deltaclass_r_map[ri]
+        r_is_open = ri in ocl_set
 
         for k in range(M):
-            sched_k = sched.get(k, SchedStrategy.FCFS)
-
-            # CRITICAL: Treat infinite-server stations as delay (INF) regardless of sched
-            # This prevents inf values when FCFS/PS stations have nservers = inf
-            if np.isinf(nservers[k]):
-                sched_k = SchedStrategy.INF
+            sched_k = sched_eff[k]
 
             if sched_k == SchedStrategy.EXT:
-                # External source station - no queueing, zero waiting time
                 Wchain[k, r] = 0.0
 
             elif sched_k == SchedStrategy.INF:
-                # Infinite server (delay)
                 Wchain[k, r] = STeff[k, r]
 
             elif sched_k == SchedStrategy.PS:
-                # Processor sharing (MATLAB solver_amvald_forward.m lines 303-342)
-                method = options.method if hasattr(options, 'method') else 'default'
+                method = _method
 
                 if method in ('qd', 'lin', 'qdlin'):
                     if multiserver_config == 'seidmann':
-                        # Seidmann: add (nservers-1) correction (MATLAB lines 307-313)
                         ns = nservers[k]
-                        Wchain[k, r] = STeff[k, r] * (ns - 1) if ns > 1 and not np.isinf(ns) else 0.0
-                        if r in ocl:
-                            Wchain[k, r] += STeff[k, r] * (1 + totArvlQlenSeenByOpen[r, k] if totArvlQlenSeenByOpen is not None else 0)
+                        Wchain[k, r] = STeff[k, r] * (ns - 1) if ns > 1 and not math.isinf(float(ns)) else 0.0
+                        if r_is_open:
+                            Wchain[k, r] += STeff[k, r] * (1 + totArvlQlenSeenByOpen[r, k])
                         else:
-                            if method in ('lin', 'qdlin') and gamma.ndim == 3 and len(ccl) > 0:
-                                gamma_correction = np.dot(Nchain_in[ccl], gamma[r, k, ccl]) - gamma[r, k, r]
+                            if _is_lin and gamma.ndim == 3 and len(ccl) > 0:
+                                gamma_correction = (Nchain_in[ccl[0]] * gamma[r, k, ccl[0]] - gamma[r, k, r]) if len(ccl) == 1 else (np.dot(Nchain_in[ccl], gamma[r, k, ccl]) - gamma[r, k, r])
                             else:
                                 gamma_correction = (Nt - 1) * gamma[r, k] if gamma.ndim == 2 and r < gamma.shape[0] and k < gamma.shape[1] else 0.0
                             wait_factor = max(options.tol, 1 + totArvlQlenSeenByClosed[k, r] + gamma_correction)
                             Wchain[k, r] += STeff[k, r] * wait_factor
                     elif multiserver_config == 'suri':
-                        # Suri: W = S * (1 + Q_seen * suriFactor)
-                        if r in ocl:
-                            Wchain[k, r] = STeff[k, r] * (1 + (totArvlQlenSeenByOpen[r, k] if totArvlQlenSeenByOpen is not None else 0) * suriFactor[k])
+                        if r_is_open:
+                            Wchain[k, r] = STeff[k, r] * (1 + totArvlQlenSeenByOpen[r, k] * suriFactor[k])
                         else:
-                            if method in ('lin', 'qdlin') and gamma.ndim == 3 and len(ccl) > 0:
-                                gamma_correction = np.dot(Nchain_in[ccl], gamma[r, k, ccl]) - gamma[r, k, r]
+                            if _is_lin and gamma.ndim == 3 and len(ccl) > 0:
+                                gamma_correction = (Nchain_in[ccl[0]] * gamma[r, k, ccl[0]] - gamma[r, k, r]) if len(ccl) == 1 else (np.dot(Nchain_in[ccl], gamma[r, k, ccl]) - gamma[r, k, r])
                             else:
                                 gamma_correction = (Nt - 1) * gamma[r, k] if gamma.ndim == 2 and r < gamma.shape[0] and k < gamma.shape[1] else 0.0
                             Wchain[k, r] = STeff[k, r] * (1 + (totArvlQlenSeenByClosed[k, r] + gamma_correction) * suriFactor[k])
                     else:
-                        # Default/softmin: no (nservers-1) correction (MATLAB lines 314-324)
-                        if r in ocl:
-                            Wchain[k, r] = STeff[k, r] * (1 + (totArvlQlenSeenByOpen[r, k] if totArvlQlenSeenByOpen is not None else 0))
+                        if r_is_open:
+                            Wchain[k, r] = STeff[k, r] * (1 + totArvlQlenSeenByOpen[r, k])
                         else:
-                            if method in ('lin', 'qdlin') and gamma.ndim == 3 and len(ccl) > 0:
-                                gamma_correction = np.dot(Nchain_in[ccl], gamma[r, k, ccl]) - gamma[r, k, r]
+                            if _is_lin and gamma.ndim == 3 and len(ccl) > 0:
+                                gamma_correction = (Nchain_in[ccl[0]] * gamma[r, k, ccl[0]] - gamma[r, k, r]) if len(ccl) == 1 else (np.dot(Nchain_in[ccl], gamma[r, k, ccl]) - gamma[r, k, r])
                             else:
                                 gamma_correction = (Nt - 1) * gamma[r, k] if gamma.ndim == 2 and r < gamma.shape[0] and k < gamma.shape[1] else 0.0
                             wait_factor = max(options.tol, 1 + totArvlQlenSeenByClosed[k, r] + gamma_correction)
                             Wchain[k, r] = STeff[k, r] * wait_factor
                 else:
-                    # Other methods (MATLAB lines 326-341)
                     if multiserver_config == 'seidmann':
                         ns = nservers[k]
-                        Wchain[k, r] = STeff[k, r] * (ns - 1) if ns > 1 and not np.isinf(ns) else 0.0
-                        if r in ocl:
-                            Wchain[k, r] += STeff[k, r] * (1 + (totArvlQlenSeenByOpen[r, k] if totArvlQlenSeenByOpen is not None else 0))
+                        Wchain[k, r] = STeff[k, r] * (ns - 1) if ns > 1 and not math.isinf(float(ns)) else 0.0
+                        if r_is_open:
+                            Wchain[k, r] += STeff[k, r] * (1 + totArvlQlenSeenByOpen[r, k])
                         else:
                             gamma_correction = (Nt - 1) * gamma[r, k] if gamma.ndim == 2 and r < gamma.shape[0] and k < gamma.shape[1] else 0.0
                             Wchain[k, r] += STeff[k, r] * (1 + totArvlQlenSeenByClosed[k, r] + gamma_correction)
                     elif multiserver_config == 'suri':
-                        # Suri: W = S * (1 + Q_seen * suriFactor)
-                        if r in ocl:
-                            Wchain[k, r] = STeff[k, r] * (1 + (totArvlQlenSeenByOpen[r, k] if totArvlQlenSeenByOpen is not None else 0) * suriFactor[k])
+                        if r_is_open:
+                            Wchain[k, r] = STeff[k, r] * (1 + totArvlQlenSeenByOpen[r, k] * suriFactor[k])
                         else:
                             gamma_correction = (Nt - 1) * gamma[r, k] if gamma.ndim == 2 and r < gamma.shape[0] and k < gamma.shape[1] else 0.0
                             Wchain[k, r] = STeff[k, r] * (1 + (totArvlQlenSeenByClosed[k, r] + gamma_correction) * suriFactor[k])
                     else:
-                        if r in ocl:
-                            Wchain[k, r] = STeff[k, r] * (1 + (totArvlQlenSeenByOpen[r, k] if totArvlQlenSeenByOpen is not None else 0))
+                        if r_is_open:
+                            Wchain[k, r] = STeff[k, r] * (1 + totArvlQlenSeenByOpen[r, k])
                         else:
                             gamma_correction = (Nt - 1) * gamma[r, k] if gamma.ndim == 2 and r < gamma.shape[0] and k < gamma.shape[1] else 0.0
                             Wchain[k, r] = STeff[k, r] * (1 + totArvlQlenSeenByClosed[k, r] + gamma_correction)
@@ -682,24 +762,26 @@ def solver_amvald_forward(
 
                     # Compute multiserver correction Bk (MATLAB lines 370-380)
                     if ns > 1 and not np.isinf(ns):
-                        deltaclass_r = np.ones(K)
-                        deltaclass_r[r] = deltaclass[r]
-                        rho_sum = np.sum(deltaclass_r * Xchain_in * Vchain_in[k, :] * STeff[k, :])
+                        rho_sum = _add(deltaclass_r * Xchain_in * Vchain_in[k, :] * STeff[k, :], axis=None)
                         # all-servers-busy probability is a property of the station, so it reads the TOTAL utilization;
                         # per-class rho_r^(c-1) vanishes with K classes and lets the station exceed capacity
                         # NOT Rolia's U^c (MOL as in Franks-Woodside MASCOTS'04 eq. 5): steeper at U=1, the fixed point
                         # stops converging on a saturated station (see _kb/06-solver-catalog.md, Bk bullet)
                         if rho_sum < 0.75:
-                            Bk = np.full(K, rho_sum)
+                            bk = rho_sum
                         else:
-                            Bk = np.full(K, rho_sum ** (ns - 1))
-                        Bk = np.where(np.isfinite(Bk), Bk, 1.0)
+                            # Bk is P(all servers busy): a transient rho_sum > 1 must not be raised to ns-1
+                            # (it diverged a saturated station, see _kb/06-solver-catalog.md)
+                            bk = min(rho_sum, 1.0) ** (ns - 1)
+                        # Bk is one value for every class, so it is carried as
+                        # the scalar bk (a product with it is bit-identical to
+                        # one with np.full(K, bk)); a non-finite one reads as 1
+                        if not np.isfinite(bk):
+                            bk = 1.0
                     else:
-                        Bk = np.ones(K)
+                        bk = 1.0
 
                     # Check for single-server with load-dependent scaling (MATLAB lines 382-405)
-                    has_lld = lldscaling is not None and np.any(lldscaling != 0) if lldscaling is not None else False
-                    has_cd = cdscaling is not None and len(cdscaling) > 0
                     if ns == 1 and (has_lld or has_cd):
                         # Single-server LD: simple formula (MATLAB lines 390-404)
                         Wchain[k, r] = STeff[k, r]
@@ -734,11 +816,11 @@ def solver_amvald_forward(
                             Wchain[k, r] = STeff[k, r] * (ns - 1) if ns > 1 else 0.0
                             Wchain[k, r] += STeff[k, r]
                             if r in ocl:
-                                Wchain[k, r] += (STeff[k, r] * deltaclass[r] * stationaryQlen[k, r] * Bk[r] +
-                                                np.sum(STeff[k, sd] * Bk[sd] * stationaryQlen[k, sd]))
+                                Wchain[k, r] += (STeff[k, r] * deltaclass[r] * stationaryQlen[k, r] * bk +
+                                                _add(STeff[k, sd] * bk * stationaryQlen[k, sd], axis=None))
                             else:
-                                Wchain[k, r] += (STeff[k, r] * selfArvlQlenSeenByClosed[k, r] * Bk[r] +
-                                                np.sum(STeff[k, sd] * Bk[sd] * stationaryQlen[k, sd]))
+                                Wchain[k, r] += (STeff[k, r] * selfArvlQlenSeenByClosed[k, r] * bk +
+                                                _add(STeff[k, sd] * bk * stationaryQlen[k, sd], axis=None))
 
             elif sched_k == SchedStrategy.FCFSPRPRIO:
                 # Preemptive-resume priority (PRIOMVA). Chandy-Lakshmi [ChaL83]
@@ -831,8 +913,6 @@ def solver_amvald_forward(
                         if multiserver_config == 'softmin':
                             util_tot = float(np.sum(deltaclass * Xchain_in * Vchain_in[k, :] * STeff[k, :]))
                         else:
-                            deltaclass_r = np.ones(K)
-                            deltaclass_r[r] = deltaclass[r]
                             util_tot = float(np.sum(deltaclass_r * Xchain_in * Vchain_in[k, :] * STeff[k, :]))
                         if multiserver_config == 'suri':
                             Bk = np.ones(K)  # not used; suriFactor handles the multiserver correction
@@ -840,7 +920,7 @@ def solver_amvald_forward(
                             Bk = np.full(K, util_tot)  # light load: Bk = utilization
                         else:
                             # High load case: power of ns (Rolia) for softmin, ns-1 as at FCFS otherwise
-                            Bk = np.full(K, util_tot ** ns if multiserver_config == 'softmin' else util_tot ** (ns - 1))
+                            Bk = np.full(K, min(util_tot, 1.0) ** ns if multiserver_config == 'softmin' else min(util_tot, 1.0) ** (ns - 1))
                         Bk = np.where(np.isfinite(Bk), Bk, 1.0)
 
                         npResidual = 0.0
@@ -868,6 +948,28 @@ def solver_amvald_forward(
             else:
                 # Default: same as FCFS
                 Wchain[k, r] = STeff[k, r] * (1 + selfArvlQlenSeenByClosed[k, r])
+
+    # Fixed-point-preserving relaxation at a loaded FCFS multiserver station, only
+    # on solver_amvald's rerun of a non-converged solve (relax=True; MATLAB
+    # solver_amvald_forward.m). Near saturation Bk = min(U,1)^(c-1) makes W so steep
+    # in the throughput that the loop's 0.5 under-relaxation cycles, so W moves from
+    # the Q_in/(X_in V) of the previous iterate towards the new value by
+    # theta = 1/(1 + (c-1) min(U,1)^(c-1)). Every fixed point has Q = X V W, so the
+    # fixed points do not move; only the path to them does.
+    if relax and multiserver_config in ('default', 'seidmann'):
+        for k in range(M):
+            ns = float(nservers[k])
+            if not (np.isfinite(ns) and ns > 1):
+                continue
+            if sched.get(k, SchedStrategy.FCFS) not in (SchedStrategy.FCFS, SchedStrategy.SIRO, SchedStrategy.LCFSPR):
+                continue
+            Uk = float(np.sum(Xchain_in[nnzclasses] * Vchain_in[k, nnzclasses] * STeff[k, nnzclasses]))
+            if Uk >= 0.75:
+                theta = 1.0 / (1.0 + (ns - 1) * min(Uk, 1.0) ** (ns - 1))
+                for r in ccl:
+                    if Xchain_in[r] > 0 and Vchain_in[k, r] > 0:
+                        Wprev = Qchain_in[k, r] / (Xchain_in[r] * Vchain_in[k, r])
+                        Wchain[k, r] = Wprev + theta * (Wchain[k, r] - Wprev)
 
     return Wchain, STeff
 
@@ -897,6 +999,37 @@ def _fj_aux_chain_mask(sn, K: int) -> Optional[np.ndarray]:
         if members.size and bool(np.all(aux[members])):
             mask[c] = True
     return mask
+
+
+def _refuse_mixed_priority_chains(sn, sched) -> None:
+    """Refuse a chain mixing priority levels when a station uses a priority discipline.
+
+    The priority arms (HOL, FCFSPRPRIO) carry ONE priority per chain, so a chain whose
+    classes have different priorities (class switching across priority levels) would be
+    answered for its highest level alone, silently. Mirrors MATLAB
+    ``SolverMVA.supportsPreemptivePriority``.
+    """
+    prio = getattr(sn, 'classprio', None)
+    if prio is None or not sched:
+        return
+    prio_sched = (SchedStrategy.HOL, SchedStrategy.FCFSPRPRIO)
+    stations = [i for i, s in sched.items() if s in prio_sched]
+    if not stations:
+        return
+    prio = np.asarray(prio, dtype=float).flatten()
+    chains = np.asarray(sn.chains)
+    for c in range(int(sn.nchains)):
+        if chains.ndim == 2:
+            members = np.where(chains[c, :] > 0)[0]
+        else:
+            members = np.where(chains.ravel() == c)[0]
+        members = members[members < prio.size]
+        if np.unique(prio[members]).size > 1:
+            raise LineUnsupportedError(
+                f'Chain {c + 1} mixes classes of different priority (class switching across '
+                f'priority levels) and station {min(stations) + 1} uses a priority discipline. '
+                'The MVA priority arms carry one priority per chain; use SolverCTMC, SolverSSA '
+                'or SolverJMT.', error_id='LINE:unsupported:Structure')
 
 
 def _chain_priorities(sn, K: int) -> Optional[np.ndarray]:
@@ -931,7 +1064,8 @@ def solver_amvald(
     Nchain: np.ndarray,
     SCVchain: np.ndarray,
     refstatchain: np.ndarray,
-    options: Optional[AmvaldOptions] = None
+    options: Optional[AmvaldOptions] = None,
+    _relax: bool = False,
 ) -> AmvaldResult:
     """
     Approximate MVA for Load-Dependent networks (AMVA-LD).
@@ -955,6 +1089,8 @@ def solver_amvald(
     """
     if options is None:
         options = AmvaldOptions()
+    # _relax is internal: set only by the saturation rerun at the end of this function
+    _options_in = options
 
     M = sn.nstations
     K = sn.nchains
@@ -1040,6 +1176,7 @@ def solver_amvald(
     else:
         sched = {}
 
+    _refuse_mixed_priority_chains(sn, sched)
     classprio = _chain_priorities(sn, K)
 
     # A station with at least as many servers as the closed jobs that can ever reach it never
@@ -1092,8 +1229,14 @@ def solver_amvald(
                     Qchain[refstat, r] = 0.0
 
     nnzclasses = np.where(Nchain > 0)[0]
-    Xchain = 1.0 / np.sum(STchain, axis=0)
-    Xchain[np.isinf(Xchain)] = 0.0
+    # 1/sum(STchain) only where the chain demands any service. A chain whose
+    # column is all zero (the never-visited auxiliary chain that the MMT
+    # Source->Sink rule leaves behind) gets throughput 0: MATLAB's 1/0 = Inf is
+    # replaced by 0 for such an open chain in the loop below, and this port has
+    # always zeroed it. Dividing first raised numpy's divide-by-zero warning.
+    _st_sum = np.sum(STchain, axis=0)
+    Xchain = np.zeros(K)
+    np.divide(1.0, _st_sum, out=Xchain, where=_st_sum > 0)
 
     # For open classes, use arrival rate
     for r in range(K):
@@ -1125,39 +1268,83 @@ def solver_amvald(
     # Match MATLAB's max_totiter cap (solver_amvald.m line 3)
     max_totiter = min(options.iter_max, 10000)
 
+    # The Linearizer ('lin'/'qdlin') takes ONE damped sweep per population per
+    # outer pass and carries each N-1_s iterate into the next pass, so the outer
+    # loop is bounded by the sweep budget alone. Restarting the N-1_s solves from
+    # Q*(Nt-1)/Nt and cutting them at sqrt(iter_max) sweeps built gamma from
+    # unconverged iterates and made the recursion cycle (2-server PS shared by two
+    # classes of 50: X 124.9 -> 87.7 -> 115 -> 124.9 at the default budget), although
+    # the Linearizer map itself contracts there (spectral radius 0.225). The other
+    # methods keep their nested loops. See _kb/06-solver-catalog.md (MVA section).
+    linearizer = options.method in ('lin', 'qdlin')
+    block_min = 1 if linearizer else 2
+    block_cap = 1 if linearizer else int(np.floor(max_outer_iter)) + 1
+    outer_cap = np.inf if linearizer else max_outer_iter
+    keep_s = [None] * K  # (Q, X, U) at N-1_s from the previous outer pass
+    sub_resid = np.zeros(K)  # residual of the last N-1_s sweep, per class s
+    inner_resid = np.inf  # residual of the last population-N sweep
+
+    def _pop_resid(Qpop, Npop, Wpop):
+        res = 0.0
+        for r in nnzclasses:
+            if np.isfinite(Nchain[r]) and float(np.add.reduce(Wpop[:, r])) > 0:
+                res = max(res, abs(float(np.add.reduce(Qpop[:, r])) - float(Npop[r])))
+        return res
+
+    # Precompute loop-invariant contexts for _solver_amvald_forward_core once per solve.
+    _static_ctx = _build_amvald_static_ctx(
+        M, K, nservers, lldscaling, cdscaling, jdscaling, schedfw, classprio, options
+    )
+    _pop_ctx_main = _build_amvald_pop_ctx(K, Nchain, fjauxchain, _static_ctx)
+    _pop_ctx_s = {}
+    _Nchain_s_map = {}
+    if np.isfinite(Nt) and Nt > 0 and linearizer:
+        for s in range(K):
+            if np.isfinite(Nchain[s]) and Nchain[s] > 0:
+                Ns = Nchain.copy()
+                Ns[s] = Nchain[s] - 1
+                _Nchain_s_map[s] = Ns
+                _pop_ctx_s[s] = _build_amvald_pop_ctx(K, Ns, fjauxchain, _static_ctx)
+
     QchainOuter_1 = Qchain + np.inf
+    _log_iters = _console.owns_log()
 
     # MATLAB: while (outer_iter < 2 || max(max(abs(Qchain-QchainOuter_1))) > tol) && outer_iter < sqrt(options.iter_max) && totiter <= max_totiter
     _console.loop('running the AMVA fixed point (tolerance %g)', tol)
-    while (outer_iter < 2 or np.max(np.abs(Qchain - QchainOuter_1)) > tol) and outer_iter < max_outer_iter and totiter <= max_totiter \
-            and not _timeutil.exceeded():
+    with np.errstate(over='ignore', invalid='ignore'):
+     while (outer_iter < 2 or float(np.abs(Qchain - QchainOuter_1).max()) > tol or float(sub_resid.max()) > tol
+            or (linearizer and inner_resid > tol)) \
+             and outer_iter < outer_cap and totiter <= max_totiter and not _timeutil.exceeded():
         outer_iter += 1
         QchainOuter_1 = Qchain.copy()
         XchainOuter_1 = Xchain.copy()
         UchainOuter_1 = Uchain.copy()
         # baseline the tau differences below are taken against; None when no recursion runs
-        Xchain_ref = XchainOuter_1 if options.method in ('lin', 'qdlin') else None
+        Xchain_ref = XchainOuter_1 if linearizer else None
 
         # For 'lin'/'qdlin' methods, first iterate at population N-1_s for each class s
         # to compute gamma and tau corrections (MATLAB solver_amvald.m lines 76-142)
-        if np.isfinite(Nt) and Nt > 0 and options.method in ('lin', 'qdlin'):
+        if np.isfinite(Nt) and Nt > 0 and linearizer:
             for s in range(K):
-                if np.isfinite(Nchain[s]) and Nchain[s] > 0:  # Don't recur on open classes
-                    # Create population with one less job in class s
-                    Nchain_s = Nchain.copy()
-                    Nchain_s[s] = Nchain[s] - 1
+                if s in _Nchain_s_map:  # Don't recur on open/empty classes
+                    Nchain_s = _Nchain_s_map[s]
+                    pop_ctx_s = _pop_ctx_s[s]
                     Nt_s = Nt - 1
 
-                    # Initialize at N-1_s by scaling from population N
-                    scale = (Nt - 1) / Nt if Nt > 0 else 0.0
-                    Qchain_s = Qchain * scale
-                    Xchain_s = Xchain * scale
-                    Uchain_s = Uchain * scale
+                    if keep_s[s] is not None:
+                        # continue from this population's iterate of the previous pass
+                        Qchain_s, Xchain_s, Uchain_s = (a.copy() for a in keep_s[s])
+                    else:
+                        # Initialize at N-1_s by scaling from population N
+                        scale = (Nt - 1) / Nt if Nt > 0 else 0.0
+                        Qchain_s = Qchain * scale
+                        Xchain_s = Xchain * scale
+                        Uchain_s = Uchain * scale
 
                     # Iterate at population N-1_s until convergence
                     iter_s = 0
                     Qchain_s_1 = Qchain_s + np.inf
-                    while (iter_s < 2 or np.max(np.abs(Qchain_s - Qchain_s_1)) > tol) and iter_s <= max_outer_iter \
+                    while (iter_s < block_min or float(np.abs(Qchain_s - Qchain_s_1).max()) > tol) and iter_s < block_cap \
                             and not _timeutil.exceeded():
                         iter_s += 1
 
@@ -1166,10 +1353,10 @@ def solver_amvald(
                         Uchain_s_1 = Uchain_s.copy()
 
                         # Forward step at N-1_s
-                        Wchain_s, STeff_s = solver_amvald_forward(
+                        Wchain_s, STeff_s = _solver_amvald_forward_core(
                             M, K, nservers, schedparam, lldscaling, cdscaling, jdscaling, schedfw, classprio, gamma, tau,
                             Xchain_ref, Qchain_s_1, Xchain_s_1, Uchain_s_1, STchain, Vchain, Nchain_s, options,
-                            fjauxchain
+                            fjauxchain, _static_ctx, pop_ctx_s, _relax
                         )
 
                         totiter += 1
@@ -1179,16 +1366,16 @@ def solver_amvald(
                         # Update metrics at N-1_s
                         Cchain_s_val = np.zeros(K)
                         for r in nnzclasses:
-                            if np.sum(Wchain_s[:, r]) == 0:
+                            if float(np.add.reduce(Wchain_s[:, r])) == 0:
                                 Xchain_s[r] = 0.0
                             else:
-                                if np.isinf(Nchain_s[r]):
-                                    Cchain_s_val[r] = np.dot(Vchain[:, r], Wchain_s[:, r])
+                                if math.isinf(float(Nchain_s[r])):
+                                    Cchain_s_val[r] = float(np.dot(Vchain[:, r], Wchain_s[:, r]))
                                 elif Nchain_s[r] == 0:
                                     Xchain_s[r] = 0.0
                                     Cchain_s_val[r] = 0.0
                                 else:
-                                    Cchain_s_val[r] = np.dot(Vchain[:, r], Wchain_s[:, r])
+                                    Cchain_s_val[r] = float(np.dot(Vchain[:, r], Wchain_s[:, r]))
                                     # Protect against division by zero/very small values
                                     if Cchain_s_val[r] > 1e-14:
                                         Xchain_s[r] = omicron * Nchain_s[r] / Cchain_s_val[r] + (1 - omicron) * Xchain_s_1[r]
@@ -1198,22 +1385,20 @@ def solver_amvald(
 
                             for k in range(M):
                                 Qchain_s[k, r] = omicron * Xchain_s[r] * Vchain[k, r] * Wchain_s[k, r] + (1 - omicron) * Qchain_s_1[k, r]
-                                # MATLAB uses STeff_s for utilization update (line 119 in solver_amvald.m)
-                                # Uchain_s(k,r) = omicron * Vchain(k,r) * STeff_s(k,r) * Xchain_s(r) + (1-omicron) * Uchain_s_1(k,r)
                                 Uchain_s[k, r] = omicron * Vchain[k, r] * STeff_s[k, r] * Xchain_s[r] + (1 - omicron) * Uchain_s_1[k, r]
+                        sub_resid[s] = max(float(np.abs(Qchain_s - Qchain_s_1).max()),
+                                           _pop_resid(Qchain_s, Nchain_s, Wchain_s))
+                    keep_s[s] = (Qchain_s.copy(), Xchain_s.copy(), Uchain_s.copy())
 
                     # Compute gamma and tau from converged N-1_s results
                     if options.method == 'lin':
-                        # 3D gamma: gamma(s, k, r) = Qchain_s_1(k,r)/Nchain_s(r) - QchainOuter_1(k,r)/Nchain(r)
                         for k in range(M):
                             for r in nnzclasses:
-                                if not np.isinf(Nchain[r]) and Nchain_s[r] > 0:
+                                if not math.isinf(float(Nchain[r])) and Nchain_s[r] > 0:
                                     gamma[s, k, r] = Qchain_s_1[k, r] / Nchain_s[r] - QchainOuter_1[k, r] / Nchain[r]
                     else:
-                        # see _kb/06-solver-catalog.md (MVA: "In solver_amvald,
-                        # only method='lin' takes the per-class gamma correction")
                         for k in range(M):
-                            gval = (np.sum(Qchain_s_1[k, :]) / (Nt - 1) - np.sum(QchainOuter_1[k, :]) / Nt) if Nt > 1 else 0.0
+                            gval = (float(np.add.reduce(Qchain_s_1[k, :])) / (Nt - 1) - float(np.add.reduce(QchainOuter_1[k, :])) / Nt) if Nt > 1 else 0.0
                             if gamma.ndim == 3:
                                 gamma[s, k, 0] = gval
                             else:
@@ -1223,13 +1408,9 @@ def solver_amvald(
                     for r in nnzclasses:
                         tau[s, r] = Xchain_s_1[r] - XchainOuter_1[r]
 
-                    # Check if iteration limit exceeded (break out of for s loop)
-                    # MATLAB solver_amvald.m lines 143-147
                     if totiter >= max_totiter:
                         break
 
-            # Check if iteration limit exceeded (break out of outer while loop)
-            # MATLAB solver_amvald.m lines 150-153
             if totiter >= max_totiter:
                 break
 
@@ -1237,7 +1418,7 @@ def solver_amvald(
         inner_iter = 0
         Qchain_1 = Qchain + np.inf
 
-        while (inner_iter < 2 or np.max(np.abs(Qchain - Qchain_1)) > tol) and inner_iter <= max_outer_iter \
+        while (inner_iter < block_min or float(np.abs(Qchain - Qchain_1).max()) > tol) and inner_iter < block_cap \
                 and not _timeutil.exceeded():
             inner_iter += 1
 
@@ -1246,16 +1427,17 @@ def solver_amvald(
             Uchain_1 = Uchain.copy()
 
             # Forward step
-            Wchain, STeff = solver_amvald_forward(
+            Wchain, STeff = _solver_amvald_forward_core(
                 M, K, nservers, schedparam, lldscaling, cdscaling, jdscaling, schedfw, classprio, gamma, tau,
                 Xchain_ref, Qchain_1, Xchain_1, Uchain_1, STchain, Vchain, Nchain, options,
-                fjauxchain
+                fjauxchain, _static_ctx, _pop_ctx_main, _relax
             )
 
             totiter += 1
-            _console.iter_line(totiter, 'AMVA sweep %d: queue-length residual %.3e, X = %.6g',
-                               totiter, float(np.max(np.abs(Qchain - Qchain_1))),
-                               float(np.sum(Xchain[np.isfinite(Xchain)])))
+            if _log_iters:
+                _console.iter_line(totiter, 'AMVA sweep %d: queue-length residual %.3e, X = %.6g',
+                                   totiter, float(np.abs(Qchain - Qchain_1).max()),
+                                   float(np.sum(Xchain[np.isfinite(Xchain)])))
             if totiter >= max_totiter:
                 break
 
@@ -1264,31 +1446,29 @@ def solver_amvald(
             Rchain = np.zeros((M, K))
 
             for r in nnzclasses:
-                if np.sum(Wchain[:, r]) == 0:
+                if float(np.add.reduce(Wchain[:, r])) == 0:
                     Xchain[r] = 0.0
                 else:
-                    if np.isinf(Nchain[r]):
-                        Cchain_s[r] = np.dot(Vchain[:, r], Wchain[:, r])
-                        # X remains constant for open classes
+                    if math.isinf(float(Nchain[r])):
+                        Cchain_s[r] = float(np.dot(Vchain[:, r], Wchain[:, r]))
                     elif Nchain[r] == 0:
                         Xchain[r] = 0.0
                         Cchain_s[r] = 0.0
                     else:
-                        Cchain_s[r] = np.dot(Vchain[:, r], Wchain[:, r])
-                        # Protect against division by zero/very small values
+                        Cchain_s[r] = float(np.dot(Vchain[:, r], Wchain[:, r]))
                         if Cchain_s[r] > 1e-14:
                             Xchain[r] = omicron * Nchain[r] / Cchain_s[r] + (1 - omicron) * Xchain_1[r]
                         else:
-                            # If C is effectively zero, keep previous X value (no update)
                             Xchain[r] = Xchain_1[r]
 
                 for k in range(M):
                     Rchain[k, r] = Vchain[k, r] * Wchain[k, r]
                     Qchain[k, r] = omicron * Xchain[r] * Vchain[k, r] * Wchain[k, r] + (1 - omicron) * Qchain_1[k, r]
                     Tchain[k, r] = Xchain[r] * Vchain[k, r]
-                    # MATLAB uses STeff for utilization update (line 191 in solver_amvald.m)
-                    # Uchain(k,r) = omicron * Vchain(k,r) * STeff(k,r) * Xchain(r) + (1-omicron) * Uchain_1(k,r)
                     Uchain[k, r] = omicron * Vchain[k, r] * STeff[k, r] * Xchain[r] + (1 - omicron) * Uchain_1[k, r]
+            inner_resid = float(np.abs(Qchain - Qchain_1).max())
+            if linearizer:
+                inner_resid = max(inner_resid, _pop_resid(Qchain, Nchain, Wchain))
 
     # Utilization capping (matches solver_amvald.m:200-210): redistribute
     # proportionally by STeff if total utilization exceeds 1.
@@ -1338,7 +1518,10 @@ def solver_amvald(
     else:
         lG = np.nan
 
-    _amva_converged = bool(np.max(np.abs(Qchain - QchainOuter_1)) <= tol)
+    # Residuals, not totiter, decide convergence: the population-N sweep, the outer
+    # delta and every N-1_s sweep must all meet tol (solver_amvald.m)
+    _amva_converged = bool(inner_resid <= tol and np.max(np.abs(Qchain - QchainOuter_1)) <= tol
+                           and np.max(sub_resid) <= tol)
     if _amva_converged:
         _console.step('AMVA converged after %d sweeps, residual %.3e within tolerance %.3e',
                       totiter, float(np.max(np.abs(Qchain - QchainOuter_1))), tol)
@@ -1346,7 +1529,7 @@ def solver_amvald(
         _console.step('AMVA stopped after %d sweeps with residual %.3e above tolerance %.3e',
                       totiter, float(np.max(np.abs(Qchain - QchainOuter_1))), tol)
 
-    return AmvaldResult(
+    result = AmvaldResult(
         Q=Qchain,
         U=Uchain,
         R=Rchain,
@@ -1356,8 +1539,43 @@ def solver_amvald(
         lG=lG,
         totiter=totiter,
         # see _kb/06-solver-catalog.md (MVA: "AMVA convergence flag vs iteration count")
-        converged=bool(np.max(np.abs(Qchain - QchainOuter_1)) <= tol)
+        converged=_amva_converged
     )
+
+    # Saturation rerun (MATLAB solver_amvald.m). In deep saturation a finite
+    # FCFS/SIRO/LCFSPR multiserver station under the default/seidmann rule makes
+    # the plain iteration cycle (Bk = U^(c-1) is too steep for the 0.5
+    # under-relaxation). Such a solve is rerun from the same starting point with
+    # the fixed-point-preserving W relaxation of the forward step switched on, and
+    # its answer replaces this one only if it converged. A solve that converged
+    # here never reaches the rerun, so its answer is unchanged bit for bit. Only
+    # the forward step's own stations count (schedfw: a pool that never queues was
+    # re-marked INF above).
+    # A solve that carries fork-join auxiliary chains (the open classes the MMT
+    # transform adds) is NOT rerun: there an unstable auxiliary flow is a
+    # divergence, not a cycle, and the relaxation's shrinking steps let the stop
+    # test accept it. On lqn_bpmn (LN over MVA) the reruns reported converged
+    # layers with QLen up to 1e21 and the whole LN came back non-finite, while
+    # the same model without them converges in 92 outer iterations.
+    if (not _amva_converged and not _relax
+            and not np.any(np.asarray(fjauxchain, dtype=bool))
+            and _static_ctx['multiserver_config'] in ('default', 'seidmann')
+            and np.any(np.isfinite(Nchain) & (Nchain > 0))):
+        relaxable = any(
+            np.isfinite(nservers[k]) and nservers[k] > 1
+            and schedfw.get(k, SchedStrategy.FCFS) in (SchedStrategy.FCFS, SchedStrategy.SIRO, SchedStrategy.LCFSPR)
+            for k in range(M)
+        )
+        if relaxable and not _timeutil.exceeded():
+            _console.step('AMVA did not converge with a saturated multiserver station; '
+                          'rerunning with the saturation relaxation')
+            damped = solver_amvald(sn, Lchain, STchain, Vchain, alpha, Nchain, SCVchain, refstatchain,
+                                   _options_in, _relax=True)
+            if damped.converged:
+                damped.totiter += totiter
+                return damped
+            result.totiter = totiter + damped.totiter
+    return result
 
 
 __all__ = [

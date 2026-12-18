@@ -171,14 +171,13 @@ switch options.method
         [~,lG] = pfqn_ca(L,N,sum(Z,1));
     case {'divdiff'}
         % Divided-difference closed form, Casale (SIGMETRICS 2017), Eqs. (15)
-        % and (16). Load-independent single-server queues only: a think time
-        % needs the integral form of Corollary 3.4, which is not implemented.
+        % and (16), over load-independent single-server queues; a think time
+        % enters through Corollary 3.4 as the delay of each single-class
+        % constant of the outer sum (see pfqn_explicit).
         % Unlike the default route below this one keeps pfqn_explicit's
         % warnings, since a caller that named the method has no fallback.
-        if sum(Z(:))>0
-            line_error(mfilename,'The ''divdiff'' method requires a model without think time, which needs the integral form of Corollary 3.4. Use ''ca'' or ''default''.');
-        end
-        [lG,~,expr] = pfqn_explicit(L,N);
+        % Routing and demand scaling can leave equivalent poles several ulps apart.
+        [lG,~,expr] = pfqn_explicit(L,N,16*eps,[],[],sum(Z,1));
         method = ['divdiff/',expr];
     case {'clw'}
         % Choudhury-Leung-Whitt generating function inversion: each
@@ -258,7 +257,10 @@ switch options.method
                 end
             end
         elseif sum(Z(:))==0 % single queue, no delay
-            lG = -N*log(L)';
+            % G = (sum N)!/prod N_r! * prod_r L_r^N_r. Reached when the early
+            % single-node return above is bypassed because the only classes with
+            % think time have no demand at the queue and were split off.
+            lG = factln(sum(N)) - sum(factln(N)) + N*log(L)';
             method = 'exact';
         else % repairman model
             if N<10000
@@ -383,7 +385,9 @@ switch options.method
             if M>1
                 line_error('LINE:unsupported:Topology', mfilename,'The ''comom'' method supports a single queueing station, but this model has %d. Use ''default'' or ''ca'' for an exact normalizing constant, or SolverJMT with method ''jmva.recal''.', M);
             end
-            % comom has a bug in computing X, sometimes the order is switched.
+            % pfqn_comomrm reorders the classes (pfqn_nc_sanitize sorts them by
+            % think time, zero first), so its basis is in that order; lG does not
+            % depend on it, and lG is all that is read here.
             % No catch: a failed solve used to return lG = [] as if it had answered.
             [lG] = pfqn_comomrm(L,N,Z,1,options.tol);
         else

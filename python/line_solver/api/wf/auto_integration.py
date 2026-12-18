@@ -134,17 +134,25 @@ class WfAutoIntegration:
         return features
 
     def _get_base_recommendation(self) -> str:
-        """Get base solver recommendation using existing AUTO logic."""
-        # Simplified recommendation logic
+        """
+        Get the base solver recommendation from the model's own facts.
+
+        Mirrors ModelAnalyzer as the JAR (Wf_auto_integration.getBaseRecommendation),
+        MATLAB (wf_auto_integration base_recommendation) and C++
+        (wf_model_facts / wf_base_recommendation) read it: the chain count and
+        the closed population come off the NetworkStruct, the job total skips
+        the infinite (open-class) entries, and product form is the LINE
+        predicate sn_has_product_form.
+        """
         if self._network is None:
             return 'MVA'
 
-        # Check network characteristics
-        has_product_form = self._has_product_form()
-        has_single_chain = self._has_single_chain()
-        has_multi_chain = self._has_multi_chain()
-        total_jobs = self._get_total_jobs()
-        avg_jobs_per_chain = self._get_avg_jobs_per_chain()
+        sn = self._network.get_struct()
+        has_product_form = self._has_product_form(sn)
+        has_single_chain = self._has_single_chain(sn)
+        has_multi_chain = self._has_multi_chain(sn)
+        total_jobs = self._get_total_jobs(sn)
+        avg_jobs_per_chain = self._get_avg_jobs_per_chain(sn)
 
         if has_single_chain:
             return 'NC'  # Normalizing Constant for single chain
@@ -157,41 +165,37 @@ class WfAutoIntegration:
         else:
             return 'MVA'  # Default fallback
 
-    def _has_product_form(self) -> bool:
-        """Check if network has product form."""
-        return True  # Simplified - would check actual network properties
+    @staticmethod
+    def _has_product_form(sn) -> bool:
+        """True when the network has a product-form solution (sn_has_product_form)."""
+        from ..sn import sn_has_product_form
+        return bool(sn_has_product_form(sn))
 
-    def _has_single_chain(self) -> bool:
-        """Check if network has single chain."""
-        if self._network is None:
-            return False
-        if hasattr(self._network, 'getNumberOfChains'):
-            return self._network.getNumberOfChains() == 1
-        return True
+    @staticmethod
+    def _has_single_chain(sn) -> bool:
+        """True when the network has exactly one chain."""
+        return int(sn.nchains) == 1
 
-    def _has_multi_chain(self) -> bool:
-        """Check if network has multiple chains."""
-        if self._network is None:
-            return False
-        if hasattr(self._network, 'getNumberOfChains'):
-            return self._network.getNumberOfChains() > 1
-        return False
+    @staticmethod
+    def _has_multi_chain(sn) -> bool:
+        """True when the network has more than one chain."""
+        return int(sn.nchains) > 1
 
-    def _get_total_jobs(self) -> int:
-        """Get total number of jobs in network."""
-        if self._network is None:
+    @staticmethod
+    def _get_total_jobs(sn) -> int:
+        """Closed population: the finite njobs entries, open classes skipped."""
+        if sn.njobs is None:
             return 0
-        if hasattr(self._network, 'getTotalJobs'):
-            return self._network.getTotalJobs()
-        return 0
+        njobs = np.asarray(sn.njobs, dtype=float).flatten()
+        return int(sum(int(n) for n in njobs if np.isfinite(n)))
 
-    def _get_avg_jobs_per_chain(self) -> float:
-        """Get average jobs per chain."""
-        total_jobs = self._get_total_jobs()
-        num_chains = 1
-        if self._network is not None and hasattr(self._network, 'getNumberOfChains'):
-            num_chains = max(1, self._network.getNumberOfChains())
-        return total_jobs / num_chains
+    @classmethod
+    def _get_avg_jobs_per_chain(cls, sn) -> float:
+        """Closed population per chain, 0 when the model has no chain."""
+        nchains = int(sn.nchains)
+        if nchains <= 0:
+            return 0.0
+        return cls._get_total_jobs(sn) / nchains
 
     def _enhance_recommendation_with_workflow(
         self,

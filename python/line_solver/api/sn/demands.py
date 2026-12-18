@@ -26,7 +26,7 @@ class SnGetDemandsResult:
         alpha: (M, K) Class-to-chain weighting matrix
         Nchain: (1, C) Population per chain
         SCVchain: (M, C) Chain-level squared coefficient of variation
-        refstatchain: (C, 1) Reference station per chain
+        refstatchain: (C, 1) Visit-normalization anchor station of each chain (sn_get_refstat_chain)
     """
     Lchain: np.ndarray
     STchain: np.ndarray
@@ -55,7 +55,7 @@ def sn_get_demands_chain(sn: NetworkStruct) -> SnGetDemandsResult:
             - alpha: (M, K) class-to-chain weighting matrix
             - Nchain: (1, C) population per chain
             - SCVchain: (M, C) chain-level squared coefficient of variation
-            - refstatchain: (C, 1) reference station per chain
+            - refstatchain: (C, 1) visit-normalization anchor station of each chain (sn_get_refstat_chain)
     """
     M = sn.nstations
     K = sn.nclasses
@@ -86,6 +86,10 @@ def sn_get_demands_chain(sn: NetworkStruct) -> SnGetDemandsResult:
 
     # Get refstat and refclass
     refstat = sn.refstat.flatten() if sn.refstat is not None else np.zeros(K, dtype=int)
+    # classes in a chain may each name their own reference station; chain-level
+    # quantities are gauged at the chain anchor, see sn_get_refstat_chain
+    from .refstat_chain import sn_get_refstat_chain
+    refstatchain = sn_get_refstat_chain(sn)
     refclass = sn.refclass.flatten() if sn.refclass is not None else -np.ones(C, dtype=int)
 
     # see _kb/03-api-layer.md for rationale
@@ -99,7 +103,7 @@ def sn_get_demands_chain(sn: NetworkStruct) -> SnGetDemandsResult:
         if c < len(refclass) and refclass[c] > -1:
             visits = sn.visits.get(c)
             if visits is not None:
-                ref_stat_idx = int(refstat[inchain[0]]) if len(refstat) > inchain[0] else 0
+                ref_stat_idx = int(refstatchain[c])
                 ref_sf = int(station_to_stateful[ref_stat_idx]) if ref_stat_idx < len(station_to_stateful) else ref_stat_idx
                 if ref_sf < visits.shape[0]:
                     ref_class_idx = int(refclass[c])
@@ -123,7 +127,7 @@ def sn_get_demands_chain(sn: NetworkStruct) -> SnGetDemandsResult:
                 sum_visits_i = np.sum(visits[isf, inchain])
 
                 # Get reference station's stateful index
-                ref_stat_idx = int(refstat[inchain[0]]) if len(refstat) > inchain[0] else 0
+                ref_stat_idx = int(refstatchain[c])
                 ref_sf = int(station_to_stateful[ref_stat_idx]) if ref_stat_idx < len(station_to_stateful) else ref_stat_idx
                 if ref_sf >= visits.shape[0]:
                     ref_sf = 0
@@ -155,7 +159,7 @@ def sn_get_demands_chain(sn: NetworkStruct) -> SnGetDemandsResult:
                 sum_visits_i = np.sum(visits[isf, inchain])
 
                 # Get reference station's stateful index
-                ref_stat_idx = int(refstat[inchain[0]]) if len(refstat) > inchain[0] else 0
+                ref_stat_idx = int(refstatchain[c])
                 ref_sf = int(station_to_stateful[ref_stat_idx]) if ref_stat_idx < len(station_to_stateful) else ref_stat_idx
                 if ref_sf >= visits.shape[0]:
                     ref_sf = 0
@@ -173,12 +177,12 @@ def sn_get_demands_chain(sn: NetworkStruct) -> SnGetDemandsResult:
     Vchain = np.where(np.isinf(Vchain), 0.0, Vchain)
     Vchain = np.where(np.isnan(Vchain), 0.0, Vchain)
 
-    # Normalize Vchain by reference station visits (MATLAB line 73-76)
+    # Normalize Vchain at the chain anchor (MATLAB sn_get_demands_chain)
     for c in range(C):
         if c not in sn.inchain:
             continue
         inchain = sn.inchain[c].flatten().astype(int)
-        ref_stat_idx = int(refstat[inchain[0]]) if len(refstat) > inchain[0] else 0
+        ref_stat_idx = int(refstatchain[c])
         # Note: Vchain is station-indexed, so use ref_stat_idx directly
         if ref_stat_idx < M:
             vchain_ref = Vchain[ref_stat_idx, c]
@@ -195,7 +199,6 @@ def sn_get_demands_chain(sn: NetworkStruct) -> SnGetDemandsResult:
     STchain = np.zeros((M, C))
     SCVchain = np.zeros((M, C))
     Nchain = np.zeros((1, C))
-    refstatchain = np.zeros((C, 1))
 
     # Calculate chain-level parameters
     for c in range(C):
@@ -208,9 +211,8 @@ def sn_get_demands_chain(sn: NetworkStruct) -> SnGetDemandsResult:
         is_open_chain = np.isinf(Nchain_sum)
         Nchain[0, c] = Nchain_sum
 
+        ref_stat_idx = int(refstatchain[c])
         for i in range(M):
-            ref_stat_idx = int(refstat[inchain[0]]) if len(refstat) > inchain[0] else 0
-
             if is_open_chain and i == ref_stat_idx:
                 # For open chains at reference station: STchain = 1 / sum(finite rates)
                 rates_inchain = rates[i, inchain]
@@ -233,14 +235,6 @@ def sn_get_demands_chain(sn: NetworkStruct) -> SnGetDemandsResult:
             if alphachain > 1e-10:
                 SCVchain[i, c] = np.sum(scv_inchain * alpha_inchain) / alphachain
 
-        # Set reference station for chain
-        refstatchain[c, 0] = ref_stat_idx
-
-        # Verify all classes in chain have same reference station
-        for k in inchain[1:]:
-            if len(refstat) > k and refstat[k] != refstatchain[c, 0]:
-                raise ValueError(f"Classes in chain {c} have different reference stations")
-
     # Final cleanup
     Lchain = np.where(np.isinf(Lchain), 0.0, Lchain)
     Lchain = np.where(np.isnan(Lchain), 0.0, Lchain)
@@ -254,7 +248,7 @@ def sn_get_demands_chain(sn: NetworkStruct) -> SnGetDemandsResult:
         alpha=alpha,
         Nchain=Nchain,
         SCVchain=SCVchain,
-        refstatchain=refstatchain
+        refstatchain=refstatchain.reshape(-1, 1).astype(float)
     )
 
 

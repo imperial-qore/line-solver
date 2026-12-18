@@ -160,29 +160,51 @@ public class Wf_analyzer {
         List<Node> nodes = network.getNodes();
         List<double[]> links = new ArrayList<double[]>();
 
+        // One link per node pair: the class pairs are summed into a node-level
+        // routing and each source row renormalized, as the C++ twin does from
+        // sn.rtnodes. Listing every (r, s) block separately would repeat each
+        // fork or branch row once per class pair, so the probabilities out of a
+        // node would sum to ~K on a K-class network.
         if (routingMatrix != null && !routingMatrix.isEmpty()) {
-            for (Map.Entry<jline.lang.JobClass, Map<jline.lang.JobClass, Matrix>> e1 : routingMatrix.entrySet()) {
-                for (Map.Entry<jline.lang.JobClass, Matrix> e2 : e1.getValue().entrySet()) {
-                    Matrix matrix = e2.getValue();
+            int nr = 0, nc = 0;
+            for (Map<jline.lang.JobClass, Matrix> row : routingMatrix.values()) {
+                for (Matrix matrix : row.values()) {
+                    if (matrix != null) {
+                        nr = Math.max(nr, matrix.getNumRows());
+                        nc = Math.max(nc, matrix.getNumCols());
+                    }
+                }
+            }
+            double[][] agg = new double[nr][nc];
+            for (Map<jline.lang.JobClass, Matrix> row : routingMatrix.values()) {
+                for (Matrix matrix : row.values()) {
+                    if (matrix == null) {
+                        continue;
+                    }
                     for (int i = 0; i < matrix.getNumRows(); i++) {
                         for (int j = 0; j < matrix.getNumCols(); j++) {
-                            double prob = matrix.get(i, j);
-                            if (prob > GlobalConstants.Zero) {
-                                links.add(new double[]{(double) i, (double) j, prob});
-                            }
+                            agg[i][j] += matrix.get(i, j);
                         }
+                    }
+                }
+            }
+            for (int i = 0; i < nr; i++) {
+                double rowsum = 0.0;
+                for (int j = 0; j < nc; j++) {
+                    rowsum += agg[i][j];
+                }
+                if (!(rowsum > GlobalConstants.Zero)) {
+                    continue;
+                }
+                for (int j = 0; j < nc; j++) {
+                    if (agg[i][j] > GlobalConstants.Zero) {
+                        links.add(new double[]{(double) i, (double) j, agg[i][j] / rowsum});
                     }
                 }
             }
         }
 
-        if (links.isEmpty() && nodes.size() > 1) {
-            for (int i = 0; i < nodes.size() - 1; i++) {
-                links.add(new double[]{(double) i, (double) (i + 1), 1.0});
-            }
-        }
-
-        Matrix linkMatrix = Matrix.zeros(Math.max(1, links.size()), 3);
+        Matrix linkMatrix = new Matrix(links.size(), 3);
         for (int idx = 0; idx < links.size(); idx++) {
             double[] link = links.get(idx);
             linkMatrix.set(idx, 0, link[0]);
@@ -219,30 +241,32 @@ public class Wf_analyzer {
 
     private Map<Integer, Wf_pattern_updater.ServiceParameters> extractServiceParameters(List<Integer> serviceNodes) {
         Map<Integer, Wf_pattern_updater.ServiceParameters> params = new HashMap<Integer, Wf_pattern_updater.ServiceParameters>();
-        List<Node> nodes = network.getNodes();
+        // The service law of each service node, as the C++ twin reads it: the
+        // first enabled class's declared law at the node's station, alpha =
+        // map_pie of its (D0, D1) representation and T = D0. A node whose every
+        // class is disabled keeps the unit exponential, the identity of the collapse.
+        jline.lang.NetworkStruct sn = network.getStruct(false);
         for (Integer nodeIndex : serviceNodes) {
-            if (nodeIndex < nodes.size()) {
-                Node node = nodes.get(nodeIndex);
-                Wf_pattern_updater.ServiceParameters serviceParam;
-                if (node instanceof Queue) {
-                    serviceParam = extractPHFromQueue((Queue) node);
-                } else if (node instanceof Delay) {
-                    serviceParam = extractPHFromDelay((Delay) node);
-                } else {
-                    serviceParam = createDefaultPH();
+            Wf_pattern_updater.ServiceParameters serviceParam = createDefaultPH();
+            int ist = nodeIndex < sn.nodeToStation.length() ? (int) sn.nodeToStation.get(nodeIndex) : -1;
+            if (ist >= 0 && sn.proc != null) {
+                jline.lang.nodes.Station station = sn.stations.get(ist);
+                for (int r = 0; r < sn.nclasses; r++) {
+                    jline.lang.JobClass jobClass = sn.jobclasses.get(r);
+                    jline.lang.constant.ProcessType pid = sn.procid.get(station).get(jobClass);
+                    if (pid == jline.lang.constant.ProcessType.DISABLED) continue;
+                    jline.util.matrix.MatrixCell rep = sn.proc.get(station).get(jobClass);
+                    if (rep == null || rep.size() < 2) continue;
+                    Matrix D0 = rep.get(0);
+                    if (D0.isEmpty() || D0.hasNaN() || D0.hasInfinite()) continue;
+                    Matrix alpha = jline.api.mam.Map_pie.map_pie(D0, rep.get(1));
+                    serviceParam = new Wf_pattern_updater.ServiceParameters(alpha, D0.copy());
+                    break;
                 }
-                params.put(nodeIndex, serviceParam);
             }
+            params.put(nodeIndex, serviceParam);
         }
         return params;
-    }
-
-    private Wf_pattern_updater.ServiceParameters extractPHFromQueue(Queue queue) {
-        return createDefaultPH();
-    }
-
-    private Wf_pattern_updater.ServiceParameters extractPHFromDelay(Delay delay) {
-        return createDefaultPH();
     }
 
     private Wf_pattern_updater.ServiceParameters createDefaultPH() {

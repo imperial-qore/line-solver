@@ -21,10 +21,6 @@ function [t, QVart, Sigmat, QCovt] = getTranAvgVar(self)
 % 'meancov' coupling reads it and seeds the next stage through
 % options.config.init_qlen / init_qcov, which are in the same index space.
 %
-% The lang='cpp' route does not carry QCOVT: line-cli reports the phase-layout
-% SIGMAT only, and this function does not hold the block layout needed to
-% aggregate it. It comes back empty there rather than as a misleading zero.
-%
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 

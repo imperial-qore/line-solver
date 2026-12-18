@@ -194,6 +194,20 @@ inline void reduce_vector(const std::vector<SsaSolution>& rep, std::vector<doubl
     }
 }
 
+/**
+ * The retrieval-system expected latency of every retrieval cache of ONE
+ * replica, written into `s.cache[..].residt` by the serial engine's estimator
+ * (`ssa_serial_retrieval_latency`, `solver_ssa_serial.h`; `run_replica` of
+ * `solver_ssa_analyzer_parallel.m`), read off the struct the replica's path was
+ * simulated on. The path of a fork-join model is in the tag-augmented classes,
+ * so it is skipped there, as in the serial arm.
+ */
+template <class T>
+void replica_retrieval_latency(const qn::NetworkStruct<T>& sn_in, SsaSerialSolution<T>& s) {
+    if (!s.fjclassmap.empty()) return;
+    ssa_serial_retrieval_latency(s.solved_sn ? *s.solved_sn : sn_in, s);
+}
+
 }  // namespace parallel_detail
 
 /**
@@ -273,7 +287,8 @@ SsaParallelSolution<T> solver_ssa_parallel_analyzer(const qn::NetworkStruct<T>& 
             // combined answer independent of the order the replicas run in and
             // of how many run at once.
             ropt.seed = opt.seed + static_cast<unsigned long>(r);
-            const SsaSerialSolution<T> one = solver_ssa_serial_analyzer(sn, ropt);
+            SsaSerialSolution<T> one = solver_ssa_serial_analyzer(sn, ropt);
+            parallel_detail::replica_retrieval_latency(sn, one);
             out.replica.push_back(one.avg);
             rep_cache.push_back(one.cache);
             out.seed.push_back(ropt.seed);
@@ -323,12 +338,19 @@ SsaParallelSolution<T> solver_ssa_parallel_analyzer(const qn::NetworkStruct<T>& 
             bool any_delayed = false;
             for (std::size_t k = 1; k <= K; ++k) {
                 if (ci->second.hitclass.size() < k || ci->second.missclass.size() < k) continue;
-                double h = 0.0, m = 0.0, d = 0.0;
+                double h = 0.0, m = 0.0, d = 0.0, z = 0.0;
+                std::size_t nz = 0;  // replicas that report this cache node
                 for (std::size_t r = 0; r < R; ++r)
                     for (std::size_t c = 0; c < rep_cache[r].size(); ++c) {
                         if (rep_cache[r][c].node != ind) continue;
                         h += rep_cache[r][c].hitprob[k - 1] / static_cast<double>(R);
                         m += rep_cache[r][c].missprob[k - 1] / static_cast<double>(R);
+                        // the retrieval-system expected latency, NaN where a replica
+                        // measured none (no retrieval system, or no read)
+                        z += (k - 1 < rep_cache[r][c].residt.size())
+                                 ? rep_cache[r][c].residt[k - 1] / static_cast<double>(R)
+                                 : std::numeric_limits<double>::quiet_NaN();
+                        ++nz;
                         // A replica that saw no merge leaves the field empty
                         // rather than reporting a zero share it never measured.
                         if (!rep_cache[r][c].delayedprob.empty()) {
@@ -338,6 +360,9 @@ SsaParallelSolution<T> solver_ssa_parallel_analyzer(const qn::NetworkStruct<T>& 
                     }
                 cr.hitprob[k - 1] = h;
                 cr.missprob[k - 1] = m;
+                // no replica reports the node: the latency stays NaN (not measured), as
+                // in the serial engine, rather than a zero that reads as no wait
+                if (nz > 0) cr.residt[k - 1] = z;
                 dly[k - 1] = d;
             }
             if (any_delayed) cr.delayedprob = dly;

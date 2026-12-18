@@ -17,9 +17,9 @@ from ..mam.qbd import QBDFundamentalMatrices
 from ..utils.misc import Linsolve, SolveSylvester
 
 from .. import checkInput
-class _butools_settings:
-    checkInput = checkInput
-butools = _butools_settings()
+# The package itself, so that its flags (checkInput, checkPrecision, verbose)
+# are read when used; a class copying them here froze them at import time.
+from ... import butools
 
 
 def MMAPPH1PRPR(D, sigma, S, *argv):

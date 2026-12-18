@@ -39,6 +39,21 @@ public class MFQAnalyzer implements FluidAnalyzer {
         }
         int sourceStation = topologyInfo.sourceStation;
         int queueStation = topologyInfo.queueStation;
+        // One open class only: each class is solved as a fluid queue of its own,
+        // so several open classes sharing the server would each be analysed as
+        // if alone (MATLAB solver_mfq refuses the same model).
+        int openArriving = 0;
+        for (int k = 0; k < K; k++) {
+            double r = sn.rates.get(sourceStation, k);
+            if (Double.isInfinite(sn.njobs.get(0, k)) && Double.isFinite(r) && r > 0) {
+                openArriving++;
+            }
+        }
+        if (openArriving > 1) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Topology"), "MFQ solves one open class at a single "
+                    + "queue; this model has " + openArriving + " open classes sharing the server, which MFQ would "
+                    + "analyse as if each were alone. Use the priority MFQ (method 'mfq.prio') or another fluid method.");
+        }
 
         for (int k = 0; k < K; k++) {
             if (sn.njobs.get(0, k) == Double.POSITIVE_INFINITY) {

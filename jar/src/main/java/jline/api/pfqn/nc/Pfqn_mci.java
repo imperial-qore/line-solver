@@ -51,6 +51,32 @@ public final class Pfqn_mci {
     }
 
     /**
+     * Monte Carlo integration with MATLAB's default variant, {@code imci}.
+     *
+     * @param D service demand matrix (M x R)
+     * @param N population vector (1 x R)
+     * @param Z think time vector (1 x R)
+     * @param I number of samples
+     * @return the normalizing constant and its logarithm
+     */
+    public static Ret.pfqnNc pfqn_mci(Matrix D, Matrix N, Matrix Z, int I) {
+        return pfqn_mci(D, N, Z, I, "imci");
+    }
+
+    /**
+     * Monte Carlo integration with MATLAB's defaults: I = 1e5 samples and the
+     * {@code imci} variant.
+     *
+     * @param D service demand matrix (M x R)
+     * @param N population vector (1 x R)
+     * @param Z think time vector (1 x R)
+     * @return the normalizing constant and its logarithm
+     */
+    public static Ret.pfqnNc pfqn_mci(Matrix D, Matrix N, Matrix Z) {
+        return pfqn_mci(D, N, Z, 100000, "imci");
+    }
+
+    /**
      * Monte Carlo integration for the normalizing constant from a fixed seed, so that
      * a fixed seed reproduces the estimate exactly (the SolverNC path passes options.seed).
      *
@@ -103,7 +129,8 @@ public final class Pfqn_mci {
         Matrix util;
         Matrix gamma = new Matrix(1, M);
 
-        String variantLower = variant.toLowerCase(Locale.getDefault());
+        // MATLAB pfqn_mci.m: variant defaults to 'imci'
+        String variantLower = (variant == null ? "imci" : variant).toLowerCase(Locale.getDefault());
         if (variantLower.equals("imci") || variantLower.equals("amci") || variantLower.equals("lhsmci")) {
             tput = Pfqn_bs.pfqn_bs(D, N, Z).X;
             util = D.mult(tput.transpose());

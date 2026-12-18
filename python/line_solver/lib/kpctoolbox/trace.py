@@ -591,6 +591,23 @@ def trace_pmf(X):
     return pmf_hist, px
 
 
+def _kurtosis(m):
+    """MATLAB ``kurtosis(m)`` with its default flag 1: the biased m4/m2^2.
+
+    Population central moments, no excess (no -3) and no small-sample
+    correction, so it is defined for every length: 1 for any two distinct
+    values, 1.5 for an evenly spaced triple, and NaN (0/0) for a single
+    sample or a constant trace, as MATLAB returns. This port returned NaN for
+    every n < 4 until 2026-12-06, the domain of the flag-0 corrected formula.
+    """
+    m = np.asarray(m, dtype=float).ravel()
+    res = m - np.mean(m)
+    s2 = np.mean(res ** 2)
+    m4 = np.mean(res ** 4)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        return float(np.float64(m4) / np.float64(s2) ** 2)
+
+
 def trace_summary(m, fid=None):
     """Compute comprehensive summary statistics for a trace.
 
@@ -621,20 +638,7 @@ def trace_summary(m, fid=None):
     # MATLAB: skewness(m) uses bias-corrected skewness by default
     SKEW = trace_skew(m)
 
-    # MATLAB: kurtosis(m) computes excess kurtosis with bias correction
-    n = len(m)
-    if n < 4:
-        KURT = float('nan')
-    else:
-        res = m - np.mean(m)
-        s2 = np.mean(res ** 2)
-        m4 = np.mean(res ** 4)
-        # MATLAB kurtosis default: bias-corrected (flag=0 is default in newer MATLAB)
-        # kurtosis = (m4/s2^2) with bias correction
-        # Standard MATLAB kurtosis(x) = n*(n+1)/((n-1)*(n-2)*(n-3)) * sum((x-mean)^4)/var^2 - 3*(n-1)^2/((n-2)*(n-3))
-        # But the simple form: m4/s2^2 is the non-corrected version
-        # MATLAB kurtosis(x) with default flag (1) is m4/s2^2
-        KURT = float(m4 / (s2 ** 2))
+    KURT = _kurtosis(m)
 
     QUART = np.array([np.percentile(m, 25), np.percentile(m, 50), np.percentile(m, 75)])
     TAILS1PERC = np.array([np.percentile(m, 95), np.percentile(m, (1 - 1e-6) * 100)])

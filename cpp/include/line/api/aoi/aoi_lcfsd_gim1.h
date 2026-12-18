@@ -29,6 +29,8 @@
  * and second derivatives of G* at mu, with the steps MATLAB uses.
  */
 
+#include <algorithm>
+
 #include "line/api/aoi/aoi_types.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
@@ -80,6 +82,17 @@ AoiLstResult<T> aoi_lcfsd_gim1(const Lst<T>& Y_lst, const T& mu, const T& E_Y, c
         return T((gres + rho * mu / ys * (Y_lst(ys) - gM * (one - mu * mdYs) / (one - mu * mdY))) *
                  mu / ys);
     };
+    if constexpr (std::is_same<T, double>::value)
+        lstAoI.set_complex([Y_lst, mu, E_Y, rho, gM, mdY](const std::complex<double>& s) {
+            if (std::abs(s) < 1e-12) return std::complex<double>(1.0, 0.0);
+            const std::complex<double> ys = s + mu;
+            // MATLAB: hs = 1e-6 * max(1, abs(ys)), a REAL step at a complex point
+            const double hs = 1e-6 * std::max(1.0, std::abs(ys));
+            const std::complex<double> mdYs = -(Y_lst(ys + hs) - Y_lst(ys - hs)) / (2.0 * hs);
+            const std::complex<double> gres = (1.0 - Y_lst(s)) / (s * E_Y);
+            return (gres + rho * mu / ys * (Y_lst(ys) - gM * (1.0 - mu * mdYs) / (1.0 - mu * mdY))) *
+                   mu / ys;
+        });
     return {meanAoI, peakAoI, lstAoI, true};
 }
 

@@ -1,4 +1,4 @@
-function solver = chooseSolverExact(self, method)
+function [solver, remaining, token] = chooseSolverExact(self, method)
 % SOLVER = CHOOSESOLVEREXACT(METHOD)
 %
 % Ranked choice restricted to solvers that return an exact answer for the
@@ -9,8 +9,10 @@ function solver = chooseSolverExact(self, method)
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
+token = '';
 switch class(self.model)
     case 'Network'
+        token = 'exact';
         traits = self.solverTraits();
         switch method
             case {'getTranProb','getTranProbSys','getTranProbAggr','getTranProbSysAggr', ...
@@ -19,7 +21,8 @@ switch class(self.model)
             case {'getTranAvg'}
                 order = self.CANDIDATE_CTMC;
             case {'sample','sampleSys','sampleAggr','sampleSysAggr'}
-                % A sample path is exact in distribution, not in the mean.
+                % Simulators sample an exact event path with their native method.
+                token = '';
                 order = [self.CANDIDATE_SSA, self.CANDIDATE_LDES];
             case {'getProb','getProbAggr','getProbSys','getProbSysAggr','getProbMarg','getProbNormConstAggr'}
                 if traits.isProductForm
@@ -33,33 +36,30 @@ switch class(self.model)
                 else
                     order = [self.CANDIDATE_CTMC, self.CANDIDATE_NC];
                 end
-                % An OPEN class makes the CTMC a TRUNCATED chain, an
-                % approximation, so it cannot answer an exact request (an M/M/1
-                % came back at QLen 0.9946 under the name exact). MVA is exact on
-                % an open product-form model, and leads there.
-                if any(isinf(self.model.getStruct().njobs))
-                    order = order(order ~= self.CANDIDATE_CTMC);
-                    if traits.isProductForm
-                        order = [self.CANDIDATE_MVA, order];
-                    end
+                if traits.isProductForm && ~traits.hasCache && any(isinf(self.model.getStruct().njobs))
+                    order = [self.CANDIDATE_MVA, order];
                 end
+        end
+        % The open-chain CTMC state space uses a finite cutoff.
+        if any(isinf(self.model.getStruct().njobs))
+            order = order(order ~= self.CANDIDATE_CTMC);
         end
         % Gate on the method-level rule, not just the feature set: NC and MVA
         % reject 'exact' on a non-product-form model, which a flat feature set
         % cannot express.
-        solver = self.chooseSolverRanked(order, 'exact');
+        [solver, remaining] = self.chooseSolverRanked(order, token);
         if isempty(solver)
             line_error('LINE:unsupported:Structure', mfilename, ['No exact solver supports this model for method ''%s''. ' ...
                 'Use method ''default'' for the approximate heuristic.'], method);
         end
     case 'LayeredNetwork'
         % No layered solver is exact; NC layers are the closest available.
-        solver = self.chooseSolverRanked([self.CANDIDATE_LN_NC, self.CANDIDATE_LN_MVA]);
+        [solver, remaining] = self.chooseSolverRanked([self.CANDIDATE_LN_NC, self.CANDIDATE_LN_MVA]);
         if isempty(solver)
             line_error('LINE:unsupported:Structure', mfilename,'No LayeredNetwork solver available');
         end
     case 'Environment'
-        solver = self.chooseSolverRanked([self.CANDIDATE_ENV_NC, self.CANDIDATE_ENV_MVA]);
+        [solver, remaining] = self.chooseSolverRanked([self.CANDIDATE_ENV_NC, self.CANDIDATE_ENV_MVA]);
         if isempty(solver)
             line_error('LINE:unsupported:Structure', mfilename,'No Environment solver available');
         end

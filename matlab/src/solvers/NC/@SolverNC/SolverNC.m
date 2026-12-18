@@ -153,7 +153,7 @@ classdef SolverNC < NetworkSolver
             % load-dependent models' there. The SDR analyzer folds the lattice
             % into its own alpha_i(n) and is intercepted upstream.
             if ~any(strcmp(method, {'default','exact','is','clw','pana','panald', ...
-                    'divdiff','rd','nrp','nrl','nre','comomld','sdr','sdr.mva'}))
+                    'divdiff','rd','nrp','nrl','nre','comomld','sdr','sdr.mva','enum'}))
                 featSupported.setFalse({'LoadDependence'});
             end
             % Class- or joint-dependent rates divert the model, on every route,
@@ -167,17 +167,10 @@ classdef SolverNC < NetworkSolver
             elseif strcmp(method, 'exact')
                 featSupported.setFalse({'JointDependence'});
             end
+            % 'divdiff' keeps SchedStrategy_INF: PFQN_NC and PFQN_NCLD fold a
+            % think time into the divided-difference closed form as the delay
+            % convolution of Cor. 3.4 of Casale (SIGMETRICS 2017).
             switch method
-                case 'divdiff'
-                    % The divided-difference closed form of Casale (SIGMETRICS
-                    % 2017), Eqs. (15)-(16), covers load-independent queues; a
-                    % think time would ask for the integral form of Cor. 3.4,
-                    % which is not implemented, so PFQN_NC and PFQN_NCLD both
-                    % refuse one by name. An infinite server is where a think
-                    % time comes from, so the envelope drops it. A c-server
-                    % station is a second source of one (Seidmann's surrogate
-                    % delay) and has no feature name: NC_METHOD_REFUSAL.
-                    featSupported.setFalse({'SchedStrategy_INF'});
                 case {'rd','nrp','nrl','nre','comomld','panald'}
                     % The load-dependent normalizing-constant evaluators are
                     % reached by SOLVER_NCLD only on its CLOSED branch, where
@@ -190,6 +183,14 @@ classdef SolverNC < NetworkSolver
                     % model is mixed (ncldmx) or, off a lattice, reaches
                     % PFQN_NC, which has no arm for these names.
                     featSupported.setFalse({'OpenClass','Fork','Forker','Join','Joiner','JoinPartial'});
+                case 'enum'
+                    % Direct summation over the state space (pfqn_ncenum),
+                    % reached through SOLVER_NCLD on both of its branches, so
+                    % an open chain is kept: it is truncated at
+                    % options.cutoff. A fork-join model is not: fjFixedPoint
+                    % would hand the summation the MMT image, whose open
+                    % auxiliary classes the caller never gave a cutoff for.
+                    featSupported.setFalse({'Fork','Forker','Join','Joiner','JoinPartial'});
                 case {'cftp','cftp.approx'}
                     % PERFECT SAMPLING FROM A BALANCE FUNCTION, not from a
                     % generator: the sampler encodes the closed single-class
@@ -217,6 +218,7 @@ classdef SolverNC < NetworkSolver
                         'SchedStrategy_LCFSPIPRIO','SchedStrategy_FCFSPIPRIO', ...
                         'SchedStrategy_PSPRIO','SchedStrategy_DPSPRIO','SchedStrategy_GPSPRIO', ...
                         'SchedStrategy_LPS','SchedStrategy_PAS','SchedStrategy_OI','SchedStrategy_POLLING', ...
+                        'SchedStrategy_FCFM', ...
                         ... % The one-phase-per-station rule is deliberately NOT
                         ... % spelled as a list of distribution names. The sampler
                         ... % refuses sn.phases(i,1) > 1, and a name is not a phase
@@ -342,7 +344,7 @@ classdef SolverNC < NetworkSolver
                 % The isolated order-independent loss queue likewise
                 % (qsys_oi_loss, SN_IS_OI_LOSS), reached through the OI route.
                 snc = self.model.getStruct();
-                if ~sn_is_mm1k_loss(snc) && ~sn_is_oi_loss(snc)
+                if ~sn_is_mm1k_loss(snc) && ~sn_is_oi_loss(snc) && ~sn_is_matching_model(snc)
                     [bool, reason] = NetworkSolver.checkBindingCapacity(self.model, 'SolverNC');
                 end
             end
@@ -359,7 +361,7 @@ classdef SolverNC < NetworkSolver
             % exempted here and at the 'exact' arm of runAnalyzer alike,
             % through the one predicate both ask, NC_IS_LOSSN_MODEL.
             if bool && isa(self.model, 'Network') ...
-                    && any(strcmpi(method, {'exact','is','panald'})) ...
+                    && any(strcmpi(method, {'exact','is','panald','enum'})) ...
                     && ~self.model.hasProductFormSolution() ...
                     && ~nc_is_lossn_model(self.model.getStruct())
                 sn = self.model.getStruct();
@@ -467,6 +469,7 @@ classdef SolverNC < NetworkSolver
                 'RoutingStrategy_SDR',...
                 'RoutingStrategy_PROB','RoutingStrategy_RAND',...
                 'SchedStrategy_FCFS','SchedStrategy_OI','SchedStrategy_PAS',...
+                'SchedStrategy_FCFM',... % Matching node: Comte product form (solver_nc_matching_analyzer)
                 'Fork','Join','Forker','Joiner',... % fork-join via the MMT transformation (fjFixedPoint)
                 'JoinPartial',... % quorum join: the MMT fixed point charges the k-th branch completion (fj_ordstat_exp)
                 'ClosedClass','SelfLoopingClass',...

@@ -27,7 +27,7 @@
 namespace line {
 namespace moment {
 
-/** bm_i = fp_i / i!. */
+/** bm_i = fp_i / i! for every i. */
 template <class T>
 std::vector<T> moment_negbinomial_from_upfactorial(const std::vector<T>& fp) {
     std::vector<T> bm(fp.size());

@@ -322,7 +322,7 @@ LINE_EXAMPLE(kGroup, json_join_deadline);
 // json_signal_classes
 // ---------------------------------------------------------------------------
 
-/** Open network with G-network negative signal. */
+/** Open network with a negative signal. */
 void json_signal_classes() {
     Net m("SignalClasses");
 

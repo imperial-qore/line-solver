@@ -211,7 +211,7 @@ def _add_zero_constraints_bas(model: MapqnLpModel, params: QRBoundsBasParameters
                                 if i != j and nj + ni > N:
                                     is_zero = True
 
-                                # see _kb/03-api-layer.md for rationale
+                                # ZERO6: nj > F[j] or ni > F[i]
                                 if nj > F[j] or ni > F[i]:
                                     is_zero = True
 
@@ -294,7 +294,7 @@ def _add_definition_constraints_bas(model: MapqnLpModel, params: QRBoundsBasPara
                                 constraint.add_term(f'p2_{j}_{nj}_{kj}_{i}_{ni}_{hi}_{m}', -1.0)
                         model.add_constraint(constraint.eq(0.0))
 
-    # see _kb/03-api-layer.md for rationale
+    # UEFF: e[i,ki] = sum of p2 where queue i is not blocked
     for j in range(M):
         for i in range(M):
             for ki in range(K[i]):

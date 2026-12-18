@@ -14,13 +14,9 @@ function ret = linemcr(varargin)
 % solver=NameValueArgs.S;
 % analysis=NameValueArgs.A;
 
+previousWarnings = warning;
+warningGuard = onCleanup(@() warning(previousWarnings)); %#ok<NASGU>
 warning off;
-%javaclasspath
-%javaaddpath('/opt/matlabruntime/v99/java/jarext/matlab-websocket-1.6.jar');
-%system('ls /opt/matlabruntime/v99/java/jarext/')
-%system('cat /opt/matlabruntime/v99/toolbox/local/classpath.txt')
-javaaddpath(which('matlab-websocket-1.6.jar'))
-%javaclasspath
 
 ret = [];
 inputext = 'jsim';
@@ -85,6 +81,10 @@ for v=1:2:length(varargin)
 end
 
 if serverMode
+    wsJar = which('matlab-websocket-1.6.jar');
+    if ~isempty(wsJar)
+        javaaddpath(wsJar);
+    end
     lineserver(serverPort);  % start LINE server mode
     fprintf('--------------------------------------------------------------------\n');
     fprintf('LINE Solver - Command Line Interface\n');
@@ -108,8 +108,8 @@ end
 
 %setmcruserdata('ParallelProfile', 'lineClusterProfile.settings');
 
-warning off
 modelfile = [tempname,'.',inputext];
+modelGuard = onCleanup(@() CPPLINE.tryDelete(modelfile)); %#ok<NASGU>
 if isempty(file)
     fid = fopen(modelfile,'w+');
     filecontent = input('', 's');
@@ -157,7 +157,7 @@ else
     copyfile(file,modelfile,'f');
     %end
 end
-[fpath, name, fileext] = fileparts(modelfile);
+[~, name, fileext] = fileparts(modelfile);
 
 %% choose analysis type
 % AN UNKNOWN -a IS AN ERROR, NOT A SUBSTITUTION. The `otherwise` arm used to
@@ -228,7 +228,7 @@ switch fileext
             model = JMT2LINE(modelfile);
         end
         if isa(model,'LayeredNetwork')
-            wantAvgSysTable = false;
+            wantAvgSysTable = strcmp(analysis, 'sys');
             solverObj = linemcr_layered_solver(model, solver, randomSeed);
         elseif isa(model,'Environment')
             % An Environment accepts `env` and nothing else: every Network
@@ -291,7 +291,7 @@ switch fileext
         end
     case {'.lqnx','.xml'}
         %fprintf('Parsing LQN model: %s\n', modelfile);
-        wantAvgSysTable = false;
+        wantAvgSysTable = strcmp(analysis, 'sys');
         model = LQN2MATLAB(modelfile, name);
         solverObj = linemcr_layered_solver(model, solver, randomSeed);
     otherwise
@@ -299,64 +299,58 @@ switch fileext
                '.lqnx/.xml and .pnml.'], fileext);
 end
 
-%% run analyses
+%% Run every requested analysis and retain the name of any failure.
+getters = {
+    'avg', wantAvgTable, @() solverObj.getAvgTable();
+    'sys', wantAvgSysTable, @() solverObj.getAvgSysTable();
+    'chain', wantAvgChainTable, @() solverObj.getAvgChainTable();
+    'node', wantAvgNodeTable, @() solverObj.getAvgNodeTable();
+    'nodechain', wantAvgNodeChainTable, @() solverObj.getAvgNodeChainTable();
+    'cache', wantAvgCacheTable, @() solverObj.getAvgCacheTable();
+    'item', wantAvgItemTable, @() solverObj.getAvgItemTable()
+};
 output = {};
-try
-    if wantAvgTable
-        %fprintf(sprintf('Saving average performance metrics in:\n%s',[fpath,filesep,name,'_AvgTable.csv\n']));
-        AvgTable = solverObj.getAvgTable;
-        output{end+1} = AvgTable;
+successes = struct();
+errors = struct();
+lastError = [];
+for g = find([getters{:,2}])
+    key = getters{g,1};
+    try
+        value = getters{g,3}();
+        output{end+1} = value; %#ok<AGROW>
+        successes.(key) = value;
+    catch ME
+        lastError = ME;
+        id = ME.identifier;
+        if isempty(id), id = 'LINE:Error'; end
+        errors.(key) = struct('error', ME.message, 'errorId', id);
     end
-catch ME
-    getReport(ME,'basic')
 end
-try
-    if wantAvgSysTable
-        %fprintf(sprintf('Saving average performance metrics in:\n%s',[fpath,filesep,name,'_AvgSysTable.csv\n']));
-        AvgSysTable = solverObj.getAvgSysTable;
-        output{end+1} = AvgSysTable;
-    end
-catch ME
-    getReport(ME,'basic')
-end
-% The views this front end gained with the -a vocabulary above. Each is one
-% getter on the solver, and each was reachable from every other CLI.
-tableGetters = { wantAvgChainTable,     @() solverObj.getAvgChainTable; ...
-                 wantAvgNodeTable,      @() solverObj.getAvgNodeTable; ...
-                 wantAvgNodeChainTable, @() solverObj.getAvgNodeChainTable; ...
-                 wantAvgCacheTable,     @() solverObj.getAvgCacheTable; ...
-                 wantAvgItemTable,      @() solverObj.getAvgItemTable };
-for g = 1:size(tableGetters,1)
-    if tableGetters{g,1}
-        try
-            output{end+1} = tableGetters{g,2}();
-        catch ME
-            getReport(ME,'basic')
-        end
+if ~isempty(lastError)
+    names = fieldnames(errors);
+    if isempty(output) && numel(names) == 1
+        output = errors.(names{1});
+    else
+        output = struct('results', successes, 'errors', errors);
     end
 end
 outputMsg = jsonencode(output);
 switch verbosity
-    case {'silent'}
-    case {'normal'}
-        fprintf(outputMsg);
-        fprintf('\n');
+    case 'silent'
+    case 'normal'
+        fprintf('%s\n', outputMsg);
     otherwise
-        error('Unknown verbosity level: %s',verbosity);
+        error('LINE:input:Option', 'Unknown verbosity level: %s', verbosity);
 end
-%% close
-%fprintf('LINE Solver completed successfully.\n');
-if nargout>0
-    switch outputext
-        case 'json'
-            ret = outputMsg;
-        case 'bin'
-            ret = output;
-    end
-else
-    ret = [];
+if nargout == 0 && ~isempty(lastError)
+    rethrow(lastError);
 end
-return
+switch outputext
+    case 'json'
+        ret = outputMsg;
+    case {'bin','obj'}
+        ret = output;
+end
 end
 
 function solverObj = linemcr_layered_solver(model, solver, randomSeed)

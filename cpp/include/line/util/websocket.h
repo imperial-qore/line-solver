@@ -39,13 +39,8 @@
 #include <string>
 #include <vector>
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <unistd.h>
-
 #include "line/util/error.h"
+#include "line/util/platform.h"
 
 namespace line {
 namespace ws {
@@ -146,9 +141,9 @@ inline std::string base64(const std::string& in) {
     return out;
 }
 
-inline bool send_all(int fd, const char* p, std::size_t n) {
+inline bool send_all(platform::socket_t fd, const char* p, std::size_t n) {
     while (n) {
-        const ssize_t k = ::send(fd, p, n, MSG_NOSIGNAL);
+        const long k = platform::send_some(fd, p, n);
         if (k <= 0) return false;
         p += k;
         n -= static_cast<std::size_t>(k);
@@ -156,9 +151,9 @@ inline bool send_all(int fd, const char* p, std::size_t n) {
     return true;
 }
 
-inline bool recv_exact(int fd, char* p, std::size_t n) {
+inline bool recv_exact(platform::socket_t fd, char* p, std::size_t n) {
     while (n) {
-        const ssize_t k = ::recv(fd, p, n, 0);
+        const long k = platform::recv_some(fd, p, n);
         if (k <= 0) return false;
         p += k;
         n -= static_cast<std::size_t>(k);
@@ -189,28 +184,17 @@ inline std::string header(const std::string& head, const std::string& key) {
 class Server {
   public:
     explicit Server(int port) {
-        fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
-        if (fd_ < 0) throw WsError("cannot create a listening socket");
-        int on = 1;
-        ::setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
-        sockaddr_in a;
-        std::memset(&a, 0, sizeof(a));
-        a.sin_family = AF_INET;
-        a.sin_addr.s_addr = htonl(INADDR_ANY);
-        a.sin_port = htons(static_cast<uint16_t>(port));
-        if (::bind(fd_, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
-            ::close(fd_);
+        std::string stage;
+        fd_ = platform::tcp_listen_any(port, 4, stage);
+        if (fd_ != platform::kInvalidSocket) return;
+        if (stage == "bind")
             throw WsError("cannot bind port " + std::to_string(port) +
                           "; another process is probably listening on it");
-        }
-        if (::listen(fd_, 4) != 0) {
-            ::close(fd_);
+        if (stage == "listen")
             throw WsError("cannot listen on port " + std::to_string(port));
-        }
+        throw WsError("cannot create a listening socket");
     }
-    ~Server() {
-        if (fd_ >= 0) ::close(fd_);
-    }
+    ~Server() { platform::close_socket(fd_); }
     Server(const Server&) = delete;
     Server& operator=(const Server&) = delete;
 
@@ -223,21 +207,21 @@ class Server {
      */
     template <class Fn>
     bool serve_one(Fn serve) {
-        const int c = ::accept(fd_, nullptr, nullptr);
-        if (c < 0) return false;
+        const platform::socket_t c = platform::tcp_accept(fd_);
+        if (c == platform::kInvalidSocket) return false;
         const bool ok = handshake(c) && exchange(c, serve);
-        ::close(c);
+        platform::close_socket(c);
         return ok;
     }
 
   private:
-    int fd_ = -1;
+    platform::socket_t fd_ = platform::kInvalidSocket;
 
-    static bool handshake(int c) {
+    static bool handshake(platform::socket_t c) {
         std::string head;
         char buf[1024];
         while (head.find("\r\n\r\n") == std::string::npos) {
-            const ssize_t k = ::recv(c, buf, sizeof(buf), 0);
+            const long k = platform::recv_some(c, buf, sizeof(buf));
             if (k <= 0) return false;
             head.append(buf, static_cast<std::size_t>(k));
             if (head.size() > 65536) return false;  // not a handshake
@@ -255,7 +239,7 @@ class Server {
     }
 
     /** Read one complete text message, possibly fragmented. */
-    static bool read_message(int c, std::string& out) {
+    static bool read_message(platform::socket_t c, std::string& out) {
         out.clear();
         for (;;) {
             unsigned char h[2];
@@ -300,7 +284,7 @@ class Server {
         }
     }
 
-    static bool send_text(int c, const std::string& msg) {
+    static bool send_text(platform::socket_t c, const std::string& msg) {
         std::string f;
         f.push_back(static_cast<char>(0x81));  // FIN + text
         if (msg.size() < 126) {
@@ -325,7 +309,7 @@ class Server {
     }
 
     template <class Fn>
-    static bool exchange(int c, Fn serve) {
+    static bool exchange(platform::socket_t c, Fn serve) {
         std::string msg;
         if (!read_message(c, msg)) return false;
         return send_text(c, serve(msg));

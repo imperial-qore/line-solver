@@ -45,6 +45,18 @@ public final class MG1_pi {
         } else {
             G = MG1_FI.mg1_fi(A, new MG1FIOptions(options.getVerbose() ? 1 : 0));
         }
+        return mg1_pi(B, A, G, options);
+    }
+
+    /**
+     * As {@link #mg1_pi(Matrix, Matrix, MG1PiOptions)} with G supplied by the caller, which is how
+     * MATLAB MG1_pi is invoked (MG1_pi(B,A,G,...)) and is what lets a solver other than CR or FI
+     * (invariant subspace, Ramaswami reduction) provide the minimal nonnegative solution.
+     * The solver named in the options is not consulted.
+     */
+    public static Matrix mg1_pi(Matrix B, Matrix A, Matrix G, MG1PiOptions options) {
+        int m = A.getNumRows();
+        int dega = A.getNumCols() / m - 1;
 
         Matrix C0 = options.getBoundary();
         Matrix Awork = A.copy();

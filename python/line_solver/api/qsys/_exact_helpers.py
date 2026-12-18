@@ -7,6 +7,8 @@ These are the private subfunctions that the MATLAB files repeat locally
 the M/M/c/K and M/M/c/K/K queues, option parsing of percentiles).
 """
 
+import math
+
 import numpy as np
 from scipy.special import gammaln, gammainc, gammaincc
 
@@ -31,8 +33,26 @@ def ccdf_inverse(ccdf, target, hi):
     return (lo + hi) / 2.0
 
 
+def _binom_row(n):
+    """The row C(n, 0..n) by C(n,k) = C(n,k-1)(n-k+1)/k, each entry rounded to
+    the integer it is while that integer is exact in double, as nchoosek_r
+    rounds. While C(n,k-1)(n-k+1) < 2^53 every step is exact, so this is the
+    integer row without a gammaln triple per entry. MATLAB binomRow."""
+    c = [1.0] * (n + 1)
+    for k in range(1, n + 1):
+        v = c[k - 1] * (n - k + 1) / k
+        c[k] = float(round(v)) if v < 4503599627370496.0 else v
+    return c
+
+
 def nchoosek_r(n, k):
     """Binomial coefficient via gammaln, rounded to an integer while exact."""
+    # For integer 0 <= k <= n <= 30 the coefficient is below 1.6e8, where the
+    # rounded gammaln value is the exact binomial (checked over every pair), so
+    # math.comb returns the same float without three gammaln calls. qsys_mg1kk
+    # calls this O(K^3) times per solve.
+    if 0 <= k <= n <= 30 and n == int(n) and k == int(k):
+        return float(math.comb(int(n), int(k)))
     v = float(np.exp(gammaln(n + 1) - gammaln(k + 1) - gammaln(n - k + 1)))
     if v < 2.0 ** 52:
         v = float(round(v))

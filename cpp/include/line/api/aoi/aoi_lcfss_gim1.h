@@ -78,6 +78,12 @@ AoiLstResult<T> aoi_lcfss_gim1(const Lst<T>& Y_lst, const T& mu, const T& E_Y, c
         const T gres = (one - Y_lst(s)) / (s * E_Y);
         return T((gres + rho * (Y_lst(T(s + mu - mu * gam)) - gam) * mu / (s + mu)) * mu / (s + mu));
     };
+    if constexpr (std::is_same<T, double>::value)
+        lstAoI.set_complex([Y_lst, mu, E_Y, rho, gam](const std::complex<double>& s) {
+            if (std::abs(s) < 1e-12) return std::complex<double>(1.0, 0.0);
+            const std::complex<double> gres = (1.0 - Y_lst(s)) / (s * E_Y);
+            return (gres + rho * (Y_lst(s + mu - mu * gam) - gam) * mu / (s + mu)) * mu / (s + mu);
+        });
     return {meanAoI, peakAoI, lstAoI, true};
 }
 

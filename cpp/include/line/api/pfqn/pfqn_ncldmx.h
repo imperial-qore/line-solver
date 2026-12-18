@@ -177,6 +177,10 @@ std::size_t ncldmx_lld_level(const Matrix<T>& mu, std::size_t row) {
  * @param N      (R) populations; a NEGATIVE entry marks an open class
  * @param Z      (K x R) think times of the closed classes
  * @param mu     (M x >=Kc) load-dependent rate lattice
+ * @param method NC algorithm, by name, handed to every pfqn_ncld call on the
+ *               closed classes
+ * @param atol   threshold below which a demand counts as zero; 0 for exact
+ * @param nopt   sample count, seed and tolerance passed on to pfqn_ncld
  */
 template <class T>
 NcldmxResult<T> pfqn_ncldmx(const std::vector<T>& lambda, const Matrix<T>& D,
@@ -204,7 +208,7 @@ NcldmxResult<T> pfqn_ncldmx(const std::vector<T>& lambda, const Matrix<T>& D,
         Nc[a] = N[closedCl[a]];
         Kc += Nc[a];
     }
-    const std::size_t width = static_cast<std::size_t>(Kc > 0 ? Kc : 1);
+    std::size_t width = static_cast<std::size_t>(Kc > 0 ? Kc : 1);
 
     // PAD the rate lattice out to the closed population, then add one extra
     // column, matching how pfqn_mvaldmx is fed. Padding NEVER SHORTENS: the row
@@ -226,10 +230,9 @@ NcldmxResult<T> pfqn_ncldmx(const std::vector<T>& lambda, const Matrix<T>& D,
     std::vector<T> lambdao(R, zero);
     for (std::size_t r : openCl) lambdao[r] = lambda[r];
 
-    const LdmxEcResult<T> ec = pfqn_ldmx_ec(lambdao, D, mup);
+    LdmxEcResult<T> ec = pfqn_ldmx_ec(lambdao, D, mup);
 
     NcldmxResult<T> res;
-    res.EC = ec.EC;
     // E_i(0) = 1/(1 - Lo_i C_i(b_i)) is the SUM of the open-class geometric
     // series only while Lo_i C_i(b_i) < 1. At or past 1 the series diverges and
     // that closed form is merely its analytic continuation: it stays finite and
@@ -256,6 +259,40 @@ NcldmxResult<T> pfqn_ncldmx(const std::vector<T>& lambda, const Matrix<T>& D,
         for (std::size_t i = 0; i < M; ++i) res.Gopen *= ec.E(i, 0);
         res.lGopen = num_traits<T>::log_as_double(res.Gopen);
     }
+
+    // A CLOSED CLASS GETS NO CAPACITY AT A SATURATED STATION (chaos I22, decided
+    // 2026-11-29, the rule getAvg applies above every solver). Where
+    // Lo_i C_i(b_i) >= 1 the open classes already offer the whole server, EC_i is
+    // the negative continuation and muEff = 1/EC would feed a negative rate to
+    // the closed recursion. A closed class with demand there is never served:
+    // throughput 0, its population held at the saturated stations it visits
+    // (split by demand), and it leaves the recursion, which the remaining closed
+    // classes then solve exactly. lG is theirs.
+    std::vector<bool> sat(M, false);
+    for (std::size_t i = 0; i < M; ++i) sat[i] = ec.E(i, 0) <= zero;
+    std::vector<std::size_t> stuckCl, keptCl;
+    for (std::size_t r : closedCl) {
+        bool stuck = false;
+        if (N[r] > 0)
+            for (std::size_t i = 0; i < M && !stuck; ++i) stuck = sat[i] && D(i, r) > zero;
+        (stuck ? stuckCl : keptCl).push_back(r);
+    }
+    if (!stuckCl.empty()) {
+        closedCl = keptCl;
+        Nc.assign(closedCl.size(), 0);
+        Kc = 0;
+        for (std::size_t a = 0; a < closedCl.size(); ++a) {
+            Nc[a] = N[closedCl[a]];
+            Kc += Nc[a];
+        }
+        width = static_cast<std::size_t>(Kc > 0 ? Kc : 1);
+        // no remaining closed class has demand at a saturated station, so its
+        // row of the recursion is empty and its rate is immaterial
+        for (std::size_t i = 0; i < M; ++i)
+            if (sat[i])
+                for (std::size_t k = 0; k < ec.EC.cols(); ++k) ec.EC(i, k) = one;
+    }
+    res.EC = ec.EC;
 
     Matrix<T> Dc(M, closedCl.size());
     for (std::size_t i = 0; i < M; ++i)
@@ -286,6 +323,13 @@ NcldmxResult<T> pfqn_ncldmx(const std::vector<T>& lambda, const Matrix<T>& D,
     res.XN.assign(R, zero);
     res.QN = Matrix<T>(M, R, zero);
     for (std::size_t r : openCl) res.XN[r] = lambda[r];
+    for (std::size_t r : stuckCl) {
+        T Dsum = zero;
+        for (std::size_t i = 0; i < M; ++i)
+            if (sat[i]) Dsum += D(i, r);
+        for (std::size_t i = 0; i < M; ++i)
+            if (sat[i]) res.QN(i, r) = num_traits<T>::from_int(N[r]) * D(i, r) / Dsum;
+    }
 
     std::vector<double> lGr(C > 0 ? C : 1, 0.0);
     if (Kc > 0) {
@@ -341,6 +385,19 @@ NcldmxResult<T> pfqn_ncldmx(const std::vector<T>& lambda, const Matrix<T>& D,
     // open queue lengths, with the saturated tail of EC folded onto the closed mean
     if (!openCl.empty()) {
         for (std::size_t i = 0; i < M; ++i) {
+            if (sat[i]) {
+                // unbounded open backlog at a saturated station; an exact field
+                // has no Inf to report it with
+                for (std::size_t r : openCl) {
+                    if (!(D(i, r) > zero)) continue;
+                    if constexpr (num_traits<T>::has_transcendental)
+                        res.QN(i, r) = num_traits<T>::from_double(std::numeric_limits<double>::infinity());
+                    else
+                        throw NumericError(ErrorKind{"Instability"},
+                                           "pfqn_ncldmx: an open class saturates a station; its mean queue length is unbounded");
+                }
+                continue;
+            }
             double Qtot = 0.0;
             for (std::size_t a = 0; a < C; ++a)
                 Qtot += num_traits<T>::to_double(res.QN(i, closedCl[a]));

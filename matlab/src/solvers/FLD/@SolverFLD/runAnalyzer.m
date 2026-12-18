@@ -29,7 +29,7 @@ orig_method = options.method;
 % gate reject a GPS model that the resolved method supports. Only lang='matlab'
 % is resolved here: the java path maps 'default' onto JLINE.SolverFluid and
 % would warn-and-reset anything else.
-if strcmp(options.method,'default') && strcmp(options.lang,'matlab')
+if any(strcmp(options.method, {'default','fld.default'})) && strcmp(options.lang,'matlab')
     [options.method, mnWhy] = fluid_resolve_default_method(sn, options, self.model);
     if strcmp(options.method,'minnormal')
         line_debug(options, 'FLD default method resolved to: minnormal');
@@ -88,7 +88,7 @@ end
 % coordinate at all: the net would be integrated as an empty model and the table
 % would report zeros with no warning. GETMETHODFEATURESET states the same limit
 % so the gate refuses it one step earlier, and this names the alternative.
-if any(sn.nodetype == NodeType.Transition) && ~any(strcmp(options.method,{'dae','fld.dae','default'}))
+if any(sn.nodetype == NodeType.Transition) && ~any(strcmp(options.method,{'dae','fld.dae','default','fld.default'}))
     line_error('LINE:unsupported:Transition', mfilename, sprintf(['This model is a stochastic Petri net, which the ''%s'' method has no ' ...
         'drift for. Use options.method=''dae'' (the default for a Petri net), or SolverCTMC, SolverJMT, ' ...
         'SolverSSA or SolverLDES.'], options.method));
@@ -106,7 +106,7 @@ switch options.lang
         % 'kp' is forwarded because the JAR implements it (KoPenderAnalyzer);
         % without it in this list it fell back to 'default' and the java row
         % silently solved a DIFFERENT model than the matlab one.
-        if ~any(strcmp(options.method, {'default', 'closing', 'matrix', 'rmf', 'refined', 'kp'}))
+        if ~any(strcmp(options.method, {'default', 'fld.default', 'closing', 'matrix', 'rmf', 'refined', 'kp'}))
             line_warning(mfilename,'This solver does not support the specified method. Setting to default.\n');
             options.method = 'default';
         end
@@ -129,7 +129,7 @@ switch options.lang
             case {'closing','fld.closing'}
                 options.method = 'closing';
                 line_debug(options, 'FLD method: closing');
-            case {'default'}
+            case {'default','fld.default'}
                 % unreachable for lang='matlab': the resolution above runs
                 % before the feature gate. Kept as the single fallback so the
                 % two can never disagree.
@@ -560,6 +560,10 @@ if any(strcmp(options.method, {'rmf','fld.rmf','minnormal','fld.minnormal'})) &&
         end
         self.model.refreshStruct(true);
         sn = self.model.getStruct(true);
+        % the residence times of an open class are weighted by the visits the
+        % converged hit/miss split defines, which the struct carries only now;
+        % WN is read off this struct, and CN is the sum of WN
+        CN = fluid_sys_resptime(sn, RN, XN);
     end
 end
 
@@ -571,7 +575,7 @@ AN = sn_get_arvr_from_tput(sn, TN, self.getAvgTputHandles());
 if isinf(options.timespan(2))
     [QN, RN, CN] = fluid_mark_overloaded(sn, QN, UN, RN, TN, AN, CN);
 end
-if strcmp(orig_method,'default') && ~strcmp(options.method,'default')
+if any(strcmp(orig_method, {'default','fld.default'})) && ~any(strcmp(options.method, {'default','fld.default'}))
     self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,['default/',options.method],iter);
 elseif ~isempty(reportedMethod)
     self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,reportedMethod,iter);

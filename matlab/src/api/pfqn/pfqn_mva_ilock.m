@@ -12,7 +12,7 @@ function [XN,QN,UN,CN,lGN] = pfqn_mva_ilock(L,N,Z,mi,IL)
  % @fn pfqn_mva_ilock(L, N, Z, mi, IL)
  % @param L Service demand matrix (M x R).
  % @param N Population vector (1 x R).
- % @param Z Think time vector (1 x R).
+ % @param Z Think times (1 x R), or (K x R) with one row per delay, summed over rows.
  % @param mi (Optional) Server multiplicity vector (1 x M). Default: single servers.
  % @param IL Interlock matrix (R x R). IL(r,s) is the share of the class-s queue
  %        that a class-r arrival cannot see, because that work was itself caused
@@ -85,7 +85,14 @@ QN=zeros(M,R);
 UN=zeros(M,R);
 CN=zeros(M,R);
 if InfServ==1
-    Z=Z(:)';
+    % A (K x R) Z carries one row per delay station, as solver_mva passes it:
+    % the per-class think time is the column sum, as in PFQN_MVAMS. Flattening
+    % it with Z(:)' read entries of the wrong rows once K >= 2.
+    if size(Z,2)==R
+        Z=sum(Z,1);
+    else
+        Z=Z(:)';
+    end
 else
     Z=zeros(1,R);
 end

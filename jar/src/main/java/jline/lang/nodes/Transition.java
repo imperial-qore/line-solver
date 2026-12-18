@@ -6,6 +6,7 @@
 package jline.lang.nodes;
 
 import jline.io.ErrorId;
+import jline.io.LineInputException;
 import jline.io.LineUnsupportedException;
 import jline.lang.FluidFlowDependence;
 import jline.lang.FluidRateDependence;
@@ -87,6 +88,31 @@ public class Transition extends ServiceNode {
     public Mode addMode(String modename) {
         Mode newmode = new Mode(this, modename);
         addMode(newmode);
+        return newmode;
+    }
+
+    /**
+     * Adds a firing mode with the given timing strategy; shorthand for
+     * {@code addMode(modename)} followed by {@code setTimingStrategy(mode, timingStrategy)}.
+     */
+    public Mode addMode(String modename, TimingStrategy timingStrategy) {
+        Mode newmode = addMode(modename);
+        setTimingStrategy(newmode, timingStrategy);
+        return newmode;
+    }
+
+    /**
+     * Adds a TIMED firing mode with the given firing distribution; shorthand for
+     * {@code addMode(modename, timingStrategy)} followed by
+     * {@code setDistribution(mode, distribution)}. Refused for an IMMEDIATE mode.
+     */
+    public Mode addMode(String modename, TimingStrategy timingStrategy, Distribution distribution) {
+        if (timingStrategy != TimingStrategy.TIMED) {
+            throw new LineInputException(ErrorId.input("Argument"),
+                    "A firing distribution can only be given in addMode for a TIMED mode; an IMMEDIATE mode fires in zero time.");
+        }
+        Mode newmode = addMode(modename, timingStrategy);
+        setDistribution(newmode, distribution);
         return newmode;
     }
 

@@ -225,10 +225,10 @@ std::vector<T> solver_ctmc_margaggr(const NetworkStruct<T>& sn, const CtmcSoluti
  *
  *   r = D(nonimm,:)*1 + Q12*(-Q22)^-1*(D(imm,:)*1)
  *
- * NOT YET REACHED BY THIS PORT'S GENERATOR, which gives an immediate transition
- * the reference's ~1e8 rate rather than eliminating it, so there are no
- * vanishing states to complement out. It is ported at its own signature so the
- * elimination can be added without re-deriving the correction.
+ * The generator eliminates vanishing states (`ctmc_eliminate_vanishing` in
+ * `solver_ctmc.h`, BUG-98), and that elimination batches the same complement
+ * over one factorization of -Q22; this function remains as the stand-alone form
+ * at the reference's own signature and has no caller in the analyzer.
  *
  * @param nonimm 0-based tangible row indices, in the order they appear in Q11
  * @param imm    0-based vanishing row indices

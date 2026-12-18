@@ -25,9 +25,11 @@ from ...sn import (
     sn_get_demands_chain,
     sn_rt_stations,
 )
+from ...sn.refstat_chain import sn_get_refstat_chain
 
 from ....constants import ProcessType
-from line_solver.api.io.errors import LineUnsupportedError
+from line_solver.api.io.errors import LineNumericalError, LineUnsupportedError
+from ...me.solver_nc_mem import sn_get_buffer_size
 
 
 def _extract_ph_for_phm1(sn, station_idx, class_idx=0):
@@ -695,7 +697,7 @@ def _is_me_or_rap_arrival(sn: NetworkStruct, ist: int, K: int) -> bool:
     if procid is None or inchain_map is None or refstat is None:
         return False
     procid = np.asarray(procid, dtype=object)
-    refstat = np.asarray(refstat).flatten()
+    refstatchain = sn_get_refstat_chain(sn)
     njobs = np.asarray(njobs).flatten() if njobs is not None else None
     for c, inchain in inchain_map.items():
         idx = np.asarray(inchain).flatten().astype(int)
@@ -703,7 +705,7 @@ def _is_me_or_rap_arrival(sn: NetworkStruct, ist: int, K: int) -> bool:
             continue
         if njobs is not None and np.isfinite(np.sum(njobs[idx])):
             continue   # closed chain: a Poisson surrogate is used
-        jst = int(refstat[idx[0]])
+        jst = int(refstatchain[c])  # chain anchor
         if jst < 0 or jst >= procid.shape[0]:
             continue
         for k in idx:
@@ -996,6 +998,28 @@ def _mam_finite_cap_open(
     return float(meanQ), float(loss), None
 
 
+def _class_chain_population(sn: NetworkStruct, N: np.ndarray) -> np.ndarray:
+    """Population of the chain each class belongs to, per class.
+
+    A class's own N[k] is NOT a bound on how many of its jobs a station can hold:
+    in a class-switching chain the declared population sits on the reference
+    class and every other class of the chain declares 0, while each of them can
+    hold up to the whole chain. Truncating a closed queue-length distribution at
+    N[k] therefore forced those classes to an empty queue (BUG: an LN layer
+    T2 -> E2 -> AS2 read R = S at an FCFS processor). The chain population is the
+    correct cap."""
+    N = np.asarray(N, dtype=float).ravel()
+    out = N.copy()
+    inchain_map = getattr(sn, 'inchain', None)
+    if isinstance(inchain_map, dict):
+        for c, ic in inchain_map.items():
+            idx = np.asarray(ic).flatten().astype(int)
+            idx = idx[idx < N.size]
+            if idx.size:
+                out[idx] = np.sum(N[idx])
+    return out
+
+
 def _mam_basic_lcfspr(sn, ist: int, S: np.ndarray, Strue: np.ndarray, lambdas: np.ndarray,
                       V: np.ndarray, K: int, C: int, N: np.ndarray, warned: set):
     """
@@ -1007,7 +1031,6 @@ def _mam_basic_lcfspr(sn, ist: int, S: np.ndarray, Strue: np.ndarray, lambdas: n
 
     Returns (Qk, Rk, lamK). Mirrors MATLAB ``mam_basic_lcfspr``.
     """
-    from line_solver.api.me.solver_nc_mem import sn_get_buffer_size
     from ...qsys import qsys_mmapgk1_lcfspr
     from ...mam.map_analysis import map_mean, map_scale
     from ....constants import GlobalConstants
@@ -1108,11 +1131,12 @@ def _mam_basic_lcfspr(sn, ist: int, S: np.ndarray, Strue: np.ndarray, lambdas: n
         Qk = np.asarray(res.classMeanQueueLength, dtype=float).copy()
         Rk = np.asarray(res.meanSojournTime, dtype=float).copy()
     else:
-        res = qsys_mmapgk1_lcfspr(mmap_line, svc, n_max=int(np.max(N)))
+        Ncls = _class_chain_population(sn, N)
+        res = qsys_mmapgk1_lcfspr(mmap_line, svc, n_max=int(np.max(Ncls)))
         for k in range(K):
             if lamK[k] <= 0:
                 continue
-            Nk = int(N[k])
+            Nk = int(Ncls[k])
             p = np.array(res.classQueueLengthDistr[k, :Nk + 1], dtype=float)
             p[-1] = abs(1.0 - np.sum(p[:-1]))
             p = p / np.sum(p)
@@ -1685,18 +1709,19 @@ def _solve_fcfs_mmapph1_closed(
             else:
                 return None, None
 
-            # per-class queue-length distribution truncated and renormalized at that class's own population N[k]; mirrors MATLAB solver_mam_basic.m.
+            # per-class queue-length distribution truncated and renormalized at the population of the class's CHAIN (a switched-into class declares N[k] = 0); mirrors MATLAB solver_mam_basic.m.
+            Ncls = _class_chain_population(sn, N)
 
             for k in range(K):
-                if not np.isfinite(N[k]):
+                if not np.isfinite(Ncls[k]):
                     continue
 
                 # Each class reads its own distribution; fall back to the last one
                 # available if BUTools returned fewer than K (e.g. K == 1).
                 pdistr_full = pdistr_per_class[k] if k < len(pdistr_per_class) else pdistr_per_class[-1]
 
-                Nk = int(N[k])
-                # Get first N(k)+1 elements
+                Nk = int(Ncls[k])
+                # Get first Nk+1 elements
                 num_levels = min(Nk + 1, len(pdistr_full))
                 pdistr_k = np.abs(pdistr_full[:num_levels].copy())
 
@@ -1923,7 +1948,7 @@ def solver_mam_basic(
                 finite_rates = finite_rates[np.isfinite(finite_rates)]
                 lambdas[c] = np.sum(finite_rates) if len(finite_rates) > 0 else 0.0
             elif hasattr(sn, 'rates') and sn.rates is not None:
-                refstat_c = int(sn.refstat.flatten()[inchain[0]]) if sn.refstat is not None and len(np.asarray(sn.refstat).flatten()) > inchain[0] else 0
+                refstat_c = int(sn_get_refstat_chain(sn, inchain_map)[c])  # chain anchor
                 rates_at_source = np.asarray(sn.rates)[refstat_c, inchain]
                 finite_rates = rates_at_source[np.isfinite(rates_at_source)]
                 lambdas[c] = np.sum(finite_rates) if len(finite_rates) > 0 else 0.0
@@ -1952,7 +1977,7 @@ def solver_mam_basic(
                 if lambda_arr.size > np.max(inchain):
                     TN[0, inchain] = lambda_arr[inchain]
             elif hasattr(sn, 'rates') and sn.rates is not None:
-                refstat_c = int(sn.refstat.flatten()[inchain[0]]) if sn.refstat is not None and len(np.asarray(sn.refstat).flatten()) > inchain[0] else 0
+                refstat_c = int(sn_get_refstat_chain(sn, inchain_map)[c])  # chain anchor
                 TN[refstat_c, inchain] = np.asarray(sn.rates)[refstat_c, inchain]
 
     # Identify stations with finite servers (for utilization check)
@@ -1993,9 +2018,10 @@ def solver_mam_basic(
         it += 1
         TN_prev = TN.copy()
 
-        # MATLAB's NaN-ignoring max freezes closed-chain lambda at TNlb when Umax is all-NaN, pinning LN class-switching layers at no-contention throughput.
+        # Row sums omit NaN (a class Disabled at a station has UN = NaN there): a plain sum made the row NaN, Umax NaN, the
+        # gate below failed and closed lambda stayed frozen at TNlb, pinning LN class-switching layers at no-contention throughput.
         if np.any(sd):
-            _urows = np.sum(UN[sd, :], axis=1)
+            _urows = np.nansum(UN[sd, :], axis=1)
             _ufinite = _urows[~np.isnan(_urows)]
             Umax = np.max(_ufinite) if _ufinite.size > 0 else np.nan
         else:
@@ -2118,6 +2144,12 @@ def solver_mam_basic(
                     for k in inchain:
                         QN[ist, k] = UN[ist, k] / (1.0 - Uden)
                         RN[ist, k] = QN[ist, k] / TN[ist, k] if TN[ist, k] > FINE_TOL else 0.0
+                # A BOUNDED PS station (mam_basic_ps_finite_cap.m): this arm
+                # used to ignore the buffer, so setCapacity changed nothing.
+                capK = sn_get_buffer_size(sn, ist)
+                if np.isfinite(capK):
+                    _mam_basic_ps_finite_cap(ist, TN, UN, QN, RN, S, V,
+                                             float(nservers[ist]), int(capK))
 
             elif _get_scheduling(sn, ist) == SchedStrategy.LCFSPR:
                 # MMAP[K]/G[K]/1 LCFS-PR, Takine's matrix product form: exact for
@@ -2276,7 +2308,6 @@ def solver_mam_basic(
                 # The gate is a buffer that can BIND, not a finite sn.cap:
                 # refreshCapacity derives one from the chain population for
                 # every closed model and for the closed classes of a mixed one
-                from line_solver.api.me.solver_nc_mem import sn_get_buffer_size
                 _capK = None
                 if getattr(sn, 'cap', None) is not None:
                     _capvec = np.asarray(sn.cap).ravel()
@@ -2678,18 +2709,19 @@ def solver_mam_basic(
                             mmapph1_success = True
 
                 if not qbd_setupdelayoff_success and not mmapph1_success:
-                    # Fallback: approximate queue lengths using M/M/c formula
                     if aggr_util < 1.0 - FINE_TOL:
-                        for c in range(C):
-                            if c not in sn.inchain:
-                                continue
-                            inchain = sn.inchain[c].flatten().astype(int)
-                            for k in inchain:
-                                # Simplified M/M/c approximation
-                                QN[ist, k] = UN[ist, k] / (1.0 - aggr_util)
-                                # Add surrogate delay for multiserver
-                                QN[ist, k] += TN[ist, k] * S[ist, k] * (nservers[ist] - 1) / nservers[ist]
-                                RN[ist, k] = QN[ist, k] / TN[ist, k] if TN[ist, k] > FINE_TOL else 0.0
+                        # A station that receives no traffic is empty, exactly. Any
+                        # other stable FCFS station is answered by MMAPPH1FCFS above,
+                        # and solver_mam_basic.m lets a failure there raise rather than
+                        # substitute an M/M/c guess, so the same happens here.
+                        if np.nansum(TN[ist, :]) > FINE_TOL:
+                            raise LineNumericalError(
+                                "Solver MAM: the MMAP/PH/1 FCFS analysis of station %s produced no "
+                                "result (see the preceding warning for the cause)." % _station_name(sn, ist))
+                        for k in range(K):
+                            if np.isfinite(S[ist, k]):
+                                QN[ist, k] = 0.0
+                                RN[ist, k] = 0.0
                     else:
                         # Saturated queue
                         for c in range(C):
@@ -2782,6 +2814,10 @@ def solver_mam_basic(
         for ist in range(M):
             if _get_scheduling(sn, ist) != SchedStrategy.PS:
                 continue
+            if np.isfinite(sn_get_buffer_size(sn, ist)):
+                # a bounded PS station keeps the M/M/c/K answer of its arm,
+                # which this unbounded product-form relation would overwrite
+                continue
             Uopen = min(1.0 - FINE_TOL, float(np.sum(UN[ist, openK])))
             for k in np.flatnonzero(openK & (V[ist, :] > 0)):
                 QN[ist, k] = UN[ist, k] / (1.0 - Uopen) * (1.0 + Qcl[ist])
@@ -2859,6 +2895,41 @@ def solver_mam_basic(
     return result
 
 
+def _mam_basic_ps_finite_cap(ist, TN, UN, QN, RN, S, V, c, capK):
+    """Bounded processor-sharing station, port of mam_basic_ps_finite_cap.m.
+
+    A multiclass PS queue is symmetric, hence insensitive: with Poisson
+    arrivals and a shared bound capK the total population is
+    M/M/min(c,capK)/capK at the offered load a = sum_k TN_k S_k, class k
+    holds a_k/a of the mean population, and every class loses the arrivals
+    that find capK jobs. Row ``ist`` of TN, UN, QN and RN is overwritten; TN
+    on entry is the offered rate.
+    """
+    from ...qsys.basic import qsys_mmck
+    K = TN.shape[1]
+    tn = TN[ist, :].copy()
+    sv = S[ist, :]
+    on = (V[ist, :] > 0) & np.isfinite(sv) & (tn > 0)
+    ak = np.zeros(K)
+    ak[on] = tn[on] * sv[on]
+    lam_tot = float(np.sum(tn[on]))
+    a_tot = float(np.sum(ak))
+    TN[ist, ~on] = 0.0
+    UN[ist, ~on] = 0.0
+    QN[ist, ~on] = 0.0
+    RN[ist, ~on] = 0.0
+    if lam_tot <= 0 or a_tot <= 0:
+        return
+    res = qsys_mmck(lam_tot, lam_tot / a_tot, int(min(c, capK)), capK)
+    for k in np.flatnonzero(on):
+        t = tn[k] * (1.0 - res['lossProbability'])
+        q = res['meanQueueLength'] * ak[k] / a_tot
+        TN[ist, k] = t
+        UN[ist, k] = t * sv[k] / c
+        QN[ist, k] = q
+        RN[ist, k] = q / t
+
+
 def solver_mam(
     sn: NetworkStruct,
     options: Optional[SolverMAMOptions] = None
@@ -2890,14 +2961,20 @@ def solver_mam(
         return solver_mam_basic(sn, options)
     elif method == 'dec.mmap':
         return _solver_mam_dec_mmap(sn, options)
-    elif method in ['mna', 'inap', 'exact']:
-        # Matrix-analytic / RCAT methods - use basic for now
-        return solver_mam_basic(sn, options)
     else:
-        # Unknown method - use basic
-        if options.verbose:
-            print(f"Warning: Unknown MAM method '{method}'. Using dec.source.")
-        return solver_mam_basic(sn, options)
+        # Every other method has its own algorithm (MNA, the RCAT family
+        # inap/inaprc/inapinf/exact, the LD-QBD, dec.source.mmap, ...), and
+        # solver_mam_analyzer is where they are dispatched, as in MATLAB
+        # solver_mam_analyzer.m. This handler used to answer 'mna', 'inap' and
+        # 'exact' with dec.source under their names, and any unknown name the
+        # same way; the analyzer refuses an unknown name with
+        # LINE:unsupported:Method, as MATLAB does.
+        from .analyzers import solver_mam_analyzer
+        res = solver_mam_analyzer(sn, options)
+        return SolverMAMReturn(
+            Q=res.QN, U=res.UN, R=res.RN, T=res.TN, C=res.CN, X=res.XN,
+            A=res.AN, W=res.WN, runtime=res.runtime, method=res.method,
+            it=res.iter)
 
 
 def _solver_mam_dec_mmap(
@@ -2950,11 +3027,7 @@ def _solver_mam_dec_mmap(
             continue
         inchain = np.asarray(inchain_map[c]).flatten().astype(int)
         if hasattr(sn, 'rates') and sn.rates is not None:
-            refstat = np.asarray(getattr(sn, 'refstat', np.array([]))).flatten()
-            if refstat.size > inchain[0]:
-                refstat_c = int(refstat[inchain[0]])
-            else:
-                refstat_c = 0
+            refstat_c = int(sn_get_refstat_chain(sn, inchain_map)[c])  # chain anchor
             lambdas_inchain = np.asarray(sn.rates)[refstat_c, inchain]
             lambdas_inchain = lambdas_inchain[np.isfinite(lambdas_inchain)]
             lambda_k[inchain] = np.sum(lambdas_inchain) if len(lambdas_inchain) > 0 else 0.0

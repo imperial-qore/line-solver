@@ -24,17 +24,19 @@
  * `fit_can2` here -- and it is EXACT whenever its answer lands in the unit box.
  * The coefficient tables it reads are `mamap2m_coefficients.h`.
  *
- * WHAT IS NOT PORTED, and is refused by name rather than approximated. When the
- * closed form lands outside the box and the caller asked for `adjust`, the
- * reference repairs it by solving a NONCONVEX program -- the marking equality
- * q2 * den(B1) = num(B1, S11) is bilinear in the unknowns -- with YALMIP's
- * `bmibnb`, a spatial branch-and-bound that returns a GLOBAL optimum, over two
- * sides (B1 below and above the mean) and keeps the better. `line/util/auglag.h`
- * finds a local KKT point, which on a nonconvex feasible set is a different
- * answer, not a slower one; substituting it would report a fit the reference
- * would not have chosen. Every other branch IS ported, including all four
- * degeneracies and the one-variable quadratic repair of the degenerate MMAP
- * form, so the exact path and the degenerate paths are complete.
+ * THE REPAIR IS EXACT, not a local search. When the closed form lands outside
+ * the box and the caller asked for `adjust`, the reference repairs it by solving
+ * a NONCONVEX program -- the marking equality q2 * den(B1) = num(B1, S11) is
+ * bilinear in the unknowns -- to its GLOBAL optimum (YALMIP's `bmibnb` until
+ * 2026-11-29, `mamap22_bilinear_repair.m` since), over two sides (B1 below and
+ * above the mean), keeping the better side or the trivial marking q = p.
+ * `mamap22_repair.h` computes that same global optimum: for fixed B1 the inner
+ * problem is a convex quadratic over an interval, and the outer minimizer lies
+ * in a finite candidate set (interval breakpoints and the stationary points of
+ * the quartic pieces, all roots of polynomials of degree <= 3), which is
+ * enumerated. The chosen (B1, S11) is then fed to the closed form below. Every
+ * other branch is ported too, including all four degeneracies and the
+ * one-variable quadratic repair of the degenerate MMAP form.
  *
  * ARITHMETIC: transcendental, through the fitters it delegates to.
  */
@@ -45,6 +47,7 @@
 
 #include "line/api/mam/amap2_fit_gamma.h"
 #include "line/api/mam/m3a_fit_from.h"
+#include "line/api/mam/mamap22_repair.h"
 #include "line/api/mam/mamap2m_coefficients.h"
 #include "line/api/mam/mamap_marked_poisson.h"
 #include "line/api/mam/map_gamma.h"
@@ -116,6 +119,42 @@ void fit_can2(const Mamap2mCoefficients<T>& c, const T& p1, const T& vB1, const 
             c.Y[2]);
 }
 
+/**
+ * The repair program's data for the B+S inverse, read term by term off
+ * `fit_can1` (form 1: q2 free, (q1, q3) affine) and `fit_can2` (form 2: q3
+ * free, (q1, q2) affine).
+ */
+template <class T>
+mamap22detail::Mamap22RepairCoef repair_coef(const Mamap2mCoefficients<T>& c, int form,
+                                             const T& p1) {
+    auto d = [](const T& v) { return num_traits<T>::to_double(v); };
+    mamap22detail::Mamap22RepairCoef k;
+    if (form == 1) {
+        k.alpha[0] = d(T(-c.G[11] * p1 / c.Y[2]));
+        k.alpha[1] = d(T(c.G[9] * p1 / c.Y[2]));
+        k.beta[0] = d(T(c.G[2] * p1 / c.Y[2]));
+        k.beta[1] = d(T(-c.G[0] * p1 / c.Y[2]));
+        k.gamma[0] = d(T(-(c.G[2] * c.G[10] - c.G[1] * c.G[11]) / c.Y[2]));
+        k.gamma[1] = d(T((c.G[0] * c.G[10] - c.G[1] * c.G[9]) / c.Y[2]));
+        k.n0 = d(T(c.U[9] * p1 * p1));
+        k.c = d(c.U[8]);
+    } else {
+        k.alpha[0] = d(T(c.G[9] * p1 / c.Y[2]));
+        k.alpha[1] = d(T(-c.G[8] * p1 / c.Y[2]));
+        k.beta[0] = d(T(-c.G[1] * p1 / c.Y[2]));
+        k.beta[1] = d(T(c.G[0] * p1 / c.Y[2]));
+        k.gamma[0] = d(T((c.G[1] * c.G[10] - c.G[2] * c.G[9]) / c.Y[2]));
+        k.gamma[1] = d(T(-(c.G[0] * c.G[10] - c.G[2] * c.G[8]) / c.Y[2]));
+        k.n0 = d(T(c.U[8] * p1 * p1));
+        k.c = d(c.U[9]);
+    }
+    k.d0 = d(T(p1 * c.U[11]));
+    k.d1 = d(T(p1 * c.U[10]));
+    k.n1 = d(T(c.U[7] * p1 * p1));
+    k.n2 = d(T(c.U[6] * p1 * p1));
+    return k;
+}
+
 }  // namespace bsdetail
 
 /**
@@ -125,7 +164,7 @@ void fit_can2(const Mamap2mCoefficients<T>& c, const T& p1, const T& vB1, const 
  * @param S            the target class transition matrix; only S(0,0) is used
  * @param classWeights per-class weights; empty means uniform
  * @param bsWeights    the (backward, sigma) weights; empty means (1, 1)
- * @param adjust       repair an infeasible closed form; the repair is unported
+ * @param adjust       repair an infeasible closed form (exact global repair)
  */
 template <class T>
 Mamap22FitResult<T> mamap22_fit_bs_multiclass(const Map<T>& map, const std::vector<T>& p,
@@ -360,13 +399,27 @@ Mamap22FitResult<T> mamap22_fit_bs_multiclass(const Map<T>& map, const std::vect
         finish(q1, q2, q3);
         return out;
     }
-    throw UnsupportedError(ErrorKind{"Infeasible"},
-        "mamap22_fit_bs_multiclass: the closed-form backward-plus-sigma inverse is infeasible for "
-        "these targets, and the reference's repair solves a NONCONVEX bilinear program with "
-        "YALMIP's bmibnb, a spatial branch-and-bound returning a GLOBAL optimum. That solver is "
-        "not ported; a local method would report a different fit under the same name. Pass "
-        "adjust = false to take the clamped closed form, weight the forward moment above sigma so "
-        "mamap2m_fit_fb_multiclass applies, or relax the targets");
+    // The reference's hybrid repair: trivial marking vs the global optimum of the
+    // bilinear program below and above the map mean (see mamap22_repair.h).
+    const mamap22detail::Mamap22RepairChoice ch = mamap22detail::hybrid_repair(
+        bsdetail::repair_coef(c, form, p[0]), dv(B[0]), dv(S(0, 0)), dv(T(cw[0] * bw[0])),
+        dv(T(cw[0] * bw[1])), dv(map_mean(mp)), dv(p[0]));
+    if (ch.trivial) {
+        q1 = q2 = q3 = p[0];
+    } else {
+        const T vB1 = num_traits<T>::from_double(ch.x);
+        const T vS11 = num_traits<T>::from_double(ch.s);
+        if (form == 1)
+            bsdetail::fit_can1(c, p[0], vB1, vS11, denumtol, &q1, &q2, &q3);
+        else
+            bsdetail::fit_can2(c, p[0], vB1, vS11, denumtol, &q1, &q2, &q3);
+    }
+    if (!(feasible(q1) && feasible(q2) && feasible(q3)))
+        throw NumericError(ErrorKind{"Infeasible"},
+            "mamap22_fit_bs_multiclass: feasibility could not be restored by the "
+            "backward-plus-sigma repair for these targets");
+    finish(q1, q2, q3);
+    return out;
 }
 
 /**
@@ -405,12 +458,8 @@ Mmap<T> mamap22_fit_gamma_bs(const T& M1, const T& M2, const T& M3, const T& GAM
     double bestErr = 0.0;
     bool have = false;
     for (std::size_t j = 0; j < a.amaps.size(); ++j) {
-        Mamap22FitResult<T> r;
-        try {
-            r = mamap22_fit_bs_multiclass(a.amaps[j], p, B, S);
-        } catch (const Error&) {
-            continue;
-        }
+        // the reference lets a failing form raise rather than skipping it
+        const Mamap22FitResult<T> r = mamap22_fit_bs_multiclass(a.amaps[j], p, B, S);
         // the reference scores on the FIRST class alone: fB(1) and fS(1,1)
         const double db = num_traits<T>::to_double(T(r.fB[0] / B[0])) - 1.0;
         const double ds = num_traits<T>::to_double(T(r.fS(0, 0) / S(0, 0))) - 1.0;

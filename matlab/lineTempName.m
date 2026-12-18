@@ -9,7 +9,15 @@ function tmpname = lineTempName(solvername, dockerMountable)
 % system temp dir (typically /tmp), so backends that dispatch through Docker
 % (e.g. LQNS) request a HOME-based, mount-accessible location.
 
-baseroot = tempdir;
+% Per-user root under the system temp dir, <tmp>/line_<user>: the temp dir is
+% shared by every user of a machine, and a line_workspace created there by one
+% user (mode 755) locks every other user out of it. Same name as the JAR's
+% SysUtils.userTempRoot and Python line_temp_name.
+user = getenv('USER');
+if isempty(user), user = getenv('USERNAME'); end
+user = regexprep(user, '[^A-Za-z0-9._-]', '_');
+if isempty(user), user = 'user'; end
+baseroot = fullfile(tempdir, ['line_', user]);
 if nargin >= 2 && ~isempty(dockerMountable) && dockerMountable
     homedir = getenv('HOME');
     if ~isempty(homedir)

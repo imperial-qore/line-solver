@@ -47,7 +47,10 @@ public class ClosedClass extends JobClass implements Serializable {
         }
         this.model = model;
         this.refstat = refstat;
-        this.setPriority(priority);
+        // assigned, not set: setPriority discards the owner's cached struct, and the
+        // constructor that rebuilds a resolved Signal runs inside refreshStruct, where
+        // that wiped sn.rtorig (the linked routing) mid-build. MATLAB assigns it too.
+        this.priority = priority;
         this.setDeadline(deadline);
     }
 
@@ -108,7 +111,10 @@ public class ClosedClass extends JobClass implements Serializable {
         this.population = njobs;
         this.model = model;
         this.refstat = refstat;
-        this.setPriority(priority);
+        // assigned, not set: setPriority discards the owner's cached struct, and the
+        // constructor that rebuilds a resolved Signal runs inside refreshStruct, where
+        // that wiped sn.rtorig (the linked routing) mid-build. MATLAB assigns it too.
+        this.priority = priority;
         this.setDeadline(Double.POSITIVE_INFINITY);
     }
 
@@ -157,4 +163,11 @@ public class ClosedClass extends JobClass implements Serializable {
         System.out.format("Closed class: %s\n", this.getName());
     }
 
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    protected Network owningModel() {
+        return this.model;
+    }
 }

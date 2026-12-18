@@ -23,7 +23,9 @@ import jline.util.matrix.Matrix;
  * reads one side of the bracket back per place and class.</p>
  *
  * <p>METHOD NAMES. Four, in two families: {@code spnlp2.upper} and
- * {@code spnlp2.lower} are the Markovian LP and need exponential firing times;
+ * {@code spnlp2.lower} are the Markovian LP and need exponential firing times,
+ * so a phase-type mode is expanded into the state machine of its phases first
+ * (the reference's Section 7);
  * {@code spnlp1.upper} and {@code spnlp1.lower} drop the second-moment,
  * covariance and Little's-law families and the whole E[X_p e_t] block with
  * them, which is what removes the exponential requirement and admits any

@@ -27,6 +27,7 @@ from ....api.io.ports import LQNS_DEFAULT_URL, resolve_lqns_url
 from line_solver import _timeutil
 from ...base import NetworkSolver
 from ....layered import LayeredNetworkElement
+from ....constants import CallType
 from .qnsolver import (QnsolverNetworkMixin, LQNSNetworkResult, QNS_METHODS,
                        is_qns_method, qns_multiserver, qns_feature_set,
                        qns_immfeed_refusal, qns_multiserver_refusal)
@@ -698,6 +699,7 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
                                 elif hd and not np.isnan(entry_tput):
                                     # LQNS omits proc-util here: per-phase value = entry throughput * phase host demand
                                     proc_util[act_pos] = entry_tput * float(hd)
+                            self._parse_call_waiting(activity, act_pos, names, types, edges_waiting)
 
         # Parse task-activities
         for task_acts in root.findall('.//task-activities'):
@@ -720,6 +722,7 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
                         proc_util[act_pos] = float(act_result.get('proc-utilization', 0))
                         resid_visit[act_pos] = _activity_resid_visit(activity, proc_waiting[act_pos],
                                                                      phase1_st[act_pos])
+                        self._parse_call_waiting(activity, act_pos, names, types, edges_waiting)
 
         # Processor utilization of an entry, aggregated from its activity graph.
         # lqns credits host work to whichever level carries the host demand: in
@@ -799,6 +802,20 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
                 if acts and not np.any(np.isnan(resid_t[acts])):
                     resid_t[tidx] = float(np.sum(resid_t[acts]))
 
+        # The raw .lqxo columns, as MATLAB's result.RawAvg (Nodes and Edges),
+        # read back by getRawAvgTables.
+        self._raw_avg = {
+            'Utilization': utilization,
+            'Phase1Utilization': phase1_util,
+            'Phase2Utilization': phase2_util,
+            'Phase1ServiceTime': phase1_st,
+            'Phase2ServiceTime': phase2_st,
+            'Throughput': throughput,
+            'ProcWaiting': proc_waiting,
+            'ProcUtilization': proc_util,
+            'EdgesWaiting': edges_waiting,
+        }
+
         # Build result
         self._result = LQNSResult(
             PN=proc_util,
@@ -813,6 +830,35 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
             method=self.options.method,
             iterations=iterations
         )
+
+    def _parse_call_waiting(self, activity, act_pos: int, names: Dict[int, str],
+                            types: Dict[int, int], edges_waiting: np.ndarray) -> None:
+        """
+        Record the result-call waiting of every synch-call and asynch-call of an
+        activity into edges_waiting, at the call's row of lqn.callpair. Port of
+        the synch-call/asynch-call blocks of MATLAB SolverLQNS.parseXMLResults,
+        which find the row by the call name ``act=>entry`` (synchronous) or
+        ``act->entry`` (asynchronous); the Python struct carries no callnames, so
+        the same row is found by (caller activity, callee entry, call type).
+        """
+        lqn = self._lqn
+        if lqn is None or int(getattr(lqn, 'ncalls', 0) or 0) == 0 or lqn.callpair is None:
+            return
+        for tag, ctype in (('synch-call', CallType.SYNC), ('asynch-call', CallType.ASYNC)):
+            for call_elem in activity.findall(tag):
+                dest_pos = self._find_lqn_elem(names, types, call_elem.get('dest'), LQN_ENTRY)
+                if dest_pos < 0:
+                    continue
+                call_pos = -1
+                for c in range(int(lqn.ncalls)):
+                    if (int(lqn.callpair[c, 0]) == act_pos and int(lqn.callpair[c, 1]) == dest_pos
+                            and int(lqn.calltype[c]) == int(ctype)):
+                        call_pos = c
+                        break
+                call_result = call_elem.find('result-call')
+                if call_pos >= 0 and call_result is not None:
+                    w = call_result.get('waiting', '')
+                    edges_waiting[call_pos] = float(w) if w else np.nan
 
     def _build_names_from_xml(self, root) -> Tuple[Dict[int, str], Dict[int, int]]:
         """
@@ -1051,44 +1097,53 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
 
     def getRawAvgTables(self) -> Tuple[pd.DataFrame, pd.DataFrame]:
         """
-        Get raw average tables including call metrics.
+        Get the raw LQNS result tables, as MATLAB SolverLQNS.getRawAvgTables.
 
         Returns:
-            Tuple of (avg_table, call_avg_table) DataFrames
+            Tuple of (NodeAvgTable, CallAvgTable) DataFrames. NodeAvgTable has
+            one row per layered element with columns Node, NodeType,
+            Utilization, Phase1Utilization, Phase2Utilization,
+            Phase1ServiceTime, Phase2ServiceTime, Throughput, ProcWaiting,
+            ProcUtilization, read straight from the .lqxo. CallAvgTable has one
+            row per call with columns SourceNode, TargetNode, Type (lqn.calltype)
+            and Waiting (result-call waiting), and is empty when the model has
+            no calls.
         """
-        result = self.getAvg()
+        if not self._layered:
+            raise LineUnsupportedError(
+                "getRawAvgTables needs a LayeredNetwork and this SolverLQNS holds a flat Network; use getAvgTable().",
+                error_id='LINE:unsupported:Analysis')
+        self.getAvg()
 
-        # Get node info
-        if hasattr(self, '_parsed_names') and self._parsed_names:
-            names = self._parsed_names
+        lqn = self._lqn if self._lqn is not None else self.getStruct()
+        raw = self._raw_avg
+        nidx = int(lqn.nidx)
+
+        node_names = [str(lqn.names[o]) for o in range(nidx)]
+        node_types = [self._get_node_type(o) for o in range(nidx)]
+        avg_table = pd.DataFrame({
+            'Node': node_names,
+            'NodeType': node_types,
+            'Utilization': raw['Utilization'][:nidx],
+            'Phase1Utilization': raw['Phase1Utilization'][:nidx],
+            'Phase2Utilization': raw['Phase2Utilization'][:nidx],
+            'Phase1ServiceTime': raw['Phase1ServiceTime'][:nidx],
+            'Phase2ServiceTime': raw['Phase2ServiceTime'][:nidx],
+            'Throughput': raw['Throughput'][:nidx],
+            'ProcWaiting': raw['ProcWaiting'][:nidx],
+            'ProcUtilization': raw['ProcUtilization'][:nidx],
+        })
+
+        ncalls = int(getattr(lqn, 'ncalls', 0) or 0)
+        if ncalls == 0:
+            call_avg_table = pd.DataFrame()
         else:
-            names = self._get_node_names()
-
-        # Build average table rows (preserves NaN for values not computed)
-        rows = []
-        for idx, name in names.items():
-            i = idx
-            if i < len(result.QN):
-                node_type = self._get_node_type(idx)
-                rows.append({
-                    'Node': name,
-                    'NodeType': node_type,
-                    'QLen': result.QN[i],
-                    'Util': result.UN[i],
-                    'RespT': result.RN[i],
-                    'ResidT': result.WN[i],
-                    'ArvR': np.nan,    # LQNS doesn't compute ArvR
-                    'Tput': result.TN[i],
-                })
-
-        avg_table = pd.DataFrame(rows)
-
-        # Build call average table (inter-entry calls)
-        # This table shows call statistics between entries
-        call_rows = []
-        # For now, return an empty call table - full implementation would
-        # parse call statistics from LQNS output
-        call_avg_table = pd.DataFrame(call_rows, columns=['From', 'To', 'CallRate', 'Wait'])
+            call_avg_table = pd.DataFrame({
+                'SourceNode': [str(lqn.names[int(lqn.callpair[c, 0])]) for c in range(ncalls)],
+                'TargetNode': [str(lqn.names[int(lqn.callpair[c, 1])]) for c in range(ncalls)],
+                'Type': [CallType(int(lqn.calltype[c])) for c in range(ncalls)],
+                'Waiting': raw['EdgesWaiting'][:ncalls],
+            })
 
         return avg_table, call_avg_table
 

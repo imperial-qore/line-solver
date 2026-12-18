@@ -25,20 +25,30 @@ public class Solver_qns_analyzer {
      * Check if a native {@code qnsolver} binary is available on the PATH.
      */
     public static boolean hasNativeQNSolver() {
+        Process process = null;
         try {
             File devNull = new File(System.getProperty("os.name").toLowerCase().contains("win") ? "NUL" : "/dev/null");
             ProcessBuilder pb = new ProcessBuilder("qnsolver", "--help");
             pb.redirectOutput(devNull);
             pb.redirectError(devNull);
-            Process process = pb.start();
-            process.waitFor();
-            return true;
+            process = pb.start();
+            double seconds = Math.min(5, jline.util.LineTimeout.remaining());
+            if (!process.waitFor((long) Math.ceil(Math.max(0, seconds) * 1000),
+                    java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                jline.util.LineTimeout.check("qnsolver availability check");
+                return false;
+            }
+            return process.exitValue() == 0;
         } catch (java.io.IOException e) {
             // qnsolver is not on PATH
             return false;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
+        } finally {
+            if (process != null && process.isAlive()) {
+                process.destroyForcibly();
+            }
         }
     }
 

@@ -50,6 +50,13 @@ StartNr = cell(1,R);
 PreemptNr = cell(1,R);
 sncr = cell(1,R);
 
+% A parfor worker is a separate MATLAB session that never ran lineStart, so
+% its LINE globals (GlobalConstants.Immediate, Zero, the tolerances) are
+% empty: State.afterEventCache then assigned [] as an immediate rate and
+% raised MATLAB:subsassigndimmismatch. Hand the client's values to every
+% replication, which installs them before simulating.
+lineGlobals = line_globals_snapshot();
+
 parfor r = 1:R
     repoptions = laboptions;
     repoptions.samples = perRepSamples;
@@ -58,7 +65,7 @@ parfor r = 1:R
     % (lab_idx-1) which is 0 inside parfor, so this seed is used verbatim.
     repoptions.seed = baseSeed + r - 1;
     [XNr{r},UNr{r},QNr{r},RNr{r},TNr{r},CNr{r},sncr{r},StartNr{r},PreemptNr{r}] = ...
-        run_replica(snc, init_state, repoptions);
+        run_replica(snc, init_state, repoptions, lineGlobals);
 end
 
 % average the per-replication estimates
@@ -93,6 +100,20 @@ for k=1:snc.nclasses
             if dlysum > 0
                 sn.nodeparam{ind}.actualdelayedhitprob(k) = dlysum;
             end
+            % retrieval-system expected latency: the replica average of the
+            % serial estimate each replication measured (run_replica)
+            if length(sn.nodeparam{ind}.hitclass)>=k
+                zsum = 0;
+                for l=1:R
+                    qntmp = sncr{l};
+                    if isfield(qntmp.nodeparam{ind},'actualresidt') && numel(qntmp.nodeparam{ind}.actualresidt) >= k
+                        zsum = zsum + (1/R) * qntmp.nodeparam{ind}.actualresidt(k);
+                    else
+                        zsum = NaN;
+                    end
+                end
+                sn.nodeparam{ind}.actualresidt(k) = zsum;
+            end
         end
     end
 end
@@ -101,10 +122,12 @@ tranSysState=[];
 tranSync=[];
 end
 
-function [XN,UN,QN,RN,TN,CN,sncl,StartN,PreemptN]=run_replica(sn, init_state, repoptions)
+function [XN,UN,QN,RN,TN,CN,sncl,StartN,PreemptN]=run_replica(sn, init_state, repoptions, lineGlobals)
 % Run a single SSA replication and reduce it to per-station/class averages.
 % Kept as a local function so the (parfor-unfriendly) nested indexing runs
 % in an ordinary function workspace.
+
+line_globals_install(lineGlobals);
 
 M = sn.nstations;
 K = sn.nclasses;
@@ -242,8 +265,91 @@ for k=1:K
                     sncl.nodeparam{ind}.actualhitprob(k) = NaN;
                     sncl.nodeparam{ind}.actualmissprob(k) = NaN;
                 end
+                sncl.nodeparam{ind}.actualresidt(k) = replica_retrieval_latency(sncl, ind, isf, k, h, m, QN, TNcache, tranSysState);
             end
         end
     end
 end
+end
+
+function expectedLatency = replica_retrieval_latency(sn, ind, isf, k, h, m, QN, TNcache, tranSysState)
+% Retrieval-system expected latency of read class K at cache node IND over one
+% replication, the estimator of solver_ssa_analyzer_serial (eq. latency tot):
+%
+%   Z_k = (inflight_k + d_k) / (hit_k + miss_k departure rate at the cache)
+%
+% inflight_k is the population of the retrieval classes of K (QN), d_k the
+% time average of block B (the requests merged onto an in-flight fetch) over
+% the recorded path, and the denominator the hit-class plus miss-class
+% departure rate, which already holds the released delayed hits. NaN for a
+% class without a retrieval system or a cache that receives no reads.
+expectedLatency = NaN;
+np = sn.nodeparam{ind};
+if ~(isfield(np, 'retrievalSystemQueueIndices') ...
+        && isKey(np.retrievalSystemQueueIndices, int32(k-1)) ...
+        && ~isempty(np.retrievalSystemQueueIndices{int32(k-1)}))
+    return
+end
+[~, ~, rcOrigClass] = State.cacheRetrievalClassMap(sn, ind);
+dk = 0;
+if ~isempty(rcOrigClass) && iscell(tranSysState) ...
+        && numel(tranSysState) >= 1+isf && ~isempty(tranSysState{1})
+    cumt = tranSysState{1}(:);
+    dt = [cumt(1); diff(cumt)];
+    Ttot = sum(dt);
+    X = tranSysState{1+isf};
+    nrc = numel(rcOrigClass);
+    if Ttot > 0 && size(X,2) >= nrc
+        bmean = (dt' * X(:,(size(X,2)-nrc+1):size(X,2))) / Ttot;
+        dk = sum(bmean(rcOrigClass == k));
+    end
+end
+inflightk = 0;
+if isfield(np,'retrievalClasses') && size(np.retrievalClasses,2) >= k
+    for i = 1:size(np.retrievalClasses,1)
+        r = np.retrievalClasses(i,k);
+        if r > 0 && r <= size(QN,2)
+            qr = QN(:,r);
+            inflightk = inflightk + sum(qr(~isnan(qr)));
+        end
+    end
+end
+readRate = 0;
+if h > 0
+    readRate = readRate + TNcache(isf,h);
+end
+if m > 0
+    readRate = readRate + TNcache(isf,m);
+end
+if readRate > GlobalConstants.Zero
+    expectedLatency = (inflightk + dk) / readRate;
+end
+end
+
+function g = line_globals_snapshot()
+% The client's LINE globals, as lineStart set them.
+global LINEStdOut LINEVerbose LINEVersion LINEDoChecks LINEDummyMode
+global LINECoarseTol LINEFineTol LINEImmediate LINEZero LINEMaxInt
+global BuToolsVerbose BuToolsCheckInput BuToolsCheckPrecision
+g = struct('LINEStdOut', LINEStdOut, 'LINEVerbose', LINEVerbose, ...
+    'LINEVersion', LINEVersion, 'LINEDoChecks', LINEDoChecks, ...
+    'LINEDummyMode', LINEDummyMode, 'LINECoarseTol', LINECoarseTol, ...
+    'LINEFineTol', LINEFineTol, 'LINEImmediate', LINEImmediate, ...
+    'LINEZero', LINEZero, 'LINEMaxInt', LINEMaxInt, ...
+    'BuToolsVerbose', BuToolsVerbose, 'BuToolsCheckInput', BuToolsCheckInput, ...
+    'BuToolsCheckPrecision', BuToolsCheckPrecision);
+end
+
+function line_globals_install(g)
+% Install the client's LINE globals in this (possibly worker) session.
+global LINEStdOut LINEVerbose LINEVersion LINEDoChecks LINEDummyMode
+global LINECoarseTol LINEFineTol LINEImmediate LINEZero LINEMaxInt
+global BuToolsVerbose BuToolsCheckInput BuToolsCheckPrecision
+LINEStdOut = g.LINEStdOut; LINEVerbose = g.LINEVerbose;
+LINEVersion = g.LINEVersion; LINEDoChecks = g.LINEDoChecks;
+LINEDummyMode = g.LINEDummyMode; LINECoarseTol = g.LINECoarseTol;
+LINEFineTol = g.LINEFineTol; LINEImmediate = g.LINEImmediate;
+LINEZero = g.LINEZero; LINEMaxInt = g.LINEMaxInt;
+BuToolsVerbose = g.BuToolsVerbose; BuToolsCheckInput = g.BuToolsCheckInput;
+BuToolsCheckPrecision = g.BuToolsCheckPrecision;
 end

@@ -23,7 +23,7 @@ import numpy as np
 
 from ...constants import ProcessType
 from ..mc import dtmc_solve
-from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError, LineUnsupportedValueError
 
 __all__ = [
     'dph_from_dist', 'dph_to_dmap', 'dmap_to_dph', 'dmap_is_renewal',
@@ -122,7 +122,13 @@ def dmap_to_dph(D0: np.ndarray, D1: np.ndarray) -> Tuple[np.ndarray, np.ndarray]
 
 
 def dmap_moment(D0: np.ndarray, D1: np.ndarray, orders: Sequence[int]) -> List[float]:
-    """Raw moments of the interevent time of a DMAP, orders 1 to 3."""
+    """Raw moments of the interevent time of a DMAP, for any orders >= 1.
+
+    With A = (I-D0)^-1 and A @ D1 @ e = e, the RISING factorial moments are
+    E[X(X+1)...(X+k-1)] = k! * al @ A^k @ e, and the raw moments follow from
+    x^n = sum_k (-1)^(n-k) S(n,k) x(x+1)...(x+k-1), with S(n,k) the Stirling
+    numbers of the second kind (port of MATLAB kpctoolbox dmap_moment.m).
+    """
     D0 = np.asarray(D0, dtype=float)
     D1 = np.asarray(D1, dtype=float)
     n = D0.shape[0]
@@ -130,18 +136,30 @@ def dmap_moment(D0: np.ndarray, D1: np.ndarray, orders: Sequence[int]) -> List[f
     P = np.linalg.solve(np.eye(n) - D0, D1)
     al = np.asarray(dtmc_solve(P)).reshape(1, -1)
     A = np.linalg.inv(np.eye(n) - D0)
-    Ae = A @ e
-    m1 = float(al @ Ae)
     out = []
     for i in orders:
-        if i == 1:
-            out.append(m1)
-        elif i == 2:
-            out.append(float(2 * al @ A @ Ae) - m1)
-        elif i == 3:
-            out.append(float(6 * al @ A @ A @ Ae) - float(6 * al @ A @ Ae) + m1)
-        else:
-            raise LineUnsupportedValueError("dmap_moment: raw moments of order > 3 not implemented", error_id='LINE:unsupported:MomentOrder')
+        if int(i) != i or i < 1:
+            raise LineInputError(f"dmap_moment: moment orders must be positive integers, got {i}",
+                                 error_id='LINE:input:Argument')
+        i = int(i)
+        if np.any(np.isnan(D0)):
+            out.append(float('nan'))
+            continue
+        # Stirling numbers of the second kind S(i,k), k = 1..i (index k-1)
+        stirling = [0.0] * i
+        stirling[0] = 1.0
+        for m in range(2, i + 1):
+            for k in range(m, 1, -1):
+                stirling[k - 1] = k * stirling[k - 1] + stirling[k - 2]
+        v = al
+        mom = 0.0
+        kfact = 1.0
+        for k in range(1, i + 1):
+            v = v @ A
+            kfact *= k
+            sign = 1.0 if (i - k) % 2 == 0 else -1.0
+            mom += sign * stirling[k - 1] * kfact * float((v @ e)[0, 0])
+        out.append(mom)
     return out
 
 

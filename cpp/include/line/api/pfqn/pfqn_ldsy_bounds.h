@@ -95,11 +95,11 @@ T ldsy_mva_x(const std::vector<T>& D, int N, const T& Z) {
 /**
  * @brief Shanthikumar-Yao (1988) throughput bounds for queue-dependent rates.
  *
- * @param L  (M) base demands
- * @param N  population, at least 1
- * @param Z  total think time of the infinite-server stations
- * @param mu (M x Nmu) rate scaling, the pfqn_mvald convention; columns beyond
- *           Nmu repeat the last one (limited load dependence). Empty for ones.
+ * @param Lin  (M) base demands
+ * @param N    population, at least 1
+ * @param Zin  total think time of the infinite-server stations
+ * @param muIn (M x Nmu) rate scaling, the pfqn_mvald convention; columns beyond
+ *             Nmu repeat the last one (limited load dependence). Empty for ones.
  */
 template <class T>
 LdsyBounds<T> pfqn_ldsy_bounds(const std::vector<T>& Lin, int N, const T& Zin, const Matrix<T>& muIn) {
@@ -284,7 +284,8 @@ LdsyBounds<T> pfqn_ldsy_bounds(const std::vector<T>& Lin, int N, const T& Zin, c
             for (std::size_t i = 0; i < Ms; ++i) {
                 T Di;
                 if (!isld[i]) {
-                    Di = L[i];
+                    // a station whose rate is constant on 1..N serves at that rate, not at 1
+                    Di = T(L[i] / mu[i][0]);
                     Dtot += Di;
                     Mtot += 1;
                 } else {

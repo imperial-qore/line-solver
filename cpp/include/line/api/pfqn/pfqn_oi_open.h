@@ -63,15 +63,24 @@ struct OiOpenResult {
  * @param lambda (R) class traffic offered to the station (>= 0)
  * @param mu     permutation-invariant total service rate mu(n) on the count vector
  * @param opt    tol, taumax, maxstates of the cutoff search and 'oi.trunc'
+ * @param admissible optional admissible(n) on the per-class count vector. When
+ *               set, the station holds only the states with admissible(n) true
+ *               and an arrival that would leave the set is lost (an OI loss
+ *               queue). The set must contain 0 and be closed under removing a
+ *               job; the law is the unrestricted one renormalized over it.
+ *               Example: the FCFM non-bipartite matching model (Comte 2022) is
+ *               mu(n) = lambda(N(supp n)) with admissible(n) true when supp n is
+ *               an independent set of the compatibility graph.
  */
 template <class T>
 OiOpenResult<T> pfqn_oi_open(const std::vector<T>& lambda,
                              const std::function<T(const std::vector<int>&)>& mu,
-                             const OiMixedOptions& opt = OiMixedOptions()) {
+                             const OiMixedOptions& opt = OiMixedOptions(),
+                             const std::function<bool(const std::vector<int>&)>& admissible = nullptr) {
     const std::size_t R = lambda.size();
     const T zero = num_traits<T>::from_int(0);
     const OiMixedResult<T> m = pfqn_oi_mixed<T>(
-        lambda, std::vector<double>(R, std::numeric_limits<double>::infinity()), mu, opt);
+        lambda, std::vector<double>(R, std::numeric_limits<double>::infinity()), mu, opt, admissible);
     OiOpenResult<T> out;
     out.stable = m.stable;
     out.tau = m.tau;

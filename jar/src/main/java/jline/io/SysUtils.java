@@ -441,43 +441,55 @@ public final class SysUtils {
         return jmtPath;
     }
 
+    /**
+     * Locates {@code line-viewer.jar}, as MATLAB {@code lineViewerGetPath.m} does:
+     * in the installation's {@code common/} folder, refusing by name when it is
+     * not there.
+     *
+     * <p>The search is the one {@link #jmtFindPath()} uses: the directory of the
+     * running jar and its ancestors, then the working directory and its
+     * ancestors, each tried as itself and as its {@code common/} child, and a
+     * candidate counts only when the jar is really in it. Nothing is created:
+     * the old code resolved {@code common} against the root folder, which for a
+     * jar living IN {@code common/} is {@code common/common}, and created that
+     * directory as a side effect of asking.</p>
+     *
+     * @return the path of an existing line-viewer.jar
+     * @throws LineExternalException when no line-viewer.jar is found
+     */
     public static String lineViewerGetPath() {
-        String currentDir = System.getProperty("user.dir");
-        if (currentDir == null) currentDir = System.getProperty("java.io.tmpdir");
-        if (currentDir == null) currentDir = ".";
-        Path currentPath = Paths.get(currentDir);
-        while (currentPath != null && currentPath.getNameCount() > 0) {
-            Path commonPath = currentPath.resolve("common");
-            if (Files.exists(commonPath) && Files.isDirectory(commonPath)) {
-                Path jarPath = commonPath.resolve("line-viewer.jar");
-                if (Files.exists(jarPath)) return jarPath.toString();
+        for (Path dir = runningJarDir(); dir != null; dir = dir.getParent()) {
+            Path found = fileUnder(dir, "line-viewer.jar");
+            if (found != null) {
+                return found.toString();
             }
-            currentPath = currentPath.getParent();
         }
+        for (Path dir = workingDir(); dir != null; dir = dir.getParent()) {
+            Path found = fileUnder(dir, "line-viewer.jar");
+            if (found != null) {
+                return found.toString();
+            }
+        }
+        Path jarDir = runningJarDir();
+        Path base = (jarDir != null) ? jarDir : workingDir();
+        Path expected = "common".equals(String.valueOf(base.getFileName()))
+                ? base.resolve("line-viewer.jar")
+                : base.resolve("common").resolve("line-viewer.jar");
+        throw new LineExternalException(ErrorId.external("Java"), "line-viewer.jar not found at "
+                + expected + ". Please build it and place it in the common folder.");
+    }
 
-        String rf = getRootFolder();
-        try {
-            if (rf != null) {
-                Path commonPath = Paths.get(rf, "common");
-                if (!Files.exists(commonPath)) Files.createDirectories(commonPath);
-                return commonPath.resolve("line-viewer.jar").toString();
-            } else {
-                URI jarLocation = GlobalConstants.class.getProtectionDomain().getCodeSource().getLocation().toURI();
-                Path jarPath = Paths.get(jarLocation);
-                Path jarDir = Files.isDirectory(jarPath) ? jarPath : jarPath.getParent();
-                Path commonPath = jarDir.resolve("common");
-                if (!Files.exists(commonPath)) Files.createDirectories(commonPath);
-                return commonPath.resolve("line-viewer.jar").toString();
-            }
-        } catch (Exception e) {
-            try {
-                Path commonPath = Paths.get(currentDir, "common");
-                if (!Files.exists(commonPath)) Files.createDirectories(commonPath);
-                return commonPath.resolve("line-viewer.jar").toString();
-            } catch (IOException ioe) {
-                return Paths.get(currentDir, "common", "line-viewer.jar").toString();
-            }
+    /** The file {@code name} under {@code dir} or {@code dir/common}, if one is really there. */
+    private static Path fileUnder(Path dir, String name) {
+        if (dir == null) {
+            return null;
         }
+        Path here = dir.resolve(name);
+        if (Files.isRegularFile(here)) {
+            return here;
+        }
+        Path nested = dir.resolve("common").resolve(name);
+        return Files.isRegularFile(nested) ? nested : null;
     }
 
     public static String system(String cmd) {
@@ -633,6 +645,26 @@ public final class SysUtils {
     }
 
     /**
+     * The per-user root for staging under the system temp dir:
+     * {@code <tmp>/line_<user>}.
+     *
+     * The system temp dir is shared by every user of the machine, and the first
+     * user to stage a model used to create {@code <tmp>/line_workspace} mode 755,
+     * locking everyone else out of it: on picard02, a directory another user made
+     * on 2026-11-15 failed every JMT case of the 2026-11-30 jar phase with
+     * {@code AccessDeniedException}. A user-named parent cannot be claimed by
+     * anyone else. MATLAB {@code lineTempName.m} and Python
+     * {@code line_temp_name} resolve the same name.
+     *
+     * @return the per-user staging root, which need not exist yet
+     */
+    public static Path userTempRoot() {
+        String user = System.getProperty("user.name");
+        String safe = (user == null) ? "" : user.replaceAll("[^A-Za-z0-9._-]", "_");
+        return systemTempDir().resolve("line_" + (safe.isEmpty() ? "user" : safe));
+    }
+
+    /**
      * As {@link #lineTempName(String)}, but when {@code mountable} is true the
      * workspace is rooted under {@code $HOME/.line} instead of the system temp
      * dir. Snap-confined Docker cannot bind-mount the system temp dir (typically
@@ -651,9 +683,9 @@ public final class SysUtils {
             String home = System.getProperty("user.home");
             baseRoot = (home != null && !home.isEmpty())
                     ? Paths.get(home, ".line")
-                    : systemTempDir();
+                    : userTempRoot();
         } else {
-            baseRoot = systemTempDir();
+            baseRoot = userTempRoot();
         }
         // "line_workspace", not "workspace": MATLAB lineTempName.m, the C++
         // util/tempdir.h and the Python api/io/sysutils.py twin all resolve that

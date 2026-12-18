@@ -160,25 +160,58 @@ public class AfterGlobalEvent implements Serializable {
             }
         }
 
-        // Handle simulation case - select one outcome randomly
-        if (isSimulation && outspace.getNumRows() > 1) {
-            double totRate = outrate.elementSum();
-            Matrix cumRate = outrate.cumsumViaCol();
-            cumRate = Matrix.scaleMult(cumRate, 1.0 / totRate);
-            double rand = Maths.rand();
-            int firingCtr = 0;
-            for (int i = 0; i < cumRate.getNumRows(); i++) {
-                if (rand > cumRate.get(i, 0)) {
-                    firingCtr = i + 1;
-                }
+        // Handle simulation case - select one outcome randomly. As in MATLAB
+        // (afterGlobalEvent.m, final isSimulation block) the outcome is drawn
+        // by its EFFECTIVE rate rate .* prob, and the effective total is
+        // returned with probability 1: an ENABLE outcome carries the
+        // multinomial (or hypergeometric) weight of its phase split in prob at
+        // a common Immediate rate, so drawing by rate alone picked every split
+        // with the same chance.
+        if (isSimulation && outspace.getNumRows() > 1 && !outprob.isEmpty()) {
+            int nout = outspace.getNumRows();
+            double[] effRate = new double[nout];
+            double totRate = 0.0;
+            for (int i = 0; i < nout; i++) {
+                double ri = outrate.get(outrate.getNumRows() > i ? i : outrate.getNumRows() - 1, 0);
+                double pi = outprob.get(outprob.getNumRows() > i ? i : outprob.getNumRows() - 1, 0);
+                effRate[i] = ri * pi;
+                totRate += effRate[i];
             }
-            if (firingCtr >= outspace.getNumRows()) {
-                firingCtr = outspace.getNumRows() - 1;
+            int firingCtr;
+            if (totRate > 0) {
+                double rand = Maths.rand();
+                double cum = 0.0;
+                firingCtr = 0;
+                for (int i = 0; i < nout; i++) {
+                    cum += effRate[i];
+                    if (rand > cum / totRate) {
+                        firingCtr = i + 1;
+                    }
+                }
+                if (firingCtr >= nout) {
+                    firingCtr = nout - 1;
+                }
+                outrate = new Matrix(1, 1);
+                outrate.set(0, 0, totRate);
+                outprob = new Matrix(1, 1);
+                outprob.set(0, 0, 1.0);
+            } else {
+                // all effective rates are zero: the first outcome with a
+                // nonzero probability, else the first, at rate 0
+                firingCtr = 0;
+                for (int i = 0; i < outprob.getNumRows(); i++) {
+                    if (outprob.get(i, 0) > 0) {
+                        firingCtr = i;
+                        break;
+                    }
+                }
+                double chosenProb = outprob.get(outprob.getNumRows() > firingCtr ? firingCtr : outprob.getNumRows() - 1, 0);
+                outrate = new Matrix(1, 1);
+                outrate.set(0, 0, 0.0);
+                outprob = new Matrix(1, 1);
+                outprob.set(0, 0, chosenProb);
             }
             outspace = Matrix.extractRows(outspace, firingCtr, firingCtr + 1, null);
-            outrate = new Matrix(1, 1);
-            outrate.set(0, 0, totRate);
-            outprob = Matrix.extractRows(outprob, firingCtr, firingCtr + 1, null);
             if (outcomp.getNumRows() > firingCtr) {
                 outcomp = Matrix.extractRows(outcomp, firingCtr, firingCtr + 1, null);
             }

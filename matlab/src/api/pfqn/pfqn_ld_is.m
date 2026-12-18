@@ -23,8 +23,9 @@ function [G, lG] = pfqn_ld_is(L, N, Z, mu, options)
 % because summing over the orderings of each segment independently reproduces
 % prod_m F_m(n_m), and each count split (n_1,...,n_S) is realized exactly once.
 %
-% Estimator. An ordering c is drawn by placing, at each step, a uniformly random
-% present class; p(c) is the product of the reciprocal branching factors. For the
+% Estimator. An ordering c is drawn by placing, at each step, class r with
+% probability proportional to its remaining jobs (a uniform shuffle of the jobs,
+% so p(c) = prod_r(N_r!)/ell! for every c; see options.proposal). For the
 % sampled c the inner sum over ALL cut vectors is computed exactly by the
 % dynamic program
 %   A_0(0) = 1,   A_m(k) = sum_{j=0}^{k} A_{m-1}(j) * w_m(c_{j+1..k}),
@@ -42,7 +43,14 @@ function [G, lG] = pfqn_ld_is(L, N, Z, mu, options)
 %             load-independent case mu(i,k) = 1 (see PFQN_IS).
 %   options - solver options (optional). Fields used:
 %               .samples  number of IS samples (default 1e4);
-%               .seed     RNG seed for reproducibility (optional).
+%               .seed     RNG seed for reproducibility (optional);
+%               .proposal 'counts' (default: class r with probability
+%                         proportional to its remaining jobs, i.e. a uniform
+%                         shuffle of the jobs), 'uniform' (uniformly random
+%                         present class at each step) or 'mixture' (each ordering
+%                         drawn by one of the two, chosen by a fair coin, and
+%                         weighted by the 50/50 mixture density). All are
+%                         unbiased.
 %
 % Returns:
 %   G  - IS estimate of the normalizing constant G(N).
@@ -81,6 +89,16 @@ end
 if isfield(options, 'seed') && ~isempty(options.seed)
     rng(options.seed);
 end
+proposal = 'counts';
+if isfield(options, 'proposal') && ~isempty(options.proposal)
+    proposal = lower(options.proposal);
+end
+if ~any(strcmp(proposal, {'uniform', 'counts', 'mixture'}))
+    line_error(mfilename, 'options.proposal must be ''uniform'', ''counts'' or ''mixture''.');
+end
+useCounts = strcmp(proposal, 'counts');
+useMix = strcmp(proposal, 'mixture');
+logpc = sum(gammaln(N + 1)) - gammaln(ell + 1);   % 'counts': prod(N_r!)/ell!
 
 if ell == 0
     G = 1; lG = 0;
@@ -116,16 +134,28 @@ end
 
 acc = 0;
 for s = 1:nsamples
-    % ---- draw an ordering c (uniformly random present class at each step) ---
+    % ---- draw an ordering c according to the proposal ---------------------
     x = N;
     c = zeros(1, ell);
-    logp = 0;
+    logpu = 0;                               % log p(c) under 'uniform'
+    if useMix
+        drawCounts = rand < 0.5;             % pick one rule for the whole ordering
+    else
+        drawCounts = useCounts;
+    end
     for ppos = 1:ell
-        avail = find(x > 0);
-        na = numel(avail);
-        pick = avail(randi(na));
+        if drawCounts
+            % class r with probability x_r/sum(x): a uniform random shuffle of
+            % the job multiset, so p(c) = logpc for every ordering
+            pick = find(rand * (ell - ppos + 1) < cumsum(x), 1);
+            if useMix, logpu = logpu - log(nnz(x)); end
+        else
+            avail = find(x > 0);
+            na = numel(avail);
+            pick = avail(randi(na));
+            logpu = logpu - log(na);
+        end
         c(ppos) = pick;
-        logp = logp - log(na);
         x(pick) = x(pick) - 1;
     end
 
@@ -147,6 +177,14 @@ for s = 1:nsamples
             end
         end
         A = Anew;
+    end
+    if useMix                                % defensive mixture density
+        hi = max(logpu, logpc);
+        logp = hi + log(0.5 * exp(logpu - hi) + 0.5 * exp(logpc - hi));
+    elseif useCounts
+        logp = logpc;
+    else
+        logp = logpu;
     end
     acc = acc + A(ell + 1) * exp(-logp);
 end

@@ -162,7 +162,7 @@ inline void reject_unknown_workflow_keys(const json& model) {
  * composed model, where the series-parallel and quorum rules actually apply.
  */
 template <class T>
-workflow::Workflow<T> build_workflow_from_json(const detail::json& root) {
+workflow::Workflow<T> build_workflow_from_json(const detail::json& root) try {
     using detail::json;
     const json& model = root.contains("model") ? root.at("model") : root;
     const std::string mtype = model.value("type", std::string("Workflow"));
@@ -209,6 +209,8 @@ workflow::Workflow<T> build_workflow_from_json(const detail::json& root) {
     }
 
     return wf;
+} catch (const detail::json::exception& e) {
+    throw InputError(ErrorKind{"Model"}, std::string("workflow_reader: invalid model: ") + e.what());
 }
 
 /** Read a Workflow model.json off disk. */
@@ -217,9 +219,7 @@ workflow::Workflow<T> read_workflow_json(const std::string& path) {
     std::ifstream in(path.c_str());
     if (!in)
         throw InputError(ErrorKind{"File"}, "workflow_reader: cannot open '" + path + "'");
-    detail::json root;
-    in >> root;
-    return build_workflow_from_json<T>(root);
+    return build_workflow_from_json<T>(detail::read_model_document(in, path));
 }
 
 }  // namespace io

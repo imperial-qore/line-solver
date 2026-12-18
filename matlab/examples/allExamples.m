@@ -121,6 +121,21 @@ fprintf(1,'\n\nExample: <strong>fj_nojoin</strong>\n');
 fprintf(1,'This example shows a model with a fork but without a join.\n');
 clear; fj_nojoin; fprintf(1,'Pausing...'); pause(3.0);
 
+%%
+fprintf(1,'\n<strong>RUNNING: basic/matching examples</strong>');
+fprintf(1,'\n\nExample: <strong>matching_k3</strong>\n');
+fprintf(1,'This example shows an FCFM stochastic matching model on the complete graph K3.\n');
+clear; matching_k3; fprintf(1,'Pausing...'); pause(3.0);
+fprintf(1,'\n\nExample: <strong>matching_c5</strong>\n');
+fprintf(1,'This example shows an FCFM stochastic matching model on the 5-cycle.\n');
+clear; matching_c5; fprintf(1,'Pausing...'); pause(3.0);
+fprintf(1,'\n\nExample: <strong>matching_paw_comte</strong>\n');
+fprintf(1,'This example shows the paw matching model of Comte (2022), with and without a finite buffer.\n');
+clear; matching_paw_comte; fprintf(1,'Pausing...'); pause(3.0);
+fprintf(1,'\n\nExample: <strong>matching_k3_reneging</strong>\n');
+fprintf(1,'This example shows FCFM matching on K3 with Erlang and exponential patience, solved by CTMC and SSA.\n');
+clear; matching_k3_reneging; fprintf(1,'Pausing...'); pause(3.0);
+
 
 %%
 fprintf(1,'\n<strong>RUNNING: advanced/loadDependent examples</strong>');

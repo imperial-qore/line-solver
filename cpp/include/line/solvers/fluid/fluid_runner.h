@@ -57,6 +57,7 @@
 #include "line/solvers/fluid/fluid_nonhyperbolic.h"
 #include "line/solvers/fluid/fluid_passage.h"
 #include "line/solvers/fluid/fluid_stiff.h"
+#include "line/solvers/fluid/fluid_sys_resptime.h"
 #include "line/api/sn/sn_patience_handles.h"
 #include "line/solvers/fluid/fluid_petri.h"
 #include "line/solvers/fluid/solver_fluid.h"
@@ -657,8 +658,13 @@ FluidSolution fluid_fork_join_run(const qn::NetworkStruct<T>& sn, const FluidOpt
             // the fork-join branch returns before. Marking here turned a
             // saturated auxiliary class's RespT into +inf, the branch times
             // then dropped out of fj_ordstat_exp and its quorum exceeded n.
-            return fluid_as_mva_solution<T>(
-                solver_fluid_run_analyzer_core<T>(V, inner, nullptr, nullptr, nullptr, nullptr));
+            // fldDispatch runs solver_fluid_analyzer, which publishes an open
+            // class's system response time as the sum of its residence times on
+            // the transformed model; the driver then drops the auxiliary columns.
+            FluidSolution s =
+                solver_fluid_run_analyzer_core<T>(V, inner, nullptr, nullptr, nullptr, nullptr);
+            if (!fluid_has_cache(V)) fluid_open_sys_resptime(V, s.RN, s.CN);
+            return fluid_as_mva_solution<T>(s);
         }, &fjw);
     FluidSolution out = fluid_from_mva_solution<T>(merged, opt.method);
     out.warning = fjw;
@@ -898,6 +904,15 @@ FluidSolution solver_fluid_run_analyzer(const qn::NetworkStruct<T>& sn, const Fl
     bool qsys_form = false;
     for (const char* q : kQsysForms)
         if (opt.method == q) qsys_form = true;
+    // The system response time of an OPEN class is the sum of its residence
+    // times (fluid_sys_resptime.h, ruled 2026-12-05), as the reference's
+    // solver_fluid_analyzer publishes it after every method. The single-station
+    // closed forms report their own R*V and return before that line in the
+    // reference; the fork-join answer carries the inner solves' CN, each set by
+    // the core below on the transformed model; a cache model's core sets it
+    // against the converged split.
+    if (!sn.has_fork() && !qsys_form && !detail::fluid_has_cache(sn))
+        detail::fluid_open_sys_resptime(sn, out.RN, out.CN);
     if (!std::isfinite(opt.timespan_end) && !sn.has_fork() && !qsys_form)
         detail::fluid_mark_overloaded(sn, out);
     return out;
@@ -992,6 +1007,10 @@ FluidSolution detail::solver_fluid_run_analyzer_core(const qn::NetworkStruct<T>&
     };
 
     FluidSolution out;
+    // the struct carrying the cache split the decomposition converged on, against
+    // which an open class's residence times are weighted (see the end)
+    qn::NetworkStruct<T> cache_refreshed;
+    bool cache_route = false;
     if (m == "rmf" || (m == "minnormal" && detail::fluid_has_cache(sn))) {
         // A cache model is a DECOMPOSITION, not one ODE: the caches are solved
         // in isolation and the network with them relabeled as class switches.
@@ -1000,6 +1019,30 @@ FluidSolution detail::solver_fluid_run_analyzer_core(const qn::NetworkStruct<T>&
         // converged on is what every visit-weighted quantity downstream needs.
         const FluidCacheqnSolution<T> cq = solver_fld_cacheqn_analyzer(sn, o);
         out = cq.sol;
+        // The cache layer's second moment rides beside the queueing covariance,
+        // as `momentResults.cache` does in the reference and `moments['cache']`
+        // in native Python; empty unless "minnormal" produced it.
+        for (std::size_t c = 0; c < cq.cache_moments.size(); ++c) {
+            const FluidCacheMoment<T>& cm = cq.cache_moments[c];
+            FluidCacheMomentReport e;
+            e.node = cm.node;
+            e.pi0.reserve(cm.pi0.size());
+            for (std::size_t i = 0; i < cm.pi0.size(); ++i)
+                e.pi0.push_back(num_traits<T>::to_double(cm.pi0[i]));
+            e.Sigma = Matrix<double>(cm.Sigma.rows(), cm.Sigma.cols(), 0.0);
+            for (std::size_t i = 0; i < cm.Sigma.rows(); ++i)
+                for (std::size_t j = 0; j < cm.Sigma.cols(); ++j)
+                    e.Sigma(i, j) = num_traits<T>::to_double(cm.Sigma(i, j));
+            e.pi0Var.reserve(cm.pi0Var.size());
+            for (std::size_t i = 0; i < cm.pi0Var.size(); ++i)
+                e.pi0Var.push_back(num_traits<T>::to_double(cm.pi0Var[i]));
+            e.missProbVar.reserve(cm.missProbVar.size());
+            for (std::size_t r = 0; r < cm.missProbVar.size(); ++r)
+                e.missProbVar.push_back(num_traits<T>::to_double(cm.missProbVar[r]));
+            out.moments.cache.push_back(e);
+        }
+        cache_refreshed = cq.refreshed;
+        cache_route = true;
         if (refreshed_out) *refreshed_out = cq.refreshed;
         if (cache_out) *cache_out = solvers::cache_metrics_of_matrix(sn, cq.hitprob, cq.missprob);
     } else if (m == "closing" || m == "statedep" || m == "softmin" || m == "tbi") {
@@ -1140,6 +1183,10 @@ FluidSolution detail::solver_fluid_run_analyzer_core(const qn::NetworkStruct<T>&
             out.RN(i, k) = 0.0;
         }
     }
+    // A cache model's open-class system response time, on the CORRECTED RN as
+    // the reference's solver_fluid_analyzer reads it, weighted by the converged
+    // split; the runner reads ResidT against the same struct.
+    if (cache_route) detail::fluid_open_sys_resptime(cache_refreshed, out.RN, out.CN);
     return out;
 }
 
@@ -1218,6 +1265,30 @@ std::vector<std::vector<FluidPassage> > solver_fluid_cdf_respt(const qn::Network
         for (std::size_t c = 0; c < snr.nclasses; ++c) {
             if (snr.disabled[i][c]) continue;
             RD[i][c] = fluid_passage_time(snr, r.xvec, i + 1, c + 1, opt.tol, points, r.closure);
+        }
+    }
+    return RD;
+}
+
+/**
+ * Port of `@@SolverFLD/getTranCdfPassT`: the passage-time law of every (station,
+ * class) pair for a job marked while the system is still at the model's INITIAL
+ * state, where `solver_fluid_cdf_respt` starts from the steady state.
+ *
+ * No solve precedes it, as in the reference, which hands `solver_fluid_initsol`
+ * to `solver_fluid_passage_time` directly. A Source and a pair the station does
+ * not serve stay empty, an ABSENT law and not a degenerate one.
+ */
+template <class T>
+std::vector<std::vector<FluidPassage> > solver_fluid_tran_cdf_passt(
+    const qn::NetworkStruct<T>& sn, const FluidOptions& opt, std::size_t points = 201) {
+    std::vector<std::vector<FluidPassage> > RD(sn.nstations,
+                                               std::vector<FluidPassage>(sn.nclasses));
+    for (std::size_t i = 0; i < sn.nstations; ++i) {
+        if (sn.stations[i].nodetype == qn::NodeType::Source) continue;
+        for (std::size_t c = 0; c < sn.nclasses; ++c) {
+            if (sn.disabled[i][c]) continue;
+            RD[i][c] = fluid_tran_passage_time(sn, i + 1, c + 1, opt.tol, points);
         }
     }
     return RD;

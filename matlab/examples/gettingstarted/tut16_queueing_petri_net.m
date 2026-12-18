@@ -9,14 +9,12 @@ cpu.setService(jobs, Exp(1.5));
 think.setService(jobs, Exp(0.5));
 
 toCPU = Transition(model, 'toCPU');
-mode1 = toCPU.addMode('m1');
-toCPU.setTimingStrategy(mode1, TimingStrategy.IMMEDIATE);
+mode1 = toCPU.addMode('m1', TimingStrategy.IMMEDIATE);
 toCPU.setEnablingConditions(mode1, jobs, think, 1);
 toCPU.setFiringOutcome(mode1, jobs, cpu, 1);
 
 toThink = Transition(model, 'toThink');
-mode2 = toThink.addMode('m2');
-toThink.setTimingStrategy(mode2, TimingStrategy.IMMEDIATE);
+mode2 = toThink.addMode('m2', TimingStrategy.IMMEDIATE);
 toThink.setEnablingConditions(mode2, jobs, cpu, 1);
 toThink.setFiringOutcome(mode2, jobs, think, 1);
 

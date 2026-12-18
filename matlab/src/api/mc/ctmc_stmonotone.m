@@ -8,8 +8,8 @@ function Qub = ctmc_stmonotone(Q)
 % generator QUB = q*(Pub - I). The stationary vector of QUB st-dominates that
 % of Q, and QUB equals Q when I + Q/q is already st-monotone.
 %
-% Note: the JAR and C++ twins return Pub - I, that is QUB/q, which has the same
-% stationary vector but runs on a time scale divided by q.
+% All four codebases return q*(Pub - I), on the time scale of Q (the JAR and
+% C++ twins returned Pub - I before 2026-11-21).
 %
 % Twins: python line_solver.api.mc.ctmc_stmonotone, JAR
 % jline.api.mc.Ctmc_stmonotone.ctmc_stmonotone, C++ line/api/mc/ctmc_stmonotone.h.

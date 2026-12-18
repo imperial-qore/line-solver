@@ -11,6 +11,8 @@ eliminated by stochastic complementation in ``compile_model``. Rates and
 weights may be callables of the joint state (functional rates). Agents may be
 embedded LINE models (``embed.py``), whose events carry ``NodeEvent`` keys.
 """
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from itertools import product
 import math

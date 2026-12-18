@@ -24,6 +24,7 @@ import jline.api.sn.SnHasProductForm;
 import jline.api.sn.SnGetDemandsChain;
 import jline.api.sn.SnRtStations;
 import jline.api.pfqn.Pfqn_busyp;
+import jline.api.pfqn.Pfqn_busyp_multiclass;
 import jline.io.Ret;
 import jline.util.Pair;
 import jline.lang.constant.SolverType;
@@ -37,6 +38,7 @@ import jline.solvers.SolverOptions;
 import jline.io.Ret.DistributionResult;
 import jline.io.Ret.ProbabilityResult;
 import jline.util.Utils;
+import jline.util.Maths;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
 import org.apache.commons.math3.util.FastMath;
@@ -192,6 +194,7 @@ public class SolverNC extends NetworkSolver {
                 "SchedStrategy_DPS",
                 "SchedStrategy_LCFS", "SchedStrategy_LCFSPR", "SchedStrategy_OI",
                 "SchedStrategy_PAS",
+                "SchedStrategy_FCFM", // Matching node: Comte product form (Solver_nc_matching_analyzer)
                 "RoutingStrategy_PROB", "RoutingStrategy_RAND", "RoutingStrategy_SDR",
                 "SchedStrategy_FCFS", "ClosedClass", "SelfLoopingClass",
                 "Cache", "CacheClassSwitcher", "CacheRetrieval", "CacheItemSize", "OpenClass",
@@ -367,6 +370,322 @@ public class SolverNC extends NetworkSolver {
     }
 
     /**
+     * Total queue-length distribution at station {@code ist} (zero-based) of an
+     * OPEN or MIXED product-form network, the twin of MATLAB's
+     * solver_nc_marg_mixed.m. The open chains enter through their utilizations
+     * rho_j; summing their counts out of every station leaves the closed network
+     * with single-server demands deflated to L/(1-rho_j), and station ist keeps
+     * its open count:
+     * single server P(n) = (1-rho_i) sum_c n!/(prod c_r! (n-|c|)!) prod L_ir^c_r
+     * rho_i^(n-|c|) G_-i(N-c)/G(N); infinite server P(n) = exp(-rho_i) sum_c
+     * prod(L_ir^c_r/c_r!) rho_i^(n-|c|)/(n-|c|)! G_-i(N-c)/G(N). The vector stops
+     * at the first n where the remaining mass is below tol, not renormalized. A
+     * station with an open class and several servers or a load-dependent rate,
+     * or a non-product-form FCFS station, is refused.
+     */
+    static Matrix margMixed(NetworkStruct sn, int ist, double tol) {
+        final String caller = "solver_nc_marg_mixed";
+        final int M = sn.nstations;
+        final int K = sn.nclasses;
+        final int C = sn.nchains;
+        Ret.snGetDemands dem = SnGetDemandsChain.snGetDemandsChain(sn);
+        double[][] L = new double[M][C];
+        double[] Nchain = new double[C];
+        boolean[] open = new boolean[C];
+        for (int c = 0; c < C; c++) {
+            Nchain[c] = dem.Nchain.get(c);
+            open[c] = Double.isInfinite(Nchain[c]);
+            for (int i = 0; i < M; i++) {
+                double v = dem.Dchain.get(i, c);
+                L[i][c] = Double.isFinite(v) ? v : 0.0;
+            }
+        }
+        boolean[] isSource = new boolean[M];
+        for (int i = 0; i < M; i++) {
+            isSource[i] = sn.nodetype.get((int) sn.stationToNode.get(i)) == NodeType.Source;
+        }
+        if (isSource[ist]) {
+            line_error(ErrorId.input("Argument"), caller, "getProbMarg: the Source holds no jobs.");
+        }
+        double[] lambda = new double[C];
+        for (int c = 0; c < C; c++) {
+            if (!open[c]) {
+                continue;
+            }
+            Matrix ic = sn.inchain.get(c);
+            for (int s0 = 0; s0 < M; s0++) {
+                if (!isSource[s0]) {
+                    continue;
+                }
+                double vs = dem.Vchain.get(s0, c);
+                if (vs > 0) {
+                    for (int t = 0; t < ic.getNumElements(); t++) {
+                        double rate = sn.rates.get(s0, (int) ic.get(t));
+                        if (Double.isFinite(rate)) {
+                            lambda[c] += rate;
+                        }
+                    }
+                    for (int i = 0; i < M; i++) {
+                        L[i][c] /= vs;
+                    }
+                }
+            }
+        }
+        double[] rho = new double[M];
+        for (int j = 0; j < M; j++) {
+            if (!isSource[j]) {
+                for (int c = 0; c < C; c++) {
+                    if (open[c]) {
+                        rho[j] += lambda[c] * L[j][c];
+                    }
+                }
+            }
+        }
+        int nClosed = 0;
+        for (int c = 0; c < C; c++) {
+            if (!open[c]) {
+                nClosed++;
+            }
+        }
+        final int R = nClosed;
+        int[] Nc = new int[R];
+        double[][] Lc = new double[M][R];
+        int at = 0;
+        for (int c = 0; c < C; c++) {
+            if (!open[c]) {
+                Nc[at] = (int) Math.round(Nchain[c]);
+                for (int i = 0; i < M; i++) {
+                    Lc[i][at] = L[i][c];
+                }
+                at++;
+            }
+        }
+        final boolean hasLld = sn.lldscaling != null && !sn.lldscaling.isEmpty()
+                && sn.lldscaling.getNumCols() > 0;
+        double[] ns = new double[M];
+        for (int j = 0; j < M; j++) {
+            ns[j] = sn.nservers.get(j, 0);
+        }
+        for (int j = 0; j < M; j++) {
+            if (isSource[j] || Double.isInfinite(ns[j])) {
+                continue;
+            }
+            boolean busy = rho[j] > 0;
+            for (int r = 0; r < R; r++) {
+                busy = busy || Lc[j][r] > 0;
+            }
+            if (!busy) {
+                continue;
+            }
+            boolean ld = false;
+            if (hasLld) {
+                for (int k = 0; k < sn.lldscaling.getNumCols(); k++) {
+                    ld = ld || sn.lldscaling.get(j, k) != 1.0;
+                }
+            }
+            if (ns[j] > 1 || ld) {
+                line_error(ErrorId.unsupported("Structure"), caller,
+                        "getProbMarg: a station with several servers or a load-dependent rate has no "
+                        + "product-form marginal in an open or mixed model.");
+            }
+            SchedStrategy sch = sn.sched.get(sn.stations.get(j));
+            if (sch == SchedStrategy.FCFS || sch == SchedStrategy.SIRO) {
+                double stMin = Double.POSITIVE_INFINITY;
+                double stMax = 0.0;
+                for (int k = 0; k < K; k++) {
+                    double rate = sn.rates.get(j, k);
+                    if (Double.isFinite(rate) && rate > 0) {
+                        stMin = Math.min(stMin, 1.0 / rate);
+                        stMax = Math.max(stMax, 1.0 / rate);
+                        if (sn.phases != null && sn.phases.get(j, k) > 1) {
+                            line_error(ErrorId.unsupported("Structure"), caller,
+                                    "getProbMarg: the product-form solution requires exponential "
+                                    + "service times at FCFS nodes.");
+                        }
+                    }
+                }
+                if (stMax > 0 && stMax - stMin > 0) {
+                    line_error(ErrorId.unsupported("Structure"), caller,
+                            "getProbMarg: the product-form solution requires identical service "
+                            + "times at FCFS nodes.");
+                }
+            } else if (sch != SchedStrategy.PS && sch != SchedStrategy.LCFSPR) {
+                line_error(ErrorId.unsupported("Structure"), caller,
+                        "getProbMarg: scheduling " + sch + " has no product-form marginal.");
+            }
+            if (rho[j] >= 1) {
+                line_error(ErrorId.unsupported("Structure"), caller,
+                        "getProbMarg: the open classes saturate station " + (j + 1)
+                        + " (utilization " + rho[j] + ").");
+            }
+        }
+
+        // per-chain rescaling: G(m) scales by s^m, which the ratio cancels
+        double[][] Ls = new double[M][R];
+        for (int r = 0; r < R; r++) {
+            double mx = 0.0;
+            for (int j = 0; j < M; j++) {
+                if (!isSource[j]) {
+                    mx = Math.max(mx, Math.abs(Lc[j][r]));
+                }
+            }
+            if (mx <= 0) {
+                mx = 1.0;
+            }
+            for (int j = 0; j < M; j++) {
+                Ls[j][r] = Lc[j][r] / mx;
+            }
+        }
+        int[] stride = new int[R];
+        int lsz = 1;
+        for (int r = 0; r < R; r++) {
+            stride[r] = lsz;
+            lsz *= (Nc[r] + 1);
+        }
+        int[][] mvec = new int[lsz][R];
+        for (int idx = 0; idx < lsz; idx++) {
+            int t = idx;
+            for (int r = 0; r < R; r++) {
+                mvec[idx][r] = t % (Nc[r] + 1);
+                t /= (Nc[r] + 1);
+            }
+        }
+        double[] G = margMixedConv(-1, isSource, Ls, rho, ns, mvec, stride, Nc);
+        double[] Gm = margMixedConv(ist, isSource, Ls, rho, ns, mvec, stride, Nc);
+        int full = 0;
+        for (int r = 0; r < R; r++) {
+            full += Nc[r] * stride[r];
+        }
+        final double GN = G[full];
+        final boolean inf = Double.isInfinite(ns[ist]);
+        final double ri = rho[ist];
+        int Ntot = 0;
+        for (int r = 0; r < R; r++) {
+            Ntot += Nc[r];
+        }
+        java.util.List<Double> out = new java.util.ArrayList<Double>();
+        double total = 0.0;
+        int n = 0;
+        while (true) {
+            double p = 0.0;
+            for (int idx = 0; idx < lsz; idx++) {
+                int m = 0;
+                int rest = 0;
+                for (int r = 0; r < R; r++) {
+                    m += mvec[idx][r];
+                    rest += (Nc[r] - mvec[idx][r]) * stride[r];
+                }
+                if (m > n) {
+                    continue;
+                }
+                double gm = Gm[rest];
+                if (gm == 0) {
+                    continue;
+                }
+                double lw = 0.0;
+                boolean ok = true;
+                for (int r = 0; r < R; r++) {
+                    int c = mvec[idx][r];
+                    if (c > 0) {
+                        if (Ls[ist][r] <= 0) {
+                            ok = false;
+                            break;
+                        }
+                        lw += c * Math.log(Ls[ist][r]) - Maths.factln(c);
+                    }
+                }
+                if (!ok) {
+                    continue;
+                }
+                int o = n - m;
+                if (o > 0) {
+                    if (ri <= 0) {
+                        continue;
+                    }
+                    lw += o * Math.log(ri) - Maths.factln(o);
+                }
+                if (!inf) {
+                    lw += Maths.factln(n);
+                }
+                p += Math.exp(lw) * gm / GN;
+            }
+            p *= inf ? Math.exp(-ri) : (1.0 - ri);
+            out.add(p);
+            total += p;
+            n++;
+            if (total >= 1.0 - tol || (n > Ntot && ri <= 0)) {
+                break;
+            }
+            if (n > 1000000) {
+                line_error(ErrorId.numerical("Instability"), caller,
+                        "getProbMarg: the open queue-length tail did not converge.");
+            }
+        }
+        Matrix P = new Matrix(1, out.size());
+        for (int t = 0; t < out.size(); t++) {
+            P.set(0, t, out.get(t));
+        }
+        return P;
+    }
+
+    /**
+     * Deflated normalizing constant of the closed chains over their lattice, for
+     * every non-Source station except {@code skip}: single servers by Buzen's
+     * recursion, infinite servers by convolution with prod L^m/m!.
+     */
+    private static double[] margMixedConv(int skip, boolean[] isSource, double[][] Ls,
+                                          double[] rho, double[] ns, int[][] mvec,
+                                          int[] stride, int[] Nc) {
+        final int lsz = mvec.length;
+        final int R = Nc.length;
+        double[] g = new double[lsz];
+        g[0] = 1.0;
+        for (int j = 0; j < Ls.length; j++) {
+            if (j == skip || isSource[j]) {
+                continue;
+            }
+            if (Double.isInfinite(ns[j])) {
+                double[] gn = new double[lsz];
+                for (int a = 0; a < lsz; a++) {
+                    if (g[a] == 0) {
+                        continue;
+                    }
+                    for (int b = 0; b < lsz; b++) {
+                        int s = 0;
+                        boolean fits = true;
+                        double w = 1.0;
+                        for (int r = 0; r < R; r++) {
+                            int v = mvec[a][r] + mvec[b][r];
+                            if (v > Nc[r]) {
+                                fits = false;
+                                break;
+                            }
+                            s += v * stride[r];
+                            w *= Math.pow(Ls[j][r], mvec[b][r]) / Math.exp(Maths.factln(mvec[b][r]));
+                        }
+                        if (fits) {
+                            gn[s] += g[a] * w;
+                        }
+                    }
+                }
+                g = gn;
+            } else {
+                double defl = 1.0 / (1.0 - rho[j]);
+                for (int idx = 0; idx < lsz; idx++) {
+                    double acc = g[idx];
+                    for (int r = 0; r < R; r++) {
+                        if (mvec[idx][r] > 0) {
+                            acc += Ls[j][r] * defl * g[idx - stride[r]];
+                        }
+                    }
+                    g[idx] = acc;
+                }
+            }
+        }
+        return g;
+    }
+
+    /**
      * Get marginal queue-length probability distribution at a node.
      *
      * Returns P(n total jobs) for n=0,1,...,N, summing over all class combinations.
@@ -384,20 +703,24 @@ public class SolverNC extends NetworkSolver {
         NetworkStruct sn = getStruct();
         int ist = (int) sn.nodeToStation.get(node.getNodeIndex());
 
-        // Check that all classes are closed
+        // open or mixed: the product-form marginal with the open classes entering
+        // through their utilizations (MATLAB solver_nc_marg_mixed.m). The support
+        // is unbounded, so the vector stops where the remaining mass is below 1e-12
         Matrix N = sn.njobs;
         for (int r = 0; r < sn.nclasses; r++) {
             if (Utils.isInf(N.get(r))) {
-                line_error(mfilename(new Object(){}), "getProbMarg not yet implemented for models with open classes.");
-                return new ProbabilityResult();
+                return new ProbabilityResult(margMixed(sn, ist, 1e-12));
             }
         }
 
         int R = sn.nclasses;
         int Ntotal = (int) N.elementSum();
 
-        // Exact marginal via pfqn_procomom (default path, mirrored by native).
-        if (true) {
+        // Fast path under method 'comom' only (MATLAB @SolverNC/getProbMarg.m):
+        // pfqn_procomom solves the Seidmann-reduced model, so on a multiserver
+        // queue it carries Seidmann's split; every other method takes the
+        // enumeration below, which carries the exact mu = min(n, c) ladder.
+        if ("comom".equalsIgnoreCase(this.options.method)) {
             int M = sn.nstations;
             int C = sn.nchains;
             Matrix nservers = sn.nservers;
@@ -757,7 +1080,8 @@ public class SolverNC extends NetworkSolver {
         if (!memFiniteBufferPath(this.sn, this.options)
                 && !Solver_nc_dt_analyzer.isSlotted(this.options)
                 && !jline.api.sn.SnIsMm1kLoss.snIsMm1kLoss(this.sn)
-                && !jline.api.sn.SnIsOiLoss.snIsOiLoss(this.sn)) {
+                && !jline.api.sn.SnIsOiLoss.snIsOiLoss(this.sn)
+                && !jline.solvers.nc.analyzers.Solver_nc_matching_analyzer.sn_is_matching_model(this.sn)) {
             String capacityReason = NetworkSolver.bindingCapacityReason(this.model, this.sn, "SolverNC");
             if (capacityReason != null) {
                 throw new RuntimeException(capacityReason);
@@ -881,6 +1205,22 @@ public class SolverNC extends NetworkSolver {
         String ncRefusal = ncMethodRefusal(this.sn, options.method, this.options, false);
         if (!ncRefusal.isEmpty()) {
             throw new LineUnsupportedException(ErrorId.unsupported("Structure"), ncRefusal);
+        }
+
+        // Matching (FCFM) node -> Solver_nc_matching_analyzer, the exact
+        // order-independent product form of Comte (2022) via Qsys_match_fcfm.
+        // ncMethodRefusal above has already cleared the method and the shape.
+        if (jline.solvers.nc.analyzers.Solver_nc_matching_analyzer.sn_is_matching_model(this.sn)) {
+            line_debug(options.verbose, "NC: Matching node, routing to Solver_nc_matching_analyzer");
+            NCResult mRet = jline.solvers.nc.analyzers.Solver_nc_matching_analyzer.solver_nc_matching_analyzer(this.sn, this.options);
+            Matrix ANm = snGetArvRFromTput(this.sn, mRet.TN, getAvgTputHandles());
+            double mRuntime = (System.nanoTime() - start) / 1000000000.0;
+            String mMethod = "default".equals(origMethod) ? "default/" + mRet.method : mRet.method;
+            this.setAvgResults(mRet.QN, mRet.UN, mRet.RN, mRet.TN, ANm, new Matrix(0, 0),
+                    mRet.CN, mRet.XN, mRuntime, mMethod, mRet.it);
+            ((NCResult) this.result).prob.logNormConstAggr = mRet.lG;
+            ((NCResult) this.result).match = mRet.match;
+            return;
         }
 
         // ORDER-INDEPENDENT network -> Solver_nc_oi (closed: Pfqn_ncoi; open:
@@ -1174,6 +1514,9 @@ public class SolverNC extends NetworkSolver {
                     break;   // handled by Solver_nc (Pfqn_pas_is / Pfqn_oi_is)
                 }
                 // fall through to the "exact" preprocessing
+            case "enum":
+                // 'enum' sums the product form directly (Pfqn_ncenum) and
+                // needs the same model as "exact", multiserver included
             case "panald":
                 // 'panald' is a load-dependent normalizing-constant expansion
                 // and needs the same multiserver conversion as "exact"
@@ -1486,6 +1829,7 @@ public class SolverNC extends NetworkSolver {
                         case "nre":
                         case "comomld":
                         case "panald":
+                        case "enum":
                             line_debug(options.verbose, String.format("NC: load-dependent method=%s, calling solver_ncld_analyzer", options.method));
                             ret = solver_ncld_analyzer(this.sn, this.options.copy());
                             actualMethod = ret.method;
@@ -2679,7 +3023,8 @@ public class SolverNC extends NetworkSolver {
         if (!memFiniteBufferPath(s, this.options)
                 && !Solver_nc_dt_analyzer.isSlotted(this.options)
                 && !jline.api.sn.SnIsMm1kLoss.snIsMm1kLoss(s)
-                && !jline.api.sn.SnIsOiLoss.snIsOiLoss(s)) {
+                && !jline.api.sn.SnIsOiLoss.snIsOiLoss(s)
+                && !jline.solvers.nc.analyzers.Solver_nc_matching_analyzer.sn_is_matching_model(s)) {
             String reason = NetworkSolver.bindingCapacityReason(model, s, "SolverNC");
             if (reason != null) {
                 line_warning(mfilename(new Object() {}), reason);
@@ -2769,14 +3114,10 @@ public class SolverNC extends NetworkSolver {
         } else if ("exact".equals(m)) {
             featSupported.setFalse(new String[]{"JointDependence"});
         }
-        if ("divdiff".equals(m)) {
-            // The divided-difference closed form of Casale (SIGMETRICS 2017),
-            // Eqs. (15)-(16), covers load-independent queues; a think time would
-            // ask for the integral form of Cor. 3.4, which is not implemented, so
-            // Pfqn_nc and Pfqn_ncld both refuse one by name. An infinite server is
-            // where a think time comes from, so the envelope drops it.
-            featSupported.setFalse(new String[]{"SchedStrategy_INF"});
-        } else if ("rd".equals(m) || "nrp".equals(m) || "nrl".equals(m) || "nre".equals(m)
+        // "divdiff" keeps SchedStrategy_INF: Pfqn_nc and Pfqn_ncld fold a think
+        // time into the divided-difference closed form as the delay convolution of
+        // Cor. 3.4 of Casale (SIGMETRICS 2017).
+        if ("rd".equals(m) || "nrp".equals(m) || "nrl".equals(m) || "nre".equals(m)
                 || "comomld".equals(m) || "panald".equals(m)) {
             // The load-dependent normalizing-constant evaluators are reached by
             // Solver_ncld only on its CLOSED branch, where Pfqn_ncld reads the
@@ -2790,6 +3131,13 @@ public class SolverNC extends NetworkSolver {
             // refuses one by name. Use "sampling" (Pfqn_mci/Pfqn_ls) for an open
             // or mixed model.
             featSupported.setFalse(new String[]{"OpenClass"});
+        } else if ("enum".equals(m)) {
+            // Direct summation (Pfqn_ncenum) through Solver_ncld on both of its
+            // branches, so an open chain stays: it is truncated at
+            // options.cutoff. A fork-join model does not: the MMT image's open
+            // auxiliary classes would reach the summation with no cutoff the
+            // caller gave (SolverNC.m getMethodFeatureSet).
+            featSupported.setFalse(new String[]{"Fork", "Forker", "Join", "Joiner", "JoinPartial"});
         }
         // MULTISERVER (registry name): the divided-difference
         // closed form of "divdiff" covers load-independent single-server
@@ -2844,7 +3192,7 @@ public class SolverNC extends NetworkSolver {
                     "SchedStrategy_FCFSPR", "SchedStrategy_LCFSPI", "SchedStrategy_FCFSPI",
                     "SchedStrategy_LCFSPIPRIO", "SchedStrategy_FCFSPIPRIO",
                     "SchedStrategy_PSPRIO", "SchedStrategy_DPSPRIO", "SchedStrategy_GPSPRIO",
-                    "SchedStrategy_LPS", "SchedStrategy_PAS", "SchedStrategy_OI",
+                    "SchedStrategy_LPS", "SchedStrategy_PAS", "SchedStrategy_OI", "SchedStrategy_FCFM",
                     "SchedStrategy_POLLING",
                     "Region",
                     "LoadDependence", "ClassDependence", "JointDependence", "GlobalDependence",
@@ -3056,6 +3404,18 @@ public class SolverNC extends NetworkSolver {
         if ("sdr".equals(m) || "sdr.mva".equals(m)) {
             return "Method " + method + " requires state-dependent routing, which this model "
                     + "does not declare.";
+        }
+
+        // -- Matching (FCFM) node ------------------------------------------
+        // The only NC route is Solver_nc_matching_analyzer (Qsys_match_fcfm),
+        // which reads no method name beyond 'default'/'exact'. Every other
+        // method would read the placeholder rates lambda(N(r)) as service rates.
+        if (jline.solvers.nc.analyzers.Solver_nc_matching_analyzer.sn_is_matching_model(sn)) {
+            if (!"default".equals(m) && !"exact".equals(m)) {
+                return String.format("Method '%s' cannot represent a Matching node; use method 'default' or "
+                        + "'exact' (Qsys_match_fcfm), or SolverCTMC.", method);
+            }
+            return jline.solvers.nc.analyzers.Solver_nc_matching_analyzer.sn_matching_refusal(sn);
         }
 
         // -- stochastic Petri net -------------------------------------------
@@ -3846,8 +4206,8 @@ public class SolverNC extends NetworkSolver {
             return ncMethodRefusal(s, method, this.options);
         }
         // The per-method envelope, not the flat one: "divdiff" drops
-        // SchedStrategy_INF and the closed-population evaluators drop OpenClass,
-        // which is how "no think time" and "closed only" are said in the registry.
+        // MultiServer and the closed-population evaluators drop OpenClass,
+        // which is how "single server" and "closed only" are said in the registry.
         String featReason = FeatureSet.supportsReason(SolverNC.methodFeatureSet(method),
                 ((Network) this.model).getUsedLangFeatures());
         if (!featReason.isEmpty()) {
@@ -3866,7 +4226,8 @@ public class SolverNC extends NetworkSolver {
         if (!memFiniteBufferPath(scap0, this.options)
                 && !Solver_nc_dt_analyzer.isSlotted(this.options)
                 && !jline.api.sn.SnIsMm1kLoss.snIsMm1kLoss(scap0)
-                && !jline.api.sn.SnIsOiLoss.snIsOiLoss(scap0)) {
+                && !jline.api.sn.SnIsOiLoss.snIsOiLoss(scap0)
+                && !jline.solvers.nc.analyzers.Solver_nc_matching_analyzer.sn_is_matching_model(scap0)) {
             NetworkStruct scap = this.sn != null ? this.sn : ((Network) this.model).getStruct(false);
             String capReason = NetworkSolver.bindingCapacityReason((Network) this.model, scap,
                                                                    "SolverNC");
@@ -3903,7 +4264,8 @@ public class SolverNC extends NetworkSolver {
             return "";
         }
         boolean needsProductForm = "exact".equalsIgnoreCase(method)
-                || "is".equalsIgnoreCase(method) || "panald".equalsIgnoreCase(method);
+                || "is".equalsIgnoreCase(method) || "panald".equalsIgnoreCase(method)
+                || "enum".equalsIgnoreCase(method);
         if (!needsProductForm || model.hasProductFormSolution()) {
             return "";
         }
@@ -3919,6 +4281,10 @@ public class SolverNC extends NetworkSolver {
         if ("is".equalsIgnoreCase(method)
                 && (Solver_nc_pas_is.nc_is_pas_model(model.getStruct(false))
                     || jline.solvers.nc.handlers.Solver_nc_oi.nc_is_oi_model(model.getStruct(false)))) {
+            return "";
+        }
+        // A Matching node is solved exactly by Solver_nc_matching_analyzer.
+        if ("exact".equalsIgnoreCase(method) && jline.solvers.nc.analyzers.Solver_nc_matching_analyzer.sn_is_matching_model(model.getStruct(false))) {
             return "";
         }
         // An OI station carries a rank rate mu(n) of the whole occupancy vector,
@@ -4478,18 +4844,17 @@ public class SolverNC extends NetworkSolver {
             return dummy;
         }
         NetworkStruct snb = this.model.getStruct(false);
-        if (snb.nchains > 1) {
-            line_error(ErrorId.unsupported("MultiClass"), mfilename(new Object(){}),
-                "The busy period of a subnetwork is defined for single-chain models only. "
-                + "Section 5 of Daduna (1988) sketches the multichain extension, which is "
-                + "not implemented.");
-        }
         final int M = snb.nstations;
         final int K = snb.nclasses;
         Ret.snGetDemands dem = SnGetDemandsChain.snGetDemandsChain(snb);
         Pair<Matrix, Matrix> rtv = SnRtStations.snRtStations(snb);
         final Matrix rtst = rtv.getLeft();
         final Matrix Vst = rtv.getRight();
+        if (snb.nchains > 1) {
+            // Section 5 of Daduna (1988): the level set counts the jobs of every
+            // chain and pfqn_busyp_multiclass evaluates it over the chain lattice
+            return busypMultichain(snb, stations, orders, dem, rtst, Vst);
+        }
 
         // station-to-station routing of the chain: the class-level probabilities
         // weighted by the class visits, which is exact because it is a flow balance
@@ -4601,6 +4966,183 @@ public class SolverNC extends NetworkSolver {
         }
         return Pfqn_busyp.pfqn_busyp(alpha, rateOf, Pst, N, stations, orders, null,
                 Pfqn_busyp.DEFAULT_TOL);
+    }
+
+    /**
+     * Multichain arm of {@link #getAvgBusyPeriod(int[], int[])}, the twin of
+     * {@code busyp_multichain} in MATLAB's getAvgBusyPeriod.m. Each chain carries
+     * its own station routing (the class blocks of its classes weighted by their
+     * visits, a flow balance), visit ratios and rates; the load-dependent scaling
+     * is shared, in the solver_ncld precedence (infinite server, lldscaling,
+     * min(k,c)). An open chain enters through its Source, which is dropped from
+     * the node set as in the single-chain arm.
+     */
+    private double[] busypMultichain(NetworkStruct snb, int[] stations, int[] orders,
+                                     Ret.snGetDemands dem, Matrix rtst, Matrix Vst) {
+        final int M = snb.nstations;
+        final int K = snb.nclasses;
+        final int C = snb.nchains;
+        Matrix[] Pc = new Matrix[C];
+        int[][] inchain = new int[C][];
+        for (int c = 0; c < C; c++) {
+            Matrix ic = snb.inchain.get(c);
+            inchain[c] = new int[ic.getNumElements()];
+            for (int t = 0; t < inchain[c].length; t++) {
+                inchain[c][t] = (int) ic.get(t);
+            }
+            Matrix Pr = new Matrix(M, M);
+            for (int i = 0; i < M; i++) {
+                double vtot = 0.0;
+                for (int r : inchain[c]) {
+                    vtot += Vst.get(i, r);
+                }
+                if (vtot <= 0) {
+                    continue;
+                }
+                for (int j = 0; j < M; j++) {
+                    double flow = 0.0;
+                    for (int r : inchain[c]) {
+                        for (int t = 0; t < K; t++) {
+                            flow += Vst.get(i, r) * rtst.get(i * K + r, j * K + t);
+                        }
+                    }
+                    Pr.set(i, j, flow / vtot);
+                }
+            }
+            Pc[c] = Pr;
+        }
+        double[] Nchain = new double[C];
+        boolean anyOpen = false;
+        double Nfin = 0.0;
+        for (int c = 0; c < C; c++) {
+            Nchain[c] = dem.Nchain.get(c);
+            if (Double.isInfinite(Nchain[c])) {
+                anyOpen = true;
+            } else {
+                Nfin += Nchain[c];
+            }
+        }
+        Matrix mu = new Matrix(M, C);
+        for (int i = 0; i < M; i++) {
+            for (int c = 0; c < C; c++) {
+                double st = dem.STchain.get(i, c);
+                if (st > 0 && Double.isFinite(st)) {
+                    mu.set(i, c, 1.0 / st);
+                }
+            }
+        }
+        // width of the scaling table: a narrower table repeats its last column,
+        // which is exact for a saturating server and, past this width,
+        // negligible for an infinite server holding open jobs (rho^k/k!)
+        final Matrix lld = snb.lldscaling;
+        final boolean hasLld = lld != null && !lld.isEmpty() && lld.getNumCols() > 0;
+        int W = Math.max(1, (int) Math.round(Nfin));
+        boolean anyInf = false;
+        for (int i = 0; i < M; i++) {
+            double ns = snb.nservers.get(i, 0);
+            if (Double.isInfinite(ns)) {
+                anyInf = true;
+            } else {
+                W = Math.max(W, (int) Math.round(ns));
+            }
+        }
+        if (hasLld) {
+            W = Math.max(W, lld.getNumCols());
+        }
+        if (anyOpen && anyInf) {
+            W += 8192;
+        }
+        Matrix phi = new Matrix(M, W);
+        for (int j = 0; j < M; j++) {
+            double ns = snb.nservers.get(j, 0);
+            for (int k = 1; k <= W; k++) {
+                double v;
+                if (Double.isInfinite(ns)) {
+                    v = k;
+                } else if (hasLld) {
+                    v = lld.get(j, Math.min(k, lld.getNumCols()) - 1);
+                } else {
+                    v = Math.min((double) k, ns);
+                }
+                phi.set(j, k - 1, v);
+            }
+        }
+        final Matrix Vchain = dem.Vchain;
+        if (!anyOpen) {
+            Matrix alpha = new Matrix(M, C);
+            for (int i = 0; i < M; i++) {
+                for (int c = 0; c < C; c++) {
+                    alpha.set(i, c, Vchain.get(i, c));
+                }
+            }
+            return Pfqn_busyp_multiclass.pfqn_busyp_multiclass(alpha, mu, Pc, Nchain, stations,
+                    orders, null, phi, Pfqn_busyp.DEFAULT_TOL, -1);
+        }
+        int source = -1;
+        for (int i = 0; i < M; i++) {
+            if (snb.nodetype.get((int) snb.stationToNode.get(i)) == NodeType.Source) {
+                source = i;
+                break;
+            }
+        }
+        if (source < 0) {
+            line_error(mfilename(new Object(){}), "An open model must own a Source station.");
+        }
+        for (int t = 0; t < stations.length; t++) {
+            if (stations[t] == source) {
+                line_error(mfilename(new Object(){}), "The Source cannot belong to the subnetwork.");
+            }
+        }
+        final int[] keep = new int[M - 1];
+        int[] remap = new int[M];
+        int at = 0;
+        for (int i = 0; i < M; i++) {
+            if (i != source) {
+                remap[i] = at;
+                keep[at++] = i;
+            }
+        }
+        final int J = keep.length;
+        Matrix alpha = new Matrix(J, C);
+        Matrix gamma = new Matrix(J, C);
+        Matrix muk = new Matrix(J, C);
+        Matrix phik = new Matrix(J, W);
+        Matrix[] Pk = new Matrix[C];
+        for (int c = 0; c < C; c++) {
+            double lambda = 0.0;
+            if (Double.isInfinite(Nchain[c])) {
+                for (int r : inchain[c]) {
+                    double rate = snb.rates.get(source, r);
+                    if (!Double.isNaN(rate) && Double.isFinite(rate)) {
+                        lambda += rate;
+                    }
+                }
+            }
+            Pk[c] = new Matrix(J, J);
+            for (int i = 0; i < J; i++) {
+                if (Double.isInfinite(Nchain[c])) {
+                    alpha.set(i, c, lambda * Vchain.get(keep[i], c) / Vchain.get(source, c));
+                    gamma.set(i, c, lambda * Pc[c].get(source, keep[i]));
+                } else {
+                    alpha.set(i, c, Vchain.get(keep[i], c));
+                }
+                muk.set(i, c, mu.get(keep[i], c));
+                for (int j = 0; j < J; j++) {
+                    Pk[c].set(i, j, Pc[c].get(keep[i], keep[j]));
+                }
+            }
+        }
+        for (int i = 0; i < J; i++) {
+            for (int k = 0; k < W; k++) {
+                phik.set(i, k, phi.get(keep[i], k));
+            }
+        }
+        int[] mapped = new int[stations.length];
+        for (int t = 0; t < stations.length; t++) {
+            mapped[t] = remap[stations[t]];
+        }
+        return Pfqn_busyp_multiclass.pfqn_busyp_multiclass(alpha, muk, Pk, Nchain, mapped,
+                orders, gamma, phik, Pfqn_busyp.DEFAULT_TOL, -1);
     }
 
     /** Single-order form of {@link #getAvgBusyPeriod(int[], int[])}. */

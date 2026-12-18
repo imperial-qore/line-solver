@@ -472,6 +472,15 @@ Mmap<T> mamap2m_fit_gamma_fb(const T& M1, const T& M2, const T& M3, const T& GAM
  * degenerate AMAP shapes. With the reference's DEFAULT weights (1,1,1) F+B is
  * preferred.
  *
+ * @param M1         first moment of the inter-arrival times
+ * @param M2         second moment of the inter-arrival times
+ * @param M3         third moment of the inter-arrival times
+ * @param GAMMA      autocorrelation decay rate of the inter-arrival times
+ * @param p          class probabilities, matched exactly
+ * @param F          first-order forward moments, one per class
+ * @param B          first-order backward moments, one per class
+ * @param S          one-step class transition probabilities (sigma), as
+ *                   `trace::mtrace_sigma` returns them; empty when unused
  * @param fbsWeights the (forward, backward, sigma) weights; empty means (1,1,1)
  */
 template <class T>
@@ -604,6 +613,7 @@ MmapDescriptors<T> mmap_descriptors(const Mmap<T>& mm) {
  * three moments, decay rate, class probabilities, first forward and backward
  * moments and class transition matrix. This is `mmap_compress`'s 'mamap2'.
  *
+ * @param mm         the marked process whose characteristics are matched
  * @param fbsWeights the (forward, backward, sigma) weights; empty means (1,1,1)
  */
 template <class T>

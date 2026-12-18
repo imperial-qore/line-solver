@@ -27,18 +27,12 @@ public final class SnRefreshVisits {
         int I = sn.nnodes;
         int M = sn.nstateful;
         int K = sn.nclasses;
-        Matrix refstat = sn.refstat.copy();
         int nchains = sn.nchains;
 
         Map<Integer, Matrix> inchain = sn.inchain;
-        for (int c = 0; c < nchains; c++) {
-            Matrix inchain_c = inchain.get(c);
-            double refstatValue = refstat.get((int) inchain_c.get(0, 0), 0);
-            for (int col = 1; col < inchain_c.getNumCols(); col++) {
-                int row = (int) inchain_c.get(0, col);
-                if (refstatValue != refstat.get(row, 0)) refstat.set(row, 0, refstatValue);
-            }
-        }
+        // classes in a chain may each name their own reference station, but the chain
+        // visits admit a single gauge, so they are normalized at the chain anchor
+        Matrix refstatchain = SnGetRefstatChain.snGetRefstatChain(sn, inchain);
 
         Map<Integer, List<Integer>> new_inchain = new HashMap<Integer, List<Integer>>();
         for (int c = 0; c < nchains; c++) {
@@ -113,8 +107,7 @@ public final class SnRefreshVisits {
             int countTrue = 0;
             // keep only states a chain job can reach: an unreachable pass-through row whose successor is dropped
             // turns absorbing and steals mass from the real chain (cache hit/miss classes at the delay)
-            int refst = (int) refstat.get(inchain_c.get(0));
-            boolean[] reach = chainReachable(Pchain, chainSeeds(sn, inchain_c, refst, (int) sn.stationToStateful.get(refst)),
+            boolean[] reach = chainReachable(Pchain, chainSeeds(sn, inchain_c, true),
                     cacheRetrievalEdges(sn, inchain_c, true));
             for (int row = 0; row < Pchain.getNumRows(); row++) {
                 if (Pchain.sumRows(row) > 0 && reach[row]) {
@@ -174,7 +167,7 @@ public final class SnRefreshVisits {
             }
 
             double sum = 0.0;
-            int row = (int) sn.stationToStateful.get((int) refstat.get(inchain_c.get(0)));
+            int row = (int) sn.stationToStateful.get((int) refstatchain.get(c, 0));
             for (int i = 0; i < inchain_c.size(); i++) {
                 sum += visits_c.get(row, inchain_c.get(i));
             }
@@ -274,9 +267,8 @@ public final class SnRefreshVisits {
 
             Matrix nodes_visited = new Matrix(nodes_Pchain.getNumRows(), 1);
             int countTrue = 0;
-            int nodeRefst = (int) refstat.get(inchain_c.get(0));
             boolean[] nodesReach = chainReachable(nodes_Pchain,
-                    chainSeeds(sn, inchain_c, nodeRefst, (int) sn.stationToNode.get(nodeRefst)),
+                    chainSeeds(sn, inchain_c, false),
                     cacheRetrievalEdges(sn, inchain_c, false));
             for (int row = 0; row < nodes_Pchain.getNumRows(); row++) {
                 if (nodes_Pchain.sumRows(row) > 0 && nodesReach[row]) {
@@ -347,7 +339,7 @@ public final class SnRefreshVisits {
                 }
             }
 
-            int ref = (int) refstat.get(inchain_c.get(0));
+            int ref = (int) refstatchain.get(c, 0); // anchor is a STATION index
             double sum = 0.0;
             for (int k = 0; k < inchain_c.size(); k++) {
                 sum += node_visits_c.get((int) sn.stationToNode.get(ref), inchain_c.get(k));
@@ -392,18 +384,23 @@ public final class SnRefreshVisits {
 
         sn.visits = visits;
         sn.nodevisits = nodeVisits;
-        sn.refstat = refstat;
         return sn;
     }
 
     /**
-     * Chain-local positions refpos*nIC+k of the chain classes holding jobs at the reference station:
+     * Chain-local positions refpos*nIC+k of the chain classes holding jobs at their reference station:
      * a populated closed class, or an open class with a finite positive arrival rate at its source.
+     * Each class is seeded at its OWN reference station, since classes within a chain may name
+     * different ones.
+     *
+     * @param stateful positions are statefulIdx*nIC+k when true, nodeIdx*nIC+k otherwise
      */
-    private static List<Integer> chainSeeds(NetworkStruct sn, List<Integer> inchain, int refst, int refpos) {
+    private static List<Integer> chainSeeds(NetworkStruct sn, List<Integer> inchain, boolean stateful) {
         List<Integer> seeds = new ArrayList<Integer>();
         for (int k = 0; k < inchain.size(); k++) {
             int r = inchain.get(k);
+            int refst = (int) sn.refstat.get(r);
+            int refpos = stateful ? (int) sn.stationToStateful.get(refst) : (int) sn.stationToNode.get(refst);
             double nj = sn.njobs.get(r);
             boolean held;
             if (Double.isInfinite(nj)) {

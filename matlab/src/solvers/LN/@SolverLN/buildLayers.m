@@ -62,7 +62,11 @@ if any(strcmp(requested, {'srvn.ph','srvn'}))
         elseif self.hasInterlock()
             % srvn.ph switches the interlock correction off; see hasInterlock
             line_debug('LN: method=srvn takes srvn.cs, the model is interlocked');
-        elseif buildLayersPH(self, 'probe')
+        elseif buildLayersPH(self, 'probe') && self.phMixedBursts()
+            % srvn.ph queues a call burst as ONE visit; see phMixedBursts
+            self.ph = [];
+            line_debug('LN: method=srvn takes srvn.cs, callers queue mixed call bursts at a server that does not share');
+        elseif ~isempty(self.ph)
             self.lnmethod = 'srvn.ph';
             self.assertWarmStartEncoding();
             buildLayersPH(self);

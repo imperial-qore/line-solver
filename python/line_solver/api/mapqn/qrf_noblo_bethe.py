@@ -1,15 +1,15 @@
 """QRF No-Blocking BETHE approximation.
 
-Minimises the tree-reweighted (Bethe) free entropy over the same no-blocking
-polytope qrf_noblo_mmi uses. The polytope, the phase-1 feasible start and the
-SLSQP call are shared infrastructure; the objective is the only difference.
-See qrf_noblo_common.bethe_objective for what it is and why the uniform edge
-weight is lambda = 1/M.
+Minimises the convex perspective Bethe / tree-reweighted free entropy over the
+same no-blocking polytope qrf_noblo_mmi uses. The polytope, the phase-1
+feasible start and the SLSQP call are shared infrastructure; the objective is
+the only difference. See qrf_noblo_common.bethe_objective for the sharp
+convexity threshold lambda = 1/(M-1) and consistent mixture smoothing.
 
-ONE SOLVE, NO RESTARTS. The objective is convex on this polytope, so there is
-no second local minimum for a restart to find: the single solve from the
-phase-1 point returns the global optimum, and the answer is a property of the
-model rather than of the start point.
+ONE SOLVE, NO RESTARTS. The objective is globally convex on the nonnegative
+orthant, so there is no second local minimum for a restart to find: the single
+solve from the phase-1 point returns the global optimum, and the answer is a
+property of the model rather than of the start point.
 
 Port of MATLAB qrf_noblo_bethe.m.
 """

@@ -26,7 +26,8 @@ end
 if ~isinf(sum(sn.njobs(inchain)))
     return;   % closed chain: a Poisson surrogate is used, always Markovian
 end
-ist = sn.refstat(inchain(1));
+refstatchain = sn_get_refstat_chain(sn);
+ist = refstatchain(c);
 for k = inchain(:)'
     if sn.procid(ist, k) == ProcessType.ME || sn.procid(ist, k) == ProcessType.RAP
         tf = false;

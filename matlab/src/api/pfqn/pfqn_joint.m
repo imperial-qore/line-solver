@@ -78,13 +78,17 @@ if size(n,2)==1
 elseif size(n,2)==R
     n0 = N - sum(n,1);
     % joint probability of total per-class queue-lengths
+    % n*log(x) is taken only where n>0: an absent class contributes nothing,
+    % whereas 0*log(0) would be NaN; a class present where x=0 still gives -Inf
     if sum(Z)>0
-        Fjoint = sum(n0.*log(Z))-sum(factln(n0));
+        pres = n0 > 0;
+        Fjoint = sum(n0(pres).*log(Z(pres)))-sum(factln(n0));
     else
         Fjoint = 0;
     end
     for i=1:M
-        Fjoint = Fjoint + multinomialln(n(i,:)) + sum(n(i,:).*log(L(i,:)));
+        pres = n(i,:) > 0;
+        Fjoint = Fjoint + multinomialln(n(i,:)) + sum(n(i,pres).*log(L(i,pres)));
     end
     pjoint = exp(Fjoint-lGn);
 else

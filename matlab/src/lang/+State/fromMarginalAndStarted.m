@@ -172,7 +172,6 @@ switch sn.nodetype(ind)
                 end
                 space = [repmat(mi_buf,size(kstate,1),1), kstate];
             case {SchedStrategy.FCFSPR, SchedStrategy.FCFSPI, SchedStrategy.FCFSPRPRIO, SchedStrategy.FCFSPIPRIO, SchedStrategy.LCFSPR, SchedStrategy.LCFSPI, SchedStrategy.LCFSPRPRIO, SchedStrategy.LCFSPIPRIO, SchedStrategy.EDF, SchedStrategy.RR}
-                %% TODO
                 if sum(n) == 0
                     % Preempt-resume buffer is (class,phase) pairs, must be even-width -- see _kb/04-networkstruct.md
                     space = zeros(1,2+sum(K));
@@ -214,6 +213,9 @@ switch sn.nodetype(ind)
                 bufstate(1:2:end) = mi_buf;
                 bufstate(2:2:end) = bkstate;
                 space = State.cartesian(bufstate, kstate);
+            case SchedStrategy.FCFM
+                % Matching node: ordered word of (class, patience phase) pairs -- see State.matchingSpace
+                space = State.matchingSpace(sn, ind, n, true);
             case SchedStrategy.PAS
                 % PAS/OI: local state is the ordered class-index list; "started" counts s are immaterial -- see _kb/04-networkstruct.md
                 W = sn.cap(ist);

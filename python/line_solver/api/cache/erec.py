@@ -240,7 +240,9 @@ def cache_mva(gamma: np.ndarray, m: np.ndarray
             - pij: Hit probabilities per item per list (n x h)
             - x: Per-list throughput (h,)
             - u: Utilization per item per list (n x h), u(k,l) = x(l)*gamma(k,l)
-            - E: Normalizing constant (literal 1, as in MATLAB)
+            - E: Normalizing constant, equal to cache_erec(gamma, m). It obeys
+              E(mcur) = E(mcur - e_l) * mcur(l) / x(l) for every list l with
+              mcur(l) > 0, the cache analogue of X(N) = G(N-1)/G(N), from E(0) = 1
     """
     import itertools
 
@@ -260,7 +262,7 @@ def cache_mva(gamma: np.ndarray, m: np.ndarray
     pi = np.zeros((nS, n))
     pij = np.zeros((nS, n, h))
     x = np.zeros(h)
-    E = 1.0
+    Es = np.ones(nS)
     for s in range(nS):
         mcur = SS[s, :]
         for l in range(h):
@@ -271,8 +273,10 @@ def cache_mva(gamma: np.ndarray, m: np.ndarray
                 x[l] = mcur[l] / np.dot(gamma[:, l], 1 - pi[s_l, :])
                 pij[s, :, l] = gamma[:, l] * (1 - pi[s_l, :]) * x[l]
                 pi[s, :] = pi[s, :] + pij[s, :, l]
+                Es[s] = Es[s_l] * mcur[l] / x[l]
 
     s = index[tuple(m.tolist())]
+    E = float(Es[s])
     pi_out = pi[s, :].copy()
     pij_out = pij[s, :, :].reshape(n, h)
     pi0 = 1 - pi_out

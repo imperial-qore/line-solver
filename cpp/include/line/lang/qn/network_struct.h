@@ -26,7 +26,9 @@
  *
  *   nodes     everything routing passes through: the stations, plus a Fork, its
  *             output Routers, a Join, a Sink
- *   stateful  the nodes that hold jobs: every node except the Fork
+ *   stateful  the nodes that hold state: the stations, a Cache, a Transition,
+ *             and EVERY Router, as in the reference (`refresh_router_stateful`);
+ *             not a Fork, a ClassSwitch, a Logger or a Sink
  *   stations  the nodes that serve jobs, including a Join (which serves at rate
  *             Inf) and a Source (whose service process is the arrival process)
  *
@@ -65,6 +67,7 @@
 #include "line/api/mc/dtmc_stochcomp.h"
 #include "line/api/mc/stronglyconncomp.h"
 #include "line/api/pfqn/pfqn_sdr.h"
+#include "line/api/sn/sn_get_refstat_chain.h"
 #include "line/api/sn/sn_is_phasetype.h"
 #include "line/lang/distribution.h"
 #include "line/lang/lang_types.h"
@@ -177,7 +180,7 @@ struct ForkParam {
  * `station` is the 1-based station index when the node serves jobs and 0 when
  * it does not (a Fork, a Router, a ClassSwitch, a Sink). `stateful` is false
  * for the nodes that hold no jobs and are eliminated by the stochastic
- * complement that builds rt.
+ * complement that builds rt; every Router is stateful, as in the reference.
  */
 struct NodeDef {
     std::string name;
@@ -189,6 +192,25 @@ struct NodeDef {
      */
     bool queue_object = false;
     bool stateful = true;
+    /**
+     * A Router made stateful by `refresh_router_stateful` that does NOT dispatch
+     * (its routing is PROB, RAND or SDR, never RROBIN, WRROBIN, JSQ or SQ). It
+     * has its own block in the state and its own rows in `rt` and `visits`, as
+     * in the reference, but it can never hold a job: the dynamics read
+     * `rt_dynamics()`, which complements it away exactly as this port did
+     * before the node was stateful. A Router promoted by hand (the fork-join
+     * transforms, `promote_stateful`) is not pass-through. Not part of the
+     * reference sn.
+     */
+    bool passthrough = false;
+    /**
+     * True when `refresh_router_stateful` made this Router stateful and owns
+     * its `passthrough` flag, which it then re-derives from the routing
+     * strategy on every refresh. False for a Router added stateful or promoted
+     * by hand (`promote_stateful`), which holds its jobs. Not part of the
+     * reference sn.
+     */
+    bool router_auto = false;
     std::size_t station = 0;
     /**
      * `sn.routing`, per class. PROB means the routing block P carries the
@@ -824,6 +846,13 @@ struct Station {
      * it a genuine pass-and-swap station, which the OI analyzer refuses.
      */
     Matrix<T> swap_graph;
+    /**
+     * `sn.nodeparam{ind}.compatibility` of a Matching (SchedStrategy::FCFM)
+     * station: the undirected class compatibility graph of the FCFM matching
+     * model (Comte 2022), R x R, symmetric with a zero diagonal. Empty at any
+     * other station; a short matrix means the missing classes have no edge.
+     */
+    std::vector<std::vector<bool>> compatibility;
 
     // ---- impatience, balking and heterogeneous servers ---------------------
     //
@@ -1447,9 +1476,11 @@ public:
      * `sn.rt` and `sn.rtnodes`: the class-expanded routing.
      *
      * rt is (nstateful*nclasses) square over the STATEFUL nodes -- the
-     * stochastic complement that removes Fork, ClassSwitch and Router nodes --
-     * and rtnodes is (nnodes*nclasses) square over every node. Row (i-1)*K + r
-     * is node i in class r, which is MATLAB's ordering.
+     * stochastic complement that removes Fork, ClassSwitch and Sink nodes; a
+     * Router is stateful and keeps its rows, as in the reference -- and
+     * rtnodes is (nnodes*nclasses) square over every node. Row (i-1)*K + r is
+     * node i in class r, which is MATLAB's ordering. The dynamics read
+     * `rt_dynamics()`, which folds the pass-through Routers out.
      */
     Matrix<T> rt, rtnodes;
 
@@ -2348,7 +2379,10 @@ public:
      * The destination node the pointer in VARROW names, or 0 when (ind, r) does
      * not dispatch round-robin or the pointer is out of range.
      *
+     * @param ind    the dispatching node, 1-based node index
+     * @param r      the dispatched class, 1-based class index
      * @param varrow the node's local-variable columns, as `after_event` slices them
+     * @return the 1-based destination node, 0 when there is none
      */
     std::size_t rr_dest(std::size_t ind, std::size_t r, const std::vector<T>& varrow) const {
         const std::size_t slot = rr_var_slot(ind, r);
@@ -2430,6 +2464,8 @@ public:
         // with, so report it as declared rather than silently dropping it.
         if (rt.rows() == 0 || rt.cols() == 0) return true;
         const std::size_t R = nclasses;
+        // A loop back through a pass-through Router is a self-loop as well.
+        const Matrix<T> rtd = rt_dynamics();
         for (std::size_t ist = 1; ist <= immfeed.size(); ++ist) {
             const std::size_t ind = node_of_station(ist);
             if (ind == 0 || ind > nodes.size()) continue;
@@ -2438,11 +2474,11 @@ public:
             for (std::size_t r = 1; r <= immfeed[ist - 1].size() && r <= R; ++r) {
                 if (!immfeed[ist - 1][r - 1]) continue;
                 const std::size_t col = (isf - 1) * R + (r - 1);
-                if (col >= rt.cols()) continue;
+                if (col >= rtd.cols()) continue;
                 for (std::size_t sc = 0; sc < R; ++sc) {
                     const std::size_t row = (isf - 1) * R + sc;
-                    if (row < rt.rows() &&
-                        num_traits<T>::to_double(rt(row, col)) > 0)
+                    if (row < rtd.rows() &&
+                        num_traits<T>::to_double(rtd(row, col)) > 0)
                         return true;
                 }
             }
@@ -2760,7 +2796,9 @@ public:
      * MATLAB sanitize, the JAR and python fill the same slot.
      */
     void fill_signal_services() {
-        for (std::size_t i = 0; i < nstations; ++i) {
+        // stations.size(), not nstations: nstations is assigned in refresh_rates(), which runs AFTER this
+        // on the first get_struct(), so the loop used to run zero times there and the slots stayed Disabled
+        for (std::size_t i = 0; i < stations.size(); ++i) {
             const NodeType nt = stations[i].nodetype;
             if (nt != NodeType::Queue && nt != NodeType::Delay) continue;
             for (std::size_t r = 0; r < classes.size() && r < issignal.size(); ++r)
@@ -2845,40 +2883,143 @@ public:
      * visit ratio off the reference's.
      */
     void promote_stateful(std::size_t ind) {
-        if (ind == 0 || ind > nodes.size() || nodes[ind - 1].stateful) return;
+        if (ind == 0 || ind > nodes.size()) return;
+        // A Router promoted by hand holds its jobs, even when a refresh already
+        // made it a pass-through stateful node, and later refreshes keep it so.
+        nodes[ind - 1].passthrough = false;
+        nodes[ind - 1].router_auto = false;
+        if (nodes[ind - 1].stateful) return;
         nodes[ind - 1].stateful = true;
         stateful_nodes.insert(std::lower_bound(stateful_nodes.begin(), stateful_nodes.end(), ind),
                               ind);
     }
 
     /**
-     * A Router that DISPATCHES (round-robin, JSQ or SQ(d)) holds state, so it must
-     * survive the stochastic complement that removes the stateless nodes: a
-     * pointer for round-robin, and for JSQ/SQ a departure the generator can flag
-     * as state dependent, which a complemented-away node would not have.
+     * EVERY Router is a stateful node, as in the reference (`refreshStruct.m`,
+     * `sn.isstateful`), the JAR and native Python: it has its own entry in
+     * `stateful_nodes`, its own rows in `rt` and `visits`, and its own block in
+     * the state (one count per class, then its local variables).
      *
-     * The reference makes EVERY Router stateful (`refreshStruct.m:155`); this
-     * port promotes only the dispatching ones, because a PROB or RAND Router
-     * genuinely holds nothing and complementing it away is both correct and
-     * cheaper -- it keeps the state space of every existing model unchanged.
+     * A Router that DISPATCHES (round-robin, JSQ or SQ(d)) also holds state the
+     * dynamics read -- a pointer for round-robin, and for JSQ/SQ a departure the
+     * generator flags as state dependent -- so its departures are events of
+     * their own. Every other Router is PASS-THROUGH (`NodeDef::passthrough`): a
+     * job that reaches it leaves in the same instant, so the reference's
+     * vanishing states hold it for no time. Here the dynamics (`refresh_sync`,
+     * `rt_state`) read `rt_dynamics()`, which complements the pass-through
+     * Routers away exactly as `rt` was built before they were stateful, so their
+     * block is zero in every state and no solver gains an event, a state or a
+     * random draw: CTMC, SSA and every seeded sample path are unchanged.
+     *
      * The promotion happens at refresh rather than at `add_router`, since
-     * `set_routing` is called after the node exists.
+     * `set_routing` is called after the node exists, and the pass-through flag
+     * is re-derived on every refresh for the same reason: a Router refreshed as
+     * dispatching and later set back to PROB on the same struct becomes
+     * pass-through again, the layout a fresh struct of that model gets. The
+     * flag is re-derived only for a Router this refresh promoted itself
+     * (`NodeDef::router_auto`). A Router added stateful or promoted by hand
+     * (`promote_stateful`, the fork-join transforms) is never pass-through.
      */
     void refresh_router_stateful() {
         for (std::size_t ind = 1; ind <= nodes.size(); ++ind) {
             NodeDef& nd = nodes[ind - 1];
-            if (nd.stateful || nd.nodetype != NodeType::Router) continue;
+            if (nd.nodetype != NodeType::Router) {
+                nd.passthrough = false;
+                nd.router_auto = false;
+                continue;
+            }
+            if (nd.stateful && !nd.router_auto) {  // added stateful, or promoted by hand
+                nd.passthrough = false;
+                continue;
+            }
+            nd.router_auto = true;
             bool dispatch = false;
             for (std::size_t r = 0; r < nd.routing.size(); ++r)
                 if (nd.routing[r] == RoutingStrategy::RROBIN ||
                     nd.routing[r] == RoutingStrategy::WRROBIN ||
                     nd.routing[r] == RoutingStrategy::JSQ || nd.routing[r] == RoutingStrategy::SQ)
                     dispatch = true;
-            if (!dispatch) continue;
+            nd.passthrough = !dispatch && nd.station == 0;
+            if (nd.stateful) continue;
             nd.stateful = true;
             stateful_nodes.insert(
                 std::lower_bound(stateful_nodes.begin(), stateful_nodes.end(), ind), ind);
         }
+    }
+
+    /** True when some stateful node is a pass-through Router (`NodeDef::passthrough`). */
+    bool has_passthrough_router() const {
+        for (std::size_t a = 0; a < nodes.size(); ++a)
+            if (nodes[a].stateful && nodes[a].passthrough) return true;
+        return false;
+    }
+
+    /**
+     * The routing the DYNAMICS read: `rt` with the pass-through Routers folded
+     * out, in the same (nstateful*nclasses) stateful indexing as `rt`, with the
+     * rows and columns of those Routers all zero.
+     *
+     * It is the stochastic complement of `rt` ITSELF over the (node, class)
+     * pairs of the stateful nodes that are not pass-through. A stochastic
+     * complement is transitive, so on a struct whose `rt` came from the refresh
+     * this is, up to rounding, the complement of `rtnodes` over the same kept
+     * pairs, i.e. what the synchronizations and the state-dependent routing
+     * tables were built from before every Router was stateful. Reading `rt`
+     * rather than `rtnodes` is what makes an edit made through `sn_set_routing`
+     * or `sn_set_routing_prob` (which write `rt` only) reach the dynamics. On a
+     * model with no pass-through Router it is `rt` itself.
+     */
+    Matrix<T> rt_dynamics() const {
+        const std::size_t K = classes.size(), NS = stateful_nodes.size();
+        // Before `refresh_rt` there is no routing to fold, and `rt` is as empty
+        // as it was then.
+        if (!has_passthrough_router() || rt.rows() != NS * K || rt.cols() != NS * K) return rt;
+        std::vector<std::size_t> keep, drop;
+        rt_passthrough_split(keep, drop);
+        const Matrix<T> S = stoch_comp_split(rt, keep, drop);
+        Matrix<T> E(NS * K, NS * K, num_traits<T>::from_int(0));
+        for (std::size_t a = 0; a < keep.size(); ++a)
+            for (std::size_t b = 0; b < keep.size(); ++b) E(keep[a], keep[b]) = S(a, b);
+        return E;
+    }
+
+    /**
+     * `rt_dynamics()` without the pass-through Routers' zero rows and columns:
+     * indexed by position among the stateful nodes that are NOT pass-through,
+     * which is how `rt` was indexed before every Router was stateful. A solver
+     * that reads routing by STATION index, under a gate that every such node is
+     * a station (`nof_stateful_compact() == nstations`), reads this. Like
+     * `rt_dynamics()` it is the complement of `rt` itself.
+     */
+    Matrix<T> rt_compact() const {
+        const std::size_t K = classes.size(), NS = stateful_nodes.size();
+        if (!has_passthrough_router() || rt.rows() != NS * K || rt.cols() != NS * K) return rt;
+        std::vector<std::size_t> keep, drop;
+        rt_passthrough_split(keep, drop);
+        return stoch_comp_split(rt, keep, drop);
+    }
+
+    /**
+     * Split the (stateful node, class) positions of `rt` into those of the
+     * stateful nodes that are not pass-through (`keep`, in stateful order) and
+     * those of the pass-through Routers (`drop`).
+     */
+    void rt_passthrough_split(std::vector<std::size_t>& keep, std::vector<std::size_t>& drop) const {
+        const std::size_t K = classes.size();
+        keep.clear();
+        drop.clear();
+        for (std::size_t k = 0; k < stateful_nodes.size(); ++k) {
+            const bool pt = nodes[stateful_nodes[k] - 1].passthrough;
+            for (std::size_t x = 0; x < K; ++x) (pt ? drop : keep).push_back(k * K + x);
+        }
+    }
+
+    /** The stateful nodes that are not pass-through Routers: the size of `rt_compact()` in nodes. */
+    std::size_t nof_stateful_compact() const {
+        std::size_t n = 0;
+        for (std::size_t k = 0; k < stateful_nodes.size(); ++k)
+            if (!nodes[stateful_nodes[k] - 1].passthrough) ++n;
+        return n;
     }
 
     /**
@@ -2943,13 +3084,12 @@ public:
             // The SERVER STATUS of a station that breaks down (1 = up, 0 = down),
             // `refreshLocalVars.m`. It takes the shared node block, so a polling
             // controller there is refused as the reference refuses it; the BAS
-            // marker is refused by `refresh_bas_blocking`. The status must be
-            // the TRAILING column, which is where the DEP, PHASE, FAILURE and
-            // REPAIR handlers read it, so a reply block (whose counters trail
-            // the node block in this port) is refused too.
+            // marker is refused by `refresh_bas_blocking`. The status trails
+            // every local variable except the reply counters, which trail it
+            // (`State.fromMarginal` appends them last).
             if (ist != 0 && breakdownparam.find(ist) != breakdownparam.end()) {
                 if (stations[ist - 1].sched == SchedStrategy::POLLING)
-                    throw UnsupportedError(ErrorKind{"Breakdown"},
+                    throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"},
                         "Server breakdowns are not supported at a polling station (" +
                         nodes[ind - 1].name +
                         "): the polling controller and the breakdown status share one "
@@ -2960,14 +3100,6 @@ public:
                         nodes[ind - 1].name +
                         "): the quantum phases of the jobs in service and the breakdown status "
                         "share one local-state column.");
-                for (std::size_t r = 1; r <= R; ++r)
-                    if (replyblock.size() >= ind && replyblock[ind - 1].size() >= r &&
-                        replyblock[ind - 1][r - 1])
-                        throw UnsupportedError(ErrorKind{"Breakdown"},
-                            "Server breakdowns are not supported at station '" +
-                            nodes[ind - 1].name +
-                            "', which also holds servers for a synchronous reply: the reply "
-                            "counters would trail the breakdown status the service handlers read");
                 nvars[ind - 1][2 * R] = 1;
             }
             const typename std::map<std::size_t, CacheParam<T>>::const_iterator ci =
@@ -3231,6 +3363,12 @@ public:
         const std::vector<double> nj = njobs();
         double total = 0.0;
         for (std::size_t r = 0; r < nj.size(); ++r) total += nj[r];
+        // The departures the dynamics fire: a pass-through Router is crossed inside them.
+        // This runs per node and per state, so `rt` is read in place when nothing is folded.
+        Matrix<T> rtd_buf;
+        const bool fold = has_passthrough_router();
+        if (fold) rtd_buf = rt_dynamics();
+        const Matrix<T>& rtd = fold ? rtd_buf : rt;
         for (std::size_t jst = 1; jst <= stations.size(); ++jst) {
             const std::size_t jsf = stateful_index(node_of_station(jst));
             if (jsf == 0) continue;
@@ -3239,7 +3377,7 @@ public:
                 if (!destmask[jst - 1][s - 1]) continue;
                 for (std::size_t r = 1; r <= R; ++r) {
                     const std::size_t i = (isf - 1) * R + (r - 1), j = (jsf - 1) * R + (s - 1);
-                    if (i < rt.rows() && j < rt.cols() && num_traits<T>::to_double(rt(i, j)) > 0)
+                    if (i < rtd.rows() && j < rtd.cols() && num_traits<T>::to_double(rtd(i, j)) > 0)
                         codes.push_back(bas_code(r, jst, s));
                 }
             }
@@ -3406,8 +3544,10 @@ public:
                 // A CLOSED CLASS IS NOT ROUTED INTO A SINK, and not out of a
                 // Source at all, which is the same branch's rule: a sink would
                 // absorb a job the population must conserve.
-                const bool open_class = !std::isfinite(
-                    num_traits<T>::to_double(classes[r - 1].population));
+                // `population` is a double already (Inf for an open class);
+                // passing it through num_traits<T>::to_double converted the Inf
+                // to T first, which an exact T (Rational) cannot hold.
+                const bool open_class = !std::isfinite(classes[r - 1].population);
                 const bool from_source = nd.nodetype == NodeType::Source;
                 const bool from_sink = nd.nodetype == NodeType::Sink;
                 if (!open_class && (from_source || from_sink)) continue;
@@ -3684,8 +3824,35 @@ public:
         double fork_task_factor = 1.0;
         for (std::size_t i = 0; i < nodes.size(); ++i) {
             if (nodes[i].nodetype != NodeType::Fork) continue;
-            const double w = nodes[i].tasks_per_link;
-            if (w >= 1.0 && std::isfinite(w)) fork_task_factor *= std::floor(w + 0.5);
+            // The LARGEST count any one link can carry, not the scalar: under a
+            // variable forking level `tasks_per_link` is the MEAN over the links
+            // (refresh_fork_scalar), so a fork sending 1 and 3 reads 2 there and
+            // the heavy branch was capped at 2 jobs per parent while it holds 3.
+            double w = nodes[i].tasks_per_link;
+            if (!(w >= 1.0) || !std::isfinite(w)) w = 1.0;
+            w = std::floor(w + 0.5);
+            const ForkParam<T>* fp = fork_param_of(i + 1);
+            if (fp != 0) {
+                for (std::size_t k = 0; k < fp->fan_out_link.rows(); ++k)
+                    for (std::size_t r = 0; r < fp->fan_out_link.cols(); ++r) {
+                        if (num_traits<T>::to_double(fp->fan_out_prob(k, r)) == 0.0) continue;
+                        double top = num_traits<T>::to_double(fp->fan_out_link(k, r));
+                        const lang::Distrib<T>& d = fp->fan_out_dist[k][r];
+                        if (!d.disabled) {
+                            // top of the support: `trace` holds it, 1..n when empty
+                            top = 0.0;
+                            for (std::size_t e = 0; e < d.params.size(); ++e) {
+                                if (!(num_traits<T>::to_double(d.params[e]) > 0.0)) continue;
+                                const double x = d.trace.empty()
+                                    ? static_cast<double>(e + 1)
+                                    : num_traits<T>::to_double(d.trace[e]);
+                                if (x > top) top = x;
+                            }
+                        }
+                        if (std::isfinite(top) && std::floor(top + 0.5) > w) w = std::floor(top + 0.5);
+                    }
+            }
+            fork_task_factor *= w;
         }
 
         for (std::size_t c = 0; c < nchains; ++c) {
@@ -3767,8 +3934,24 @@ public:
      * over the stateful ones, which is the same construction the per-chain
      * visits use -- but over ALL classes at once rather than one chain at a
      * time, because that is what `sn.rt` means and what solver_qna reads.
+     *
+     * THE CACHE READ SPLIT IS NaN HERE IN A FLOATING-POINT STRUCT (APPROVALS
+     * L160), as `getRoutingMatrix.m` leaves it: the cells (cache, read class) ->
+     * (cache, hit class) and -> (cache, miss class) of `rtnodes` and `rt` are NaN
+     * while the split is unresolved, for a read class declaring BOTH a hit and a
+     * miss class (the reference's condition). An EXACT struct (Rational) has no
+     * NaN and keeps the uniform 1/2. The effective routing `Peff` keeps the 1/2
+     * in both, which is MATLAB's NaN fill in `sn_refresh_visits.m` (the remaining
+     * row mass split evenly over the NaN cells), so `chain_visits` and every
+     * `route_eff` reader are unchanged; `da_recompute_visits_from_rtnodes`
+     * applies the same fill to a NaN it finds in `rtnodes`.
+     *
+     * @param cache_split_resolved true when the caller has written the SOLVED
+     *        hit/miss probabilities into the effective routing
+     *        (`refresh_cacheqn_actual_visits`), which `rtnodes` and `rt` then
+     *        carry as numbers, as MATLAB's do once actualHitProb is set
      */
-    void refresh_rt() {
+    void refresh_rt(bool cache_split_resolved = false) {
         const T zero = num_traits<T>::from_int(0);
         const std::size_t K = classes.size(), I = nodes.size();
         std::vector<std::size_t> all(K);
@@ -3780,6 +3963,29 @@ public:
                 for (std::size_t b = 0; b < I; ++b) rtnodes(a * K + r - 1, b * K + s - 1) = M(a, b);
         });
         rt = station_routing(all);
+        if constexpr (!num_traits<T>::is_exact) {
+            if (!cache_split_resolved) {
+                const T nanv = num_traits<T>::from_double(std::numeric_limits<double>::quiet_NaN());
+                const std::size_t NS = stateful_nodes.size();
+                for (const auto& kv : nodeparam) {
+                    const std::size_t ci = kv.first;  // 1-based cache node
+                    const CacheParam<T>& cp = kv.second;
+                    if (ci == 0 || ci > I) continue;
+                    const std::size_t csf = stateful_index(ci);  // 1-based, 0 = not stateful
+                    for (std::size_t r = 0; r < cp.hitclass.size() && r < K; ++r) {
+                        const std::size_t h = cp.hitclass[r];
+                        const std::size_t m = r < cp.missclass.size() ? cp.missclass[r] : 0;
+                        if (h == 0 || m == 0 || h > K || m > K) continue;
+                        rtnodes((ci - 1) * K + r, (ci - 1) * K + (h - 1)) = nanv;
+                        rtnodes((ci - 1) * K + r, (ci - 1) * K + (m - 1)) = nanv;
+                        if (csf != 0 && rt.rows() == NS * K && rt.cols() == NS * K) {
+                            rt((csf - 1) * K + r, (csf - 1) * K + (h - 1)) = nanv;
+                            rt((csf - 1) * K + r, (csf - 1) * K + (m - 1)) = nanv;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -3807,7 +4013,7 @@ public:
             }
             ++cidx;
         }
-        refresh_rt();
+        refresh_rt(true);
         const bool fork = has_fork();
         visits.assign(nchains, Matrix<T>(stateful_nodes.size(), nclasses, zero));
         nodevisits.assign(nchains, Matrix<T>(nodes.size(), nclasses, zero));
@@ -3979,13 +4185,10 @@ public:
             for (std::size_t k : inchain[c])
                 if (classes[k - 1].is_ref_class) refclass[c] = k;
 
-        for (std::size_t c = 0; c < nchains; ++c) {
-            const std::size_t rs = classes[inchain[c][0] - 1].refstat;
-            for (std::size_t k : inchain[c])
-                if (classes[k - 1].refstat != rs)
-                    throw InputError("network '" + name + "': classes within a chain have different "
-                                     "reference stations");
-        }
+        // Classes within a chain may each name their own reference station:
+        // chain visits are gauged at the chain anchor (sn_get_refstat_chain)
+        // while class throughput and cycle time are read at that class's own
+        // station, so there is nothing left to reject here.
 
         apply_sink_closure();
 
@@ -4081,19 +4284,20 @@ public:
      */
     /**
      * sn_refresh_visits.m chainSeeds: the positions refpos*nIC+x, in a chain block over `sel`, of the chain
-     * classes holding jobs at the reference station: a populated closed class, or an open class with a
-     * positive, finite rate at its source.
+     * classes holding jobs at their reference station: a populated closed class, or an open class with a
+     * positive, finite rate at its source. Each class is seeded at its OWN reference station, since classes
+     * within a chain may name different ones.
      */
     std::vector<std::size_t> chain_seeds(std::size_t c, const std::vector<std::size_t>& sel) const {
         const std::vector<std::size_t>& ic = inchain[c];
-        const std::size_t refst = classes[ic[0] - 1].refstat;  // 1-based
-        const std::size_t refnode = station_to_node[refst - 1];
         std::vector<std::size_t> seeds;
-        std::size_t refpos = sel.size();
-        for (std::size_t a = 0; a < sel.size(); ++a)
-            if (sel[a] == refnode) refpos = a;
-        if (refpos == sel.size()) return seeds;
         for (std::size_t x = 0; x < ic.size(); ++x) {
+            const std::size_t refst = classes[ic[x] - 1].refstat;  // 1-based
+            const std::size_t refnode = station_to_node[refst - 1];
+            std::size_t refpos = sel.size();
+            for (std::size_t a = 0; a < sel.size(); ++a)
+                if (sel[a] == refnode) refpos = a;
+            if (refpos == sel.size()) continue;
             const JobClass& jc = classes[ic[x] - 1];
             bool held;
             if (std::isfinite(jc.population)) {
@@ -4439,8 +4643,10 @@ public:
         for (std::size_t a = 0; a < sel.size(); ++a)
             for (std::size_t x = 0; x < nIC; ++x) out(a, ic[x] - 1) = alpha[a * nIC + x];
 
-        // normalise by the total visits of the chain at its reference node
-        const std::size_t rstat = classes[ic[0] - 1].refstat;
+        // normalise by the total visits of the chain at its ANCHOR node: classes
+        // in a chain may name different reference stations, but the chain
+        // visits admit a single gauge (sn_get_refstat_chain)
+        const std::size_t rstat = api::sn_get_refstat_chain(*this)[c];
         const std::size_t refnode = station_to_node[rstat - 1];
         std::size_t refrow = sel.size();
         for (std::size_t a = 0; a < sel.size(); ++a)
@@ -4595,7 +4801,41 @@ public:
             const std::size_t base = (stateful_nodes[p] - 1) * K;
             for (std::size_t r = 0; r < K; ++r) keep.push_back(base + r);
         }
-        rt = mc::dtmc_stochcomp(rtnodes, keep);
+        // A NaN cell of `rtnodes` is an unresolved cache read split (see
+        // refresh_rt): the visit equations read it as `sn_refresh_visits.m` does,
+        // the row mass left by the numeric cells split evenly over the NaN ones.
+        // `rt` keeps the NaN in those cells, as MATLAB's does.
+        Matrix<T> rn = rtnodes;
+        std::vector<std::pair<std::size_t, std::size_t> > nancells;
+        if constexpr (!num_traits<T>::is_exact) {
+            for (std::size_t row = 0; row < rn.rows(); ++row) {
+                std::vector<std::size_t> nancols;
+                T nonnan = zero;
+                for (std::size_t col = 0; col < rn.cols(); ++col) {
+                    if (std::isnan(num_traits<T>::to_double(rn(row, col)))) nancols.push_back(col);
+                    else nonnan = T(nonnan + rn(row, col));
+                }
+                if (nancols.empty()) continue;
+                const T remaining = T(num_traits<T>::from_int(1) - nonnan);
+                const T fill = remaining > zero
+                    ? T(remaining / num_traits<T>::from_int(static_cast<long>(nancols.size())))
+                    : T(zero);
+                for (std::size_t col : nancols) {
+                    rn(row, col) = fill;
+                    nancells.push_back(std::make_pair(row, col));
+                }
+            }
+        }
+        rt = mc::dtmc_stochcomp(rn, keep);
+        const Matrix<T> rtfilled = rt;
+        if (!nancells.empty()) {
+            std::vector<std::size_t> kpos(I * K, I * K);  // rtnodes index -> rt index
+            for (std::size_t k = 0; k < keep.size(); ++k) kpos[keep[k]] = k;
+            const T nanv = num_traits<T>::from_double(std::numeric_limits<double>::quiet_NaN());
+            for (const std::pair<std::size_t, std::size_t>& rc : nancells)
+                if (kpos[rc.first] < keep.size() && kpos[rc.second] < keep.size())
+                    rt(kpos[rc.first], kpos[rc.second]) = nanv;
+        }
 
         std::vector<std::size_t> allnodes(I);
         for (std::size_t a = 0; a < I; ++a) allnodes[a] = a + 1;
@@ -4610,8 +4850,8 @@ public:
                 for (std::size_t x = 0; x < nIC; ++x)
                     for (std::size_t b = 0; b < M; ++b)
                         for (std::size_t y = 0; y < nIC; ++y)
-                            Ps(a * nIC + x, b * nIC + y) = rt(a * K + (ic[x] - 1), b * K + (ic[y] - 1));
-            const std::size_t rstat = classes[ic[0] - 1].refstat;
+                            Ps(a * nIC + x, b * nIC + y) = rtfilled(a * K + (ic[x] - 1), b * K + (ic[y] - 1));
+            const std::size_t rstat = api::sn_get_refstat_chain(*this)[c];  // chain anchor
             const std::size_t refnode = station_to_node[rstat - 1];
             // sel for the stateful block is the stateful node list; its "refnode"
             // position must be matched by node index, so pass stateful_nodes.
@@ -4623,7 +4863,7 @@ public:
                     for (std::size_t b = 0; b < I; ++b)
                         for (std::size_t y = 0; y < nIC; ++y)
                             Pn(a * nIC + x, b * nIC + y) =
-                                rtnodes(a * K + (ic[x] - 1), b * K + (ic[y] - 1));
+                                rn(a * K + (ic[x] - 1), b * K + (ic[y] - 1));
             nodevisits[c] = visits_from_block(Pn, allnodes, ic, refnode);
         }
     }
@@ -4675,17 +4915,56 @@ public:
      *
      * @param full node-major (nnodes * nIC) square block
      * @param nIC  number of classes carried per node in that block
+     * @param fold_passthrough also eliminate the pass-through Routers
+     *        (`NodeDef::passthrough`); the result keeps the stateful indexing,
+     *        with their rows and columns zero. This is `rt_dynamics()`.
      */
-    Matrix<T> stoch_comp_stateful(const Matrix<T>& full, std::size_t nIC) const {
+    Matrix<T> stoch_comp_stateful(const Matrix<T>& full, std::size_t nIC,
+                                  bool fold_passthrough = false) const {
+        const Matrix<T> S = stoch_comp_kept(full, nIC, fold_passthrough);
+        if (!fold_passthrough || !has_passthrough_router()) return S;
+        // The kept (node, class) pairs are the stateful nodes that are not
+        // pass-through, in node order, which is the order of `stateful_nodes`.
         const T zero = num_traits<T>::from_int(0);
-        const T one = num_traits<T>::from_int(1);
+        const std::size_t NS = stateful_nodes.size();
+        std::vector<std::size_t> pos;
+        pos.reserve(NS * nIC);
+        for (std::size_t k = 0; k < NS; ++k) {
+            if (nodes[stateful_nodes[k] - 1].passthrough) continue;
+            for (std::size_t x = 0; x < nIC; ++x) pos.push_back(k * nIC + x);
+        }
+        Matrix<T> E(NS * nIC, NS * nIC, zero);
+        for (std::size_t a = 0; a < pos.size() && a < S.rows(); ++a)
+            for (std::size_t b = 0; b < pos.size() && b < S.cols(); ++b) E(pos[a], pos[b]) = S(a, b);
+        return E;
+    }
+
+    /**
+     * The body of `stoch_comp_stateful`: the complement over the kept nodes,
+     * indexed by kept (node, class) pair in node order. With `fold_passthrough`
+     * the pass-through Routers are eliminated with the stateless nodes.
+     */
+    Matrix<T> stoch_comp_kept(const Matrix<T>& full, std::size_t nIC, bool fold_passthrough) const {
         const std::size_t I = nodes.size();
         std::vector<std::size_t> keep, drop;
         for (std::size_t a = 0; a < I; ++a) {
-            const bool st = nodes[a].stateful;
+            const bool st = nodes[a].stateful && !(fold_passthrough && nodes[a].passthrough);
             for (std::size_t x = 0; x < nIC; ++x) (st ? keep : drop).push_back(a * nIC + x);
         }
         if (drop.empty()) return full;
+        return stoch_comp_split(full, keep, drop);
+    }
+
+    /**
+     * The stochastic complement S = P11 + P12 (I - P22)^-1 P21 of `full` over the
+     * rows and columns in `keep` (in that order), eliminating those in `drop`.
+     * Shared by `stoch_comp_kept` (node-level blocks) and `rt_dynamics` /
+     * `rt_compact` (the stateful `rt`, folding the pass-through Routers).
+     */
+    static Matrix<T> stoch_comp_split(const Matrix<T>& full, const std::vector<std::size_t>& keep,
+                                      std::vector<std::size_t> drop) {
+        const T zero = num_traits<T>::from_int(0);
+        const T one = num_traits<T>::from_int(1);
         // Only the stateless states a stateful one can reach enter S = P11 + P12 X, and that set is
         // closed under P22, so its own sub-system gives X exactly. On a flattened LQN nearly every
         // (node, class) pair is unreachable, and eliminating them all was cubic in nnodes*nclasses.

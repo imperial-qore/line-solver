@@ -1588,10 +1588,18 @@ detail::json network_to_json(const qn::NetworkStruct<T>& sn) {
                         // population and at 10 tokens for an open class in an unbounded place (markingSlots).
                         const std::size_t KW = sn.classes.size();
                         const std::vector<double> popw = sn.njobs();
+                        // A place reached only through an inhibitor arc is read too: the solvers evaluate g
+                        // over every passive place of the mode, and LQN2PN's PS rate min(1, c/n) counts its
+                        // other phase places that way.
+                        const Matrix<T>* inhib = m < tp->second.inhibiting.size() ? &tp->second.inhibiting[m] : nullptr;
                         for (std::size_t q = 0; q < enab.rows(); ++q) {
                             bool is_input = false;
-                            for (std::size_t rq = 0; rq < enab.cols(); ++rq)
+                            for (std::size_t rq = 0; rq < enab.cols(); ++rq) {
                                 if (num_traits<T>::to_double(enab(q, rq)) > 0.0) is_input = true;
+                                if (inhib && q < inhib->rows() && rq < inhib->cols()
+                                    && std::isfinite(num_traits<T>::to_double((*inhib)(q, rq))))
+                                    is_input = true;
+                            }
                             if (!is_input) continue;
                             const std::size_t sq = sn.nodes[q].station;
                             const double pc = sq == 0 ? std::numeric_limits<double>::infinity()

@@ -6,8 +6,9 @@ port of matlab/src/solvers/BA/solver_ba_spnlp_analyzer.m.
 
 METHOD NAMES. Four, in two families:
 
-  spnlp2.upper     Markovian LP, upper side          exponential firing
-  spnlp2.lower     Markovian LP, lower side          exponential firing
+  spnlp2.upper     Markovian LP, upper side          exponential firing,
+                                                     phase-type expanded
+  spnlp2.lower     Markovian LP, lower side          (Liu 1998, Sec. 7)
   spnlp1.upper  operational LP, upper side        any phase-type firing
   spnlp1.lower  operational LP, lower side        any phase-type firing
 

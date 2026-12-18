@@ -15,12 +15,11 @@ function [ok, reason] = ssa_nrm_refusal(sn)
 % would withdraw a row the solver honours -- the report would be wrong in the
 % opposite direction.
 %
-% What is left are the TWO conditions that raise rather than fall back: a
-% scheduling discipline the reaction network has no form for
-% (solver_ssa_analyzer_nrm.m:24, 'solver_ssa_analyzer_nrm:UnsupportedPolicy'),
-% and a marking-dependent firing rate (SSA_FIRINGDEP_REFUSAL), which the
-% explicit arm refuses by name as C++ does, so that 'nrm' never answers with
-% the nominal rate. 'default' sends the latter to the serial engine instead.
+% What is left is the ONE condition that raises rather than falls back: a
+% scheduling discipline (or polling extension) the reaction network has no form
+% for (solver_ssa_analyzer_nrm.m:24, 'solver_ssa_analyzer_nrm:UnsupportedPolicy').
+% A marking-dependent firing rate is served by the NRM SPN engine since
+% 2026-12-06 (spnPropG); 'default' still sends it to the serial engine.
 %
 % The C++ port gates on the wider set ON PURPOSE and is not diverging: its NRM
 % has no fallback arm at all, so every one of the six conditions raises there.
@@ -53,7 +52,7 @@ if ~g.sched
         'policy. Use options.method=''serial''.'], names);
     return
 end
-if ~g.firingdep
-    [ok, reason] = ssa_firingdep_refusal(sn);
-end
+% A marking-dependent firing rate runs in the NRM SPN engine (spnPropG), so it
+% withholds the name no longer; ssa_nrm_eligible still keeps 'default' on the
+% serial engine for it through g.firingdep (a preference, not a gate).
 end

@@ -1,4 +1,6 @@
 """On-demand Gillespie simulation of finite LAL compositions."""
+from __future__ import annotations
+
 from collections import defaultdict
 from dataclasses import dataclass
 import heapq

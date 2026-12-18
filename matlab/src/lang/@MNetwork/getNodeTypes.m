@@ -10,7 +10,7 @@ for i=1:self.getNumberOfNodes
             nodeTypes(i) = NodeType.Logger;
         case 'ClassSwitch'
             nodeTypes(i) = NodeType.ClassSwitch;
-        case {'Queue','QueueingStation'}
+        case {'Queue','QueueingStation','Matching'}
             if isinf(self.nodes{i}.numberOfServers)
                 nodeTypes(i) = NodeType.Delay;
             else                

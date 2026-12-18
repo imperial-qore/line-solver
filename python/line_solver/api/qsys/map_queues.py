@@ -20,6 +20,8 @@ import numpy as np
 from typing import Dict, Any, Optional, Tuple
 from dataclasses import dataclass
 
+from line_solver.api.io.errors import LineInputError
+
 
 @dataclass
 class QueueResult:
@@ -424,6 +426,35 @@ def qsys_mapg1(
     from line_solver.lib.thirdparty.butools.queues import MMAPPH1FCFS
     from ..mc import ctmc_solve
 
+    # Admissibility of the moments, and the deterministic case (MATLAB
+    # qsys_mapg1.m): cv2 within _MAPG1_DET_TOL of zero is deterministic service
+    # and goes to qsys_mapd1; cv2 < 0 or m1*m3 < m2^2 is LINE:input:Argument.
+    m1 = float(service_moments[0])
+    if len(service_moments) >= 2:
+        m2 = float(service_moments[1])
+        cv2 = m2 / (m1 * m1) - 1.0
+        if cv2 < -_MAPG1_DET_TOL:
+            raise LineInputError(
+                'qsys_mapg1: the second service moment %g is below m1^2 = %g (cv2 = %g < 0): '
+                'no distribution has these moments' % (m2, m1 * m1, cv2),
+                error_id='LINE:input:Argument')
+        is_det = abs(cv2) <= _MAPG1_DET_TOL
+        if len(service_moments) >= 3:
+            m3 = float(service_moments[2])
+            if is_det:
+                if abs(m3 / m1 ** 3 - 1.0) > _MAPG1_DET_TOL:
+                    raise LineInputError(
+                        'qsys_mapg1: m2 = m1^2 makes the service deterministic, so m3 must be '
+                        'm1^3 = %g, not %g' % (m1 ** 3, m3),
+                        error_id='LINE:input:Argument')
+            elif m1 * m3 - m2 * m2 < -_MAPG1_DET_TOL * m2 * m2:
+                raise LineInputError(
+                    'qsys_mapg1: the third service moment %g is below m2^2/m1 = %g: no '
+                    'distribution on [0, inf) has these moments' % (m3, m2 * m2 / m1),
+                    error_id='LINE:input:Argument')
+        if is_det:
+            return _mapg1_deterministic(D0, D1, m1, num_ql_moms, num_ql_probs, num_st_moms)
+
     # Fit service distribution to PH using moment matching
     sigma, S = _fit_service_to_ph(service_moments)
 
@@ -442,7 +473,9 @@ def qsys_mapg1(
         'stMoms', num_st_moms
     )
 
-    # Compute utilization from arrival and service rates
+    # Compute utilization from arrival and service rates. Every branch of
+    # _fit_service_to_ph preserves m1 (APHFrom3Moments clamps m2 and m3 only),
+    # so the input mean is the fitted law's mean.
     theta = np.asarray(ctmc_solve(D0 + D1), dtype=float).flatten()
     lambda_val = float(theta @ D1 @ np.ones(D0.shape[0]))
     mean_service = service_moments[0]
@@ -465,6 +498,45 @@ def qsys_mapg1(
     )
 
 
+# cv2 is scale-free; [m1, m1^2] written in floating point leaves it a few ulps
+# off zero (e.g. [0.1, 0.01] gives cv2 = -2.2e-16), so "cv2 = 0" is a tolerance.
+_MAPG1_DET_TOL = 1e-12
+
+
+def _mapg1_deterministic(D0, D1, s, num_ql_moms, num_ql_probs, num_st_moms) -> QueueResult:
+    """The cv2 = 0 case of qsys_mapg1: qsys_mapd1 in qsys_mapg1's layout.
+
+    Queue-length moments are those of the whole distribution qsys_mapd1
+    returns; queueLengthDist keeps its first num_ql_probs entries (zero-padded);
+    sojournTimeMoments has length num_st_moms, the exact mean followed by NaN,
+    as MAP/D/1 has no closed form for the higher sojourn moments under a
+    non-Poisson arrival (MATLAB mapg1Deterministic).
+    """
+    from .mapdc import qsys_mapd1
+    r = qsys_mapd1(D0, D1, s)
+    ql = np.asarray(r['queue_length_dist'], dtype=float).flatten()
+    n = np.arange(len(ql), dtype=float)
+    ql_moms = np.array([float(np.sum(n ** k * ql)) for k in range(1, num_ql_moms + 1)])
+    dist = np.zeros(num_ql_probs)
+    m = min(num_ql_probs, len(ql))
+    dist[:m] = ql[:m]
+    if num_st_moms >= 1:
+        st_moms = np.full(num_st_moms, np.nan)
+        st_moms[0] = r['mean_sojourn_time']
+    else:
+        st_moms = np.array([])
+    return QueueResult(
+        meanQueueLength=r['mean_queue_length'],
+        meanWaitingTime=r['mean_waiting_time'],
+        meanSojournTime=r['mean_sojourn_time'],
+        utilization=r['utilization'],
+        queueLengthDist=dist,
+        queueLengthMoments=ql_moms,
+        sojournTimeMoments=st_moms,
+        analyzer=r['analyzer']
+    )
+
+
 def _fit_service_to_ph(moments: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     """
     Fit a general service time distribution to a PH distribution.
@@ -480,10 +552,6 @@ def _fit_service_to_ph(moments: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         Tuple of (sigma, S) where sigma is initial distribution and S is generator
     """
     m1 = moments[0]
-
-    def _round(x):
-        # MATLAB round (half away from zero) for positive arguments
-        return int(np.floor(x + 0.5))
 
     if len(moments) >= 3:
         # Use APH from 3 moments for best accuracy
@@ -505,11 +573,9 @@ def _fit_service_to_ph(moments: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         m2 = moments[1]
         cv2 = m2 / (m1 * m1) - 1.0  # Squared coefficient of variation
 
-        if cv2 <= 0:
-            # Deterministic or near-deterministic: use Erlang approximation
-            k = max(1, _round(1.0 / max(cv2, 0.01)))
-            return _create_erlang_ph(m1, k)
-        elif cv2 < 1:
+        # cv2 <= 0 never reaches here: qsys_mapg1 refuses cv2 < 0 and sends
+        # cv2 = 0 to qsys_mapd1
+        if cv2 < 1:
             # Hypoexponential: moment-exact Tijms Erlang mixture (a rounded
             # Erlang-k matched only the mean)
             return _create_erlang_mixture_ph(m1, cv2)
@@ -528,21 +594,6 @@ def _create_exponential_ph(mean: float) -> Tuple[np.ndarray, np.ndarray]:
     """Create an exponential PH distribution."""
     sigma = np.array([1.0])
     S = np.array([[-1.0 / mean]])
-    return sigma, S
-
-
-def _create_erlang_ph(mean: float, k: int) -> Tuple[np.ndarray, np.ndarray]:
-    """Create an Erlang-k PH distribution."""
-    mu = k / mean
-    sigma = np.zeros(k)
-    sigma[0] = 1.0
-
-    S = np.zeros((k, k))
-    for i in range(k):
-        S[i, i] = -mu
-        if i < k - 1:
-            S[i, i + 1] = mu
-
     return sigma, S
 
 

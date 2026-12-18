@@ -33,6 +33,7 @@
 #include <boost/multiprecision/cpp_bin_float.hpp>
 #include <boost/multiprecision/cpp_int.hpp>
 
+#include <boost/math/special_functions/polygamma.hpp>
 #include <boost/math/special_functions/zeta.hpp>
 
 /* NO EAGER ZETA WARM-UP AT MULTIPRECISION. Boost.Math gives each special
@@ -55,6 +56,26 @@ template <class Backend, boost::multiprecision::expression_template_option ET, c
 struct zeta_initializer<boost::multiprecision::number<Backend, ET>, Policy, Tag> {
     static void force_instantiate() {}
 };
+
+/* NOR AN EAGER POLYGAMMA WARM-UP, for the same reason. polygamma_initializer
+ * calls polygamma(30, -2.5) before main() for every multiprecision type, which
+ * fills its derivative-of-cot table at full precision: ~0.02 s of every
+ * line-cli process (3.0.10, callgrind 2026-11-30), paid by solves that never
+ * evaluate a polygamma at multiprecision. polygamma_imp reads the static
+ * `initializer` member and calls its const force_instantiate(), so both are
+ * kept as no-ops; the table and its mutex are function-local statics, built
+ * thread-safely by the first call. */
+template <class Backend, boost::multiprecision::expression_template_option ET, class Policy>
+struct polygamma_initializer<boost::multiprecision::number<Backend, ET>, Policy> {
+    struct init {
+        void force_instantiate() const {}
+    };
+    static const init initializer;
+    static void force_instantiate() {}
+};
+template <class Backend, boost::multiprecision::expression_template_option ET, class Policy>
+const typename polygamma_initializer<boost::multiprecision::number<Backend, ET>, Policy>::init
+    polygamma_initializer<boost::multiprecision::number<Backend, ET>, Policy>::initializer{};
 }  // namespace detail
 }  // namespace math
 }  // namespace boost

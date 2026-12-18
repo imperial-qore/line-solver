@@ -63,6 +63,9 @@ for i = 0:procList.getLength()-1
     procElement = procList.item(i);
     name = char(procElement.getAttribute('name'));
     scheduling = char(procElement.getAttribute('scheduling'));
+    if ~procElement.hasAttribute('scheduling') % the schema default, as in the JAR, Python and C++ readers
+        scheduling = 'fcfs';
+    end
     multiplicity = str2double(char(procElement.getAttribute('multiplicity')));
     replication = str2double(char(procElement.getAttribute('replication')));
     
@@ -95,6 +98,9 @@ for i = 0:procList.getLength()-1
         taskElement = taskList.item(j);
         name = char(taskElement.getAttribute('name'));
         scheduling = char(taskElement.getAttribute('scheduling'));
+        if ~taskElement.hasAttribute('scheduling') % the schema default, as in the JAR, Python and C++ readers
+            scheduling = 'fcfs';
+        end
         replication = str2double(char(taskElement.getAttribute('replication')));
         if isnan(replication)
             replication=1;
@@ -292,7 +298,7 @@ for i = 0:procList.getLength()-1
                     for m = 0:synchCalls.getLength()-1
                         callElement = synchCalls.item(m);
                         dest = char(callElement.getAttribute('dest'));
-                        mean = str2double(char(callElement.getAttribute('calls-mean')));
+                        mean = calls_mean_from_lqnx(callElement, name{phase}, 'synch-call');
                         newAct = newAct.synchCall(dest,mean);
                     end
                     
@@ -301,7 +307,7 @@ for i = 0:procList.getLength()-1
                     for m = 0:asynchCalls.getLength()-1
                         callElement = asynchCalls.item(m);
                         dest = char(callElement.getAttribute('dest'));
-                        mean = str2double(char(callElement.getAttribute('calls-mean')));
+                        mean = calls_mean_from_lqnx(callElement, name{phase}, 'asynch-call');
                         newAct = newAct.asynchCall(dest,mean);
                     end
 
@@ -417,7 +423,7 @@ for i = 0:procList.getLength()-1
                     for m = 0:synchCalls.getLength()-1
                         callElement = synchCalls.item(m);
                         dest = char(callElement.getAttribute('dest'));
-                        mean = str2double(char(callElement.getAttribute('calls-mean')));
+                        mean = calls_mean_from_lqnx(callElement, name, 'synch-call');
                         newAct = newAct.synchCall(dest,mean);
                     end
 
@@ -426,7 +432,7 @@ for i = 0:procList.getLength()-1
                     for m = 0:asynchCalls.getLength()-1
                         callElement = asynchCalls.item(m);
                         dest = char(callElement.getAttribute('dest'));
-                        mean = str2double(char(callElement.getAttribute('calls-mean')));
+                        mean = calls_mean_from_lqnx(callElement, name, 'asynch-call');
                         newAct = newAct.asynchCall(dest,mean);
                     end
 
@@ -771,6 +777,22 @@ for i = 0:nodes.getLength()-1
         kids{end+1} = node; %#ok<AGROW>
     end
 end
+end
+
+
+function mean = calls_mean_from_lqnx(callElement, actName, kind)
+% MEAN = CALLS_MEAN_FROM_LQNX(CALLELEMENT, ACTNAME, KIND)
+% The calls-mean of a <synch-call>/<asynch-call>. lqn-core.xsd requires it
+% and, unlike an absent host-demand-mean (read as 0, a documented LINE
+% extension), no default is sound for it, so an absent or empty value is
+% LINE:input:Format in all four codebases.
+txt = strtrim(char(callElement.getAttribute('calls-mean')));
+if ~callElement.hasAttribute('calls-mean') || isempty(txt)
+    line_error('LINE:input:Format', mfilename, sprintf(['Activity "%s" has a <%s> to entry "%s" ' ...
+        'with no calls-mean attribute; lqn-core.xsd requires it.'], ...
+        actName, kind, char(callElement.getAttribute('dest'))));
+end
+mean = str2double(txt);
 end
 
 

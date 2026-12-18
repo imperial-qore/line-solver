@@ -26,7 +26,10 @@
  * (no transition in and none out) are trimmed first -- an absorbing state is NOT
  * isolated and is kept, being where the stationary mass ends up -- and a
  * generator that trims to nothing is an error rather than a plausible-looking
- * uniform vector.
+ * uniform vector. A single weak component holding several recurrent classes is
+ * refused with a NumericError (Singular) naming ctmc_solve_reducible, as MATLAB
+ * refuses it; callers that expect such a chain (chain_visits) route it to
+ * dtmc_solve_reducible before calling here.
  *
  * ABOVE GMRES_MIN_STATES THE LU IS ABANDONED FOR THE KRYLOV PATH, as in the
  * other three codebases: restarted GMRES first, BiCGSTAB if it reports a nonzero
@@ -45,6 +48,7 @@
 #include "line/api/mc/ctmc_classical.h"
 #include "line/api/mc/ctmc_gmres.h"
 #include "line/api/mc/ctmc_gth.h"
+#include "line/api/mc/stronglyconncomp.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
 #include "line/util/lu.h"
@@ -228,6 +232,30 @@ std::vector<T> ctmc_solve(const Matrix<T>& Qin, const std::string& linsolver = s
                 return pi;
             }
         }
+    }
+
+    // ONE WEAK COMPONENT WITH SEVERAL RECURRENT CLASSES HAS NO UNIQUE ANSWER.
+    // pi Q = 0 then has a solution space rather than a solution, and which
+    // member a factorization lands on depends on the initial distribution, which
+    // this signature does not carry. MATLAB's ctmc_solve.m refuses that shape
+    // (its singular backslash returns NaN over a single component and it raises
+    // an error naming ctmc_solve_reducible); this port used to return a finite
+    // arbitrary vector, throwing only on an exact zero LU pivot. The test is
+    // structural and exact at every number type: the closed strongly connected
+    // classes of the trimmed generator. Several weak components never reach
+    // here, being split and solved one by one above, as in the reference.
+    {
+        const SccResult scc = stronglyconncomp(Qk);
+        std::size_t nrec = 0;
+        for (std::size_t c = 0; c < scc.recurrent.size(); ++c)
+            if (scc.recurrent[c]) ++nrec;
+        if (nrec > 1)
+            throw NumericError(ErrorKind{"Singular"},
+                "ctmc_solve: the infinitesimal generator admits no unique stationary distribution: "
+                "the balance equations are singular over a single connected component with " +
+                std::to_string(nrec) +
+                " recurrent classes. Use ctmc_solve_reducible(Q, pi0), which resolves the ambiguity "
+                "with an initial vector.");
     }
 
     // Replace the last column with ones and solve the transposed system.

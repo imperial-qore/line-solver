@@ -93,6 +93,7 @@
 #include "line/lang/qn/environment.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/ctmc/solver_ctmc_transient.h"
+#include "line/solvers/env/env_stage_prior.h"
 #include "line/solvers/fluid/fluid_dae.h"
 #include "line/solvers/fluid/fluid_kp.h"
 #include "line/solvers/fluid/solver_fluid.h"
@@ -100,6 +101,7 @@
 #include "line/solvers/mva/mva_types.h"
 #include "line/solvers/nc/nc_types.h"
 #include "line/util/error.h"
+#include "line/util/line_warning.h"
 #include "line/util/matrix.h"
 
 namespace line {
@@ -137,6 +139,33 @@ struct EnvOptions {
      * mean-field family refuses them by name.
      */
     std::string stage_solver = "fluid";
+    /**
+     * Optional per-stage solver names (length E) for mixed ensembles, e.g.
+     * {"fluid", "ctmc"} or {"mva", "nc"}. When empty, `stage_solver` applies
+     * to every stage.
+     */
+    std::vector<std::string> stage_solvers;
+    /** Effective normalized stage solver for 0-based stage index `e`. */
+    std::string stage_solver_for(std::size_t e) const {
+        std::string s = stage_solvers.empty()
+                            ? stage_solver
+                            : (e < stage_solvers.size() ? stage_solvers[e] : stage_solvers.back());
+        if (s.empty() || s == "fld") return "fluid";
+        return s;
+    }
+    /** True when every stage 0..E-1 resolves to `name`. */
+    bool all_stages_are(std::size_t E, const std::string& name) const {
+        if (E == 0) return false;
+        for (std::size_t e = 0; e < E; ++e)
+            if (stage_solver_for(e) != name) return false;
+        return true;
+    }
+    /** True when at least one stage 0..E-1 resolves to `name`. */
+    bool any_stage_is(std::size_t E, const std::string& name) const {
+        for (std::size_t e = 0; e < E; ++e)
+            if (stage_solver_for(e) == name) return true;
+        return false;
+    }
     /** Options of an `mva` stage solver, `SolverMVA(model, options)`. */
     mva::MvaOptions stage_mva;
     /** Options of an `nc` stage solver, `SolverNC(model, options)`. */
@@ -280,6 +309,19 @@ inline double env_det_avg(const std::vector<double>& t, const std::vector<double
 
 }  // namespace detail
 
+/** Per-stage transient trajectory returned by an injected stage solver callable. */
+struct EnvStageTran {
+    std::vector<double> t;
+    std::vector<std::vector<std::vector<double>>> QN, UN, TN;
+    std::vector<Matrix<double>> QCov;
+};
+
+/** Callable supplying transient averages for stage `e` from entry queue lengths `entry`. */
+template <class T>
+using EnvStageTranFn = std::function<EnvStageTran(
+    std::size_t e, const qn::NetworkStruct<T>& sn, const Matrix<double>& entry,
+    bool seed, const std::vector<double>& grid)>;
+
 /**
  * The environment solver.
  *
@@ -290,6 +332,10 @@ template <class T>
 class SolverEnv {
 public:
     SolverEnv(Environment<T>& e, const EnvOptions& o) : envObj(e), opt(o) { init(); }
+    SolverEnv(Environment<T>& e, const EnvOptions& o, EnvStageTranFn<T> stage_tran_fn)
+        : envObj(e), opt(o), stage_tran_fn_(stage_tran_fn) {
+        init();
+    }
 
     EnvSolution solve() {
         const std::size_t E = envObj.nstages();
@@ -332,22 +378,38 @@ public:
 
 private:
     void init() {
-        // MVA and NC stages are a valid ensemble with no transient, which the
-        // reference's `methodRefusal` turns away from the mean-field family with
-        // this sentence; the closed-form limits are where they run.
-        if (opt.stage_solver == "mva" || opt.stage_solver == "nc")
-            throw UnsupportedError(ErrorKind{"Structure"},  // init's LINE:unsupported:Structure
-                "SolverENV: the mean-field environment coupling integrates each stage over its "
-                "sojourn, so it needs transient averages from the stage solver, which " +
-                std::string(opt.stage_solver == "mva" ? "SolverMVA" : "SolverNC") +
-                " (stage 1) does not produce. Use a fluid or CTMC stage solver, or method='dec' "
-                "or 'avg'.");
-        if (opt.stage_solver != "fluid" && opt.stage_solver != "ctmc")
-            throw UnsupportedError(ErrorKind{"Option"},
-                "SolverENV: stage solver '" + opt.stage_solver +
-                "' is not available; the environment coupling needs a TRANSIENT stage solve and "
-                "only the fluid analyzer and the enumerated CTMC provide one in this port");
-        ctmc_stages = (opt.stage_solver == "ctmc");
+        const std::size_t E0 = envObj.nstages();
+        if (!opt.stage_solvers.empty() && opt.stage_solvers.size() != E0)
+            throw InputError("SolverENV: stage_solvers length (" +
+                             std::to_string(opt.stage_solvers.size()) +
+                             ") does not match stage count (" + std::to_string(E0) + ")");
+        stage_kind.assign(E0, "fluid");
+        if (!stage_tran_fn_) {
+            for (std::size_t e = 0; e < E0; ++e) {
+                const std::string sk = opt.stage_solver_for(e);
+                if (sk == "mva" || sk == "nc" || sk == "mam" || sk == "ag") {
+                    const std::string sname = (sk == "mva") ? "SolverMVA"
+                                            : (sk == "nc")  ? "SolverNC"
+                                            : (sk == "mam") ? "SolverMAM"
+                                                            : "SolverAG";
+                    throw UnsupportedError(ErrorKind{"Structure"},
+                        "SolverENV: the mean-field environment coupling integrates each stage over its "
+                        "sojourn, so it needs transient averages from the stage solver, which " +
+                        sname + " (stage " + std::to_string(e + 1) +
+                        ") does not produce. Use a fluid or CTMC stage solver, or method='dec', "
+                        "'avg' or 'occupation'.");
+                }
+                if (sk != "fluid" && sk != "ctmc")
+                    throw UnsupportedError(ErrorKind{"Option"},
+                        "SolverENV: stage solver '" + sk + "' (stage " + std::to_string(e + 1) +
+                        ") is not available; the environment coupling needs a TRANSIENT stage solve "
+                        "(fluid, ctmc, or a custom EnvStageTranFn callable)");
+                stage_kind[e] = sk;
+            }
+        } else {
+            for (std::size_t e = 0; e < E0; ++e) stage_kind[e] = opt.stage_solver_for(e);
+        }
+        any_ctmc_stage = opt.any_stage_is(E0, "ctmc");
         if (opt.method == "statevec")
             throw UnsupportedError(ErrorKind{"Method"},
                 "SolverENV: the state-vector analyzer (solver_env_statevec_analyzer.m) carries the "
@@ -399,17 +461,8 @@ private:
         {
             std::string sm = opt.stage.method;
             if (sm.size() > 4 && sm.compare(0, 4, "fld.") == 0) sm = sm.substr(4);
-            kp_stages = (!ctmc_stages && sm == "kp");
-            // `dae` is the OTHER route that carries a second moment along a stage
-            // trajectory: it integrates the linear-noise covariance beside the
-            // min-normal mean, and unlike `kp` its DRIFT reads that covariance, so
-            // a stage restarting at Sigma(0) = 0 gets the mean wrong as well as
-            // the variance. It needs a stage route of its own: `solver_fluid_transient`
-            // integrates the CLOSING drift whatever the method name says (only
-            // `solver_fluid_run_transient` dispatches, and it takes no output grid),
-            // so a `dae` stage sent there would be answered by a different method,
-            // report no covariance at all, and drop `init_qcov` in silence.
-            dae_stages = (!ctmc_stages && !kp_stages && sm == "dae");
+            kp_stages = (sm == "kp");
+            dae_stages = (!kp_stages && sm == "dae");
         }
         // A CTMC STAGE IS NOT REFUSED under `meancov`: it takes a lattice STATE
         // rather than a distribution, so the carried covariance simply does not
@@ -433,7 +486,7 @@ private:
         // CDFs; every other coupling needs the (D0,D1) race of its transitions.
         envObj.require_declared();
         envObj.refuse_semi_markov(opt.method);
-        if (smp && envObj.is_semi_markov() && opt.stage_solver == "fluid" &&
+        if (smp && envObj.is_semi_markov() && opt.all_stages_are(E0, "fluid") &&
             !envObj.has_lqn_stages()) {
             const qn::NetworkStruct<T>& sn1 = envObj.stage(0).model;
             for (std::size_t ind = 0; ind < sn1.nodes.size(); ++ind)
@@ -477,6 +530,7 @@ private:
         det_sojourn = (opt.sojourn == "deterministic");
         dvals.assign(E, 0.0);
         refresh_sojourn_means();
+        warn_non_smp_competing_arcs();
         if (statedep) {
             bool any = false;
             for (std::size_t e = 0; e < E; ++e)
@@ -510,7 +564,7 @@ private:
         lnsolv.assign(E, std::shared_ptr<ln::SolverLN<T>>());
         lnblk.assign(E, ln::LnLayerBlocks());
         if (!envObj.has_lqn_stages()) return;
-        if (ctmc_stages)
+        if (any_ctmc_stage)
             throw UnsupportedError(ErrorKind{"LayeredNetwork"},
                 "SolverENV: a LayeredNetwork stage is solved by SolverLN over its layers, not by "
                 "an enumerated CTMC over one stage generator -- an LQN has no single generator to "
@@ -648,7 +702,15 @@ private:
                     for (std::size_t r = 0; r < K; ++r) entry[e](i, r) = tranQ[e][i][r][last];
                 continue;
             }
-            if (ctmc_stages) {
+            if (stage_tran_fn_) {
+                const EnvStageTran tr =
+                    stage_tran_fn_(e, envObj.stage(e).model, entry[e], false, std::vector<double>());
+                if (tr.t.empty()) continue;
+                for (std::size_t i = 0; i < M; ++i)
+                    for (std::size_t r = 0; r < K; ++r) entry[e](i, r) = tr.QN[i][r].back();
+                continue;
+            }
+            if (stage_kind[e] == "ctmc") {
                 // A CTMC stage has no "seed from nowhere" solve to run: it
                 // starts from the model's OWN initial state, which is what
                 // `initDefault` put there, so the first sweep enters at that
@@ -696,7 +758,17 @@ private:
         tranQ[e].assign(M, std::vector<std::vector<double>>(K));
         tranU[e].assign(M, std::vector<std::vector<double>>(K));
         tranTp[e].assign(M, std::vector<std::vector<double>>(K));
-        if (ctmc_stages) {
+        if (stage_tran_fn_) {
+            const EnvStageTran tr =
+                stage_tran_fn_(e, envObj.stage(e).model, entry[e], true, stage_grid(e));
+            tranT[e] = tr.t;
+            tranQ[e] = tr.QN;
+            tranU[e] = tr.UN;
+            tranTp[e] = tr.TN;
+            if (meancov && tr.QCov.size() == tr.t.size()) tranC[e] = tr.QCov;
+            return;
+        }
+        if (stage_kind[e] == "ctmc") {
             // THE REFINED GRID, and it was MEASURED against the alternative.
             // The reference forms its Stieltjes sum on whatever points ode23
             // stopped at, so reporting on those looks like the faithful choice;
@@ -802,32 +874,113 @@ private:
     /**
      * One stage's transient under an ENUMERATED CTMC, from its entry marginal.
      *
-     * THE MARGINAL IS ROUNDED HERE and is not for a fluid stage, which is the
-     * reference's own split (`roundMarginalForDiscreteSolver` runs for every
-     * stage solver except SolverFluid): a chain has no state holding 1.7 jobs,
-     * so the fixed point's continuous iterate has to be placed on the lattice
-     * before it can be a state at all. The rounding conserves each closed
-     * class's population, so the placed state is one the chain actually
-     * contains.
+     * THE MARGINAL IS PLACED ON THE LATTICE HERE and is not for a fluid stage,
+     * which is the reference's own split (`roundMarginalForDiscreteSolver` runs
+     * for every stage solver except SolverFluid): a chain has no state holding
+     * 1.7 jobs. It is placed as a MEAN-PRESERVING PRIOR over lattice states
+     * (`env_dependent_rounding_prior`, owner decision 2026-12-06), one stage
+     * transient per state of the prior, mixed by the prior: a CTMC transient is
+     * linear in its initial law, so the mixture IS the transient from the
+     * prior. Rounding to ONE state lost the mean, and its tie-break picked a
+     * different fixed point in each codebase. Every state of the prior
+     * conserves each closed chain's population.
      *
-     * The state is written onto a COPY of the stage struct as its one-row
+     * Each state is written onto a COPY of the stage struct as its one-row
      * declared state space, which is the same channel `setState` reaches
      * `solver_ctmc_transient_analyzer` through -- so this seeds the stage
      * exactly as a caller would, rather than through a private door.
      */
     ctmc::CtmcTransient<T> ctmc_stage_transient(std::size_t e, bool seed,
                                                 const std::vector<double>& grid) const {
-        qn::NetworkStruct<T> sn = envObj.stage(e).model;
-        // `seed` is explicit and not inferred from the arguments: `pre()` runs
-        // BEFORE the fixed point has an entry vector, and its all-zero matrix
-        // would place every job nowhere -- a state the chain does not have.
-        if (seed) seed_ctmc_state(sn, entry[e]);
         std::vector<T> g;
         g.reserve(grid.size());
         for (std::size_t j = 0; j < grid.size(); ++j) g.push_back(num_traits<T>::from_double(grid[j]));
-        return ctmc::solver_ctmc_transient_analyzer(
-            sn, ctmc_stage_options(), num_traits<T>::from_int(0),
-            num_traits<T>::from_double(opt.timespan_end), g);
+        const T t0 = num_traits<T>::from_int(0);
+        const T t1 = num_traits<T>::from_double(opt.timespan_end);
+        // `seed` is explicit and not inferred from the arguments: `pre()` runs
+        // BEFORE the fixed point has an entry vector, and its all-zero matrix
+        // would place every job nowhere -- a state the chain does not have.
+        if (!seed || entry[e].empty())
+            return ctmc::solver_ctmc_transient_analyzer(envObj.stage(e).model, ctmc_stage_options(), t0, t1, g);
+        const EnvStagePrior prior = env_dependent_rounding_prior(envObj.stage(e).model, entry[e]);
+        std::vector<ctmc::CtmcTransient<T>> parts;
+        parts.reserve(prior.states.size());
+        for (std::size_t s = 0; s < prior.states.size(); ++s) {
+            qn::NetworkStruct<T> sn = envObj.stage(e).model;
+            place_ctmc_state(sn, prior.states[s]);
+            parts.push_back(ctmc::solver_ctmc_transient_analyzer(sn, ctmc_stage_options(), t0, t1, g));
+        }
+        if (parts.size() == 1) return parts[0];
+        return mix_ctmc_transients(parts, prior.probs);
+    }
+
+    /**
+     * Prior-weighted mixture of stage transients on the FIRST part's grid
+     * (MATLAB `SolverENV.mixTran_`). With an explicit grid every part reports
+     * on the same instants and the mixture is pointwise; otherwise the other
+     * parts are interpolated linearly onto it, held beyond their ends. A
+     * series some part does not carry is left as the first part has it.
+     */
+    static ctmc::CtmcTransient<T> mix_ctmc_transients(const std::vector<ctmc::CtmcTransient<T>>& parts,
+                                                      const std::vector<double>& probs) {
+        ctmc::CtmcTransient<T> out = parts[0];
+        const std::size_t nt = out.t.size();
+        std::vector<double> tq(nt, 0.0);
+        for (std::size_t j = 0; j < nt; ++j) tq[j] = num_traits<T>::to_double(out.t[j]);
+        mix_series(parts, probs, tq, 0, out.QNt);
+        mix_series(parts, probs, tq, 1, out.UNt);
+        mix_series(parts, probs, tq, 2, out.TNt);
+        return out;
+    }
+
+    static const std::vector<std::vector<std::vector<T>>>& pick_series(const ctmc::CtmcTransient<T>& p,
+                                                                      int which) {
+        if (which == 0) return p.QNt;
+        if (which == 1) return p.UNt;
+        return p.TNt;
+    }
+
+    static void mix_series(const std::vector<ctmc::CtmcTransient<T>>& parts, const std::vector<double>& probs,
+                           const std::vector<double>& tq, int which,
+                           std::vector<std::vector<std::vector<T>>>& out) {
+        for (std::size_t i = 0; i < out.size(); ++i)
+            for (std::size_t r = 0; r < out[i].size(); ++r) {
+                bool ok = !tq.empty();
+                for (std::size_t s = 0; s < parts.size() && ok; ++s) {
+                    const std::vector<std::vector<std::vector<T>>>& X = pick_series(parts[s], which);
+                    if (i >= X.size() || r >= X[i].size() || X[i][r].empty() ||
+                        X[i][r].size() != parts[s].t.size())
+                        ok = false;
+                }
+                if (!ok) continue;
+                std::vector<double> v(tq.size(), 0.0);
+                for (std::size_t s = 0; s < parts.size(); ++s) {
+                    const std::vector<T>& ts = parts[s].t;
+                    const std::vector<T>& xs = pick_series(parts[s], which)[i][r];
+                    for (std::size_t j = 0; j < tq.size(); ++j) v[j] += probs[s] * held_interp(ts, xs, tq[j]);
+                }
+                out[i][r].assign(tq.size(), num_traits<T>::from_int(0));
+                for (std::size_t j = 0; j < tq.size(); ++j) out[i][r][j] = num_traits<T>::from_double(v[j]);
+            }
+    }
+
+    /** Linear interpolation of `x` on the grid `t` at `tq`, held beyond either end. */
+    static double held_interp(const std::vector<T>& t, const std::vector<T>& x, double tq) {
+        const std::size_t n = t.size();
+        if (n == 1 || tq <= num_traits<T>::to_double(t[0])) return num_traits<T>::to_double(x[0]);
+        if (tq >= num_traits<T>::to_double(t[n - 1])) return num_traits<T>::to_double(x[n - 1]);
+        std::size_t lo = 0, hi = n - 1;
+        while (hi - lo > 1) {
+            const std::size_t mid = (lo + hi) / 2;
+            if (num_traits<T>::to_double(t[mid]) <= tq) lo = mid;
+            else hi = mid;
+        }
+        const double ta = num_traits<T>::to_double(t[lo]);
+        const double tb = num_traits<T>::to_double(t[hi]);
+        const double xa = num_traits<T>::to_double(x[lo]);
+        const double xb = num_traits<T>::to_double(x[hi]);
+        if (!(tb > ta)) return xb;
+        return xa + (xb - xa) * (tq - ta) / (tb - ta);
     }
 
     /** The CTMC options a stage is solved with; the cutoff is the caller's. */
@@ -839,16 +992,16 @@ private:
     }
 
     /**
-     * Write the rounded entry marginal onto `sn` as its declared state.
+     * Write the integer marginal `nir` (one state of the entry prior) onto `sn`
+     * as its declared state.
      *
      * A row that the encoding cannot realize leaves the station alone, so the
      * analyzer falls back to that station's default marking rather than being
      * handed a state the chain does not contain -- an error the coupling could
      * not act on, where the default is at least a state of the same model.
      */
-    void seed_ctmc_state(qn::NetworkStruct<T>& sn, const Matrix<double>& Q) const {
-        if (Q.empty()) return;
-        const std::vector<std::vector<std::size_t>> nir = round_marginal(sn, Q);
+    void place_ctmc_state(qn::NetworkStruct<T>& sn,
+                          const std::vector<std::vector<std::size_t>>& nir) const {
         for (std::size_t i = 0; i < sn.nstations && i < nir.size(); ++i) {
             const std::size_t ind = sn.station_to_node[i];  // 1-based node index
             // A SOURCE'S STATE IS NOT A FUNCTION OF ITS QUEUE LENGTH: `State.fromMarginal`'s EXT
@@ -865,56 +1018,6 @@ private:
             sn.statespace[ind] = space;
             sn.stateprior[ind] = std::vector<T>(1, num_traits<T>::from_int(1));
         }
-    }
-
-    /**
-     * `roundMarginalForDiscreteSolver`: the continuous per-class marginal on the
-     * integer lattice, conserving each CLOSED class's population.
-     *
-     * Rounding entrywise does not conserve it -- three stations holding 0.5 jobs
-     * of a one-job class round to 0, 0, 0 and the class disappears from the
-     * chain -- so the residual is handed to the stations with the largest
-     * fractional parts, which is the reference's own rule.
-     */
-    std::vector<std::vector<std::size_t>> round_marginal(const qn::NetworkStruct<T>& sn,
-                                                         const Matrix<double>& Q) const {
-        std::vector<std::vector<std::size_t>> n(sn.nstations, std::vector<std::size_t>(sn.nclasses, 0));
-        for (std::size_t r = 0; r < sn.nclasses; ++r) {
-            const double pop = sn.classes[r].population;
-            std::vector<double> frac(sn.nstations, 0.0);
-            long placed = 0;
-            for (std::size_t i = 0; i < sn.nstations; ++i) {
-                const double q = (i < Q.rows() && r < Q.cols()) ? std::max(0.0, Q(i, r)) : 0.0;
-                const double fl = std::floor(q);
-                n[i][r] = static_cast<std::size_t>(fl);
-                frac[i] = q - fl;
-                placed += static_cast<long>(fl);
-            }
-            if (!std::isfinite(pop)) continue;  // an open class has no population to conserve
-            long want = static_cast<long>(std::llround(pop));
-            while (placed < want) {
-                std::size_t best = 0;
-                double bv = -1.0;
-                for (std::size_t i = 0; i < sn.nstations; ++i)
-                    if (frac[i] > bv) { bv = frac[i]; best = i; }
-                ++n[best][r];
-                frac[best] = -1.0;
-                ++placed;
-                if (bv < 0.0) break;  // nowhere left to place; the loop would not terminate
-            }
-            while (placed > want) {
-                std::size_t best = 0;
-                double bv = 2.0;
-                bool any = false;
-                for (std::size_t i = 0; i < sn.nstations; ++i)
-                    if (n[i][r] > 0 && frac[i] < bv) { bv = frac[i]; best = i; any = true; }
-                if (!any) break;
-                --n[best][r];
-                frac[best] = 2.0;
-                --placed;
-            }
-        }
-        return n;
     }
 
     /** One stage's steady tables, in the (station, class) space of the blend. */
@@ -974,7 +1077,7 @@ private:
         out.TN = Matrix<double>(M, K, 0.0);
         if (envObj.is_lqn(e)) return out;
         const qn::NetworkStruct<T>& sn = envObj.stage(e).model;
-        if (ctmc_stages) {
+        if (stage_kind[e] == "ctmc") {
             const ctmc::CtmcAvg<T> a = ctmc::solver_ctmc_analyzer(sn, ctmc_stage_options()).avg;
             copy_finite(a.QN, out.QN);
             copy_finite(a.UN, out.UN);
@@ -1510,6 +1613,47 @@ private:
     }
 
     /**
+     * `warnNonSmpCompetingArcs_`: the mean-field coupling without 'smp' averages
+     * a stage's exit over the holding-time CDF alone, whatever the destination.
+     * That is exact when the competing transitions are exponential (the race
+     * leaves the exit time independent of the winner) and biased otherwise. The
+     * numbers are kept (owner decision 2026-12-06) and the caller is pointed at
+     * the 'smp' method (setSMPMethod(true) in the reference), whose exits are
+     * resolved by destination. The stages named are exactly those
+     * `dest_resolved` resolves under 'smp'.
+     */
+    void warn_non_smp_competing_arcs() const {
+        if (smp || det_sojourn) return;
+        const std::size_t E = envObj.nstages();
+        std::string stages;
+        for (std::size_t e = 0; e < E; ++e) {
+            std::size_t nsucc = 0;
+            for (std::size_t h = 0; h < E; ++h)
+                if (envObj.pemb(e, h) > 0.0) ++nsucc;
+            if (nsucc < 2) continue;
+            bool flag = envObj.is_kernel_stage(e);
+            if (!flag) {
+                std::vector<lang::Distrib<T>> arcs;
+                std::vector<double> probs;
+                envObj.stage_arcs(e, arcs, probs);
+                for (const lang::Distrib<T>& a : arcs)
+                    if (!a.disabled && a.type != lang::ProcessType::EXP) { flag = true; break; }
+            }
+            if (flag) {
+                if (!stages.empty()) stages += ", ";
+                stages += std::to_string(e + 1);
+            }
+        }
+        if (!stages.empty())
+            util::LineWarnings::add("SolverENV",
+                "The mean-field coupling weights the exit of stage(s) " + stages +
+                " by the holding-time distribution alone, which is exact only for competing "
+                "exponential transitions; these stages have two or more destinations and a "
+                "non-exponential transition. Call setSMPMethod(true) to weight each exit by its "
+                "destination.");
+    }
+
+    /**
      * `destResolved_`: whether stage e's exit has to be averaged per destination.
      *
      * Only under 'smp', and only where the exit time depends on the destination:
@@ -1618,10 +1762,12 @@ private:
     bool det_sojourn = false;
     bool statedep = false;  ///< `method = "statedep"`: the arcs are rewritten each sweep
     bool smp = false;       ///< `method = "smp"`: exits resolved by destination
-    bool ctmc_stages = false;  ///< `stage_solver = "ctmc"`: enumerate each stage's chain
+    std::vector<std::string> stage_kind;   ///< per-stage normalized solver name ("fluid" or "ctmc")
+    bool any_ctmc_stage = false;
+    EnvStageTranFn<T> stage_tran_fn_;      ///< optional custom transient stage solver callable
     bool meancov = false;      ///< `method = "meancov"`: a covariance crosses beside the mean
-    bool kp_stages = false;    ///< `stage.method = "kp"`: the Ko-Pender limits run each stage
-    bool dae_stages = false;   ///< `stage.method = "dae"`: the linear-noise DAE runs each stage
+    bool kp_stages = false;    ///< `stage.method = "kp"`: the Ko-Pender limits run fluid stages
+    bool dae_stages = false;   ///< `stage.method = "dae"`: the linear-noise DAE runs fluid stages
     std::vector<double> dvals;
     std::vector<Matrix<double>> entry;  ///< per-stage entry queue lengths
     /**

@@ -157,7 +157,7 @@ MvaSolution<T> solver_qna(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
     std::vector<T> lambda(C, zero), d2c(C, zero);
     for (std::size_t c = 0; c < C; ++c) {
         if (std::isfinite(chain_pop[c])) continue;
-        const std::size_t ref = L.classes[L.inchain[c][0] - 1].refstat;
+        const std::size_t ref = ::line::api::sn_get_refstat_chain(L)[c];  // chain anchor
         std::vector<T> lam_in, scv_in;
         for (std::size_t k : L.inchain[c]) {
             lam_in.push_back(L.rates(ref - 1, k - 1));
@@ -183,7 +183,7 @@ MvaSolution<T> solver_qna(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
         if (den > zero)
             for (std::size_t c = 0; c < C; ++c)
                 if (!std::isfinite(chain_pop[c]))
-                    d2[L.classes[L.inchain[c][0] - 1].refstat - 1] = T(num / den);
+                    d2[::line::api::sn_get_refstat_chain(L)[c] - 1] = T(num / den);
     }
 
     // f2(i,r -> j,s): the SCV of each flow on every arc that does not end at a

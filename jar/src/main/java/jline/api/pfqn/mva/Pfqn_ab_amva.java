@@ -91,7 +91,9 @@ public final class Pfqn_ab_amva {
                 double F_ir = LUpdated.get(i, r) / population.get(r);
                 for (int t = 0; t < K; t++) {
                     double divisor = (r == t) ? population.get(r) - 1 : population.get(r);
-                    double F_irt = lWithoutR[r].get(i, t) / divisor;
+                    // a zero divisor (a class of one job, r == t) gives F_irt = 0,
+                    // as pfqn_ab_amva.m does; dividing left +/-Inf in the tensor
+                    double F_irt = (divisor != 0) ? lWithoutR[r].get(i, t) / divisor : 0.0;
                     if (Double.isNaN(F_irt)) F_irt = 0.0;
                     D[i][r][t] = F_irt - F_ir;
                 }
@@ -169,8 +171,11 @@ public final class Pfqn_ab_amva {
                             Matrix populationWithoutR = new Matrix(population);
                             populationWithoutR.set(r, populationWithoutR.get(r) - 1);
                             Map<Integer, Double> marginalProbs = findMarginalProbs(queueLength, numServers, populationWithoutR, r, marginalProbMethod);
+                            // pfqn_ab_amva.m weights the marginal of j jobs, j = 1..c-1,
+                            // by (c - j); reading key j-1 here was a different (shifted)
+                            // correction from the reference and the C++ port.
                             for (int j = 1; j < numServers; j++) {
-                                Double mp = marginalProbs.get(j - 1);
+                                Double mp = marginalProbs.get(j);
                                 multiServerStationWeightedQueueLength += (mp != null ? mp : 0.0) * (numServers - j);
                             }
                         }
@@ -267,7 +272,7 @@ public final class Pfqn_ab_amva {
         double prob = 1.0;
         for (int r = 0; r < R; r++) {
             double frac = L_jr / K.get(r);
-            if (frac != 0.0) {
+            if (frac != 0.0 && K.get(r) > 0 && n.get(r) >= 0 && n.get(r) <= K.get(r)) {
                 double term1 = (double) CombinatoricsUtils.binomialCoefficient((int) K.get(r), (int) n.get(r));
                 double term2 = Math.pow(frac, n.get(r));
                 double term3 = Math.pow(1 - frac, K.get(r) - n.get(r));

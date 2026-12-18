@@ -45,16 +45,20 @@ end
 traits.hasMAP = any(sn.procid(:) == ProcessType.MAP | sn.procid(:) == ProcessType.MMPP2);
 
 % Preemptive priority is a strictly narrower capability than HOL, so the two
-% rank differently and must be distinguished here.
+% rank differently and must be distinguished here. The split follows
+% SchedStrategyType: 'hol' is exactly NPPrio (HOL, its alias FCFSPRIO, and
+% LCFSPRIO), 'ps' the PS family of PRPrio, and 'preempt' the rest of PRPrio
+% and PNRPrio, SRPTPRIO included (a higher-priority arrival preempts).
 sched = sn.sched;
 if any(sched == SchedStrategy.FCFSPRPRIO) || any(sched == SchedStrategy.FCFSPIPRIO) || ...
-        any(sched == SchedStrategy.LCFSPRPRIO) || any(sched == SchedStrategy.LCFSPIPRIO)
+        any(sched == SchedStrategy.LCFSPRPRIO) || any(sched == SchedStrategy.LCFSPIPRIO) || ...
+        any(sched == SchedStrategy.SRPTPRIO)
     traits.prio = 'preempt';
 elseif any(sched == SchedStrategy.PSPRIO) || any(sched == SchedStrategy.DPSPRIO) || ...
         any(sched == SchedStrategy.GPSPRIO)
     traits.prio = 'ps';
-elseif any(sched == SchedStrategy.HOL) || any(sched == SchedStrategy.LCFSPRIO) || ...
-        any(sched == SchedStrategy.SRPTPRIO)
+elseif any(sched == SchedStrategy.HOL) || any(sched == SchedStrategy.LCFSPRIO)
+    % SchedStrategy.FCFSPRIO == SchedStrategy.HOL, so HOL covers it.
     traits.prio = 'hol';
 end
 end

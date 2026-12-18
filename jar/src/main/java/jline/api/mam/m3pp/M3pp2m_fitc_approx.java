@@ -120,12 +120,18 @@ public final class M3pp2m_fitc_approx {
             A[2 * i + 1][i] = -q2i_dvi;
             b[2 * i + 1] = q2i_const + q2i_ai * ai[i];
         }
-        double[][] Aeq = new double[2][n];
+        // Every equality row is q_k * ones(1,m), so the two rows state the same constraint
+        // sum(dv) = beq(k)/q_k, each with its own rounding in beq(k). As in MATLAB
+        // m3pp2m_fitc_approx.m (keq), keep only the row with the larger |q_k|, the one a
+        // pivoting QP would use; passing both leaves a dependent row whose consistency
+        // hinges on round-off.
+        boolean firstRow = Math.abs(q1i_dvi) >= Math.abs(q2i_dvi);
+        double qk = firstRow ? q1i_dvi : q2i_dvi;
+        double[][] Aeq = new double[1][n];
         for (int i = 0; i < n; i++) {
-            Aeq[0][i] = q1i_dvi;
-            Aeq[1][i] = q2i_dvi;
+            Aeq[0][i] = qk;
         }
-        double[] beq = new double[]{1.0 - m * q1i_const - q1i_ai * a, 1.0 - m * q2i_const - q2i_ai * a};
+        double[] beq = new double[]{firstRow ? 1.0 - m * q1i_const - q1i_ai * a : 1.0 - m * q2i_const - q2i_ai * a};
 
         // the variance differences are free (they are routinely negative), as in the MATLAB reference
         QPResult qp = M3a_qp.qp(H, h, A, b, Aeq, beq, null, null);

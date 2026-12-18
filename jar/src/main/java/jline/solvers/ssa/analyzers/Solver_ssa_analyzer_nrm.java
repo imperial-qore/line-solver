@@ -53,7 +53,23 @@ public final class Solver_ssa_analyzer_nrm {
             stateSpaceGen = options.config.state_space_gen;
         }
 
-        if ("full".equals(stateSpaceGen)) {
+        // A stochastic Petri net has no queueing state vector for the tabulating
+        // runner to record (it would read Places and Transitions as routed
+        // queueing nodes and leave an open net's fed Place empty), so it runs the
+        // SPN runner of Solver_ssa_nrm under every state_space_gen, as MATLAB
+        // solver_ssa_analyzer_nrm and the C++ analyzer do.
+        boolean isSpn = false;
+        for (int ind = 0; ind < sn.nnodes; ind++) {
+            if (sn.nodetype.get(ind) == jline.lang.constant.NodeType.Transition) {
+                isSpn = true;
+                break;
+            }
+        }
+        // The true-BAS held jobs and the servers held for a REPLY are counters beside
+        // the state vector (Solver_ssa_nrm.Bas, Rep), which the tabulating runner does
+        // not record, so such a model runs the counting NRM under every state_space_gen.
+        boolean heldCounters = Solver_ssa_analyzer.basDeclared(sn) || !Solver_ssa_analyzer.replyNrmOK(sn);
+        if ("full".equals(stateSpaceGen) && !isSpn && !heldCounters) {
             // Use the explicit state space generation version
             SSAResult spaceResult = Solver_ssa_analyzer_nrm_space.solver_ssa_analyzer_nrm_space(sn, options);
             // TN at Immediate stations from flow balance, see Solver_ssa_analyzer.immTputBalance
@@ -68,6 +84,7 @@ public final class Solver_ssa_analyzer_nrm {
             // not depend on which back-end the dispatch picks
             ssaResult.startRate = result.StartN;
             ssaResult.preemptRate = result.PreemptN;
+            ssaResult.batchStats = result.batchStats;
             // TN at Immediate stations from flow balance, see Solver_ssa_analyzer.immTputBalance
             Solver_ssa_analyzer.immTputBalance(sn, ssaResult);
             return ssaResult;

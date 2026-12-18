@@ -115,8 +115,9 @@ public class MatFileUtils {
     /**
      * The directory the {@code keep} option writes its {@code .mat} workspaces to.
      *
-     * <p>{@code $LINE_WORKSPACE_ROOT/line_workspace/mat}, or the system temp dir
-     * under the same name, which is where the MATLAB twin puts them too:
+     * <p>{@code $LINE_WORKSPACE_ROOT/line_workspace/mat}, or the same name under
+     * the per-user {@code <tmp>/line_<user>} ({@link jline.io.SysUtils#userTempRoot}),
+     * which is where the MATLAB twin puts them too:
      * {@code solver_ctmc_marg.m} and its siblings name the file with
      * {@code lineTempName}.</p>
      *
@@ -138,8 +139,8 @@ public class MatFileUtils {
         if (envRoot != null && !envRoot.trim().isEmpty()) {
             baseRoot = new File(envRoot.trim());
         } else {
-            String tmp = System.getProperty("java.io.tmpdir");
-            baseRoot = new File(tmp == null || tmp.isEmpty() ? "/tmp" : tmp);
+            // per-user, so another user's directory cannot lock this one out
+            baseRoot = jline.io.SysUtils.userTempRoot().toFile();
         }
         return new File(new File(baseRoot, "line_workspace"), "mat").getPath();
     }

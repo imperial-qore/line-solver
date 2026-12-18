@@ -8,12 +8,12 @@
 /**
  * @file
  * @ingroup line_solvers
- * The state-dependent fluid drifts: ports of `ode_statedep.m`, `ode_softmin.m`
- * and `ode_pnorm.m`.
+ * The state-dependent fluid drifts: ports of `ode_statedep.m` and
+ * `ode_softmin.m`.
  *
  * HOW THESE DIFFER FROM `closing`. The closing drift factors every rate into a
  * constant times one state entry, which is why it can precompute `rateBase`
- * and evaluate the drift as a sum over events. These three cannot: the server
+ * and evaluate the drift as a sum over events. These two cannot: the server
  * share a job receives depends on the whole station's occupancy, and for FCFS
  * on the MEAN SERVICE TIME OF THE PHASE the job is in, so the multiplier
  * changes per (class, phase) at every step. They are therefore written the way
@@ -22,13 +22,17 @@
  * its own comment: "slower than ODE_RATES_STATEINDEP, but allows rates that
  * are more complex functions of x".
  *
- * WHAT THE THREE VARY. Only how a saturated station's capacity enters:
+ * WHAT THE TWO VARY. Only how a saturated station's capacity enters:
  *
  *   statedep  the hard `min(ni, c)`, which has a kink at ni = c
  *   softmin   `softmin(ni, c, alpha)`, the weighted average
  *             (x e^-ax + y e^-ay)/(e^-ax + e^-ay), smooth everywhere
- *   pnorm     `ghat = 1/(1 + (ni/c)^p)^(1/p)`, a smooth stand-in for
- *             min(1, c/ni) from Ruuskanen et al., PEVA 151 (2021)
+ *
+ * There is no p-norm kind. 'pnorm' resolves to the matrix drift
+ * (`fluid_matrix.h`, as `solver_fluid_matrix` in MATLAB); the `PNorm`
+ * enumerator and its FCFS, DPS and PS branches here were never selected and
+ * were deleted on 2026-12-06, together with the dead FCFS and DPS branches of
+ * `ode_pnorm.m`.
  *
  * The kink is what makes the closing/statedep drift stiff near saturation, and
  * smoothing it is what lets the integrator take longer steps. The fixed point
@@ -38,14 +42,16 @@
  * OPEN MODELS ARE REFUSED. `ode_statedep.m` errors on an EXT station -- the
  * family has no source term -- and so does this port, by name.
  *
- * A NOTE ON TWO REFERENCE ASYMMETRIES, both reproduced deliberately.
- *   1. At an INF station the completion loop SKIPS j == i, so a delay that
- *      routes to itself contributes no flow; the PS, FCFS and DPS branches do
- *      not skip it. This is `ode_statedep.m`'s `if j~=i`.
- *   2. `ode_pnorm.m`'s DPS branch scales by `ghat * w/wni` where statedep
- *      scales by `nservers * w/wni` -- ghat where the others have the server
- *      count. Faithful to the reference; noted because it does not follow from
- *      the smoothing argument.
+ * DELAY SELF-LOOPS. The INF completion loop does NOT skip j == i. It used to,
+ * as `ode_statedep.m`, `ode_softmin.m` and `ode_pnorm.m` did with `if j~=i`:
+ * a delay self-loop that switches class, or that restarts a phase-type, then
+ * moved no mass, so the last phase drained at the exit rate alone and Little's
+ * law failed at the delay (Erlang-2 delay, self-loop 0.5: QN 0.75 against
+ * X*E[S]*V = 1). A same-class exponential self-loop cancels exactly, which is
+ * why the exponential models never showed it. MATLAB, the JAR and this port
+ * dropped the skip together (native python aliases statedep to matrix and has
+ * no such drift).
+ *
  */
 
 #include <cmath>
@@ -62,7 +68,7 @@ namespace line {
 namespace fluid {
 
 /** Which smoothing the drift applies at a saturated station. */
-enum class StateDepKind { StateDep, SoftMin, PNorm };
+enum class StateDepKind { StateDep, SoftMin };
 
 /** Everything the state-dependent drifts read, lowered once to doubles. */
 struct FluidStateDepSystem {
@@ -75,7 +81,6 @@ struct FluidStateDepSystem {
     std::vector<std::vector<double>> weight;
     StateDepKind kind = StateDepKind::StateDep;
     double alpha = 20.0;  ///< softmin sharpness
-    double pstar = 20.0;  ///< p-norm exponent
 };
 
 namespace detail {
@@ -90,32 +95,16 @@ inline double fluid_softmin(double x, double y, double alpha) {
     return lo + gap * w / (1.0 + w);
 }
 
-/** Port of `util/pnorm_smooth.m`: a smooth stand-in for min(1, c/x). */
-inline double fluid_pnorm_smooth(double x, double c, double p) {
-    if (x <= 0.0 || c <= 0.0) return 0.0;
-    const double ratio = x / c;
-    double g;
-    if (p <= 0.0) {
-        g = std::min(1.0, c / x);  // the reference's hard-min fallback
-    } else {
-        // Above capacity the same value as (1/r)/(1+r^-p)^(1/p): r^p overflows for large p
-        g = ratio > 1.0 ? (1.0 / ratio) / std::pow(1.0 + std::pow(1.0 / ratio, p), 1.0 / p)
-                        : 1.0 / std::pow(1.0 + std::pow(ratio, p), 1.0 / p);
-    }
-    return std::isnan(g) ? 0.0 : g;
-}
-
 }  // namespace detail
 
 /** Assemble what the state-dependent drifts need from `sn`. */
 template <class T>
 FluidStateDepSystem fluid_statedep_system(const qn::NetworkStruct<T>& sn, StateDepKind kind,
-                                          double alpha = 20.0, double pstar = 20.0) {
+                                          double alpha = 20.0) {
     const std::size_t M = sn.nstations, K = sn.nclasses;
     FluidStateDepSystem s;
     s.kind = kind;
     s.alpha = alpha;
-    s.pstar = pstar;
     s.layout = fluid_layout(sn);
     const FluidLayout& L = s.layout;
 
@@ -140,6 +129,7 @@ FluidStateDepSystem fluid_statedep_system(const qn::NetworkStruct<T>& sn, StateD
 
     const std::size_t S = sn.nof_stateful();
     const bool have_rt = sn.rt.rows() == S * K;
+    const Matrix<T> rtd = sn.rt_dynamics();  // pass-through Routers folded out
     std::vector<std::size_t> sf(M, 0);
     for (std::size_t i = 0; i < M; ++i) sf[i] = sn.stateful_of_station(i + 1) - 1;
     s.rt.assign(M, std::vector<std::vector<std::vector<double>>>(
@@ -148,7 +138,7 @@ FluidStateDepSystem fluid_statedep_system(const qn::NetworkStruct<T>& sn, StateD
         for (std::size_t c = 0; c < K; ++c)
             for (std::size_t j = 0; j < M; ++j)
                 for (std::size_t l = 0; l < K; ++l)
-                    s.rt[i][c][j][l] = num_traits<T>::to_double(sn.rt(sf[i] * K + c, sf[j] * K + l));
+                    s.rt[i][c][j][l] = num_traits<T>::to_double(rtd(sf[i] * K + c, sf[j] * K + l));
 
     double closed_pop = 0.0;
     for (std::size_t r = 0; r < K; ++r)
@@ -165,7 +155,7 @@ FluidStateDepSystem fluid_statedep_system(const qn::NetworkStruct<T>& sn, StateD
                 s.weight[i][r] = num_traits<T>::to_double(sn.stations[i].schedparam[r]);
         if (sn.stations[i].sched == lang::SchedStrategy::EXT)
             throw UnsupportedError(ErrorKind{"OpenClass"},
-                "fluid: the 'statedep', 'softmin' and 'pnorm' methods have no source term and are "
+                "fluid: the 'statedep' and 'softmin' methods have no source term and are "
                 "refused on an open model (station '" + sn.stations[i].name +
                 "' is a Source); use method 'closing' or 'matrix'");
     }
@@ -225,10 +215,7 @@ inline std::function<void(double, const double*, double*)> fluid_drift_statedep(
                 }
             }
 
-            // The smoothed capacity, shared by every rate at this station.
-            double ghat = 1.0;
-            if (s.kind == StateDepKind::PNorm)
-                ghat = (ni > 0.0 && c > 0.0) ? detail::fluid_pnorm_smooth(ni, c, s.pstar) : 1.0;
+            // The (smoothed) capacity, shared by every rate at this station.
             const double capped = (s.kind == StateDepKind::SoftMin)
                                       ? detail::fluid_softmin(ni, c, s.alpha)
                                       : std::min(ni, c);
@@ -240,14 +227,10 @@ inline std::function<void(double, const double*, double*)> fluid_drift_statedep(
                         return 1.0;
                     case lang::SchedStrategy::FCFS:
                         // statedep/softmin: min-or-softmin times the phase share.
-                        // pnorm: ghat in place of the capacity.
-                        if (s.kind == StateDepKind::PNorm) return ghat * wfcfs[r][k] / wni;
                         return capped * wfcfs[r][k] / wni;
                     case lang::SchedStrategy::DPS:
-                        if (s.kind == StateDepKind::PNorm) return ghat * wdps[r] / wni;
                         return (ni > c) ? c * wdps[r] / wni : 1.0;
                     default:  // PS and anything else the reference treats as PS
-                        if (s.kind == StateDepKind::PNorm) return ghat;
                         return (ni > c && ni > 0.0) ? c / ni : 1.0;
                 }
             };
@@ -270,8 +253,7 @@ inline std::function<void(double, const double*, double*)> fluid_drift_statedep(
                 if (!L.enabled[i][r]) continue;
                 const std::size_t b = L.qidx[i][r];
                 for (std::size_t j = 0; j < M; ++j) {
-                    // The reference's `if j~=i`, INF only: see the header.
-                    if (sc == lang::SchedStrategy::INF && j == i) continue;
+                    // j == i is NOT skipped, at INF either: see the header.
                     for (std::size_t l = 0; l < K; ++l) {
                         if (!L.enabled[j][l]) continue;
                         const double p = s.rt[i][r][j][l];

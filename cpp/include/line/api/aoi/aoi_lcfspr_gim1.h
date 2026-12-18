@@ -72,6 +72,11 @@ AoiLstResult<T> aoi_lcfspr_gim1(const Lst<T>& Y_lst, const T& mu, const T& E_Y, 
             return one;  // removable singularity: lambda (1 - Y*(s))/s -> 1
         return T((mu / (s + mu)) * lambda * (one - Y_lst(s)) / s);
     };
+    if constexpr (std::is_same<T, double>::value)
+        lstAoI.set_complex([Y_lst, mu, lambda](const std::complex<double>& s) {
+            if (std::abs(s) < 1e-12) return std::complex<double>(1.0, 0.0);
+            return (mu / (s + mu)) * lambda * (1.0 - Y_lst(s)) / s;
+        });
     return {meanAoI, peakAoI, lstAoI, true};
 }
 

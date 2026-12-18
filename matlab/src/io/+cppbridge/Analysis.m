@@ -126,10 +126,12 @@ classdef Analysis
                 nodeIndex = [];
             end
             flags = {'--events', sprintf('%d', round(numEvents))};
-            % The seed reaches this analysis ONLY here: optionFlags forwards it
-            % for the simulator tokens, and line-cli refuses it on every CTMC
-            % analysis but this one, so it cannot be forwarded by token.
-            if isstruct(options) && isfield(options, 'seed') && ...
+            % optionFlags already forwards the seed for the simulator tokens
+            % (ssa, jmt), so it is added here only for the others: line-cli
+            % refuses it on every CTMC analysis but this one, so it cannot be
+            % forwarded by token, and a second --seed would be a duplicate.
+            if ~any(strcmp(CPPLINE.solverToken(solverName), {'ssa', 'jmt'})) && ...
+                    isstruct(options) && isfield(options, 'seed') && ...
                     ~isempty(options.seed) && options.seed > 0
                 flags = [flags, {'--seed', sprintf('%d', round(options.seed))}];
             end
@@ -170,6 +172,21 @@ classdef Analysis
             if isfield(payload, 'event')
                 S.event = CPPLINE.sampleEventIndices(payload.event);
             end
+        end
+
+        function S = jmtSamplePath(solverName, model, options, numEvents, nodeIndex)
+            % S = JMTSAMPLEPATH(SOLVERNAME, MODEL, OPTIONS, NUMEVENTS, NODEINDEX)
+            % The `-s jmt -a sample` payload: line-cli writes a Logger on every station, runs JSIM and reads the
+            % per-node CSV logs back (`jmt_sample_aggr`, `jmt_sample_sys_aggr`), so the trace is JMT's own. With
+            % NODEINDEX it is that station's per-class job count; without it, every station's, station-major.
+            % `--events` is a TRUNCATION of the run JMT produced, as in the MATLAB wrapper.
+            % The seed is not added here: optionFlags forwards it for the jmt token.
+            flags = {'--events', sprintf('%d', round(numEvents))};
+            if ~isempty(nodeIndex)
+                flags = [flags, {'--node', sprintf('%d', round(nodeIndex))}];
+            end
+            payload = CPPLINE.analysisViaCpp(solverName, model, options, 'sample', flags);
+            S = struct('t', CPPLINE.jsonNumericList(payload.t)', 'state', CPPLINE.rowsToMatrix(payload.state));
         end
 
         function S = nodeSamplePath(solverName, model, options, node, numEvents, aggregate)
@@ -392,40 +409,23 @@ classdef Analysis
             % is no longer needed: the two are now sent alike, and where the
             % state IS the default the C++ reconstructs the same row.
             %
-            % WHAT IS STILL REFUSED IS A GENUINE DISTRIBUTION over several rows,
-            % AND ONLY ON THE ARMS THAT SEED ONE STATE. default_init_state and
-            % sn_declared_marginal take row 0 only when the space has exactly
-            % ONE row and rebuild the default marking otherwise, so a prior over
-            % k > 1 states would be answered as one state under the name of a
-            % question about a mixture.
+            % A DISTRIBUTION OVER SEVERAL ROWS used to be refused on the arms that
+            % seed one state; it now resolves to one row (see below).
             %
-            % IT DOES NOT APPLY TO THE TRANSIENT ARMS.
+            % THE TRANSIENT ARMS WEIGH THE WHOLE SUPPORT.
             % solver_ctmc_transient_analyzer seeds init_state_distribution, the
             % product of the declared per-node priors over the enumerated space,
             % and integrates ONCE from that mixture, which IS the reference's
             % weighted sum over the support. -a tran, -a tranprob and
             % -a tranreward therefore take a mixture and are not gated here.
             % See _kb/07-cross-language-parity.md.
-            if nargin < 3 || isempty(model)
+            % A PRIOR OVER SEVERAL ROWS IS NO LONGER REFUSED: default_init_state and
+            % sn_declared_marginal take the FIRST ROW OF MAXIMAL PRIOR, which is what
+            % SolverCTMC.runAnalyzer does at steady state (maxpos(prior)). The function stays
+            % so its call sites keep one place to say which arms seed a single state.
+            if nargin < 3 || isempty(model) %#ok<INUSD>
                 return
             end
-            named = {};
-            nodes = model.getNodes();
-            for ni = 1:numel(nodes)
-                nd = nodes{ni};
-                if ~isa(nd, 'StatefulNode'), continue; end
-                if numel(nd.statePrior) > 1 || size(nd.space, 1) > 1
-                    named{end+1} = nd.getName(); %#ok<AGROW>
-                end
-            end
-            if isempty(named)
-                return
-            end
-            CPPLINE.cppUnsupported(solverName, method, sprintf(['the initial state of %s is a ' ...
-                'distribution over several states: the C++ reader takes a one-row state space ' ...
-                'as the initial state and rebuilds the default marking for any other, so it ' ...
-                'would answer for one state under a question about a mixture. The reference ' ...
-                'weights the analysis over the prior''s support'], strjoin(named, ', ')));
         end
 
         function RD = cdfRespT(solverName, model, options)
@@ -596,7 +596,7 @@ classdef Analysis
             end
         end
 
-        function [t, QVart, Sigmat] = tranAvgVar(solverName, model, options)
+        function [t, QVart, Sigmat, QCovt] = tranAvgVar(solverName, model, options)
             % [T, QVART, SIGMAT] = TRANAVGVAR(SOLVERNAME, MODEL, OPTIONS)
             % The transient second moments from -a tranvar, in
             % @SolverFLD/getTranAvgVar's contract: T the abscissae, QVART an
@@ -659,6 +659,31 @@ classdef Analysis
                         % A single time point arrives already squeezed to the
                         % (dim x dim) block, which is (dim x dim x 1).
                         Sigmat = A;
+                    end
+                end
+            end
+            % QCov is Sigma aggregated onto station-class pairs, one (M*K x M*K)
+            % matrix per time point, IR = (R-1)*M + I as in getTranAvgVar's QCOVT.
+            % It is decoded exactly as Sigma is: time has to become the third index.
+            QCovt = [];
+            if isfield(payload, 'QCov')
+                S = payload.QCov;
+                if iscell(S)
+                    for n = 1:numel(S)
+                        B = CPPLINE.rowsToMatrix(S{n});
+                        if n == 1
+                            QCovt = zeros(size(B, 1), size(B, 2), numel(S));
+                        end
+                        QCovt(:, :, n) = B; %#ok<AGROW>
+                    end
+                else
+                    A = double(S);
+                    nt = numel(t);
+                    if nt > 1 && ndims(A) == 3
+                        dim = round(sqrt(numel(A) / nt));
+                        QCovt = permute(reshape(A, nt, dim, dim), [2 3 1]);
+                    else
+                        QCovt = A;
                     end
                 end
             end
@@ -725,6 +750,19 @@ classdef Analysis
             end
             flags = {'--tspan', sprintf('%.17g:%.17g', tspan(1), tspan(2))};
             flags = [flags, CPPLINE.jmtReplicationFlags(solverName, options)];
+            if strcmpi(solverName, 'SSA')
+                if isfield(options, 'events') && ~isempty(options.events) && isfinite(options.events) && options.events > 0
+                    options.samples = options.events;
+                end
+                if isfield(options.config, 'nreplicas') && ~isempty(options.config.nreplicas)
+                    flags = [flags, {'--ssa-replications', CPPLINE.num2arg(options.config.nreplicas)}];
+                    options.config = rmfield(options.config, 'nreplicas');
+                end
+                if ~isempty(options.timestep) && isfinite(options.timestep) && options.timestep > 0
+                    flags = [flags, {'--timestep', CPPLINE.num2arg(options.timestep)}];
+                end
+                options.confint = false;
+            end
             payload = CPPLINE.analysisViaCpp(solverName, model, options, 'tran', flags);
             sn = model.getStruct();
             QNt = cell(sn.nstations, sn.nclasses);
@@ -1351,12 +1389,68 @@ classdef Analysis
             runtime = toc(Tstart);
         end
 
-        function results = solveLqnViaCpp(solver, options)
+        function [SensTable, sens] = lnSensTable(solver, options, callArgs)
+            % [SENSTABLE, SENS] = LNSENSTABLE(SOLVER, OPTIONS, CALLARGS)
+            % The -s ln -a sens table as getSensitivityTable returns it: Layer, Station,
+            % JobClass, dTput_dRate, dRespT_dRate, dQLen_dRate, dUtil_dRate. CALLARGS is the
+            % getter's name-value list ('method', 'step', 'scheme'); SENS is empty, the
+            % per-layer second outputs having no wire form. SOLVER is the SolverLN.
+            flags = {};
+            for k = 1:2:numel(callArgs)
+                key = lower(char(string(callArgs{k})));
+                val = callArgs{k+1};
+                switch key
+                    case 'method'
+                        if ~strcmpi(char(string(val)), 'auto')
+                            flags = [flags, {'--sens-method', char(string(val))}]; %#ok<AGROW>
+                        end
+                    case 'scheme'
+                        if ~strcmpi(char(string(val)), 'forward')
+                            flags = [flags, {'--sens-scheme', char(string(val))}]; %#ok<AGROW>
+                        end
+                    case 'step'
+                        if ~isempty(val)
+                            flags = [flags, {'--sens-step', sprintf('%.17g', val)}]; %#ok<AGROW>
+                        end
+                end
+            end
+            results = CPPLINE.solveLqnViaCpp(solver, options, 'sens', flags);
+            if ~isstruct(results) || ~isfield(results, 'rows')
+                line_error('LINE:external:Cpp', 'CPPLINE', 'line-cli did not return a layered sensitivity table.');
+            end
+            rows = results.rows;
+            if isstruct(rows)
+                rows = num2cell(rows);
+            end
+            n = numel(rows);
+            Layer = strings(n, 1); Station = strings(n, 1); JobClass = strings(n, 1);
+            dT = nan(n, 1); dR = nan(n, 1); dQ = nan(n, 1); dU = nan(n, 1);
+            for k = 1:n
+                r = rows{k};
+                Layer(k) = string(r.Layer); Station(k) = string(r.Station);
+                JobClass(k) = string(r.JobClass);
+                dT(k) = CPPLINE.jsonScalar(r, 'dTput_dRate');
+                dR(k) = CPPLINE.jsonScalar(r, 'dRespT_dRate');
+                dQ(k) = CPPLINE.jsonScalar(r, 'dQLen_dRate');
+                dU(k) = CPPLINE.jsonScalar(r, 'dUtil_dRate');
+            end
+            SensTable = table(Layer, Station, JobClass, dT, dR, dQ, dU, 'VariableNames', ...
+                {'Layer','Station','JobClass','dTput_dRate','dRespT_dRate','dQLen_dRate','dUtil_dRate'});
+            sens = {};
+        end
+
+        function results = solveLqnViaCpp(solver, options, analysis, extraArgs)
             % RESULTS = SOLVELQNVIACPP(SOLVER, OPTIONS)
             % Serialize the SolverLN's LayeredNetwork, run line-cli on it and
             % return the parsed object. The wire format is .lqnx unless that
             % would drop a non-reference task's think time, in which case the
             % model.json interchange carries it instead -- see lqnxLossyTasks.
+            if nargin < 3 || isempty(analysis)
+                analysis = 'avg';
+            end
+            if nargin < 4
+                extraArgs = {};
+            end
             binary = CPPLINE.findLineCli();
             model = solver.model;
             lossy = CPPLINE.lqnxLossyTasks(solver);
@@ -1400,8 +1494,8 @@ classdef Analysis
             % -s ln and -s ln.mva are the same engine in line-cli (the layer
             % solver comes from --layer-solver, not from the token), so the
             % token stays 'ln' and the layer engine is stated once, explicitly.
-            args = [{'-f', modelPath}, fmtArgs, {'-s', 'ln', '-a', 'avg', '-o', 'json', ...
-                '--layer-solver', layerSolver}];
+            args = [{'-f', modelPath}, fmtArgs, {'-s', 'ln', '-a', analysis, '-o', 'json', ...
+                '--layer-solver', layerSolver}, extraArgs];
             if ~isempty(arith) && ~strcmpi(arith, 'double')
                 args = [args, {'--arith', arith}];
             end

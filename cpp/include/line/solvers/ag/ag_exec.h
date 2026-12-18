@@ -39,6 +39,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <future>
 #include <string>
 #include <thread>
 #include <vector>
@@ -85,21 +86,23 @@ void ag_sweep_parallel(std::size_t n, unsigned nworkers, Gen gen, Sol sol,
         return;
     }
 
-    std::vector<std::thread> pool;
+    std::vector<std::future<void>> pool;
     pool.reserve(nthreads);
     // A STRIDED partition, not a contiguous one: agent cost varies with the
     // agent's state-space size, and neighbouring agents are the same station's
     // classes and so are similarly sized. Striding mixes big and small across
     // the threads instead of loading one thread with a station's whole block.
     for (std::size_t t = 0; t < nthreads; ++t) {
-        pool.emplace_back([&, t]() {
+        pool.push_back(std::async(std::launch::async, [&, t]() {
             for (std::size_t k = t; k < n; k += nthreads) {
                 Q[k] = gen(k);
                 pi[k] = sol(Q[k], k);
             }
-        });
+        }));
     }
-    for (std::size_t t = 0; t < pool.size(); ++t) pool[t].join();
+    // get() preserves worker exceptions. The other async futures also wait
+    // for their workers during unwinding, including if launching a worker fails.
+    for (auto& worker : pool) worker.get();
 }
 
 /**

@@ -5,6 +5,7 @@
 package jline.api.pfqn.nc;
 
 import java.util.Arrays;
+import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
 
 /**
@@ -70,10 +71,38 @@ public final class Pfqn_oi_open {
      */
     public static Result pfqn_oi_open(double[] lambda, ToDoubleFunction<int[]> mu,
                                       double tol, int taumax, double maxstates) {
+        return pfqn_oi_open(lambda, mu, tol, taumax, maxstates, null);
+    }
+
+    /** As {@link #pfqn_oi_open(double[], ToDoubleFunction, double, int, double)} with default options and an admissible set. */
+    public static Result pfqn_oi_open(double[] lambda, ToDoubleFunction<int[]> mu, Predicate<int[]> admissible) {
+        return pfqn_oi_open(lambda, mu, Pfqn_oi_mixed.DEFAULT_TOL, Pfqn_oi_mixed.DEFAULT_TAUMAX,
+                Pfqn_oi_mixed.DEFAULT_MAXSTATES, admissible);
+    }
+
+    /**
+     * @param lambda     (R) class traffic offered to the station (&gt;= 0)
+     * @param mu         permutation-invariant total rate mu(n) on the per-class count vector
+     * @param tol        relative tolerance of the {@code oi.trunc} branch
+     * @param taumax     per-class cutoff search limit
+     * @param maxstates  macrostate budget of the {@code oi.trunc} branch
+     * @param admissible admissible(n) on the per-class count vector, or null. When
+     *                   given, the station holds only the states with admissible(n)
+     *                   true and an arrival that would leave the set is lost (an OI
+     *                   loss queue). The set must contain 0 and be closed under
+     *                   removing a job; the law is the unrestricted one renormalized
+     *                   over it. Example: the FCFM non-bipartite matching model
+     *                   (Comte 2022) is mu(n) = lambda(N(supp n)) with admissible(n)
+     *                   true when supp n is an independent set of the compatibility
+     *                   graph. See {@link Pfqn_oi_mixed}.
+     * @return the station means
+     */
+    public static Result pfqn_oi_open(double[] lambda, ToDoubleFunction<int[]> mu,
+                                      double tol, int taumax, double maxstates, Predicate<int[]> admissible) {
         int R = lambda.length;
         double[] N = new double[R];
         Arrays.fill(N, Double.POSITIVE_INFINITY);
-        Pfqn_oi_mixed.Result res = Pfqn_oi_mixed.pfqn_oi_mixed(lambda, N, mu, tol, taumax, maxstates);
+        Pfqn_oi_mixed.Result res = Pfqn_oi_mixed.pfqn_oi_mixed(lambda, N, mu, tol, taumax, maxstates, admissible);
         double[] Q = new double[R];
         double[] Usir = new double[R];
         if (!res.stable) {

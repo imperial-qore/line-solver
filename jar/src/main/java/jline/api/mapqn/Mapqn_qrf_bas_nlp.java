@@ -50,17 +50,18 @@ public final class Mapqn_qrf_bas_nlp {
     }
 
     /**
-     * Minimise the tree-reweighted (Bethe) free entropy over the BAS polytope.
+     * Minimise the convex perspective Bethe / tree-reweighted free entropy over
+     * the BAS polytope.
      *
-     * <p>With {@code lambda = 1/M} the objective is
-     * {@code lambda*sum_{i!=j} I(n_i;n_j) - sum_i H(n_i)}, i.e. lambda times the
-     * MMI body plus the MEM body, both taken over populations from ZERO. lambda
-     * is half the uniform point {@code 2/M} of the spanning-tree polytope of
-     * K_M, the largest uniform edge weight at which the tree-reweighted entropy
-     * is concave and the program therefore convex. This is the objective of
-     * {@code qrf.bethe} evaluated over the BAS decision vector, so the blocking
-     * configurations and the per-station capacities enter through the ranges
-     * alone.
+     * <p>With {@code lambda = 1/(M-1)} for {@code M > 1} ({@code 0} for
+     * {@code M <= 1}) and {@code c = 1 - (M-1)*lambda}, evaluates the
+     * perspective form
+     * {@code c*sum p_ii~*log(p_ii~) + lambda*sum p_ij~*log(p_ij~/p_ii~)}
+     * under consistent mixture smoothing {@code p~ = (1-eps)*p + eps*u}
+     * ({@code eps = LOGTOL}, {@code u_i = 1/(S_i*MR)},
+     * {@code u_ij = 1/(S_i*S_j*MR)}, {@code S_i = (F_i+1)*K_i}). Jointly convex
+     * on the entire nonnegative orthant, including multi-configuration BAS
+     * tensors ({@code MR >= 1}).
      */
     public static Mapqn_solution solveBethe(Mapqn_qr_bounds_bas_parameters params) {
         return solve(params, KIND_BETHE);
@@ -89,30 +90,37 @@ public final class Mapqn_qrf_bas_nlp {
                             + "blocking parameters (F, BB, MM, ZZ, ZM).");
         }
 
-        // The MI block spans 0..F, the AMPL source's own range; MEM's spans
-        // 1..F, as ITS AMPL statement does, except under BETHE, which combines
-        // the two and needs one range across both.
-        final int[][] mi = (kind == KIND_MEM) ? null : mmiTerms(sys, params, 0);
-        final int[][] diag =
-                (kind == KIND_MMI) ? null : memTerms(sys, params, (kind == KIND_BETHE) ? 0 : 1);
-        if ((mi != null && mi[0].length == 0) || (diag != null && diag[0].length == 0)) {
-            throw new IllegalStateException(
-                    "The objective is empty: the model registered no joint variables at "
-                            + "population one or above.");
-        }
-
         Mapqn_nlp_solver.ObjectiveFn objective;
         Mapqn_nlp_solver.GradientFn gradient;
         if (kind == KIND_MMI) {
+            final int[][] mi = mmiTerms(sys, params, 0);
+            if (mi[0].length == 0) {
+                throw new IllegalStateException(
+                        "The objective is empty: the model registered no joint variables at "
+                                + "population one or above.");
+            }
             objective = mmiObjective(mi);
             gradient = mmiGradient(mi);
         } else if (kind == KIND_MEM) {
+            final int[][] diag = memTerms(sys, params, 1);
+            if (diag[0].length == 0) {
+                throw new IllegalStateException(
+                        "The objective is empty: the model registered no marginal variables at "
+                                + "population one or above.");
+            }
             objective = memObjective(diag);
             gradient = memGradient(diag);
         } else {
-            final double lam = 1.0 / params.M;
-            objective = betheObjective(mi, diag, lam);
-            gradient = betheGradient(mi, diag, lam);
+            final BetheTerms bt = betheTerms(sys, params);
+            if (bt.ij.length == 0 || bt.diag.length == 0) {
+                throw new IllegalStateException(
+                        "The objective is empty: the model registered no joint or marginal "
+                                + "variables.");
+            }
+            final double lam = (params.M > 1) ? 1.0 / (params.M - 1) : 0.0;
+            final double c = 1.0 - (params.M - 1) * lam;
+            objective = betheObjective(bt, lam, c);
+            gradient = betheGradient(bt, lam, c);
         }
         double[] x = Mapqn_nlp_solver.solve(objective, gradient, n, Aeq, beq, Aub, bub, lb, ub, x0);
         return metrics(x, sys, params);
@@ -251,51 +259,151 @@ public final class Mapqn_qrf_bas_nlp {
         };
     }
 
-    private static Mapqn_nlp_solver.ObjectiveFn betheObjective(final int[][] mi,
-                                                              final int[][] diag,
-                                                              final double lam) {
+    private static final class BetheTerms {
+        final int[] ij;
+        final int[] ii;
+        final double[] uij;
+        final double[] uii;
+        final int[] diag;
+        final double[] udiag;
+
+        BetheTerms(int[] ij, int[] ii, double[] uij, double[] uii, int[] diag, double[] udiag) {
+            this.ij = ij;
+            this.ii = ii;
+            this.uij = uij;
+            this.uii = uii;
+            this.diag = diag;
+            this.udiag = udiag;
+        }
+    }
+
+    /** Columns and consistent uniform-mixture weights for the convex Bethe objective. */
+    private static BetheTerms betheTerms(Mapqn_qr_bounds_bas.BasSystem sys,
+                                         Mapqn_qr_bounds_bas_parameters params) {
+        int M = params.M;
+        int[] K = params.K;
+        int[] F = params.F;
+        int MR = params.MR;
+        int[] S = new int[M];
+        for (int i = 0; i < M; i++) S[i] = (F[i] + 1) * K[i];
+
+        java.util.List<Integer> ijL = new java.util.ArrayList<Integer>();
+        java.util.List<Integer> iiL = new java.util.ArrayList<Integer>();
+        java.util.List<Double> uijL = new java.util.ArrayList<Double>();
+        java.util.List<Double> uiiL = new java.util.ArrayList<Double>();
+        for (int m = 0; m < MR; m++) {
+            for (int i = 0; i < M; i++) {
+                double ui = 1.0 / ((double) S[i] * MR);
+                for (int ki = 0; ki < K[i]; ki++) {
+                    for (int j = 0; j < M; j++) {
+                        if (i == j) continue;
+                        double uPair = 1.0 / ((double) S[i] * S[j] * MR);
+                        for (int kj = 0; kj < K[j]; kj++) {
+                            for (int ni = 0; ni <= F[i]; ni++) {
+                                int cii = sys.p2Column(i, ni, ki, i, ni, ki, m);
+                                if (cii < 0) continue;
+                                for (int nj = 0; nj <= F[j]; nj++) {
+                                    int cij = sys.p2Column(i, ni, ki, j, nj, kj, m);
+                                    if (cij < 0) continue;
+                                    ijL.add(Integer.valueOf(cij));
+                                    iiL.add(Integer.valueOf(cii));
+                                    uijL.add(Double.valueOf(uPair));
+                                    uiiL.add(Double.valueOf(ui));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        java.util.List<Integer> diagL = new java.util.ArrayList<Integer>();
+        java.util.List<Double> udiagL = new java.util.ArrayList<Double>();
+        for (int m = 0; m < MR; m++) {
+            for (int i = 0; i < M; i++) {
+                double ui = 1.0 / ((double) S[i] * MR);
+                for (int k = 0; k < K[i]; k++) {
+                    for (int ni = 0; ni <= F[i]; ni++) {
+                        int c = sys.p2Column(i, ni, k, i, ni, k, m);
+                        if (c >= 0) {
+                            diagL.add(Integer.valueOf(c));
+                            udiagL.add(Double.valueOf(ui));
+                        }
+                    }
+                }
+            }
+        }
+        int nPair = ijL.size();
+        int[] ij = new int[nPair];
+        int[] ii = new int[nPair];
+        double[] uij = new double[nPair];
+        double[] uii = new double[nPair];
+        for (int t = 0; t < nPair; t++) {
+            ij[t] = ijL.get(t).intValue();
+            ii[t] = iiL.get(t).intValue();
+            uij[t] = uijL.get(t).doubleValue();
+            uii[t] = uiiL.get(t).doubleValue();
+        }
+        int nDiag = diagL.size();
+        int[] diag = new int[nDiag];
+        double[] udiag = new double[nDiag];
+        for (int t = 0; t < nDiag; t++) {
+            diag[t] = diagL.get(t).intValue();
+            udiag[t] = udiagL.get(t).doubleValue();
+        }
+        return new BetheTerms(ij, ii, uij, uii, diag, udiag);
+    }
+
+    private static Mapqn_nlp_solver.ObjectiveFn betheObjective(final BetheTerms bt,
+                                                              final double lam,
+                                                              final double c) {
+        final double eps = LOGTOL;
+        final double oneMEps = 1.0 - eps;
         return new Mapqn_nlp_solver.ObjectiveFn() {
             @Override
             public double apply(double[] x) {
                 double f = 0.0;
-                for (int t = 0; t < mi[0].length; t++) {
-                    double pij = x[mi[0][t]];
-                    double pii = x[mi[1][t]];
-                    double pjj = x[mi[2][t]];
-                    f += lam * pij * (Math.log(LOGTOL + pij) - Math.log(LOGTOL + pii)
-                            - Math.log(LOGTOL + pjj));
+                if (c != 0.0) {
+                    for (int t = 0; t < bt.diag.length; t++) {
+                        double pt = oneMEps * x[bt.diag[t]] + eps * bt.udiag[t];
+                        f += c * pt * Math.log(pt);
+                    }
                 }
-                for (int t = 0; t < diag[0].length; t++) {
-                    double p = x[diag[0][t]];
-                    f += p * Math.log(LOGTOL + p);
+                if (lam != 0.0) {
+                    for (int t = 0; t < bt.ij.length; t++) {
+                        double pijT = oneMEps * x[bt.ij[t]] + eps * bt.uij[t];
+                        double piiT = oneMEps * x[bt.ii[t]] + eps * bt.uii[t];
+                        f += lam * pijT * (Math.log(pijT) - Math.log(piiT));
+                    }
                 }
                 return f;
             }
         };
     }
 
-    private static Mapqn_nlp_solver.GradientFn betheGradient(final int[][] mi,
-                                                             final int[][] diag,
-                                                             final double lam) {
+    private static Mapqn_nlp_solver.GradientFn betheGradient(final BetheTerms bt,
+                                                             final double lam,
+                                                             final double c) {
+        final double eps = LOGTOL;
+        final double oneMEps = 1.0 - eps;
         return new Mapqn_nlp_solver.GradientFn() {
             @Override
             public void apply(double[] x, double[] gradOut) {
-                for (int t = 0; t < mi[0].length; t++) {
-                    int aij = mi[0][t];
-                    int aii = mi[1][t];
-                    int ajj = mi[2][t];
-                    double pij = x[aij];
-                    double pii = x[aii];
-                    double pjj = x[ajj];
-                    gradOut[aij] += lam * (Math.log(LOGTOL + pij) - Math.log(LOGTOL + pii)
-                            - Math.log(LOGTOL + pjj) + pij / (LOGTOL + pij));
-                    gradOut[aii] -= lam * pij / (LOGTOL + pii);
-                    gradOut[ajj] -= lam * pij / (LOGTOL + pjj);
+                if (c != 0.0) {
+                    for (int t = 0; t < bt.diag.length; t++) {
+                        int idx = bt.diag[t];
+                        double pt = oneMEps * x[idx] + eps * bt.udiag[t];
+                        gradOut[idx] += oneMEps * c * (Math.log(pt) + 1.0);
+                    }
                 }
-                for (int t = 0; t < diag[0].length; t++) {
-                    int c = diag[0][t];
-                    double p = x[c];
-                    gradOut[c] += Math.log(LOGTOL + p) + p / (LOGTOL + p);
+                if (lam != 0.0) {
+                    for (int t = 0; t < bt.ij.length; t++) {
+                        int aij = bt.ij[t];
+                        int aii = bt.ii[t];
+                        double pijT = oneMEps * x[aij] + eps * bt.uij[t];
+                        double piiT = oneMEps * x[aii] + eps * bt.uii[t];
+                        gradOut[aij] += oneMEps * lam * (Math.log(pijT) - Math.log(piiT) + 1.0);
+                        gradOut[aii] -= oneMEps * lam * (pijT / piiT);
+                    }
                 }
             }
         };

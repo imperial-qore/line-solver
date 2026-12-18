@@ -245,9 +245,9 @@ def _fit_mamap22_interarrival(S: np.ndarray, C: np.ndarray) -> List[np.ndarray]:
     """
     Fit a 2-class, 2-state MAMAP from inter-arrival times.
 
-    m3afit_auto.m routes this case to mamap22_fit_gamma_fs_trace, whose F+S
-    formulation is not ported to native Python (it also needs YALMIP in
-    MATLAB). The F+B fit of the same family is used instead: it matches the
+    m3afit_auto.m routes this case to mamap22_fit_gamma_fs_trace, whose
+    trace driver is not ported to native Python (the F+S fitter it calls,
+    mamap22_fit_fs_multiclass, is). The F+B fit of the same family is used instead: it matches the
     three moments, the decay rate and the class probabilities exactly, and the
     forward and backward moments as closely as the underlying AMAP(2) allows.
     """

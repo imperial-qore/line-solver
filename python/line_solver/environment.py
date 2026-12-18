@@ -1921,7 +1921,7 @@ class SolverENV:
             (p, eps, epsMax, q)
         """
         from .api.mc.aggregation import (ctmc_courtois, ctmc_kms,
-                                         ctmc_takahashi, ctmc_multi)
+                                         ctmc_takahashi, ctmc_multigrid)
         Q = np.asarray(Q, dtype=float)
         config = self.options.get('config') if isinstance(self.options, dict) else None
 
@@ -1944,7 +1944,7 @@ class SolverENV:
             return res.p, res.eps, res.epsMAX, 1.05 * float(np.max(np.abs(Q)))
         elif method == 'multi':
             MSS = [[i] for i in range(len(MS))]
-            res = ctmc_multi(Q, MS, MSS)
+            res = ctmc_multigrid(Q, MS, MSS)
             return res.p, res.eps, res.epsMAX, 1.05 * float(np.max(np.abs(Q)))
         raise ValueError('Unknown decomposition method: %s' % method)
 
@@ -2265,6 +2265,9 @@ class SolverENV:
         self.results = {}
 
         E = self.getNumberOfModels()
+        # Mean-field coupling, discrete (CTMC) stages: the mean-preserving entry prior of each stage, (states, probs),
+        # built by dependent_rounding_prior. None until the first handoff (MATLAB SolverENV.stagePrior).
+        self._stage_prior = [None] * E
 
         # see _kb/06-solver-catalog.md (ENV: Python environment.py additional notes) for rationale
         for e in range(E):
@@ -2909,7 +2912,24 @@ class SolverENV:
 
         # see _kb/06-solver-catalog.md (ENV: Python environment.py additional notes) for rationale
         try:
-            if hasattr(solver, 'getTranAvg'):
+            prior = self._stage_prior[e] if e < len(getattr(self, '_stage_prior', [])) else None
+            if hasattr(solver, 'getTranAvg') and prior is not None and len(prior[1]) > 1:
+                # A discrete stage entered from a fractional marginal: its transient is the mixture over the
+                # mean-preserving prior, one stage solve per lattice state (MATLAB SolverENV.stagePriorTranAvg_).
+                from .solvers.solver_env.prior import mix_tran
+                model_e = self.ensemble[e]
+                Qs, Us, Ts = [], [], []
+                for n_s in prior[0]:
+                    model_e.init_from_marginal(n_s)
+                    solver.reset()
+                    q_s, u_s, t_s = solver.getTranAvg()
+                    Qs.append(q_s)
+                    Us.append(u_s)
+                    Ts.append(t_s)
+                result_e['Tran']['Avg']['Q'] = mix_tran(Qs, prior[1])
+                result_e['Tran']['Avg']['U'] = mix_tran(Us, prior[1])
+                result_e['Tran']['Avg']['T'] = mix_tran(Ts, prior[1])
+            elif hasattr(solver, 'getTranAvg'):
                 QNt, UNt, TNt = solver.getTranAvg()
                 result_e['Tran']['Avg']['Q'] = QNt
                 result_e['Tran']['Avg']['U'] = UNt
@@ -3181,13 +3201,22 @@ class SolverENV:
                 # LayeredNetwork stages (see the pre() rationale).
                 solver_name = type(solver).__name__ if solver is not None else ''
                 is_lqn = type(model).__name__ == 'LayeredNetwork'
+                Qinit = Qentry
                 if 'Fluid' not in solver_name and 'FLD' not in solver_name and not is_lqn:
-                    Qentry = self._round_marginal_for_discrete_solver(Qentry, e)
+                    # A discrete stage cannot start from a fractional marginal. It starts from the MEAN-PRESERVING
+                    # PRIOR over lattice states that dependent rounding builds from it (owner decision 2026-12-06),
+                    # and analyze() mixes the stage transient over that prior. Rounding to ONE state lost the mean,
+                    # and its tie-break picked a different fixed point in each codebase. The model is left at the
+                    # prior's first state (MATLAB solver_env_meanfield_analyzer post_).
+                    from .solvers.solver_env.prior import dependent_rounding_prior
+                    states, probs = dependent_rounding_prior(Qentry, model.get_struct())
+                    self._stage_prior[e] = (states, probs)
+                    Qinit = states[0]
 
                 if hasattr(model, 'initFromMarginal'):
-                    model.initFromMarginal(Qentry)
+                    model.initFromMarginal(Qinit)
                 elif hasattr(model, 'init_from_marginal'):
-                    model.init_from_marginal(Qentry)
+                    model.init_from_marginal(Qinit)
 
                 # The model state alone does not reach a fluid stage: SolverFLD
                 # takes its ODE initial condition from options.init_sol, so
@@ -3195,7 +3224,7 @@ class SolverENV:
                 # state, sits flat, and the exit average collapses to the
                 # quasi-stationary blend regardless of the coupling.
                 if solver is not None and hasattr(solver, 'setInitialState'):
-                    solver.setInitialState(np.asarray(Qentry, dtype=float))
+                    solver.setInitialState(np.asarray(Qinit, dtype=float))
 
                 # The second half of the handoff. initFromMarginal carries the
                 # mean through the MODEL; a covariance has no place on a model
@@ -3207,7 +3236,7 @@ class SolverENV:
                 # empty every iteration.
                 if Centry is not None and solver is not None:
                     _set_stage_config(solver, 'init_qlen',
-                                      np.asarray(Qentry, dtype=float))
+                                      np.asarray(Qinit, dtype=float))
                     _set_stage_config(solver, 'init_qcov', Centry)
 
         # 'statedep': each transition with a resetEnvRatesFun takes its new law from the metrics at exit, and the
@@ -3229,6 +3258,37 @@ class SolverENV:
                     changed = True
             if changed:
                 self.env_model.init()
+
+    def _warn_non_smp_competing_arcs(self):
+        """The mean-field coupling without 'smp' averages a stage's exit over the holding-time CDF alone, whatever
+        the destination. That is exact when the competing transitions are exponential (the race leaves the exit time
+        independent of the winner) and biased otherwise. The numbers are kept (owner decision 2026-12-06) and the
+        user is pointed at setSMPMethod(true), whose exits are resolved by destination. The stages named are exactly
+        those _dest_resolved resolves under 'smp' (MATLAB SolverENV.warnNonSmpCompetingArcs_)."""
+        from .distributions.continuous import Exp
+        if self.SMPMethod:
+            return
+        if str(self.options.get('sojourn', 'stochastic')).lower() == 'deterministic':
+            return  # every exit is read at d_e, by destination or not
+        P = np.asarray(self.env_model.probEmb, dtype=float)
+        stages = []
+        for e in range(P.shape[0]):
+            if int(np.count_nonzero(P[e, :] > 0)) < 2:
+                continue
+            flag = bool(self.env_model.is_kernel_stage(e))
+            if not flag:
+                arcs, _ = self.env_model.get_stage_arcs(e)
+                flag = any(a is not None and not isinstance(a, Exp) for a in arcs)
+            if flag:
+                stages.append(str(e + 1))
+        if stages:
+            # unsuppressed: a correctness limitation is flagged for every model
+            from .api.io.logging import line_warning_always
+            line_warning_always('SolverENV',
+                                'The mean-field coupling weights the exit of stage(s) %s by the holding-time '
+                                'distribution alone, which is exact only for competing exponential transitions; these '
+                                'stages have two or more destinations and a non-exponential transition. Call '
+                                'setSMPMethod(true) to weight each exit by its destination.', ', '.join(stages))
 
     def _dest_resolved(self, e):
         """Whether stage e's exit has to be averaged per destination. Only under 'smp', and only where the exit
@@ -4032,6 +4092,8 @@ class SolverENV:
                                    'Cache': cache_records}}
             return
 
+        self._warn_non_smp_competing_arcs()
+
         E = self.getNumberOfModels()
 
         # The mean-field coupling integrates each stage over its sojourn, so its
@@ -4446,39 +4508,23 @@ class SolverENV:
         return None
 
     def _assert_stages_delegable(self, lang):
-        """Refuse a delegated solve whose stage solver the engine cannot run.
-
-        THE CHOICE IS NOT IN THE MODEL, which is the root of this: model.json
-        carries the stage NETWORKS and the transition process, and the ensemble's
-        solver choice lives on this object. An engine that defaults to the fluid
-        transient therefore answered a DIFFERENT model in silence -- on
-        renv_threestages_repairmen, whose stages are SolverCTMC, `-s env`
-        returned Queue1 throughput 1.5577 against the 1.3333 the CTMC stages
-        give, a 17% substitution reported as that example's result.
-
-        Both engines now take `--stage-solver`, and both run the enumerated CTMC
-        as well as the fluid transient -- the JAR's `SolverENV` always handled a
-        non-fluid stage (`roundMarginalForDiscreteSolver` runs for exactly that
-        case) and only its CLI hardwired the factory. `_env_stage_solver` sends
-        the token on either route. A MIXED ensemble is still refused, since one
-        coupling runs one stage solver and sending the first stage's name would
-        answer for the rest under it.
-        """
-        names = sorted(set(type(s).__name__ for s in self._solvers if s is not None))
-        if all('FLD' in n or 'Fluid' in n for n in names):
-            return
-        if names and all('CTMC' in n for n in names):
-            return
-        # line-cli also runs MVA and NC stages (`--stage-solver mva|nc`), which
-        # serve the 'avg'/'dec' limits and are refused by its mean-field
-        # coupling exactly as here. The JAR CLI takes no such stage solver.
-        if lang == 'cpp' and len(names) == 1 and names[0] in ('SolverMVA', 'MVA', 'SolverNC', 'NC'):
+        """Refuse a delegated solve whose stage solver the engine cannot run."""
+        from .solvers.cpp_dispatch import _ENV_STAGE_TOKENS
+        supported = ({'fluid', 'ctmc', 'mva', 'nc', 'mam', 'ssa', 'ldes', 'ag', 'jmt'}
+                     if lang == 'java'
+                     else {'fluid', 'ctmc', 'mva', 'nc', 'mam', 'ssa', 'ag'})
+        names = [type(s).__name__ for s in self._solvers if s is not None]
+        unsupported = []
+        for n in names:
+            tok = _ENV_STAGE_TOKENS.get(n)
+            if tok is None or tok not in supported:
+                unsupported.append(n)
+        if not unsupported:
             return
         raise LineUnsupportedValueError(
-            "SolverENV does not support lang='%s' with %s stages: the %s ENV engine "
-            "solves every stage by the fluid transient. Use lang='python' or "
+            "SolverENV does not support lang='%s' with %s stages. Use lang='python' or "
             "lang='matlab' for an ensemble built on another stage solver."
-            % (lang, ', '.join(names) or 'these', 'C++' if lang == 'cpp' else 'JAR'), error_id='LINE:unsupported:Lang')
+            % (lang, ', '.join(sorted(set(unsupported)))), error_id='LINE:unsupported:Lang')
 
     def _print_banner(self, runtime, iterations):
         """The completion line for an environment solve.

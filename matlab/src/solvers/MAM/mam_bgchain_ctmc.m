@@ -1,5 +1,5 @@
-function bg = mam_bgchain_ctmc(Nb, STb, Pb, sched, nservers, cshare, supp, options)
-% BG = MAM_BGCHAIN_CTMC(NB, STB, PB, SCHED, NSERVERS, CSHARE, SUPP, OPTIONS)
+function bg = mam_bgchain_ctmc(Nb, STb, Pb, sched, nservers, cshare, supp, options, phb)
+% BG = MAM_BGCHAIN_CTMC(NB, STB, PB, SCHED, NSERVERS, CSHARE, SUPP, OPTIONS, PHB)
 %
 % Builds and solves the BACKGROUND MODULATING CHAIN of a mixed network: the
 % continuous-time Markov chain of the closed-class population vector, with the
@@ -23,6 +23,13 @@ function bg = mam_bgchain_ctmc(Nb, STb, Pb, sched, nservers, cshare, supp, optio
 %   SUPP     (Mc x B)     logical; SUPP(i,b) is true when station i is on the
 %                         route of background class b
 %   OPTIONS               solver options (reads options.config.bgstates_max)
+%   PHB      cell(1 x B)  optional; PHB{b}{i} is the phase-type service law of
+%                         class b at station i (MAM_BGCHAIN_CLASSPH). When some
+%                         FCFS station serves a class under a law
+%                         of order above one (MAM_BGCHAIN_PHASED), the chain
+%                         carries the phases of the jobs in service there and is
+%                         built by MAM_BGCHAIN_CTMC_PHASED instead; the rates
+%                         below are then the ones of every OTHER station.
 %
 % SUPP IS NOT AN OPTIMIZATION. A closed chain that never visits a station cannot
 % hold jobs there, and enumerating the population vector over the union of every
@@ -89,6 +96,13 @@ end
 %% Per-class population state spaces, over each class's OWN stations
 if nargin < 7 || isempty(supp)
     supp = true(Mc, B);
+end
+if nargin >= 9 && ~isempty(phb)
+    phs = mam_bgchain_phased(sched, phb, supp, Nb);
+    if ~isempty(phs)
+        bg = mam_bgchain_ctmc_phased(Nb, STb, Pb, sched, nservers, cshare, supp, options, phb, phs);
+        return;
+    end
 end
 sp = cell(1, B);
 idxb = cell(1, B);

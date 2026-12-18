@@ -23,6 +23,14 @@ public final class Qsys_mg1k_loss_mgs {
         HashMap<String, Object> result = new HashMap<String, Object>();
 
         double rho = lambda / mu;
+        if (rho == 1.0) {
+            // The closed form is 0/0 at rho=1. The exponents differ by exactly
+            // one (exponent2 = exponent1 + 1), so the ratio tends to 1/exponent2
+            // at rho=1, i.e. (1+scv)/(2(scv+K)); 1/(K+1) at scv=1 (M/M/1/K).
+            result.put("lossprob", (1.0 + mu_scv) / (2.0 * (mu_scv + K)));
+            result.put("rho", rho);
+            return result;
+        }
         double s = Math.sqrt(mu_scv);
         double sqrt_rho = Math.sqrt(rho);
 

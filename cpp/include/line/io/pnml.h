@@ -486,6 +486,7 @@ void pnml_save(const qn::NetworkStruct<T>& sn, const std::string& path) {
 /**
  * Read one net of a PNML place/transition document into a Network.
  *
+ * @param path   filesystem path of the PNML document
  * @param net_id id of the net to read; empty selects the first
  */
 template <class T>

@@ -105,7 +105,14 @@ std::vector<T> dmap_pie(const Dmap<T>& d) {
     return mc::dtmc_solve(detail::dmap_embedded_chain(d.D0, d.D1));
 }
 
-/** Raw moments of the interarrival time in slots, for orders 1, 2 and 3 only. */
+/**
+ * Raw moments of the interarrival time in slots, for any orders >= 1.
+ *
+ * With A = (I - D0)^-1 and A D1 e = e, the RISING factorial moments are
+ * E[X(X+1)...(X+k-1)] = k! al A^k e, and the raw moments follow from
+ * x^n = sum_k (-1)^(n-k) S(n,k) x(x+1)...(x+k-1), with S(n,k) the Stirling
+ * numbers of the second kind (MATLAB kpctoolbox dmap_moment.m).
+ */
 template <class T>
 std::vector<T> dmap_moment(const Dmap<T>& d, const std::vector<unsigned>& orders) {
     const std::size_t n = d.order();
@@ -115,32 +122,32 @@ std::vector<T> dmap_moment(const Dmap<T>& d, const std::vector<unsigned>& orders
         for (std::size_t j = 0; j < n; ++j) IA(i, j) -= d.D0(i, j);
     const Matrix<T> A = inverse(IA);
     const std::vector<T> e = ones<T>(n);
-    const std::vector<T> Ae = mulvec(A, e);
-    T m1 = num_traits<T>::from_int(0);
-    for (std::size_t i = 0; i < n; ++i) m1 += al[i] * Ae[i];
-    const std::vector<T> alA = vecmul(al, A);
-    const std::vector<T> alAA = vecmul(alA, A);
-    T alAAe = num_traits<T>::from_int(0), alAe = num_traits<T>::from_int(0);
-    for (std::size_t i = 0; i < n; ++i) {
-        alAe += alA[i] * Ae[i];
-        alAAe += alAA[i] * Ae[i];
-    }
     std::vector<T> out(orders.size(), num_traits<T>::from_int(0));
     for (std::size_t t = 0; t < orders.size(); ++t) {
-        switch (orders[t]) {
-            case 1:
-                out[t] = m1;
-                break;
-            case 2:
-                out[t] = num_traits<T>::from_int(2) * alAe - m1;
-                break;
-            case 3:
-                out[t] = num_traits<T>::from_int(6) * alAAe -
-                         num_traits<T>::from_int(6) * alAe + m1;
-                break;
-            default:
-                throw UnsupportedError(ErrorKind{"MomentOrder"}, "dmap_moment: raw moments of order > 3 are not implemented");
+        const unsigned order = orders[t];
+        if (order < 1u)
+            throw InputError(ErrorKind{"Argument"}, "dmap_moment: moment orders must be positive integers, got 0");
+        // Stirling numbers of the second kind S(order, k), k = 1..order (index k-1)
+        std::vector<T> stirling(order, num_traits<T>::from_int(0));
+        stirling[0] = num_traits<T>::from_int(1);
+        for (unsigned m = 2; m <= order; ++m)
+            for (unsigned k = m; k >= 2; --k)
+                stirling[k - 1] = T(num_traits<T>::from_int(static_cast<long>(k)) * stirling[k - 1] + stirling[k - 2]);
+        std::vector<T> v = al;
+        T mom = num_traits<T>::from_int(0);
+        T kfact = num_traits<T>::from_int(1);
+        for (unsigned k = 1; k <= order; ++k) {
+            v = vecmul(v, A);
+            kfact = T(kfact * num_traits<T>::from_int(static_cast<long>(k)));
+            T ve = num_traits<T>::from_int(0);
+            for (std::size_t i = 0; i < n; ++i) ve += v[i] * e[i];
+            const T term = T(stirling[k - 1] * kfact * ve);
+            if ((order - k) % 2u == 0u)
+                mom += term;
+            else
+                mom -= term;
         }
+        out[t] = mom;
     }
     return out;
 }

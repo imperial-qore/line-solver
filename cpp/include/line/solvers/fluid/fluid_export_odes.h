@@ -75,10 +75,53 @@ inline std::string sym_int(std::size_t v) {
     return std::string(buf);
 }
 
+/** True when station i (1-based) carries a load-dependent row in the export. */
+inline bool sym_has_lld(const std::vector<std::vector<double>>& lld, std::size_t i) {
+    return i >= 1 && i <= lld.size() && !lld[i - 1].empty();
+}
+
+/**
+ * `export_lld`: the per-station scaling row the drift reads, empty when none.
+ * Only the 'closing' drift evaluates alpha(n_i): psi = min(n,c)*alpha(n), and
+ * n*alpha(n) at a delay, on the PS, FCFS, DPS and INF branches
+ * (fluid_rates_closing_factors). 'statedep' and 'softmin' integrate without it
+ * and the matrix/pnorm W form has no load dependence, so they typeset none. A
+ * row of ones scales nothing and is left out, as the drift leaves it out.
+ */
+template <class T>
+std::vector<std::vector<double>> sym_export_lld(const qn::NetworkStruct<T>& sn,
+                                                const FluidSymSystem& sys) {
+    const std::size_t M = sys.station_names.size();
+    std::vector<std::vector<double>> lld(M);
+    if (sys.form != "J" || sys.method != "closing") return lld;
+    for (std::size_t i = 0; i < M && i < sn.stations.size(); ++i) {
+        const lang::SchedStrategy si = sys.sched[i];
+        if (si != lang::SchedStrategy::PS && si != lang::SchedStrategy::FCFS &&
+            si != lang::SchedStrategy::DPS && si != lang::SchedStrategy::INF)
+            continue;
+        const std::vector<T>& row = sn.stations[i].lldscaling;
+        bool scales = false;
+        std::vector<double> r(row.size(), 1.0);
+        for (std::size_t k = 0; k < row.size(); ++k) {
+            r[k] = num_traits<T>::to_double(row[k]);
+            if (r[k] != 1.0) scales = true;
+        }
+        if (scales) lld[i] = r;
+    }
+    return lld;
+}
+
+/** `alpha_tex`: the load-dependent factor alpha_i(n_i(x)) of station i (1-based). */
+inline std::string sym_alpha_tex(std::size_t i) {
+    return "\\alpha_{" + sym_int(i) + "}(n_{" + sym_int(i) + "}(\\mathbf{x}))";
+}
+
 /** `factor_tex`: the state-dependent factor of a term driven by variable v. */
-inline std::string sym_factor_tex(std::size_t v1, const SymFactor& f) {
+inline std::string sym_factor_tex(std::size_t v1, const SymFactor& f,
+                                  const std::vector<std::vector<double>>& lld) {
     const std::string xv = "x_{" + sym_int(v1) + "}";
-    if (f.type == "lin") return xv;
+    if (f.type == "lin")
+        return sym_has_lld(lld, f.station) ? xv + "\\," + sym_alpha_tex(f.station) : xv;
     if (f.type == "dpspw")
         return xv + "\\,g_{" + sym_int(f.station) + "," + sym_int(f.cls) + "}(\\mathbf{x})";
     if (f.type == "ext1") {
@@ -170,21 +213,32 @@ inline SymTerms sym_build_terms(const FluidSymSystem& sys) {
 }
 
 /** `build_defs`: the station-level auxiliary quantities the factors refer to. */
-inline std::vector<std::string> sym_build_defs(const FluidSymSystem& sys, const SymTerms& t) {
+inline std::vector<std::string> sym_build_defs(const FluidSymSystem& sys, const SymTerms& t,
+                                               const std::vector<std::vector<double>>& lld) {
     const std::size_t n = sys.nstates, M = sys.station_names.size(),
                       K = sys.class_names.size();
-    std::vector<bool> need_n(M, false), need_nt(M, false), need_nh(M, false);
+    std::vector<bool> need_n(M, false), need_nt(M, false), need_nh(M, false), need_a(M, false);
     std::vector<std::string> gdef(M);
     for (std::size_t v = 0; v < n; ++v) {
         if (!t.has_factor[v]) continue;
         const SymFactor& f = t.var_factor[v];
         const std::size_t i = f.station, i0 = i - 1;
-        if (f.type == "lin") continue;
+        const bool ld = sym_has_lld(lld, i);
+        std::string atex;
+        if (ld) {
+            need_a[i0] = true;
+            atex = "\\," + sym_alpha_tex(i);
+        }
+        if (f.type == "lin") {
+            // alpha_i(n_i) scales an infinite server: n_i must be defined
+            if (ld) need_n[i0] = true;
+            continue;
+        }
         if (f.type == "min") {
             need_n[i0] = true;
             gdef[i0] = "g_{" + sym_int(i) + "}(\\mathbf{x}) &= \\frac{\\min(n_{" + sym_int(i) +
-                       "}(\\mathbf{x}),\\, " + sym_fmtnum(sys.S[i0]) + ")}{n_{" + sym_int(i) +
-                       "}(\\mathbf{x})}";
+                       "}(\\mathbf{x}),\\, " + sym_fmtnum(sys.S[i0]) + ")" + atex + "}{n_{" +
+                       sym_int(i) + "}(\\mathbf{x})}";
         } else if (f.type == "pnorm") {
             need_n[i0] = true;
             const std::string ps = sym_fmtnum(i0 < sys.pstar.size() ? sys.pstar[i0] : 0.0);
@@ -195,8 +249,8 @@ inline std::vector<std::string> sym_build_defs(const FluidSymSystem& sys, const 
             need_n[i0] = true;
             need_nt[i0] = true;
             gdef[i0] = "g_{" + sym_int(i) + "}(\\mathbf{x}) &= \\frac{\\min(n_{" + sym_int(i) +
-                       "}(\\mathbf{x}),\\, " + sym_fmtnum(sys.S[i0]) + ")}{\\tilde{n}_{" +
-                       sym_int(i) + "}(\\mathbf{x})}";
+                       "}(\\mathbf{x}),\\, " + sym_fmtnum(sys.S[i0]) + ")" + atex +
+                       "}{\\tilde{n}_{" + sym_int(i) + "}(\\mathbf{x})}";
         } else if (f.type == "dpspw") {
             need_n[i0] = true;
             need_nt[i0] = true;
@@ -260,6 +314,16 @@ inline std::vector<std::string> sym_build_defs(const FluidSymSystem& sys, const 
     }
     for (std::size_t i0 = 0; i0 < M; ++i0)
         if (!gdef[i0].empty()) defs.push_back(gdef[i0] + "\\\\");
+    for (std::size_t i0 = 0; i0 < M; ++i0) {
+        if (!need_a[i0]) continue;
+        std::string a;
+        for (std::size_t k = 0; k < lld[i0].size(); ++k) {
+            if (k) a += ",\\, ";
+            a += sym_fmtnum(lld[i0][k]);
+        }
+        defs.push_back("\\alpha_{" + sym_int(i0 + 1) + "}(n) &= \\mathrm{interp}\\bigl(n;\\ " + a +
+                       "\\bigr)\\\\");
+    }
     for (std::size_t v = 0; v < n; ++v) {
         if (!t.has_factor[v] || t.var_factor[v].type != "dpspw") continue;
         const std::size_t i = t.var_factor[v].station, r = t.var_factor[v].cls;
@@ -292,12 +356,12 @@ inline std::vector<std::string> sym_build_defs(const FluidSymSystem& sys, const 
 
 /** `render_equation`: one align row of the scalar notation. */
 inline std::string sym_render_equation(const FluidSymSystem& sys, std::size_t s, const SymTerms& t,
-                                       bool is_last) {
+                                       bool is_last, const std::vector<std::vector<double>>& lld) {
     std::vector<std::pair<double, std::string>> terms;
     for (std::size_t v = 0; v < sys.nstates; ++v) {
         const double c = t.T(s, v);
         if (c == 0.0) continue;
-        terms.push_back(std::make_pair(c, sym_factor_tex(v + 1, t.var_factor[v])));
+        terms.push_back(std::make_pair(c, sym_factor_tex(v + 1, t.var_factor[v], lld)));
     }
     if (t.const_term[s] != 0.0)
         terms.push_back(std::make_pair(t.const_term[s], std::string()));
@@ -347,6 +411,7 @@ std::string fluid_export_odes(const qn::NetworkStruct<T>& sn, const FluidOptions
         fluid_symodes(sn, opt.method, use_pnorm ? opt.pstar : 0.0, init);
     const std::size_t n = sys.nstates;
     const SymTerms terms = sym_build_terms(sys);
+    const std::vector<std::vector<double>> lld = sym_export_lld(sn, sys);
 
     std::vector<std::string> L;
     // ---- machine-readable header -----------------------------------------
@@ -370,6 +435,17 @@ std::string fluid_export_odes(const qn::NetworkStruct<T>& sn, const FluidOptions
             L.push_back("% EVENT " + sym_int(e + 1) + " var=" + sym_int(sys.event_var[e] + 1) +
                         " type=" + sys.factor[e].type + " coeff=" + std::string(buf));
         }
+    for (std::size_t i0 = 0; i0 < lld.size(); ++i0) {
+        if (lld[i0].empty()) continue;
+        std::string a;
+        for (std::size_t k = 0; k < lld[i0].size(); ++k) {
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "%.15g", lld[i0][k]);
+            if (k) a += ",";
+            a += std::string(buf);
+        }
+        L.push_back("% LLD station=" + sym_int(i0 + 1) + " alpha=" + a);
+    }
 
     // ---- preamble ---------------------------------------------------------
     L.push_back("\\documentclass{article}");
@@ -435,7 +511,7 @@ std::string fluid_export_odes(const qn::NetworkStruct<T>& sn, const FluidOptions
     L.push_back("\\end{center}");
 
     // ---- definitions ------------------------------------------------------
-    const std::vector<std::string> defs = sym_build_defs(sys, terms);
+    const std::vector<std::string> defs = sym_build_defs(sys, terms, lld);
     if (!defs.empty()) {
         L.push_back("\\subsection*{Definitions}");
         L.push_back("\\begin{align*}");
@@ -448,7 +524,7 @@ std::string fluid_export_odes(const qn::NetworkStruct<T>& sn, const FluidOptions
         L.push_back("\\subsection*{ODE system (scalar notation)}");
         L.push_back("\\begin{align}");
         for (std::size_t s = 0; s < n; ++s)
-            L.push_back(sym_render_equation(sys, s, terms, s + 1 == n));
+            L.push_back(sym_render_equation(sys, s, terms, s + 1 == n, lld));
         L.push_back("\\end{align}");
     } else {
         L.push_back("\\subsection*{ODE system (matrix notation)}");
@@ -470,7 +546,7 @@ std::string fluid_export_odes(const qn::NetworkStruct<T>& sn, const FluidOptions
                 for (std::size_t v = 0; v < n; ++v) {
                     if (v) rows += " \\\\ ";
                     rows += sys.is_source[v] ? std::string("0")
-                                             : sym_factor_tex(v + 1, terms.var_factor[v]);
+                                             : sym_factor_tex(v + 1, terms.var_factor[v], lld);
                 }
                 L.push_back("\\theta(\\mathbf{x}) = \\begin{bmatrix} " + rows +
                             " \\end{bmatrix}");
@@ -504,7 +580,7 @@ std::string fluid_export_odes(const qn::NetworkStruct<T>& sn, const FluidOptions
             for (std::size_t e = 0; e < sys.nevents; ++e)
                 L.push_back("r_{" + sym_int(e + 1) + "}(\\mathbf{x}) &= " +
                             sym_term_tex(sys.coeff[e],
-                                         sym_factor_tex(sys.event_var[e] + 1, sys.factor[e])) +
+                                         sym_factor_tex(sys.event_var[e] + 1, sys.factor[e], lld)) +
                             (e + 1 < sys.nevents ? "\\\\" : ""));
             L.push_back("\\end{align*}");
         }
@@ -553,6 +629,18 @@ std::string fluid_export_odes(const qn::NetworkStruct<T>& sn, const FluidOptions
                 "\\item For FCFS stations with non-exponential service, the solver may "
                 "iteratively re-fit the service distributions (non-exponential approximation); "
                 "the exported system uses the nominal model parameters.");
+    }
+    {
+        bool any_lld = false;
+        for (const std::vector<double>& r : lld)
+            if (!r.empty()) any_lld = true;
+        if (any_lld)
+            L.push_back(
+                "\\item At a load-dependent station the capacity is scaled by $\\alpha_{i}(n)$, the "
+                "station rate multiplier read at the continuous mass $n$: linear interpolation of "
+                "the tabulated $a_{1},\\dots,a_{L}$ between consecutive integers, clamped to "
+                "$a_{1}$ below $n=1$ and to $a_{L}$ above $n=L$ (\\texttt{fluid\\_lld\\_scaling}). "
+                "An infinite server then clears $x_{v}\\,\\alpha_{i}(n_{i})$.");
     }
     L.push_back("\\end{itemize}");
     L.push_back("\\end{document}");

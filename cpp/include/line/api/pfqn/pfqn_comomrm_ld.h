@@ -25,11 +25,14 @@
  * in the rational field. A caller wanting the tolerant behaviour should round
  * its rate lattice before calling, where the rounding is visible.
  *
- * Arithmetic: EXACT-CAPABLE, unconditionally. See pfqn_comomrm_ms for why the
- * reference's per-step renormalization is dropped rather than reproduced.
+ * Arithmetic: EXACT-CAPABLE, unconditionally. As in pfqn_comomrm_ms, the
+ * reference's per-step renormalization is reproduced in double, where the
+ * unscaled basis leaves the floating-point range, and dropped in the exact and
+ * extended-precision arithmetics.
  */
 
 #include <cstddef>
+#include <type_traits>
 #include <vector>
 
 #include "line/api/pfqn/pfqn_ca.h"
@@ -148,7 +151,10 @@ ComomRmResult<T> pfqn_comomrm_ld(const Matrix<T>& L, const std::vector<int>& N, 
     std::vector<T> muv(static_cast<std::size_t>(Ntk), one);
     for (int k = 0; k < Ntk; ++k) muv[static_cast<std::size_t>(k)] = muq(0, static_cast<std::size_t>(k));
 
-    return detail::comomrm_finish(detail::comomrm_bidiag(Lv, san.N, Zv, muv), san.Gremaind);
+    double lscale = 0.0;
+    const std::vector<T> h = detail::comomrm_bidiag(Lv, san.N, Zv, muv, lscale);
+    // lGremaind is the sanitize factor as a sum of logs: its product leaves double range
+    return detail::comomrm_finish(h, san.Gremaind, san.lGremaind, lscale);
 }
 
 }  // namespace pfqn

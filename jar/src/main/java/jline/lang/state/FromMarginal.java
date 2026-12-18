@@ -304,6 +304,9 @@ public class FromMarginal implements Serializable {
                     case SRPTPRIO:
                     case SETF:
                     case FSP:
+                    case PSJF:
+                    case FB:
+                    case LRPT:
                         // In these policies we track an un-ordered buffer and the jobs in the servers.
                         // We build list of job classes in the node, with repetition
                         if (n.elementSum() <= S.get(ist)) {
@@ -773,6 +776,9 @@ public class FromMarginal implements Serializable {
                         }
                         space = state;
                         break;
+                    case FCFM:
+                        // Matching node: ordered word of (class, patience phase) pairs
+                        return MatchingStation.space(sn, ind, n, false);
                     case OI:
                     case PAS: {
                         // Pass-and-swap / order-independent: the local state is the
@@ -1037,6 +1043,9 @@ public class FromMarginal implements Serializable {
                 case SRPTPRIO:
                 case SETF:
                 case FSP:
+                case PSJF:
+                case FB:
+                case LRPT:
                     // in these policies we track an un-ordered buffer and the jobs in the servers
                     // we build a list of job classes in the node with repetition
                     if (n.elementSum() <= S.get(ist)) {
@@ -1644,6 +1653,9 @@ public class FromMarginal implements Serializable {
                 case SRPTPRIO:
                 case SETF:
                 case FSP:
+                case PSJF:
+                case FB:
+                case LRPT:
                     // In these policies we track an un-ordered buffer and the jobs in the servers build list
                     // of job classes in the node, with repetition
                     if (n.elementSum() <= S.get(ist)) {
@@ -1829,6 +1841,9 @@ public class FromMarginal implements Serializable {
                     }
                     space = bufState.concatCols(kStateLpr);
                     break;
+                case FCFM:
+                    // Matching node: ordered word of (class, patience phase) pairs
+                    return MatchingStation.space(sn, ind, n, true);
                 case OI:
                 case PAS: {
                     // Pass-and-swap / order-independent: ordered list of 1-based
@@ -2343,10 +2358,31 @@ public class FromMarginal implements Serializable {
         if (sn.hasbreakdown == null || ind >= sn.hasbreakdown.length() || sn.hasbreakdown.get(ind) != 1) {
             return space;
         }
-        Matrix statusCol = new Matrix(2, 1);
-        statusCol.set(0, 0, 0);
-        statusCol.set(1, 0, 1);
-        return Matrix.cartesian(space, statusCol);
+        // UP FIRST, row by row: [row 1, up; row 1, down; row 2, up; ...], the
+        // order C++ append_local_vars emits and MATLAB fromMarginal follows
+        // (ruled 2026-12-05). The first row is the initial state initFromMarginal
+        // installs, so the server starts up, and the early-return paths, which
+        // are not sorted afterwards, no longer start an empty station down.
+        if (space.isEmpty()) {
+            Matrix statusCol = new Matrix(2, 1);
+            statusCol.set(0, 0, 1);
+            statusCol.set(1, 0, 0);
+            return statusCol; // as Matrix.cartesian(empty, statusCol)
+        }
+        int nrow = space.getNumRows();
+        int ncol = space.getNumCols();
+        Matrix out = new Matrix(2 * nrow, ncol + 1);
+        for (int i = 0; i < nrow; i++) {
+            for (int j = 0; j < ncol; j++) {
+                double v = space.get(i, j);
+                if (v != 0.0) {
+                    out.set(2 * i, j, v);
+                    out.set(2 * i + 1, j, v);
+                }
+            }
+            out.set(2 * i, ncol, 1);
+        }
+        return out;
     }
 
     /**

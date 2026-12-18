@@ -46,9 +46,23 @@ public final class CtmcStateSupports {
         }
         // RENEGE fires at (waiting jobs) * impatienceMu with no per-job patience phase, so the law
         // must be EXPONENTIAL, not merely Markovian (MATLAB sn_patience_exp_refusal)
-        String patWhy = SnPatienceHandles.expRefusal(sn);
-        if (!patWhy.isEmpty()) {
-            return patWhy + " Use SolverLDES or SolverJMT for any other patience.";
+        // A Matching (FCFM) station is the exception: its word keeps a patience phase per
+        // waiting job (MatchingStation.afterEvent), so any Markovian law runs there.
+        int R = sn.jobclasses == null ? 0 : sn.jobclasses.size();
+        for (int ist = 0; ist < sn.stations.size(); ist++) {
+            boolean fcfm = jline.lang.state.MatchingStation.isMatching(sn, ist);
+            for (int r = 0; r < R; r++) {
+                String patWhy = fcfm ? SnPatienceHandles.refusal(sn, ist, r) : SnPatienceHandles.expRefusal(sn, ist, r);
+                if (!patWhy.isEmpty()) {
+                    return fcfm ? patWhy : patWhy + " Use SolverLDES or SolverJMT for any other patience.";
+                }
+            }
+            // the word of a Matching station is enumerated up to its capacity
+            if (fcfm && jline.lang.state.MatchingStation.capacity(sn, ist) < 0) {
+                int ind = (int) sn.stationToNode.get(ist);
+                return solverName + " needs a finite capacity at Matching node " + sn.nodenames.get(ind)
+                        + " (setCap). Use SolverNC for the infinite-buffer product form.";
+            }
         }
         // A BMAP is declared for its ARRIVAL use (a Source emitting batches,
         // Solver_ctmc_bmap). As a SERVICE it is a bulk server (BMSP), which

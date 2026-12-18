@@ -102,8 +102,11 @@ std::string mam_sync_refusal(const qn::NetworkStruct<T>& L, std::size_t nph,
     if (L.procid(src, 1) != ProcessType::EXP || L.phases_of(src, 1) > 1)
         return "The sync methods require Poisson (exponential) arrivals.";
     // every completion at the queue leaves the network: no feedback to the queue
+    // read by STATION, with the pass-through Routers folded out (`rt_compact`), so a
+    // loop back through a Router is feedback too
+    const Matrix<T> rtc = L.rt_compact();
     const std::size_t qrow = (q - 1) * L.nclasses;
-    if (L.rt.rows() > qrow && L.rt(qrow, qrow) > zero)
+    if (rtc.rows() > qrow && rtc(qrow, qrow) > zero)
         return "The sync methods do not support feedback: every completion must leave the network.";
     bool ld = false;
     for (const T& v : L.stations[q - 1].lldscaling)

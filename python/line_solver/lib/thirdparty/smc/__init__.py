@@ -2058,13 +2058,16 @@ def gim1_r_dual(A: np.ndarray, dual: str = 'A', algor: str = 'FI', **opts) -> np
 
 def mg1_g_etaqa(A: np.ndarray) -> np.ndarray:
     """
-    G of an M/G/1-type chain, uniformized first. Port of MG1_G_ETAQA.m.
+    G of an M/G/1-type chain. Port of MG1_G_ETAQA.m.
 
-    The generator is turned into the transition matrix of the uniformized chain
-    by dividing through by -min(diag(A1)) and adding the identity back onto A1,
-    which is what cyclic reduction expects. The reference's `isdiscrete` flag is
-    write-only (it assigns `isdicrete`), so that branch is unconditional; for
-    the generators LINE passes it that is the correct branch anyway.
+    The input is DISCRETE when every row of [A0 A1 ... A_max] sums to 1 and
+    CONTINUOUS when every row sums to 0, each within 1e-12 scaled by
+    max(1, sum(abs(row))); anything else is LINE:input:Argument. A discrete
+    input goes to cyclic reduction as it is; a generator is first turned into
+    the transition matrix of the uniformized chain by dividing through by
+    -min(diag(A1)) and adding the identity back onto A1. (Until 2026-12-05 the
+    reference assigned `isdicrete` and read `isdiscrete`, so every input was
+    uniformized, and this port reproduced that.)
 
     References:
         Riska, A., & Smirni, E. (2003). ETAQA: An Efficient Technique for the
@@ -2076,6 +2079,17 @@ def mg1_g_etaqa(A: np.ndarray) -> np.ndarray:
     if A.shape[1] % r != 0:
         raise ValueError("MG1_G_ETAQA: A is not a block sequence of A's width")
     An = A.copy()
+    rowsum = An.sum(axis=1)
+    rowtol = 1e-12 * np.maximum(1.0, np.abs(An).sum(axis=1))
+    if np.all(np.abs(rowsum - 1.0) <= rowtol):
+        return mg1_cr(An)
+    if not np.all(np.abs(rowsum) <= rowtol):
+        from line_solver.api.io.errors import LineInputError
+        raise LineInputError(
+            "MG1_G_ETAQA: the rows of [A0 A1 ... A_max] must all sum to 1 (discrete "
+            "time) or all to 0 (continuous time); row sums range over [%g, %g]"
+            % (float(np.min(rowsum)), float(np.max(rowsum))),
+            error_id='LINE:input:Argument')
     t = np.min(np.diag(An[:, r:2*r]))
     if t > 0:
         raise ValueError(
@@ -2275,8 +2289,8 @@ def mg1_qlen_etaqa(B: Optional[np.ndarray], A: np.ndarray,
     for j in range(degb - 1, 0, -1):
         Fhat0j.insert(0, Bw[:, mb + (j-1)*m:mb + j*m] + Fhat0j[0])
 
-    # F0(j) = sum_{l>=j+1} A(l): built from block dega down to 2 but indexed
-    # from 1, which is the reference's own off-by-one and is reproduced.
+    # F0(j) = sum_{l>=j+1} A(l): built from block dega down to 2 and indexed
+    # from 1, as in the reference. A definition, not a defect.
     F0j = [Ab[dega].copy()]
     for j in range(dega - 1, 1, -1):
         F0j.insert(0, Ab[j] + F0j[0])

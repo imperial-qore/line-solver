@@ -104,10 +104,9 @@ mam::Map<T> rqna_geom_map(const mam::Map<T>& map, const T& p) {
 
 /**
  * @param L   the single-class open network struct
- * @param opt options (opt.tol is the feedback-elimination threshold). The
- *            reference's config knobs rqna_feedback_elim / rqna_alpha /
- *            rqna_beta are not exposed by MvaOptions, so this port runs their
- *            MATLAB defaults: feedback elimination ON, no IDC corrections.
+ * @param opt options (opt.tol is the feedback-elimination threshold;
+ *            opt.rqna_feedback_elim, opt.rqna_alpha and opt.rqna_beta are the
+ *            reference's config knobs of the same names, all on by default).
  * @return the AvgResult-style MvaSolution
  */
 template <class T>
@@ -133,7 +132,8 @@ MvaSolution<T> solver_rqna(const qn::NetworkStruct<T>& L, const MvaOptions& opt)
     for (std::size_t r = 0; r < L.nclasses; ++r)
         if (std::isfinite(L.classes[r].population))
             throw UnsupportedError(ErrorKind{"ClosedClass"}, "solver_rqna: RQNA supports open networks only (no closed classes)");
-    if (L.nof_stateful() != M)
+    // A pass-through Router is folded out of `rt_compact`, which is read below.
+    if (L.nof_stateful_compact() != M)
         throw UnsupportedError(ErrorKind{"Topology"},
             "solver_rqna: the reference indexes the stateful-indexed sn.rt with station indices, "
             "which is only correct when every stateful node is a station");
@@ -164,7 +164,8 @@ MvaSolution<T> solver_rqna(const qn::NetworkStruct<T>& L, const MvaOptions& opt)
     const std::size_t nq = qstat.size();
 
     // Station-to-station single-class routing sn.rt (K == 1).
-    auto rtS = [&](std::size_t i, std::size_t j) -> T { return L.rt(i, j); };
+    const Matrix<T> rtc = L.rt_compact();
+    auto rtS = [&](std::size_t i, std::size_t j) -> T { return rtc(i, j); };
 
     // External arrival process from the Source.
     const mam::Map<T> arvMAP = lang::dist_to_map(L.service[src][0]);
@@ -205,9 +206,11 @@ MvaSolution<T> solver_rqna(const qn::NetworkStruct<T>& L, const MvaOptions& opt)
         };
 
     // Corrections (eqs. 34, 38-39), configurable.
+    // options.config.rqna_alpha / rqna_beta, read as solver_rqna.m reads them;
+    // the same corrections reach the elimination path below.
     npfqn::TrafficIdcCorrections corr;
-    // Defaults follow npfqn_traffic_idc's own defaults; config overrides not
-    // wired through MvaOptions here (parity with the analytic default path).
+    corr.alpha = opt.rqna_alpha;
+    corr.beta = opt.rqna_beta;
 
     const npfqn::TrafficIdcContext<T> ctx =
         npfqn::npfqn_traffic_idc(lambda0, P, c2a0, mu, cs2, corr);
@@ -229,8 +232,9 @@ MvaSolution<T> solver_rqna(const qn::NetworkStruct<T>& L, const MvaOptions& opt)
             s.R(ia, 0) = T(one / mu[a]);
             continue;
         }
+        // options.config.rqna_feedback_elim=false is the plain Algorithm 1
         T phat = zero;
-        phat = rqna_phat(P, rho, a);
+        if (opt.rqna_feedback_elim) phat = rqna_phat(P, rho, a);
         if (phat > num_traits<T>::from_double(opt.tol)) {
             // Near-immediate feedback elimination at station a.
             const T tol = num_traits<T>::from_double(1e-9);

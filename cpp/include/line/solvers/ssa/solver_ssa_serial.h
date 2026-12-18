@@ -104,6 +104,7 @@ namespace ssa {
  * too, so the two solvers truncate the same model the same way.
  */
 struct SsaSerialOptions : SsaOptions {
+    double transient_horizon = -1.0;  ///< stop after the holding interval covering this time
     std::size_t state_max = 3000000;  ///< refuse a reachable space larger than this
 };
 
@@ -230,6 +231,83 @@ struct SsaSerialSolution {
     std::shared_ptr<const qn::NetworkStruct<T>> solved_sn;
 };
 
+/**
+ * The retrieval-system expected latency of every retrieval cache of a serial
+ * run, written into `s.cache[..].residt` (`solver_ssa_analyzer_serial.m`, eq.
+ * latency tot), the sample-path twin of the exact reward
+ * `ctmc::cache_metrics` takes off the stationary vector:
+ *
+ *     Z_k = (inflight_k + d_k) / (hit_k + delayed_k + miss_k)
+ *
+ * `inflight_k` is the network population of read class k's retrieval classes
+ * (QN), `d_k` the time average of block B of the cache local row (the secondary
+ * requests merged onto in-flight fetches, one trailing column per retrieval
+ * class in `cache_retrieval_class_map` order) over the distinct states and their
+ * occupancy `pi`, and the denominator the hit-class plus miss-class departure
+ * rate at the cache, since delayed hits depart in the hit class; a hit waits
+ * zero. A class that reads no request keeps NaN.
+ *
+ * Defined here, beside `SsaSerialSolution`, so the serial dispatch
+ * (`ssa_serial_avg` in `ssa_dispatch.h`) and the replicated engine
+ * (`replica_retrieval_latency` in `solver_ssa_parallel.h`) share one estimator.
+ */
+template <class T>
+void ssa_serial_retrieval_latency(const qn::NetworkStruct<T>& sn, SsaSerialSolution<T>& s) {
+    const SsaSerialRun<T>& r = s.run;
+    const std::size_t K = sn.nclasses;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    for (std::size_t c = 0; c < s.cache.size(); ++c) {
+        SsaCacheRatio& cr = s.cache[c];
+        const typename std::map<std::size_t, qn::CacheParam<T>>::const_iterator ci =
+            sn.nodeparam.find(cr.node);
+        if (ci == sn.nodeparam.end()) continue;
+        const qn::CacheParam<T>& cp = ci->second;
+        if (cp.retrieval_capacity <= 0 || cp.retrieval_queues.empty()) continue;
+        const std::size_t isf = sn.stateful_index(cr.node);
+        if (isf == 0) continue;
+        std::vector<std::size_t> rcl, rci, rco;
+        qn::cache_retrieval_class_map(cp, rcl, rci, rco);
+        if (rcl.empty()) continue;
+        std::vector<double> dclass(K, 0.0), inflight(K, 0.0), tn(K, 0.0);
+        for (std::size_t st = 0; st < r.space.size() && st < r.pi.size(); ++st) {
+            const double p = r.pi[st];
+            if (p == 0.0) continue;
+            const std::vector<T>& lv = r.space[st].local[isf - 1];
+            if (lv.size() >= rcl.size()) {
+                const std::size_t boff = lv.size() - rcl.size();
+                for (std::size_t j = 0; j < rcl.size(); ++j)
+                    if (rco[j] >= 1 && rco[j] - 1 < K)
+                        dclass[rco[j] - 1] += p * num_traits<T>::to_double(lv[boff + j]);
+            }
+            if (st < r.dep_rates.size() && isf - 1 < r.dep_rates[st].size())
+                for (std::size_t k = 0; k < K && k < r.dep_rates[st][isf - 1].size(); ++k)
+                    tn[k] += p * r.dep_rates[st][isf - 1][k];
+        }
+        for (std::size_t k = 0; k < K; ++k)
+            for (std::size_t i = 0; i < cp.retrieval_classes.size(); ++i) {
+                if (k >= cp.retrieval_classes[i].size()) continue;
+                const std::size_t rc = cp.retrieval_classes[i][k];
+                if (rc == 0 || rc > s.avg.QN.cols()) continue;
+                for (std::size_t ist = 0; ist < s.avg.QN.rows(); ++ist) {
+                    const double q = s.avg.QN(ist, rc - 1);
+                    if (!std::isnan(q)) inflight[k] += q;
+                }
+            }
+        if (cr.residt.size() != K) cr.residt.assign(K, nan);
+        for (std::size_t k = 0; k < K; ++k) {
+            const typename std::map<std::size_t, std::vector<std::size_t>>::const_iterator rq =
+                cp.retrieval_queues.find(k);
+            if (rq == cp.retrieval_queues.end() || rq->second.empty()) continue;
+            const std::size_t h = k < cp.hitclass.size() ? cp.hitclass[k] : 0;
+            const std::size_t mi = k < cp.missclass.size() ? cp.missclass[k] : 0;
+            double read_rate = 0.0;
+            if (h >= 1 && h <= K) read_rate += tn[h - 1];
+            if (mi >= 1 && mi <= K) read_rate += tn[mi - 1];
+            if (read_rate > 1e-14) cr.residt[k] = (inflight[k] + dclass[k]) / read_rate;
+        }
+    }
+}
+
 namespace serial_detail {
 
 using lang::NodeType;
@@ -344,7 +422,8 @@ bool serial_check(const qn::NetworkStruct<T>& sn, bool raise = true, bool skip_f
  * see it. All zero for a model without synchronous calls.
  */
 template <class T>
-Matrix<double> reply_held(const qn::NetworkStruct<T>& sn, const SsaSerialRun<T>& r) {
+Matrix<double> reply_held(const qn::NetworkStruct<T>& sn, const SsaSerialRun<T>& r,
+                          const std::vector<double>& pi) {
     const std::size_t M = sn.nstations, K = sn.nclasses;
     Matrix<double> held(M, K, 0.0);
     if (sn.replyblock.empty()) return held;
@@ -358,13 +437,13 @@ Matrix<double> reply_held(const qn::NetworkStruct<T>& sn, const SsaSerialRun<T>&
         if (!any) continue;
         const qn::ReplyBlockInfo info = qn::reply_block_info(sn, ind);
         if (info.width == 0) continue;
-        for (std::size_t s = 0; s < r.space.size() && s < r.pi.size(); ++s) {
-            if (r.pi[s] == 0) continue;
+        for (std::size_t s = 0; s < r.space.size() && s < pi.size(); ++s) {
+            if (pi[s] == 0) continue;
             const std::vector<T>& row = r.space[s].local[isf - 1];
             // the block trails the row; a buffer grows on the left only
             for (std::size_t pos = 0; pos < info.classes.size(); ++pos) {
                 const std::size_t col = row.size() - info.width + pos;
-                held(ist - 1, info.classes[pos] - 1) += r.pi[s] * num_traits<T>::to_double(row[col]);
+                held(ist - 1, info.classes[pos] - 1) += pi[s] * num_traits<T>::to_double(row[col]);
             }
         }
     }
@@ -385,7 +464,7 @@ Matrix<double> reply_held(const qn::NetworkStruct<T>& sn, const SsaSerialRun<T>&
  */
 template <class T>
 void apply_bas_held(const qn::NetworkStruct<T>& sn, const SsaSerialRun<T>& r,
-                    Matrix<double>& QN, Matrix<double>& UN) {
+                    const std::vector<double>& pi, Matrix<double>& QN, Matrix<double>& UN) {
     if (sn.isbasblocking.empty()) return;
     for (std::size_t ist = 1; ist <= sn.nstations; ++ist) {
         const std::size_t ind = sn.node_of_station(ist);
@@ -400,11 +479,11 @@ void apply_bas_held(const qn::NetworkStruct<T>& sn, const SsaSerialRun<T>& r,
             std::size_t rr = 0, jst = 0, ss = 0;
             sn.bas_decode(codes[kk], rr, jst, ss);
             double shift = 0.0;
-            for (std::size_t s = 0; s < r.space.size() && s < r.pi.size(); ++s) {
-                if (r.pi[s] == 0) continue;
+            for (std::size_t s = 0; s < r.space.size() && s < pi.size(); ++s) {
+                if (pi[s] == 0) continue;
                 const std::vector<T>& row = r.space[s].local[isf - 1];
                 if (row.size() < nc) continue;
-                shift += r.pi[s] * num_traits<T>::to_double(row[row.size() - nc + kk]);
+                shift += pi[s] * num_traits<T>::to_double(row[row.size() - nc + kk]);
             }
             if (!(shift > 0)) continue;
             QN(ist - 1, rr - 1) -= shift;
@@ -493,6 +572,62 @@ std::size_t max_row_width(const qn::NetworkStruct<T>& sn, std::size_t ind,
     if (sn.stations[ist - 1].sched == SchedStrategy::PAS ||
         sn.stations[ist - 1].sched == SchedStrategy::OI)
         return total + sn.nvars_of(ind);
+    // A MATCHING (FCFM) row is the ordered word of (class, patience phase)
+    // pairs, two columns per job up to the capacity (matching_station.h).
+    if (sn.stations[ist - 1].sched == SchedStrategy::FCFM) {
+        const long mcap = qn::matching::capacity(sn, ist);
+        return 2 * static_cast<std::size_t>(mcap < 1 ? 1 : mcap) + sn.nvars_of(ind);
+    }
+
+    // AN ORDERED BUFFER IS SIZED BY ITS JOB COUNT, NOT ENUMERATED. Its row is
+    // [one tag (FCFS family) or one (class, phase) pair (preempt family) per
+    // waiting job, a single empty slot when nobody waits | per-class phase
+    // counts of the servers | local variables] (`from_marginal_core`), so every
+    // row at a total of t jobs has the same width, and that width grows by the
+    // slot size per job beyond the servers. Enumerating the rows only to read
+    // one width cost every permutation of the waiting classes times every
+    // interruption phase of each: an LCFSPR queue with two Erlang-2 classes at
+    // the default cutoff 10 is the marginal (10, 10), C(20,10) * 2^20 rows, and
+    // SolverSSA ran the host out of memory before its first event (wave 9,
+    // test_w9f4_ssa_parallel_cache_out). The width is therefore read off the
+    // ONE-job row and extended by the slot size, after a probe at nsrv + 2 jobs
+    // confirms the growth on this station's own encoding; a station the probe
+    // cannot confirm takes the enumeration below.
+    {
+        const SchedStrategy sch = sn.stations[ist - 1].sched;
+        const bool paired = qn::state_detail::buffer_is_tag_phase_pairs(sch);
+        if (paired || qn::state_detail::buffer_is_class_tag(sch)) {
+            const std::size_t bw = paired ? 2u : 1u;
+            const double S = sn.stations[ist - 1].nservers;
+            // the classes this station can hold, and the largest total among them
+            std::size_t tadm = 0, rr = R, rbest = R;
+            for (std::size_t r = 0; r < R; ++r) {
+                if (bound[r] == 0 || sn.phases_of(ist, r + 1) == 0) continue;
+                tadm += bound[r];
+                if (rr == R) rr = r;
+                if (rbest == R || bound[r] > bound[rbest]) rbest = r;
+            }
+            if (std::isfinite(tcapd) && tcapd < static_cast<double>(tadm))
+                tadm = static_cast<std::size_t>(tcapd);
+            if (rr != R && std::isfinite(S) && S >= 1.0) {
+                const std::size_t nsrv = static_cast<std::size_t>(S);
+                std::vector<std::size_t> n1(R, 0);
+                n1[rr] = 1;
+                const std::vector<std::vector<T>> r1 = qn::from_marginal_node(sn, ind, n1, ph);
+                // the probe needs two waiting jobs of one class: nsrv + 2 of them
+                if (!r1.empty() && bound[rbest] >= nsrv + 2) {
+                    std::vector<std::size_t> n2(R, 0);
+                    n2[rbest] = nsrv + 2;
+                    std::vector<T> row2;
+                    if (qn::from_marginal_node_first(sn, ind, n2, ph, row2) &&
+                        row2.size() == r1[0].size() + bw) {
+                        const std::size_t nwait = tadm > nsrv ? tadm - nsrv : 0;
+                        return r1[0].size() + bw * (nwait > 1 ? nwait - 1 : 0);
+                    }
+                }
+            }
+        }
+    }
 
     for (std::size_t t = total + 1; t-- > 0;) {
         std::vector<std::size_t> n(R, 0);
@@ -1205,7 +1340,8 @@ SsaSerialRun<T> SsaSerialEngine<T>::run() {
             break;
         }
         enabled(cur, moves, arv, dep, dly, start, preempt);
-        if (moves.empty())
+        const bool absorbed = moves.empty();
+        if (absorbed && opt_.transient_horizon < 0.0)
             throw NumericError(ErrorKind{"Deadlock"},
                 "solver_ssa_serial: the sample path entered a deadlock before collecting all "
                 "samples, no synchronization is enabled");
@@ -1216,11 +1352,12 @@ SsaSerialRun<T> SsaSerialEngine<T>::run() {
             weights[i] = moves[i].weight;
             tot += weights[i];
         }
-        const std::size_t sel = rng_.draw(weights);
+        const std::size_t sel = absorbed ? 0 : rng_.draw(weights);
         // The transition is drawn BEFORE the holding time, as the reference
         // draws them: the two are independent, so the order changes only which
         // stream this engine is, and being a nameable stream is the point.
-        const double dt = -std::log(rng_.uniform()) / tot;
+        const double dt = absorbed ? (opt_.transient_horizon - cur_time) + 1.0
+                                   : -std::log(rng_.uniform()) / tot;
 
         // The state is recorded with the time spent IN it, so the pair belongs
         // to the state before the firing, not after.
@@ -1259,11 +1396,12 @@ SsaSerialRun<T> SsaSerialEngine<T>::run() {
         }
         cur_time += dt;
         out.tran_time.push_back(cur_time);
-        out.tran_sync.push_back(moves[sel].sync);
+        out.tran_sync.push_back(absorbed ? 0 : moves[sel].sync);
         out.tran_state.push_back(si);
 
-        cur = moves[sel].next;
         out.samples = n + 1;
+        if (absorbed || (opt_.transient_horizon >= 0.0 && cur_time > opt_.transient_horizon)) break;
+        cur = moves[sel].next;
     }
     // A budget that ran out inside the warmup leaves no time-averaged sample at
     // all, which is no interim solution of anything.
@@ -1298,6 +1436,272 @@ double service_mean(const qn::NetworkStruct<T>& sn, std::size_t ist, std::size_t
 }
 
 }  // namespace serial_detail
+
+/**
+ * The serial engine's POINT ESTIMATOR over a distribution of time-in-state PI: QN, UN, TN, RN, XN, CN,
+ * StartN and PreemptN of one sample path (`ssa_serial_point.m`). It reads the path only through the
+ * rate rows of `r` and the weights `pi`, which is what lets a batch of the path be estimated by the
+ * SAME code with its own weights: the batch-means interval is the interval of this estimator.
+ */
+template <class T>
+void serial_point(const qn::NetworkStruct<T>& sn, const SsaSerialRun<T>& r,
+                  const std::vector<double>& pi, SsaSolution& a) {
+    using lang::SchedStrategy;
+    const std::size_t M = sn.nstations, K = sn.nclasses;
+    a.QN = Matrix<double>(M, K, 0.0);
+    a.UN = Matrix<double>(M, K, 0.0);
+    a.RN = Matrix<double>(M, K, 0.0);
+    a.TN = Matrix<double>(M, K, 0.0);
+    a.XN.assign(K, 0.0);
+    a.CN.assign(K, 0.0);
+    a.StartN = Matrix<double>(M, K, 0.0);
+    a.PreemptN = Matrix<double>(M, K, 0.0);
+
+    // System throughput is the DEPARTURE rate at each class's reference
+    // station, which is what makes X a per-class quantity rather than a sum.
+    for (std::size_t k = 1; k <= K; ++k) {
+        const std::size_t refsf = sn.stateful_of_station(sn.classes[k - 1].refstat);
+        if (refsf == 0) continue;
+        for (std::size_t s = 0; s < r.space.size(); ++s)
+            a.XN[k - 1] += pi[s] * r.dep_rates[s][refsf - 1][k - 1];
+    }
+
+    // The reference's `isempty(sn.lldscaling) && isempty(sn.cdscaling)` test
+    // is over the WHOLE matrix, so one load-dependent station puts every
+    // station on the scaling branch. That is kept: at a station with no
+    // scaling the branch degenerates to T*E[S]/c, which differs from the
+    // unscaled branch only in using the carried rather than the offered
+    // rate, and reproducing the reference's table means reproducing that.
+    bool scaled = static_cast<bool>(sn.gdscaling);
+    for (std::size_t i = 0; i < M; ++i)
+        if (!sn.stations[i].lldscaling.empty() || sn.stations[i].cdscaling) scaled = true;
+
+    for (std::size_t ist = 1; ist <= M; ++ist) {
+        const std::size_t isf = sn.stateful_of_station(ist);
+        if (isf == 0) continue;
+        const SchedStrategy sched = sn.stations[ist - 1].sched;
+        const double S = sn.stations[ist - 1].nservers;
+        for (std::size_t k = 1; k <= K; ++k) {
+            for (std::size_t s = 0; s < r.space.size(); ++s) {
+                a.TN(ist - 1, k - 1) += pi[s] * r.dep_rates[s][isf - 1][k - 1];
+                a.QN(ist - 1, k - 1) +=
+                    pi[s] * num_traits<T>::to_double(r.ssq(s, (ist - 1) * K + k - 1));
+                // same time average as TN, over the derived tag rates
+                if (s < r.start_rates.size()) {
+                    a.StartN(ist - 1, k - 1) += pi[s] * r.start_rates[s][isf - 1][k - 1];
+                    a.PreemptN(ist - 1, k - 1) += pi[s] * r.preempt_rates[s][isf - 1][k - 1];
+                }
+            }
+        }
+
+        const bool is_ps = sched == SchedStrategy::PS || sched == SchedStrategy::DPS ||
+                           sched == SchedStrategy::GPS || sched == SchedStrategy::LPS;
+        // A SOURCE holds no jobs, so QLen, Util and hence RespT are zero
+        // there BY DEFINITION and only its throughput is a quantity -- the
+        // rule `solver_ssa_nrm.h` states at length and `solver_ctmc_avg_from_pi`
+        // applies by the same `continue`. The reference serial analyzer has
+        // no such branch and lets a Source fall into `otherwise`, where it
+        // divides the arrival rate by a server count `solver_ssa.m` has
+        // meanwhile overwritten with the station's capacity; that product is
+        // not a utilization of anything.
+        if (sn.stations[ist - 1].nodetype == lang::NodeType::Source ||
+            sched == SchedStrategy::EXT)
+            continue;
+        if (sched == SchedStrategy::INF) {
+            for (std::size_t k = 1; k <= K; ++k) {
+                a.UN(ist - 1, k - 1) = a.QN(ist - 1, k - 1);
+                // a global dependence re-times the think time too, so its declared peak normalizes the
+                // delay row as well (T*E[S]/peak, as SolverCTMC and LDES)
+                if (sn.gdscaling && sn.gdscalingpeak.size() >= ist * K) {
+                    const double pk = num_traits<T>::to_double(sn.gdscalingpeak[(ist - 1) * K + (k - 1)]);
+                    const double mean = serial_detail::service_mean(sn, ist, k);
+                    if (pk > 0.0 && mean >= 0.0) a.UN(ist - 1, k - 1) = a.TN(ist - 1, k - 1) * mean / pk;
+                }
+            }
+            continue;
+        }
+        if (scaled) {
+            // The EFFECTIVE server count a load-dependent station can
+            // deliver: `max(c, max_n lld(n))`. A class-dependent station
+            // normalizes by its DECLARED peak instead, which is the only
+            // thing the utilization can be a fraction of.
+            double ceff = S;
+            const std::vector<T>& lld = sn.stations[ist - 1].lldscaling;
+            for (std::size_t j = 0; j < lld.size(); ++j)
+                ceff = std::max(ceff, num_traits<T>::to_double(lld[j]));
+            const bool is_cd = static_cast<bool>(sn.stations[ist - 1].cdscaling);
+            const bool is_jd = static_cast<bool>(sn.stations[ist - 1].jdscaling);
+            // A global (Whittle) dependence rescales the service rate the
+            // same way, so the peak IT declares normalizes Util too.
+            const bool is_gd = static_cast<bool>(sn.gdscaling);
+            std::vector<T> gdpk;
+            if (is_gd)
+                gdpk.assign(sn.gdscalingpeak.begin() + (ist - 1) * K,
+                            sn.gdscalingpeak.begin() + ist * K);
+            for (std::size_t k = 1; k <= K; ++k) {
+                const double mean = serial_detail::service_mean(sn, ist, k);
+                if (mean < 0) continue;
+                // The divisor is the PRODUCT of the declared peaks when either
+                // dependence is present, and the effective server count only
+                // otherwise: a station carrying both scales its rate by both,
+                // so normalizing by one of them alone leaves the other's factor
+                // in the reported utilization.
+                double cdiv = ceff;
+                if (is_cd || is_jd || is_gd) {
+                    cdiv = 1.0;
+                    const std::vector<T>* pks[3] = {&sn.stations[ist - 1].cdscalingpeak,
+                                                    &sn.stations[ist - 1].jdscalingpeak,
+                                                    &gdpk};
+                    const char* names[3] = {"setClassDependence", "setJointDependence",
+                                            "setGlobalDependence"};
+                    const bool on[3] = {is_cd, is_jd, is_gd};
+                    for (std::size_t h = 0; h < 3; ++h) {
+                        if (!on[h]) continue;
+                        const std::vector<T>& pk = *pks[h];
+                        if (pk.size() < k || !(num_traits<T>::to_double(pk[k - 1]) > 0))
+                            throw InputError(
+                                "SolverSSA(method='serial'): station '" +
+                                sn.stations[ist - 1].name +
+                                "' declares a dependent scaling with no declared peak rate. "
+                                "Utilization there is T*E[S]/peak, so pass the peak to " +
+                                names[h]);
+                        cdiv *= num_traits<T>::to_double(pk[k - 1]);
+                    }
+                }
+                a.UN(ist - 1, k - 1) = cdiv > 0 ? a.TN(ist - 1, k - 1) * mean / cdiv : 0.0;
+            }
+            continue;
+        }
+
+        // A class whose jobs can be lost here is measured on the carried
+        // rate; everything else on the offered rate, which is exact in
+        // steady state and is what the reference reports.
+        for (std::size_t k = 1; k <= K; ++k) {
+            const double mean = serial_detail::service_mean(sn, ist, k);
+            if (mean < 0) continue;
+            // A job that reneges or balks leaves without service, as a dropped one does. RENEGING counts for a
+            // closed class too, as in the CTMC analyzer (solver_ctmc.h, MATLAB solver_ctmc_analyzer.m).
+            const qn::Station<T>& stk = sn.stations[ist - 1];
+            const bool reneging = num_traits<T>::to_double(qn::station_renege_mu(sn, ist, k)) > 0;
+            const bool balking = k <= stk.balking.size() &&
+                                 stk.balking[k - 1].strategy != lang::BalkingStrategy::NONE;
+            const bool can_drop = (!std::isfinite(sn.njobs()[k - 1]) &&
+                                   (std::isfinite(sn.cap[ist - 1]) ||
+                                    std::isfinite(sn.classcap[ist - 1][k - 1]) || balking)) ||
+                                  reneging;
+            double arv = 0.0;
+            if (!can_drop)
+                for (std::size_t s = 0; s < r.space.size(); ++s)
+                    arv += pi[s] * r.arv_rates[s][isf - 1][k - 1];
+            if (is_ps) {
+                const double mu = num_traits<T>::to_double(sn.rates(ist - 1, k - 1));
+                if (!(mu > 0)) continue;
+                a.UN(ist - 1, k - 1) =
+                    (can_drop ? a.TN(ist - 1, k - 1) / mu : arv / mu) / S;
+            } else {
+                a.UN(ist - 1, k - 1) =
+                    (can_drop ? a.TN(ist - 1, k - 1) * mean : arv * mean) / S;
+            }
+        }
+    }
+
+    // SYNCHRONOUS CALLS (REPLY signals), as `solver_ctmc_avg_from_pi` and the reference's
+    // `ssa_reply_held`: a caller waiting for its reply still HOLDS its server, counted in the
+    // reply block at the tail of the local row. The hold is added to QLen and Util but not to
+    // RespT, since the waiting job is at its callee and not here.
+    serial_detail::apply_bas_held(sn, r, pi, a.QN, a.UN);
+
+    const Matrix<double> held = serial_detail::reply_held(sn, r, pi);
+    for (std::size_t ist = 1; ist <= M; ++ist) {
+        const double S = sn.stations[ist - 1].nservers;
+        for (std::size_t k = 1; k <= K; ++k) {
+            if (held(ist - 1, k - 1) == 0) continue;
+            a.QN(ist - 1, k - 1) += held(ist - 1, k - 1);
+            a.UN(ist - 1, k - 1) += held(ist - 1, k - 1) / S;
+        }
+    }
+
+    // Little's law per station, then the per-class system response time.
+    for (std::size_t k = 1; k <= K; ++k) {
+        for (std::size_t ist = 1; ist <= M; ++ist)
+            a.RN(ist - 1, k - 1) =
+                a.TN(ist - 1, k - 1) > 0
+                    ? (a.QN(ist - 1, k - 1) - held(ist - 1, k - 1)) / a.TN(ist - 1, k - 1)
+                    : 0.0;
+    }
+
+    // MATCHING (FCFM) stations: matched jobs leave inside the ARV
+    // transition, so the throughput is the time-average matched rate
+    // (matching::matching_tput), nothing is in service, and the response
+    // time is QLen over the accepted arrival rate.
+    for (std::size_t ist = 1; ist <= M; ++ist) {
+        if (!qn::matching::is_matching(sn, ist)) continue;
+        const std::size_t isf = sn.stateful_of_station(ist);
+        if (isf == 0) continue;
+        std::vector<const std::vector<T>*> rows;
+        std::vector<double> prob;
+        for (std::size_t s = 0; s < r.space.size(); ++s) {
+            rows.push_back(&r.space[s].local[isf - 1]);
+            prob.push_back(pi[s]);
+        }
+        const qn::matching::Tput mt = qn::matching::matching_tput(sn, ist, rows, prob);
+        for (std::size_t k = 1; k <= K; ++k) {
+            a.TN(ist - 1, k - 1) = mt.X[k - 1];
+            a.UN(ist - 1, k - 1) = 0.0;
+            a.RN(ist - 1, k - 1) = mt.acc[k - 1] > 0 ? a.QN(ist - 1, k - 1) / mt.acc[k - 1] : 0.0;
+        }
+    }
+    for (std::size_t k = 1; k <= K; ++k) {
+        // The reference's `CN(k) = NK(k)/XN(k)` with NK the class population:
+        // infinite for an open class, which its NaN sweep does NOT clear and
+        // which the NRM engine reports identically.
+        if (a.XN[k - 1] > 0) a.CN[k - 1] = sn.classes[k - 1].population / a.XN[k - 1];
+    }
+}
+
+/**
+ * Batch means of the serial engine (`ssa_serial_batches` of `solver_ssa_analyzer_serial.m`): the
+ * post-warmup path is cut into `ssa_batch_count()` contiguous stretches of equal step count, each
+ * re-weighted into its own distribution over the visited states and passed to `serial_point`.
+ * Nothing is kept when a stretch would hold fewer than 10 steps.
+ */
+template <class T>
+void serial_batches(const qn::NetworkStruct<T>& sn, const SsaSerialRun<T>& r, SsaSolution& a) {
+    a.batch_Q.clear();
+    a.batch_U.clear();
+    a.batch_T.clear();
+    a.batch_R.clear();
+    const std::size_t B = ssa_batch_count();
+    const std::size_t total = r.tran_state.size();
+    if (total <= r.warmup || r.tran_time.size() != total) return;
+    const std::size_t L = (total - r.warmup) / B;
+    if (L < ssa_batch_min_events()) return;
+    for (std::size_t b = 0; b < B; ++b) {
+        const std::size_t lo = r.warmup + b * L;
+        const std::size_t hi = (b + 1 < B) ? lo + L : total;
+        std::vector<double> w(r.space.size(), 0.0);
+        double tot = 0.0;
+        for (std::size_t n = lo; n < hi; ++n) {
+            const double dt = r.tran_time[n] - (n > 0 ? r.tran_time[n - 1] : 0.0);
+            w[r.tran_state[n]] += dt;
+            tot += dt;
+        }
+        if (!(tot > 0.0)) {
+            a.batch_Q.clear();
+            a.batch_U.clear();
+            a.batch_T.clear();
+            a.batch_R.clear();
+            return;
+        }
+        for (std::size_t s = 0; s < w.size(); ++s) w[s] /= tot;
+        SsaSolution bs;
+        serial_point<T>(sn, r, w, bs);
+        a.batch_Q.push_back(bs.QN);
+        a.batch_U.push_back(bs.UN);
+        a.batch_T.push_back(bs.TN);
+        a.batch_R.push_back(bs.RN);
+    }
+}
 
 /**
  * Port of `solver_ssa_analyzer_serial.m`: run the serial engine and reduce its
@@ -1355,6 +1759,7 @@ SsaSerialSolution<T> solver_ssa_serial_on_struct(const qn::NetworkStruct<T>& sn_
 
         SsaSerialEngine<T> eng(sn, opt, fjsync);
         out.run = eng.run();
+        if (opt.transient_horizon >= 0.0) return out;
         const SsaSerialRun<T>& r = out.run;
 
         // The parked population, per class: a token carries the class its job
@@ -1371,191 +1776,8 @@ SsaSerialSolution<T> solver_ssa_serial_on_struct(const qn::NetworkStruct<T>& sn_
         a.method = "serial";
         a.samples = r.samples;
         a.simulated_time = r.simulated_time;
-        a.QN = Matrix<double>(M, K, 0.0);
-        a.UN = Matrix<double>(M, K, 0.0);
-        a.RN = Matrix<double>(M, K, 0.0);
-        a.TN = Matrix<double>(M, K, 0.0);
-        a.XN.assign(K, 0.0);
-        a.CN.assign(K, 0.0);
-        a.StartN = Matrix<double>(M, K, 0.0);
-        a.PreemptN = Matrix<double>(M, K, 0.0);
-
-        // System throughput is the DEPARTURE rate at each class's reference
-        // station, which is what makes X a per-class quantity rather than a sum.
-        for (std::size_t k = 1; k <= K; ++k) {
-            const std::size_t refsf = sn.stateful_of_station(sn.classes[k - 1].refstat);
-            if (refsf == 0) continue;
-            for (std::size_t s = 0; s < r.space.size(); ++s)
-                a.XN[k - 1] += r.pi[s] * r.dep_rates[s][refsf - 1][k - 1];
-        }
-
-        // The reference's `isempty(sn.lldscaling) && isempty(sn.cdscaling)` test
-        // is over the WHOLE matrix, so one load-dependent station puts every
-        // station on the scaling branch. That is kept: at a station with no
-        // scaling the branch degenerates to T*E[S]/c, which differs from the
-        // unscaled branch only in using the carried rather than the offered
-        // rate, and reproducing the reference's table means reproducing that.
-        bool scaled = static_cast<bool>(sn.gdscaling);
-        for (std::size_t i = 0; i < M; ++i)
-            if (!sn.stations[i].lldscaling.empty() || sn.stations[i].cdscaling) scaled = true;
-
-        for (std::size_t ist = 1; ist <= M; ++ist) {
-            const std::size_t isf = sn.stateful_of_station(ist);
-            if (isf == 0) continue;
-            const SchedStrategy sched = sn.stations[ist - 1].sched;
-            const double S = sn.stations[ist - 1].nservers;
-            for (std::size_t k = 1; k <= K; ++k) {
-                for (std::size_t s = 0; s < r.space.size(); ++s) {
-                    a.TN(ist - 1, k - 1) += r.pi[s] * r.dep_rates[s][isf - 1][k - 1];
-                    a.QN(ist - 1, k - 1) +=
-                        r.pi[s] * num_traits<T>::to_double(r.ssq(s, (ist - 1) * K + k - 1));
-                    // same time average as TN, over the derived tag rates
-                    if (s < r.start_rates.size()) {
-                        a.StartN(ist - 1, k - 1) += r.pi[s] * r.start_rates[s][isf - 1][k - 1];
-                        a.PreemptN(ist - 1, k - 1) += r.pi[s] * r.preempt_rates[s][isf - 1][k - 1];
-                    }
-                }
-            }
-
-            const bool is_ps = sched == SchedStrategy::PS || sched == SchedStrategy::DPS ||
-                               sched == SchedStrategy::GPS || sched == SchedStrategy::LPS;
-            // A SOURCE holds no jobs, so QLen, Util and hence RespT are zero
-            // there BY DEFINITION and only its throughput is a quantity -- the
-            // rule `solver_ssa_nrm.h` states at length and `solver_ctmc_avg_from_pi`
-            // applies by the same `continue`. The reference serial analyzer has
-            // no such branch and lets a Source fall into `otherwise`, where it
-            // divides the arrival rate by a server count `solver_ssa.m` has
-            // meanwhile overwritten with the station's capacity; that product is
-            // not a utilization of anything.
-            if (sn.stations[ist - 1].nodetype == lang::NodeType::Source ||
-                sched == SchedStrategy::EXT)
-                continue;
-            if (sched == SchedStrategy::INF) {
-                for (std::size_t k = 1; k <= K; ++k) {
-                    a.UN(ist - 1, k - 1) = a.QN(ist - 1, k - 1);
-                    // a global dependence re-times the think time too, so its declared peak normalizes the
-                    // delay row as well (T*E[S]/peak, as SolverCTMC and LDES)
-                    if (sn.gdscaling && sn.gdscalingpeak.size() >= ist * K) {
-                        const double pk = num_traits<T>::to_double(sn.gdscalingpeak[(ist - 1) * K + (k - 1)]);
-                        const double mean = serial_detail::service_mean(sn, ist, k);
-                        if (pk > 0.0 && mean >= 0.0) a.UN(ist - 1, k - 1) = a.TN(ist - 1, k - 1) * mean / pk;
-                    }
-                }
-                continue;
-            }
-            if (scaled) {
-                // The EFFECTIVE server count a load-dependent station can
-                // deliver: `max(c, max_n lld(n))`. A class-dependent station
-                // normalizes by its DECLARED peak instead, which is the only
-                // thing the utilization can be a fraction of.
-                double ceff = S;
-                const std::vector<T>& lld = sn.stations[ist - 1].lldscaling;
-                for (std::size_t j = 0; j < lld.size(); ++j)
-                    ceff = std::max(ceff, num_traits<T>::to_double(lld[j]));
-                const bool is_cd = static_cast<bool>(sn.stations[ist - 1].cdscaling);
-                const bool is_jd = static_cast<bool>(sn.stations[ist - 1].jdscaling);
-                // A global (Whittle) dependence rescales the service rate the
-                // same way, so the peak IT declares normalizes Util too.
-                const bool is_gd = static_cast<bool>(sn.gdscaling);
-                std::vector<T> gdpk;
-                if (is_gd)
-                    gdpk.assign(sn.gdscalingpeak.begin() + (ist - 1) * K,
-                                sn.gdscalingpeak.begin() + ist * K);
-                for (std::size_t k = 1; k <= K; ++k) {
-                    const double mean = serial_detail::service_mean(sn, ist, k);
-                    if (mean < 0) continue;
-                    // The divisor is the PRODUCT of the declared peaks when either
-                    // dependence is present, and the effective server count only
-                    // otherwise: a station carrying both scales its rate by both,
-                    // so normalizing by one of them alone leaves the other's factor
-                    // in the reported utilization.
-                    double cdiv = ceff;
-                    if (is_cd || is_jd || is_gd) {
-                        cdiv = 1.0;
-                        const std::vector<T>* pks[3] = {&sn.stations[ist - 1].cdscalingpeak,
-                                                        &sn.stations[ist - 1].jdscalingpeak,
-                                                        &gdpk};
-                        const char* names[3] = {"setClassDependence", "setJointDependence",
-                                                "setGlobalDependence"};
-                        const bool on[3] = {is_cd, is_jd, is_gd};
-                        for (std::size_t h = 0; h < 3; ++h) {
-                            if (!on[h]) continue;
-                            const std::vector<T>& pk = *pks[h];
-                            if (pk.size() < k || !(num_traits<T>::to_double(pk[k - 1]) > 0))
-                                throw InputError(
-                                    "SolverSSA(method='serial'): station '" +
-                                    sn.stations[ist - 1].name +
-                                    "' declares a dependent scaling with no declared peak rate. "
-                                    "Utilization there is T*E[S]/peak, so pass the peak to " +
-                                    names[h]);
-                            cdiv *= num_traits<T>::to_double(pk[k - 1]);
-                        }
-                    }
-                    a.UN(ist - 1, k - 1) = cdiv > 0 ? a.TN(ist - 1, k - 1) * mean / cdiv : 0.0;
-                }
-                continue;
-            }
-
-            // A class whose jobs can be lost here is measured on the carried
-            // rate; everything else on the offered rate, which is exact in
-            // steady state and is what the reference reports.
-            for (std::size_t k = 1; k <= K; ++k) {
-                const double mean = serial_detail::service_mean(sn, ist, k);
-                if (mean < 0) continue;
-                // A job that reneges or balks leaves without service, as a dropped one does. RENEGING counts for a
-                // closed class too, as in the CTMC analyzer (solver_ctmc.h, MATLAB solver_ctmc_analyzer.m).
-                const qn::Station<T>& stk = sn.stations[ist - 1];
-                const bool reneging = num_traits<T>::to_double(qn::station_renege_mu(sn, ist, k)) > 0;
-                const bool balking = k <= stk.balking.size() &&
-                                     stk.balking[k - 1].strategy != lang::BalkingStrategy::NONE;
-                const bool can_drop = (!std::isfinite(sn.njobs()[k - 1]) &&
-                                       (std::isfinite(sn.cap[ist - 1]) ||
-                                        std::isfinite(sn.classcap[ist - 1][k - 1]) || balking)) ||
-                                      reneging;
-                double arv = 0.0;
-                if (!can_drop)
-                    for (std::size_t s = 0; s < r.space.size(); ++s)
-                        arv += r.pi[s] * r.arv_rates[s][isf - 1][k - 1];
-                if (is_ps) {
-                    const double mu = num_traits<T>::to_double(sn.rates(ist - 1, k - 1));
-                    if (!(mu > 0)) continue;
-                    a.UN(ist - 1, k - 1) =
-                        (can_drop ? a.TN(ist - 1, k - 1) / mu : arv / mu) / S;
-                } else {
-                    a.UN(ist - 1, k - 1) =
-                        (can_drop ? a.TN(ist - 1, k - 1) * mean : arv * mean) / S;
-                }
-            }
-        }
-
-        // SYNCHRONOUS CALLS (REPLY signals), as `solver_ctmc_avg_from_pi` and the reference's
-        // `ssa_reply_held`: a caller waiting for its reply still HOLDS its server, counted in the
-        // reply block at the tail of the local row. The hold is added to QLen and Util but not to
-        // RespT, since the waiting job is at its callee and not here.
-        serial_detail::apply_bas_held(sn, r, a.QN, a.UN);
-
-        const Matrix<double> held = serial_detail::reply_held(sn, r);
-        for (std::size_t ist = 1; ist <= M; ++ist) {
-            const double S = sn.stations[ist - 1].nservers;
-            for (std::size_t k = 1; k <= K; ++k) {
-                if (held(ist - 1, k - 1) == 0) continue;
-                a.QN(ist - 1, k - 1) += held(ist - 1, k - 1);
-                a.UN(ist - 1, k - 1) += held(ist - 1, k - 1) / S;
-            }
-        }
-
-        // Little's law per station, then the per-class system response time.
-        for (std::size_t k = 1; k <= K; ++k) {
-            for (std::size_t ist = 1; ist <= M; ++ist)
-                a.RN(ist - 1, k - 1) =
-                    a.TN(ist - 1, k - 1) > 0
-                        ? (a.QN(ist - 1, k - 1) - held(ist - 1, k - 1)) / a.TN(ist - 1, k - 1)
-                        : 0.0;
-            // The reference's `CN(k) = NK(k)/XN(k)` with NK the class population:
-            // infinite for an open class, which its NaN sweep does NOT clear and
-            // which the NRM engine reports identically.
-            if (a.XN[k - 1] > 0) a.CN[k - 1] = sn.classes[k - 1].population / a.XN[k - 1];
-        }
+        serial_point<T>(sn, r, r.pi, a);
+        if (opt.confint > 0.0) serial_batches<T>(sn, r, a);
 
         // The cache write-back: every read leaves as exactly one of hit or miss,
         // so the two departure streams divide the read rate between them and
@@ -1650,6 +1872,11 @@ SsaSerialSolution<T> solver_ssa_serial_analyzer(const qn::NetworkStruct<T>& sn_i
         const qn::FjTagged<T> fjt = qn::fj_tag(sn);
         SsaSerialSolution<T> out = solver_ssa_serial_on_struct(fjt.V, opt, fjt.fjsync);
         tr::fj_foldback(sn, out.avg, fjt.fjclassmap, fjt.korig);
+        // the batches are in the AUGMENTED classes; no interval is formed for a fork-join model
+        out.avg.batch_Q.clear();
+        out.avg.batch_U.clear();
+        out.avg.batch_T.clear();
+        out.avg.batch_R.clear();
         out.fjclassmap = fjt.fjclassmap;
         out.parked.resize(fjt.korig);
         return out;

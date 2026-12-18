@@ -31,7 +31,7 @@
  * coupling eps against the admissible epsMAX that the kernels report.
  *
  * THE KERNELS ARE NOT RE-DERIVED HERE. `ctmc_courtois`, `ctmc_kms`,
- * `ctmc_takahashi` and `ctmc_multi` are already ported under `line/api/mc/`,
+ * `ctmc_takahashi` and `ctmc_multigrid` are already ported under `line/api/mc/`,
  * with their reference-defect histories recorded in their own headers; this
  * file is the dispatch `SolverENV.ctmc_decompose` puts in front of them and
  * nothing more. The same discipline applies downstream: the metrics still come
@@ -83,7 +83,7 @@
 
 #include "line/api/mc/ctmc_courtois.h"
 #include "line/api/mc/ctmc_kms.h"
-#include "line/api/mc/ctmc_multi.h"
+#include "line/api/mc/ctmc_multigrid.h"
 #include "line/api/mc/ctmc_solve.h"
 #include "line/api/mc/ctmc_takahashi.h"
 #include "line/lang/qn/environment.h"
@@ -144,7 +144,7 @@ inline void refuse_inexact(const std::string& da) {
     throw UnsupportedError(ErrorKind{"Arithmetic"},
         "SolverENV compression: the '" + da +
         "' decomposition needs transcendental arithmetic, because every one of ctmc_courtois, "
-        "ctmc_kms, ctmc_takahashi and ctmc_multi reports epsMAX, a subdominant eigenvalue "
+        "ctmc_kms, ctmc_takahashi and ctmc_multigrid reports epsMAX, a subdominant eigenvalue "
         "modulus with no rational closed form; rerun with --arith double or real");
 }
 
@@ -248,7 +248,7 @@ EnvDecomp<T> env_ctmc_decompose(const Matrix<T>& Q, const MacroPartition& MS,
             // whose coarse level is singletons is Courtois plus one extra solve.
             MacroPartition MSS(MS.size());
             for (std::size_t i = 0; i < MS.size(); ++i) MSS[i] = std::vector<std::size_t>{i};
-            const mc::MultiResult<T> r = mc::ctmc_multi(Q, MS, MSS);
+            const mc::MultigridResult<T> r = mc::ctmc_multigrid(Q, MS, MSS);
             out.p = r.p;
             out.eps = r.eps;
             out.epsMAX = r.epsMAX;

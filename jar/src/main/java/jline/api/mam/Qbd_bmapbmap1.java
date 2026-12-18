@@ -34,7 +34,14 @@ public final class Qbd_bmapbmap1 {
     }
 
     /**
-     * Set up QBD matrices for BMAP/BMAP/1 queue analysis.
+     * Set up the level blocks of a BMAP/MAP/1 queue, as MATLAB qbd_bmapbmap1.m:
+     * batch arrivals against a MAP service process with single departures
+     * (A_1 = I (x) D1s, no batch-size law on the service side despite the
+     * name). A batch of size b raises the level by b, so the chain is of M/G/1
+     * type with one up-block A1[b] per batch size. B0 = D0a (x) I, the
+     * Kronecker PRODUCT, so every level-zero row of [B0, B1] sums to zero.
+     * MATLAB also returns A0bar = D0a (x) I as a sixth output; it equals B0 and
+     * is not carried here.
      */
     public static QbdBmapResult qbd_bmapbmap1(MatrixCell MAPa, Matrix pbatcha, MatrixCell MAPs) {
         int na = MAPa.get(0).getNumRows();
@@ -53,7 +60,10 @@ public final class Qbd_bmapbmap1 {
 
         Matrix A0 = MAPa.get(0).kron(IS).add(IA.kron(MAPs.get(0)));
         Matrix A_1 = IA.kron(MAPs.get(1));
-        Matrix B0 = MAPa.get(0).kron(IS).add(Matrix.eye(na * ns));
+        // Kronecker PRODUCT, as qbd_mapmap1's boundary block (ruled 2026-12-05):
+        // every level-zero row of [B0, B1] sums to 0. It was the Kronecker SUM
+        // krons(D0a, I), which added +1 to every diagonal entry.
+        Matrix B0 = MAPa.get(0).kron(IS);
 
         List<Matrix> B1 = new ArrayList<Matrix>();
         for (int b = 0; b < maxbatch; b++) {

@@ -437,9 +437,9 @@ struct OpTracePmf {
 };
 
 /**
- * trace_summary(m). The port's skewness is bias-corrected and its percentiles
- * are type 7, its ACF covers lags 1..4 and its tail is the 95th percentile
- * alone; those are the values reported (see trace_summary.h). KURT is MATLAB's
+ * trace_summary(m). The skewness is MATLAB's skewness(m) (population moments)
+ * and the percentiles follow MATLAB's prctile rule; the ACF covers lags 1..4
+ * and the tail is the 95th percentile (see trace_summary.h). KURT is MATLAB's
  * kurtosis, i.e. the port's excess kurtosis plus 3.
  */
 struct OpTraceSummary {

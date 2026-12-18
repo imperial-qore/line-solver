@@ -45,6 +45,12 @@ import java.util.Set;
  * semantics of the POST_LOOP precedence of an activity graph, rather than
  * COUNT times deterministically.
  * </p>
+ * <p>
+ * An AND-join with quorum K of N branches (a partial join) releases its
+ * successor when the K-th branch completes, so its law is the K-th order
+ * statistic of the branch completion times ({@link #composeOrderStatistic});
+ * the N-K stragglers still run but delay nothing downstream.
+ * </p>
  */
 public class Workflow extends Model {
 
@@ -153,17 +159,16 @@ public class Workflow extends Model {
                     return new Pair<Boolean, String>(false, "Loop count must be a positive number.");
                 }
             }
-            // A partial (quorum) AND-join is refused rather than silently
-            // served as a full join, which would be a different law
+            // The quorum of a partial AND-join counts branches, so it must be a
+            // whole number. A quorum of 0 (or none) or of at least the number of
+            // branches is a full join
             if (ActivityPrecedenceType.PRE_AND.equals(prec.getPreType()) && prec.getPreParams() != null
                     && prec.getPreParams().getNumElements() > 0) {
                 double quorum = prec.getPreParams().get(0);
-                if (quorum > 0 && quorum < prec.getPreActs().size()) {
+                if (quorum > 0 && quorum < prec.getPreActs().size() && quorum != Math.rint(quorum)) {
                     return new Pair<Boolean, String>(false,
-                            "AND-join with quorum " + (int) quorum + " of " + prec.getPreActs().size()
-                                    + " is not supported by Workflow: a partial join is not the maximum of the "
-                                    + "branches. Use a full join, or SolverLN with method='default', which routes "
-                                    + "the join explicitly.");
+                            "AND-join quorum must be a whole number of branches (got " + quorum + " of "
+                                    + prec.getPreActs().size() + ").");
                 }
             }
         }
@@ -333,7 +338,10 @@ public class Workflow extends Model {
         public int parent = -1;
         /** Branch probabilities of an or node. */
         public double[] probs;
-        /** Mean number of executions of a loop body. */
+        /**
+         * Mean number of executions of a loop body; for a par node, the quorum
+         * K of a partial join (0 for a full join).
+         */
         public double count;
         /** Cached initial vector. */
         public Matrix alpha;
@@ -556,6 +564,7 @@ public class Workflow extends Model {
         int[] branchNodes = new int[nb];
         String[] bstatus = new String[nb];
         int[] bstop = new int[nb];
+        double quorum = 0; // 0 is a full join; K in 1..nb-1 a partial one
 
         for (int b = 0; b < nb; b++) {
             List<Integer> bkids = spParseSeq(S, branchHeads[b], stopSet);
@@ -599,6 +608,12 @@ public class Workflow extends Model {
                 return -1;
             }
             nextAct = postInds[0];
+            if (isAnd && joinPrec.getPreParams() != null && joinPrec.getPreParams().getNumElements() > 0) {
+                double q = joinPrec.getPreParams().get(0);
+                if (q > 0 && q < nb) {
+                    quorum = q;
+                }
+            }
         } else if (allEnd) {
             nextAct = -1;
         } else if (!isAnd && allStop) {
@@ -610,7 +625,8 @@ public class Workflow extends Model {
 
         S.stopAt = nextAct;
         if (isAnd) {
-            return spAddNode(S, "par", -1, branchNodes, null, 0);
+            // The count slot of a par node carries the quorum of its join
+            return spAddNode(S, "par", -1, branchNodes, null, quorum);
         }
         return spAddNode(S, "or", -1, branchNodes, probs, 0);
     }
@@ -751,10 +767,23 @@ public class Workflow extends Model {
             alpha = acc.getLeft();
             T = acc.getRight();
         } else if ("par".equals(node.type)) {
-            Pair<Matrix, Matrix> acc = composeNode(node.kids[0]);
-            for (int i = 1; i < node.kids.length; i++) {
-                Pair<Matrix, Matrix> next = composeNode(node.kids[i]);
-                acc = composeParallel(acc.getLeft(), acc.getRight(), next.getLeft(), next.getRight());
+            Pair<Matrix, Matrix> acc;
+            if (node.count > 0 && node.count < node.kids.length) {
+                // Partial join: the quorum-th order statistic of the branches
+                List<Matrix> alphas = new ArrayList<Matrix>();
+                List<Matrix> Ts = new ArrayList<Matrix>();
+                for (int i = 0; i < node.kids.length; i++) {
+                    Pair<Matrix, Matrix> kid = composeNode(node.kids[i]);
+                    alphas.add(kid.getLeft());
+                    Ts.add(kid.getRight());
+                }
+                acc = composeOrderStatistic(alphas, Ts, (int) Math.round(node.count));
+            } else {
+                acc = composeNode(node.kids[0]);
+                for (int i = 1; i < node.kids.length; i++) {
+                    Pair<Matrix, Matrix> next = composeNode(node.kids[i]);
+                    acc = composeParallel(acc.getLeft(), acc.getRight(), next.getLeft(), next.getRight());
+                }
             }
             alpha = acc.getLeft();
             T = acc.getRight();
@@ -833,6 +862,8 @@ public class Workflow extends Model {
         String type;
         int[] preActs;
         int postAct;
+        /** Quorum K of a partial AND-join, 0 for a full join. */
+        double quorum;
     }
 
     private static class LoopInfo {
@@ -917,6 +948,10 @@ public class Workflow extends Model {
                 join.type = "and";
                 join.preActs = preInds;
                 join.postAct = postInds[0];
+                Matrix preParams = prec.getPreParams();
+                if (preParams != null && preParams.getNumElements() > 0 && preParams.get(0) > 0) {
+                    join.quorum = preParams.get(0);
+                }
                 structure.joinInfo.add(join);
             } else if (ActivityPrecedenceType.PRE_OR.equals(preType)) {
                 JoinInfo join = new JoinInfo();
@@ -1055,7 +1090,8 @@ public class Workflow extends Model {
                     int preIdx = fork.preAct;
                     int postIdx = matchingJoin.postAct;
 
-                    Pair<Matrix, Matrix> parResult = composeAndForkBlock(fork.postActs, blockAlpha, blockT);
+                    Pair<Matrix, Matrix> parResult = composeAndForkBlock(fork.postActs, blockAlpha, blockT,
+                            matchingJoin.quorum);
 
                     Pair<Matrix, Matrix> result;
                     if (!isProcessed[preIdx]) {
@@ -1159,7 +1195,19 @@ public class Workflow extends Model {
         return null;
     }
 
-    private Pair<Matrix, Matrix> composeAndForkBlock(int[] parallelInds, Matrix[] blockAlpha, Matrix[] blockT) {
+    private Pair<Matrix, Matrix> composeAndForkBlock(int[] parallelInds, Matrix[] blockAlpha, Matrix[] blockT,
+                                                     double quorum) {
+        // A quorum in 1..N-1 makes the join partial, whose law is the
+        // quorum-th order statistic of the N branches
+        if (quorum > 0 && quorum < parallelInds.length) {
+            List<Matrix> alphas = new ArrayList<Matrix>();
+            List<Matrix> Ts = new ArrayList<Matrix>();
+            for (int idx : parallelInds) {
+                alphas.add(blockAlpha[idx]);
+                Ts.add(blockT[idx]);
+            }
+            return composeOrderStatistic(alphas, Ts, (int) Math.round(quorum));
+        }
         Matrix alpha = blockAlpha[parallelInds[0]];
         Matrix T = blockT[parallelInds[0]];
 
@@ -1496,6 +1544,136 @@ public class Workflow extends Model {
         }
 
         return new Pair<Matrix, Matrix>(alphaOut, TOut);
+    }
+
+    /**
+     * K-th order statistic of independent PH laws: the time until K of the N
+     * branches (alphas[i], Ts[i]), started together, have absorbed. It is the
+     * law of a partial AND-join of quorum K, the minimum for K = 1 and the
+     * maximum for K = N. The chain is the product of the branch chains, with a
+     * branch either in one of its phases or done, restricted to the tuples
+     * with fewer than K done branches; it absorbs on the K-th completion.
+     * <p>
+     * A state is the tuple (s_1, ..., s_N), s_i in 0..n_i-1 an active phase and
+     * s_i = n_i the done marker, listed in lexicographic order with s_1 the
+     * slowest digit, the state order of MATLAB Workflow.composeOrderStatistic.
+     * A defective alphas[i] starts branch i done with probability
+     * 1 - sum(alphas[i]); the mass on tuples that start with K or more done
+     * branches is the atom at zero of the result.
+     *
+     * @param alphas initial vectors of the branches
+     * @param Ts     subgenerators of the branches
+     * @param k      quorum, 1 &lt;= k &lt;= N
+     * @return the composed law
+     */
+    public static Pair<Matrix, Matrix> composeOrderStatistic(List<Matrix> alphas, List<Matrix> Ts, int k) {
+        int nb = Ts.size();
+        if (k < 1 || k > nb) {
+            throw new IllegalArgumentException("Order statistic " + k + " of " + nb + " branches is undefined.");
+        }
+        int[] nph = new int[nb];
+        int[] radix = new int[nb];
+        for (int i = 0; i < nb; i++) {
+            nph[i] = Ts.get(i).getNumRows();
+            radix[i] = nph[i] + 1;
+        }
+        int[] place = new int[nb];
+        place[nb - 1] = 1;
+        for (int i = nb - 2; i >= 0; i--) {
+            place[i] = place[i + 1] * radix[i + 1];
+        }
+        int ntuples = place[0] * radix[0];
+
+        int[] stateOf = new int[ntuples];
+        List<int[]> tuples = new ArrayList<int[]>();
+        for (int lin = 0; lin < ntuples; lin++) {
+            int[] s = new int[nb];
+            int ndone = 0;
+            for (int i = 0; i < nb; i++) {
+                s[i] = (lin / place[i]) % radix[i];
+                if (s[i] == nph[i]) {
+                    ndone++;
+                }
+            }
+            if (ndone < k) {
+                stateOf[lin] = tuples.size();
+                tuples.add(s);
+            } else {
+                stateOf[lin] = -1;
+            }
+        }
+        int ns = tuples.size();
+
+        double[][] absRate = new double[nb][];
+        double[][] w = new double[nb][];
+        for (int i = 0; i < nb; i++) {
+            Matrix Ti = Ts.get(i);
+            Matrix ai = alphas.get(i);
+            absRate[i] = new double[nph[i]];
+            w[i] = new double[nph[i] + 1];
+            double mass = 0;
+            for (int r = 0; r < nph[i]; r++) {
+                double rowSum = 0;
+                for (int c = 0; c < nph[i]; c++) {
+                    rowSum += Ti.get(r, c);
+                }
+                absRate[i][r] = -rowSum;
+                w[i][r] = ai.get(r);
+                mass += ai.get(r);
+            }
+            w[i][nph[i]] = 1.0 - mass;
+        }
+
+        double[][] TOut = new double[ns][ns];
+        double[] alphaOut = new double[ns];
+        for (int st = 0; st < ns; st++) {
+            int[] s = tuples.get(st);
+            int ndone = 0;
+            int lin0 = 0;
+            double p = 1.0;
+            for (int i = 0; i < nb; i++) {
+                if (s[i] == nph[i]) {
+                    ndone++;
+                }
+                lin0 += s[i] * place[i];
+                p *= w[i][s[i]];
+            }
+            alphaOut[st] = p;
+            for (int i = 0; i < nb; i++) {
+                int j = s[i];
+                if (j == nph[i]) {
+                    continue; // branch i is done
+                }
+                Matrix Ti = Ts.get(i);
+                for (int jj = 0; jj < nph[i]; jj++) {
+                    double rate = Ti.get(j, jj);
+                    if (jj == j) {
+                        TOut[st][st] += rate;
+                    } else if (rate != 0.0) {
+                        TOut[st][stateOf[lin0 + (jj - j) * place[i]]] += rate;
+                    }
+                }
+                if (ndone + 1 < k && absRate[i][j] != 0.0) {
+                    // branch i completes and the quorum is still short
+                    TOut[st][stateOf[lin0 + (nph[i] - j) * place[i]]] += absRate[i][j];
+                }
+                // otherwise its completion is the K-th: implicit absorption
+            }
+        }
+
+        Matrix alphaM = new Matrix(1, ns, ns);
+        Matrix TM = new Matrix(ns, ns, ns * ns);
+        for (int r = 0; r < ns; r++) {
+            if (alphaOut[r] != 0.0) {
+                alphaM.set(0, r, alphaOut[r]);
+            }
+            for (int c = 0; c < ns; c++) {
+                if (TOut[r][c] != 0.0) {
+                    TM.set(r, c, TOut[r][c]);
+                }
+            }
+        }
+        return new Pair<Matrix, Matrix>(alphaM, TM);
     }
 
     /**

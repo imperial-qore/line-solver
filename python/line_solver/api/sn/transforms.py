@@ -151,7 +151,8 @@ def sn_get_product_form_params(sn: NetworkStruct) -> ProductFormParams:
                             if sn.refclass is not None and sn.refstat is not None and sn.stationToStateful is not None:
                                 refclass_c = int(sn.refclass.flatten()[chain_id]) if chain_id < len(sn.refclass.flatten()) else -1
                                 if refclass_c >= 0:
-                                    refstat_r = int(sn.refstat.flatten()[r]) if r < len(sn.refstat.flatten()) else -1
+                                    # the reference-class demand normalization is a chain-level gauge
+                                    refstat_r = int(sn.refstat.flatten()[refclass_c])  # chain anchor: the reference class's own station
                                     if refstat_r >= 0 and refstat_r < len(sn.stationToStateful):
                                         refstat_stateful = int(sn.stationToStateful[refstat_r])
                                         if refstat_stateful >= 0 and refstat_stateful < visits.shape[0] and refclass_c < visits.shape[1]:
@@ -187,7 +188,8 @@ def sn_get_product_form_params(sn: NetworkStruct) -> ProductFormParams:
                             if sn.refclass is not None and sn.refstat is not None and sn.stationToStateful is not None:
                                 refclass_c = int(sn.refclass.flatten()[chain_id]) if chain_id < len(sn.refclass.flatten()) else -1
                                 if refclass_c >= 0:
-                                    refstat_r = int(sn.refstat.flatten()[r]) if r < len(sn.refstat.flatten()) else -1
+                                    # the reference-class demand normalization is a chain-level gauge
+                                    refstat_r = int(sn.refstat.flatten()[refclass_c])  # chain anchor: the reference class's own station
                                     if refstat_r >= 0 and refstat_r < len(sn.stationToStateful):
                                         refstat_stateful = int(sn.stationToStateful[refstat_r])
                                         if refstat_stateful >= 0 and refstat_stateful < visits.shape[0] and refclass_c < visits.shape[1]:
@@ -718,20 +720,25 @@ def _sn_has_server_types(sn: NetworkStruct, ist: int) -> bool:
     return bool(n) and int(n) > 0
 
 
-def _chain_seeds(sn, classes_in_chain, refst: int, refpos: int) -> List[int]:
-    """Chain-local positions refpos*nIC+k of the chain classes holding jobs at the reference station:
-    a populated closed class, or an open class with a finite positive arrival rate at its source."""
+def _chain_seeds(sn, classes_in_chain, stateful: bool) -> List[int]:
+    """Chain-local positions refpos*nIC+k of the chain classes holding jobs at their reference station:
+    a populated closed class, or an open class with a finite positive arrival rate at its source. Each
+    class is seeded at its OWN reference station, since classes within a chain may name different ones.
+    Positions are stateful indices when `stateful`, node indices otherwise."""
     nIC = len(classes_in_chain)
     njobs = np.asarray(sn.njobs, dtype=float).flatten()
+    refstat = np.asarray(sn.refstat).flatten()
     seeds = []
     for k, r in enumerate(classes_in_chain):
         r = int(r)
+        refst = int(refstat[r])
         if np.isinf(njobs[r]):
             rate = sn.rates[refst, r]
             held = np.isfinite(rate) and rate > 0
         else:
             held = njobs[r] > 0
         if held:
+            refpos = int(sn.stationToStateful[refst]) if stateful else int(sn.stationToNode[refst])
             seeds.append(refpos * nIC + k)
     return seeds
 
@@ -986,21 +993,10 @@ def sn_refresh_visits(sn: NetworkStruct) -> None:
     sn.visits = {}
     sn.nodevisits = {}
 
-    # Force all classes in a chain to have the same reference station
-    # (matches MATLAB sn_refresh_visits.m lines 48-53)
-    refstat = sn.refstat.flatten() if sn.refstat is not None else np.zeros(K, dtype=int)
-    for c in range(sn.nchains):
-        if c not in sn.inchain:
-            continue
-        classes_in_chain = np.array([int(k) for k in sn.inchain[c]])
-        # Check if all classes have the same refstat
-        if len(classes_in_chain) > 0:
-            first_refstat = int(refstat[classes_in_chain[0]]) if classes_in_chain[0] < len(refstat) else 0
-            for k in classes_in_chain:
-                if k < len(refstat) and int(refstat[k]) != first_refstat:
-                    refstat[k] = first_refstat
-    # Update sn.refstat
-    sn.refstat = refstat.reshape(sn.refstat.shape) if sn.refstat is not None else refstat
+    # classes in a chain may each name their own reference station, but the chain
+    # visits admit a single gauge, so they are normalized at the chain anchor
+    from .refstat_chain import sn_get_refstat_chain
+    refstatchain = sn_get_refstat_chain(sn)
 
     # Process each chain
     for c in range(sn.nchains):
@@ -1087,9 +1083,7 @@ def sn_refresh_visits(sn: NetworkStruct) -> None:
         visited = np.asarray(Pchain.sum(axis=1)).ravel() > 0
         # keep only states a chain job can reach: an unreachable pass-through row whose successor is dropped
         # turns absorbing and steals mass from the real chain (cache hit/miss classes at the delay)
-        _refst = int(sn.refstat.flatten()[int(classes_in_chain[0])])
-        visited &= _chain_reachable(Pchain, _chain_seeds(sn, classes_in_chain, _refst,
-                                                         int(sn.stationToStateful[_refst])),
+        visited &= _chain_reachable(Pchain, _chain_seeds(sn, classes_in_chain, True),
                                     _retrieval_edges(sn, classes_in_chain, True))
 
         # see _kb/03-api-layer.md for rationale
@@ -1132,8 +1126,8 @@ def sn_refresh_visits(sn: NetworkStruct) -> None:
             for ik_idx, ik in enumerate(classes_in_chain):
                 visits[ist, int(ik)] = alpha[ist * nIC + ik_idx]
 
-        # Normalize by reference station visit using the stateful mapping, like MATLAB.
-        refstat_station = int(sn.refstat.flatten()[classes_in_chain[0]])
+        # Normalize at the chain anchor using the stateful mapping, like MATLAB.
+        refstat_station = int(refstatchain[c])
         if hasattr(sn, 'stationToStateful') and sn.stationToStateful is not None and refstat_station < len(sn.stationToStateful):
             refstat_idx = int(sn.stationToStateful[refstat_station])
         else:
@@ -1201,9 +1195,7 @@ def sn_refresh_visits(sn: NetworkStruct) -> None:
                 nodes_Pchain.eliminate_zeros()
 
             nodes_visited = np.asarray(nodes_Pchain.sum(axis=1)).ravel() > 0
-            _refst = int(sn.refstat.flatten()[int(classes_in_chain[0])])
-            nodes_visited &= _chain_reachable(nodes_Pchain, _chain_seeds(sn, classes_in_chain, _refst,
-                                                                         int(sn.stationToNode[_refst])),
+            nodes_visited &= _chain_reachable(nodes_Pchain, _chain_seeds(sn, classes_in_chain, False),
                                               _retrieval_edges(sn, classes_in_chain, False))
 
             # Normalize for Fork nodes
@@ -1255,9 +1247,9 @@ def sn_refresh_visits(sn: NetworkStruct) -> None:
                 for ik_idx, ik in enumerate(classes_in_chain):
                     nodevisits[ind, int(ik)] = nodes_alpha[ind * nIC + ik_idx]
 
-            # Normalize by reference node visit
+            # Normalize at the chain anchor's node
             if hasattr(sn, 'statefulToNode') and sn.statefulToNode is not None:
-                refstat_idx = int(sn.refstat.flatten()[classes_in_chain[0]])
+                refstat_idx = int(refstatchain[c])
                 refnode_idx = int(sn.stationToNode[refstat_idx])  # refstat is a STATION index
                 nodeNormSum = np.sum(nodevisits[refnode_idx, classes_in_chain])
                 if nodeNormSum > FINE_TOL:
@@ -2220,10 +2212,73 @@ def cap_unstable_open_util(UN, TN, sn):
         return UN, False
 
     any_unstable = False
-    for i, rho, rho_tot, _ in _unstable_open_stations(TN, sn):
+    for i, rho, rho_tot, open_cls in _unstable_open_stations(TN, sn):
         any_unstable = True
-        UN[i, :] = rho / rho_tot  # station total capped to 1.0
+        # Station total capped to 1.0, all of it carried by the open classes:
+        # a closed class gets the capacity they leave, none (chaos I21/I22).
+        UN[i, :] = 0.0
+        UN[i, open_cls] = rho[open_cls] / rho[open_cls].sum()
     return UN, any_unstable
+
+
+def saturate_closed_chains(QN, UN, RN, TN, sn, sat_stations):
+    """
+    A closed chain gets no capacity at a saturated station (chaos I21/I22,
+    decided 2026-11-29), mirroring MATLAB @NetworkSolver/getAvg.m.
+
+    The open classes at a saturated station already offer at least the whole
+    server, so a closed job that reaches it is never served: the chain's
+    throughput and utilization are 0 everywhere, its population sits at the
+    saturated stations it visits (split by visit ratio when there are several),
+    and its response time is Inf there and 0 elsewhere. A chain carrying an open
+    class is left to the open rule.
+
+    Args:
+        QN, UN, RN, TN: (nstations, nclasses) matrices, or None (copied).
+        sn: NetworkStruct.
+        sat_stations: station indices found saturated by
+            ``_unstable_open_stations`` on the ANALYZER's throughputs.
+
+    Returns:
+        Tuple ``(QN, UN, RN, TN, stuck)``, ``stuck`` the (M, K) boolean mask of
+        cells whose response time became Inf.
+    """
+    def _copy(X):
+        return None if X is None else np.array(X, dtype=float, copy=True)
+    QN, UN, RN, TN = _copy(QN), _copy(UN), _copy(RN), _copy(TN)
+    shape = next(X.shape for X in (QN, UN, RN, TN) if X is not None)
+    stuck_all = np.zeros(shape, dtype=bool)
+    sat = sorted(set(int(i) for i in sat_stations))
+    visits = getattr(sn, 'visits', None)
+    if not sat or not visits:
+        return QN, UN, RN, TN, stuck_all
+    njobs = np.asarray(sn.njobs, dtype=float).flatten()
+    chains = np.atleast_2d(np.asarray(sn.chains))
+    st2sf = np.asarray(sn.stationToStateful).ravel().astype(int)
+    M = shape[0]
+    for c in range(chains.shape[0]):
+        inchain = np.flatnonzero(chains[c, :])
+        if inchain.size == 0 or not np.all(np.isfinite(njobs[inchain])):
+            continue
+        V = visits.get(c) if isinstance(visits, dict) else visits[c]
+        if V is None:
+            continue
+        V = np.asarray(V, dtype=float)
+        Vsat = np.zeros((M, inchain.size))
+        for i in sat:
+            Vsat[i, :] = V[st2sf[i], inchain]
+        if not np.any(Vsat > 0):
+            continue
+        stuck = Vsat > 0
+        for X in (TN, UN):
+            if X is not None:
+                X[:, inchain] = 0.0
+        if QN is not None:
+            QN[:, inchain] = njobs[inchain].sum() * Vsat / Vsat.sum()
+        if RN is not None:
+            RN[:, inchain] = np.where(stuck, np.inf, 0.0)
+        stuck_all[:, inchain] = stuck
+    return QN, UN, RN, TN, stuck_all
 
 
 def _station_bounded(sn, i) -> bool:
@@ -2237,8 +2292,13 @@ def _station_bounded(sn, i) -> bool:
             return True
     classcap = getattr(sn, 'classcap', None)
     if classcap is not None:
+        # Only an OPEN class's classcap bounds the open queue: a closed class's
+        # classcap is its chain population at every station, so counting it
+        # skipped every mixed model (chaos I21).
         arr = np.atleast_2d(np.asarray(classcap, dtype=float))
-        if arr.ndim == 2 and i < arr.shape[0] and np.any(np.isfinite(arr[i, :])):
+        open_cls = ~np.isfinite(np.asarray(sn.njobs, dtype=float).flatten())
+        if (arr.ndim == 2 and i < arr.shape[0] and arr.shape[1] == open_cls.size
+                and np.any(np.isfinite(arr[i, open_cls]))):
             return True
     members = getattr(sn, 'regionmembers', None)
     if members:
@@ -2330,8 +2390,10 @@ def _unstable_open_stations(TN, sn):
         # mu([r]), so T/(c*rate) calls an OI M/M/3 (mu(n) = min(|n|,3), one
         # nominal server) saturated at a load of 2. Whoever solved the station
         # decided its stability from mu itself (the analytical OI route reports
-        # inf there; CTMC/LDES cap it with a buffer).
-        if sched_name in ('OI', 'PAS'):
+        # inf there; CTMC/LDES cap it with a buffer). A Matching (FCFM) station
+        # has no server at all: its stability is NCond on the compatibility
+        # graph, decided by its own solver.
+        if sched_name in ('OI', 'PAS', 'FCFM'):
             continue
         # A STATION WITH A BINDING BUFFER CANNOT BE UNSTABLE, however heavily it
         # is offered: the buffer bounds the queue and the excess is blocked or

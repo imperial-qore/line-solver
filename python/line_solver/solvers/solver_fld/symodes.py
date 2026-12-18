@@ -69,6 +69,8 @@ class SymODEs:
         self.dpsw = None
         self.fcfsPhaseW = None
         self.alpha = None
+        # per-station load-dependent scaling row (None: none), closing only
+        self.lld = None
         # initial condition
         self.x0 = None
 
@@ -143,7 +145,35 @@ def solver_fluid_symodes(sn, options):
     else:
         _build_jform(sys, sn, ph, M, K, method)
     _build_x0(sys, sn, M, K)
+    sys.lld = _export_lld(sys, sn, M)
     return sys
+
+
+def _export_lld(sys, sn, M):
+    """Per-station load-dependent scaling row carried by the drift, or None.
+
+    Only the 'closing' drift evaluates alpha(n_i) (the closing rate factors:
+    psi = min(n,c)*alpha(n), n*alpha(n) at a delay, on the PS, FCFS, DPS and
+    INF branches); 'statedep' and 'softmin' integrate without it and the
+    matrix/pnorm W form has no load dependence, so they typeset none. A row of
+    ones scales nothing and is left out, as the drift leaves it out. Mirrors
+    export_lld in MATLAB exportODEs.m.
+    """
+    lld = [None] * M
+    raw = getattr(sn, 'lldscaling', None)
+    if sys.form != 'J' or sys.method != 'closing' or raw is None or np.size(raw) == 0:
+        return lld
+    raw = np.atleast_2d(np.asarray(raw, dtype=float))
+    for i in range(min(M, raw.shape[0])):
+        row = raw[i, :]
+        if np.any(row != 1.0) and sys.sched[i] in (SchedStrategy.PS, SchedStrategy.FCFS,
+                                                   SchedStrategy.DPS, SchedStrategy.INF):
+            lld[i] = row.copy()
+    return lld
+
+
+def _has_lld(sys, i):
+    return sys.lld is not None and i < len(sys.lld) and sys.lld[i] is not None
 
 
 def _build_wform(sys, sn, ph, options, M, K):
@@ -552,6 +582,10 @@ def export_odes_latex(sys, model_name, notation, hide_immediate=False):
         for e in range(sys.nevents):
             L.append('%% EVENT %d var=%d type=%s coeff=%s' % (
                 e + 1, sys.eventVar[e] + 1, sys.factorType[e], _cformat(sys.coeff[e], 15)))
+    for i in range(len(sys.stationNames)):
+        if _has_lld(sys, i):
+            L.append('%% LLD station=%d alpha=%s' % (
+                i + 1, ','.join(_cformat(a, 15) for a in sys.lld[i])))
 
     L.append('\\documentclass{article}')
     L.append('\\usepackage{amsmath}')
@@ -633,7 +667,8 @@ def export_odes_latex(sys, model_name, notation, hide_immediate=False):
                 if sys.isSource[v]:
                     rows.append('0')
                 else:
-                    rows.append(_factor_tex(v, var_type[v], var_station[v], var_class[v], var_others[v]))
+                    rows.append(_factor_tex(v, var_type[v], var_station[v], var_class[v], var_others[v],
+                                            _has_lld(sys, var_station[v])))
             L.append('\\theta(\\mathbf{x}) = \\begin{bmatrix} %s \\end{bmatrix}' % ' \\\\ '.join(rows))
             L.append('\\end{equation*}')
             L.append('and')
@@ -660,7 +695,8 @@ def export_odes_latex(sys, model_name, notation, hide_immediate=False):
             L.append('\\begin{align*}')
             for e in range(sys.nevents):
                 fstr = _factor_tex(sys.eventVar[e], sys.factorType[e], sys.factorStation[e],
-                                   sys.factorClass[e], sys.factorOthers[e])
+                                   sys.factorClass[e], sys.factorOthers[e],
+                                   _has_lld(sys, sys.factorStation[e]))
                 L.append('r_{%d}(\\mathbf{x}) &= %s%s' % (
                     e + 1, _term_tex(sys.coeff[e], fstr), '\\\\' if e < sys.nevents - 1 else ''))
             L.append('\\end{align*}')
@@ -683,6 +719,8 @@ def export_odes_latex(sys, model_name, notation, hide_immediate=False):
     any_fcfs = any(sys.sched[sys.stateStation[s]] == SchedStrategy.FCFS for s in range(n))
     if any_fcfs and sys.method in ('matrix', 'closing'):
         L.append('\\item For FCFS stations with non-exponential service, the solver may iteratively re-fit the service distributions (non-exponential approximation); the exported system uses the nominal model parameters.')
+    if sys.lld is not None and any(r is not None for r in sys.lld):
+        L.append('\\item At a load-dependent station the capacity is scaled by $\\alpha_{i}(n)$, the station rate multiplier read at the continuous mass $n$: linear interpolation of the tabulated $a_{1},\\dots,a_{L}$ between consecutive integers, clamped to $a_{1}$ below $n=1$ and to $a_{L}$ above $n=L$ (\\texttt{fluid\\_lld\\_scaling}). An infinite server then clears $x_{v}\\,\\alpha_{i}(n_{i})$.')
     if hide_immediate:
         L.append('\\item \\texttt{hide\\_immediate} is enabled in the solver options: the numerical integration may further eliminate immediate transitions by state-space reduction; the exported system is the unreduced one.')
     L.append('\\end{itemize}')
@@ -730,16 +768,26 @@ def _build_defs(sys, var_type, var_station, var_class):
     need_n = [False] * M
     need_nt = [False] * M
     need_nh = [False] * M
+    need_a = [False] * M
     gdef = [None] * M
     for v in range(n):
         f = var_type[v]
         if f is None:
             continue
         i = var_station[v]
-        if f == 'min':
+        ld = _has_lld(sys, i)
+        atex = ''
+        if ld:
+            need_a[i] = True
+            atex = '\\,\\alpha_{%d}(n_{%d}(\\mathbf{x}))' % (i + 1, i + 1)
+        if f == 'lin':
+            # alpha_i(n_i) scales an infinite server: n_i must be defined
+            if ld:
+                need_n[i] = True
+        elif f == 'min':
             need_n[i] = True
-            gdef[i] = 'g_{%d}(\\mathbf{x}) &= \\frac{\\min(n_{%d}(\\mathbf{x}),\\, %s)}{n_{%d}(\\mathbf{x})}' % (
-                i + 1, i + 1, _fmtnum(sys.S[i]), i + 1)
+            gdef[i] = 'g_{%d}(\\mathbf{x}) &= \\frac{\\min(n_{%d}(\\mathbf{x}),\\, %s)%s}{n_{%d}(\\mathbf{x})}' % (
+                i + 1, i + 1, _fmtnum(sys.S[i]), atex, i + 1)
         elif f == 'pnorm':
             need_n[i] = True
             gdef[i] = 'g_{%d}(\\mathbf{x}) &= \\Bigl(1 + \\bigl(n_{%d}(\\mathbf{x})/%s\\bigr)^{%s}\\Bigr)^{-1/%s}' % (
@@ -747,8 +795,8 @@ def _build_defs(sys, var_type, var_station, var_class):
         elif f == 'dpsmin':
             need_n[i] = True
             need_nt[i] = True
-            gdef[i] = 'g_{%d}(\\mathbf{x}) &= \\frac{\\min(n_{%d}(\\mathbf{x}),\\, %s)}{\\tilde{n}_{%d}(\\mathbf{x})}' % (
-                i + 1, i + 1, _fmtnum(sys.S[i]), i + 1)
+            gdef[i] = 'g_{%d}(\\mathbf{x}) &= \\frac{\\min(n_{%d}(\\mathbf{x}),\\, %s)%s}{\\tilde{n}_{%d}(\\mathbf{x})}' % (
+                i + 1, i + 1, _fmtnum(sys.S[i]), atex, i + 1)
         elif f == 'dpspw':
             need_n[i] = True
             need_nt[i] = True
@@ -782,6 +830,10 @@ def _build_defs(sys, var_type, var_station, var_class):
     for i in range(M):
         if gdef[i] is not None:
             defs.append(gdef[i] + '\\\\')
+    for i in range(M):
+        if need_a[i]:
+            defs.append('\\alpha_{%d}(n) &= \\mathrm{interp}\\bigl(n;\\ %s\\bigr)\\\\' % (
+                i + 1, ',\\, '.join(_fmtnum(a) for a in sys.lld[i])))
     for v in range(n):
         if var_type[v] == 'dpspw':
             i = var_station[v]
@@ -804,7 +856,8 @@ def _render_equation(sys, sidx, T, var_type, var_station, var_class, var_others,
     for v in range(sys.nstates):
         c = T[sidx, v]
         if c != 0:
-            terms.append((c, _factor_tex(v, var_type[v], var_station[v], var_class[v], var_others[v])))
+            terms.append((c, _factor_tex(v, var_type[v], var_station[v], var_class[v], var_others[v],
+                                         _has_lld(sys, var_station[v]))))
     if const_term[sidx] != 0:
         terms.append((const_term[sidx], ''))
     if not terms:
@@ -823,8 +876,10 @@ def _render_equation(sys, sidx, T, var_type, var_station, var_class, var_others,
     return '\\frac{\\mathrm{d}x_{%d}}{\\mathrm{d}t} &= %s%s' % (sidx + 1, rhs, '' if is_last else '\\\\')
 
 
-def _factor_tex(v, ftype, station, class_idx, others):
+def _factor_tex(v, ftype, station, class_idx, others, ld=False):
     if ftype == 'lin':
+        if ld:
+            return 'x_{%d}\\,\\alpha_{%d}(n_{%d}(\\mathbf{x}))' % (v + 1, station + 1, station + 1)
         return 'x_{%d}' % (v + 1)
     if ftype in ('min', 'pnorm', 'dpsmin', 'fcfsw', 'fcfsws'):
         return 'x_{%d}\\,g_{%d}(\\mathbf{x})' % (v + 1, station + 1)

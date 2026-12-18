@@ -259,7 +259,15 @@ class NetworkSolver {
             : NetworkSolver(m, tag, SolverOptions().set_method(method)) {}             \
     }
 
-LINE_DECLARE_SOLVER(SolverMVA, "MVA");
+class SolverMVA : public NetworkSolver {
+  public:
+    explicit SolverMVA(Network& m, const SolverOptions& options = SolverOptions())
+        : NetworkSolver(m, "MVA", options) {}
+    SolverMVA(Network& m, const std::string& method)
+        : SolverMVA(m, SolverOptions().set_method(method)) {}
+    std::vector<std::vector<CdfCurve>> cdf_respt();
+    std::vector<std::vector<CdfCurve>> perct_respt(const std::vector<double>& percentiles = {10,25,50,75,90,95,99});
+};
 LINE_DECLARE_SOLVER(SolverMAM, "MAM");
 LINE_DECLARE_SOLVER(SolverSSA, "SSA");
 
@@ -402,6 +410,13 @@ class SolverCTMC : public NetworkSolver {
      * under a symbolic name.
      */
     SymbolicSolution symbolic_solution();
+
+    /**
+     * `getSymbolicGenerator(invertSymbol)`: the generator as expression strings
+     * over the rate symbols x1..xE. Needs no backend, the generator being linear
+     * in the symbols; `invert_symbol` parameterizes by mean times, not rates.
+     */
+    SymbolicGenerator symbolic_generator(bool invert_symbol = false);
 
     /**
      * `getAccReward(name)`: the reward accumulated over [0, options.timespan_end]
@@ -626,6 +641,17 @@ class SolverFLD : public NetworkSolver {
     TranAvg tran_avg();
     /** `getCdfRespT()`: the response-time CDF per (station, class). */
     std::vector<std::vector<CdfCurve> > cdf_respt();
+    /** `getCdfPassT()`: the steady-state passage time, which for FLD IS `cdf_respt`. */
+    std::vector<std::vector<CdfCurve> > cdf_passt() { return cdf_respt(); }
+    /** `getCdfPT()`: backward-compatible name of `cdf_passt`. */
+    std::vector<std::vector<CdfCurve> > cdf_pt() { return cdf_passt(); }
+    /** `getTranCdfPassT()`: the passage time of a job marked at the model's INITIAL state. */
+    std::vector<std::vector<CdfCurve> > tran_cdf_passt();
+    /**
+     * `getSymbolicDrift()`: the mean-field drift as expression strings over
+     * x1..xn. Refuses a method whose drift carries a min() by name.
+     */
+    SymbolicDrift symbolic_drift();
 };
 
 /** `SolverBA`: the bounding solver, whose result is a bounds table. */
@@ -720,6 +746,9 @@ class SolverAUTO : public NetworkSolver {
     Matrix<double> state_space() { return ctmc_solver().state_space(); }
     Matrix<double> generator() { return ctmc_solver().generator(); }
     SymbolicSolution symbolic_solution() { return ctmc_solver().symbolic_solution(); }
+    SymbolicGenerator symbolic_generator(bool invert_symbol = false) {
+        return ctmc_solver().symbolic_generator(invert_symbol);
+    }
     BoundsTable bounds_table() { return ba_solver().bounds_table(); }
 
     /** `selectionIntents()`. */

@@ -83,4 +83,30 @@ for ind=1:sn.nnodes
         ctx.ismkvmodclass{ind} = ismkvmodclass;
     end
 end
+
+% Idle-class departure shortcut of State.afterEvent. A DEP of class r at an
+% ordinary station has no successor when no class-r job occupies a service
+% phase: State.afterEventStation reaches its "something is busy" test and falls
+% through with nothing built. depFast marks the stations for which that test is
+% the ONLY thing standing between the call and the empty result, i.e. those
+% that take none of the dedicated handlers ahead of it (Place, Source, PAS,
+% Matching/FCFM, RR, server pools, breakdown). depSumK and depV locate the service block
+% [.. | srv(sumK) | var(V)] in the state row, as State.afterEvent slices it.
+ctx.depFast = false(sn.nnodes,1);
+ctx.depSumK = zeros(sn.nnodes,1);
+ctx.depV = zeros(sn.nnodes,1);
+for ind=1:sn.nnodes
+    if sn.isstation(ind)
+        ist = sn.nodeToStation(ind);
+        isPool = ind > numel(sn.nodeparam) || (isstruct(sn.nodeparam{ind}) && isfield(sn.nodeparam{ind},'ctmcpool'));
+        isBreakdown = isfield(sn,'hasbreakdown') && ~isempty(sn.hasbreakdown) ...
+            && numel(sn.hasbreakdown) >= ind && sn.hasbreakdown(ind) == 1;
+        ctx.depFast(ind) = sn.nodetype(ind) ~= NodeType.Place ...
+            && sn.sched(ist) ~= SchedStrategy.EXT && sn.sched(ist) ~= SchedStrategy.PAS ...
+            && sn.sched(ist) ~= SchedStrategy.RR && sn.sched(ist) ~= SchedStrategy.FCFM ...
+            && ~isPool && ~isBreakdown;
+        ctx.depSumK(ind) = sum(sn.phasessz(ist,:));
+        ctx.depV(ind) = sum(sn.nvars(ind,:));
+    end
+end
 end

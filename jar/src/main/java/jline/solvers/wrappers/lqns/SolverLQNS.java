@@ -304,8 +304,6 @@ public class SolverLQNS extends NetworkSolver {
         featSupported.setTrue("Det");
         featSupported.setTrue("Gamma");
         featSupported.setTrue("Lognormal");
-        featSupported.setTrue("MAP");
-        featSupported.setTrue("MMPP2");
         featSupported.setTrue("Normal");
         featSupported.setTrue("PH");
         featSupported.setTrue("Pareto");
@@ -326,37 +324,23 @@ public class SolverLQNS extends NetworkSolver {
         featSupported.setTrue("LogTunnel");
         featSupported.setTrue("StatelessClassSwitcher");
 
-        // Petri Net elements
-        featSupported.setTrue("Linkage");
-        featSupported.setTrue("Enabling");
-        featSupported.setTrue("Timing");
-        featSupported.setTrue("Firing");
-        featSupported.setTrue("Storage");
-        featSupported.setTrue("Place");
-        featSupported.setTrue("Transition");
+        // WITHDRAWN, as in MATLAB SolverLQNS.getFeatureSet: MAP and MMPP2 (the JMVA
+        // document flattens their correlation to a rate; needsMapEnv solves them through
+        // the random-environment image instead), the Petri-net names (writeJMVA ignores
+        // them and QN2LQN has no arm for them), every discipline outside INF, PS and FCFS
+        // (the JMVA document names none and the .lqnx schema rejects dps, siro, sept,
+        // lcfs; HOL lost its class priorities on both paths) and the state-dependent
+        // routings RROBIN, WRROBIN and SQ, which mean visit counts cannot express.
 
         // Scheduling strategies
         featSupported.setTrue("SchedStrategy_INF");
         featSupported.setTrue("SchedStrategy_PS");
-        featSupported.setTrue("SchedStrategy_DPS");
         featSupported.setTrue("SchedStrategy_FCFS");
-        featSupported.setTrue("SchedStrategy_GPS");
-        featSupported.setTrue("SchedStrategy_SIRO");
-        featSupported.setTrue("SchedStrategy_HOL");
-        featSupported.setTrue("SchedStrategy_LCFS");
-        featSupported.setTrue("SchedStrategy_LCFSPR");
-        featSupported.setTrue("SchedStrategy_SEPT");
-        featSupported.setTrue("SchedStrategy_LEPT");
-        featSupported.setTrue("SchedStrategy_SJF");
-        featSupported.setTrue("SchedStrategy_LJF");
         featSupported.setTrue("SchedStrategy_EXT");
 
         // Routing strategies
         featSupported.setTrue("RoutingStrategy_PROB");
         featSupported.setTrue("RoutingStrategy_RAND");
-        featSupported.setTrue("RoutingStrategy_RROBIN");
-        featSupported.setTrue("RoutingStrategy_WRROBIN");
-        featSupported.setTrue("RoutingStrategy_SQ");
 
         // Job classes
         featSupported.setTrue("OpenClass");

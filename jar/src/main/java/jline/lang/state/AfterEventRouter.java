@@ -4,12 +4,13 @@ import jline.io.Ret;
 import jline.lang.NetworkStruct;
 import jline.lang.constant.EventType;
 import jline.GlobalConstants;
+import jline.util.Maths;
 import jline.util.matrix.Matrix;
 
 import java.io.Serializable;
 
 public class AfterEventRouter implements Serializable {
-    static Ret.EventResult afterEventRouter(NetworkStruct sn, int ind, EventType event, int jobClass, boolean isSimulation, Object eventCache, Matrix spaceBuf, Matrix spaceSrv, Matrix spaceVar, EventCacheKey key) {
+    static Ret.EventResult afterEventRouter(NetworkStruct sn, int ind, EventType event, int jobClass, boolean isSimulation, EventCache eventCache, Matrix spaceBuf, Matrix spaceSrv, Matrix spaceVar, EventCacheKey key) {
         Matrix outspace = new Matrix(0, 0);
         Matrix outrate = new Matrix(0, 0);
         Matrix outprob = new Matrix(1, 1);
@@ -106,8 +107,11 @@ public class AfterEventRouter implements Serializable {
 
         // Handle simulation logic
         if (isSimulation) {
-            if (eventCache != null && key != null) {
-                // Store in cache - simplified for Java (cache implementation depends on specific cache type)
+            // MATLAB afterEventRouter: eventCache{key} = {outprob, outspace, outrate}, written
+            // before the action is drawn so a cache hit in State.afterEvent re-draws among
+            // the same successors. A Router can start nothing, so no start/preempt tags.
+            if (eventCache != null && key != null && eventCache.isEnabled()) {
+                eventCache.put(key, new Ret.EventResult(outspace, outrate, outprob));
             }
 
             if (outspace.getNumRows() > 1) {
@@ -120,7 +124,8 @@ public class AfterEventRouter implements Serializable {
                 }
 
                 // Select action based on random number - MATLAB: firing_ctr = 1 + max([0,find( rand > cum_rate' )])
-                double rand = Math.random();
+                // the solver's seeded stream (RandomManager, seeded by Solver_ssa from options.seed)
+                double rand = Maths.rand();
                 int firingCtr = 0; // Default to first action (0-indexed)
                 for (int i = 0; i < cumRate.getNumRows(); i++) {
                     if (rand > cumRate.get(i, 0)) {

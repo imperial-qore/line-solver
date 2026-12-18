@@ -195,6 +195,26 @@ def pfqn_ncldmx(lam: np.ndarray, D: np.ndarray, N: np.ndarray,
     Eopen = np.asarray(E[:, 0], dtype=float)
     lGopen = np.inf if np.any(Eopen <= 0.0) else float(np.sum(np.log(Eopen)))
 
+    # A CLOSED CLASS GETS NO CAPACITY AT A SATURATED STATION (chaos I22,
+    # decided 2026-11-29, the rule getAvg applies above every solver). Where
+    # Lo_i C_i(b_i) >= 1 the open classes already offer the whole server, EC_i
+    # is the negative continuation and muEff = 1/EC would put the log of a
+    # negative number inside the closed recursion. A closed class with demand
+    # there is never served: throughput 0, its population held at the saturated
+    # stations it visits (split by demand), and it leaves the recursion, which
+    # the remaining closed classes then solve exactly as a network in which
+    # the saturated stations carry none of their demand.
+    sat = Eopen <= 0.0
+    stuckClasses = np.array([r for r in closedClasses
+                             if N[r] > 0 and np.any(D[sat, r] > 0)], dtype=int)
+    if stuckClasses.size > 0:
+        closedClasses = np.array([r for r in closedClasses if r not in stuckClasses],
+                                 dtype=int)
+        Kc = int(np.sum(N[closedClasses])) if closedClasses.size > 0 else 0
+        # no remaining closed class has demand at a saturated station, so its
+        # row of the recursion is empty and its rate is immaterial
+        EC = EC.copy()
+        EC[sat, :] = 1.0
     Dc = D[:, closedClasses] if closedClasses.size > 0 else np.zeros((M, 0))
     Nc = N[closedClasses] if closedClasses.size > 0 else np.zeros(0)
     Zc = Z[closedClasses] if closedClasses.size > 0 else np.zeros(0)
@@ -211,6 +231,9 @@ def pfqn_ncldmx(lam: np.ndarray, D: np.ndarray, N: np.ndarray,
     QN = np.zeros((M, R))
     for r in openClasses:
         XN[r] = lam[r]
+    for r in stuckClasses:
+        Dsat = np.where(sat, D[:, r], 0.0)
+        QN[:, r] = N[r] * Dsat / Dsat.sum()
 
     Cc = int(closedClasses.size)
     lGr = np.zeros(max(Cc, 1))
@@ -250,6 +273,10 @@ def pfqn_ncldmx(lam: np.ndarray, D: np.ndarray, N: np.ndarray,
     if openClasses.size > 0:
         Qtot = np.sum(QN[:, closedClasses], axis=1) if Cc > 0 else np.zeros(M)
         for ist in range(M):
+            if sat[ist]:
+                # unbounded open backlog at a saturated station
+                QN[ist, openClasses] = np.where(D[ist, openClasses] > 0, np.inf, 0.0)
+                continue
             b = _lld_level(mup[ist, :])
             ECinf = EC[ist, min(b, EC.shape[1]) - 1]
             acc = ECinf * (Qtot[ist] + 1.0)

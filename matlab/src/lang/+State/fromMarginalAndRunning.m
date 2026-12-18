@@ -68,7 +68,7 @@ switch sn.nodetype(ind)
                     state = State.cartesian(state,init);
                 end
                 space = State.cartesian(space,state);
-            case {SchedStrategy.SIRO, SchedStrategy.LEPT, SchedStrategy.SEPT, SchedStrategy.SRPT, SchedStrategy.SRPTPRIO, SchedStrategy.SETF, SchedStrategy.FSP}
+            case {SchedStrategy.SIRO, SchedStrategy.LEPT, SchedStrategy.SEPT, SchedStrategy.SRPT, SchedStrategy.SRPTPRIO, SchedStrategy.SETF, SchedStrategy.FSP, SchedStrategy.PSJF, SchedStrategy.FB, SchedStrategy.LRPT}
                 % Unordered buffer -- see _kb/04-networkstruct.md
                 % build list of job classes in the node, with repetition
                 if sum(n) <= S(ist)

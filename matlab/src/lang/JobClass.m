@@ -17,6 +17,7 @@ classdef JobClass < NetworkElement
         patience; % Global patience distribution for this class (customers abandon queues after patience time)
         impatienceType; % Global impatience type for this class (ImpatienceType.RENEGING or ImpatienceType.BALKING)
         immediateFeedback; % Boolean: true if this class uses immediate feedback on self-loops globally
+        model; % Network the class is registered with (set by addJobClass), whose cached struct a class-level setter discards
     end
     
     methods (Hidden)
@@ -92,6 +93,11 @@ classdef JobClass < NetworkElement
                 line_error(mfilename,'Priority must be a non-negative integer.\n');
             end
             self.priority = priority;
+            % sn.classprio is read from the class when the struct is built,
+            % so a cached struct must go, as in setPatience.
+            if ~isempty(self.model) && ismethod(self.model, 'resetStruct')
+                self.model.resetStruct();
+            end
         end
 
         function self = setReplySignalClass(self, replyClass)
@@ -178,7 +184,7 @@ classdef JobClass < NetworkElement
             % Examples:
             %   jobclass.setPatience(Exp(0.1))  % Defaults to RENEGING
             %   jobclass.setPatience(ImpatienceType.RENEGING, Exp(0.1))
-            %   jobclass.setPatience(ImpatienceType.BALKING, Det(5.0))
+            %   jobclass.setPatience(ImpatienceType.BALKING, Det(5.0))  % refused (LINE:unsupported:Balking): use setBalking
 
             % Handle backwards compatibility: 1 or 2 arguments
             if length(varargin) == 1
@@ -211,9 +217,10 @@ classdef JobClass < NetworkElement
                 line_error(mfilename, 'Invalid impatience type. Use ImpatienceType.RENEGING or ImpatienceType.BALKING.');
             end
 
-            % Only RENEGING is currently supported
+            % BALKING is state-based (setBalking), not a patience timer
             if impatienceType == ImpatienceType.BALKING
-                line_error(mfilename, 'BALKING impatience type is not yet supported. Use ImpatienceType.RENEGING.');
+                line_error('LINE:unsupported:Balking', mfilename, ['BALKING is not supported via setPatience (timer-based). ' ...
+                    'Use setBalking(BalkingStrategy, thresholds) for state-based balking, or use ImpatienceType.RENEGING for timer-based abandonment.']);
             end
 
             if impatienceType == ImpatienceType.RENEGING && isa(self, 'ClosedClass')
@@ -223,6 +230,13 @@ classdef JobClass < NetworkElement
             if isempty(self.obj)
                 self.patience = distribution;
                 self.impatienceType = impatienceType;
+                % The class-level patience is read into sn (patienceProc,
+                % impatience*) when the struct is built, so a cached struct
+                % must go, as Queue.setPatience discards it: without this a
+                % patience set after getStruct() was ignored by the next solve.
+                if ~isempty(self.model) && ismethod(self.model, 'resetStruct')
+                    self.model.resetStruct();
+                end
             else
                 self.obj.setPatience(impatienceType, distribution.obj);
             end
@@ -297,6 +311,11 @@ classdef JobClass < NetworkElement
 
             if isempty(self.obj)
                 self.immediateFeedback = logical(value);
+                % sn.immfeed is read from the class when the struct is built,
+                % so a cached struct must go, as in setPatience.
+                if ~isempty(self.model) && ismethod(self.model, 'resetStruct')
+                    self.model.resetStruct();
+                end
             else
                 self.obj.setImmediateFeedback(logical(value));
             end

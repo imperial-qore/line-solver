@@ -23,14 +23,21 @@ Gtemp = zeros(psize,psize);
 
 % check if the matrix is stochastic
 
+% Discrete when every row sums to 1, continuous when every row sums to 0, each
+% within 1e-12 scaled by max(1, sum(abs(row))) so that a generator with large
+% rates is not misread through its rounding; anything else is an input error.
+% (Until 2026-12-05 the flag was assigned as `isdicrete` and read as
+% `isdiscrete`, so the uniformization below ran on every input.)
 rowsum = sum(An,2);
-isdiscrete = 0;
-for i=1:r
-	if (rowsum(i) < 1e-16)
-		
-	else
-		isdicrete = 1;
-	end
+rowtol = 1e-12 * max(1, sum(abs(An),2));
+if all(abs(rowsum - 1) <= rowtol)
+	isdiscrete = 1;
+elseif all(abs(rowsum) <= rowtol)
+	isdiscrete = 0;
+else
+	error('LINE:input:Argument', ['MG1_G_ETAQA: the rows of [A0 A1 ... A_max] must all sum to 1 ', ...
+		'(discrete time) or all to 0 (continuous time); row sums range over [%g, %g]'], ...
+		min(rowsum), max(rowsum));
 end
 
 if (isdiscrete == 0)

@@ -303,6 +303,21 @@ struct FluidOptions {
 };
 
 /**
+ * The second moment of one cache, `momentResults.cache(c)` of the reference
+ * (`local_cache_moments` in `solver_fld_cacheqn_analyzer.m`) and native
+ * Python's `moments['cache'][c]`, widened to double. Filled from
+ * `FluidCacheqnSolution::cache_moments` (fluid_cacheqn.h), whose comment
+ * defines each field.
+ */
+struct FluidCacheMomentReport {
+    std::size_t node = 0;             ///< 0-based Cache node index
+    std::vector<double> pi0;          ///< (n_items) per-item miss probability
+    Matrix<double> Sigma;             ///< (n_items*(h+1))^2 occupancy covariance
+    std::vector<double> pi0Var;       ///< (n_items) per-item miss-indicator variance
+    std::vector<double> missProbVar;  ///< (nclasses) variance of each class's miss probability
+};
+
+/**
  * The second-order results of the moment-closure methods, i.e. what
  * `@@SolverFLD/getMoments` returns.
  *
@@ -319,6 +334,9 @@ struct FluidMomentReport {
     /// state coordinates of each (station,class): `Sigma` is indexed by SERVICE
     /// PHASE, so reading a per-class population off it needs this map
     std::vector<std::vector<std::vector<std::size_t>>> class_block;
+    /// one entry per cache with an occupancy covariance, in cache order; filled
+    /// only on the `minnormal` cache route, empty everywhere else
+    std::vector<FluidCacheMomentReport> cache;
 };
 
 /**
@@ -806,7 +824,8 @@ void fluid_analyzer_correct(const qn::NetworkStruct<T>& sn, const Matrix<double>
 template <class T>
 void fluid_closing_metrics(const qn::NetworkStruct<T>& sn, const FluidOdeSystem& sys,
                            const std::string& m, const std::vector<double>& xs, Matrix<double>& Q,
-                           Matrix<double>& U, Matrix<double>& R, Matrix<double>& T_) {
+                           Matrix<double>& U, Matrix<double>& R, Matrix<double>& T_,
+                           bool project_dps = true) {
     const std::size_t M = sn.nstations, K = sn.nclasses;
     const FluidLayout& L = sys.layout;
     Q = Matrix<double>(M, K, 0.0);
@@ -839,6 +858,36 @@ void fluid_closing_metrics(const qn::NetworkStruct<T>& sn, const FluidOdeSystem&
         // bare min would drop the scaling from Tput and Util while the ODE applied
         // it. With no load dependence `sys.lld[i]` is empty and this IS min(xi,c).
         const double served = fluid_capacity_closure(xi, c, 0.0, sys.lld[i], false).h;
+
+        // THE DRIFT PROJECTS THE WEIGHTED DPS SHARE onto 0 <= r_j <= x_j,
+        // sum(r) = psi (`fluid_project_rate`), so a heavily weighted class with
+        // little mass is served by at most its own mass. Reading the unprojected
+        // share reported a TN that violated flow balance (cqn_scheduling_dps
+        // Queue2/Class2: TN 0.2414 against arrivals 0.1). `dps_r[r][k]` is the
+        // projected number in service of phase k of class r, as
+        // `local_dps_projected` in `solver_fluid_closing.m`. The transient
+        // (PROJECT_DPS false) keeps the plug-in share, as the reference's TNt.
+        std::vector<std::vector<double>> dps_r;
+        const bool dps_projected =
+            project_dps && sc == lang::SchedStrategy::DPS && xi > 0.0 && wxi > 0.0;
+        if (dps_projected) {
+            std::vector<double> xb, rb;
+            for (std::size_t r = 0; r < K; ++r) {
+                const double w = r < sn.stations[i].schedparam.size()
+                                     ? num_traits<T>::to_double(sn.stations[i].schedparam[r])
+                                     : 1.0;
+                for (std::size_t k = 0; k < L.kic[i][r]; ++k) {
+                    const double xk = xs[L.qidx[i][r] + k];
+                    xb.push_back(xk);
+                    rb.push_back(w * xk / wxi * served);
+                }
+            }
+            fluid_project_rate(rb, xb, sys.lld[i].empty(), served);
+            dps_r.assign(K, std::vector<double>());
+            std::size_t pos = 0;
+            for (std::size_t r = 0; r < K; ++r)
+                for (std::size_t k = 0; k < L.kic[i][r]; ++k) dps_r[r].push_back(rb[pos++]);
+        }
 
         // `statedep` shares an FCFS server by MEAN SERVICE TIME, not by head
         // count: a class that occupies a server for longer draws a larger share.
@@ -901,7 +950,10 @@ void fluid_closing_metrics(const qn::NetworkStruct<T>& sn, const FluidOdeSystem&
                         const double w = r < sn.stations[i].schedparam.size()
                                              ? num_traits<T>::to_double(sn.stations[i].schedparam[r])
                                              : 1.0;
-                        if (wxi > 0.0) {
+                        if (dps_projected) {
+                            tn += dps_r[r][k] * mu[k] * phi[k];
+                            xservice[i][r][k] = dps_r[r][k] * mu[k];
+                        } else if (wxi > 0.0) {
                             tn += mass * mu[k] * phi[k] * w / wxi * served;
                             xservice[i][r][k] = mass * mu[k] * w / wxi * served;
                         }
@@ -1104,15 +1156,14 @@ inline FluidRateMult fluid_ratemult_rows(const FluidOdeSystem& sys, std::size_t 
  * Port of `solver_fluid_ratemult.m`: compose the three time-varying sources into
  * one per-event multiplier, or return an empty one when none is configured.
  *
- * REFERENCE SCALE MISMATCH, reproduced deliberately. The nominal the multiplier
- * divides by is `Mu{i}{c}(1)`, the FIRST PHASE RATE of the process, while the
- * numerator is `getRateAt(t)`, which for a MAPt is `map_lambda` of the segment,
- * i.e. a STATIONARY ARRIVAL rate. The two coincide for an NHPP, where the
- * process has one phase and the phase rate IS the arrival rate, and that is the
- * case the reference documents and uses. For a multi-phase MAPt they are
- * different quantities and the multiplier is off by their ratio. Ported as
- * written, because parity is the contract; flagged here and in
- * `_kb/06-solver-catalog.md` rather than silently corrected.
+ * THE NOMINAL IS AN ARRIVAL RATE. The numerator is `getRateAt(t)`, which for
+ * a MAPt is `map_lambda` of the segment, so the denominator is `map_lambda` of
+ * the BAKED nominal pair `d.D0`/`d.D1` (the width-weighted time average the
+ * constructor stores). Until 2026-12-06 both MATLAB and this port divided by
+ * `Mu{i}{c}(1)`, the FIRST PHASE RATE, which equals the arrival rate only for
+ * a one-phase (NHPP) source: a MAPt of scaled-copy segments a = [1 3] of a MAP
+ * with lambda 3.2 and |D0(1,1)| = 5 came out under-scaled by 0.64. Exact for
+ * scaled-copy segments, an approximation otherwise.
  */
 template <class T>
 FluidRateMult fluid_ratemult(const qn::NetworkStruct<T>& sn, const FluidOdeSystem& sys,
@@ -1140,9 +1191,10 @@ FluidRateMult fluid_ratemult(const qn::NetworkStruct<T>& sn, const FluidOdeSyste
         if (!sys.layout.enabled[i][c]) continue;
         const lang::Distrib<T>& d = sn.service[i][c];
         if (!d.has_schedule()) continue;
-        const std::vector<T> mu = d.mu_vec();
-        if (mu.empty()) continue;
-        const double nominal = num_traits<T>::to_double(mu[0]);
+        mam::Map<T> nominal_map;
+        nominal_map.D0 = d.D0;
+        nominal_map.D1 = d.D1;
+        const double nominal = num_traits<T>::to_double(mam::map_lambda(nominal_map));
         if (!(nominal > 0.0)) continue;
 
         std::vector<double> bp, seg_r;
@@ -1606,8 +1658,7 @@ FluidSolution fluid_dispatch(const qn::NetworkStruct<T>& sn, const FluidOptions&
     }
 
     const std::function<void(double, const double*, double*)> drift =
-        statedep_family ? fluid_drift_statedep(fluid_statedep_system(sn, sd_kind, opt.softmin_alpha,
-                                                                     opt.pstar))
+        statedep_family ? fluid_drift_statedep(fluid_statedep_system(sn, sd_kind, opt.softmin_alpha))
                         : fluid_drift(dsys);
 
     const std::vector<std::vector<std::size_t>> tbi_cells =
@@ -2279,7 +2330,8 @@ std::vector<FluidTranPoint> solver_fluid_transient(const qn::NetworkStruct<T>& s
         FluidTranPoint pt;
         pt.t = sol.t[j];
         Matrix<double> R;
-        fluid_closing_metrics(sn, sys, std::string("closing"), xs, pt.QN, pt.UN, R, pt.TN);
+        fluid_closing_metrics(sn, sys, std::string("closing"), xs, pt.QN, pt.UN, R, pt.TN,
+                              false);
         detail::fluid_snap_all(pt.QN, pt.UN, R, pt.TN);
         out.push_back(pt);
     }

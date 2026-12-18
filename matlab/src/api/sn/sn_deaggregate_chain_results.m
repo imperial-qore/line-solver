@@ -30,7 +30,12 @@
  % <tr><td>Uchain<td>Chain utilizations
  % <tr><td>Rchain<td>Chain response times
  % <tr><td>Tchain<td>Chain throughputs
- % <tr><td>Cchain<td>Chain system response times
+ % <tr><td>Cchain<td>Chain system response times (cycle times), as getAvgSys
+ % returns them; empty to derive C from Little's law alone. When given, C is
+ % split from it by Little's law at chain and class level: the chain holds
+ % Cchain*Xchain jobs, class k a share of them (njobs(k)/Nchain in a closed
+ % chain, its mean population share in an open chain), so C(k) is that class
+ % population over X(k)
  % <tr><td>Xchain<td>Chain system throughputs
  % </table>
  %
@@ -52,14 +57,15 @@ if isempty(ST)
     ST(isnan(ST))=0;
 end
 
-if ~isempty(Cchain)
-    error('Cchain input to sn_deaggregate_chain_results not yet supported');
-end
-
 Vsink = cellsum(sn.nodevisits);
 Vsink = Vsink(sn.nodetype==NodeType.Sink,:);
 
 S = sn.nservers;
+% stations whose discipline makes the waiting time independent of the class
+commonWait = false(1, sn.nstations);
+for i=1:sn.nstations
+    commonWait(i) = any(sn.sched(i) == [SchedStrategy.FCFS, SchedStrategy.SIRO, SchedStrategy.LCFS]);
+end
 %mu = sn.lldscaling; 
 %gamma = sn.cdscaling;
 
@@ -70,18 +76,20 @@ for c=1:sn.nchains
             % open chain
             X(k) = Xchain(c) * Vsink(k); 
         else
-            X(k) = Xchain(c) * alpha(sn.refstat(k),k);
+            % class throughput is read at that class's OWN reference station,
+            % which need not be the chain anchor Vchain is gauged at
+            X(k) = Xchain(c) * Vchain(sn.refstat(k),c) * alpha(sn.refstat(k),k);
         end
         for i=1:sn.nstations
             if isempty(Uchain)
                 if isinf(S(i))
-                    U(i,k) = ST(i,k) * (Xchain(c) * Vchain(i,c) / Vchain(sn.refstat(k),c)) * alpha(i,k);
+                    U(i,k) = ST(i,k) * (Xchain(c) * Vchain(i,c)) * alpha(i,k);
                 else
-                    U(i,k) = ST(i,k) * (Xchain(c) * Vchain(i,c) / Vchain(sn.refstat(k),c)) * alpha(i,k) / S(i);
+                    U(i,k) = ST(i,k) * (Xchain(c) * Vchain(i,c)) * alpha(i,k) / S(i);
                 end
             else
                 if isinf(S(i))
-                    U(i,k) = ST(i,k) * (Xchain(c) * Vchain(i,c) / Vchain(sn.refstat(k),c)) * alpha(i,k);
+                    U(i,k) = ST(i,k) * (Xchain(c) * Vchain(i,c)) * alpha(i,k);
                 else
                     % busy time splits by the class's share of the chain DEMAND,
                     % alpha*ST/STchain, an identity (U = T*S/c); alpha alone held
@@ -90,14 +98,30 @@ for c=1:sn.nchains
                 end
             end
             if Lchain(i,c) > 0
-                if ~isempty(Qchain)
+                if commonWait(i) && STchain(i,c) > 0 && isfinite(ST(i,k))
+                    % FCFS, SIRO and LCFS serve in an order blind to the class,
+                    % so every class of the chain waits the SAME time and only
+                    % its own service differs: R = (Rchain - STchain) + ST. The
+                    % demand split below is the PS law, and with service times
+                    % 3 and 8 in one chain at a saturated FCFS station it gave
+                    % R 16.6/44.1 where simulation reads 26.3/31.3; that skew
+                    % fed SolverLN's processor layers. Equal service times give
+                    % the same numbers either way, and the classes still sum to
+                    % the chain.
+                    if ~isempty(Qchain)
+                        Rvisit = Qchain(i,c) / Tchain(i,c);
+                        Q(i,k) = (Rvisit - STchain(i,c) + ST(i,k)) * Tchain(i,c) * alpha(i,k);
+                    else
+                        Q(i,k) = (Rchain(i,c) - STchain(i,c) + ST(i,k)) * Xchain(c) * Vchain(i,c) * alpha(i,k);
+                    end
+                elseif ~isempty(Qchain)
                     % within a product-form chain the classes at a station split
                     % the chain's jobs in proportion to their demand, not their
                     % visits: a 3-class re-entrant chain with service times 3:1.5:1
                     % came back as three equal thirds
                     Q(i,k) = Qchain(i,c) * demandShare(alpha(i,k), ST(i,k), STchain(i,c));
                 else
-                    Q(i,k) = Rchain(i,c) * ST(i,k) / STchain(i,c) * Xchain(c) * Vchain(i,c) / Vchain(sn.refstat(k),c) * alpha(i,k);
+                    Q(i,k) = Rchain(i,c) * ST(i,k) / STchain(i,c) * Xchain(c) * Vchain(i,c) * alpha(i,k);
                 end
                 T(i,k) = Tchain(i,c) * alpha(i,k);
                 R(i,k) = Q(i,k) / T(i,k);
@@ -115,6 +139,23 @@ for c=1:sn.nchains
             C(k) = sum(Q(:,k)) / X(k);
         else
             C(k) = sn.njobs(k) / X(k);
+        end
+    end
+    if ~isempty(Cchain)
+        % Little's law on the chain: Cchain(c)*Xchain(c) jobs in the system,
+        % of which class k holds its population share; C(k) is that class
+        % population over X(k). With Cchain = Nchain/Xchain (closed) or
+        % sum(Q)/Xchain (open) this is the C computed above.
+        Nchain = sum(sn.njobs(inchain));
+        if isinf(Nchain)
+            Qsys = sum(Q(:,inchain),1);
+            share = Qsys / sum(Qsys);
+        else
+            share = sn.njobs(inchain) / Nchain;
+        end
+        for j=1:length(inchain)
+            k = inchain(j);
+            C(k) = Cchain(c) * Xchain(c) * share(j) / X(k);
         end
     end
 end

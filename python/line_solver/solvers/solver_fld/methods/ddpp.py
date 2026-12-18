@@ -42,7 +42,7 @@ import numpy as np
 from scipy.linalg import solve_sylvester
 
 from line_solver.api.sn import SchedStrategy
-from line_solver.api.io.errors import LineNumericalError, LineUnsupportedValueError
+from line_solver.api.io.errors import LineInputError, LineNumericalError, LineUnsupportedValueError
 from ..options import FLDResult
 from ..ddpp_admits import fluid_ddpp_admits, ddpp_pair_active, _sched_of, _proc_of
 from .minnormal import FluidNonHyperbolicError
@@ -137,10 +137,8 @@ def fluid_ddpp_hyperbolic(sn, options):
     """
     try:
         solver_fluid_ddpp(sn, options, probe=True)
-    except FluidNonHyperbolicError as err:
-        return False, str(err), 'LINE:numerical:FluidNonHyperbolic'
     except LineNumericalError as err:
-        return False, str(err), getattr(err, 'error_id', None) or 'LINE:numerical:NonConvergence'
+        return False, str(err), err.identifier
     return True, '', ''
 
 
@@ -238,7 +236,7 @@ def solver_fluid_ddpp(sn, options, probe=False):
             continue
         ref = int(refstat[r])
         if idx[ref][r] is None:
-            raise LineUnsupportedValueError(
+            raise LineInputError(
                 "Class %d has no service process at its reference station, so its population "
                 "has no coordinate to start from." % r, error_id='LINE:input:Model')
         x[idx[ref][r]] += Nr * pies[(ref, r)]

@@ -119,11 +119,12 @@ DiffusionResult fluid_diffusion(const qn::NetworkStruct<T>& sn, const DiffusionO
         const std::size_t isf = sn.stateful_of_station(i + 1) - 1;
         for (std::size_t r = 0; r < K; ++r) keep.push_back(isf * K + r);
     }
+    const Matrix<T> rtd = sn.rt_dynamics();  // pass-through Routers folded out
     Matrix<double> rt_full(S * K, S * K, 0.0);
     if (sn.rt.rows() == S * K)
         for (std::size_t a = 0; a < S * K; ++a)
             for (std::size_t b = 0; b < S * K; ++b)
-                rt_full(a, b) = num_traits<T>::to_double(sn.rt(a, b));
+                rt_full(a, b) = num_traits<T>::to_double(rtd(a, b));
     const Matrix<double> P = mc::dtmc_stochcomp(rt_full, keep);
 
     // Arcs between coordinates a = i*K + r; a self-loop moves no job.

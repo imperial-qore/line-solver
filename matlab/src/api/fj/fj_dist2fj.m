@@ -48,9 +48,8 @@ function fjDist = fj_dist2fj(lineMAP, distType, sn, ist, r)
 
 fjDist = struct();
 
-% Get process type and mean rate
+% Get process type
 procType = sn.procid(ist, r);
-mean_rate = sn.rates(ist, r);
 
 % Extract D0 and D1 from LINE MAP format
 D0 = lineMAP{1};
@@ -64,7 +63,6 @@ end
 
 % Compute mean arrival/service rate (lambda or mu)
 lambda = map_lambda(lineMAP);
-mean_time = 1 / lambda;
 
 if strcmp(distType, 'arrival')
     % ===== ARRIVAL PROCESS =====

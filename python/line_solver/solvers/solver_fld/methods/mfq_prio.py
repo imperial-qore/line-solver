@@ -134,7 +134,7 @@ def mfq_prio_raw(sn, options: SolverFLDOptions) -> Tuple[Optional[dict], str]:
     try:
         fl = mfq_prio_queue(Qjoint, Rjoint, d, 'flMoms', 1, prec=prec, classes=classes)
         st = mfq_prio_queue(Qjoint, Rjoint, d, 'stMoms', 1, prec=prec, classes=classes)
-    except Exception as err:  # the reference catches every error and falls back
+    except Exception as err:  # noqa: BLE001 - the reference catches every error and falls back, reporting it
         return None, str(err)
     # FluidPrioQueue unwraps a single result
     if Kc == 1:

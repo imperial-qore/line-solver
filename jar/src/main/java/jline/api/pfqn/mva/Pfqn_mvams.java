@@ -79,10 +79,20 @@ public final class Pfqn_mvams {
                 // Reiser (1981) limited queue-dependent MVA: marginals only up to
                 // c_i-1, two population levels in memory, p_i(0|n) from the
                 // complement system rather than by subtraction. It returns the
-                // (M x R) residence time of the Pfqn_mva contract, Pfqn_mvald's
-                // per-station U, and honours mi as Pfqn_mva does (replicas).
+                // (M x R) residence time of the Pfqn_mva contract and honours mi as
+                // Pfqn_mva does (replicas). Its U is the per-station busy
+                // probability 1-p_i(0|N) (M x 1); this dispatcher returns the
+                // per-class utilization U(i,r) = X(r)*L(i,r)/S(i) on every branch
+                // instead, the (M x R) quantity Pfqn_mvaldms returns on the mixed one.
                 Pfqn_mvams_closed.Result rc = Pfqn_mvams_closed.pfqn_mvams_closed(L, N, Zlocal, miLocal, Slocal, false);
-                returnObject = new Ret.pfqnMVA(rc.X, rc.Q, rc.U, rc.C, rc.lG);
+                int R = L.getNumCols();
+                Matrix Upc = new Matrix(M, R);
+                for (int i = 0; i < M; i++) {
+                    for (int r = 0; r < R; r++) {
+                        Upc.set(i, r, rc.X.get(r) * L.get(i, r) / Slocal.get(i));
+                    }
+                }
+                returnObject = new Ret.pfqnMVA(rc.X, rc.Q, Upc, rc.C, rc.lG);
             }
         }
         return returnObject;

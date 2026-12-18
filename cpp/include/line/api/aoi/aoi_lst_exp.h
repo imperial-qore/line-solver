@@ -35,7 +35,10 @@ namespace aoi {
 template <class T>
 Lst<T> aoi_lst_exp(const T& mu) {
     detail::require_positive(mu, "aoi_lst_exp", "the rate mu");
-    return [mu](const T& s) { return T(mu / (mu + s)); };
+    Lst<T> lst = [mu](const T& s) { return T(mu / (mu + s)); };
+    if constexpr (std::is_same<T, double>::value)
+        lst.set_complex([mu](const std::complex<double>& s) { return mu / (mu + s); });
+    return lst;
 }
 
 }  // namespace aoi

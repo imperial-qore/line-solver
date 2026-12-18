@@ -57,7 +57,7 @@ def _tuple_to_mmap(D0: np.ndarray, D_list: List[np.ndarray]) -> MMAP:
 def npfqn_traffic_merge(
     MMAPa: Dict[int, Optional[MMAP]],
     config_merge: str = "default",
-    config_compress: Optional[str] = None
+    config_compress: Optional[str] = "default"
 ) -> Optional[MMAP]:
     """
     Merge multiple MMAP traffic flows.
@@ -77,8 +77,11 @@ def npfqn_traffic_merge(
             - "interpos": fit each flow with m3pp2m_fitc_theoretical and
               interleave the fits (m3pp2m_interleave)
         config_compress: Compression configuration. Options:
-            - None, "none": No compression
-            - "default": mmap_compress(SMMAP)
+            - "default" (also when missing, i.e. None, as MATLAB, the JAR and
+              C++ default a missing config.compress): mmap_compress(SMMAP)
+            - "none": No compression
+            Any other value compresses nothing, as MATLAB's switch, which acts
+            on 'none' and 'default' only.
 
     Returns:
         Merged and normalized MMAP (a single flow is returned unchanged, as in
@@ -148,7 +151,9 @@ def npfqn_traffic_merge(
     else:
         raise LineInputError(f"Unsupported configuration for merge: {config_merge}", error_id='LINE:input:Option')
 
-    # Apply compression if requested
+    # Apply compression if requested; a missing value is 'default', as in npfqn_traffic_merge.m
+    if config_compress is None:
+        config_compress = "default"
     if config_compress == "default":
         D0_c, D_list_c = mmap_compress(SMMAP[0], SMMAP[1:])
         SMMAP = _tuple_to_mmap(D0_c, D_list_c)

@@ -35,9 +35,7 @@
 #include <string>
 #include <vector>
 
-#include <sys/stat.h>
-#include <sys/statvfs.h>
-
+#include "line/util/platform.h"
 #include "line/util/subprocess.h"
 
 namespace line {
@@ -81,11 +79,16 @@ inline long long docker_free_bytes() {
         util::capture({"docker", "info", "--format", "{{.DockerRootDir}}"}, 15);
     std::string root = r.exitCode == 0 ? util::trim(r.out) : std::string();
     if (root.empty()) root = "/var/lib/docker";
+#ifdef _WIN32
+    // Docker Desktop reports a path inside its Linux VM, whose disk this host
+    // cannot measure; say "unknown" rather than measure the wrong drive.
+    if (root[0] == '/') return -1;
+#endif
 
     // The root dir may not exist for, or be readable by, this user: walk up to
     // an existing ancestor so the statvfs reports a real filesystem.
-    struct stat st;
-    while (!root.empty() && ::stat(root.c_str(), &st) != 0) {
+    platform::FileStat st;
+    while (!root.empty() && !platform::stat_file(root, st)) {
         const std::size_t slash = root.find_last_of('/');
         if (slash == std::string::npos) break;
         root = slash == 0 ? std::string("/") : root.substr(0, slash);
@@ -93,10 +96,7 @@ inline long long docker_free_bytes() {
     }
     if (root.empty()) root = "/";
 
-    struct statvfs vfs;
-    if (::statvfs(root.c_str(), &vfs) != 0) return -1;
-    const long long usable =
-        static_cast<long long>(vfs.f_bavail) * static_cast<long long>(vfs.f_frsize);
+    const long long usable = platform::free_disk_bytes(root);
     return usable > 0 ? usable : -1;
 }
 

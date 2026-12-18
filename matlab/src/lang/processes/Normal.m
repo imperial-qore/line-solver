@@ -97,11 +97,11 @@ classdef Normal < ContinuousDistribution
             % L = EVALST(S)
 
             % Evaluate the Laplace-Stieltjes transform of the distribution
-            % function at s: E[e^(-sX)] = exp(mu*s + 0.5*sigma^2*s^2)
-            % Note: this is the moment-generating function evaluated at -s
+            % function at s: E[e^(-sX)] = exp(-mu*s + 0.5*sigma^2*s^2),
+            % i.e. the moment-generating function evaluated at -s
             mu = self.getParam(1).paramValue;
             sigma = self.getParam(2).paramValue;
-            L = exp(mu * s + 0.5 * sigma * sigma * s * s);
+            L = exp(-mu * s + 0.5 * sigma * sigma * s .* s);
         end
 
         function X = sample(self, n)

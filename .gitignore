@@ -47,6 +47,7 @@ claude_prompts/
 maven/
 release/*.zip
 release/*.tgz
+release/linesolver_*.tar.gz
 release/test*
 release/README.textile
 README.textile
@@ -112,6 +113,7 @@ gha-creds-*.json
 
 # MATLAB Coder MEX codegen build artifacts (generated)
 **/codegen/mex/
+/build/matlab-mex/
 
 # Startup-folder Java classpath override. MATLAB reads a javaclasspath.txt from
 # the startup folder as well as from prefdir, and the startup-folder entries

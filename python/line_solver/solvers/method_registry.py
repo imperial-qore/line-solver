@@ -19,6 +19,16 @@ METHODS = {
         'meanfield',
         'grouped',
     ),
+    'AUTO': (
+        'default',
+        'heur',
+        'sim',
+        'exact',
+        'fast',
+        'accurate',
+        'bound',
+        'auto',
+    ),
     'BA': (
         'default',
         'auto.upper',
@@ -105,6 +115,7 @@ METHODS = {
     ),
     'FLD': (
         'default',
+        'fld.default',
         'matrix',
         'fld.matrix',
         'pnorm',
@@ -312,6 +323,7 @@ METHODS = {
     'NC': (
         'default',
         'exact',
+        'enum',
         'divdiff',
         'rayint',
         'spm',

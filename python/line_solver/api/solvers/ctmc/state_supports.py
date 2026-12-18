@@ -70,10 +70,29 @@ def solver_ctmc_state_supports(sn, solver_name='SolverCTMC'):
     exp_id = int(ProcessType.EXP.value)
     # RENEGE fires at (waiting jobs) * impatienceMu with no per-job patience phase,
     # so the law must be EXPONENTIAL, not merely Markovian (sn_patience_exp_refusal)
-    from ...sn.patience import sn_patience_exp_refusal
-    why = sn_patience_exp_refusal(sn)
+    # A Matching (FCFM) station is the exception: its word keeps a patience phase
+    # per waiting job (after_event_station_matching), so any Markovian law serves.
+    from ...sn.patience import sn_patience_exp_refusal, sn_patience_refusal
+    why = ''
+    ic = getattr(sn, 'impatienceClass', None)
+    if ic is not None and np.ndim(ic) == 2:
+        for ist in range(np.shape(ic)[0]):
+            is_fcfm = getattr(sn.sched[ist], 'name', None) == 'FCFM'
+            for r in range(np.shape(ic)[1]):
+                why = (sn_patience_refusal(sn, ist, r) if is_fcfm
+                       else sn_patience_exp_refusal(sn, ist, r))
+                if why:
+                    break
+            if why:
+                break
     if why:
         return False, why + ' Use SolverLDES or SolverJMT for any other patience.'
+    # The word of a Matching (FCFM) station is enumerated up to its capacity.
+    for ist in range(int(sn.nstations)):
+        if getattr(sn.sched[ist], 'name', None) == 'FCFM' and not np.isfinite(float(sn.cap[ist])):
+            return False, ('%s needs a finite capacity at Matching node %s (set_cap). Use SolverNC '
+                           'for the infinite-buffer product form.'
+                           % (solver_name, sn.nodenames[int(sn.stationToNode[ist])]))
     balk = getattr(sn, 'balkingStrategy', None)
     if balk is not None and np.size(balk) > 0:
         balk = np.asarray(balk)

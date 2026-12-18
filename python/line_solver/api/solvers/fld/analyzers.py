@@ -138,14 +138,9 @@ def closing_method_analyzer(
     Uses closing approximations and state-dependent methods for networks
     that cannot be handled by the matrix method (e.g., DPS, open classes).
 
-    Implementation based on Section 7.2 of Ruuskanen et al., PEVA 151 (2021),
-    with adaptations for state-dependent scheduling.
-
-    The closing method:
-    1. Computes throughputs at each station assuming full network load
-    2. Applies state-dependent approximations for scheduling strategies
-    3. Solves for eventual visit probabilities
-    4. Computes response times and utilizations
+    Integrates the fluid ODEs of solver_fluid_closing.m (INF/EXT/PS/DPS/FCFS/
+    GPS drift, FCFS closing iteration) through ClosingMethod, the same port
+    SolverFLD runs for method 'closing'.
 
     Args:
         sn: Network structure
@@ -157,6 +152,13 @@ def closing_method_analyzer(
     References:
         MATLAB: matlab/src/solvers/FLD/solver_fluid_closing.m
     """
+    # The port of solver_fluid_closing.m lives in
+    # solvers/solver_fld/methods/closing.py (ClosingMethod), which SolverFLD
+    # itself runs for method 'closing'. This entry point delegates to it, so the
+    # api-level analyzer and the solver return the same answer.
+    from ....solvers.solver_fld.options import SolverFLDOptions as _ClosingOptions
+    from ....solvers.solver_fld.methods.closing import ClosingMethod
+
     start_time = time.time()
 
     if options is None:
@@ -164,160 +166,53 @@ def closing_method_analyzer(
     else:
         options.method = 'closing'
 
+    copts = _ClosingOptions(method='closing')
+    copts.tol = options.tol
+    copts.verbose = options.verbose
+    copts.stiff = options.stiff
+    copts.iter_max = options.iter_max
+    copts.timespan = options.timespan
+    copts.init_sol = options.init_sol
+    copts.odemaxstep = options.odemaxstep
+    copts.odesolver = options.odesolver
+    copts.hide_immediate = options.hide_immediate
+    copts.config = dict(options.config) if options.config else {}
+    if options.tranpoints is not None:
+        copts.tranpoints = options.tranpoints
+
+    res = ClosingMethod(sn, copts).solve()
+
     M = sn.nstations
     K = sn.nclasses
+    t = np.asarray(res.t, dtype=float).ravel() if res.t is not None else np.array([0.0])
+    nt = len(t)
 
-    # Initialize result matrices
-    Q = np.zeros((M, K))
-    U = np.zeros((M, K))
-    R = np.zeros((M, K))
-    T = np.zeros((M, K))
+    def _per_time(series):
+        # SolverFLDReturn carries one (M x K) array per time point; ClosingMethod
+        # keys its trajectories by (station, class).
+        out = [np.zeros((M, K)) for _ in range(nt)]
+        for (i, k), traj in (series or {}).items():
+            traj = np.asarray(traj, dtype=float).ravel()
+            for j in range(min(nt, len(traj))):
+                out[j][i, k] = traj[j]
+        return out
 
-    # Get scheduling strategies and visit ratios
-    sched_dict = sn.sched if sn.sched else {}
-    rates = sn.rates if sn.rates is not None else np.ones((M, K))
-    visits = sn.visits if sn.visits else {0: np.ones((M, K))}
-
-    # Compute service times
-    S = 1.0 / (rates + 1e-10)
-
-    # Get aggregate visit ratios
-    V_agg = np.zeros((M, K))
-    for c in visits:
-        if isinstance(visits[c], np.ndarray):
-            V_agg += visits[c]
-
-    # Compute aggregate throughputs
-    total_lambda = 0
-    for k in range(K):
-        if sn.njobs[k] == np.inf:  # Open class
-            total_lambda += np.sum(rates[:, k])
-
-    # Main iteration to compute throughputs
-    for m in range(M):
-        station_sched = sched_dict.get(m, SchedStrategy.FCFS)
-
-        for k in range(K):
-            # Compute throughput at station m for class k
-            if V_agg[m, k] > 0:
-                if _sched_is(station_sched, SchedStrategy.INF):
-                    # Delay station: throughput = arrival rate
-                    T[m, k] = total_lambda if k < len(rates) else 0
-                    Q[m, k] = T[m, k] * S[m, k] * V_agg[m, k]
-                    U[m, k] = Q[m, k]
-                    R[m, k] = S[m, k] * V_agg[m, k]
-
-                elif _sched_is(station_sched, SchedStrategy.PS):
-                    # Processor Sharing: exact geometric approximation
-                    # Simplified computation for state-dependent PS
-                    T[m, k] = total_lambda * V_agg[m, k] / np.sum(V_agg[m, :])
-                    rho_m = np.sum(T[m, :]) * S[m, 0] if S[m, 0] > 0 else 0
-
-                    if rho_m < 1.0:
-                        # Use approximation for queue length
-                        U[m, k] = T[m, k] * S[m, k]
-                        Q[m, k] = U[m, k] / (1.0 - rho_m + 1e-10)
-                        R[m, k] = Q[m, k] / (T[m, k] + 1e-10)
-                    else:
-                        Q[m, k] = sn.njobs[k] if np.isfinite(sn.njobs[k]) else 1
-                        R[m, k] = Q[m, k] / (T[m, k] + 1e-10)
-                        U[m, k] = 1.0
-
-                elif _sched_is(station_sched, SchedStrategy.DPS):
-                    # Discriminatory Processor Sharing: weighted by schedparam
-                    T[m, k] = total_lambda * V_agg[m, k] / np.sum(V_agg[m, :])
-
-                    # Get weight for this class (default 1.0)
-                    w_k = 1.0
-                    if hasattr(sn, 'schedparam') and sn.schedparam is not None:
-                        if m < sn.schedparam.shape[0] and k < sn.schedparam.shape[1]:
-                            w_k = sn.schedparam[m, k]
-
-                    # Compute weighted total for all classes at this station
-                    weighted_total = 0.0
-                    for kk in range(K):
-                        w_kk = 1.0
-                        if hasattr(sn, 'schedparam') and sn.schedparam is not None:
-                            if m < sn.schedparam.shape[0] and kk < sn.schedparam.shape[1]:
-                                w_kk = sn.schedparam[m, kk]
-                        # Weight by expected queue length contribution
-                        weighted_total += w_kk * V_agg[m, kk]
-
-                    # Effective service time scaled by weight ratio
-                    if weighted_total > 0:
-                        weight_share = w_k * V_agg[m, k] / weighted_total
-                    else:
-                        weight_share = 1.0 / K
-
-                    S_eff = S[m, k] / w_k if w_k > 0 else S[m, k]
-                    rho_m = np.sum(T[m, :] * S[m, :])
-
-                    if rho_m < 1.0:
-                        U[m, k] = T[m, k] * S[m, k]
-                        Q[m, k] = U[m, k] / (1.0 - rho_m + 1e-10)
-                        R[m, k] = S_eff + (Q[m, k] - U[m, k]) / (T[m, k] + 1e-10) * weight_share
-                    else:
-                        Q[m, k] = sn.njobs[k] if np.isfinite(sn.njobs[k]) else 1
-                        R[m, k] = Q[m, k] / (T[m, k] + 1e-10)
-                        U[m, k] = 1.0
-
-                else:  # FCFS, etc.
-                    # General approximation for other scheduling strategies
-                    # Use MVA-like approximation
-                    T[m, k] = total_lambda * V_agg[m, k] / np.sum(V_agg[m, :])
-                    mu_m = rates[m, k] if k < rates.shape[1] else 1.0
-                    U[m, k] = T[m, k] * S[m, k] / (sn.nservers[m] if m < len(sn.nservers) else 1)
-
-                    if U[m, k] < 1.0:
-                        # Use diffusion approximation for FCFS
-                        rho_m = np.sum(T[m, :]) / (sn.nservers[m] if m < len(sn.nservers) else 1)
-                        Q[m, k] = U[m, k] + (U[m, k] * rho_m) / (1.0 - rho_m + 1e-10)
-                        R[m, k] = Q[m, k] / (T[m, k] + 1e-10)
-                    else:
-                        Q[m, k] = sn.njobs[k] if np.isfinite(sn.njobs[k]) else 1
-                        R[m, k] = Q[m, k] / (T[m, k] + 1e-10)
-                        U[m, k] = 1.0
-
-    # Compute cycle times
-    C = np.sum(R, axis=0, keepdims=True)
-
-    # Compute system throughputs
-    X = np.zeros((1, K))
-    for k in range(K):
-        if np.sum(C[:, k]) > 0:
-            if np.isfinite(sn.njobs[k]):
-                X[0, k] = sn.njobs[k] / (np.sum(C[:, k]) + 1e-10)
-            else:
-                X[0, k] = np.sum(T[:, k])
-
-    # Clean up numerical issues
-    Q = np.abs(Q)
-    U = np.minimum(U, 1.0)
-    R = np.abs(R)
-    T = np.abs(T)
-    Q[np.isnan(Q)] = 0
-    U[np.isnan(U)] = 0
-    R[np.isnan(R)] = 0
-    T[np.isnan(T)] = 0
-
-    result = SolverFLDReturn(
-        Q=Q,
-        U=U,
-        R=R,
-        T=T,
-        C=C,
-        X=X,
-        Qt=[Q],
-        Ut=[U],
-        Tt=[T],
-        t=np.array([0.0]),
-        odeStateVec=None,
+    return SolverFLDReturn(
+        Q=res.QN,
+        U=res.UN,
+        R=res.RN,
+        T=res.TN,
+        C=res.CN,
+        X=res.XN,
+        Qt=_per_time(res.QNt),
+        Ut=_per_time(res.UNt),
+        Tt=_per_time(res.TNt),
+        t=t,
+        odeStateVec=res.xvec,
         runtime=time.time() - start_time,
         method='closing',
-        it=1
+        it=res.iterations,
     )
-
-    return result
 
 
 def _has_dps_scheduling(sn: NetworkStruct) -> bool:

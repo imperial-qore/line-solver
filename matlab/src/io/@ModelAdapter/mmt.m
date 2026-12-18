@@ -133,13 +133,14 @@ for f=forkIndexes
     end
     % find chains associated to classes forked by f
     forkedChains = find(sum(sn.chains(:,forkedClasses{f}),2));
+    refstatchain = sn_get_refstat_chain(sn);
     for fc=forkedChains'
         % create a new open class for each class in forkedChains
         oclass = {};
         inchain = find(sn.chains(fc,:)); inchain = inchain(:)';
 
         % see _kb/12-interfaces-and-docs.md (@ModelAdapter: JMT export helpers) for rationale
-        refStationIdx = sn.refstat(inchain(1));
+        refStationIdx = refstatchain(fc);
         refStatefulIdx = sn.stationToStateful(refStationIdx);
         refNodeIdx = sn.statefulToNode(refStatefulIdx);
         K = sn.nclasses;

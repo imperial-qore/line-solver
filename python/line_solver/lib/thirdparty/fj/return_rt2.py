@@ -203,8 +203,31 @@ def _compute_t_nare(D0, D1, S_Arr, A_jump):
     B = np.kron(np.eye(ms), D1)
     Cm = np.kron(A_jump, np.eye(ma))
     H = np.block([[A, B], [-Cm, -S_Arr]])
-    # Sort eigenvalues with negative real part (stable) to the leading block.
-    Tsch, Z, sdim = schur(H, output='real', sort='lhp')
+    # computeT_NARE.m orders the m eigenvalues of SMALLEST real part first. That
+    # set is NOT the open left half-plane: H always has a zero eigenvalue (its
+    # rows sum to zero, D0 + D1 and S + A_jump being generators) and it belongs
+    # to the m smallest, since H has only m - 1 eigenvalues of negative real
+    # part. Sorting by 'lhp' left that zero to the sign of its round-off, so on
+    # about half of all models only m - 1 columns were ordered and the m-th was
+    # an arbitrary unstable one, giving a T with no relation to the reference
+    # (percentiles near 200 where MATLAB has 2.3). Shifting H by a point
+    # strictly between the m-th and (m+1)-th smallest real parts selects
+    # exactly MATLAB's set, with no tie to round-off.
+    re = np.sort(np.linalg.eigvals(H).real)
+    if not re[m] > re[m - 1]:
+        from line_solver.api.io.errors import LineNumericalError
+        raise LineNumericalError(
+            "computeT_NARE: the m eigenvalues of smallest real part split a complex conjugate pair "
+            "or a repeated eigenvalue, so the stable invariant subspace of the Riccati pencil is not "
+            "defined and neither is the T matrix of this model",
+            error_id='LINE:numerical:Degenerate')
+    sigma = 0.5 * (re[m - 1] + re[m])
+    Tsch, Z, sdim = schur(H - sigma * np.eye(2 * m), output='real', sort='lhp')
+    if sdim != m:
+        from line_solver.api.io.errors import LineNumericalError
+        raise LineNumericalError(
+            "computeT_NARE: the ordered Schur form selected %d eigenvalues where the Riccati "
+            "pencil needs %d" % (sdim, m), error_id='LINE:numerical:Degenerate')
     Q11 = Z[0:m, 0:m]
     Q21 = Z[m:2 * m, 0:m]
     X = np.linalg.solve(Q11.T, Q21.T).T  # X = Q21 * inv(Q11)

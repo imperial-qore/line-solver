@@ -28,9 +28,11 @@
  * a transient result read off a different grid cannot be compared point for
  * point with the reference at all.
  *
- * PH SERVICE IS SINGLE-SERVER ONLY, in both branches, and the reference says so
- * (`Transient QBD with PH service supports single-server only`): the level
- * phase would have to carry the multiset of in-service phases. Refused by name.
+ * PH SERVICE ON c > 1 SERVERS takes the exact multiset levels of `ldqbd_mphc`
+ * (the phase counts of the min(n,c) busy servers), in both branches, as the
+ * reference does since 2026-12-06. A correlated (non-renewal) MAP service on
+ * c > 1 servers stays refused by name: it carries its phase across services,
+ * which the empty-queue initial state does not specify.
  */
 
 #include <algorithm>
@@ -39,11 +41,13 @@
 #include <string>
 #include <vector>
 
+#include "line/api/mam/ldqbd_mphc.h"
 #include "line/api/mam/libqbd_taylor.h"
 #include "line/api/mam/map_moment.h"
 #include "line/lang/distribution.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/mam/mam_types.h"
+#include "line/solvers/mam/solver_mam_basic.h"
 #include "line/util/error.h"
 #include "line/util/expm.h"
 #include "line/util/linalg.h"
@@ -149,10 +153,13 @@ TranResult<T> solver_mam_ldqbd_transient(const qn::NetworkStruct<T>& L, const Ma
             texit(i, 0) = -s;
         }
     }
-    if (isPH && nServers > 1.0)
+    // A renewal PH service on c > 1 servers takes the multiset blocks of
+    // ldqbd_mphc; a correlated MAP service there stays refused, as in MATLAB.
+    const bool isPHc = isPH && nServers > 1.0;
+    if (isPHc && !basic_detail::is_renewal_map(PHq))
         throw UnsupportedError(ErrorKind{"MultiServer"},
-            "solver_mam_ldqbd_transient: transient QBD with PH service supports single-server "
-            "queues only; the level phase would have to carry the multiset of in-service phases");
+            "solver_mam_ldqbd_transient: transient QBD with a correlated (non-renewal) MAP "
+            "service supports single-server queues only");
 
     const double T_start = opt.timespan_start;
     const double T_end = opt.timespan_end;
@@ -172,7 +179,49 @@ TranResult<T> solver_mam_ldqbd_transient(const qn::NetworkStruct<T>& L, const Ma
         const std::size_t Cap = static_cast<std::size_t>(std::llround(bufCap));
         std::size_t dim;
         Matrix<T> Q;
-        if (!isPH) {
+        std::vector<std::size_t> lvlOff;
+        std::vector<std::vector<T>> depRate;
+        if (isPHc && Cap == 0) {
+            // a buffer of 0 admits no job: the chain is the single empty state
+            // (ldqbd_mphc needs a level above the empty one, so it is not called)
+            lvlOff.assign(2, 0);
+            lvlOff[1] = 1;
+            dim = 1;
+            Q = Matrix<T>(1, 1, zero);
+            depRate.assign(1, std::vector<T>());
+        } else if (isPHc) {
+            // M/PH/c: multiset levels from ldqbd_mphc, no arrival out of level Cap
+            // (a Cap below nServers is exact: level n holds min(n, nServers) busy servers)
+            std::vector<T> arr(Cap + 1, lambda);
+            arr[Cap] = zero;
+            const LdqbdMphcBlocks<T> blk =
+                ldqbd_mphc(PHq.D0, PHq.D1, alphaV, nServers, arr, std::vector<T>());
+            lvlOff.assign(Cap + 2, 0);
+            for (std::size_t n = 0; n <= Cap; ++n) lvlOff[n + 1] = lvlOff[n] + blk.Q1[n].rows();
+            dim = lvlOff[Cap + 1];
+            Q = Matrix<T>(dim, dim, zero);
+            depRate.assign(Cap + 1, std::vector<T>());
+            for (std::size_t n = 0; n <= Cap; ++n) {
+                const Matrix<T>& B1 = blk.Q1[n];
+                for (std::size_t i = 0; i < B1.rows(); ++i)
+                    for (std::size_t j = 0; j < B1.cols(); ++j) Q(lvlOff[n] + i, lvlOff[n] + j) = B1(i, j);
+                if (n < Cap) {
+                    const Matrix<T>& B0 = blk.Q0[n];
+                    for (std::size_t i = 0; i < B0.rows(); ++i)
+                        for (std::size_t j = 0; j < B0.cols(); ++j)
+                            Q(lvlOff[n] + i, lvlOff[n + 1] + j) = B0(i, j);
+                }
+                if (n > 0) {
+                    const Matrix<T>& B2 = blk.Q2[n];   // Q2[n] leaves level n
+                    depRate[n].assign(B2.rows(), zero);
+                    for (std::size_t i = 0; i < B2.rows(); ++i)
+                        for (std::size_t j = 0; j < B2.cols(); ++j) {
+                            Q(lvlOff[n] + i, lvlOff[n - 1] + j) = B2(i, j);
+                            depRate[n][i] += B2(i, j);
+                        }
+                }
+            }
+        } else if (!isPH) {
             dim = Cap + 1;
             Q = Matrix<T>(dim, dim, zero);
             for (std::size_t n = 0; n <= Cap; ++n) {
@@ -218,6 +267,19 @@ TranResult<T> solver_mam_ldqbd_transient(const qn::NetworkStruct<T>& L, const Ma
             times.push_back(T_start + static_cast<double>(t) * dt);
             T qv = zero, uv = zero, tv = zero;
             for (std::size_t n = 0; n <= Cap; ++n) {
+                if (isPHc) {
+                    T pl = zero;
+                    for (std::size_t j = lvlOff[n]; j < lvlOff[n + 1]; ++j) pl += pi[j];
+                    qv += num_traits<T>::from_int(static_cast<int>(n)) * pl;
+                    if (n >= 1) {
+                        uv += num_traits<T>::from_double(
+                                  std::min(static_cast<double>(n), static_cast<double>(c)) /
+                                  static_cast<double>(c)) * pl;
+                        for (std::size_t j = lvlOff[n]; j < lvlOff[n + 1]; ++j)
+                            tv += pi[j] * depRate[n][j - lvlOff[n]];
+                    }
+                    continue;
+                }
                 T pn = zero;
                 if (!isPH) {
                     pn = pi[n];
@@ -249,7 +311,23 @@ TranResult<T> solver_mam_ldqbd_transient(const qn::NetworkStruct<T>& L, const Ma
     } else {
         // ---- infinite capacity: libQBD's adaptive Taylor series -----------
         LibQbdProcess<T> proc;
-        if (!isPH) {
+        std::vector<std::vector<T>> depRateInf;
+        if (isPHc) {
+            // M/PH/c: multiset levels 0..c from ldqbd_mphc, repeating from c+1 on
+            const std::vector<T> arr(static_cast<std::size_t>(c) + 2, lambda);
+            const LdqbdMphcBlocks<T> blk =
+                ldqbd_mphc(PHq.D0, PHq.D1, alphaV, nServers, arr, std::vector<T>());
+            proc.add_zero_level(blk.Q1[0], blk.Q0[0]);
+            for (std::size_t n = 1; n <= c; ++n) proc.add_level(blk.Q2[n], blk.Q1[n], blk.Q0[n]);
+            proc.add_final_level(blk.Q2[c + 1], blk.Q1[c + 1]);
+            depRateInf.assign(static_cast<std::size_t>(c) + 2, std::vector<T>());
+            for (std::size_t n = 1; n <= c + 1; ++n) {
+                const Matrix<T>& B2 = blk.Q2[n];
+                depRateInf[n].assign(B2.rows(), zero);
+                for (std::size_t i = 0; i < B2.rows(); ++i)
+                    for (std::size_t j = 0; j < B2.cols(); ++j) depRateInf[n][i] += B2(i, j);
+            }
+        } else if (!isPH) {
             proc.add_zero_level(Matrix<T>(1, 1, T(-lambda)), Matrix<T>(1, 1, lambda));
             for (unsigned n = 1; n + 1 <= c; ++n) {
                 const T dep = num_traits<T>::from_int(static_cast<int>(n)) * mu;
@@ -285,7 +363,12 @@ TranResult<T> solver_mam_ldqbd_transient(const qn::NetworkStruct<T>& L, const Ma
                 uv += num_traits<T>::from_double(
                           std::min(static_cast<double>(n), static_cast<double>(c)) /
                           static_cast<double>(c)) * pn;
-                if (!isPH) {
+                if (isPHc) {
+                    const std::vector<T>& dr =
+                        depRateInf[std::min<std::size_t>(n, static_cast<std::size_t>(c) + 1)];
+                    for (std::size_t i = 0; i < d[n].size() && i < dr.size(); ++i)
+                        tv += d[n][i] * dr[i];
+                } else if (!isPH) {
                     tv += num_traits<T>::from_double(
                               std::min(static_cast<double>(n), static_cast<double>(c))) * mu * pn;
                 } else {

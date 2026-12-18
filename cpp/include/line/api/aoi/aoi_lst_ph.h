@@ -55,7 +55,7 @@ Lst<T> aoi_lst_ph(const std::vector<T>& alpha, const Matrix<T>& Tmat) {
     std::vector<T> t = mulvec(Tmat, ones<T>(n));
     for (std::size_t i = 0; i < n; ++i) t[i] = -t[i];
 
-    return [alpha, Tmat, t, n](const T& s) {
+    Lst<T> lst = [alpha, Tmat, t, n](const T& s) {
         Matrix<T> A(n, n, num_traits<T>::from_int(0));
         for (std::size_t i = 0; i < n; ++i)
             for (std::size_t j = 0; j < n; ++j) A(i, j) = (i == j ? T(s - Tmat(i, j)) : T(-Tmat(i, j)));
@@ -66,6 +66,23 @@ Lst<T> aoi_lst_ph(const std::vector<T>& alpha, const Matrix<T>& Tmat) {
         for (std::size_t i = 0; i < n; ++i) v += alpha[i] * x[i];
         return v;
     };
+    if constexpr (std::is_same<T, double>::value)
+        lst.set_complex([alpha, Tmat, t, n](const std::complex<double>& s) {
+            std::vector<std::vector<std::complex<double>>> A(
+                n, std::vector<std::complex<double>>(n, std::complex<double>(0.0, 0.0)));
+            std::vector<std::complex<double>> b(n);
+            for (std::size_t i = 0; i < n; ++i) {
+                for (std::size_t j = 0; j < n; ++j)
+                    A[i][j] = (i == j) ? std::complex<double>(s - Tmat(i, j))
+                                       : std::complex<double>(-Tmat(i, j), 0.0);
+                b[i] = std::complex<double>(t[i], 0.0);
+            }
+            const std::vector<std::complex<double>> x = detail::complex_solve(A, b);
+            std::complex<double> v(0.0, 0.0);
+            for (std::size_t i = 0; i < n; ++i) v += alpha[i] * x[i];
+            return v;
+        });
+    return lst;
 }
 
 }  // namespace aoi

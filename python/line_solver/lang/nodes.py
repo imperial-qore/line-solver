@@ -12,7 +12,7 @@ import numpy as np
 from .base import (
     Node, Station, StatefulNode, JobClass, NodeType, SchedStrategy,
     SchedStrategyType, JoinStrategy, DropStrategy, ReplacementStrategy,
-    RoutingStrategy
+    RoutingStrategy, invalidates_struct
 )
 from ..distributions.continuous import Immediate
 from line_solver.api.io.errors import LineInputError, LineUnsupportedError, LineUnsupportedValueError
@@ -234,6 +234,7 @@ class Queue(Station):
         """Get scheduling parameter for a job class."""
         return self._sched_param.get(jobclass, 1.0)
 
+    @invalidates_struct
     def set_swap_graph(self, graph) -> None:
         """
         Set the class compatibility/swap graph of a pass-and-swap (PAS) queue.
@@ -262,6 +263,7 @@ class Queue(Station):
         """Return the (nclasses x nclasses) swap graph of a PAS queue, or None."""
         return self._swap_graph
 
+    @invalidates_struct
     def set_quantum(self, *args) -> None:
         """
         Set the time slice (quantum) of a round-robin (SchedStrategy.RR) queue.
@@ -304,6 +306,7 @@ class Queue(Station):
         c = int(jobclass.get_index0())
         return self._quantum.get(c)
 
+    @invalidates_struct
     def set_service_rate_function(self, mu_fun) -> None:
         """
         Set the total service rate function mu(c) of a pass-and-swap (PAS) queue.
@@ -598,6 +601,7 @@ class Queue(Station):
             return
         super().set_number_of_servers(value)
 
+    @invalidates_struct
     def set_limit(self, limit: int) -> None:
         """
         Set the maximum number of jobs in service for LPS (Limited Processor
@@ -682,6 +686,7 @@ class Queue(Station):
         """Get the list of server types."""
         return self._server_types if self._server_types else []
 
+    @invalidates_struct
     def set_hetero_sched_policy(self, policy) -> None:
         """
         Set the heterogeneous scheduling policy.
@@ -734,6 +739,7 @@ class Queue(Station):
             return None
         return self._hetero_service.get((jobclass, server_type))
 
+    @invalidates_struct
     def set_server_parallelism(self, jobclass, n: int) -> None:
         """
         Set the number of servers a job of this class seizes for the whole of its
@@ -798,6 +804,7 @@ class Queue(Station):
     # POLLING AND SWITCHOVER METHODS
     # =========================================================================
 
+    @invalidates_struct
     def set_polling_type(self, polling_type, k=None) -> None:
         """
         Set the polling type for this queue.
@@ -829,6 +836,7 @@ class Queue(Station):
         """Get the polling type for this queue."""
         return getattr(self, '_polling_type', None)
 
+    @invalidates_struct
     def set_polling_k(self, k):
         """Set the k parameter for k-limited polling (wrapper-compatible name)."""
         self._polling_k = int(round(float(k)))
@@ -848,6 +856,7 @@ class Queue(Station):
         model = self.get_model()
         return list(model.get_classes()).index(c)
 
+    @invalidates_struct
     def set_polling_table(self, table, swlegs=None) -> None:
         """
         Visit the buffers in the order of a polling table (Haverkort 9.1.2).
@@ -886,6 +895,7 @@ class Queue(Station):
         """0-based class indices of the polling table, or None."""
         return getattr(self, '_polling_table', None)
 
+    @invalidates_struct
     def set_polling_order(self, order, prioclass=None, threshold=None) -> None:
         """
         Load-dependent visit ordering (Haverkort 16.2.4).
@@ -927,6 +937,7 @@ class Queue(Station):
         from ..constants import PollingOrder
         return getattr(self, '_polling_order', PollingOrder.CYCLIC)
 
+    @invalidates_struct
     def set_polling_timer(self, dist, scope=None, preemptive=False) -> None:
         """
         Time-limited visits (Haverkort 9.5, 9.6 and 16.2.2).
@@ -982,6 +993,7 @@ class Queue(Station):
     setPollingTimer = set_polling_timer
     getPollingTimer = get_polling_timer
 
+    @invalidates_struct
     def set_switchover(self, from_class, to_class_or_dist, distribution=None) -> None:
         """
         Set switchover time between job classes.
@@ -1024,6 +1036,7 @@ class Queue(Station):
             return None
         return self._switchover.get((from_class, to_class))
 
+    @invalidates_struct
     def set_delay_off(self, jobclass, setup_time, delay_off_time) -> None:
         """
         Set setup and delay-off time distributions for a job class.
@@ -1087,12 +1100,9 @@ class Queue(Station):
             destination: Destination node
             prob: Routing probability (0 to 1)
         """
-        if not hasattr(self, '_prob_routing'):
-            self._prob_routing = {}
-        if jobclass not in self._prob_routing:
-            self._prob_routing[jobclass] = {}
-        self._prob_routing[jobclass][destination] = prob
-        self._invalidate_java()
+        # As MATLAB setProbRouting, which is setRouting(class, PROB, ...): the
+        # (node, class) strategy turns to PROB along with the probability.
+        self.set_routing(jobclass, RoutingStrategy.PROB, destination, prob)
 
     def get_prob_routing(self, jobclass):
         """Get probabilistic routing for a job class."""
@@ -1144,6 +1154,7 @@ class Queue(Station):
             return 1.0
         return self._routing_weights[jobclass].get(destination, 1.0)
 
+    @invalidates_struct
     def set_balking(self, jobclass, strategy, thresholds):
         """
         Configure balking for a job class.
@@ -1173,6 +1184,7 @@ class Queue(Station):
         strategy, _ = self.get_balking(jobclass)
         return strategy is not None
 
+    @invalidates_struct
     def set_retrial(self, jobclass, delay_distribution, max_attempts=-1):
         """
         Configure retrial for a job class.
@@ -1207,6 +1219,7 @@ class Queue(Station):
         delay_dist, _ = self.get_retrial(jobclass)
         return delay_dist is not None
 
+    @invalidates_struct
     def set_orbit(self, jobclass, retrial_distribution, policy=None, max_orbit=-1):
         """
         Declare this station to be a retrial queue for jobclass: a job that
@@ -1280,6 +1293,7 @@ class Queue(Station):
             max_orbit = self._orbit_max_jobs.get(jobclass, -1)
         return delay_dist, policy, max_orbit
 
+    @invalidates_struct
     def set_breakdown(self, failure_distribution, repair_distribution,
                       down_service_distribution=None):
         """
@@ -1348,6 +1362,7 @@ class Queue(Station):
         return (getattr(self, '_breakdown_failure', None) is not None
                 and getattr(self, '_breakdown_repair', None) is not None)
 
+    @invalidates_struct
     def set_orbit_impatience(self, jobclass, distribution):
         """
         Set the impatience (abandonment) rate for customers in the orbit.
@@ -1394,6 +1409,7 @@ class Queue(Station):
 
     hasOrbitImpatience = has_orbit_impatience
 
+    @invalidates_struct
     def set_batch_reject_probability(self, jobclass, p):
         """
         Set the batch rejection probability for a job class.
@@ -1427,6 +1443,7 @@ class Queue(Station):
 
     getBatchRejectProbability = get_batch_reject_probability
 
+    @invalidates_struct
     def set_orbit_persistence(self, jobclass, join_prob, persist_prob=1.0):
         """
         Set non-persistent retrial customer probabilities for a job class.
@@ -1485,6 +1502,7 @@ class Queue(Station):
 
     getOrbitPersistProbability = get_orbit_persist_probability
 
+    @invalidates_struct
     def set_orbital_search(self, jobclass, prob):
         """
         Set the orbital search probability for a job class.
@@ -1519,6 +1537,7 @@ class Queue(Station):
 
     getOrbitalSearch = get_orbital_search
 
+    @invalidates_struct
     def set_patience(self, jobclass, distribution, impatience_type=None):
         """
         Set patience distribution for a job class.
@@ -1543,6 +1562,13 @@ class Queue(Station):
             impatience_type = ImpatienceType.from_text(impatience_type)
         if not isinstance(impatience_type, ImpatienceType):
             raise TypeError("impatience_type must be an ImpatienceType, got %r" % (impatience_type,))
+        # BALKING is state-based (set_balking), not a patience timer: refused here as in MATLAB
+        # Queue.setPatience and the JAR. It used to be stored, and SolverCTMC then served it as reneging.
+        if impatience_type == ImpatienceType.BALKING:
+            raise LineUnsupportedError(
+                "BALKING is not supported via setPatience (timer-based). Use setBalking(jobclass, "
+                "BalkingStrategy, thresholds) for state-based balking, or use ImpatienceType.RENEGING "
+                "for timer-based abandonment.", error_id='LINE:unsupported:Balking')
         from .classes import ClosedClass
         if impatience_type == ImpatienceType.RENEGING and isinstance(jobclass, ClosedClass):
             from .base import closed_reneging_refusal
@@ -1570,6 +1596,7 @@ class Queue(Station):
         dist = self.get_patience(jobclass)
         return dist is not None
 
+    @invalidates_struct
     def set_immediate_feedback(self, value):
         """
         Configure immediate feedback for this queue.
@@ -1689,6 +1716,126 @@ class Delay(Queue):
         self._invalidate_java()
 
 
+class Matching(Queue):
+    """
+    Stochastic matching node with first-come-first-matched (FCFM) policy.
+
+    ``Matching(model, name)`` adds a node where jobs of different open classes
+    are paired off. The node carries an undirected compatibility graph G
+    between classes, set with ``set_compatibility``. On a class-r arrival:
+
+    - if jobs of some class s with G[r, s] = 1 are waiting, the OLDEST of them
+      is matched with the arrival and both leave the node at once, each
+      following the routing of its own class (usually to a Sink);
+    - otherwise the arrival joins the ordered buffer, or is dropped when the
+      buffer already holds the capacity set with ``set_cap``.
+
+    The waiting jobs therefore always form an independent set of G. A waiting
+    job may renege after a per-class patience time, set with
+    ``set_patience(jobclass, dist)`` (ImpatienceType.RENEGING only).
+
+    This is the non-bipartite FCFM matching model of Comte (2022). Without
+    patience it has the order-independent product form solved exactly by
+    SolverNC (``qsys_match_fcfm``). SolverCTMC and SolverSSA solve it with or
+    without patience (any phase-type law) on the ordered word of waiting
+    (class, patience phase) pairs; both require a finite ``set_cap``.
+    A Matching node has no service time: ``set_service`` is refused.
+
+    Average measures reported for the node:
+      QLen  mean number of waiting class-r jobs
+      RespT mean time a class-r job spends at the node (0 when it is matched
+            on arrival), QLen / accepted arrival rate
+      Tput  rate at which class-r jobs leave the node matched
+      Util  0 (no server)
+
+    Example::
+
+        model = Network('K3')
+        source = Source(model, 'Source')
+        match = Matching(model, 'Match')
+        sink = Sink(model, 'Sink')
+        cls = [OpenClass(model, f'C{i}') for i in range(1, 4)]
+        for c in cls:
+            source.set_arrival(c, Exp(1))
+        match.set_compatibility(np.ones((3, 3)) - np.eye(3))
+        model.link(Network.serial_routing(source, match, sink))
+        NC(model).get_avg_table()   # QLen = 0.5 for each class
+
+    References:
+        Comte (2022). Stochastic non-bipartite matching models and
+        order-independent loss queues. Stochastic Models 38(1):1-36.
+    """
+
+    def __init__(self, model, name: str):
+        super().__init__(model, name, SchedStrategy.FCFM)
+        self._number_of_servers = np.inf
+        self._compatibility = np.zeros((0, 0), dtype=bool)
+
+    def set_compatibility(self, a, b=None, value: bool = True) -> None:
+        """
+        ``set_compatibility(class1, class2)`` makes the two classes compatible
+        (an undirected edge); ``set_compatibility(class1, class2, False)``
+        removes the edge. ``set_compatibility(G)`` sets the whole graph from an
+        R x R symmetric 0/1 matrix with a zero diagonal, R the number of classes
+        of the model, in class index order.
+        """
+        if b is None:
+            G = np.asarray(a)
+            if G.dtype == object or not np.issubdtype(G.dtype, np.number) and G.dtype != bool:
+                raise LineInputError("set_compatibility(G) requires a numeric or logical matrix.",
+                                     error_id='LINE:input:Argument')
+            G = G != 0
+            if G.ndim != 2 or G.shape[0] != G.shape[1]:
+                raise LineInputError("The compatibility matrix must be square.",
+                                     error_id='LINE:input:Argument')
+            if np.any(np.diag(G)):
+                raise LineInputError("A class cannot be compatible with itself (the diagonal of G must be zero).",
+                                     error_id='LINE:input:Argument')
+            if not np.array_equal(G, G.T):
+                raise LineInputError("The compatibility graph is undirected: G must be symmetric.",
+                                     error_id='LINE:input:Argument')
+            self._compatibility = G.copy()
+        else:
+            if not isinstance(a, JobClass) or not isinstance(b, JobClass):
+                raise LineInputError("set_compatibility(class1, class2) requires two job classes.",
+                                     error_id='LINE:input:Argument')
+            i, j = a._index, b._index
+            if i == j:
+                raise LineInputError("A class cannot be compatible with itself.",
+                                     error_id='LINE:input:Argument')
+            m = self._compatibility.shape[0]
+            n = max(m, i + 1, j + 1)
+            G = np.zeros((n, n), dtype=bool)
+            G[:m, :m] = self._compatibility
+            G[i, j] = G[j, i] = bool(value)
+            self._compatibility = G
+        self._invalidate_java()
+
+    def get_compatibility(self, R: int = None) -> np.ndarray:
+        """The compatibility graph as an R x R boolean matrix, R the number of classes."""
+        if R is None:
+            R = self.get_model().get_number_of_classes()
+        G = np.zeros((R, R), dtype=bool)
+        m = min(self._compatibility.shape[0], R)
+        G[:m, :m] = self._compatibility[:m, :m]
+        if self._compatibility.shape[0] > R and np.any(self._compatibility[R:, :]):
+            raise LineInputError(
+                f"The compatibility graph of node {self.name} refers to classes the model does not have.",
+                error_id='LINE:input:Argument')
+        return G
+
+    def set_service(self, *args, **kwargs) -> None:
+        """Not available: a Matching node has no service time."""
+        raise LineInputError(
+            "A Matching node has no service time; jobs leave when they are matched. "
+            "Use set_compatibility and, optionally, set_patience.",
+            error_id='LINE:input:Argument')
+
+    setCompatibility = set_compatibility
+    getCompatibility = get_compatibility
+    setService = set_service
+
+
 class Source(Station):
     """
     Source node for external arrivals.
@@ -1733,6 +1880,7 @@ class Source(Station):
         self._arrival_process[jobclass] = distribution
         self._invalidate_java()
 
+    @invalidates_struct
     def set_arrival_batch(self, jobclass: JobClass, batch_size) -> None:
         """
         Set a batch-size law for a class, turning each arrival epoch into the
@@ -3621,16 +3769,24 @@ class Transition(StatefulNode):
                     G[:M.shape[0], :M.shape[1]] = M
                     lst[i] = G
 
-    def add_mode(self, mode_name: str) -> Mode:
+    def add_mode(self, mode_name: str, timing_strategy: Optional[TimingStrategy] = None,
+                 distribution=None) -> Mode:
         """
         Add a new firing mode to this transition.
 
         Args:
             mode_name: Name for the new mode
+            timing_strategy: Optional TIMED or IMMEDIATE; shorthand for a
+                following set_timing_strategy(mode, timing_strategy)
+            distribution: Optional firing distribution, allowed only with
+                TimingStrategy.TIMED; shorthand for a following
+                set_distribution(mode, distribution)
 
         Returns:
             Mode object representing the new mode
         """
+        if distribution is not None and timing_strategy != TimingStrategy.TIMED:
+            raise LineInputError('A firing distribution can only be given in add_mode for a TIMED mode; an IMMEDIATE mode fires in zero time.', error_id='LINE:input:Argument')
         nclasses = self._model.get_number_of_classes()
         nnodes = self._model.get_number_of_nodes()
 
@@ -3659,6 +3815,10 @@ class Transition(StatefulNode):
         self._modes.append(mode)
 
         self._invalidate_java()
+        if timing_strategy is not None:
+            self.set_timing_strategy(mode, timing_strategy)
+        if distribution is not None:
+            self.set_distribution(mode, distribution)
         return mode
 
     addMode = add_mode
@@ -4313,7 +4473,7 @@ class DelayStation(Delay):
 
 
 __all__ = [
-    'Queue', 'Delay', 'QueueingStation', 'DelayStation', 'Source', 'Sink', 'Fork', 'Join',
+    'Queue', 'Delay', 'Matching', 'QueueingStation', 'DelayStation', 'Source', 'Sink', 'Fork', 'Join',
     'Router', 'ClassSwitch', 'Cache', 'ReplacementStrategy',
     'Place', 'Transition', 'Mode', 'TimingStrategy', 'Logger'
 ]

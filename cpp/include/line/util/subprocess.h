@@ -21,19 +21,24 @@
  * `docker run` would keep a container alive that nobody holds the name of.
  */
 
-#include <cerrno>
-#include <csignal>
 #include <cstddef>
-#include <cstring>
-#include <ctime>
+#include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
+
+#ifndef _WIN32
+#include <cerrno>
+#include <csignal>
+#include <cstring>
+#include <ctime>
 
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 namespace line {
 namespace util {
@@ -43,15 +48,37 @@ struct ProcResult {
     int exitCode = -1;     ///< Exit status, or -1 when the command could not run
     std::string out;       ///< Everything the command wrote to stdout
     bool timedOut = false; ///< True when the deadline expired and the child was killed
+    /// The signal that ended the child (exitCode stays -1), 0 when it exited.
+    /// A child killed by the kernel or a memory guard (earlyoom's SIGTERM) is
+    /// not a command that is missing, and a caller must be able to say which.
+    int termSignal = 0;
+    /// errno of a failed pipe() or fork() (exitCode stays -1), 0 otherwise. An
+    /// exec that fails is NOT this: the child exits 127, as a shell reports it.
+    int spawnErrno = 0;
 };
+
+#ifdef _WIN32
+
+/*
+ * On Windows the two runners are defined in src/util/platform_win.cpp, with
+ * CreateProcess: the argv is quoted by the rules CommandLineToArgvW and the
+ * MSVC/mingw CRT parse back, so no shell sees it either, the pipe is drained
+ * against the same deadline and a late child is TerminateProcess'd and waited
+ * for. The contract below is the same on both platforms.
+ */
+ProcResult capture(const std::vector<std::string>& argv, int timeoutSeconds,
+                   bool mergeStderr = false);
+int run_inherit(const std::vector<std::string>& argv);
+
+#else
 
 namespace detail {
 
 /** Milliseconds on the monotonic clock, for deadlines that survive a clock step. */
-inline long monotonic_millis() {
+inline std::int64_t monotonic_millis() {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return static_cast<long>(ts.tv_sec) * 1000L + ts.tv_nsec / 1000000L;
+    return static_cast<std::int64_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
 }
 
 inline void exec_never_returns(const std::vector<std::string>& argv) {
@@ -85,10 +112,14 @@ inline ProcResult capture(const std::vector<std::string>& argv, int timeoutSecon
     if (argv.empty()) return r;
 
     int pipefd[2];
-    if (::pipe(pipefd) != 0) return r;
+    if (::pipe(pipefd) != 0) {
+        r.spawnErrno = errno;
+        return r;
+    }
 
     const pid_t pid = ::fork();
     if (pid < 0) {
+        r.spawnErrno = errno;
         ::close(pipefd[0]);
         ::close(pipefd[1]);
         return r;
@@ -110,28 +141,26 @@ inline ProcResult capture(const std::vector<std::string>& argv, int timeoutSecon
     }
 
     ::close(pipefd[1]);
-    const long deadline =
-        timeoutSeconds > 0 ? detail::monotonic_millis() + timeoutSeconds * 1000L : -1;
+    const std::int64_t deadline =
+        timeoutSeconds > 0 ? detail::monotonic_millis() + timeoutSeconds * 1000LL : -1;
     char buf[4096];
     while (true) {
         int wait = -1;
         if (deadline >= 0) {
-            const long left = deadline - detail::monotonic_millis();
+            const std::int64_t left = deadline - detail::monotonic_millis();
             if (left <= 0) {
                 r.timedOut = true;
                 break;
             }
-            wait = static_cast<int>(left);
+            wait = left > std::numeric_limits<int>::max() ? std::numeric_limits<int>::max()
+                                                          : static_cast<int>(left);
         }
         struct pollfd pfd;
         pfd.fd = pipefd[0];
         pfd.events = POLLIN;
         pfd.revents = 0;
         const int pr = ::poll(&pfd, 1, wait);
-        if (pr == 0) {
-            r.timedOut = true;
-            break;
-        }
+        if (pr == 0) continue;  // recheck the absolute deadline
         if (pr < 0) {
             if (errno == EINTR) continue;
             break;
@@ -146,16 +175,24 @@ inline ProcResult capture(const std::vector<std::string>& argv, int timeoutSecon
     }
     ::close(pipefd[0]);
 
-    if (r.timedOut) {
-        ::kill(pid, SIGKILL);
-        int status = 0;
-        ::waitpid(pid, &status, 0);
-        r.exitCode = -1;
-        return r;
-    }
+    // Closing stdout does not imply exit. Keep the original deadline until the
+    // child has been reaped, even when it closed the pipe without writing.
     int status = 0;
-    if (::waitpid(pid, &status, 0) == pid && WIFEXITED(status))
-        r.exitCode = WEXITSTATUS(status);
+    while (!r.timedOut) {
+        const pid_t done = ::waitpid(pid, &status, deadline < 0 ? 0 : WNOHANG);
+        if (done == pid) {
+            if (WIFEXITED(status)) r.exitCode = WEXITSTATUS(status);
+            else if (WIFSIGNALED(status)) r.termSignal = WTERMSIG(status);
+            return r;
+        }
+        if (done < 0 && errno != EINTR) return r;
+        if (deadline < 0) continue;
+        const std::int64_t left = deadline - detail::monotonic_millis();
+        if (left <= 0) r.timedOut = true;
+        else ::poll(nullptr, 0, left < 10 ? static_cast<int>(left) : 10);
+    }
+    ::kill(pid, SIGKILL);
+    while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     return r;
 }
 
@@ -176,6 +213,8 @@ inline int run_inherit(const std::vector<std::string>& argv) {
     if (::waitpid(pid, &status, 0) == pid && WIFEXITED(status)) return WEXITSTATUS(status);
     return -1;
 }
+
+#endif  // _WIN32
 
 /** Trims ASCII whitespace from both ends, as Java's String.trim() does. */
 inline std::string trim(const std::string& s) {

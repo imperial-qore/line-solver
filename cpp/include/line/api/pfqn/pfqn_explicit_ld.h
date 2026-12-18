@@ -49,8 +49,14 @@
  * infinite server, mu(k,n) = n) gets s_k = |N|, which is still exact: populations
  * above |N| do not occur, so redefining alpha_k there changes nothing. It is
  * merely expensive, since the inner sum costs prod_k s_k terms, capped by
- * |v| <= |N|. Think time is not admissible: a delay would have to enter g_sigma,
- * whose closed form covers queues only.
+ * |v| <= |N|.
+ *
+ * THINK TIME. A delay of demand z is a factor of its own in the single-class
+ * constant, so Eq. (8) holds with g_sigma replaced by the fixed-rate constant of
+ * the queues at the scaled demands AND the delay,
+ * sum_{m=0..n} z^m/m! g_sigma(n-m), Corollary 3.4 of the SIGMETRICS 2017 paper
+ * at one class (detail::explicit_gdelay). The delay demand is not scaled, and
+ * at the outer sum it is z_t = sum_r t_r Z(r).
  *
  * ARITHMETIC. Both sums alternate in sign with terms far larger than the result,
  * so they are evaluated as SIGNED log-sum-exps, and the routine is gated on
@@ -82,7 +88,8 @@ namespace detail {
  * Theorem 1 of Casale-Harrison-Ong (2021), Eq. (8): the single-class limited
  * load-dependent constant at induced demands th and total population Nt, as the
  * finite sum over 0 <= v < s of the fixed-rate constant at the scaled demands
- * th/alpha(s), one population level lower for every job held back by v.
+ * th/alpha(s), one population level lower for every job held back by v. A delay
+ * of demand z turns g_sigma into the constant of the queues AND the delay.
  */
 template <class T>
 SignedLse<T> explicit_hlld(const std::vector<T>& th, std::size_t M, long Nt,
@@ -90,7 +97,7 @@ SignedLse<T> explicit_hlld(const std::vector<T>& th, std::size_t M, long Nt,
                            const std::vector<std::vector<T> >& lcum,
                            const std::vector<std::vector<T> >& lbr,
                            const std::vector<std::vector<double> >& sbr, const std::string& expr,
-                           double tol) {
+                           double tol, const T& z) {
     using std::log;
     const T zero = num_traits<T>::from_int(0);
     const double dinf = std::numeric_limits<double>::infinity();
@@ -125,21 +132,13 @@ SignedLse<T> explicit_hlld(const std::vector<T>& th, std::size_t M, long Nt,
                 sval *= sbr[i][vi];
             }
             if (!dead && sval != 0.0 && std::isfinite(num_traits<T>::to_double(lval))) {
-                T lg = zero;
-                int sg = 1;
-                double dl = 0.0;
-                if (Nt - nv > 0) {
-                    // g_sigma(0) = 1 by definition, so the Nt == nv case is left
-                    // exact: reading it off the partial fraction instead would
-                    // spend digits on an alternating sum of known value.
-                    const SignedLse<T> g =
-                        (expr == "distinct")
-                            ? explicit_gdistinct(sigma, num_traits<T>::from_int(Nt - nv), M)
-                            : explicit_grepeated(sigma, num_traits<T>::from_int(Nt - nv), M, tol);
-                    lg = g.lS;
-                    sg = g.sgn;
-                    dl = g.lossDigits;
-                }
+                // g_sigma(0) = 1 is taken exactly inside explicit_gdelay rather
+                // than read off an alternating partial fraction of known value.
+                const SignedLse<T> g =
+                    explicit_gdelay(sigma, Nt - nv, M, z, expr == "distinct", tol);
+                const T lg = g.lS;
+                const int sg = g.sgn;
+                const double dl = g.lossDigits;
                 lossDigits = std::max(lossDigits, dl);
                 if (sg != 0) {
                     lterm.push_back(T(lval + lg));
@@ -173,13 +172,16 @@ SignedLse<T> explicit_hlld(const std::vector<T>& th, std::size_t M, long Nt,
  * @param maxloss cancellation budget in decimal digits; a finite value turns the
  *                overrun into a silent REFUSAL (valid = false) for callers that
  *                hold a fallback, the default keeps the result whatever it costs
+ * @param Z       think time per class (R entries, the rows of a D x R matrix
+ *                summed); empty for none
  */
 template <class T>
 ExplicitResult<T> pfqn_explicit_ld(const Matrix<T>& L, const std::vector<int>& N,
                                    const Matrix<T>& mu,
                                    double tol = std::numeric_limits<double>::epsilon(),
                                    const std::string& method = "auto",
-                                   double maxloss = std::numeric_limits<double>::infinity()) {
+                                   double maxloss = std::numeric_limits<double>::infinity(),
+                                   const std::vector<T>& Z = std::vector<T>()) {
     static_assert(num_traits<T>::has_transcendental,
                   "pfqn_explicit_ld requires transcendental arithmetic: the alternating sums are "
                   "carried as signed log-sum-exps so that no intermediate can overflow. Use "
@@ -208,7 +210,13 @@ ExplicitResult<T> pfqn_explicit_ld(const Matrix<T>& L, const std::vector<int>& N
         res.G = one;
         return res;
     }
-    if (L.rows() == 0 || L.cols() == 0) return res;
+    const std::vector<T> Zv = detail::explicit_think_vector(Z, R, "pfqn_explicit_ld");
+    if (L.rows() == 0 || L.cols() == 0) {
+        // no queue: the delay alone, G = prod_r Z_r^N_r / N_r!
+        res.lG = detail::explicit_delay_only_lG(Zv, N);
+        res.G = exp(res.lG);
+        return res;
+    }
     if (static_cast<std::size_t>(L.cols()) != R)
         throw InputError("pfqn_explicit_ld: the demand matrix must have one column per class of N");
     const std::size_t M = static_cast<std::size_t>(L.rows());
@@ -347,7 +355,7 @@ ExplicitResult<T> pfqn_explicit_ld(const Matrix<T>& L, const std::vector<int>& N
         // ---- single class: the divided difference is the identity ----
         std::vector<T> th(M);
         for (std::size_t i = 0; i < M; ++i) th[i] = L(i, 0);
-        total = detail::explicit_hlld(th, M, Nsum, alphaS, vcap, lcum, lbr, sbr, expr, tol);
+        total = detail::explicit_hlld(th, M, Nsum, alphaS, vcap, lcum, lbr, sbr, expr, tol, Zv[0]);
     } else {
         // ---- outer divided-difference sum over 0 <= t <= N ----
         std::vector<T> lterm;
@@ -362,9 +370,12 @@ ExplicitResult<T> pfqn_explicit_ld(const Matrix<T>& L, const std::vector<int>& N
                 T thmax = th[0];
                 for (const T& val : th)
                     if (val > thmax) thmax = val;
-                if (thmax > zero) {
+                T zt = zero;
+                for (std::size_t r = 0; r < R; ++r)
+                    zt = T(zt + Zv[r] * num_traits<T>::from_int(t[r]));
+                if (thmax > zero || zt > zero) {
                     const detail::SignedLse<T> h = detail::explicit_hlld(
-                        th, M, Nsum, alphaS, vcap, lcum, lbr, sbr, expr, tol);
+                        th, M, Nsum, alphaS, vcap, lcum, lbr, sbr, expr, tol, zt);
                     innerLoss = std::max(innerLoss, h.lossDigits);
                     if (h.sgn != 0) {
                         T l = h.lS;

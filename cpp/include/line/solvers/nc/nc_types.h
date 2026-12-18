@@ -64,6 +64,13 @@ struct NcSolverOptions {
      */
     std::string multiserver = "default";
     std::size_t samples = 100000;  ///< options.samples, read by the estimators
+    /**
+     * `options.cutoff`, read by method `enum` only (pfqn_ncenum): the most jobs
+     * of an open class at a station. A scalar (< 0 = not given, i.e. Inf) or,
+     * when `cutoff_mat` is non-empty, a (station x class) table that replaces it.
+     */
+    double cutoff = -1.0;
+    std::vector<std::vector<double>> cutoff_mat;
     unsigned long seed = 23000;    ///< options.seed, read by the estimators
     /**
      * `options.config.aghq_nodes`: nodes per simplex direction of the adaptive

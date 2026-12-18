@@ -33,6 +33,56 @@ KPCFIT_TOL = 1e-10
 _FIT_ERRORS = (ValueError, ArithmeticError)
 
 
+def _is_block_refusal(e):
+    """True for map_block's refusal of an infeasible moment set at SCV >= 3.
+
+    map_block refuses there instead of returning a matrix pair that is not a MAP;
+    the KPC fitting callers treat that draw as an infeasible MAP. Recognised by
+    the error identifier LINE:numerical:Infeasible ALONE, as MATLAB's
+    isBlockRefusal (kpcfit_sub_compose, kpcfit_ph_search) does, never by the
+    wording of the message; any other error, an unclassified input error
+    included, is not a refusal and the callers re-raise it.
+    """
+    from line_solver.api.io.errors import LineNumericalError
+    return isinstance(e, LineNumericalError) and e.identifier == 'LINE:numerical:Infeasible'
+
+
+def _balanced_h2_block(E1, SCV, g):
+    """MAP(2) with a balanced-means H2 marginal of mean E1 and SCV >= 1, decay rate g.
+
+    Port of MATLAB kpcfit_sub_compose's balancedH2Block, the fallback for a block
+    that map_block refuses. The branch probabilities p1 = (1 + sqrt((SCV-1)/(SCV+1)))/2,
+    p2 = 1 - p1 and rates mu_i = 2 p_i / E1 give each branch the mean contribution
+    E1/2, so the marginal has mean E1 and second moment E1^2 (SCV+1) for every
+    SCV >= 1 (SCV = 1 is the exponential). The embedded chain
+    P = g I + (1-g) e (p1, p2) has stationary vector (p1, p2), so every inter-event
+    time is that H2, and its non-unit eigenvalue g is the autocorrelation decay
+    rate. P is stochastic only for g >= -p2/p1, so a more negative g is raised to
+    that bound; the mean and the SCV hold for every g.
+    """
+    p1 = (1.0 + np.sqrt((SCV - 1.0) / (SCV + 1.0))) / 2.0
+    p2 = 1.0 - p1
+    mu = np.array([2.0 * p1 / E1, 2.0 * p2 / E1])
+    g = max(g, -p2 / p1)
+    P = g * np.eye(2) + (1.0 - g) * np.array([[p1, p2], [p1, p2]])
+    D0 = np.diag(-mu)
+    return D0, -D0 @ P
+
+
+def _refused_draw_moments(E1, E2, K):
+    """Moments 1..K that a refused PH(2) contributes to the moment table.
+
+    Those of the balanced two-point form E_k = k!(mu1^k + mu2^k)/2 with
+    mu1,2 = E1 -/+ sqrt(2 E2 - 4 E1^2)/2, which matches E1 and E2: the moments
+    MATLAB map_block's hyperexponential fallback carried before it was refused
+    (it is not a MAP for SCV >= 3), so the moment-space search is unchanged.
+    """
+    r = np.sqrt(2 * E2 - 4 * E1 ** 2)
+    mu1, mu2 = E1 - r / 2, E1 + r / 2
+    k = np.arange(1, K + 1)
+    return np.array([factorial(int(i)) for i in k], dtype=float) * (mu1 ** k + mu2 ** k) / 2
+
+
 def _aph_fit_map(e1, e2, e3, nmax):
     """(D0, D1) of aph_fit, which returns ({'D0', 'D1'}, exact); MATLAB's PH = aph_fit(...) is that first output."""
     from . import aph_fit
@@ -776,10 +826,16 @@ def kpcfit_sub_compose(E1j: np.ndarray, SCVj: np.ndarray,
 
     for j in range(1, J):
         E2_j = (1 + SCVj[j]) * E1j[j] ** 2
-        map_j = map_feasblock(E1j[j], E2_j, E3j[j], G2j[j])
+        try:
+            map_j = map_feasblock(E1j[j], E2_j, E3j[j], G2j[j])
+        except Exception as e:
+            # map_block's refusal is handled as an infeasible MAP
+            if not _is_block_refusal(e):
+                raise
+            map_j = None
 
         try:
-            feasible = map_isfeasible(map_j[0], map_j[1])
+            feasible = map_j is not None and map_isfeasible(map_j[0], map_j[1])
         except _FIT_ERRORS:
             if verbose > 0:
                 print(f"Could not check feasibility of MAP-{j+1}")
@@ -801,18 +857,11 @@ def kpcfit_sub_compose(E1j: np.ndarray, SCVj: np.ndarray,
                     if fit_err != 0 or map_j is None:
                         return None, sub_maps, 5
 
-                # MATLAB: eigenvalue normalization for high-SCV blocks
-                if map_j is not None:
-                    try:
-                        lam = np.linalg.eigvals(-np.linalg.inv(map_j[0]))
-                        D0 = np.diag(-1.0 / lam)
-                        P = map_embedded(map_j[0], map_j[1])
-                        p = min(np.real(np.linalg.eigvals(P)))
-                        p = max(0, min(1, p))
-                        D1 = -D0 @ np.array([[p, 1 - p], [p, 1 - p]])
-                        map_j = map_normalize(np.real(D0), np.real(D1))
-                    except _FIT_ERRORS:
-                        pass
+                # map2_fit gates the block and supplies its autocorrelation
+                # decay rate, the non-unit eigenvalue trace(P)-1 of its
+                # embedded chain; the block is the moment-preserving H2
+                P = map_embedded(map_j[0], map_j[1])
+                map_j = _balanced_h2_block(E1j[j], SCVj[j], float(np.trace(P)) - 1.0)
 
         if map_j is None:
             if verbose > 0:
@@ -1477,7 +1526,19 @@ def kpcfit_ph_search(E: np.ndarray, J: int, options: KpcfitPhOptions,
     logEtable = np.zeros((J, K))
 
     for j in range(J):
-        PH[j] = map_feasblock(np.random.rand(), 1000 * np.random.rand(), -1, 0)
+        e1 = np.random.rand()
+        e2 = 1000 * np.random.rand()
+        try:
+            PH[j] = map_feasblock(e1, e2, -1, 0)
+        except Exception as e:
+            # map_block refuses this draw (SCV >= 3, infeasible third moment)
+            # rather than return a matrix that is not a MAP; the starting
+            # point keeps the moments of the draw
+            if not _is_block_refusal(e):
+                raise
+            PH[j] = None
+            logEtable[j, :] = np.log(np.maximum(_refused_draw_moments(e1, e2, K), 1e-300))
+            continue
         for k in range(K):
             mk = map_moment(PH[j][0], PH[j][1], k + 1)
             logEtable[j, k] = np.log(max(mk, 1e-300))
@@ -1540,8 +1601,12 @@ def kpcfit_ph_search(E: np.ndarray, J: int, options: KpcfitPhOptions,
                     for k in range(K):
                         mk = map_moment(ph_j[0], ph_j[1], k + 1)
                         logEtable_out[j, k] = np.log(max(mk, 1e-300))
-                except _FIT_ERRORS:
-                    pass
+                except _FIT_ERRORS as e:
+                    if _is_block_refusal(e):
+                        # map_block refuses this PH(2): the point keeps the
+                        # moments of its first two moments, as in MATLAB
+                        logEtable_out[j, :] = np.log(np.maximum(_refused_draw_moments(
+                            np.exp(logEtable_in[j, 0]), np.exp(logEtable_in[j, 1]), K), 1e-300))
         else:
             # Hyperexponential: use charpoly for higher moments
             for j in range(1, J):
@@ -1657,27 +1722,35 @@ def kpcfit_ph_search(E: np.ndarray, J: int, options: KpcfitPhOptions,
     logEtable = x.reshape(J, K)
 
     j = 0
-    if SCV < 1:
-        try:
-            PH[0] = _aph_fit_map(np.exp(logEtable[0, 0]),
-                                 np.exp(logEtable[0, 1]),
-                                 np.exp(logEtable[0, 2]),
-                                 max_aph_order)
-            PH[0] = _map_scale_to_mean(PH[0][0], PH[0][1],
-                                        np.exp(logEtable[0, 0]))
-        except _FIT_ERRORS:
+    try:
+        if SCV < 1:
+            try:
+                PH[0] = _aph_fit_map(np.exp(logEtable[0, 0]),
+                                     np.exp(logEtable[0, 1]),
+                                     np.exp(logEtable[0, 2]),
+                                     max_aph_order)
+                PH[0] = _map_scale_to_mean(PH[0][0], PH[0][1],
+                                            np.exp(logEtable[0, 0]))
+            except _FIT_ERRORS:
+                PH[0] = map_feasblock(np.exp(logEtable[0, 0]),
+                                      np.exp(logEtable[0, 1]),
+                                      np.exp(logEtable[0, 2]), 0)
+        else:
             PH[0] = map_feasblock(np.exp(logEtable[0, 0]),
                                   np.exp(logEtable[0, 1]),
                                   np.exp(logEtable[0, 2]), 0)
-    else:
-        PH[0] = map_feasblock(np.exp(logEtable[0, 0]),
-                              np.exp(logEtable[0, 1]),
-                              np.exp(logEtable[0, 2]), 0)
 
-    for j in range(1, J):
-        PH[j] = map_feasblock(np.exp(logEtable[j, 0]),
-                              np.exp(logEtable[j, 1]),
-                              np.exp(logEtable[j, 2]), 0)
+        for j in range(1, J):
+            PH[j] = map_feasblock(np.exp(logEtable[j, 0]),
+                                  np.exp(logEtable[j, 1]),
+                                  np.exp(logEtable[j, 2]), 0)
+    except Exception as e:
+        # an optimum whose PH(2) map_block refuses is an infeasible result:
+        # a NaN pair, whose moments are NaN, so kpcfit_ph_auto discards it
+        if not _is_block_refusal(e):
+            raise
+        nan = np.full((2 ** J, 2 ** J), np.nan)
+        return (nan, nan.copy()), score, x
 
     KPC_PH = PH[0]
     for j in range(1, J):
@@ -2189,7 +2262,7 @@ def kpcfit_ph_auto(E: np.ndarray, options: KpcfitPhOptions = None
 
 def kpcfit_ph_manual(E: np.ndarray,
                      NumStates: int = 4,
-                     NumPHs: int = 2,
+                     NumPHs: int = None,
                      NumMoms: int = 6,
                      MaxIterMM: int = 100,
                      WantHyper: bool = False
@@ -2197,130 +2270,166 @@ def kpcfit_ph_manual(E: np.ndarray,
     """
     Manual PH fitting via KPC composition with user-specified parameters.
 
-    Fits a PH distribution by composing NumPHs PH(2) distributions using
-    Kronecker products, optimizing to match the given moments.
+    The PH is the Kronecker product composition of NumPHs PH(2) blocks
+    (Casale, Zhang, Smirni, QEST 2008): for PH blocks (alpha_j, T_j) it is
+    the PH (kron(alpha_j), -kron(T_j)), whose k-th moment is
+    prod_j E_k(PH_j) / (k!)^(NumPHs-1). The first block is an acyclic PH(2)
+    (hyperexponential with WantHyper), the next NumPHs-2 are hyperexponential,
+    and the LAST block is the hyperexponential H2 solved in closed form so
+    that the composition matches E[0], E[1], E[2] exactly. The initial
+    probability and log10 rate ratio of each of the first NumPHs-1 blocks are
+    optimised to minimise sum_k |log10 E_k - log10 Ehat_k| over the first
+    NumMoms moments, subject to the last block existing (SCV >= 1 and
+    E3 >= 3/2 E2^2/E1). Mirrors MATLAB kpcfit_ph_manual.m.
 
     Args:
-        E: Moments E[X^k]
-        NumStates: Number of states (must be even, default: 4)
-        NumPHs: Number of PH(2)s to compose (default: 2)
+        E: Moments E[X^k], k = 1, 2, ... (at least three)
+        NumStates: Number of states, 2**NumPHs (default: 4)
+        NumPHs: Number of PH(2)s to compose (default: log2(NumStates))
         NumMoms: Number of moments to consider (default: 6)
         MaxIterMM: Maximum iterations (default: 100)
-        WantHyper: If True, prefer hyperexponential structure
+        WantHyper: If True, return a hyperexponential distribution
 
     Returns:
-        Tuple (D0, D1) representing the fitted PH distribution
+        Tuple (D0, D1) of the fitted PH in MAP form, D1 = (-D0 e) alpha
     """
-    from line_solver.api.mam import (map_normalize, map_moment, map_feasblock, map_kpc,
-                       map_rand, map_isfeasible)
-    from . import mmpp2_fit3
+    from line_solver.api.mam import map_isfeasible
+    from line_solver.api.io.errors import LineInputError
 
-    E = np.asarray(E).ravel()
+    E = np.asarray(E, dtype=float).ravel()
 
     if NumStates % 2 != 0:
         raise ValueError("kpcfit_ph: number of states must be multiple of 2")
+    if NumPHs is None:
+        NumPHs = int(round(np.log2(NumStates)))
+    if NumPHs < 2 or 2 ** NumPHs != NumStates:
+        raise LineInputError(
+            'kpcfit_ph_manual: a composition of NumPHs PH(2)s has 2^NumPHs states: '
+            'NumStates=%d and NumPHs=%d are inconsistent (NumPHs >= 2)' % (NumStates, NumPHs),
+            error_id='LINE:input:Argument')
+    if len(E) < 3:
+        raise LineInputError(
+            'kpcfit_ph_manual: at least three moments are needed: the last block '
+            'matches E(1), E(2), E(3)', error_id='LINE:input:Argument')
 
+    J = NumPHs
+    K = min(NumMoms, len(E))
     TOL = 1e-10
-    EPSTOL = 100 * TOL
-    n = len(E)
-    nexact = 2
+    FEASTOL = 1e-9  # relative slack on the existence of the last block
+    fact = np.array([float(factorial(k)) for k in range(1, K + 1)])
 
-    # Initialize PH components
-    PH = [None] * NumPHs
-    x0 = np.zeros(3 * NumPHs)
+    def phmoments(alpha, T, n):
+        # E_k = k! alpha (-T)^-k e, k = 1..n, read from (alpha, T) directly:
+        # the route through map_moment solves the CTMC D0 + D1, which is
+        # reducible when a block has a phase of zero initial probability
+        M = np.linalg.inv(-T)
+        v = np.ones(T.shape[0])
+        m = np.zeros(n)
+        for k in range(n):
+            v = M @ v
+            m[k] = fact[k] * (alpha @ v)
+        return m
 
-    for j in range(NumPHs):
-        if j == 0:
-            # Random MAP
-            D0_r = np.random.rand(2, 2)
-            D1_r = np.random.rand(2, 2)
-            from line_solver.api.mam import map_normalize as mn
-            PH[j] = mn(D0_r, D1_r)
-        else:
-            PH[j] = map_feasblock(np.random.rand(),
-                                  1000 * np.random.rand(), -1, 0)
-        for i in range(3):
-            x0[i * NumPHs + j] = map_moment(PH[j][0], PH[j][1], i + 1)
+    def headph(x):
+        # KPC of the first J-1 blocks, as (alpha, T)
+        alpha = np.ones(1)
+        T = -np.ones((1, 1))
+        for jj in range(J - 1):
+            p = min(max(x[2 * jj], 0.0), 1.0)
+            r = 10.0 ** x[2 * jj + 1]
+            if jj == 0 and not WantHyper:
+                Tb = np.array([[-1.0, 1.0], [0.0, -r]])  # acyclic PH(2)
+            else:
+                Tb = np.array([[-1.0, 0.0], [0.0, -r]])  # hyperexponential
+            alpha = np.kron(alpha, np.array([p, 1.0 - p]))
+            T = -np.kron(T, Tb)
+        return alpha, T
 
-    # Stagnation tracking
+    def lastmoments(head):
+        # moments the last block needs for the composition to match E[0:3]
+        return fact[:3] * E[:3] / phmoments(head[0], head[1], 3)
+
+    def h2fit(e):
+        # the H2 with moments e[0:3], or None outside its existence region.
+        # With m_k = e_k / k!, its two means are the roots of
+        # x^2 - s x + q, s = (m3 - m1 m2) / (m2 - m1^2), q = s m1 - m2
+        m1, m2, m3 = e[0], e[1] / 2.0, e[2] / 6.0
+        d = m2 - m1 ** 2
+        if not np.isfinite(d) or d < -FEASTOL * m1 ** 2:
+            return None
+        if d <= FEASTOL * m1 ** 2:
+            # SCV 1 (to FEASTOL): the exponential, kept on two phases. An
+            # Erlang-2 target needs exactly this last block, with the first
+            # block at the APH(2) minimum SCV 1/2: a single feasible point,
+            # which the search reaches only to its tolerance
+            return np.array([0.5, 0.5]), np.diag([-1.0 / m1, -1.0 / m1])
+        s = (m3 - m1 * m2) / d
+        q = s * m1 - m2
+        disc = s * s - 4 * q
+        if not np.isfinite(disc) or disc < 0 or q <= 0:
+            return None
+        a = (s + np.sqrt(disc)) / 2
+        b = q / a
+        if not (a > 0 and b > 0) or a == b:
+            return None
+        p = (m1 - b) / (a - b)
+        if not (0 <= p <= 1):
+            return None
+        return np.array([p, 1.0 - p]), np.diag([-1.0 / a, -1.0 / b])
+
+    def xtoph(x):
+        # the composed PH (alpha, T) at x, or None if its last block does not exist
+        head = headph(x)
+        last = h2fit(lastmoments(head))
+        if last is None:
+            return None
+        return np.kron(head[0], last[0]), -np.kron(head[1], last[1])
+
+    def nnlcon(x):
+        # c <= 0: the last block exists (SCV >= 1 and E3 >= 3/2 E2^2/E1)
+        e = lastmoments(headph(x))
+        c = np.array([2 * e[0] ** 2 / e[1] - 1, 1.5 * e[1] ** 2 / (e[0] * e[2]) - 1])
+        if not np.all(np.isfinite(c)):
+            c = np.array([1e10, 1e10])
+        return c
+
+    def objfun(x):
+        c = nnlcon(x)
+        if np.max(c) > FEASTOL:
+            # outside the region where the last block exists: a penalty that
+            # decreases towards it, above any value reached inside
+            return 10.0 + 100.0 * float(np.sum(np.maximum(c, 0)))
+        ph = xtoph(x)
+        if ph is None:
+            return 10.0
+        Eest = phmoments(ph[0], ph[1], K)
+        if not np.all(np.isfinite(Eest)) or np.any(Eest <= 0):
+            return 10.0
+        f = float(np.sum(np.abs(np.log10(E[:K]) - np.log10(Eest))))
+        if f < fbest[0]:
+            # best point evaluated where the last block exists: the iterates
+            # of SLSQP may end slightly outside that region
+            fbest[0] = f
+            xbest[0] = np.array(x, dtype=float).copy()
+        return f
+
+    # two degrees of freedom per block of the first J-1 (the scale is absorbed
+    # by the last block): initial probability of phase 1 and log10 rate ratio
+    x0 = np.zeros(2 * (J - 1))
+    for j in range(J - 1):
+        x0[2 * j] = np.random.rand()
+        x0[2 * j + 1] = 4 * np.random.rand() - 2
+    bounds = [(0.0, 1.0), (-3.0, 3.0)] * (J - 1)
+
     stagnval = [0.0]
     stagniter = [0]
     lgkx = [x0.copy()]
-
-    def xtopar(x):
-        x_abs = np.abs(x) + EPSTOL
-        E1j = x_abs[:NumPHs]
-        SCVj = x_abs[NumPHs:2 * NumPHs]
-        E2j = (1 + SCVj) * E1j ** 2
-        E3j = x_abs[2 * NumPHs:3 * NumPHs]
-
-        # Fit first PH
-        nonlocal PH
-        if WantHyper:
-            PH[0] = map_feasblock(E1j[0], E2j[0], E3j[0], np.random.rand())
-        else:
-            try:
-                PH[0] = mmpp2_fit3(E1j[0], E2j[0], E3j[0], np.random.rand())
-                PH[0] = (np.real(PH[0][0]), np.real(PH[0][1]))
-            except _FIT_ERRORS:
-                PH[0] = map_feasblock(E1j[0], E2j[0], E3j[0], np.random.rand())
-        PH[0] = _map_scale_to_mean(PH[0][0], PH[0][1], E1j[0])
-
-        result = PH[0]
-        for j_idx in range(1, NumPHs - 1):
-            PHk = map_feasblock(E1j[j_idx], E2j[j_idx], E3j[j_idx],
-                                np.random.rand())
-            result = map_kpc([result, PHk])
-
-        # Adjust last PH to match overall moments
-        m1_cur = map_moment(result[0], result[1], 1)
-        m2_cur = map_moment(result[0], result[1], 2)
-        if m1_cur > 0:
-            E1j[NumPHs - 1] = E[0] / m1_cur
-        if m2_cur > 0:
-            E2j[NumPHs - 1] = E[1] * 2 / m2_cur
-        if n > 2:
-            m3_cur = map_moment(result[0], result[1], 3)
-            if m3_cur > 0:
-                E3j[NumPHs - 1] = E[2] * 6 / m3_cur
-
-        last_ph = map_feasblock(E1j[NumPHs - 1], E2j[NumPHs - 1],
-                                E3j[NumPHs - 1], 0)
-        result = map_kpc([result, last_ph])
-
-        # Make diagonal D0
-        D0 = np.diag(np.diag(result[0]))
-        D1 = result[1]
-        # Re-normalize
-        row_sums = D0 + D1
-        for i_row in range(D0.shape[0]):
-            s = np.sum(row_sums[i_row, :])
-            if s != 0:
-                D1[i_row, :] *= (-D0[i_row, i_row]) / s if s > 0 else 1
-
-        PH_final = (D0, D1)
-
-        Eest = np.zeros(n)
-        for k in range(n):
-            Eest[k] = map_moment(PH_final[0], PH_final[1], k + 1)
-        return Eest
-
-    def objfun(x):
-        Eest = xtopar(x)
-        f = 0.0
-        for k in range(nexact, n):
-            if Eest[k] > 0:
-                f += abs(np.log10(E[k]) - np.log10(Eest[k]))
-        return f
-
-    def eq_con(x):
-        Eest = xtopar(x)
-        ceq = []
-        for k in range(2, nexact):
-            ceq.append(np.linalg.norm(E[k] - Eest[k], 1))
-        return np.array(ceq) if ceq else np.array([0.0])
+    fbest = [np.inf]
+    xbest = [None]
 
     def _callback(xk):
+        # MATLAB kpcfit_ph_manual_outfun: record the last good known point,
+        # stop on a NaN, or after 100 iterations moving f by less than 1%
         fval = objfun(xk)
         if not np.isnan(fval) and np.sum(np.isnan(xk)) == 0:
             lgkx[0] = xk.copy()
@@ -2337,79 +2446,31 @@ def kpcfit_ph_manual(E: np.ndarray,
             stagniter[0] = 0
         stagnval[0] = fval
 
-    bounds = [(EPSTOL, None)] * len(x0)
-    constraints_list = []
-    if nexact > 2:
-        constraints_list.append({'type': 'eq', 'fun': eq_con})
-
     try:
-        res = minimize(objfun, x0, method='SLSQP',
-                       bounds=bounds,
-                       constraints=constraints_list,
-                       options={'maxiter': MaxIterMM, 'ftol': TOL,
-                                'disp': False},
-                       callback=_callback)
+        minimize(objfun, x0, method='SLSQP', bounds=bounds,
+                 constraints=[{'type': 'ineq', 'fun': lambda x: -nnlcon(x)}],
+                 options={'maxiter': MaxIterMM, 'ftol': TOL, 'disp': False},
+                 callback=_callback)
     except StopIteration:
         pass
+    ph = xtoph(xbest[0] if xbest[0] is not None else lgkx[0])
 
-    # Reconstruct from best known solution
-    xtopar(lgkx[0])
+    if ph is None:
+        warnings.warn("PH distribution may not be valid: no point was found where "
+                      "the last PH(2) of the composition exists")
+        nan = np.full((2 ** J, 2 ** J), np.nan)
+        return (nan, nan.copy())
 
-    # Get the current PH and compose
-    # Re-run xtopar to set PH properly, then compose
-    x_best = lgkx[0]
-    x_abs = np.abs(x_best) + EPSTOL
-    E1j = x_abs[:NumPHs]
-    SCVj = x_abs[NumPHs:2 * NumPHs]
-    E2j = (1 + SCVj) * E1j ** 2
-    E3j = x_abs[2 * NumPHs:3 * NumPHs]
-
-    if WantHyper:
-        PH[0] = map_feasblock(E1j[0], E2j[0], E3j[0], np.random.rand())
-    else:
-        try:
-            PH[0] = mmpp2_fit3(E1j[0], E2j[0], E3j[0], np.random.rand())
-            PH[0] = (np.real(PH[0][0]), np.real(PH[0][1]))
-        except _FIT_ERRORS:
-            PH[0] = map_feasblock(E1j[0], E2j[0], E3j[0], np.random.rand())
-    PH[0] = _map_scale_to_mean(PH[0][0], PH[0][1], E1j[0])
-
-    result = PH[0]
-    for j_idx in range(1, NumPHs - 1):
-        PHk = map_feasblock(E1j[j_idx], E2j[j_idx], E3j[j_idx],
-                            np.random.rand())
-        result = map_kpc([result, PHk])
-
-    m1_cur = map_moment(result[0], result[1], 1)
-    m2_cur = map_moment(result[0], result[1], 2)
-    if m1_cur > 0:
-        E1j[NumPHs - 1] = E[0] / m1_cur
-    if m2_cur > 0:
-        E2j[NumPHs - 1] = E[1] * 2 / m2_cur
-    if n > 2:
-        m3_cur = map_moment(result[0], result[1], 3)
-        if m3_cur > 0:
-            E3j[NumPHs - 1] = E[2] * 6 / m3_cur
-
-    last_ph = map_feasblock(E1j[NumPHs - 1], E2j[NumPHs - 1],
-                            E3j[NumPHs - 1], 0)
-    result = map_kpc([result, last_ph])
-
-    D0 = np.diag(np.diag(result[0]))
-    D1 = result[1]
-
-    from line_solver.api.mam import map_normalize as mn
-    PH_result = mn(D0, D1)
-    PH_result = _map_scale_to_mean(PH_result[0], PH_result[1], E[0])
-
-    if map_isfeasible(PH_result[0], PH_result[1]):
-        pass
-    else:
+    alpha, T = ph
+    T = T * (phmoments(alpha, T, 1)[0] / E[0])  # mean E[0]
+    D0 = T
+    D1 = np.outer(-T @ np.ones(T.shape[0]), alpha)
+    # tolerance relative to the largest rate: the blocks' rates multiply, so
+    # the row sums carry rounding of that order
+    if not map_isfeasible(D0, D1, tolerance=1e-10 * max(1.0, np.abs(D0).max())):
         warnings.warn("PH distribution may not be valid, check for negative "
                       "rates in D1 or in off-diagonal of D0")
-
-    PH_result = _map_scale_to_mean(PH_result[0], PH_result[1], E[0])
-    return PH_result
+    return (D0, D1)
 
 
 # ============================================================================

@@ -50,6 +50,7 @@
 #include "line/api/pfqn/pfqn_mvams.h"
 #include "line/api/pfqn/pfqn_ncld.h"
 #include "line/api/pfqn/pfqn_ncldmx.h"
+#include "line/api/pfqn/pfqn_ncenum.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/nc/solver_nc_conv.h"
 #include "line/solvers/mva/mva_types.h"
@@ -329,7 +330,7 @@ NcSolution<T> solver_ncld(const qn::NetworkStruct<T>& sn_in, const NcSolverOptio
             // Chain demands from the CURRENT service times.
             for (std::size_t c = 0; c < C; ++c) {
                 const bool open = std::isinf(Nchain[c]);
-                const std::size_t rst = sn.classes[sn.inchain[c][0] - 1].refstat;
+                const std::size_t rst = ::line::api::sn_get_refstat_chain(sn)[c];  // chain anchor
                 for (std::size_t i = 0; i < M; ++i) {
                     T st = zero;
                     for (std::size_t k : sn.inchain[c]) st += ST(i, k - 1) * d.alpha(i, k - 1);
@@ -358,7 +359,7 @@ NcSolution<T> solver_ncld(const qn::NetworkStruct<T>& sn_in, const NcSolverOptio
 
             std::vector<T> lambda(C, zero);
             for (std::size_t c : openChains) {
-                const std::size_t rst = sn.classes[sn.inchain[c][0] - 1].refstat;
+                const std::size_t rst = ::line::api::sn_get_refstat_chain(sn)[c];  // chain anchor
                 if (d.STchain(rst - 1, c) > zero) lambda[c] = T(one / d.STchain(rst - 1, c));
             }
 
@@ -379,7 +380,58 @@ NcSolution<T> solver_ncld(const qn::NetworkStruct<T>& sn_in, const NcSolverOptio
             Matrix<T> Qchain(M, C, zero);
             Xchain.assign(C, zero);
 
-            if (!openChains.empty()) {
+            if (opt.method == "enum") {
+                // Direct summation of the product form (pfqn_ncenum) over the
+                // closed compositions and, on an open chain, over 0..cutoff jobs
+                // per station. Stations split as on the ncldmx branch below; the
+                // chain cutoff at a station is the sum of its classes' cutoffs,
+                // options.cutoff being per station-class (solver_ncld.m).
+                std::vector<bool> isSource(M, false), isDelay(M, false);
+                for (std::size_t c : openChains)
+                    isSource[::line::api::sn_get_refstat_chain(sn)[c] - 1] = true;
+                for (std::size_t i : infServers)
+                    if (!isSource[i]) isDelay[i] = true;
+                std::vector<std::size_t> queueStations;
+                for (std::size_t i = 0; i < M; ++i)
+                    if (!isSource[i] && !isDelay[i]) queueStations.push_back(i);
+                const std::size_t nq = queueStations.size();
+                std::vector<T> Zv(C, zero);
+                for (std::size_t i = 0; i < M; ++i)
+                    if (isDelay[i])
+                        for (std::size_t c = 0; c < C; ++c) Zv[c] += d.Lchain(i, c);
+                const std::size_t Wq = lldscaling.cols();
+                Matrix<T> Lq(nq, C, zero), muq(nq, Wq, one);
+                std::vector<std::vector<double>> cutC(nq, std::vector<double>(C, 0.0));
+                for (std::size_t qi = 0; qi < nq; ++qi) {
+                    const std::size_t ist = queueStations[qi];
+                    for (std::size_t c = 0; c < C; ++c) {
+                        Lq(qi, c) = d.Lchain(ist, c);
+                        double cc = 0.0;
+                        for (std::size_t k = 0; k < K; ++k) {
+                            if (!sn.chains[c][k]) continue;
+                            if (!opt.cutoff_mat.empty())
+                                cc += opt.cutoff_mat.at(ist).at(k);
+                            else
+                                cc += opt.cutoff < 0.0 ? std::numeric_limits<double>::infinity() : opt.cutoff;
+                        }
+                        cutC[qi][c] = cc;
+                    }
+                    for (std::size_t n = 0; n < Wq; ++n) muq(qi, n) = lldscaling(ist, n);
+                }
+                std::vector<int> Ne(C, 0);
+                for (std::size_t c = 0; c < C; ++c)
+                    Ne[c] = std::isinf(Nchain[c]) ? pfqn::OPEN_CLASS : Nnc[c];
+                const pfqn::NcenumResult<T> er = pfqn::pfqn_ncenum(lambda, Lq, Ne, Zv, muq, cutC);
+                lG = er.lG;
+                Xchain = er.XN;
+                for (std::size_t qi = 0; qi < nq; ++qi)
+                    for (std::size_t c = 0; c < C; ++c) Qchain(queueStations[qi], c) = er.QN(qi, c);
+                for (std::size_t i = 0; i < M; ++i)
+                    if (isDelay[i])
+                        for (std::size_t c = 0; c < C; ++c)
+                            Qchain(i, c) = T(d.Lchain(i, c) * Xchain[c]);
+                actualmethod = "enum";
+            } else if (!openChains.empty()) {
                 // Mixed limited load-dependent network: the chain-level
                 // normalizing constant of Bruell-Balbo-Afshari effective
                 // capacity (pfqn_ncldmx), which never enumerates the closed
@@ -388,7 +440,7 @@ NcSolution<T> solver_ncld(const qn::NetworkStruct<T>& sn_in, const NcSolverOptio
                 // fold into the think-time vector.
                 std::vector<bool> isSource(M, false), isDelay(M, false);
                 for (std::size_t c : openChains)
-                    isSource[sn.classes[sn.inchain[c][0] - 1].refstat - 1] = true;
+                    isSource[::line::api::sn_get_refstat_chain(sn)[c] - 1] = true;
                 for (std::size_t i : infServers)
                     if (!isSource[i]) isDelay[i] = true;
                 std::vector<std::size_t> queueStations;

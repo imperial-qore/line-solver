@@ -70,10 +70,33 @@
 #include "line/solvers/mva/mva_types.h"
 #include "line/util/error.h"
 #include "line/solvers/fluid/fluid_moments.h"
+#include "line/solvers/fluid/fluid_sys_resptime.h"
 #include "line/util/matrix.h"
 
 namespace line {
 namespace fluid {
+
+/**
+ * The second moment of one cache under the moment closure, the per-cache entry
+ * of the reference's `momentResults.cache` (`local_cache_moments` in
+ * `solver_fld_cacheqn_analyzer.m`).
+ *
+ * `Sigma` is the LNA stationary covariance of the RANDOM(m) occupancy that
+ * `cache_miss_rmf` returns as `Wcov`, item-major through
+ * `cache_miss_rmf_index`. The per-item miss indicator is coordinate (i, list 0),
+ * so `pi0Var` is the leading n_items block of its diagonal, and the miss
+ * probability class r sees is the popularity-weighted sum of those indicators,
+ * a linear functional whose variance is `w_r' * W00 * w_r` (`missProbVar`, zero
+ * for a class that does not read the cache).
+ */
+template <class T>
+struct FluidCacheMoment {
+    std::size_t node = 0;          ///< 0-based Cache node index
+    std::vector<T> pi0;            ///< (n_items) per-item miss probability
+    Matrix<T> Sigma;               ///< (n_items*(h+1))^2 occupancy covariance
+    std::vector<T> pi0Var;         ///< (n_items) per-item miss-indicator variance
+    std::vector<T> missProbVar;    ///< (nclasses) variance of each class's miss probability
+};
 
 /** What the steady analyzer returns: the fluid metrics plus the converged split. */
 template <class T>
@@ -88,6 +111,15 @@ struct FluidCacheqnSolution {
      * contract as the MVA and NC siblings.
      */
     qn::NetworkStruct<T> refreshed;
+    /**
+     * One entry per RANDOM(m) or FIFO(m) cache on the linear access chain whose
+     * occupancy covariance exists, in cache order; filled only under
+     * "minnormal", as the reference fills `momentResults.cache` only when the
+     * moment closure ran. A cache without the refined path (strict FIFO(m), a
+     * declared access graph) or without a stationary covariance has no entry
+     * rather than a fabricated zero.
+     */
+    std::vector<FluidCacheMoment<T> > cache_moments;
 };
 
 /** One cache's transient, the per-cache slice of the reference's 3-D outputs. */
@@ -263,6 +295,57 @@ std::vector<T> fluid_cacheqn_default_x0(const std::vector<int>& m, std::size_t n
     return x0;
 }
 
+/**
+ * `local_cache_moments` of the reference: the second moment of each cache at
+ * the CONVERGED isolated-cache inputs. The cache is re-solved once here rather
+ * than read out of the sweep because only the final arrival rates define the
+ * fixed point the covariance linearises about. Only RR and FIFO on the linear
+ * access chain have the refined path that produces the covariance.
+ */
+template <class T>
+std::vector<FluidCacheMoment<T> > fluid_cacheqn_moments(const da::CacheqnInfo<T>& info,
+                                                        const std::vector<std::size_t>& caches,
+                                                        std::size_t nclasses) {
+    const T zero = num_traits<T>::from_int(0);
+    std::vector<FluidCacheMoment<T> > out;
+    for (std::size_t c = 0; c < caches.size() && c < info.strat.size(); ++c) {
+        const lang::ReplacementStrategy strat = info.strat[c];
+        if (!(strat == lang::ReplacementStrategy::RR || strat == lang::ReplacementStrategy::FIFO))
+            continue;
+        const std::vector<int>& m = info.itemcap[c];
+        if (!fluid_cacheqn_accost_is_linear(info.Rcost[c], m.size())) continue;
+        const Matrix<T> lam = fluid_cacheqn_lambda_slice(info.lambda_cache[c]);
+        const cache::CacheMissRmfResult<T> res = cache::cache_miss_rmf(std::vector<T>(), m, lam);
+        if (res.Wcov.rows() == 0) continue;
+        const std::size_t nitems = res.pi0.size();
+        FluidCacheMoment<T> e;
+        e.node = caches[c];
+        e.pi0 = res.pi0;
+        e.Sigma = res.Wcov;
+        e.pi0Var.assign(nitems, zero);
+        for (std::size_t i = 0; i < nitems; ++i)
+            e.pi0Var[i] = (res.Wcov(i, i) > zero) ? T(res.Wcov(i, i)) : T(zero);
+        e.missProbVar.assign(nclasses, zero);
+        for (std::size_t r = 0; r < nclasses && r < lam.rows(); ++r) {
+            std::vector<T> w(nitems, zero);
+            T tot = zero;
+            for (std::size_t i = 0; i < nitems; ++i) {
+                const T wi = lam(r, i);
+                if (std::isfinite(num_traits<T>::to_double(wi))) w[i] = wi;
+                tot += w[i];
+            }
+            if (!(tot > zero)) continue;
+            for (std::size_t i = 0; i < nitems; ++i) w[i] = T(w[i] / tot);
+            T v = zero;
+            for (std::size_t i = 0; i < nitems; ++i)
+                for (std::size_t j = 0; j < nitems; ++j) v += w[i] * res.Wcov(i, j) * w[j];
+            e.missProbVar[r] = (v > zero) ? T(v) : T(zero);
+        }
+        out.push_back(e);
+    }
+    return out;
+}
+
 }  // namespace detail
 
 /**
@@ -364,12 +447,18 @@ FluidCacheqnSolution<T> solver_fld_cacheqn_analyzer(const qn::NetworkStruct<T>& 
         out.missprob = r.missprob;
         out.iter = r.iter;
 
-        // REFERENCE DEFECT, reproduced deliberately. The analyzer overwrites the
-        // system response time with njobs(k)/XN(k) instead of the sum of the
-        // queue lengths over the throughput. For a closed class that is Little's
-        // law; for an OPEN class njobs is infinite, so the reference reports an
-        // infinite response time, and substituting sum(Q)/X here would report a
-        // number this analyzer does not produce.
+        out.refreshed = sn;
+        out.refreshed.refresh_cacheqn_actual_visits(r.hitprob, r.missprob);
+
+        // The cache layer's second moment, beside the queueing covariance the
+        // closure already returned in `sol`.
+        if (use_moments) out.cache_moments = detail::fluid_cacheqn_moments<T>(r.info, caches, sn.nclasses);
+
+        // The system response time: njobs(k)/XN(k) for a CLOSED class (Little's
+        // law); for an OPEN class the sum of its residence times
+        // (fluid_sys_resptime.h, ruled 2026-12-05; N/X reported +inf), weighted
+        // by the visits of the CONVERGED split, the struct the runner reads
+        // ResidT against.
         const std::size_t M = sn.nstations, K = sn.nclasses;
         out.sol.CN.assign(K, 0.0);
         for (std::size_t k = 0; k < K; ++k) {
@@ -377,9 +466,7 @@ FluidCacheqnSolution<T> solver_fld_cacheqn_analyzer(const qn::NetworkStruct<T>& 
             if (rs >= 1 && rs <= M && out.sol.XN[k] > 0.0)
                 out.sol.CN[k] = sn.classes[k].population / out.sol.XN[k];
         }
-
-        out.refreshed = sn;
-        out.refreshed.refresh_cacheqn_actual_visits(r.hitprob, r.missprob);
+        detail::fluid_open_sys_resptime(out.refreshed, out.sol.RN, out.sol.CN);
         return out;
     }
 }

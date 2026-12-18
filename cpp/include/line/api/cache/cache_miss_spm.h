@@ -11,7 +11,7 @@
  * Saddle-point approximation of the cache miss rates.
  *
  * Templated port of matlab/src/api/cache/cache_miss_spm.m, cross-checked
- * against jar/src/main/java/jline/api/cache/Cache_miss_rayint.java.
+ * against jar/src/main/java/jline/api/cache/Cache_miss_spm.java.
  *
  * Identical structure to cache_miss, with every exact constant replaced by the
  * cache_spm approximation of its logarithm:
@@ -25,13 +25,12 @@
  *
  * ARITHMETIC: transcendental, inherited from cache_spm.
  *
- * REFERENCE DEFECT (MATLAB): the "recompute xi" fallback taken when a pi0(k)
- * falls outside [0,1] re-invokes cache_spm without the warm start, but the
- * warm start never had any effect in the first place -- cache_spm forwards it
- * to cache_xi_iter's third argument, which that function declares as `tmax`
- * and never reads. The two branches are therefore the same computation, so
- * this port evaluates lE1(k) once. This changes no value; it only removes a
- * duplicated call.
+ * WARM START: each leave-one-out constant lE1(k) is computed with the
+ * multipliers xi of the full instance as cache_xi_iter's starting point, as in
+ * MATLAB (effective since 2026-12-04; until then cache_xi_iter ignored it). The
+ * degenerate saddle reports xi = Inf, which is no starting point, so that case
+ * starts cold. When a pi0(k) falls outside [0,1] the constant is recomputed
+ * from a cold start, MATLAB's "recompute xi" fallback.
  */
 
 #include <cmath>
@@ -81,7 +80,14 @@ CacheMissSpmResult<T> cache_miss_spm(const Matrix<T>& gamma, const std::vector<i
 
     const T zero = num_traits<T>::from_int(0);
     CacheMissSpmResult<T> r;
-    r.lE = cache_spm(gamma, m).lZ;
+    const CacheSpmResult<T> full = cache_spm(gamma, m);
+    r.lE = full.lZ;
+    std::vector<T> xiwarm = full.xi;
+    for (std::size_t l = 0; l < xiwarm.size(); ++l)
+        if (!std::isfinite(num_traits<T>::to_double(xiwarm[l]))) {
+            xiwarm.clear();  // degenerate saddle: start cold
+            break;
+        }
     const T lEa = cache_spm(gamma, ma).lZ;
     r.M = exp(T(lEa - r.lE));
 
@@ -99,8 +105,14 @@ CacheMissSpmResult<T> cache_miss_spm(const Matrix<T>& gamma, const std::vector<i
         for (std::size_t l = 0; l < h; ++l) rowsum += gamma(k, l);
         if (!(rowsum > zero)) continue;  // never cached: pi0 = 0, MI = 0
 
-        const T lE1 = cache_spm(detail::gamma_without_row(gamma, k), m).lZ;
+        const Matrix<T> gk = detail::gamma_without_row(gamma, k);
+        T lE1 = cache_spm(gk, m, xiwarm).lZ;
         r.pi0[k] = exp(T(lE1 - r.lE));
+        if (r.pi0[k] > num_traits<T>::from_int(1) || r.pi0[k] < zero) {
+            // try to recompute xi, from a cold start
+            lE1 = cache_spm(gk, m).lZ;
+            r.pi0[k] = exp(T(lE1 - r.lE));
+        }
         T lam = zero;
         for (std::size_t v = 0; v < u; ++v) {
             r.MU[v] += lambda(v, k) * r.pi0[k];

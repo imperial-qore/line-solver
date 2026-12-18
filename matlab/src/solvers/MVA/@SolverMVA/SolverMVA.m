@@ -169,7 +169,13 @@ classdef SolverMVA < NetworkSolver
                     % an open network inside one finite capacity region is
                     % OQNRC's model; no other MVA arm honours the region
                     method = 'oqnrc';
-                elseif (sn.nclasses == 1) && all(isinf(sn.njobs)) && sn_has_bursty_arrival(sn)
+                elseif (sn.nclasses == 1) && all(isinf(sn.njobs)) && sn_has_bursty_arrival(sn) ...
+                        && self.supportsModelMethod('rqna')
+                    % RQNA is a candidate, not a verdict: when its own gate
+                    % refuses the model (a multiserver station, whose workload
+                    % its GI/G/1 decomposition cannot carry) the resolution
+                    % falls through to the next candidate below instead of
+                    % naming a method that cannot run.
                     method = 'rqna';
                 elseif (sn.nclasses == 1) && all(isinf(sn.njobs)) && sn.nstations == 2
                     % A single-class open station customers ABANDON is a
@@ -621,6 +627,17 @@ classdef SolverMVA < NetworkSolver
                 bool = false;
                 reason = ['SQNI is defined for a single queueing station with a delay. ' ...
                     'Try with the ''default'' or ''lin'' methods.'];
+                return
+            end
+            % Bard-Schweitzer is the one member with an arm OUTSIDE the
+            % product-form branch: the arrival-instant estimate SOLVER_AMVALD
+            % uses when no qd/lin/qli/fli term is asked for is Schweitzer's
+            % (N_r-1)/N_r scaling of the own chain (deltaclass), carrying the
+            % heterogeneous-FCFS and multiserver corrections. A closed
+            % non-product-form model, e.g. an LQN task layer, is therefore
+            % solved approximately under its own name. Refusing it (3.0.7 to
+            % 3.0.9) took 'bs' away from every non-trivial SolverLN layer.
+            if strcmpi(base, 'bs')
                 return
             end
             % ab, schmidt and schmidt-ext ARE the class-dependent FCFS
@@ -1255,8 +1272,8 @@ classdef SolverMVA < NetworkSolver
             bool = true;
         end
 
-        function variant = finiteSourceVariant(sn, method)
-            % VARIANT = FINITESOURCEVARIANT(SN, METHOD)
+        function [variant, lst] = finiteSourceVariant(sn, method)
+            % [VARIANT, LST] = FINITESOURCEVARIANT(SN, METHOD)
             % The finite-source closed form solver_mva_finite_source_analyzer
             % answers under METHOD on a closed single-class model of N jobs
             % cycling between a Delay and one FCFS Queue (one visit each), or
@@ -1267,7 +1284,11 @@ classdef SolverMVA < NetworkSolver
             %             exponential (product form covers that case)
             %   'ddckk' - deterministic Delay and service, c servers
             %   'mmckk' - exponential Delay and service, c servers (by name)
+            % LST is the renewal LST of the queue's service (sn_renewal_lst),
+            % built only when an 'mg1kk' answer hinges on it, since it costs a
+            % PH fit and a rank test; [] otherwise. The analyzer reuses it.
             variant = '';
+            lst = [];
             if ~any(strcmp(method, {'default','exact','mg1kk','ddckk','mmckk'}))
                 return
             end
@@ -1291,7 +1312,10 @@ classdef SolverMVA < NetworkSolver
             ddet = sn.procid(delay_ist, 1) == ProcessType.DET;
             qdet = sn.procid(queue_ist, 1) == ProcessType.DET;
             single = sn.nservers(queue_ist) == 1 || sn.njobs(1) == 1;
-            renewal = ~isempty(sn_renewal_lst(sn, queue_ist));
+            if dexp && single && (strcmp(method, 'mg1kk') || (~qexp && any(strcmp(method, {'default','exact'}))))
+                lst = sn_renewal_lst(sn, queue_ist);
+            end
+            renewal = ~isempty(lst);
             switch method
                 case {'default','exact'}
                     if dexp && single && ~qexp && renewal
@@ -1454,6 +1478,24 @@ classdef SolverMVA < NetworkSolver
             % forward step, which used to be where the refusal surfaced.
             bool = true;
             reason = '';
+            % The priority arms (HOL, FCFSPRPRIO) work in CHAIN space with one
+            % priority per chain. A chain whose classes carry different
+            % priorities (class switching across priority levels) cannot be
+            % represented there: the arm would answer for the chain's highest
+            % level alone, silently.
+            prioStations = find(sn.sched(:) == SchedStrategy.HOL | sn.sched(:) == SchedStrategy.FCFSPRPRIO);
+            if ~isempty(prioStations)
+                for c = 1:sn.nchains
+                    inchain = find(sn.chains(c,:) > 0);
+                    if numel(unique(sn.classprio(inchain))) > 1
+                        bool = false;
+                        reason = sprintf(['Chain %d mixes classes of different priority (class switching across ' ...
+                            'priority levels) and station %d uses a priority discipline. The MVA priority arms ' ...
+                            'carry one priority per chain; use SolverCTMC, SolverSSA or SolverJMT.'], c, prioStations(1));
+                        return
+                    end
+                end
+            end
             k = find(sn.sched(:) == SchedStrategy.FCFSPRPRIO & isfinite(sn.nservers(:)) & sn.nservers(:) > 1, 1);
             if isempty(k)
                 return

@@ -30,10 +30,13 @@
  * Two solver differences from the MATLAB twin, both deliberate and measured
  * against it: the QBD fundamental matrix uses logarithmic reduction rather than
  * SMCSolver's cyclic reduction (same minimal solution, both iterate to 1e-14),
- * and the batch M/G/1-type chain is solved by level truncation rather than by
- * MG1_CR, because C++ carries neither SMCSolver nor BuTools. The truncation
- * level is chosen from the tail mass, so it is an accuracy knob, not a model
- * change.
+ * and the batch M/G/1-type chain takes its G matrix from functional iteration
+ * on G = sum_k A_k G^k (`mg1_dt_g`) rather than from MG1_CR's cyclic reduction
+ * (same minimal solution, both iterate to 1e-14). Its stationary vector then
+ * comes from the stable Ramaswami level recursion of SMCSolver's MG1_pi
+ * (`mg1_dt_pi`), as in the MATLAB twin, which stops adding levels once they
+ * carry all but 1e-10 of the mass, so the cut is an accuracy knob, not a
+ * model change.
  */
 
 #include <algorithm>
@@ -554,6 +557,86 @@ inline void butools_me_from_moments(const std::vector<double>& moms, std::vector
 }
 
 /**
+ * BuTools RAPFromMomentsAndCorrelations (Mitchell and van de Liefvoort, 2003):
+ * the rational arrival process (H0, H1) of order n whose interval law is the
+ * MEFromMoments pair (alpha, H0) of the 2n-1 raw moments `moms`, and whose
+ * lag-k autocorrelations match the first 2n-3 entries of `corr`. The
+ * correlations are scaled by (m2/2 - m1^2)/(m2 - m1^2), turned into moments
+ * by MomsFromReducedMoms (times k!), and fitted by a second MEFromMoments of
+ * order n-1, whose matrix X enters H1 = -H0 inv(U2) T2 Y inv(T2) U2 through
+ * Y = blkdiag(1, -inv(T1) U1 inv(X) inv(U1) T1). Same construction as the
+ * MATLAB, Python and JAR twins. Fewer than 2n-3 correlations is an InputError
+ * (`LINE:input:Argument`); a correlation fit of the wrong order, like
+ * MEFromMoments' own refusal, is a NumericError (`LINE:numerical:Infeasible`).
+ * As BuTools warns, the joint densities of the result are not guaranteed
+ * nonnegative.
+ */
+inline void butools_rap_from_moments_and_correlations(const std::vector<double>& moms,
+                                                      const std::vector<double>& corr,
+                                                      Matrix<double>& H0_out,
+                                                      Matrix<double>& H1_out) {
+    std::vector<double> alpha;
+    std::vector<std::vector<double>> A;
+    butools_me_from_moments(moms, alpha, A);
+    const std::size_t M = alpha.size();
+    if (M < 2)
+        throw InputError(ErrorKind{"Argument"},
+                         "RAPFromMomentsAndCorrelations: a correlated RAP needs order 2 or more, "
+                         "i.e. at least three moments");
+    if (corr.size() < 2 * M - 3)
+        throw InputError(ErrorKind{"Argument"},
+                         "RAPFromMomentsAndCorrelations: The number of correlations given is less "
+                         "than required the 2n-3!");
+    const std::size_t ncorr = 2 * M - 3;
+    const double scale = (moms[1] / 2.0 - moms[0] * moms[0]) / (moms[1] - moms[0] * moms[0]);
+    std::vector<double> rcorr(ncorr, 0.0);
+    double fact = 1.0;
+    for (std::size_t i = 0; i < ncorr; ++i) {
+        fact *= static_cast<double>(i + 1);
+        rcorr[i] = corr[i] / scale * fact;  // MomsFromReducedMoms
+    }
+    std::vector<double> beta;
+    std::vector<std::vector<double>> Xv;
+    butools_me_from_moments(rcorr, beta, Xv);
+    const std::size_t N = beta.size();
+    if (N + 1 != M)
+        throw NumericError(ErrorKind{"Infeasible"},
+                           "RAPFromMomentsAndCorrelations: Correlation order is different from ME order");
+
+    Matrix<double> X(N, N, 0.0), T1(N, N, 0.0), U1(N, N, 0.0);
+    for (std::size_t i = 0; i < N; ++i)
+        for (std::size_t j = 0; j < N; ++j) {
+            X(i, j) = Xv[i][j];
+            if (j <= i) T1(i, j) = 1.0;
+            if (j >= i) U1(i, j) = 1.0 / static_cast<double>(N - i);
+        }
+    Matrix<double> D0(M, M, 0.0), T2(M, M, 0.0), U2(M, M, 0.0);
+    for (std::size_t i = 0; i < M; ++i)
+        for (std::size_t j = 0; j < M; ++j) {
+            D0(i, j) = A[i][j];
+            if (j <= i) T2(i, j) = 1.0;
+            if (j >= i) U2(i, j) = 1.0 / static_cast<double>(M - i);
+        }
+
+    // Y = -inv(T1) U1 inv(X) inv(U1) T1, embedded as the trailing block of eye(N+1)
+    const Matrix<double> Yn =
+        matmul(matmul(matmul(matmul(inverse(T1), U1), inverse(X)), inverse(U1)), T1);
+    Matrix<double> Y(M, M, 0.0);
+    Y(0, 0) = 1.0;
+    for (std::size_t i = 0; i < N; ++i)
+        for (std::size_t j = 0; j < N; ++j) Y(i + 1, j + 1) = -Yn(i, j);
+
+    // H1 = -D0 inv(U2) T2 Y inv(T2) U2
+    const Matrix<double> P =
+        matmul(matmul(matmul(matmul(inverse(U2), T2), Y), inverse(T2)), U2);
+    const Matrix<double> D0P = matmul(D0, P);
+    H0_out = D0;
+    H1_out = Matrix<double>(M, M, 0.0);
+    for (std::size_t i = 0; i < M; ++i)
+        for (std::size_t j = 0; j < M; ++j) H1_out(i, j) = -D0P(i, j);
+}
+
+/**
  * BuTools DPH2From3Moments: MGFromMoments on the three raw moments, then
  * CanonicalFromDPH2 (with its CheckMGRepresentation input test). Returns false
  * wherever BuTools errors or the canonical form comes out complex, which is
@@ -944,18 +1027,26 @@ std::vector<T> mg1_dt_pi(const std::vector<Matrix<T>>& B, const std::vector<Matr
     return out;
 }
 
-/**
- * Queue length distribution of a discrete-time D-MAP/D-MAP/1/FCFS queue, the
- * queue-length half of Q_DT_MAP_MAP_1.
- *
- * Entry i is Prob[i customers in system] under LAS-DA. The waiting and sojourn
- * pmfs of the Q-MAM routine are deliberately not ported: no LINE caller consumes
- * them, and the discrete-time solver path reads the queue length alone.
- */
+/** The three laws Q_DT_MAP_MAP_1 returns. */
 template <class T>
-std::vector<T> q_dt_map_map_1(const Dmap<T>& arv, const Dmap<T>& svc,
-                              std::size_t max_num_comp = 1000) {
-    const T one = num_traits<T>::from_int(1);
+struct DtMapMap1Result {
+    std::vector<T> ql;    ///< ql[i] = Prob[i customers in system]
+    std::vector<T> wait;  ///< wait[i] = Prob[a customer waits i slots]
+    std::vector<T> soj;   ///< soj[i] = Prob[a customer's sojourn is i slots]
+};
+
+namespace detail {
+
+// Shared body of q_dt_map_map_1 and q_dt_map_map_1_all. `times` mirrors the
+// reference's `nargout > 1`: Q_DT_MAP_MAP_1.m runs the waiting/sojourn stage
+// only when those outputs are requested, and so must the queue-length-only
+// entry point. The stage is not merely extra work: its sojourn window covers
+// rows 1..len-1 of the post-arrival law and never the last one, so whenever
+// that row holds more than 1e-10 of mass (Geo(0.2)/Geo(0.5)/1 leaves 7e-10)
+// the sojourn sum cannot reach 1 - 1e-10 and the reference loop never ends.
+template <class T>
+DtMapMap1Result<T> q_dt_map_map_1_impl(const Dmap<T>& arv, const Dmap<T>& svc,
+                                       std::size_t max_num_comp, bool times) {
     std::size_t ma = arv.D0.rows(), ms = svc.D0.rows(), mtot = ma * ms;
 
     std::vector<T> pi_a = mc::dtmc_solve(detail::dt_add(arv.D0, arv.D1));
@@ -1009,6 +1100,8 @@ std::vector<T> q_dt_map_map_1(const Dmap<T>& arv, const Dmap<T>& svc,
     }
 
     std::vector<T> ql;
+    std::vector<std::vector<T>> levels;
+    levels.push_back(pi0);
     T mass0 = num_traits<T>::from_int(0);
     for (std::size_t i = 0; i < mtot; ++i) mass0 = mass0 + pi0[i];
     ql.push_back(mass0);
@@ -1018,6 +1111,7 @@ std::vector<T> q_dt_map_map_1(const Dmap<T>& arv, const Dmap<T>& svc,
         T mass = num_traits<T>::from_int(0);
         for (std::size_t i = 0; i < mtot; ++i) mass = mass + cur[i];
         ql.push_back(mass);
+        levels.push_back(cur);
         acc += num_traits<T>::to_double(mass);
         if (acc > 1 - 1e-10) break;
         std::vector<T> nxt(mtot, num_traits<T>::from_int(0));
@@ -1029,7 +1123,141 @@ std::vector<T> q_dt_map_map_1(const Dmap<T>& arv, const Dmap<T>& svc,
     T total = num_traits<T>::from_int(0);
     for (std::size_t i = 0; i < ql.size(); ++i) total = total + ql[i];
     for (std::size_t i = 0; i < ql.size(); ++i) ql[i] = ql[i] / total;
-    return ql;
+    for (std::size_t l = 0; l < levels.size(); ++l)
+        for (std::size_t i = 0; i < mtot; ++i) levels[l][i] = levels[l][i] / total;
+
+    DtMapMap1Result<T> res;
+    res.ql = ql;
+    if (!times) return res;
+
+    // Waiting and sojourn pmfs (Q_DT_MAP_MAP_1.m, "Compute Waiting & Sojourn").
+    const T zero = num_traits<T>::from_int(0);
+    const std::size_t L = levels.size();
+    std::vector<T> c1sum(ma, zero);
+    for (std::size_t a = 0; a < ma; ++a)
+        for (std::size_t b = 0; b < ma; ++b) c1sum[a] = c1sum[a] + arv.D1(a, b);
+    // the (number found, phase) law right after an arrival: nrows = L-1 rows of
+    // ms entries (one row when only the empty level survived the truncation).
+    // The recursion below advances a window of at least two rows (row i-1 pairs
+    // with tvec block i-2, from i = 2), so the reference reads past the end of
+    // stva and temp, and index-errors, whenever the queue length law is cut at
+    // level 1. The rows beyond the cut carry no mass (that is what the cut
+    // means), so the law is padded with zero rows up to two: the waiting time is
+    // then 0 w.p. 1 and the sojourn is the service time from the post-arrival
+    // phase, which is the exact limit of the reference as the cut mass -> 0.
+    const std::size_t nrows = L >= 2 ? L - 1 : 1;
+    const std::size_t len = std::max<std::size_t>(nrows, 2);
+    std::vector<T> stva(len * ms, zero);
+    // stva = levels(2:L) * kron(c1sum, D1) + [levels(1) * kron(c1sum, I); levels(2:L-1) * kron(c1sum, D0)]
+    for (std::size_t r = 0; r < nrows; ++r) {
+        if (r + 1 < L) {
+            const std::vector<T>& up = levels[r + 1];
+            for (std::size_t a = 0; a < ma; ++a)
+                for (std::size_t s = 0; s < ms; ++s) {
+                    const T u = up[a * ms + s] * c1sum[a];
+                    if (u == zero) continue;
+                    for (std::size_t t = 0; t < ms; ++t) stva[r * ms + t] = stva[r * ms + t] + u * svc.D1(s, t);
+                }
+        }
+        if (r == 0) {
+            const std::vector<T>& lo = levels[0];
+            for (std::size_t a = 0; a < ma; ++a)
+                for (std::size_t s = 0; s < ms; ++s) stva[s] = stva[s] + lo[a * ms + s] * c1sum[a];
+        } else {
+            const std::vector<T>& lo = levels[r];  // 1-based levels 2..L-1
+            for (std::size_t a = 0; a < ma; ++a)
+                for (std::size_t s = 0; s < ms; ++s) {
+                    const T u = lo[a * ms + s] * c1sum[a];
+                    if (u == zero) continue;
+                    for (std::size_t t = 0; t < ms; ++t) stva[r * ms + t] = stva[r * ms + t] + u * svc.D0(s, t);
+                }
+        }
+    }
+    T tot = zero;
+    for (std::size_t i = 0; i < stva.size(); ++i) tot = tot + stva[i];
+    for (std::size_t i = 0; i < stva.size(); ++i) stva[i] = stva[i] / tot;
+
+    std::vector<T> tvec(ms * len, zero);
+    for (std::size_t s = 0; s < ms; ++s)
+        for (std::size_t t = 0; t < ms; ++t) tvec[s] = tvec[s] + svc.D1(s, t);
+    double wsum = 0.0, ssum = 0.0;
+    std::vector<T> waitT, sojT;
+    {
+        T w0 = zero;
+        for (std::size_t s = 0; s < ms; ++s) w0 = w0 + stva[s];
+        waitT.push_back(w0);
+        sojT.push_back(zero);
+        wsum = num_traits<T>::to_double(w0);
+    }
+    std::size_t i = 2;
+    while (std::min(wsum, ssum) < 1.0 - 1e-10) {
+        T w = zero, sj = zero;
+        // wait(j) = stva(ms+1:i*ms) * tvec(1:(i-1)*ms): index k pairs with tvec(k-ms)
+        for (std::size_t k = ms; k < i * ms; ++k) w = w + stva[k] * tvec[k - ms];
+        for (std::size_t k = 0; k < (i - 1) * ms; ++k) sj = sj + stva[k] * tvec[k];
+        waitT.push_back(w);
+        sojT.push_back(sj);
+        wsum += num_traits<T>::to_double(w);
+        ssum += num_traits<T>::to_double(sj);
+        std::vector<T> nt = tvec;
+        for (std::size_t m = 0; m < i; ++m)
+            for (std::size_t s = 0; s < ms; ++s) {
+                T v = zero;
+                for (std::size_t t = 0; t < ms; ++t) {
+                    if (m + 1 < i) v = v + svc.D0(s, t) * tvec[m * ms + t];
+                    if (m >= 1) v = v + svc.D1(s, t) * tvec[(m - 1) * ms + t];
+                }
+                nt[m * ms + s] = v;
+            }
+        tvec = nt;
+        if (i < len) ++i;
+    }
+    auto trim = [](std::vector<T>& v) {
+        std::size_t last = 0;
+        bool any = false;
+        for (std::size_t q = 0; q < v.size(); ++q)
+            if (num_traits<T>::to_double(v[q]) > 1e-10) {
+                last = q;
+                any = true;
+            }
+        if (any) v.resize(last + 1);
+        else v.clear();
+    };
+    trim(waitT);
+    trim(sojT);
+    res.wait = waitT;
+    res.soj = sojT;
+    return res;
+}
+
+}  // namespace detail
+
+/**
+ * Queue length, waiting-time and sojourn-time distributions of a discrete-time
+ * D-MAP/D-MAP/1/FCFS queue (all three outputs of Q_DT_MAP_MAP_1.m, LAS-DA).
+ *
+ * The waiting and sojourn pmfs follow the reference's recursion on the
+ * (number found, service phase) law seen just after an arrival, advanced one
+ * slot at a time until both have accumulated 1 - 1e-10; each is then cut after
+ * its last entry above 1e-10, as the reference does. Like the reference, the
+ * recursion does not terminate when the last row of that law carries more
+ * than 1e-10 of mass (see detail::q_dt_map_map_1_impl).
+ */
+template <class T>
+DtMapMap1Result<T> q_dt_map_map_1_all(const Dmap<T>& arv, const Dmap<T>& svc,
+                                      std::size_t max_num_comp = 1000) {
+    return detail::q_dt_map_map_1_impl(arv, svc, max_num_comp, true);
+}
+
+/**
+ * Queue length distribution of a discrete-time D-MAP/D-MAP/1/FCFS queue, the
+ * first output of Q_DT_MAP_MAP_1. `q_dt_map_map_1_all` also returns the waiting
+ * and sojourn pmfs.
+ */
+template <class T>
+std::vector<T> q_dt_map_map_1(const Dmap<T>& arv, const Dmap<T>& svc,
+                              std::size_t max_num_comp = 1000) {
+    return detail::q_dt_map_map_1_impl(arv, svc, max_num_comp, false).ql;
 }
 
 /** Queue length of a discrete-time DPH/DPH/1/FCFS queue, via the D-MAP route. */

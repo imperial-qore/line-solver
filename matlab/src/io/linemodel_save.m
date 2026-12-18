@@ -2198,6 +2198,8 @@ function s = droprule_to_str(id)
 if id == DropStrategy.DROP,        s = 'drop';
 elseif id == DropStrategy.WAITQ,   s = 'waitingQueue';
 elseif id == DropStrategy.BAS,     s = 'blockingAfterService';
+elseif id == DropStrategy.BBS,     s = 'blockingBeforeService';
+elseif id == DropStrategy.RSRD,    s = 'resamplingRepetitiveService';
 elseif id == DropStrategy.RETRIAL, s = 'retrial';
 elseif id == DropStrategy.RETRIAL_WITH_LIMIT, s = 'retrialWithLimit';
 else,                              s = '';

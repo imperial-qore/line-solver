@@ -115,14 +115,16 @@ for k = 1:K
 end
 
 % B = [B0, B1, B2, ..., BK] for level 0 (empty queue)
-% At level 0, no service can occur, so we add S1 back to the diagonal block
-% B0 = D0 ⊗ I_ms + I_ma ⊗ (S0 + S1)
+% At level 0 the server is idle and its phase process is STOPPED: the phase
+% the last completion left it in (alpha for a renewal PH service, since
+% S1 = t*alpha) is frozen until the next arrival starts a service there.
+% B0 = D0 ⊗ I_ms
 % B_k = D_k ⊗ I_ms for k >= 1
 
 B = zeros(m, m * (K + 1));
 
-% B0: At level 0, no service (add S1 back as self-loop)
-B0 = kron(D{1}, I_ms) + kron(I_ma, S0 + S1);
+% B0: At level 0, no service and no service phase change (stopped server)
+B0 = kron(D{1}, I_ms);
 B(:, 1:m) = B0;
 
 % B_k = D_k ⊗ I_ms for k >= 1 (batch arrivals from empty queue)

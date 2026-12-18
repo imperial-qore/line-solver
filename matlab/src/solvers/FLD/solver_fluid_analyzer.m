@@ -26,15 +26,15 @@ if any(sn.nodetype == NodeType.Transition)
     line_debug('Fluid analyzer: stochastic Petri net, calling solver_fluid_petri');
     [QN, UN, RN, TN, xvec_iter, QNt, UNt, TNt, xvec_t, t, iter, ~, momentResults] = solver_fluid_petri(sn, options);
     XN = zeros(1,K);
-    CN = zeros(1,K);
     for k = 1:K
         if sn.refstat(k) > 0
             XN(k) = TN(sn.refstat(k),k);
-            if XN(k) > 0
-                CN(k) = sn.njobs(k) ./ XN(k);
-            end
         end
     end
+    % closed: N/X where the class moves, 0 where it does not; open: the sum of
+    % the residence times (fluid_sys_resptime)
+    CN = fluid_sys_resptime(sn, RN, XN);
+    CN(isfinite(sn.njobs) & ~(XN > 0)) = 0;
     if t(1) == 0
         t(1) = GlobalConstants.FineTol;
     end
@@ -74,9 +74,9 @@ end
 outer_iters = 1;
 outer_runtime = tic;
 switch options.method
-    case {'matrix','fld.matrix','default','pnorm','fld.pnorm'}
+    case {'matrix','fld.matrix','default','fld.default','pnorm','fld.pnorm'}
         % pnorm uses matrix method with pstar smoothing parameter
-        if strcmpi(options.method, 'default')
+        if any(strcmpi(options.method, {'default','fld.default'}))
             line_printf('Default method: using matrix/pnorm fluid method\n');
         end
         line_debug('Using matrix/pnorm method, calling solver_fluid_matrix');
@@ -403,13 +403,13 @@ RN(isnan(RN))=0;
 %end
 
 XN = zeros(1,K);
-CN = zeros(1,K);
 for k=1:K
     if sn.refstat(k)>0 % ignore artificial classes
         XN(k) = TN(sn.refstat(k),k);
-        CN(k) = sn.njobs(k) ./ XN(k);
     end
 end
+% closed classes N/X, open classes the sum of their residence times
+CN = fluid_sys_resptime(sn, RN, XN);
 if ~isempty(xvec_iter)
     xvec.odeStateVec = xvec_iter{end};
 else

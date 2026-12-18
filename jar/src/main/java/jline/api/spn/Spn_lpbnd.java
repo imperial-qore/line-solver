@@ -97,13 +97,25 @@ public class Spn_lpbnd {
     public static class SpnLpOptions {
         /**
          * true (default) uses the second-moment, covariance and Little's law
-         * families, which need exponential firing times; false drops them and
-         * the whole y block, leaving the operational bound, which needs only a
-         * mean firing time and so admits any phase-type law.
+         * families, which need exponential firing times, so a phase-type mode
+         * is first expanded into the state machine of its phases (the
+         * reference's Section 7, see expand; refused when another mode can
+         * disable it before it fires); false drops them and the whole y block,
+         * leaving the operational bound, which needs only a mean firing time
+         * and so admits any phase-type law as it is.
          */
         public boolean markovian = true;
         /** true adds the two liveness rows, valid only on a live net. */
         public boolean assumelive = false;
+        /**
+         * true adds the subnet-throughput caps of the reference's Thms 1 and 2
+         * (its Table 2 u.b.1 column): the throughput of each mode is capped by
+         * its throughput in a circuit of a strongly connected marked graph, or
+         * in a strongly connected state machine, considered in isolation, both
+         * solved exactly as product forms. Markovian only: the isolated solve
+         * needs exponential firing times.
+         */
+        public boolean subnet = false;
         /** Initial tokens per place level, place-major; null reads the model. */
         public double[] init = null;
         /** Slack added to the inequality sides. */
@@ -120,6 +132,16 @@ public class Spn_lpbnd {
         public double[] inhib;
         public double[] fire;
         public double rate;
+        /** Number of servers of the mode, possibly infinite. */
+        public double servers = 1.0;
+        /** Number of phases of the firing law, 1 for an exponential one. */
+        public int nph = 1;
+        /** D0 of the firing law, nph x nph. */
+        public double[][] d0;
+        /** Row sums of D1, the per-phase completion rates (LINE reads no more). */
+        public double[] exit;
+        /** Entry (restart) vector of the firing law, firingpie. */
+        public double[] pie;
     }
 
     /** The brackets, each a 2 x n array with row 0 the minimum. */
@@ -203,6 +225,31 @@ public class Spn_lpbnd {
         long[] m0 = inv.m0;
         double[] B = levelBounds(S, V, L);
 
+        // ---- Section 7 of the reference: expand every phase-type mode
+        // (Markovian side) into the state machine of its phases, so that the
+        // relaxation below sees an equivalent net with exponential modes only.
+        // The reported measures are mapped back onto the declared levels and
+        // modes at the end.
+        final int L0 = L;
+        final int E0 = E;
+        Expansion xp = expand(md, pi, sg, eta, mu, S, V, m0, B, opt.markovian);
+        pi = xp.pi;
+        sg = xp.sg;
+        eta = xp.eta;
+        mu = xp.mu;
+        S = xp.S;
+        V = xp.V;
+        m0 = xp.m0;
+        B = xp.B;
+        E = pi.length;
+        L = pi[0].length;
+        net = new double[E][L];
+        for (int e = 0; e < E; e++) {
+            for (int l = 0; l < L; l++) {
+                net[e][l] = sg[e][l] - pi[e][l];
+            }
+        }
+
         // ---- variable layout
         int ix = 0;
         int iq = L;
@@ -226,6 +273,17 @@ public class Spn_lpbnd {
                     for (int e = 0; e < E; e++) {
                         bd.start().add(iy + l * E + e, 1.0).le(B[l]);
                     }
+                }
+            }
+        }
+
+        // ---- subnet throughputs (Thms 1 and 2), opt-in: the reference's u.b.1
+        // column, one cap row per mode th(e) <= theta'(e).
+        if (opt.subnet && opt.markovian) {
+            double[] caps = subnetTput(pi, sg, eta, mu, m0);
+            for (int e = 0; e < E; e++) {
+                if (!Double.isInfinite(caps[e])) {
+                    bd.start().add(ith + e, 1.0).le(caps[e]);
                 }
             }
         }
@@ -513,41 +571,52 @@ public class Spn_lpbnd {
                     L, E, nv, rows.size());
         }
 
+        // Measures over the DECLARED levels and modes. A plain mode or a
+        // completion of mode e removes e's own enabling tokens once (comp = 1);
+        // an internal phase move removes none. The throughput of e sums its
+        // completing children, and P(e enabled) sums one child per phase.
         LinearConstraintSet cs = new LinearConstraintSet(rows);
         SpnLpBounds out = new SpnLpBounds();
-        out.tokens = new double[2][L];
-        out.placeTput = new double[2][L];
-        for (int l = 0; l < L; l++) {
+        out.tokens = new double[2][L0];
+        out.placeTput = new double[2][L0];
+        for (int l = 0; l < L0; l++) {
             double[] c = new double[nv];
             c[ix + l] = 1.0;
             out.tokens[0][l] = solve(cs, c, nv, true);
             out.tokens[1][l] = solve(cs, c, nv, false);
             double[] ct = new double[nv];
             boolean any = false;
-            for (int e = 0; e < E; e++) {
-                if (pi[e][l] > 0) {
-                    ct[iq + e] = mu[e] * pi[e][l];
+            for (int x = 0; x < E; x++) {
+                double w = mu[x] * md.get(xp.parent[x]).enab[l] * xp.comp[x];
+                if (w > 0) {
+                    ct[iq + x] = w;
                     any = true;
                 }
             }
             out.placeTput[0][l] = any ? solve(cs, ct, nv, true) : 0.0;
             out.placeTput[1][l] = any ? solve(cs, ct, nv, false) : 0.0;
         }
-        out.modeTput = new double[2][E];
-        out.modeUtil = new double[2][E];
-        for (int e = 0; e < E; e++) {
+        out.modeTput = new double[2][E0];
+        out.modeUtil = new double[2][E0];
+        for (int e = 0; e < E0; e++) {
             double[] c = new double[nv];
-            c[ith + e] = 1.0;
+            for (int x = 0; x < E; x++) {
+                if (xp.parent[x] == e && xp.comp[x] > 0) {
+                    c[ith + x] = 1.0;
+                }
+            }
             out.modeTput[0][e] = solve(cs, c, nv, true);
             out.modeTput[1][e] = solve(cs, c, nv, false);
             double[] cq = new double[nv];
-            cq[iq + e] = 1.0;
+            for (int j = 0; j < xp.reps[e].length; j++) {
+                cq[iq + xp.reps[e][j]] = 1.0;
+            }
             out.modeUtil[0][e] = solve(cs, cq, nv, true);
             out.modeUtil[1][e] = solve(cs, cq, nv, false);
         }
 
         out.places = new int[P];
-        out.levelname = new String[L];
+        out.levelname = new String[L0];
         for (int pp = 0; pp < P; pp++) {
             out.places[pp] = places.get(pp).intValue();
             for (int k = 0; k < R; k++) {
@@ -556,8 +625,8 @@ public class Spn_lpbnd {
             }
         }
         out.modes = md;
-        out.bound = B;
-        out.nplacelevels = L;
+        out.bound = java.util.Arrays.copyOf(B, L0);
+        out.nplacelevels = L0;
         out.nclasses = R;
         out.markovian = opt.markovian;
         out.nvars = nv;
@@ -693,13 +762,6 @@ public class Spn_lpbnd {
                 }
                 double srv = (tp.nmodeservers != null && tp.nmodeservers.getNumElements() > m)
                         ? tp.nmodeservers.get(m) : 1.0;
-                if (srv != 1.0) {
-                    throw new RuntimeException("spn_lpbnd: mode " + (m + 1) + " of node "
-                            + (ind + 1) + " has " + srv + " servers; the relaxation is derived "
-                            + "under single-server semantics, where the firing rate is mu*q. Its "
-                            + "infinite-server form needs the K-fold transition expansion of the "
-                            + "reference's Section 7, which is not implemented");
-                }
                 // A PHASE-TYPE FIRING LAW IS WHERE THE TWO VARIANTS PART. The
                 // mean of a (D0,D1) pair is pie*(-D0)^-1*1 and is all the
                 // operational bound needs; the Markovian one needs the marking
@@ -718,18 +780,22 @@ public class Spn_lpbnd {
                 Matrix d0 = proc.get(0);
                 Matrix d1 = proc.get(1);
                 int nph = d0.getNumRows();
-                if (markovian && nph > 1) {
-                    throw new RuntimeException("spn_lpbnd: mode " + (m + 1) + " of node "
-                            + (ind + 1) + " has a phase-type firing time; the relaxation is "
-                            + "written over the marking alone, and a phase-type mode needs the "
-                            + "state-machine expansion of the reference's Section 7, which is not "
-                            + "implemented. Use the operational bound, which needs only the mean");
+                if (srv != 1.0 && nph > 1) {
+                    throw new jline.io.LineUnsupportedException(
+                            jline.io.ErrorId.unsupported("MultiServer"),
+                            "spn_lpbnd: mode " + (m + 1) + " of node " + (ind + 1) + " has " + srv
+                            + " servers and a phase-type firing time; the K-fold expansion of the "
+                            + "reference's Section 7 is written for exponential servers, and its "
+                            + "state-machine expansion for a single server, so the combination "
+                            + "has no expansion");
                 }
+                double[] pie = new double[] {1.0};
                 double rate;
                 if (nph == 1) {
                     rate = d1.get(0, 0);
                 } else {
-                    rate = 1.0 / phMean(d0, firingPie(tp, m, nph));
+                    pie = firingPie(tp, m, nph);
+                    rate = 1.0 / phMean(d0, pie);
                 }
                 if (!(rate > 0) || !Double.isFinite(rate)) {
                     throw new RuntimeException("spn_lpbnd: mode " + (m + 1) + " of node "
@@ -743,6 +809,19 @@ public class Spn_lpbnd {
                 e.inhib = arcvec(tp.inhibiting, m, places, R, Double.POSITIVE_INFINITY);
                 e.fire = arcvec(tp.firing, m, places, R, 0.0);
                 e.rate = rate;
+                e.servers = srv;
+                e.nph = nph;
+                e.d0 = new double[nph][nph];
+                // LINE restarts a phase-type firing from firingpie and reads
+                // only the row sums of D1 at completion (afterGlobalEvent)
+                e.exit = new double[nph];
+                for (int i = 0; i < nph; i++) {
+                    for (int j = 0; j < nph; j++) {
+                        e.d0[i][j] = d0.get(i, j);
+                        e.exit[i] += d1.get(i, j);
+                    }
+                }
+                e.pie = pie;
                 md.add(e);
             }
         }
@@ -750,6 +829,248 @@ public class Spn_lpbnd {
             throw new RuntimeException("spn_lpbnd: the net has no firing mode");
         }
         return md;
+    }
+
+    /** The expanded net of {@link #expand} and its map back to the declared modes. */
+    private static final class Expansion {
+        double[][] pi;
+        double[][] sg;
+        double[][] eta;
+        double[] mu;
+        long[][] S;
+        long[] V;
+        long[] m0;
+        double[] B;
+        /** Declared mode of each child. */
+        int[] parent;
+        /** 1 when the child completes its parent, 0 for an internal phase move. */
+        int[] comp;
+        /** Per declared mode, one child per phase (enabling probabilities sum to the mode's). */
+        int[][] reps;
+    }
+
+    /**
+     * The equivalent exponential single-server net of the reference's Sec. 7.
+     *
+     * <p>K-FOLD TRANSITIONS. A mode with c servers fires at rate min(d, c) mu,
+     * where d is its enabling degree (afterGlobalEvent). It becomes
+     * K = min(c, d_max) copies, copy k consuming k*pi and returning (k-1)*pi,
+     * so it is enabled exactly when d &gt;= k and its firing has the declared
+     * effect; d_max is read off the invariant caps B, and an infinite-server
+     * mode with no finite cap is refused, since the reference's construction
+     * needs bounded markings. A single-server exponential mode is the case
+     * K = 1, carried over as it is.</p>
+     *
+     * <p>STATE MACHINES. On the Markovian side a phase-type mode (alpha, D0, s)
+     * becomes one level per phase (holding one token, a new invariant) and the
+     * modes: phase move i -&gt; j at D0(i,j), with test arcs on its inputs, and
+     * completion from i with next phase j at s_i alpha_j, which consumes and
+     * creates as the declared mode does. The reference's construction is AGE
+     * memory; LINE restarts a disabled firing (afterGlobalEvent drops the
+     * phase), and the two coincide exactly when the mode, once enabled, stays
+     * enabled until it fires. That is required here: no other mode may remove
+     * tokens from one of its input levels or add tokens to one of its inhibitor
+     * levels.</p>
+     */
+    private static Expansion expand(List<SpnLpMode> md, double[][] pi, double[][] sg,
+                                    double[][] eta, double[] mu, long[][] S, long[] V,
+                                    long[] m0, double[] B, boolean markovian) {
+        final int E0 = pi.length;
+        final int L0 = pi[0].length;
+        int[] phbase = new int[E0];
+        java.util.Arrays.fill(phbase, -1);
+        int Lx = L0;
+        for (int e = 0; e < E0; e++) {
+            if (markovian && md.get(e).nph > 1) {
+                phbase[e] = Lx;
+                Lx += md.get(e).nph;
+            }
+        }
+        final int nnew = Lx - L0;
+        List<double[]> rpi = new ArrayList<double[]>();
+        List<double[]> rsg = new ArrayList<double[]>();
+        List<double[]> reta = new ArrayList<double[]>();
+        List<Double> rmu = new ArrayList<Double>();
+        List<Integer> rparent = new ArrayList<Integer>();
+        List<Integer> rcomp = new ArrayList<Integer>();
+        int[][] reps = new int[E0][];
+        for (int e = 0; e < E0; e++) {
+            double[] pin = new double[Lx];
+            double[] sgn = new double[Lx];
+            double[] etn = new double[Lx];
+            java.util.Arrays.fill(etn, Double.POSITIVE_INFINITY);
+            System.arraycopy(pi[e], 0, pin, 0, L0);
+            System.arraycopy(sg[e], 0, sgn, 0, L0);
+            System.arraycopy(eta[e], 0, etn, 0, L0);
+            if (phbase[e] < 0) {
+                double c = md.get(e).servers;
+                int K = 1;
+                if (c != 1.0) {
+                    double dmax = Double.POSITIVE_INFINITY;
+                    for (int l = 0; l < L0; l++) {
+                        if (pi[e][l] > 0) {
+                            dmax = Math.min(dmax, Math.floor(B[l] / pi[e][l]));
+                        }
+                    }
+                    double kk = Math.min(c, dmax);
+                    if (Double.isInfinite(kk)) {
+                        throw new jline.io.LineUnsupportedException(
+                                jline.io.ErrorId.unsupported("MultiServer"),
+                                "spn_lpbnd: mode " + (md.get(e).mode + 1) + " of node "
+                                + (md.get(e).trans + 1) + " has " + c + " servers and no finite "
+                                + "bound on its enabling degree; the K-fold expansion of the "
+                                + "reference's Section 7 needs bounded markings");
+                    }
+                    K = Math.max(1, (int) kk);
+                }
+                reps[e] = new int[] {rmu.size()};
+                for (int k = 1; k <= K; k++) {
+                    double[] a = new double[Lx];
+                    double[] f = new double[Lx];
+                    for (int l = 0; l < Lx; l++) {
+                        a[l] = k * pin[l];
+                        f[l] = sgn[l] + (k - 1) * pin[l];
+                    }
+                    rpi.add(a);
+                    rsg.add(f);
+                    reta.add(etn.clone());
+                    rmu.add(Double.valueOf(mu[e]));
+                    rparent.add(Integer.valueOf(e));
+                    rcomp.add(Integer.valueOf(1));
+                }
+                continue;
+            }
+            for (int l = 0; l < L0; l++) {
+                boolean removed = false;
+                boolean added = false;
+                for (int x = 0; x < E0; x++) {
+                    if (x == e) {
+                        continue;
+                    }
+                    double nx = sg[x][l] - pi[x][l];
+                    removed = removed || nx < 0;
+                    added = added || nx > 0;
+                }
+                if ((pi[e][l] > 0 && removed) || (!Double.isInfinite(eta[e][l]) && added)) {
+                    throw new jline.io.LineUnsupportedException(
+                            jline.io.ErrorId.unsupported("PhaseType"),
+                            "spn_lpbnd: mode " + (md.get(e).mode + 1) + " of node "
+                            + (md.get(e).trans + 1) + " has a phase-type firing time and another "
+                            + "mode can disable it before it fires; LINE restarts a disabled "
+                            + "firing, while the state-machine expansion of the reference's "
+                            + "Section 7 keeps its phase, and the two agree only on a mode that "
+                            + "stays enabled until it fires. Use the operational bound, which "
+                            + "needs only the mean");
+                }
+            }
+            SpnLpMode me = md.get(e);
+            int nph = me.nph;
+            int b = phbase[e];
+            int[] first = new int[nph];
+            java.util.Arrays.fill(first, -1);
+            for (int i = 0; i < nph; i++) {
+                for (int j = 0; j < nph; j++) {
+                    if (i != j && me.d0[i][j] > 0) {
+                        double[] a = pin.clone();
+                        a[b + i] += 1.0;
+                        double[] c = pin.clone();
+                        c[b + j] += 1.0;
+                        if (first[i] < 0) {
+                            first[i] = rmu.size();
+                        }
+                        rpi.add(a);
+                        rsg.add(c);
+                        reta.add(etn.clone());
+                        rmu.add(Double.valueOf(me.d0[i][j]));
+                        rparent.add(Integer.valueOf(e));
+                        rcomp.add(Integer.valueOf(0));
+                    }
+                }
+            }
+            for (int i = 0; i < nph; i++) {
+                for (int j = 0; j < nph; j++) {
+                    double r = me.exit[i] * me.pie[j];
+                    if (r > 0) {
+                        double[] a = pin.clone();
+                        a[b + i] += 1.0;
+                        double[] c = sgn.clone();
+                        c[b + j] += 1.0;
+                        if (first[i] < 0) {
+                            first[i] = rmu.size();
+                        }
+                        rpi.add(a);
+                        rsg.add(c);
+                        reta.add(etn.clone());
+                        rmu.add(Double.valueOf(r));
+                        rparent.add(Integer.valueOf(e));
+                        rcomp.add(Integer.valueOf(1));
+                    }
+                }
+            }
+            int nrep = 0;
+            for (int i = 0; i < nph; i++) {
+                if (first[i] >= 0) {
+                    nrep++;
+                }
+            }
+            reps[e] = new int[nrep];
+            int k = 0;
+            for (int i = 0; i < nph; i++) {
+                if (first[i] >= 0) {
+                    reps[e][k++] = first[i];
+                }
+            }
+        }
+        Expansion out = new Expansion();
+        int Ex = rmu.size();
+        out.pi = rpi.toArray(new double[Ex][]);
+        out.sg = rsg.toArray(new double[Ex][]);
+        out.eta = reta.toArray(new double[Ex][]);
+        out.mu = new double[Ex];
+        out.parent = new int[Ex];
+        out.comp = new int[Ex];
+        for (int x = 0; x < Ex; x++) {
+            out.mu[x] = rmu.get(x).doubleValue();
+            out.parent[x] = rparent.get(x).intValue();
+            out.comp[x] = rcomp.get(x).intValue();
+        }
+        out.reps = reps;
+        int nphase = 0;
+        for (int e = 0; e < E0; e++) {
+            if (phbase[e] >= 0) {
+                nphase++;
+            }
+        }
+        out.S = new long[S.length + nphase][];
+        out.V = new long[V.length + nphase];
+        for (int i = 0; i < S.length; i++) {
+            out.S[i] = java.util.Arrays.copyOf(S[i], Lx);
+            out.V[i] = V[i];
+        }
+        out.m0 = java.util.Arrays.copyOf(m0, Lx);
+        out.B = java.util.Arrays.copyOf(B, Lx);
+        for (int l = L0; l < Lx; l++) {
+            out.B[l] = 1.0;
+        }
+        int row = S.length;
+        for (int e = 0; e < E0; e++) {
+            if (phbase[e] < 0) {
+                continue;
+            }
+            SpnLpMode me = md.get(e);
+            out.S[row] = new long[Lx];
+            for (int i = 0; i < me.nph; i++) {
+                out.S[row][phbase[e] + i] = 1L;
+            }
+            out.V[row] = 1L;
+            row++;
+            int j0 = 0;
+            while (j0 < me.nph - 1 && !(me.pie[j0] > 0)) {
+                j0++;
+            }
+            out.m0[phbase[e] + j0] = 1L;
+        }
+        return out;
     }
 
     /** Mean time to absorption of a phase-type law, pie*(-D0)^-1*1. */
@@ -889,6 +1210,353 @@ public class Spn_lpbnd {
         }
         // null lets Spn_sinvariants take the reference-station default
         return anyset ? init : null;
+    }
+
+    /**
+     * Throughput of a closed single-class network of single-server stations
+     * with demands D at population N, by exact MVA; 0 at N = 0.
+     */
+    private static double cyclicMva(double[] D, long N) {
+        double[] Q = new double[D.length];
+        double X = 0.0;
+        for (long n = 1; n <= N; n++) {
+            double[] Rk = new double[D.length];
+            double tot = 0.0;
+            for (int k = 0; k < D.length; k++) {
+                Rk[k] = D[k] * (1.0 + Q[k]);
+                tot += Rk[k];
+            }
+            X = n / tot;
+            for (int k = 0; k < D.length; k++) {
+                Q[k] = X * Rk[k];
+            }
+        }
+        return X;
+    }
+
+    /**
+     * Per-mode caps theta_e &lt;= theta'_e of Liu (1998) Thms 1 and 2, where
+     * theta'_e is the throughput of mode e in a subnet considered in
+     * isolation, for two subnet classes whose isolated throughput is a product
+     * form.
+     *
+     * <p>THM 1, elementary circuits of a strongly connected marked graph. A
+     * level is a marked-graph level when exactly one mode consumes from it and
+     * exactly one mode creates on it, both with weight 1; such a level touches
+     * no mode outside any circuit through it, which is the theorem's isolation
+     * premise. A circuit over those levels whose modes are all distinct is a
+     * cyclic network of single-server stations, one per mode, holding the
+     * circuit's tokens.
+     *
+     * <p>THM 2, strongly connected state machines. A state-machine mode
+     * consumes one token from exactly one level and creates one on exactly one
+     * level; a state-machine level is touched only by such modes. A strongly
+     * connected component of those levels that every touching mode keeps
+     * inside is a closed Gordon-Newell network with one station per level. Its
+     * modes have a single input level in the whole net, so every conflict in
+     * it is an equal conflict there, which is the theorem's premise.
+     *
+     * <p>A mode with an inhibitor arc on a level of its own subnet keeps that
+     * arc in isolation and breaks the product form, so such a subnet is
+     * skipped. Every cap is valid whatever subnets are left out.
+     */
+    static double[] subnetTput(double[][] pi, double[][] sg, double[][] eta, double[] mu, long[] m0) {
+        final int maxCircuits = 1000;
+        int E = pi.length;
+        int L = E == 0 ? 0 : pi[0].length;
+        double[] cap = new double[E];
+        java.util.Arrays.fill(cap, Double.POSITIVE_INFINITY);
+        List<List<Integer>> ins = new ArrayList<List<Integer>>();
+        List<List<Integer>> outs = new ArrayList<List<Integer>>();
+        for (int l = 0; l < L; l++) {
+            List<Integer> a = new ArrayList<Integer>();
+            List<Integer> b = new ArrayList<Integer>();
+            for (int e = 0; e < E; e++) {
+                if (pi[e][l] > 0) {
+                    a.add(Integer.valueOf(e));
+                }
+                if (sg[e][l] > 0) {
+                    b.add(Integer.valueOf(e));
+                }
+            }
+            ins.add(a);
+            outs.add(b);
+        }
+
+        // ---- Thm 1: circuits over marked-graph levels
+        boolean[] mg = new boolean[L];
+        int[] nxtMode = new int[L];
+        java.util.Arrays.fill(nxtMode, -1);
+        for (int l = 0; l < L; l++) {
+            if (ins.get(l).size() == 1 && outs.get(l).size() == 1
+                    && pi[ins.get(l).get(0).intValue()][l] == 1.0
+                    && sg[outs.get(l).get(0).intValue()][l] == 1.0) {
+                mg[l] = true;
+                nxtMode[l] = ins.get(l).get(0).intValue();
+            }
+        }
+        List<int[]> succ = new ArrayList<int[]>();
+        for (int l = 0; l < L; l++) {
+            List<Integer> sl = new ArrayList<Integer>();
+            if (mg[l]) {
+                for (int l2 = 0; l2 < L; l2++) {
+                    if (mg[l2] && sg[nxtMode[l]][l2] > 0) {
+                        sl.add(Integer.valueOf(l2));
+                    }
+                }
+            }
+            int[] arr = new int[sl.size()];
+            for (int k = 0; k < arr.length; k++) {
+                arr[k] = sl.get(k).intValue();
+            }
+            succ.add(arr);
+        }
+        List<int[]> circuits = new ArrayList<int[]>();
+        for (int s0 = 0; s0 < L; s0++) {
+            if (!mg[s0] || circuits.size() >= maxCircuits) {
+                continue;
+            }
+            // iterative DFS over levels > s0; pos holds the next successor to
+            // try at each depth, so each circuit is found once, from its least level
+            List<Integer> path = new ArrayList<Integer>();
+            List<Integer> pos = new ArrayList<Integer>();
+            path.add(Integer.valueOf(s0));
+            pos.add(Integer.valueOf(0));
+            while (!path.isEmpty() && circuits.size() < maxCircuits) {
+                int depth = path.size() - 1;
+                int node = path.get(depth).intValue();
+                int k = pos.get(depth).intValue();
+                int[] sn = succ.get(node);
+                if (k >= sn.length) {
+                    path.remove(depth);
+                    pos.remove(depth);
+                    continue;
+                }
+                pos.set(depth, Integer.valueOf(k + 1));
+                int l2 = sn[k];
+                if (l2 == s0) {
+                    int[] c = new int[path.size()];
+                    for (int j = 0; j < c.length; j++) {
+                        c[j] = path.get(j).intValue();
+                    }
+                    circuits.add(c);
+                } else if (l2 > s0 && !path.contains(Integer.valueOf(l2))) {
+                    path.add(Integer.valueOf(l2));
+                    pos.add(Integer.valueOf(0));
+                }
+            }
+        }
+        for (int[] circ : circuits) {
+            int[] cm = new int[circ.length];
+            java.util.Set<Integer> distinct = new java.util.HashSet<Integer>();
+            long N = 0;
+            for (int j = 0; j < circ.length; j++) {
+                cm[j] = nxtMode[circ[j]];
+                distinct.add(Integer.valueOf(cm[j]));
+                N += m0[circ[j]];
+            }
+            if (distinct.size() != cm.length) {
+                continue;
+            }
+            boolean inhibited = false;
+            for (int e : cm) {
+                for (int l : circ) {
+                    if (!Double.isInfinite(eta[e][l])) {
+                        inhibited = true;
+                    }
+                }
+            }
+            if (inhibited) {
+                continue;
+            }
+            double[] D = new double[cm.length];
+            for (int j = 0; j < cm.length; j++) {
+                D[j] = 1.0 / mu[cm[j]];
+            }
+            double X = cyclicMva(D, N);
+            for (int e : cm) {
+                cap[e] = Math.min(cap[e], X);
+            }
+        }
+
+        // ---- Thm 2: strongly connected state machines
+        boolean[] smMode = new boolean[E];
+        int[] src = new int[E];
+        int[] dst = new int[E];
+        for (int e = 0; e < E; e++) {
+            int na = 0;
+            int nb = 0;
+            int a = -1;
+            int b = -1;
+            for (int l = 0; l < L; l++) {
+                if (pi[e][l] > 0) {
+                    na++;
+                    a = l;
+                }
+                if (sg[e][l] > 0) {
+                    nb++;
+                    b = l;
+                }
+            }
+            if (na == 1 && nb == 1 && pi[e][a] == 1.0 && sg[e][b] == 1.0) {
+                smMode[e] = true;
+                src[e] = a;
+                dst[e] = b;
+            }
+        }
+        boolean[] sm = new boolean[L];
+        for (int l = 0; l < L; l++) {
+            boolean any = false;
+            boolean all = true;
+            for (int e = 0; e < E; e++) {
+                if (pi[e][l] > 0 || sg[e][l] > 0) {
+                    any = true;
+                    all = all && smMode[e];
+                }
+            }
+            sm[l] = any && all;
+        }
+        boolean[][] reach = new boolean[L][L];
+        for (int l = 0; l < L; l++) {
+            if (!sm[l]) {
+                continue;
+            }
+            reach[l][l] = true;
+            List<Integer> todo = new ArrayList<Integer>();
+            todo.add(Integer.valueOf(l));
+            while (!todo.isEmpty()) {
+                int u = todo.remove(todo.size() - 1).intValue();
+                for (Integer eo : ins.get(u)) {
+                    int v = dst[eo.intValue()];
+                    if (sm[v] && !reach[l][v]) {
+                        reach[l][v] = true;
+                        todo.add(Integer.valueOf(v));
+                    }
+                }
+            }
+        }
+        boolean[] done = new boolean[L];
+        for (int l = 0; l < L; l++) {
+            if (!sm[l] || done[l]) {
+                continue;
+            }
+            List<Integer> comp = new ArrayList<Integer>();
+            for (int v = 0; v < L; v++) {
+                if (reach[l][v] && reach[v][l]) {
+                    comp.add(Integer.valueOf(v));
+                    done[v] = true;
+                }
+            }
+            int n = comp.size();
+            int[] pos = new int[L];
+            java.util.Arrays.fill(pos, -1);
+            for (int i = 0; i < n; i++) {
+                pos[comp.get(i).intValue()] = i;
+            }
+            List<Integer> cmodes = new ArrayList<Integer>();
+            for (int e = 0; e < E; e++) {
+                for (int i = 0; i < n; i++) {
+                    int v = comp.get(i).intValue();
+                    if (pi[e][v] > 0 || sg[e][v] > 0) {
+                        cmodes.add(Integer.valueOf(e));
+                        break;
+                    }
+                }
+            }
+            boolean closed = true;
+            for (Integer eo : cmodes) {
+                int e = eo.intValue();
+                if (pos[src[e]] < 0 || pos[dst[e]] < 0) {
+                    closed = false;
+                }
+                for (int i = 0; i < n; i++) {
+                    if (!Double.isInfinite(eta[e][comp.get(i).intValue()])) {
+                        closed = false;
+                    }
+                }
+            }
+            if (!closed) {
+                continue;
+            }
+            double[] rate = new double[n];
+            for (Integer eo : cmodes) {
+                rate[pos[src[eo.intValue()]]] += mu[eo.intValue()];
+            }
+            // visit ratios v = v P with v[0] = 1: rows of (I - P)^T, row 0 replaced
+            double[][] A = new double[n][n];
+            for (int i = 0; i < n; i++) {
+                A[i][i] = 1.0;
+            }
+            for (Integer eo : cmodes) {
+                int e = eo.intValue();
+                int i = pos[src[e]];
+                int j = pos[dst[e]];
+                A[j][i] -= mu[e] / rate[i];
+            }
+            double[] rhs = new double[n];
+            for (int j = 0; j < n; j++) {
+                A[0][j] = 0.0;
+            }
+            A[0][0] = 1.0;
+            rhs[0] = 1.0;
+            double[] vis = solveDense(A, rhs);
+            long N = 0;
+            double[] D = new double[n];
+            for (int i = 0; i < n; i++) {
+                N += m0[comp.get(i).intValue()];
+                D[i] = vis[i] / rate[i];
+            }
+            double X = cyclicMva(D, N);
+            for (Integer eo : cmodes) {
+                int e = eo.intValue();
+                int i = pos[src[e]];
+                cap[e] = Math.min(cap[e], X * vis[i] * mu[e] / rate[i]);
+            }
+        }
+        return cap;
+    }
+
+    /** Gaussian elimination with partial pivoting on a small dense system. */
+    private static double[] solveDense(double[][] A0, double[] b0) {
+        int n = b0.length;
+        double[][] A = new double[n][];
+        double[] b = b0.clone();
+        for (int i = 0; i < n; i++) {
+            A[i] = A0[i].clone();
+        }
+        for (int c = 0; c < n; c++) {
+            int piv = c;
+            for (int r = c + 1; r < n; r++) {
+                if (Math.abs(A[r][c]) > Math.abs(A[piv][c])) {
+                    piv = r;
+                }
+            }
+            double[] tr = A[c];
+            A[c] = A[piv];
+            A[piv] = tr;
+            double tb = b[c];
+            b[c] = b[piv];
+            b[piv] = tb;
+            for (int r = c + 1; r < n; r++) {
+                double f = A[r][c] / A[c][c];
+                if (f == 0.0) {
+                    continue;
+                }
+                for (int k = c; k < n; k++) {
+                    A[r][k] -= f * A[c][k];
+                }
+                b[r] -= f * b[c];
+            }
+        }
+        double[] x = new double[n];
+        for (int r = n - 1; r >= 0; r--) {
+            double acc = b[r];
+            for (int k = r + 1; k < n; k++) {
+                acc -= A[r][k] * x[k];
+            }
+            x[r] = acc / A[r][r];
+        }
+        return x;
     }
 
     /**

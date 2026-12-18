@@ -147,9 +147,12 @@ Matrix<T> gamma_nonzero_rows(const Matrix<T>& gamma) {
  *
  * @param gamma_in (n x h) access factors; all-zero rows are dropped first
  * @param m     (h) list capacities
+ * @param xi0   (h) initial multipliers indexed like m, the warm start of
+ *              cache_xi_iter (empty: cold start); it does not move the saddle
  */
 template <class T>
-CacheSpmResult<T> cache_spm(const Matrix<T>& gamma_in, const std::vector<int>& m) {
+CacheSpmResult<T> cache_spm(const Matrix<T>& gamma_in, const std::vector<int>& m,
+                            const std::vector<T>& xi0 = std::vector<T>()) {
     static_assert(num_traits<T>::has_transcendental,
                   "cache_spm requires transcendental arithmetic");
     using std::acos;
@@ -205,7 +208,13 @@ CacheSpmResult<T> cache_spm(const Matrix<T>& gamma_in, const std::vector<int>& m
         for (std::size_t k = 0; k < n; ++k) gk(k, a) = gamma(k, keep[a]);
     }
 
-    const std::vector<T> xik = cache_xi_iter(gk, mk);
+    std::vector<T> xi0k;
+    if (!xi0.empty()) {
+        if (xi0.size() != h) throw InputError(ErrorKind{"Argument"}, "cache_spm: xi0 must have one entry per list");
+        // xi0 is indexed like m, so it is cut to the kept lists
+        for (std::size_t a = 0; a < hk; ++a) xi0k.push_back(xi0[keep[a]]);
+    }
+    const std::vector<T> xik = cache_xi_iter(gk, mk, xi0k);
     std::vector<T> xi(h, zero);  // dropped lists keep xi = 0
     for (std::size_t a = 0; a < hk; ++a) xi[keep[a]] = xik[a];
 

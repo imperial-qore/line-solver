@@ -878,6 +878,10 @@ for ist = queueStations
                             sn.classnames{r}, sn.classnames{s}, sn.nodenames{sn.stationToNode(jst)}));
                     end
                     targets = find(processMap(jst, :) > 0);
+                    % Narrow to declared victim class for targeted NEGATIVE signals (signaltarget is 1-based)
+                    if ~isCat && isfield(sn, 'signaltarget') && ~isempty(sn.signaltarget) && numel(sn.signaltarget) >= s && sn.signaltarget(s) >= 1
+                        targets = targets(targets == sn.signaltarget(s));
+                    end
                     if numel(targets) > 1
                         line_error('LINE:unsupported:Structure', mfilename, sprintf(['Signal class %s, produced by departures of class %s, reaches ' ...
                             'station %s, which serves %d positive classes. A departure synchronizes with ONE ' ...
@@ -1088,6 +1092,10 @@ for isrc = sourceStations
                 if isCat
                     lamCat = lamCat + srcRate * prob_src;
                 else
+                    % Targeted NEGATIVE signal only acts on its declared victim class
+                    if isfield(sn, 'signaltarget') && ~isempty(sn.signaltarget) && numel(sn.signaltarget) >= s_src && sn.signaltarget(s_src) >= 1 && sn.signaltarget(s_src) ~= r
+                        continue;
+                    end
                     % Check if it has a removal distribution
                     removalDist = [];
                     if isfield(sn, 'signalremdist') && ~isempty(sn.signalremdist) && s_src <= length(sn.signalremdist)

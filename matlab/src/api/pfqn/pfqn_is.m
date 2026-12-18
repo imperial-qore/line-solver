@@ -13,9 +13,9 @@ function [G, lG] = pfqn_is(L, N, Z, options)
 % position, L(i,q_p); for the delay it is Z(q_p)/p; for an OI/P&S station it is
 % the reciprocal rank rate 1/mu_i(supp(q_1..q_p)).
 %
-% Writing ell = sum(N), an ordering c of all ell jobs is drawn by placing a
-% uniformly random present class at each step (probability p(c) = product of the
-% reciprocal branching factors), and the sum over ALL ways of cutting c into
+% Writing ell = sum(N), an ordering c of all ell jobs is drawn as a uniform
+% shuffle of the jobs (class r with probability proportional to its remaining
+% jobs, so p(c) = prod_r(N_r!)/ell!), and the sum over ALL ways of cutting c into
 % contiguous per-station segments is computed exactly by dynamic programming:
 %   G(N) = E_{C~p}[ S(C)/p(C) ],
 %   S(c)  = sum_{cuts} prod_m prod_{p} L(m, seg_m(p)),
@@ -27,7 +27,9 @@ function [G, lG] = pfqn_is(L, N, Z, options)
 %   Z       - (1 x R) aggregated think time (delay) demand; [] or zeros if none.
 %   options - solver options (optional). Fields used:
 %               .samples  number of IS samples (default 1e4);
-%               .seed     RNG seed for reproducibility (optional).
+%               .seed     RNG seed for reproducibility (optional);
+%               .proposal ordering proposal, 'counts' (default), 'uniform' or
+%                         'mixture' (see PFQN_LD_IS).
 %
 % Returns:
 %   G  - IS estimate of the normalizing constant G(N).

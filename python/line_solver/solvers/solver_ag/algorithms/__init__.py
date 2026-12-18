@@ -73,15 +73,11 @@ class AGAlgorithm(ABC):
         pass
 
 
-from .ag_builder import RCATModel, RCATSolver, build_rcat_model  # noqa: E402
 from .ag_inap import INAPAlgorithm, INAPRCAlgorithm, INAPInfAlgorithm  # noqa: E402
 
 __all__ = [
     'AGResult',
     'AGAlgorithm',
-    'RCATModel',
-    'RCATSolver',
-    'build_rcat_model',
     'INAPAlgorithm',
     'INAPRCAlgorithm',
     'INAPInfAlgorithm',

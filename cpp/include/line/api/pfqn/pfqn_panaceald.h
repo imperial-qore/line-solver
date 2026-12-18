@@ -49,6 +49,7 @@
 #include <vector>
 
 #include "line/api/pfqn/pfqn_asympt_common.h"
+#include "line/api/pfqn/pfqn_panacea.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
 #include "line/util/matrix.h"
@@ -132,8 +133,9 @@ inline std::size_t pald_vec2idx(const std::vector<int>& v, const std::vector<int
  * Partition function of the pseudonetwork at population k, normalized to
  * G(0) = 1 (MATLAB pseudonet).
  *
- * Populations never exceed 2*(terms-1) = 4, so the load-dependent convolution
- * runs directly over the mixed-radix lattice rather than through pfqn_gld.
+ * Populations never exceed 2*(terms-1) (4 at the default three terms), so
+ * the load-dependent convolution runs directly over the mixed-radix lattice
+ * rather than through pfqn_gld.
  *
  * @param gam  (Mq x R) pseudonetwork demands
  * @param k    (R) population of the auxiliary lattice
@@ -225,7 +227,8 @@ T pald_pseudonet(const Matrix<T>& gam, const std::vector<int>& k, const Matrix<T
  *              none
  * @param mu    (M x >= sum N) load-dependent rates; empty means all ones, and
  *              a short lattice is extended with its last column
- * @param terms 1, 2 or 3 terms of the normal-usage series, as in pfqn_panacea
+ * @param terms number of terms of the normal-usage series, a positive integer,
+ *              as in pfqn_panacea
  */
 template <class T>
 PanaceaLdResult<T> pfqn_panaceald(const Matrix<T>& L, const std::vector<int>& N,
@@ -237,10 +240,8 @@ PanaceaLdResult<T> pfqn_panaceald(const Matrix<T>& L, const std::vector<int>& N,
     using std::log;
     const std::size_t M = L.rows(), R = L.cols();
     if (N.size() != R) throw InputError("pfqn_panaceald: L and N disagree on the class count");
-    if (terms < 1 || terms > 3)
-        throw UnsupportedError(ErrorKind{"Option"},
-            "pfqn_panaceald: the terms parameter must be 1, 2 or 3 (higher-order coefficients are "
-            "not implemented)");
+    if (terms < 1)
+        throw InputError("pfqn_panaceald: the terms parameter must be a positive integer");
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     std::vector<T> Zv = Z;
     if (Zv.empty()) Zv.assign(R, zero);
@@ -379,7 +380,7 @@ PanaceaLdResult<T> pfqn_panaceald(const Matrix<T>& L, const std::vector<int>& N,
     // Expansion coefficients (5.4). The large parameter N cancels identically
     // between beta_j = K_j/N, Gamma = N*r and the 1/N^n scaling, so the demands
     // are taken as r and beta as N.
-    std::vector<T> A(3, zero);
+    std::vector<T> A(terms > 3 ? static_cast<std::size_t>(terms) : 3, zero);
     A[0] = one;
     if (terms >= 2) {
         for (std::size_t j = 0; j < R; ++j) {
@@ -408,6 +409,20 @@ PanaceaLdResult<T> pfqn_panaceald(const Matrix<T>& L, const std::vector<int>& N,
                         num_traits<T>::from_int(N[k]) * detail::pald_pseudonet(r, m, mups);
             }
         }
+    }
+    if (terms >= 4) {
+        // orders 3.. by the general recursion, with N_j in place of beta_j and the
+        // pseudonetwork in place of pfqn_ca, as for orders 1..2 above
+        const std::vector<std::vector<detail::PanaceaTerm> > series =
+            detail::panacea_series(R, static_cast<std::size_t>(terms - 1));
+        for (std::size_t n = 3; n < static_cast<std::size_t>(terms); ++n)
+            for (std::size_t t = 0; t < series[n].size(); ++t) {
+                const detail::PanaceaTerm& pt = series[n][t];
+                T w = num_traits<T>::from_double(pt.c);
+                for (std::size_t j = 0; j < R; ++j)
+                    for (int e = 0; e < pt.a[j]; ++e) w = T(w * num_traits<T>::from_int(N[j]));
+                A[n] += T(w * detail::pald_pseudonet(r, pt.m, mups));
+            }
     }
     // The expansion is ASYMPTOTIC, not convergent: a truncation is meaningful
     // only while the retained terms decrease. Normal usage alone does not

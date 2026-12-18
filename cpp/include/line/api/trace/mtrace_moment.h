@@ -21,21 +21,15 @@
  * M_k = sum_c M(c,k) * p_c with p_c = count_c/N the class probabilities of
  * mtrace_pc.
  *
- * REFERENCE DEFECT (JAR): Mtrace_moment.java divides the class sum by
- * count_c ALREADY in the unnormalized branch, so its norm = 0 output is
- * MATLAB's norm = 1 output, and its norm = 1 output is that value multiplied
- * by N/count_c a SECOND time -- a quantity that is neither of the two
- * documented normalizations and that diverges as the class becomes rare.
- * Consequently sum_c M_java(c,k) is not the class-independent moment for
- * either flag value. MATLAB is the reference and is implemented here.
- * Measured on T = 1,2,3,4,5 with A = 1,2,1,2,1 and order 1: MATLAB returns
- * (9/5, 6/5) unnormalized and (3, 3) normalized, the JAR returns (3, 3) and
- * (5, 15/2). Only the MATLAB pair sums to the trace mean 3.
- *
- * A second, smaller divergence: for after = true the JAR normalizes by
- * (N-1)/count_c whereas MATLAB uses N/count_c (its `length(T-1)` is the
- * length of the elementwise T-1, i.e. N). MATLAB's factor is the one
- * consistent with p_c = count_c/N, so it is kept.
+ * JAR AGREEMENT (since 2026-12-03): Mtrace_moment.java now follows MATLAB.
+ * The unnormalized entry is the class-masked sum of T^k divided by ALL the
+ * samples (N, or N-1 for after = true), and norm = 1 multiplies it by
+ * N/count_c (MATLAB's `length(T-1)` is the length of the elementwise T-1,
+ * i.e. N, for both values of after). On T = 1,2,3,4,5 with A = 1,2,1,2,1 and
+ * order 1 all three codebases give (9/5, 6/5) unnormalized and (3, 3)
+ * normalized; the unnormalized pair sums to the trace mean 3. The JAR formerly
+ * divided by count_c already in the unnormalized branch and used (N-1)/count_c
+ * for after = true.
  *
  * ARITHMETIC: sums of integer powers and a division, exact in Rational.
  */

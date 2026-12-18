@@ -38,6 +38,15 @@
  * libflexiblas.so.3; on macOS the Accelerate framework, then liblapack.dylib.
  * The library is opened RTLD_LOCAL so its symbols cannot interpose on anything
  * else in the process.
+ *
+ * OPENBLAS STARTS SINGLE-THREADED unless the user chose a thread count
+ * (OPENBLAS_NUM_THREADS, GOTO_NUM_THREADS or OMP_NUM_THREADS set). OpenBLAS
+ * starts one worker per core at load time, and every worker spins on
+ * sched_yield for ~2^28 cycles before it sleeps. Every LAPACK call here is on a
+ * small matrix (a few phases), so the pool did no work and only burnt the
+ * cores: on a 20-core host it turned the 0.05 s ofbiz layered solve into 0.26 s
+ * wall with 1.3 s of system time (3.0.10, measured 2026-11-30). The variable is
+ * set only around the dlopen, so child processes do not inherit it.
  */
 
 #include <string>
@@ -115,17 +124,21 @@ inline const Library& library() {
             "libflexiblas.so.3",
 #endif
         };
+        const bool pin = std::getenv("OPENBLAS_NUM_THREADS") == nullptr &&
+                         std::getenv("GOTO_NUM_THREADS") == nullptr && std::getenv("OMP_NUM_THREADS") == nullptr;
+        if (pin) setenv("OPENBLAS_NUM_THREADS", "1", 0);
         for (const char* name : candidates) {
             if (name == nullptr) continue;
             void* h = dlopen(name, RTLD_NOW | RTLD_LOCAL);
             if (h != nullptr && dlsym(h, "dgeev_") != nullptr) {
                 lib.handle = h;
-                return;
+                break;
             }
             if (h != nullptr) dlclose(h);
             if (!lib.tried.empty()) lib.tried += ", ";
             lib.tried += name;
         }
+        if (pin) unsetenv("OPENBLAS_NUM_THREADS");
     });
     return lib;
 }

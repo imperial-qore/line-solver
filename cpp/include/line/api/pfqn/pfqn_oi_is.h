@@ -21,8 +21,8 @@
  * placement test in pfqn_pas_is unconditionally true and reproduces
  * pfqn_oi_is.m line for line.
  *
- * There is no Java counterpart of pfqn_oi_is in jar/src/main/java/jline/api/
- * pfqn/nc/, so MATLAB is the only reference here.
+ * The JAR carries a counterpart (jar/src/main/java/jline/api/pfqn/nc/
+ * Pfqn_oi_is.java); MATLAB remains the reference.
  *
  * Arithmetic: INEXACT BY CONSTRUCTION, gated on has_transcendental for the
  * same reason as pfqn_pas_is (a random output, plus lG = log(G)).
@@ -51,6 +51,8 @@ namespace pfqn {
  * @param mu      the two OI rank-rate functions, station 1 then station 2
  * @param samples number of importance samples
  * @param rng     explicit generator, advanced by the call
+ * @param want_qlen estimate the per-class queue lengths as well as the
+ *        constant; false estimates only G, as in pfqn_pas_is
  */
 template <class T>
 PasIsResult<T> pfqn_oi_is(const std::vector<int>& N, const std::vector<OiRateFun<T>>& mu,

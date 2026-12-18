@@ -11,6 +11,9 @@ import jline.util.Pair;
 import jline.util.RandomManager;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
+import org.apache.commons.math3.analysis.UnivariateFunction;
+import org.apache.commons.math3.analysis.integration.IterativeLegendreGaussIntegrator;
+import org.apache.commons.math3.complex.Complex;
 import org.apache.commons.math3.distribution.LogNormalDistribution;
 import org.apache.commons.math3.util.FastMath;
 
@@ -69,29 +72,71 @@ public class Lognormal extends ContinuousDistribution implements Serializable {
 
     @Override
     public double evalLST(double s) {
-        // see _kb/01-model-classes.md (Java process-construction notes) for rationale
-        
-        double mu = (double) this.getParam(1).getValue();
-        double sigma = (double) this.getParam(2).getValue();
-        
-        // Use numerical integration (adaptive method)
-        // For practical purposes, we integrate up to a reasonable upper bound
-        double upperBound = FastMath.exp(mu + 5 * sigma); // covers most of the distribution
-        int n = 1000;
-        double dx = upperBound / n;
-        double sum = 0.0;
-        
-        for (int i = 1; i <= n; i++) {
-            double x = i * dx;
-            if (x > 0) {
-                double logx = FastMath.log(x);
-                double pdf = FastMath.exp(-FastMath.pow(logx - mu, 2) / (2 * sigma * sigma)) / 
-                           (x * sigma * FastMath.sqrt(2 * Math.PI));
-                sum += FastMath.exp(-s * x) * pdf;
-            }
+        // A*(s) = E[exp(-sX)] has no closed form for the lognormal. With
+        // X = exp(mu + sigma z), z standard normal,
+        //     A*(s) = int_R phi(z) exp(-s exp(mu + sigma z)) dz,
+        // smooth and bounded. See MATLAB Lognormal.evalLST for the window
+        // [-40, zhi]. It replaced a 1000-point right-endpoint rectangle sum
+        // truncated at exp(mu + 5 sigma), biased low by the tail it dropped.
+        if (s == 0.0) {
+            return 1.0; // A*(0) = 1 exactly; skip the quadrature
         }
-        
-        return sum * dx;
+        return lstQuadrature(s, 0.0, 1e-300)[0];
+    }
+
+    /**
+     * The transform at a complex s (Re(s) >= 0), by the same substitution as
+     * {@link #evalLST(double)}, the real and imaginary parts integrated
+     * separately. The absolute tolerance is 1e-13 times A*(Re(s)), which bounds
+     * |A*(s)|, so a part that cancels to near zero still converges.
+     */
+    @Override
+    public Complex evalLST(Complex s) {
+        if (s.getImaginary() == 0.0) {
+            return new Complex(evalLST(s.getReal()), 0.0);
+        }
+        final double bound = evalLST(s.getReal());
+        final double[] v = lstQuadrature(s.getReal(), s.getImaginary(), Math.max(1e-300, 1e-13 * bound));
+        return new Complex(v[0], v[1]);
+    }
+
+    private double[] lstQuadrature(final double sRe, final double sIm, double absTol) {
+        final double mu = (double) this.getParam(1).getValue();
+        final double sigma = (double) this.getParam(2).getValue();
+        final double zlo = -40.0;
+        double zhi = 40.0;
+        if (sRe > 0.0) {
+            zhi = Math.min(zhi, (Math.log(745.0 / sRe) - mu) / sigma);
+        }
+        if (!(zhi > zlo)) {
+            // the transform is below the underflow floor
+            return new double[]{0.0, 0.0};
+        }
+        final double norm = 1.0 / Math.sqrt(2.0 * Math.PI);
+        UnivariateFunction re = new UnivariateFunction() {
+            @Override
+            public double value(double z) {
+                final double x = FastMath.exp(mu + sigma * z);
+                return norm * FastMath.exp(-0.5 * z * z - sRe * x) * FastMath.cos(sIm * x);
+            }
+        };
+        IterativeLegendreGaussIntegrator integrator =
+                new IterativeLegendreGaussIntegrator(64, 1e-13, absTol, 3, 128);
+        final double vRe = integrator.integrate(1000000, re, zlo, zhi);
+        double vIm = 0.0;
+        if (sIm != 0.0) {
+            UnivariateFunction im = new UnivariateFunction() {
+                @Override
+                public double value(double z) {
+                    final double x = FastMath.exp(mu + sigma * z);
+                    return -norm * FastMath.exp(-0.5 * z * z - sRe * x) * FastMath.sin(sIm * x);
+                }
+            };
+            IterativeLegendreGaussIntegrator integratorIm =
+                    new IterativeLegendreGaussIntegrator(64, 1e-13, absTol, 3, 128);
+            vIm = integratorIm.integrate(1000000, im, zlo, zhi);
+        }
+        return new double[]{vRe, vIm};
     }
 
     @Override

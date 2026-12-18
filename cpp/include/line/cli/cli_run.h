@@ -134,8 +134,7 @@ struct Response {
      * `line::io::error_id`'s stable identifier for `error`.
      *
      * One of `line:input`, `line:numeric`, `line:unsupported`, `line:error`,
-     * or `line:internal` for a `std::exception` that is not a `line::Error`
-     * and which `error_id` therefore cannot classify.
+     * or `line:internal` for an internal LINE error or an unexpected exception.
      */
     std::string error_id;
     /**

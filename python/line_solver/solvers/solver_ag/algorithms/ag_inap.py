@@ -554,7 +554,12 @@ def _build_rcat(sn, max_states: int = 100) -> RCATModelData:
                                 "NEGATIVE or CATASTROPHE signal has a G-network effect RCAT can "
                                 "represent." % (_class_name(sn, r), _class_name(sn, s),
                                                 _station_name(sn, jst)), error_id='LINE:unsupported:Signal')
-                        targets = [t for t in range(K) if process_map[jst, t] > 0]
+                        s_tgt = -1
+                        if not s_cat and getattr(sn, 'signaltarget', None) is not None:
+                            _st = np.asarray(sn.signaltarget).ravel()
+                            if s < _st.size and np.isfinite(_st[s]) and int(round(_st[s])) >= 0:
+                                s_tgt = int(round(_st[s]))
+                        targets = [t for t in range(K) if process_map[jst, t] > 0 and (s_tgt < 0 or t == s_tgt)]
                         if len(targets) > 1:
                             raise LineUnsupportedError(
                                 "Signal class %s, produced by departures of class %s, reaches "
@@ -730,6 +735,14 @@ def _arrival_map(sn, ist: int, r: int, rt: np.ndarray, source_stations: List[int
                 if is_cat:
                     lam_cat += src_rate * prob_src
                     continue
+                # Targeted NEGATIVE signal only acts on its declared victim class (0-based in Python)
+                _st = getattr(sn, 'signaltarget', None)
+                if _st is not None:
+                    _st_arr = np.asarray(_st).ravel()
+                    if s_src < _st_arr.size and np.isfinite(_st_arr[s_src]):
+                        _tgt = int(round(_st_arr[s_src]))
+                        if _tgt >= 0 and _tgt != r:
+                            continue
                 removal_dist = None
                 if (hasattr(sn, 'signalremdist') and sn.signalremdist is not None
                         and s_src < len(sn.signalremdist)):
@@ -2089,8 +2102,8 @@ class INAPAlgorithm(AGAlgorithm):
         model = _build_rcat(sn, max_states)
 
         if model.num_processes == 0:
-            # Fall back to simple M/M/c analysis
-            return self._solve_simple(sn, options)
+            # No agent to solve: MATLAB solver_ag warns and returns zeros.
+            return self._solve_no_agents(sn)
 
         # Solve using INAP
         backend = _exec_backend_for(options, 'inap')
@@ -2118,36 +2131,28 @@ class INAPAlgorithm(AGAlgorithm):
             runtime=runtime
         )
 
-    def _solve_simple(self, sn, options) -> AGResult:
-        """Simple M/M/c fallback when RCAT model can't be built."""
-        from ...solver_mam.utils.network_adapter import extract_mam_params
-        params = extract_mam_params(sn)
-        M = params['nstations']
-        K = params['nclasses']
-        rates = params['rates']
-        nservers = params['nservers']
+    def _solve_no_agents(self, sn) -> AGResult:
+        """The model has no agent: no Queue or Delay serves a non-signal class.
 
-        QN = np.zeros((M, K))
-        UN = np.zeros((M, K))
-        RN = np.zeros((M, K))
-        TN = np.zeros((M, K))
-
-        S = 1.0 / np.maximum(rates, 1e-10)
-
-        for m in range(M):
-            for k in range(K):
-                rho = 0.5  # Default utilization
-                UN[m, k] = rho
-                RN[m, k] = S[m, k] / (1.0 - rho)
-                QN[m, k] = rho * RN[m, k]
-                TN[m, k] = rates[m, k] * rho
-
+        This is solver_ag in MATLAB (and the JAR and C++ twins) word for word: it
+        warns and returns all-zero metrics. Such a model has no serving station,
+        e.g. a Source routed straight to a Sink, so every station holds no job and
+        a zero table is its exact solution; the analyzer then fills the Source's
+        throughput with its arrival rate. It used to return a fabricated
+        utilization of 0.5 at every (station, class).
+        """
+        from line_solver.api.io.logging import line_warning
+        line_warning('solver_ag',
+                     'Network could not be mapped to RCAT format (no processes found).\n')
+        M = sn.nstations
+        K = sn.nclasses
         return AGResult(
-            QN=QN,
-            UN=UN,
-            RN=RN,
-            TN=TN,
-            XN=TN.copy(),
+            QN=np.zeros((M, K)),
+            UN=np.zeros((M, K)),
+            RN=np.zeros((M, K)),
+            TN=np.zeros((M, K)),
+            CN=np.zeros((1, K)),
+            XN=np.zeros((1, K)),
             totiter=0,
             method="inap",
             runtime=0.0
@@ -2187,9 +2192,8 @@ class INAPRCAlgorithm(AGAlgorithm):
         model = _build_rcat(sn, max_states)
 
         if model.num_processes == 0:
-            # Fall back to INAP
-            algo = INAPAlgorithm()
-            return algo.solve(sn, options)
+            # No agent to solve: MATLAB solver_ag warns and returns zeros.
+            return INAPAlgorithm()._solve_no_agents(sn)
 
         # Solve using INAP+
         backend = _exec_backend_for(options, 'inaprc')
@@ -2254,8 +2258,8 @@ class INAPInfAlgorithm(AGAlgorithm):
         model = _build_rcat(sn, max_states)
 
         if model.num_processes == 0:
-            # Fall back to INAP
-            return INAPAlgorithm().solve(sn, options)
+            # No agent to solve: MATLAB solver_ag warns and returns zeros.
+            return INAPAlgorithm()._solve_no_agents(sn)
 
         # Open/closed flag per process (open classes have infinite population).
         njobs = getattr(sn, 'njobs', None)

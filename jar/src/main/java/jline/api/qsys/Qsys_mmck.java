@@ -108,20 +108,11 @@ public final class Qsys_mmck {
             throw new IllegalArgumentException("qsys_mmck: require lambda>0, mu>0, c>=1, K>=c");
         }
         double a = lambda / mu;
-        double rho = a / c;
-
+        int mode = a >= c ? K : (int) a;
         double[] p = new double[K + 1];
-        double fact = 1.0; // n! running product
-        for (int n = 0; n < c; n++) {
-            if (n > 0) fact *= n;   // fact == n! after this line
-            p[n] = FastMath.pow(a, n) / fact;
-        }
-        // fact == (c-1)! on exit; c! = (c-1)! * c
-        double cfact = fact * c;
-        double acOverCfact = FastMath.pow(a, c) / cfact;
-        for (int n = c; n <= K; n++) {
-            p[n] = acOverCfact * FastMath.pow(rho, n - c);
-        }
+        p[mode] = 1.0;
+        for (int n = mode; n > 0; --n) p[n-1] = p[n] * (Math.min(n, c) / a);
+        for (int n = mode + 1; n <= K; ++n) p[n] = p[n-1] * (a / Math.min(n, c));
         double S = 0.0;
         for (int n = 0; n <= K; n++) S += p[n];
         if (!Double.isFinite(S) || S <= 0) {
@@ -136,7 +127,9 @@ public final class Qsys_mmck {
             if (n > c) Lq += (n - c) * p[n];
         }
         double pK = p[K];
-        double lambdaEff = lambda * (1.0 - pK);
+        double admitted = 0.0;
+        for (int n = 0; n < K; ++n) admitted += p[n];
+        double lambdaEff = lambda * admitted;
         double util = lambdaEff / (c * mu);
         double Wq = lambdaEff > 0 ? Lq / lambdaEff : 0.0;
         double W = lambdaEff > 0 ? L / lambdaEff : 0.0;
@@ -146,7 +139,7 @@ public final class Qsys_mmck {
         r.queueLengthDist = row(p);
         r.varQueueLength = L2 - L * L;
         final double[] Pi = new double[K];
-        for (int n = 0; n < K; n++) Pi[n] = p[n] / (1 - pK);
+        for (int n = 0; n < K; n++) Pi[n] = p[n] / admitted;
         r.arrivalDist = row(Pi);
         final double theta = c * mu;
         int nwN = FastMath.max(0, K - c);

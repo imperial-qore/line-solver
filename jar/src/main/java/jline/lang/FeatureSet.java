@@ -308,6 +308,9 @@ public class FeatureSet implements Serializable {
         // Round robin with a finite quantum (Haverkort 1998, Sect. 6.4),
         // appended at the tail in all four codebases.
         set.put("SchedStrategy_RR", false);
+        // First-come-first-matched stochastic matching node (Matching),
+        // appended at the tail in all four codebases.
+        set.put("SchedStrategy_FCFM", false);
     }
 
     /**

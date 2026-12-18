@@ -45,19 +45,16 @@ if pyHandled
                 ['the transient trajectory is produced by the MATLAB reaction-network ' ...
                 'engine and is not carried back over the bridge, which answers an AvgTable']);
         else
-            % THE STATE PATH IS NOT THE MISSING PIECE, the EVENT cell is. The
-            % native engine records the same per-step system state (see
-            % PYLINE.stateProb, which the four getProb* getters take), but these
-            % getters also report WHICH SYNCHRONIZATION fired at each step, and
-            % native python builds no sn.sync: it enumerates candidate
-            % transitions directly and names only the ones that move a job
-            % between two stations, leaving a phase change, an SPN token move, a
-            % BAS block and a fork firing with no identity to report. An event
-            % cell missing those steps is not a shorter trace, it is a wrong one.
-            PYLINE.pyUnsupported(self.name, 'sampleSysAggr/sample (event trace)', ...
-                ['these getters report the synchronization that fired at each step and ' ...
-                'native python has no sn.sync to name one with; the four getProb* getters, ' ...
-                'which read only the state and its holding time, ARE served over the bridge']);
+            % The four sample* getters do not come here under lang='python':
+            % PythonBackend.ssaSample* answers them from the native serial
+            % engine's own path and event log (PYLINE.samplePath). What reaches
+            % this arm is a caller asking runAnalyzer itself for the MATLAB
+            % engine's raw trajectory outputs (tranSync, startTag, preemptTag),
+            % which index the MATLAB sn.sync and do not cross the bridge.
+            PYLINE.pyUnsupported(self.name, 'runAnalyzer trajectory outputs', ...
+                ['the raw trajectory outputs index the MATLAB sn.sync and are not carried ' ...
+                'over the bridge; use sample, sampleAggr, sampleSys or sampleSysAggr, ' ...
+                'which are served natively']);
         end
     end
     runtime = pyRuntime;
@@ -161,10 +158,14 @@ switch options.lang
             [TN,~,RN] = sn_pn_avg_rates(sn, QN, TN, [], RN);
             AN = sn_get_arvr_from_tput(sn, TN, T);
         end
-        if strcmp(options.method,'default') && exist('actualmethod','var')
+        % Store the engine that actually ran: an explicit 'nrm' that falls back
+        % to the serial engine (BAS blocking, a pending REPLY, ...) reports
+        % 'serial', and an explicit 'parallel' served by the NRM reports 'nrm',
+        % as C++ does.
+        if strcmp(options.method,'default')
             self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,['default/' actualmethod]);
         else
-            self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,options.method);
+            self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,actualmethod);
         end
         self.result.space = sn.space;
         % Derived START/PREEMPT rates and the per-step tags of the sampled
@@ -186,7 +187,7 @@ switch options.lang
             % like (1-rho)^-2. SIM_RUNLENGTH then turns it into the sample count
             % that reaches the requested RELATIVE precision.
             self.result.runLengthPlan = ssa_plan_run_length(options, QN, QNCI, ...
-                confintLevel, numel(tranSysState{1}));
+                confintLevel, options.samples);
         end
         self.flagTimeout(options);
 end

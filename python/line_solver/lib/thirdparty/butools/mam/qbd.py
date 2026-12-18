@@ -12,10 +12,9 @@ import numpy.linalg as la
 from .. import verbose, checkInput
 from ..mc.stst import DTMCSolve
 # Create butools-like namespace for backward compatibility
-class _butools_settings:
-    verbose = verbose
-    checkInput = checkInput
-butools = _butools_settings()
+# The package itself, so that its flags (checkInput, checkPrecision, verbose)
+# are read when used; a class copying them here froze them at import time.
+from ... import butools
 
 # Minimum matrix size to use JIT algorithms
 

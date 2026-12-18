@@ -23,6 +23,7 @@ from .network_struct import NetworkStruct, NodeType
 from .fluid_places import sn_is_fluid_place
 from line_solver.api.io.errors import LineInputError
 from line_solver.constants import GlobalConstants
+from .refstat_chain import sn_get_refstat_chain
 
 
 @dataclass
@@ -338,9 +339,10 @@ def sn_get_arvr_from_tput(sn: NetworkStruct, TN: np.ndarray,
             dhp = np.atleast_1d(np.asarray(dhp, dtype=float)) if dhp is not None and np.size(dhp) > 0 else None
 
             # Find the chain and reference station for this cache
+            refstatchain = sn_get_refstat_chain(sn)
             for c in range(sn.nchains):
                 inchain = np.atleast_1d(sn.inchain[c]).astype(int).ravel()
-                refstat = int(sn.refstat[c])
+                refstat = int(refstatchain[c])  # chain anchor station (sn.refstat is per CLASS, c is a chain)
                 totalTput = float(np.sum(TN[refstat, inchain]))
                 # Set throughput for hit/miss classes (0-based: -1 means none)
                 for origClass in range(len(hitclass)):
@@ -531,6 +533,7 @@ def sn_get_node_arvr_from_tput(sn: NetworkStruct, TN: np.ndarray,
         if 0 <= ind < I:
             ANn[ind, :] = AN[ist, :]
 
+    refstatchain = sn_get_refstat_chain(sn)
     with np.errstate(divide='ignore', invalid='ignore'):
         for ind in range(I):
             node_type = sn.nodetype[ind]
@@ -540,7 +543,7 @@ def sn_get_node_arvr_from_tput(sn: NetworkStruct, TN: np.ndarray,
                 if c not in sn.inchain:
                     continue
                 inchain = np.atleast_1d(sn.inchain[c]).astype(int).ravel()
-                refstat = int(sn.refstat[c])
+                refstat = int(refstatchain[c])  # chain anchor station (sn.refstat is per CLASS, c is a chain)
                 visits_c = sn.visits[c] if c in sn.visits else None
                 nodevisits_c = sn.nodevisits[c] if c in sn.nodevisits else None
                 if visits_c is None or nodevisits_c is None:
@@ -687,6 +690,7 @@ def sn_get_node_tput_from_tput(sn: NetworkStruct, TN: np.ndarray,
         return np.atleast_1d(np.asarray(v, dtype=float)).ravel()
 
     # First pass: Cache nodes, from the actual hit/miss ratios when available
+    refstatchain = sn_get_refstat_chain(sn)
     with np.errstate(divide='ignore', invalid='ignore'):
         for ind in range(I):
             if sn.nodetype[ind] != NodeType.CACHE:
@@ -703,7 +707,7 @@ def sn_get_node_tput_from_tput(sn: NetworkStruct, TN: np.ndarray,
                 if c not in sn.inchain:
                     continue
                 inchain = np.atleast_1d(sn.inchain[c]).astype(int).ravel()
-                refstat = int(sn.refstat[c])
+                refstat = int(refstatchain[c])  # chain anchor station (sn.refstat is per CLASS, c is a chain)
                 totalTput = float(np.sum(TN[refstat, inchain]))
                 for r in inchain:
                     if r >= R:

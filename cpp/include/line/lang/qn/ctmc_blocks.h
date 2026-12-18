@@ -36,8 +36,13 @@
  * of the usual width and none of the handlers below. Every slicer that takes
  * `nvars_of` clear of the right-hand end already takes the block with it.
  *
- * The block must TRAIL the row, so it is refused together with the two other
- * trailing constructs, the breakdown status and the true-BAS held-job block.
+ * The block is refused together with a breakdown status or a true-BAS
+ * held-job block at the same station, as the reference refuses it
+ * (`solver_ctmc_setup.m`, `solver_ctmc_attempts.m`): there all three take the
+ * one shared controller column 2R+1 of `sn.nvars`. This port keeps its block
+ * in a column of its own, but `breakdown_status_col` and `append_local_vars`
+ * place the status ahead of the reply counters only, not ahead of this block,
+ * so lifting a refusal needs both of them to skip it first.
  */
 
 #include <cmath>
@@ -278,6 +283,9 @@ std::vector<double> parallelism_of(const NetworkStruct<T>& sn, std::size_t ind) 
  * the CONSTANT policy, non-persistent customers, orbital search) are the state
  * supports gate's, `state_impatience_unsupported`, as in the reference.
  *
+ * @param in  the struct as compiled from the model
+ * @param out receives the prepared copy; written only when the function
+ *        returns true
  * @param reachable set true when some station holds waiting jobs next to idle
  *        servers (setup or parallelism), which only the reachable walk enumerates
  * @return true when `out` was written (some station gained a block)
@@ -328,6 +336,7 @@ bool ctmc_station_blocks(const NetworkStruct<T>& in, NetworkStruct<T>& out, bool
                         " without a setup and delay-off law, while other classes have one; "
                         "SolverCTMC needs one per served class.");
             }
+            // The clashes the reference names (`solver_ctmc_setup.m`), in its order.
             std::string clash;
             if (in.has_breakdown_node(ind))
                 clash = "server breakdowns";
@@ -360,16 +369,17 @@ bool ctmc_station_blocks(const NetworkStruct<T>& in, NetworkStruct<T>& out, bool
         // ---- retrial with a finite number of attempts
         const AttemptsLayout al = attempts_layout(in, ind);
         if (al.valid && !si.valid) {
-            // The attempt counters trail the row, and so do the breakdown status
-            // and the held-job block, whose handlers read the LAST columns.
+            // The reference refuses a finite maxAttempts next to any other
+            // station controller (`solver_ctmc_attempts.m`: the attempt levels,
+            // the breakdown status and the held-job block all take the shared
+            // controller column 2R+1 of `sn.nvars`), and so does this port.
             if (in.has_breakdown_node(ind) ||
                 (ind <= in.isbasblocking.size() && in.isbasblocking[ind - 1]))
                 throw UnsupportedError(ErrorKind{"Retrial"},
                     "SolverCTMC does not combine a finite maxAttempts with " +
                     std::string(in.has_breakdown_node(ind) ? "server breakdowns"
                                                            : "true BAS blocking") +
-                    " at " + node + ": both keep a trailing block in the station state. Use "
-                    "SolverLDES.");
+                    " at " + node + ": both are station controllers. Use SolverLDES.");
             width[ind] = al.M;
         }
 

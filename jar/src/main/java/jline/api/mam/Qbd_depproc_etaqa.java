@@ -37,7 +37,10 @@ public final class Qbd_depproc_etaqa {
 
         Matrix G = L.add(R.mult(B)).neg().inv().mult(B);
         Matrix Lhat = F.add(L);
-        Matrix Bbar = B.add(F.mult(G));
+        // Block n aggregates every level >= n: departures there go back to
+        // level n-1 through B - FG and stay in the aggregate through FG, so each
+        // row of D0 + D1 sums to (L + F + B) e = 0. Exact, but signed (a RAP).
+        Matrix Bbar = B.sub(F.mult(G));
         Matrix Bhat = F.mult(G);
 
         int totalDim = (n + 1) * lvlsz;
@@ -57,7 +60,7 @@ public final class Qbd_depproc_etaqa {
         }
 
         if (n >= 1) {
-            int rs = (n - 1) * lvlsz;
+            int rs = n * lvlsz;
             D0.insertSubMatrix(rs, rs, rs + lvlsz, rs + lvlsz, Lhat);
         }
 

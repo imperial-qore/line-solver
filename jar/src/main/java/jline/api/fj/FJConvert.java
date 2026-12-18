@@ -164,9 +164,11 @@ public final class FJConvert {
         // The initial distribution for service is the stationary distribution
         Matrix pie = Map_pie.map_pie(D0, D1);
         Matrix St = D0.scale(-1.0).mult(Matrix.ones(nPhases, 1)); // exit vector
-        Matrix tau = new Matrix(1, nPhases);
+        // FJService.tau_st is a COLUMN in this port (FJ_codes keeps a row): BuildSA, FJStateSpace,
+        // BuildServiceH and ReturnRT1 all read it as one
+        Matrix tau = new Matrix(nPhases, 1);
         for (int i = 0; i < nPhases; i++) {
-            tau.set(0, i, pie.get(i));
+            tau.set(i, 0, pie.get(i));
         }
 
         // Service choice: 1=Exp, 2=HE2, 3=ER2
@@ -209,10 +211,12 @@ public final class FJConvert {
 
         Matrix negSinv = S.scale(-1.0).inv();
         Matrix ones = Matrix.ones(n, 1);
-        double meanServiceTime = tau.mult(negSinv).mult(ones).get(0, 0);
+        Matrix tauRow = tau.getNumRows() == 1 ? tau : tau.transpose();
+        double meanServiceTime = tauRow.mult(negSinv).mult(ones).get(0, 0);
         double mu = 1.0 / meanServiceTime;
 
-        return new FJService(mu, S, s, tau, (n == 1) ? 1 : 2);
+        // FJService.tau_st is a column
+        return new FJService(mu, S, s, tauRow.transpose(), (n == 1) ? 1 : 2);
     }
 
     /**
@@ -232,6 +236,7 @@ public final class FJConvert {
         double meanServiceTime = tau.mult(negSinv).mult(ones).get(0, 0);
         double mu = 1.0 / meanServiceTime;
 
-        return new FJService(mu, D0, s, tau, (n == 1) ? 1 : 2);
+        // map_pie returns a row; FJService.tau_st is a column
+        return new FJService(mu, D0, s, tau.transpose(), (n == 1) ? 1 : 2);
     }
 }

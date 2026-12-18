@@ -7,7 +7,7 @@ function prefix = lineTimeoutKillPrefix(grace)
 % off Unix, or when the host has no `timeout`. system() itself has no deadline.
 %
 % A subprocess that exits through this bound produced no result document, so
-% the caller raises LINE:numerical:Timeout when lineTimeoutKilled(STATUS) holds.
+% the caller raises LINE:numerical:Timeout when lineTimeoutKilled(STATUS, PREFIX) holds.
 % The grace is what keeps the bound a backstop: an engine handed the remaining
 % budget cooperatively (LDES --maxtime, JMT -maxtime) stops on its own first.
 %
@@ -29,6 +29,15 @@ if isempty(hasTimeout)
     hasTimeout = system('command -v timeout >/dev/null 2>&1') == 0;
 end
 if hasTimeout
-    prefix = sprintf('timeout -k 5 %d ', ceil(remaining + grace));
+    % GNU timeout passes through a child's own 124 and 137. The supervised
+    % shell records those two normal completions before returning their status.
+    [~, stamp] = fileparts(tempname);
+    stamp = ['line_watchdog_' stamp];
+    % Keep the supervisor alive until the child exits, including during the
+    % TERM grace period of an engine that needs the follow-up KILL.
+    script = ['dir=$0; stamp=$1; shift; timed=0; trap "timed=1" TERM; "$@"; rc=$?; ' ...
+              'if [ "$timed" -eq 0 ]; then case "$rc" in 124|137) : > "$dir/$stamp";; esac; fi; exit "$rc"'];
+    prefix = sprintf('timeout -k 5 %d sh -c %s %s %s ', max(1, ceil(remaining + grace)), ...
+        CPPLINE.shellQuote(script), CPPLINE.shellQuote(tempdir), stamp);
 end
 end

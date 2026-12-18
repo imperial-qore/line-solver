@@ -18,7 +18,7 @@
  *
  *   GlobalMaxJobs        the region's global job cap,
  *   GlobalMaxMemory      its memory budget weighted by the class sizes,
- *   ClassMaxJobs:<class> a per-class job cap,
+ *   `ClassMaxJobs:<class>` a per-class job cap,
  *   Constraint<k>        the k-th linear constraint of setConstraint (1-based).
  *
  * EMPTY (valid == false) on every model that is not a loss network. The

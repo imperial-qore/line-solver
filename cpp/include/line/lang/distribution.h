@@ -18,14 +18,13 @@
  * distribution is `map_erlang`, and the Replayer's is an APH fit -- and the
  * model layer would otherwise depend on the api layer wholesale.
  *
- * WHERE THE REFERENCE IS BUG-FOR-BUG REPRODUCED, deliberately. The Weibull and
- * Lognormal transforms in MATLAB are 1000-point RIGHT-ENDPOINT Riemann sums
- * over a truncated interval, not converged quadrature: they are biased low by
- * the tail they drop and by the O(dx) rule. Their values enter M/G/1 waiting
- * times, so replacing them with an accurate integral would move numbers this
- * port is supposed to match. The Pareto transform, by contrast, IS converged in
- * the reference (adaptive Gauss-Kronrod at RelTol 1e-12 over the substitution
- * u = k/x), and is reproduced as such with the ported `num_integral`.
+ * The Weibull, Lognormal and Pareto transforms have no closed form and are
+ * converged quadratures, as in the reference: adaptive Gauss-Kronrod at RelTol
+ * 1e-12 with the ported `num_integral`, Pareto over the substitution u = k/x,
+ * Weibull over t = log((x/alpha)^r) and Lognormal over the standard normal z
+ * (see `lst_detail`). The Weibull and Lognormal ones were 1000-point
+ * right-endpoint Riemann sums over a truncated interval until 2026-12-06, in
+ * MATLAB and reproduced here on purpose; all four codebases moved together.
  */
 
 #include <cmath>
@@ -179,6 +178,75 @@ void dist_refresh_moments(Distrib<T>& d) {
     d.scv = mam::map_scv(m);
 }
 
+namespace lst_detail {
+
+/**
+ * Weibull transform at s = sre + i sim (Re(s) >= 0), MATLAB `Weibull.evalLST`:
+ * with y = (x/a)^r ~ Exp(1) and y = exp(t),
+ *
+ *     A*(s) = int_R exp(t - exp(t) - c exp(t/r)) dt,   c = s a,
+ *
+ * smooth and bounded for every shape r. The window [tlo, thi] leaves out under
+ * 1e-17 relative: the left tail is below exp(tlo) while A*(s) >= |c|^-r/e, so
+ * tlo = -40 - r max(0, log|c|); thi = log(745), where exp(-exp(t)) underflows,
+ * lowered to r log(745/Re(c)), where exp(-c exp(t/r)) does. Real and imaginary
+ * parts are integrated separately; `abstol` is the absolute tolerance of both.
+ */
+inline std::complex<double> weibull_lst(double a, double r, double sre, double sim, double abstol) {
+    const double cre = sre * a, cim = sim * a;
+    const double tlo = -40.0 - r * std::max(0.0, std::log(std::hypot(cre, cim)));
+    double thi = std::log(745.0);
+    if (cre > 0.0) thi = std::min(thi, r * std::log(745.0 / cre));
+    auto re = [cre, cim, r](const double& t) -> double {
+        const double u = std::exp(t / r);
+        return std::exp(t - std::exp(t) - cre * u) * std::cos(cim * u);
+    };
+    const double vre = qsys::detail::num_integral<double>(re, tlo, thi, 1e-12, abstol, 50);
+    double vim = 0.0;
+    if (cim != 0.0) {
+        auto im = [cre, cim, r](const double& t) -> double {
+            const double u = std::exp(t / r);
+            return -std::exp(t - std::exp(t) - cre * u) * std::sin(cim * u);
+        };
+        vim = qsys::detail::num_integral<double>(im, tlo, thi, 1e-12, abstol, 50);
+    }
+    return std::complex<double>(vre, vim);
+}
+
+/**
+ * Lognormal transform at s = sre + i sim (Re(s) >= 0), MATLAB
+ * `Lognormal.evalLST`: with X = exp(mu + sg z), z standard normal,
+ *
+ *     A*(s) = int_R phi(z) exp(-s exp(mu + sg z)) dz,
+ *
+ * over [-40, zhi]: phi(+-40) underflows, and zhi is lowered to
+ * (log(745/Re(s)) - mu)/sg, beyond which exp(-s exp(mu + sg z)) underflows; an
+ * empty window means the transform is below the underflow floor.
+ */
+inline std::complex<double> lognormal_lst(double mu, double sg, double sre, double sim, double abstol) {
+    const double zlo = -40.0;
+    double zhi = 40.0;
+    if (sre > 0.0) zhi = std::min(zhi, (std::log(745.0 / sre) - mu) / sg);
+    if (!(zhi > zlo)) return std::complex<double>(0.0, 0.0);
+    const double norm = 1.0 / std::sqrt(2.0 * M_PI);
+    auto re = [mu, sg, sre, sim, norm](const double& z) -> double {
+        const double x = std::exp(mu + sg * z);
+        return norm * std::exp(-0.5 * z * z - sre * x) * std::cos(sim * x);
+    };
+    const double vre = qsys::detail::num_integral<double>(re, zlo, zhi, 1e-12, abstol, 50);
+    double vim = 0.0;
+    if (sim != 0.0) {
+        auto im = [mu, sg, sre, sim, norm](const double& z) -> double {
+            const double x = std::exp(mu + sg * z);
+            return -norm * std::exp(-0.5 * z * z - sre * x) * std::sin(sim * x);
+        };
+        vim = qsys::detail::num_integral<double>(im, zlo, zhi, 1e-12, abstol, 50);
+    }
+    return std::complex<double>(vre, vim);
+}
+
+}  // namespace lst_detail
+
 /**
  * `sn.lst`: the Laplace-Stieltjes transform E[exp(-sX)].
  *
@@ -319,21 +387,11 @@ T dist_lst(const Distrib<T>& d, const T& s) {
                     "dist_lst: the transform of a Weibull is a numerical integral, which exact "
                     "arithmetic has no representation for; use the double or real backend");
             } else {
-                // The reference's 1000-panel right-endpoint sum, reproduced.
+                // MATLAB Weibull.evalLST: converged quadrature (s = 0 returned above)
                 const double a = num_traits<T>::to_double(d.params[0]);
                 const double r = num_traits<T>::to_double(d.params[1]);
                 const double sv = num_traits<T>::to_double(s);
-                const double upper = a * std::pow(-std::log(1e-10), 1.0 / r);
-                const int n = 1000;
-                const double dx = upper / n;
-                double acc = 0.0;
-                for (int i = 1; i <= n; ++i) {
-                    const double x = i * dx;
-                    const double pdf =
-                        (r / a) * std::pow(x / a, r - 1.0) * std::exp(-std::pow(x / a, r));
-                    acc += std::exp(-sv * x) * pdf;
-                }
-                return num_traits<T>::from_double(acc * dx);
+                return num_traits<T>::from_double(lst_detail::weibull_lst(a, r, sv, 0.0, 1e-300).real());
             }
         }
         case ProcessType::LOGNORMAL: {
@@ -342,21 +400,11 @@ T dist_lst(const Distrib<T>& d, const T& s) {
                     "dist_lst: the transform of a Lognormal is a numerical integral, which exact "
                     "arithmetic has no representation for; use the double or real backend");
             } else {
+                // MATLAB Lognormal.evalLST: converged quadrature (s = 0 returned above)
                 const double mu = num_traits<T>::to_double(d.params[0]);
                 const double sg = num_traits<T>::to_double(d.params[1]);
                 const double sv = num_traits<T>::to_double(s);
-                const double upper = std::exp(mu + 5.0 * sg);
-                const int n = 1000;
-                const double dx = upper / n;
-                double acc = 0.0;
-                for (int i = 1; i <= n; ++i) {
-                    const double x = i * dx;
-                    const double lx = std::log(x);
-                    const double pdf = std::exp(-(lx - mu) * (lx - mu) / (2.0 * sg * sg)) /
-                                       (x * sg * std::sqrt(2.0 * M_PI));
-                    acc += std::exp(-sv * x) * pdf;
-                }
-                return num_traits<T>::from_double(acc * dx);
+                return num_traits<T>::from_double(lst_detail::lognormal_lst(mu, sg, sv, 0.0, 1e-300).real());
             }
         }
         case ProcessType::GAMMA: {
@@ -504,6 +552,22 @@ std::complex<double> dist_lst(const Distrib<T>& d, const std::complex<double>& s
             const double shape = num_traits<T>::to_double(d.params[0]);
             const double scale = num_traits<T>::to_double(d.params[1]);
             return std::pow(std::complex<double>(1.0, 0.0) + s * scale, -shape);
+        }
+        case ProcessType::WEIBULL: {
+            // the real overload's substitution; A*(Re(s)) bounds |A*(s)| and
+            // scales the absolute tolerance of the two parts
+            const double a = num_traits<T>::to_double(d.params[0]);
+            const double r = num_traits<T>::to_double(d.params[1]);
+            if (s.imag() == 0.0) return lst_detail::weibull_lst(a, r, s.real(), 0.0, 1e-300);
+            const double bound = lst_detail::weibull_lst(a, r, s.real(), 0.0, 1e-300).real();
+            return lst_detail::weibull_lst(a, r, s.real(), s.imag(), std::max(1e-300, 1e-13 * bound));
+        }
+        case ProcessType::LOGNORMAL: {
+            const double mu = num_traits<T>::to_double(d.params[0]);
+            const double sg = num_traits<T>::to_double(d.params[1]);
+            if (s.imag() == 0.0) return lst_detail::lognormal_lst(mu, sg, s.real(), 0.0, 1e-300);
+            const double bound = lst_detail::lognormal_lst(mu, sg, s.real(), 0.0, 1e-300).real();
+            return lst_detail::lognormal_lst(mu, sg, s.real(), s.imag(), std::max(1e-300, 1e-13 * bound));
         }
         default:
             break;

@@ -79,6 +79,7 @@
 #include <vector>
 
 #include "line/api/sn/sn_get_buffer_size.h"
+#include "line/api/sn/sn_rt_stations.h"
 #include "line/lang/qn/network_struct.h"
 
 namespace line {
@@ -206,6 +207,10 @@ std::vector<std::size_t> qrf_blockers(const qn::NetworkStruct<T>& sn, std::size_
     }
 
     const std::size_t R = sn.nclasses;
+    // `sn.rt` is over STATEFUL nodes and i, f are STATIONS: read the
+    // station-to-station routing, with every non-station stateful node (a
+    // Router, a Cache) complemented away, as SolverBA reads its routing.
+    const Matrix<T> rtst = api::sn_rt_stations(sn).rtst;
     std::vector<std::size_t> out;
     for (std::size_t i = 0; i < M; ++i) {
         if (i == f || !declared[i]) continue;
@@ -215,7 +220,7 @@ std::vector<std::size_t> qrf_blockers(const qn::NetworkStruct<T>& sn, std::size_
         bool routes = false;
         for (std::size_t r = 0; r < R && !routes; ++r)
             for (std::size_t s = 0; s < R; ++s)
-                if (sn.rt(i * R + r, f * R + s) > 0) {
+                if (rtst(i * R + r, f * R + s) > 0) {
                     routes = true;
                     break;
                 }

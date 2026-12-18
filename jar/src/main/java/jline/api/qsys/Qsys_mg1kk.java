@@ -40,21 +40,35 @@ public final class Qsys_mg1kk {
         if (svc == null) {
             throw new LineException("svc must be a Distribution or an LST function handle");
         }
-        return solve(alpha, K, svc::evalLST, svc.getMean());
+        return solve(alpha, K, svc::evalLST, svc.getMean(), false);
     }
 
     /** Service law given by its LST and mean ES. */
     public static Map<String, Object> qsys_mg1kk(double alpha, int K, DoubleUnaryOperator lst, double ES) {
+        return qsys_mg1kk(alpha, K, lst, ES, false);
+    }
+
+    /**
+     * Service law given by its LST and mean ES; with {@code meansOnly} the
+     * departure-epoch chain is skipped. The means are the Takacs sum and never
+     * read it, so a caller wanting only them (the MVA finite-source analyzer)
+     * pays O(K) rather than O(K^3) and gets no accuracy warning;
+     * queueLengthDist, arrivalDist and varQueueLength are then NaN, as when
+     * the chain is withdrawn.
+     */
+    public static Map<String, Object> qsys_mg1kk(double alpha, int K, DoubleUnaryOperator lst, double ES,
+                                                 boolean meansOnly) {
         if (lst == null) {
             throw new LineException("svc must be a Distribution or an LST function handle");
         }
         if (!(ES > 0)) {
             throw new LineException("with an LST handle the mean service time ES must be given");
         }
-        return solve(alpha, K, lst, ES);
+        return solve(alpha, K, lst, ES, meansOnly);
     }
 
-    private static Map<String, Object> solve(double alpha, int K, DoubleUnaryOperator lst, double ES) {
+    private static Map<String, Object> solve(double alpha, int K, DoubleUnaryOperator lst, double ES,
+                                             boolean meansOnly) {
         if (!(alpha > 0) || Double.isInfinite(alpha)) {
             throw new LineException("alpha must be a positive real scalar");
         }
@@ -65,16 +79,42 @@ public final class Qsys_mg1kk {
         for (int k = 0; k <= K; k++) {
             Bs[k] = lst.applyAsDouble(k * alpha);
         }
+        double[] cK = binomRow(K - 1);
         double Bn = 1, S = 1;
         for (int nn = 1; nn <= K - 1; nn++) {
             Bn = Bn * (1 - Bs[nn]) / Bs[nn];
-            S = S + nchoosekR(K - 1, nn) * Bn;
+            S = S + cK[nn] * Bn;
         }
         double P0 = 1 / (1 + K * alpha * ES * S);
         double X = (1 - P0) / ES;
         double ET = K / X - 1 / alpha;
         double EW = ET - ES;
 
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("meanQueueLength", X * ET);
+        result.put("varQueueLength", Double.NaN);
+        result.put("meanQueueLengthQ", X * EW);
+        result.put("meanWaitingTime", EW);
+        result.put("meanSojournTime", ET);
+        result.put("throughput", X);
+        result.put("utilization", 1 - P0);
+        result.put("meanOperating", K - X * ET);
+        double[] nanDist = new double[K + 1];
+        double[] nanArr = new double[K];
+        java.util.Arrays.fill(nanDist, Double.NaN);
+        java.util.Arrays.fill(nanArr, Double.NaN);
+        result.put("queueLengthDist", row(nanDist));
+        result.put("arrivalDist", row(nanArr));
+        result.put("analyzer", String.format("exact:M/G/1/%d/%d", K, K));
+        if (meansOnly) {
+            return result;
+        }
+
+        // binomial rows 0..K-1, once: the chain reads them O(K^3) times
+        double[][] Cb = new double[K][];
+        for (int n = 0; n < K; n++) {
+            Cb[n] = binomRow(n);
+        }
         double[][] P = new double[K][K];
         for (int j = 0; j <= K - 1; j++) {
             int nop, base;
@@ -88,9 +128,9 @@ public final class Qsys_mg1kk {
             for (int i = 0; i <= nop; i++) {
                 double acc = 0;
                 for (int l = 0; l <= i; l++) {
-                    acc += ((l % 2 == 0) ? 1 : -1) * nchoosekR(i, l) * Bs[nop - i + l];
+                    acc += ((l % 2 == 0) ? 1 : -1) * Cb[i][l] * Bs[nop - i + l];
                 }
-                P[j][base + i] += nchoosekR(nop, i) * acc;
+                P[j][base + i] += Cb[nop][i] * acc;
             }
         }
         for (int j = 0; j < K; j++) {
@@ -141,18 +181,9 @@ public final class Qsys_mg1kk {
             m1 += n * pn[n];
             m2 += (double) n * n * pn[n];
         }
-        Map<String, Object> result = new LinkedHashMap<String, Object>();
-        result.put("meanQueueLength", X * ET);
         result.put("varQueueLength", m2 - m1 * m1);
-        result.put("meanQueueLengthQ", X * EW);
-        result.put("meanWaitingTime", EW);
-        result.put("meanSojournTime", ET);
-        result.put("throughput", X);
-        result.put("utilization", 1 - P0);
-        result.put("meanOperating", K - X * ET);
         result.put("queueLengthDist", row(pn));
         result.put("arrivalDist", row(Pi));
-        result.put("analyzer", String.format("exact:M/G/1/%d/%d", K, K));
         return result;
     }
 }

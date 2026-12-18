@@ -39,6 +39,7 @@ namespace api {
  * @brief The human-readable form of `sn.rtnodes`: one line per positive
  *        (node, class) to (node, class) edge.
  *
+ * @param sn        the network structure whose `rtnodes` is printed
  * @param onlyclass 1-based class index to restrict to, 0 for every class.
  *        The reference matches on the class NAME and keeps an edge when
  *        EITHER end names it, which is what the index test below reproduces.

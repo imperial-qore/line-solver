@@ -9,6 +9,7 @@ import jline.io.Ret;
 import jline.util.matrix.Matrix;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 
 public final class Cache_mva {
@@ -41,7 +42,10 @@ public final class Cache_mva {
             pij[i] = new Matrix(n, h);
         }
         Matrix x = new Matrix(1, h);
-        int E = 1;
+        // E(mcur) = E(mcur - e_l) * mcur(l) / x(l) for any list l with mcur(l) > 0,
+        // from E(0) = 1: the cache analogue of X(N) = G(N-1)/G(N), equal to cache_erec.
+        double[] Es = new double[SS.getNumRows()];
+        Arrays.fill(Es, 1.0);
         for (int s = 0; s < SS.getNumRows(); s++) {
             Matrix mcur = Matrix.extractRows(SS, s, s + 1, null);
             for (int l = 0; l < h; l++) {
@@ -58,10 +62,12 @@ public final class Cache_mva {
                         pij[s].set(i, l, elMult.get(i) * x.get(l));
                         pi.set(s, i, pi.get(s, i) + pij[s].get(i, l));
                     }
+                    Es[s] = Es[s_l] * mcur.get(l) / x.get(l);
                 }
             }
         }
         int s = Matrix.matchrow(SS, m);
+        double E = Es[s];
         pi = Matrix.extractRows(pi, s, s + 1, null).transpose();
         Matrix newPij = new Matrix(n, h);
         for (int i = 0; i < n; i++) {

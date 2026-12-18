@@ -5,6 +5,8 @@
  */
 package jline.api.aoi;
 
+import org.apache.commons.math3.complex.Complex;
+
 
 import jline.io.ErrorId;
 import jline.io.LineNumericalException;
@@ -68,6 +70,17 @@ public final class Aoi_fcfs_gim1 {
                 double peak_s = (mu / (s + mu))
                         * (Y_lst.evaluate(s) - (s / (s + etaF)) * Y_lst.evaluate(s + etaF));
                 return (lambdaF / s) * (T_s - peak_s);
+            }
+
+            @Override
+            public Complex evaluate(Complex s) {
+                if (s.abs() < 1e-12) {
+                    return Complex.ONE; // A*(0) = 1 for any proper LST
+                }
+                Complex T_s = new Complex(etaF).divide(s.add(etaF));
+                Complex peak_s = new Complex(mu).divide(s.add(mu)).multiply(
+                        Y_lst.evaluate(s).subtract(s.divide(s.add(etaF)).multiply(Y_lst.evaluate(s.add(etaF)))));
+                return new Complex(lambdaF).divide(s).multiply(T_s.subtract(peak_s));
             }
         };
 

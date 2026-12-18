@@ -358,7 +358,7 @@ class NetworkStruct:
     retrialType: Optional[np.ndarray] = None         # (M, K) ProcessType id, 0 = none (use retrialProc to disambiguate)
     retrialMu: Optional[np.ndarray] = None           # (M, K) retrial delay rate (1/mean)
     retrialPhi: Optional[np.ndarray] = None          # (M, K) retrial delay SCV
-    retrialProc: Optional[List[List[Any]]] = None    # M x K list-of-lists; entry is (D0, D1) tuple or None
+    retrialProc: Optional[List[List[Any]]] = None    # M x K list-of-lists; (D0, D1) for a Markovian delay, MATLAB's getProcess parameter list otherwise, None exactly when no retrial
     retrialMaxAttempts: Optional[np.ndarray] = None  # (M, K) max retrial attempts (-1 = unlimited)
     retrialPolicy: Optional[np.ndarray] = None       # (M, K) RetrialPolicy: LINEAR = per-customer rate n*nu, CONSTANT = orbit-wide rate nu
     orbitMaxJobs: Optional[np.ndarray] = None        # (M, K) orbit capacity (-1 = unbounded); a job finding the orbit full is lost

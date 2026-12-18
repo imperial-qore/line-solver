@@ -22,7 +22,8 @@
  % <tr><th>Name<th>Description
  % <tr><td>gamma<td>Item popularity probabilities
  % <tr><td>m<td>Cache capacity vector
- % <tr><td>xi0<td>(Optional) Initial guess for Lagrange multipliers
+ % <tr><td>xi0<td>(Optional) Initial guess (1 x h) for the Lagrange multipliers,
+ %     the warm start of cache_xi_iter; it does not move the saddle point
  % </table>
  %
  % @par Returns:
@@ -64,10 +65,11 @@ end
 gk=gamma(:,keep);
 mk=m(keep);
 
-if nargin<3
+if nargin<3 || isempty(xi0)
     xik = cache_xi_iter(gk,mk);
 else
-    xik = cache_xi_iter(gk,mk,xi0);
+    % xi0 is indexed like m (one entry per list), so it is cut to the kept lists
+    xik = cache_xi_iter(gk,mk,xi0(keep));
 end
 xi(keep)=xik;
 

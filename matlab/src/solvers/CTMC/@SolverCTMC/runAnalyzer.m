@@ -28,6 +28,9 @@ if isa(self.model, 'Composition')
     self.result.runtime = runtime;
     return
 end
+if isfield(self.result,'truncation')
+    self.result = rmfield(self.result,'truncation');
+end
 [pyHandled, options, pyRuntime, timeoutGuard] = self.runAnalyzerPreamble(options, 'CTMC'); %#ok<ASGLU> disarms options.timeout on return
 if pyHandled
     runtime = pyRuntime;
@@ -164,8 +167,9 @@ for k=1:K
     sizeEstimator = sizeEstimator + gammaln(1+NK(k)+M-1) - gammaln(1+M-1) - gammaln(1+NK(k)); % worst-case estimate of the state space
 end
 
+artificial = false(M,K);
 if any(isinf(sn.njobs))
-    if isinf(options.cutoff)
+    if all(isinf(options.cutoff(:)))
         line_warning(mfilename,sprintf('The model has open chains, it is recommended to specify a finite cutoff value, e.g., SolverCTMC(model,''cutoff'',1).\n'));
         self.options.cutoff= ceil(6000^(1/(M*K)));
         options.cutoff= ceil(6000^(1/(M*K)));
@@ -180,8 +184,9 @@ if any(isinf(sn.njobs))
     nonsrc = sn.sched ~= SchedStrategy.EXT;
     openR = isinf(sn.njobs);
     bound = min(repmat(sn.cap(:), 1, K), sn.classcap);
-    if any(any(bound(nonsrc, openR) > cutoffMat(nonsrc, openR)))
-        line_printf('CTMC solver using state space cutoff = %d for open/mixed model.\n', options.cutoff);
+    artificial(nonsrc, openR) = bound(nonsrc, openR) > cutoffMat(nonsrc, openR);
+    if any(artificial(:))
+        line_printf('CTMC solver using state space cutoff = %s for open/mixed model.\n', mat2str(options.cutoff));
         line_warning(mfilename,'State space truncation may cause inaccurate results. Consider varying cutoff to assess sensitivity.\n');
     end
 end
@@ -214,7 +219,7 @@ if isinf(options.timespan(1))
             sn.state{isf} = s0{isf}(maxpos(s0prior{isf}),:); % pick one particular initial state
         end
     end
-    [QN,UN,RN,TN,CN,XN,Q,SS,SSq,Dfilt,~,~,sn,DfiltAux,StartN,PreemptN] = solver_ctmc_analyzer(sn, options);
+    [QN,UN,RN,TN,CN,XN,Q,SS,SSq,Dfilt,~,~,sn,DfiltAux,StartN,PreemptN,piWork] = solver_ctmc_analyzer(sn, options);
     if ~isFJ
         % update initial state if this has been corrected by the state space
         % generator (skipped on fork-join models: the analyzed struct is the
@@ -269,6 +274,15 @@ if isinf(options.timespan(1))
         end
     end
     self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,options.method);
+    if any(artificial(:))
+        boundary = false(size(SSq,1),1);
+        [stations,classes] = find(artificial);
+        for j = 1:numel(stations)
+            i = stations(j); k = classes(j);
+            boundary = boundary | SSq(:,(i-1)*K+k) >= cutoffMat(i,k);
+        end
+        self.result.truncation = struct('cutoff',cutoffMat,'boundaryMass',sum(piWork(boundary)));
+    end
     self.flagTimeout(options);
 else
     line_debug(options, 'Transient analysis: timespan=[%f,%f]', options.timespan(1), options.timespan(2));

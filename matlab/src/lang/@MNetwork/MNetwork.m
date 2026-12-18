@@ -13,8 +13,19 @@ classdef MNetwork < Model
         % the Distribution classes dynamically
     end
 
+    properties (Hidden, Transient)
+        % JLINE mirror (jline.lang.Network) that NetworkSolver.setLang attaches
+        % for lang='java'; empty for a model no Java-backed solver has touched.
+        % TRANSIENT because copy() deep-copies through getByteStreamFromArray,
+        % which would push the mirror through Java serialization: that is what
+        % segfaulted libjvm in a long MATLAB suite session, and the copy would
+        % in any case inherit a STALE mirror of the original that
+        % initRoutingMatrix and setLang forward to. A copy, a save or a parfor
+        % transfer starts with no mirror and setLang rebuilds it on demand.
+        obj;
+    end
+
     properties (Hidden)
-        obj; % empty
         sn;
         csMatrix;
         hasStruct;
@@ -102,7 +113,8 @@ classdef MNetwork < Model
         classprio = refreshPriorities(self);
         [sched, schedparam] = refreshScheduling(self);
         [rates, scv, mu, phi, phases] = refreshProcesses(self, statSet, classSet);
-        [chains, visits, rt] = refreshChains(self, propagate)
+        [chains, visits, rt] = refreshChains(self, propagate, forkjoin)
+        refreshForkJoinVisits(self)
         [cap, classcap] = refreshCapacity(self);
         nvars = refreshLocalVars(self);
     end
@@ -626,6 +638,7 @@ classdef MNetwork < Model
             % Make a deep copy of each handle
             for i=1:length(self.classes)
                 clone.classes{i} = self.classes{i}.copy;
+                clone.classes{i}.model = clone; % the copy's classes invalidate the copy's struct
             end
             % Make a deep copy of each handle
             for i=1:length(self.nodes)

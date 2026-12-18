@@ -114,16 +114,17 @@ for c=1:C
 end
 
 lambdas_inchain = cell(1,C);
+refstatchain = sn_get_refstat_chain(sn);
 for c=1:C
     inchain = sn.inchain{c};
-    lambdas_inchain{c} = sn.rates(sn.refstat(inchain(1)),inchain);
+    lambdas_inchain{c} = sn.rates(refstatchain(c),inchain);
     %lambdas_inchain{c} = lambdas_inchain{c}(isfinite(lambdas_inchain{c}));
     lambda(c) = sum(lambdas_inchain{c}(isfinite(lambdas_inchain{c})));
     if isslcchain(c)
         lambda(c) = 0;
         lambdas_inchain{c} = zeros(1,length(inchain));
     end
-    ist = sn.refstat(inchain(1)); % identical for all classes in the chain
+    ist = refstatchain(c); % the chain anchor, see sn_get_refstat_chain
     if isinf(sum(sn.njobs(inchain))) % if open chain
         % ist here is the source
         % assemble a MMAP for the arrival process from all classes
@@ -178,7 +179,10 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
     end
     it = it + 1;
     TN_1 = TN;
-    Umax = max(sum(UN(sd,:),2));
+    % omitnan: a class Disabled at a station has UN = NaN there; a plain sum made
+    % the row NaN, max returned NaN, the gate below failed and closed lambda stayed
+    % frozen at N/sum(L) (see _kb/06-solver-catalog.md).
+    Umax = max(sum(UN(sd,:),2,'omitnan'));
     if ismixed || Umax < 1
         for c=1:C
             inchain = sn.inchain{c};
@@ -305,6 +309,22 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
                                     QN(ist,k) = UN(ist,k)/(1-Uden);
                                     RN(ist,k) = QN(ist,k)/TN(ist,k);
                                 end
+                            end
+                            % A BOUNDED PS station. The formula above is the
+                            % infinite-buffer one, and this arm used to be the
+                            % only one never to read the buffer, so setCapacity
+                            % changed nothing and at rho >= 1 every capacity
+                            % reported ~1e8 jobs. A multiclass PS queue is a
+                            % symmetric (insensitive) queue, so under Poisson
+                            % arrivals with a shared bound K its total
+                            % population is that of M/M/min(c,K)/K at the
+                            % offered load a = sum_k TN_k S_k, each class
+                            % holding its load share a_k/a of E[N], and every
+                            % class losing the arrivals that find K jobs.
+                            capK = sn_get_buffer_size(sn, ist);
+                            if isfinite(capK)
+                                [QN(ist,:), UN(ist,:), RN(ist,:), TN(ist,:)] = mam_basic_ps_finite_cap( ...
+                                    TN(ist,:), S(ist,:), V(ist,:), sn.nservers(ist), capK);
                             end
                         case SchedStrategy.LCFSPR
                             % MMAP[K]/G[K]/1 LCFS-PR, Takine's matrix product
@@ -948,14 +968,17 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
                                                         sn.nodenames{sn.stationToNode(ist)}, strjoin(sn.classnames(corrSvcC), ', '));
                                                 end
                                                 [pdistr_all{1:K}] = MMAPPH1FCFS(D, {pie{ist}{:}}, {D0{ist,:}}, 'ncDistr', maxLevel);
+                                                Ncls = mam_chain_population(sn, N);
                                                 for k=1:K
                                                     pdistr = pdistr_all{k};
-                                                    pdistr_k = abs(pdistr(1:(N(k)+1)));
-                                                    % Truncate at N(k), complement over truncated vector;
+                                                    Nk = Ncls(k);
+                                                    pdistr_k = abs(pdistr(1:(Nk+1)));
+                                                    % Truncate at the CHAIN population (a switched-into class
+                                                    % declares N(k)=0), complement over truncated vector;
                                                     % see _kb/06-solver-catalog.md for rationale
                                                     pdistr_k(end) = abs(1-sum(pdistr_k(1:end-1)));
-                                                    pdistr_k = pdistr_k / sum(pdistr_k(1:(N(k)+1)));
-                                                    Qret{k} = max(0,min(N(k),(0:N(k))*pdistr_k(1:(N(k)+1))'));
+                                                    pdistr_k = pdistr_k / sum(pdistr_k(1:(Nk+1)));
+                                                    Qret{k} = max(0,min(Nk,(0:Nk)*pdistr_k(1:(Nk+1))'));
                                                 end
                                             end
                                         end
@@ -1113,7 +1136,9 @@ if ismixed
         end
     end
     for ist=1:M
-        if sn.sched(ist) ~= SchedStrategy.PS
+        if sn.sched(ist) ~= SchedStrategy.PS || isfinite(sn_get_buffer_size(sn, ist))
+            % a bounded PS station keeps the M/M/c/K answer of its arm, which
+            % this unbounded product-form relation would overwrite
             continue
         end
         Uopen = min(1-GlobalConstants.FineTol, sum(UN(ist,openK)));
@@ -1396,17 +1421,32 @@ if any(isinf(N))
     Qk = res.classMeanQueueLength;
     Rk = res.meanSojournTime;
 else
-    res = qsys_mmapgk1_lcfspr(MMAP, svc, 'nMax', max(N));
+    Ncls = mam_chain_population(sn, N);
+    res = qsys_mmapgk1_lcfspr(MMAP, svc, 'nMax', max(Ncls));
     for k = 1:K
         if lamK(k) <= 0
             continue;
         end
-        p = res.classQueueLengthDistr(k, 1:(N(k) + 1));
+        Nk = Ncls(k);
+        p = res.classQueueLengthDistr(k, 1:(Nk + 1));
         p(end) = abs(1 - sum(p(1:end-1)));
         p = p / sum(p);
-        Qk(k) = max(0, min(N(k), (0:N(k)) * p(:)));
+        Qk(k) = max(0, min(Nk, (0:Nk) * p(:)));
         Rk(k) = Qk(k) / lamK(k);
     end
 end
 line_debug(options, 'Using MMAP[%d]/G[%d]/1 LCFS-PR solver at station %s', K, K, stname);
+end
+
+function Ncls = mam_chain_population(sn, N)
+% Population of the chain each class belongs to, per class. A class's own N(k)
+% does not bound how many of its jobs a station holds: in a class-switching
+% chain the population sits on the reference class and every class reached by
+% switching declares 0, yet can hold the whole chain. Truncating a closed
+% queue-length distribution at N(k) forced those classes to an empty queue.
+Ncls = N;
+for c = 1:sn.nchains
+    idx = find(sn.chains(c, :));
+    Ncls(idx) = sum(N(idx));
+end
 end

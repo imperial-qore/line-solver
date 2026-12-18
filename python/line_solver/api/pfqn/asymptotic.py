@@ -29,16 +29,20 @@ def _allbut(y: np.ndarray, idx: int) -> np.ndarray:
     """Return array without element at index idx."""
     return np.delete(y, idx)
 
-def _pfqn_le_fpi(L: np.ndarray, N: np.ndarray) -> np.ndarray:
-    """Fixed-point iteration to find mode location (no think time)."""
+def _pfqn_le_fpi(L: np.ndarray, N: np.ndarray, tol: float = 1e-10,
+                 max_iter: int = 1000) -> np.ndarray:
+    """Fixed-point iteration to find mode location (no think time).
+
+    tol and max_iter are the stopping rule. pfqn_le keeps its own defaults;
+    pfqn_aghq passes MATLAB's pfqn_aghq_fpi rule (1e-11, 100000 iterations).
+    """
     M, R = L.shape
 
     u = np.ones(M) / M
     u_prev = np.full(M, np.inf)
 
-    max_iter = 1000
     for _ in range(max_iter):
-        if np.linalg.norm(u - u_prev, 1) < 1e-10:
+        if np.linalg.norm(u - u_prev, 1) < tol:
             break
         u_prev = u.copy()
 
@@ -52,9 +56,13 @@ def _pfqn_le_fpi(L: np.ndarray, N: np.ndarray) -> np.ndarray:
     return u
 
 def _pfqn_le_fpiZ(
-    L: np.ndarray, N: np.ndarray, Z: np.ndarray
+    L: np.ndarray, N: np.ndarray, Z: np.ndarray, tol: float = 1e-10,
+    max_iter: int = 1000
 ) -> Tuple[np.ndarray, float]:
-    """Fixed-point iteration to find mode location (with think time)."""
+    """Fixed-point iteration to find mode location (with think time).
+
+    tol and max_iter are the stopping rule, as in _pfqn_le_fpi.
+    """
     M, R = L.shape
 
     eta = np.sum(N) + M
@@ -64,9 +72,8 @@ def _pfqn_le_fpiZ(
     v = eta
     u_prev = np.full(M, np.inf)
 
-    max_iter = 1000
     for _ in range(max_iter):
-        if np.linalg.norm(u - u_prev, 1) < 1e-10:
+        if np.linalg.norm(u - u_prev, 1) < tol:
             break
         u_prev = u.copy()
         v_prev = v
@@ -1030,7 +1037,8 @@ def _simplex_mode(L: np.ndarray, N: np.ndarray, Z: np.ndarray):
     the second derivative of x(w) drops at the mode against sum_i x_i == 1.
     """
     M = L.shape[0]
-    x = _pfqn_le_fpiZ(L, N, Z)[0]
+    # warm start at MATLAB pfqn_aghq_fpiZ's rule (1e-11, 100000 iterations)
+    x = _pfqn_le_fpiZ(L, N, Z, tol=1e-11, max_iter=100000)[0]
     x_1 = np.full(M, np.inf)
     it = 0
     while np.abs(x - x_1).sum() > 1e-11 and it < 10000:
@@ -1097,13 +1105,17 @@ def pfqn_aghq(
     q = 3 if q is None else int(q)
 
     if L.size == 0 or N.size == 0 or np.sum(N) == 0 or np.sum(L) < 1e-4:
+        # MATLAB: -sum(factln(N)) + sum(N(N>0).*log(Z(N>0))), so a populated class
+        # with no think time gives lGn = -Inf (G = 0) even when every Z is zero.
         lGn = -np.sum(_factln(N))
-        if np.sum(Z) > 0:
+        with np.errstate(divide='ignore'):
             lGn += float(np.sum(N[N > 0] * np.log(Z[N > 0])))
         return float(np.exp(lGn)), float(lGn)
 
     if np.sum(Z) < GlobalConstants.Zero:
-        umax = _pfqn_le_fpi(L, N)
+        # MATLAB pfqn_aghq_fpi stops at 1e-11 or 100000 iterations, tighter than
+        # pfqn_le's own fixed point
+        umax = _pfqn_le_fpi(L, N, tol=1e-11, max_iter=100000)
         A = _pfqn_le_hessian(L, N, umax)
         ld = _logdet(A)
         h0 = float(N @ np.log(umax @ L)) + float(np.log(umax).sum())

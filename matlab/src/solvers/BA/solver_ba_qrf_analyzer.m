@@ -48,11 +48,15 @@ for i = 1:M
     end
 end
 
-% Build routing matrix (M x M) from sn.rt (MK x MK)
+% Build routing matrix (M x M) from sn.rt (MK x MK). sn.rt is STATEFUL-indexed,
+% so a stateful node that is not a station (a Router) is absorbed by the
+% stochastic complement of sn_rt_stations rather than indexed around; K=1, so
+% its station-major rows are the station indices directly.
+rtst = sn_rt_stations(sn);
 rt = zeros(M);
 for i = 1:M
     for j = 1:M
-        rt(i,j) = sn.rt(i, j); % K=1, so indexing is direct
+        rt(i,j) = rtst(i, j);
     end
 end
 
@@ -94,9 +98,9 @@ switch options.method
 
     case 'qrf.bethe'
         % Same polytope and same phase-1 start as 'qrf.mmi'; the objective is
-        % the tree-reweighted (Bethe) free entropy at the uniform spanning-tree
-        % weight lambda = 1/M, the largest uniform weight at which the program
-        % is convex. See qrf_noblo_bethe.m.
+        % the convex perspective Bethe / tree-reweighted free entropy at the
+        % sharp convexity threshold lambda = 1/(M-1) with consistent mixture
+        % smoothing. See qrf_noblo_bethe.m.
         MR = 1;
         [UN_qrf, QN_qrf] = qrf_noblo_bethe(M, MR, K_phases(:)', N, mu, v, rt);
 
@@ -125,7 +129,7 @@ switch options.method
         % feeder model at N=3, MATLAB reports U1 = 0.5434 against python's
         % 0.5090 on the same polytope. Use 'qrf.bas.bethe' when the answer has
         % to be a property of the model rather than of the solver -- that is
-        % the whole point of the tree-reweighted weight lambda = 1/M.
+        % the whole point of the convex perspective weight lambda = 1/(M-1).
         if isfield(options.config, 'qrf_params')
             qp = options.config.qrf_params;
         else
@@ -170,9 +174,10 @@ switch options.method
 
     case 'qrf.bas.bethe'
         % Same tables and the same BAS polytope as 'qrf.bas' and 'qrf.bas.mem',
-        % so the same derivation serves all three. The objective is the
-        % tree-reweighted free entropy of 'qrf.bethe' evaluated over the BAS
-        % decision vector; see qrf_bas_bethe.m for the weight lambda = 1/M.
+        % so the same derivation serves all three. The objective is the convex
+        % perspective Bethe free entropy of 'qrf.bethe' evaluated over the BAS
+        % decision vector; see qrf_bas_bethe.m for lambda = 1/(M-1) and
+        % consistent mixture smoothing.
         % All three BAS objectives share one polytope since the stale duplicate
         % THM30-group families were deleted from qrf_bas_mmi.m on 2026-09-03.
         if isfield(options.config, 'qrf_params')
@@ -266,6 +271,9 @@ else
     [visits] = sn_refresh_visits(sn, sn.chains, sn.rt, sn.rtnodes);
     V = cellsum(visits);
 end
+% cellsum(visits) is STATEFUL-indexed; the loops below walk stations, so read
+% its rows through stationToStateful (a Router before a station shifts them)
+V = V(sn.stationToStateful(1:sn.nstations), :);
 
 refstat = sn.refstat(1);
 
@@ -504,6 +512,9 @@ else
     [visits] = sn_refresh_visits(sn, sn.chains, sn.rt, sn.rtnodes);
     V = cellsum(visits);
 end
+% cellsum(visits) is STATEFUL-indexed; the loops below walk stations, so read
+% its rows through stationToStateful (a Router before a station shifts them)
+V = V(sn.stationToStateful(1:sn.nstations), :);
 
 % Find XN from the first finite-server station with nonzero utilization
 XN_est = 0;

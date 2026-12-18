@@ -18,7 +18,9 @@ function [b, lG, lH] = getAvgBusyPeriod(self, stations, n)
 % H. Daduna, "Busy Periods for Subnetworks in Stochastic Networks: Mean Value
 % Analysis", J. ACM 35(3), 1988. The result is exact on the single-chain
 % product-form class and, by the insensitivity of Section 5 of that paper,
-% depends on the service processes only through their mean rates.
+% depends on the service processes only through their mean rates. A multichain
+% model takes the Section 5 extension (PFQN_BUSYP_MULTICLASS): the order counts
+% the jobs of every chain, and lG/lH are then indexed by the population lattice.
 
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
@@ -29,9 +31,6 @@ if GlobalConstants.DummyMode
 end
 
 sn = self.model.getStruct(false);
-if sn.nchains > 1
-    line_error('LINE:unsupported:MultiClass', mfilename, 'The busy period of a subnetwork is defined for single-chain models only. Section 5 of Daduna (1988) sketches the multichain extension, which is not implemented.');
-end
 
 % station indexes of the subnetwork
 subnet = zeros(1, numel(stations));
@@ -54,6 +53,12 @@ end
 
 [~, STchain, Vchain, ~, Nchain] = sn_get_demands_chain(sn);
 [rtst, Vst] = sn_rt_stations(sn);
+if sn.nchains > 1
+    % Section 5 of Daduna (1988): the level set counts the jobs of every chain
+    % and pfqn_busyp_multiclass evaluates it over the per-chain lattice
+    [b, lG, lH] = busyp_multichain(sn, subnet, n, STchain, Vchain, Nchain, rtst, Vst);
+    return
+end
 M = sn.nstations;
 K = sn.nclasses;
 
@@ -114,4 +119,89 @@ else
     murows = @(j, kvec) ratefun(j, kvec);
     [b, lG, lH] = pfqn_busyp(alpha, murows, Pst, Nchain(1), subnet, n);
 end
+end
+
+function [b, lG, lH] = busyp_multichain(sn, subnet, n, STchain, Vchain, Nchain, rtst, Vst)
+% Multichain arm. Each chain carries its own station routing (the class blocks
+% of its classes weighted by their visits, a flow balance), visit ratios and
+% rates; the load-dependent scaling is shared, in the solver_ncld precedence
+% (infinite server, lldscaling, min(k,c)). An open chain enters through its
+% Source, which is dropped from the node set as in the single-chain arm.
+M = sn.nstations;
+K = sn.nclasses;
+C = sn.nchains;
+Pc = cell(1, C);
+for c = 1:C
+    inchain = sn.inchain{c};
+    Pr = zeros(M, M);
+    for i = 1:M
+        vtot = sum(Vst(i, inchain));
+        if vtot <= 0
+            continue
+        end
+        for j = 1:M
+            blk = rtst((i-1)*K + inchain, (j-1)*K + (1:K));
+            Pr(i,j) = Vst(i, inchain) * sum(blk, 2) / vtot;
+        end
+    end
+    Pc{c} = Pr;
+end
+mu = zeros(M, C);
+pos = STchain > 0 & isfinite(STchain);
+mu(pos) = 1 ./ STchain(pos);
+
+isOpenChain = ~isfinite(Nchain);
+nservers = sn.nservers(:);
+lld = sn.lldscaling;
+% width of the scaling table: a narrower table repeats its last column, which
+% is exact for a saturating server and, past this width, negligible for an
+% infinite server holding open jobs (rho^k/k!)
+finNs = nservers(isfinite(nservers));
+W = max([1, sum(Nchain(~isOpenChain)), max([1; finNs]), size(lld, 2)]);
+if any(isOpenChain) && any(isinf(nservers))
+    W = W + 8192;
+end
+kk = 1:W;
+phi = ones(M, W);
+for j = 1:M
+    if isinf(nservers(j))
+        phi(j,:) = kk;
+    elseif ~isempty(lld)
+        phi(j,:) = lld(j, min(kk, size(lld, 2)));
+    else
+        phi(j,:) = min(kk, nservers(j));
+    end
+end
+
+if ~any(isOpenChain)
+    [b, lG, lH] = pfqn_busyp_multiclass(Vchain, mu, Pc, Nchain, subnet, n, [], phi);
+    return
+end
+source = find(sn.nodetype(sn.stationToNode) == NodeType.Source, 1);
+if isempty(source)
+    line_error('LINE:input:Model', mfilename, 'An open model must own a Source station.');
+end
+if any(subnet == source)
+    line_error('LINE:input:Argument', mfilename, 'The Source cannot belong to the subnetwork.');
+end
+keep = setdiff(1:M, source);
+remap = zeros(1, M);
+remap(keep) = 1:numel(keep);
+alpha = zeros(numel(keep), C);
+gamma = zeros(numel(keep), C);
+for c = 1:C
+    if isOpenChain(c)
+        rates = sn.rates(source, sn.inchain{c});
+        lambda = sum(rates(~isnan(rates)));
+        alpha(:,c) = lambda * Vchain(keep, c) / Vchain(source, c);
+        gamma(:,c) = lambda * Pc{c}(source, keep)';
+    else
+        alpha(:,c) = Vchain(keep, c);
+    end
+end
+Pk = cell(1, C);
+for c = 1:C
+    Pk{c} = Pc{c}(keep, keep);
+end
+[b, lG, lH] = pfqn_busyp_multiclass(alpha, mu(keep,:), Pk, Nchain, remap(subnet), n, gamma, phi(keep,:));
 end

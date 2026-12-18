@@ -29,16 +29,22 @@
  * The delay is the station with mu_Z(k) = k, a single server is mu_i(k) = 1
  * and a c-server queue is mu_i(k) = min(k,c).
  *
- * Estimator. An ordering c is drawn by placing a uniformly random present
- * class at each step; for the sampled c the inner sum over ALL cut vectors is
+ * Estimator. An ordering c is drawn by placing, at each step, class r with
+ * probability proportional to its remaining jobs (IsProposal::Counts, the
+ * default: a uniform shuffle of the jobs, p(c) = prod_r(N_r!)/ell! for every c),
+ * or a uniformly random present class (IsProposal::Uniform), or one of the two
+ * chosen by a fair coin and weighted by the 50/50 mixture density
+ * (IsProposal::Mixture); MATLAB's options.proposal. For the sampled c the inner sum over ALL cut vectors is
  * evaluated EXACTLY by the dynamic program A_0(0) = 1,
  * A_m(k) = sum_{j<=k} A_{m-1}(j) w_m(c_{j+1..k}), in O(S ell^2). The estimate
  * is the sample mean of A_S(ell)/p(c), which is unbiased for G(N).
  *
  * Deviation from the reference, deliberate: MATLAB accumulates log p(c) and
- * multiplies by exp(-logp). Here 1/p(c) is accumulated directly as the product
- * of the integer branching factors, which is the same number computed without
- * a log/exp round trip and is exact in every arithmetic. The two agree to
+ * multiplies by exp(-logp). Here 1/p(c) is accumulated directly as a product
+ * of integer ratios (the branching factors for Uniform, (jobs left)/x_r for
+ * Counts), which is the same number computed without a log/exp round trip and
+ * is exact in every arithmetic. The Counts draw uses an integer uniform on the
+ * jobs left, not a real one. The two agree to
  * rounding in double.
  *
  * Arithmetic: INEXACT BY CONSTRUCTION. The estimator's output is a random
@@ -52,6 +58,7 @@
  */
 
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 #include "line/api/pfqn/pfqn_ca.h"
@@ -62,6 +69,9 @@
 
 namespace line {
 namespace pfqn {
+
+/** Ordering proposal of the sample-an-ordering IS estimators. */
+enum class IsProposal { Counts, Uniform, Mixture };
 
 /**
  * @brief Importance-sampling estimate of the normalizing constant of a closed
@@ -76,10 +86,12 @@ namespace pfqn {
  *                reference.
  * @param samples number of importance samples
  * @param rng     explicit generator, advanced by the call
+ * @param prop    ordering proposal (default IsProposal::Counts)
  */
 template <class T>
 NcResult<T> pfqn_ld_is(const Matrix<T>& L, const std::vector<int>& N, const std::vector<T>& Z,
-                       const Matrix<T>& mu, std::size_t samples, McRng& rng) {
+                       const Matrix<T>& mu, std::size_t samples, McRng& rng,
+                       IsProposal prop = IsProposal::Counts) {
     static_assert(num_traits<T>::has_transcendental,
                   "pfqn_ld_is requires transcendental arithmetic: it is a Monte Carlo estimator, "
                   "inexact by construction, and reports the log of its own estimate");
@@ -134,18 +146,43 @@ NcResult<T> pfqn_ld_is(const Matrix<T>& L, const std::vector<int>& N, const std:
     std::vector<T> A(ell + 1), Anew(ell + 1);
 
     for (std::size_t s = 0; s < samples; ++s) {
-        // ---- draw an ordering, uniformly random present class at each step --
+        // ---- draw an ordering according to the proposal -------------------
         x = N;
-        T invp = one;  // 1/p(c) = product of the branching factors
+        const bool drawCounts = prop == IsProposal::Mixture ? mc_uniform_int(rng, 2) == 0
+                                                            : prop == IsProposal::Counts;
+        T invpu = one;  // 1/p(c) under Uniform: product of the branching factors
+        T invpc = one;  // 1/p(c) under Counts: product of (jobs left)/x_r
         for (std::size_t p = 0; p < ell; ++p) {
             std::size_t na = 0;
             for (std::size_t r = 0; r < R; ++r)
                 if (x[r] > 0) avail[na++] = r;
-            const std::size_t pick = avail[mc_uniform_int(rng, na)];
+            const std::uint64_t nleft = ell - p;
+            std::size_t pick = avail[na - 1];
+            if (drawCounts) {
+                // class r with probability x_r / (jobs left)
+                const std::uint64_t u = mc_uniform_int(rng, nleft);
+                std::uint64_t cum = 0;
+                for (std::size_t q = 0; q < na; ++q) {
+                    cum += static_cast<std::uint64_t>(x[avail[q]]);
+                    if (u < cum) {
+                        pick = avail[q];
+                        break;
+                    }
+                }
+            } else {
+                pick = avail[mc_uniform_int(rng, na)];
+            }
             c[p] = pick;
-            invp *= num_traits<T>::from_int(static_cast<long>(na));
+            invpu *= num_traits<T>::from_int(static_cast<long>(na));
+            invpc *= num_traits<T>::from_int(static_cast<long>(nleft)) /
+                     num_traits<T>::from_int(static_cast<long>(x[pick]));
             x[pick] -= 1;
         }
+        T invp;
+        if (prop == IsProposal::Mixture)  // 1/(p_u/2 + p_c/2)
+            invp = num_traits<T>::from_int(2) * invpu * invpc / (invpu + invpc);
+        else
+            invp = prop == IsProposal::Counts ? invpc : invpu;
 
         // ---- exact inner sum over every cut vector, by dynamic programming --
         A.assign(ell + 1, zero);
@@ -175,7 +212,7 @@ NcResult<T> pfqn_ld_is(const Matrix<T>& L, const std::vector<int>& N, const std:
 template <class T>
 NcResult<T> pfqn_ld_is(const Matrix<T>& L, const std::vector<int>& N, const std::vector<T>& Z,
                        const Matrix<T>& mu, McRng& rng) {
-    return pfqn_ld_is(L, N, Z, mu, static_cast<std::size_t>(10000), rng);
+    return pfqn_ld_is(L, N, Z, mu, static_cast<std::size_t>(10000), rng, IsProposal::Counts);
 }
 
 }  // namespace pfqn

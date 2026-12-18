@@ -556,9 +556,30 @@ T solver_nc_jointaggr(const qn::NetworkStruct<T>& sn, const NcSolverOptions& opt
             lG = pfqn::pfqn_ncld(d.Lchain, Nchain, Zc, mu, pm, atol, nopt).lG;
             ST = detail::service_times(sn);
         } else {
+            // The approximate solve supplies the EFFECTIVE service times; the
+            // constant is taken on the same load-dependent lattice mu as the
+            // per-station numerators below (solver_nc_jointaggr.m). solver_nc's
+            // own lG is the Seidmann surrogate at a multiserver station and
+            // ignores lldscaling, so dividing these numerators by it did not sum
+            // to one (Delay -> PS -> PS(c=2), N=3: P(1,1,1) 0.15060 against the
+            // CTMC's 0.16518). Lchain(i,c) = Vchain(i,c) * sum_r STeff(i,r)
+            // alpha(i,r) over the classes of chain c. The constant is exact
+            // ('default'), as the reference calls pfqn_ncld without the caller's
+            // options: an approximate NC method name is not an LD algorithm.
             const NcSolution<T> s = solver_nc(sn, opt);
-            lG = s.sol.lG;
             ST = s.STeff;
+            Matrix<T> Leff(M, sn.nchains, zero);
+            for (std::size_t c = 0; c < sn.nchains; ++c)
+                for (std::size_t i = 0; i < M; ++i) {
+                    T stc = zero;
+                    for (std::size_t t = 0; t < sn.inchain[c].size(); ++t) {
+                        const std::size_t r = sn.inchain[c][t] - 1;
+                        stc = T(stc + ST(i, r) * d.alpha(i, r));
+                    }
+                    Leff(i, c) = T(d.Vchain(i, c) * stc);
+                }
+            const std::string ldm = "default";
+            lG = pfqn::pfqn_ncld(Leff, Nchain, Zc, mu, ldm, atol, nopt).lG;
         }
         if (lG_out != nullptr) *lG_out = lG;
 
@@ -663,6 +684,255 @@ struct NcQueueLengthDist {
 };
 
 /**
+ * Port of `solver_nc_marg_mixed.m`: the total queue-length distribution at
+ * station `ist` (1-based) of an OPEN or MIXED product-form network, the
+ * open-class arm of `@@SolverNC/getProbMarg.m`.
+ *
+ * The open chains enter through their utilizations rho_j = sum_c lambda_c
+ * L(j,c). Summing the open count out of every station leaves the closed network
+ * with the single-server demands deflated to L/(1-rho_j) and a constant
+ * 1/(1-rho_j) per station (exp(rho_j) at an infinite server). Station `ist`
+ * keeps its open count, so with G the deflated constant on the closed lattice
+ *
+ *   single server:   P(n) = (1-rho_i) sum_c n!/(prod c_r! (n-|c|)!)
+ *                           prod L_ir^c_r rho_i^(n-|c|) G_-i(N-c)/G(N)
+ *   infinite server: P(n) = exp(-rho_i) sum_c prod (L_ir^c_r/c_r!)
+ *                           rho_i^(n-|c|)/(n-|c|)! G_-i(N-c)/G(N)
+ *
+ * The support is unbounded: the vector stops at the first n where the remaining
+ * mass falls below `tol` and is NOT renormalized. A busy station with an open
+ * class and several servers or a load-dependent rate has no such closed form and
+ * is refused, as is a non-product-form FCFS station and a saturated one.
+ */
+template <class T>
+NcQueueLengthDist<T> solver_nc_marg_mixed(const qn::NetworkStruct<T>& sn, std::size_t ist,
+                                          double tol = 1e-12) {
+    NcQueueLengthDist<T> out;
+    if constexpr (!num_traits<T>::has_transcendental) {
+        (void)sn; (void)ist; (void)tol;
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
+            "getProbMarg: the open queue-length distribution is assembled from exponentiated "
+            "log-weights and needs transcendental arithmetic");
+    } else {
+        const std::size_t M = sn.nstations, K = sn.nclasses, C = sn.nchains;
+        if (ist == 0 || ist > M) throw InputError("getProbMarg: station index out of range");
+        const std::size_t is = ist - 1;
+        if (sn.stations[is].nodetype == qn::NodeType::Source)
+            throw InputError("getProbMarg: the Source holds no jobs");
+        const mva::ChainDemands<T> d = mva::sn_get_demands_chain(sn);
+        Matrix<double> L(M, C, 0.0), Vc(M, C, 0.0);
+        for (std::size_t i = 0; i < M; ++i)
+            for (std::size_t c = 0; c < C; ++c) {
+                const double l = num_traits<T>::to_double(d.Lchain(i, c));
+                L(i, c) = std::isfinite(l) ? l : 0.0;
+                Vc(i, c) = num_traits<T>::to_double(d.Vchain(i, c));
+            }
+        std::vector<bool> isSource(M, false);
+        for (std::size_t i = 0; i < M; ++i)
+            isSource[i] = sn.stations[i].nodetype == qn::NodeType::Source;
+        std::vector<double> lam(C, 0.0);
+        std::vector<std::size_t> closedC;
+        for (std::size_t c = 0; c < C; ++c) {
+            if (!std::isinf(d.Nchain[c])) {
+                closedC.push_back(c);
+                continue;
+            }
+            for (std::size_t s = 0; s < M; ++s) {
+                if (!isSource[s] || !(Vc(s, c) > 0.0)) continue;
+                for (std::size_t k : sn.inchain[c]) {
+                    const double rr = num_traits<T>::to_double(sn.rates(s, k - 1));
+                    if (std::isfinite(rr)) lam[c] += rr;
+                }
+                const double vs = Vc(s, c);
+                for (std::size_t i = 0; i < M; ++i) L(i, c) /= vs;
+            }
+        }
+        std::vector<double> rho(M, 0.0);
+        for (std::size_t j = 0; j < M; ++j) {
+            if (isSource[j]) continue;
+            for (std::size_t c = 0; c < C; ++c)
+                if (std::isinf(d.Nchain[c])) rho[j] += lam[c] * L(j, c);
+        }
+        const Matrix<T> ST = detail::service_times(sn);
+        const Matrix<double> ph = sn.phases();
+        const std::size_t R = closedC.size();
+        std::vector<std::size_t> stations;
+        for (std::size_t j = 0; j < M; ++j)
+            if (!isSource[j]) stations.push_back(j);
+        for (std::size_t j : stations) {
+            bool busy = rho[j] > 0.0;
+            for (std::size_t r = 0; r < R; ++r) busy = busy || L(j, closedC[r]) > 0.0;
+            if (!busy) continue;
+            const double S = sn.stations[j].nservers;
+            if (std::isinf(S)) continue;
+            bool ld = false;
+            for (const T& v : sn.stations[j].lldscaling)
+                if (num_traits<T>::to_double(v) != 1.0) ld = true;
+            if (S > 1.0 || ld)
+                throw UnsupportedError(ErrorKind{"Structure"},
+                    "getProbMarg: a station with several servers or a load-dependent rate has no "
+                    "product-form marginal in an open or mixed model.");
+            const qn::SchedStrategy sc = sn.stations[j].sched;
+            if (sc == qn::SchedStrategy::FCFS || sc == qn::SchedStrategy::SIRO) {
+                double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+                bool multiPhase = false;
+                for (std::size_t r = 0; r < K; ++r) {
+                    const double st = num_traits<T>::to_double(ST(j, r));
+                    if (!(st > 0.0)) continue;
+                    lo = std::min(lo, st);
+                    hi = std::max(hi, st);
+                    if (ph(j, r) > 1.0) multiPhase = true;
+                }
+                if (hi > lo)
+                    throw UnsupportedError(ErrorKind{"Structure"},
+                        "getProbMarg: the product-form solution requires identical service times "
+                        "at FCFS nodes.");
+                if (multiPhase)
+                    throw UnsupportedError(ErrorKind{"Structure"},
+                        "getProbMarg: the product-form solution requires exponential service "
+                        "times at FCFS nodes.");
+            } else if (sc != qn::SchedStrategy::PS && sc != qn::SchedStrategy::LCFSPR) {
+                throw UnsupportedError(ErrorKind{"Structure"},
+                    "getProbMarg: station " + std::to_string(j + 1) +
+                        " has a scheduling discipline with no product-form marginal.");
+            }
+            if (rho[j] >= 1.0)
+                throw UnsupportedError(ErrorKind{"Structure"},
+                    "getProbMarg: the open classes saturate station " + std::to_string(j + 1) +
+                        " (utilization " + std::to_string(rho[j]) + ").");
+        }
+
+        std::vector<int> Nc(R, 0);
+        for (std::size_t r = 0; r < R; ++r)
+            Nc[r] = static_cast<int>(std::llround(d.Nchain[closedC[r]]));
+        // per-chain rescaling: G(m) scales by s^m, which the ratio cancels
+        Matrix<double> Ls(M, R, 0.0);
+        for (std::size_t r = 0; r < R; ++r) {
+            double sc = 0.0;
+            for (std::size_t j : stations) sc = std::max(sc, std::fabs(L(j, closedC[r])));
+            if (!(sc > 0.0)) sc = 1.0;
+            for (std::size_t j = 0; j < M; ++j) Ls(j, r) = L(j, closedC[r]) / sc;
+        }
+        std::vector<std::size_t> stride(R, 1);
+        for (std::size_t r = 1; r < R; ++r)
+            stride[r] = stride[r - 1] * static_cast<std::size_t>(Nc[r - 1] + 1);
+        std::size_t size = 1;
+        for (std::size_t r = 0; r < R; ++r) size *= static_cast<std::size_t>(Nc[r] + 1);
+        std::vector<std::vector<int>> mvec(size, std::vector<int>(R, 0));
+        for (std::size_t idx = 0; idx < size; ++idx) {
+            std::size_t t = idx;
+            for (std::size_t r = 0; r < R; ++r) {
+                mvec[idx][r] = static_cast<int>(t % static_cast<std::size_t>(Nc[r] + 1));
+                t /= static_cast<std::size_t>(Nc[r] + 1);
+            }
+        }
+        const auto conv = [&](const std::vector<std::size_t>& js) {
+            std::vector<double> g(size, 0.0);
+            g[0] = 1.0;
+            for (std::size_t j : js) {
+                if (std::isinf(sn.stations[j].nservers)) {
+                    std::vector<double> gn(size, 0.0);
+                    for (std::size_t a = 0; a < size; ++a) {
+                        if (g[a] == 0.0) continue;
+                        for (std::size_t b = 0; b < size; ++b) {
+                            bool fits = true;
+                            std::size_t sidx = 0;
+                            double w = 1.0;
+                            for (std::size_t r = 0; r < R; ++r) {
+                                const int s = mvec[a][r] + mvec[b][r];
+                                if (s > Nc[r]) {
+                                    fits = false;
+                                    break;
+                                }
+                                sidx += static_cast<std::size_t>(s) * stride[r];
+                                w *= std::pow(Ls(j, r), mvec[b][r]) / std::exp(std::lgamma(mvec[b][r] + 1.0));
+                            }
+                            if (fits) gn[sidx] += g[a] * w;
+                        }
+                    }
+                    g = gn;
+                } else {
+                    const double defl = 1.0 / (1.0 - rho[j]);
+                    for (std::size_t idx = 0; idx < size; ++idx) {
+                        double acc = g[idx];
+                        for (std::size_t r = 0; r < R; ++r)
+                            if (mvec[idx][r] > 0) acc += Ls(j, r) * defl * g[idx - stride[r]];
+                        g[idx] = acc;
+                    }
+                }
+            }
+            return g;
+        };
+        std::vector<std::size_t> others;
+        for (std::size_t j : stations)
+            if (j != is) others.push_back(j);
+        const std::vector<double> G = conv(stations);
+        const std::vector<double> Gm = conv(others);
+        std::size_t full = 0;
+        int Ntot = 0;
+        for (std::size_t r = 0; r < R; ++r) {
+            full += static_cast<std::size_t>(Nc[r]) * stride[r];
+            Ntot += Nc[r];
+        }
+        const double GN = G[full];
+        const bool infs = std::isinf(sn.stations[is].nservers);
+        const double ri = rho[is];
+        std::vector<double> P;
+        double total = 0.0;
+        int n = 0;
+        while (true) {
+            double p = 0.0;
+            for (std::size_t idx = 0; idx < size; ++idx) {
+                const std::vector<int>& c = mvec[idx];
+                int m = 0;
+                std::size_t rest = 0;
+                for (std::size_t r = 0; r < R; ++r) {
+                    m += c[r];
+                    rest += static_cast<std::size_t>(Nc[r] - c[r]) * stride[r];
+                }
+                if (m > n) continue;
+                const double gm = Gm[rest];
+                if (gm == 0.0) continue;
+                double lw = 0.0;
+                bool ok = true;
+                for (std::size_t r = 0; r < R && ok; ++r) {
+                    if (c[r] == 0) continue;
+                    if (!(Ls(is, r) > 0.0)) {
+                        ok = false;
+                        break;
+                    }
+                    lw += c[r] * std::log(Ls(is, r)) - std::lgamma(c[r] + 1.0);
+                }
+                if (!ok) continue;
+                const int o = n - m;
+                if (o > 0) {
+                    if (!(ri > 0.0)) continue;
+                    lw += o * std::log(ri) - std::lgamma(o + 1.0);
+                }
+                if (!infs) lw += std::lgamma(n + 1.0);
+                p += std::exp(lw) * gm / GN;
+            }
+            p *= infs ? std::exp(-ri) : (1.0 - ri);
+            P.push_back(p);
+            total += p;
+            ++n;
+            if (total >= 1.0 - tol || (n > Ntot && !(ri > 0.0))) break;
+            if (n > 1000000)
+                throw NumericError(ErrorKind{"Instability"},
+                    "getProbMarg: the open queue-length tail did not converge.");
+        }
+        out.P.resize(P.size());
+        out.logP.resize(P.size());
+        for (std::size_t k = 0; k < P.size(); ++k) {
+            out.P[k] = num_traits<T>::from_double(P[k]);
+            out.logP[k] = num_traits<T>::from_double(
+                P[k] > 0.0 ? std::log(P[k]) : -std::numeric_limits<double>::infinity());
+        }
+        return out;
+    }
+}
+
+/**
  * Port of `@@SolverNC/getProbMarg.m`: the TOTAL queue-length distribution.
  *
  * Two routes, as in the reference. Under `method='comom'` the whole vector
@@ -686,6 +956,9 @@ NcQueueLengthDist<T> solver_nc_getprob_marg(const qn::NetworkStruct<T>& sn,
         if (ist == 0 || ist > sn.nstations)
             throw InputError("getProbMarg: station index out of range");
         const std::size_t K = sn.nclasses;
+        // an open class: the open/mixed product-form arm (solver_nc_marg_mixed.m)
+        for (const qn::JobClass& jc : sn.classes)
+            if (std::isinf(jc.population)) return solver_nc_marg_mixed(sn, ist);
         const std::size_t Ntot = detail::closed_total(sn, "getProbMarg");
 
         std::vector<int> N(K, 0);
@@ -870,6 +1143,8 @@ void check_jointmarg_supported(const qn::NetworkStruct<T>& sn) {
  * combinatorially. `pfqn_jointmarg` evaluates the sum in closed form as a
  * permanent of the demand matrix replicated once per job.
  *
+ * @param sn     the refreshed network struct
+ * @param opt    NC solver options
  * @param nvec   (M) per-station total job counts
  * @param engine "exact" (default), "spm", "bethe", "heur", "huberlaw" or
  *               "adapart"; see pfqn_jointmarg for what each guarantees

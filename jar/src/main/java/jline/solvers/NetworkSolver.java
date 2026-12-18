@@ -1340,6 +1340,7 @@ public abstract class NetworkSolver extends Solver {
             }
 
             boolean anyUnstable = false;
+            boolean[] satSt = new boolean[M];
             if (infJobsFlag && !TNclass.isEmpty() && sn.rates != null && !sn.rates.isEmpty()) {
                 for (int i = 0; i < M; i++) {
                     double c = sn.nservers.get(i, 0);
@@ -1359,7 +1360,7 @@ public abstract class NetworkSolver extends Solver {
                     // mu itself (the analytical OI route reports Inf there;
                     // CTMC/LDES cap it with a buffer).
                     SchedStrategy schedI = sn.sched != null ? sn.sched.get(sn.stations.get(i)) : null;
-                    if (schedI == SchedStrategy.OI || schedI == SchedStrategy.PAS) {
+                    if (schedI == SchedStrategy.OI || schedI == SchedStrategy.PAS || schedI == SchedStrategy.FCFM) {
                         continue;
                     }
                     // A STATION WITH A BINDING BUFFER CANNOT BE UNSTABLE, however
@@ -1423,8 +1424,12 @@ public abstract class NetworkSolver extends Solver {
                     }
                     if (hasOpen && rhoOpen >= 1.0 && rhoTot > 0) {
                         anyUnstable = true;
+                        satSt[i] = true;
                         for (int r = 0; r < K; r++) {
-                            UNclass.set(i, r, rho[r] / rhoTot); // station total capped to 1.0
+                            // Station total capped to 1.0, all of it carried by
+                            // the open classes: a closed class gets the capacity
+                            // they leave, none (chaos I21/I22).
+                            UNclass.set(i, r, isInf(sn.njobs.get(0, r)) ? rho[r] / rhoOpen : 0.0);
                             // A saturated open station has unbounded backlog:
                             // report queue length and response time as Inf for
                             // its open classes (matching native-Python), so SLA
@@ -1437,12 +1442,21 @@ public abstract class NetworkSolver extends Solver {
                                 if (QNclass != null && !QNclass.isEmpty()) {
                                     QNclass.set(i, r, Double.POSITIVE_INFINITY);
                                 }
+                                // Residence time too (2026-11-29): the
+                                // pre-saturation RN*V was whatever iterate the
+                                // analyzer stopped on.
+                                if (WNclass != null && !WNclass.isEmpty()) {
+                                    WNclass.set(i, r, Double.POSITIVE_INFINITY);
+                                }
                             }
                         }
                     }
                 }
             }
 
+            if (anyUnstable) {
+                saturateClosedChains(sn, satSt, QNclass, UNclass, RNclass, TNclass, ANclass, WNclass);
+            }
             if (anyUnstable) {
                 line_warning(mfilename(new Object() {
                         }),
@@ -2478,7 +2492,7 @@ public abstract class NetworkSolver extends Solver {
             }
         } catch (Exception e) {
             line_error(LineException.errorIdOf(e), mfilename(new Object() {
-            }), "Unable to compute results for AvgNodeChainTable: " + e.getMessage());
+            }), "Unable to compute results for AvgNodeChainTable: " + e.getMessage(), e);
             return null;
         }
 
@@ -2669,7 +2683,7 @@ public abstract class NetworkSolver extends Solver {
             }
         } catch (Exception e) {
             line_error(LineException.errorIdOf(e), mfilename(new Object() {
-            }), "Unable to compute results for AvgNodeChainTable: " + e.getMessage());
+            }), "Unable to compute results for AvgNodeChainTable: " + e.getMessage(), e);
             return null;
         }
 
@@ -3112,7 +3126,7 @@ public abstract class NetworkSolver extends Solver {
             }
         } catch (Exception e) {
             line_error(LineException.errorIdOf(e), mfilename(new Object() {
-            }), "Unable to compute results for AvgNodeTable: " + e.getMessage());
+            }), "Unable to compute results for AvgNodeTable: " + e.getMessage(), e);
             return null;
         }
 
@@ -3304,7 +3318,7 @@ public abstract class NetworkSolver extends Solver {
             }
         } catch (Exception e) {
             line_error(LineException.errorIdOf(e), mfilename(new Object() {
-            }), "Unable to compute results for AvgNodeTable: " + e.getMessage());
+            }), "Unable to compute results for AvgNodeTable: " + e.getMessage(), e);
             return null;
         }
 
@@ -4471,6 +4485,9 @@ public abstract class NetworkSolver extends Solver {
             }
         }
 
+        // classes in a chain may each name their own reference station; chain-level
+        // throughput and cycle time are read at the chain anchor
+        Matrix refstatchain = jline.api.sn.SnGetRefstatChain.snGetRefstatChain(sn);
         boolean[] completes = new boolean[sn.nclasses];
         for (int idx = 0; idx < sn.nclasses; idx++) {
             completes[idx] = model.getClasses().get(idx).getCompletes();
@@ -4526,8 +4543,7 @@ public abstract class NetworkSolver extends Solver {
 
             for (int i = 0; i < sn.nstations; i++) {
                 if (sn.refclass.get(c) >= 0) {
-                    // For all classes within the chain (a class belongs to a single chain, the reference
-                    // station must be identical for all classes within a chain)
+                    // For all classes within the chain, each normalized at its own reference station
                     List<Double> intersection = Matrix.intersect(sn.refclass.findNonNegative(), inchain);
                     for (double value : intersection) {
                         int k = (int) value;
@@ -4549,8 +4565,7 @@ public abstract class NetworkSolver extends Solver {
                                         + sn.visits.get(c).get((int) sn.stationToStateful.get(i), k) / sumVisits);
                     }
                 } else {
-                    // For all classes within the chain (a class belongs to a single chain, the reference
-                    // station must be identical for all classes within a chain)
+                    // For all classes within the chain, each normalized at its own reference station
                     for (int j = 0; j < inchain.length(); j++) {
                         int k = (int) inchain.get(j);
                         double sumVisits = 0.0;
@@ -4588,8 +4603,9 @@ public abstract class NetworkSolver extends Solver {
             }
 
             if (!result.TN.isEmpty()) {
-                // All classes in same chain must share the same refstation, so we use the first one
-                int ref = (int) sn.refstat.get((int) inchain.get(0));
+                // the chain system throughput is read at the chain anchor, which classes
+                // in the chain need not individually share
+                int ref = (int) refstatchain.get(c, 0);
                 // We now compute the incoming system throughput to the reference station from completing
                 // classes
                 for (int i = 0; i < sn.nstations; i++) {
@@ -4646,7 +4662,7 @@ public abstract class NetworkSolver extends Solver {
                 }
                 double sumFinite = 0;
                 for (int i = 0; i < inchain.length(); i++) {
-                    double value = alpha.get((int) sn.refstat.get((int) inchain.get(0)), (int) inchain.get(i))
+                    double value = alpha.get((int) refstatchain.get(c, 0), (int) inchain.get(i))
                             * CNclass.get((int) inchain.get(i));
                     if (!isInf(value) && !Double.isNaN(value))
                         sumFinite += value;
@@ -5041,6 +5057,15 @@ public abstract class NetworkSolver extends Solver {
         return (m == null || m.isEmpty()) ? 0.0 : m.get(m.getNumRows() - 1, 0);
     }
 
+    private NetworkAvgTable attachTruncation(NetworkAvgTable table) {
+        if (result instanceof jline.solvers.ctmc.CTMCResult) {
+            jline.solvers.ctmc.CTMCResult ct = (jline.solvers.ctmc.CTMCResult) result;
+            table.truncationCutoff = ct.truncationCutoff;
+            table.boundaryMass = ct.boundaryMass;
+        }
+        return table;
+    }
+
     protected NetworkAvgTable getAvgTableImpl() {
 
         this.sn = model.getStruct(true);
@@ -5167,7 +5192,7 @@ public abstract class NetworkSolver extends Solver {
             avgTable.setOptions(this.options);
             avgTable.setClassNames(className);
             avgTable.setStationNames(stationName);
-            return avgTable;
+            return attachTruncation(avgTable);
         } else {
             // Keep all entries including disabled ones (keepDisabled == true)
             Matrix V = new Matrix(sn.nstateful, K);
@@ -5209,7 +5234,7 @@ public abstract class NetworkSolver extends Solver {
             avgTable.setOptions(this.options);
             avgTable.setClassNames(className);
             avgTable.setStationNames(stationName);
-            return avgTable;
+            return attachTruncation(avgTable);
         }
     }
 
@@ -5442,7 +5467,7 @@ public abstract class NetworkSolver extends Solver {
         avgTable.setOptions(this.options);
         avgTable.setClassNames(className);
         avgTable.setStationNames(stationName);
-        return avgTable;
+        return attachTruncation(avgTable);
     }
 
     /**
@@ -5498,8 +5523,10 @@ public abstract class NetworkSolver extends Solver {
      * sensitivities, their stations being decoupled. Rate derivatives follow the chain
      * rule d(.)/d(rate) = -(L/rate) d(.)/dL, since L(i,r) = visits(i,r)/rate(i,r).
      * Available only on the solvers that evaluate that recursion, {@code SolverMVA}
-     * and {@code SolverNC}, and only for single-server queues plus an optional delay,
-     * with mixed (open+closed) models excluded.</p>
+     * and {@code SolverNC}, and only for single-server queues plus an optional delay.
+     * A mixed (open+closed) model differentiates the mixed MVA of {@code pfqn_mvamx}:
+     * the closed chains see the demands inflated by 1/(1-U_open) and the open classes
+     * the closed queue at their arrival instants.</p>
      *
      * <p>"fd": forward or central finite differences on the CALLING solver's own
      * predictions: the service process at (station,class) is rate-scaled by (1+h), the
@@ -5686,7 +5713,7 @@ public abstract class NetworkSolver extends Solver {
 
     /**
      * Scope of the analytic branch: single-server stations (a delay, with infinite
-     * servers, is allowed) and not a mixed open-and-closed model. Class switching is
+     * servers, is allowed), in an open, closed or mixed model. Class switching is
      * supported: the branch aggregates classes into chains before differentiating.
      *
      * @param sn the network structure
@@ -5710,19 +5737,6 @@ public abstract class NetworkSolver extends Solver {
                     return "getSensitivityTable supports single-server stations only.";
                 }
             }
-        }
-        Matrix N = sn.njobs;
-        boolean isOpen = false;
-        boolean anyFinite = false;
-        for (int r = 0; r < sn.nclasses; r++) {
-            if (isInf(N.get(r))) {
-                isOpen = true;
-            } else {
-                anyFinite = true;
-            }
-        }
-        if (isOpen && anyFinite) {
-            return "getSensitivityTable does not yet support mixed (open+closed) networks.";
         }
         return null;
     }
@@ -5758,9 +5772,12 @@ public abstract class NetworkSolver extends Solver {
         Matrix N = sn.njobs;
 
         boolean isOpen = false;
+        boolean anyClosed = false;
         for (int r = 0; r < R; r++) {
             if (isInf(N.get(r))) {
                 isOpen = true;
+            } else {
+                anyClosed = true;
             }
         }
         int Mq = queueIndices.size();
@@ -5804,7 +5821,139 @@ public abstract class NetworkSolver extends Solver {
             }
         }
 
-        if (!isOpen) {
+        if (isOpen && anyClosed) {
+            // ---- mixed branch: differentiated mixed MVA (pfqn_mvamx) ---------
+            // The open chains load station i with Uo(i) = sum of their
+            // rho(i,r) = lambdac(c)*D(i,r). The closed chains are then solved by MVA on
+            // the inflated demands Dt(i,k) = Dc(i,k)/(1-Uo(i)), and an open class sees
+            // the closed queue at its arrival instants:
+            //   Q(i,r) = rho(i,r)*(1+Qct(i))/(1-Uo(i)),  Qct(i) = sum_k Q(i,k).
+            // A closed rate mu(i,r) enters only Dt(i,k) of its own chain, so its chain
+            // factor is -D(i,r)/mu(i,r)/(1-Uo(i)); an open rate moves Uo(i), and
+            // through it every Dt(i,k) at that station.
+            boolean[] openClass = new boolean[R];
+            for (int r = 0; r < R; r++) {
+                openClass[r] = isInf(N.get(r));
+            }
+            int[] kOf = new int[C];
+            List<Integer> closedChains = new ArrayList<Integer>();
+            for (int c = 0; c < C; c++) {
+                boolean hasOpen = false;
+                for (int r = 0; r < R; r++) {
+                    if (sn.chains.get(c, r) != 0 && openClass[r]) {
+                        hasOpen = true;
+                    }
+                }
+                if (hasOpen) {
+                    kOf[c] = -1;
+                } else {
+                    kOf[c] = closedChains.size();
+                    closedChains.add(c);
+                }
+            }
+            int Ck = closedChains.size();
+            Matrix rho = new Matrix(Mq, R);
+            double[] Uo = new double[Mq];
+            for (int ist = 0; ist < Mq; ist++) {
+                for (int r = 0; r < R; r++) {
+                    if (openClass[r] && D.get(ist, r) > 0) {
+                        rho.set(ist, r, lambdac[chainOf[r]] * D.get(ist, r));
+                    }
+                    Uo[ist] += rho.get(ist, r);
+                }
+            }
+            // An open load at or above 1 leaves the mixed model without a steady
+            // state; the inflated demands Dc/(1-Uo) would then be negative or Inf.
+            for (int ist = 0; ist < Mq; ist++) {
+                if (!(Uo[ist] < 1)) {
+                    // %g of the load as MATLAB prints it (6 significant digits, no trailing zeros)
+                    String load = (Double.isNaN(Uo[ist]) || Double.isInfinite(Uo[ist])) ? String.valueOf(Uo[ist])
+                            : new java.math.BigDecimal(Uo[ist]).round(new java.math.MathContext(6)).stripTrailingZeros().toPlainString();
+                    throw new jline.io.LineInputException(ErrorId.input("Unstable"),
+                            "getSensitivityTable: the open classes load station " + (ist + 1) + " to " + load
+                                    + " >= 1; the mixed model is unstable and has no exact sensitivities.");
+                }
+            }
+            Matrix Dt = new Matrix(Mq, Ck);
+            Matrix Ncm = new Matrix(1, Ck);
+            Matrix Zcm = new Matrix(1, Ck);
+            for (int k = 0; k < Ck; k++) {
+                int c = closedChains.get(k);
+                Ncm.set(0, k, Nc[c]);
+                Zcm.set(0, k, Zc[c]);
+                for (int ist = 0; ist < Mq; ist++) {
+                    Dt.set(ist, k, Dc.get(ist, c) / (1 - Uo[ist]));
+                }
+            }
+            blk.sens = pfqn_sens(Dt, Ncm, Zcm);
+            for (int ist = 0; ist < Mq; ist++) {
+                double den = 1 - Uo[ist];
+                double Qct = 0.0;
+                for (int k = 0; k < Ck; k++) {
+                    Qct += blk.sens.Q.get(ist, k);
+                }
+                for (int r = 0; r < R; r++) {
+                    if (!blk.mask[ist][r]) {
+                        continue;
+                    }
+                    int c = chainOf[r];
+                    double rate = rates[ist][r];
+                    double Dir = D.get(ist, r);
+                    if (kOf[c] >= 0) {
+                        int k = kOf[c];
+                        double visits = Dir * rate;
+                        int p = ist * Ck + k;
+                        double chain = -Dir / rate;       // dDc(i,c)/dmu(i,r)
+                        double chainT = chain / den;      // dDt(i,k)/dmu(i,r)
+                        double Xc = blk.sens.X.get(k);
+                        double Qc = blk.sens.Q.get(ist, k);
+                        double dXc = blk.sens.dX.get(k, p) * chainT;
+                        double dQc = blk.sens.dQ[p].get(ist, k) * chainT;
+                        double alpha = Dir / Dc.get(ist, c);
+                        double dalpha = chain * (Dc.get(ist, c) - Dir)
+                                / (Dc.get(ist, c) * Dc.get(ist, c));
+                        double Qir = alpha * Qc;
+                        double dQir = dalpha * Qc + alpha * dQc;
+                        double Tir = Xc * visits;
+                        double dTir = dXc * visits;
+                        blk.dTput.set(ist, r, dTir);
+                        blk.dQLen.set(ist, r, dQir);
+                        blk.dUtil.set(ist, r, dXc * Dir + Xc * chain);
+                        if (Tir > 0) {
+                            blk.dRespT.set(ist, r, (dQir * Tir - Qir * dTir) / (Tir * Tir));
+                        }
+                    } else {
+                        double drho = -rho.get(ist, r) / rate;
+                        double dUo = drho;                // own class only
+                        // dQct(i)/dmu(i,r), through every inflated demand at station i
+                        double dQct = 0.0;
+                        for (int k2 = 0; k2 < Ck; k2++) {
+                            int c2 = closedChains.get(k2);
+                            if (Dc.get(ist, c2) <= 0) {
+                                continue;
+                            }
+                            double dDt = Dc.get(ist, c2) * dUo / (den * den);
+                            int p2 = ist * Ck + k2;
+                            double sumdQ = 0.0;
+                            for (int k = 0; k < Ck; k++) {
+                                sumdQ += blk.sens.dQ[p2].get(ist, k);
+                            }
+                            dQct += sumdQ * dDt;
+                        }
+                        double G = 1 + Qct;
+                        double svct = 1.0 / rate;
+                        double dsvct = -svct / rate;
+                        double rhoir = rho.get(ist, r);
+                        blk.dQLen.set(ist, r, drho * G / den + rhoir * dQct / den
+                                + rhoir * G * dUo / (den * den));
+                        blk.dRespT.set(ist, r, dsvct * G / den + svct * dQct / den
+                                + svct * G * dUo / (den * den));
+                        blk.dUtil.set(ist, r, drho);
+                        blk.dTput.set(ist, r, 0.0);   // open throughput = lambda*visits (fixed)
+                    }
+                }
+            }
+        } else if (!isOpen) {
             // ---- closed branch: differentiated MVA at chain level ------------
             Matrix Ncm = new Matrix(1, C);
             Matrix Zcm = new Matrix(1, C);
@@ -6064,17 +6213,19 @@ public abstract class NetworkSolver extends Solver {
      * @return the mean performance measures under this solver's method
      */
     private SolverResult solveOnceForSensitivity(SolverOptions opts) {
+        return newSolverForRerun(this.model, opts).getAvg();
+    }
+
+    private NetworkSolver newSolverForRerun(Network network, SolverOptions opts) {
         try {
-            // the equivalent of MATLAB's feval(class(self), model, self.options):
-            // every Network solver exposes a (Network, SolverOptions) constructor
             Constructor<? extends NetworkSolver> ctor =
-                    this.getClass().getConstructor(Network.class, SolverOptions.class);
-            NetworkSolver solver = ctor.newInstance(this.model, opts);
-            return solver.getAvg();
-        } catch (Exception e) {
-            throw new RuntimeException("the finite-difference sensitivity path could not re-run "
-                    + this.getClass().getSimpleName() + ": it must expose a "
-                    + "(Network, SolverOptions) constructor", e);
+                    getClass().getConstructor(Network.class, SolverOptions.class);
+            return ctor.newInstance(network, opts);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw LineException.propagate(e.getCause());
+        } catch (ReflectiveOperationException e) {
+            throw LineException.create(ErrorId.internal("Invariant"), "Cannot instantiate "
+                    + getClass().getSimpleName() + " with (Network, SolverOptions)", e);
         }
     }
 
@@ -7251,18 +7402,7 @@ public abstract class NetworkSolver extends Solver {
         Network m2 = this.model.copy();
         m2.setStruct(sn);
         m2.setHasStruct(true);   // the copy must not regenerate and discard the perturbation
-        try {
-            // the equivalent of MATLAB's feval(class(self), model, self.getOptions):
-            // every Network solver exposes a (Network, SolverOptions) constructor
-            Constructor<? extends NetworkSolver> ctor =
-                    this.getClass().getConstructor(Network.class, SolverOptions.class);
-            NetworkSolver solver = ctor.newInstance(m2, getOptions());
-            return solver.getAvgQLen();
-        } catch (Exception e) {
-            throw new RuntimeException("the numerical-derivative moment path could not "
-                    + "re-run " + this.getClass().getSimpleName() + " as a mean-value "
-                    + "oracle: it must expose a (Network, SolverOptions) constructor", e);
-        }
+        return newSolverForRerun(m2, getOptions()).getAvgQLen();
     }
 
     /**
@@ -8819,6 +8959,12 @@ public abstract class NetworkSolver extends Solver {
      * @return result containing CDFs for response times [stations x classes]
      */
     public DistributionResult getCdfRespT(AvgHandle R) {
+        double[] levels = new double[100];
+        for (int j = 0; j < levels.length; ++j) levels[j] = 0.001 + 0.998 * j / (levels.length - 1);
+        return defaultResponseQuantiles(levels, true);
+    }
+
+    protected DistributionResult defaultResponseQuantiles(double[] levels, boolean includeDegenerate) {
         assertNetworkModel("getCdfRespT");
         NetworkStruct sn = this.sn;
         if (sn == null) {
@@ -8837,21 +8983,30 @@ public abstract class NetworkSolver extends Solver {
             return dr;
         }
 
-        int n = 100;
+        int n = levels.length;
+        dr.methods = new String[M][K];
         for (int i = 0; i < M; i++) {
             if (sn.nodetype.get((int) sn.stationToNode.get(i)) != NodeType.Source) {
                 for (int c = 0; c < K; c++) {
                     double respT = this.result.RN.get(i, c);
                     if (Double.isFinite(respT) && respT > 0) {
-                        double lambda = 1.0 / respT;
+                        Distribution law = sn.stations.get(i) instanceof jline.lang.nodes.Delay
+                                ? ((jline.lang.nodes.Delay) sn.stations.get(i)).getServiceProcess(sn.jobclasses.get(c)) : null;
+                        if (law != null && Math.abs(law.getMean() - respT) > 1e-8 * respT) law = null;
+                        dr.methods[i][c] = law == null ? "exponential-fit" : "service-law";
                         Matrix cdf = new Matrix(n, 2);
                         for (int q = 0; q < n; q++) {
-                            double quantile = 0.001 + (0.999 - 0.001) * q / (n - 1);
-                            cdf.set(q, 0, quantile);
-                            cdf.set(q, 1, -Math.log(1.0 - quantile) / lambda);
+                            double p = levels[q];
+                            double t;
+                            if (law == null) t = -respT * Math.log1p(-p);
+                            else if (law instanceof jline.lang.processes.Det) t = law.getMean();
+                            else if (law instanceof jline.lang.processes.Exp) t = -law.getMean() * Math.log1p(-p);
+                            else t = jline.lang.processes.Prior.quantile(law, p);
+                            cdf.set(q, 0, p);
+                            cdf.set(q, 1, t);
                         }
                         dr.setCdf(i, c, cdf);
-                    } else {
+                    } else if (includeDegenerate) {
                         Matrix cdf = new Matrix(1, 2);
                         cdf.set(0, 0, 1.0);
                         cdf.set(0, 1, 0.0);
@@ -9220,9 +9375,10 @@ public abstract class NetworkSolver extends Solver {
             }
         }
 
-        // Note: Metrics storage functionality not yet implemented
-        // This would involve storing computed transient metrics for later retrieval
-        // Implementation depends on the specific metrics storage system to be defined
+        // The analyzer stores the transient tables itself, through setTranAvgResults
+        // (result.QNt/UNt/RNt/TNt, column 0 the value and column 1 the time), where
+        // hasTranResults and the per-solver transient getters read them. This is
+        // where MATLAB getTranAvg reads self.result.Tran.Avg after runAnalyzer.
     }
 
     /**
@@ -9997,6 +10153,72 @@ public abstract class NetworkSolver extends Solver {
      * offered, which is what the saturation guard in {@link #getAvg()} needs to
      * know before reporting an infinite queue length.
      */
+    /**
+     * A CLOSED CHAIN GETS NO CAPACITY AT A SATURATED STATION (chaos I21, I22;
+     * decided 2026-11-29), as MATLAB {@code @NetworkSolver/getAvg.m}. The open
+     * classes there already offer at least the whole server, so a closed job that
+     * reaches it is never served: the chain's throughput, utilization and arrival
+     * rate are 0 everywhere, its population sits at the saturated stations it
+     * visits (split by visit ratio when there are several), and its response and
+     * residence times are Inf there and 0 elsewhere. A chain carrying an open
+     * class is left to the open rule. Matrices are updated in place; null or
+     * empty ones are skipped.
+     */
+    static void saturateClosedChains(NetworkStruct sn, boolean[] satSt, Matrix QN, Matrix UN,
+                                     Matrix RN, Matrix TN, Matrix AN, Matrix WN) {
+        if (sn.visits == null || sn.chains == null) {
+            return;
+        }
+        int M = satSt.length;
+        for (int c = 0; c < sn.nchains; c++) {
+            java.util.List<Integer> inchain = new java.util.ArrayList<Integer>();
+            boolean open = false;
+            double pop = 0.0;
+            for (int r = 0; r < sn.chains.getNumCols(); r++) {
+                if (sn.chains.get(c, r) > 0) {
+                    inchain.add(r);
+                    double nj = sn.njobs.get(r);
+                    if (Double.isInfinite(nj)) {
+                        open = true;
+                    } else {
+                        pop += nj;
+                    }
+                }
+            }
+            Matrix V = sn.visits.get(c);
+            if (open || inchain.isEmpty() || V == null) {
+                continue;
+            }
+            double[][] vsat = new double[M][inchain.size()];
+            double vtot = 0.0;
+            for (int i = 0; i < M; i++) {
+                if (!satSt[i]) {
+                    continue;
+                }
+                int isf = (int) sn.stationToStateful.get(i);
+                for (int k = 0; k < inchain.size(); k++) {
+                    vsat[i][k] = V.get(isf, inchain.get(k));
+                    vtot += vsat[i][k];
+                }
+            }
+            if (!(vtot > 0)) {
+                continue;
+            }
+            for (int i = 0; i < M; i++) {
+                for (int k = 0; k < inchain.size(); k++) {
+                    int r = inchain.get(k);
+                    double t = vsat[i][k] > 0 ? Double.POSITIVE_INFINITY : 0.0;
+                    if (TN != null && !TN.isEmpty()) TN.set(i, r, 0.0);
+                    if (UN != null && !UN.isEmpty()) UN.set(i, r, 0.0);
+                    if (AN != null && !AN.isEmpty()) AN.set(i, r, 0.0);
+                    if (QN != null && !QN.isEmpty()) QN.set(i, r, pop * vsat[i][k] / vtot);
+                    if (RN != null && !RN.isEmpty()) RN.set(i, r, t);
+                    if (WN != null && !WN.isEmpty()) WN.set(i, r, t);
+                }
+            }
+        }
+    }
+
     public static boolean hasBoundedBuffer(NetworkStruct sn, int i) {
         if (sn == null) {
             return false;
@@ -10007,8 +10229,14 @@ public abstract class NetworkSolver extends Solver {
                 return true;
             }
         }
+        // Only an OPEN class's classcap bounds the open queue: a closed class's
+        // classcap is its chain population at every station, so counting it
+        // skipped every mixed model (chaos I21).
         if (sn.classcap != null && i < sn.classcap.getNumRows()) {
             for (int r = 0; r < sn.classcap.getNumCols(); r++) {
+                if (sn.njobs == null || r >= sn.njobs.length() || !Double.isInfinite(sn.njobs.get(r))) {
+                    continue;
+                }
                 double c = sn.classcap.get(i, r);
                 if (Double.isFinite(c) && c >= 0 && c < Integer.MAX_VALUE) {
                     return true;

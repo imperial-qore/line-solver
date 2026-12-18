@@ -15,6 +15,8 @@ import jline.api.mam.Mmpp2_fitc_approx;
 import jline.api.mam.Mmpp2_fit;
 import jline.api.mam.Mmpp2_fit1;
 import jline.api.mam.Mmpp_rand;
+import jline.io.ErrorId;
+import jline.io.LineInputException;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
 
@@ -42,12 +44,13 @@ public final class MMPP {
     public static MatrixCell mmpp2_fit4(double mean, double scv, double skew, double acf1) {
         double E1 = mean;
         double E2 = (1 + scv) * E1 * E1;
-        double E3;
         if (skew == -1.0) {
-            E3 = -1.0;
-        } else {
-            E3 = -(2 * E1 * E1 * E1 - 3 * E1 * E2 - skew * FastMath.pow(E2 - E1 * E1, 1.5));
+            // mmpp2_fit3 has no automatic-third-moment sentinel: it would match
+            // E3 = -1 literally, which no MAP has. Refused, as in every codebase.
+            throw new LineInputException(ErrorId.input("Argument"),
+                    "mmpp2_fit4: skew = -1 (automatic third moment) is not supported");
         }
+        double E3 = -(2 * E1 * E1 * E1 - 3 * E1 * E2 - skew * FastMath.pow(E2 - E1 * E1, 1.5));
         double rho0 = (1 - 1 / scv) / 2;
         double g2 = acf1 / rho0;
         return mmpp2_fit3(E1, E2, E3, g2);

@@ -190,10 +190,12 @@ NcSolution<T> solver_nc(const qn::NetworkStruct<T>& sn, const NcSolverOptions& o
             }
             // The closed form places every job on one boundary-crossing sequence,
             // which a self-loop would let a job re-enter without crossing.
+            // A loop through a pass-through Router is a self-loop too (`rt_dynamics`).
+            const Matrix<T> rtd = sn.rt_dynamics();
             for (std::size_t i : {lcfsStat[0], lcfsprStat[0]}) {
                 const std::size_t sf = sn.stateful_of_station(i) - 1;
                 for (std::size_t r = 0; r < K; ++r)
-                    if (sn.rt(sf * K + r, sf * K + r) > zero)
+                    if (rtd(sf * K + r, sf * K + r) > zero)
                         throw UnsupportedError(ErrorKind{"SchedStrategy_LCFS"},
                             "solver_nc: LCFS NC does not support self-loops at stations");
             }
@@ -282,7 +284,7 @@ NcSolution<T> solver_nc(const qn::NetworkStruct<T>& sn, const NcSolverOptions& o
                 // service time is 1 / total arrival rate.
                 for (std::size_t c = 0; c < C; ++c) {
                     if (!std::isinf(Nchain[c])) continue;
-                    const std::size_t rst = sn.classes[sn.inchain[c][0] - 1].refstat;
+                    const std::size_t rst = ::line::api::sn_get_refstat_chain(sn)[c];  // chain anchor
                     if (d.STchain(rst - 1, c) != zero)
                         lambda[c] = T(one / d.STchain(rst - 1, c));
                 }

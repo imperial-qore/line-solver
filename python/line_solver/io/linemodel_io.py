@@ -12,7 +12,7 @@ All rights reserved.
 import json
 import math
 import numpy as np
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 from line_solver.api.io.errors import LineInputError, LineUnsupportedError
 
 
@@ -307,6 +307,11 @@ def _dist_to_json(dist) -> Optional[Dict[str, Any]]:
     # Prior distribution (mixture of alternatives with prior probabilities)
     from ..distributions.continuous import Prior
     if isinstance(dist, Prior):
+        if dist.isContinuousPrior():
+            # no alternatives to emit: the parameter law and the factory's template go instead
+            return {"type": "Prior", "kind": "continuous",
+                    "paramDist": _dist_to_json(dist.param_dist),
+                    "factory": _prior_factory_to_json(dist)}
         alts = []
         for i in range(dist.getNumAlternatives()):
             alt_json = _dist_to_json(dist.getAlternative(i))
@@ -382,6 +387,99 @@ def _closed_signal_refstat(model, sig):
             if isinstance(st, kind):
                 return st
     return stations[0] if stations else None
+
+
+def _json_is_number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _json_same_numeric(a, b, tol: float) -> bool:
+    """True when two JSON parameter values are numerically equal (scalars or equally shaped lists)."""
+    if _json_is_number(a) and _json_is_number(b):
+        return abs(a - b) <= tol * max(1.0, abs(a))
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_json_same_numeric(x, y, tol) for x, y in zip(a, b))
+    return False
+
+
+def _prior_factory_to_json(prior) -> Dict[str, Any]:
+    """The factory theta -> Distribution of a continuous Prior as a template (JAR priorFactoryToJson).
+
+    The distribution it builds, with the parameter left in the slots it fills. Probing at two
+    quantiles of the parameter law identifies the slots; a factory that transforms the
+    parameter rather than placing it, switches family or ignores it is refused by name.
+    """
+    from ..distributions.continuous import Prior
+    tol = 1e-12
+    t1 = Prior.quantile(prior.param_dist, 1.0 / 3.0)
+    t2 = Prior.quantile(prior.param_dist, 2.0 / 3.0)
+    if not (t2 > t1 * (1 + tol)):
+        raise LineUnsupportedError(
+            "A continuous Prior whose parameter law is concentrated at one point cannot be encoded: "
+            "the two probes of the factory coincide, so the parameter slot cannot be identified. "
+            "Use the discrete form Prior([dist], [1]) instead.", error_id='LINE:unsupported:Prior')
+    d1 = prior.dist_factory(t1)
+    d2 = prior.dist_factory(t2)
+    if d1 is None or d2 is None:
+        raise LineInputError("The distribution factory of a Prior must return a Distribution object")
+    j1 = _dist_to_json(d1)
+    j2 = _dist_to_json(d2)
+    type1, type2 = j1.get("type"), j2.get("type")
+    if type1 != type2:
+        raise LineUnsupportedError(
+            "The distribution factory of a Prior returned a %s at one parameter value and a %s at "
+            "another; a factory that switches family cannot be encoded. Split the model into one "
+            "Prior alternative per family." % (type1, type2), error_id='LINE:unsupported:Prior')
+    if "params" not in j1 or "params" not in j2:
+        raise LineUnsupportedError(
+            "A %s carries its parameters as a fitted or phase-type representation, not as named "
+            "parameters, so a Prior factory returning one has no parameter slot to encode. Use a "
+            "family with explicit parameters (Exp, Erlang, Det, Gamma, Uniform, Pareto, Weibull, "
+            "Lognormal)." % type1, error_id='LINE:unsupported:Prior')
+    p1, p2 = j1["params"], j2["params"]
+    slots = []
+    for key in sorted(p1):
+        v1, v2 = p1[key], p2.get(key)
+        if _json_is_number(v1) and _json_is_number(v2):
+            if (abs(v1 - t1) <= tol * max(1.0, abs(t1)) and abs(v2 - t2) <= tol * max(1.0, abs(t2))):
+                slots.append(key)
+                continue
+        if not _json_same_numeric(v1, v2, tol):
+            raise LineUnsupportedError(
+                'The distribution factory of a Prior makes the "%s" parameter of %s a function of the '
+                'parameter rather than the parameter itself. Only a slot filled verbatim can be '
+                'encoded: reparameterize the Prior on that slot, e.g. Prior(rateLaw, lambda x: Exp(x)) '
+                'instead of Prior(meanLaw, lambda m: Exp(1/m)).' % (key, type1),
+                error_id='LINE:unsupported:Prior')
+    if not slots:
+        raise LineUnsupportedError(
+            "The distribution factory of a Prior ignores its parameter: every parameter of the "
+            "returned %s is the same at two different parameter values. Use the discrete form if the "
+            "alternative does not depend on the parameter." % type1, error_id='LINE:unsupported:Prior')
+    return {"template": j1, "slots": slots}
+
+
+class _PriorSlotFactory:
+    """Reader side of the continuous Prior's factory: theta is placed into each named slot of the
+    template's params and the result is read as an ordinary distribution record."""
+
+    def __init__(self, template: Dict[str, Any], slots: List[str]):
+        import copy
+        self._template = copy.deepcopy(template)
+        self._slots = slots
+
+    def __call__(self, theta: float):
+        import copy
+        tmpl = copy.deepcopy(self._template)
+        params = tmpl.get("params")
+        if not isinstance(params, dict):
+            raise LineInputError('A continuous Prior factory template carries a "params" object')
+        for slot in self._slots:
+            if slot not in params:
+                raise LineInputError('A continuous Prior factory names "%s" as a parameter slot, but '
+                                     'the template has no such parameter' % slot)
+            params[slot] = float(theta)
+        return _json_to_dist(tmpl)
 
 
 def _json_to_dist(d: Dict[str, Any]):
@@ -547,14 +645,14 @@ def _json_to_dist(d: Dict[str, Any]):
     # Prior distribution (mixture of alternatives with prior probabilities)
     if dtype == "Prior":
         from ..distributions.continuous import Prior
-        # The continuous form (parameter density plus factory template) is
-        # MATLAB/C++ only; the native Prior has no such constructor, and reading
-        # its keys as a discrete set would build an EMPTY alternative set
         if d.get("kind", "discrete") == "continuous":
-            raise LineUnsupportedError(
-                "a continuous Prior (paramDist plus a factory template) is carried by the MATLAB "
-                "and C++ codebases only; the native Prior is discrete. Re-save the model with the "
-                "Prior expanded by Prior.discretize, or solve it with lang='matlab'/'cpp'", error_id='LINE:unsupported:Prior')
+            fac = d.get("factory")
+            if "paramDist" not in d or not isinstance(fac, dict):
+                raise LineInputError('A continuous Prior carries "paramDist" and "factory" '
+                                     '(a template distribution plus the parameter slots it fills)')
+            if "template" not in fac or "slots" not in fac:
+                raise LineInputError('A continuous Prior factory carries "template" and "slots"')
+            return Prior(_json_to_dist(d["paramDist"]), _PriorSlotFactory(fac["template"], list(fac["slots"])))
         dist_list = d.get("distributions", [])
         prob_list = d.get("probabilities", [])
         alternatives = [_json_to_dist(dd) for dd in dist_list]
@@ -1389,6 +1487,23 @@ def _network_to_json(model) -> Dict[str, Any]:
             tpl = getattr(node, '_tasks_per_link', None)
             if tpl is not None and tpl > 1:
                 nj["tasksPerLink"] = int(tpl)
+            # Variable forking levels, as MATLAB ForkCodec writes them: `dest` is a
+            # node name ('' for every link) and `class` a 1-based index. Each list
+            # is emitted only when non-empty, so a plain fork's JSON is unchanged.
+            ovs = [{"dest": d, "class": int(c) + 1, "value": float(v)}
+                   for d, c, v in getattr(node, '_tasks_per_link_by_dest', [])]
+            if ovs:
+                nj["fanOutByDest"] = ovs
+            ovs = [{"dest": d, "class": int(c) + 1,
+                    "p": [float(x) for x in np.ravel(dist._probs)],
+                    "x": [float(x) for x in np.ravel(dist._values)]}
+                   for d, c, dist in getattr(node, '_tasks_per_link_dist', [])]
+            if ovs:
+                nj["fanOutDist"] = ovs
+            ovs = [{"dest": d, "class": int(c) + 1, "value": float(v)}
+                   for d, c, v in getattr(node, '_branch_prob', [])]
+            if ovs:
+                nj["fanOutProb"] = ovs
 
         # Join paired fork
         if isinstance(node, Join):
@@ -1448,7 +1563,13 @@ def _network_to_json(model) -> Dict[str, Any]:
                     # Every class of every input place of the mode: g reads the input-place marking (the documented
                     # domain), so a class-A mode may be scaled by the class-B count of its input place. Tabulating only
                     # the enabling (place, class) slots flattened such a g to g(0). Mirrors linemodel_save.m.
-                    read = [int(i) for i in np.flatnonzero(np.any(np.asarray(ec_mat) > 0, axis=1))]
+                    # A place reached only through an inhibitor arc is read too: the solvers evaluate g over every
+                    # passive place of the mode, and LQN2PN's PS rate min(1, c/n) counts its other phase places that
+                    # way. Leaving them out tabulated n over the mode's own place alone.
+                    rd = np.any(np.asarray(ec_mat) > 0, axis=1)
+                    if mi_idx < len(node._inhibiting_conditions):
+                        rd = rd | np.any(np.isfinite(np.asarray(node._inhibiting_conditions[mi_idx], dtype=float)), axis=1)
+                    read = [int(i) for i in np.flatnonzero(rd)]
                     slots, slot_idx, caps = _marking_slots(all_nodes, classes, read)
                     if slot_idx:
                         mj["firingRateDependence"] = {
@@ -3311,6 +3432,18 @@ def _create_node(model, nd: Dict[str, Any]):
         tpl = nd.get("tasksPerLink")
         if tpl is not None and tpl > 1:
             node.set_tasks_per_link(tpl)
+        # Variable forking levels. Restored onto the node directly rather than
+        # through the setters, which take class objects that do not exist yet.
+        for ov in nd.get("fanOutByDest") or []:
+            node._tasks_per_link_by_dest.append(
+                (ov.get("dest", ''), int(ov["class"]) - 1, float(ov["value"])))
+        for ov in nd.get("fanOutDist") or []:
+            from ..distributions.discrete import DiscreteSampler
+            node._tasks_per_link_dist.append(
+                (ov.get("dest", ''), int(ov["class"]) - 1, DiscreteSampler(ov["p"], ov["x"])))
+        for ov in nd.get("fanOutProb") or []:
+            node._branch_prob.append(
+                (ov.get("dest", ''), int(ov["class"]) - 1, float(ov["value"])))
         return node
     elif ntype == "Join":
         node = Join(model, name)
@@ -3414,6 +3547,8 @@ def _drop_strategy_to_str(ds) -> Optional[str]:
         DropStrategy.DROP: "drop",
         DropStrategy.WaitingQueue: "waitingQueue",
         DropStrategy.BAS: "blockingAfterService",
+        DropStrategy.BBS: "blockingBeforeService",
+        DropStrategy.RSRD: "resamplingRepetitiveService",
         DropStrategy.RETRIAL: "retrial",
         DropStrategy.RETRIAL_WITH_LIMIT: "retrialWithLimit",
     }
@@ -3433,6 +3568,8 @@ def _str_to_drop_strategy(s: str):
         "drop": DropStrategy.DROP,
         "waitingQueue": DropStrategy.WaitingQueue,
         "blockingAfterService": DropStrategy.BAS,
+        "blockingBeforeService": DropStrategy.BBS,
+        "resamplingRepetitiveService": DropStrategy.RSRD,
         "retrial": DropStrategy.RETRIAL,
         "retrialWithLimit": DropStrategy.RETRIAL_WITH_LIMIT,
     }

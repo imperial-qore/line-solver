@@ -80,7 +80,15 @@ MginfResult<T> qsys_mginf(const T& lambda, const T& mu, unsigned k) {
                   "qsys_mginf requires transcendental arithmetic");
     MginfResult<T> r = qsys_mginf(lambda, mu);
     const T rho = lambda / mu;
-    r.pk = detail::num_exp(T(-rho)) * num_pow_int(rho, k) / num_factorial<T>(k);
+    using std::lgamma;
+    using std::log;
+    const T n = num_traits<T>::from_int(k);
+    r.pk = r.p0;
+    if (k > 0 && rho == num_traits<T>::from_int(0)) r.pk = num_traits<T>::from_int(0);
+    else if (k > 0) {
+        const T log_mass = n * log(rho) - rho - lgamma(T(n + num_traits<T>::from_int(1)));
+        r.pk = detail::num_exp(log_mass);
+    }
     r.has_pk = true;
     return r;
 }

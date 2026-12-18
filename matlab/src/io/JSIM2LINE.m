@@ -19,6 +19,10 @@ model = Network(modelName);
 
 % create stations
 node_name = cellfun(@(x) x.name, {xDoc.node.ATTRIBUTE},'UniformOutput',false)';
+% the document's names, '/' and '\' included: every reference INSIDE the
+% document (connections, routing targets, referenceSource, preload
+% stationName) is looked up here, never in the sanitized node_name, or a node
+% such as "I/O 2" is not found (closed_2class_3stat_switch.jsimg failed so)
 orig_node_name = node_name;
 for i=1:length(node_name)
     node_name{i}=strrep(node_name{i},'/','_');
@@ -33,23 +37,15 @@ xsection_javaClass = {};
 sink_idx = -1;
 source_idx = -1;
 
-% This is to create the cs elements last, unclear if it affects correctness
-% isStation = ones(1,length(node_name));
-% for i=1:length(node_name)
-%     xsection_i{i} = {xsection{i}};
-%     xsection_i{i} = xsection_i{i}{1}; %   input, service, and output sections of node i
-%     xsection_class{i} = {xsection_i{i}.ATTRIBUTE};
-%     switch xsection_class{i}{1}.className % input section
-%         case {'Buffer'}
-%             xsection_i_type{i} = {xsection{i}.ATTRIBUTE};
-%             switch xsection_i_type{i}{2}.className
-%                 case {'StatelessClassSwitcher'}
-%                     isStation(i) = 0;
-%             end
-%     end
-% end
-
-%for i=[find(isStation==1), find(isStation==0)]
+% Nodes are created in DOCUMENT ORDER, ClassSwitch nodes included. Creating
+% the class-switch elements last (an idea left here as dead code until
+% 2026-12-05) is not needed: a ClassSwitch is stateless and its matrix is
+% bound by class position, so where it sits in the node list changes the
+% node indices and nothing else. Measured: a closed Delay -> PS Queue ->
+% ClassSwitch model written by QN2JSIMG and read back gives SolverMVA queue
+% lengths identical to the original (max abs difference 0), and
+% closed_2class_3stat_switch.jsimg gives the same SolverMVA table with its two
+% ClassSwitch nodes listed first or last.
 for i=1:length(node_name)
     xsection_i{i} = {xsection{i}};
     xsection_i{i} = xsection_i{i}{1}; %   input, service, and output sections of node i
@@ -208,7 +204,7 @@ for r=1:length(classes)
     end
 end
 for r=1:length(classes)
-    ref = findstring(node_name,classes{r}.referenceSource);
+    ref = findstring(orig_node_name,classes{r}.referenceSource);
     % Invert priority: JMT uses higher=higher, LINE uses lower=higher
     linePrio = maxPrio - classes{r}.priority;
     switch classes{r}.type
@@ -652,7 +648,7 @@ for from=1:length(node_name)
                         xroutprobdest = {xroutprob.subParameter};
                         for j=1:length(xroutprobdest)
                             xprob={xroutprobdest{j}.value};
-                            target = findstring(node_name,xprob{1});
+                            target = findstring(orig_node_name,xprob{1});
                             prob = xprob{2};
                             node{from}.setProbRouting(jobclass{r}, node{target}, prob);
                             %                        P((from-1)*length(classes)+r, (target-1)*length(classes)+r) = prob;
@@ -703,7 +699,7 @@ for from=1:length(node_name)
                         xroutprobdest = {xroutprob.subParameter};
                         for j=1:length(xroutprobdest)
                             xprob={xroutprobdest{j}.value};
-                            target = findstring(node_name,xprob{1});
+                            target = findstring(orig_node_name,xprob{1});
                             weight = xprob{2};
                             node{from}.setRouting(RoutingStrategy.WRROBIN, node{target}, jobclass{r}, weight);
                         end
@@ -718,6 +714,27 @@ end
 %model.link(P);
 %line_printf(['JMT2LINE parsing time: ',num2str(Ttot),' s\n']);
 
+% Fork branches. With isSimplifiedFork=false JMT ignores the node-wide
+% jobsPerLink and serves each branch from its OutPathEntry (an activation
+% probability and a jobs-per-link distribution), which is what saveForkStrategy
+% writes for a per-link or random fanout. Reading jobsPerLink alone imported
+% open_1class_3stat_advfork.jsimg (jobsPerLink=3, branches of 2, 1 and 1 jobs) with
+% three jobs on every link, an unstable model.
+for from=1:length(node_name)
+    if isa(node{from},'Fork')
+        jsimImportForkBranches(node{from}, xsection_i{from}(3), jobclass, node, orig_node_name);
+    end
+end
+
+% Finite capacity regions (JSIM <blockingRegion>), the inverse of the writer's
+% region export. They used to be skipped, so open_2class_3stat_fcr.jsimg, whose
+% region drops class 1 above 4 jobs, was imported unconstrained and unstable.
+if isfield(xDoc,'blockingRegion')
+    for g=1:numel(xDoc.blockingRegion)
+        jsimImportRegion(model, jsimItem(xDoc.blockingRegion, g), jobclass, node, orig_node_name);
+    end
+end
+
 if length(model.getIndexSourceStation)>1
     txt = sprintf('LINE supports JMT models with at most a single source node. You can refactor your JMT model in several ways:\n - If you are mapping in JMT each class to a different source, this is not required. You can instead assign the same reference station to each class and configure class routing in the routing panel of the source node.\n - In more general cases, you may follow these three steps:\n    (1) give a different name to each class of arrival, assigning these classes to a single source as reference station.\n    (2) put a class-switch node after the source to switch the new classes into the original classes they were in the model with multiple sources.\n    (3) configure the routing section of this class-switch node to set the same routing for the classes as they were in the original model.\n');
     error(txt);
@@ -730,7 +747,7 @@ if isfield(xDoc,'preload') && ~isempty(xDoc.preload.stationPopulations)
     npreloadStates = length(xDoc.preload.stationPopulations);
     for st=1:npreloadStates
         nodeName = xDoc.preload.stationPopulations(st).ATTRIBUTE.stationName;
-        ind = model.getNodeIndex(nodeName);
+        ind = findstring(orig_node_name, nodeName);
         for r=1:length(xDoc.preload.stationPopulations(st).classPopulation)
             c = model.getClassIndex(xDoc.preload.stationPopulations(st).classPopulation(r).ATTRIBUTE.refClass);
             state(ind,c) = xDoc.preload.stationPopulations(st).classPopulation(r).ATTRIBUTE.population;
@@ -775,4 +792,193 @@ catch
     line_warning(mfilename,'Import failed to automatically initialize the model.\n');
 end
 Ttot=toc(T0);
+end
+
+function x = jsimItem(arr, k)
+% X = JSIMITEM(ARR, K) the K-th element of an xml_read child list, which is a
+% struct array or a cell array depending on the siblings' shapes.
+if iscell(arr)
+    x = arr{k};
+else
+    x = arr(k);
+end
+end
+
+function n = jsimCount(s, field)
+% N = JSIMCOUNT(S, FIELD) how many FIELD children S has.
+if isstruct(s) && isfield(s, field) && ~isempty(s.(field))
+    n = numel(s.(field));
+else
+    n = 0;
+end
+end
+
+function v = jsimText(v)
+% V = JSIMTEXT(V) a value as text: xml_read with Str2Num='always' turns a
+% numeric-looking name or a true/false into a number or a logical.
+if isnumeric(v) || islogical(v)
+    if islogical(v)
+        if v, v = 'true'; else, v = 'false'; end
+    else
+        v = num2str(v);
+    end
+end
+end
+
+function v = jsimNum(v)
+% V = JSIMNUM(V) a value as a double.
+if ischar(v) || isstring(v)
+    v = str2double(v);
+end
+v = double(v);
+end
+
+function sub = jsimNamed(s, name)
+% SUB = JSIMNAMED(S, NAME) the parameter/subParameter child of S whose
+% name attribute is NAME, or [] when absent.
+sub = [];
+for field = {'parameter','subParameter'}
+    for k=1:jsimCount(s, field{1})
+        c = jsimItem(s.(field{1}), k);
+        if isfield(c,'ATTRIBUTE') && isfield(c.ATTRIBUTE,'name') && strcmp(jsimText(c.ATTRIBUTE.name), name)
+            sub = c;
+            return
+        end
+    end
+end
+end
+
+function jsimImportForkBranches(fork, section, jobclass, node, orig_node_name)
+% JSIMIMPORTFORKBRANCHES per-branch fork strategy of a JSIM Fork section when
+% isSimplifiedFork is false, the inverse of saveForkStrategy.
+simp = jsimNamed(section, 'isSimplifiedFork');
+strat = jsimNamed(section, 'ForkStrategy');
+if isempty(simp) || isempty(strat) || ~isfield(simp,'value') || ~strcmpi(strtrim(jsimText(simp.value)),'false')
+    return
+end
+refc = strat.refClass;
+if ~iscell(refc)
+    refc = {refc};
+end
+cls = []; dst = []; prb = []; pts = {}; wts = {};
+for k=1:min(numel(refc), jsimCount(strat,'subParameter'))
+    r = find(cellfun(@(jc) strcmp(jc.name, jsimText(refc{k})), jobclass), 1);
+    if isempty(r)
+        continue
+    end
+    cstrat = jsimItem(strat.subParameter, k);
+    if jsimCount(cstrat,'subParameter') == 0
+        continue
+    end
+    entryArray = jsimItem(cstrat.subParameter, 1);
+    for e=1:jsimCount(entryArray,'subParameter')
+        outPath = jsimItem(entryArray.subParameter, e);
+        unitp = jsimNamed(outPath, 'outUnitProbability');
+        jpl = jsimNamed(outPath, 'JobsPerLinkDis');
+        if isempty(unitp) || isempty(jpl)
+            continue
+        end
+        st = jsimNamed(unitp, 'stationName');
+        pr = jsimNamed(unitp, 'probability');
+        target = findstring(orig_node_name, jsimText(st.value));
+        if target < 1
+            continue
+        end
+        numbers = []; weights = [];
+        for q=1:jsimCount(jpl,'subParameter')
+            entry = jsimItem(jpl.subParameter, q);
+            nn = jsimNamed(entry, 'numbers');
+            ww = jsimNamed(entry, 'probability');
+            if ~isempty(nn) && ~isempty(ww) && jsimNum(ww.value) > 0
+                numbers(end+1) = jsimNum(nn.value); %#ok<AGROW>
+                weights(end+1) = jsimNum(ww.value); %#ok<AGROW>
+            end
+        end
+        if isempty(numbers)
+            continue
+        end
+        cls(end+1) = r; dst(end+1) = target; prb(end+1) = jsimNum(pr.value); %#ok<AGROW>
+        pts{end+1} = numbers; wts{end+1} = weights / sum(weights); %#ok<AGROW>
+    end
+end
+if isempty(cls)
+    return
+end
+% every branch certain with the same fixed count: the node-wide tasks per link
+uniform = all(prb == 1) && all(cellfun(@numel, pts) == 1) && all(cellfun(@(x) x(1), pts) == pts{1}(1));
+if uniform
+    fork.setTasksPerLink(pts{1}(1));
+    return
+end
+fork.setTasksPerLink(1);
+for b=1:numel(cls)
+    % The per-link overrides are keyed by the fork's PROB destinations
+    % (refreshLocalVars builds fanOutLink from outputStrategy{r}{3}), so a fork
+    % left RAND, as the routing pass leaves a 'Branch Probabilities' strategy,
+    % silently drops them and is exported as a simplified fork. Every branch
+    % is a certain link of the fork, hence probability 1, as link(P) writes it.
+    fork.setProbRouting(jobclass{cls(b)}, node{dst(b)}, 1.0);
+    if prb(b) ~= 1
+        fork.setBranchProbability(jobclass{cls(b)}, node{dst(b)}, prb(b));
+    end
+    if numel(pts{b}) == 1
+        fork.setTasksPerLink(jobclass{cls(b)}, pts{b}(1), node{dst(b)});
+    else
+        fork.setTasksPerLinkDistribution(jobclass{cls(b)}, DiscreteSampler(wts{b}, pts{b}), node{dst(b)});
+    end
+end
+end
+
+function jsimImportRegion(model, xreg, jobclass, node, orig_node_name)
+% JSIMIMPORTREGION one finite capacity region from a JSIM <blockingRegion>.
+% JMT writes -1 for an unbounded constraint, which is Region.UNBOUNDED; a class
+% whose dropRules says true drops, any other waits in the region queue.
+members = {};
+for k=1:jsimCount(xreg,'regionNode')
+    nm = jsimText(jsimItem(xreg.regionNode, k).ATTRIBUTE.nodeName);
+    idx = findstring(orig_node_name, nm);
+    if idx < 1
+        line_error('LINE:input:Format', mfilename, sprintf(['JSIM2LINE: blocking region ''%s'' names node ''%s'', ' ...
+            'which this document does not define.'], jsimText(xreg.ATTRIBUTE.name), nm));
+    end
+    members{end+1} = node{idx}; %#ok<AGROW>
+end
+if isempty(members)
+    return
+end
+fcr = model.addRegion(members);
+clsOf = @(name) find(cellfun(@(jc) strcmp(jc.name, jsimText(name)), jobclass), 1);
+if jsimCount(xreg,'globalConstraint') > 0
+    v = jsimNum(jsimItem(xreg.globalConstraint,1).ATTRIBUTE.maxJobs);
+    if v >= 0, fcr.setGlobalMaxJobs(v); end
+end
+if jsimCount(xreg,'globalMemoryConstraint') > 0
+    v = jsimNum(jsimItem(xreg.globalMemoryConstraint,1).ATTRIBUTE.maxMemory);
+    if v >= 0, fcr.setGlobalMaxMemory(v); end
+end
+for k=1:jsimCount(xreg,'classConstraint')
+    a = jsimItem(xreg.classConstraint,k).ATTRIBUTE;
+    r = clsOf(a.jobClass); v = jsimNum(a.maxJobsPerClass);
+    if ~isempty(r) && v >= 0, fcr.setClassMaxJobs(jobclass{r}, v); end
+end
+for k=1:jsimCount(xreg,'classMemoryConstraint')
+    a = jsimItem(xreg.classMemoryConstraint,k).ATTRIBUTE;
+    r = clsOf(a.jobClass); v = jsimNum(a.maxMemoryPerClass);
+    if ~isempty(r) && v >= 0, fcr.setClassMaxMemory(jobclass{r}, v); end
+end
+for k=1:jsimCount(xreg,'dropRules')
+    a = jsimItem(xreg.dropRules,k).ATTRIBUTE;
+    r = clsOf(a.jobClass);
+    if ~isempty(r), fcr.setDropRule(jobclass{r}, strcmpi(strtrim(jsimText(a.dropThisClass)),'true')); end
+end
+for k=1:jsimCount(xreg,'classSize')
+    a = jsimItem(xreg.classSize,k).ATTRIBUTE;
+    r = clsOf(a.jobClass);
+    if ~isempty(r), fcr.setClassSize(jobclass{r}, jsimNum(a.size)); end
+end
+for k=1:jsimCount(xreg,'classWeight')
+    a = jsimItem(xreg.classWeight,k).ATTRIBUTE;
+    r = clsOf(a.jobClass);
+    if ~isempty(r), fcr.setClassWeight(jobclass{r}, jsimNum(a.weight)); end
+end
 end

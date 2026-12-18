@@ -9,11 +9,9 @@ Created on Sun Aug 24 15:31:04 2014
 # 'verbose' is required as well: every rejection branch below reads
 # butools.verbose, so omitting it turned a False result into an AttributeError.
 from .. import checkInput, checkPrecision, verbose
-class _butools_settings:
-    checkInput = checkInput
-    checkPrecision = checkPrecision
-    verbose = verbose
-butools = _butools_settings()
+# The package itself, so that its flags (checkInput, checkPrecision, verbose)
+# are read when used; a class copying them here froze them at import time.
+from ... import butools
 from ..mc.check import CheckGenerator, CheckProbVector
 from ..utils.misc import SumMatrixList
 import numpy as np

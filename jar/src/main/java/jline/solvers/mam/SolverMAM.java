@@ -1616,6 +1616,11 @@ public class SolverMAM extends NetworkSolver {
     private void mamServicePh(NetworkStruct sn, int ist, int K,
                               Map<Integer, Matrix> sigma, Map<Integer, Matrix> S) {
         Station station = sn.stations.get(ist);
+        // The QBD models a c-server station as one server c times as fast: MATLAB getProb.m and
+        // getProbMarg.m rescale the service MAP to mean 1/(rate*nservers) (map_scale). With one
+        // server that rescaling is the identity, so it is applied only when c != 1.
+        double c = (sn.nservers != null) ? sn.nservers.get(ist, 0) : 1.0;
+        boolean scaleServers = c != 1.0 && c > 0 && !Double.isInfinite(c) && !Double.isNaN(c);
         for (int k = 0; k < K; k++) {
             JobClass jobClass = sn.jobclasses.get(k);
             MatrixCell proc = (sn.proc != null && sn.proc.get(station) != null)
@@ -1624,6 +1629,25 @@ public class SolverMAM extends NetworkSolver {
                     && proc.get(0).getNumRows() > 0) {
                 Matrix D0 = proc.get(0);
                 Matrix D1 = proc.get(1);
+                if (D0.hasNaN()) {
+                    // A class with no service here (Disabled, e.g. a closed class
+                    // of a MIXED model that never visits the queue) stores NaN
+                    // matrices. MATLAB getProb.m and getProbMarg.m serve it as an
+                    // immediate phase (D0 = -Immediate, pie = 1); map_pie of the
+                    // NaN pair raised "Matrix is singular" here instead.
+                    Matrix sigmaK = new Matrix(1, 1);
+                    sigmaK.set(0, 0, 1.0);
+                    sigma.put(k, sigmaK);
+                    Matrix Sk = new Matrix(1, 1);
+                    Sk.set(0, 0, -GlobalConstants.Immediate);
+                    S.put(k, Sk);
+                    continue;
+                }
+                if (scaleServers) {
+                    MatrixCell scaled = jline.api.mam.Map_scale.map_scale(D0, D1, 1.0 / sn.rates.get(ist, k) / c);
+                    D0 = scaled.get(0);
+                    D1 = scaled.get(1);
+                }
                 sigma.put(k, jline.api.mam.Map_pie.map_pie(D0, D1));
                 S.put(k, D0);
                 continue;
@@ -1631,6 +1655,7 @@ public class SolverMAM extends NetworkSolver {
             // No MAP stored: fall back to the exponential implied by sn.rates.
             double rate = sn.rates.get(ist, k);
             if (Double.isNaN(rate) || rate <= 0) rate = 1.0;
+            if (scaleServers) rate = rate * c;
             Matrix sigmaK = new Matrix(1, 1);
             sigmaK.set(0, 0, 1.0);
             sigma.put(k, sigmaK);
@@ -1872,7 +1897,8 @@ public class SolverMAM extends NetworkSolver {
             }
         }
 
-        // For closed models, limit by population
+        // Closed model: the levels are bounded by the population, whatever the
+        // cutoff (MATLAB getProbMarg.m, maxLevel = sum(N)+1)
         boolean isClosed = true;
         for (int k = 0; k < K; k++) {
             if (!Double.isFinite(N.get(k, 0))) {
@@ -1886,16 +1912,42 @@ public class SolverMAM extends NetworkSolver {
             for (int k = 0; k < K; k++) {
                 totalPop += (int) N.get(k, 0);
             }
-            maxLevel = Math.min(maxLevel, totalPop + 1);
+            maxLevel = totalPop + 1;
         }
 
         // Build arrival and service processes for MMAPPH1FCFS
         try {
-            // Get throughput from results to approximate arrival rates
+            // Closed model: the reference approximates the arrival stream by a
+            // Poisson MMAP at the station throughputs. Open model: it reads the
+            // Source's own arrival MAPs and superposes them (MATLAB getProbMarg.m),
+            // so a non-Poisson arrival keeps its correlation and variability.
             SolverResult res = (SolverResult) result;
+            MatrixCell[] arrMaps = new MatrixCell[K];
+            double[] arrLambda = new double[K];
             double lambdaTotal = 0;
-            for (int k = 0; k < K; k++) {
-                lambdaTotal += res.TN.get(node, k);
+            if (isClosed) {
+                for (int k = 0; k < K; k++) {
+                    lambdaTotal += res.TN.get(node, k);
+                }
+            } else {
+                Station srcStation = null;
+                for (int i = 0; i < sn.nstations; i++) {
+                    if (sn.nodetype.get((int) sn.stationToNode.get(i)) == NodeType.Source) {
+                        srcStation = sn.stations.get(i);
+                        break;
+                    }
+                }
+                for (int k = 0; k < K; k++) {
+                    MatrixCell proc = (srcStation != null && sn.proc != null && sn.proc.get(srcStation) != null)
+                            ? sn.proc.get(srcStation).get(sn.jobclasses.get(k)) : null;
+                    if (proc == null || proc.size() < 2 || proc.get(0) == null || proc.get(0).isEmpty()
+                            || Double.isNaN(proc.get(0).get(0, 0))) {
+                        continue; // class k has no arrivals at the Source
+                    }
+                    arrMaps[k] = proc;
+                    arrLambda[k] = jline.api.mam.Map_lambda.map_lambda(proc.get(0), proc.get(1));
+                    lambdaTotal += arrLambda[k];
+                }
             }
 
             if (lambdaTotal < 1e-10) {
@@ -1908,15 +1960,39 @@ public class SolverMAM extends NetworkSolver {
                 return probResult;
             }
 
-            // Build MMAP arrival process (simplified: use exponential arrivals based on throughput)
             MatrixCell D = new MatrixCell(K + 1);
-            Matrix D0 = new Matrix(1, 1);
-            D0.set(0, 0, -lambdaTotal);
-            D.set(0, D0);  // D0
-            for (int k = 0; k < K; k++) {
-                Matrix Dk = new Matrix(1, 1);
-                Dk.set(0, 0, res.TN.get(node, k));
-                D.set(k + 1, Dk);
+            if (isClosed) {
+                // Poisson MMAP at the class throughputs
+                Matrix D0 = new Matrix(1, 1);
+                D0.set(0, 0, -lambdaTotal);
+                D.set(0, D0);  // D0
+                for (int k = 0; k < K; k++) {
+                    Matrix Dk = new Matrix(1, 1);
+                    Dk.set(0, 0, res.TN.get(node, k));
+                    D.set(k + 1, Dk);
+                }
+            } else {
+                // Superpose the Source MAPs and mark each arrival with class k in
+                // proportion to that class's rate: D_k = (lambda_k / lambda) * D1.
+                // A class with no arrivals superposes as the zero-rate MAP, i.e. it
+                // leaves the superposition unchanged and gets a zero block.
+                MatrixCell superMAP = null;
+                for (int k = 0; k < K; k++) {
+                    if (arrMaps[k] == null) {
+                        continue;
+                    }
+                    if (superMAP == null) {
+                        superMAP = new MatrixCell(2);
+                        superMAP.set(0, arrMaps[k].get(0).copy());
+                        superMAP.set(1, arrMaps[k].get(1).copy());
+                    } else {
+                        superMAP = jline.api.mam.Map_super.map_super(superMAP, arrMaps[k]);
+                    }
+                }
+                D.set(0, superMAP.get(0));
+                for (int k = 0; k < K; k++) {
+                    D.set(k + 1, superMAP.get(1).copy().scale(arrLambda[k] / lambdaTotal));
+                }
             }
 
             // Build service process parameters
@@ -1928,7 +2004,10 @@ public class SolverMAM extends NetworkSolver {
             // station as M/M/1 and silently discarded its phase structure.
             mamServicePh(sn, node, K, sigma, S);
 
-            // Call MMAPPH1FCFS
+            // Call MMAPPH1FCFS for the requested class alone, as MATLAB
+            // getProbMarg.m does ('classes', jobclass)
+            Matrix reqClass = new Matrix(1, 1);
+            reqClass.set(0, 0, (double) jobclass);
             Map<String, java.util.Map<Integer, Matrix>> mmapResult = MMAPPH1FCFS.MMAPPH1FCFS(
                 D, sigma, S,
                 null,           // numOfQLMoms
@@ -1938,27 +2017,38 @@ public class SolverMAM extends NetworkSolver {
                 false,          // stDistrME
                 false,          // stDistrPH
                 1e-14,          // prec
-                null            // classes
+                reqClass        // classes
             );
 
-            // Extract queue length distribution
+            // Extract the class's queue length distribution: abs, then normalize
+            Matrix pdistr = mmapResult.get("ncDistr").get(jobclass);
+            double sum = 0;
+            for (int i = 0; i < pdistr.length(); i++) {
+                sum += Math.abs(pdistr.get(i));
+            }
             Matrix Pmarg;
-            if (mmapResult.containsKey("ncDistr") && mmapResult.get("ncDistr").containsKey(jobclass)) {
-                Pmarg = mmapResult.get("ncDistr").get(jobclass);
-                // Normalize
-                double sum = 0;
-                for (int i = 0; i < Pmarg.length(); i++) {
-                    sum += Math.abs(Pmarg.get(0, i));
+            if (isClosed) {
+                // A class never holds more jobs than its population: the
+                // reference keeps levels 0..N(r) and renormalizes them
+                int Nk = (int) N.get(jobclass, 0);
+                if (Nk <= 0) {
+                    throw new IllegalArgumentException("Invalid class index or zero population for class.");
                 }
-                if (sum > 0) {
-                    for (int i = 0; i < Pmarg.length(); i++) {
-                        Pmarg.set(0, i, Math.abs(Pmarg.get(0, i)) / sum);
-                    }
+                Pmarg = new Matrix(1, Nk + 1);
+                double tsum = 0;
+                for (int i = 0; i <= Nk && i < pdistr.length(); i++) {
+                    double v = Math.abs(pdistr.get(i)) / sum;
+                    Pmarg.set(0, i, v);
+                    tsum += v;
+                }
+                for (int i = 0; i <= Nk; i++) {
+                    Pmarg.set(0, i, Pmarg.get(0, i) / tsum);
                 }
             } else {
-                // Fallback: uniform distribution
-                Pmarg = new Matrix(1, maxLevel);
-                Pmarg.fill(1.0 / maxLevel);
+                Pmarg = new Matrix(1, (int) pdistr.length());
+                for (int i = 0; i < pdistr.length(); i++) {
+                    Pmarg.set(0, i, Math.abs(pdistr.get(i)) / sum);
+                }
             }
 
             ProbabilityResult probResult = new ProbabilityResult(filterByState(Pmarg, state_m));

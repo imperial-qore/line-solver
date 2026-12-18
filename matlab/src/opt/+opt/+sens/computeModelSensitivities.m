@@ -6,8 +6,8 @@ function sens = computeModelSensitivities(model, useCTMC)
 %
 % The open and closed product-form branches are implemented in
 % opt.sens.openSensitivities and opt.sens.closedSensitivities. Both are fast
-% but narrow: they return [] for open, multiserver, or non-unit-visit
-% networks. When they do, and USECTMC is true, the generator-derivative
+% but narrow: they return [] for mixed, closed multiserver, or non-unit-visit
+% networks (open M/M/c stations are covered, by the Erlang-C closed form). When they do, and USECTMC is true, the generator-derivative
 % fallback opt.sens.ctmcSensitivities is tried instead, which is exact but
 % pays for state-space generation.
 %

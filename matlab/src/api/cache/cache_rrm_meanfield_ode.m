@@ -37,7 +37,12 @@ function dxdt = cache_rrm_meanfield_ode(~, x, lambda, m, n, h)
 % Reshape state vector to matrix form: x_{k,s}
 x = reshape(x, [n, 1+ h]);
 
-% TODO check list 0 dxdt
+% List 0 (item not cached) is set below to -sum_{s>=1} dxdt(k,s), which keeps
+% sum_s x(k,s) = 1. It equals the direct flux balance: since
+% sum2(s) = sum1(s+1) - lambda(k) x(k,s), the sum over s telescopes to
+% lambda(k) x(k,0) - sum1(1), so dx(k,0)/dt = -lambda(k) x(k,0)
+% + sum_k1 lambda(k1)/m(1) x(k1,0) x(k,1): item k leaves list 0 when requested
+% and re-enters it when an item promoted into list 1 evicts it.
 dxdt = zeros(n, 1+ h);
 
 for k = 1:n

@@ -97,9 +97,9 @@ if all(isfinite(N))
         end
     end
 
-    % Build aggregate arrival process (approximation using throughput)
-    % This is a simplified approach - for closed networks we use the throughput
-    % to approximate the arrival process
+    % Arrival process: each class arrives as a Poisson stream at its
+    % throughput from the converged solution. This is the closed branch's
+    % approximation (the open branch reads the Source's MAPs instead).
     T = self.result.Avg.T;
     lambda_total = sum(T(ist,:));
 
@@ -127,36 +127,28 @@ if all(isfinite(N))
         D_approx{k+1} = T(ist,k) * ones(1,1); % Dk - arrivals of class k
     end
 
+    if jobclass > K || N(jobclass) <= 0
+        line_error('LINE:input:Argument', mfilename,'Invalid class index or zero population for class.');
+    end
+
     try
-        % Compute the queue length distribution using MMAPPH1FCFS
-        [pdistr] = MMAPPH1FCFS(D_approx, {pie{:}}, {D0{:}}, 'ncDistr', maxLevel);
+        % MMAPPH1FCFS returns one ncDistr per class, in class order, so ask for
+        % the requested class alone: a bare [pdistr] = ... reads class 1's law
+        % whatever JOBCLASS is (the open branch below does the same).
+        [pdistr] = MMAPPH1FCFS(D_approx, {pie{:}}, {D0{:}}, 'ncDistr', maxLevel, 'classes', jobclass);
+        pdistr = abs(pdistr);
+        pdistr = pdistr / sum(pdistr);
 
-        % Extract distribution for the specific class
-        % This is an approximation: we extract the portion corresponding to this class
-        if jobclass <= K && N(jobclass) > 0
-            % Normalize and extract portion for this class
-            pdistr = abs(pdistr);
-            pdistr = pdistr / sum(pdistr);
-
-            % For the specific class, we approximate the marginal
-            % by assuming independence and using the class's share
-            class_share = N(jobclass) / sum(N);
-            max_class_level = N(jobclass) + 1;
-
-            Pmarg = zeros(1, max_class_level);
-            for n=0:N(jobclass)
-                if n+1 <= length(pdistr)
-                    Pmarg(n+1) = pdistr(n+1);
-                end
+        % The class's law truncated at its population N(jobclass), renormalized
+        Pmarg = zeros(1, N(jobclass) + 1);
+        for n=0:N(jobclass)
+            if n+1 <= length(pdistr)
+                Pmarg(n+1) = pdistr(n+1);
             end
-
-            % Renormalize
-            Pmarg = Pmarg / sum(Pmarg);
-            logPmarg = log(Pmarg);
-            logPmarg(Pmarg == 0) = -Inf;
-        else
-            line_error('LINE:input:Argument', mfilename,'Invalid class index or zero population for class.');
         end
+        Pmarg = Pmarg / sum(Pmarg);
+        logPmarg = log(Pmarg);
+        logPmarg(Pmarg == 0) = -Inf;
 
         % Filter based on state_m if provided
         if ~isempty(state_m)
@@ -195,9 +187,12 @@ else
     nChains = sn.nchains;
     V = cellsum(sn.visits);
 
-    % Get arrival process from source and build aggregate MMAP
-    refstat = sn.refstat(1);  % Source station
-    PH_src = sn.proc{refstat};
+    % Get arrival process from source and build aggregate MMAP. The Source is
+    % looked up by node type, as the JAR does: in a MIXED model refstat(1) is
+    % the reference station of class 1, which is a Delay or a Queue when that
+    % class is closed, and its service process is not an arrival process.
+    srcStation = find(sn.nodetype(sn.stationToNode) == NodeType.Source, 1);
+    PH_src = sn.proc{srcStation};
 
     % Build arrival process cell array: {D0, D1, D2, ...} for K classes
     D_arr = cell(1, K + 1);
@@ -268,7 +263,11 @@ else
         end
 
         try
-            [pdistr] = MMAPPH1FCFS(D_arr, {pie{:}}, {D0{:}}, 'ncDistr', maxLevel);
+            % MMAPPH1FCFS returns one ncDistr per class, in class order, so
+            % ask for the requested class alone: a bare [pdistr] = ... reads
+            % class 1's law whatever JOBCLASS is, as the JAR does not
+            % (SolverMAM.java takes ncDistr.get(jobclass)).
+            [pdistr] = MMAPPH1FCFS(D_arr, {pie{:}}, {D0{:}}, 'ncDistr', maxLevel, 'classes', jobclass);
             pdistr = abs(pdistr);
             pdistr = pdistr / sum(pdistr);
 

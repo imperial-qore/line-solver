@@ -241,6 +241,7 @@ end
 
 % --- closed class per caller task
 classOfCaller = zeros(lqn.nidx,1);
+popByClass = zeros(numel(callers),1);
 for c = callers(:)'
     njobs = phLayerPopulation(self, lqn, idx, c, nreplicas);
     self.njobs(c, idx) = njobs;
@@ -248,6 +249,7 @@ for c = callers(:)'
     cls.setReferenceClass(true);
     cls.attribute = [LayeredNetworkElement.TASK, c];
     classOfCaller(c) = cls.index;
+    popByClass(cls.index) = cls.population;
     model.attribute.tasks(end+1,:) = [cls.index, c];
     clientDelay.setService(cls, Exp.fitMean(max(GlobalConstants.FineTol, lqn_ref_thinktime(lqn, c))));
     for m = 1:nreplicas
@@ -378,7 +380,8 @@ self.ph.layer{idx} = struct('idx', idx, 'ishost', ishost, ...
     'callers', callers(:)', 'classOfCaller', classOfCaller, ...
     'nreplicas', nreplicas, 'clientstation', 1, 'qstations', 1 + (1:nreplicas), ...
     'svcmeanByClass', zeros(model.getNumberOfClasses(),1), 'openArrivals', openArrivals, ...
-    'npop', phModelPopulation(self, idx, callers));
+    'npop', phModelPopulation(self, idx, callers), ...
+    'popByClass', [popByClass; zeros(model.getNumberOfClasses()-numel(popByClass),1)]);
 
 self.ensemble{idx} = model;
 end
@@ -469,6 +472,7 @@ allCallers = reshape(allCallers, 1, []);
 
 %% One closed class per caller task
 classOfCaller = zeros(lqn.nidx,1);
+popByClass = zeros(numel(allCallers),1);
 npop = 0;
 for c = allCallers
     % phFlatServerSet has refused every replicated element, so the per-replica
@@ -478,6 +482,7 @@ for c = allCallers
     cls.setReferenceClass(true);
     cls.attribute = [LayeredNetworkElement.TASK, c];
     classOfCaller(c) = cls.index;
+    popByClass(cls.index) = cls.population;
     model.attribute.tasks(end+1,:) = [cls.index, c];
     npop = npop + njobs;
     clientDelay.setService(cls, Exp.fitMean(max(GlobalConstants.FineTol, lqn_ref_thinktime(lqn, c))));
@@ -624,7 +629,8 @@ for s = 1:nsrv
         'nreplicas', 1, 'clientstation', 1, ...
         'qstations', model.getNodeIndex(srvStation{s}), ...
         'svcmeanByClass', zeros(nclasses,1), 'openArrivals', openArrivalsOf{idx}, ...
-        'npop', max(1, npop));
+        'npop', max(1, npop), ...
+        'popByClass', [popByClass; zeros(nclasses-numel(popByClass),1)]);
 end
 
 self.ensemble{1} = model;
@@ -818,8 +824,9 @@ end
 
 % ------------------------------------------------------------------------
 function nreplicas = phReplicaCount(self, lqn, idx, callers, ishost)
-% Replicas of the server station, with the same fan-out reduction as the
-% default builder: a caller that reaches every replica sees one representative
+% Replicas of the server station, with the same reduction as the default
+% builder: only a host co-replicated with all its callers is solved as one
+% representative replica
 rawReplicas = lqn.repl(idx);
 nreplicas = rawReplicas;
 if rawReplicas <= 1 || isempty(callers)
@@ -827,15 +834,9 @@ if rawReplicas <= 1 || isempty(callers)
     return
 end
 reduceFanout = false;
-if ~ishost && isfield(lqn,'fanout') && ~isempty(lqn.fanout)
-    reduceFanout = true;
-    for c = callers(:)'
-        if lqn.fanout(c, idx) < rawReplicas
-            reduceFanout = false;
-            break
-        end
-    end
-elseif ishost
+% only a host layer co-replicated with all its callers is reduced; a task layer
+% is never reduced on fan-out, see buildLayersRecursive
+if ishost
     reduceFanout = true;
     for c = callers(:)'
         if lqn.repl(c) ~= rawReplicas

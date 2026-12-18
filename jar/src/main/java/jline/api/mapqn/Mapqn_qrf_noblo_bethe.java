@@ -15,8 +15,9 @@ public final class Mapqn_qrf_noblo_bethe {
      *
      * <p>The polytope, the phase-1 feasible start and the NLP call are exactly
      * those of {@link Mapqn_qrf_noblo_mmi#solve}; the objective is the only
-     * difference. See {@link Mapqn_qrf_noblo_mmi#betheObjective} for what it is
-     * and why the weight is {@code lambda = 1/M}.
+     * difference. See {@link Mapqn_qrf_noblo_mmi#betheObjective} for the sharp
+     * global convexity threshold {@code lambda = 1/(M-1)}, the perspective
+     * form, and consistent mixture smoothing.
      *
      * <p>ONE SOLVE, NO RESTARTS. The objective is convex on this polytope, so
      * there is no second local minimum for a restart to find; the single solve

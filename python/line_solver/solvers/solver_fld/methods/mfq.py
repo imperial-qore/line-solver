@@ -237,6 +237,10 @@ class MFQMethod:
         # Validate single-queue topology
         if not self._is_single_queue():
             raise LineUnsupportedValueError("MFQ method requires single-queue topology", error_id='LINE:unsupported:Structure')
+    def _count_open_arriving_classes(self) -> int:
+        """Classes with a positive arrival rate at the Source, read as solve() reads them."""
+        lam = np.asarray(self._extract_queue_parameters()['lambda_arr'], dtype=float)
+        return int(np.sum(np.isfinite(lam) & (lam > 0)))
 
     def _is_single_queue(self) -> bool:
         """Check if topology is single queue (Source → Queue → Sink).
@@ -321,12 +325,21 @@ class MFQMethod:
             >>> U = result.UN[0, 0]  # Per-server utilization
             >>> print(f"ρ = {U:.4f}")  # Should be < 1
 
-        Multi-class M/M/1:
-            >>> method = MFQMethod(sn_multiclass, options)  # 2 classes
-            >>> result = method.solve()
-            >>> Q = result.QN[0, :]  # [Q_class0, Q_class1]
-            >>> # Total queue = Q[0] + Q[1]
+        Several open classes sharing the server are refused
+        (``LINE:unsupported:Topology``); use method 'mfq.prio'.
         """
+        # One open class only: each class is solved as a fluid queue of its own,
+        # so several open classes sharing the server would each be analysed as
+        # if alone (MATLAB solver_mfq, JAR MFQAnalyzer and C++ fluid_mfq refuse
+        # the same model).
+        n_open = self._count_open_arriving_classes()
+        if n_open > 1:
+            raise LineUnsupportedError(
+                "MFQ solves one open class at a single queue; this model has %d open classes "
+                "sharing the server, which MFQ would analyse as if each were alone. Use the "
+                "priority MFQ (method 'mfq.prio') or another fluid method." % n_open,
+                error_id='LINE:unsupported:Topology')
+
         start_time = time.time()
 
         try:

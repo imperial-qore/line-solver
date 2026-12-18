@@ -67,7 +67,15 @@ java -cp target/line-rest.jar:common/jline.jar jline.rest.LineRestServer \
 |----------|--------|-------------|
 | `/api/v1/metrics` | GET | Prometheus metrics |
 | `/api/v1/metrics/json` | GET | JSON metrics |
-| `/api/v1/traces/import` | POST | Import traces |
+| `/api/v1/traces/import` | POST | Build a model from traces |
+
+Trace import (OpenTelemetry, Jaeger, Zipkin) builds the model from what the
+traces measure: arrival rate = root spans / observation window (`options.timeWindow`,
+else first span start to last span end), routing = successor frequencies along
+each request's call tree in pre-order, service time = mean self (exclusive) span
+time. `spansProcessed` counts spans and `estimatedServiceRate` is 1 / mean self
+time. The output is a JSIMG open network or an LQNX layered model with open
+arrivals and synchronous calls (mean calls per span).
 
 Calibration is a closed-form estimate (`mu = X/U`, falling back on `N/R`), not a
 fitting loop; it does not use the inference or `line-opt` machinery.

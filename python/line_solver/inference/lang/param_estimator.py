@@ -387,6 +387,9 @@ class ParamEstimator:
             # seed of the stream drawn by the sampling estimators ('gibbs');
             # None draws from the global numpy stream, as before
             'seed': None,
+            # prior density of a demand for the 'mcmc' estimator, a callable
+            # theta -> density; None keeps the uniform prior
+            'prior': None,
         }
 
     @staticmethod

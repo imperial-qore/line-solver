@@ -505,6 +505,23 @@ def solver_mva_analyzer(
     return result
 
 
+def _amva_conserves_population(sn, Q, Nchain):
+    """True when class-level queue lengths Q sum chain by chain to Nchain."""
+    if Q is None or np.size(Q) == 0 or sn.chains is None or np.size(sn.chains) == 0:
+        return True
+    Q_arr = np.asarray(Q, dtype=float)
+    chains = np.asarray(sn.chains)
+    N_arr = np.asarray(Nchain, dtype=float).ravel()
+    for c in range(chains.shape[0]):
+        if c >= N_arr.size or not np.isfinite(N_arr[c]) or N_arr[c] <= 0.0:
+            continue
+        inchain = chains[c, :] > 0
+        qc = float(np.nansum(Q_arr[:, inchain]))
+        if not np.isfinite(qc) or abs(qc - N_arr[c]) > 1e-3 * N_arr[c]:
+            return False
+    return True
+
+
 def solver_amva(
     sn: NetworkStruct,
     options: Optional[SolverMVAOptions] = None
@@ -599,21 +616,28 @@ def solver_amva(
     from ...sn import sn_has_load_dependence
     route_amvald = has_open or has_interlock or method in ('qdlin', 'fli', 'qd', 'qli') \
         or not pf_not_het or sn_has_load_dependence(sn)
+    orig_ms_config = ms_config
     # pf_not_het guards the block: a het-FCFS model is settled by the test above and
     # MATLAB never reaches its lin arm for one (solver_amva.m:397-401 tail instead)
+    conway_eligible = False
     if lin_family and not has_open and not has_interlock and pf_not_het and not sn_has_load_dependence(sn):
         if has_cdscaling:
             route_amvald = True
         elif max_servers > 1:
-            route_amvald = ms_config in ('default', 'softmin', 'seidmann', 'suri')
+            route_amvald = ms_config in ('default', 'softmin', 'seidmann', 'suri', 'erlang')
+            conway_eligible = route_amvald
     # that tail remaps these three before calling solver_amvald, which has no arm for them
     if route_amvald and ms_config in ('conway', 'erlang', 'krzesinski'):
         ms_config = 'default'
 
     if route_amvald:
         # Use solver_amvald which properly handles mixed models with class switching
+        # 'bs' keeps its name: solver_amvald's plain arms ARE Bard-Schweitzer (the
+        # (N_r-1)/N_r arrival estimate with no qd/lin term), which is what MATLAB
+        # solver_amva.m hands it on the interlock and non-product-form exits.
+        # Renaming it 'egflin' answered a Linearizer under the Schweitzer name.
         amvald_options = AmvaldOptions(
-            method=method if method in ('lin', 'qdlin', 'fli', 'gflin', 'egflin', 'qd', 'qli') else 'egflin',
+            method=method if method in ('lin', 'qdlin', 'fli', 'gflin', 'egflin', 'qd', 'qli', 'bs') else 'egflin',
             iter_tol=options.iter_tol if hasattr(options, 'iter_tol') and options.iter_tol else 1e-4,  # Match MATLAB lineDefaults
             iter_max=options.iter_max if hasattr(options, 'iter_max') and options.iter_max else 100,  # Match MATLAB lineDefaults
             init_sol=getattr(options, 'init_sol', None),
@@ -660,6 +684,29 @@ def solver_amva(
         from .amvald import solver_amvald_cd_peak_post, solver_amvald_jd_peak_post
         solver_amvald_cd_peak_post(sn, deagg_result.U, deagg_result.T)
         solver_amvald_jd_peak_post(sn, deagg_result.U, deagg_result.T)
+
+        # Re-solve unconverged population-violating iterates with Conway (mirrors solver_amva.m:369)
+        if (conway_eligible and getattr(amvald_result, 'converged', None) is False
+                and np.all(np.isfinite(Nchain_float))
+                and not _amva_conserves_population(sn, deagg_result.Q, Nchain_float)):
+            import copy
+            from ...io.logging import line_warning
+            line_warning(
+                'solver_amva',
+                'AMVA (%s multiserver) did not converge and violates the closed populations; '
+                're-solving with the Conway multiserver linearizer.',
+                orig_ms_config,
+            )
+            cw_opts = copy.deepcopy(options)
+            if isinstance(getattr(cw_opts, 'config', None), dict):
+                cw_opts.config['multiserver'] = 'conway'
+            elif getattr(cw_opts, 'config', None) is not None:
+                cw_opts.config.multiserver = 'conway'
+            else:
+                cw_opts.config = {'multiserver': 'conway'}
+            cw_res = solver_amva(sn, cw_opts)
+            cw_res.it = int(getattr(cw_res, 'it', 0) or 0) + int(getattr(amvald_result, 'totiter', 0) or 0)
+            return cw_res
 
         result = SolverMVAReturn(
             Q=deagg_result.Q,
@@ -716,7 +763,18 @@ def solver_amva(
         if Q0 is not None and (not np.all(np.isfinite(Q0)) or np.any(Q0 < 0)):
             Q0 = None
 
+    # Queueing-station rows of L and their server counts, in the order L was built.
+    # MATLAB solver_amva.m Seidmann-transforms the whole product-form arm once
+    # (default/seidmann rule) before its method switch; here the transform is applied
+    # per arm, by the same helper SolverMVA uses, and handed back afterwards.
+    _q_rows = [i for i in range(M)
+               if sched_dict.get(i) not in (SchedStrategy.INF, SchedStrategy.EXT)]
+    _ns_q = np.array([sn.nservers[i] for i in _q_rows], dtype=float).ravel()
+    _seidmann = (len(_q_rows) > 0 and max_servers > 1
+                 and ms_config in ('default', 'seidmann'))
+
     # Choose algorithm
+    _it = 0
     if lin_family:
         # MATLAB solver_amva.m:224-237. pfqn_linearizermx dispatches internally
         # on the method name, which is what separates lin / gflin / egflin; the
@@ -750,7 +808,75 @@ def solver_amva(
         _bs_imax = options.iter_max if getattr(options, 'iter_max', None) else 1000
         _bs_sched = [sched_dict.get(i, SchedStrategy.PS) for i in range(M)
                      if sched_dict.get(i) not in (SchedStrategy.INF, SchedStrategy.EXT)]
-        XN, QN, UN, RN, _ = pfqn_bs(L, Nchain, Z, _bs_tol, _bs_imax, Q0, _bs_sched)
+        # pfqn_bs has no server-count argument: a multiserver station is solved as
+        # Seidmann's single server L/m plus the delay L(m-1)/m, and the folded
+        # population is given back to the station afterwards (solver_amva.m).
+        from ....solvers.solver_mva.solver_mva import SolverMVA as _SolverMVA
+        _bs_L, _bs_Z = L, Z
+        if _seidmann:
+            _bs_L, _bs_Z = _SolverMVA._amva_seidmann(L, Z, _ns_q)
+        XN, QN, UN, RN, _it = pfqn_bs(_bs_L, Nchain, _bs_Z, _bs_tol, _bs_imax, Q0, _bs_sched)
+        TN = np.tile(XN, (QN.shape[0], 1))
+        AN = TN.copy()
+        if _seidmann:
+            QN = np.array(QN, dtype=float, copy=True)
+            RN = np.array(RN, dtype=float, copy=True)
+            _SolverMVA._amva_seidmann_unapply(QN, RN, TN, list(range(QN.shape[0])),
+                                              L, _ns_q, XN)
+    elif method in ('ab', 'schmidt', 'schmidt-ext'):
+        # MATLAB solver_amva.m 'ab' / 'schmidt' / 'schmidt-ext' arms: these handle the
+        # multiserver stations themselves, so they get the ORIGINAL demands with the
+        # think time stacked as an INF row on top, the server counts (Inf at the delay)
+        # and a visit INDICATOR (the demands already fold the visits in). The kernels
+        # and the discipline mapping are those of the SolverMVA arm.
+        from ...pfqn import pfqn_ab_amva, pfqn_schmidt, pfqn_schmidt_ext
+        from ....constants import SchedStrategy as _canon
+        from .handler import mva_supports_schmidt_ext
+        _sched_q = []
+        for i in _q_rows:
+            _s = sched_dict.get(i)
+            _name = (getattr(_s, 'name', None) or str(_s)) if _s is not None else 'FCFS'
+            if 'INF' in _name:
+                _sched_q.append(int(_canon.INF))
+            elif 'PS' in _name:
+                _sched_q.append(int(_canon.PS))
+            else:
+                _sched_q.append(int(_canon.FCFS))
+        _sx_ok, _sx_reason = mva_supports_schmidt_ext(
+            Nchain, [s == int(_canon.FCFS) for s in _sched_q], method)
+        if not _sx_ok:
+            raise LineUnsupportedError(_sx_reason, error_id='LINE:unsupported:Structure')
+        _nDelays = sum(1 for i in range(M) if sched_dict.get(i) == SchedStrategy.INF)
+        _Vq = (np.asarray(Vchain, dtype=float)[_q_rows, :] > 0).astype(float)
+        if _nDelays > 0:
+            D_full = np.vstack([np.asarray(Z, dtype=float).reshape(1, -1), L])
+            S_full = np.concatenate([[np.inf], _ns_q])
+            sched_full = np.array([int(_canon.INF)] + _sched_q, dtype=int)
+            V_full = np.vstack([np.ones((1, sn.nchains)), _Vq])
+        else:
+            D_full = L
+            S_full = _ns_q
+            sched_full = np.array(_sched_q, dtype=int)
+            V_full = _Vq
+        if method == 'ab':
+            _ab = pfqn_ab_amva(D_full, Nchain, V_full, S_full, sched_full, False, 'ab')
+            _Qfull = np.asarray(_ab.QN, dtype=float)
+            _Xraw = np.asarray(_ab.XN, dtype=float)
+            _it = getattr(_ab, 'totiter', 0)
+        else:
+            _kernel = pfqn_schmidt if method == 'schmidt' else pfqn_schmidt_ext
+            _Xraw, _Qfull, _u, _c = _kernel(D_full, Nchain, S_full, sched_full, V_full)
+            _Xraw = np.asarray(_Xraw, dtype=float)
+            _Qfull = np.asarray(_Qfull, dtype=float)
+            _it = 1
+        # the kernels report the throughput per station row; for a closed model every
+        # row is the chain throughput, so the first one is taken (MATLAB X_tmp(1,:))
+        XN = (_Xraw if _Xraw.ndim == 1 else _Xraw[0, :]).ravel()
+        _off = 1 if _nDelays > 0 else 0
+        QN = _Qfull[_off:, :]
+        with np.errstate(divide='ignore', invalid='ignore'):
+            UN = np.tile(XN, (QN.shape[0], 1)) * L / np.where(_ns_q > 0, _ns_q, 1.0)[:, None]
+        RN = np.zeros_like(QN)
         TN = np.tile(XN, (QN.shape[0], 1))
         AN = TN.copy()
     elif method == 'sqni':
@@ -819,7 +945,7 @@ def solver_amva(
         lG=np.nan,
         runtime=time.time() - start_time,
         method=method if method != 'amva' else 'aql',
-        it=0
+        it=int(_it) if _it else 0
     )
 
     return result
@@ -1397,15 +1523,17 @@ def solver_qna(
     lam = np.zeros(C)
     d2 = np.ones(M)  # departure SCV of each station; the stations update it each sweep
     d2c = np.zeros(C)
+    from ...sn.refstat_chain import sn_get_refstat_chain
+    refstatchain = sn_get_refstat_chain(sn)
     for c in open_idx:
-        ref = refstat[inchain[c][0]]
+        ref = int(refstatchain[c])  # chain anchor
         lam_in = rates[ref, inchain[c]]
         lam[c] = float(np.sum(lam_in[np.isfinite(lam_in)]))
         d2c[c] = da_traffic_superpos(lam_in, scv[ref, inchain[c]])
     if open_idx and np.sum(lam[open_idx]) > 0:
         seed = float(np.dot(d2c[open_idx], lam[open_idx]) / np.sum(lam[open_idx]))
         for c in open_idx:
-            d2[refstat[inchain[c][0]]] = seed
+            d2[int(refstatchain[c])] = seed
 
     # deterministic (round-robin) split degrees, k=1 where the split is Markovian
     kRR = np.asarray(npfqn_traffic_split_rr(sn), dtype=float)

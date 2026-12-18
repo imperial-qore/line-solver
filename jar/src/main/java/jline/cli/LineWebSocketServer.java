@@ -5,6 +5,9 @@
 
 package jline.cli;
 
+import jline.io.ErrorId;
+import jline.io.LineException;
+import jline.io.LineInputException;
 import jline.lang.Model;
 import org.java_websocket.WebSocket;
 import org.java_websocket.handshake.ClientHandshake;
@@ -112,56 +115,54 @@ public class LineWebSocketServer extends WebSocketServer {
      */
     @Override
     public void onMessage(WebSocket conn, String message) {
-        Path tmpfile;
+        String reply;
         try {
-            tmpfile = Files.createTempFile("linetmp", null);
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
-        String[] msg = message.split("\n", 2);
-        String args = msg[0];
-        message = msg[1];
-        try {
-            Files.write(tmpfile, message.getBytes(StandardCharsets.UTF_8));
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
-        System.out.printf("Client model saved in: %s%n", tmpfile);
-        String[] splitargs = args.split(",");
-        splitargs[0] = "--file";
-        splitargs[1] = tmpfile.toString();
-        String ret;
-        try {
-            ret = LineCLI.parseArgs(splitargs);
-        } catch (IOException e) {
-            ret = "Failed to read file.";
-        } finally {
-            // This server outlives every message it answers, so the client model
-            // has to be reclaimed per message: deleteOnExit would only drain when
-            // the server is shut down, which is never on a long-lived instance.
-            try {
-                Files.deleteIfExists(tmpfile);
-            } catch (IOException e) {
-                System.err.println("Could not remove " + tmpfile + ": " + e.getMessage());
+            String[] parts = message.split("\n", 2);
+            String[] args = parts[0].trim().split(",", -1);
+            if (parts.length != 2 || args.length < 2) {
+                throw new LineInputException(ErrorId.input("Format"), "Expected CLI arguments and a model.");
             }
+            Path model = Files.createTempFile("linetmp", null);
+            try (java.io.Closeable cleanup = () -> Files.deleteIfExists(model)) {
+                Files.write(model, parts[1].getBytes(StandardCharsets.UTF_8));
+                args[0] = "--file";
+                args[1] = model.toString();
+                reply = LineCLI.parseArgs(args);
+                if (reply == null) {
+                    throw new LineInputException(ErrorId.input("Argument"), "Invalid solve arguments.");
+                }
+            }
+        } catch (IOException e) {
+            reply = errorReply(ErrorId.external("WebSocket"), e.getMessage());
+        } catch (RuntimeException e) {
+            reply = errorReply(LineException.errorIdOf(e), e.getMessage());
         }
-        conn.send(ret);
-        conn.close();
+        sendAndClose(conn, reply);
+    }
+
+    private static String errorReply(ErrorId id, String message) {
+        return "Error: [" + id + "] " + message;
+    }
+
+    private static void sendAndClose(WebSocket conn, String reply) {
+        try {
+            conn.send(reply);
+        } finally {
+            conn.close();
+        }
     }
 
     /**
-     * Called when a binary message is received from a client.
-     * This method is currently a placeholder for future binary message processing.
+     * Called when a binary message is received from a client. The protocol is
+     * text-only (JSON), so a binary frame is refused with an
+     * {@code unsupported:Format} error reply and the connection is closed.
      *
      * @param conn    the WebSocket connection.
      * @param message the binary message received from the client.
      */
     @Override
     public void onMessage(WebSocket conn, ByteBuffer message) {
-        // Binary messages are not supported by LINE server
-        // All communication should be text-based for model definitions and commands
-        line_error(jline.io.ErrorId.unsupported("Format"), mfilename(new Object(){}),
-                "Warning: Received unsupported binary message from " + conn.getRemoteSocketAddress());
+        sendAndClose(conn, errorReply(ErrorId.unsupported("Format"), "Expected a text message."));
     }
 
     /**

@@ -128,7 +128,10 @@ for f = 1:length(families)
     try
         probe = self.buildFamilySolver(family, self.model, probeOptions);
         declared = probe.listValidMethods();
-    catch
+    catch ME
+        if line_error_is_terminal(ME)
+            rethrow(ME);
+        end
         % A family that cannot even be instantiated here (SolverLQNS without
         % the lqns binary, SolverLN on a flat Network) contributes nothing:
         % there is no solver to report on and no gate to ask.
@@ -233,18 +236,10 @@ function [ok, reason, resolved] = gateVerdict(probe, model, method)
 ok = true;
 reason = '';
 resolved = method;
-if ~ismethod(probe, 'supportsModelMethod')
-    try
-        % A LayeredNetwork solver answers [bool, reason]; take the first
-        % output, as chooseSolverRanked does.
-        ok = probe.supports(model);
-    catch
-        ok = true; % no claim, no gate
-    end
-    return
-end
 try
-    if ismethod(probe, 'supportsResolvedMethod')
+    if ~ismethod(probe, 'supportsModelMethod')
+        ok = probe.supports(model);
+    elseif ismethod(probe, 'supportsResolvedMethod')
         opts = probe.getOptions();
         opts.method = method;
         [ok, reason, resolved] = probe.supportsResolvedMethod(opts);
@@ -254,6 +249,9 @@ try
         [ok, reason] = probe.supportsModelMethod(method);
     end
 catch ME
+    if line_error_is_terminal(ME)
+        rethrow(ME);
+    end
     % A gate that raises has said something, and it is the only thing it can
     % say about this pair; reporting it beats swallowing it and calling the
     % pair runnable.

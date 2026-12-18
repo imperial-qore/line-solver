@@ -167,6 +167,14 @@ def parse_jsim(filename: str) -> Dict[str, Any]:
             if preload:
                 result['preload'] = preload
 
+        # Finite capacity regions (<blockingRegion>), the inverse of the
+        # writer's region export; mirrors the blockingRegion pass of
+        # matlab/src/io/JSIM2LINE.m. JMT writes -1 for an unbounded constraint,
+        # kept here as -1 (Region.UNBOUNDED).
+        regions = [_parse_blocking_region(r) for r in sim.findall('blockingRegion')]
+        if regions:
+            result['regions'] = regions
+
     except ET.ParseError as e:
         line_error('parse_jsim', f'XML parse error: {e}', error_id='LINE:input:Format')
     except Exception as e:  # noqa: BLE001 - wrap-and-raise: line_error raises LineError
@@ -356,6 +364,153 @@ def _find_param(section: ET.Element, name: str) -> Optional[ET.Element]:
     return None
 
 
+def _parse_fork_branches(section: ET.Element) -> Optional[List[Dict[str, Any]]]:
+    """Per-branch fork strategy of a JSIM Fork section, or None when simplified.
+
+    With isSimplifiedFork=false JMT ignores the node-wide jobsPerLink and serves
+    each branch from its OutPathEntry: an activation probability
+    (outUnitProbability) and a jobs-per-link distribution (JobsPerLinkDis). This
+    is what LINE's writer (saveForkStrategy) emits for a per-link or random
+    fanout. Returns one dict per (class, branch): 'class', 'dest', 'prob',
+    'numbers' and 'weights' (normalized).
+    """
+    simp = _find_param(section, 'isSimplifiedFork')
+    strat = _find_param(section, 'ForkStrategy')
+    if simp is None or strat is None:
+        return None
+    sval = simp.find('value')
+    if sval is None or sval.text is None or sval.text.strip().lower() != 'false':
+        return None
+    ref_classes = [rc.text.strip() if rc.text else '' for rc in strat.findall('refClass')]
+    class_strats = strat.findall('subParameter')
+    out = []
+    for cls_name, cstrat in zip(ref_classes, class_strats):
+        entry_array = cstrat.find('subParameter')
+        if entry_array is None:
+            continue
+        for out_path in entry_array.findall('subParameter'):
+            dest, prob, numbers, weights = None, 1.0, [], []
+            for part in out_path.findall('subParameter'):
+                if part.get('name') == 'outUnitProbability':
+                    for f in part.findall('subParameter'):
+                        v = f.find('value')
+                        if v is None or v.text is None:
+                            continue
+                        if f.get('name') == 'stationName':
+                            dest = v.text.strip()
+                        elif f.get('name') == 'probability':
+                            prob = float(v.text)
+                elif part.get('name') == 'JobsPerLinkDis':
+                    for entry in part.findall('subParameter'):
+                        n = w = None
+                        for f in entry.findall('subParameter'):
+                            v = f.find('value')
+                            if v is None or v.text is None:
+                                continue
+                            if f.get('name') == 'numbers':
+                                n = float(v.text)
+                            elif f.get('name') == 'probability':
+                                w = float(v.text)
+                        if n is not None and w is not None and w > 0:
+                            numbers.append(n)
+                            weights.append(w)
+            if dest is None or not numbers:
+                continue
+            tot = sum(weights)
+            out.append({'class': cls_name, 'dest': dest, 'prob': prob,
+                        'numbers': numbers, 'weights': [w / tot for w in weights]})
+    return out
+
+
+def _parse_blocking_region(elem: ET.Element) -> Dict[str, Any]:
+    """One JSIM <blockingRegion> as a dict: name, member node names, the global
+    job and memory caps, and per-class caps, drop rules, sizes and weights
+    (class name -> value). -1 means unbounded, as in JMT."""
+    def fnum(v: Optional[str], default: float = -1.0) -> float:
+        try:
+            return float(v) if v is not None else default
+        except ValueError:
+            return default
+
+    def per_class(tag: str, attr: str) -> Dict[str, float]:
+        return {e.get('jobClass', ''): fnum(e.get(attr)) for e in elem.findall(tag)}
+
+    glob = elem.find('globalConstraint')
+    gmem = elem.find('globalMemoryConstraint')
+    return {
+        'name': elem.get('name', ''),
+        'nodes': [rn.get('nodeName', '') for rn in elem.findall('regionNode')],
+        'global_max_jobs': fnum(glob.get('maxJobs')) if glob is not None else -1.0,
+        'global_max_memory': fnum(gmem.get('maxMemory')) if gmem is not None else -1.0,
+        'class_max_jobs': per_class('classConstraint', 'maxJobsPerClass'),
+        'class_max_memory': per_class('classMemoryConstraint', 'maxMemoryPerClass'),
+        'drop': {e.get('jobClass', ''): (e.get('dropThisClass', 'false').strip().lower() == 'true')
+                 for e in elem.findall('dropRules')},
+        'class_size': per_class('classSize', 'size'),
+        'class_weight': per_class('classWeight', 'weight'),
+    }
+
+
+def build_jsim_regions(model: Any, spec: Dict[str, Any], node_map: Optional[Dict[str, Any]] = None,
+                       class_map: Optional[Dict[str, Any]] = None) -> List[Any]:
+    """Add to ``model`` one finite capacity Region per ``spec['regions']`` entry
+    (the dicts of :func:`_parse_blocking_region`), the native twin of
+    M2M.importBlockingRegion (JAR) and jsimImportRegion (matlab/src/io/JSIM2LINE.m).
+
+    ``node_map`` and ``class_map`` map the JSIM names to the model's nodes and
+    classes; when omitted they are read off the model by name. A negative value
+    (JMT's -1) is Region.UNBOUNDED and leaves the default in place; a class whose
+    drop rule is true drops, any other waits in the region queue. A member node
+    the document does not define raises ``LINE:input:Format``.
+
+    Returns the list of regions added, in document order.
+    """
+    if node_map is None:
+        node_map = {nd.name: nd for nd in model.get_nodes()}
+    if class_map is None:
+        class_map = {jc.name: jc for jc in model.get_classes()}
+    added = []
+    for reg in spec.get('regions', []):
+        members = []
+        for nm in reg.get('nodes', []):
+            nd = node_map.get(nm)
+            if nd is None:
+                line_error('JSIM2LINE',
+                           f"JSIM2LINE: blocking region '{reg.get('name', '')}' names node '{nm}', "
+                           f"which this document does not define.",
+                           error_id='LINE:input:Format')
+            members.append(nd)
+        if not members:
+            continue
+        fcr = model.add_region(*members)
+        if reg.get('global_max_jobs', -1.0) >= 0:
+            fcr.set_global_max_jobs(int(reg['global_max_jobs']))
+        if reg.get('global_max_memory', -1.0) >= 0:
+            fcr.set_global_max_memory(reg['global_max_memory'])
+        for cname, v in reg.get('class_max_jobs', {}).items():
+            jc = class_map.get(cname)
+            if jc is not None and v >= 0:
+                fcr.set_class_max_jobs(jc, int(v))
+        for cname, v in reg.get('class_max_memory', {}).items():
+            jc = class_map.get(cname)
+            if jc is not None and v >= 0:
+                fcr.set_class_max_memory(jc, int(v))
+        for cname, drop in reg.get('drop', {}).items():
+            jc = class_map.get(cname)
+            if jc is not None:
+                fcr.set_drop_rule(jc, bool(drop))
+        for cname, v in reg.get('class_size', {}).items():
+            jc = class_map.get(cname)
+            if jc is not None:
+                fcr.set_class_size(jc, float(v))
+        for cname, v in reg.get('class_weight', {}).items():
+            jc = class_map.get(cname)
+            if jc is not None:
+                fcr.set_class_weight(jc, float(v))
+        added.append(fcr)
+    return added
+
+
 def _param_int(section: ET.Element, name: str) -> Optional[int]:
     """Read a scalar integer <parameter name=...> of a section."""
     param = _find_param(section, name)
@@ -424,6 +579,7 @@ def _parse_jmt_distr(strat_elem: ET.Element) -> Optional[Dict[str, Any]]:
         return None
     dtype = subs[0].get('name', '')
     params = {}
+    values = []
     if len(subs) > 1:
         # The second subParameter is distrPar, holding the named scalar values.
         for p in subs[1].findall('.//subParameter'):
@@ -434,7 +590,26 @@ def _parse_jmt_distr(strat_elem: ET.Element) -> Optional[Dict[str, Any]]:
                     params[pname] = float(value_elem.text)
                 except ValueError:
                     pass
-    return {'type': dtype, 'params': params}
+        # 'values' keeps the distrPar children in document order, with array
+        # parameters (MAP D0/D1, Phase-Type alpha/T) as nested lists and
+        # non-numeric ones (a Replayer fileName) as strings, which is how
+        # MATLAB JSIM2LINE reads them (positionally, par(1), par(2), ...).
+        values = [_jmt_par_value(p) for p in subs[1].findall('subParameter')]
+    return {'type': dtype, 'params': params, 'values': values}
+
+
+def _jmt_par_value(elem: ET.Element) -> Any:
+    """Value of one JMT distrPar subParameter: a nested list for an array
+    parameter, a float for a numeric scalar, the raw text otherwise."""
+    if elem.get('array') == 'true':
+        return [_jmt_par_value(c) for c in elem.findall('subParameter')]
+    value_elem = elem.find('value')
+    if value_elem is None or value_elem.text is None:
+        return None
+    try:
+        return float(value_elem.text)
+    except ValueError:
+        return value_elem.text
 
 
 def _parse_service_array(section: ET.Element) -> Dict[str, Optional[Dict[str, Any]]]:
@@ -655,8 +830,20 @@ def _parse_jsim_node(node_elem: ET.Element) -> Optional[Dict[str, Any]]:
     elif 'Fork' in sec_classes:
         node_spec['type'] = 'Fork'
         tasks = _param_int(sections_map['Fork'], 'jobsPerLink')
-        if tasks is not None:
-            node_spec['tasks_per_link'] = tasks
+        branches = _parse_fork_branches(sections_map['Fork'])
+        if not branches:
+            # simplified fork, or a strategy with no OutPathEntry list (e.g.
+            # ClassSwitchFork): keep the node-wide jobsPerLink, as M2M and
+            # JSIM2LINE do
+            if tasks is not None:
+                node_spec['tasks_per_link'] = tasks
+        elif branches and all(b['prob'] == 1.0 and len(b['numbers']) == 1
+                              and b['numbers'][0] == branches[0]['numbers'][0] for b in branches):
+            # every branch certain with the same fixed count: the node-wide value
+            node_spec['tasks_per_link'] = int(branches[0]['numbers'][0])
+        else:
+            node_spec['tasks_per_link'] = 1
+            node_spec['fork_branches'] = branches
     elif 'Join' in sec_classes:
         node_spec['type'] = 'Join'
         node_spec['join_required'] = _parse_join_required(sections_map['Join'])

@@ -226,10 +226,71 @@ public class Markovian extends ContinuousDistribution implements Serializable {
         if (rep.get(0).hasNaN()) {
             return Double.NaN;
         } else {
+            if (isDefectivePH()) {
+                return defectivePHMoments(getInitProb(), getSubgenerator(), 1)[0];
+            }
             Matrix D0 = D(0);
             Matrix D1 = D(1);
             return Map_mean.map_mean(D0, D1);
         }
+    }
+
+    /**
+     * Whether this is a DEFECTIVE PH or APH, one whose entry vector sums to less
+     * than one, so that with probability 1 - sum(alpha) the law is the atom at
+     * zero. Its moments are the UNCONDITIONAL E[X^k] = k! alpha (-T)^-k e, the
+     * atom included, as MATLAB Markovian and C++ Distrib::phase_type give them.
+     * The map_* route does not apply there: D0 + D1 = T - T e alpha is not a
+     * generator, and getProcess renormalizes D0 into a different law.
+     *
+     * @return true for a PH or APH with sum(alpha) &lt; 1
+     */
+    protected boolean isDefectivePH() {
+        if (!(this instanceof PH) && !(this instanceof APH)) {
+            return false;
+        }
+        Matrix alpha = getInitProb();
+        double s = 0.0;
+        for (int j = 0; j < alpha.getNumElements(); j++) {
+            s += alpha.get(j);
+        }
+        return s < 1.0 - 1e-10;
+    }
+
+    /**
+     * Unconditional raw moments E[X^k] = k! alpha (-T)^-k e, k = 1..n, of the
+     * phase-type law (alpha, T).
+     *
+     * @param alpha entry vector (row or column)
+     * @param T     subgenerator
+     * @param n     highest order
+     * @return the n raw moments
+     */
+    protected static double[] defectivePHMoments(Matrix alpha, Matrix T, int n) {
+        int order = T.getNumRows();
+        Matrix negT = T.copy();
+        negT.changeSign();
+        Matrix M = negT.inv();
+        double[] v = new double[order];
+        for (int j = 0; j < order; j++) {
+            v[j] = alpha.get(j);
+        }
+        double[] out = new double[n];
+        for (int k = 1; k <= n; k++) {
+            double[] w = new double[order];
+            double total = 0.0;
+            for (int j = 0; j < order; j++) {
+                double acc = 0.0;
+                for (int i = 0; i < order; i++) {
+                    acc += v[i] * M.get(i, j);
+                }
+                w[j] = k * acc;
+                total += w[j];
+            }
+            v = w;
+            out[k - 1] = total;
+        }
+        return out;
     }
 
     /**
@@ -253,6 +314,13 @@ public class Markovian extends ContinuousDistribution implements Serializable {
      */
     public List<Double> getMoments() {
         List<Double> moments = new ArrayList<>();
+        if (isDefectivePH()) {
+            double[] m = defectivePHMoments(getInitProb(), getSubgenerator(), 3);
+            for (int i = 0; i < 3; i++) {
+                moments.add(m[i]);
+            }
+            return moments;
+        }
         for (int i = 1; i <= 3; i++) {
             moments.add(Map_moment.map_moment(D(0), D(1), i));
         }
@@ -361,6 +429,10 @@ public class Markovian extends ContinuousDistribution implements Serializable {
         if (rep.get(0).hasNaN()) {
             return Double.NaN;
         } else {
+            if (isDefectivePH()) {
+                double[] m = defectivePHMoments(getInitProb(), getSubgenerator(), 2);
+                return (m[1] - m[0] * m[0]) / (m[0] * m[0]);
+            }
             Matrix D0 = D(0);
             Matrix D1 = D(1);
             return Map_scv.map_scv(D0, D1);
@@ -368,15 +440,32 @@ public class Markovian extends ContinuousDistribution implements Serializable {
     }
 
     public double getSkewness() {
+        if (isDefectivePH()) {
+            double[] m = defectivePHMoments(getInitProb(), getSubgenerator(), 3);
+            double m3c = m[2] - 3 * m[1] * m[0] + 2 * m[0] * m[0] * m[0];
+            return m3c / FastMath.pow(m[1] - m[0] * m[0], 1.5);
+        }
         return Map_skew.map_skew(D(0), D(1));
     }
 
+    /**
+     * Gets the subgenerator D0 of the phase-type representation (alpha, D0), as
+     * MATLAB's Markovian.getSubgenerator does. It returned D0 + D1, the full
+     * generator, before 2026-11-30, so every exit rate -D0*e read through it was
+     * zero for Exp, Erlang, HyperExp and Coxian (PH, APH and MPH override it).
+     *
+     * @return the subgenerator D0
+     */
     public Matrix getSubgenerator() {
-        return D(0).add(D(1));
+        return D(0);
     }
 
     @Override
     public double getVar() {
+        if (isDefectivePH()) {
+            double[] m = defectivePHMoments(getInitProb(), getSubgenerator(), 2);
+            return m[1] - m[0] * m[0];
+        }
         return Map_var.map_var(D(0), D(1));
     }
 
@@ -385,6 +474,10 @@ public class Markovian extends ContinuousDistribution implements Serializable {
         if (rep.get(0).hasNaN()) {
             return Double.NaN;
         } else {
+            if (isDefectivePH()) {
+                double[] m = defectivePHMoments(getInitProb(), getSubgenerator(), 2);
+                return m[1] - m[0] * m[0];
+            }
             Matrix D0 = D(0);
             Matrix D1 = D(1);
             return Map_var.map_var(D0, D1);

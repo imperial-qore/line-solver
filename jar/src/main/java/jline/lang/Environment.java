@@ -59,6 +59,41 @@ public class Environment extends Ensemble {
     public ResetStateFunction[][] resetStateFun; // State-vector reset policy (statevec analyzer)
     public ResetEnvRatesFunction[][] resetEnvRatesFun;
 
+    /**
+     * Which solvers and solver methods can analyze this random environment, as MATLAB
+     * {@code Environment.findSolver}.
+     *
+     * <pre>
+     * model.findSolver()            every runnable (solver, method) pair
+     * model.findSolver("", true)    also the refused pairs, and why
+     * </pre>
+     *
+     * The only family that admits an Environment is "env", whose stage models are solved by
+     * SolverAUTO per submodel; {@code Method} of a row is the name to pass as a solver method.
+     *
+     * @param metric  a measure group or the accessor that returns it; "" or "any" keeps every pair
+     * @param showAll keep the refused pairs too, with the reason each was refused
+     * @return the matching rows
+     */
+    public java.util.List<jline.solvers.auto.SolverCandidate> findSolver(String metric, boolean showAll) {
+        return jline.solvers.auto.SolverAUTO.findSolverEnvironment(this, metric, showAll);
+    }
+
+    /** Every runnable (solver, method) pair; see {@link #findSolver(String, boolean)}. */
+    public java.util.List<jline.solvers.auto.SolverCandidate> findSolver() {
+        return findSolver("", false);
+    }
+
+    /** Alias of {@link #findSolver()}. */
+    public java.util.List<jline.solvers.auto.SolverCandidate> findMethod() {
+        return findSolver("", false);
+    }
+
+    /** Alias of {@link #findSolver(String, boolean)}. */
+    public java.util.List<jline.solvers.auto.SolverCandidate> findMethod(String metric, boolean showAll) {
+        return findSolver(metric, showAll);
+    }
+
     @SuppressWarnings("unchecked")
     /**
      * Creates a new environment model with the specified name.

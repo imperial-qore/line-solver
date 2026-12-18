@@ -242,6 +242,10 @@ enum class SchedStrategy {
     // Solved by this port's CTMC and SSA (rr_info.h, after_event_station_rr)
     // and simulated by the native LDES engine (EV_QUANTUM in ldes_engine.h).
     RR = 40,
+    // First-come-first-matched stochastic matching (Comte 2022): the
+    // discipline of the Matching node (nodes.h). Solved by SolverNC through
+    // qsys_match_fcfm and by the CTMC/SSA ordered-word chain (matching_station.h).
+    FCFM = 41,
     NONE = -1
 };
 
@@ -288,6 +292,7 @@ inline const char* sched_to_text(SchedStrategy s) {
         case SchedStrategy::PAS: return "pas";
         case SchedStrategy::OI: return "oi";
         case SchedStrategy::RR: return "rr";
+        case SchedStrategy::FCFM: return "fcfm";
         default: return "none";
     }
 }
@@ -1020,6 +1025,11 @@ struct Distrib {
         const T lambda = m > num_traits<T>::from_int(0) ? T(one / m)
                                                        : num_traits<T>::from_double(
                                                              GlobalConstants::Immediate);
+        // A non-positive mean is Exp.fitMean's clamp to rate Immediate, whose
+        // mean is 1/Immediate, not 0: a zero mean beside a 1e8 rate is refused
+        // by the native LDES sampler and written as rate 0 to JSIM (the srvn
+        // phantom call seed at a processor layer, seedCallService).
+        if (!(m > num_traits<T>::from_int(0))) d.mean = T(one / lambda);
         d.params.push_back(lambda);
         d.D0 = Matrix<T>(1, 1, T(-lambda));
         d.D1 = Matrix<T>(1, 1, lambda);

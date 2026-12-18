@@ -41,12 +41,14 @@ for hidx = 1:lqn.nhosts
     L = ph.layer{hidx};
     res = self.results{end,e};
     qs = L.qstations;
-    npop = phLayerPop(self, L, hidx);
+    wmax = phLayerWork(L);
+    % disciplines whose waiting time is blind to the length of the burst
+    commonWait = any(lqn.sched(hidx) == [SchedStrategy.FCFS, SchedStrategy.SIRO, SchedStrategy.LCFS]);
     for c = L.callers
         k = L.classOfCaller(c);
         X = sum(res.TN(qs,k));
         R = phResidence(sum(res.QN(qs,k)), X, res.RN(qs(1),k));
-        f = inflationOf(R, L.svcmeanByClass(k), npop);
+        f = inflationOf(R, L.svcmeanByClass(k), wmax, L.npop);
         if ~isfinite(X) || X < 0
             X = 0;
         end
@@ -64,9 +66,21 @@ for hidx = 1:lqn.nhosts
             rc = 1;
         end
         taskTput(c) = taskTput(c) + rc * X;
+        S = L.svcmeanByClass(k);
         for eidx = lqn.entriesof{c}
             w = max(ph.share(eidx),0) * X;
-            inflNum(eidx) = inflNum(eidx) + w * f;
+            fe = f;
+            if commonWait && ph.hostmean(eidx) > GlobalConstants.FineTol
+                % One visit of this class is one execution of SOME entry of c,
+                % and a FCFS, SIRO or LCFS processor makes every entry wait the
+                % same (f-1)*S before its own burst, so the entry is stretched
+                % by 1 + (f-1)*S/hostmean, not by f. Scaling every burst by f
+                % is the PS law: with bursts 3 and 8 on a saturated 5-server
+                % FCFS processor it gave the short entry 0.134 where lqsim
+                % reads 0.074 (TODO w_t2inf).
+                fe = 1 + (f - 1) * S / ph.hostmean(eidx);
+            end
+            inflNum(eidx) = inflNum(eidx) + w * fe;
             inflDen(eidx) = inflDen(eidx) + w;
         end
     end
@@ -82,7 +96,7 @@ for hidx = 1:lqn.nhosts
             continue
         end
         f = inflationOf(phResidence(sum(res.QN(qs,k)), X, res.RN(qs(1),k)), ...
-            L.svcmeanByClass(k), npop);
+            L.svcmeanByClass(k), wmax, L.npop);
         inflNum(eidx) = inflNum(eidx) + X * f;
         inflDen(eidx) = inflDen(eidx) + X;
         openTput(eidx) = openTput(eidx) + X;
@@ -115,7 +129,7 @@ for t = 1:lqn.ntasks
     L = ph.layer{tidx};
     res = self.results{end,e};
     qs = L.qstations;
-    npop = phLayerPop(self, L, tidx);
+    wmax = phLayerWork(L);
     for c = L.callers
         k = L.classOfCaller(c);
         X = sum(res.TN(qs,k));
@@ -123,7 +137,7 @@ for t = 1:lqn.ntasks
             X = 0;
         end
         g = inflationOf(phResidence(sum(res.QN(qs,k)), X, res.RN(qs(1),k)), ...
-            L.svcmeanByClass(k), npop);
+            L.svcmeanByClass(k), wmax, L.npop);
         for cidx = syncCallsBetween(lqn, c, tidx)
             eidx = lqn.callpair(cidx,2);
             self.callservt(cidx) = lqn.callproc_mean(cidx) * g * ph.entrymean(eidx);
@@ -296,32 +310,39 @@ end
 end
 
 % ------------------------------------------------------------------------
-function n = phLayerPop(self, L, idx)
-% Total closed population of the MODEL the server sits in, i.e. how many jobs a
-% job can queue behind. Under 'flat.ph' that is every caller of the single
-% network and not only the callers of this one station, which is why it is taken
-% from the layer record rather than recomputed from the callers here.
+function w = phLayerWork(L)
+% Most work a job can find at the station of layer L, its own included: every
+% closed job of the MODEL the server sits in, each holding the mean of its own
+% class's service law there. Under 'flat.ph' the model is the single network,
+% so every caller counts, though only the classes that visit this station
+% carry a service mean here.
+%
+% The bound is on WORK and not on job count. A cap of N service times of the
+% job's OWN class is right only when every class holds the server equally long:
+% a caller making one call queues behind callers making three, and capping its
+% inflation at N erased the difference, so the caller layers demanded more than
+% the server layer completed (1 + 3 callers, 1 and 3 calls of mean 0.1: demand
+% 10.7 against a server rate of 9.7). With equal means the bound is N service
+% times, exactly the old cap.
+%
+% WORK bounds a job that nobody overtakes (FCFS). Under processor sharing a
+% short job finishes and comes back while a long one is still in service, so
+% the long job can stay longer than the work it first found: there the bound is
+% the job COUNT, at most N jobs sharing the server (1 + 3 callers, mean bursts
+% 0.1 and 0.3 at a PS server: R/S = 3.48 for the long burst against W/S =
+% 3.33). inflationOf takes the larger of the two, which holds under either.
+%
 % A server that also takes an OPEN stream has no such bound: a job can queue
 % behind any number of open jobs, so capping the inflation at the closed
 % population would erase exactly the wait the open stream causes.
-if isfield(L,'openArrivals') && ~isempty(L.openArrivals)
-    n = Inf;
+if ~isempty(L.openArrivals)
+    w = Inf;
     return
 end
-if isfield(L,'npop') && isfinite(L.npop) && L.npop >= 1
-    n = L.npop;
-    return
-end
-n = 0;
-for c = L.callers
-    v = self.njobs(c, idx);
-    if isfinite(v) && v > 0
-        n = n + v;
-    end
-end
-if n < 1
-    n = 1;
-end
+n = L.popByClass(:);
+s = L.svcmeanByClass(:);
+ok = isfinite(n) & n > 0 & isfinite(s) & s > 0;
+w = sum(n(ok) .* s(ok));
 end
 
 % ------------------------------------------------------------------------
@@ -342,12 +363,14 @@ end
 end
 
 % ------------------------------------------------------------------------
-function f = inflationOf(R, S, npop)
+function f = inflationOf(R, S, wmax, npop)
 % Ratio of a residence time to the mean of the law it was measured against, i.e.
 % how much the queue at that station stretched the demand.
 %
-% Bounded above by the layer population: a job can wait behind at most every
-% other job in a closed layer, so its residence cannot exceed N service times.
+% Bounded above by max(NPOP, WMAX/S): WMAX is the most work a job can find at
+% the station including its own (phLayerWork), the bound when nobody overtakes
+% it, and NPOP the closed population of the model, the bound when at most NPOP
+% jobs share the server. An open stream makes WMAX infinite and removes the cap.
 f = 1;
 if S > GlobalConstants.FineTol && isfinite(R) && R > 0
     f = R / S;
@@ -355,8 +378,11 @@ end
 if ~isfinite(f) || f < 1
     f = 1;
 end
-if nargin >= 3 && isfinite(npop) && npop >= 1 && f > npop
-    f = npop;
+if S > GlobalConstants.FineTol && isfinite(wmax)
+    cap = max(npop, wmax / S);
+    if isfinite(cap) && cap >= 1 && f > cap
+        f = cap;
+    end
 end
 end
 

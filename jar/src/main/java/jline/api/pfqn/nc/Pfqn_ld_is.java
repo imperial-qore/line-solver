@@ -38,9 +38,10 @@ import java.util.Random;
  * because summing over the orderings of each segment independently reproduces
  * prod_m F_m(n_m), and each count split (n_1,...,n_S) is realized exactly once.
  *
- * <p>Estimator. An ordering c is drawn by placing, at each step, a uniformly
- * random present class; p(c) is the product of the reciprocal branching
- * factors. For the sampled c the inner sum over ALL cut vectors is computed
+ * <p>Estimator. An ordering c is drawn by placing, at each step, class r with
+ * probability proportional to its remaining jobs (a uniform shuffle of the jobs,
+ * so p(c) = prod_r(N_r!)/ell! for every c; see the proposal overload). For the
+ * sampled c the inner sum over ALL cut vectors is computed
  * exactly by the dynamic program
  * <pre>
  *   A_0(0) = 1,   A_m(k) = sum_{j=0}^{k} A_{m-1}(j) * w_m(c_{j+1..k}),
@@ -72,6 +73,28 @@ public final class Pfqn_ld_is {
      * @return G and lG = log(G).
      */
     public static Ret.pfqnNc pfqn_ld_is(Matrix L, Matrix N, Matrix Z, Matrix mu, SolverOptions options) {
+        return pfqn_ld_is(L, N, Z, mu, options, "counts");
+    }
+
+    /**
+     * Importance-sampling estimate with an explicit ordering proposal.
+     *
+     * @param proposal "counts" (default: class r with probability proportional to
+     *                 its remaining jobs, i.e. a uniform shuffle of the jobs),
+     *                 "uniform" (uniformly random present class at each step) or
+     *                 "mixture" (each ordering drawn by one of the two, chosen by a
+     *                 fair coin, and weighted by the 50/50 mixture density). All
+     *                 are unbiased; this is MATLAB's options.proposal.
+     * @see #pfqn_ld_is(Matrix, Matrix, Matrix, Matrix, SolverOptions)
+     */
+    public static Ret.pfqnNc pfqn_ld_is(Matrix L, Matrix N, Matrix Z, Matrix mu, SolverOptions options,
+                                        String proposal) {
+        String prop = (proposal == null || proposal.isEmpty()) ? "counts" : proposal.toLowerCase();
+        if (!prop.equals("counts") && !prop.equals("uniform") && !prop.equals("mixture")) {
+            throw new RuntimeException("options.proposal must be 'uniform', 'counts' or 'mixture'.");
+        }
+        boolean useCounts = prop.equals("counts");
+        boolean useMix = prop.equals("mixture");
         int M = L.getNumRows();
         int R = L.getNumCols();
 
@@ -165,10 +188,17 @@ public final class Pfqn_ld_is {
         double[] A = new double[ell + 1];
         double[] Anew = new double[ell + 1];
 
+        // 'counts' is a uniform shuffle of the jobs: p(c) = prod(N_r!)/ell! for every c
+        double logpc = -lgammaInt(ell);
+        for (int r = 0; r < R; r++) {
+            logpc += lgammaInt(Nv[r]);
+        }
+
         for (int s = 0; s < nsamples; s++) {
-            // ---- draw an ordering c (uniformly random present class at each step)
+            // ---- draw an ordering c according to the proposal -----------------
             System.arraycopy(Nv, 0, x, 0, R);
-            double logp = 0.0;
+            double logpu = 0.0;                // log p(c) under 'uniform'
+            boolean drawCounts = useMix ? (rng.nextDouble() < 0.5) : useCounts;
             for (int ppos = 0; ppos < ell; ppos++) {
                 int na = 0;
                 for (int r = 0; r < R; r++) {
@@ -177,10 +207,32 @@ public final class Pfqn_ld_is {
                         na++;
                     }
                 }
-                int pick = avail[rng.nextInt(na)];
+                int pick;
+                if (drawCounts) {
+                    // class r with probability x_r / (jobs left)
+                    double u = rng.nextDouble() * (ell - ppos);
+                    double cum = 0.0;
+                    pick = avail[na - 1];
+                    for (int r = 0; r < R; r++) {
+                        cum += x[r];
+                        if (u < cum) {
+                            pick = r;
+                            break;
+                        }
+                    }
+                } else {
+                    pick = avail[rng.nextInt(na)];
+                }
                 c[ppos] = pick;
-                logp -= Math.log((double) na);
+                logpu -= Math.log((double) na);
                 x[pick]--;
+            }
+            double logp;
+            if (useMix) {                      // defensive mixture density
+                double hi = Math.max(logpu, logpc);
+                logp = hi + Math.log(0.5 * Math.exp(logpu - hi) + 0.5 * Math.exp(logpc - hi));
+            } else {
+                logp = useCounts ? logpc : logpu;
             }
 
             // see _kb/03-api-layer.md for rationale
@@ -209,5 +261,14 @@ public final class Pfqn_ld_is {
 
         double G = acc / nsamples;
         return new Ret.pfqnNc(G, Math.log(G));
+    }
+
+    /** log(n!) for a non-negative integer n, by direct summation (n is a population). */
+    private static double lgammaInt(int n) {
+        double s = 0.0;
+        for (int k = 2; k <= n; k++) {
+            s += Math.log(k);
+        }
+        return s;
     }
 }

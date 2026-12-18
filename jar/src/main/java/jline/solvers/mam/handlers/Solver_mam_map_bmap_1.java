@@ -66,13 +66,10 @@ public final class Solver_mam_map_bmap_1 {
         }
 
         Matrix B = new Matrix(m * (K + 2), m);
-        Matrix B1 = C0.kron(Ims).add(Ima.kron(D.get(0)));
-        for (int k = 1; k <= K; k++) {
-            Matrix Dk = Ima.kron(D.get(k));
-            for (int i = 0; i < m; i++) {
-                for (int j = 0; j < m; j++) B1.set(i, j, B1.get(i, j) + Dk.get(i, j));
-            }
-        }
+        // Level 0: arrival phase changes only. The server is idle and its phase
+        // process is STOPPED: the phase the last batch completion left is frozen
+        // until the next arrival starts a service there.
+        Matrix B1 = C0.kron(Ims);
         for (int i = 0; i < m; i++) {
             for (int j = 0; j < m; j++) B.set(i, j, B1.get(i, j));
         }

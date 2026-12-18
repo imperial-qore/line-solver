@@ -19,7 +19,8 @@
  *
  * whose coefficients I_2, I_3 are assembled from convolution-algorithm values
  * of the scaled demand matrix gammatilde at small auxiliary populations. The
- * expansion is available at 1, 2 or 3 terms, as in the original package.
+ * expansion is available at any number of terms: 1, 2 and 3 as in the original
+ * package, higher orders from detail::panacea_series.
  *
  * NOT-NORMAL-USAGE. MATLAB returns NaN when min(alpha) < 0. The port reports
  * it through a flag on the result rather than a NaN, so a caller that ignores
@@ -45,6 +46,62 @@
 namespace line {
 namespace pfqn {
 
+namespace detail {
+
+/** One term coef * prod_j beta_j^a_j * G(m) of the PANACEA series. */
+struct PanaceaTerm {
+    double c;             ///< coefficient, prod_j m_j! folded in
+    std::vector<int> a;   ///< powers of beta_j (of N_j in the load-dependent form)
+    std::vector<int> m;   ///< pseudonetwork population
+};
+
+/**
+ * Coefficients of the McKenna-Mitra normal-usage series, orders 0..order.
+ *
+ * With N_j = beta_j Nt and x_j = sum_i gammatilde_ij v_i, v_i iid Exp(1), the
+ * PANACEA integral is E[exp(S)] with
+ * S = sum_{k>=2} (-1)^(k+1)/k Nt^-(k-1) sum_j beta_j x_j^k, and the coefficient
+ * F_n of Nt^-n follows from the power-series exponential
+ * n F_n = sum_{k=1..n} k s_k F_{n-k}, s_k = (-1)^k/(k+1) sum_j beta_j x_j^(k+1).
+ * Since E[prod_j x_j^m_j] = prod_j m_j! G(gammatilde, m), element n lists the
+ * terms of A_n with prod_j m_j! folded into the coefficient. Terms are not
+ * merged. Orders 1 and 2 reproduce the explicit A1 and A2. Shared with
+ * pfqn_panaceald, which reads N_j for beta_j and the pseudonetwork for G.
+ */
+inline std::vector<std::vector<PanaceaTerm> > panacea_series(std::size_t p, std::size_t order) {
+    std::vector<std::vector<PanaceaTerm> > F(order + 1);
+    PanaceaTerm t0;
+    t0.c = 1.0;
+    t0.a.assign(p, 0);
+    t0.m.assign(p, 0);
+    F[0].push_back(t0);
+    for (std::size_t n = 1; n <= order; ++n) {
+        for (std::size_t k = 1; k <= n; ++k) {
+            const double ck = (static_cast<double>(k) / static_cast<double>(n)) *
+                              ((k % 2 == 0) ? 1.0 : -1.0) / static_cast<double>(k + 1);
+            const std::vector<PanaceaTerm>& prev = F[n - k];
+            for (std::size_t q = 0; q < prev.size(); ++q)
+                for (std::size_t j = 0; j < p; ++j) {
+                    PanaceaTerm t = prev[q];
+                    t.c = ck * prev[q].c;
+                    t.a[j] += 1;
+                    t.m[j] += static_cast<int>(k) + 1;
+                    F[n].push_back(t);
+                }
+        }
+    }
+    for (std::size_t n = 0; n <= order; ++n)
+        for (std::size_t q = 0; q < F[n].size(); ++q) {
+            double mf = 1.0;
+            for (std::size_t j = 0; j < p; ++j)
+                for (int e = 2; e <= F[n][q].m[j]; ++e) mf *= static_cast<double>(e);
+            F[n][q].c *= mf;
+        }
+    return F;
+}
+
+}  // namespace detail
+
 /** Return value of pfqn_panacea, mirroring [Gn, lGn]. */
 template <class T>
 struct PanaceaResult {
@@ -60,7 +117,8 @@ struct PanaceaResult {
  * @param L     (M x R) demands
  * @param N     (R) population
  * @param Z     (R) think times; empty means MATLAB's 1e-8 placeholder
- * @param terms 1, 2 or 3
+ * @param terms number of terms of the normal-usage series, a positive integer;
+ *              orders past the third come from detail::panacea_series
  */
 template <class T>
 PanaceaResult<T> pfqn_panacea(const Matrix<T>& L, const std::vector<int>& N,
@@ -71,8 +129,8 @@ PanaceaResult<T> pfqn_panacea(const Matrix<T>& L, const std::vector<int>& N,
     using std::log;
     const std::size_t q = L.rows(), p = L.cols();
     if (N.size() != p) throw InputError("pfqn_panacea: L and N disagree on the class count");
-    if (terms < 1 || terms > 3)
-        throw InputError("pfqn_panacea: the terms parameter must be 1, 2 or 3");
+    if (terms < 1)
+        throw InputError("pfqn_panacea: the terms parameter must be a positive integer");
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     std::vector<T> Zv = Z;
     if (Zv.empty()) Zv.assign(p, num_traits<T>::from_double(1e-8));
@@ -167,6 +225,24 @@ PanaceaResult<T> pfqn_panacea(const Matrix<T>& L, const std::vector<int>& N,
             }
         }
         I.push_back(T(A2 / T(Nt * Nt)));
+    }
+    if (terms >= 4) {
+        // orders 3.. by the general recursion; orders 0..2 stay explicit above
+        const std::vector<std::vector<detail::PanaceaTerm> > series =
+            detail::panacea_series(p, static_cast<std::size_t>(terms - 1));
+        T Ntn = T(Nt * Nt);
+        for (std::size_t n = 3; n < static_cast<std::size_t>(terms); ++n) {
+            Ntn = T(Ntn * Nt);
+            T An = zero;
+            for (std::size_t t = 0; t < series[n].size(); ++t) {
+                const detail::PanaceaTerm& pt = series[n][t];
+                T w = num_traits<T>::from_double(pt.c);
+                for (std::size_t j = 0; j < p; ++j)
+                    for (int e = 0; e < pt.a[j]; ++e) w = T(w * beta[j]);
+                An += T(w * pfqn_ca(gt, pt.m, noZ).G);
+            }
+            I.push_back(T(An / Ntn));
+        }
     }
 
     T Isum = zero;

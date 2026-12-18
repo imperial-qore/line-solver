@@ -615,6 +615,16 @@ public class State implements Serializable {
 
 
         if (sn.isstation.get(ind) == 1) {
+            // Matching (FCFM) stations keep an ordered word of (class, patience
+            // phase) pairs and pair jobs off on arrival; see MatchingStation.
+            if (sn.sched.get(sn.stations.get(ist)) == SchedStrategy.FCFM) {
+                int Vm = (int) Matrix.extractRows(sn.nvars, ind, ind + 1, null).elementSum();
+                Ret.EventResult mResult = MatchingStation.afterEvent(sn, ind, ist, inspace, event, jobClass, R, Vm, isSimulation);
+                if (!isSimulation) {
+                    eventCache.put(key, mResult);
+                }
+                return mResult;
+            }
             // Pass-and-swap / order-independent stations use a dedicated
             // ordered-list representation; handle them before the server split.
             if (sn.sched.get(sn.stations.get(ist)) == SchedStrategy.PAS || sn.sched.get(sn.stations.get(ist)) == SchedStrategy.OI) {
@@ -1930,6 +1940,40 @@ public class State implements Serializable {
         }
     }
 
+    /**
+     * Validates a network state given as one LOCAL state row per stateful node, the
+     * cell-array form of MATLAB {@code State.isValid(sn, ncell)}: each station's row
+     * is decoded with toMarginal into its per-class job counts, which are then
+     * checked as {@link #isValid(NetworkStruct, Matrix, Matrix)} checks them. As in
+     * the reference (called with two arguments), the running-job counts are not
+     * checked against the servers. A stateful node that is not a station (a Router,
+     * a Cache) holds no jobs and contributes nothing; the reference indexes it by a
+     * NaN station and cannot take it at all.
+     *
+     * @param sn         network structure
+     * @param nodeStates local state of each stateful node, keyed like {@code sn.state}
+     * @return true when the state satisfies the capacity and population constraints
+     */
+    public static boolean isValid(NetworkStruct sn, Map<StatefulNode, Matrix> nodeStates) {
+        Matrix n = new Matrix(sn.nstations, sn.nclasses);
+        for (int isf = 0; isf < sn.nstateful; isf++) {
+            int ind = (int) sn.statefulToNode.get(isf);
+            if (sn.isstation.get(ind, 0) == 0) {
+                continue;
+            }
+            int ist = (int) sn.nodeToStation.get(ind);
+            Matrix local = nodeStates.get(sn.stateful.get(isf));
+            if (local == null || local.isEmpty()) {
+                return false;
+            }
+            StateMarginalStatistics m = ToMarginal.toMarginal(sn, ind, local, null, null, null, null, null);
+            for (int r = 0; r < sn.nclasses; r++) {
+                n.set(ist, r, m.nir.get(0, r));
+            }
+        }
+        return isValid(sn, n, new Matrix(0, 0));
+    }
+
     // Currently no need at this stage as not using as part of SolverFluid implementation
     public static boolean isValid(NetworkStruct sn, Matrix n, Matrix s) {
 
@@ -1940,7 +1984,7 @@ public class State implements Serializable {
             return false;
         }
 
-        // TODO (open, unresolved): multi-state initial placement is not implemented; see git history for the MATLAB reference lines this was ported from
+        // a state given as one local row per stateful node goes through isValid(sn, nodeStates)
 
         int R = sn.nclasses;
         Matrix K = new Matrix(1, R);
@@ -2028,194 +2072,24 @@ public class State implements Serializable {
      * @return Ret.reachableSpaceGeneratorResult containing reachable state spaces
      */
     public static Ret.reachableSpaceGeneratorResult reachableSpaceGenerator(NetworkStruct sn, SolverOptions options) {
-        int nstateful = sn.nstateful;
-        int R = sn.nclasses;
-        Matrix N = sn.njobs;
-        Map<Integer, Sync> sync = sn.sync;
-        Matrix csmask = sn.csmask;
-
-        // Initialize data structures
-        List<List<Matrix>> stack = new ArrayList<>();
-        List<Matrix> initialStateList = new ArrayList<>();
-        for (int i = 0; i < nstateful; i++) {
-            StatefulNode statefulNode = sn.stateful.get(i);
-            initialStateList.add(sn.state.get(statefulNode).transpose());
-        }
-        stack.add(initialStateList);
-
-        Matrix SSq = new Matrix(0, 0);
-        int A = sync.size();
-        boolean isSimulation = false;
-        int local = sn.nnodes + 1;
-
-        // Pre-compute sync action information
-        List<Integer> node_a = new ArrayList<>();
-        List<Integer> node_p = new ArrayList<>();
-        List<Integer> class_a = new ArrayList<>();
-        List<Integer> class_p = new ArrayList<>();
-        List<EventType> event_a = new ArrayList<>();
-        List<EventType> event_p = new ArrayList<>();
-
-        for (int act = 0; act < A; act++) {
-            Sync syncAction = sync.get(act);
-            Event active = syncAction.active.get(0);
-            Event passive = syncAction.passive.get(0);
-
-            node_a.add(active.getNode());
-            node_p.add(passive.getNode());
-            class_a.add(active.getJobClass());
-            class_p.add(passive.getJobClass());
-            event_a.add(active.getEvent());
-            event_p.add(passive.getEvent());
-        }
-
-        // Initialize space arrays
-        List<Matrix> space = new ArrayList<>();
-        for (int i = 0; i < nstateful; i++) {
-            StatefulNode statefulNode = sn.stateful.get(i);
-            space.add(sn.state.get(statefulNode));
-        }
-
-        Matrix SSh = new Matrix(1, nstateful);
-        for (int i = 0; i < nstateful; i++) {
-            SSh.set(0, i, 1); // Initial state hash indices (1-based)
-        }
-
-        List<Integer> stack_index = new ArrayList<>();
-        stack_index.add(1);
-        List<Integer> maxstatesz = new ArrayList<>(Collections.nCopies(nstateful, 0));
-
-        // Main state exploration loop
-        while (!stack.isEmpty()) {
-            if (stack.isEmpty()) {
-                // Construct final state space matrix
-                SSq = new Matrix(SSh.getNumRows(), 0);
-                int colCtr = 0;
-                for (int i = 0; i < nstateful; i++) {
-                    int spaceCols = space.get(i).getNumCols();
-                    Matrix newSSq = new Matrix(SSh.getNumRows(), SSq.getNumCols() + spaceCols);
-
-                    // Copy existing columns
-                    for (int row = 0; row < SSq.getNumRows(); row++) {
-                        for (int col = 0; col < SSq.getNumCols(); col++) {
-                            newSSq.set(row, col, SSq.get(row, col));
-                        }
-                    }
-
-                    // Add new columns from space[i]
-                    for (int row = 0; row < SSh.getNumRows(); row++) {
-                        int hashIdx = (int) SSh.get(row, i) - 1; // Convert to 0-based
-                        for (int col = 0; col < spaceCols; col++) {
-                            newSSq.set(row, SSq.getNumCols() + col, space.get(i).get(hashIdx, col));
-                        }
-                    }
-                    SSq = newSSq;
-                }
-
-                // Update network structure with computed space
-                NetworkStruct updatedSn = sn.copy();
-                for (int i = 0; i < nstateful; i++) {
-                    StatefulNode statefulNode = sn.stateful.get(i);
-                    updatedSn.space.put(statefulNode, space.get(i));
-                }
-
-                return new Ret.reachableSpaceGeneratorResult(SSq, SSh, updatedSn);
-            }
-
-            // Pop state from stack
-            List<Matrix> stateCell = stack.get(stack.size() - 1);
-            stack.remove(stack.size() - 1);
-            int ih = stack_index.get(stack_index.size() - 1);
-            stack_index.remove(stack_index.size() - 1);
-
-            // Process synchronization actions
-            List<Integer> enabled_sync = new ArrayList<>();
-            List<Double> enabled_rates = new ArrayList<>();
-            List<List<Matrix>> newStateCells = new ArrayList<>();
-
-            for (int act = 0; act < A; act++) {
-                // Simplified event processing - key logic from MATLAB
-                int activeNode = node_a.get(act);
-                int activeClass = class_a.get(act);
-                EventType activeEvent = event_a.get(act);
-
-                int activeStateful = (int) sn.nodeToStateful.get(activeNode);
-                Matrix activeState = stateCell.get(activeStateful);
-
-                Ret.EventResult activeResult = afterEvent(sn, activeNode, activeState, activeEvent, activeClass, isSimulation);
-
-                if (activeResult.outspace != null && !activeResult.outspace.isEmpty() &&
-                        activeResult.outrate != null && activeResult.outrate.elementSum() > 0) {
-
-                    // Store enabled transition
-                    enabled_sync.add(act);
-                    enabled_rates.add(activeResult.outrate.get(0, 0));
-
-                    List<Matrix> newStateCell = new ArrayList<>(stateCell);
-                    newStateCell.set(activeStateful, activeResult.outspace);
-                    newStateCells.add(newStateCell);
-                }
-            }
-
-            // Process enabled transitions
-            for (int firingCtr = 0; firingCtr < enabled_rates.size(); firingCtr++) {
-                if (enabled_rates.get(firingCtr) > 0) {
-                    List<Matrix> newState = newStateCells.get(firingCtr);
-
-                    // Compute hash for new state
-                    Matrix hashednewstate = new Matrix(1, nstateful);
-                    for (int i = 0; i < nstateful; i++) {
-                        Matrix stateMatrix = newState.get(i);
-                        int hashIdx = Matrix.matchrow(space.get(i), stateMatrix);
-
-                        if (hashIdx < 0) {
-                            // Add new state to space
-                            Matrix currentSpace = space.get(i);
-                            Matrix newSpace = new Matrix(currentSpace.getNumRows() + 1, currentSpace.getNumCols());
-                            for (int row = 0; row < currentSpace.getNumRows(); row++) {
-                                for (int col = 0; col < currentSpace.getNumCols(); col++) {
-                                    newSpace.set(row, col, currentSpace.get(row, col));
-                                }
-                            }
-                            for (int col = 0; col < stateMatrix.getNumCols(); col++) {
-                                newSpace.set(currentSpace.getNumRows(), col, stateMatrix.get(0, col));
-                            }
-                            space.set(i, newSpace);
-                            hashIdx = currentSpace.getNumRows();
-                        }
-                        hashednewstate.set(0, i, hashIdx + 1); // 1-based indexing
-                    }
-
-                    // Check if this state combination already exists
-                    int existingStateIdx = Matrix.matchrow(SSh, hashednewstate);
-                    if (existingStateIdx < 0) {
-                        // Add new state combination
-                        Matrix newSSh = new Matrix(SSh.getNumRows() + 1, SSh.getNumCols());
-                        for (int row = 0; row < SSh.getNumRows(); row++) {
-                            for (int col = 0; col < SSh.getNumCols(); col++) {
-                                newSSh.set(row, col, SSh.get(row, col));
-                            }
-                        }
-                        for (int col = 0; col < hashednewstate.getNumCols(); col++) {
-                            newSSh.set(SSh.getNumRows(), col, hashednewstate.get(0, col));
-                        }
-                        SSh = newSSh;
-
-                        // Add to exploration stack
-                        stack.add(newState);
-                        stack_index.add(SSh.getNumRows());
-                    }
-                }
+        // The walk is Ctmc_ssg_fj's, which explores sn.sync exactly as MATLAB's
+        // reachableSpaceGenerator.m does (active event, then the passive event
+        // of the same synchronization, every outcome row of both) and adds the
+        // fork (sn.fjsync) and Petri-net (sn.gsync) firings only when the model
+        // has them. This method used to carry its own walk, which fired only the
+        // active half of a synchronization, kept only its first outcome, and
+        // never reached its result assembly, so it returned an empty space.
+        NetworkStruct work = sn.copy();
+        jline.api.mc.CtmcSsgReachabilityResult r = jline.api.mc.Ctmc_ssg_fj.ctmc_ssg_fj(work, options);
+        // Ctmc_ssg_fj hashes with 0-based row indices into sn.space; this
+        // method's contract (MATLAB's) is 1-based.
+        Matrix SSh = r.stateSpaceHashed.copy();
+        for (int s = 0; s < SSh.getNumRows(); s++) {
+            for (int isf = 0; isf < SSh.getNumCols(); isf++) {
+                SSh.set(s, isf, SSh.get(s, isf) + 1);
             }
         }
-
-        // This should not be reached, but provide fallback
-        NetworkStruct updatedSn = sn.copy();
-        for (int i = 0; i < nstateful; i++) {
-            StatefulNode statefulNode = sn.stateful.get(i);
-            updatedSn.space.put(statefulNode, space.get(i));
-        }
-        return new Ret.reachableSpaceGeneratorResult(SSq, SSh, updatedSn);
+        return new Ret.reachableSpaceGeneratorResult(r.stateSpace, SSh, r.sn);
     }
 
     /**
@@ -3614,10 +3488,22 @@ public class State implements Serializable {
             return 0.0;
         }
         Matrix row = sn.state.get(sn.stateful.get(isf));
-        if (row == null || row.getNumRows() == 0 || r >= row.getNumCols()) {
+        if (row == null || row.getNumRows() == 0) {
             return 0.0;
         }
-        return row.get(0, r);
+        // Decoded through toMarginal, as MATLAB State.initialOccupancy does. The decoder needs a state of the
+        // enumerated width; before the space exists the declared row can be narrower, in which case the raw
+        // per-class count is the best available reading.
+        Matrix first = Matrix.extractRows(row, 0, 1);
+        try {
+            Matrix nir = ToMarginal.toMarginal(sn, ind, first, null, null, null, null, null).nir;
+            if (nir != null && r < nir.getNumCols()) {
+                return nir.get(0, r);
+            }
+            return 0.0;
+        } catch (RuntimeException e) {
+            return r < row.getNumCols() ? row.get(0, r) : 0.0;
+        }
     }
 
 }

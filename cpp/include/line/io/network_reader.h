@@ -49,9 +49,25 @@
 namespace line {
 namespace io {
 
+/** The envelope's `model.type` of a parsed document; empty when it declares none. */
+inline std::string linemodel_type(const nlohmann::json& root) {
+    const nlohmann::json& model = root.contains("model") ? root.at("model") : root;
+    if (!model.is_object() || !model.contains("type") || !model.at("type").is_string())
+        return std::string();
+    return model.at("type").get<std::string>();
+}
+
 namespace detail {
 
 using json = nlohmann::json;
+
+inline json read_model_document(std::istream& in, const std::string& source) {
+    try {
+        return json::parse(in);
+    } catch (const json::exception& e) {
+        throw InputError(ErrorKind{"Format"}, "Malformed model JSON in " + source + ": " + e.what());
+    }
+}
 
 /**
  * A model.json number that may arrive as the wire's INFINITY SPELLING.
@@ -212,7 +228,8 @@ inline lang::SchedStrategy sched_from_json(const std::string& s) {
     if (s == "EDF" || s == "edf") return S::EDF;
     if (s == "PAS" || s == "pas") return S::PAS;
     if (s == "OI" || s == "oi") return S::OI;
-    if (s == "RR" || s == "rr") return S::RR;  // round robin; its "quantum" is read with the node
+    if (s == "RR" || s == "rr") return S::RR;
+    if (s == "FCFM" || s == "fcfm") return S::FCFM;  // the Matching node  // round robin; its "quantum" is read with the node
     if (s == "REF" || s == "ref") return S::REF;
     if (s == "EXT" || s == "ext") return S::EXT;
     throw UnsupportedError(ErrorKind{"Import"}, "network_reader: unsupported scheduling discipline '" + s + "'");
@@ -225,6 +242,8 @@ inline lang::DropStrategy drop_from_json(const std::string& s) {
     if (s == "drop") return D::DROP;
     if (s == "waitingQueue") return D::WAITQ;
     if (s == "blockingAfterService") return D::BAS;
+    if (s == "blockingBeforeService") return D::BBS;
+    if (s == "resamplingRepetitiveService") return D::RSRD;
     if (s == "retrial") return D::RETRIAL;
     if (s == "retrialWithLimit") return D::RETRIAL_WITH_LIMIT;
     return D::WAITQ;
@@ -1353,7 +1372,7 @@ inline void reject_unconsumed_model_keys(const json& model) {
  * arrival and routing are applied.
  */
 template <class T>
-qn::Network<T> build_network_from_json(const detail::json& root) {
+qn::Network<T> build_network_from_json(const detail::json& root) try {
     using detail::json;
     const json& model = root.contains("model") ? root.at("model") : root;
     const std::string mtype = model.value("type", std::string("Network"));
@@ -1385,12 +1404,16 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
     qn::Network<T> net(model.value("name", std::string("model")));
     net.set_log_path(model.value("logPath", std::string()));
 
-    // A ClassSwitch node needs the class count at construction and a Join needs
-    // its Fork to exist, while a closed class needs its reference node. That
-    // cycle is broken by ordering the declarations, not by post-hoc setters:
-    // every node a class or a Join can depend on is created first (pass 1a),
-    // then the classes (1b), then the dependent nodes (1c). Routing is wired by
-    // node NAME (pass 3), so this reordering never perturbs the parity table.
+    // A ClassSwitch matrix and a Cache's class maps are indexed by the classes, a
+    // Join needs its Fork and a Transition's arcs name other nodes, while a
+    // closed class needs its reference node. EVERY NODE IS NEVERTHELESS CREATED
+    // IN DOCUMENT ORDER (pass 1a), which is MATLAB's node order: a Source, Cache,
+    // Sink document keeps the Cache second, so its stateful index (its rows in
+    // `sn.rt` and `sn.visits`) and the node table are the reference's. The
+    // class-dependent content is installed afterwards, once the classes exist
+    // (1b): the ClassSwitch matrix and the cache parameters in 1c, the Join's
+    // Fork in 1c, the transition modes in 1d. Routing is wired by node NAME
+    // (pass 3).
     const json& nodes = model.at("nodes");
     std::map<std::string, std::size_t> node_idx;
     std::vector<std::string> node_type(nodes.size());
@@ -1401,15 +1424,30 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
     for (std::size_t i = 0; i < nodes.size(); ++i) {
         const json& nd = nodes[i];
         const std::string& type = node_type[i];
-        // A Join is a STATION, so deferring its creation would shift every
-        // station index after it and rotate the station rows of the result
-        // document; it is declared here, in model order, and bound to its Fork
-        // in pass 1c. ClassSwitch, Cache and Transition are plain nodes, so
-        // their late creation perturbs no station index.
-        if (type == "ClassSwitch" || type == "Cache" || type == "Transition") continue;
+        // A Join is a STATION, declared here and bound to its Fork in pass 1c. A
+        // ClassSwitch, a Cache and a Transition are declared here as well, so
+        // the node order is the document's, and receive their content in 1c/1d.
         const std::string name = nd.at("name").get<std::string>();
         std::size_t idx = 0;
-        if (type == "Source") {
+        if (type == "ClassSwitch") {
+            // The matrix is (nclasses x nclasses): installed in 1c.
+            idx = net.add_class_switch(name);
+        } else if (type == "Cache") {
+            // The popularity and the hit/miss maps are class-indexed: the
+            // parameters are installed in 1c, replacing this empty record.
+            idx = net.add_cache(name, qn::CacheParam<T>());
+        } else if (type == "Transition") {
+            // The modes are read in 1d, once every node an arc may name exists.
+            // The record registered here only satisfies `add_transition`'s
+            // one-mode precondition and is replaced there wholesale; the
+            // pending-arc overload is not used because its arcs, materialised
+            // by `get_struct`, would overwrite the matrices 1d builds.
+            qn::TransitionParam<T> pre;
+            pre.nmodes = 1;
+            pre.enabling.assign(1, Matrix<T>());
+            pre.firing.assign(1, Matrix<T>());
+            idx = net.add_transition(name, pre);
+        } else if (type == "Source") {
             idx = net.add_source(name);
         } else if (type == "Sink") {
             idx = net.add_sink(name);
@@ -1789,8 +1827,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
                     }
                 }
             }
-            idx = net.add_cache(name, cp);
-            node_idx[name] = idx;
+            net.raw_struct().nodeparam[node_idx.at(name)] = cp;
             continue;
         }
         if (type == "Join") {
@@ -1843,9 +1880,9 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
                             num_traits<T>::from_double(ci.value().get<double>());
                 }
             }
-            idx = net.add_class_switch(name, C);
+            idx = node_idx.at(name);
+            net.set_class_switch_matrix(idx, C);
         }
-        node_idx[name] = idx;
     }
 
     // -- Pass 1d: Transitions, whose arcs name other nodes. -------------------
@@ -2128,7 +2165,8 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
                 }
             }
         }
-        node_idx[name] = net.add_transition(name, tp);
+        // The node was declared in pass 1a, in document order.
+        net.raw_struct().transparam[node_idx.at(name)] = tp;
     }
 
     // -- Pass 2: per-node parameters (service/arrival, servers, CS matrix). ---
@@ -2996,6 +3034,8 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
         }
     }
     return net;
+} catch (const detail::json::exception& e) {
+    throw InputError(ErrorKind{"Model"}, std::string("network_reader: invalid model: ") + e.what());
 }
 
 /** Parse a model.json file into a `qn::Network<T>`. */
@@ -3003,13 +3043,7 @@ template <class T>
 qn::Network<T> read_network_json(const std::string& path) {
     std::ifstream in(path.c_str());
     if (!in) throw InputError(ErrorKind{"File"}, "network_reader: cannot open " + path);
-    detail::json root;
-    try {
-        in >> root;
-    } catch (const detail::json::parse_error& e) {
-        throw InputError(ErrorKind{"Format"}, "network_reader: malformed JSON in " + path + ": " + e.what());
-    }
-    return build_network_from_json<T>(root);
+    return build_network_from_json<T>(detail::read_model_document(in, path));
 }
 
 }  // namespace io

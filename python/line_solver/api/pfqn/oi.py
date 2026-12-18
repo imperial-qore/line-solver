@@ -945,14 +945,11 @@ def _oi_opt(options, name, default):
     if isinstance(options, dict):
         v = options.get(name, None)
     else:
-        try:
-            v = getattr(options, name, None)
-        except Exception:
-            v = None
+        v = getattr(options, name, None)
         if v is None and hasattr(options, 'get'):
             try:
                 v = options.get(name, None)
-            except Exception:
+            except TypeError:  # a get() that takes no default is no field lookup
                 v = None
     if v is None:
         return default
@@ -961,7 +958,7 @@ def _oi_opt(options, name, default):
     return v
 
 
-def pfqn_oi_mixed(lam, N, mu: Callable, options=None):
+def pfqn_oi_mixed(lam, N, mu: Callable, options=None, admissible: Optional[Callable] = None):
     """Closed-lattice tables of an order-independent station visited by CLOSED
     and OPEN classes, with the open classes summed out exactly.
 
@@ -1001,12 +998,33 @@ def pfqn_oi_mixed(lam, N, mu: Callable, options=None):
     the tables move by less than options.tol (relative); METHOD is then
     'oi.trunc', and the run fails by name past options.maxstates macrostates.
 
+    ADMISSIBLE SET. With ``admissible`` given, the station only holds count
+    vectors n with admissible(n) true, and an arrival that would leave the set
+    is lost. The stationary law is the unrestricted OI law renormalized over
+    the set (Berezner, Kriel, Krzesinski 1995, Sec. 6; Berezner, Krzesinski
+    1996), which holds when the set contains 0 and is closed under removing a
+    job (n admissible implies n - e_r admissible for every r with n_r > 0); a
+    mask that is not is refused by name. The recursion then runs over the
+    admissible macrostates only. The cutoff search treats the mask as part of
+    the rate and then probes it options.taumax beyond each saturated
+    coordinate, growing the cutoffs until the mask is constant on each
+    macrostate; a mask that does not saturate within options.taumax is frozen
+    with the rate in 'oi.trunc'.
+    Example: the FCFM non-bipartite matching model (Comte 2022) is the open
+    station with mu(n) = lambda(N(supp n)) and admissible(n) true when supp n
+    is an independent set of the compatibility graph. A loss station is NOT
+    quasi-reversible, so the tables with a mask describe the station in
+    isolation only.
+
     Args:
         lam: (R,) closed visit ratios / open offered traffic (>= 0).
         N: (R,) closed populations, inf for an open class.
         mu: callable mu(n) on the per-class count vector (length R).
         options: dict or solver options; fields tol (1e-8), taumax (64),
             maxstates (2e6).
+        admissible: optional callable admissible(n) on the per-class count
+            vector (length R) returning True for an admissible state; None
+            for no restriction.
 
     Returns:
         (W, H, S, stable, tau, method): W is (prod(Nc+1),) over the closed
@@ -1020,6 +1038,8 @@ def pfqn_oi_mixed(lam, N, mu: Callable, options=None):
     maxstates = float(_oi_opt(options, 'maxstates', 2e6))
     if not callable(mu):
         raise ValueError('pfqn_oi_mixed: mu must be a callable mu(n) on the per-class count vector.')
+    if admissible is not None and not callable(admissible):
+        raise ValueError('pfqn_oi_mixed: admissible must be a callable admissible(n) on the per-class count vector.')
     lam = np.asarray(lam, dtype=float).ravel()
     N = np.asarray(N, dtype=float).ravel()
     R = lam.size
@@ -1057,7 +1077,42 @@ def pfqn_oi_mixed(lam, N, mu: Callable, options=None):
             v = 0.0
         return v
 
-    tauA, bounded = _oi_cutoffs(muA, openA, capA, taumax, maxstates)
+    if admissible is None:
+        admA = None
+        fCut = muA
+    else:
+        def admA(na):
+            n = np.zeros(R)
+            n[act] = na
+            b = admissible(n)
+            if np.size(b) != 1:
+                raise ValueError('pfqn_oi_mixed: admissible(n) must return a boolean scalar.')
+            return bool(np.asarray(b).ravel()[0])
+
+        if not admA(np.zeros(act.size, dtype=int)):
+            raise ValueError('pfqn_oi_mixed: the admissible set must contain the empty state.')
+
+        def fCut(na):
+            return muA(na) if admA(na) else -1.0   # -1 marks an inadmissible state
+
+    tauA, bounded = _oi_cutoffs(fCut, openA, capA, taumax, maxstates)
+    # The cutoff search compares neighbours inside the current box only, which
+    # a joint constraint such as sum(n) <= K passes long before it binds:
+    # verify the mask far beyond each saturated coordinate and grow the cutoffs
+    # until it holds.
+    while bounded and admA is not None:
+        bad = _oi_mask_check(admA, tauA, openA, capA, taumax)
+        if bad is None:
+            break
+        grow = openA & (bad > tauA)
+        tauA = tauA.copy()
+        tauA[grow] += 1
+        boxT = np.where(openA, tauA + 1, capA + 1)
+        if np.any(tauA[openA] > taumax) or float(np.prod(boxT.astype(float))) > maxstates:
+            tauA[grow] -= 1
+            bounded = False
+            break
+        tauA, bounded = _oi_cutoffs(fCut, openA, capA, taumax, maxstates, tauA)
     if not bounded:
         method = 'oi.trunc'
         T = max(int(np.max(tauA[openA])), 2)
@@ -1079,7 +1134,15 @@ def pfqn_oi_mixed(lam, N, mu: Callable, options=None):
                 na[openA] = np.minimum(na[openA], _tauT[openA])
                 return muA(na)
 
-            Ga, Ha, Sa, stable = _oi_macro(lamA, muT, tauT, openA, capA)
+            if admA is None:
+                admT = None
+            else:
+                def admT(na, _tauT=tauT):
+                    na = np.asarray(na).copy()
+                    na[openA] = np.minimum(na[openA], _tauT[openA])
+                    return admA(na)
+
+            Ga, Ha, Sa, stable = _oi_macro(lamA, muT, tauT, openA, capA, admT)
             if stable:
                 Wn, Hn, Sn = _oi_marginalize(Ga, Ha, Sa, tauT, openA, capA, act, closedIdx, dimsC, R)
                 if prevW is not None \
@@ -1091,7 +1154,7 @@ def pfqn_oi_mixed(lam, N, mu: Callable, options=None):
             T = 2 * T
         tauA = tauT
     else:
-        Ga, Ha, Sa, stable = _oi_macro(lamA, muA, tauA, openA, capA)
+        Ga, Ha, Sa, stable = _oi_macro(lamA, muA, tauA, openA, capA, admA)
         if stable:
             W, H, S = _oi_marginalize(Ga, Ha, Sa, tauA, openA, capA, act, closedIdx, dimsC, R)
     if not stable:
@@ -1102,14 +1165,16 @@ def pfqn_oi_mixed(lam, N, mu: Callable, options=None):
     return W, H, S, stable, tau, method
 
 
-def _oi_cutoffs(fAt, openA, capA, taumax, maxstates):
-    """Smallest open cutoffs tau with f(m + e_r) == f(m) whenever m_r = tau_r,
-    over the box (open: 0..tau, closed: 0..cap). Closed classes are never
-    searched. Returns (tau, bounded)."""
+def _oi_cutoffs(fAt, openA, capA, taumax, maxstates, tau0=None):
+    """Smallest open cutoffs tau (>= TAU0 when given) with f(m + e_r) == f(m)
+    whenever m_r = tau_r, over the box (open: 0..tau, closed: 0..cap). Closed
+    classes are never searched. Returns (tau, bounded)."""
     K = openA.size
     tolr = 1e-9
     tau = np.zeros(K, dtype=int)
     tau[openA] = 1
+    if tau0 is not None:
+        tau[openA] = np.maximum(tau[openA], np.asarray(tau0, dtype=int)[openA])
     bounded = True
 
     def box_size(t):
@@ -1151,8 +1216,35 @@ def _oi_cutoffs(fAt, openA, capA, taumax, maxstates):
     return tau, bounded
 
 
-def _oi_macro(lam, mu, tau, openA, capA):
-    """The saturation recursion over the box (open: 0..tau, closed: 0..cap)."""
+def _oi_mask_check(admA, tau, openA, capA, far):
+    """First count vector n with admA(n) false although admA(min(n, tau)) is
+    true, probing each admissible macrostate m with every nonempty subset of
+    its saturated open coordinates pushed FAR further out (None when none). For
+    a set closed under removing a job, admissibility at the far point covers
+    every state in between."""
+    K = openA.size
+    dims = np.where(openA, tau + 1, capA + 1).astype(int)
+    for li in range(int(np.prod(dims))):
+        m = np.zeros(K, dtype=int)
+        rem = li
+        for j in range(K):
+            m[j] = rem % dims[j]
+            rem //= dims[j]
+        satIdx = np.flatnonzero(openA & (m == tau))
+        if satIdx.size == 0 or not admA(m):
+            continue
+        for sbits in range(1, 2 ** satIdx.size):
+            pick = satIdx[[(sbits >> b) & 1 == 1 for b in range(satIdx.size)]]
+            n = m.copy()
+            n[pick] += far
+            if not admA(n):
+                return n
+    return None
+
+
+def _oi_macro(lam, mu, tau, openA, capA, adm=None):
+    """The saturation recursion over the box (open: 0..tau, closed: 0..cap),
+    restricted to the macrostates with adm(m) true when ADM is given."""
     R = lam.size
     dims = np.where(openA, tau + 1, capA + 1).astype(int)
     ngrid = int(np.prod(dims))
@@ -1168,13 +1260,22 @@ def _oi_macro(lam, mu, tau, openA, capA):
     H = np.zeros((ngrid, R))
     S = np.zeros((ngrid, R))
     muv = np.zeros(ngrid)
+    admv = np.ones(ngrid, dtype=bool)
     stable = True
     G[0] = 1.0
     for kk in range(1, ngrid):
         k = int(ord_[kk])
         m = counts[k, :]
-        muv[k] = mu(m)
         pos = np.flatnonzero(m > 0)
+        if adm is not None:
+            admv[k] = adm(m)
+            if not admv[k]:
+                continue    # outside the admissible set: weightless
+            if not np.all(admv[k - strides[pos]]):
+                raise ValueError('pfqn_oi_mixed: the admissible set is not closed under removing a job: '
+                                 'macrostate %s is admissible but one of its predecessors is not.'
+                                 % np.array2string(m))
+        muv[k] = mu(m)
         satm = np.zeros(R, dtype=bool)
         satm[pos] = openA[pos] & (m[pos] == tau[pos])
         den = muv[k] - float(np.sum(lam[satm]))
@@ -1240,7 +1341,7 @@ def _oi_marginalize(G, H, S, tau, openA, capA, act, closedIdx, dimsC, R):
     return W, Hout, Sout
 
 
-def pfqn_oi_open(lam, mu: Callable, options=None):
+def pfqn_oi_open(lam, mu: Callable, options=None, admissible: Optional[Callable] = None):
     """Exact steady-state means of an OPEN order-independent (OI) station fed by
     Poisson traffic.
 
@@ -1261,6 +1362,15 @@ def pfqn_oi_open(lam, mu: Callable, options=None):
         mu: callable mu(n) on the per-class count vector, permutation-invariant
             total service rate; mu(0) is not called.
         options: dict or solver options (tol, taumax, maxstates).
+        admissible: optional callable admissible(n) on the per-class count
+            vector. When given, the station holds only the states with
+            admissible(n) true and an arrival that would leave the set is lost
+            (an OI loss queue). The set must contain 0 and be closed under
+            removing a job; the law is the unrestricted one renormalized over
+            it, so Q, Usir and P0 are those of the loss queue. Example: the
+            FCFM non-bipartite matching model (Comte 2022) is
+            mu(n) = lambda(N(supp n)) with admissible(n) true when supp n is an
+            independent set of the compatibility graph. See pfqn_oi_mixed.
 
     Returns:
         (Q, Usir, P0, stable, tau, method): Q the (R,) mean class counts
@@ -1271,10 +1381,12 @@ def pfqn_oi_open(lam, mu: Callable, options=None):
     References:
         Berezner, Kriel, Krzesinski (1995). Queueing Systems 19:345-359.
         Bonald, Comte, Mathieu (2017). POMACS 1(2), Art. 41.
+        Berezner, Krzesinski (1996). Queueing Systems 23:331-335.
+        Comte (2022). Stochastic Models 38(1):1-36.
     """
     lam = np.asarray(lam, dtype=float).ravel()
     R = lam.size
-    W, H, S, stable, tau, method = pfqn_oi_mixed(lam, np.full(R, np.inf), mu, options)
+    W, H, S, stable, tau, method = pfqn_oi_mixed(lam, np.full(R, np.inf), mu, options, admissible)
     if not stable:
         Q = np.full(R, np.inf)
         Q[lam <= 0] = 0.0

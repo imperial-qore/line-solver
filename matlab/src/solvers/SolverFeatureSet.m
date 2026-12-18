@@ -262,7 +262,10 @@ classdef SolverFeatureSet < handle
             'PollingTimer', ...
             ... Round robin with a finite quantum (Haverkort 1998, Sect. 6.4),
             ... appended at the tail in all four codebases.
-            'SchedStrategy_RR'};
+            'SchedStrategy_RR', ...
+            ... First-come-first-matched stochastic matching node (Matching),
+            ... appended at the tail in all four codebases.
+            'SchedStrategy_FCFM'};
     end
     
     methods

@@ -138,7 +138,7 @@ class TBIMethod(ClosingMethod):
             M, K, Mu, Phi, phases, rt, nservers, sched, schedparam, x0, start_time
         )
 
-        QN, UN, RN, TN, _, _, _ = self._compute_metrics_closing(
+        QN, UN, RN, TN, QNt, UNt, TNt = self._compute_metrics_closing(
             xvec_it, xvec_t, t, M, K, Mu, Phi, phases, nservers, sched, schedparam
         )
 
@@ -150,13 +150,14 @@ class TBIMethod(ClosingMethod):
         AN = sn_get_arvr_from_tput(self.sn, TN) if TN is not None else None
         WN = sn_get_residt_from_respt(self.sn, RN, None) if RN is not None else None
 
-        # Transient queue-length trajectories from the accumulated state history.
-        QNt = self._build_qnt(xvec_t, M, K, Mu, phases, sched, schedparam)
+        # Fall back to single-point state history when _compute_metrics_closing had <=1 rows
+        if not QNt:
+            QNt = self._build_qnt(xvec_t, M, K, Mu, phases, sched, schedparam)
 
         return FLDResult(
             QN=QN, UN=UN, RN=RN, TN=TN, CN=CN, XN=XN, AN=AN, WN=WN,
             t=t if t is not None else np.array([0.0]),
-            QNt=QNt, UNt={}, TNt={},
+            QNt=QNt, UNt=UNt, TNt=TNt,
             xvec=xvec_it[-1] if xvec_it else x0,
             iterations=self.iterations,
             runtime=time.time() - start_time,

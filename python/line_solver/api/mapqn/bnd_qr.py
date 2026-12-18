@@ -195,7 +195,7 @@ def _add_definition_constraints_qr(model: MapqnLpModel, params: LinearReductionP
                     constraint.add_term(f'p1c_{j}_{k}_{j}_{nj}_{h}', 1.0)
                     model.add_constraint(constraint.eq(0.0))
 
-    # see _kb/03-api-layer.md for rationale
+    # ZER5: p2[j,nj,k,j,nj,h] = 0 for h != k (AMPL ZERO1)
     for j in range(1, M + 1):
         for nj in range(N + 1):
             for k in range(1, K[j - 1] + 1):
@@ -284,7 +284,7 @@ def _add_mean_indices_constraints_qr(model: MapqnLpModel, params: LinearReductio
                 constraint.add_term(f'p1_{i}_{k}_{i}_{ni}_{k}', -float(ni))
             model.add_constraint(constraint.eq(0.0))
 
-    # see _kb/03-api-layer.md for rationale
+    # CLEN: C[j,k,i] = sum{ni,h} ni * p1[j,k,i,ni,h]
     for j in range(1, M + 1):
         for k in range(1, K[j - 1] + 1):
             for i in range(1, M + 1):
@@ -318,7 +318,7 @@ def _add_balance_constraints_qr(model: MapqnLpModel, params: LinearReductionPara
                     constraint.add_term(f'U_{i}_{h}', -q2)
             model.add_constraint(constraint.eq(0.0))
 
-    # see _kb/03-api-layer.md for rationale
+    # MARG: p2[j,nj,k,j,nj,k] = sum{ni<=N-nj,h} p2[j,nj,k,i,ni,h] (AMPL MARGINALS)
     for j in range(1, M + 1):
         for k in range(1, K[j - 1] + 1):
             for nj in range(N + 1):
@@ -333,7 +333,7 @@ def _add_balance_constraints_qr(model: MapqnLpModel, params: LinearReductionPara
                                 f'p2_{j}_{nj}_{k}_{i}_{ni}_{h}', -1.0)
                     model.add_constraint(constraint.eq(0.0))
 
-    # see _kb/03-api-layer.md for rationale
+    # THM2: sum{i,ni>=1,h} ni*p2[j,nj,k,i,ni,h] = N*p2[j,nj,k,j,nj,k] (AMPL THM2)
     for j in range(1, M + 1):
         for k in range(1, K[j - 1] + 1):
             for nj in range(N + 1):
@@ -346,7 +346,7 @@ def _add_balance_constraints_qr(model: MapqnLpModel, params: LinearReductionPara
                 constraint.add_term(f'p2_{j}_{nj}_{k}_{j}_{nj}_{k}', -float(N))
                 model.add_constraint(constraint.eq(0.0))
 
-    # see _kb/03-api-layer.md for rationale
+    # THM30: level-crossing balance at an empty station, per arrival phase (AMPL THM30)
     for i in range(1, M + 1):
         for u in range(1, K[i - 1] + 1):
             constraint = model.constraint_builder()
@@ -367,7 +367,7 @@ def _add_balance_constraints_qr(model: MapqnLpModel, params: LinearReductionPara
                                 -params.q(i - 1, j - 1, k - 1, u - 1))
             model.add_constraint(constraint.eq(0.0))
 
-    # see _kb/03-api-layer.md for rationale
+    # THM3: level-crossing balance between n_i and n_i+1 (AMPL THM3)
     for i in range(1, M + 1):
         for ni in range(N):
             constraint = model.constraint_builder()

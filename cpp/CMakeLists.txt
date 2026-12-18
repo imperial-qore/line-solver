@@ -95,6 +95,32 @@ target_include_directories(line_mp INTERFACE
 target_compile_features(line_mp INTERFACE cxx_std_17)
 target_link_libraries(line_mp INTERFACE Threads::Threads)
 
+# WINDOWS (mingw-w64, UCRT): the OS calls behind include/line/util/platform.h
+# and util/subprocess.h are COMPILED, not inline, so that <windows.h> and
+# <winsock2.h> never reach a header: their macros (min, max, ERROR, DELETE,
+# IN, OUT, ...) collide with names all over the port. The archive is linked
+# INTERFACE so every consumer of line_mp gets it, and r/capi merges it into
+# libline_capi.a. _USE_MATH_DEFINES gives M_PI under -std=c++17, which glibc's
+# implicit _GNU_SOURCE provides on Linux and mingw's strict ANSI mode does not.
+if(WIN32)
+  add_library(line_mp_platform STATIC src/util/platform_win.cpp)
+  target_include_directories(line_mp_platform PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_compile_features(line_mp_platform PRIVATE cxx_std_17)
+  target_compile_definitions(line_mp_platform PRIVATE _USE_MATH_DEFINES)
+  target_link_libraries(line_mp_platform PUBLIC ws2_32)
+  target_compile_definitions(line_mp INTERFACE _USE_MATH_DEFINES)
+  target_link_libraries(line_mp INTERFACE line_mp_platform)
+  # BIG-OBJ COFF: a PE/COFF object holds at most 32767 sections, and with one
+  # COMDAT section per template instantiation line_cli.cpp alone emits ~90k
+  # (2026-11-30: `as: too many sections (90172)` / `file too big`, after the
+  # translation unit had compiled for an hour). -mbig-obj lifts the limit to
+  # 2^31; mingw's ld and ar read the format, so nothing downstream changes.
+  if(MINGW)
+    target_compile_options(line_mp INTERFACE -Wa,-mbig-obj)
+  endif()
+  message(STATUS "line_mp: Windows platform layer (src/util/platform_win.cpp, ws2_32)")
+endif()
+
 message(STATUS "line_mp: Boost.Multiprecision backends (BSL-1.0)")
 
 if(LINE_MP_USE_LAPACK)
@@ -297,6 +323,9 @@ target_link_libraries(ldes PRIVATE line_mp)
 function(line_mp_static_gcc_runtime tgt)
   if(LINE_MP_STATIC_GCC_RUNTIME AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT APPLE AND NOT WIN32)
     target_link_options(${tgt} PRIVATE -static-libstdc++ -static-libgcc)
+  elseif(LINE_MP_STATIC_GCC_RUNTIME AND MINGW)
+    # mingw: -static also takes libwinpthread, so the .exe needs no DLL beside it.
+    target_link_options(${tgt} PRIVATE -static)
   endif()
 endfunction()
 line_mp_static_gcc_runtime(line-cli)
@@ -304,8 +333,21 @@ line_mp_static_gcc_runtime(ldes)
 # SolverLDES in the facade runs this binary, so building line_mp_api builds it, and the facade looks in its
 # directory last. Without both, a program linking line_mp_api from its own build tree (the primer's recipe)
 # aborted its first tutorial with "no LDES engine was found".
-add_dependencies(line_mp_api ldes)
-target_compile_definitions(line_mp_api PUBLIC LINE_LDES_BUILD_DIR="$<TARGET_FILE_DIR:ldes>")
+#
+# LINE_MP_FACADE_BUILDS_LDES turns both off, and r/capi is the build that does
+# so: the R binding solves in-process through line_cli_core and never execs the
+# engine, and linking `ldes` there needs a LAPACK the binding only NAMES (R's
+# Rlapack, supplied when the package links), so the Windows cross build failed
+# on `cannot find -lRlapack` at ldes.exe. OFF also drops `ldes` from `all`, so
+# an R install does not compile it, and leaves no LINE_LDES_BUILD_DIR naming a
+# directory that holds no engine.
+option(LINE_MP_FACADE_BUILDS_LDES "Build ldes with line_mp_api and let SolverLDES find it there" ON)
+if(LINE_MP_FACADE_BUILDS_LDES)
+  add_dependencies(line_mp_api ldes)
+  target_compile_definitions(line_mp_api PUBLIC LINE_LDES_BUILD_DIR="$<TARGET_FILE_DIR:ldes>")
+else()
+  set_target_properties(ldes PROPERTIES EXCLUDE_FROM_ALL ON)
+endif()
 
 # The example gallery: `matlab/examples` and `python/examples` as one binary
 # that runs an example by the name its script carries. One translation unit per

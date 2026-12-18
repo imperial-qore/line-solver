@@ -134,6 +134,7 @@ def solver_mna_closed(sn, options=None) -> MAMResult:
     from ....constants import GlobalConstants
     from ....distributions.markovian import APH
     from ....lib.thirdparty.butools.queues import MMAPPH1FCFS
+    from ....lib.thirdparty import butools
     import numpy.matlib as ml
 
     start_time = time.time()
@@ -423,11 +424,19 @@ def solver_mna_closed(sn, options=None) -> MAMResult:
                 for k in range(K):
                     Q[ist, k] = GlobalConstants.FineTol / rates[ist, 0]
             else:
-                pdistr = MMAPPH1FCFS(
-                    [ml.matrix(np.asarray(D, dtype=np.float64)) for D in D_arr],
-                    [ml.matrix(np.asarray(pv, dtype=np.float64).reshape(1, -1)) for pv in pie_list],
-                    [ml.matrix(np.asarray(Tm, dtype=np.float64)) for Tm in D0_list],
-                    'ncDistr', maxLevel)
+                # MATLAB runs BuTools with BUT_CHECK_INPUT = false (lineStart),
+                # and sn_nonmarkov_toph fits a law with SCV < 1 by an ME whose
+                # pie has negative entries, which the PH check would refuse.
+                saved_check_input = butools.checkInput
+                butools.checkInput = False
+                try:
+                    pdistr = MMAPPH1FCFS(
+                        [ml.matrix(np.asarray(D, dtype=np.float64)) for D in D_arr],
+                        [ml.matrix(np.asarray(pv, dtype=np.float64).reshape(1, -1)) for pv in pie_list],
+                        [ml.matrix(np.asarray(Tm, dtype=np.float64)) for Tm in D0_list],
+                        'ncDistr', maxLevel)
+                finally:
+                    butools.checkInput = saved_check_input
                 # only the FIRST output is read, i.e. class 1's marginal; see
                 # quirk 1 in the module docstring
                 if isinstance(pdistr, (list, tuple)):

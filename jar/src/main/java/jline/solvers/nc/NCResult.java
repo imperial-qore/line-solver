@@ -30,6 +30,14 @@ public class NCResult extends SolverResult {
     public jline.solvers.nc.analyzers.Solver_nc_lossn_analyzer.LossnInfo lossn;
 
     /**
+     * Full output of Qsys_match_fcfm (edge matching rates, omega, blocking,
+     * P(empty), ...) for a model with a Matching node solved by
+     * Solver_nc_matching_analyzer, null otherwise. Mirrors MATLAB
+     * {@code result.Match}.
+     */
+    public jline.api.qsys.Qsys_match_fcfm.Result match;
+
+    /**
      * Perfect-sampling output of the {@code cftp} and {@code cftp.approx}
      * methods, null under every other method. {@code spaceAggr} holds the
      * distinct sampled states (one row each, stations as columns) and {@code pi}

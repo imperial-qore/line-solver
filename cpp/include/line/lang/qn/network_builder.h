@@ -41,6 +41,7 @@
 #include <vector>
 
 #include "line/api/sn/sn_fj_nodevisits_mmt.h"
+#include "line/api/sn/sn_fj_visits_spn.h"
 #include "line/api/sn/sn_validate_contract.h"
 #include "line/lang/distribution.h"
 #include "line/lang/prior.h"
@@ -185,7 +186,11 @@ class Network {
         return nd;
     }
 
-    /** A stateless routing node. */
+    /**
+     * A routing node. It is added unpromoted and made STATEFUL at refresh
+     * (`NetworkStruct::refresh_router_stateful`), as every Router is in the
+     * reference, once its routing strategy is known.
+     */
     std::size_t add_router(const std::string& nm) {
         const std::size_t nd = sn_.add_node(nm, NodeType::Router, false);
         init_node(nd);
@@ -195,8 +200,8 @@ class Network {
     /**
      * A Logger node: a pass-through that records every job crossing it.
      *
-     * It holds no jobs and changes no routing probability, so it is eliminated
-     * by the same stochastic complement that removes a Router; what makes it a
+     * It holds no jobs, is not stateful and changes no routing probability, so
+     * it is eliminated by the stochastic complement that builds `rt`; what makes it a
      * distinct node type is that `used_lang_features` emits Logger/LogTunnel
      * from it, so a solver with no logging refuses the model by name rather
      * than silently dropping the trace the user asked for.
@@ -748,6 +753,14 @@ class Network {
     void set_patience(std::size_t node, std::size_t cls, const Distrib<T>& dist,
                       lang::ImpatienceType kind = lang::ImpatienceType::RENEGING) {
         Station<T>& st = station_ref(node, cls, "set_patience");
+        // BALKING is state-based (`setBalking`), not a patience timer: refused as
+        // MATLAB `Queue.setPatience` and the JAR do, instead of stored and served
+        // as reneging.
+        if (kind == lang::ImpatienceType::BALKING)
+            throw UnsupportedError(ErrorKind{"Balking"},
+                "BALKING is not supported via setPatience (timer-based). Use setBalking(jobClass, "
+                "BalkingStrategy, thresholds) for state-based balking, or use ImpatienceType.RENEGING "
+                "for timer-based abandonment.");
         refuse_defective_patience(dist);
         if (kind == lang::ImpatienceType::RENEGING && std::isfinite(sn_.classes[cls - 1].population))
             closed_reneging_refusal(sn_.classes[cls - 1].name, " at queue \"" + sn_.nodes[node - 1].name + "\"");
@@ -755,6 +768,66 @@ class Network {
         grow_class_slot(st.impatience, cls, lang::ImpatienceType::NONE);
         st.patience[cls - 1] = dist;
         st.impatience[cls - 1] = kind;
+    }
+
+    /**
+     * `Matching.setCompatibility(class1, class2)`: one undirected edge of the
+     * compatibility graph of a Matching (FCFM) station; `value = false` removes
+     * it. A class cannot be compatible with itself.
+     */
+    void set_compatibility(std::size_t node, std::size_t a, std::size_t b, bool value = true) {
+        Station<T>& st = matching_ref(node, "setCompatibility");
+        const std::size_t R = sn_.classes.size();
+        if (a < 1 || b < 1 || a > R || b > R)
+            throw InputError(ErrorKind{"Argument"},
+                             "setCompatibility(class1, class2): both classes must belong to the model of node " +
+                                 sn_.nodes[node - 1].name + ".");
+        if (a == b) throw InputError(ErrorKind{"Argument"}, "A class cannot be compatible with itself.");
+        const std::size_t n = std::max(st.compatibility.size(), std::max(a, b));
+        st.compatibility.resize(n);
+        for (auto& row : st.compatibility) row.resize(n, false);
+        st.compatibility[a - 1][b - 1] = value;
+        st.compatibility[b - 1][a - 1] = value;
+    }
+
+    /**
+     * `Matching.setCompatibility(G)`: the whole graph at once; any nonzero
+     * entry is an edge. G must be square, symmetric, with a zero diagonal.
+     */
+    void set_compatibility(std::size_t node, const Matrix<double>& G) {
+        Station<T>& st = matching_ref(node, "setCompatibility");
+        const std::size_t n = G.rows();
+        if (G.cols() != n) throw InputError(ErrorKind{"Argument"}, "The compatibility matrix must be square.");
+        std::vector<std::vector<bool>> B(n, std::vector<bool>(n, false));
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j) B[i][j] = G(i, j) != 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (B[i][i])
+                throw InputError(ErrorKind{"Argument"},
+                                 "A class cannot be compatible with itself (the diagonal of G must be zero).");
+            for (std::size_t j = 0; j < n; ++j)
+                if (B[i][j] != B[j][i])
+                    throw InputError(ErrorKind{"Argument"},
+                                     "The compatibility graph is undirected: G must be symmetric.");
+        }
+        st.compatibility = B;
+    }
+
+    /** `Matching.getCompatibility()`: the R x R 0/1 graph of a Matching station. */
+    Matrix<double> get_compatibility(std::size_t node) {
+        Station<T>& st = matching_ref(node, "getCompatibility");
+        const std::size_t R = sn_.classes.size();
+        Matrix<double> G(R, R, 0.0);
+        for (std::size_t i = 0; i < st.compatibility.size(); ++i)
+            for (std::size_t j = 0; j < st.compatibility[i].size(); ++j) {
+                if (!st.compatibility[i][j]) continue;
+                if (i >= R || j >= R)
+                    throw InputError(ErrorKind{"Argument"}, "The compatibility graph of node " +
+                                                                sn_.nodes[node - 1].name +
+                                                                " refers to classes the model does not have.");
+                G(i, j) = 1.0;
+            }
+        return G;
     }
 
     /** `Queue.setOrbitImpatience(class, dist)`: abandonment from the retrial orbit. */
@@ -1465,6 +1538,13 @@ class Network {
                             lang::ImpatienceType kind = lang::ImpatienceType::RENEGING) {
         const std::size_t K = sn_.classes.size();
         if (cls == 0 || cls > K) throw InputError("set_class_patience: class index out of range");
+        // BALKING through setPatience is refused, as MATLAB `JobClass.setPatience`
+        // and the JAR: balking is state-based (`setBalking`).
+        if (kind == lang::ImpatienceType::BALKING)
+            throw UnsupportedError(ErrorKind{"Balking"},
+                "BALKING is not supported via setPatience (timer-based). Use setBalking(BalkingStrategy, "
+                "thresholds) for state-based balking, or use ImpatienceType.RENEGING for timer-based "
+                "abandonment.");
         refuse_defective_patience(dist);
         if (kind == lang::ImpatienceType::RENEGING && std::isfinite(sn_.classes[cls - 1].population))
             closed_reneging_refusal(sn_.classes[cls - 1].name, "");
@@ -1540,6 +1620,10 @@ class Network {
      */
     void set_service(std::size_t node, std::size_t cls, const Distrib<T>& d) {
         refuse_defective(d, "service");
+        if (sn_.stations[station_of(node, "setService") - 1].sched == SchedStrategy::FCFM)
+            throw InputError(ErrorKind{"Argument"},
+                             "A Matching node has no service time; jobs leave when they are matched. "
+                             "Use setCompatibility and, optionally, setPatience.");
         Distrib<T> dd = d;
         if (dd.is_prior())
             lang::prior_refresh_moments(dd);
@@ -2378,6 +2462,7 @@ class Network {
     /** The refreshed struct, MATLAB's `model.getStruct()`. */
     const NetworkStruct<T>& get_struct() {
         materialize_transitions();
+        materialize_matching();
         if (routing_installed()) apply_fork_overrides();
         validate();
         sn_.refresh_struct();
@@ -2386,6 +2471,11 @@ class Network {
         // refreshed struct, exactly as the reference calls ModelAdapter.mmt after
         // refreshChains. fj_tag's own refresh_struct() therefore skips it, which
         // is what `~isFJAugmented` buys the reference.
+        // Station visits of a chain crossing a Fork come from the single-token
+        // net: the mean-flow rule of sn_refresh_visits puts 1 at every visited
+        // station, which is wrong under a routing choice, a loop or a bypass
+        // inside a branch, a partial fork or a random task count.
+        api::sn_fj_visits_spn_apply(sn_);
         api::sn_fj_nodevisits_mmt(sn_);
         // THE STRUCT'S CONTRACT, checked on each rebuild in debug mode: see sn_contract.h. This port
         // rebuilds the struct on every call, so every call is a rebuild.
@@ -2523,6 +2613,7 @@ class Network {
      * @param class_max_memory (K) per-class memory budget, -1 for unbounded
      * @param class_size (K) per-job memory footprint of each class
      * @param global_max_memory cap on the total memory inside the region, -1 for unbounded
+     * @param name optional region name, stored in the region's `name` field
      */
     std::size_t add_region(const std::vector<std::size_t>& nodes,
                            const std::vector<double>& class_max_jobs,
@@ -2969,6 +3060,58 @@ class Network {
         }
     }
 
+    /** The station of a Matching (SchedStrategy::FCFM) node, refused for any other node. */
+    Station<T>& matching_ref(std::size_t node, const char* what) {
+        const std::size_t ist = station_of(node, what);
+        Station<T>& st = sn_.stations[ist - 1];
+        if (st.sched != SchedStrategy::FCFM)
+            throw InputError(ErrorKind{"Argument"}, std::string(what) + ": node '" + sn_.nodes[node - 1].name +
+                                                        "' is not a Matching node.");
+        return st;
+    }
+
+    /**
+     * The representative service of each Matching (FCFM) station, refreshed on
+     * every struct build because it depends on the Source arrival rates.
+     *
+     * A Matching node has no service time. As PAS does
+     * (`set_service_rate_function`), each class slot gets a representative
+     * law, Exp(lambda(N(r))): the rate at which a lone waiting class-r job is
+     * matched, so the rate/procid tables stay consistent. A class with no
+     * compatible class cannot use the node and is disabled there. Twin of the
+     * Matching branch of the JAR `Network.refreshService`.
+     */
+    void materialize_matching() {
+        const std::size_t K = sn_.classes.size();
+        for (std::size_t i = 0; i < sn_.stations.size(); ++i) {
+            if (sn_.stations[i].sched != SchedStrategy::FCFM) continue;
+            const std::vector<std::vector<bool>>& G = sn_.stations[i].compatibility;
+            std::vector<double> lam(K, 0.0);
+            if (sn_.sourceIdx != 0)
+                for (std::size_t k = 0; k < K; ++k) {
+                    const Distrib<T>& a = sn_.service[sn_.sourceIdx - 1][k];
+                    if (a.disabled) continue;
+                    const double v = num_traits<T>::to_double(a.rate());
+                    lam[k] = (std::isfinite(v) && v > 0) ? v : 0.0;
+                }
+            for (std::size_t k = 0; k < K; ++k) {
+                bool any = false;
+                double rate = 0.0;
+                for (std::size_t j = 0; j < K; ++j)
+                    if (k < G.size() && j < G[k].size() && G[k][j]) {
+                        any = true;
+                        rate += lam[j];
+                    }
+                if (any) {
+                    if (!(std::isfinite(rate) && rate > 0)) rate = 1.0;
+                    sn_.set_service(i + 1, k + 1, Distrib<T>::exp_rate(num_traits<T>::from_double(rate)));
+                } else {
+                    sn_.set_service(i + 1, k + 1, Distrib<T>::disabled_dist());
+                }
+            }
+        }
+    }
+
     /** The station of a node, with the class index checked against the live class list. */
     Station<T>& station_ref(std::size_t node, std::size_t cls, const char* what) {
         const std::size_t ist = station_of(node, what);
@@ -3090,12 +3233,30 @@ class Network {
         f.fan_out_dist.assign(I, std::vector<lang::Distrib<T> >(K));
         const T tpl = num_traits<T>::from_double(sn_.nodes[fork_node - 1].tasks_per_link);
         const T one = num_traits<T>::from_int(1);
+        // Per class, as `refreshLocalVars.m` builds connrc: a class emits on the
+        // links its own routing names, and a class with no destination of its
+        // own (a pair left RAND, which is where `link()` leaves a pair the
+        // caller never routed) takes the fork's connection row, the union of
+        // the links every class declares. Seeding only from the class's own
+        // routes left such a class with an all-zero row, so an override on it
+        // fell on links whose branch probability was 0 and the fork never fired
+        // there for that class.
+        std::vector<bool> conn(I + 1, false);
         for (std::size_t k = 1; k <= I; ++k)
-            for (std::size_t r = 1; r <= K; ++r)
-                if (fork_links_to(fork_node, k, r)) {
+            for (std::size_t r = 1; r <= K && !conn[k]; ++r)
+                if (fork_links_to(fork_node, k, r)) conn[k] = true;
+        for (std::size_t r = 1; r <= K; ++r) {
+            bool own = false;
+            for (std::size_t k = 1; k <= I && !own; ++k)
+                if (fork_links_to(fork_node, k, r)) own = true;
+            for (std::size_t k = 1; k <= I; ++k) {
+                const bool emits = own ? fork_links_to(fork_node, k, r) : static_cast<bool>(conn[k]);
+                if (emits) {
                     f.fan_out_link(k - 1, r - 1) = tpl;
                     f.fan_out_prob(k - 1, r - 1) = one;
                 }
+            }
+        }
         return f;
     }
 

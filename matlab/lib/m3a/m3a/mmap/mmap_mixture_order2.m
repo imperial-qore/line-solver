@@ -58,11 +58,11 @@ for i1 = 1:m
     end
 end
 
-% normalize diagonal
-for i = 1:(m^2)
+% normalize diagonal: every one of the 2*m^2 states (two phases per pair)
+for i = 1:(2*m^2)
     MMAP{1}(i,i) = 0;
 end
-for i = 1:(m^2)
+for i = 1:(2*m^2)
     MMAP{1}(i,i) = -sum(MMAP{1}(i,1:end)+MMAP{2}(i,:));
 end
 

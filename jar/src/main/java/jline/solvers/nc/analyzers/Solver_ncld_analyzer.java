@@ -45,23 +45,36 @@ public final class Solver_ncld_analyzer {
         }
         NCResult res = new NCResult();
         if (nonIntegerJob) {
-            if ("exact".equals(options.method)) {
+            if ("exact".equals(options.method) || "enum".equals(options.method)) {
                 throw new RuntimeException("NC load-dependent solver cannot provide exact solutions for fractional populations.");
             }
             SolverNC.SolverNCLDReturn retfloor = Solver_ncld.solver_ncld(snfloor, options);
             SolverNC.SolverNCLDReturn retceil = Solver_ncld.solver_ncld(snceil, options);
-            res.QN = retfloor.Q.add(1.0, eta.elementMult(retceil.Q.sub(retfloor.Q), null));
-            res.UN = retfloor.U.add(1.0, eta.elementMult(retceil.U.sub(retfloor.U), null));
-            res.RN = retfloor.R.add(1.0, eta.elementMult(retceil.R.sub(retfloor.R), null));
-            res.TN = retfloor.T.add(1.0, eta.elementMult(retceil.T.sub(retfloor.T), null));
-            res.XN = retfloor.X.add(1.0, eta.elementMult(retceil.X.sub(retfloor.X), null));
+            res.QN = blendFractional(retfloor.Q, retceil.Q, eta);
+            res.UN = blendFractional(retfloor.U, retceil.U, eta);
+            res.RN = blendFractional(retfloor.R, retceil.R, eta);
+            res.TN = blendFractional(retfloor.T, retceil.T, eta);
+            res.XN = blendFractional(retfloor.X, retceil.X, eta);
 
             res.CN = new Matrix(1, sn.nclasses);
             for (int k = 0; k < sn.nclasses; k++) {
                 res.CN.set(0, k, sn.njobs.get(0, k) / res.XN.get(0, k));
             }
 
-            res.lG = retfloor.lG + eta.elementSum() * (retfloor.lG - retceil.lG);
+            // lG is interpolated in log space between the floor and the ceiling
+            // solve (solver_nc_analyzer.m); the weight is the mean fraction over
+            // the fractional classes. It used to read lGf + sum(eta)*(lGf - lGc),
+            // which extrapolates away from the ceiling.
+            double wsum = 0.0;
+            int wcnt = 0;
+            for (int k = 0; k < eta.getNumElements(); k++) {
+                if (eta.get(k) > GlobalConstants.FineTol) {
+                    wsum += eta.get(k);
+                    wcnt++;
+                }
+            }
+            double w = wcnt > 0 ? wsum / wcnt : 0.0;
+            res.lG = retfloor.lG + w * (retceil.lG - retfloor.lG);
             res.it = retfloor.it + retceil.it;
             res.method = retceil.method;
         } else {
@@ -83,5 +96,24 @@ public final class Solver_ncld_analyzer {
         }
         res.runtime = (double) (System.nanoTime() - Tstart) / 1000000000.0;
         return res;
+    }
+
+    /**
+     * MATLAB's {@code Af + eta .* (Ac - Af)} with eta the 1 x K row of class
+     * fractions, broadcast over the rows of an M x K measure (and applied
+     * elementwise to a 1 x K one). An elementwise product of the 1 x K eta with
+     * an M x K matrix is a dimension error, which is what every fractional
+     * population on a model with more than one station used to raise.
+     */
+    private static Matrix blendFractional(Matrix Af, Matrix Ac, Matrix eta) {
+        Matrix out = Af.copy();
+        int K = eta.getNumElements();
+        for (int i = 0; i < Af.getNumRows(); i++) {
+            for (int k = 0; k < Af.getNumCols(); k++) {
+                double e = k < K ? eta.get(k) : 0.0;
+                out.set(i, k, Af.get(i, k) + e * (Ac.get(i, k) - Af.get(i, k)));
+            }
+        }
+        return out;
     }
 }

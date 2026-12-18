@@ -313,7 +313,11 @@ namespace qn {
        and orbital search, appended at the tail so every earlier id stays
        pinned. MATLAB lists them after Retrial. CTMC and SSA only. */ \
     X(RetrialNonPersistent)         \
-    X(OrbitalSearch)
+    X(OrbitalSearch)                \
+    /* First-come-first-matched stochastic matching node (Matching),
+       appended at the tail so every earlier id stays pinned. NC, CTMC
+       and SSA only. */ \
+    X(SchedStrategy_FCFM)
 
 /** One language feature. COUNT is the registry size and is not a feature. */
 enum class Feature : int {
@@ -635,6 +639,8 @@ inline Feature feature_of_sched(SchedStrategy s) {
         // Round robin (finite quantum): set by the CTMC, SSA and LDES feature sets
         // (solver_feature_sets.h); every other solver refuses it BY NAME.
         case SchedStrategy::RR: return Feature::SchedStrategy_RR;
+        // The Matching node: set by the NC, CTMC and SSA feature sets only.
+        case SchedStrategy::FCFM: return Feature::SchedStrategy_FCFM;
         case SchedStrategy::PS: return Feature::SchedStrategy_PS;
         case SchedStrategy::DPS: return Feature::SchedStrategy_DPS;
         case SchedStrategy::GPS: return Feature::SchedStrategy_GPS;
@@ -922,9 +928,12 @@ FeatureSet used_lang_features(const NetworkStruct<T>& sn) {
                 // a name no solver can ever refuse, so all three are marked
                 // here. A plain fork has no override block at all, so this
                 // costs one map lookup in the classic case.
-                const qn::ForkParam<T>* fp = sn.fork_param_of(i);
+                // `forkparam` is keyed by the 1-based node index: `ind`, not
+                // the 0-based loop index, which looked up the PREVIOUS node,
+                // found nothing, and let every solver accept a variable fork.
+                const qn::ForkParam<T>* fp = sn.fork_param_of(ind);
                 if (fp != 0) {
-                    const double tpl = sn.nodes[i - 1].tasks_per_link;
+                    const double tpl = nd.tasks_per_link;
                     bool vector_valued = false, random_valued = false, probabilistic = false;
                     for (std::size_t k = 0; k < fp->fan_out_link.rows(); ++k)
                         for (std::size_t r = 0; r < fp->fan_out_link.cols(); ++r) {

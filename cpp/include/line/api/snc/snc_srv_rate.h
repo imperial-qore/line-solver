@@ -40,7 +40,9 @@ inline Env snc_srv_rate(double C) {
 /**
  * @brief MGF service envelope of a constant-rate work-conserving server.
  *
- * @param theta accepted and ignored, for signature compatibility
+ * @param C server capacity, work per slot
+ * @param theta must be positive; otherwise unused, since the envelope is
+ *              constant in theta (kept for signature compatibility)
  */
 inline Env snc_srv_rate(double C, double theta) {
     if (theta <= 0) throw InputError(ErrorKind{"Argument"}, "snc_srv_rate: theta must be positive");

@@ -16,40 +16,16 @@ classdef lineserver < WebSocketServer
             fprintf('%s\n',message)
         end
         
-        function onTextMessage(obj,conn,message)           
-            fname = tempname;
-            r = regexp(message, '[\n]');
-            args = strtrim(message(1:r)); % first row supplies args
-            message = message((r+1):end);
-            fid = fopen(fname,'w+');
-            fprintf(fid, '%s', message); 
-            fclose(fid);
-            fprintf('Client model saved in: %s\n',fname);
-            splitargs = split(args,',');   
-            splitargs{1} = '--file'; % override target IP
-            splitargs{2} = fname; % override target PORT            
-            ret = linemcr(splitargs{:});
-            conn.send(ret);
-            conn.close();
+        function onTextMessage(~, conn, message)
+            guard = onCleanup(@() conn.close()); %#ok<NASGU>
+            conn.send(lineWebSocketReply(message));
         end
-        
-        function onBinaryMessage(obj,conn,bytearray)            
-            fname = tempname;
-            r = regexp(message, '[\n]');
-            args = strtrim(message(1:r)); % first row supplies args
-            message = message((r+1):end);
-            fid = fopen(fname,'w+');
-            fprintf(fid, '%s', message); 
-            fclose(fid);
-            fprintf('Client archive saved in: %s\n',fname);
-            splitargs = split(args,',');   
-            splitargs{1} = '--file'; % override target IP
-            splitargs{2} = fname; % override target PORT            
-            ret = linemcr(splitargs{:});
-            conn.send(ret);
-            conn.close();            
+
+        function onBinaryMessage(~, conn, bytearray)
+            guard = onCleanup(@() conn.close()); %#ok<NASGU>
+            conn.send(lineWebSocketReply(bytearray));
         end
-        
+
         function onError(obj,conn,message)
             fprintf('%s\n',message)
         end

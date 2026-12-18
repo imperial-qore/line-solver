@@ -263,7 +263,10 @@ FesAggregateResult<T> fes_aggregate(const qn::NetworkStruct<T>& sn,
 
     // ---- the two stochastic complements ---------------------------------
     // `rt` is indexed (stateful-1)*K + class, so a station contributes the K
-    // consecutive rows of its own stateful index.
+    // consecutive rows of its own stateful index. It is read with the
+    // pass-through Routers folded out (`rt_dynamics`), so a station-to-station
+    // read below sees the paths that cross such a Router.
+    const Matrix<T> rtd = sn.rt_dynamics();
     std::vector<std::size_t> subsetRt, complementRt;
     for (std::size_t a = 0; a < subsetIndices.size(); ++a) {
         const std::size_t isf = sn.stateful_of_station(subsetIndices[a]);
@@ -273,8 +276,8 @@ FesAggregateResult<T> fes_aggregate(const qn::NetworkStruct<T>& sn,
         const std::size_t isf = sn.stateful_of_station(complementIndices[a]);
         for (std::size_t r = 0; r < K; ++r) complementRt.push_back((isf - 1) * K + r);
     }
-    const Matrix<T> stochCompSubset = mc::dtmc_stochcomp(sn.rt, subsetRt);
-    const Matrix<T> stochCompComplement = mc::dtmc_stochcomp(sn.rt, complementRt);
+    const Matrix<T> stochCompSubset = mc::dtmc_stochcomp(rtd, subsetRt);
+    const Matrix<T> stochCompComplement = mc::dtmc_stochcomp(rtd, complementRt);
 
     // ---- the isolated subnetwork ----------------------------------------
     const std::size_t nSub = subsetIndices.size();
@@ -324,7 +327,7 @@ FesAggregateResult<T> fes_aggregate(const qn::NetworkStruct<T>& sn,
             T pexit = zero;
             for (std::size_t b = 0; b < complementIndices.size(); ++b) {
                 const std::size_t isf_i = sn.stateful_of_station(complementIndices[b]);
-                pexit += sn.rt((isf_j - 1) * K + r, (isf_i - 1) * K + r);
+                pexit += rtd((isf_j - 1) * K + r, (isf_i - 1) * K + r);
             }
             if (std::isfinite(num_traits<T>::to_double(Vjr))) escape[r] += T(Vjr * pexit);
         }
@@ -418,13 +421,13 @@ FesAggregateResult<T> fes_aggregate(const qn::NetworkStruct<T>& sn,
             for (std::size_t c = 0; c < complementIndices.size(); ++c) {
                 const std::size_t j = complementIndices[c];
                 const std::size_t isf_j = sn.stateful_of_station(j);
-                const T p = sn.rt((isf_i - 1) * K + r, (isf_j - 1) * K + r);
+                const T p = rtd((isf_i - 1) * K + r, (isf_j - 1) * K + r);
                 if (num_traits<T>::to_double(p) > fineTol) Pk[iNode][complementNode[j]] = p;
             }
             // Complement to the subset: every such path now ends at the FES.
             for (std::size_t a = 0; a < nSub; ++a) {
                 const std::size_t isf_j = sn.stateful_of_station(subsetIndices[a]);
-                const T p = sn.rt((isf_i - 1) * K + r, (isf_j - 1) * K + r);
+                const T p = rtd((isf_i - 1) * K + r, (isf_j - 1) * K + r);
                 if (num_traits<T>::to_double(p) > fineTol) Pk[iNode][fesNode] += p;
             }
         }
@@ -438,7 +441,7 @@ FesAggregateResult<T> fes_aggregate(const qn::NetworkStruct<T>& sn,
             T probSum = zero;
             for (std::size_t a = 0; a < nSub; ++a) {
                 const std::size_t isf_i = sn.stateful_of_station(subsetIndices[a]);
-                probSum += T(iso.visits(a, r) * sn.rt((isf_i - 1) * K + r, (isf_j - 1) * K + r));
+                probSum += T(iso.visits(a, r) * rtd((isf_i - 1) * K + r, (isf_j - 1) * K + r));
             }
             if (num_traits<T>::to_double(probSum) > fineTol)
                 Pk[fesNode][complementNode[j]] = probSum;

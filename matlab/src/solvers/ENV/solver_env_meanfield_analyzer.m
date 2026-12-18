@@ -212,7 +212,14 @@ function [results_e, runtime] = analyze_(self, it, e)
             % stage solver that ignores it still gets refined in post_.
             self.solvers{e}.options.tranpoints = ...
                 cdfGrid_(self.solvers{e}.options.timespan, self.envObj.holdTime{e});
-            [QNt,UNt,TNt] = self.solvers{e}.getTranAvg(Qt,Ut,Tt);
+            if numel(self.stagePrior) >= e && ~isempty(self.stagePrior{e}) ...
+                    && numel(self.stagePrior{e}.probs) > 1
+                % A discrete stage entered from a fractional marginal: its
+                % transient is the mixture over the mean-preserving prior.
+                [QNt,UNt,TNt] = self.stagePriorTranAvg_(e, Qt, Ut, Tt);
+            else
+                [QNt,UNt,TNt] = self.solvers{e}.getTranAvg(Qt,Ut,Tt);
+            end
             results_e.Tran.Avg.Q = QNt;
             results_e.Tran.Avg.U = UNt;
             results_e.Tran.Avg.T = TNt;
@@ -374,11 +381,21 @@ function post_(self, it)
                     Centry{e} = Sentry - mentry*mentry.';
                     Centry{e} = (Centry{e} + Centry{e}.') / 2; % drop the rounding asymmetry
                 end
+                Qinit = Qentry{e};
                 if ~isa(self.solvers{e},'SolverFLD') && ~isa(self.ensemble{e}, 'LayeredNetwork')
-                    Qentry{e} = self.roundMarginalForDiscreteSolver(Qentry{e}, self.sn{e});
+                    % A discrete stage cannot start from a fractional marginal.
+                    % It starts from the MEAN-PRESERVING PRIOR over lattice
+                    % states that dependent rounding builds from it (owner
+                    % decision 2026-12-06), and analyze_ mixes the stage
+                    % transient over that prior. Rounding to ONE state lost the
+                    % mean, and its tie-break picked a different fixed point in
+                    % each codebase. The model is left at the prior's first state.
+                    [states, probs] = self.dependentRoundingPrior(Qentry{e}, self.sn{e});
+                    self.stagePrior{e} = struct('states', {states}, 'probs', probs);
+                    Qinit = states{1};
                 end
                 self.solvers{e}.reset();
-                self.ensemble{e}.initFromMarginal(Qentry{e});
+                self.ensemble{e}.initFromMarginal(Qinit);
                 if meancov
                     % The second half of the handoff. initFromMarginal carries the
                     % mean through the MODEL; a covariance has no place on a model
@@ -392,7 +409,7 @@ function post_(self, it)
                             || ~isstruct(self.solvers{e}.options.config)
                         self.solvers{e}.options.config = struct();
                     end
-                    self.solvers{e}.options.config.init_qlen = Qentry{e};
+                    self.solvers{e}.options.config.init_qlen = Qinit;
                     self.solvers{e}.options.config.init_qcov = Centry{e};
                 end
             end

@@ -75,7 +75,10 @@ for ist=1:sn.nstations
                 end
                 ci = find(sivec, 1);
                 if ~isempty(ci)
-                    lF_i = lF_i + sum((nirvec(1,:).*log(V(ist,r)))) - sum(log(mu(ist,1:sum(kirvec(:)))));
+                    % each class weighted by its own visit ratio; a class with no
+                    % job here contributes nothing even where it never visits
+                    pres = nirvec(1,:) > 0;
+                    lF_i = lF_i + sum(nirvec(1,pres).*log(V(ist,pres))) - sum(log(mu(ist,1:sum(kirvec(:)))));
                 else
                     lF_i = 0;
                 end

@@ -106,7 +106,7 @@ inline std::string sched_property(lang::SchedStrategy s) {
     return out;
 }
 
-/** `strrep(SchedStrategy.toFeature(s),'_','.')`, the layered generator's spelling. */
+/** The layered generator's spelling of a strategy. It is `strrep(SchedStrategy.toFeature(s),'_','.')`. */
 inline std::string sched_feature(lang::SchedStrategy s) { return "SchedStrategy." + sched_property(s); }
 
 /** One (station, class) process, reduced to what QN2MATLAB / QN2JAVA decide on. */

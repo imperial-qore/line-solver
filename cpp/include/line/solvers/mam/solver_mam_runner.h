@@ -552,12 +552,13 @@ mva::AvgResult<T> solver_mam_run_analyzer(const qn::NetworkStruct<T>& L, const M
                                 mva::MetricKind::ResidT, nullptr);
     out.AN = mva::filter_metric(L, mva::sn_get_arvr_from_tput(L, out.TN), mva::MetricKind::ArvR,
                                 &srcmask);
-    // The saturated open-station rule of getAvg.m, applied AFTER out.WN so the
-    // residence times keep their pre-saturation value. Without it SolverMAM
+    // The saturated open-station rule of getAvg.m, applied AFTER out.WN as the
+    // reference orders it (it sets the saturated open WN cells Inf). Without it SolverMAM
     // reported the `Uden = min(1-FineTol, sum(UN))` clamp's own artefact --
     // `QLen 9.99e7, RespT 5.33e8` -- where MATLAB reports Inf. The clamp is in
     // the reference too; what was missing is this layer above it.
-    if (mva::cap_unstable_open_stations(L, out.QN, out.UN, out.RN, out.TN))
+    if (mva::cap_unstable_open_stations(L, out.QN, out.UN, out.RN, out.TN,
+                                         &out.AN, &out.WN))
         out.warning = out.warning.empty()
                           ? mva::unstable_open_warning()
                           : out.warning + " " + mva::unstable_open_warning();

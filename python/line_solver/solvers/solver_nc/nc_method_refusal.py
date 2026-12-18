@@ -399,6 +399,17 @@ def nc_method_refusal(sn, method, options=None, for_report=True) -> str:
         return ("SolverNC: method %s requires state-dependent routing, which this model does not declare."
                 % method)
 
+    # -- Matching (FCFM) node ----------------------------------------------
+    # The only NC route is solver_nc_matching_analyzer (qsys_match_fcfm), which
+    # reads no method name beyond 'default'/'exact'. Every other method would
+    # read the placeholder rates lambda(N(r)) as service rates of a queue.
+    from .solver_nc_matching_analyzer import sn_is_matching_model, sn_matching_refusal
+    if sn_is_matching_model(sn)[0]:
+        if m not in ('default', 'exact'):
+            return ("Method '%s' cannot represent a Matching node; use method 'default' or "
+                    "'exact' (qsys_match_fcfm), or SolverCTMC." % method)
+        return sn_matching_refusal(sn)
+
     # -- stochastic Petri net ---------------------------------------------
     # A net is served only by the MDD-rec route, and none of the gates below --
     # written about stations, capacities and the queueing-network product form --

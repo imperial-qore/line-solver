@@ -213,7 +213,7 @@ env::Environment<T> expand_node_failures(const json& model, const json& stage0,
  * building the object.
  */
 template <class T>
-env::Environment<T> build_environment_from_json(const detail::json& root) {
+env::Environment<T> build_environment_from_json(const detail::json& root) try {
     using detail::json;
     const json& model = root.contains("model") ? root.at("model") : root;
     const std::string mtype = model.value("type", std::string(""));
@@ -322,6 +322,8 @@ env::Environment<T> build_environment_from_json(const detail::json& root) {
                                 nf.breakdown_reset, nf.repair_reset);
     }
     return e;
+} catch (const detail::json::exception& err) {
+    throw InputError(ErrorKind{"Model"}, std::string("environment_reader: invalid model: ") + err.what());
 }
 
 /** Parse a model.json file into an `env::Environment<T>`. */
@@ -329,13 +331,7 @@ template <class T>
 env::Environment<T> read_environment_json(const std::string& path) {
     std::ifstream in(path.c_str());
     if (!in) throw InputError(ErrorKind{"File"}, "environment_reader: cannot open " + path);
-    detail::json root;
-    try {
-        in >> root;
-    } catch (const detail::json::parse_error& err) {
-        throw InputError(ErrorKind{"Format"}, "environment_reader: malformed JSON in " + path + ": " + err.what());
-    }
-    return build_environment_from_json<T>(root);
+    return build_environment_from_json<T>(detail::read_model_document(in, path));
 }
 
 }  // namespace io

@@ -9,6 +9,7 @@ This directory contains MATLAB examples demonstrating basic features of the LINE
 - **closedQN/** - Closed queueing network models
 - **forkJoin/** - Fork-join queueing models
 - **layeredModel/** - Layered queueing network (LQN) examples
+- **matching/** - Stochastic matching models (Matching node, FCFM)
 - **mixedQN/** - Mixed open/closed queueing models
 - **openQN/** - Open queueing network models
 - **prioModel/** - Priority queueing examples

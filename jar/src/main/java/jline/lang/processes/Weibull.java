@@ -12,6 +12,9 @@ import jline.util.Pair;
 import jline.util.RandomManager;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
+import org.apache.commons.math3.analysis.UnivariateFunction;
+import org.apache.commons.math3.analysis.integration.IterativeLegendreGaussIntegrator;
+import org.apache.commons.math3.complex.Complex;
 import org.apache.commons.math3.distribution.WeibullDistribution;
 import org.apache.commons.math3.special.Gamma;
 import org.apache.commons.math3.util.FastMath;
@@ -76,29 +79,69 @@ public class Weibull extends ContinuousDistribution implements Serializable {
 
     @Override
     public double evalLST(double s) {
-        // see _kb/01-model-classes.md (Java process-construction notes) for rationale
-        
-        double alpha = (double) this.getParam(1).getValue(); // scale parameter
-        double r = (double) this.getParam(2).getValue(); // shape parameter
-        
-        // Use numerical integration
-        // For practical purposes, we integrate up to a reasonable upper bound
-        double upperBound = alpha * FastMath.pow(-FastMath.log(1e-10), 1.0/r); // covers most of the distribution
-        int n = 1000;
-        double dx = upperBound / n;
-        double sum = 0.0;
-        
-        for (int i = 1; i <= n; i++) {
-            double x = i * dx;
-            if (x > 0) {
-                // Weibull PDF: (r/α)(x/α)^(r-1) * exp(-(x/α)^r)
-                double pdf = (r / alpha) * FastMath.pow(x / alpha, r - 1) * 
-                           FastMath.exp(-FastMath.pow(x / alpha, r));
-                sum += FastMath.exp(-s * x) * pdf;
-            }
+        // A*(s) = E[exp(-sX)] has no closed form for the Weibull. With
+        // y = (x/alpha)^r ~ Exp(1) and y = exp(t),
+        //     A*(s) = int_R exp(t - exp(t) - c exp(t/r)) dt,   c = s*alpha,
+        // smooth and bounded for every shape. See MATLAB Weibull.evalLST for the
+        // window [tlo, thi] (under 1e-17 relative left out). It replaced a
+        // 1000-point right-endpoint rectangle sum truncated at
+        // alpha*(-log(1e-10))^(1/r), biased low (2.3% at r = 1, s = alpha = 1).
+        if (s == 0.0) {
+            return 1.0; // A*(0) = 1 exactly; skip the quadrature
         }
-        
-        return sum * dx;
+        return lstQuadrature(s, 0.0, 1e-300)[0];
+    }
+
+    /**
+     * The transform at a complex s (Re(s) >= 0), by the same substitution as
+     * {@link #evalLST(double)}, the real and imaginary parts integrated
+     * separately. The absolute tolerance is 1e-13 times A*(Re(s)), which bounds
+     * |A*(s)|, so a part that cancels to near zero still converges.
+     */
+    @Override
+    public Complex evalLST(Complex s) {
+        if (s.getImaginary() == 0.0) {
+            return new Complex(evalLST(s.getReal()), 0.0);
+        }
+        final double bound = evalLST(s.getReal());
+        final double[] v = lstQuadrature(s.getReal(), s.getImaginary(), Math.max(1e-300, 1e-13 * bound));
+        return new Complex(v[0], v[1]);
+    }
+
+    private double[] lstQuadrature(double sRe, double sIm, double absTol) {
+        final double alpha = (double) this.getParam(1).getValue(); // scale parameter
+        final double r = (double) this.getParam(2).getValue(); // shape parameter
+        final double cRe = sRe * alpha;
+        final double cIm = sIm * alpha;
+        final double tlo = -40.0 - r * Math.max(0.0, Math.log(FastMath.hypot(cRe, cIm)));
+        double thi = Math.log(745.0);
+        if (cRe > 0.0) {
+            thi = Math.min(thi, r * Math.log(745.0 / cRe));
+        }
+        UnivariateFunction re = new UnivariateFunction() {
+            @Override
+            public double value(double t) {
+                final double u = FastMath.exp(t / r);
+                return FastMath.exp(t - FastMath.exp(t) - cRe * u) * FastMath.cos(cIm * u);
+            }
+        };
+        IterativeLegendreGaussIntegrator integrator =
+                new IterativeLegendreGaussIntegrator(64, 1e-13, absTol, 3, 128);
+        final double vRe = integrator.integrate(1000000, re, tlo, thi);
+        double vIm = 0.0;
+        if (cIm != 0.0) {
+            UnivariateFunction im = new UnivariateFunction() {
+                @Override
+                public double value(double t) {
+                    final double u = FastMath.exp(t / r);
+                    return -FastMath.exp(t - FastMath.exp(t) - cRe * u) * FastMath.sin(cIm * u);
+                }
+            };
+            IterativeLegendreGaussIntegrator integratorIm =
+                    new IterativeLegendreGaussIntegrator(64, 1e-13, absTol, 3, 128);
+            vIm = integratorIm.integrate(1000000, im, tlo, thi);
+        }
+        return new double[]{vRe, vIm};
     }
 
     @Override

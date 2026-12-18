@@ -116,6 +116,9 @@ classdef Queue < ServiceStation
                         case SchedStrategy.OI
                             % Order-independent: pass-and-swap specialization; swap graph always zero (empty). Class order kept on completion; only rank rate mu(supp(c)) matters.
                             self.server = Server(classes);
+                        case SchedStrategy.FCFM
+                            % First-come-first-matched: the Matching node. No service; the server section is a placeholder.
+                            self.server = Server(classes);
                         case SchedStrategy.RR
                             % Round robin: FCFS with a time slice; an expired job is preempted (resume) to the queue tail.
                             self.server = PreemptiveServer(classes);
@@ -202,6 +205,13 @@ classdef Queue < ServiceStation
                         self.obj = jline.lang.nodes.Queue(model.obj, name, jline.lang.constant.SchedStrategy.FSP);
                     case SchedStrategy.RR
                         self.obj = jline.lang.nodes.Queue(model.obj, name, jline.lang.constant.SchedStrategy.RR);
+                    case SchedStrategy.FCFM
+                        line_error('LINE:unsupported:SchedStrategy_FCFM', mfilename, 'The Matching node (FCFM) is currently supported only in the MATLAB-native codebase.');
+                    otherwise
+                        % every other strategy (PAS, OI, POLLING, the PRIO and PI/PR
+                        % variants, ...) has a JAR enum constant of the same name
+                        self.obj = jline.lang.nodes.Queue(model.obj, name, ...
+                            jline.lang.constant.SchedStrategy.valueOf(upper(char(SchedStrategy.toText(schedStrategy)))));
                 end
                 self.obj.setNumberOfServers(1);
                 self.index = model.obj.getNodeIndex(self.obj);
@@ -233,6 +243,9 @@ classdef Queue < ServiceStation
                 line_error(mfilename, sprintf('Swap graph must be a %dx%d matrix (nclasses x nclasses).', K, K));
             end
             self.swapGraph = double(graph);
+            if ~isempty(self.obj)
+                self.obj.setSwapGraph(JLINE.from_line_matrix(self.swapGraph));
+            end
         end
 
         function graph = getSwapGraph(self)
@@ -264,7 +277,17 @@ classdef Queue < ServiceStation
                 line_error('LINE:input:Argument', mfilename, 'PAS queues require a service rate function handle mu(c); per-class service distributions are not supported. Use setService(@(c) ...).');
             end
             if ~isempty(self.obj)
-                line_error('LINE:unsupported:SchedStrategy_PAS', mfilename, 'PAS scheduling is currently supported only in the MATLAB-native codebase.');
+                % Java backend: pre-compute mu over every ordered prefix up to the
+                % capacity and hand the table to the JAR (same marshalling as the
+                % LINE-to-JLINE model conversion).
+                if isinf(self.cap)
+                    line_error('LINE:unsupported:Backend', mfilename, 'A PAS/OI queue on the Java backend requires a finite capacity: call setCap(...) before setServiceRateFunction.');
+                end
+                nclasses = length(self.model.getClasses());
+                self.obj.setCapacity(self.cap); % Station.setCapacity only stores the MATLAB-side value
+                self.obj.setServiceRateFunction(JLINE.pas_handle_to_serializablefun(muFun, nclasses, self.cap));
+                self.svcRateFun = muFun;
+                return;
             end
             self.svcRateFun = muFun;
             % Derive a representative per-class rate mu([r]) (single class-r job)
@@ -751,6 +774,7 @@ classdef Queue < ServiceStation
             c = jobclass.index;
             self.setupTime{1, c} = setupTime;
             self.delayoffTime{1, c} = delayoffTime;
+            self.invalidateStruct();
         end
 
         function dist = getSetupTime(self, jobclass)
@@ -810,6 +834,7 @@ classdef Queue < ServiceStation
                 t = jobclass_to.index;
                 self.switchoverTime{f,t} = soTime;
             end
+            self.invalidateStruct();
         end
 
         function setQuantum(self, varargin)
@@ -880,6 +905,7 @@ classdef Queue < ServiceStation
                     setSwitchover(self, classes{r}, Immediate());
                 end
             end
+            self.invalidateStruct();
         end
 
         function setPollingTable(self, table, swlegs)
@@ -925,6 +951,7 @@ classdef Queue < ServiceStation
             end
             self.pollingTable = tab;
             self.pollingTableSw = swlegs(:)';
+            self.invalidateStruct();
         end
 
         function setPollingOrder(self, order, prioclass, threshold)
@@ -964,6 +991,7 @@ classdef Queue < ServiceStation
             end
             self.pollingOrder = order;
             self.pollingOrderPar = par;
+            self.invalidateStruct();
         end
 
         function setPollingTimer(self, dist, scope, preemptive)
@@ -1013,6 +1041,7 @@ classdef Queue < ServiceStation
             self.pollingTimer = tlist;
             self.pollingTimerScope = scope;
             self.pollingTimerPreempt = logical(preemptive);
+            self.invalidateStruct();
         end
 
         function setPatience(self, class, varargin)
@@ -1034,7 +1063,7 @@ classdef Queue < ServiceStation
             % Examples:
             %   queue.setPatience(jobclass, Exp(0.2))  % Defaults to RENEGING
             %   queue.setPatience(jobclass, ImpatienceType.RENEGING, Exp(0.2))
-            %   queue.setPatience(jobclass, ImpatienceType.BALKING, Exp(0.5))
+            %   queue.setPatience(jobclass, ImpatienceType.BALKING, Exp(0.5))  % refused (LINE:unsupported:Balking): use setBalking
 
             % Handle backwards compatibility: 2 or 3 arguments
             if length(varargin) == 1
@@ -1067,9 +1096,10 @@ classdef Queue < ServiceStation
                 line_error(mfilename, 'Invalid impatience type. Use ImpatienceType.RENEGING or ImpatienceType.BALKING.');
             end
 
-            % Only RENEGING is currently supported
+            % BALKING is state-based (setBalking), not a patience timer
             if impatienceType == ImpatienceType.BALKING
-                line_error(mfilename, 'BALKING impatience type is not yet supported. Use ImpatienceType.RENEGING.');
+                line_error('LINE:unsupported:Balking', mfilename, ['BALKING is not supported via setPatience (timer-based). ' ...
+                    'Use setBalking(jobclass, BalkingStrategy, thresholds) for state-based balking, or use ImpatienceType.RENEGING for timer-based abandonment.']);
             end
 
             if impatienceType == ImpatienceType.RENEGING && isa(class, 'ClosedClass')
@@ -1084,6 +1114,7 @@ classdef Queue < ServiceStation
                 c = class.index;
                 self.patienceDistributions{1, c} = distribution;
                 self.impatienceTypes{1, c} = impatienceType;
+                self.invalidateStruct();
             else
                 self.obj.setPatience(class.obj, impatienceType, distribution.obj);
             end
@@ -1138,6 +1169,7 @@ classdef Queue < ServiceStation
                     self.schedStrategyPar = zeros(1, 1);
                 end
                 self.schedStrategyPar(1) = limit;
+                self.invalidateStruct();
             else
                 % JavaNative implementation
                 if SchedStrategy.toId(self.schedStrategy) ~= SchedStrategy.LPS
@@ -1236,6 +1268,7 @@ classdef Queue < ServiceStation
                 c = class.index;
                 self.balkingStrategies{1, c} = strategy;
                 self.balkingThresholds{1, c} = thresholds;
+                self.invalidateStruct();
             else
                 % Java native - convert thresholds to Java format
                 jThresholds = jline.util.BalkingThresholdList();
@@ -1361,6 +1394,7 @@ classdef Queue < ServiceStation
                 else
                     self.dropRule(c) = DropStrategy.RETRIAL_WITH_LIMIT;
                 end
+                self.invalidateStruct();
             else
                 self.obj.setRetrial(class.obj, delayDistribution.obj, maxAttempts);
             end
@@ -1441,6 +1475,7 @@ classdef Queue < ServiceStation
                     self.orbitMaxJobs(end+1:c) = -1;
                 end
                 self.orbitMaxJobs(c) = maxOrbit;
+                self.invalidateStruct();
             elseif policy ~= RetrialPolicy.LINEAR || maxOrbit ~= -1
                 line_error('LINE:unsupported:Backend', mfilename, 'Retrial policies and finite orbits are not supported over the JLINE bridge.');
             end
@@ -1527,6 +1562,7 @@ classdef Queue < ServiceStation
                 else
                     self.breakdownDownService = {downServiceDistribution};
                 end
+                self.invalidateStruct();
             else
                 if isempty(downServiceDistribution)
                     self.obj.setBreakdown(failureDistribution.obj, repairDistribution.obj);
@@ -1620,6 +1656,7 @@ classdef Queue < ServiceStation
             if isempty(self.obj)
                 c = class.index;
                 self.orbitImpatienceDistributions{1, c} = distribution;
+                self.invalidateStruct();
             else
                 self.obj.setOrbitImpatience(class.obj, distribution.obj);
             end
@@ -1692,6 +1729,7 @@ classdef Queue < ServiceStation
                     self.batchRejectProb(end+1:c) = 0;
                 end
                 self.batchRejectProb(c) = p;
+                self.invalidateStruct();
             else
                 self.obj.setBatchRejectProbability(class.obj, p);
             end
@@ -1756,6 +1794,7 @@ classdef Queue < ServiceStation
                 end
                 self.orbitJoinProb(c) = joinProb;
                 self.orbitPersistProb(c) = persistProb;
+                self.invalidateStruct();
             else
                 self.obj.setOrbitPersistence(class.obj, joinProb, persistProb);
             end
@@ -1802,6 +1841,7 @@ classdef Queue < ServiceStation
                 if sum(self.orbitSearchProb) > 1 + 1e-12
                     line_error(mfilename, 'Orbital search probabilities over the classes must sum to at most 1.');
                 end
+                self.invalidateStruct();
             else
                 self.obj.setOrbitalSearch(class.obj, prob);
             end
@@ -1851,6 +1891,7 @@ classdef Queue < ServiceStation
                     self.serverParallelism(end+1:c) = 1;
                 end
                 self.serverParallelism(c) = n;
+                self.invalidateStruct();
             else
                 self.obj.setServerParallelism(class.obj, n);
             end
@@ -1976,6 +2017,7 @@ classdef Queue < ServiceStation
 
             if isempty(self.obj)
                 self.heteroSchedPolicy = policy;
+                self.invalidateStruct();
             else
                 % Convert to Java enum
                 switch policy
@@ -2222,6 +2264,7 @@ classdef Queue < ServiceStation
                         end
                     end
                 end
+                self.invalidateStruct();
             else
                 % Java native implementation
                 if nargin == 2

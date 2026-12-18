@@ -14,12 +14,9 @@ from .. import verbose, checkInput, checkPrecision
 from ..mc.stst import DTMCSolve, DRPSolve
 from ..utils.misc import Diag
 # Create butools-like namespace for backward compatibility
-class _butools_settings:
-    verbose = verbose
-    checkInput = checkInput
-    # Read at line 691; omitting it made that branch raise AttributeError.
-    checkPrecision = checkPrecision
-butools = _butools_settings()
+# The package itself, so that its flags (checkInput, checkPrecision, verbose)
+# are read when used; a class copying them here froze them at import time.
+from ... import butools
 import math
 import cmath
 

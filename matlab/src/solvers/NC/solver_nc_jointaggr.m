@@ -49,9 +49,22 @@ switch options.method
         ST = 1 ./ sn.rates;
         ST(isnan(ST))=0;
     otherwise
-        % unclear if this is correct as it doesn't consider the
-        % transformation to ld model
-        [~,~,~,~,~,~,lG,ST] = solver_nc(sn, options);
+        % The approximate solve supplies the EFFECTIVE service times (the FCFS
+        % non-exponential correction); the constant is then taken on the same
+        % load-dependent lattice mu as the per-station numerators below. Using
+        % solver_nc's own lG instead mixed two normalizations: its constant is
+        % the Seidmann surrogate at a multiserver station and ignores
+        % lldscaling, while the numerators use mu(n) = min(n,c)*lld(n), so the
+        % probabilities did not sum to one. Measured against SolverCTMC on
+        % Delay -> PS -> PS(c=2), N=3: P(1,1,1) = 0.16518 exact, 0.15060 before;
+        % with lldscaling [1 1.7 2.2 2.5] at the last queue 0.15697 against 0.10668.
+        [~,~,~,~,~,~,~,ST] = solver_nc(sn, options);
+        snEff = sn;
+        rEff = 1 ./ ST;
+        rEff(~isfinite(rEff)) = sn.rates(~isfinite(rEff));
+        snEff.rates = rEff;
+        [Lchain,~,~,~,Nchain] = sn_get_demands_chain(snEff);
+        lG = pfqn_ncld(Lchain, Nchain, 0*Nchain, mu);
 end
 G = exp(lG);
 

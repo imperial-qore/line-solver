@@ -15,8 +15,9 @@
  * the spelling differs. `Cluster.build()` converts service RATES to mean
  * service times, which is why every caller below passes 1/mu.
  *
- * WHAT IS REFUSED. `dispatch_mixed` cross-checks MVA with SolverLDES, which has
- * no C++ port. `cl_compare` sweeps the dispatching policy over RAND and RROBIN
+ * WHAT IS REFUSED. `dispatch_mixed` cross-checks MVA with SolverLDES through the
+ * C++ client (`solve_avg("LDES", ...)`), which refuses by name any construct
+ * the engine cannot serve. `cl_compare` sweeps the dispatching policy over RAND and RROBIN
  * under SolverSSA: the NRM sub-engine refuses RROBIN because it carries no
  * round-robin pointer, and the dispatch falls through to the serial simulator,
  * which resolves the pointer at firing time -- so the round-robin arm is a

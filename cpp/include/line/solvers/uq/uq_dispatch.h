@@ -19,16 +19,16 @@
  * should not pay for that.
  *
  * WHAT EACH TOKEN COSTS, since UQ multiplies it by the design size: `mva`, `nc`
- * and `ba` are closed forms or short iterations; `mam`, `ctmc`, `ssa` and
- * `fluid` are not, and a 121-point design over two continuous Priors under
+ * and `ba` are closed forms or short iterations; `mam`, `ctmc`, `ssa`, `ldes`
+ * and `fluid` are not, and a 121-point design over two continuous Priors under
  * `-s ctmc` enumerates the state space 121 times. That is the intended
  * behaviour -- each design point IS a different model -- and it is why the
  * design cap exists.
  *
  * THE ARITHMETIC RESTRICTIONS ARE THE INNER SOLVER'S, and they are enforced
  * here at COMPILE time by `if constexpr` plus a run-time refusal: `mam` fits
- * phase-type representations, `ssa` draws exponential clocks and `fluid`
- * integrates with LSODA, so all three are double-only and an exact or
+ * phase-type representations, `ssa` and `ldes` draw from random streams and
+ * `fluid` integrates with LSODA, so all four are double-only and an exact or
  * high-precision instantiation of them would fail to compile rather than refuse.
  *
  * ARVR AND RESIDT ON THE SIMULATION AND FLUID PATHS are filled exactly as
@@ -51,8 +51,11 @@
 #include "line/solvers/ctmc/solver_ctmc_waitq.h"
 #include "line/solvers/fluid/fluid_runner.h"
 #include "line/solvers/fluid/solver_fluid.h"
+#include "line/solvers/ldes/ldes_engine.h"
+#include "line/solvers/ldes/ldes_getavg.h"
 #include "line/solvers/mam/solver_mam_runner.h"
 #include "line/solvers/mva/solver_mva_runner.h"
+#include "line/solvers/auto/solver_auto.h"
 #include "line/solvers/nc/solver_nc_runner.h"
 #include "line/solvers/ssa/ssa_dispatch.h"
 #include "line/solvers/uq/solver_uq.h"
@@ -63,21 +66,21 @@ namespace uq {
 
 /** The inner solver's knobs, carried through untranslated. */
 struct UqStageOptions {
-    /** `mva` | `nc` | `mam` | `ba` | `ctmc` | `fluid` | `ssa`. */
+    /** `mva` | `nc` | `mam` | `ba` | `ctmc` | `fluid` | `ssa` | `ldes` | `auto`. */
     std::string solver;
     /** The method WITHIN that solver; empty or `default` leaves its own default. */
     std::string method;
     double tol = -1.0;       ///< < 0 = not given
     double iter_tol = -1.0;
     int iter_max = -1;
-    std::size_t samples = 0;  ///< ssa run length; 0 = not given
-    unsigned long seed = 0;   ///< ssa stream; 0 = not given
+    std::size_t samples = 0;  ///< ssa/ldes run length; 0 = not given
+    unsigned long seed = 0;   ///< ssa/ldes stream; 0 = not given
     double cutoff = -1.0;     ///< ctmc open-population cutoff; < 0 = not given
 };
 
 /** The solver method names `uq_stage_solver` accepts, for a caller that lists them. */
 inline std::vector<std::string> uq_list_stage_solvers() {
-    return std::vector<std::string>{"mva", "nc", "mam", "ba", "ctmc", "fluid", "ssa"};
+    return std::vector<std::string>{"mva", "nc", "mam", "ba", "ctmc", "fluid", "ssa", "ldes", "auto"};
 }
 
 namespace detail {
@@ -113,6 +116,27 @@ mva::AvgResult<T> from_double_solution(const qn::NetworkStruct<T>& sn, const Sol
     return a;
 }
 
+/**
+ * An LDES engine result as an AvgResult, AFTER `ldes_apply_getavg`: unlike the
+ * SSA and fluid paths the engine reports its own AN, and its WN is the per-job
+ * residence time `getAvg` derives, so both are taken as reported rather than
+ * re-derived from RN and TN.
+ */
+inline mva::AvgResult<double> from_ldes_result(const ldes::LdesResult& r, const std::string& method) {
+    mva::AvgResult<double> a;
+    a.QN = r.QN;
+    a.UN = r.UN;
+    a.RN = r.RN;
+    a.TN = r.TN;
+    a.AN = r.AN;
+    a.WN = r.WN;
+    for (std::size_t c = 0; c < r.CN.cols(); ++c) a.CN.push_back(r.CN(0, c));
+    for (std::size_t c = 0; c < r.XN.cols(); ++c) a.XN.push_back(r.XN(0, c));
+    a.method = method;
+    a.actualmethod = method;
+    return a;
+}
+
 }  // namespace detail
 
 /**
@@ -124,6 +148,22 @@ mva::AvgResult<T> from_double_solution(const qn::NetworkStruct<T>& sn, const Sol
 template <class T>
 UqStageSolver<T> uq_stage_solver(const UqStageOptions& o) {
     const std::string s = o.solver;
+    if (s == "auto") {
+        // `UQ(model, @(m) LINE(m, inner))`, the factory SolverAUTO hands SolverUQ
+        // when its model carries a Prior: every design point is a different model,
+        // so the engine is chosen PER POINT by the Network ranking
+        // (`chooseAvgSolverHeur`) and then run as the stage solver of that name.
+        // A choice with no stage solver behind it is refused by name.
+        return [o](const qn::NetworkStruct<T>& sn) -> mva::AvgResult<T> {
+            const autosolver::AutoChoice c = autosolver::auto_choose_avg_solver_ex(sn);
+            UqStageOptions inner = o;
+            inner.solver = autosolver::auto_solver_name(c.solver);
+            if (inner.solver == "fld") inner.solver = "fluid";
+            if (!c.method.empty() && (inner.method.empty() || inner.method == "default"))
+                inner.method = c.method;
+            return uq_stage_solver<T>(inner)(sn);
+        };
+    }
     if (s == "mva") {
         return [o](const qn::NetworkStruct<T>& sn) {
             mva::MvaOptions opt;
@@ -211,13 +251,34 @@ UqStageSolver<T> uq_stage_solver(const UqStageOptions& o) {
                 "transcendental; run UQ under the double backend");
         }
     }
+    if (s == "ldes") {
+        if constexpr (std::is_same<T, double>::value) {
+            return [o](const qn::NetworkStruct<T>& sn) {
+                ldes::LdesOptions opt;
+                if (!o.method.empty()) opt.method = o.method;
+                if (o.samples) opt.samples = o.samples;
+                if (o.seed) opt.seed = static_cast<long>(o.seed);
+                // The same stream at every design point, as for SSA above:
+                // common random numbers keep the Monte Carlo error out of the
+                // epistemic spread. The tables are post-processed as getAvg
+                // does, so a design point reads as `-s ldes` would print it.
+                ldes::LdesResult r = ldes::ldes_engine_solve(sn, opt);
+                ldes::ldes_apply_getavg(sn, r);
+                return detail::from_ldes_result(r, opt.method);
+            };
+        } else {
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
+                "SolverUQ: an LDES sample path is drawn from random streams, which are "
+                "transcendental; run UQ under the double backend");
+        }
+    }
     if (s.empty())
         throw InputError(
             "SolverUQ: no stage solver was named. UQ solves nothing itself; name the solver that "
-            "runs at each design point (mva, nc, mam, ba, ctmc, fluid or ssa)");
+            "runs at each design point (mva, nc, mam, ba, ctmc, fluid, ssa, ldes or auto)");
     throw UnsupportedError(ErrorKind{"Option"}, "SolverUQ: '" + s +
                            "' is not a stage solver this port carries; the ported names are mva, "
-                           "nc, mam, ba, ctmc, fluid and ssa");
+                           "nc, mam, ba, ctmc, fluid, ssa, ldes and auto");
 }
 
 }  // namespace uq

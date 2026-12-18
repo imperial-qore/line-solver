@@ -15,8 +15,10 @@ function [SensTable, sens] = getSensitivityTable(self, varargin)
 %            derivatives follow the chain rule d(.)/d(rate) = -(L/rate) d(.)/dL,
 %            since L(i,r) = visits(i,r)/rate(i,r). Available only on the solvers
 %            that evaluate that recursion, SolverMVA and SolverNC, and only for
-%            single-server queues plus an optional delay, with mixed
-%            (open+closed) models excluded.
+%            single-server queues plus an optional delay. A mixed
+%            (open+closed) model differentiates the mixed MVA of pfqn_mvamx:
+%            the closed chains see the demands inflated by 1/(1-U_open) and
+%            the open classes the closed queue at their arrival instants.
 %
 %   'fd'     Forward or central finite differences on the CALLING solver's own
 %            predictions: the service process at (station,class) is rate-scaled
@@ -49,7 +51,8 @@ function [SensTable, sens] = getSensitivityTable(self, varargin)
 % within a pair and independence across pairs. The step chosen for each
 % (station,class) is reported in SENSTABLE.Properties.UserData.step.
 %
-% SENS is the pfqn_sens struct on the closed exact branch, and empty on the
+% SENS is the pfqn_sens struct on the closed exact branch (on the mixed one,
+% that of the closed chains on their inflated demands), and empty on the
 % open exact branch and on the finite-difference branch. The branch actually
 % taken is reported in SENSTABLE.Properties.UserData.method.
 %
@@ -140,7 +143,7 @@ end
 
 function [inScope, msg] = i_exactScope(sn)
 % Scope of the analytic branch: single-server stations (a delay, with infinite
-% servers, is allowed) and not a mixed open-and-closed model. Class switching is
+% servers, is allowed), in an open, closed or mixed model. Class switching is
 % supported: the branch aggregates classes into chains before differentiating.
 inScope = false;
 msg = '';
@@ -152,11 +155,6 @@ catch
 end
 if any(S(isfinite(S)) > 1)
     msg = 'getSensitivityTable supports single-server stations only.';
-    return;
-end
-N = sn.njobs;
-if any(isinf(N)) && any(isfinite(N))
-    msg = 'getSensitivityTable does not yet support mixed (open+closed) networks.';
     return;
 end
 inScope = true;
@@ -218,7 +216,101 @@ for c = 1:C
     lambdac(c) = sum(lambda(cls(~isnan(lambda(cls)))));
 end
 
-if ~isOpen
+isMixed = isOpen && any(isfinite(N));
+if isMixed
+    % ---- mixed branch: differentiated mixed MVA (pfqn_mvamx) ----------
+    % The open chains load station i with Uo(i) = sum of their
+    % rho(i,r) = lambdac(c)*D(i,r). The closed chains are then solved by MVA
+    % on the inflated demands Dt(i,k) = Dc(i,k)/(1-Uo(i)), and an open class
+    % sees the closed queue at its arrival instants:
+    %   Q(i,r) = rho(i,r)*(1+Qct(i))/(1-Uo(i)),  Qct(i) = sum_k Q(i,k).
+    % A closed rate mu(i,r) enters only Dt(i,k) of its own chain, so its chain
+    % factor is -D(i,r)/mu(i,r)/(1-Uo(i)); an open rate moves Uo(i), and
+    % through it every Dt(i,k) at that station.
+    isOpenClass = isinf(N(:)');
+    closedChains = [];
+    for c = 1:C
+        if ~any(isOpenClass(sn.chains(c, :) > 0))
+            closedChains(end+1) = c; %#ok<AGROW>
+        end
+    end
+    Ck = numel(closedChains);
+    kOf = zeros(1, C);
+    kOf(closedChains) = 1:Ck;
+    rho = zeros(Mq, R);
+    for ist = 1:Mq
+        for r = 1:R
+            if isOpenClass(r) && D(ist, r) > 0
+                rho(ist, r) = lambdac(chainOf(r)) * D(ist, r);
+            end
+        end
+    end
+    Uo = sum(rho, 2);
+    % An open load at or above 1 leaves the mixed model without a steady
+    % state; the inflated demands Dc/(1-Uo) would then be negative or Inf.
+    for ist = 1:Mq
+        if ~(Uo(ist) < 1)
+            line_error('LINE:input:Unstable', mfilename, sprintf(['getSensitivityTable: the open classes ', ...
+                'load station %d to %g >= 1; the mixed model is unstable and has no exact sensitivities.'], ist, Uo(ist)));
+        end
+    end
+    Dt = Dc(:, closedChains) ./ repmat(1 - Uo, 1, Ck);
+    sens = pfqn_sens(Dt, Nc(closedChains), Zc(closedChains));
+    Qct = sum(sens.Q, 2);
+    for ist = 1:Mq
+        den = 1 - Uo(ist);
+        for r = 1:R
+            if ~mask(ist, r), continue; end
+            c = chainOf(r);
+            rate = rates(ist, r);
+            Dir = D(ist, r);
+            if kOf(c) > 0
+                k = kOf(c);
+                visits = Dir * rate;
+                p = (ist-1)*Ck + k;
+                chain = -Dir / rate;          % dDc(i,c)/dmu(i,r)
+                chainT = chain / den;         % dDt(i,k)/dmu(i,r)
+                Xc = sens.X(k);
+                Qc = sens.Q(ist, k);
+                dXc = sens.dX(k, p) * chainT;
+                dQc = sens.dQ(ist, k, p) * chainT;
+                alpha = Dir / Dc(ist, c);
+                dalpha = chain * (Dc(ist, c) - Dir) / Dc(ist, c)^2;
+                Qir = alpha * Qc;
+                dQir = dalpha * Qc + alpha * dQc;
+                Tir = Xc * visits;
+                dTir = dXc * visits;
+                dTput_self(ist, r) = dTir;
+                dQLen_self(ist, r) = dQir;
+                dUtil_self(ist, r) = dXc * Dir + Xc * chain;
+                if Tir > 0
+                    dRespT_self(ist, r) = (dQir * Tir - Qir * dTir) / Tir^2;
+                end
+            else
+                drho = -rho(ist, r) / rate;
+                dUo = drho;                   % own class only
+                % dQct(i)/dmu(i,r), through every inflated demand at station i
+                dQct = 0;
+                for k2 = 1:Ck
+                    c2 = closedChains(k2);
+                    if Dc(ist, c2) <= 0, continue; end
+                    dDt = Dc(ist, c2) * dUo / den^2;
+                    p2 = (ist-1)*Ck + k2;
+                    dQct = dQct + sum(sens.dQ(ist, :, p2)) * dDt;
+                end
+                G = 1 + Qct(ist);
+                svct = 1 / rate;
+                dsvct = -svct / rate;
+                dQLen_self(ist, r)  = drho * G / den + rho(ist, r) * dQct / den ...
+                    + rho(ist, r) * G * dUo / den^2;
+                dRespT_self(ist, r) = dsvct * G / den + svct * dQct / den ...
+                    + svct * G * dUo / den^2;
+                dUtil_self(ist, r)  = drho;
+                dTput_self(ist, r)  = 0;      % open throughput = lambda*visits (fixed)
+            end
+        end
+    end
+elseif ~isOpen
     % ---- closed branch: differentiated MVA at chain level -------------
     sens = pfqn_sens(Dc, Nc, Zc);
     for ist = 1:Mq

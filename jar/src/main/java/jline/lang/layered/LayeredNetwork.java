@@ -185,7 +185,6 @@ public class LayeredNetwork extends Ensemble implements Copyable {
         return findSolver(metric, showAll);
     }
 
-    private final Param param;
     protected Map<Integer, Host> hosts;
     protected Map<Integer, Task> tasks;
     protected Map<Integer, Task> reftasks;
@@ -218,12 +217,6 @@ public class LayeredNetwork extends Ensemble implements Copyable {
         this.entries = new HashMap<>();
         this.nodes = new HashMap<>();
         this.lsn = null;
-        this.param = new Param();
-        this.param.Nodes.RespT = 0;
-        this.param.Nodes.Tput = 0;
-        this.param.Nodes.Util = 0;
-        this.param.Edges.RespT = 0;
-        this.param.Edges.Tput = 0;
     }
 
     public Map<Integer, Host> getHosts() {
@@ -652,7 +645,7 @@ public class LayeredNetwork extends Ensemble implements Copyable {
                             for (int m = 0; m < synchCalls.getLength(); m++) {
                                 Element callElement = (Element) synchCalls.item(m);
                                 String dest = callElement.getAttribute("dest");
-                                double mean = Double.parseDouble(callElement.getAttribute("calls-mean"));
+                                double mean = callsMeanFromLqnx(callElement, nameList.get((int) phase), "synch-call");
                                 newAct.synchCall(dest, mean);
                             }
 
@@ -660,7 +653,7 @@ public class LayeredNetwork extends Ensemble implements Copyable {
                             for (int m = 0; m < asynchCalls.getLength(); m++) {
                                 Element callElement = (Element) asynchCalls.item(m);
                                 String dest = callElement.getAttribute("dest");
-                                double mean = Double.parseDouble(callElement.getAttribute("calls-mean"));
+                                double mean = callsMeanFromLqnx(callElement, nameList.get((int) phase), "asynch-call");
                                 newAct.asynchCall(dest, mean);
                             }
 
@@ -789,7 +782,7 @@ public class LayeredNetwork extends Ensemble implements Copyable {
                                 for (int m = 0; m < synchCalls.getLength(); m++) {
                                     Element callElement = (Element) synchCalls.item(m);
                                     String dest = callElement.getAttribute("dest");
-                                    double mean = Double.parseDouble(callElement.getAttribute("calls-mean"));
+                                    double mean = callsMeanFromLqnx(callElement, actName, "synch-call");
                                     newAct.synchCall(dest, mean);
                                 }
 
@@ -797,7 +790,7 @@ public class LayeredNetwork extends Ensemble implements Copyable {
                                 for (int m = 0; m < asynchCalls.getLength(); m++) {
                                     Element callElement = (Element) asynchCalls.item(m);
                                     String dest = callElement.getAttribute("dest");
-                                    double mean = Double.parseDouble(callElement.getAttribute("calls-mean"));
+                                    double mean = callsMeanFromLqnx(callElement, actName, "asynch-call");
                                     newAct.asynchCall(dest, mean);
                                 }
 
@@ -1314,13 +1307,6 @@ public class LayeredNetwork extends Ensemble implements Copyable {
         task.setAttribute("scheduling", t.scheduling.toString());
         task.setAttribute("think_time_mean", "" + t.thinkTime.getMean());
         tasks.appendChild(task);
-    }
-
-    /**
-     * Generates the graph representation of the layered network.
-     * This method is currently not implemented.
-     */
-    public void generateGraph() {
     }
 
     @Override
@@ -2896,30 +2882,6 @@ public class LayeredNetwork extends Ensemble implements Copyable {
     }
 
     /**
-     * Initializes the layered network by generating the graph and setting default parameters.
-     */
-    public void init() {
-        this.generateGraph();
-        this.initDefault();
-        this.param.Nodes.RespT = 0;
-        this.param.Nodes.Tput = 0;
-        this.param.Nodes.Util = 0;
-        this.param.Nodes.QLen = 0;
-        this.param.Edges.RespT = 0;
-        this.param.Edges.Tput = 0;
-        this.param.Edges.QLen = 0;
-    }
-
-    /**
-     * Initializes the layered network with default settings.
-     * Currently this method contains placeholder implementation.
-     */
-    public void initDefault() {
-        // TODO: is it necessary to have a version where, per LINE, nodes can be passed in as a parameter?
-        // Check in particular how in dev/ that particular version is then used
-    }
-
-    /**
      * Resets the layered network to its initial state.
      * 
      * @param isHard if true, performs a hard reset clearing all network elements;
@@ -3170,16 +3132,27 @@ public class LayeredNetwork extends Ensemble implements Copyable {
                 } else {
                     precedence.setAttribute("type", "seq");
                 }
-                Matrix quorum = null;
-                if (P.preParams != null) {
-                    if (P.preType.equals(PRE_AND) && P.postType.equals(POST_SEQ)) {
-                        quorum = P.preParams;
-                        for (int a = 0; a < P.preActs.size(); a++)
-                            writeJLQNPrecedence(document, precedence, P.preActs.get(a), "1.0", "pre");
-                    } else {
-                        for (int a = 0; a < P.preActs.size(); a++)
-                            writeJLQNPrecedence(document, precedence, P.preActs.get(a), "" + P.preParams.get(0), "pre");
+                if (P.preType.equals(PRE_AND) && P.postType.equals(POST_SEQ)) {
+                    // A JLQN AND-join carries a FAN IN per branch and no quorum: the JLQN
+                    // reader rebuilds ActivityPrecedence.AndJoin(preActs, post, [fanin_1 ..
+                    // fanin_n]), a 1 x n matrix that getQuorumCount reads as "wait for all
+                    // n". A k-of-n quorum (k < n) therefore has no JLQN spelling, and
+                    // writing one anyway would hand JLQN a full join under the model's name.
+                    int quorumCount = ActivityPrecedence.getQuorumCount(P.preParams, P.preActs.size());
+                    if (quorumCount != P.preActs.size()) {
+                        throw new jline.io.LineUnsupportedException(
+                                ErrorId.unsupported("ActivityPrecedence_PRE_AND"),
+                                "AND-join into activity \"" + P.postActs.get(0) + "\" in task \""
+                                        + this.tasks.get(t).getName() + "\" has quorum " + quorumCount
+                                        + " of " + P.preActs.size() + " branches, which the JLQN format"
+                                        + " cannot express (it has a fan-in per branch and no quorum);"
+                                        + " use writeXML, whose .lqnx dialect carries the quorum.");
                     }
+                    for (int a = 0; a < P.preActs.size(); a++)
+                        writeJLQNPrecedence(document, precedence, P.preActs.get(a), "1.0", "pre");
+                } else if (P.preParams != null) {
+                    for (int a = 0; a < P.preActs.size(); a++)
+                        writeJLQNPrecedence(document, precedence, P.preActs.get(a), "" + P.preParams.get(0), "pre");
                 } else {
                     for (int a = 0; a < P.preActs.size(); a++)
                         writeJLQNPrecedence(document, precedence, P.preActs.get(a), "1.0", "pre");
@@ -3210,9 +3183,6 @@ public class LayeredNetwork extends Ensemble implements Copyable {
                                 loopActType = "end";
                             }
                             writeJLQNPrecedence(document, precedence, P.postActs.get(a), "1.0", loopActType);
-                        } else if (P.preType.equals(PRE_AND) && P.postType.equals(POST_SEQ)) {
-                            // for now JLQN quorum supports only the total number of jobs to wait
-                            writeJLQNPrecedence(document, precedence, P.postActs.get(a), "" + quorum.get(0), "pre"); // Use first element to match MATLAB behavior
                         } else {
                             writeJLQNPrecedence(document, precedence, P.postActs.get(a), "1.0", "post");
                         }
@@ -3223,8 +3193,12 @@ public class LayeredNetwork extends Ensemble implements Copyable {
 
         TransformerFactory transformerFactory = TransformerFactory.newInstance();
         Transformer transformer = transformerFactory.newTransformer();
-        transformer.setOutputProperty(OutputKeys.INDENT, "yes");
-        transformer.setOutputProperty("{http://xml.apache.org/xslt}indent-amount", "4"); // Set indent amount to 4 spaces
+        // NO INDENTATION. JLQN reads a document by counting child NODES, so the
+        // whitespace text nodes an indented file carries are read as elements:
+        // JLQNModel.loadDocument fails with "Fail to read processors" on such a
+        // file, both on a plain DOM parse and through jmt.framework.xml.XMLUtils.loadXML,
+        // which is the path jlqn.commandline.Jlqn (viewModel) takes.
+        transformer.setOutputProperty(OutputKeys.INDENT, "no");
 
         DOMSource domSource = new DOMSource(document);
         StringWriter writer = new StringWriter();
@@ -4116,6 +4090,21 @@ public class LayeredNetwork extends Ensemble implements Copyable {
     }
 
     /**
+     * The calls-mean of a &lt;synch-call&gt;/&lt;asynch-call&gt; element. lqn-core.xsd requires it and,
+     * unlike an absent host-demand-mean (read as 0, a documented LINE extension), no default is sound
+     * for it, so an absent or empty value is LINE:input:Format in all four codebases (parseXML.m).
+     */
+    private static double callsMeanFromLqnx(Element callElement, String actName, String kind) {
+        String txt = callElement.getAttribute("calls-mean").trim();
+        if (!callElement.hasAttribute("calls-mean") || txt.isEmpty()) {
+            throw new jline.io.LineInputException(ErrorId.input("Format"), "Activity \"" + actName
+                    + "\" has a <" + kind + "> to entry \"" + callElement.getAttribute("dest")
+                    + "\" with no calls-mean attribute; lqn-core.xsd requires it.");
+        }
+        return Double.parseDouble(txt);
+    }
+
+    /**
      * Reads the LINE dialect &lt;call-group&gt; children of an activity element into ACT.
      *
      * The member calls are ordinary synch-call elements and have already been read,
@@ -4402,30 +4391,6 @@ public class LayeredNetwork extends Ensemble implements Copyable {
         }
     }
 
-    private static class Param implements java.io.Serializable {
-
-        public Nodes Nodes;
-        public Edges Edges;
-
-        public Param() {
-            this.Nodes = new Nodes();
-            this.Edges = new Edges();
-        }
-    }
-
-    private static class Nodes implements java.io.Serializable {
-        double QLen;
-        double RespT;
-        double Tput;
-        double Util;
-    }
-
-    private static class Edges implements java.io.Serializable {
-        double QLen;
-        double RespT;
-        double Tput;
-    }
-
     /**
      * Helper method to find an activity's index by name
      * @param activityName The name of the activity to find
@@ -4589,82 +4554,64 @@ public class LayeredNetwork extends Ensemble implements Copyable {
         if (type == null || type == ProcessType.DISABLED) {
             return null;
         }
-
+        // proc is what extractDistParams stores: Markovian.getProcess(), i.e. {D0, D1}, so a
+        // phase-type law is rebuilt from (map_pie(D0, D1), D0) and a MAP from (D0, D1). A
+        // primitive set that does not determine the law is refused: it used to be replaced by
+        // an exponential of the same mean, which is a different model.
         switch (type) {
             case IMMEDIATE:
                 return Immediate.getInstance();
             case EXP:
                 if (params != null && params.length() > 0) {
                     return new Exp(params.get(0, 0));
-                } else if (mean != null && !Double.isNaN(mean) && mean > 0) {
-                    return new Exp(1.0 / mean);
                 }
-                return Immediate.getInstance();
+                break;
             case ERLANG:
                 if (params != null && params.length() >= 2) {
                     return new Erlang(params.get(0, 0), (int) params.get(1, 0));
-                } else if (mean != null && scv != null && !Double.isNaN(mean) && !Double.isNaN(scv) && scv > 0) {
-                    int k = (int) Math.max(1, Math.round(1.0 / scv));
-                    return new Erlang(k / mean, k);
                 }
-                return new Exp(mean != null && mean > 0 ? 1.0 / mean : 1.0);
+                break;
             case HYPEREXP:
                 if (params != null && params.length() >= 3) {
                     return new HyperExp(params.get(0, 0), params.get(1, 0), params.get(2, 0));
+                } else if (proc != null && proc.size() >= 2) {
+                    return new PH(jline.api.mam.Map_pie.map_pie(proc.get(0), proc.get(1)), proc.get(0));
                 }
-                return new Exp(mean != null && mean > 0 ? 1.0 / mean : 1.0);
+                break;
             case DET:
                 if (params != null && params.length() > 0) {
                     return new Det(params.get(0, 0));
-                } else if (mean != null && !Double.isNaN(mean)) {
-                    return new Det(mean);
                 }
-                return new Det(1.0);
+                break;
             case GEOMETRIC:
                 if (params != null && params.length() > 0) {
                     return new Geometric(params.get(0, 0));
                 }
-                return new Geometric(0.5);
-            case PH:
+                break;
             case APH:
                 if (proc != null && proc.size() >= 2) {
-                    Matrix alpha = proc.get(0);
-                    Matrix T = proc.get(1);
-                    return new PH(alpha, T);
+                    return new APH(jline.api.mam.Map_pie.map_pie(proc.get(0), proc.get(1)), proc.get(0));
                 }
-                return new Exp(mean != null && mean > 0 ? 1.0 / mean : 1.0);
+                break;
+            case PH:
+            case COXIAN:
+            case COX2:
+                if (proc != null && proc.size() >= 2) {
+                    return new PH(jline.api.mam.Map_pie.map_pie(proc.get(0), proc.get(1)), proc.get(0));
+                }
+                break;
             case MAP:
                 if (proc != null && proc.size() >= 2) {
-                    Matrix D0 = proc.get(0);
-                    Matrix D1 = proc.get(1);
-                    return new MAP(D0, D1);
+                    return new MAP(proc.get(0), proc.get(1));
                 }
-                return new Exp(mean != null && mean > 0 ? 1.0 / mean : 1.0);
-            case COXIAN:
-                if (proc != null && proc.size() >= 2) {
-                    Matrix alpha = proc.get(0);
-                    Matrix T = proc.get(1);
-                    return new Coxian(alpha, T);
-                }
-                return new Exp(mean != null && mean > 0 ? 1.0 / mean : 1.0);
-            case COX2:
-                // Cox2 takes (mu1, mu2, phi1) - extract from params if available
-                if (params != null && params.length() >= 3) {
-                    return new Cox2(params.get(0, 0), params.get(1, 0), params.get(2, 0));
-                } else if (proc != null && proc.size() >= 2) {
-                    // Fall back to Coxian representation
-                    Matrix alpha = proc.get(0);
-                    Matrix T = proc.get(1);
-                    return new Coxian(alpha, T);
-                }
-                return new Exp(mean != null && mean > 0 ? 1.0 / mean : 1.0);
+                break;
             default:
-                // For unsupported types, fall back to Exp with given mean
-                if (mean != null && !Double.isNaN(mean) && mean > 0) {
-                    return new Exp(1.0 / mean);
-                }
-                return Immediate.getInstance();
+                break;
         }
+        throw new IllegalArgumentException(String.format(
+                "reconstructDistribution: the stored primitives do not determine a %s law "
+                        + "(params %s, proc %s); refusing to substitute another distribution.",
+                type, params == null ? "absent" : "present", proc == null ? "absent" : "present"));
     }
 
     /**

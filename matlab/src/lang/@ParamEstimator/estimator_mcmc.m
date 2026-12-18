@@ -102,11 +102,17 @@ function estVal = estimator_mcmc(self, nodes)
         end
     end
 
-    estVal = mcmc_data(avgQL, V, experiments, self.options.iter_max, P, Z);
+    % prior density of a demand; empty keeps the uniform prior on the grid
+    priorFun = [];
+    if isfield(self.options, 'prior') && ~isempty(self.options.prior)
+        priorFun = self.options.prior;
+    end
+
+    estVal = mcmc_data(avgQL, V, experiments, self.options.iter_max, P, Z, priorFun);
 end
 
 % mcmc procedure based on the comon data format
-function demEst = mcmc_data(avgQL, V, experiments, ITERMAX, P, Z)
+function demEst = mcmc_data(avgQL, V, experiments, ITERMAX, P, Z, priorFun)
 
     %% number of resources
     M = size(avgQL,1);
@@ -131,7 +137,7 @@ function demEst = mcmc_data(avgQL, V, experiments, ITERMAX, P, Z)
     thetaStep = integralRange(2) / 400;
 
 
-    %% assuming uniform prior distribution - TODO add as option
+    %% uniform prior distribution, the default
     function p = prior(integralRange, delta)
         p = delta / (integralRange(2) - integralRange(1));
     end
@@ -141,12 +147,30 @@ function demEst = mcmc_data(avgQL, V, experiments, ITERMAX, P, Z)
     theta = zeros(S, M, R);
     steps = integralRange(1):thetaStep:integralRange(2);
 
+    % log prior of each grid demand. options.prior is a function handle
+    % giving the (unnormalised) prior density of a demand theta, shared by
+    % every estimated station and class; it must be finite and nonnegative on
+    % the grid [0, upper] and positive somewhere on it. Constant factors cancel
+    % in the posterior, so the default adds the same constant to every point.
+    if isempty(priorFun)
+        logPriorSteps = log(prior(integralRange, thetaStep)) * ones(size(steps));
+    else
+        priorSteps = zeros(size(steps));
+        for st=1:length(steps)
+            priorSteps(st) = priorFun(steps(st));
+        end
+        if any(~isfinite(priorSteps)) || any(priorSteps < 0) || ~any(priorSteps > 0)
+            line_error('LINE:input:Option', mfilename, ...
+                'options.prior must return a finite, nonnegative density on the demand grid [0, %g], positive somewhere on it.', integralRange(2));
+        end
+        logPriorSteps = log(priorSteps);
+    end
+
     for s=1:S
         sampleTheta = reshape(theta(s,:,:), M, R);
         for i=1:M
             for c=1:R
                 logPosteriors = zeros(size(steps));
-                logPrior = log(prior(integralRange, thetaStep));
                 for st=1:length(steps)
                     stepTheta = steps(st);
                     % the normalizing constant is a function of the candidate
@@ -158,7 +182,7 @@ function demEst = mcmc_data(avgQL, V, experiments, ITERMAX, P, Z)
                     else
                         lG = pfqn_nc([], candTheta, P, Z);
                     end
-                    logPosteriors(st) =  N*avgQL(i, c)*log(stepTheta)-N*lG+logPrior;
+                    logPosteriors(st) =  N*avgQL(i, c)*log(stepTheta)-N*lG+logPriorSteps(st);
                 end
 
                 probs = exp(logPosteriors-max(logPosteriors));

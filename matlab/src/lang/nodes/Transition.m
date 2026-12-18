@@ -91,7 +91,18 @@ classdef Transition < StatefulNode
             self.fluidFlowDependence = repmat({struct('node',{},'fun',{},'read',{})}, 1, self.getNumberOfModes);
         end
 
-        function mode = addMode(self, modeName)
+        function mode = addMode(self, modeName, timingStrategy, distribution)
+            % MODE = ADDMODE(MODENAME)
+            % MODE = ADDMODE(MODENAME, TIMINGSTRATEGY)
+            % MODE = ADDMODE(MODENAME, TimingStrategy.TIMED, DISTRIBUTION)
+            %
+            % Adds a firing mode. The optional TIMINGSTRATEGY is shorthand
+            % for a following setTimingStrategy(MODE, TIMINGSTRATEGY), and the
+            % optional DISTRIBUTION, allowed only for a TIMED mode, for a
+            % following setDistribution(MODE, DISTRIBUTION).
+            if nargin >= 4 && timingStrategy ~= TimingStrategy.TIMED
+                line_error('LINE:input:Argument', mfilename, 'A firing distribution can only be given in addMode for a TIMED mode; an IMMEDIATE mode fires in zero time.');
+            end
             nclasses = length(self.model.getClasses());
             nnodes = length(self.model.getNodes());
             self.modeNames{end+1} = modeName;
@@ -111,6 +122,12 @@ classdef Transition < StatefulNode
             self.fluidFlowDependence{end+1} = struct('node',{},'fun',{},'read',{});
             mode = Mode(self,modeName);
             self.modes{end+1} = mode;
+            if nargin >= 3
+                self.setTimingStrategy(mode, timingStrategy);
+            end
+            if nargin >= 4
+                self.setDistribution(mode, distribution);
+            end
         end
 
         function self = setEnablingConditions(self, mode, class, inputNode, enablingCondition)

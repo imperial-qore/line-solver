@@ -51,13 +51,9 @@
 #include <thread>
 #include <vector>
 
-#if defined(__unix__) || defined(__APPLE__)
-#include <sys/utsname.h>
-#include <unistd.h>
-#endif
-
 #include "json.hpp"
 #include "line/util/error.h"
+#include "line/util/platform.h"
 
 namespace line {
 namespace mc {
@@ -100,13 +96,8 @@ struct CtmcCalibration {
  * gate that cannot measure the host must not thereby become permissive.
  */
 inline double ctmc_available_memory_bytes() {
-#if defined(_SC_AVPHYS_PAGES) && defined(_SC_PAGE_SIZE)
-    const long pages = ::sysconf(_SC_AVPHYS_PAGES);
-    const long page_size = ::sysconf(_SC_PAGE_SIZE);
-    if (pages > 0 && page_size > 0)
-        return static_cast<double>(pages) * static_cast<double>(page_size);
-#endif
-    return CTMC_FALLBACK_AVAIL_BYTES;
+    const double avail = platform::available_memory_bytes();
+    return avail > 0.0 ? avail : CTMC_FALLBACK_AVAIL_BYTES;
 }
 
 namespace gate_detail {
@@ -127,8 +118,8 @@ inline std::string machine_signature() {
     if (ncores == 0) ncores = 1;
     std::string platform = "unknown";
 #if defined(__unix__) || defined(__APPLE__)
-    struct utsname u;
-    if (::uname(&u) == 0) platform = std::string(u.sysname) + " " + u.machine;
+    const std::string sys = line::platform::host_sysname();
+    if (!sys.empty()) platform = sys + " " + line::platform::host_machine();
 #elif defined(_WIN32)
     platform = "Windows";
 #endif
@@ -137,8 +128,7 @@ inline std::string machine_signature() {
 
 /** The reference's cache file, `fullfile(tempdir, 'line_ctmc_calib_<lang>.json')`. */
 inline std::string cache_file() {
-    const char* base = std::getenv("TMPDIR");
-    std::string dir = (base && *base) ? std::string(base) : std::string("/tmp");
+    std::string dir = line::platform::temp_root();
     if (!dir.empty() && dir.back() == '/') dir.pop_back();
     return dir + "/line_ctmc_calib_cpp.json";
 }

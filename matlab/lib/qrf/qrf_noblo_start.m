@@ -1,10 +1,11 @@
-function x0 = qrf_noblo_start(nonlcon, n)
+function [x0, A, b, AeqR, beqR] = qrf_noblo_start(nonlcon, n)
 % QRF_NOBLO_START  A point of the QRF no-blocking polytope, for fmincon's start.
 %
-%   X0 = QRF_NOBLO_START(NONLCON, N) recovers the affine form of the
-%   constraint callback NONLCON (which returns [C, CEQ] with C <= 0 and
-%   CEQ == 0 for a decision vector of length N) and returns a point of the
-%   polytope obtained by a phase-1 LP.
+%   [X0, A, B, AEQR, BEQR] = QRF_NOBLO_START(NONLCON, N) recovers the affine
+%   form of the constraint callback NONLCON (which returns [C, CEQ] with C <= 0
+%   and CEQ == 0 for a decision vector of length N) and returns a feasible
+%   point X0 together with the optional reduced linear constraint matrices
+%   A*x <= B and AEQR*x == BEQR.
 %
 %   The all-zero vector that these methods used as a start violates ONE
 %   (normalization) by a full unit and COR1 by N^2. fmincon then spends its

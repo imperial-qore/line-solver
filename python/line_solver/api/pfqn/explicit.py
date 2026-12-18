@@ -116,8 +116,42 @@ def _grepeated(th: np.ndarray, Nt: float, K: int, tol: float) -> Tuple[float, fl
     return _signed_logsumexp(np.array(lin), np.array(sgv))
 
 
+def _gdelay(th: np.ndarray, Nt: float, K: int, z: float, method: str,
+            tol: float) -> Tuple[float, float, float]:
+    """Single-class constant of K queues at demands th plus one delay z.
+
+    Corollary 3.4 of Casale (SIGMETRICS 2017) at one class: the convolution
+    sum_m z^m/m! gq(Nt-m) of the delay term with the queue-only constant gq of
+    Eq. (15) or (16). gq(0) = 1 is taken exactly, and z = 0 keeps the m = 0
+    term alone. Shared with pfqn_explicit_ld.
+    """
+    Nt = int(round(Nt))
+    mmax = Nt if z > 0 else 0
+    lterm = np.full(mmax + 1, -np.inf)
+    sterm = np.zeros(mmax + 1)
+    lossDigits = 0.0
+    for m in range(mmax + 1):
+        n = Nt - m
+        if n == 0:
+            lq, sq, dl = 0.0, 1.0, 0.0
+        elif method == 'distinct':
+            lq, sq, dl = _gdistinct(th, float(n), K)
+        else:
+            lq, sq, dl = _grepeated(th, float(n), K, tol)
+        lossDigits = max(lossDigits, dl)
+        if sq != 0:
+            lterm[m] = lq + (m * np.log(z) - float(_factln(m)) if m > 0 else 0.0)
+            sterm[m] = sq
+    if mmax == 0:
+        if sterm[0] == 0:
+            return -np.inf, 0.0, lossDigits
+        return float(lterm[0]), float(sterm[0]), lossDigits
+    lg, sg, dl = _signed_logsumexp(lterm, sterm)
+    return lg, sg, max(lossDigits, dl)
+
+
 def pfqn_explicit(L, N, tol: Optional[float] = None, method: str = 'auto',
-                  maxloss: float = np.inf) -> Tuple[float, float, str, float]:
+                  maxloss: float = np.inf, Z=None) -> Tuple[float, float, str, float]:
     r"""Explicit closed-form normalizing constant of a multiclass closed network.
 
     Evaluates the two explicit expressions of Casale, "Accelerating Performance
@@ -141,9 +175,12 @@ def pfqn_explicit(L, N, tol: Optional[float] = None, method: str = 'auto',
     would add N alternating terms, and their cancellation, to a closed form that
     carries none of them. What is left is O(K^2) work at any population.
 
-    Only single-server load-independent queues are admissible: infinite servers
-    need the integral form of Corollary 3.4 and load-dependent rates need the
-    load-dependent generalization of the outer sum.
+    THINK TIME. Infinite servers enter through Corollary 3.4: applying the
+    finite difference (13) to the integrand of Eq. (20) leaves the same outer
+    sum, with g_t(\|N\|) the single-class constant of the K queues at theta_k(t)
+    and one delay of demand z_t = sum_r t_r Z(r), i.e. the positive-weight
+    convolution sum_m z_t^m/m! gq_t(\|N\|-m) with the queue-only constant gq_t
+    of Eqs. (15)-(16). Load-dependent rates need pfqn_explicit_ld.
 
     NUMERICS. Both expressions alternate in sign with terms far larger than the
     result, so they are evaluated as signed log-sum-exps: this removes the
@@ -160,6 +197,8 @@ def pfqn_explicit(L, N, tol: Optional[float] = None, method: str = 'auto',
         maxloss: Cancellation budget in decimal digits. Finite values turn the
             warnings into a silent REFUSAL (lG=nan) once the budget is exceeded,
             for callers that hold a fallback; default inf keeps the warnings.
+        Z: Think time vector (1xR or DxR), the delay of Corollary 3.4
+            (default: none).
 
     Returns:
         (lG, G, method, lossDigits): the logarithm of the normalizing constant,
@@ -179,11 +218,25 @@ def pfqn_explicit(L, N, tol: Optional[float] = None, method: str = 'auto',
         return -np.inf, 0.0, 'distinct', 0.0
     if np.sum(N) == 0:
         return 0.0, 1.0, 'distinct', 0.0
+    if Z is None:
+        Zv = np.zeros(R)
+    else:
+        Zv = np.asarray(Z, dtype=float)
+        Zv = np.sum(Zv.reshape(-1, R), axis=0) if Zv.size > 0 else np.zeros(R)
+    if Zv.size != R:
+        raise ValueError('the think time vector must have one entry per class of N.')
+    if np.any(Zv < 0):
+        raise ValueError('the think times must be nonnegative.')
     L = np.asarray(L, dtype=float)
     if L.ndim == 1:
         L = L.reshape(-1, 1)
     if L.size == 0:
-        return -np.inf, 0.0, 'distinct', 0.0
+        # no queue: the delay alone, G = prod_r Z_r^N_r / N_r!
+        if np.any((Zv == 0) & (N > 0)):
+            return -np.inf, 0.0, 'distinct', 0.0
+        pos = N > 0
+        lG = float(np.sum(N[pos] * np.log(Zv[pos])) - np.sum(_factln(N)))
+        return lG, float(np.exp(lG)), 'distinct', 0.0
     if L.shape[1] != R:
         raise ValueError('the demand matrix must have one column per class of N.')
     if np.any(L < 0):
@@ -217,10 +270,7 @@ def pfqn_explicit(L, N, tol: Optional[float] = None, method: str = 'auto',
 
     if R == 1:
         # ---- single class: the divided difference is the identity, evaluate g ----
-        if method == 'distinct':
-            lG, sgn, lossDigits = _gdistinct(L[:, 0], Nt, K)
-        else:
-            lG, sgn, lossDigits = _grepeated(L[:, 0], Nt, K, tol)
+        lG, sgn, lossDigits = _gdelay(L[:, 0], Nt, K, float(Zv[0]), method, tol)
     else:
         # ---- outer divided-difference sum over 0 <= t <= N ----
         lterm = []
@@ -230,12 +280,10 @@ def pfqn_explicit(L, N, tol: Optional[float] = None, method: str = 'auto',
             if t.sum() <= 0:
                 continue
             th = L @ t
-            if th.max() <= 0:
+            zt = float(Zv @ t)
+            if th.max() <= 0 and zt <= 0:
                 continue
-            if method == 'distinct':
-                lg, sg, dl = _gdistinct(th, Nt, K)
-            else:
-                lg, sg, dl = _grepeated(th, Nt, K, tol)
+            lg, sg, dl = _gdelay(th, Nt, K, zt, method, tol)
             innerLoss = max(innerLoss, dl)
             if sg != 0:
                 lterm.append(lg - np.sum(_factln(t)) - np.sum(_factln(N - t)))

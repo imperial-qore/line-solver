@@ -68,6 +68,7 @@ public final class Solver_ssa_analyzer_parallel {
         final Map<Integer, Matrix> HITs = new ConcurrentHashMap<Integer, Matrix>();
         final Map<Integer, Matrix> MISSs = new ConcurrentHashMap<Integer, Matrix>();
         final Map<Integer, Matrix> DLYs = new ConcurrentHashMap<Integer, Matrix>();
+        final Map<Integer, Matrix> LATs = new ConcurrentHashMap<Integer, Matrix>();
 
         // A FIXED number R of replications, each with ceil(samples/R) events, seed baseSeed+r and its own event cache,
         // so the averages depend on (seed, samples, R) and not on the worker count (solver_ssa_analyzer_parallel.m).
@@ -216,6 +217,10 @@ public final class Solver_ssa_analyzer_parallel {
                     Matrix hit = new Matrix(sn.nstateful, K);
                     Matrix miss = new Matrix(sn.nstateful, K);
                     Matrix dlyHit = new Matrix(sn.nstateful, K);
+                    // this replica's retrieval-system expected latency, the serial
+                    // analyzer's estimator; NaN where the class has no retrieval system
+                    Matrix lat = new Matrix(sn.nstateful, K);
+                    lat.fill(Double.NaN);
                     for (int isf = 0; isf < sn.nstateful; isf++) {
                         if (!(sn.stateful.get(isf) instanceof Cache)) {
                             continue;
@@ -234,6 +239,7 @@ public final class Solver_ssa_analyzer_parallel {
                             hit.set(isf, k, Math.max(th - dly, 0.0) / (th + tm));
                             miss.set(isf, k, tm / (th + tm));
                             dlyHit.set(isf, k, dly / (th + tm));
+                            lat.set(isf, k, replicaRetrievalLatency(sn, cacheNp, isf, k, QN, th + tm, tranSysStateRep));
                         }
                     }
 
@@ -246,6 +252,7 @@ public final class Solver_ssa_analyzer_parallel {
                     HITs.put(threadIndex, hit);
                     MISSs.put(threadIndex, miss);
                     DLYs.put(threadIndex, dlyHit);
+                    LATs.put(threadIndex, lat);
                 }
             }));
         }
@@ -256,9 +263,13 @@ public final class Solver_ssa_analyzer_parallel {
                 f.get();
             }
         } catch (InterruptedException e) {
-            throw new RuntimeException(e);
+            solverSSA.threadPool.shutdownNow();
+            Thread.currentThread().interrupt();
+            throw new jline.io.LineExternalException(jline.io.ErrorId.external("Interrupted"),
+                    "Parallel SSA execution interrupted", e);
         } catch (ExecutionException e) {
-            throw new RuntimeException(e.getCause());
+            solverSSA.threadPool.shutdownNow();
+            throw jline.io.LineException.propagate(e.getCause());
         }
         if (anyTripped.get()) {
             jline.util.LineTimeout.trip();
@@ -276,6 +287,8 @@ public final class Solver_ssa_analyzer_parallel {
         Matrix missAvg = averageMatrices(MISSs.values(), R);
         // the delayed-hit share too, which this analyzer never wrote (the serial one and MATLAB's parallel one do)
         Matrix dlyAvg = averageMatrices(DLYs.values(), R);
+        // the retrieval-system expected latency: the replica average of the serial estimate
+        Matrix latAvg = averageMatrices(LATs.values(), R);
         for (int isf = 0; isf < sn.nstateful; isf++) {
             if (!(sn.stateful.get(isf) instanceof Cache)) {
                 continue;
@@ -298,14 +311,53 @@ public final class Solver_ssa_analyzer_parallel {
                     }
                 }
             }
-            if (cacheNp.actualresidt == null) {
+            if (cacheNp.actualresidt == null || cacheNp.actualresidt.length() < K) {
                 cacheNp.actualresidt = new Matrix(1, K);
                 cacheNp.actualresidt.fill(Double.NaN);
+            }
+            for (int k = 0; k < K && k < cacheNp.hitclass.getNumCols(); k++) {
+                cacheNp.actualresidt.set(k, latAvg.get(isf, k));
             }
         }
 
         SSAResult res = new SSAResult(QN, UN, RN, TN, CN, XN, null, null, sn);
         res.method = "parallel";
         return res;
+    }
+
+    /**
+     * Retrieval-system expected latency of read class k at the cache of stateful
+     * index isf over one replication, the estimator of Solver_ssa_analyzer_serial
+     * (eq. latency tot): (in-flight fetches of class k, the population of its
+     * retrieval classes in QN, plus the time average of block B over the
+     * replication's path) / (hit-class + miss-class departure rate at the cache).
+     *
+     * @param readRate hit-class plus miss-class departure rate at the cache
+     * @return the latency, NaN when class k has no retrieval system or no read reached the cache
+     */
+    private static double replicaRetrievalLatency(NetworkStruct sn, CacheNodeParam cacheNp, int isf, int k,
+                                                  Matrix QN, double readRate,
+                                                  Map<Integer, Matrix> tranSysStateRep) {
+        List<Integer> rsqi = (cacheNp.retrievalSystemQueueIndices != null)
+                ? cacheNp.retrievalSystemQueueIndices.get(k) : null;
+        if (rsqi == null || rsqi.isEmpty() || !(readRate > jline.GlobalConstants.Zero)) {
+            return Double.NaN;
+        }
+        int cacheInd = (int) sn.statefulToNode.get(isf);
+        int[] rcOrig = jline.lang.state.State.cacheRetrievalClassMap(sn, cacheInd)[2];
+        double dk = Solver_ssa_analyzer_serial.blockBMean(tranSysStateRep, isf, rcOrig, k);
+        double inflightk = 0.0;
+        Matrix rcm = cacheNp.retrievalClasses;
+        if (rcm != null && rcm.getNumCols() > k) {
+            for (int i = 0; i < rcm.getNumRows(); i++) {
+                int rc = (int) rcm.get(i, k);
+                if (rc >= 0 && rc < QN.getNumCols()) {
+                    for (int ist = 0; ist < QN.getNumRows(); ist++) {
+                        inflightk += QN.get(ist, rc);
+                    }
+                }
+            }
+        }
+        return (inflightk + dk) / readRate;
     }
 }

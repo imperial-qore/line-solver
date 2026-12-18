@@ -36,9 +36,15 @@ function [S, SS, dpi, pi] = getSensitivity(self, param, reward, method)
 % vector, or a numeric reward rate vector over the states. If omitted, dpi is
 % returned and S is empty.
 %
-% Note: this returns d(E[r])/dtheta with dr/dtheta = 0, i.e. it assumes the
-% reward rates do not themselves depend on theta. Rewards that depend on
-% theta need the second term of Eq. (9.83) and are not handled here.
+% Rewards that depend on theta. Eq. (9.83) reads
+%   d(E[r])/dtheta = sum_i r_i d(pi_i)/dtheta + sum_i pi_i d(r_i)/dtheta.
+% A numeric REWARD, or a handle @(space) of one argument, is taken not to
+% depend on theta, so only the first term applies. A handle of two arguments,
+% @(space, sn), is a reward that may: it is called with the NetworkStruct of
+% the model at theta, as setReward's @(state, sn) rewards are, and its own
+% derivative d(r)/dtheta, the second term, is obtained by central differences
+% of r over the structs of the model at theta+h and theta-h (the state space
+% is held fixed, as for the generator).
 %
 % @param self The SolverCTMC instance
 % @param param Struct describing the parameter, see above
@@ -104,8 +110,22 @@ if isempty(reward)
     return;
 end
 
+dr = zeros(n, 1);
 if isa(reward, 'function_handle')
-    r = reward(space);
+    nin = nargin(reward);
+    if nin >= 2 || nin < 0
+        % A reward of (space, sn): evaluated on the model at theta, and
+        % differenced over the models at theta+h and theta-h for d(r)/dtheta.
+        r = reward(space, self.model.getStruct());
+        rp = reward(space, perturbedStruct(self, param, theta + h));
+        rm = reward(space, perturbedStruct(self, param, theta - h));
+        if numel(rp) ~= n || numel(rm) ~= n
+            line_error('LINE:input:Argument', mfilename, 'reward must have one entry per state');
+        end
+        dr = (rp(:) - rm(:)) / (2 * h);
+    else
+        r = reward(space);
+    end
 else
     r = reward;
 end
@@ -114,8 +134,9 @@ if length(r) ~= n
     line_error('LINE:input:Argument', mfilename, 'reward must have one entry per state');
 end
 
-% Eq. (9.83) with dr/dtheta = 0
-S = dpi * r;
+% Eq. (9.83): the distribution term plus the reward term (zero unless the
+% reward depends on theta)
+S = dpi * r + pi * dr;
 Er = pi * r;
 if abs(Er) > GlobalConstants.Zero
     SS = (theta / Er) * S;
@@ -235,6 +256,17 @@ for e = 1:numel(F)
     rates(e) = min(pos);
     shapes{e} = Fe / rates(e);
 end
+end
+
+function sn = perturbedStruct(self, param, value)
+% SN = PERTURBEDSTRUCT(SELF, PARAM, VALUE)
+% The NetworkStruct of a copy of the model with theta set to VALUE, for a
+% reward that reads the model parameters. Hard refresh as in
+% perturbedGenerator, for the same reason.
+modelCopy = self.model.copy();
+param.set(modelCopy, value);
+modelCopy.refreshStruct(true);
+sn = modelCopy.getStruct();
 end
 
 function [Q, F] = perturbedGenerator(self, param, value)

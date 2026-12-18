@@ -99,6 +99,7 @@ classdef Source < Station
                 if numel(self.arrivalBatch) >= class.index
                     self.arrivalBatch{1, class.index} = [];
                 end
+                self.invalidateStruct();
                 return
             end
             if ~isa(batchSize, 'DiscreteDistribution')
@@ -117,6 +118,7 @@ classdef Source < Station
             end
             if isempty(self.obj)
                 self.arrivalBatch{1, class.index} = batchSize;
+                self.invalidateStruct();
             else
                 self.obj.setArrivalBatch(class.obj, batchSize.obj);
             end
@@ -251,9 +253,6 @@ classdef Source < Station
                 line_error(mfilename, ['setMarkedArrival requires a marked arrival process ' ...
                     '(MarkedMAP/MMAP, MPH, MMAPt, MPHt or BMMAPt).']);
             end
-            if ~isempty(self.obj)
-                line_error(mfilename, 'setMarkedArrival is not yet supported with the Java backend (lang=''java'').');
-            end
             K = mmap.getNumberOfTypes;
             if iscell(classes)
                 classList = classes;
@@ -274,11 +273,41 @@ classdef Source < Station
             if numel(unique(markClasses)) ~= K
                 line_error(mfilename, 'setMarkedArrival requires distinct classes for the marks.');
             end
-            % Per-class binding: every marked class stores the shared marked
-            % process object, so procid resolves to it and rates/SCV are derived from
-            % the per-mark marginal in the refresh layer.
-            for k = 1:K
-                self.setArrival(classList{k}, mmap);
+            if ~isempty(self.obj)
+                % Java backend: marshal the marked process once and bind it with
+                % the JAR's own Source.setMarkedArrival (which also sets the
+                % per-class arrival on the Java side), then keep the MATLAB-side
+                % storage in sync below.
+                jclasses = java.util.ArrayList();
+                for k = 1:K
+                    jclasses.add(classList{k}.obj);
+                end
+                self.obj.setMarkedArrival(JLINE.from_line_distribution(mmap), jclasses);
+                for k = 1:K
+                    c = classList{k}.index;
+                    self.input.sourceClasses{1, c}{2} = ServiceStrategy.LI;
+                    self.input.sourceClasses{1, c}{3} = mmap;
+                    self.arrivalProcess{1, c} = mmap;
+                    self.classCap(c) = Inf;
+                end
+                % Update cached procid if struct exists to avoid stale values, as
+                % setArrival does (hasStruct is not invalidated, for performance).
+                if self.model.hasStruct && ~isempty(self.model.sn)
+                    ist = self.model.getStationIndex(self);
+                    procTypeId = ProcessType.toId(ProcessType.fromText(builtin('class', mmap)));
+                    for k = 1:K
+                        self.model.sn.procid(ist, classList{k}.index) = procTypeId;
+                    end
+                    self.model.ratesDirty = true;
+                end
+                self.model.setInitialized(false);
+            else
+                % Per-class binding: every marked class stores the shared marked
+                % process object, so procid resolves to it and rates/SCV are derived from
+                % the per-mark marginal in the refresh layer.
+                for k = 1:K
+                    self.setArrival(classList{k}, mmap);
+                end
             end
             self.markedProcess = mmap;
             self.markedClasses = markClasses;

@@ -148,6 +148,17 @@ public class ToMarginal implements Serializable {
         int R = sn.nclasses;
         int ist = (int) sn.nodeToStation.get(ind);
 
+        // Matching node: ordered word of (class, patience phase) pairs, see
+        // MatchingStation. Every job waits; none is in service.
+        if (sn.sched.get(sn.stations.get(ist)) == SchedStrategy.FCFM) {
+            Matrix nirM = MatchingStation.countWaiting(sn, ind, state_i);
+            Matrix sirM = new Matrix(state_i.getNumRows(), R);
+            sirM.zero();
+            List<Matrix> kirM = new ArrayList<Matrix>();
+            kirM.add(sirM);
+            return new State.StateMarginalStatistics(nirM.sumRows(), nirM, sirM, kirM);
+        }
+
         // see _kb/04-networkstruct.md (State-space construction conventions) for rationale
         if (sn.sched.get(sn.stations.get(ist)) == SchedStrategy.PAS || sn.sched.get(sn.stations.get(ist)) == SchedStrategy.OI) {
             int Vp = (int) sn.nvars.sumRows(ind);
@@ -347,6 +358,13 @@ public class ToMarginal implements Serializable {
             case LEPT:
             case SRPT:
             case SRPTPRIO:
+            case SETF:
+            case FSP:
+            case PSJF:
+            case FB:
+            case LRPT:
+                // SETF, FSP, PSJF, FB and LRPT use the SIRO layout (FromMarginal
+                // builds per-class buffer counts, then the server, for all five)
                 for (int r = 0; r < R; r++) {
                     for (int i = 0; i < sir.getNumRows(); i++)
                         nir.set(i, r, sir.get(i, r) + space_buf.get(i, r));
@@ -450,6 +468,12 @@ public class ToMarginal implements Serializable {
             }
             Matrix niJ = nirJ.sumRows();
             return new State.StateMarginalStatistics(niJ, nirJ, null, null);
+        }
+
+        // Matching (FCFM): count classes from the ordered (class, phase) word.
+        if (MatchingStation.isMatching(sn, ist)) {
+            Matrix nirM = MatchingStation.countWaiting(sn, ind, state_i);
+            return new State.StateMarginalStatistics(nirM.sumRows(), nirM, null, null);
         }
 
         // Pass-and-swap / order-independent: count classes from the ordered list.
@@ -678,6 +702,11 @@ public class ToMarginal implements Serializable {
             case LEPT:
             case SRPT:
             case SRPTPRIO:
+            case SETF:
+            case FSP:
+            case PSJF:
+            case FB:
+            case LRPT:
                 for (int r = 0; r < R; r++) {
                     for (int i = 0; i < nir.getNumRows(); i++)
                         nir.set(i, r, nir.get(i, r) + space_buf.get(i, r));

@@ -66,7 +66,10 @@ public class Signal extends JobClass implements Serializable {
         super(JobClassType.OPEN, name);  // Default to OPEN, resolved later
         // Set index before adding to model (1-based, like OpenClass)
         this.index = model.getNumberOfClasses() + 1;
-        this.setPriority(priority);
+        // assigned, not set: setPriority discards the owner's cached struct, and the
+        // constructor that rebuilds a resolved Signal runs inside refreshStruct, where
+        // that wiped sn.rtorig (the linked routing) mid-build. MATLAB assigns it too.
+        this.priority = priority;
         this.model = model;
         this.signalType = signalType;
         this.targetJobClass = null;
@@ -263,5 +266,13 @@ public class Signal extends JobClass implements Serializable {
         System.out.format("Signal class (placeholder): %s (type: %s, policy: %s%s)\n",
             this.getName(), SignalType.toText(this.signalType),
             RemovalPolicy.toText(this.removalPolicy), removalInfo);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    protected Network owningModel() {
+        return this.model;
     }
 }

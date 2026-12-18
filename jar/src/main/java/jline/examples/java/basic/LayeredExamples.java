@@ -715,6 +715,22 @@ public class LayeredExamples {
     }
 
     /**
+     * Sock Shop LQN of the ATOM autoscaler, ICDCS 2019 (lqn_atom_icdcs19).
+     * <p>
+     * Demonstrates task and processor replication with fan-in/fan-out across
+     * a four-tier microservice architecture.
+     */
+    public static void lqn_atom_icdcs19() throws Exception {
+        LayeredNetwork model = LayeredModel.lqn_atom_icdcs19();
+
+        LN solverLN = new LN(model, SolverType.MVA);
+        AvgTable avgTable = solverLN.getAvgTable();
+        avgTable.print();
+
+        pauseForUser();
+    }
+
+    /**
      * Main method demonstrating selected layered network examples.
      */
     public static void main(String[] args) throws Exception {
@@ -778,6 +794,13 @@ public class LayeredExamples {
             lqn_sockshop();
         } catch (Exception e) {
             System.err.println("lqn_sockshop failed: " + e.getMessage());
+            e.printStackTrace();
+        }
+
+        try {
+            lqn_atom_icdcs19();
+        } catch (Exception e) {
+            System.err.println("lqn_atom_icdcs19 failed: " + e.getMessage());
             e.printStackTrace();
         }
 

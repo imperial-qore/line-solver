@@ -46,6 +46,7 @@
 
 #include "line/io/jmt_dist.h"
 #include "line/lang/qn/network_struct.h"
+#include "line/lang/qn/state_events.h"
 #include "line/util/error.h"
 #include "line/util/xml.h"
 
@@ -337,10 +338,21 @@ bool jmt_metric_enabled(const qn::NetworkStruct<T>& sn, JmtMetricKind kind, std:
     const bool tunnel = sec.server == "ServiceTunnel" || sec.server == "JobSink";
     const bool service_defined = !sn.disabled[ist - 1][r - 1];
 
+    // saveMetrics.m: Tardiness and System Tardiness are requested ONLY for a class with a
+    // finite deadline. JMT measures station tardiness against the job's current station soft
+    // deadline, which stays at its initial -1.0 wherever <classSoftDeadlines> is absent, so for
+    // a class without a deadline it read now+1 and grew with the clock; system tardiness is
+    // measured against <userClass softDeadline>, written as 0.0 for such a class, so it read the
+    // system response time. Such a class keeps the 0 the result reader initializes.
+    const bool has_deadline = std::isfinite(sn.classes[r - 1].deadline);
+
     switch (kind) {
+        case JmtMetricKind::Tard:
+            if (!has_deadline) return false;
+            if (is_source || is_sink) return false;
+            return tunnel || service_defined;
         case JmtMetricKind::QLen:
         case JmtMetricKind::RespT:
-        case JmtMetricKind::Tard:
             if (is_source || is_sink) return false;
             return tunnel || service_defined;
         case JmtMetricKind::Util:
@@ -352,7 +364,7 @@ bool jmt_metric_enabled(const qn::NetworkStruct<T>& sn, JmtMetricKind kind, std:
             if (tunnel) return true;
             return service_defined || is_cache_class[r - 1];
         case JmtMetricKind::SysTard:
-            return true;
+            return has_deadline;
     }
     return false;
 }
@@ -499,6 +511,67 @@ inline const char* jmt_hetero_text(lang::HeteroSchedPolicy p) {
         case lang::HeteroSchedPolicy::RAIS: return "RAIS (Random Assignment to Idle Servers)";
     }
     return "Order (Assign according to order below)";
+}
+
+/**
+ * The per-class job count station `ist` (1-based) starts with: what the JSIM
+ * `preload` block carries, and so also what the log parser must start the
+ * cumulative counts from (`jmt_parse_logs`).
+ *
+ * A Place's declared initial marking is its token count. A station with a
+ * DECLARED state (`statespace` with its `stateprior`) starts in the row its
+ * prior names, as `writeJSIM.m` preloads it: JSIM preloads ONE state, so a
+ * prior with a single non-zero entry selects that row, a prior with more than
+ * one is refused (decision of 2026-12-06, TODO "JSIM preload follows
+ * stateprior"), and a space with no prior, or an all-zero one, gives its first
+ * row. The transient ensemble and the sample paths DRAW each replication's
+ * state from the prior before they write, so they reach here with a single
+ * row. Every other station takes `model.initDefault`, which puts each closed
+ * class's whole population at its reference station and nothing anywhere
+ * else. Open classes start empty.
+ */
+template <class T>
+std::vector<double> jmt_preload_marginal(const qn::NetworkStruct<T>& sn, std::size_t ist) {
+    std::vector<double> nir(sn.nclasses, 0.0);
+    const std::size_t ind = sn.station_to_node[ist - 1];
+    const auto im = sn.initmarking.find(ind);
+    if (im != sn.initmarking.end()) {
+        for (std::size_t r = 0; r < sn.nclasses && r < im->second.size(); ++r)
+            nir[r] = num_traits<T>::to_double(im->second[r]);
+        return nir;
+    }
+    const auto ss = sn.statespace.find(ind);
+    if (ss != sn.statespace.end() && ss->second.rows() > 0 && ss->second.cols() > 0) {
+        std::size_t row = 0;
+        const auto pr = sn.stateprior.find(ind);
+        if (pr != sn.stateprior.end() && pr->second.size() == ss->second.rows()) {
+            std::size_t nz = 0;
+            for (std::size_t q = 0; q < pr->second.size(); ++q) {
+                if (num_traits<T>::to_double(pr->second[q]) > 0.0) {
+                    if (nz == 0) row = q;
+                    ++nz;
+                }
+            }
+            if (nz > 1)
+                throw UnsupportedError(
+                    ErrorKind{"Analysis"},
+                    "Station " + sn.nodes[ind - 1].name + " has " + std::to_string(nz) +
+                        " initial states with non-zero prior, but a JSIM run preloads a single "
+                        "state. Use getTranAvg or sample*, which draw each replication's initial "
+                        "state from the prior, or set a prior with one non-zero entry.");
+        }
+        std::vector<T> srow(ss->second.cols());
+        for (std::size_t c = 0; c < ss->second.cols(); ++c) srow[c] = ss->second(row, c);
+        const std::pair<T, std::vector<T>> m = qn::to_marginal_aggr(sn, ind, srow);
+        for (std::size_t r = 0; r < sn.nclasses && r < m.second.size(); ++r)
+            nir[r] = num_traits<T>::to_double(m.second[r]);
+        return nir;
+    }
+    for (std::size_t r = 0; r < sn.nclasses; ++r) {
+        const double n = sn.classes[r].population;
+        if (std::isfinite(n) && sn.classes[r].refstat == ist) nir[r] = n;
+    }
+    return nir;
 }
 
 /**
@@ -1988,10 +2061,11 @@ private:
             }
     }
 
-    /** The `System Tardiness` measures of `saveMetrics.m`, one per exported class. */
+    /** The `System Tardiness` measures of `saveMetrics.m`, one per exported class with a finite deadline. */
     void save_sys_tard_metrics(xml::Element& sim) {
         for (std::size_t r = 1; r <= sn_.nclasses; ++r) {
             if (!keep_[r - 1]) continue;
+            if (!std::isfinite(sn_.classes[r - 1].deadline)) continue;
             xml::Element& m = sim.add_child("measure");
             m.set_attr("alpha", jmt_sig2(1.0 - opt_.sim_conf_int));
             m.set_attr("name", "Performance_1");
@@ -2005,25 +2079,43 @@ private:
     }
 
     /**
-     * Port of `saveClassSoftDeadlines.m`: the `<classSoftDeadlines>` child of an
-     * EDD or EDF station's `<node>`, one `<softDeadline>` per exported class in
+     * Port of `saveClassSoftDeadlines.m`: the `<classSoftDeadlines>` child of a
+     * station's `<node>`, one `<softDeadline>` per exported class in
      * `<userClass>` order (SimLoader parses them positionally into
      * Queue.setSoftDeadlines). The deadline is RELATIVE to the arrival at the
-     * station, as SolverLDES reads it. A no-op at every other node, since no
-     * other put strategy reads the array.
+     * station, as SolverLDES reads it. Written at every EDD or EDF station, whose
+     * buffer it orders, and at every other station, the Source excepted, that
+     * serves at least one class with a finite deadline: JMT measures station
+     * Tardiness against the job's current-station soft deadline, which without
+     * the element stays at -1.0 or at the last EDD station's stamp (decision of
+     * 2026-12-06). A no-op at every other node.
      */
     void save_class_soft_deadlines(xml::Element& node, std::size_t ind) {
         const std::size_t ist = sn_.nodes[ind - 1].station;
         if (ist == 0) return;
         const SchedStrategy sc = sn_.stations[ist - 1].sched;
-        if (sc != SchedStrategy::EDD && sc != SchedStrategy::EDF) return;
-        const std::string reason = jmt_deadline_refusal(sn_);
-        if (!reason.empty()) throw UnsupportedError(ErrorKind{"Structure"}, reason);
+        if (sc == SchedStrategy::EDD || sc == SchedStrategy::EDF) {
+            const std::string reason = jmt_deadline_refusal(sn_);
+            if (!reason.empty()) throw UnsupportedError(ErrorKind{"Structure"}, reason);
+        } else {
+            if (sn_.nodes[ind - 1].nodetype == NodeType::Source) return;
+            // served here (not disabled, the test jmt_deadline_refusal applies) with a
+            // finite deadline
+            bool served_with_deadline = false;
+            for (std::size_t r = 0; r < sn_.nclasses; ++r) {
+                if (!sn_.disabled[ist - 1][r] && std::isfinite(sn_.classes[r].deadline)) {
+                    served_with_deadline = true;
+                    break;
+                }
+            }
+            if (!served_with_deadline) return;
+        }
         xml::Element& dl = node.add_child("classSoftDeadlines");
         for (std::size_t r = 1; r <= sn_.nclasses; ++r) {
             if (!keep_[r - 1]) continue;
-            // a class without a deadline here is not served at this station (refused
-            // above otherwise), so the engine never reads its slot
+            // at an EDD or EDF station a class without a deadline is not served there
+            // (refused above otherwise); at any other station it keeps no Tard measure,
+            // so its slot is never read
             const double d = sn_.classes[r - 1].deadline;
             char buf[64];
             std::snprintf(buf, sizeof(buf), "%.12f", std::isfinite(d) ? d : 0.0);
@@ -2139,28 +2231,9 @@ private:
         }
     }
 
-    /**
-     * The per-class job count a station starts with.
-     *
-     * A Place's declared initial marking is its token count; every other
-     * station takes `model.initDefault`, which puts each closed class's whole
-     * population at its reference station and nothing anywhere else. Open
-     * classes start empty.
-     */
+    /** The per-class job count a station starts with: `jmt_preload_marginal`. */
     std::vector<double> initial_marginal(std::size_t ist) const {
-        std::vector<double> nir(sn_.nclasses, 0.0);
-        const std::size_t ind = sn_.station_to_node[ist - 1];
-        const auto im = sn_.initmarking.find(ind);
-        if (im != sn_.initmarking.end()) {
-            for (std::size_t r = 0; r < sn_.nclasses && r < im->second.size(); ++r)
-                nir[r] = d(im->second[r]);
-            return nir;
-        }
-        for (std::size_t r = 0; r < sn_.nclasses; ++r) {
-            const double n = sn_.classes[r].population;
-            if (std::isfinite(n) && sn_.classes[r].refstat == ist) nir[r] = n;
-        }
-        return nir;
+        return jmt_preload_marginal(sn_, ist);
     }
 
     // -- Place (Storage / Linkage) ------------------------------------------

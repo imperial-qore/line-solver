@@ -127,10 +127,22 @@ inline double factorial_d(std::size_t k) {
  * Exact passage-time density, CDF and moments along the overtake-free paths
  * `paths`, mixed by `pathprob`.
  *
+ * @param v      (M) visit ratios
+ * @param mu     (M) service rates, all strictly positive
+ * @param N      the closed population, at least 1
+ * @param paths  the overtake-free paths, each a list of 0-based node indices
+ *               with the root first
+ * @param tset   time grid on which the density and CDF are evaluated
  * @param method "auto" (default) uses "exact" when the path rates are separated
  *               and "lt" otherwise; "exact" is Theorem 2 in closed form and
  *               REQUIRES DISTINCT RATES on the path, since its partial fractions
  *               divide by prod_{i!=j}(mu_i - mu_j)
+ * @param nmom   number of moments to return (default 3)
+ * @param pathprob mixing probabilities, one per path; empty weights the paths
+ *               equally
+ * @param lti_method Laplace inversion algorithm of the "lt" route (default
+ *               "euler")
+ * @param tol    relative rate separation below which "auto" takes "lt"
  */
 inline CycletResult pfqn_cyclet_ofree(const std::vector<double>& v, const std::vector<double>& mu,
                                       std::size_t N,

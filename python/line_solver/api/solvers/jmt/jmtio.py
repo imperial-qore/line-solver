@@ -136,47 +136,30 @@ class JMTIO:
         Returns:
             Dict mapping class index to (timestamps, response_times) tuples
         """
+        from .handler import jmt_log_passages
         nclasses = len(classnames)
 
-        # Build maps for job tracking
-        job_arv_times: Dict[int, float] = {}
-        job_classes: Dict[int, int] = {}
+        def _rows(data):
+            rows = []
+            for row in data:
+                if len(row) >= 4:
+                    try:
+                        class_name = row[3].strip()
+                        class_idx = classnames.index(class_name) if class_name in classnames else -1
+                        rows.append((float(row[1]), int(float(row[2])), class_idx))
+                    except (ValueError, IndexError):
+                        continue
+            return rows
 
-        # Process arrivals
-        for row in arv_data:
-            if len(row) >= 4:
-                try:
-                    timestamp = float(row[1])
-                    job_id = int(float(row[2]))
-                    class_name = row[3].strip()
-                    class_idx = classnames.index(class_name) if class_name in classnames else -1
-
-                    job_arv_times[job_id] = timestamp
-                    job_classes[job_id] = class_idx
-                except (ValueError, IndexError):
-                    continue
-
-        # Build response time lists per class
+        # Passages paired by job id, as MATLAB JMTIO.parseTranRespT does: a
+        # job that visits the node several times contributes one sample per
+        # visit, and drops and preloaded jobs leave no sample.
         resp_times: List[List[float]] = [[] for _ in range(nclasses)]
         arv_timestamps: List[List[float]] = [[] for _ in range(nclasses)]
-
-        # Process departures and compute response times
-        for row in dep_data:
-            if len(row) >= 4:
-                try:
-                    dep_timestamp = float(row[1])
-                    job_id = int(float(row[2]))
-
-                    if job_id in job_arv_times:
-                        arv_time = job_arv_times[job_id]
-                        class_idx = job_classes[job_id]
-                        resp_time = dep_timestamp - arv_time
-
-                        if 0 <= class_idx < nclasses:
-                            resp_times[class_idx].append(resp_time)
-                            arv_timestamps[class_idx].append(arv_time)
-                except (ValueError, IndexError):
-                    continue
+        for arv_ts, resp_t, class_idx, _jid in jmt_log_passages(_rows(arv_data), _rows(dep_data)):
+            if 0 <= class_idx < nclasses:
+                resp_times[class_idx].append(resp_t)
+                arv_timestamps[class_idx].append(arv_ts)
 
         # Convert to numpy arrays
         result = {}

@@ -338,6 +338,12 @@ class SolverUQ(EnsembleSolver):
         alternatives = []
         probabilities = []
 
+        # A continuous Prior has no alternatives of its own: its design is the quantile
+        # quadrature of the parameter law (UQ.buildDesign), and method 'mc' redraws it.
+        if getattr(prior, 'isContinuousPrior', None) is not None and prior.isContinuousPrior():
+            dists, weights = prior.discretize(self.getUQNodes(), 'quad')
+            return list(dists), [float(w) for w in weights]
+
         # Try different attribute names for distributions
         if hasattr(prior, 'distributions'):
             alternatives = list(prior.distributions)
@@ -415,25 +421,25 @@ class SolverUQ(EnsembleSolver):
 
         try:
             if solver_type == 'mva':
-                from .solver_mva import SolverMVA
+                from ..solver_mva import SolverMVA
                 return SolverMVA(model)
             elif solver_type == 'nc':
-                from .solver_nc import SolverNC
+                from ..solver_nc import SolverNC
                 return SolverNC(model)
             elif solver_type == 'ctmc':
-                from .solver_ctmc import SolverCTMC
+                from ..solver_ctmc import SolverCTMC
                 return SolverCTMC(model)
             elif solver_type == 'ssa':
-                from .solver_ssa import SolverSSA
+                from ..solver_ssa import SolverSSA
                 return SolverSSA(model)
             elif solver_type == 'mam':
-                from .solver_mam import SolverMAM
+                from ..solver_mam import SolverMAM
                 return SolverMAM(model)
             elif solver_type == 'fld':
-                from .solver_fld import SolverFLD
+                from ..solver_fld import SolverFLD
                 return SolverFLD(model)
             else:
-                from .solver_mva import SolverMVA
+                from ..solver_mva import SolverMVA
                 return SolverMVA(model)
         except ImportError as e:
             raise LineInputError(f"Cannot import solver type '{solver_type}': {e}", error_id='LINE:input:Argument')

@@ -745,7 +745,10 @@ classdef SolverLN < EnsembleSolver
             try
                 [result.QN, result.UN, result.RN, result.TN, result.AN, result.WN] = self.solvers{e}.getAvg();
             catch ME
-                if it > 1 && ~isempty(self.results) && size(self.results, 1) >= (it-1) && size(self.results, 2) >= e
+                if ~line_error_is(ME, 'numerical', 'Instability')
+                    rethrow(ME);
+                end
+                if it > 1 && ~isempty(self.results) && size(self.results, 1) >= (it-1) && size(self.results, 2) >= e && ~isempty(self.results{it-1,e})
                     % LN'S OWN verbosity decides, not the layer's: the layer is
                     % always SILENT now, and gating on it swallowed the warning
                     if self.options.verbose ~= VerboseLevel.SILENT
@@ -762,10 +765,10 @@ classdef SolverLN < EnsembleSolver
                     result.AN = prevResult.AN;
                     result.WN = prevResult.WN;
                 else
-                    % First iteration or no previous results, re-throw the exception
-                    error('LINE:numerical:FirstIterationFailure', ...
+                    failure = MException('LINE:numerical:FirstIterationFailure', ...
                         'Layer %d failed at iteration %d with no previous iteration to fall back on: %s', ...
                         e, it, ME.message);
+                    throw(addCause(failure, ME));
                 end
             end
             % see _kb/06-solver-catalog.md (LN section) for rationale
@@ -1646,7 +1649,8 @@ classdef SolverLN < EnsembleSolver
             % 'srvn.cs' is decided by composing the activity graphs
             % (buildLayersPH 'probe'), which is most of a layer build. The
             % alias is reported here as the encoding it PREFERS, so the answer
-            % errs toward 'ilrate' on a model whose graphs will not compose.
+            % errs toward 'ilrate' on a model whose graphs will not compose, or
+            % whose callers queue mixed call bursts (phMixedBursts).
             lnm = self.lnmethod;
             if isempty(lnm)
                 layering = 'srvn';

@@ -100,6 +100,22 @@ AoiLstResult<T> aoi_fcfs_mgi1(const T& lambda, const Lst<T>& H_lst, const T& E_H
         const T peak = Hs * (Ts - (s / (s + lambda)) * Tsl);
         return T((lambda / s) * (Ts - peak));
     };
+    if constexpr (std::is_same<T, double>::value) {
+        // aoi_mgi1_tstar and aoi_mgi1_lst_eval at a complex point
+        const auto tstar_c = [lambda, H_lst, rho](const std::complex<double>& s) {
+            if (std::abs(s) < 1e-12) return std::complex<double>(1.0, 0.0);
+            const std::complex<double> Hs = H_lst(s);
+            return Hs * (1.0 - rho) * s / (s - lambda + lambda * Hs);
+        };
+        lstAoI.set_complex([lambda, H_lst, tstar_c](const std::complex<double>& s) {
+            if (std::abs(s) < 1e-12) return std::complex<double>(1.0, 0.0);
+            const std::complex<double> Hs = H_lst(s);
+            const std::complex<double> Ts = tstar_c(s);
+            const std::complex<double> Tsl = tstar_c(s + lambda);
+            const std::complex<double> peak = Hs * (Ts - (s / (s + lambda)) * Tsl);
+            return (lambda / s) * (Ts - peak);
+        });
+    }
     return {meanAoI, peakAoI, lstAoI, true};
 }
 

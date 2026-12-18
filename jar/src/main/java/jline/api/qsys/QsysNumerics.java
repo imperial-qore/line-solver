@@ -44,6 +44,22 @@ final class QsysNumerics {
     }
 
     /** Binomial coefficient through gammaln, rounded where it is an exact integer. */
+    /**
+     * The row C(n, 0..n) by the recurrence C(n,k) = C(n,k-1)(n-k+1)/k, each entry
+     * rounded to the integer it is while that integer is exact in double, as
+     * nchoosekR rounds. While C(n,k-1)(n-k+1) &lt; 2^53 every step is exact, so this
+     * is the integer row without three gammaln calls per entry. MATLAB binomRow.
+     */
+    static double[] binomRow(int n) {
+        double[] c = new double[n + 1];
+        c[0] = 1;
+        for (int k = 1; k <= n; k++) {
+            double v = c[k - 1] * (n - k + 1) / k;
+            c[k] = v < 4503599627370496.0 ? FastMath.rint(v) : v;
+        }
+        return c;
+    }
+
     static double nchoosekR(double n, double k) {
         double v = FastMath.exp(gammaln(n + 1) - gammaln(k + 1) - gammaln(n - k + 1));
         if (v < FastMath.pow(2, 52)) {

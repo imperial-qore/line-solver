@@ -672,6 +672,19 @@ UqEmpiricalCdf<T> uq_posterior_cdf(const UqSolution<T>& sol, const std::string& 
 }
 
 /**
+ * `UQ.getPosteriorDist` as MATLAB returns it: an `EmpiricalCDF` distribution
+ * built from the rows (CDF value, metric value) of the sorted design, so it
+ * carries the library's own EmpiricalCDF moments (`Distrib::empirical_cdf`).
+ * Like the reference's constructor it needs at least two design points.
+ */
+template <class T>
+lang::Distrib<T> uq_posterior_dist(const UqSolution<T>& sol, const std::string& metric,
+                                   std::size_t ist, std::size_t r) {
+    const UqEmpiricalCdf<T> ec = uq_posterior_cdf(sol, metric, ist, r);
+    return lang::Distrib<T>::empirical_cdf(ec.values, ec.cdf);
+}
+
+/**
  * `UQ.getCredibleInterval`: the equal-tailed interval of the weighted empirical
  * law at coverage `level`.
  *
@@ -812,7 +825,7 @@ UqInterval<T> uq_interval_by_mva(const qn::NetworkStruct<T>& sn,
     std::vector<T> V(M, zero), STlo(M, zero), STup(M, zero);
     std::vector<bool> inf(M, false);
     for (std::size_t i = 0; i < M; ++i) {
-        V[i] = sn.visits[0](i, 0);
+        V[i] = sn.visits[0](sn.stateful_of_station(i + 1) - 1, 0);  // visits rows are STATEFUL
         inf[i] = sn.stations[i].sched == lang::SchedStrategy::INF;
         // A disabled pair has a NaN rate; MATLAB's `ST(isnan(ST)) = 0` makes it
         // a station the class does not visit rather than an error.

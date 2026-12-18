@@ -100,10 +100,11 @@ FluidSingleQueue fluid_is_single_queue(const qn::NetworkStruct<T>& sn) {
     const auto it = std::lower_bound(sn.stateful_nodes.begin(), sn.stateful_nodes.end(), qnode);
     if (it != sn.stateful_nodes.end() && *it == qnode) {
         const std::size_t isf = static_cast<std::size_t>(it - sn.stateful_nodes.begin());
+        const Matrix<T> rtd = sn.rt_dynamics();  // a loop through a pass-through Router is a self-loop
         for (std::size_t k = 0; k < K; ++k) {
             const std::size_t idx = isf * K + k;
-            if (idx < sn.rt.rows() && idx < sn.rt.cols() &&
-                num_traits<T>::to_double(sn.rt(idx, idx)) > 0) {
+            if (idx < rtd.rows() && idx < rtd.cols() &&
+                num_traits<T>::to_double(rtd(idx, idx)) > 0) {
                 t.error = "Self-loop detected at queue - violates independence assumption";
                 return t;
             }

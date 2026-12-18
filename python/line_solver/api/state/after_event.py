@@ -306,6 +306,13 @@ def after_event(sn, ind, inspace, event, job_class, is_simulation=False, ctx=Non
     # Determine node type and decompose state
     if sn.isstation[ind]:
         ist = int(sn.nodeToStation[ind])
+        # Matching (FCFM) stations keep an ordered word of (class, patience
+        # phase) pairs and pair jobs off on arrival.
+        if sn.sched[ist] == SchedStrategy.FCFM:
+            Vp = int(np.sum(sn.nvars[ind])) if sn.nvars is not None else 0
+            from .after_event_station_matching import after_event_station_matching
+            return after_event_station_matching(sn, ind, ist, inspace, event, job_class,
+                                                R, Vp, is_simulation)
         # Pass-and-swap / order-independent stations use a dedicated ordered-list
         # representation; handle them before the server/buffer split.
         if sn.sched[ist] == SchedStrategy.PAS:

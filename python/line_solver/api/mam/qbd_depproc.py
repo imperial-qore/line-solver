@@ -51,9 +51,14 @@ def qbd_depproc_etaqa(MAPa, MAPs, n):
     R = cr_result['R']
     G = inv(-L - R @ B) @ B
 
-    # ETAQA boundary corrections
+    # ETAQA boundary corrections. Block n aggregates every level >= n. Its
+    # local block is L + F (an arrival there stays in the aggregate), and its
+    # departures split into Bbar = B - FG back to level n-1 and Bhat = FG
+    # within the aggregate, so each row of D0 + D1 sums to (L + F + B) e = 0.
+    # The resulting {D0, D1} is EXACT, but it is a signed (RAP) representation,
+    # because B - FG may have negative entries.
     Lhat = F + L
-    Bbar = B + F @ G
+    Bbar = B - F @ G
     Bhat = F @ G
 
     # Build D0 (hidden transitions)
@@ -74,9 +79,9 @@ def qbd_depproc_etaqa(MAPa, MAPs, n):
     # Fill level-0 block: [L0, F]
     D0[:L0.shape[0], :L0.shape[1] + F.shape[1]] = np.hstack([L0, F])
 
-    # Apply ETAQA correction at level n-1
-    row_start = (n - 1) * lvlsz
-    col_start = (n - 1) * lvlsz
+    # ETAQA aggregate local block at level n
+    row_start = n * lvlsz
+    col_start = n * lvlsz
     D0[row_start:row_start + lvlsz, col_start:col_start + lvlsz] = Lhat
 
     # Build D1 (observable transitions = departures)
@@ -123,9 +128,14 @@ def qbd_depproc_etaqa_ps(MAPa, MAPs, n):
     R = cr_result['R']
     G = inv(-L - R @ B) @ B
 
-    # ETAQA boundary corrections
+    # ETAQA boundary corrections. Block n aggregates every level >= n. Its
+    # local block is L + F (an arrival there stays in the aggregate), and its
+    # departures split into Bbar = B - FG back to level n-1 and Bhat = FG
+    # within the aggregate, so each row of D0 + D1 sums to (L + F + B) e = 0.
+    # The resulting {D0, D1} is EXACT, but it is a signed (RAP) representation,
+    # because B - FG may have negative entries.
     Lhat = F + L
-    Bbar = B + F @ G
+    Bbar = B - F @ G
     Bhat = F @ G
 
     # Build D0 (hidden transitions) - same structure as FCFS initially
@@ -140,20 +150,20 @@ def qbd_depproc_etaqa_ps(MAPa, MAPs, n):
     D0 = np.hstack([np.zeros((D0.shape[0], B.shape[1])), D0])
     D0[:L0.shape[0], :L0.shape[1] + F.shape[1]] = np.hstack([L0, F])
 
-    # Apply ETAQA correction at level n-1
-    row_start = (n - 1) * lvlsz
-    col_start = (n - 1) * lvlsz
+    # ETAQA aggregate local block at level n
+    row_start = n * lvlsz
+    col_start = n * lvlsz
     D0[row_start:row_start + lvlsz, col_start:col_start + lvlsz] = Lhat
 
-    # PS-specific: add boundary terms to D0
-    # D0 += kron(diag(vn,-1), Bbar) + kron(diag([0,vn]), Bhat)*(n-1)/n
-    D0 += np.kron(np.diag(vn, -1), Bbar) + \
-          np.kron(np.diag(np.concatenate(([0.0], vn))), Bhat) * (n - 1) / n
+    # PS-specific: the aggregate's completions (Bbar and Bhat) are split
+    # (n-1)/n hidden and 1/n observed, so D0 + D1 stays conservative
+    Dagg = np.kron(np.diag(vn, -1), Bbar) + \
+        np.kron(np.diag(np.concatenate(([0.0], vn))), Bhat)
+    D0 += Dagg * (n - 1) / n
 
     # Build D1 (observable transitions = departures)
     # Boundary contribution: 1/n fraction at last level
-    D1 = np.kron(np.diag(vn, -1), Bbar) + \
-         np.kron(np.diag(np.concatenate(([0.0], vn))), Bhat) / n
+    D1 = Dagg / n
 
     # PS rate-dependent splitting at interior levels
     for j in range(1, n):

@@ -40,14 +40,13 @@
 #include <string>
 #include <vector>
 
-#include <sys/stat.h>
-
 #include "line/io/tikz/tikz_edge_router.h"
 #include "line/io/tikz/tikz_graph.h"
 #include "line/io/tikz/tikz_layout.h"
 #include "line/io/tikz/tikz_node_renderer.h"
 #include "line/io/tikz/tikz_options.h"
 #include "line/lang/qn/network_builder.h"
+#include "line/util/platform.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/util/error.h"
 #include "line/util/subprocess.h"
@@ -78,10 +77,7 @@ inline std::string self_loop(const std::string& id, const TikzNode& nd, const Ti
            ".west);\n";
 }
 
-inline bool file_exists(const std::string& p) {
-    struct stat st;
-    return ::stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
-}
+inline bool file_exists(const std::string& p) { return platform::is_regular_file(p); }
 
 inline bool ends_with(const std::string& s, const std::string& suf) {
     return s.size() >= suf.size() && s.compare(s.size() - suf.size(), suf.size(), suf) == 0;
@@ -256,50 +252,27 @@ std::string tikz_export_png(M& model, const std::string& path, int dpi = 150,
 namespace tikz_detail {
 
 /** The first executable named `cmd` on PATH, empty when there is none (`TikZViewer.isCommandAvailable`). */
-inline std::string find_on_path(const std::string& cmd) {
-    const char* p = std::getenv("PATH");
-    if (p == nullptr) return std::string();
-    std::stringstream ss(p);
-    std::string dir;
-    while (std::getline(ss, dir, ':')) {
-        const std::string f = (dir.empty() ? std::string(".") : dir) + "/" + cmd;
-        if (file_exists(f) && ::access(f.c_str(), X_OK) == 0) return f;
-    }
-    return std::string();
-}
+inline std::string find_on_path(const std::string& cmd) { return platform::find_on_path(cmd); }
 
-/** Start `argv` detached (own session, std streams on /dev/null, double fork so no zombie); false if it cannot start. */
-inline bool spawn_detached(const std::vector<std::string>& argv) {
-    const pid_t pid = ::fork();
-    if (pid < 0) return false;
-    if (pid == 0) {
-        ::setsid();
-        if (::fork() != 0) ::_exit(0);
-        const int devnull = ::open("/dev/null", O_RDWR);
-        if (devnull >= 0) {
-            ::dup2(devnull, STDIN_FILENO);
-            ::dup2(devnull, STDOUT_FILENO);
-            ::dup2(devnull, STDERR_FILENO);
-            if (devnull > STDERR_FILENO) ::close(devnull);
-        }
-        util::detail::exec_never_returns(argv);
-    }
-    int status = 0;
-    ::waitpid(pid, &status, 0);
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
-}
+/** Start `argv` detached (own session, std streams on the null device, no zombie); false if it cannot start. */
+inline bool spawn_detached(const std::vector<std::string>& argv) { return platform::spawn_detached(argv); }
 
 /** `TikZViewer.displayPDF`: a standalone viewer first, then the desktop default; false when neither is found. */
 inline bool display_pdf(const std::string& pdf) {
     static const char* const viewers[] = {"evince", "okular", "mupdf", "zathura", "qpdfview", "acroread"};
     for (const char* v : viewers)
         if (!find_on_path(v).empty() && spawn_detached({v, pdf})) return true;
+#if defined(_WIN32)
+    // The shell's file association, which is what a double click would open.
+    return !find_on_path("cmd").empty() && spawn_detached({"cmd", "/c", "start", "", pdf});
+#else
 #ifdef __APPLE__
     const char* desktop = "open";
 #else
     const char* desktop = "xdg-open";
 #endif
     return !find_on_path(desktop).empty() && spawn_detached({desktop, pdf});
+#endif
 }
 
 }  // namespace tikz_detail

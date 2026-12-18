@@ -103,11 +103,11 @@ FesConditionalMetrics<T> fes_compute_metrics(const Matrix<T>& L, const std::vect
         std::vector<T> XN(K, zero);
         if (M_queue > 0) {
             // `mi` is the additive C=L*(mi+Qarv) term of pfqn_mva, not a server
-            // count: multiservers go through pfqn_mvams. Its UN is per STATION on
-            // the closed multiserver branch and per station-class elsewhere, so it
-            // is not read here -- utilization is recomputed analytically as
-            // U=X*L/S, the [0,1] convention LINE uses at every queueing station
-            // whatever its multiplicity.
+            // count: multiservers go through pfqn_mvams. Its UN is not read here
+            // -- utilization is recomputed analytically as U=X*L/S, the [0,1]
+            // convention LINE uses at every queueing station whatever its
+            // multiplicity, and here S is clamped to at least one server, which
+            // the dispatcher's UN does not do.
             // See _kb/03-api-layer.md (pfqn_mva: mi is not S).
             const pfqn::MvaResult<T> r =
                 pfqn::pfqn_mvams(std::vector<T>(K, zero), L_queue, nvec, Z,

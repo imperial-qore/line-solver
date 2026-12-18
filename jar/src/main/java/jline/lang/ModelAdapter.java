@@ -269,6 +269,20 @@ public class ModelAdapter {
     public static Matrix findPaths(NetworkStruct sn, Matrix P, int startNode, int endNode, int r, ArrayList<Integer> toMerge,
                                    Matrix QN, Matrix TN, double currentTime, Matrix fjclassmap, Matrix fjforkmap,
                                    Network nonfjmodel, java.util.Set<Integer> onPath) {
+        return findPaths(sn, P, startNode, endNode, r, toMerge, QN, TN, currentTime, fjclassmap, fjforkmap,
+                nonfjmodel, onPath, null);
+    }
+
+    /**
+     * As above, with VISITS the mean number of visits per entry to each node of P
+     * inside the section (see fjSectionVisits); null computes it here, at the top
+     * of the walk, and hands it down. QN/TN gives the time of ONE visit and the walk
+     * follows simple paths only, so a station a loop of the section re-enters is
+     * charged visits[node] of them, as in findPathsCS.
+     */
+    public static Matrix findPaths(NetworkStruct sn, Matrix P, int startNode, int endNode, int r, ArrayList<Integer> toMerge,
+                                   Matrix QN, Matrix TN, double currentTime, Matrix fjclassmap, Matrix fjforkmap,
+                                   Network nonfjmodel, java.util.Set<Integer> onPath, double[] visits) {
         if (startNode == endNode) {
             double qLen = 0;
             double tput = 0;
@@ -281,6 +295,9 @@ public class ModelAdapter {
             return ri;
         }
         Matrix ri = new Matrix(1, 0);
+        if (visits == null) {
+            visits = fjSectionVisits(P, startNode, endNode, P.getNumRows());
+        }
         onPath.add(startNode);
         for (int i = 0; i < P.getNumCols(); i++) {
             if (P.get(startNode, i) == 0) {
@@ -316,7 +333,7 @@ public class ModelAdapter {
                 }
                 toMerge.add(s);
                 Matrix paths = findPaths(sn, P, i, joinIdx, r, toMerge, QN,
-                        TN, 0, fjclassmap, fjforkmap, nonfjmodel, new java.util.HashSet<Integer>(onPath));
+                        TN, 0, fjclassmap, fjforkmap, nonfjmodel, new java.util.HashSet<Integer>(onPath), visits);
                 // The inner join fires on the k-th branch completion, k = the branch
                 // count on a standard join and the declared quorum on a PARTIAL one.
                 int kreq = SnJoinQuorum.snJoinQuorum(sn, nonfjmodel.getNodes().get(joinIdx),
@@ -330,11 +347,17 @@ public class ModelAdapter {
                 toMerge.remove(toMerge.size() - 1);
                 ri = ri.concatCols(findPaths(sn, P, joinIdx, endNode, r,
                         toMerge, QN, TN, currentTime + d0, fjclassmap,
-                        fjforkmap, nonfjmodel, new java.util.HashSet<Integer>(onPath)));
+                        fjforkmap, nonfjmodel, new java.util.HashSet<Integer>(onPath), visits));
             } else {
+                // qLen/tput is the time of ONE visit; a station that a loop of the
+                // section re-enters is visited visits[i] times per entry
+                double step = qLen / tput;
+                if (i != endNode) {
+                    step = step * visits[i];
+                }
                 ri = ri.concatCols(findPaths(sn, P, i, endNode, r, toMerge,
-                        QN, TN, currentTime + qLen / tput, fjclassmap, fjforkmap,
-                        nonfjmodel, new java.util.HashSet<Integer>(onPath)));
+                        QN, TN, currentTime + step, fjclassmap, fjforkmap,
+                        nonfjmodel, new java.util.HashSet<Integer>(onPath), visits));
             }
         }
         return ri;
@@ -375,12 +398,28 @@ public class ModelAdapter {
      * Enumerates the SIMPLE paths only: the call classes carry a geometric loop
      * (server -> Aux -> server) whenever a call mean exceeds one, so the routing
      * graph between a fork and its join is cyclic and the path set would be
-     * infinite without ONPATH. A repeated visit adds no new branch, its residence
-     * time is already carried by QN/TN at the station.
+     * infinite without ONPATH. A repeated visit adds no new branch; its time is
+     * charged instead by weighting each step with the mean number of visits per
+     * entry (see the overload taking VISITS).
      */
     public static Matrix findPathsCS(NetworkStruct sn, Matrix P, int curNode, int endNode, int curClass, ArrayList<Integer> toMerge,
                                      Matrix QN, Matrix TN, double currentTime, Matrix fjclassmap, Matrix fjforkmap,
                                      Network nonfjmodel, java.util.Set<Long> onPath, List<double[]> inner) {
+        return findPathsCS(sn, P, curNode, endNode, curClass, toMerge, QN, TN, currentTime, fjclassmap, fjforkmap,
+                nonfjmodel, onPath, inner, null);
+    }
+
+    /**
+     * As above, with VISITS the mean number of visits per entry to each row of P
+     * inside the section (see fjSectionVisits); null computes it here, at the top
+     * of the walk, and hands it down. QN/TN gives the time of ONE visit, and the
+     * simple-path walk never follows a loop, so a station a loop of the section
+     * re-enters is charged visits[row] of them.
+     */
+    public static Matrix findPathsCS(NetworkStruct sn, Matrix P, int curNode, int endNode, int curClass, ArrayList<Integer> toMerge,
+                                     Matrix QN, Matrix TN, double currentTime, Matrix fjclassmap, Matrix fjforkmap,
+                                     Network nonfjmodel, java.util.Set<Long> onPath, List<double[]> inner,
+                                     double[] visits) {
         if (curNode == endNode) {
             double qLen = 0;
             double tput = 0;
@@ -397,6 +436,9 @@ public class ModelAdapter {
         int orignodes = P.getNumRows() / nonfjmodel.getNumberOfClasses();
         Matrix ri = new Matrix(1, 0);
         long here = (long) curClass * orignodes + curNode;
+        if (visits == null) {
+            visits = fjSectionVisits(P, (int) here, endNode, orignodes);
+        }
         onPath.add(here);
         for (int transition = 0; transition < P.getNumCols(); transition++) {
             if (P.get(curClass * orignodes + curNode, transition) == 0) {
@@ -436,7 +478,7 @@ public class ModelAdapter {
                 }
                 toMerge.add(s);
                 Matrix paths = findPathsCS(sn, P, nextNode, joinIdx, curClass, toMerge, QN,
-                        TN, 0, fjclassmap, fjforkmap, nonfjmodel, new java.util.HashSet<Long>(onPath), inner);
+                        TN, 0, fjclassmap, fjforkmap, nonfjmodel, new java.util.HashSet<Long>(onPath), inner, visits);
                 // The inner join fires on the k-th branch completion, k = the branch
                 // count on a standard join and the declared quorum on a PARTIAL one.
                 int kreq = SnJoinQuorum.snJoinQuorum(sn, nonfjmodel.getNodes().get(joinIdx),
@@ -456,14 +498,108 @@ public class ModelAdapter {
                 }
                 ri = ri.concatCols(findPathsCS(sn, P, joinIdx, endNode, nextClass,
                         curMerge, QN, TN, currentTime + d0, fjclassmap,
-                        fjforkmap, nonfjmodel, new java.util.HashSet<Long>(onPath), inner));
+                        fjforkmap, nonfjmodel, new java.util.HashSet<Long>(onPath), inner, visits));
             } else {
+                // qLen/tput is the time of ONE visit; a station that a loop of the
+                // section re-enters is visited visits[transition] times per entry,
+                // and the simple-path walk never follows that loop itself
+                double step = qLen / tput;
+                if (nextNode != endNode) {
+                    step = step * visits[transition];
+                }
                 ri = ri.concatCols(findPathsCS(sn, P, nextNode, endNode, nextClass, curMerge,
-                        QN, TN, currentTime + qLen / tput, fjclassmap, fjforkmap,
-                        nonfjmodel, new java.util.HashSet<Long>(onPath), inner));
+                        QN, TN, currentTime + step, fjclassmap, fjforkmap,
+                        nonfjmodel, new java.util.HashSet<Long>(onPath), inner, visits));
             }
         }
         return ri;
+    }
+
+    /**
+     * Mean number of visits per entry to each row of P inside the fork-join section
+     * P reaches from START_ROW without entering END_NODE, which is absorbing in every
+     * class; rows are class-major, row = class*orignodes+node (orignodes = the size of
+     * P for a single-class P). Entry x is N(x,x) of the section's fundamental matrix
+     * N = (I - Q)^-1, i.e. 1/(1-p) at a station with a self-loop of probability p. A
+     * row that no loop of the section re-enters, and every row outside the section,
+     * carries exactly 1, so a loop-free section is charged what it was before to the
+     * last bit.
+     */
+    static double[] fjSectionVisits(Matrix P, int startRow, int endNode, int orignodes) {
+        int n = P.getNumRows();
+        double[] v = new double[n];
+        Arrays.fill(v, 1.0);
+        boolean[] inside = new boolean[n];
+        inside[startRow] = true;
+        ArrayList<Integer> todo = new ArrayList<Integer>();
+        todo.add(startRow);
+        while (!todo.isEmpty()) {
+            int x = todo.remove(todo.size() - 1);
+            for (int y = 0; y < P.getNumCols(); y++) {
+                if (inside[y] || y % orignodes == endNode || !(P.get(x, y) > 0)) {
+                    continue;
+                }
+                inside[y] = true;
+                todo.add(y);
+            }
+        }
+        ArrayList<Integer> idx = new ArrayList<Integer>();
+        for (int x = 0; x < n; x++) {
+            if (inside[x]) {
+                idx.add(x);
+            }
+        }
+        int m = idx.size();
+        double[][] Q = new double[m][m];
+        for (int a = 0; a < m; a++) {
+            for (int b = 0; b < m; b++) {
+                Q[a][b] = P.get(idx.get(a), idx.get(b));
+            }
+        }
+        // rows on a cycle of the section: x reaches itself through Q
+        boolean[] cyclic = new boolean[m];
+        boolean anyCyclic = false;
+        for (int a = 0; a < m; a++) {
+            boolean[] seen = new boolean[m];
+            ArrayList<Integer> stack = new ArrayList<Integer>();
+            for (int b = 0; b < m; b++) {
+                if (Q[a][b] > 0) {
+                    stack.add(b);
+                }
+            }
+            while (!stack.isEmpty()) {
+                int b = stack.remove(stack.size() - 1);
+                if (seen[b]) {
+                    continue;
+                }
+                seen[b] = true;
+                for (int c = 0; c < m; c++) {
+                    if (Q[b][c] > 0 && !seen[c]) {
+                        stack.add(c);
+                    }
+                }
+            }
+            cyclic[a] = seen[a];
+            anyCyclic = anyCyclic || seen[a];
+        }
+        if (anyCyclic) {
+            Matrix A = new Matrix(m, m);
+            for (int a = 0; a < m; a++) {
+                for (int b = 0; b < m; b++) {
+                    double e = (a == b ? 1.0 : 0.0) - Q[a][b];
+                    if (e != 0.0) {
+                        A.set(a, b, e);
+                    }
+                }
+            }
+            Matrix Nf = A.inv();
+            for (int a = 0; a < m; a++) {
+                if (cyclic[a]) {
+                    v[idx.get(a)] = Nf.get(a, a);
+                }
+            }
+        }
+        return v;
     }
 
     /**
@@ -923,6 +1059,7 @@ public class ModelAdapter {
                     forkedChains.add(i);
                 }
             }
+            Matrix refstatchainMmt = jline.api.sn.SnGetRefstatChain.snGetRefstatChain(sn);
             for (int fc : forkedChains) {
                 ArrayList<JobClass> oclass = new ArrayList<>();
 
@@ -933,7 +1070,7 @@ public class ModelAdapter {
                         inchainBfs.add(ci);
                     }
                 }
-                int refStationIdx = (int) sn.refstat.get(inchainBfs.get(0));
+                int refStationIdx = (int) refstatchainMmt.get(fc, 0);
                 int refStatefulIdx = (int) sn.stationToStateful.get(refStationIdx);
                 int refNodeIdx = (int) sn.statefulToNode.get(refStatefulIdx);
                 int K_bfs = sn.nclasses;
@@ -1075,82 +1212,94 @@ public class ModelAdapter {
                         inchain.add(r);
                     }
                 }
-                boolean allForked = true;
-                for (int r : inchain) {
-                    if (origfanout.get(f, r) == 0) {
-                        allForked = false;
-                        break;
+                // Confine the auxiliary routing to the fork-join scope PER (node, class), as
+                // mmt.m does, and for every chain, not only one whose classes all fork here.
+                // A node-level mask kept every auxiliary row at a node that ANY in-scope
+                // class visits, and the former allForked gate skipped the clearing
+                // altogether when some class of the chain had fanout 0 at the fork (LQN
+                // layers, where the call and reply classes share the client node). The
+                // copied out-of-scope class switches then tied every auxiliary class of
+                // the chain into ONE chain (lqn_bpmn T:R2B_Task: 2 chains, MATLAB 11). A
+                // class that passes through the fork by class switching keeps its rows,
+                // since the BFS below reaches its (node, class) states; one the BFS never
+                // reaches gets a Source->Sink route, as in mmt.m, so it is not left with
+                // no routing at all. see _kb/12-interfaces-and-docs.md (JAR notes)
+                int pnnodes = rtBlock(P, nonfjmodel.getJobClasses().get(inchain.get(0)),
+                        nonfjmodel.getJobClasses().get(inchain.get(0))).getNumRows();
+                boolean[] infraMask = new boolean[pnnodes];
+                infraMask[f] = true;
+                if (joinIdx >= 0) infraMask[joinIdx] = true;
+                // Source and Sink are mmt infrastructure: their auxiliary rows were set above
+                for (int nd = 0; nd < pnnodes && nd < nonfjmodel.getNodes().size(); nd++) {
+                    if (nonfjmodel.getNodes().get(nd) instanceof jline.lang.nodes.Source
+                            || nonfjmodel.getNodes().get(nd) instanceof jline.lang.nodes.Sink) {
+                        infraMask[nd] = true;
                     }
                 }
-                if (allForked) {
-                    // see _kb/04-networkstruct.md (Python io/model_adapter.py: MMT cache-reuse invariants, JAR notes) for rationale
-                    int pnnodes = rtBlock(P, nonfjmodel.getJobClasses().get(inchain.get(0)),
-                            nonfjmodel.getJobClasses().get(inchain.get(0))).getNumRows();
-                    boolean[] fjNodeMask = new boolean[pnnodes];
-                    fjNodeMask[f] = true;
-                    if (joinIdx >= 0) fjNodeMask[joinIdx] = true;
-                    // Source and Sink are mmt infrastructure, always in scope
-                    for (int nd = 0; nd < pnnodes && nd < nonfjmodel.getNodes().size(); nd++) {
-                        if (nonfjmodel.getNodes().get(nd) instanceof jline.lang.nodes.Source
-                                || nonfjmodel.getNodes().get(nd) instanceof jline.lang.nodes.Sink) {
-                            fjNodeMask[nd] = true;
+                // Class-aware BFS: find all (node, class) pairs reachable from Fork
+                int maxclass = 0;
+                for (int c : inchain) { if (c > maxclass) maxclass = c; }
+                maxclass++;
+                boolean[][] visited = new boolean[pnnodes][maxclass];
+                ArrayList<int[]> bfsQ = new ArrayList<>();
+                // Seed: classes entering the fork
+                for (int r : inchain) {
+                    for (int s : inchain) {
+                        JobClass rClass = nonfjmodel.getJobClasses().get(r);
+                        JobClass sClass = nonfjmodel.getJobClasses().get(s);
+                        if (!P.containsKey(rClass) || !P.get(rClass).containsKey(sClass)) continue;
+                        Matrix Prs = P.get(rClass).get(sClass);
+                        boolean hasEntry = false;
+                        for (int j = 0; j < Prs.getNumCols(); j++) {
+                            if (Prs.get(f, j) > 0) { hasEntry = true; break; }
+                        }
+                        if (hasEntry && !visited[f][r]) {
+                            visited[f][r] = true;
+                            bfsQ.add(new int[]{f, r});
                         }
                     }
-                    // Class-aware BFS: find all (node, class) pairs reachable from Fork
-                    int maxclass = 0;
-                    for (int c : inchain) { if (c > maxclass) maxclass = c; }
-                    maxclass++;
-                    boolean[][] visited = new boolean[pnnodes][maxclass];
-                    ArrayList<int[]> bfsQ = new ArrayList<>();
-                    // Seed: classes entering the fork
-                    for (int r : inchain) {
-                        for (int s : inchain) {
-                            JobClass rClass = nonfjmodel.getJobClasses().get(r);
-                            JobClass sClass = nonfjmodel.getJobClasses().get(s);
-                            if (!P.containsKey(rClass) || !P.get(rClass).containsKey(sClass)) continue;
-                            Matrix Prs = P.get(rClass).get(sClass);
-                            boolean hasEntry = false;
+                }
+                while (!bfsQ.isEmpty()) {
+                    int[] pair = bfsQ.remove(0);
+                    int cn = pair[0]; int cc = pair[1];
+                    for (int s : inchain) {
+                        JobClass ccClass = nonfjmodel.getJobClasses().get(cc);
+                        JobClass sClass = nonfjmodel.getJobClasses().get(s);
+                        if (!P.containsKey(ccClass) || !P.get(ccClass).containsKey(sClass)) continue;
+                        Matrix Prs = P.get(ccClass).get(sClass);
+                        for (int nd = 0; nd < pnnodes; nd++) {
+                            if (Prs.get(cn, nd) > 0 && !visited[nd][s]) {
+                                visited[nd][s] = true;
+                                if (joinIdx < 0 || nd != joinIdx) {
+                                    bfsQ.add(new int[]{nd, s});
+                                }
+                            }
+                        }
+                    }
+                }
+                // Clear the outgoing auxiliary rows of every (node, class) the BFS did not reach.
+                for (int nd = 0; nd < pnnodes; nd++) {
+                    if (infraMask[nd]) continue;
+                    for (int ri = 0; ri < oclass.size(); ri++) {
+                        if (visited[nd][inchain.get(ri)]) continue;
+                        for (int si = 0; si < oclass.size(); si++) {
+                            if (!P.containsKey(oclass.get(ri))) continue;
+                            if (!P.get(oclass.get(ri)).containsKey(oclass.get(si))) continue;
+                            Matrix Prs = P.get(oclass.get(ri)).get(oclass.get(si));
                             for (int j = 0; j < Prs.getNumCols(); j++) {
-                                if (Prs.get(f, j) > 0) { hasEntry = true; break; }
-                            }
-                            if (hasEntry && !visited[f][r]) {
-                                visited[f][r] = true;
-                                bfsQ.add(new int[]{f, r});
+                                Prs.set(nd, j, 0.0);
                             }
                         }
                     }
-                    while (!bfsQ.isEmpty()) {
-                        int[] pair = bfsQ.remove(0);
-                        int cn = pair[0]; int cc = pair[1];
-                        for (int s : inchain) {
-                            JobClass ccClass = nonfjmodel.getJobClasses().get(cc);
-                            JobClass sClass = nonfjmodel.getJobClasses().get(s);
-                            if (!P.containsKey(ccClass) || !P.get(ccClass).containsKey(sClass)) continue;
-                            Matrix Prs = P.get(ccClass).get(sClass);
-                            for (int nd = 0; nd < pnnodes; nd++) {
-                                if (Prs.get(cn, nd) > 0 && !visited[nd][s]) {
-                                    visited[nd][s] = true;
-                                    fjNodeMask[nd] = true;
-                                    if (joinIdx < 0 || nd != joinIdx) {
-                                        bfsQ.add(new int[]{nd, s});
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // Clear outgoing aux routing at nodes outside fork-join scope.
+                }
+                // An auxiliary class the BFS never reaches leaves Source straight for Sink.
+                for (int ri = 0; ri < oclass.size(); ri++) {
+                    boolean reached = false;
                     for (int nd = 0; nd < pnnodes; nd++) {
-                        if (fjNodeMask[nd]) continue;
-                        for (int ri = 0; ri < oclass.size(); ri++) {
-                            for (int si = 0; si < oclass.size(); si++) {
-                                if (!P.containsKey(oclass.get(ri))) continue;
-                                if (!P.get(oclass.get(ri)).containsKey(oclass.get(si))) continue;
-                                Matrix Prs = P.get(oclass.get(ri)).get(oclass.get(si));
-                                for (int j = 0; j < Prs.getNumCols(); j++) {
-                                    Prs.set(nd, j, 0.0);
-                                }
-                            }
-                        }
+                        if (visited[nd][inchain.get(ri)]) { reached = true; break; }
+                    }
+                    if (!reached) {
+                        rtBlock(P, oclass.get(ri), oclass.get(ri)).set(source.getNodeIndex(), sink.getNodeIndex(), 1.0);
                     }
                 }
             }
@@ -1184,7 +1333,12 @@ public class ModelAdapter {
             for (int ci : allAuxClassIndices) {
                 for (OutputStrategy o : os) {
                     if (o.getJobClass().getIndex() - 1 == ci && o.getRoutingStrategy() != RoutingStrategy.PROB) {
-                        o.setRoutingStrategy(RoutingStrategy.DISABLED);
+                        // PROB with nothing to route, as mmt.m leaves it ({name,'Probabilities',{}}):
+                        // DISABLED would make getRoutingMatrix fill 1/sum(conn) over the node's
+                        // links, and an auxiliary class with a Disabled arrival, alone in its
+                        // chain, then solves a phantom cycle for its visits
+                        o.setRoutingStrategy(RoutingStrategy.PROB);
+                        o.setProbability(0.0);
                     }
                 }
             }
@@ -1337,9 +1491,23 @@ public class ModelAdapter {
     }
 
     private static void nested_forks(int startNode, int endNode, Matrix conn, Matrix forks, NetworkStruct sn) {
+        nested_forks(startNode, endNode, conn, forks, sn, new boolean[conn.getNumRows()]);
+    }
+
+    /**
+     * A branch may hold a routing loop (a self-loop, a retry), and the walk is a
+     * pure reachability question, so each node is expanded once: a second visit
+     * cannot clear a flag the first one left set.
+     */
+    private static void nested_forks(int startNode, int endNode, Matrix conn, Matrix forks, NetworkStruct sn,
+                                     boolean[] seen) {
         if (startNode == endNode) {
             return;
         }
+        if (seen[startNode]) {
+            return;
+        }
+        seen[startNode] = true;
         for (int i = 0; i < conn.getNumCols(); i++) {
             if (conn.get(startNode, i) == 0) {
                 continue;
@@ -1347,7 +1515,7 @@ public class ModelAdapter {
             if (sn.nodetype.get(i) == NodeType.Fork) {
                 forks.set(i, 0);
             }
-            nested_forks(i, endNode, conn, forks, sn);
+            nested_forks(i, endNode, conn, forks, sn, seen);
         }
     }
 

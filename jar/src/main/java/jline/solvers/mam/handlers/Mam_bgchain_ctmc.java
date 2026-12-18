@@ -98,6 +98,20 @@ public final class Mam_bgchain_ctmc {
                                           SchedStrategy[] sched, double[] nservers,
                                           double[][] cshare, boolean[][] supp,
                                           SolverOptions options) {
+        return mam_bgchain_ctmc(Nb, STb, Pb, sched, nservers, cshare, supp, options, null);
+    }
+
+    /**
+     * As {@link #mam_bgchain_ctmc(int[], double[][], List, SchedStrategy[], double[], double[][],
+     * boolean[][], SolverOptions)}, with the service law {@code phb[b][i]} of every background class
+     * at every support station. When some FCFS station serves a class under a law of
+     * order above one, the chain carries the phases of the jobs in service there and is built by
+     * {@link Mam_bgchain_phased#ctmcPhased}; MATLAB {@code mam_bgchain_ctmc.m} with its PHB argument.
+     */
+    public static Result mam_bgchain_ctmc(int[] Nb, double[][] STb, List<Matrix> Pb,
+                                          SchedStrategy[] sched, double[] nservers,
+                                          double[][] cshare, boolean[][] supp,
+                                          SolverOptions options, Mam_bgchain_phased.ClassPh[][] phb) {
         int Mc = STb.length;
         int B = Nb.length;
 
@@ -105,6 +119,18 @@ public final class Mam_bgchain_ctmc {
         Object cfg = options.config.get("bgstates_max");
         if (cfg instanceof Number) {
             bgstatesMax = ((Number) cfg).intValue();
+        }
+        if (phb != null) {
+            boolean[][] suppAll = supp;
+            if (suppAll == null) {
+                suppAll = new boolean[Mc][B];
+                for (int i = 0; i < Mc; i++) Arrays.fill(suppAll[i], true);
+            }
+            int[] phs = Mam_bgchain_phased.phasedStations(sched, phb, suppAll, Nb);
+            if (phs.length > 0) {
+                return Mam_bgchain_phased.ctmcPhased(Nb, STb, Pb, sched, nservers, cshare, suppAll,
+                        bgstatesMax, phb, phs);
+            }
         }
 
         // Each class is enumerated over ITS OWN stations only; see the supp javadoc.

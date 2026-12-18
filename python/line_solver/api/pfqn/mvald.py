@@ -312,12 +312,11 @@ def pfqn_mvams(
 
             XN: Class throughputs (1 x R).
             QN: Mean queue lengths (M x R).
-            UN: Utilizations. Per STATION-CLASS (M x R) on every branch except
-                the closed multiserver one, which delegates to pfqn_mvams_closed
-                and, like pfqn_mvald before it, reports per STATION (M,). This shape inconsistency is inherited
-                from MATLAB pfqn_mvams, which behaves identically; the only
-                caller (api/solvers/mva/handler.py) discards UN and recomputes
-                utilization analytically, as solver_mva.m does.
+            UN: Per-class utilizations (M x R) on every branch,
+                U(i,r) = X(r)*L(i,r)/S(i), as in MATLAB pfqn_mvams. The closed
+                multiserver branch delegates to pfqn_mvams_closed, whose own UN
+                is the per-station busy probability 1-p_i(0|N), and converts it
+                here.
 
             CN: Residence times per STATION-CLASS (M x R), as in MATLAB
                 pfqn_mvams and pfqn_mva. Note this is NOT what pfqn_mva returns
@@ -380,9 +379,12 @@ def pfqn_mvams(
             # Reiser (1981) limited queue-dependent MVA: marginals only up to
             # c_i-1, two population levels in memory, p_i(0|n) from the
             # complement system rather than by subtraction. It returns the
-            # (M x R) residence time and pfqn_mvald's per-station UN, and
-            # honours mi as pfqn_mva does (replicas).
-            XN, QN, UN, CN, lG = pfqn_mvams_closed(L, N.astype(int), Z, mi, S)
+            # (M x R) residence time and honours mi as pfqn_mva does
+            # (replicas). Its UN is the per-station busy probability; the
+            # dispatcher returns the per-class U(i,r) = X(r)*L(i,r)/S(i) on
+            # every branch instead, as pfqn_mvaldms does on the mixed one.
+            XN, QN, _UN_busy, CN, lG = pfqn_mvams_closed(L, N.astype(int), Z, mi, S)
+            UN = np.asarray(XN, dtype=float).reshape(1, R) * L / S.reshape(M, 1)
 
     return XN, QN, UN, CN, lG
 
@@ -441,6 +443,30 @@ def pfqn_mvams_ilock(
         raise ValueError("the interlock correction is available in exact MVA for closed "
                          "single-server models only; use an AMVA method for this model.")
     N_int = N.astype(int)
+    inf_rows = np.isinf(S).flatten()
+    if np.any(inf_rows):
+        # An infinite-server row is a delay: its residence time is its demand
+        # whatever the queue, so it is folded into the think time and the
+        # interlocked recursion runs on the queueing rows only, as MATLAB
+        # pfqn_mvams_ilock does. Its rows are rebuilt afterwards: C = L,
+        # Q = X*L and, as in the pfqn_mvams contract U = X*L/S, U = 0.
+        R = L.shape[1]
+        Zq = np.zeros(R) if Z is None or np.size(Z) == 0 else \
+            np.atleast_2d(np.asarray(Z, dtype=np.float64)).sum(axis=0)
+        Zq = Zq + L[inf_rows, :].sum(axis=0)
+        mi_arr = np.asarray(mi, dtype=np.float64).flatten()
+        XN, _, QNq, UNq, RNq, _, _ = pfqn_mva_ilock(L[~inf_rows, :], N_int, Zq,
+                                                    mi_arr[~inf_rows], IL)
+        XN = np.asarray(XN, dtype=np.float64).reshape(1, R)
+        QN = np.zeros((M, R))
+        UN = np.zeros((M, R))
+        RN = np.zeros((M, R))
+        QN[~inf_rows, :] = QNq
+        UN[~inf_rows, :] = UNq
+        RN[~inf_rows, :] = RNq
+        QN[inf_rows, :] = XN * L[inf_rows, :]
+        RN[inf_rows, :] = L[inf_rows, :]
+        return XN, QN, UN, RN, np.nan
     XN, CN_out, QN, UN, RN, TN, AN = pfqn_mva_ilock(L, N_int, Z, mi, IL)
     # see _kb/03-api-layer.md for rationale
     return XN, QN, UN, RN, np.nan

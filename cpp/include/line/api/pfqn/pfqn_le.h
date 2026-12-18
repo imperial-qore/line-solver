@@ -54,9 +54,14 @@
 namespace line {
 namespace pfqn {
 
-/** Mode of the logistic-transformed integrand, Z = 0 case (pfqn_le_fpi). */
+/**
+ * Mode of the logistic-transformed integrand, Z = 0 case (pfqn_le_fpi). tol and maxit
+ * are the stopping rule (1-norm of the update, number of updates): pfqn_le keeps the
+ * defaults, pfqn_aghq passes MATLAB pfqn_aghq_fpi's rule (1e-11, 100000).
+ */
 template <class T>
-std::vector<T> pfqn_le_fpi(const Matrix<T>& L, const std::vector<T>& N) {
+std::vector<T> pfqn_le_fpi(const Matrix<T>& L, const std::vector<T>& N, double tol_d = 1e-10,
+                           int maxit = 100000) {
     static_assert(num_traits<T>::has_transcendental, "pfqn_le_fpi requires transcendental arithmetic");
     const std::size_t M = L.rows(), R = L.cols();
     if (N.size() != R) throw InputError("pfqn_le_fpi: L and N disagree on the class count");
@@ -65,8 +70,8 @@ std::vector<T> pfqn_le_fpi(const Matrix<T>& L, const std::vector<T>& N) {
     const T eta = T(Ntot + num_traits<T>::from_int(static_cast<long>(M)));
     std::vector<T> u(M, T(num_traits<T>::from_int(1) / num_traits<T>::from_int(static_cast<long>(M))));
     std::vector<T> u1(M);
-    const T tol = num_traits<T>::from_double(1e-10);
-    for (int it = 0; it < 100000; ++it) {
+    const T tol = num_traits<T>::from_double(tol_d);
+    for (int it = 0; it < maxit; ++it) {
         u1 = u;
         std::vector<T> uL(R, num_traits<T>::from_int(0));
         for (std::size_t r = 0; r < R; ++r)
@@ -86,10 +91,14 @@ std::vector<T> pfqn_le_fpi(const Matrix<T>& L, const std::vector<T>& N) {
     return u;
 }
 
-/** Mode of the logistic-transformed integrand, Z > 0 case (pfqn_le_fpiZ). */
+/**
+ * Mode of the logistic-transformed integrand, Z > 0 case (pfqn_le_fpiZ). tol and maxit
+ * as in pfqn_le_fpi: the pfqn_aghq warm start passes MATLAB pfqn_aghq_fpiZ's rule
+ * (1e-11, 100000).
+ */
 template <class T>
 void pfqn_le_fpiZ(const Matrix<T>& L, const std::vector<T>& N, const std::vector<T>& Z,
-                  std::vector<T>& u, T& v) {
+                  std::vector<T>& u, T& v, double tol_d = 1e-10, int maxit = 100000) {
     static_assert(num_traits<T>::has_transcendental, "pfqn_le_fpiZ requires transcendental arithmetic");
     const std::size_t M = L.rows(), R = L.cols();
     if (N.size() != R || Z.size() != R)
@@ -101,9 +110,9 @@ void pfqn_le_fpiZ(const Matrix<T>& L, const std::vector<T>& N, const std::vector
     // Note: eq. (35) in the SIGMETRICS 2017 paper has a spurious +1 in the v
     // equation; the correct stationary point is v = eta - sum_r xi_r*Z_r.
     v = eta;
-    const T tol = num_traits<T>::from_double(1e-10);
+    const T tol = num_traits<T>::from_double(tol_d);
     std::vector<T> u1(M);
-    for (int it = 0; it < 100000; ++it) {
+    for (int it = 0; it < maxit; ++it) {
         u1 = u;
         std::vector<T> uL(R, num_traits<T>::from_int(0));
         for (std::size_t r = 0; r < R; ++r)
@@ -264,7 +273,13 @@ LeResult<T> pfqn_le(const Matrix<T>& L, const std::vector<T>& N, const std::vect
         T lG = zero;
         for (std::size_t r = 0; r < R && r < N.size(); ++r) {
             lG -= detail::num_factln<T>(N[r]);
-            if (!Z.empty() && Z[r] > zero) lG += N[r] * log(Z[r]);
+            // MATLAB guards on N(r)>0, not Z(r)>0: a populated class with no think time
+            // and no demand has nowhere to be, G = 0 and lG = -Inf (log(0) is -Inf in
+            // double and in cpp_bin_float alike). An absent Z is all zeros, as in MATLAB.
+            if (N[r] > zero) {
+                const T Zr = Z.empty() ? zero : Z[r];
+                lG += N[r] * log(Zr);
+            }
         }
         res.lG = lG;
         res.G = exp(lG);

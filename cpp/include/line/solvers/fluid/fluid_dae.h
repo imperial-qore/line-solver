@@ -2099,10 +2099,22 @@ inline void fluid_dae_metrics(const FluidMomentTerms& terms, const std::vector<d
             for (std::size_t s : blk) { q += x[s]; gg += g[s]; }
             QN(i, k) = q;
             UN(i, k) = (terms.sys.sched[i] == lang::SchedStrategy::INF) ? q : gg / terms.S[i];
+            // Summed over ORIGINAL events through `emap`, as solver_fluid_dae.m:536
+            // does (`r' * (Emap * isdep)`): `r` is indexed by the REDUCED events,
+            // while the ev_* classification is indexed by the original ones. A
+            // reduced event folded through an Immediate coordinate (the MMT
+            // transform's zero-service Join) is a completion at that station too,
+            // and reading ev_* at the reduced index reported it as zero there,
+            // which the fork-join fixed point then read as 0/0 at the join.
             double tn = 0.0;
-            for (std::size_t e = 0; e < r.size(); ++e)
-                if (terms.ev_is_departure[e] && terms.ev_station[e] == i && terms.ev_class[e] == k)
-                    tn += r[e];
+            for (std::size_t e = 0; e < r.size() && e < terms.emap.rows(); ++e) {
+                double w = 0.0;
+                for (std::size_t o = 0; o < terms.ev_is_departure.size(); ++o)
+                    if (terms.ev_is_departure[o] && terms.ev_station[o] == i &&
+                        terms.ev_class[o] == k)
+                        w += terms.emap(e, o);
+                if (w != 0.0) tn += r[e] * w;
+            }
             TN(i, k) = tn;
             // TN is zero only to the integrator's accuracy: a class that never visits leaves
             // a ~1e-20 residue in TN too, and a strict > 0 test then divides residue by residue.

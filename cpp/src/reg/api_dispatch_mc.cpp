@@ -41,9 +41,11 @@
 #include "line/api/mc/ctmc_isfeasible.h"
 #include "line/api/mc/ctmc_memory_gate.h"
 #include "line/api/mc/ctmc_passage.h"
+#include "line/api/mc/ctmc_pseudostochcomp.h"
 #include "line/api/mc/ctmc_rand.h"
 #include "line/api/mc/ctmc_simulate.h"
 #include "line/api/mc/ctmc_stmonotone.h"
+#include "line/api/mc/ctmc_testpf_kolmogorov.h"
 #include "line/api/mc/ctmc_uniformization.h"
 #include "line/api/mc/dtmc_solve.h"
 #include "line/api/mc/dtmc_transient.h"
@@ -280,6 +282,39 @@ struct OpCtmcStochcomp {
         out["Q22"] = encode_matrix(r.Q22);
         out["T"] = encode_matrix(r.T12);
         out["X"] = encode_matrix(r.X);
+        return out;
+    }
+};
+
+/** [S,Q11,Q12,Q21,Q22,T] = ctmc_pseudostochcomp(Q, I); I is 0-based and optional. */
+struct OpCtmcPseudostochcomp {
+    template <class T>
+    static Json run(Args& a) {
+        const Matrix<T> Q = a.matrix<T>("Q");
+        const bool hasI = a.has("I");
+        const std::vector<std::size_t> I = hasI ? read_indices(a, "I") : std::vector<std::size_t>();
+        a.done();
+        const mc::PseudoStochCompResult<T> r =
+            hasI ? mc::ctmc_pseudostochcomp(Q, I) : mc::ctmc_pseudostochcomp(Q);
+        Json out;
+        out["S"] = encode_matrix(r.S);
+        out["Q11"] = encode_matrix(r.Q11);
+        out["Q12"] = encode_matrix(r.Q12);
+        out["Q21"] = encode_matrix(r.Q21);
+        out["Q22"] = encode_matrix(r.Q22);
+        out["T"] = encode_matrix(r.Tm);
+        return out;
+    }
+};
+
+/** pf = ctmc_testpf_kolmogorov(Q). */
+struct OpCtmcTestpfKolmogorov {
+    template <class T>
+    static Json run(Args& a) {
+        const Matrix<T> Q = a.matrix<T>("Q");
+        a.done();
+        Json out;
+        out["pf"] = mc::ctmc_testpf_kolmogorov(Q);
         return out;
     }
 };
@@ -1296,6 +1331,8 @@ void register_api_mc(DispatchTable& t) {
     t["ctmc_sor"] = make<NeedsTranscendental<OpCtmcClassical<mc::detail::SweepKind::Sor> > >();
     t["ctmc_gth"] = make<OpGth<false> >();
     t["dtmc_gth"] = make<OpGth<true> >();
+    t["ctmc_pseudostochcomp"] = make<OpCtmcPseudostochcomp>();
+    t["ctmc_testpf_kolmogorov"] = make<OpCtmcTestpfKolmogorov>();
     t["ctmc_stmonotone"] = make<OpStmonotone<false> >();
     t["dtmc_stmonotone"] = make<OpStmonotone<true> >();
     t["ctmc_cesaro"] = make<OpCesaro<false> >();

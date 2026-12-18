@@ -32,18 +32,16 @@
  * `SolverLN(SolverNC)` is NOT refused: `LnOptions::layer_solver` takes `nc`
  * (also `fluid` and `ssa`), so the scripts that ask for NC layers get NC layers.
  *
- * TWO KNOWN GAPS, left to fail loudly rather than papered over:
- *
- *  - `lqn_setup` throws. A setup layer is routed to `solve_layer_mam`, and
- *    `solver_mam_basic` refuses a class-switching chain at an FCFS station, so
- *    the model only solves when the setup task's HOST is PS (which is what
- *    tests/test_ln_setup.cpp builds). The reference's P2 is FCFS. Python solves
- *    it over MVA layers and reports P1 Util 0.43577, P2 Util 0.036314, E1 RespT
- *    2.2948, E2 RespT 1.2948, Tput 0.43577.
- *  - `lqn_bpmn` reaches `iter_max` without converging. The
- *    Python reference does not get an answer on this model at all (its LN(MVA)
- *    run raises from the layer solver's product-form check), so there is no
- *    reference row to compare the fixed point against yet.
+ * `lqn_setup` SOLVES with the reference's FCFS host P2. It used to throw:
+ * a setup layer was routed to `solve_layer_mam`, and `solver_mam_basic`
+ * refused the class-switching chain at an FCFS station that MATLAB's
+ * solver_mam_basic.m solves. Neither holds any more: the cold start is charged
+ * to the entry (lqn_setup_charge), every layer engine serves the layer, and the
+ * MAM analyzer enforces the one-mark-per-class pairing only at the branches
+ * that read it. The table agrees with Python and with the hand derivation of a
+ * single reference customer (E2 RespT 1/3 + (2/3)*1 = 1, E1 RespT 2, Tput 0.5,
+ * P1 Util 0.5, P2 Util 1/24) under both the MVA and the MAM layer engines;
+ * tests/test_w6k9_lqn_setup_fcfs.cpp pins it.
  */
 
 #include <algorithm>
@@ -58,9 +56,11 @@
 #include "examples_common.h"
 #include "line/api/infer/infer_lqn_ekf.h"
 #include "line/api/infer/infer_lqn_getobs.h"
+#include "line/io/lqn2pn.h"
 #include "line/lang/dist_fitters.h"
 #include "line/lang/lqn/lqn_builder.h"
 #include "line/lang/lqn/lqn_reader.h"
+#include "line/solvers/ctmc/solver_ctmc_analyzer.h"
 #include "line/solvers/fluid/fluid_runner.h"
 #include "line/solvers/ln/solver_ln.h"
 #include "line/solvers/wrappers/lqns/solver_lqns.h"
@@ -526,6 +526,61 @@ void lqn_serial() {
     solve_ln(l);
 }
 
+/**
+ * A layered model solved WITHOUT layer decomposition, through its Petri net image.
+ *
+ * `io::lqn2pn` translates the whole LQN into one generalised stochastic Petri
+ * net: the reference task is a closed class of tokens circulating through a
+ * think place, each finite thread pool and processor is a class of free/busy
+ * tokens, and the synchronous call moves the caller's token to the callee's
+ * request place and back at the reply. SolverCTMC solves the net exactly on its
+ * REACHABLE state space (forced for any net with a synchronisation), and the
+ * memory pre-gate, which sizes the lattice over all places, is overridden.
+ * The net gives reference throughput 0.133957; SolverLN gives 0.134104.
+ */
+void lqn_petrinet() {
+    Lqn b;
+    b.processor("P1", 1, SchedStrategy::FCFS);
+    b.processor("P2", 1, SchedStrategy::FCFS);
+    b.task("T1", 3, SchedStrategy::REF, "P1");
+    b.think_time("T1", Em(10));
+    b.task("T2", 1, SchedStrategy::FCFS, "P2");
+    b.entry("E1", "T1");
+    b.entry("E2", "T2");
+    b.activity("AS1", Em(1.6), "T1");
+    b.bound_to("AS1", "E1");
+    b.activity("AS2", Immediate(), "T1");
+    b.sync_call("AS2", "E2", 1.0);
+    b.activity("AS3", Em(5), "T2");
+    b.bound_to("AS3", "E2");
+    b.activity("AS4", Em(1), "T2");
+    b.replies_to("AS4", "E2");
+    b.serial("AS1", "AS2");
+    b.serial("AS3", "AS4");
+
+    io::Lqn2PnMap pnmap;
+    qn::Network<double> pn = io::lqn2pn(b.model(), "auto", "lqnPetriNet", nullptr, &pnmap);
+    const qn::NetworkStruct<double>& sn = pn.get_struct();
+    std::printf("Petri net with %zu nodes and %zu classes.\n", sn.nodes.size(), sn.nclasses);
+
+    ctmc::CtmcOptions copt;
+    copt.force = true;
+    const mva::AvgResult<double> r = ctmc::solver_ctmc_run_analyzer(sn, copt);
+    print_avg(sn, r);
+    // The map names the place holding the reference task's thinking customers.
+    for (const io::Lqn2PnTask& t : pnmap.tasks) {
+        if (!t.is_ref) continue;
+        for (std::size_t i = 0; i < sn.nstations; ++i) {
+            if (sn.stations[i].name != t.think.place) continue;
+            double x = 0.0;
+            for (std::size_t c = 0; c < sn.nclasses; ++c) x += r.TN(i, c);
+            std::printf("Reference task %s throughput (Petri net, CTMC): %.6f\n", t.name.c_str(), x);
+        }
+    }
+
+    solve_ln(b.build());
+}
+
 /** One reference task calling two entries of one infinite-server task. */
 void lqn_twotasks() {
     const Lqn b = lqn_twotasks_model();
@@ -871,6 +926,176 @@ void lqn_sockshop() {
     m.tasks[task_slot("T4")].fanout.push_back(std::make_pair(std::string("T5"), 1.0));
     m.tasks[task_slot("T4")].fanin.push_back(std::make_pair(std::string("T2"), 1.0));
     m.tasks[task_slot("T5")].fanin.push_back(std::make_pair(std::string("T4"), 1.0));
+
+    solve_ln(lqn::lqn_finalize(m));
+}
+
+/**
+ * The Sock Shop LQN of the ATOM autoscaler: A. U. Gias, G. Casale, M. Woodside,
+ * "ATOM: Model-Driven Autoscaling for Microservices", ICDCS 2019, refined
+ * against the source of the Sock Shop services (microservices-demo:
+ * edge-router, front-end, catalogue, carts).
+ *
+ * Demands, replication and the request mix are those of Fig. 3 of the paper.
+ * The structure follows the application rather than the figure:
+ * - Each user cycle issues exactly ONE HTTP request (an OR-fork at the client),
+ *   and every request type has its own entry at the router and the front-end:
+ *   Home, CatalogList, CatalogItem, CartGet, CartAdd, CartDelete. The figure
+ *   folded List/Item into one Catalog entry and Get/Add/Delete into one Carts
+ *   entry. The mix is the figure's: Home 0.34, Catalog 0.34 split evenly over
+ *   List and Item, Carts 0.32 split evenly over Get, Add and Delete.
+ * - CartAdd calls CatalogSvc.Item before CartsSvc.Add: the front-end looks the
+ *   price up in the catalogue (POST /cart in front-end/api/cart/index.js).
+ * - Router (Traefik, Go), FrontEnd (Node.js event loop, non-blocking I/O) and
+ *   CatalogSvc (Go, no sql.DB connection cap) hold no thread while waiting for
+ *   a reply, so they are infinite-thread tasks. The FrontEnd processor is
+ *   FCFS, since the single event loop runs each callback to completion.
+ *   CartsSvc is Spring Boot on Tomcat, 200 worker threads by default.
+ *   CatalogDb {151} and CartsDb {100} are the MySQL max_connections and MongoDB
+ *   Java driver pool defaults, as in the figure.
+ * - CartsDb operations per carts request, counted in the carts service with an
+ *   item in the cart (one cart load is 2 queries, the cart plus a bulk fetch of
+ *   its @DBRef items): Get 2, Add 8, Delete 8. The per-operation demand is the
+ *   figure's 2.2 ms divided by the mean of 6 operations per carts request, so a
+ *   carts request still costs CartsDb 2.2 ms on average.
+ *
+ * Call means: LINE reads a call mean under fan-out as the TOTAL over the callee
+ * replicas (LQNS reads it per replica), so a call mean of 1 here is one call.
+ * As in `lqn_sockshop`, the fan-out/fan-in declarations go onto the raw model,
+ * since `LqnBuilder` has no setter for them.
+ */
+void lqn_atom_icdcs19() {
+    const double inf = std::numeric_limits<double>::infinity();
+    Lqn b;
+    // processors, one CPU per container replica
+    b.processor("ClientProc", inf, SchedStrategy::INF);
+    b.processor("Proc1", 1, SchedStrategy::PS);         // edge router
+    b.processor("Proc2", 1, SchedStrategy::FCFS, 2.0);  // front-end event loop
+    b.processor("Proc3", 1, SchedStrategy::PS, 3.0);    // catalogue
+    b.processor("Proc4", 1, SchedStrategy::PS);         // carts
+    b.processor("Proc5", 1, SchedStrategy::PS);         // catalogue-db
+    b.processor("Proc6", 1, SchedStrategy::PS);         // carts-db
+
+    b.task("Client", 3000, SchedStrategy::REF, "ClientProc");
+    b.think_time("Client", Em(7.0));
+    b.task("Router", inf, SchedStrategy::INF, "Proc1");
+    b.task("FrontEnd", inf, SchedStrategy::INF, "Proc2", 2.0);
+    b.task("CatalogSvc", inf, SchedStrategy::INF, "Proc3", 3.0);
+    b.task("CartsSvc", 200, SchedStrategy::FCFS, "Proc4");
+    b.task("CatalogDb", 151, SchedStrategy::FCFS, "Proc5");
+    b.task("CartsDb", 100, SchedStrategy::FCFS, "Proc6");
+
+    // entries: one per request type at the router and at the front-end
+    const std::vector<std::string> reqs = {"Home",    "CatalogList", "CatalogItem",
+                                           "CartGet", "CartAdd",     "CartDelete"};
+    const std::vector<std::string> routes = {"RouteHome",    "RouteList",    "RouteItem",
+                                             "RouteCartGet", "RouteCartAdd", "RouteCartDelete"};
+    const std::vector<std::string> req_acts = {"RHome",    "RList",    "RItem",
+                                               "RCartGet", "RCartAdd", "RCartDelete"};
+    b.entry("Browse", "Client");
+    for (const std::string& r : routes) b.entry(r, "Router");
+    for (const std::string& r : reqs) b.entry(r, "FrontEnd");
+    b.entry("List", "CatalogSvc");
+    b.entry("Item", "CatalogSvc");
+    b.entry("Get", "CartsSvc");
+    b.entry("Add", "CartsSvc");
+    b.entry("Delete", "CartsSvc");
+    b.entry("CatalogQuery", "CatalogDb");
+    b.entry("CartsQuery", "CartsDb");
+
+    // client: each cycle issues exactly one request, chosen by the mix
+    b.activity("ABrowse", Immediate(), "Client");
+    b.bound_to("ABrowse", "Browse");
+    for (std::size_t k = 0; k < 6; ++k) {
+        b.activity(req_acts[k], Immediate(), "Client");
+        b.sync_call(req_acts[k], routes[k], 1.0);
+    }
+    b.activity("ADone", Immediate(), "Client");
+    b.or_fork("ABrowse", req_acts, {0.34, 0.17, 0.17, 0.32 / 3, 0.32 / 3, 0.32 / 3});
+    b.or_join(req_acts, "ADone");
+
+    // router: forwards each route to its front-end handler
+    for (std::size_t k = 0; k < 6; ++k) {
+        const std::string a = "A" + routes[k];
+        b.activity(a, Em(0.0012), "Router");
+        b.bound_to(a, routes[k]);
+        b.sync_call(a, reqs[k], 1.0);
+        b.replies_to(a, routes[k]);
+    }
+
+    // front-end handlers
+    b.activity("AHome", Em(0.0021), "FrontEnd");
+    b.bound_to("AHome", "Home");
+    b.replies_to("AHome", "Home");
+    b.activity("ACatalogList", Em(0.0037), "FrontEnd");
+    b.bound_to("ACatalogList", "CatalogList");
+    b.sync_call("ACatalogList", "List", 1.0);
+    b.replies_to("ACatalogList", "CatalogList");
+    b.activity("ACatalogItem", Em(0.0037), "FrontEnd");
+    b.bound_to("ACatalogItem", "CatalogItem");
+    b.sync_call("ACatalogItem", "Item", 1.0);
+    b.replies_to("ACatalogItem", "CatalogItem");
+    b.activity("ACartGet", Em(0.0051), "FrontEnd");
+    b.bound_to("ACartGet", "CartGet");
+    b.sync_call("ACartGet", "Get", 1.0);
+    b.replies_to("ACartGet", "CartGet");
+    b.activity("ACartAdd", Em(0.0051), "FrontEnd");
+    b.bound_to("ACartAdd", "CartAdd");
+    b.sync_call("ACartAdd", "Item", 1.0);
+    b.sync_call("ACartAdd", "Add", 1.0);
+    b.replies_to("ACartAdd", "CartAdd");
+    b.activity("ACartDelete", Em(0.0051), "FrontEnd");
+    b.bound_to("ACartDelete", "CartDelete");
+    b.sync_call("ACartDelete", "Delete", 1.0);
+    b.replies_to("ACartDelete", "CartDelete");
+
+    // catalogue service: one MySQL query per request
+    b.activity("AList", Em(0.0022), "CatalogSvc");
+    b.bound_to("AList", "List");
+    b.sync_call("AList", "CatalogQuery", 1.0);
+    b.replies_to("AList", "List");
+    b.activity("AItem", Em(0.0019), "CatalogSvc");
+    b.bound_to("AItem", "Item");
+    b.sync_call("AItem", "CatalogQuery", 1.0);
+    b.replies_to("AItem", "Item");
+
+    // carts service: MongoDB operations per request (see the header)
+    b.activity("AGet", Em(0.0048), "CartsSvc");
+    b.bound_to("AGet", "Get");
+    b.sync_call("AGet", "CartsQuery", 2.0);
+    b.replies_to("AGet", "Get");
+    b.activity("AAdd", Em(0.0174), "CartsSvc");
+    b.bound_to("AAdd", "Add");
+    b.sync_call("AAdd", "CartsQuery", 8.0);
+    b.replies_to("AAdd", "Add");
+    b.activity("ADelete", Em(0.0056), "CartsSvc");
+    b.bound_to("ADelete", "Delete");
+    b.sync_call("ADelete", "CartsQuery", 8.0);
+    b.replies_to("ADelete", "Delete");
+
+    // databases
+    b.activity("ACatalogQuery", Em(0.0013), "CatalogDb");
+    b.bound_to("ACatalogQuery", "CatalogQuery");
+    b.replies_to("ACatalogQuery", "CatalogQuery");
+    b.activity("ACartsQuery", Em(0.0022 / 6), "CartsDb");
+    b.bound_to("ACartsQuery", "CartsQuery");
+    b.replies_to("ACartsQuery", "CartsQuery");
+
+    // fan-out (caller side) and fan-in (callee side), repl(a)*O = repl(b)*I
+    lqn::LqnModel<double> m = b.model();
+    auto task_slot = [&](const std::string& name) {
+        for (std::size_t i = 0; i < m.tasks.size(); ++i)
+            if (m.tasks[i].name == name) return i;
+        throw InputError("lqn_atom_icdcs19: unknown task '" + name + "'");
+    };
+    auto fan = [&](const std::string& caller, const std::string& callee, double out, double in) {
+        m.tasks[task_slot(caller)].fanout.push_back(std::make_pair(callee, out));
+        m.tasks[task_slot(callee)].fanin.push_back(std::make_pair(caller, in));
+    };
+    fan("Router", "FrontEnd", 2.0, 1.0);
+    fan("FrontEnd", "CatalogSvc", 3.0, 2.0);
+    fan("FrontEnd", "CartsSvc", 1.0, 2.0);
+    fan("CatalogSvc", "CatalogDb", 1.0, 3.0);
 
     solve_ln(lqn::lqn_finalize(m));
 }
@@ -1417,6 +1642,7 @@ void lqn_transient() {
     }
 }
 
+LINE_EXAMPLE("basic/layeredModel", lqn_atom_icdcs19);
 LINE_EXAMPLE("basic/layeredModel", lqn_basic);
 LINE_EXAMPLE("basic/layeredModel", lqn_bpmn);
 LINE_EXAMPLE("basic/layeredModel", lqn_bpmn_trace);
@@ -1431,6 +1657,7 @@ LINE_EXAMPLE("basic/layeredModel", lqn_multi_solvers);
 LINE_EXAMPLE("basic/layeredModel", lqn_ofbiz);
 LINE_EXAMPLE("basic/layeredModel", lqn_open_arrival);
 LINE_EXAMPLE("basic/layeredModel", lqn_paramident);
+LINE_EXAMPLE("basic/layeredModel", lqn_petrinet);
 LINE_EXAMPLE("basic/layeredModel", lqn_rrobin);
 LINE_EXAMPLE("basic/layeredModel", lqn_serial);
 LINE_EXAMPLE("basic/layeredModel", lqn_server_pools);

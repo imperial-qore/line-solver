@@ -1,5 +1,5 @@
 function model = json_signal_classes()
-% Open network with G-network negative signal.
+% Open network with a negative signal.
 model = Network('SignalClasses');
 
 source = Source(model, 'Source');

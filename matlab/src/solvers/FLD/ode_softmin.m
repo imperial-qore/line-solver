@@ -40,11 +40,13 @@ for i = 1:M
                                 if rt((i-1)*K+c,(j-1)*K+l) > 0
                                     for kic = 1 : Kic(i,c)
                                         for kjl = 1 : Kic(j,l)
-                                            if j~=i
-                                                rate = Phi{i}{c}(kic) * Mu{i}{c}(kic) * rt((i-1)*K+c,(j-1)*K+l) * pie(kjl);
-                                                dx(xic+kic-1) = dx(xic+kic-1) - x(xic+kic-1) * rate;
-                                                dx(xjl+kjl-1) = dx(xjl+kjl-1) + x(xic+kic-1) * rate;
-                                            end
+                                            % j == i is NOT skipped: a delay self-loop that switches class or
+                                            % restarts a phase-type moves mass, and dropping it left the last
+                                            % phase draining at the exit rate alone (Little's law failed at the
+                                            % delay). A same-class exponential self-loop cancels exactly.
+                                            rate = Phi{i}{c}(kic) * Mu{i}{c}(kic) * rt((i-1)*K+c,(j-1)*K+l) * pie(kjl);
+                                            dx(xic+kic-1) = dx(xic+kic-1) - x(xic+kic-1) * rate;
+                                            dx(xjl+kjl-1) = dx(xjl+kjl-1) + x(xic+kic-1) * rate;
                                         end
                                     end
                                 end

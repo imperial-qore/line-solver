@@ -41,12 +41,17 @@
  * SCALING. The reference renormalizes h by |sum(h)| after every job and folds
  * the discarded factors into a log accumulator, then also takes abs(h). The
  * basis entries are normalizing constants and are positive, so the abs() is a
- * no-op and the scale factors cancel in the final lG. This port carries the
- * UNSCALED basis, exactly as pfqn_comomrm.h does, which is what makes
+ * no-op and the scale factors cancel in the final lG. In the exact and
+ * extended-precision arithmetics pfqn_comom carries the UNSCALED basis, exactly
+ * as pfqn_comomrm.h does, which is what makes
  *
  *   G(N) = h[matrixDim - R] * (sum(N) + M - 1)! / prod_r N_r! * prod_r Lmax_r^{N_r}
  *
- * an exact identity in the field of the inputs.
+ * an exact identity in the field of the inputs. In double the unscaled basis
+ * leaves the floating-point range at a few hundred jobs, so the double
+ * instantiation renormalizes after every job as the reference does,
+ * h <- abs(h)/abs(sum(sort(h))), and reports the reference's log-domain lG,
+ * with G = exp(lG).
  *
  * SORTING IN pfqn_comomrm_orig. The reference sorts the classes by ascending
  * think time AFTER calling pfqn_nc_sanitize, but permutes only L and Z, leaving
@@ -70,7 +75,9 @@
  */
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <type_traits>
 #include <vector>
 
 #include "line/api/pfqn/pfqn_comb_common.h"
@@ -160,6 +167,10 @@ ComomResult<T> pfqn_comom(const Matrix<T>& L, const std::vector<int>& N, const s
     std::vector<int> zeroRow(R, 0);
     std::vector<T> h(dim, zero);
     for (std::size_t i = 0; i <= M; ++i) h[col(zeroRow, i + 1)] = one;
+    // per-step renormalization in double only, see SCALING in the file comment
+    constexpr bool rescale = std::is_same<T, double>::value;
+    double lscale = 0.0;
+    (void)lscale;  // read only by the double instantiation
 
     // ---- iterate one job at a time ---------------------------------------------------
     std::vector<int> nvec(R, 0);
@@ -248,12 +259,42 @@ ComomResult<T> pfqn_comom(const Matrix<T>& L, const std::vector<int>& N, const s
                 b[i] = s * fac;
             }
             h = solve(A, b);
+            if constexpr (rescale) {
+                // the reference: scale = abs(sum(sort(h))); h = abs(h)/scale
+                std::vector<T> hs = h;
+                std::sort(hs.begin(), hs.end());
+                T sc = zero;
+                for (std::size_t q = 0; q < hs.size(); ++q) sc += hs[q];
+                if (sc < zero) sc = T(-sc);
+                for (std::size_t q = 0; q < h.size(); ++q) {
+                    if (h[q] < zero) h[q] = T(-h[q]);
+                    h[q] = T(h[q] / sc);
+                }
+                lscale += std::log(sc);
+            }
         }
     }
 
     // ---- undo the scaling ------------------------------------------------------------
     int Ntot = 0;
     for (int x : N) Ntot += x;
+    if constexpr (rescale) {
+        // the reference's lG = log(h(end-(R-1))) + factln(sum(N)+M-1) - sum(factln(N))
+        //                      + N*log(Lmax)' + sum(log(scale))
+        double lfact = std::lgamma(static_cast<double>(Ntot) + static_cast<double>(M));
+        for (std::size_t r = 0; r < R; ++r) {
+            lfact -= std::lgamma(static_cast<double>(N[r]) + 1.0);
+            lfact += static_cast<double>(N[r]) * std::log(Lmax[r]);
+        }
+        ComomResult<T> res;
+        res.lG = std::log(h[dim - R]) + lfact + lscale;
+        res.G = std::exp(res.lG);
+        // basis reported unscaled, as in the exact arithmetics
+        res.basis.resize(h.size());
+        for (std::size_t q = 0; q < h.size(); ++q)
+            res.basis[q] = std::exp(std::log(h[q]) + lscale);
+        return res;
+    }
     T fact = num_factorial<T>(static_cast<unsigned>(Ntot + static_cast<long>(M) - 1));
     for (std::size_t r = 0; r < R; ++r) {
         fact /= num_factorial<T>(static_cast<unsigned>(N[r]));

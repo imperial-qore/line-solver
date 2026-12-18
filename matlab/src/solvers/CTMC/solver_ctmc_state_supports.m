@@ -41,9 +41,33 @@ end
 % see _kb/06-solver-catalog.md (CTMC section, support gates) for rationale
 % RENEGE fires at (waiting jobs) * impatienceMu with no per-job patience phase,
 % so the law must be EXPONENTIAL, not merely Markovian (sn_patience_exp_refusal)
-reason = sn_patience_exp_refusal(sn);
+% A Matching (FCFM) station is the exception: its word keeps a patience phase
+% per waiting job (State.afterEventStationMatching), so any Markovian law runs.
+reason = '';
+for ist = 1:sn.nstations
+    for r = 1:sn.nclasses
+        if sn.sched(ist) == SchedStrategy.FCFM
+            reason = sn_patience_refusal(sn, ist, r);
+        else
+            reason = sn_patience_exp_refusal(sn, ist, r);
+        end
+        if ~isempty(reason)
+            break
+        end
+    end
+    if ~isempty(reason)
+        break
+    end
+end
 if ~isempty(reason)
     reason = [reason ' Use SolverLDES or SolverJMT for any other patience.'];
+    return
+end
+% The word of a Matching (FCFM) station is enumerated up to its capacity.
+fcfm = find(sn.sched(:)' == SchedStrategy.FCFM & isinf(sn.cap(:)'), 1);
+if ~isempty(fcfm)
+    reason = sprintf(['%s needs a finite capacity at Matching node %s (setCap). ' ...
+        'Use SolverNC for the infinite-buffer product form.'], solverName, sn.nodenames{sn.stationToNode(fcfm)});
     return
 end
 if isfield(sn,'balkingStrategy') && ~isempty(sn.balkingStrategy)

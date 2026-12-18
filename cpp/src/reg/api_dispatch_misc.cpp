@@ -3033,6 +3033,13 @@ void register_api_misc(DispatchTable& t) {
 }
 
 void register_library_only_misc(LibraryOnlyTable& t) {
+    const std::string wf_sn =
+        "it takes a NetworkStruct, from which it builds the workflow representation; build the "
+        "model and call it from the library. The four pattern detectors it composes are exposed "
+        "as wf_branch_detector, wf_loop_detector, wf_parallel_detector and wf_sequence_detector.";
+    t["wf_analyzer"] = wf_sn;
+    t["wf_auto_integration"] = wf_sn;
+    t["workflow_manager"] = wf_sn;
     const std::string fn_arg =
         "it takes a C++ callable as an argument, which has no JSON form.";
     t["cd_peak_scaling"] = fn_arg;

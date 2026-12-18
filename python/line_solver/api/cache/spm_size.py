@@ -51,21 +51,72 @@ CAPS ARE CUMULATIVE.  ``cache_erec`` sums over the states of cost AT MOST
 price ``eta_j = log zeta_j <= 0`` obeys complementary slackness: a list whose
 unconstrained mean cost already meets its cap is SLACK, keeps ``zeta_j = 1`` and
 drops out of the saddle, which then degenerates continuously to the size-free
-expansion; a list whose cap BINDS sits at ``eta_j < 0``, and the states below
-the boundary decay geometrically with ratio ``zeta_j``, contributing the
-amplitude factor ``1/(1-zeta_j)``.  Pass ``'exact'`` to obtain instead the
-constant resolving the cost exactly at ``k_j``, which is the raw Laplace
-formula above with no such factor.
+expansion; a list whose cap BINDS sits at ``eta_j < 0``, and the attainable
+costs below the cap decay geometrically, contributing the amplitude factor
+``1/(1-zeta_j^d_j)``, with ``d_j`` the span of the cost lattice described below.
+Pass ``'exact'`` to obtain instead the constant resolving the cost exactly at
+``k_j``, which is the raw Laplace formula above with no such factor.
+
+THE TRANSITION IS RESOLVED UNIFORMLY.  Neither factor holds for a cap within a
+few standard deviations of the mean cost: ``1/(1-zeta_j^d_j)`` diverges from the
+binding side and the slack factor 1 misses a probability near 1/2.  With the
+other binding costs held at their caps, the sum over the costs of list j below
+``k_j`` is a conditional tail probability, and it is evaluated by the
+saddle-point tail formula (Lugannani-Rice, in Daniels' lattice form and
+Skovgaard's conditional form)::
+
+    P_j = Phi(-w) + phi(w) (1/u - 1/w),   w = sgn(-eta_j) sqrt(2 (f0 - f1)),
+    u = (1 - zeta_j^d_j)/d_j * sqrt(det H1 / det H0),
+
+where ``f1``, ``H1`` and ``eta_j`` belong to the saddle resolving the cost of
+list j at ``k_j`` and ``f0``, ``H0`` to the one leaving it free.  ``P_j`` tends
+to the geometric factor far on the binding side and to 1 far on the slack side.
+The lists are corrected one at a time, so the correlation between two costs is
+neglected when two caps sit in their transitions at once.
+
+THE COST LIVES ON A LATTICE.  The cost of list j is a sum of ``m_j`` sizes, so it
+takes the values ``lo_j + d_j*Z``, with ``lo_j`` the cost of its ``m_j`` cheapest
+items and ``d_j`` the gcd of the DIFFERENCES between the sizes the list can
+hold.  This is not the gcd of the sizes: ``{1,3}`` has gcd 1 and reaches only the
+costs of the parity of ``m_j``.  A cap between two attainable costs is the
+attainable cost below it, the exact-cost constant is zero off the lattice, and
+the density of the Laplace formula is multiplied by ``d_j``.  A divisor common to
+all the sizes is divided out first, which is an exact reduction.
 
 SIZE DIVERSITY IS REQUIRED.  The Hessian integrand
 ``[1;sigma_i][1;sigma_i]' (x) Q^i`` has rank ``h``, not ``2h``, so
 ``grad^2 Psi`` is nonsingular only if the sizes actually vary.  This is not an
-artefact: with a single item size the cost of list j is ``sigma*m_j``
-identically and the cap carries no information.  That case is detected and
-answered exactly rather than passed to a singular saddle.  If the sizes share a
-common divisor the cost lives on a sublattice; the sizes and caps are divided
-through by their gcd, which is an exact reduction and removes the corresponding
-lattice factor.
+artefact: a list that can hold a single size has cost ``sigma*m_j`` identically
+and its cap carries no information.  Such a list is answered exactly (slack, or
+zero when the cap cannot be met) and gets no cost coordinate; when that holds
+for every list the size-free expansion is returned.
+
+A CAP AT THE LEAST COST PINS THE LIST.  At ``k_j = lo_j``, and in ``'exact'``
+mode also at the greatest cost, the saddle escapes to infinity but the list is
+fixed by hand: it holds every item cheaper than its ``m_j``-th cheapest size
+``s`` and fills up from the items of size ``s`` alone.  The items so fixed leave
+the problem with their weight (occupancy 1), the list is left with a single
+size, and ``out.zeta`` is 0 for it.  An item that no remaining list can hold
+drops out too, and the reduced problem has the boundaries of the original one:
+no state when the lists need more items than are left, and the same refusal as
+``sum(m) = n`` when they need all of them.  A list with exactly as many items
+within reach as slots holds them all, whatever its cap, and leaves the problem
+the same way.
+
+THE LISTS SHARE THE ITEMS.  Caps that each list can meet alone need not be met
+together.  A list confined to one size claims ``m_j`` items of it, and the lists
+whose cost varies draw on what is left: a set ``S`` of them needs ``sum_S m_j``
+items costing at most ``sum_S k_j``, against the cheapest items left (and at
+least that much against the dearest, when the cost is resolved exactly).  The
+least cost is convex in the number of items, so it is enough to take the lists
+in order of cap per slot ``k_j/m_j`` and test the leading sets.  Where a test
+fails there is no state and the constant is zero.  Where one holds with equality
+some items are held in every state by lists that share them, a full cache within
+the cache: the saddle is at infinity as at ``sum(m) = n``, and the call is
+refused the same way.  The same test guards the auxiliary saddles of the
+transition correction.  It is exact when every list can hold every item that can
+be cached; where ``gamma`` has other zeros the items within reach of each set
+are counted, which keeps both verdicts right but can miss a case.
 
 OCCUPANCY.  ``out.pij`` is the saddle occupancy
 ``pi_il = gamma_il xi_l zeta_l^{sigma_i} / D_i`` and ``out.K`` its per-list cost.
@@ -74,20 +125,21 @@ These are EXACT-COST quantities: the saddle conditions are
 cap exactly on every binding list.  Under cumulative caps the true mean cost is
 strictly below the cap; use ``cache_cost`` and ``cache_prob_erec`` for that.
 
-ACCURACY.  The expansion is ``O(1/n)`` at fixed occupancy.  With a
-well-separated cap the observed error in ``log E`` is around ``1e-2`` at
-``n = 200`` and halves at each doubling of ``n``.  It degrades as a binding
-``zeta_j`` approaches 1, i.e. in the transition between the binding and slack
-regimes, where the geometric resummation ``1/(1-zeta_j)`` is no longer sharp;
-``out.zeta`` and ``out.binding`` report where the saddle sits and a warning is
-raised inside that region.
+ACCURACY.  The expansion is ``O(1/n)`` at fixed occupancy, uniformly in the cap
+of any one list: the observed error in ``log E`` is around ``5e-3`` at
+``n = 200``, binding, slack or in between, and halves at each doubling of ``n``.
+Two regions are outside that statement.  A cap one or two attainable costs above
+the least cost leaves few states and an error near 0.1 in ``log E`` whatever
+``n`` is.  Two caps in their transitions at once leave a relative error of the
+order of the correlation between the two costs, a few per cent.  ``out.zeta``
+and ``out.binding`` report where the saddle sits.
 """
 import warnings
 from math import gcd
 from types import SimpleNamespace
 
 import numpy as np
-from scipy.special import gammaln
+from scipy.special import erfc, gammaln
 from line_solver.api.io.errors import LineNumericalError, LineNumericalValueError
 
 
@@ -117,7 +169,8 @@ def cache_spm_size(gamma, m, sigma, k, costmode='atmost'):
         Natural logarithm of ``E``.
     out : SimpleNamespace
         ``xi``, ``zeta``, ``binding``, ``pij``, ``K``, ``phi``,
-        ``logdetSigma``, ``span``, ``method``, ``relerrEst``, ``iter``.
+        ``logdetSigma``, ``span`` (of the cost lattice), ``method``,
+        ``relerrEst``, ``iter``.
     """
     gamma = np.asarray(gamma, dtype=float)
     if gamma.ndim != 2 or gamma.size == 0:
@@ -183,29 +236,148 @@ def cache_spm_size(gamma, m, sigma, k, costmode='atmost'):
                          "saddle point escapes to infinity. Use cache_erec for a full cache.")
 
     # --- exact reductions on the cost lattice ---
-    span = 0
+    unit = 0
     for s in sg:
-        span = gcd(span, int(s))
-    out.span = span
-    if costmode == 'exact' and np.any(np.mod(kk, span) != 0):
+        unit = gcd(unit, int(s))
+    out.span = unit
+    if costmode == 'exact' and np.any(np.mod(kk, unit) != 0):
         out.method = 'lattice'      # unreachable off the sublattice
         return 0.0, -np.inf, out
-    sg = sg / span
-    kk = np.floor(kk / span)
-    # per-list feasibility: the m_j cheapest (dearest) reachable items bound the cost
+    sg = sg / unit
+    kk = np.floor(kk / unit)
+    # Per list: feasibility (the m_j cheapest and dearest reachable items bound the
+    # cost), the lattice its cost lives on, and the caps that pin it. The cost of
+    # list j is a sum of m_j sizes, so it lives on lo_j + d_j*Z with d_j the gcd of
+    # the DIFFERENCES between the sizes the list can hold: sizes {1,3} have gcd 1
+    # and yet reach only the costs of the parity of m_j. A cap between two
+    # attainable costs is the same cap as the attainable cost below it. A cap AT
+    # the least cost (or, resolved exactly, at the greatest) leaves the saddle at
+    # infinity, but fixes the list by hand: it must hold every item cheaper than
+    # its m_j-th cheapest size s, and fills up from the items of size s alone. The
+    # items so fixed leave the problem with their weight, and the list keeps a
+    # single size, hence no cost coordinate. Fixing items changes what the other
+    # lists can reach, so the pass repeats until nothing moves.
+    aidx = np.flatnonzero(alive)    # original index of each item still in the problem
+    lidx = np.flatnonzero(live)     # original index of each list still in the problem
+    fix = np.full(n, -1)            # fix[i] = j: every admissible state holds item i in list j
+    pin = np.zeros(hk, dtype=bool)  # lists capped at an extreme of their cost
+    logfix = 0.0
+    dl = np.zeros(hk)               # span of the cost lattice of list j (0: a single size)
+    hi = np.zeros(hk)               # dearest load list j can hold
+    changed = True
+    while changed:
+        changed = False
+        for j in range(hk):
+            mj = int(mk[j])
+            if mj == 0:
+                continue
+            idx = np.flatnonzero((G[:, j] > 0) & (fix < 0))
+            if idx.size < mj:
+                out.method = 'boundary'
+                return 0.0, -np.inf, out
+            srt = np.sort(sg[idx])
+            lo = srt[:mj].sum()
+            top = srt[srt.size - mj:].sum()
+            if lo > kk[j]:
+                out.method = 'boundary'
+                return 0.0, -np.inf, out
+            if costmode == 'exact' and top < kk[j]:
+                out.method = 'boundary'
+                return 0.0, -np.inf, out
+            dj = 0
+            for sz in srt:
+                dj = gcd(dj, int(sz - srt[0]))
+            dl[j] = dj
+            hi[j] = top
+            pinned = False
+            if dj > 0:              # a single size leaves no cost to resolve: m_j times it
+                off = np.mod(kk[j] - lo, dj)
+                if off != 0:
+                    if costmode == 'exact':
+                        out.span = unit * dj
+                        out.method = 'lattice'      # unreachable off the sublattice
+                        return 0.0, -np.inf, out
+                    kk[j] -= off
+                if kk[j] == lo:
+                    size = srt[mj - 1]
+                    must = idx[sg[idx] < size]
+                    pinned = True
+                elif costmode == 'exact' and kk[j] == top:
+                    size = srt[srt.size - mj]
+                    must = idx[sg[idx] > size]
+                    pinned = True
+            if not pinned:
+                if idx.size == mj:
+                    # as many items within reach as slots: the list holds them
+                    # all, whatever its cap
+                    logfix += float(np.sum(np.log(G[idx, j])))
+                    fix[idx] = j
+                    mk[j] = 0
+                    changed = True
+                continue
+            same = idx[sg[idx] == size]
+            if same.size == mj - must.size:
+                must = np.concatenate([must, same])     # the list is fully determined
+            logfix += float(np.sum(np.log(G[must, j])))
+            fix[must] = j
+            G[sg != size, j] = 0.0
+            mk[j] -= must.size
+            kk[j] -= sg[must].sum()
+            pin[j] = True
+            changed = True
+    fixitem = aidx[fix >= 0]
+    fixlist = lidx[fix[fix >= 0]]
+    pinlist = lidx[pin]
+    cols = mk > 0
+    # a pinning cap confines its list to one size, which can leave an item with no
+    # list to go to: such an item drops out like one that could never be cached
+    rows = (fix < 0) & np.any(G[:, cols] > 0, axis=1)
+    G = G[np.ix_(rows, cols)]
+    sg = sg[rows]
+    aidx = aidx[rows]
+    lidx = lidx[cols]
+    mk, kk, dl, hi = mk[cols], kk[cols], dl[cols], hi[cols]
+    n = int(G.shape[0])
+    hk = int(mk.size)
+    free = dl > 0                   # lists whose cost is not fixed by their occupancy
+    lat = 0
     for j in range(hk):
-        idx = np.flatnonzero(G[:, j] > 0)
-        if idx.size < mk[j]:
-            out.method = 'boundary'
-            return 0.0, -np.inf, out
-        srt = np.sort(sg[idx])
-        mj = int(mk[j])
-        if srt[:mj].sum() > kk[j]:
-            out.method = 'boundary'
-            return 0.0, -np.inf, out
-        if costmode == 'exact' and srt[srt.size - mj:].sum() < kk[j]:
-            out.method = 'boundary'
-            return 0.0, -np.inf, out
+        lat = gcd(lat, int(dl[j]))
+    out.span = unit * max(lat, 1)
+    if hk == 0:
+        # every list is fully determined: the constant is the weight of that one state
+        logE = float(logfix + gammaln(m + 1.0).sum())
+        pij = np.zeros((n0, h0 + 1))
+        pij[fixitem, 1 + fixlist] = 1.0
+        pij[:, 0] = 1.0 - pij[:, 1:].sum(axis=1)
+        out.pij = pij
+        out.K = sigma @ pij[:, 1:]
+        out.zeta[pinlist] = 0.0
+        out.binding[pinlist] = True
+        out.phi = logfix
+        out.relerrEst = 0.0
+        out.method = 'boundary'
+        with np.errstate(over='ignore'):
+            return float(np.exp(logE)), logE, out
+    # the boundaries of the reduced problem are those of the original one
+    if mk.sum() > n:
+        out.method = 'boundary'
+        return 0.0, -np.inf, out
+    if mk.sum() == n:
+        raise ValueError("cache_spm_size: the expansion requires sum(m) < n; at sum(m) = n the "
+                         "saddle point escapes to infinity. Here the cost caps leave the lists "
+                         "exactly as many items as they hold. Use cache_erec for a full cache.")
+    # the lists share the items, so the caps can be met one by one and not together
+    kmin = kk if costmode == 'exact' else np.full(hk, -np.inf)
+    joint = _joint(G, sg, mk, kk, kmin, dl)
+    if joint == 1:
+        out.method = 'boundary'
+        return 0.0, -np.inf, out
+    if joint == 2:
+        raise ValueError("cache_spm_size: the cost caps are tight jointly across the lists; "
+                         "some lists can only be filled by holding between them every item of "
+                         "the sizes they share, so that part of the cache is full and the "
+                         "saddle point escapes to infinity. Use cache_erec, which is exact.")
     # a single item size makes the cost of list j equal to sigma*m_j identically,
     # so the cap carries no information and the 2h saddle is singular (rank h)
     if np.all(sg == sg[0]):
@@ -215,18 +387,23 @@ def cache_spm_size(gamma, m, sigma, k, costmode='atmost'):
             out.method = 'uniform-size'
             return 0.0, -np.inf, out
         capped = False              # fall through to the size-free expansion
-        out.method = 'uniform-size'
+        # 'uniform-size' says that the items GIVEN share one size; a pinning cap
+        # that leaves a single size is still the size-tilted problem
+        out.method = 'spm-size' if pin.any() else 'uniform-size'
 
     # --- saddle point ---
     if capped:
-        th, et, bind, it, P, D = _saddle_cost(G, mk, sg, kk, costmode == 'atmost')
+        th, et, bind, it, P, D = _saddle_cost(G, mk, sg, kk, costmode == 'atmost', free)
         ix = np.flatnonzero(bind)
         dof = hk + int(ix.size)
         phi = float(np.sum(np.log(D)) - mk @ th - kk[ix] @ et[ix])
         logdet = _logdet(_hessian(P, sg, ix))
         logH = phi - 0.5 * dof * np.log(2 * np.pi) - 0.5 * logdet
-        if costmode == 'atmost' and ix.size > 0:
-            logH -= float(np.sum(np.log1p(-np.exp(et[ix]))))   # resummation below the cap
+        logH += float(np.sum(np.log(dl[ix])))       # one attainable cost every d_j units
+        if costmode == 'atmost':
+            # resummation of the attainable costs below the cap, ratio zeta_j^{d_j}
+            logH -= float(np.sum(np.log(-np.expm1(dl[ix] * et[ix]))))
+            logH += _uniform(G, mk, sg, kk, dl, hi, free, et, bind, P, phi, logdet)
         if not out.method:
             out.method = 'spm-size'
     else:
@@ -239,20 +416,24 @@ def cache_spm_size(gamma, m, sigma, k, costmode='atmost'):
         if not out.method:
             out.method = 'spm'
 
+    logH += logfix                                  # weight of the items fixed by a pinning cap
     logE = float(logH + gammaln(m + 1.0).sum())     # back to the cache_erec normalization
     with np.errstate(over='ignore'):
         E = float(np.exp(logE))
 
     # --- ray quantities, reported on the original item and list indexing ---
-    out.xi[live] = np.exp(th)
-    out.zeta[live] = np.exp(et / span)
-    out.binding[live] = bind
+    out.xi[lidx] = np.exp(th)
+    out.zeta[lidx] = np.exp(et / unit)
+    out.binding[lidx] = bind
+    out.zeta[pinlist] = 0.0         # a pinning cap is the limit zeta_j -> 0
+    out.binding[pinlist] = True
     pij = np.zeros((n0, h0 + 1))
-    pij[np.ix_(alive, np.hstack([[False], live]))] = P
+    pij[np.ix_(aidx, 1 + lidx)] = P
+    pij[fixitem, 1 + fixlist] = 1.0
     pij[:, 0] = 1.0 - pij[:, 1:].sum(axis=1)
     out.pij = pij
     out.K = sigma @ pij[:, 1:]
-    out.phi = phi
+    out.phi = phi + logfix
     out.logdetSigma = float(logdet)
     out.iter = int(it)
     out.relerrEst = float(0.14 * (1.0 / mk.min() + 1.0 / (n - mk.sum())))
@@ -260,12 +441,84 @@ def cache_spm_size(gamma, m, sigma, k, costmode='atmost'):
         warnings.warn("cache_spm_size: the smallest occupancy is %d, so the expansion is only "
                       "qualitative here (estimated relative error %.0f%%); cache_erec is exact."
                       % (int(min(mk.min(), n - mk.sum())), 100 * out.relerrEst), RuntimeWarning)
-    if costmode == 'atmost' and bind.any() and np.max(np.exp(et[bind])) > 0.8:
-        warnings.warn("cache_spm_size: a binding cost cap has zeta = %.3f, i.e. it sits in the "
-                      "transition between the binding and slack regimes where the geometric "
-                      "resummation below the cap is not sharp; the reported relative error does "
-                      "not cover it." % float(np.max(np.exp(et[bind]))), RuntimeWarning)
     return E, logE, out
+
+
+def _joint(G, sg, mk, kmax, kmin, dl):
+    """Whether the costs can be met TOGETHER by lists that share the items.
+
+    List j is to hold ``mk[j]`` items at a cost between ``kmin[j]`` and
+    ``kmax[j]`` (equal when the cost is resolved exactly, infinite where there is
+    no bound). Each list passes its own test on entry, against the items within
+    its reach. That is not enough once two lists draw on the same items. A list
+    confined to one size (``dl == 0``: pinned by its cap, or holding a single
+    size from the start) claims ``mk`` items of that size; the claims on a size
+    cannot exceed its items, and exhaust them only if those lists are a full
+    cache of their own. What the claims leave is shared by the lists whose cost
+    varies, and a set ``S`` of those needs ``sum_S mk`` items costing at most
+    ``sum_S kmax``. The least such cost is that of the cheapest items left, a
+    convex function of their number, so over all the sets ``S`` the slack
+    ``sum_S kmax`` minus that cost is least on a set of the form
+    ``{j: kmax_j/mk_j < s}``: the lists are taken in order of cap per slot and
+    only the leading sets are examined. The lower bounds are tested the same way
+    from above, with the dearest items and the lists in decreasing order of
+    ``kmin_j/mk_j``.
+
+    Returns 0 when the saddle point is finite, 1 when no state is admissible,
+    and 2 when the caps are met only with some items held in every admissible
+    state by lists that share them: a full cache within the cache, whose saddle
+    point is at infinity. The test is exact when every list can hold every item
+    of the sizes it is not excluded from by its cap; where ``gamma`` has other
+    zeros the items within reach of the set are counted instead, which keeps
+    both verdicts right but can miss a case.
+    """
+    n = G.shape[0]
+    reach = G > 0
+    sizes, cls = np.unique(sg, return_inverse=True)
+    nc = sizes.size
+    tight = False
+    # claims of the lists confined to one size
+    claim = np.zeros(nc)
+    held = np.zeros(n, dtype=bool)          # items within reach of a confined list
+    for j in np.flatnonzero(dl == 0):
+        claim[cls[np.argmax(reach[:, j])]] += mk[j]
+        held |= reach[:, j]
+    room = np.bincount(cls[held], minlength=nc)
+    if np.any(claim > room):
+        return 1
+    if np.any((claim == room) & (claim > 0)):
+        tight = True
+    # the lists whose cost varies, in order of cap per slot
+    for dearest in (False, True):
+        kk = kmin if dearest else kmax
+        seq = np.flatnonzero((dl > 0) & np.isfinite(kk))
+        ratio = kk[seq] / mk[seq]
+        seq = seq[np.argsort(-ratio if dearest else ratio, kind='stable')]
+        within = np.zeros(n, dtype=bool)    # items within reach of the leading lists
+        need = 0.0
+        cap = 0.0
+        for j in seq:
+            within |= reach[:, j]
+            need += mk[j]
+            cap += kk[j]
+            avail = np.minimum(np.bincount(cls[within], minlength=nc),
+                               np.bincount(cls[within | held], minlength=nc) - claim)
+            if dearest:
+                avail = avail[::-1]
+                size = sizes[::-1]
+            else:
+                size = sizes
+            before = np.concatenate([[0.0], np.cumsum(avail)[:-1]])
+            if before[-1] + avail[-1] < need:
+                return 1
+            if before[-1] + avail[-1] == need:
+                tight = True
+            cost = float(size @ np.clip(need - before, 0.0, avail))
+            if (cost < cap) if dearest else (cost > cap):
+                return 1
+            if cost == cap:
+                tight = True
+    return 2 if tight else 0
 
 
 def _occupancy(G, sg, th, et):
@@ -304,7 +557,12 @@ def _hessian(P, sg, ix):
 
 
 def _newton_step(H, g):
-    d = -np.linalg.solve(H, g)
+    try:
+        d = -np.linalg.solve(H, g)
+    except np.linalg.LinAlgError:
+        # LAPACK refuses an exactly singular Hessian where the other codebases get a
+        # step that is not finite: the outcome has to be the same error
+        d = np.full(np.shape(g), np.nan)
     if not np.all(np.isfinite(d)):
         raise LineNumericalValueError("cache_spm_size: the saddle-point Newton step is not finite. With item "
                          "sizes this is the rank-h degeneracy of the size-tilted Hessian: the "
@@ -349,17 +607,18 @@ def _saddle(G, tgt):
     return th, it, P, D
 
 
-def _saddle_cost(G, tgtm, sg, tgtk, cumulative):
+def _saddle_cost(G, tgtm, sg, tgtk, cumulative, free):
     """Cost-constrained saddle.
 
     Minimises the convex dual f(theta,eta) = sum_i log D_i - m.theta - k.eta over
     eta <= 0 when the caps are cumulative, so that complementary slackness selects
-    the binding lists; over all of R^{2h} when the cost is resolved exactly.
+    the binding lists; over all of R^{2h} when the cost is resolved exactly. Only
+    the lists in ``free`` carry a cost coordinate: eta_j stays 0 on the others.
     """
     n, h = G.shape
     th = _theta0(G, tgtm)
     et = np.zeros(h)
-    bind = np.ones(h, dtype=bool)
+    bind = free.copy()
     tol = 1e-12 * max(1.0, float(np.max(np.abs(tgtm))), float(np.max(np.abs(tgtk))))
     it = 0
     for it in range(1, 201):
@@ -368,7 +627,7 @@ def _saddle_cost(G, tgtm, sg, tgtk, cumulative):
         get = sg @ P - tgtk
         if cumulative:
             # at eta_j = 0 the cap binds when the mean cost exceeds it
-            bind = (et < 0) | (get > 0)
+            bind = free & ((et < 0) | (get > 0))
         ix = np.flatnonzero(bind)
         g = np.concatenate([gth, get[ix]])
         if np.max(np.abs(g)) <= tol:
@@ -397,3 +656,138 @@ def _saddle_cost(G, tgtm, sg, tgtk, cumulative):
     if cumulative:
         bind = et < 0
     return th, et, bind, it, P, D
+
+
+# Below this |w| the two saddles of the uniform correction nearly coincide and
+# 1/u - 1/w is a difference of two large numbers; it is then taken from the same
+# formula at the cap moved two such widths either way, where it is smooth.
+_WTIE = 0.02
+# A slack cap further than this many standard deviations above the mean cost
+# leaves a tail below 1e-15, so the list contributes a factor 1.
+_ZFAR = 8.0
+
+
+def _uniform(G, tgtm, sg, tgtk, dl, hi, free, et, bind, P, phi, logdet):
+    """Log of the uniform correction to the cumulative amplitude.
+
+    The plain expansion treats a list as either binding (the costs below the cap
+    resummed geometrically, a factor 1/(1-zeta_j^{d_j})) or slack (a factor 1).
+    Neither holds when the cap sits within a few standard deviations of the mean
+    cost: the factor blows up from the binding side and misses a probability near
+    1/2 from the slack side. With every other binding cost held at its cap, the
+    sum over the costs of list j below k_j is a conditional tail probability, and
+    its saddle-point form valid through the transition (Lugannani-Rice in the
+    lattice form of Daniels, conditional form of Skovgaard) is
+
+        P_j = Phi(-w) + phi(w) (1/u - 1/w),
+        w = sgn(-eta_j) sqrt(2 (f0 - f1)),
+        u = (1 - zeta_j^{d_j}) / d_j * sqrt(det H1 / det H0),
+
+    where f1, H1, eta_j belong to the saddle resolving the cost of list j at k_j
+    and f0, H0 to the one that leaves it free. Far on the binding side
+    P_j -> phi(w)/u, which is the geometric factor already applied, so the
+    correction there is P_j u / phi(w) = 1 + u (Phi(-w)/phi(w) - 1/w); on the slack
+    side it is P_j itself. The lists are corrected one at a time.
+    """
+    corr = 0.0
+    for j in np.flatnonzero(free):
+        with_j = bind.copy()
+        with_j[j] = True
+        if bind[j]:
+            without = bind.copy()
+            without[j] = False
+            f0, ld0, _, ok = _saddle_exact(G, tgtm, sg, tgtk, without)
+            f1, ld1, ej = phi, logdet, et[j]
+        else:
+            if tgtk[j] >= hi[j]:
+                continue            # every load the list can hold fits under the cap
+            f0, ld0 = phi, logdet
+            # Gaussian screen: conditional variance of the cost of list j, as the
+            # Schur complement of its coordinate in the Hessian at this saddle
+            var = np.exp(_logdet(_hessian(P, sg, np.flatnonzero(with_j))) - logdet)
+            if tgtk[j] - sg @ P[:, j] > _ZFAR * np.sqrt(var):
+                continue
+            if _joint(G, sg, tgtm, *_resolved(tgtk, with_j), dl) != 0:
+                continue            # jointly with the binding lists, likewise
+            f1, ld1, etj, ok = _saddle_exact(G, tgtm, sg, tgtk, with_j)
+            ej = etj[j]
+        if not ok:
+            continue
+        a, ua = _tail_scales(f0, f1, ld0, ld1, ej, dl[j])
+        if a >= _WTIE:
+            if bind[j]:
+                val = 1.0 + ua * _mills_excess(a)
+            else:
+                val = 1.0 - _npdf(a) * (_mills_excess(a) + 1.0 / ua)
+        else:
+            dk = 2.0 * _WTIE * np.exp(0.5 * (ld1 - ld0))
+            lam = 0.0
+            for sgn in (1.0, -1.0):
+                kn = np.array(tgtk, dtype=float)
+                kn[j] += sgn * dk
+                if _joint(G, sg, tgtm, *_resolved(kn, with_j), dl) != 0:
+                    ok = False      # the displaced cost is not attainable
+                    break
+                f1n, ld1n, etn, okn = _saddle_exact(G, tgtm, sg, kn, with_j)
+                an, uan = _tail_scales(f0, f1n, ld0, ld1n, etn[j], dl[j])
+                ok = ok and okn and an > 0.0
+                if ok:
+                    lam += 0.5 * (1.0 / uan - 1.0 / an) * (1.0 if etn[j] < 0 else -1.0)
+            if not ok:
+                continue
+            if bind[j]:
+                val = ua * (_mills(a) + lam)
+            else:
+                val = 1.0 - _npdf(a) * (_mills(a) - lam)
+        # the saddle-point tail formula is not confined to (0,1] on very small
+        # problems; outside it the uniform term is dropped for this list
+        if np.isfinite(val) and val > 0.0 and (bind[j] or val <= 1.0):
+            corr += float(np.log(val))
+    return corr
+
+
+def _resolved(tgtk, coords):
+    """Cost bounds of the saddle resolving the cost exactly on ``coords`` only."""
+    k = np.asarray(tgtk, dtype=float)
+    return np.where(coords, k, np.inf), np.where(coords, k, -np.inf)
+
+
+def _saddle_exact(G, tgtm, sg, tgtk, coords):
+    """Saddle resolving the cost exactly on the lists ``coords``, free elsewhere.
+
+    Returns the dual value, the log-determinant of its Hessian, eta, and whether
+    the Newton iteration met the saddle conditions.
+    """
+    th, et, _, _, P, D = _saddle_cost(G, tgtm, sg, tgtk, False, coords)
+    ix = np.flatnonzero(coords)
+    f = float(np.sum(np.log(D)) - tgtm @ th - tgtk[ix] @ et[ix])
+    res = np.concatenate([P.sum(axis=0) - tgtm, (sg @ P - tgtk)[ix]])
+    scale = max(1.0, float(np.max(np.abs(tgtm))), float(np.max(np.abs(tgtk))))
+    ok = bool(np.max(np.abs(res)) <= 1e-8 * scale)
+    return f, _logdet(_hessian(P, sg, ix)), et, ok
+
+
+def _tail_scales(f0, f1, ld0, ld1, ej, dj):
+    """|w| and |u| of the tail formula; both carry the sign of -eta_j."""
+    a = float(np.sqrt(max(2.0 * (f0 - f1), 0.0)))
+    ua = float(abs(np.expm1(dj * ej)) / dj * np.exp(0.5 * (ld1 - ld0)))
+    return a, ua
+
+
+def _npdf(a):
+    return float(np.exp(-0.5 * a * a) / np.sqrt(2.0 * np.pi))
+
+
+def _mills(a):
+    """Mills ratio Phi(-a)/phi(a) for a >= 0."""
+    if a > 25.0:
+        return _mills_excess(a) + 1.0 / a
+    return float(0.5 * erfc(a / np.sqrt(2.0)) / _npdf(a))
+
+
+def _mills_excess(a):
+    """Phi(-a)/phi(a) - 1/a for a > 0, by its asymptotic series once a is large."""
+    if a > 25.0:
+        a2 = a * a
+        return (-1.0 + (3.0 - 15.0 / a2) / a2) / (a2 * a)
+    return _mills(a) - 1.0 / a

@@ -199,8 +199,11 @@ def _populate_isbasblocking(sn):
     LOST, the become-blocked edge never fires, and the upstream degenerates into an
     isolated M/M/1/K while the destination silently drops its overflow.
 
-    Rejects a polling+BAS station (Option B, BUG-83): the polling controller and the
-    BAS marker share one local-state column and a station cannot carry both."""
+    Rejects a polling+BAS station (Option B, BUG-83) and an RR+BAS station: the polling
+    controller, or the quantum phases of the jobs in service, and the BAS marker share
+    one local-state column and a station cannot carry both. Called by the struct
+    refresh, so the model is refused when it is compiled, as MATLAB refreshLocalVars
+    does, and not only by the solvers that walk the BAS arcs."""
     from ...lang.base import SchedStrategy as _Sched
     isb = np.zeros(sn.nnodes, dtype=int)
     isbasdest = np.zeros((int(sn.nstations), int(sn.nclasses)), dtype=bool)
@@ -212,16 +215,21 @@ def _populate_isbasblocking(sn):
         if declares:
             ist = int(sn.nodeToStation[ind])
             try:
-                is_polling = int(sn.sched[ist]) == int(_Sched.POLLING)
+                sched = int(sn.sched[ist])
             except (IndexError, TypeError, ValueError):
-                is_polling = False
-            if is_polling:
-                name = sn.nodenames[ind] if getattr(sn, 'nodenames', None) is not None else str(ind)
+                sched = None
+            name = sn.nodenames[ind] if getattr(sn, 'nodenames', None) is not None else str(ind)
+            if sched == int(_Sched.POLLING):
                 raise LineUnsupportedError(
                     "True BAS blocking is not supported at a polling station (%s): the polling "
                     "controller and the BAS blocked marker share one local-state column. Use a "
                     "non-polling scheduling strategy at the blocking station, or remove the BAS "
                     "drop rule." % name, error_id='LINE:unsupported:SchedStrategy_POLLING')
+            if sched == int(_Sched.RR):
+                raise LineUnsupportedError(
+                    "True BAS blocking is not supported at a round-robin station (%s): the "
+                    "quantum phases of the jobs in service and the BAS blocked marker share one "
+                    "local-state column." % name, error_id='LINE:unsupported:SchedStrategy_RR')
             isb[ind] = 1
     sn.isbasblocking = isb
     sn.isbasdestination = isbasdest
@@ -650,7 +658,12 @@ def _initial_occupancy(sn, ind, isf, r):
     if row.size == 0:
         return 0
     row = row[0]
-    return float(row[r]) if r < row.shape[0] else 0.0
+    # Decoded through toMarginal, as MATLAB State.initialOccupancy does. No fallback to the raw column:
+    # the declared Place row is decoded at the width the refresh gave it, and a decoder failure is a
+    # malformed state that must surface rather than be read as a count.
+    _, nir, _, _ = toMarginal(sn, ind, np.atleast_2d(row))
+    nir = np.atleast_1d(np.asarray(nir, dtype=float).reshape(-1))
+    return float(nir[r]) if nir.size > r else 0.0
 
 
 def _space_generator_nodes(sn, cutoff_matrix, options):
@@ -784,6 +797,15 @@ def _space_generator_nodes(sn, cutoff_matrix, options):
                     cap_val = float('inf')  # Source: keep infinite capacity
                 else:
                     cap_val = int(np.sum(capacityc[ind]))
+            # Server breakdown status: fromMarginal appends it as the trailing
+            # column of every row it returns (up first, row by row), so declare
+            # it as a local variable BEFORE the enumeration, whose capacity
+            # filter reads the rows through toMarginal. The column is exclusive
+            # with the BAS marker and the polling controller.
+            _is_bd = _is_breakdown_station(sn, ind)
+            if _is_bd:
+                _assert_breakdown_exclusive(sn, ind, ist)
+                sn.nvars[ind, 0] = 1
             if not np.isfinite(cap_val):
                 # Source (EXT): a Source has no finite per-class job counts, so
                 # the marginal-bounds enumeration is ill-defined and collapses to
@@ -813,6 +835,17 @@ def _space_generator_nodes(sn, cutoff_matrix, options):
                 sn.nvars[ind, 2 * R + 1:3 * R + 1] = 0
                 sn.nvars[ind, 0] = _reply_w
                 _nvar_acc += _reply_w
+
+            # The breakdown status column fromMarginal appended sits just ahead
+            # of the reply block (fromMarginal enumerates that block around its
+            # own rows). Count it as a local variable now, so that toMarginal
+            # below skips it; it is moved behind the variables appended in
+            # between at the breakdown step further below.
+            _bd_at = None
+            if _is_bd:
+                _bd_at = _reply_at - 1
+                _nvar_acc += 1
+                sn.nvars[ind, 0] = _nvar_acc
 
             # Persistent MAP server-phase augmentation. A MAP service process
             # keeps evolving its modulating phase and, on completion, restarts in
@@ -889,22 +922,22 @@ def _space_generator_nodes(sn, cutoff_matrix, options):
                 sn.space[isf] = np.array(new_rows, dtype=int)
                 _nvar_acc += nc
 
-            # Server breakdown status: 0 = down, 1 = up. Enumerated for EVERY
-            # marginal INCLUDING the empty station, because the failure clock
-            # runs whenever the server is up, idle or busy. Emitting only
-            # status 0 for the empty state would drop the empty-and-up state
-            # and the station would behave as if it could never empty, which
-            # inflates its queue length by about one job. The column is
-            # exclusive with the BAS marker and the polling controller
-            # (_assert_breakdown_exclusive), so it is always the trailing one.
-            if _is_breakdown_station(sn, ind):
-                _assert_breakdown_exclusive(sn, ind, ist)
+            # Server breakdown status: 0 = down, 1 = up. fromMarginal enumerates
+            # it for EVERY marginal INCLUDING the empty station, because the
+            # failure clock runs whenever the server is up, idle or busy (only
+            # status 0 for the empty state would drop the empty-and-up state and
+            # inflate the queue length by about one job), up first and row by
+            # row, as MATLAB and C++. It was counted in _nvar_acc above; here it
+            # is only moved behind the MAP memory and routing-pointer columns
+            # appended since, so that it is the trailing column
+            # after_event_station reads (the BAS marker and the polling
+            # controller are exclusive with it).
+            if _bd_at is not None:
                 cur = np.atleast_2d(sn.space[isf])
-                sn.space[isf] = np.vstack([
-                    np.hstack([cur, np.zeros((cur.shape[0], 1), dtype=cur.dtype)]),
-                    np.hstack([cur, np.ones((cur.shape[0], 1), dtype=cur.dtype)]),
-                ])
-                _nvar_acc += 1
+                order = [c for c in range(cur.shape[1]) if c != _bd_at] + [_bd_at]
+                sn.space[isf] = cur[:, order]
+                if _reply_w > 0:
+                    _reply_at -= 1   # one column ahead of the reply block moved behind it
 
             # Heterogeneous server pools under ALIS/FAIRNESS: the rotating pool order, one index into
             # ctmcpool['perms'] (1-based), free in every state. Only local variable a pooled station has.

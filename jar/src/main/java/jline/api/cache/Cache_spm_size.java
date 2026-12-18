@@ -51,19 +51,71 @@
  * eta_j = log zeta_j <= 0 obeys complementary slackness: a list whose
  * unconstrained mean cost already meets its cap is SLACK, keeps zeta_j = 1, and
  * drops out of the saddle, which then degenerates continuously to the size-free
- * expansion; a list whose cap BINDS sits at eta_j < 0, and the states below the
- * boundary decay geometrically with ratio zeta_j, contributing the amplitude
- * factor 1/(1-zeta_j). EXACT gives instead the constant resolving the cost
- * exactly at k_j, which is the raw Laplace formula above with no such factor.
+ * expansion; a list whose cap BINDS sits at eta_j < 0, and the attainable costs
+ * below the cap decay geometrically, contributing the amplitude factor
+ * 1/(1-zeta_j^d_j), with d_j the span of the cost lattice described below. EXACT
+ * gives instead the constant resolving the cost exactly at k_j, which is the raw
+ * Laplace formula above with no such factor.
+ *
+ * THE TRANSITION IS RESOLVED UNIFORMLY. Neither factor holds for a cap within a
+ * few standard deviations of the mean cost: 1/(1-zeta_j^d_j) diverges from the
+ * binding side and the slack factor 1 misses a probability near 1/2. With the
+ * other binding costs held at their caps, the sum over the costs of list j below
+ * k_j is a conditional tail probability, and it is evaluated by the saddle-point
+ * tail formula (Lugannani-Rice, in Daniels' lattice form and Skovgaard's
+ * conditional form)
+ *
+ *   P_j = Phi(-w) + phi(w) (1/u - 1/w),   w = sgn(-eta_j) sqrt(2 (f0 - f1)),
+ *   u = (1 - zeta_j^d_j)/d_j * sqrt(det H1 / det H0),
+ *
+ * where f1, H1 and eta_j belong to the saddle resolving the cost of list j at k_j
+ * and f0, H0 to the one leaving it free. P_j tends to the geometric factor far on
+ * the binding side and to 1 far on the slack side. The lists are corrected one at
+ * a time, so the correlation between two costs is neglected when two caps sit in
+ * their transitions at once.
+ *
+ * THE COST LIVES ON A LATTICE. The cost of list j is a sum of m_j sizes, so it
+ * takes the values lo_j + d_j*Z, with lo_j the cost of its m_j cheapest items and
+ * d_j the gcd of the DIFFERENCES between the sizes the list can hold. This is not
+ * the gcd of the sizes: {1,3} has gcd 1 and reaches only the costs of the parity
+ * of m_j. A cap between two attainable costs is the attainable cost below it, the
+ * exact-cost constant is zero off the lattice, and the density of the Laplace
+ * formula is multiplied by d_j. A divisor common to all the sizes is divided out
+ * first, which is an exact reduction.
  *
  * SIZE DIVERSITY IS REQUIRED. The Hessian integrand
  * [1;sigma_i][1;sigma_i]' (x) Q^i has rank h, not 2h, so grad^2 Psi is
- * nonsingular only if the sizes actually vary. This is not an artefact: with a
- * single item size the cost of list j is sigma*m_j identically and the cap
- * carries no information. That case is detected and answered exactly rather than
- * passed to a singular saddle. If the sizes share a common divisor the cost
- * lives on a sublattice; the sizes and caps are divided through by their gcd,
- * which is an exact reduction and removes the corresponding lattice factor.
+ * nonsingular only if the sizes actually vary. This is not an artefact: a list
+ * that can hold a single size has cost sigma*m_j identically and its cap carries
+ * no information. Such a list is answered exactly (slack, or zero when the cap
+ * cannot be met) and gets no cost coordinate; when that holds for every list the
+ * size-free expansion is returned.
+ *
+ * A CAP AT THE LEAST COST PINS THE LIST. At k_j = lo_j, and in EXACT mode also at
+ * the greatest cost, the saddle escapes to infinity but the list is fixed by hand:
+ * it holds every item cheaper than its m_j-th cheapest size s and fills up from
+ * the items of size s alone. The items so fixed leave the problem with their
+ * weight (occupancy 1), the list is left with a single size, and Result.zeta is 0
+ * for it. An item that no remaining list can hold drops out too, and the reduced
+ * problem has the boundaries of the original one: no state when the lists need
+ * more items than are left, and the same refusal as sum(m) = n when they need all
+ * of them. A list with exactly as many items within reach as slots holds them all,
+ * whatever its cap, and leaves the problem the same way.
+ *
+ * THE LISTS SHARE THE ITEMS. Caps that each list can meet alone need not be met
+ * together. A list confined to one size claims m_j items of it, and the lists
+ * whose cost varies draw on what is left: a set S of them needs sum_S m_j items
+ * costing at most sum_S k_j, against the cheapest items left (and at least that
+ * much against the dearest, when the cost is resolved exactly). The least cost is
+ * convex in the number of items, so it is enough to take the lists in order of cap
+ * per slot k_j/m_j and test the leading sets. Where a test fails there is no state
+ * and the constant is zero. Where one holds with equality some items are held in
+ * every state by lists that share them, a full cache within the cache: the saddle
+ * is at infinity as at sum(m) = n, and the call is refused the same way. The same
+ * test guards the auxiliary saddles of the transition correction. It is exact when
+ * every list can hold every item that can be cached; where gamma has other zeros
+ * the items within reach of each set are counted, which keeps both verdicts right
+ * but can miss a case.
  *
  * OCCUPANCY. Result.pij is the saddle occupancy
  * pi_il = gamma_il xi_l zeta_l^{sigma_i} / D_i and Result.K its per-list cost.
@@ -72,12 +124,14 @@
  * binding list. Under cumulative caps the true mean cost is strictly below the
  * cap; use Cache_cost and Cache_prob_erec for that.
  *
- * ACCURACY. The expansion is O(1/n) at fixed occupancy. With a well-separated
- * cap the observed error in log E is around 1e-2 at n = 200 and halves at each
- * doubling of n. It degrades as a binding zeta_j approaches 1, i.e. in the
- * transition between the binding and slack regimes, where the geometric
- * resummation 1/(1-zeta_j) is no longer sharp; Result.zeta and Result.binding
- * report where the saddle sits.
+ * ACCURACY. The expansion is O(1/n) at fixed occupancy, uniformly in the cap of
+ * any one list: the observed error in log E is around 5e-3 at n = 200, binding,
+ * slack or in between, and halves at each doubling of n. Two regions are outside
+ * that statement. A cap one or two attainable costs above the least cost leaves
+ * few states and an error near 0.1 in log E whatever n is. Two caps in their
+ * transitions at once leave a relative error of the order of the correlation
+ * between the two costs, a few per cent. Result.zeta and Result.binding report
+ * where the saddle sits.
  *
  * @since LINE 3.0
  */
@@ -86,6 +140,7 @@ package jline.api.cache;
 
 import jline.io.ErrorId;
 import jline.io.LineNumericalException;
+import org.apache.commons.math3.special.Erf;
 public final class Cache_spm_size {
     private Cache_spm_size() {}
 
@@ -102,7 +157,7 @@ public final class Cache_spm_size {
         public double logE;
         /** Saddle point xi_j, one entry per list (0 for a list of zero capacity). */
         public double[] xi;
-        /** Cost tilt zeta_j on the original size lattice (1 for a slack or absent list). */
+        /** Cost tilt zeta_j on the original size lattice (1 for a slack or absent list, 0 for a pinned one). */
         public double[] zeta;
         /** Whether each list's cost cap binds. */
         public boolean[] binding;
@@ -114,7 +169,7 @@ public final class Cache_spm_size {
         public double phi;
         /** log det of the Hessian in (log xi, log zeta), restricted to the free coordinates. */
         public double logdetSigma;
-        /** gcd of the item sizes, divided out as an exact lattice reduction. */
+        /** Span of the cost lattice: the gcd of the differences between item sizes (of the sizes, when they are all equal). */
         public int span;
         /** "spm-size", "spm", "uniform-size", "lattice" or "boundary". */
         public String method;
@@ -261,42 +316,236 @@ public final class Cache_spm_size {
         }
 
         // --- exact reductions on the cost lattice ---
-        long span = 0;
-        for (int a = 0; a < n; a++) { span = gcd(span, (long) Math.rint(sg[a])); }
-        out.span = (int) span;
+        long unit = 0;
+        for (int a = 0; a < n; a++) { unit = gcd(unit, (long) Math.rint(sg[a])); }
+        out.span = (int) unit;
         if (exact) {
             for (int b = 0; b < hk; b++) {
-                if (Math.rint(kk[b]) % span != 0) {   // unreachable off the sublattice
+                if (Math.rint(kk[b]) % unit != 0) {   // unreachable off the sublattice
                     out.E = 0.0; out.logE = Double.NEGATIVE_INFINITY; out.method = "lattice"; return out;
                 }
             }
         }
-        for (int a = 0; a < n; a++) { sg[a] = sg[a] / span; }
-        for (int b = 0; b < hk; b++) { kk[b] = Math.floor(kk[b] / span); }
-        // per-list feasibility: the m_j cheapest (dearest) reachable items bound the cost
-        for (int b = 0; b < hk; b++) {
-            int cnt = 0;
-            for (int a = 0; a < n; a++) { if (G[a][b] > 0) { cnt++; } }
-            int mj = (int) Math.rint(mk[b]);
-            if (cnt < mj) {
-                out.E = 0.0; out.logE = Double.NEGATIVE_INFINITY; out.method = "boundary"; return out;
-            }
-            double[] srt = new double[cnt];
-            int c = 0;
-            for (int a = 0; a < n; a++) { if (G[a][b] > 0) { srt[c] = sg[a]; c++; } }
-            java.util.Arrays.sort(srt);
-            double lo = 0;
-            for (int a = 0; a < mj; a++) { lo += srt[a]; }
-            if (lo > kk[b]) {
-                out.E = 0.0; out.logE = Double.NEGATIVE_INFINITY; out.method = "boundary"; return out;
-            }
-            if (exact) {
-                double hi = 0;
-                for (int a = cnt - mj; a < cnt; a++) { hi += srt[a]; }
-                if (hi < kk[b]) {
+        for (int a = 0; a < n; a++) { sg[a] = sg[a] / unit; }
+        for (int b = 0; b < hk; b++) { kk[b] = Math.floor(kk[b] / unit); }
+        // Per list: feasibility (the m_j cheapest and dearest reachable items bound the
+        // cost), the lattice its cost lives on, and the caps that pin it. The cost of
+        // list j is a sum of m_j sizes, so it lives on lo_j + d_j*Z with d_j the gcd of
+        // the DIFFERENCES between the sizes the list can hold: sizes {1,3} have gcd 1
+        // and yet reach only the costs of the parity of m_j. A cap between two
+        // attainable costs is the same cap as the attainable cost below it. A cap AT
+        // the least cost (or, resolved exactly, at the greatest) leaves the saddle at
+        // infinity, but fixes the list by hand: it must hold every item cheaper than
+        // its m_j-th cheapest size s, and fills up from the items of size s alone. The
+        // items so fixed leave the problem with their weight, and the list keeps a
+        // single size, hence no cost coordinate. Fixing items changes what the other
+        // lists can reach, so the pass repeats until nothing moves.
+        int[] fix = new int[n];             // fix[a] = b: every admissible state holds item a in list b
+        java.util.Arrays.fill(fix, -1);
+        boolean[] pin = new boolean[hk];    // lists capped at an extreme of their cost
+        double logfix = 0;                  // weight of the items a pinning cap fixes
+        long[] dl = new long[hk];           // span of the cost lattice of list b (0: a single size)
+        double[] hi = new double[hk];       // dearest load list b can hold
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (int b = 0; b < hk; b++) {
+                int mj = (int) Math.rint(mk[b]);
+                if (mj == 0) { continue; }
+                int cnt = 0;
+                for (int a = 0; a < n; a++) { if (G[a][b] > 0 && fix[a] < 0) { cnt++; } }
+                if (cnt < mj) {
                     out.E = 0.0; out.logE = Double.NEGATIVE_INFINITY; out.method = "boundary"; return out;
                 }
+                double[] srt = new double[cnt];
+                int c = 0;
+                for (int a = 0; a < n; a++) { if (G[a][b] > 0 && fix[a] < 0) { srt[c] = sg[a]; c++; } }
+                java.util.Arrays.sort(srt);
+                double lo = 0;
+                for (int a = 0; a < mj; a++) { lo += srt[a]; }
+                double top = 0;
+                for (int a = cnt - mj; a < cnt; a++) { top += srt[a]; }
+                if (lo > kk[b]) {
+                    out.E = 0.0; out.logE = Double.NEGATIVE_INFINITY; out.method = "boundary"; return out;
+                }
+                if (exact && top < kk[b]) {
+                    out.E = 0.0; out.logE = Double.NEGATIVE_INFINITY; out.method = "boundary"; return out;
+                }
+                long dj = 0;
+                for (int a = 1; a < cnt; a++) { dj = gcd(dj, (long) Math.rint(srt[a] - srt[0])); }
+                dl[b] = dj;
+                hi[b] = top;
+                double spin = 0;
+                boolean low = true;
+                boolean atExtreme = false;
+                if (dj > 0) {               // a single size leaves no cost to resolve: m_j times it
+                    double off = (kk[b] - lo) % dj;
+                    if (off != 0) {
+                        if (exact) {        // unreachable off the sublattice
+                            out.span = (int) (unit * dj);
+                            out.E = 0.0; out.logE = Double.NEGATIVE_INFINITY; out.method = "lattice"; return out;
+                        }
+                        kk[b] -= off;
+                    }
+                    if (kk[b] == lo) {
+                        spin = srt[mj - 1];
+                        low = true;
+                        atExtreme = true;
+                    } else if (exact && kk[b] == top) {
+                        spin = srt[cnt - mj];
+                        low = false;
+                        atExtreme = true;
+                    }
+                }
+                if (!atExtreme) {
+                    if (cnt == mj) {
+                        // as many items within reach as slots: the list holds them
+                        // all, whatever its cap
+                        for (int a = 0; a < n; a++) {
+                            if (G[a][b] > 0 && fix[a] < 0) {
+                                logfix += Math.log(G[a][b]);
+                                fix[a] = b;
+                            }
+                        }
+                        mk[b] = 0;
+                        changed = true;
+                    }
+                    continue;
+                }
+                int nmust = 0;
+                int nsame = 0;
+                for (int a = 0; a < n; a++) {
+                    if (G[a][b] > 0 && fix[a] < 0) {
+                        if (low ? sg[a] < spin : sg[a] > spin) { nmust++; }
+                        else if (sg[a] == spin) { nsame++; }
+                    }
+                }
+                boolean all = (nsame == mj - nmust);    // the list is fully determined
+                int taken = 0;
+                double cost = 0;
+                for (int a = 0; a < n; a++) {
+                    if (G[a][b] > 0 && fix[a] < 0) {
+                        boolean must = low ? sg[a] < spin : sg[a] > spin;
+                        if (must || (all && sg[a] == spin)) {
+                            logfix += Math.log(G[a][b]);
+                            fix[a] = b;
+                            taken++;
+                            cost += sg[a];
+                        }
+                    }
+                }
+                for (int a = 0; a < n; a++) { if (sg[a] != spin) { G[a][b] = 0.0; } }
+                mk[b] -= taken;
+                kk[b] -= cost;
+                pin[b] = true;
+                changed = true;
             }
+        }
+        int nfix = 0;
+        for (int a = 0; a < n; a++) { if (fix[a] >= 0) { nfix++; } }
+        int[] fixitem = new int[nfix];
+        int[] fixlist = new int[nfix];
+        t = 0;
+        for (int a = 0; a < n; a++) {
+            if (fix[a] >= 0) { fixitem[t] = alive[a]; fixlist[t] = keep[fix[a]]; t++; }
+        }
+        boolean[] pinned = new boolean[h0];
+        boolean anyPin = false;
+        for (int b = 0; b < hk; b++) { if (pin[b]) { pinned[keep[b]] = true; anyPin = true; } }
+        int hr = 0;
+        for (int b = 0; b < hk; b++) { if (mk[b] > 0) { hr++; } }
+        // a pinning cap confines its list to one size, which can leave an item with no
+        // list to go to: such an item drops out like one that could never be cached
+        boolean[] stays = new boolean[n];
+        int nr = 0;
+        for (int a = 0; a < n; a++) {
+            if (fix[a] < 0) {
+                for (int b = 0; b < hk; b++) { if (mk[b] > 0 && G[a][b] > 0) { stays[a] = true; } }
+            }
+            if (stays[a]) { nr++; }
+        }
+        if (nr < n || hr < hk) {
+            int[] rowOf = new int[nr];
+            int[] colOf = new int[hr];
+            t = 0;
+            for (int a = 0; a < n; a++) { if (stays[a]) { rowOf[t] = a; t++; } }
+            t = 0;
+            for (int b = 0; b < hk; b++) { if (mk[b] > 0) { colOf[t] = b; t++; } }
+            double[][] Gr = new double[nr][hr];
+            double[] sgr = new double[nr];
+            int[] aliver = new int[nr];
+            int[] keepr = new int[hr];
+            double[] mkr = new double[hr];
+            double[] kkr = new double[hr];
+            long[] dlr = new long[hr];
+            double[] hir = new double[hr];
+            for (int a = 0; a < nr; a++) {
+                sgr[a] = sg[rowOf[a]];
+                aliver[a] = alive[rowOf[a]];
+                for (int b = 0; b < hr; b++) { Gr[a][b] = G[rowOf[a]][colOf[b]]; }
+            }
+            for (int b = 0; b < hr; b++) {
+                keepr[b] = keep[colOf[b]];
+                mkr[b] = mk[colOf[b]];
+                kkr[b] = kk[colOf[b]];
+                dlr[b] = dl[colOf[b]];
+                hir[b] = hi[colOf[b]];
+            }
+            G = Gr; sg = sgr; alive = aliver; keep = keepr; mk = mkr; kk = kkr; dl = dlr; hi = hir;
+            n = nr;
+            hk = hr;
+            mksum = 0;
+            for (int b = 0; b < hk; b++) { mksum += mk[b]; }
+        }
+        boolean[] free = new boolean[hk];   // lists whose cost is not fixed by their occupancy
+        long lat = 0;
+        for (int b = 0; b < hk; b++) {
+            free[b] = dl[b] > 0;
+            lat = gcd(lat, dl[b]);
+        }
+        out.span = (int) (unit * Math.max(lat, 1L));
+        double logfact = 0;
+        for (int j = 0; j < h0; j++) { logfact += logGamma(m[j] + 1.0); }
+        for (int c = 0; c < nfix; c++) {
+            out.pij[fixitem[c]][0] = 0.0;
+            out.pij[fixitem[c]][1 + fixlist[c]] = 1.0;
+        }
+        if (hk == 0) {
+            // every list is fully determined: the constant is the weight of that one state
+            out.logE = logfix + logfact;
+            out.E = Math.exp(out.logE);
+            for (int j = 0; j < h0; j++) {
+                if (pinned[j]) { out.zeta[j] = 0.0; out.binding[j] = true; }
+                double cs = 0;
+                for (int i = 0; i < n0; i++) { cs += sigma[i] * out.pij[i][1 + j]; }
+                out.K[j] = cs;
+            }
+            out.phi = logfix;
+            out.relerrEst = 0.0;
+            out.method = "boundary";
+            return out;
+        }
+        // the boundaries of the reduced problem are those of the original one
+        if (mksum > n) {
+            out.E = 0.0; out.logE = Double.NEGATIVE_INFINITY; out.method = "boundary"; return out;
+        }
+        if (mksum == n) {
+            throw new RuntimeException("cache_spm_size: the expansion requires sum(m) < n; at "
+                    + "sum(m) = n the saddle point escapes to infinity. Here the cost caps leave the "
+                    + "lists exactly as many items as they hold. Use Cache_erec for a full cache.");
+        }
+        // the lists share the items, so the caps can be met one by one and not together
+        double[] kmin = new double[hk];
+        for (int b = 0; b < hk; b++) { kmin[b] = exact ? kk[b] : Double.NEGATIVE_INFINITY; }
+        int verdict = joint(G, sg, mk, kk, kmin, dl);
+        if (verdict == 1) {
+            out.E = 0.0; out.logE = Double.NEGATIVE_INFINITY; out.method = "boundary"; return out;
+        }
+        if (verdict == 2) {
+            throw new RuntimeException("cache_spm_size: the cost caps are tight jointly across the "
+                    + "lists; some lists can only be filled by holding between them every item of "
+                    + "the sizes they share, so that part of the cache is full and the saddle point "
+                    + "escapes to infinity. Use Cache_erec, which is exact.");
         }
         // a single item size makes the cost of list j equal to sigma*m_j identically,
         // so the cap carries no information and the 2h saddle is singular (rank h)
@@ -312,7 +561,9 @@ public final class Cache_spm_size {
                 out.E = 0.0; out.logE = Double.NEGATIVE_INFINITY; out.method = "uniform-size"; return out;
             }
             capped = false;                     // fall through to the size-free expansion
-            out.method = "uniform-size";
+            // "uniform-size" says that the items GIVEN share one size; a pinning cap
+            // that leaves a single size is still the size-tilted problem
+            out.method = anyPin ? "spm-size" : "uniform-size";
         }
 
         // --- saddle point ---
@@ -327,7 +578,7 @@ public final class Cache_spm_size {
         double logH;
         if (capped) {
             double[][] state = new double[2][];
-            saddleCost(G, mk, sg, kk, !exact, state, bind, iters);
+            saddleCost(G, mk, sg, kk, !exact, free, state, bind, iters);
             th = state[0];
             et = state[1];
             D = new double[n];
@@ -343,10 +594,14 @@ public final class Cache_spm_size {
             for (int b = 0; b < nb; b++) { phi -= kk[ix[b]] * et[ix[b]]; }
             logdet = logdetChol(hessian(P, sg, ix));
             logH = phi - 0.5 * (hk + nb) * Math.log(2 * Math.PI) - 0.5 * logdet;
+            for (int b = 0; b < nb; b++) {       // one attainable cost every d_j units
+                logH += Math.log((double) dl[ix[b]]);
+            }
             if (!exact) {
-                for (int b = 0; b < nb; b++) {   // geometric resummation below the cap
-                    logH -= Math.log1p(-Math.exp(et[ix[b]]));
+                for (int b = 0; b < nb; b++) {   // resummation of the attainable costs below the cap
+                    logH -= Math.log(-Math.expm1(dl[ix[b]] * et[ix[b]]));
                 }
+                logH += uniformFactor(G, mk, sg, kk, dl, hi, free, et, bind, P, phi, logdet);
             }
             if (out.method.isEmpty()) { out.method = "spm-size"; }
         } else {
@@ -362,16 +617,18 @@ public final class Cache_spm_size {
             if (out.method.isEmpty()) { out.method = "spm"; }
         }
 
-        double logfact = 0;
-        for (int j = 0; j < h0; j++) { logfact += logGamma(m[j] + 1.0); }
+        logH += logfix;                         // weight of the items fixed by a pinning cap
         out.logE = logH + logfact;              // back to the Cache_erec normalization
         out.E = Math.exp(out.logE);
 
         // --- ray quantities, reported on the original item and list indexing ---
         for (int b = 0; b < hk; b++) {
             out.xi[keep[b]] = Math.exp(th[b]);
-            out.zeta[keep[b]] = Math.exp(et[b] / span);
+            out.zeta[keep[b]] = Math.exp(et[b] / unit);
             out.binding[keep[b]] = bind[b];
+        }
+        for (int j = 0; j < h0; j++) {          // a pinning cap is the limit zeta_j -> 0
+            if (pinned[j]) { out.zeta[j] = 0.0; out.binding[j] = true; }
         }
         for (int a = 0; a < n; a++) {
             double hit = 0;
@@ -383,7 +640,7 @@ public final class Cache_spm_size {
             for (int i = 0; i < n0; i++) { s += sigma[i] * out.pij[i][1 + j]; }
             out.K[j] = s;
         }
-        out.phi = phi;
+        out.phi = phi + logfix;
         out.logdetSigma = logdet;
         out.iter = iters[0];
         double mmin = Double.POSITIVE_INFINITY;
@@ -586,15 +843,17 @@ public final class Cache_spm_size {
      * Cost-constrained saddle. Minimises the convex dual
      * f(theta,eta) = sum_i log D_i - m.theta - k.eta over eta &lt;= 0 when the caps
      * are cumulative, so that complementary slackness selects the binding lists;
-     * over all of R^{2h} when the cost is resolved exactly.
+     * over all of R^{2h} when the cost is resolved exactly. Only the lists in
+     * free carry a cost coordinate: eta_j stays 0 on the others.
      */
     private static void saddleCost(double[][] G, double[] tgtm, double[] sg, double[] tgtk,
-                                   boolean cumulative, double[][] state, boolean[] bind, int[] iters) {
+                                   boolean cumulative, boolean[] free, double[][] state,
+                                   boolean[] bind, int[] iters) {
         int n = G.length;
         int h = tgtm.length;
         double[] th = theta0(G, tgtm);
         double[] et = new double[h];
-        for (int b = 0; b < h; b++) { bind[b] = true; }
+        for (int b = 0; b < h; b++) { bind[b] = free[b]; }
         double tol = 1.0;
         for (int b = 0; b < h; b++) {
             tol = Math.max(tol, Math.abs(tgtm[b]));
@@ -615,7 +874,7 @@ public final class Cache_spm_size {
             }
             if (cumulative) {
                 // at eta_j = 0 the cap binds when the mean cost exceeds it
-                for (int b = 0; b < h; b++) { bind[b] = (et[b] < 0) || (get[b] > 0); }
+                for (int b = 0; b < h; b++) { bind[b] = free[b] && ((et[b] < 0) || (get[b] > 0)); }
             }
             int nb = 0;
             for (int b = 0; b < h; b++) { if (bind[b]) { nb++; } }
@@ -664,6 +923,317 @@ public final class Cache_spm_size {
         }
         state[0] = th;
         state[1] = et;
+    }
+
+    /**
+     * Below this |w| the two saddles of the uniform correction nearly coincide and
+     * 1/u - 1/w is a difference of two large numbers; it is then taken from the same
+     * formula at the cap moved two such widths either way, where it is smooth.
+     */
+    private static final double WTIE = 0.02;
+    /**
+     * A slack cap further than this many standard deviations above the mean cost
+     * leaves a tail below 1e-15, so the list contributes a factor 1.
+     */
+    private static final double ZFAR = 8.0;
+
+    /** A saddle resolving the cost exactly on a set of lists. */
+    private static final class Saddle {
+        double f;       // dual value
+        double ld;      // log-determinant of its Hessian
+        double[] et;    // eta
+        boolean ok;     // whether the Newton iteration met the saddle conditions
+    }
+
+    /**
+     * Log of the uniform correction to the cumulative amplitude.
+     *
+     * The plain expansion treats a list as either binding (the costs below the cap
+     * resummed geometrically, a factor 1/(1-zeta_j^{d_j})) or slack (a factor 1).
+     * Neither holds when the cap sits within a few standard deviations of the mean
+     * cost: the factor blows up from the binding side and misses a probability near
+     * 1/2 from the slack side. With every other binding cost held at its cap, the
+     * sum over the costs of list j below k_j is a conditional tail probability, and
+     * its saddle-point form valid through the transition (Lugannani-Rice in the
+     * lattice form of Daniels, conditional form of Skovgaard) is
+     *
+     *   P_j = Phi(-w) + phi(w) (1/u - 1/w),
+     *   w = sgn(-eta_j) sqrt(2 (f0 - f1)),
+     *   u = (1 - zeta_j^{d_j}) / d_j * sqrt(det H1 / det H0),
+     *
+     * where f1, H1, eta_j belong to the saddle resolving the cost of list j at k_j
+     * and f0, H0 to the one that leaves it free. Far on the binding side
+     * P_j -&gt; phi(w)/u, which is the geometric factor already applied, so the
+     * correction there is P_j u / phi(w) = 1 + u (Phi(-w)/phi(w) - 1/w); on the
+     * slack side it is P_j itself. The lists are corrected one at a time.
+     */
+    private static double uniformFactor(double[][] G, double[] tgtm, double[] sg,
+                                        double[] tgtk, long[] dl, double[] hi, boolean[] free,
+                                        double[] et, boolean[] bind, double[][] P, double phi,
+                                        double logdet) {
+        int n = G.length;
+        int h = tgtm.length;
+        double corr = 0;
+        for (int j = 0; j < h; j++) {
+            if (!free[j]) { continue; }
+            boolean[] withj = bind.clone();
+            withj[j] = true;
+            double f0;
+            double ld0;
+            double f1;
+            double ld1;
+            double ej;
+            boolean ok;
+            if (bind[j]) {
+                boolean[] without = bind.clone();
+                without[j] = false;
+                Saddle s0 = saddleExact(G, tgtm, sg, tgtk, without);
+                f0 = s0.f; ld0 = s0.ld; ok = s0.ok;
+                f1 = phi; ld1 = logdet; ej = et[j];
+            } else {
+                if (tgtk[j] >= hi[j]) { continue; }   // every load the list can hold fits under the cap
+                f0 = phi; ld0 = logdet;
+                // Gaussian screen: conditional variance of the cost of list j, as the
+                // Schur complement of its coordinate in the Hessian at this saddle
+                double var = Math.exp(logdetChol(hessian(P, sg, indices(withj))) - logdet);
+                double mean = 0;
+                for (int a = 0; a < n; a++) { mean += sg[a] * P[a][j]; }
+                if (tgtk[j] - mean > ZFAR * Math.sqrt(var)) { continue; }
+                if (joint(G, sg, tgtm, resolved(tgtk, withj, true), resolved(tgtk, withj, false), dl) != 0) {
+                    continue;               // jointly with the binding lists, likewise
+                }
+                Saddle s1 = saddleExact(G, tgtm, sg, tgtk, withj);
+                f1 = s1.f; ld1 = s1.ld; ej = s1.et[j]; ok = s1.ok;
+            }
+            if (!ok) { continue; }
+            double a = Math.sqrt(Math.max(2.0 * (f0 - f1), 0.0));
+            double ua = Math.abs(Math.expm1(dl[j] * ej)) / dl[j] * Math.exp(0.5 * (ld1 - ld0));
+            double val;
+            if (a >= WTIE) {
+                if (bind[j]) {
+                    val = 1.0 + ua * millsExcess(a);
+                } else {
+                    val = 1.0 - npdf(a) * (millsExcess(a) + 1.0 / ua);
+                }
+            } else {
+                double dk = 2.0 * WTIE * Math.exp(0.5 * (ld1 - ld0));
+                double lam = 0;
+                for (int sgn = 1; sgn >= -1; sgn -= 2) {
+                    double[] kn = tgtk.clone();
+                    kn[j] += sgn * dk;
+                    if (joint(G, sg, tgtm, resolved(kn, withj, true), resolved(kn, withj, false), dl) != 0) {
+                        ok = false;         // the displaced cost is not attainable
+                        break;
+                    }
+                    Saddle sn = saddleExact(G, tgtm, sg, kn, withj);
+                    double an = Math.sqrt(Math.max(2.0 * (f0 - sn.f), 0.0));
+                    double uan = Math.abs(Math.expm1(dl[j] * sn.et[j])) / dl[j]
+                            * Math.exp(0.5 * (sn.ld - ld0));
+                    ok = ok && sn.ok && an > 0.0;
+                    if (ok) {
+                        lam += (sn.et[j] < 0 ? 0.5 : -0.5) * (1.0 / uan - 1.0 / an);
+                    }
+                }
+                if (!ok) { continue; }
+                if (bind[j]) {
+                    val = ua * (mills(a) + lam);
+                } else {
+                    val = 1.0 - npdf(a) * (mills(a) - lam);
+                }
+            }
+            // the saddle-point tail formula is not confined to (0,1] on very small
+            // problems; outside it the uniform term is dropped for this list
+            if (!Double.isNaN(val) && !Double.isInfinite(val) && val > 0.0 && (bind[j] || val <= 1.0)) {
+                corr += Math.log(val);
+            }
+        }
+        return corr;
+    }
+
+    /**
+     * Whether the costs can be met TOGETHER by lists that share the items.
+     *
+     * List j is to hold mk[j] items at a cost between kmin[j] and kmax[j] (equal
+     * when the cost is resolved exactly, infinite where there is no bound). Each
+     * list passes its own test on entry, against the items within its reach. That
+     * is not enough once two lists draw on the same items. A list confined to one
+     * size (dl == 0: pinned by its cap, or holding a single size from the start)
+     * claims mk items of that size; the claims on a size cannot exceed its items,
+     * and exhaust them only if those lists are a full cache of their own. What the
+     * claims leave is shared by the lists whose cost varies, and a set S of those
+     * needs sum_S mk items costing at most sum_S kmax. The least such cost is that
+     * of the cheapest items left, a convex function of their number, so over all
+     * the sets S the slack sum_S kmax minus that cost is least on a set of the form
+     * {j: kmax_j/mk_j &lt; s}: the lists are taken in order of cap per slot and only
+     * the leading sets are examined. The lower bounds are tested the same way from
+     * above, with the dearest items and the lists in decreasing order of
+     * kmin_j/mk_j.
+     *
+     * Returns 0 when the saddle point is finite, 1 when no state is admissible, and
+     * 2 when the costs are met only with some items held in every admissible state
+     * by lists that share them: a full cache within the cache, whose saddle point
+     * is at infinity. The test is exact when every list can hold every item of the
+     * sizes it is not excluded from by its cap; where gamma has other zeros the
+     * items within reach of the set are counted instead, which keeps both verdicts
+     * right but can miss a case.
+     */
+    private static int joint(double[][] G, double[] sg, double[] mk, double[] kmax,
+                             double[] kmin, long[] dl) {
+        int n = G.length;
+        int h = mk.length;
+        double[] sizes = sg.clone();        // the distinct sizes, in increasing order
+        java.util.Arrays.sort(sizes);
+        int nc = 0;
+        for (int a = 0; a < n; a++) {
+            if (a == 0 || sizes[a] != sizes[a - 1]) { sizes[nc] = sizes[a]; nc++; }
+        }
+        int[] cls = new int[n];
+        for (int a = 0; a < n; a++) { cls[a] = java.util.Arrays.binarySearch(sizes, 0, nc, sg[a]); }
+        boolean tight = false;
+        // claims of the lists confined to one size
+        double[] claim = new double[nc];
+        boolean[] held = new boolean[n];    // items within reach of a confined list
+        for (int b = 0; b < h; b++) {
+            if (dl[b] != 0) { continue; }
+            boolean first = true;
+            for (int a = 0; a < n; a++) {
+                if (G[a][b] > 0) {
+                    if (first) { claim[cls[a]] += mk[b]; first = false; }
+                    held[a] = true;
+                }
+            }
+        }
+        double[] room = new double[nc];
+        for (int a = 0; a < n; a++) { if (held[a]) { room[cls[a]] += 1; } }
+        for (int c = 0; c < nc; c++) {
+            if (claim[c] > room[c]) { return 1; }
+            if (claim[c] == room[c] && claim[c] > 0) { tight = true; }
+        }
+        // the lists whose cost varies, in order of cap per slot
+        double[] avail = new double[nc];
+        double[] both = new double[nc];
+        for (int pass = 0; pass < 2; pass++) {
+            boolean dearest = pass == 1;
+            double[] kk = dearest ? kmin : kmax;
+            int[] seq = new int[h];
+            int ns = 0;
+            for (int b = 0; b < h; b++) {   // stable insertion by cap per slot
+                if (dl[b] <= 0 || Double.isInfinite(kk[b])) { continue; }
+                double r = kk[b] / mk[b];
+                int pos = ns;
+                while (pos > 0) {
+                    double rp = kk[seq[pos - 1]] / mk[seq[pos - 1]];
+                    if (dearest ? rp >= r : rp <= r) { break; }
+                    seq[pos] = seq[pos - 1];
+                    pos--;
+                }
+                seq[pos] = b;
+                ns++;
+            }
+            boolean[] within = new boolean[n];  // items within reach of the leading lists
+            double need = 0;
+            double cap = 0;
+            for (int q = 0; q < ns; q++) {
+                int b = seq[q];
+                need += mk[b];
+                cap += kk[b];
+                java.util.Arrays.fill(avail, 0.0);
+                java.util.Arrays.fill(both, 0.0);
+                for (int a = 0; a < n; a++) {
+                    if (G[a][b] > 0) { within[a] = true; }
+                    if (within[a]) { avail[cls[a]] += 1; }
+                    if (within[a] || held[a]) { both[cls[a]] += 1; }
+                }
+                double total = 0;
+                double cost = 0;
+                for (int t = 0; t < nc; t++) {
+                    int c = dearest ? nc - 1 - t : t;
+                    double av = Math.min(avail[c], both[c] - claim[c]);
+                    cost += sizes[c] * Math.min(Math.max(need - total, 0.0), av);
+                    total += av;
+                }
+                if (total < need) { return 1; }
+                if (total == need) { tight = true; }
+                if (dearest ? cost < cap : cost > cap) { return 1; }
+                if (cost == cap) { tight = true; }
+            }
+        }
+        return tight ? 2 : 0;
+    }
+
+    /** Cost bounds of the saddle resolving the cost exactly on the lists coords only. */
+    private static double[] resolved(double[] tgtk, boolean[] coords, boolean upper) {
+        double[] k = new double[tgtk.length];
+        for (int b = 0; b < k.length; b++) {
+            k[b] = coords[b] ? tgtk[b]
+                    : (upper ? Double.POSITIVE_INFINITY : Double.NEGATIVE_INFINITY);
+        }
+        return k;
+    }
+
+    private static int[] indices(boolean[] mask) {
+        int nb = 0;
+        for (int b = 0; b < mask.length; b++) { if (mask[b]) { nb++; } }
+        int[] ix = new int[nb];
+        int c = 0;
+        for (int b = 0; b < mask.length; b++) { if (mask[b]) { ix[c] = b; c++; } }
+        return ix;
+    }
+
+    /** Saddle resolving the cost exactly on the lists coords, free elsewhere. */
+    private static Saddle saddleExact(double[][] G, double[] tgtm, double[] sg, double[] tgtk,
+                                      boolean[] coords) {
+        int n = G.length;
+        int h = tgtm.length;
+        double[][] state = new double[2][];
+        boolean[] bind = new boolean[h];
+        int[] iters = new int[1];
+        saddleCost(G, tgtm, sg, tgtk, false, coords, state, bind, iters);
+        double[] th = state[0];
+        double[] et = state[1];
+        double[] D = new double[n];
+        double[][] P = occupancy(G, sg, th, et, D);
+        Saddle s = new Saddle();
+        double f = 0;
+        for (int a = 0; a < n; a++) { f += Math.log(D[a]); }
+        double res = 0;
+        double scale = 1.0;
+        for (int b = 0; b < h; b++) {
+            double s1 = 0;
+            double s2 = 0;
+            for (int a = 0; a < n; a++) { s1 += P[a][b]; s2 += sg[a] * P[a][b]; }
+            f -= tgtm[b] * th[b];
+            res = Math.max(res, Math.abs(s1 - tgtm[b]));
+            if (coords[b]) {
+                f -= tgtk[b] * et[b];
+                res = Math.max(res, Math.abs(s2 - tgtk[b]));
+            }
+            scale = Math.max(scale, Math.max(Math.abs(tgtm[b]), Math.abs(tgtk[b])));
+        }
+        s.f = f;
+        s.ld = logdetChol(hessian(P, sg, indices(coords)));
+        s.et = et;
+        s.ok = res <= 1e-8 * scale;
+        return s;
+    }
+
+    private static double npdf(double a) {
+        return Math.exp(-0.5 * a * a) / Math.sqrt(2.0 * Math.PI);
+    }
+
+    /** Mills ratio Phi(-a)/phi(a) for a &gt;= 0. */
+    private static double mills(double a) {
+        if (a > 25.0) { return millsExcess(a) + 1.0 / a; }
+        return 0.5 * Erf.erfc(a / Math.sqrt(2.0)) / npdf(a);
+    }
+
+    /** Phi(-a)/phi(a) - 1/a for a &gt; 0, by its asymptotic series once a is large. */
+    private static double millsExcess(double a) {
+        if (a > 25.0) {
+            double a2 = a * a;
+            return (-1.0 + (3.0 - 15.0 / a2) / a2) / (a2 * a);
+        }
+        return mills(a) - 1.0 / a;
     }
 
     /** Lanczos log-Gamma, so that the m_j! normalization does not overflow. */

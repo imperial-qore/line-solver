@@ -52,19 +52,27 @@ for f=find(sn.nodetype == NodeType.Fork)'
 end
 
 refstats = sn.refstat;
+% classes in a chain may each name their own reference station; chain-level
+% throughput and cycle time are read at the chain anchor
+refstatchain = sn_get_refstat_chain(sn);
 completes = true(1,sn.nclasses);
 for r=1:sn.nclasses
     completes(r) = T{refstats(r),r}.class.completes;
 end
 
-%if any(isinf(sn.njobs')) % if the model has any open class
-% TODO: this could be optimised by computing the statistics
-% only for open chains
+% alpha and CNclass feed only the open-chain cycle time below (a closed
+% chain takes Little's law, CNchain = N/XNchain), so they are computed for
+% the open chains alone; the closed-chain entries stay at zero and are never
+% read
+openchain = false(1,sn.nchains);
+for c=1:sn.nchains
+    openchain(c) = isinf(sum(sn.njobs(find(sn.chains(c,:))))); %#ok<FNDSB>
+end
 
 % compute chain visits
 alpha = zeros(sn.nstations,sn.nclasses);
 CNclass = zeros(1,sn.nclasses);
-for c=1:sn.nchains
+for c=find(openchain)
     inchain = sn.inchain{c};
     for r=inchain
         CNclass(r)=0;
@@ -78,23 +86,22 @@ for c=1:sn.nchains
     end
 end
 
-for c=1:sn.nchains
+for c=find(openchain)
     inchain = sn.inchain{c};
     completingclasses = sn.chains(c,:) & completes;
     for i=1:sn.nstations
         if sn.refclass(c)>0
-            for k=intersect(find(sn.refclass), inchain) % for all classes within the chain (a class belongs to a single chain, the reference station must be identical for all classes within a chain )
+            for k=intersect(find(sn.refclass), inchain) % for all classes within the chain, each normalized at its own reference station
                 alpha(i,k) = alpha(i,k) + sn.visits{c}(sn.stationToStateful(i),k)/sum(sn.visits{c}(sn.stationToStateful(sn.refstat(k)),completingclasses));
             end
         else
-            for k=inchain % for all classes within the chain (a class belongs to a single chain, the reference station must be identical for all classes within a chain )
+            for k=inchain % for all classes within the chain, each normalized at its own reference station
                 alpha(i,k) = alpha(i,k) + sn.visits{c}(sn.stationToStateful(i),k)/sum(sn.visits{c}(sn.stationToStateful(sn.refstat(k)),completingclasses));
             end
         end
     end
 end
 alpha(~isfinite(alpha))=0;
-%end
 
 % compute average chain metrics
 % sn.rt is indexed by stateful node: absorb the non-station ones (e.g. a Cache)
@@ -107,8 +114,9 @@ for c=1:sn.nchains
     completingclasses = find(sn.chains(c,:) & completes);
     if ~isempty(TN)
         XNchain(c) = 0;
-        % all classes in same chain must share the same refstation, so we use the first one
-        ref = refstats(inchain(1));
+        % the chain system throughput is read at the chain anchor, which classes
+        % in the chain need not individually share
+        ref = refstatchain(c);
         % we now compute the incoming system throughput to the
         % reference station from completing classes
         for i=1:sn.nstations
@@ -138,9 +146,9 @@ for c=1:sn.nchains
             %else
             % we use nan sum to disregard response at stations where
             % the class is not defined
-            %    CNchain(c) = sumfinite(alpha(refstats(inchain(1)),inchain).*CNclass(inchain));
+            %    CNchain(c) = sumfinite(alpha(refstatchain(c),inchain).*CNclass(inchain));
         end
-        CNchain(c) = sumfinite(alpha(refstats(inchain(1)),inchain).*CNclass(inchain));
+        CNchain(c) = sumfinite(alpha(refstatchain(c),inchain).*CNclass(inchain));
     else
         CNchain(c) = nJobsChain/XNchain(c);
     end

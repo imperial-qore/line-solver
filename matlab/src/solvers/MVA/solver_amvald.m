@@ -1,4 +1,11 @@
-function [Q,U,R,T,C,X,lG,totiter,converged] = solver_amvald(sn, Lchain,STchain,Vchain,alpha,Nchain,SCVchain,refstatchain, options)
+function [Q,U,R,T,C,X,lG,totiter,converged] = solver_amvald(sn, Lchain,STchain,Vchain,alpha,Nchain,SCVchain,refstatchain, options, relax)
+% relax (internal, default false) runs the forward step with the saturation
+% relaxation of solver_amvald_forward. Callers never pass it: this function
+% sets it on its own rerun when the plain iteration did not converge (see the
+% end of the function), so a model that converges without it is unaffected.
+if nargin < 10 || isempty(relax)
+    relax = false;
+end
 totiter = 0;
 max_totiter = min(options.iter_max, 10000); % Hard cap for stability
 
@@ -128,9 +135,29 @@ end
 %% main loop
 omicron = 0.5; % under-relaxation parameter
 inner_resid = Inf; % residual of the last population-N sweep, drives `converged`
+% The Linearizer ('lin'/'qdlin') takes ONE damped sweep per population per outer
+% pass and carries each N-1_s iterate into the next pass, so the outer loop is
+% bounded by the sweep budget alone. Restarting the N-1_s solves from
+% Q*(Nt-1)/Nt and cutting them at sqrt(iter_max) sweeps built gamma from
+% unconverged iterates and made the recursion cycle (2-server PS shared by two
+% classes of 50: X 124.9 -> 87.7 -> 115 -> 124.9 at the default budget), although
+% the Linearizer map itself contracts there (spectral radius 0.225). The other
+% methods keep their nested loops. See _kb/06-solver-catalog.md (MVA section).
+islinearizer = any(strcmp(options.method, {'lin','qdlin'}));
+if islinearizer
+    block_min = 1;
+    block_cap = 1;
+    outer_cap = Inf;
+else
+    block_min = 2;
+    block_cap = floor(sqrt(options.iter_max)) + 1;
+    outer_cap = sqrt(options.iter_max);
+end
+keep_s = cell(K,3); % {Q,X,U} at N-1_s from the previous outer pass
+sub_resid = zeros(1,K); % residual of the last N-1_s sweep, per class s
 outer_iter = 0;
 LineConsole.loop('running the AMVA fixed point (tolerance %g)', tol);
-while (outer_iter < 2 || max(max(abs(Qchain-QchainOuter_1))) > tol) && outer_iter < sqrt(options.iter_max) && totiter <= max_totiter && ~lineTimeoutExceeded(options)
+while (outer_iter < 2 || max(max(abs(Qchain-QchainOuter_1))) > tol || max(sub_resid) > tol || (islinearizer && inner_resid > tol)) && outer_iter < outer_cap && totiter <= max_totiter && ~lineTimeoutExceeded(options)
     outer_iter = outer_iter + 1;
     QchainOuter_1 = Qchain;
     XchainOuter_1 = Xchain;
@@ -152,17 +179,24 @@ while (outer_iter < 2 || max(max(abs(Qchain-QchainOuter_1))) > tol) && outer_ite
                     if isfinite(Nchain(s)) % don't recur on open classes
                         iter_s = 0;
                         Nchain_s = oner(Nchain,s);
-                        Qchain_s = Qchain * (Nt-1)/Nt;
-                        Xchain_s = Xchain * (Nt-1)/Nt;
-                        Uchain_s = Uchain * (Nt-1)/Nt;
-                        while (iter_s < 2 || max(max(abs(Qchain_s-Qchain_s_1))) > tol) && iter_s <= sqrt(options.iter_max) && ~lineTimeoutExceeded(options)
+                        if ~isempty(keep_s{s,1})
+                            % continue from this population's iterate of the previous pass
+                            Qchain_s = keep_s{s,1};
+                            Xchain_s = keep_s{s,2};
+                            Uchain_s = keep_s{s,3};
+                        else
+                            Qchain_s = Qchain * (Nt-1)/Nt;
+                            Xchain_s = Xchain * (Nt-1)/Nt;
+                            Uchain_s = Uchain * (Nt-1)/Nt;
+                        end
+                        while (iter_s < block_min || max(max(abs(Qchain_s-Qchain_s_1))) > tol) && iter_s < block_cap && ~lineTimeoutExceeded(options)
                             iter_s = iter_s + 1;
 
                             Qchain_s_1 = Qchain_s;
                             Xchain_s_1 = Xchain_s;
                             Uchain_s_1 = Uchain_s;
 
-                            [Wchain_s, STeff_s] = solver_amvald_forward(M, K, nservers, schedparam, lldscaling, cdscaling, jdscaling, schedfw, classprio, gamma, tau, Xchain_ref, Qchain_s_1, Xchain_s_1, Uchain_s_1, STchain, Vchain, Nchain_s, SCVchain, options, fjauxchain);
+                            [Wchain_s, STeff_s] = solver_amvald_forward(M, K, nservers, schedparam, lldscaling, cdscaling, jdscaling, schedfw, classprio, gamma, tau, Xchain_ref, Qchain_s_1, Xchain_s_1, Uchain_s_1, STchain, Vchain, Nchain_s, SCVchain, options, fjauxchain, relax);
                             totiter = totiter + 1;
                             if totiter >= max_totiter
                                 break
@@ -191,7 +225,9 @@ while (outer_iter < 2 || max(max(abs(Qchain-QchainOuter_1))) > tol) && outer_ite
                                     Uchain_s(k,r) = omicron * Vchain(k,r) * STeff_s(k,r) * Xchain_s(r) + (1-omicron) * Uchain_s_1(k,r);
                                 end
                             end
+                            sub_resid(s) = max(max(max(abs(Qchain_s - Qchain_s_1))), amvald_pop_resid(Qchain_s, Nchain_s, Nchain, nnzclasses, Wchain_s));
                         end
+                        keep_s(s,:) = {Qchain_s, Xchain_s, Uchain_s};
 
                         % Gamma update: only 'lin' takes the per-class form, 'qdlin'
                         % included takes the class-aggregate one. Do NOT add 'qdlin'
@@ -234,14 +270,14 @@ while (outer_iter < 2 || max(max(abs(Qchain-QchainOuter_1))) > tol) && outer_ite
 
     iter = 0;
     % iteration at population N
-    while (iter < 2 || max(max(abs(Qchain-Qchain_1))) > tol) && iter <= sqrt(options.iter_max) && ~lineTimeoutExceeded(options)
+    while (iter < block_min || max(max(abs(Qchain-Qchain_1))) > tol) && iter < block_cap && ~lineTimeoutExceeded(options)
         iter = iter + 1;
 
         Qchain_1 = Qchain;
         Xchain_1 = Xchain;
         Uchain_1 = Uchain;
 
-        [Wchain, STeff] = solver_amvald_forward(M, K, nservers, schedparam, lldscaling, cdscaling, jdscaling, schedfw, classprio, gamma, tau, Xchain_ref, Qchain_1, Xchain_1, Uchain_1, STchain, Vchain, Nchain, SCVchain, options, fjauxchain);
+        [Wchain, STeff] = solver_amvald_forward(M, K, nservers, schedparam, lldscaling, cdscaling, jdscaling, schedfw, classprio, gamma, tau, Xchain_ref, Qchain_1, Xchain_1, Uchain_1, STchain, Vchain, Nchain, SCVchain, options, fjauxchain, relax);
         totiter = totiter + 1;
         if totiter >= max_totiter
             break
@@ -272,6 +308,16 @@ while (outer_iter < 2 || max(max(abs(Qchain-QchainOuter_1))) > tol) && outer_ite
             end
         end
         inner_resid = max(max(abs(Qchain - Qchain_1)));
+        if islinearizer
+            % A single damped sweep can leave Q unmoved while X is still far
+            % from N/C: with omicron = 0.5 and Q warm-started at its fixed point
+            % but X at its 1/sum(ST) seed, the second sweep repeats the first
+            % one's Q exactly, so a Q-only test stops on a population that is
+            % not conserved (lqn_basic P2 layer: sum(Q) = 19 for N = 25 after
+            % 4 sweeps). The population residual closes that gap: Q unmoved
+            % AND sum_k Q(k,r) = N(r) imply X(r) = N(r)/C(r).
+            inner_resid = max(inner_resid, amvald_pop_resid(Qchain, Nchain, Nchain, nnzclasses, Wchain));
+        end
         LineConsole.iter(totiter, 'AMVA sweep %d: queue-length residual %.3e, X = %.6g', ...
             totiter, inner_resid, sum(Xchain(isfinite(Xchain))));
     end
@@ -359,12 +405,65 @@ lG = - Nclosed(Xclosed>options.tol) * log(Xclosed(Xclosed>options.tol))'; % asym
 % The inner residual must be tested too: a chaotic orbit can exit with a small
 % OUTER delta while the population-N sweep never met tol (lqn_bpmn layer 10);
 % see _kb/06-solver-catalog.md (MVA section) for AMVA convergence flag-vs-count
-converged = inner_resid <= tol && max(max(abs(Qchain-QchainOuter_1))) <= tol;
+% Every N-1_s sweep must meet tol as well, or a Linearizer whose recursion has not
+% settled would be reported converged on the population-N residual alone.
+converged = inner_resid <= tol && max(max(abs(Qchain-QchainOuter_1))) <= tol && max(sub_resid) <= tol;
 if converged
     LineConsole.step('AMVA converged after %d sweeps, residual %.3e within tolerance %.3e', ...
         totiter, inner_resid, tol);
 else
     LineConsole.step('AMVA stopped after %d sweeps with residual %.3e above tolerance %.3e', ...
         totiter, inner_resid, tol);
+end
+
+% Saturation rerun. In deep saturation a finite FCFS/SIRO/LCFSPR multiserver
+% station under the default/seidmann rule makes the plain iteration cycle (Bk =
+% U^(c-1) is too steep for the 0.5 under-relaxation): Delay Z=2 + FCFS c=24
+% S=10 N=72 ('qd') is a period-3 cycle and the answer depends on iter_max. Such
+% a solve is rerun from the same starting point with the fixed-point-preserving
+% W relaxation of solver_amvald_forward switched on, and its answer replaces
+% this one only if it converged; otherwise the plain answer is kept. A solve
+% that converged here never reaches the rerun, so its answer is unchanged bit
+% for bit. Only the forward step's own stations count (schedfw: a pool that
+% never queues was re-marked INF above).
+% A solve that carries fork-join auxiliary chains (sn.fjauxclass, the open
+% classes the MMT transform adds) is NOT rerun: there an unstable auxiliary
+% flow is a divergence, not a cycle, and the relaxation's shrinking steps let
+% the stop test accept it. On lqn_bpmn (LN over MVA) the reruns reported
+% converged layers with QLen up to 1e21 and the whole LN came back NaN, while
+% the same model without them converges in 92 outer iterations.
+if ~converged && ~relax && ~any(fjauxchain) && any(strcmp(options.config.multiserver, {'default','seidmann'})) && any(isfinite(Nchain) & Nchain > 0)
+    relaxable = false;
+    for k = 1:M
+        if isfinite(nservers(k)) && nservers(k) > 1 && ...
+                any(schedfw(k) == [SchedStrategy.FCFS, SchedStrategy.SIRO, SchedStrategy.LCFSPR])
+            relaxable = true;
+            break
+        end
+    end
+    if relaxable && ~lineTimeoutExceeded(options)
+        LineConsole.step('AMVA did not converge with a saturated multiserver station; rerunning with the saturation relaxation');
+        [Q2,U2,R2,T2,C2,X2,lG2,totiter2,converged2] = solver_amvald(sn, Lchain,STchain,Vchain,alpha,Nchain,SCVchain,refstatchain, options, true);
+        totiter = totiter + totiter2;
+        if converged2
+            Q = Q2; U = U2; R = R2; T = T2; C = C2; X = X2; lG = lG2;
+            converged = true;
+        end
+    end
+end
+end
+
+function res = amvald_pop_resid(Q, Npop, Nchain, nnzclasses, W)
+% Population residual max_r |sum_k Q(k,r) - Npop(r)| over the closed chains
+% (Npop is N, or N-1_s inside the Linearizer recursion). It vanishes at every
+% fixed point of the damped update, so it moves no converged answer and only
+% stops the loop from reporting a stalled iterate. A chain whose residence
+% times all vanish has its X forced to 0 by the sweep and conserves nothing,
+% so it is left to the queue-length test.
+res = 0;
+for r = nnzclasses
+    if isfinite(Nchain(r)) && sum(W(:,r)) > 0
+        res = max(res, abs(sum(Q(:,r)) - Npop(r)));
+    end
 end
 end

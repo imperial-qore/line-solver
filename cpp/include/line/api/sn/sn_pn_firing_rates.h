@@ -75,6 +75,7 @@ struct SnPnFiringRates {
  * @brief Ports of matlab/src/api/sn/sn_pn_firing_rates.m and
  *        sn_pn_avg_rates.m.
  *
+ * @param sn            the network structure holding the Petri-net nodes
  * @param TN            station throughput table, (nstations x nclasses)
  * @param tput_is_tokens whether TN counts tokens (true) or firings (false)
  */
@@ -94,8 +95,12 @@ SnPnFiringRates sn_pn_firing_rates(const qn::NetworkStruct<T>& sn, const Matrix<
             sn.nodes[a].nodetype == qn::NodeType::Sink)
             return out;
     // every place must route only to transitions, or the balance does not hold
+    // Read through the routing the dynamics see: a pass-through Router between a
+    // Place and a Transition is crossed in zero time and must not count as a
+    // stateful neighbour, exactly as when it was not a stateful node.
     const std::size_t S = sn.nof_stateful();
-    if (sn.rt.rows() != S * R) return out;
+    const Matrix<T> rtd = sn.rt_dynamics();
+    if (rtd.rows() != S * R) return out;
     for (std::size_t pp = 0; pp < places.size(); ++pp) {
         const std::size_t sfp = sn.stateful_index(places[pp]);
         if (sfp == 0) return out;
@@ -104,9 +109,9 @@ SnPnFiringRates sn_pn_firing_rates(const qn::NetworkStruct<T>& sn, const Matrix<
             bool touches = false;
             for (std::size_t r = 0; r < R && !touches; ++r)
                 for (std::size_t s = 0; s < R; ++s)
-                    if (sn.rt((sfp - 1) * R + r, (sfj - 1) * R + s) >
+                    if (rtd((sfp - 1) * R + r, (sfj - 1) * R + s) >
                             num_traits<T>::from_int(0) ||
-                        sn.rt((sfj - 1) * R + s, (sfp - 1) * R + r) >
+                        rtd((sfj - 1) * R + s, (sfp - 1) * R + r) >
                             num_traits<T>::from_int(0)) {
                         touches = true;
                         break;

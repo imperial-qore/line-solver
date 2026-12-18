@@ -1056,26 +1056,57 @@ class Lognormal(ContinuousDistribution):
         return stats.lognorm.pdf(x, s=self._sigma, scale=np.exp(self._mu))
 
     def evalLST(self, s):
-        """Numerical LST (rectangle rule, n=1000) matching MATLAB Lognormal.evalLST.
+        """Laplace-Stieltjes transform E[e^{-sX}] by converged quadrature, as MATLAB.
 
-        numpy rather than math for the kernel, so a COMPLEX argument is
-        admissible: transform inversion and root location both need one, and
-        MATLAB's own quadrature extends to the complex plane unchanged.
+        With ``X = exp(mu + sigma z)``, z standard normal,
+        ``A*(s) = int_R phi(z) exp(-s exp(mu + sigma z)) dz``, a smooth, bounded
+        integrand. The window ``[-40, zhi]`` drops nothing a double can hold:
+        ``phi(-40)`` and ``phi(40)`` underflow, and ``zhi`` is lowered to
+        ``(log(745/Re(s)) - mu)/sigma``, beyond which the exponential underflows;
+        an empty window means the transform is below the underflow floor.
+        Adaptive Gauss-Kronrod (QUADPACK) at 1e-12 relative, like MATLAB
+        ``integral`` and the JAR. A COMPLEX argument with ``Re(s) >= 0`` is
+        admissible: the real and imaginary parts are integrated separately, to an
+        absolute tolerance of 1e-13 times ``A*(Re(s))``, which bounds ``|A*(s)|``.
+        This replaced a 1000-point right-endpoint rectangle sum truncated at
+        ``exp(mu + 5 sigma)``, biased low by the tail it dropped and the O(dx)
+        rule.
         """
+        if s == 0:
+            return 1.0  # A*(0) = 1 exactly; skip the quadrature
+        if isinstance(s, complex):
+            if s.imag == 0.0:
+                return complex(self._lst_quad(s.real, 0.0, 0.0)[0], 0.0)
+            bound = self._lst_quad(s.real, 0.0, 0.0)[0]
+            re, im = self._lst_quad(s.real, s.imag, 1e-13 * bound)
+            return complex(re, im)
+        return float(self._lst_quad(float(s), 0.0, 0.0)[0])
+
+    def _lst_quad(self, s_re, s_im, epsabs):
+        """Real and imaginary parts of the transform at s_re + i s_im (see evalLST)."""
         import math
+        from scipy.integrate import quad
         mu = self._mu
         sigma = self._sigma
-        upper = math.exp(mu + 5.0 * sigma)
-        n = 1000
-        dx = upper / n
-        cplx = isinstance(s, complex)
-        total = 0.0 + 0.0j if cplx else 0.0
-        for i in range(1, n + 1):
-            x = i * dx
-            logx = math.log(x)
-            pdf = math.exp(-(logx - mu) ** 2 / (2.0 * sigma ** 2)) / (x * sigma * math.sqrt(2.0 * math.pi))
-            total += np.exp(-s * x) * pdf
-        return complex(total * dx) if cplx else float(np.real(total * dx))
+        zlo, zhi = -40.0, 40.0
+        if s_re > 0.0:
+            zhi = min(zhi, (math.log(745.0 / s_re) - mu) / sigma)
+        if not zhi > zlo:
+            return 0.0, 0.0
+        norm = 1.0 / math.sqrt(2.0 * math.pi)
+
+        def re_part(z):
+            x = math.exp(mu + sigma * z)
+            return norm * math.exp(-0.5 * z * z - s_re * x) * math.cos(s_im * x)
+
+        re = quad(re_part, zlo, zhi, epsabs=epsabs, epsrel=1e-12, limit=200)[0]
+        im = 0.0
+        if s_im != 0.0:
+            def im_part(z):
+                x = math.exp(mu + sigma * z)
+                return -norm * math.exp(-0.5 * z * z - s_re * x) * math.sin(s_im * x)
+            im = quad(im_part, zlo, zhi, epsabs=epsabs, epsrel=1e-12, limit=200)[0]
+        return re, im
 
     def sample(self, n: int = 1, rng: Optional[np.random.Generator] = None) -> np.ndarray:
         """Generate random samples."""
@@ -1447,24 +1478,56 @@ class Weibull(ContinuousDistribution):
                np.exp(-(x / self._scale) ** self._shape)
 
     def evalLST(self, s):
-        """Numerical LST (rectangle rule, n=1000) matching MATLAB Weibull.evalLST.
+        """Laplace-Stieltjes transform E[e^{-sX}] by converged quadrature, as MATLAB.
 
-        numpy rather than math for the kernel, so a COMPLEX argument is
-        admissible, as in MATLAB.
+        With ``y = (x/alpha)^r ~ Exp(1)`` and ``y = exp(t)``,
+        ``A*(s) = int_R exp(t - exp(t) - c exp(t/r)) dt`` with ``c = s*alpha``, an
+        integrand smooth and bounded for every shape r. The window
+        ``[tlo, thi]`` leaves out under 1e-17 relative:
+        ``tlo = -40 - r*max(0, log|c|)`` and ``thi = log(745)``, lowered to
+        ``r*log(745/Re(c))`` where ``exp(-c exp(t/r))`` underflows. Adaptive
+        Gauss-Kronrod (QUADPACK) at 1e-12 relative, like MATLAB ``integral`` and
+        the JAR. A COMPLEX argument with ``Re(s) >= 0`` is admissible: the real and
+        imaginary parts are integrated separately, to an absolute tolerance of
+        1e-13 times ``A*(Re(s))``, which bounds ``|A*(s)|``. This replaced a
+        1000-point right-endpoint rectangle sum truncated at
+        ``alpha*(-log(1e-10))**(1/r)``, biased low (2.3% at r = 1, s = alpha = 1).
         """
+        if s == 0:
+            return 1.0  # A*(0) = 1 exactly; skip the quadrature
+        if isinstance(s, complex):
+            if s.imag == 0.0:
+                return complex(self._lst_quad(s.real, 0.0, 0.0)[0], 0.0)
+            bound = self._lst_quad(s.real, 0.0, 0.0)[0]
+            re, im = self._lst_quad(s.real, s.imag, 1e-13 * bound)
+            return complex(re, im)
+        return float(self._lst_quad(float(s), 0.0, 0.0)[0])
+
+    def _lst_quad(self, s_re, s_im, epsabs):
+        """Real and imaginary parts of the transform at s_re + i s_im (see evalLST)."""
         import math
+        from scipy.integrate import quad
         alpha = self._scale  # MATLAB scale param
         r = self._shape      # MATLAB shape param
-        upper = alpha * ((-math.log(1e-10)) ** (1.0 / r))
-        n = 1000
-        dx = upper / n
-        cplx = isinstance(s, complex)
-        total = 0.0 + 0.0j if cplx else 0.0
-        for i in range(1, n + 1):
-            x = i * dx
-            pdf = (r / alpha) * ((x / alpha) ** (r - 1.0)) * math.exp(-((x / alpha) ** r))
-            total += np.exp(-s * x) * pdf
-        return complex(total * dx) if cplx else float(np.real(total * dx))
+        c_re = s_re * alpha
+        c_im = s_im * alpha
+        tlo = -40.0 - r * max(0.0, math.log(math.hypot(c_re, c_im)))
+        thi = math.log(745.0)
+        if c_re > 0.0:
+            thi = min(thi, r * math.log(745.0 / c_re))
+
+        def re_part(t):
+            u = math.exp(t / r)
+            return math.exp(t - math.exp(t) - c_re * u) * math.cos(c_im * u)
+
+        re = quad(re_part, tlo, thi, epsabs=epsabs, epsrel=1e-12, limit=200)[0]
+        im = 0.0
+        if c_im != 0.0:
+            def im_part(t):
+                u = math.exp(t / r)
+                return -math.exp(t - math.exp(t) - c_re * u) * math.sin(c_im * u)
+            im = quad(im_part, tlo, thi, epsabs=epsabs, epsrel=1e-12, limit=200)[0]
+        return re, im
 
     def sample(self, n: int = 1, rng: Optional[np.random.Generator] = None) -> np.ndarray:
         """Generate random samples."""
@@ -2084,23 +2147,44 @@ class MultivariateNormal(ContinuousDistribution):
 
 class Prior(ContinuousDistribution):
     """
-    Discrete prior distribution over alternative distributions.
+    Prior distribution over alternative distributions, in a discrete or a continuous form.
 
-    Prior represents parameter uncertainty by specifying a discrete set of
-    alternative distributions with associated probabilities. Used with the
-    UQ solver for Bayesian-style analysis.
+    Prior represents parameter uncertainty. The discrete form,
+    ``Prior(distributions, probabilities)``, is a finite set of alternative
+    distributions with probabilities. The continuous form,
+    ``Prior(param_dist, dist_factory)``, is a density over a scalar parameter
+    theta plus a factory theta -> Distribution; it has no alternatives until
+    :meth:`discretize` reduces it, which the UQ solver does. Used with the UQ
+    solver for Bayesian-style analysis.
 
     This is NOT a mixture distribution - each alternative represents a
-    separate model realization.
+    separate model realization. Moments, CDF and LST are taken over the
+    prior-weighted alternatives (an 11-node quantile quadrature for the
+    continuous form); sampling a continuous prior draws theta then the variate.
 
     Args:
-        distributions: List of Distribution objects.
-        probabilities: List of probabilities (must sum to 1).
+        distributions: List of Distribution objects (discrete form), or the
+            Distribution of the scalar parameter (continuous form).
+        probabilities: List of probabilities summing to 1 (discrete form), or a
+            callable theta -> Distribution (continuous form).
     """
 
-    def __init__(self, distributions: list, probabilities: Union[list, np.ndarray]):
+    # Quadrature nodes used when a moment or transform of a continuous prior is asked for
+    _MOMENT_NODES = 11
+
+    def __init__(self, distributions, probabilities):
         super().__init__()
         self._name = 'Prior'
+        self._param_dist = None
+        self._dist_factory = None
+
+        if callable(probabilities) and hasattr(distributions, 'evalCDF') and not isinstance(distributions, list):
+            # Continuous form
+            self._param_dist = distributions
+            self._dist_factory = probabilities
+            self._distributions = []
+            self._probabilities = np.zeros(0)
+            return
 
         if not isinstance(distributions, list) or len(distributions) == 0:
             raise ValueError("distributions must be a non-empty list")
@@ -2117,52 +2201,131 @@ class Prior(ContinuousDistribution):
         if not np.isclose(self._probabilities.sum(), 1.0, atol=1e-6):
             raise ValueError(f"Probabilities must sum to 1 (got {self._probabilities.sum()})")
 
+    @staticmethod
+    def fromSample(k: int, s: float, dist_factory=None) -> 'Prior':
+        """Continuous prior for a rate estimated from lifetime data.
+
+        Given k i.i.d. observations of an exponential random variable summing to s, the
+        Jeffreys improper prior f(lambda) = s/lambda yields the posterior density
+        f(lambda|s) = lambda^(k-1) s^k exp(-lambda s) / (k-1)!, an Erlang density with k
+        phases and phase rate s (Trivedi and Bobbio, 2017, Eq. 3.71). The posterior has
+        mean k/s and variance k/s^2.
+
+        Args:
+            k: number of observations (positive integer)
+            s: sum of the observed lifetimes (positive)
+            dist_factory: callable theta -> Distribution, default ``lambda lam: Exp(lam)``
+        """
+        if not (np.ndim(k) == 0 and k >= 1 and k == round(k)):
+            raise ValueError("k must be a positive integer number of observations")
+        if not (np.ndim(s) == 0 and s > 0):
+            raise ValueError("s must be a positive sum of observed lifetimes")
+        if dist_factory is None:
+            dist_factory = lambda lam: Exp(lam)  # noqa: E731
+        return Prior(Erlang(s, int(k)), dist_factory)
+
+    @staticmethod
+    def quantile(dist, p: float) -> float:
+        """Numerical inverse CDF by bisection, using only evalCDF (MATLAB Prior.quantile).
+
+        Bracketing starts from the mean and doubles outward, which terminates for any
+        distribution with finite mean.
+        """
+        if p <= 0 or p >= 1:
+            raise ValueError("p must lie strictly between 0 and 1")
+        from ..constants import GlobalConstants
+        lo = 0.0
+        hi = max(float(dist.getMean()), GlobalConstants.FineTol)
+        for i in range(1, 201):
+            if dist.evalCDF(hi) >= p:
+                break
+            hi *= 2
+            if i == 200:
+                raise ValueError("Failed to bracket the requested quantile")
+        for _ in range(200):
+            mid = (lo + hi) / 2
+            if dist.evalCDF(mid) < p:
+                lo = mid
+            else:
+                hi = mid
+            if (hi - lo) <= GlobalConstants.FineTol * max(1.0, hi):
+                break
+        return (lo + hi) / 2
+
+    def isContinuousPrior(self) -> bool:
+        """True if the prior is specified by a parameter density (not the support of the law)."""
+        return self._param_dist is not None
+
+    @property
+    def param_dist(self):
+        """Law of the scalar parameter of a continuous prior, None for a discrete one."""
+        return self._param_dist
+
+    @property
+    def dist_factory(self):
+        """Factory theta -> Distribution of a continuous prior, None for a discrete one."""
+        return self._dist_factory
+
+    def _assert_discrete(self, caller: str, exc=ValueError) -> None:
+        if self.isContinuousPrior():
+            raise exc("%s applies to a discrete prior only. A continuous prior has "
+                      "no alternatives until discretize() is called." % caller)
+
+    def _weighted(self):
+        """The weighted alternatives moments and transforms are taken over (exact if discrete)."""
+        if self.isContinuousPrior():
+            return self.discretize(self._MOMENT_NODES, 'quad')
+        return list(self._distributions), self._probabilities
+
     @property
     def distributions(self) -> list:
         """Get the alternative distributions."""
+        # AttributeError, so hasattr(prior, 'distributions') is False on a continuous prior (duck typing)
+        self._assert_discrete('distributions', AttributeError)
         return self._distributions
 
     @property
     def probabilities(self) -> np.ndarray:
         """Get the probabilities."""
+        # AttributeError, so hasattr(prior, 'probabilities') is False on a continuous prior (duck typing)
+        self._assert_discrete('probabilities', AttributeError)
         return self._probabilities.copy()
 
     def getNumAlternatives(self) -> int:
         """Get the number of alternative distributions."""
+        self._assert_discrete('getNumAlternatives')
         return len(self._distributions)
 
     def getAlternative(self, idx: int):
         """Get the distribution at index idx."""
+        self._assert_discrete('getAlternative')
         if idx < 0 or idx >= len(self._distributions):
             raise IndexError("Index out of bounds")
         return self._distributions[idx]
 
     def getProbability(self, idx: int) -> float:
         """Get the probability of alternative idx."""
+        self._assert_discrete('getProbability')
         if idx < 0 or idx >= len(self._probabilities):
             raise IndexError("Index out of bounds")
         return float(self._probabilities[idx])
 
     def discretize(self, n: int = 11, method: str = 'quad', rng=None):
-        """Reduce the prior to n weighted alternatives.
+        """Reduce the prior to n weighted alternatives, for both forms (MATLAB Prior.discretize).
 
-        The method is honoured, which is what makes SolverUQ's own
-        'quad'/'mc' methods mean anything:
+        The method is honoured, which is what makes SolverUQ's own 'quad'/'mc'
+        methods mean anything:
 
-          'quad'        the alternatives and their probabilities unchanged, and
-                        n is ignored: a discrete set is already exact.
-          'mc'          n i.i.d. draws of the ALTERNATIVE INDEX against its
-                        probabilities, weights 1/n. Returning the alternatives
-                        unweighted here would silently drop the prior.
-
-        Mirrors Prior.discretize in MATLAB. The continuous form of the prior --
-        a parameter density plus a distribution factory -- is not representable
-        by this class, which holds an explicit alternative list, so a continuous
-        request has nothing to discretize and is refused rather than answered
-        from the discrete branch.
+          'quad'  discrete: the alternatives and probabilities unchanged, n ignored (a
+                  discrete set is already exact). Continuous: the stratified quantile
+                  midpoints of the parameter law, weights 1/n; each node is the
+                  conditional median of an equal-mass stratum, so only evalCDF is needed.
+          'mc'    n i.i.d. draws, weights 1/n: of the ALTERNATIVE INDEX against its
+                  probabilities (discrete; returning the alternatives unweighted would
+                  silently drop the prior), or of the parameter (continuous).
 
         Args:
-            n: number of alternatives (ignored by 'quad')
+            n: number of alternatives (ignored by a discrete 'quad')
             method: 'quad' (default) or 'mc'
             rng: optional numpy Generator, for a reproducible draw
 
@@ -2171,9 +2334,23 @@ class Prior(ContinuousDistribution):
         """
         if method not in ('quad', 'mc'):
             raise ValueError("Unknown discretization method: %s" % method)
+        n = int(n) if n else 11
+        if self.isContinuousPrior():
+            if n < 1:
+                raise ValueError("discretize needs at least one node")
+            if method == 'quad':
+                theta = [Prior.quantile(self._param_dist, (i + 1 - 0.5) / n) for i in range(n)]
+            else:
+                theta = [float(x) for x in np.asarray(self._param_dist.sample(n, rng)).ravel()]
+            dists = []
+            for th in theta:
+                d = self._dist_factory(th)
+                if d is None or not hasattr(d, 'getMean'):
+                    raise ValueError("dist_factory must return a Distribution object")
+                dists.append(d)
+            return dists, np.full(n, 1.0 / n)
         if method == 'quad':
             return list(self._distributions), self._probabilities.copy()
-        n = int(n) if n else 11
         if n < 1:
             raise ValueError("mc needs at least one draw")
         draws = rng if rng is not None else np.random.default_rng()
@@ -2188,23 +2365,22 @@ class Prior(ContinuousDistribution):
 
     def getMean(self) -> float:
         """Get prior-weighted mean (expected mean over alternatives)."""
-        mean = 0.0
-        for i in range(len(self._distributions)):
-            mean += self._probabilities[i] * self._distributions[i].getMean()
-        return mean
+        dists, w = self._weighted()
+        return float(sum(w[i] * dists[i].getMean() for i in range(len(dists))))
 
     def getVar(self) -> float:
         """Get prior-weighted variance using law of total variance."""
+        dists, w = self._weighted()
         E_mean = 0.0       # E[E[X|D]]
         E_var = 0.0        # E[Var(X|D)]
         E_mean_sq = 0.0    # E[E[X|D]^2]
 
-        for i in range(len(self._distributions)):
-            m = self._distributions[i].getMean()
-            v = self._distributions[i].getVar()
-            E_mean += self._probabilities[i] * m
-            E_var += self._probabilities[i] * v
-            E_mean_sq += self._probabilities[i] * m ** 2
+        for i in range(len(dists)):
+            m = dists[i].getMean()
+            v = dists[i].getVar()
+            E_mean += w[i] * m
+            E_var += w[i] * v
+            E_mean_sq += w[i] * m ** 2
 
         # Var(X) = E[Var(X|D)] + Var(E[X|D])
         return E_var + (E_mean_sq - E_mean ** 2)
@@ -2217,19 +2393,22 @@ class Prior(ContinuousDistribution):
 
     def evalCDF(self, t: float) -> float:
         """Evaluate mixture CDF at t."""
-        cdf = 0.0
-        for i in range(len(self._distributions)):
-            cdf += self._probabilities[i] * self._distributions[i].evalCDF(t)
-        return cdf
+        dists, w = self._weighted()
+        return float(sum(w[i] * dists[i].evalCDF(t) for i in range(len(dists))))
 
     def sample(self, n: int = 1, rng: Optional[np.random.Generator] = None) -> np.ndarray:
-        """Sample from prior (mixture sampling)."""
+        """Sample from the prior (mixture sampling; a continuous prior draws theta, then the variate)."""
         if rng is None:
             rng = np.random.default_rng()
 
         samples = np.zeros(n)
-        cumprob = np.cumsum(self._probabilities)
+        if self.isContinuousPrior():
+            for i in range(n):
+                theta = float(np.asarray(self._param_dist.sample(1, rng)).ravel()[0])
+                samples[i] = np.asarray(self._dist_factory(theta).sample(1, rng)).ravel()[0]
+            return samples
 
+        cumprob = np.cumsum(self._probabilities)
         for i in range(n):
             r = rng.random()
             idx = np.searchsorted(cumprob, r)
@@ -2248,6 +2427,7 @@ class Prior(ContinuousDistribution):
 
     def getProbabilities(self) -> np.ndarray:
         """Get all probabilities."""
+        self._assert_discrete('getProbabilities')
         return self._probabilities.copy()
 
     # Snake_case aliases
@@ -2257,6 +2437,8 @@ class Prior(ContinuousDistribution):
     get_probabilities = getProbabilities
     is_prior = isPrior
     is_prior_distribution = isPriorDistribution
+    is_continuous_prior = isContinuousPrior
+    from_sample = fromSample
 
 
 class Expolynomial(ContinuousDistribution):

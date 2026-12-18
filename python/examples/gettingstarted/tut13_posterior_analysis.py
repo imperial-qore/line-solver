@@ -4,7 +4,7 @@ Tutorial 13: Posterior analysis with uncertain parameters
 This tutorial demonstrates how to analyze queueing models with parameter
 uncertainty using the Posterior solver. The Posterior solver works with
 Prior distributions that represent uncertainty about model parameters,
-computing posterior distributions of performance metrics.
+computing prior-weighted distributions of conditional mean metrics.
 
 Scenario: An M/M/1 queue where the service rate is uncertain. We model
 this uncertainty using a Prior distribution with 30 alternatives,
@@ -74,13 +74,13 @@ print(post_table)
 print()
 
 # Block 7: Extract posterior distributions for different metrics
-# Get posterior distribution of response time at the queue
+# Get the prior distribution of the conditional mean response time at the queue
 resp_dist = post.get_posterior_dist('R', queue, job_class)
 
-# Get posterior distribution of queue length at the queue
+# Get the prior distribution of the conditional mean queue length at the queue
 qlen_dist = post.get_posterior_dist('Q', queue, job_class)
 
-# Get posterior distribution of utilization at the queue
+# Get the prior distribution of conditional utilization at the queue
 util_dist = post.get_posterior_dist('U', queue, job_class)
 
 # Block 8: Extract values and probabilities from the EmpiricalCDF objects
@@ -131,7 +131,7 @@ if len(median_idx) > 0:
     median_R = resp_values[median_idx[0]]
     print(f'Response Time Median: {median_R:.4f}')
 
-# Block 11: Plot the posterior PDF (density) of the response time
+# Block 11: Plot the histogram of the conditional mean response time
 # Difference the empirical CDF into probability masses, then normalise by the
 # bin width to obtain a density estimate over the unequally spaced values.
 import matplotlib.pyplot as plt
@@ -144,14 +144,14 @@ widths = np.diff(edges)
 density = rp / widths
 
 plt.figure(figsize=(7, 4))
-plt.bar(rv, density, width=widths, align='center', color=(0.2, 0.6, 0.8),
+plt.bar(edges[:-1], density, width=widths, align='edge', color=(0.2, 0.6, 0.8),
         edgecolor='white', linewidth=0.4)
 plt.axvline(expected_R, linestyle='--', color='k', label=f'mean = {expected_R:.3f}')
 if median_R is not None:
     plt.axvline(median_R, linestyle='--', color='r', label=f'median = {median_R:.3f}')
-plt.xlabel('Response Time (R)')
-plt.ylabel('Posterior PDF f(R)')
-plt.title('Posterior PDF of Response Time')
+plt.xlabel('Conditional mean response time')
+plt.ylabel('Prior mass per unit mean response time')
+plt.title('Prior distribution of mean response time')
 plt.legend()
 plt.tight_layout()
 plt.show(block=False)

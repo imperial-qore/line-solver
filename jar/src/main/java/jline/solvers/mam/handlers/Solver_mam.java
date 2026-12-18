@@ -62,11 +62,12 @@ public final class Solver_mam {
         Matrix XN = new Matrix(1, K, K);
 
         Matrix lambda = new Matrix(1, K, K);
+        Matrix refstatchain = jline.api.sn.SnGetRefstatChain.snGetRefstatChain(sn);
         for (int c = 0; c < C; c++) {
             Matrix inchain = sn.inchain.get(c);
             Matrix lambdas_inchain = new Matrix(1, inchain.length(), inchain.length());
             for (int i = 0; i < inchain.length(); i++) {
-                double rate = sn.rates.get((int) sn.refstat.get((int) inchain.get(0)), (int) inchain.get(i));
+                double rate = sn.rates.get((int) refstatchain.get(c, 0), (int) inchain.get(i));
                 lambdas_inchain.set(0, i, rate);
             }
             double sum = 0.0;

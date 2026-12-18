@@ -42,6 +42,7 @@
 #include "line/api/qsys/qsys_types.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
+#include "line/util/expm.h"
 #include "line/util/linalg.h"
 #include "line/util/lu.h"
 #include "line/util/matrix.h"
@@ -57,57 +58,6 @@ struct DmcResult {
     T meanSojournTime;   ///< W = Wq + 1/mu
     T utilization;       ///< rho = lambda/(c mu)
 };
-
-namespace detail {
-
-/**
- * Matrix exponential by scaling and squaring around a Taylor series.
- *
- * MATLAB uses expm, i.e. scaling and squaring around a Pade approximant. The
- * two agree to round-off: after scaling the argument to infinity-norm below
- * 1/2 the truncated Taylor series of 30 terms has a remainder below 2^-30/30!,
- * far under any working precision, so the squaring stage is what determines
- * the accuracy in both cases.
- */
-template <class T>
-Matrix<T> expm(const Matrix<T>& A) {
-    static_assert(num_traits<T>::has_transcendental, "expm requires transcendental arithmetic");
-    const std::size_t n = A.rows();
-    if (A.cols() != n) throw InputError("expm: matrix is not square");
-    T nrm = num_traits<T>::from_int(0);
-    for (std::size_t i = 0; i < n; ++i) {
-        T s = num_traits<T>::from_int(0);
-        for (std::size_t j = 0; j < n; ++j) s += num_abs(A(i, j));
-        if (s > nrm) nrm = s;
-    }
-    unsigned sq = 0;
-    T scaled = nrm;
-    const T half = num_traits<T>::from_rational(1, 2);
-    const T two = num_traits<T>::from_int(2);
-    while (scaled > half) {
-        scaled /= two;
-        ++sq;
-    }
-    Matrix<T> B = A;
-    const T factor = num_pow_int(half, sq);
-    for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j < n; ++j) B(i, j) *= factor;
-
-    Matrix<T> E = eye<T>(n);
-    Matrix<T> term = eye<T>(n);
-    for (unsigned q = 1; q <= 30u; ++q) {
-        term = matmul(term, B);
-        const T inv = num_traits<T>::from_int(1) / num_traits<T>::from_int(static_cast<long>(q));
-        for (std::size_t i = 0; i < n; ++i)
-            for (std::size_t j = 0; j < n; ++j) term(i, j) *= inv;
-        for (std::size_t i = 0; i < n; ++i)
-            for (std::size_t j = 0; j < n; ++j) E(i, j) += term(i, j);
-    }
-    for (unsigned r = 0; r < sq; ++r) E = matmul(E, E);
-    return E;
-}
-
-}  // namespace detail
 
 /**
  * @brief D/M/c: deterministic interarrival times, exponential service.
@@ -158,8 +108,8 @@ DmcResult<T> qsys_dmc(const T& lambda, const T& mu, unsigned c, unsigned truncat
             As(i, j) *= s;
             Adt(i, j) *= dt;
         }
-    const Matrix<T> expAs = detail::expm(As);
-    const Matrix<T> expAdt = detail::expm(Adt);
+    const Matrix<T> expAs = line::expm(As);
+    const Matrix<T> expAdt = line::expm(Adt);
 
     // Row r represents "number in system before the arrival = r"; after the
     // arrival the state is min(r+1, n-1).

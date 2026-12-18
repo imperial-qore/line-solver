@@ -21,7 +21,12 @@
 function [EC,E,Eprime,Lo] = pfqn_ldmx_ec(lambda,D,mu)
 % [EC,E,EPRIME,LO] = PFQN_MVALDMX_EC(LAMBDA,D,MU)
 % Compute the effective capacity terms in MVALDMX
-% Think times are not handled since this assumes limited load-dependence
+% D and mu describe the QUEUEING stations only. A delay (think time) is not a
+% limited load-dependent station and has no effective capacity: an infinite
+% server is product-form and independent of the open load, so it enters the
+% recursion of pfqn_mvaldmx as the closed-class think time Z (through the
+% throughput x = n/(Z + sum w)), and its queue length is lambda*Z for an open
+% class and X*Z for a closed one. Nothing in these terms depends on Z.
 [M,R] = size(mu);
 %Nt = sum(N(isfinite(N)));
 Lo = zeros(M,1);

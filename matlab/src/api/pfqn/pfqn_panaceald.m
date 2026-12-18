@@ -14,7 +14,7 @@
  % @param Z Think time matrix (DxR), summed over rows.
  % @param mu Load-dependent rate matrix (Mx sum(N)).
  % @param terms Number of terms in the normal-usage asymptotic series
- %        (1, 2, or 3; default 3), as in pfqn_panacea.
+ %        (a positive integer, default 3), as in pfqn_panacea.
  % @return Gn Normalizing constant, NaN outside normal usage or when the
  %         retained series terms do not decrease in magnitude.
  % @return lGn Logarithm of normalizing constant.
@@ -34,8 +34,8 @@ end
 if nargin<5 || isempty(terms)
     terms = 3;
 end
-if ~isscalar(terms) || terms<1 || terms>3 || terms~=round(terms)
-    line_error('LINE:input:Argument', mfilename,'The terms parameter must be 1, 2, or 3 (higher-order coefficients are not implemented).');
+if ~isscalar(terms) || terms<1 || terms~=round(terms)
+    line_error('LINE:input:Argument', mfilename,'The terms parameter must be a positive integer.');
 end
 Gn = NaN; lGn = NaN;
 Nt = round(sum(N)); % total population, also the truncation point of {f(n)}
@@ -114,7 +114,7 @@ end
 % Expansion coefficients (5.4). The large parameter N cancels identically
 % between beta_j=K_j/N, Gamma=N*r and the 1/N^n scaling, so the demands are
 % taken as r and beta as N.
-A = zeros(1,3);
+A = zeros(1,max(3,terms));
 A(1) = 1;
 if terms>=2
     for j=1:R
@@ -143,6 +143,16 @@ end
 % truncated sums give G=7.5, a negative value and 18436 against the exact
 % 2.1333. Outside this regime the expansion has no accuracy to offer, so it
 % reports NaN (the caller's 'not in normal usage' refusal) instead of a number.
+if terms>=4
+    % orders 3.. by the general recursion, with N_j in place of beta_j and the
+    % pseudonetwork in place of pfqn_ca, as for orders 1..2 above
+    S = panacea_series(R, terms-1);
+    for n = 3:(terms-1)
+        for row = 1:numel(S{n+1}.c)
+            A(n+1) = A(n+1) + S{n+1}.c(row) * prod(N.^S{n+1}.a(row,:)) * pseudonet(r,S{n+1}.m(row,:),mups);
+        end
+    end
+end
 for k=2:terms
     if abs(A(k)) >= abs(A(k-1))
         return
@@ -270,4 +280,42 @@ function y = xlogy(e,x)
 y = zeros(size(e));
 nz = e~=0;
 y(nz) = e(nz).*log(x(nz));
+end
+
+function S = panacea_series(p, order)
+% S = PANACEA_SERIES(P, ORDER)
+% Coefficients of the McKenna-Mitra normal-usage series, orders 0..ORDER.
+% With N_j = beta_j Nt and x_j = sum_i gammatilde_ij v_i, v_i iid Exp(1), the
+% PANACEA integral is E[exp(S)] with
+% S = sum_{k>=2} (-1)^(k+1)/k Nt^-(k-1) sum_j beta_j x_j^k, and the
+% coefficient F_n of Nt^-n follows from the power-series exponential
+% n F_n = sum_{k=1..n} k s_k F_{n-k}, s_k = (-1)^k/(k+1) sum_j beta_j x_j^(k+1).
+% E[prod_j x_j^m_j] = prod_j m_j! G(gammatilde,m). S{n+1} holds the rows of
+% order n: coef (with prod_j m_j! folded in), a (powers of beta) and m (the
+% pseudonetwork population), so A_n = sum coef .* prod(beta.^a) .* G(m).
+% Terms are not merged. Orders 1 and 2 reproduce the explicit A1 and A2.
+F = cell(1, order+1);
+F{1} = struct('c', 1, 'a', zeros(1,p), 'm', zeros(1,p));
+for n = 1:order
+    c = zeros(0,1); a = zeros(0,p); m = zeros(0,p);
+    for k = 1:n
+        ck = (k/n) * (-1)^k / (k+1);
+        P = F{n-k+1};
+        for row = 1:numel(P.c)
+            for j = 1:p
+                a2 = P.a(row,:); a2(j) = a2(j) + 1;
+                m2 = P.m(row,:); m2(j) = m2(j) + k + 1;
+                c(end+1,1) = ck * P.c(row); %#ok<AGROW>
+                a(end+1,:) = a2; %#ok<AGROW>
+                m(end+1,:) = m2; %#ok<AGROW>
+            end
+        end
+    end
+    F{n+1} = struct('c', c, 'a', a, 'm', m);
+end
+S = F;
+for n = 0:order
+    mf = prod(factorial(S{n+1}.m), 2);
+    S{n+1}.c = S{n+1}.c .* mf;
+end
 end

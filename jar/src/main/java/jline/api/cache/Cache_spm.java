@@ -11,6 +11,8 @@ package jline.api.cache;
 
 import org.apache.commons.math3.util.FastMath;
 
+import jline.io.ErrorId;
+import jline.io.LineInputException;
 import jline.io.Ret;
 import jline.util.matrix.Matrix;
 
@@ -25,6 +27,20 @@ public final class Cache_spm {
      * @return cacheSpm - the approximated normalizing constant (Z, and its logarithm lE) and the xi terms.
      */
     public static Ret.cacheSpm cache_spm(Matrix gamma, Matrix m) {
+        return cache_spm(gamma, m, null);
+    }
+
+    /**
+     * Approximate the normalizing constant of the cache steady state distribution using the SPM method,
+     * warm-starting the saddle-point multipliers.
+     *
+     * @param gamma Matrix representing the cache access factors.
+     * @param m     Matrix representing the cache capacity vector.
+     * @param xi0   initial multipliers, one entry per list of m (null or empty: cold start). They seed
+     *              cache_xi_iter and do not move the saddle point.
+     * @return cacheSpm - the approximated normalizing constant (Z, and its logarithm lE) and the xi terms.
+     */
+    public static Ret.cacheSpm cache_spm(Matrix gamma, Matrix m, Matrix xi0) {
         int h = m.getNumElements();
         int ncols = gamma.getNumCols();
         boolean[] rowsToKeep = new boolean[gamma.getNumRows()];
@@ -83,7 +99,19 @@ public final class Cache_spm {
             }
         }
 
-        Matrix xik = Cache_xi_iter.cache_xi_iter(gammaLocal, mk);
+        Matrix xi0k = null;
+        if (xi0 != null && !xi0.isEmpty()) {
+            if (xi0.getNumElements() != h) {
+                throw new LineInputException(ErrorId.input("Argument"),
+                        "cache_spm: xi0 must have one entry per list.");
+            }
+            // xi0 is indexed like m, so it is cut to the kept lists
+            xi0k = new Matrix(1, hk);
+            for (int a = 0; a < hk; a++) {
+                xi0k.set(0, a, xi0.get(keep[a]));
+            }
+        }
+        Matrix xik = Cache_xi_iter.cache_xi_iter(gammaLocal, mk, xi0k);
         for (int a = 0; a < hk; a++) {
             xi.set(0, keep[a], xik.get(a));
         }

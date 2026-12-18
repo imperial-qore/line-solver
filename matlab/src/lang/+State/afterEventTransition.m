@@ -35,9 +35,13 @@ switch event
                         space_srv_k(:,Ks(mode)+k) = space_srv_k(:,Ks(mode)+k) - 1;
                         space_srv_k(:,Ks(mode)+kdest) = space_srv_k(:,Ks(mode)+kdest) + 1;
 
+                        % kir counts the servers of this mode in phase k, each
+                        % progressing independently, so it already carries the
+                        % multiplicity; scaling by nir(mode) as well counted it
+                        % twice whenever more than one server was busy.
                         rate = sn.nodeparam{ind}.firingproc{mode}{1}(k,kdest)*kir(:,mode,k); % assume active
                         % We do not support class-dependence
-                        outrate = [outrate; nir(mode).*rate];
+                        outrate = [outrate; rate];
                         outspace = [outspace; space_buf_k, space_srv_k, space_fired_k, space_var_k];
                         outprob = [outprob; ones(size(rate,1),1)];
                     end

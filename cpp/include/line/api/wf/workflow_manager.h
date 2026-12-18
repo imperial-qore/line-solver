@@ -39,10 +39,10 @@
  *    NetworkStruct rather than the Network object, which is where the port
  *    keeps that information.
  *
- * The Java's `calculateLoopEfficiency` ignores its own `linkMatrix` argument
- * and returns the constant 0.5, which its comment admits ("Simplified"). It is
- * ported as written, because changing it would change every metric a caller
- * has recorded; the constant is documented at the function instead.
+ * `calculate_loop_efficiency` is one minus the MEAN LOOP PROBABILITY of the
+ * detected loops, each read off the original link matrix by
+ * `get_loop_probability`, in all four codebases. It replaced a flat 0.5 that
+ * every codebase carried from the reference and that never read the matrix.
  *
  * ARITHMETIC: field, plus what the branch entropy needs.
  */
@@ -160,15 +160,22 @@ inline double calculate_parallel_efficiency(const std::vector<std::vector<int>>&
 }
 
 /**
- * The reference's placeholder: any loop at all costs half the efficiency.
+ * One minus the mean loop probability of the detected loops.
  *
- * It assumes a loop probability of 0.5 and never reads the link matrix, which
- * its own comment calls "Simplified". Ported as written -- a caller comparing
- * the two codebases compares this number.
+ * Each probability is the router-to-service edge that closes the loop, read off
+ * the link matrix by `get_loop_probability`, so the mean is the analysis's own
+ * `loopStats.avgLoopProbability`. Lower loop probabilities are more efficient.
+ * Twins: Java WorkflowManager.calculateLoopEfficiency, MATLAB workflow_manager
+ * loop_efficiency, Python WorkflowManager._calculate_loop_efficiency.
  */
-inline double calculate_loop_efficiency(const std::vector<int>& loops) {
+template <class T>
+double calculate_loop_efficiency(const std::vector<int>& loops, const Matrix<T>& linkMatrix,
+                                 const std::vector<int>& routerNodes) {
     if (loops.empty()) return 1.0;
-    return 1.0 - 0.5;
+    double sum = 0.0;
+    for (std::size_t i = 0; i < loops.size(); ++i)
+        sum += num_traits<T>::to_double(get_loop_probability(loops[i], linkMatrix, routerNodes));
+    return 1.0 - sum / static_cast<double>(loops.size());
 }
 
 /** The mean NORMALIZED entropy over the branches, i.e. how evenly they split. */
@@ -207,7 +214,9 @@ WorkflowPerformanceMetrics calculate_performance_metrics(
     m.solverConfidence = r.confidence;
     m.sequenceEfficiency = calculate_sequence_efficiency(a.detectedPatterns.sequences);
     m.parallelEfficiency = calculate_parallel_efficiency(a.detectedPatterns.parallels);
-    m.loopEfficiency = calculate_loop_efficiency(a.detectedPatterns.loops);
+    m.loopEfficiency = calculate_loop_efficiency(a.detectedPatterns.loops,
+                                                 a.originalWorkflow.linkMatrix,
+                                                 a.originalWorkflow.routerNodes);
     m.branchEfficiency = calculate_branch_efficiency(a.detectedPatterns.branches);
     return m;
 }

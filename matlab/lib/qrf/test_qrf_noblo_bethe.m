@@ -8,12 +8,11 @@ function test_qrf_noblo_bethe
 %
 % WHAT IS ASSERTED, AND WHY IT IS NOT A TABLE OF DIGITS
 % -----------------------------------------------------
-% QRF_NOBLO_BETHE minimises lambda*sum_{i~=j} I(n_i;n_j) - sum_i H(n_i) with
-% lambda = 1/M, the negative of a tree-reweighted entropy at the uniform point
-% rho_ij = 2/M of the spanning tree polytope of K_M. That weight is the largest
-% uniform one at which the program is CONVEX, and what convexity buys is
-% well-posedness, not accuracy: every local optimum is global, so the answer is
-% a property of the model rather than of the start point.
+% QRF_NOBLO_BETHE minimises the convex perspective form of
+% lambda*sum_{i~=j} I(n_i;n_j) - sum_i H(n_i) at the sharp global convexity
+% threshold lambda = 1/(M-1) with consistent mixture smoothing (eps = 1e-6).
+% Every local optimum is global on the entire nonnegative orthant, so the
+% answer is a property of the model rather than of the start point.
 %
 % Digits are kept out of the loose-polytope row on purpose. Restoring the n = 0
 % cells -- the range the AMPL source states and the coded mmi() does not use --
@@ -74,13 +73,14 @@ end
 
 [UN,QN,p2opt] = qrf_noblo_bethe(M, 1, K, N, mu, v, rt);
 
-% Native Python `qrf_noblo_bethe(3,1,[1 1 1],3,mu,v,rt)` on THIS instance, and
-% the JAR agrees to the digits printed. MATLAB solves with fmincon and the
-% ports with SLSQP / conditional gradient, so the tolerance is 1e-3 rather than
-% solver precision. The glpsol range of U1 over the same polytope is
-% [0.77593985, 0.82438580], so the value below is a strict interior point of it
-% -- the method is an estimator here, not a bound.
-UNref = [0.79768565 0.53179043 0.39884283];
+% Native Python `qrf_noblo_bethe(3,1,[1 1 1],3,mu,v,rt)` on THIS instance
+% (convex perspective Bethe at lambda = 1/(M-1) with consistent mixture
+% smoothing eps = 1e-6). MATLAB solves with fmincon (analytic gradient) and
+% the ports with SLSQP / OSQP-SQP / Frank-Wolfe; all agree closely. The glpsol
+% range of U1 over the same polytope is [0.77593985, 0.82438580], so the value
+% below is a strict interior point of it -- the method is an estimator here,
+% not a bound.
+UNref = [0.79828883 0.53219256 0.39914442];
 assert(max(abs(UN(:)' - UNref)) < 1e-3, ...
     'slack case: U = %s, native-Python reference %s', mat2str(UN,8), mat2str(UNref,8));
 assert(abs(sum(QN) - N) < 1e-6, 'slack case: population %g, expected %d', sum(QN), N);

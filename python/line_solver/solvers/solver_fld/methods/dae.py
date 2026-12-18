@@ -2230,13 +2230,10 @@ class DaeSolver(MinNormalSolver):
                     UN[i, k] = QN[i, k]
                 else:
                     UN[i, k] = float(np.sum(gfac[blk])) / Seff[i]
-                    # solver_fluid_analyzer.m then bounds it by QN/Seff
-                    # (UN = min([1, QN/Seff, share])). Without load dependence
-                    # the bound never binds (U <= Q/c); with it Seff exceeds c
-                    # and it does: an open PS station with alpha up to 2.4
-                    # reported 0.125 where the reference reports QN/Seff = 0.0989.
-                    if terms.sched[i] != SchedStrategy.EXT and Seff[i] > 0:
-                        UN[i, k] = min(1.0, UN[i, k], QN[i, k] / Seff[i])
+                    # Uncorrected, as solver_fluid_dae.m returns it: the
+                    # analyzer rule UN = min(1, QN/Seff, share) is applied by
+                    # SolverFLD._solve_with_method (fluid_analyzer_util_correction),
+                    # and its share term needs this raw value.
                 # Summed over ORIGINAL events through Emap, as minnormal does: the
                 # events are classified before ode_eliminate_immediate and the rates
                 # are of the reduced set, so a plain mask over r mismatched in length

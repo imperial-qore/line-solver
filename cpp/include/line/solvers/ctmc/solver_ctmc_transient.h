@@ -254,8 +254,10 @@ struct CtmcTransient {
  * It is integrated by its own piecewise-constant propagator, so it refuses
  * `transient_method = "fau"` rather than silently answering the constant-rate
  * question, and each scheduled pair's throughput is scaled by its m(t).
- * @param sn the refreshed network struct
+ * @param sn_arg the refreshed network struct
  * @param opt CTMC options (state-space cutoff, tolerances, method)
+ * @param grid optional explicit time points at which the solution is reported;
+ *        empty uses the integrator's own grid over [t0, t1]
  */
 template <class T>
 CtmcTransient<T> solver_ctmc_transient_analyzer(const NetworkStruct<T>& sn_arg,
@@ -290,10 +292,16 @@ CtmcTransient<T> solver_ctmc_transient_analyzer(const NetworkStruct<T>& sn_arg,
     // matters, the transient answer depends on WHERE the chain starts, so a
     // state that is not in the space is an error here.
     std::vector<T> pi0;
-    if (!analyzer_detail::init_state_distribution(sn, out.chain.chain.space, pi0))
-        throw InputError(
-            "solver_ctmc_transient_analyzer: the initial state is not contained in the state "
-            "space, so there is no distribution to start the integration from");
+    if (!analyzer_detail::init_state_distribution(sn, out.chain.chain.space, pi0)) {
+        if (out.chain.chain.pi0_seed.size() != n)
+            throw InputError(
+                "solver_ctmc_transient_analyzer: the initial state is not contained in the state "
+                "space, so there is no distribution to start the integration from");
+        // a VANISHING initial state was complemented out of the chain: start
+        // from the first-entry distribution solver_ctmc carried for it
+        // (MATLAB DfiltAux.pi0, JAR SolverCTMC.ctmcTransientPi0)
+        pi0 = out.chain.chain.pi0_seed;
+    }
 
     mc::TransientResult<T> tr;
     std::vector<std::vector<std::vector<T>>> mscale;

@@ -352,6 +352,8 @@ ChainAggregationResult<T> sn_aggregate_chains(const qn::NetworkStruct<T>& sn,
     // i.e. the class-level routing weighted by how the chain's visits at i are
     // shared among its classes. `rt` is indexed (stateful-1)*K + class.
     qn::RoutingMatrix<T> P;
+    // Station to station, so a pass-through Router between them is folded out.
+    const Matrix<T> rtd = sn.rt_dynamics();
     for (std::size_t c = 0; c < C; ++c) {
         const std::vector<std::size_t>& ic = sn.inchain[c];
         Matrix<T> Pc(chainModel.raw_struct().nodes.size() + 1,
@@ -376,8 +378,8 @@ ChainAggregationResult<T> sn_aggregate_chains(const qn::NetworkStruct<T>& sn,
                         const std::size_t s = ic[b];
                         const std::size_t from = (isf_i - 1) * K + k - 1;
                         const std::size_t to = (isf_j - 1) * K + s - 1;
-                        if (from >= sn.rt.rows() || to >= sn.rt.cols()) continue;
-                        const T p_ks = sn.rt(from, to);
+                        if (from >= rtd.rows() || to >= rtd.cols()) continue;
+                        const T p_ks = rtd(from, to);
                         if (num_traits<T>::to_double(p_ks) > 0.0)
                             pij += T(dem.alpha(i - 1, k - 1) * p_ks);
                     }

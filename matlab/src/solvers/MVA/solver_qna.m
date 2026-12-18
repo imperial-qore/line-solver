@@ -92,9 +92,10 @@ openIdx = find(~isClosedChain);
 %% compute departure process at source
 d2 = ones(M,1); % departure SCV of each station; the stations update it each sweep
 d2c = zeros(1,C);
+refstatchain = sn_get_refstat_chain(sn);
 for c=1:C
     inchain = sn.inchain{c};
-    refStatIdx = sn.refstat(inchain(1));
+    refStatIdx = refstatchain(c);
     if isClosedChain(c)
         % initial iterate only: the sweeps overwrite it
         Q(refStatIdx,:)=State.toMarginal(sn,sn.stationToNode(refStatIdx));
@@ -108,7 +109,7 @@ for c=1:C
 end
 if ~isempty(openIdx) && sum(lambda(openIdx)) > 0
     for c=openIdx
-        refStatIdx = sn.refstat(sn.inchain{c}(1));
+        refStatIdx = refstatchain(c);
         d2(refStatIdx) = d2c(openIdx)*lambda(openIdx)'/sum(lambda(openIdx));
     end
 end

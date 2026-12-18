@@ -19,6 +19,8 @@
  */
 package jline.api.aoi;
 
+import org.apache.commons.math3.complex.Complex;
+
 
 import jline.io.ErrorId;
 import jline.io.LineNumericalException;
@@ -69,6 +71,15 @@ public final class Aoi_lcfss_gim1 {
                 if (Math.abs(s) < 1e-12) return 1.0;  // removable singularity of the residual-interarrival LST
                 double gres = (1.0 - Y_lst.evaluate(s)) / (s * E_Y);
                 return (gres + rho * (Y_lst.evaluate(s + mu - mu * gam) - gam) * mu / (s + mu)) * mu / (s + mu);
+            }
+
+            @Override
+            public Complex evaluate(Complex s) {
+                if (s.abs() < 1e-12) return Complex.ONE;  // removable singularity of the residual-interarrival LST
+                Complex sm = s.add(mu);
+                Complex gres = Complex.ONE.subtract(Y_lst.evaluate(s)).divide(s.multiply(E_Y));
+                Complex mid = Y_lst.evaluate(s.add(mu - mu * gam)).subtract(gam).multiply(rho * mu).divide(sm);
+                return gres.add(mid).multiply(mu).divide(sm);
             }
         };
         return new AoiLstResult(meanAoI, lstAoI, peakAoI);

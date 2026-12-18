@@ -655,6 +655,8 @@ void arrival_map(const qn::NetworkStruct<T>& L, RcatComponent<T>& c,
                  const std::vector<std::size_t>& source_stations) {
     using lang::SignalType;
     const std::size_t K = L.nclasses;
+    // Station-indexed, as `rt` was before every Router was stateful: the pass-through Routers folded out.
+    const Matrix<T> rtc = L.rt_compact();
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     bool have_arrival = false;
     Matrix<T> Da0(1, 1, zero), Da1(1, 1, zero);
@@ -667,9 +669,9 @@ void arrival_map(const qn::NetworkStruct<T>& L, RcatComponent<T>& c,
                 // A signal routes to itself, so its effect on this component is
                 // its total probability of reaching this STATION in any class.
                 for (std::size_t sd = 0; sd < K; ++sd)
-                    prob_src += L.rt(isrc * K + s, c.ist * K + sd);
+                    prob_src += rtc(isrc * K + s, c.ist * K + sd);
             } else {
-                prob_src = L.rt(isrc * K + s, c.ist * K + c.r);
+                prob_src = rtc(isrc * K + s, c.ist * K + c.r);
             }
             if (!(prob_src > zero) || L.disabled[isrc][s]) continue;
             const T src_rate = L.rates(isrc, s);
@@ -679,10 +681,15 @@ void arrival_map(const qn::NetworkStruct<T>& L, RcatComponent<T>& c,
             if (removal_signal) {
                 if (signal_type_of(L, s) == SignalType::CATASTROPHE) {
                     c.lam_cat += T(src_rate * prob_src);
-                } else if (s < L.signalremdist.size() && !L.signalremdist[s].empty()) {
-                    c.batch.emplace_back(T(src_rate * prob_src), s);
                 } else {
-                    c.lam_neg += T(src_rate * prob_src);
+                    // Targeted NEGATIVE signal only acts on its declared victim class (1-based in C++, 0=untargeted)
+                    if (s < L.signaltarget.size() && L.signaltarget[s] >= 1 && L.signaltarget[s] != c.r + 1)
+                        continue;
+                    if (s < L.signalremdist.size() && !L.signalremdist[s].empty()) {
+                        c.batch.emplace_back(T(src_rate * prob_src), s);
+                    } else {
+                        c.lam_neg += T(src_rate * prob_src);
+                    }
                 }
                 continue;
             }
@@ -715,6 +722,8 @@ template <class T>
 Matrix<T> build_local_rates(const qn::NetworkStruct<T>& L, const RcatComponent<T>& c,
                             const std::vector<std::size_t>& sink_nodes) {
     const std::size_t K = L.nclasses;
+    // Station-indexed, as `rt` was before every Router was stateful: the pass-through Routers folded out.
+    const Matrix<T> rtc = L.rt_compact();
     const std::size_t mph = c.mph, nlev = c.nlev;
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     Matrix<T> Lm(c.N, c.N, zero);
@@ -766,7 +775,7 @@ Matrix<T> build_local_rates(const qn::NetworkStruct<T>& L, const RcatComponent<T
     // A departure turned into a signal at a station with no positive process
     // removes nothing and leaves, exactly as a departure to a Sink does.
     prob_sink += c.prob_void;
-    const T prob_self = L.rt(c.ist * K + c.r, c.ist * K + c.r);
+    const T prob_self = rtc(c.ist * K + c.r, c.ist * K + c.r);
 
     if (prob_sink > zero)
         for (std::size_t n = 1; n < nlev; ++n) add_block(Lm, n, n - 1, mph, c.Dsvc, prob_sink);
@@ -783,6 +792,8 @@ template <class T>
 RcatModel<T> build_rcat(const qn::NetworkStruct<T>& L, std::size_t max_states) {
     using lang::SignalType;
     const std::size_t M = L.nstations, K = L.nclasses;
+    // Station-indexed, as `rt` was before every Router was stateful: the pass-through Routers folded out.
+    const Matrix<T> rtc = L.rt_compact();
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     RcatModel<T> m;
     m.process_map.assign(M, std::vector<std::size_t>(K, 0));
@@ -889,7 +900,7 @@ RcatModel<T> build_rcat(const qn::NetworkStruct<T>& L, std::size_t max_states) {
                 for (std::size_t s = 0; s < K; ++s) {
                     if (m.process_map[jst][s] == 0) continue;
                     if (ist == jst && r == s) continue;
-                    const T pr = L.rt(ist * K + r, jst * K + s);
+                    const T pr = rtc(ist * K + r, jst * K + s);
                     if (!(pr > zero)) continue;
                     RcatAction a;
                     a.from_station = ist;
@@ -913,7 +924,7 @@ RcatModel<T> build_rcat(const qn::NetworkStruct<T>& L, std::size_t max_states) {
             for (std::size_t jst : queue_stations)
                 for (std::size_t s = 0; s < K; ++s) {
                     if (!is_signal_class(L, s)) continue;
-                    const T pr = L.rt(ist * K + r, jst * K + s);
+                    const T pr = rtc(ist * K + r, jst * K + s);
                     if (!(pr > zero)) continue;
                     const SignalType st = signal_type_of(L, s);
                     const bool s_cat = st == SignalType::CATASTROPHE;
@@ -923,9 +934,12 @@ RcatModel<T> build_rcat(const qn::NetworkStruct<T>& L, std::size_t max_states) {
                             L.classes[s].name + "' at station '" + L.stations[jst].name +
                             "', but only a NEGATIVE or CATASTROPHE signal has a G-network effect RCAT "
                             "can represent");
+                    const std::size_t s_tgt =
+                        (!s_cat && s < L.signaltarget.size()) ? L.signaltarget[s] : 0;
                     std::vector<std::size_t> targets;
                     for (std::size_t t = 0; t < K; ++t)
-                        if (m.process_map[jst][t] != 0) targets.push_back(t);
+                        if (m.process_map[jst][t] != 0 && (s_tgt == 0 || t + 1 == s_tgt))
+                            targets.push_back(t);
                     if (targets.size() > 1)
                         throw UnsupportedError(ErrorKind{"Signal"},
                             "solver_ag: signal class '" + L.classes[s].name +
@@ -1251,6 +1265,8 @@ void closed_chain_condition(const qn::NetworkStruct<T>& L, const RcatModel<T>& m
                             std::vector<T>& x, std::vector<std::vector<T>>& pi,
                             double tol, int maxiter, std::vector<std::vector<double>>& ovr) {
     const std::size_t A = m.actions.size(), np = m.num_processes, K = L.nclasses;
+    // Station-indexed, as `rt` was before every Router was stateful: the pass-through Routers folded out.
+    const Matrix<T> rtc = L.rt_compact();
     ovr.assign(np, std::vector<double>(3, std::numeric_limits<double>::quiet_NaN()));
     if (A == 0 || np == 0) return;
     const T zero = num_traits<T>::from_int(0);
@@ -1311,7 +1327,7 @@ void closed_chain_condition(const qn::NetworkStruct<T>& L, const RcatModel<T>& m
         for (std::size_t i = 0; i < nk; ++i) {
             const std::size_t k = kc[i];
             const std::size_t idx = pstat[k] * K + pclass[k];
-            P(i, i) += num_traits<T>::to_double(L.rt(idx, idx));
+            P(i, i) += num_traits<T>::to_double(rtc(idx, idx));
             if (m.extsig[k]) eligible = false;
         }
         for (std::size_t i = 0; i < nk && eligible; ++i) {

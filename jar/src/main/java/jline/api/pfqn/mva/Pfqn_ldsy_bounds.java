@@ -301,9 +301,11 @@ public final class Pfqn_ldsy_bounds {
         double Dmax = Double.NEGATIVE_INFINITY;
         for (int i = 0; i < Ms; i++) {
             if (!isld[i]) {
+                // a station whose rate is constant on 1..N serves at that rate, not at 1
+                double Dfix = L[i] / mu[i][0];
                 nfix++;
-                sumFix += L[i];
-                Dmax = Math.max(Dmax, L[i]);
+                sumFix += Dfix;
+                Dmax = Math.max(Dmax, Dfix);
             } else {
                 nld++;
                 double muStar = Double.NEGATIVE_INFINITY;

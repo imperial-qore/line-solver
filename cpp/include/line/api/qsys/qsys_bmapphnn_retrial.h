@@ -62,18 +62,21 @@
  *     disables the refinement. The port also returns topLevelMass as a direct
  *     diagnostic, and supports RetrialPolicy.CONSTANT and the MaxBlockSize cap.
  *
- *  3. THE DOCUMENTED MEANING OF R DOES NOT MATCH THE CODE. The header of the
- *     .m file says "When n > R(nu), arriving customers go to orbit", but R
+ *  3. (FIXED in the reference: the .m header now says R acts only on
+ *     retrials and fresh arrivals always take a free server.) THE DOCUMENTED
+ *     MEANING OF R DID NOT MATCH THE CODE. The header of the
+ *     .m file said "When n > R(nu), arriving customers go to orbit", but R
  *     enters the generator only through computeGamma and computeBbar, both of
  *     which act on RETRIALS from the orbit. A fresh arrival always takes a
  *     free server if there is one, whatever R is. The code is consistent with
- *     the paper's "flexible retrials admission control"; the docstring is not.
+ *     the paper's "flexible retrials admission control"; the docstring was not.
  *
- *  4. computeC's first branch builds a (T_n x 1) zero column, a shape that
- *     cannot be a valid block, and the caller silently discards it through a
- *     size test (size(C_nk, 2) == T(N+1)). It also assigns the same zero
- *     matrix twice under an if that cannot change it. Harmless, and the port
- *     simply does not create the malformed shape.
+ *  4. (FIXED in the reference 2026-12-04) computeC's first branch built a
+ *     (T_n x 1) zero column, a shape that cannot be a valid block, which the
+ *     caller silently discarded through a size test (size(C_nk, 2) == T(N+1)),
+ *     and assigned it twice under an if that could not change it. It now
+ *     returns the T_n x T_N zero block, as this port always did; the block is
+ *     zero either way, so no generator entry moved.
  *
  * ARITHMETIC. Nothing here needs a transcendental function: the generator is a
  * rational expression in the inputs and the solution is one linear solve, so

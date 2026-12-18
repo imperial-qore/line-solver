@@ -17,6 +17,8 @@
  */
 package jline.api.aoi;
 
+import org.apache.commons.math3.complex.Complex;
+
 
 import jline.io.ErrorId;
 import jline.io.LineNumericalException;
@@ -63,6 +65,18 @@ public final class Aoi_lcfss_mgi1 {
                 double hresS = (1.0 - Hs) / (s * E_H);
                 return lambda / (s + lambda) * Hs * (rho * hresS
                         + (1.0 - rho) * (s + lambda) * (1.0 - Hs + HsL) / (s + lambda * HsL));
+            }
+
+            @Override
+            public Complex evaluate(Complex s) {
+                if (s.abs() < 1e-12) return Complex.ONE;  // removable singularity of the residual-service LST
+                Complex sL = s.add(lambda);
+                Complex Hs = H_lst.evaluate(s);
+                Complex HsL = H_lst.evaluate(sL);
+                Complex hresS = Complex.ONE.subtract(Hs).divide(s.multiply(E_H));
+                Complex tail = sL.multiply(1.0 - rho).multiply(Complex.ONE.subtract(Hs).add(HsL))
+                        .divide(s.add(HsL.multiply(lambda)));
+                return new Complex(lambda).divide(sL).multiply(Hs).multiply(hresS.multiply(rho).add(tail));
             }
         };
         return new AoiLstResult(meanAoI, lstAoI, peakAoI);

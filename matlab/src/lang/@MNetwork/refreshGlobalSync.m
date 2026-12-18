@@ -47,16 +47,15 @@ for ind=1:sn.nnodes
                     gsync{end+1,1}.active{1} = ModeEvent(EventType.FIRE, ind, m);
 
                     gsync{end,1}.passive = {};
+                    % ONE PRE event per enabling (place, class), carrying
+                    % the arc weight as its fourth argument, and ONE POST
+                    % event per firing (place, class) likewise:
+                    % afterGlobalEvent consumes and produces the whole
+                    % weight in one step (consume_count/produce_count)
                     for ep=1:length(enablingPlaces)
-                        % TODO: this creates a departure event for each
-                        % job pulled from the enabling places, which is
-                        % inefficient
                         gsync{end,1}.passive{end+1} = ModeEvent(EventType.PRE, enablingPlaces(ep), m, sn.nodeparam{ind}.enabling{m}(enablingPlaces(ep)));
                     end
                     for fp=1:length(firingPlaces)
-                        % TODO: this creates an arrival event for each
-                        % fired job to the destination place, which is
-                        % inefficient
                         gsync{end,1}.passive{end+1} = ModeEvent(EventType.POST, firingPlaces(fp), m, sn.nodeparam{ind}.firing{m}(firingPlaces(fp)));
                     end
                     for ip=1:length(inhibitingPlaces)

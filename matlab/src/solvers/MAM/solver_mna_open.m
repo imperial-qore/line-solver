@@ -70,9 +70,10 @@ end
 lambdas_inchain = cell(1,C);
 scvs_inchain = cell(1,C);
 d2c = [];
+refstatchain = sn_get_refstat_chain(sn);
 for c=1:C
     inchain = sn.inchain{c};
-    sourceIdx = sn.refstat(inchain(1));
+    sourceIdx = refstatchain(c);
     lambdas_inchain{c} = sn.rates(sourceIdx,inchain);
     scvs_inchain{c} = scv(sourceIdx,inchain);
     lambda(c) = sum(lambdas_inchain{c}(isfinite(lambdas_inchain{c})));
@@ -80,7 +81,9 @@ for c=1:C
     T(sourceIdx,inchain') = lambdas_inchain{c};
    
 end
-d2(sourceIdx)=d2c(sourceIdx,:)*lambda'/sum(lambda);
+% d2c is 1 x nchains, so the rate-weighted SCV is d2c*lambda'; indexing its
+% row by the source STATION errored unless the Source was station 1
+d2(sourceIdx)=d2c*lambda'/sum(lambda);
 
 %% main iteration
 % flow fixed point on the per-station arrival rates a1 and SCVs a2, driven

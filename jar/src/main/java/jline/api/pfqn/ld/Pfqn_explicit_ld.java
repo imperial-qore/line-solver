@@ -81,8 +81,13 @@ public final class Pfqn_explicit_ld {
      * within tol. A station whose rates never settle (an infinite server, mu(k,n) = n) gets
      * s_k = |N|, which is still exact: populations above |N| do not occur, so redefining alpha_k
      * there changes nothing. It is merely expensive, since the inner sum costs prod_k s_k terms,
-     * capped by |v| &lt;= |N|. Think time is not admissible: a delay would have to enter g_sigma,
-     * whose closed form covers queues only.</p>
+     * capped by |v| &lt;= |N|.</p>
+     *
+     * <p>THINK TIME. A delay of demand z is a factor of its own in the single-class constant, so
+     * Eq. (8) holds with g_sigma replaced by the fixed-rate constant of the queues at the scaled
+     * demands AND the delay, sum_{m=0..n} z^m/m! g_sigma(n-m), Corollary 3.4 of the SIGMETRICS
+     * 2017 paper at one class (Pfqn_explicit.gdelay). The delay demand is not scaled, and at the
+     * outer sum it is z_t = sum_r t_r Z(r).</p>
      *
      * <p>NUMERICS. Both sums alternate in sign with terms far larger than the result, so they are
      * evaluated as signed log-sum-exps. phi_k is sign-definite when alpha_k increases, as a
@@ -107,7 +112,25 @@ public final class Pfqn_explicit_ld {
      */
     public static Result pfqn_explicit_ld(Matrix L, Matrix N, Matrix mu, double tol,
                                           String method, double maxloss) {
+        return pfqn_explicit_ld(L, N, mu, tol, method, maxloss, null);
+    }
+
+    /**
+     * Explicit closed-form load-dependent normalizing constant with think time.
+     *
+     * @param L       service demand matrix (M x R)
+     * @param N       population vector (1 x R)
+     * @param mu      load-dependent rate matrix (M x sum(N)); null for all ones
+     * @param tol     relative tolerance declaring two scaled demands redundant
+     * @param method  "auto", "distinct" (force Eq. 15) or "repeated" (force Eq. 16)
+     * @param maxloss cancellation budget in decimal digits
+     * @param Z       think times (1 x R or D x R, rows summed); null or empty for none
+     * @return the constant, its logarithm, the expression used and the digits lost
+     */
+    public static Result pfqn_explicit_ld(Matrix L, Matrix N, Matrix mu, double tol,
+                                          String method, double maxloss, Matrix Z) {
         int R = N.length();
+        double[] Zv = Pfqn_explicit.thinkVector(Z, R, "pfqn_explicit_ld");
         if (Double.isNaN(tol)) {
             tol = Math.ulp(1.0); // machine precision, the tolerance is relative to max(sigma)
         }
@@ -130,7 +153,18 @@ public final class Pfqn_explicit_ld {
             return new Result(0.0, 1.0, "distinct", 0.0);
         }
         if (L == null || L.isEmpty()) {
-            return new Result(Double.NEGATIVE_INFINITY, 0.0, "distinct", 0.0);
+            // no queue: the delay alone, G = prod_r Z_r^N_r / N_r!
+            double lG0 = 0.0;
+            for (int r = 0; r < R; r++) {
+                double nr = N.get(r);
+                if (nr > 0) {
+                    if (Zv[r] <= 0) {
+                        return new Result(Double.NEGATIVE_INFINITY, 0.0, "distinct", 0.0);
+                    }
+                    lG0 += nr * FastMath.log(Zv[r]) - Pfqn_explicit.factln(nr);
+                }
+            }
+            return new Result(lG0, FastMath.exp(lG0), "distinct", 0.0);
         }
         if (L.getNumCols() != R) {
             throw new IllegalArgumentException(
@@ -261,7 +295,7 @@ public final class Pfqn_explicit_ld {
             for (int i = 0; i < M; i++) {
                 th[i] = L.get(i, 0);
             }
-            total = hlld(th, M, Nt, alphaS, vcap, lcum, lbr, sbr, expr, tol);
+            total = hlld(th, M, Nt, alphaS, vcap, lcum, lbr, sbr, expr, tol, Zv[0]);
         } else {
             // ---- outer divided-difference sum over 0 <= t <= N ----
             List<Double> lterm = new ArrayList<Double>();
@@ -279,9 +313,13 @@ public final class Pfqn_explicit_ld {
                     for (int i = 0; i < M; i++) {
                         thmax = Math.max(thmax, th[i]);
                     }
-                    if (thmax > 0) {
+                    double zt = 0.0;
+                    for (int r = 0; r < R; r++) {
+                        zt += Zv[r] * t[r];
+                    }
+                    if (thmax > 0 || zt > 0) {
                         Pfqn_explicit.SignedLse h =
-                                hlld(th, M, Nt, alphaS, vcap, lcum, lbr, sbr, expr, tol);
+                                hlld(th, M, Nt, alphaS, vcap, lcum, lbr, sbr, expr, tol, zt);
                         innerLoss = Math.max(innerLoss, h.lossDigits);
                         if (h.sgn != 0) {
                             double l = h.lS;
@@ -347,11 +385,13 @@ public final class Pfqn_explicit_ld {
      * Theorem 1 of Casale-Harrison-Ong (2021), Eq. (8): the single-class limited load-dependent
      * constant at induced demands th and total population Nt, as the finite sum over
      * 0 &lt;= v &lt; s of the fixed-rate constant at the scaled demands th/alpha(s), one
-     * population level lower for every job held back by v.
+     * population level lower for every job held back by v. A delay of demand z turns g_sigma
+     * into the constant of the queues AND the delay (Pfqn_explicit.gdelay).
      */
     private static Pfqn_explicit.SignedLse hlld(double[] th, int M, int Nt, double[] alphaS,
                                                 int[] vcap, double[][] lcum, double[][] lbr,
-                                                double[][] sbr, String expr, double tol) {
+                                                double[][] sbr, String expr, double tol,
+                                                double z) {
         double[] sigma = new double[M];
         double[] lth = new double[M];
         for (int i = 0; i < M; i++) {
@@ -385,24 +425,13 @@ public final class Pfqn_explicit_ld {
                     sval *= sbr[i][vi];
                 }
                 if (sval != 0 && !Double.isInfinite(lval) && !Double.isNaN(lval)) {
-                    double lg;
-                    int sg;
-                    double dl;
-                    if (Nt - nv == 0) {
-                        // g_sigma(0) = 1 by definition. Reading it off the partial fraction
-                        // instead would spend digits on an alternating sum whose value is
-                        // known exactly.
-                        lg = 0.0;
-                        sg = 1;
-                        dl = 0.0;
-                    } else {
-                        Pfqn_explicit.SignedLse g = "distinct".equals(expr)
-                                ? Pfqn_explicit.gdistinct(sigma, Nt - nv, M)
-                                : Pfqn_explicit.grepeated(sigma, Nt - nv, M, tol);
-                        lg = g.lS;
-                        sg = g.sgn;
-                        dl = g.lossDigits;
-                    }
+                    // g_sigma(0) = 1 is taken exactly inside gdelay rather than read off an
+                    // alternating partial fraction whose value is known.
+                    Pfqn_explicit.SignedLse g = Pfqn_explicit.gdelay(sigma, Nt - nv, M, z, expr,
+                            tol);
+                    double lg = g.lS;
+                    int sg = g.sgn;
+                    double dl = g.lossDigits;
                     lossDigits = Math.max(lossDigits, dl);
                     if (sg != 0) {
                         lterm.add(lval + lg);

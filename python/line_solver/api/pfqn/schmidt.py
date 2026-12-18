@@ -161,7 +161,9 @@ def pfqn_schmidt(D: np.ndarray, N: np.ndarray, S: np.ndarray,
     """
     D = np.atleast_2d(np.asarray(D, dtype=float))
     N = np.asarray(N, dtype=int).flatten()
-    S = np.asarray(S, dtype=int)
+    # Server counts stay FLOAT: a delay row carries S = Inf, as MATLAB
+    # solver_amva.m passes it, and an int cast turned that into INT64_MIN.
+    S = np.asarray(S, dtype=float)
     sched = _normalize_sched(np.atleast_1d(sched))
 
     M, R = D.shape
@@ -236,9 +238,9 @@ def pfqn_schmidt(D: np.ndarray, N: np.ndarray, S: np.ndarray,
         hkvec = hashpop(kvec, Nc, C, prods)
 
         for ist in range(M):
-            ns = int(S_mat[ist, 0]) if S_mat.ndim == 2 else int(S[ist])
-
             for c in range(C):
+                # S(ist) for a server vector, S(ist,c) for a matrix (pfqn_schmidt.m)
+                ns = S_mat[ist, c] if S.ndim == 2 else S[ist]
                 if kvec[c] > 0:
                     hkvec_c = hashpop(oner(kvec, c), Nc, C, prods)
 
@@ -253,8 +255,12 @@ def pfqn_schmidt(D: np.ndarray, N: np.ndarray, S: np.ndarray,
                             totalQL = np.sum(L[ist][:, hkvec_c - 1])
                             w[ist, c, hkvec - 1] = (Dc[ist, c] / ns) * (1 + totalQL)
                             if Pc[ist] is not None:
-                                for j in range(1, ns):
-                                    w[ist, c, hkvec - 1] += (ns - 1 - (j - 1)) * Pc[ist][j, hkvec_c - 1] * (Dc[ist, c] / ns)
+                                # idle-server correction sum_{j=0}^{ns-2} (ns-1-j) Pr(j):
+                                # row j of Pc is Pr(j jobs), so the loop index j=1..ns-1
+                                # reads row j-1 (MATLAB's Pc{ist}(j,:) is Pr(j-1)). Reading
+                                # row j shifted every probability by one job.
+                                for j in range(1, int(ns)):
+                                    w[ist, c, hkvec - 1] += (ns - 1 - (j - 1)) * Pc[ist][j - 1, hkvec_c - 1] * (Dc[ist, c] / ns)
 
                     elif sched[ist] == SchedStrategy.FCFS:
                         if np.all(D[ist, :] == D[ist, 0]):  # Product-form case
@@ -265,8 +271,8 @@ def pfqn_schmidt(D: np.ndarray, N: np.ndarray, S: np.ndarray,
                                 totalQL = np.sum(L[ist][:, hkvec_c - 1])
                                 w[ist, c, hkvec - 1] = (Dc[ist, c] / ns) * (1 + totalQL)
                                 if Pc[ist] is not None:
-                                    for j in range(1, ns):
-                                        w[ist, c, hkvec - 1] += (ns - 1 - (j - 1)) * Pc[ist][j, hkvec_c - 1] * (Dc[ist, c] / ns)
+                                    for j in range(1, int(ns)):
+                                        w[ist, c, hkvec - 1] += (ns - 1 - (j - 1)) * Pc[ist][j - 1, hkvec_c - 1] * (Dc[ist, c] / ns)
                         else:  # Class-dependent
                             if ns == 1:
                                 totalQL = np.sum(L[ist][:, hkvec_c - 1])
@@ -306,28 +312,34 @@ def pfqn_schmidt(D: np.ndarray, N: np.ndarray, S: np.ndarray,
             for c in range(C):
                 L[ist][c, hkvec - 1] = x[ist, c, hkvec - 1] * w[ist, c, hkvec - 1]
 
-            ns = int(S_mat[ist, 0]) if S_mat.ndim == 2 else int(S[ist])
+            # MATLAB reads S(ist,c) here with c left at C by the loop above,
+            # and the PS bound reads S(ist), i.e. the station's first column.
+            ns = S_mat[ist, C - 1] if S.ndim == 2 else S[ist]
+            nk = int(np.sum(kvec))
 
             if sched[ist] == SchedStrategy.PS and ns > 1:
                 if Pc[ist] is not None:
-                    for n in range(1, min(ns, int(np.sum(kvec))) + 1):
+                    nmax = int(min(S_mat[ist, 0], nk))
+                    for n in range(1, nmax + 1):
                         for c in range(C):
                             if kvec[c] > 0:
                                 hkvec_c = hashpop(oner(kvec, c), Nc, C, prods)
                                 Pc[ist][n, hkvec - 1] += Dc[ist, c] * (1.0 / n) * x[ist, c, hkvec - 1] * Pc[ist][n - 1, hkvec_c - 1]
-
-                    Pc[ist][0, hkvec - 1] = max(1e-12, 1 - np.sum(Pc[ist][1:min(ns, int(np.sum(kvec))) + 1, hkvec - 1]))
+                        Pc[ist][0, hkvec - 1] = max(np.finfo(float).eps, 1 - np.sum(Pc[ist][1:nmax + 1, hkvec - 1]))
 
             elif sched[ist] == SchedStrategy.FCFS:
                 if np.all(D[ist, :] == D[ist, 0]):
                     if ns > 1 and Pc[ist] is not None:
-                        for n in range(1, min(ns, int(np.sum(kvec)))):
+                        # The idle probability is refreshed INSIDE the n loop, as in
+                        # pfqn_schmidt.m and the JAR/C++ ports, so a population of a
+                        # single job (empty loop) leaves Pr(0|k) at its zero seed.
+                        nmax = int(min(ns, nk))
+                        for n in range(1, nmax):
                             for c in range(C):
                                 if kvec[c] > 0:
                                     hkvec_c = hashpop(oner(kvec, c), Nc, C, prods)
                                     Pc[ist][n, hkvec - 1] += Dc[ist, c] * (1.0 / n) * x[ist, c, hkvec - 1] * Pc[ist][n - 1, hkvec_c - 1]
-
-                        Pc[ist][0, hkvec - 1] = max(1e-12, 1 - np.sum(Pc[ist][1:min(ns, int(np.sum(kvec))) + 1, hkvec - 1]))
+                            Pc[ist][0, hkvec - 1] = max(np.finfo(float).eps, 1 - np.sum(Pc[ist][1:nmax + 1, hkvec - 1]))
                 elif Pc[ist] is not None:
                     # CLASS-DEPENDENT FCFS: the Pr(nvec | kvec) marginal that the
                     # waiting-time arm above reads. The port dropped this whole
@@ -427,7 +439,7 @@ def pfqn_schmidt_ext(D: np.ndarray, N: np.ndarray, S: np.ndarray,
     """
     D = np.atleast_2d(np.asarray(D, dtype=float))
     N = np.asarray(N, dtype=int).flatten()
-    S = np.asarray(S, dtype=int)
+    S = np.asarray(S, dtype=float)  # float: a delay row carries S = Inf (solver_amva.m)
     sched = _normalize_sched(np.atleast_1d(sched))
 
     M, R = D.shape
@@ -524,7 +536,7 @@ def pfqn_schmidt_ext(D: np.ndarray, N: np.ndarray, S: np.ndarray,
         hkvec = hashpop(kvec, Nc, C, prods)
 
         for ist in range(M):
-            ns = int(S_mat[ist, 0]) if S_mat.ndim == 2 else int(S[ist])
+            ns = S_mat[ist, 0]
 
             for c in range(C):
                 if kvec[c] > 0:
@@ -541,8 +553,9 @@ def pfqn_schmidt_ext(D: np.ndarray, N: np.ndarray, S: np.ndarray,
                             totalQL = np.sum(L[ist][:, hkvec_c - 1])
                             w[ist, c, hkvec - 1] = (Dc[ist, c] / ns) * (1 + totalQL)
                             if Pc[ist] is not None:
-                                for j in range(1, ns):
-                                    w[ist, c, hkvec - 1] += (ns - 1 - (j - 1)) * Pc[ist][j, hkvec_c - 1] * (Dc[ist, c] / ns)
+                                # row j-1 of Pc is Pr(j-1 jobs), MATLAB's Pc{ist}(j,:)
+                                for j in range(1, int(ns)):
+                                    w[ist, c, hkvec - 1] += (ns - 1 - (j - 1)) * Pc[ist][j - 1, hkvec_c - 1] * (Dc[ist, c] / ns)
 
                     elif sched[ist] == SchedStrategy.FCFS:
                         class_independent = np.all(D[ist, :] == D[ist, 0])
@@ -576,8 +589,8 @@ def pfqn_schmidt_ext(D: np.ndarray, N: np.ndarray, S: np.ndarray,
                                 totalQL = np.sum(L[ist][:, hkvec_c - 1])
                                 w[ist, c, hkvec - 1] = (Dc[ist, c] / ns) * (1 + totalQL)
                                 if Pc[ist] is not None:
-                                    for j in range(1, ns):
-                                        w[ist, c, hkvec - 1] += (ns - 1 - (j - 1)) * Pc[ist][j, hkvec_c - 1] * (Dc[ist, c] / ns)
+                                    for j in range(1, int(ns)):
+                                        w[ist, c, hkvec - 1] += (ns - 1 - (j - 1)) * Pc[ist][j - 1, hkvec_c - 1] * (Dc[ist, c] / ns)
 
         # Compute throughputs
         for c in range(C):
@@ -592,17 +605,17 @@ def pfqn_schmidt_ext(D: np.ndarray, N: np.ndarray, S: np.ndarray,
             for c in range(C):
                 L[ist][c, hkvec - 1] = x[c, hkvec - 1] * w[ist, c, hkvec - 1]
 
-            ns = int(S_mat[ist, 0]) if S_mat.ndim == 2 else int(S[ist])
+            ns = S_mat[ist, 0]
 
             if sched[ist] == SchedStrategy.PS and ns > 1:
                 if Pc[ist] is not None:
-                    for n in range(1, min(ns, int(np.sum(kvec))) + 1):
+                    for n in range(1, int(min(ns, np.sum(kvec))) + 1):
                         for c in range(C):
                             if kvec[c] > 0:
                                 hkvec_c = hashpop(oner(kvec, c), Nc, C, prods)
                                 Pc[ist][n, hkvec - 1] += Dc[ist, c] * (1.0 / n) * x[c, hkvec - 1] * Pc[ist][n - 1, hkvec_c - 1]
 
-                    Pc[ist][0, hkvec - 1] = max(1e-12, 1 - np.sum(Pc[ist][1:min(ns, int(np.sum(kvec))) + 1, hkvec - 1]))
+                    Pc[ist][0, hkvec - 1] = max(1e-12, 1 - np.sum(Pc[ist][1:int(min(ns, np.sum(kvec))) + 1, hkvec - 1]))
 
             elif sched[ist] == SchedStrategy.FCFS:
                 class_independent = np.all(D[ist, :] == D[ist, 0])
@@ -653,7 +666,7 @@ def pfqn_schmidt_ext(D: np.ndarray, N: np.ndarray, S: np.ndarray,
                         for r in range(R):
                             meanQueueLength += L[ist][r, hkvec - 1]
 
-                        for n in range(1, min(ns, int(np.sum(kvec)))):
+                        for n in range(1, int(min(ns, np.sum(kvec)))):
                             if K_j > 0 and n <= K_j:
                                 frac = meanQueueLength / K_j
                                 x1 = comb(K_j, n)
@@ -665,7 +678,7 @@ def pfqn_schmidt_ext(D: np.ndarray, N: np.ndarray, S: np.ndarray,
                         sum2 = 0.0
                         for r in range(R):
                             sum1 += D[ist, r] * x[r, hkvec - 1]
-                        for n in range(0, ns):
+                        for n in range(0, int(ns)):
                             sum2 += (ns - n) * Pc[ist][n, hkvec - 1]
                         term = (sum1 + sum2) / ns
                         Pc[ist][0, hkvec - 1] = max(1e-12, 1 - term)
@@ -684,7 +697,7 @@ def pfqn_schmidt_ext(D: np.ndarray, N: np.ndarray, S: np.ndarray,
 
     # Utilization
     for m in range(M):
-        ns = int(S_mat[m, 0]) if S_mat.ndim == 2 else int(S[m])
+        ns = S_mat[m, 0]
         for c in range(C):
             UN[m, c] = (D[m, c] * XN[0, c]) / ns
 

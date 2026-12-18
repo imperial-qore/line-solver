@@ -101,9 +101,10 @@ public final class Solver_mna_open {
         MatrixCell scvs_inchain = new MatrixCell();
         Matrix d2c = new Matrix(1, C, C);
         int last_source_idx = 0;
+        Matrix refstatchain = jline.api.sn.SnGetRefstatChain.snGetRefstatChain(sn);
         for (int c = 0; c < C; c++) {
             Matrix inchain = sn.inchain.get(c);
-            int sourceIdx = (int) sn.refstat.get((int) inchain.get(0));
+            int sourceIdx = (int) refstatchain.get(c, 0);
             last_source_idx = sourceIdx;
             lambdas_inchain.set(c, new Matrix(1, inchain.length(), inchain.length()));
             for (int i = 0; i < inchain.length(); i++) {
@@ -121,9 +122,9 @@ public final class Solver_mna_open {
                 T.set(sourceIdx, (int) inchain.get(i), lambdas_inchain.get(c).get(i));
             }
         }
-        d2.set(last_source_idx,
-                Matrix.extractRows(d2c, last_source_idx, last_source_idx + 1, null).mult(lambda.transpose()).get(0)
-                        / lambda.elementSum());
+        // d2c is 1 x C, so the rate-weighted SCV is d2c * lambda'; extracting its row by the source STATION
+        // failed unless the Source was station 0 (solver_mna_open.m had the same indexing)
+        d2.set(last_source_idx, d2c.mult(lambda.transpose()).get(0) / lambda.elementSum());
         // flow fixed point on the arrival rates a1 and SCVs a2, driven by the
         // generic DA successive-substitution driver
         Da_fpi.Options<Matrix[]> fpopts = new Da_fpi.Options<Matrix[]>(

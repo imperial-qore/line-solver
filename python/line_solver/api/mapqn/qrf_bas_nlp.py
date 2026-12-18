@@ -181,35 +181,90 @@ def _mem_pair(diag):
     return objective, gradient
 
 
-def _bethe_pair(ij, ii, jj, diag, M):
-    """Tree-reweighted (Bethe) free entropy and its gradient, at lambda = 1/M.
+def _bethe_terms(cols, params):
+    """Columns and consistent uniform-mixture reference weights for Bethe.
 
-        lam * sum_{i!=j} I(n_i;n_j) - sum_i H(n_i),      lam = 1/M
-
-    which is lam times the MI body plus the MEM body, both over n >= 0. lam is
-    the uniform point 2/M of the spanning-tree polytope of K_M halved, the
-    largest uniform edge weight at which the tree-reweighted entropy is concave
-    and so the program convex. See qrf_noblo_common.bethe_objective, whose
-    functional this is over the BAS decision vector.
+    Returns (ij, ii, uij, uii, diag, udiag) over populations n = 0..F[i] and
+    all blocking configurations m = 0..MR-1, with S_i = (F[i] + 1) * K[i],
+    u_i = 1 / (S_i * MR) and u_ij = 1 / (S_i * S_j * MR) so that
+    sum_{nj, kj} u_ij == u_i identically.
     """
-    lam = 1.0 / M
+    M, F, K, MR = params.M, params.F, params.K, params.MR
+    S = [(int(F[i]) + 1) * int(K[i]) for i in range(M)]
+    ij, ii, uij, uii = [], [], [], []
+    for m in range(MR):
+        for i in range(M):
+            ui = 1.0 / (S[i] * MR)
+            for ki in range(int(K[i])):
+                for j in range(M):
+                    if i == j:
+                        continue
+                    u_pair = 1.0 / (S[i] * S[j] * MR)
+                    for kj in range(int(K[j])):
+                        for ni in range(0, int(F[i]) + 1):
+                            b = cols.get((i, ni, ki, i, ni, ki, m))
+                            if b is None:
+                                continue
+                            for nj in range(0, int(F[j]) + 1):
+                                a = cols.get((i, ni, ki, j, nj, kj, m))
+                                if a is None:
+                                    continue
+                                ij.append(a); ii.append(b)
+                                uij.append(u_pair); uii.append(ui)
+    diag, udiag = [], []
+    for m in range(MR):
+        for i in range(M):
+            ui = 1.0 / (S[i] * MR)
+            for k in range(int(K[i])):
+                for ni in range(0, int(F[i]) + 1):
+                    idx = cols.get((i, ni, k, i, ni, k, m))
+                    if idx is not None:
+                        diag.append(idx); udiag.append(ui)
+    return (np.array(ij, dtype=int), np.array(ii, dtype=int),
+            np.array(uij, dtype=float), np.array(uii, dtype=float),
+            np.array(diag, dtype=int), np.array(udiag, dtype=float))
+
+
+def _bethe_pair(ij, ii, uij, uii, diag, udiag, M):
+    """Convex perspective Bethe free entropy and gradient at lambda = 1/(M-1).
+
+    Evaluates
+
+        c * sum p_ii~ log p_ii~ + lam * sum p_ij~ (log p_ij~ - log p_ii~),
+
+    with lam = 1/(M - 1) for M > 1 (0 for M <= 1), c = 1 - (M - 1) * lam, and
+    consistent mixture smoothing p~ = (1 - eps) * p + eps * u (eps = LOGTOL).
+    Jointly convex on the entire nonnegative orthant, including multi-mode
+    BAS tensors (MR >= 1). See qrf_noblo_common.bethe_objective.
+    """
+    lam = 1.0 / (M - 1) if M > 1 else 0.0
+    c = 1.0 - (M - 1) * lam
 
     def objective(x):
-        pij, pii, pjj = x[ij], x[ii], x[jj]
-        mi = float(np.sum(pij * (np.log(LOGTOL + pij) - np.log(LOGTOL + pii)
-                                 - np.log(LOGTOL + pjj))))
-        p = x[diag]
-        return lam * mi + float(np.sum(p * np.log(LOGTOL + p)))
+        eps = LOGTOL
+        one_m_eps = 1.0 - eps
+        f = 0.0
+        if c != 0.0:
+            pt = one_m_eps * x[diag] + eps * udiag
+            f += c * float(np.sum(pt * np.log(pt)))
+        if lam != 0.0:
+            pij_t = one_m_eps * x[ij] + eps * uij
+            pii_t = one_m_eps * x[ii] + eps * uii
+            f += lam * float(np.sum(pij_t * (np.log(pij_t) - np.log(pii_t))))
+        return f
 
     def gradient(x):
+        eps = LOGTOL
+        one_m_eps = 1.0 - eps
         g = np.zeros_like(x)
-        pij, pii, pjj = x[ij], x[ii], x[jj]
-        np.add.at(g, ij, lam * (np.log(LOGTOL + pij) - np.log(LOGTOL + pii)
-                                - np.log(LOGTOL + pjj) + pij / (LOGTOL + pij)))
-        np.add.at(g, ii, -lam * pij / (LOGTOL + pii))
-        np.add.at(g, jj, -lam * pij / (LOGTOL + pjj))
-        p = x[diag]
-        np.add.at(g, diag, np.log(LOGTOL + p) + p / (LOGTOL + p))
+        if c != 0.0:
+            pt = one_m_eps * x[diag] + eps * udiag
+            np.add.at(g, diag, one_m_eps * c * (np.log(pt) + 1.0))
+        if lam != 0.0:
+            pij_t = one_m_eps * x[ij] + eps * uij
+            pii_t = one_m_eps * x[ii] + eps * uii
+            np.add.at(g, ij, one_m_eps * lam * (np.log(pij_t) - np.log(pii_t) + 1.0))
+            np.add.at(g, ii, -one_m_eps * lam * (pij_t / pii_t))
         return g
 
     return objective, gradient
@@ -298,8 +353,7 @@ def qrf_bas_bethe(params: QRBoundsBasParameters):
     """
     Aeq, beq, Aub, bub, model = _bas_polytope(params)
     cols = _p2_columns(model, params)
-    ij, ii, jj = _mmi_terms(cols, params, n_from=0)
-    diag = _mem_terms(cols, params, n_from=0)
+    ij, ii, uij, uii, diag, udiag = _bethe_terms(cols, params)
     if ij.size == 0:
         raise ValueError("qrf_bas_bethe: the model has no off-diagonal joint "
                          "variables, so the mutual-information term of the "
@@ -307,7 +361,7 @@ def qrf_bas_bethe(params: QRBoundsBasParameters):
     if diag.size == 0:
         raise ValueError("qrf_bas_bethe: the model has no marginal variables, "
                          "so the entropy term of the Bethe objective is empty.")
-    objective, gradient = _bethe_pair(ij, ii, jj, diag, params.M)
+    objective, gradient = _bethe_pair(ij, ii, uij, uii, diag, udiag, params.M)
     x = _solve(objective, gradient, Aeq, beq, Aub, bub, 'qrf_bas_bethe')
     return _metrics(x, cols, model, params)
 

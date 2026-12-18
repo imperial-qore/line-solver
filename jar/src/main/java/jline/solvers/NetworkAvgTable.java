@@ -27,6 +27,8 @@ import java.util.List;
  * @see SolverResult
  */
 public class NetworkAvgTable extends AvgTable {
+    public jline.util.matrix.Matrix truncationCutoff;
+    public double boundaryMass;
     /**
      * Names of job classes in the network
      */

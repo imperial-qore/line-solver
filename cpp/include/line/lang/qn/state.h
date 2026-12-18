@@ -42,6 +42,7 @@
 #include "line/api/pfqn/pfqn_comb_common.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/lang/qn/ctmc_blocks.h"
+#include "line/lang/qn/matching_station.h"
 #include "line/lang/qn/polling_info.h"
 #include "line/lang/qn/rr_info.h"
 #include "line/util/error.h"
@@ -71,6 +72,10 @@ inline bool buffer_is_per_class_count(SchedStrategy s) {
         case SchedStrategy::LEPT:
         case SchedStrategy::SRPT:
         case SchedStrategy::SRPTPRIO:
+        // SETF and FSP take the SIRO layout in `State.fromMarginal` (and in
+        // `from_marginal_and_running` here), so their buffer is a count too.
+        case SchedStrategy::SETF:
+        case SchedStrategy::FSP:
             return true;
         default:
             return false;
@@ -171,6 +176,20 @@ Marginal<T> to_marginal(const NetworkStruct<T>& sn, std::size_t ist,
     // (five classes, capacity three). The arm further down decodes the list; it
     // needs neither `srv0` nor the per-phase sum.
     const SchedStrategy sched = sn.stations[ist - 1].sched;
+
+    // A MATCHING (FCFM) ROW is the ordered word of (class, patience phase)
+    // pairs (matching_station.h). Every job waits for a partner and none is in
+    // service, so sir and kir stay zero and nir counts the class tags at the
+    // even positions.
+    if (sched == SchedStrategy::FCFM) {
+        const std::size_t w2 = state_i.size() > nvar ? state_i.size() - nvar : 0;
+        for (std::size_t c = 0; c < w2; c += 2) {
+            const long tag = static_cast<long>(num_traits<T>::to_double(state_i[c]) + 0.5);
+            if (tag >= 1 && static_cast<std::size_t>(tag) <= R) m.nir[tag - 1] += num_traits<T>::from_int(1);
+        }
+        return m;
+    }
+
     const bool ordered_list = (sched == SchedStrategy::PAS || sched == SchedStrategy::OI);
 
     // [buffer | server | vars]: slice from the RIGHT, since only the buffer
@@ -365,9 +384,9 @@ std::vector<double> station_populations(const NetworkStruct<T>& sn,
  * not, and eq. (10) of Krzesinski (1987) makes the split out of the entry
  * centre a function of the branch and subnetwork populations. This rebuilds the
  * node-level table with the SDR rows re-evaluated at `local` and eliminates the
- * stateless nodes through the SAME stochastic complement `rt` is built with, so
- * a model with a Router between the centres is complemented identically either
- * way.
+ * stateless nodes and the pass-through Routers through the SAME stochastic
+ * complement `rt_dynamics()` is built with, so a model with a Router between the
+ * centres is complemented identically either way.
  *
  * The residual mass returns the customer to the departure centre -- the busy
  * form of waiting of Sec. 2.5 -- and a branch closed by its own population bound
@@ -391,10 +410,12 @@ template <class T>
 Matrix<T> rt_state(const NetworkStruct<T>& sn, const std::vector<std::vector<T>>& local) {
     const T zero = num_traits<T>::from_int(0);
     const std::size_t K = sn.nclasses, I = sn.nodes.size();
-    Matrix<T> full = sn.rtnodes;
-    if (full.rows() != I * K)
+    if (sn.rtnodes.rows() != I * K)
         throw InputError("rt_state: the node-level routing has not been refreshed");
-    if (!sn.has_rtfun_routing()) return sn.stoch_comp_stateful(full, K);
+    // No state-dependent row: the table is the struct's own dynamics routing,
+    // read off `rt` so that an edit made to `sn.rt` alone reaches it.
+    if (!sn.has_rtfun_routing()) return sn.rt_dynamics();
+    Matrix<T> full = sn.rtnodes;
     const std::vector<double> nst = station_populations(sn, local);
 
     for (std::size_t ind = 1; ind <= I; ++ind) {
@@ -448,7 +469,7 @@ Matrix<T> rt_state(const NetworkStruct<T>& sn, const std::vector<std::vector<T>>
                     T(num_traits<T>::from_int(hits[i]) / num_traits<T>::from_int(total));
         }
     }
-    if (sn.sdr.empty()) return sn.stoch_comp_stateful(full, K);
+    if (sn.sdr.empty()) return sn.stoch_comp_stateful(full, K, true);
 
     const pfqn::SdrCoeff co = pfqn::pfqn_sdrcoeff(sn.sdr);
     const std::vector<double> Pb = pfqn::pfqn_sdrprob(co, nst);
@@ -471,7 +492,7 @@ Matrix<T> rt_state(const NetworkStruct<T>& sn, const std::vector<std::vector<T>>
                         s == r ? num_traits<T>::from_double(p[jnd - 1]) : zero;
         }
     }
-    return sn.stoch_comp_stateful(full, K);
+    return sn.stoch_comp_stateful(full, K, true);
 }
 
 /**
@@ -738,6 +759,10 @@ std::vector<std::vector<T>> from_marginal_core(const NetworkStruct<T>& sn, std::
             if (sn.classcap.size() >= ist && r < sn.classcap[ist - 1].size() &&
                 static_cast<double>(n[r]) > sn.classcap[ist - 1][r])
                 return out;
+
+    // Matching (FCFM): the ordered word of (class, patience phase) pairs over
+    // the independent sets of the compatibility graph, every patience phase.
+    if (sched == SchedStrategy::FCFM) return matching::space(sn, ist, n, false);
 
     if (sched == SchedStrategy::PAS || sched == SchedStrategy::OI) {
         // `fromMarginal.m:457-475`. THE PAS/OI LOCAL STATE IS AN ORDERED LIST,
@@ -1454,9 +1479,18 @@ std::vector<std::vector<T>> append_local_vars(const NetworkStruct<T>& sn, std::s
         // reply], so the controller sits between the routing pointers and the
         // reply counters, not at the end. `polling_info` computes its offset
         // the same way, and the two must agree or every read is shifted.
-        // The CTMC station block (ctmc_blocks.h) trails everything else, so the
-        // modulation and routing columns end that many columns earlier.
-        const std::size_t head = pi.valid ? pi.off : (ri.valid ? ri.boff : width - pw - tailw);
+        // Without a controller the node block starts at the same offset
+        // `polling_info` computes, past the modulation and routing columns
+        // (nvars[0..2R-1]); the breakdown status or the BAS block, the reply
+        // counters and the CTMC station block (ctmc_blocks.h) all follow it.
+        // Taking the node block as the row's end instead put the dispatch
+        // pointers AFTER the breakdown status, where `rr_var_slot` does not
+        // read them, and the status write below then landed on a pointer.
+        std::size_t nbo = 0;
+        if (ind <= sn.nvars.size())
+            for (std::size_t c = 0; c < 2 * R && c < sn.nvars[ind - 1].size(); ++c)
+                nbo += sn.nvars[ind - 1][c];
+        const std::size_t head = pi.valid ? pi.off : (ri.valid ? ri.boff : nbo);
         for (std::size_t b = 0; b < blocks.size(); ++b) {
         for (std::size_t g = 0; g < ptrsets.size(); ++g) {
             std::vector<T> row = rows[i];
@@ -1465,9 +1499,13 @@ std::vector<std::vector<T>> append_local_vars(const NetworkStruct<T>& sn, std::s
             row.insert(row.end(), blocks[b].begin(), blocks[b].end());
             row.insert(row.end(), width - head - pw, zero);  // reply counters
             if (brk) {
+                // The status is the node block's single column, at offset
+                // `head` of the local variables: ahead of the reply counters
+                // and of any CTMC station block, as `breakdown_status_col` reads it.
+                const std::size_t scol = rows[i].size() + head;
                 for (long v = 1; v >= 0; --v) {
                     std::vector<T> r2 = row;
-                    r2.back() = num_traits<T>::from_int(v);
+                    r2[scol] = num_traits<T>::from_int(v);
                     out.push_back(r2);
                 }
                 continue;
@@ -1919,6 +1957,8 @@ std::vector<std::vector<T>> from_marginal_and_started_core(const NetworkStruct<T
     // PAS/OI: the started counts are immaterial to the list encoding.
     if (sched == SchedStrategy::PAS || sched == SchedStrategy::OI)
         return from_marginal_core(sn, ist, n, phases);
+    // Matching (FCFM): a job that just joined is in an initial patience phase.
+    if (sched == SchedStrategy::FCFM) return matching::space(sn, ist, n, true);
 
     // A Source generates rather than holds: its phase block IS the arrival
     // process, seeded in phase one for every class it serves, and the leading
@@ -2960,8 +3000,13 @@ std::vector<std::vector<T>> space_closed_multi(
  * split the model does not fix, and drop every state reachable by a switch.
  *
  * @param M      number of stateful nodes (sources excluded by the caller)
- * @param N      per-class populations
+ * @param N      per-class populations; only their sum over each chain is
+ *               read, since the split among the chain's classes is enumerated
  * @param chains chains[c][r] true when class r belongs to chain c
+ * @param caps   optional per-slot bounds, as in `space_closed_multi`:
+ *               caps[r] holds class r's bound at each of the M nodes, with -1
+ *               meaning unbounded, indexed by GLOBAL class position; empty
+ *               (the default) leaves every class unbounded
  */
 template <class T>
 std::vector<std::vector<T>> space_closed_multi_cs(
@@ -3153,6 +3198,15 @@ std::vector<std::vector<std::size_t>> space_capacity_c(
                 break;
             }
             case NodeType::Router:
+                // A PASS-THROUGH Router is crossed inside the departure that
+                // reaches it (`rt_dynamics`), so it never holds a job: its
+                // block is zero in every state. The reference enumerates one
+                // job here and removes those states as vanishing, which leaves
+                // the same space.
+                if (nd.passthrough) {
+                    for (std::size_t r = 0; r < R; ++r) cap[ind - 1][r] = 0;
+                    break;
+                }
                 for (std::size_t r = 0; r < R; ++r) {
                     std::size_t c = R;
                     for (std::size_t cc = 0; cc < sn.chains.size(); ++cc)

@@ -40,7 +40,7 @@ def display_pdf(pdf_file, title=None):
                 continue
     try:
         if sys.platform.startswith('win'):
-            os.startfile(pdf_file)  # noqa: the Windows desktop default
+            os.startfile(pdf_file)  # Windows desktop default
             opened = True
         else:
             cmd = _desktop_open_command()

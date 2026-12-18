@@ -19,6 +19,7 @@
  */
 
 #include "line/solvers/solver.h"
+#include "line/solvers/solver_default_cdf.h"
 
 #include <algorithm>
 #include <cctype>
@@ -37,6 +38,7 @@
 #include "line/api/sn/sn_zero_capacity.h"
 #include "line/solvers/auto/auto_methods.h"
 #include "line/solvers/auto/solver_auto.h"
+#include "line/solvers/uq/uq_dispatch.h"
 #include "line/lang/qn/nodes.h"
 #include "line/solvers/ag/ag_dispatch.h"
 #include "line/solvers/ba/solver_ba_runner.h"
@@ -48,6 +50,7 @@
 #include "line/solvers/ctmc/solver_ctmc_reward.h"
 #include "line/solvers/ctmc/solver_ctmc_symbolic.h"
 #include "line/solvers/ctmc/solver_ctmc_waitq.h"
+#include "line/solvers/fluid/fluid_symodes.h"
 #include "line/solvers/fluid/fluid_runner.h"
 #include "line/solvers/fluid/solver_fluid.h"
 #include "line/solvers/map_env.h"
@@ -114,6 +117,8 @@ template <class Keep>
 AvgTable filter_avg_table(const AvgTable& source, Keep keep) {
     AvgTable out;
     out.solver = source.solver;
+    out.truncation_cutoff = source.truncation_cutoff;
+    out.boundary_mass = source.boundary_mass;
     out.method = source.method;
     out.iter = source.iter;
     out.has_lognormconst = source.has_lognormconst;
@@ -727,6 +732,11 @@ void solve_named(const std::string& name, const SolverOptions& o,
     } else if (name == "NC") {
         nc::NcSolverOptions opt;
         if (!o.method.empty()) opt.method = o.method;
+        // options.cutoff, read by method 'enum' only: a scalar, or one cap per
+        // class applied at every station.
+        if (o.cutoff >= 0.0) opt.cutoff = o.cutoff;
+        if (!o.cutoff_vec.empty())
+            opt.cutoff_mat.assign(sn.nstations, std::vector<double>(o.cutoff_vec.begin(), o.cutoff_vec.end()));
         if (o.tol >= 0.0) opt.tol = o.tol;
         if (o.iter_tol >= 0.0) opt.iter_tol = o.iter_tol;
         if (o.iter_max >= 0) opt.iter_max = o.iter_max;
@@ -747,9 +757,15 @@ void solve_named(const std::string& name, const SolverOptions& o,
     } else if (name == "CTMC") {
         const ctmc::CtmcOptions opt = ctmc_options(o);
         // `mdd` never forms the generator, so it has its own analyzer, as the CLI's `-s ctmc` arm routes it.
-        const mva::AvgResult<double> r = ctmc::is_stateless_method(opt.method)
-                                             ? ctmc::solver_ctmc_mdd_run_analyzer(sn, opt)
-                                             : ctmc::solver_ctmc_run_analyzer_any(sn, opt);
+        mva::AvgResult<double> r;
+        if (ctmc::is_stateless_method(opt.method)) {
+            r = ctmc::solver_ctmc_mdd_run_analyzer(sn, opt);
+        } else {
+            const auto solution = ctmc::solver_ctmc_analyzer_any(sn, opt);
+            r = ctmc::solver_ctmc_avg_table(sn, solution.sol, opt.method);
+            t.truncation_cutoff = solution.sol.truncation_cutoff;
+            t.boundary_mass = solution.sol.boundary_mass;
+        }
         t.method = r.actualmethod;
         fill_table(t, sn, r);
         cache = r.cache;
@@ -894,7 +910,8 @@ void solve_auto(const SolverOptions& o, const qn::NetworkStruct<double>& sn, Avg
         std::string name = autosolver::auto_solver_name(order[i]);
         std::transform(name.begin(), name.end(), name.begin(), ::toupper);
         if (name == "FLUID") name = "FLD";
-        oo.method = (i == 0 && !c.method.empty()) ? c.method : std::string("default");
+        oo.method = (i == 0 || tok.mode == autosolver::AutoMode::EXACT) && !c.method.empty()
+                        ? c.method : std::string("default");
         try {
             AvgTable attempt;
             solvers::CacheMetrics<double> attempt_cache;
@@ -906,11 +923,7 @@ void solve_auto(const SolverOptions& o, const qn::NetworkStruct<double>& sn, Avg
             return;
         } catch (const Error& e) {
             const std::string cat = e.category();
-            if (cat == "input" || cat == "internal") throw;
-            // A candidate that ran out of the wall-clock budget is FINAL: the
-            // budget covers the whole top-level solve, so the next candidate
-            // would start with none of it left.
-            if (cat == "numerical" && e.kind() == "Timeout") throw;
+            if (terminal_error_id(e.id())) throw;
             if (first_error.empty()) {
                 first_error = name + ": " + e.what();
                 first_category = cat;
@@ -927,6 +940,9 @@ void solve_auto(const SolverOptions& o, const qn::NetworkStruct<double>& sn, Avg
     throw UnsupportedError(ErrorKind{first_kind.empty() ? std::string("Solver") : first_kind},
                            all_failed);
 }
+
+/** Defined below `avg_table`; the AUTO -> UQ stage reads each design point back through it. */
+mva::AvgResult<double> avg_result_of_table(const qn::NetworkStruct<double>& sn, const AvgTable& t);
 
 /** Defined below `avg_result_of_table`, which it reads its solve back through. */
 void solve_zero_capacity(const std::string& name, const SolverOptions& o,
@@ -956,6 +972,62 @@ const AvgTable& NetworkSolver::avg_table() {
                           << "answers as if they were zero. Only POLLING switchovers are solved." << std::endl;
                 break;
             }
+    // SolverAUTO's constructor wraps a model with uncertain parameters in SolverUQ under any
+    // selection INTENT (`SolverAUTO.hasPriorParameters`), the intent applying to every design
+    // point; a named family token is dispatched before that test and is not wrapped. The
+    // stage solver 'auto' of uq_dispatch.h is the per-point choice, and the table is the
+    // prior-weighted aggregate, as `getAvgTable` of the UQ delegate returns it.
+    //
+    // The reference builds `SolverUQ(model, @(m) LINE(m, inner), self.options)`: the
+    // factory is a WHOLE SolverAUTO carrying the caller's options (inner = options,
+    // verbose off), so each point gets the full ranking with its retry list, and an
+    // LDES, JMT or other choice that has no UQ stage solver behind it runs like any
+    // other AUTO choice instead of being refused. The UQ wrapper itself reads the
+    // caller's samples (nodes per continuous Prior) and seed; its design stays the
+    // default quadrature because `options.method` holds the AUTO intent here, and
+    // only 'default' among the intents names a UQ design. A zero samples or seed is
+    // "not given" in this struct and keeps UQ's own default (11 nodes, seed 23000).
+    if (name_ == "AUTO" && autosolver::auto_resolve_token(opts_.method, sn).is_intent &&
+        !uq::uq_detect_priors(sn).empty()) {
+        SolverOptions inner = opts_;
+        inner.verbose = false;
+        const uq::UqStageSolver<double> stage = [inner](const qn::NetworkStruct<double>& psn) {
+            AvgTable pt;
+            solvers::CacheMetrics<double> pcache;
+            solvers::FjMetrics<double> pfj;
+            // `LINE(m, inner).getAvg` on the design point: the zero-capacity hook, then AUTO.
+            const api::ZeroCapacity pzc = api::sn_zero_capacity(psn);
+            if (!pzc.reason.empty()) throw UnsupportedError(ErrorKind{"Structure"}, pzc.reason);
+            if (pzc.any())
+                solve_zero_capacity("AUTO", inner, psn, pzc, pt, pcache, &pfj);
+            else
+                solve_auto(inner, psn, pt, pcache, &pfj);
+            mva::AvgResult<double> pr = avg_result_of_table(psn, pt);
+            pr.CN.assign(psn.nclasses, 0.0);
+            pr.XN.assign(psn.nclasses, 0.0);
+            for (std::size_t row = 0; row < pt.SysClass.size(); ++row)
+                for (std::size_t k = 0; k < psn.nclasses; ++k)
+                    if (psn.classes[k].name == pt.SysClass[row]) {
+                        pr.CN[k] = pt.SysRespT[row];
+                        pr.XN[k] = pt.SysTput[row];
+                    }
+            pr.iter = pt.iter;
+            pr.warning = pt.warning;
+            pr.method = pt.method;
+            pr.actualmethod = pt.method;
+            return pr;
+        };
+        uq::UqOptions uo;
+        if (opts_.samples) uo.samples = opts_.samples;
+        if (opts_.seed) uo.seed = opts_.seed;
+        const uq::UqSolution<double> r = uq::solver_uq_run_analyzer<double>(*model_, stage, uo);
+        fill_table(t, model_->get_struct(), r.avg);
+        t.solver = "UQ";
+        t.method = r.method;
+        table_ = t;
+        solved_ = true;
+        return table_;
+    }
     solvers::CacheMetrics<double> cache;
     solvers::FjMetrics<double> fj;
     solvers::LossnInfo lossn;
@@ -1134,6 +1206,16 @@ void solve_zero_capacity(const std::string& name, const SolverOptions& o,
 }
 
 }  // namespace
+
+std::vector<std::vector<CdfCurve>> SolverMVA::cdf_respt() {
+    return perct_respt({});
+}
+
+std::vector<std::vector<CdfCurve>> SolverMVA::perct_respt(const std::vector<double>& percentiles) {
+    const AvgTable& table = avg_table();
+    const auto& sn = model_->get_struct();
+    return solvers::solver_default_cdf_respt(sn, avg_result_of_table(sn, table).RN, percentiles);
+}
 
 AvgSysTable NetworkSolver::avg_sys_table() {
     const AvgTable& t = avg_table();
@@ -1532,6 +1614,18 @@ SymbolicSolution SolverCTMC::symbolic_solution() {
     return out;
 }
 
+SymbolicGenerator SolverCTMC::symbolic_generator(bool invert_symbol) {
+    const qn::NetworkStruct<double>& sn = model_->get_struct();
+    const ctmc::CtmcSymbolicGenerator<double> g =
+        ctmc::ctmc_symbolic_generator(sn, ctmc_options(opts_), invert_symbol);
+    SymbolicGenerator out;
+    out.Q = g.Q;
+    out.symbols = g.symbols;
+    out.rate0 = g.rate0;
+    out.invert_symbol = g.invert_symbol;
+    return out;
+}
+
 void SolverCTMC::print_inf_gen(const Matrix<double>& Q, const Matrix<double>& space) {
     std::printf("%8s  %-28s %s\n", "State", "Marking", "Rates (to: rate)");
     for (std::size_t i = 0; i < Q.rows(); ++i) {
@@ -1569,6 +1663,36 @@ TranAvg SolverFLD::tran_avg() {
             for (std::size_t c = 0; c < sn.nclasses; ++c) row.push_back(pts[s].QN(i, c));
         out.QNt.push_back(row);
     }
+    return out;
+}
+
+std::vector<std::vector<CdfCurve> > SolverFLD::tran_cdf_passt() {
+    const qn::NetworkStruct<double>& sn = model_->get_struct();
+    std::vector<std::vector<CdfCurve> > out(sn.nstations, std::vector<CdfCurve>(sn.nclasses));
+    const std::vector<std::vector<fluid::FluidPassage> > R =
+        fluid::solver_fluid_tran_cdf_passt(sn, fluid_options(opts_));
+    for (std::size_t i = 0; i < R.size() && i < out.size(); ++i)
+        for (std::size_t c = 0; c < R[i].size() && c < out[i].size(); ++c) {
+            out[i][c].t = R[i][c].t;
+            out[i][c].F = R[i][c].cdf;
+        }
+    return out;
+}
+
+SymbolicDrift SolverFLD::symbolic_drift() {
+    const qn::NetworkStruct<double>& sn = model_->get_struct();
+    const fluid::FluidOptions opt = fluid_options(opts_);
+    // pstar reaches the system only under pnorm (or when set), as in the
+    // integrator and the exporter: matrix and default keep the hard min and so
+    // are refused below, as in MATLAB's getSymbolicDrift.
+    std::string m = opt.method;
+    if (m.compare(0, 4, "fld.") == 0) m = m.substr(4);
+    const fluid::FluidSymSystem sys = fluid::fluid_symodes(
+        sn, opt.method, (m == "pnorm" || opt.pstar_set) ? opt.pstar : 0.0, std::vector<double>());
+    const fluid::FluidSymbolicDrift d = fluid::fluid_symbolic_drift(sys);
+    SymbolicDrift out;
+    out.vars = d.vars;
+    out.rhs = d.rhs;
     return out;
 }
 
@@ -2251,6 +2375,7 @@ struct AutoDelegatePlan {
     std::string family_name;
     std::vector<std::string> tags;
     std::string first_method;
+    std::string retry_method = "default";
 };
 
 AutoDelegatePlan auto_delegate_plan(const qn::NetworkStruct<double>& sn, const std::string& method,
@@ -2268,6 +2393,7 @@ AutoDelegatePlan auto_delegate_plan(const qn::NetworkStruct<double>& sn, const s
     const std::vector<autosolver::AutoSolver> order = autosolver::auto_proposed_solvers(sn, getter, tok.mode);
     for (std::size_t i = 0; i < order.size(); ++i) plan.tags.push_back(facade_name_of_slot(order[i]));
     plan.first_method = c.method.empty() ? std::string("default") : c.method;
+    if (tok.mode == autosolver::AutoMode::EXACT) plan.retry_method = plan.first_method;
     return plan;
 }
 
@@ -2290,15 +2416,14 @@ R auto_delegate(Network& model, const SolverOptions& o, const std::string& gette
         if (!answers.count(tag)) continue;
         tried = true;
         SolverOptions oo = o;
-        oo.method = i == 0 ? plan.first_method : std::string("default");
+        oo.method = i == 0 ? plan.first_method : plan.retry_method;
         try {
             R r = call(tag, model, oo);
             last = tag;
             return r;
         } catch (const Error& e) {
             const std::string cat = e.category();
-            if (cat == "input" || cat == "internal") throw;
-            if (cat == "numerical" && e.kind() == "Timeout") throw;  // final, as in solve_auto
+            if (terminal_error_id(e.id())) throw;
             last_error = tag + ": " + e.what();
             last_cat = cat;
             last_kind = e.kind();

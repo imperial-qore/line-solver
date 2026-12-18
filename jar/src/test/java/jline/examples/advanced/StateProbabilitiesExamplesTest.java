@@ -346,9 +346,9 @@ public class StateProbabilitiesExamplesTest {
         
         // Expected values from ground truth for NC solver
         // Pmarga_nc = 0.307692307692308
-        // Pjointa_nc = 0.076190930869983
+        // Pjointa_nc = 0.07692307692307693
         double expectedProbAggr = 0.307692307692308;
-        double expectedProbJoint = 0.076190930869983;
+        double expectedProbJoint = 0.07692307692307693;
         
         assertEquals(expectedProbAggr, probAggr, relativeTolerance(expectedProbAggr, MID_TOL),
                 String.format("NC getProbAggr: expected %.6g, got %.6g", expectedProbAggr, probAggr));
@@ -429,9 +429,9 @@ public class StateProbabilitiesExamplesTest {
         
         // Expected values from ground truth for NC solver
         // Pmarga_nc = 0.307692307692308
-        // Pjointa_nc = 0.076190930869983
+        // Pjointa_nc = 0.07692307692307693
         double expectedProbAggr = 0.307692307692308;
-        double expectedProbJoint = 0.076190930869983;
+        double expectedProbJoint = 0.07692307692307693;
         
         assertEquals(expectedProbAggr, probAggr, relativeTolerance(expectedProbAggr, MID_TOL),
                 String.format("NC getProbAggr: expected %.6g, got %.6g", expectedProbAggr, probAggr));

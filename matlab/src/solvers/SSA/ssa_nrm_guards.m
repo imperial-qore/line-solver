@@ -6,8 +6,8 @@ function g = ssa_nrm_guards(sn)
 % because its explicit 'nrm' arm falls back to the serial engine with a warning
 % that names the offending construct, so it has to know WHICH test failed.
 % SSA_NRM_ELIGIBLE reads them together to answer "should the NRM be preferred".
-% SSA_NRM_REFUSAL reads only `sched` and `firingdep`, because those are the
-% two conditions the explicit arm does not fall back on.
+% SSA_NRM_REFUSAL reads only `sched` (with `pollext`), because that is the
+% condition the explicit arm neither serves nor falls back on.
 %
 % These were local functions of SOLVER_SSA_ANALYZER until 2026-09-05, which is
 % why the eligibility test could not be asked from a gate. Moving them here is
@@ -25,12 +25,17 @@ function g = ssa_nrm_guards(sn)
 %   spn     a Petri net the NRM's reaction builder can read (see below)
 %   immfeed no EFFECTIVE immediate feedback (sn_has_immfeed: declared AND a
 %           self-loop in sn.rt, so a declaration nothing can exercise is inert)
-%   reply   no synchronous call (REPLY signal) holds a server anywhere
+%   reply   no synchronous call (REPLY signal) holds a server anywhere (a
+%           preference: the explicit 'nrm' arm reads `replynrm`)
 %   sdr     no state-dependent (SDR) routing, which only the serial engine reads
 %   orbitext no non-persistent retrial customer or orbital search
-%   bas     no station is the blocking side of a true-BAS relation
-%   firingdep no marking-dependent firing rate (setFiringRateDependence), which
-%           the reaction builder has no form for (SSA_FIRINGDEP_REFUSAL)
+%   bas     no station is the blocking side of a true-BAS relation (a
+%           preference: the explicit 'nrm' arm reads `basnrm`)
+%   basnrm  no true-BAS blocking station is PAS (the explicit 'nrm' arm's test)
+%   replynrm every REPLY caller is a buffered or INF station (likewise)
+%   firingdep no marking-dependent firing rate (setFiringRateDependence); the
+%           explicit 'nrm' arm serves one (spnPropG), so this field only keeps
+%           'default' and 'parallel' on the serial engine (a preference)
 
 % see _kb/06-solver-catalog.md for rationale (SSA NRM dispatch, EXT-source exclusion)
 allowedSched = [SchedStrategy.INF, SchedStrategy.EXT, SchedStrategy.PS, ...
@@ -97,18 +102,37 @@ end
 
 % Immediate feedback keeps the fed-back job on the server it just used, which
 % the serial engine expresses through State.afterEvent's noPromote arc. The NRM
-% has no such arc: its reactions see per-class counts, not which job holds the
-% server, so a self-loop there is a class switch with re-queueing. The explicit
-% options.method='nrm' arm still RUNS the model with that approximation, warning
-% in as many words; this field only keeps 'default' and 'parallel' from
-% PREFERRING an approximation over the exact serial engine.
+% carries the same arc since 2026-12-05 (solver_ssa_nrm updateBuffers: the
+% fed-back job neither promotes a waiting job nor joins the buffer), so an
+% explicit options.method='nrm' answers the model exactly. This field still
+% keeps 'default' and 'parallel' on the serial engine for such a model, so that
+% their seeded answers do not move; lifting it is a dispatch change.
 g.immfeed = ~sn_has_immfeed(sn);
 
-% A synchronous call keeps the caller's server until its REPLY returns. The NRM
-% has no held-server counter and treats every signal as annihilating
-% (signalPrecompute), so a REPLY model must run on the serial engine, which
-% drives State.afterEventStationReply like SolverCTMC.
+% A synchronous call keeps the caller's server until its REPLY returns. The
+% serial engine drives State.afterEventStationReply like SolverCTMC; the NRM
+% carries the hold as a held-server counter (see `replynrm` below). `reply` is
+% the PREFERENCE field: 'default' and 'parallel' keep the serial engine for a
+% REPLY model, so their seeded answers do not move (decision L356).
 g.reply = ~(isfield(sn,'replyblock') && ~isempty(sn.replyblock) && any(sn.replyblock(:) > 0));
+% The explicit 'nrm' arm serves a REPLY model in the NRM (solver_ssa_nrm
+% repPrecompute: a held-server counter per caller and calling class, which
+% blocks promotion and lets the reply pass through) when every caller is a
+% buffered (FCFS family) or INF station, where the held servers reach the
+% service rate through the buffer; `reply` above stays the preference field.
+g.replynrm = true;
+if ~g.reply
+    for ind = 1:min(sn.nnodes, size(sn.replyblock, 1))
+        if ~any(sn.replyblock(ind,:) > 0) || ~sn.isstation(ind)
+            continue
+        end
+        if ~any(sn.sched(sn.nodeToStation(ind)) == [SchedStrategy.INF, SchedStrategy.FCFS, ...
+                SchedStrategy.LCFS, SchedStrategy.SIRO, SchedStrategy.HOL, SchedStrategy.SEPT, ...
+                SchedStrategy.LEPT, SchedStrategy.LCFSPR])
+            g.replynrm = false;
+        end
+    end
+end
 
 % State-dependent routing (setStateDepRouting) draws the destination from the
 % state through sn.rtfun, which the serial engine evaluates on every departure
@@ -132,12 +156,27 @@ if isfield(sn,'orbitJoinProb') && ~isempty(sn.orbitJoinProb)
 end
 
 % True BAS (BUG-110): a blocking station holds a completed job its full
-% destination refused in the held-job block of its local state, and only the
-% serial engine walks those arcs (become-blocked, transfer). The NRM merely
-% disables a departure towards a full destination, which keeps the job in
-% service and over-reports throughput (X Tput 1.218 against the exact 0.834 on
-% the BUG-110 model), so a BAS model runs on the serial engine.
+% destination refused in the held-job block of its local state (become-blocked,
+% transfer). Merely disabling a departure towards a full destination keeps the
+% job in service and over-reports throughput (X Tput 1.218 against the exact
+% 0.834 on the BUG-110 model), which is why the NRM carries held-job counters
+% (see `basnrm` below). `bas` is the PREFERENCE field: 'default' and 'parallel'
+% keep the serial engine for a BAS model, so their seeded answers do not move
+% (decision L355).
 g.bas = ~(isfield(sn,'isbasblocking') && ~isempty(sn.isbasblocking) && any(sn.isbasblocking(:) == 1));
+% The explicit 'nrm' arm serves true BAS in the NRM (solver_ssa_nrm
+% basPrecompute: held-job counters, free-share departures, a zero-time transfer
+% cascade) except at a PAS blocking station, whose buffer holds the whole ordered
+% list so the class-r jobs in service are not readable; `bas` above stays the
+% preference field, so 'default' and 'parallel' keep the serial engine.
+g.basnrm = true;
+if ~g.bas
+    for ind = find(sn.isbasblocking(:)' == 1)
+        if ind <= sn.nnodes && sn.isstation(ind) && sn.sched(sn.nodeToStation(ind)) == SchedStrategy.PAS
+            g.basnrm = false;
+        end
+    end
+end
 
 % True for every Cache node. The NRM models a cache access as an immediate
 % state-dependent class switch (read -> hit/miss/retrieval) at the cache node,
@@ -162,10 +201,12 @@ g.fcr = true;
 % it RAISED from inside the builder, which the default dispatch reached
 % unconditionally on every net; the serial engine (State.afterGlobalEvent)
 % serves all four, so they are a fallback condition and not a solver refusal.
-% A marking-dependent firing rate is NOT among them: the serial engine applies
-% the g(marking) multiplier (State.afterGlobalEvent, as SolverCTMC does), but
-% the explicit 'nrm' arm REFUSES it rather than falling back, so it is a field
-% of its own, `firingdep`, which SSA_NRM_REFUSAL reads as well.
+% A marking-dependent firing rate is NOT among them: the NRM SPN engine applies
+% the g(marking) multiplier at every propensity refresh (spnPropG), as the
+% serial engine (State.afterGlobalEvent) and SolverCTMC do, so the explicit
+% 'nrm' arm runs it. It keeps a field of its own, `firingdep`, which only keeps
+% 'default' and 'parallel' on the serial engine, so their seeded answers do not
+% move (decision 2026-12-06).
 [g.firingdep, ~] = ssa_firingdep_refusal(sn);
 g.spn = true;
 if any(sn.nodetype == NodeType.Transition)

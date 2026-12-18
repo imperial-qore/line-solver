@@ -240,13 +240,20 @@ classdef RAP < Markovian
 
         function rap = fitMoments(moms)
             % RAP = FITMOMENTS(MOMS)
-            % Create RAP by fitting the given moments
-            % Uses BuTools RAPFromMoments algorithm
+            % Create a RENEWAL RAP by fitting the given raw moments: the
+            % interval law is the matrix-exponential (alpha, A) of BuTools
+            % MEFromMoments (as ME.fitMoments), and every arrival restarts
+            % it, so H0 = A and H1 = (-A e) alpha and every lag-k
+            % autocorrelation is zero. Same construction as the JAR
+            % RAP.fitMoments.
             %
-            % @param moms Array of moments
-            % @return rap RAP distribution matching the given moments
+            % @param moms The first 2n-1 raw moments, for a RAP of order n
+            % @return rap Renewal RAP matching the given moments
 
-            error('RAP.fitMoments() requires RAPFromMoments from BuTools. Use the RAP(H0, H1) constructor directly for now.');
+            [alpha, A] = MEFromMoments(moms);
+            alpha = reshape(alpha, 1, []);
+            H1 = (-A * ones(size(A,1),1)) * alpha;
+            rap = RAP(A, H1);
         end
 
         function rap = fitMomentsAndCorrelations(moms, corrs)
@@ -254,11 +261,16 @@ classdef RAP < Markovian
             % Create RAP by fitting the given moments and correlations
             % Uses BuTools RAPFromMomentsAndCorrelations algorithm
             %
-            % @param moms Array of moments
-            % @param corrs Array of lag-k correlations
+            % (Mitchell and van de Liefvoort, 2003). As BuTools warns, the
+            % joint densities of the result are not guaranteed nonnegative;
+            % the RAP constructor still checks the representation.
+            %
+            % @param moms The first 2n-1 raw moments, for a RAP of order n
+            % @param corrs At least 2n-3 lag-k autocorrelations, k = 1, 2, ...
             % @return rap RAP distribution matching the given moments and correlations
 
-            error('RAP.fitMomentsAndCorrelations() requires RAPFromMomentsAndCorrelations from BuTools. Use the RAP(H0, H1) constructor directly for now.');
+            [H0, H1] = RAPFromMomentsAndCorrelations(moms, corrs);
+            rap = RAP(H0, H1);
         end
     end
 end

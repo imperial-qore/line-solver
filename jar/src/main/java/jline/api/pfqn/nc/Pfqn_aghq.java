@@ -50,7 +50,7 @@ public final class Pfqn_aghq {
         double lGn;
 
         if (L.isEmpty() || N.isEmpty() || N.elementSum() == 0.0
-                || L.elementSum() < GlobalConstants.CoarseTol) {
+                || L.elementSum() < 1e-4) { // MATLAB pfqn_aghq.m: sum(L(:))<1e-4
             return Pfqn_le.pfqn_le(L, N, Z);
         }
 
@@ -60,7 +60,9 @@ public final class Pfqn_aghq {
         int d = M - 1;
 
         if (Z == null || Z.isEmpty() || Z.elementSum() < GlobalConstants.Zero) {
-            Ret.pfqnLeFpi ret = Pfqn_le_fpi.pfqn_le_fpi(L, N);
+            // MATLAB pfqn_aghq_fpi stops at 1e-11 or 100000 iterations, tighter than
+            // Pfqn_le's own fixed point
+            Ret.pfqnLeFpi ret = Pfqn_le_fpi.pfqn_le_fpi(L, N, 1e-11, 100000);
             Matrix umax = ret.u;
             double[] u = Pfqn_simplex.toVector(umax, M);
             double[][] A =

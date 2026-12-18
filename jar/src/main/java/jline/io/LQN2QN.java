@@ -82,7 +82,10 @@ import static jline.io.InputOutput.mfilename;
  *       the read step and sits on that node; its two CacheAccess successors
  *       become the hit and the miss class, and since the class switch is
  *       performed by the Cache node itself, the routes leaving it are written
- *       in the successor class.</li>
+ *       in the successor class. A read activity that carries host demand, a
+ *       think time or calls runs them first, as ordinary steps at its
+ *       processor, and the lookup is then one further step on the Cache node,
+ *       as the layered engine accesses the cache when the read completes.</li>
  *   <li>An asynchronous call is lowered to a non-blocking visit: the caller
  *       does not hold its server for the duration of the call, but it is
  *       serialised behind it, since a closed network has no means of creating
@@ -1161,47 +1164,10 @@ public class LQN2QN {
             }
 
             // phase-2 spawn mechanics: see _kb/06-solver-catalog.md ("LQN2QN")
-            if (repliesHere(aidx)) {
-                if (cacheNode != null && succ.size() >= 2) {
-                    // phase-2 opening at a cache read: see _kb/06-solver-catalog.md ("LQN2QN")
-                    int trigH = addStep(aidx, hostKey(tidx, trep), null,
-                            sname(lsn.names.get(aidx) + "_ph2h"), false, false, refKey);
-                    int trigM = addStep(aidx, hostKey(tidx, trep), null,
-                            sname(lsn.names.get(aidx) + "_ph2m"), false, false, refKey);
-                    addCacheRoute(entryStep, trigH);
-                    addCacheRoute(entryStep, trigM);
-                    if (hasRetrieval(tidx)) {
-                        line_warning(mfilename(new Object() {}), "Delayed-hit retrieval of "
-                                + lsn.names.get(tidx) + " is not represented on a cache read "
-                                + "with phase-2 successors.");
-                    }
-                    cacheWiring.add(new CacheWiring(cacheNode, entryStep, trigH, trigM,
-                            lsn.itemproc == null ? null : lsn.itemproc.get(eidx),
-                            (int) lsn.nitems.get(eidx), null, null));
-                    res.replyExits.add(new Port(trigH, false, 1.0));
-                    res.replyExits.add(new Port(trigM, false, 1.0));
-                    List<Integer> savedStack = new ArrayList<Integer>(threadStack);
-                    threadStack.clear();
-                    threadStack.add(ekey(tidx, trep));
-                    int nT0 = res.terminals.size();
-                    for (int hm = 0; hm < 2; hm++) {
-                        int sEntry = walk(succ.get(hm));
-                        if (stepNode.get(sEntry) != null) {
-                            int hmHead = addStep(aidx, hostKey(tidx, trep), null,
-                                    sname(lsn.names.get(aidx) + "_ph2b" + (hm + 1)), false, false, refKey);
-                            addRoute(new Port(hmHead, false, 1.0), sEntry, 1.0);
-                            sEntry = hmHead;
-                        }
-                        spawnPairs.add(new int[]{hm == 0 ? trigH : trigM, sEntry});
-                    }
-                    while (res.terminals.size() > nT0) {
-                        Port t = res.terminals.remove(nT0);
-                        ph2Exits.add(new double[]{t.step, t.isSignal ? 1.0 : 0.0, t.prob, refKey});
-                    }
-                    threadStack.clear();
-                    threadStack.addAll(savedStack);
-                    return entryStep;
-                }
+            // a replying cache read with a hit/miss pair is phase 1, as the layered engine
+            // serves it: the branches reply at their chain ends and a delayed hit waits for
+            // its fetch before the reply (see _kb/06-solver-catalog.md, "LQN2QN")
+            if (repliesHere(aidx) && !(cacheNode != null && succ.size() >= 2)) {
                 // phase-2 lift restricted to branch tail: see _kb/06-solver-catalog.md ("LQN2QN")
                 boolean okCtx = cacheNode == null
                         && (forkOwnerStack.isEmpty() || isAndJoinPre(aidx));
@@ -1280,8 +1246,8 @@ public class LQN2QN {
                 } else {
                     int hEntry = walk(succ.get(0));
                     int mEntry = walk(succ.get(1));
-                    addCacheRoute(entryStep, hEntry);
-                    addCacheRoute(entryStep, mEntry);
+                    addCacheRoute(exitPort.step, hEntry);
+                    addCacheRoute(exitPort.step, mEntry);
                     Queue fetch = null;
                     Distribution fetchSvc = null;
                     if (hasRetrieval(tidx)) {
@@ -1297,7 +1263,7 @@ public class LQN2QN {
                                     + "system, so they are not coalesced across concurrent misses.");
                         }
                     }
-                    cacheWiring.add(new CacheWiring(cacheNode, entryStep, hEntry, mEntry,
+                    cacheWiring.add(new CacheWiring(cacheNode, exitPort.step, hEntry, mEntry,
                             lsn.itemproc == null ? null : lsn.itemproc.get(eidx),
                             (int) lsn.nitems.get(eidx), fetch, fetchSvc));
                     return entryStep;
@@ -1436,19 +1402,12 @@ public class LQN2QN {
         private int makeActivitySteps(int aidx, int tidx, int refKey, int trep, Cache cacheNode) {
             int hidx = hostKey(tidx, trep);
 
-            if (cacheNode != null) {
-                // cache-read step: see _kb/06-solver-catalog.md ("LQN2QN")
+            if (cacheNode != null && !cacheReadHasWork(aidx)) {
+                // cache-read step: see _kb/06-solver-catalog.md ("LQN2QN").
+                // A read with no demand, think time or call is the lookup alone:
+                // one instantaneous step on the Cache node.
                 int readStep = addStep(aidx, hidx, null, sname(lsn.names.get(aidx)), false, false, refKey);
                 stepNode.set(readStep, cacheNode);
-                List<Integer> calls = lsn.callsof.get(aidx);
-                if (calls != null && !calls.isEmpty()) {
-                    line_warning(mfilename(new Object() {}),
-                            "Calls issued by cache read activity " + lsn.names.get(aidx) + " are ignored.");
-                }
-                if (isNonTrivial(lsn.hostdem == null ? null : lsn.hostdem.get(aidx))) {
-                    line_warning(mfilename(new Object() {}),
-                            "Host demand of cache read activity " + lsn.names.get(aidx) + " is ignored.");
-                }
                 visitedExit.put(aidx, new Port(readStep, false, 1.0));
                 return readStep;
             }
@@ -1566,8 +1525,27 @@ public class LQN2QN {
                     cur = new Port(nxt, false, 1.0);
                 }
             }
+            if (cacheNode != null) {
+                // A read that does work executes it first, as the layered engine
+                // does (host demand, think time, calls), and the cache is accessed
+                // when the activity completes: the lookup is a last step on the
+                // Cache node, which the hit/miss wiring reads as the read step.
+                int readStep = addStep(aidx, hidx, null, sname(lsn.names.get(aidx) + "_read"),
+                        false, false, refKey);
+                stepNode.set(readStep, cacheNode);
+                addRoute(cur, readStep, 1.0);
+                cur = new Port(readStep, false, 1.0);
+            }
             visitedExit.put(aidx, cur);
             return entryStep;
+        }
+
+        /** True when a cache read carries host demand, a think time or a call, which run before the lookup. */
+        private boolean cacheReadHasWork(int aidx) {
+            List<Integer> calls = lsn.callsof == null ? null : lsn.callsof.get(aidx);
+            return (calls != null && !calls.isEmpty())
+                    || actThinkOf(aidx) != null
+                    || isNonTrivial(lsn.hostdem == null ? null : lsn.hostdem.get(aidx));
         }
     }
 

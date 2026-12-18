@@ -55,12 +55,20 @@ import numpy as np
 from scipy.integrate import solve_ivp
 
 from ..options import FLDResult, SolverFLDOptions
-from ..utils.phase_type import (extract_mu_phi_from_phase_type, is_mapt, is_pht,
+from ..utils.phase_type import (extract_mu_phi_from_phase_type, is_mapt, is_nhpp, is_pht,
                                 prepare_phase_type_structures, schedule_segments)
 from ..utils.ratemult import ratemult_max_step
 from line_solver.api.sn import SchedStrategy
 from line_solver.constants import GlobalConstants
 from line_solver.api.io.errors import LineNumericalError
+
+
+def _nhpp_segments(proc_slot):
+    """(breakpoints, rates, cyclic) of an NHPP sn.proc slot {breakpoints, rates, cyclic}."""
+    bp = np.asarray(proc_slot[0], dtype=float).ravel()
+    rates = np.asarray(proc_slot[1], dtype=float).ravel()
+    cyclic = bool(np.asarray(proc_slot[2]).ravel()[0])
+    return bp, rates, cyclic
 
 
 class KoPenderMethod:
@@ -71,6 +79,11 @@ class KoPenderMethod:
         self.options = options
         self.runtime = 0.0
         self.linear = True  # cleared when a finite-server station is present
+        # Station-to-station routing, (M*K, M*K): sn.rt is indexed by STATEFUL
+        # node, and a Router (stateful but not a station) would shift every
+        # station-major row after it. sn_rt_stations absorbs such nodes exactly.
+        from line_solver.api.sn.transforms import sn_rt_stations
+        self.rt_st = np.asarray(sn_rt_stations(sn)[0], dtype=float)
 
     # ------------------------------------------------------------------
     # structure
@@ -123,6 +136,16 @@ class KoPenderMethod:
             entries = []
             for i in range(sn.nstations):
                 for c in range(sn.nclasses):
+                    if is_nhpp(sn, i, c):
+                        # AN NHPP IS A ONE-PHASE MAPt: its slot is {breakpoints,
+                        # rates, cyclic}, segment k the 1-by-1 pair (-lambda_k,
+                        # lambda_k), lifted in _structs_at. Reading it as its mean
+                        # rate integrated a constant stream under the one method
+                        # whose subject is the time-varying limit
+                        # (solver_fluid_kp.m local_schedule).
+                        bp, rates, cyclic = _nhpp_segments(sn.proc[i][c])
+                        entries.append((i, c, bp, len(rates), cyclic))
+                        continue
                     kind = 'MAPt' if is_mapt(sn, i, c) else ('PHt' if is_pht(sn, i, c) else None)
                     if kind is None:
                         continue
@@ -163,16 +186,22 @@ class KoPenderMethod:
             cache = {}
             self._seg_cache = cache
         if key not in cache:
-            if any(v is None for v in seg.values()):
-                # A silent process: zero every rate of the affected block.
-                proc, pie, ph = prepare_phase_type_structures(self.sn)
-                for (i, c), v in seg.items():
-                    if v is None:
-                        D0, D1 = proc[i][c]
-                        proc[i][c] = [np.zeros_like(D0), np.zeros_like(D1)]
-                cache[key] = (proc, pie, ph)
-            else:
-                cache[key] = prepare_phase_type_structures(self.sn, segment=seg)
+            # Each block takes the segment in force; a block past its
+            # non-cyclic horizon (v None) is silent, every rate zero, while
+            # the other blocks keep their own segment, as the JAR pairAt and
+            # MATLAB local_rates read them (this branch used to hand every
+            # block the nominal as soon as one was silent).
+            proc, pie, ph = prepare_phase_type_structures(self.sn, segment=seg)
+            for (i, c), v in seg.items():
+                if v is None:
+                    D0, D1 = proc[i][c]
+                    proc[i][c] = [np.zeros_like(D0), np.zeros_like(D1)]
+                elif is_nhpp(self.sn, i, c):
+                    # prepare_phase_type_structures gives an NHPP its nominal
+                    # exponential; under kp the segment in force is the pair.
+                    lam = float(_nhpp_segments(self.sn.proc[i][c])[1][int(v)])
+                    proc[i][c] = [np.array([[-lam]]), np.array([[lam]])]
+            cache[key] = (proc, pie, ph)
         return cache[key][0], cache[key][1]
 
     def _breakpoint_grid(self, t0: float, tend: float) -> np.ndarray:
@@ -203,7 +232,7 @@ class KoPenderMethod:
         """
         sn = self.sn
         K = sn.nclasses
-        rt = np.asarray(sn.rt)
+        rt = self.rt_st
         ublk = {(i, c): (off, h) for (i, c, off, h) in ublocks}
         xblk = {(i, c): (off, h) for (i, c, off, h) in xblocks}
 
@@ -270,7 +299,7 @@ class KoPenderMethod:
         """Rate vector f(t, q) of the enumerated events."""
         sn = self.sn
         K = sn.nclasses
-        rt = np.asarray(sn.rt)
+        rt = self.rt_st
         proc, pie = self._structs_at(t)
         ublk = {(i, c): (off, h) for (i, c, off, h) in ublocks}
         xblk = {(i, c): (off, h) for (i, c, off, h) in xblocks}

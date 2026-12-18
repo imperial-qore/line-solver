@@ -13,6 +13,7 @@ import jline.api.mam.Map_normalize;
 import jline.api.mam.Map_scale;
 import jline.api.mam.Map_scv;
 import jline.api.mam.Map2_fit;
+import jline.io.LineNumericalException;
 import jline.io.Ret;
 import jline.io.Ret.mamMAPFitReturn;
 import jline.api.mam.Aph_fit;
@@ -54,6 +55,52 @@ public final class KPCFit {
     public static final double KPCFIT_TOL = 1e-10;
 
     private KPCFit() {}
+
+
+    /**
+     * True for Map_block's refusal of an infeasible moment set at SCV >= 3,
+     * recognised by the error identifier LINE:numerical:Infeasible alone, as
+     * MATLAB's isBlockRefusal (kpcfit_sub_compose, kpcfit_ph_search) does, never
+     * by the wording of the message; any other error is rethrown.
+     */
+    private static boolean isBlockRefusal(LineNumericalException ex) {
+        return jline.api.mam.Map_block.INFEASIBLE_ID.toString().equals(ex.getIdentifier());
+    }
+
+    /**
+     * MAP(2) with a balanced-means hyperexponential marginal of mean E1 and
+     * SCV &gt;= 1 and autocorrelation decay rate g, as MATLAB kpcfit_sub_compose's
+     * balancedH2Block: the fallback for a block that map_block refuses.
+     *
+     * <p>The branch probabilities p1 = (1 + sqrt((SCV-1)/(SCV+1)))/2, p2 = 1 - p1
+     * and rates mu_i = 2 p_i / E1 give each branch the mean contribution E1/2, so
+     * the marginal has mean E1 and second moment E1^2 (SCV+1) for every SCV &gt;= 1
+     * (SCV = 1 is the exponential). The embedded chain P = g I + (1-g) e (p1, p2)
+     * has stationary vector (p1, p2), so every inter-event time is that H2, and its
+     * non-unit eigenvalue g is the autocorrelation decay rate. P is stochastic only
+     * for g &gt;= -p2/p1, so a more negative g is raised to that bound; the mean and
+     * the SCV hold for every g.
+     */
+    static MatrixCell balancedH2Block(double E1, double SCV, double g) {
+        double p1 = (1.0 + Math.sqrt((SCV - 1.0) / (SCV + 1.0))) / 2.0;
+        double p2 = 1.0 - p1;
+        double[] mu = {2.0 * p1 / E1, 2.0 * p2 / E1};
+        double[] alpha = {p1, p2};
+        double gg = Math.max(g, -p2 / p1);
+        Matrix D0 = new Matrix(2, 2);
+        Matrix D1 = new Matrix(2, 2);
+        for (int i = 0; i < 2; i++) {
+            D0.set(i, i, -mu[i]);
+            for (int k = 0; k < 2; k++) {
+                double pik = (1.0 - gg) * alpha[k] + (i == k ? gg : 0.0);
+                D1.set(i, k, mu[i] * pik);
+            }
+        }
+        MatrixCell cell = new MatrixCell(2);
+        cell.set(0, D0);
+        cell.set(1, D1);
+        return cell;
+    }
 
     private static MatrixCell arrayToMatrixCell(Matrix[] arr) {
         MatrixCell cell = new MatrixCell(arr.length);
@@ -839,16 +886,32 @@ public final class KPCFit {
 
         for (int j = 1; j < J; j++) {
             MatrixCell MAPj;
+            double E2_j = (1 + SCVj[j]) * E1j[j] * E1j[j];
+            // Outside the try below on purpose: only map_block's refusal is an
+            // infeasible block, and any other error must reach the caller
+            Matrix[] mapArr;
             try {
-                double E2_j = (1 + SCVj[j]) * E1j[j] * E1j[j];
-                Matrix[] mapArr = Map_feasblock.map_feasblock(E1j[j], E2_j, E3j[j], G2j[j]);
-                MAPj = arrayToMatrixCell(mapArr);
+                mapArr = Map_feasblock.map_feasblock(E1j[j], E2_j, E3j[j], G2j[j]);
+            } catch (LineNumericalException ex) {
+                // map_block refuses an infeasible moment set at SCV >= 3 instead
+                // of returning a matrix that is not a MAP: an infeasible MAP here
+                if (!isBlockRefusal(ex)) {
+                    throw ex;
+                }
+                mapArr = null;
+            }
+            try {
+                MAPj = mapArr == null ? null : arrayToMatrixCell(mapArr);
 
                 boolean feasible;
-                try {
-                    feasible = isMapFeasible(MAPj);
-                } catch (Exception ex) {
+                if (MAPj == null) {
                     feasible = false;
+                } else {
+                    try {
+                        feasible = isMapFeasible(MAPj);
+                    } catch (Exception ex) {
+                        feasible = false;
+                    }
                 }
 
                 if (!feasible) {
@@ -865,50 +928,15 @@ public final class KPCFit {
                         } else {
                             MAPj = fitResult1.MAP;
                         }
-                        try {
-                            Matrix D0orig = MAPj.get(0);
-                            int n = D0orig.getNumRows();
-                            if (n == 2) {
-                                Matrix negInvD0 = D0orig.inv();
-                                for (int ii = 0; ii < n; ii++) {
-                                    for (int jj = 0; jj < n; jj++) {
-                                        negInvD0.set(ii, jj, -negInvD0.get(ii, jj));
-                                    }
-                                }
-                                java.util.List<org.apache.commons.math3.complex.Complex> eigenValuesList = negInvD0.eig();
-                                org.apache.commons.math3.complex.Complex[] eigenValues =
-                                        (eigenValuesList == null) ? null
-                                                : eigenValuesList.toArray(new org.apache.commons.math3.complex.Complex[0]);
-                                if (eigenValues != null && eigenValues.length >= n) {
-                                    Matrix D0new = new Matrix(n, n);
-                                    for (int ii = 0; ii < n; ii++) {
-                                        D0new.set(ii, ii, -1.0 / eigenValues[ii].getReal());
-                                    }
-                                    Matrix P = Map_embedded.map_embedded(MAPj);
-                                    java.util.List<org.apache.commons.math3.complex.Complex> pEigList = P.eig();
-                                    org.apache.commons.math3.complex.Complex[] pEig =
-                                            (pEigList == null) ? null
-                                                    : pEigList.toArray(new org.apache.commons.math3.complex.Complex[0]);
-                                    if (pEig != null && pEig.length >= n) {
-                                        double pMinReal = pEig[0].getReal();
-                                        for (int ii = 1; ii < pEig.length; ii++) {
-                                            if (pEig[ii].getReal() < pMinReal) pMinReal = pEig[ii].getReal();
-                                        }
-                                        Matrix D1new = new Matrix(n, n);
-                                        for (int ii = 0; ii < n; ii++) {
-                                            D1new.set(ii, 0, -D0new.get(ii, ii) * pMinReal);
-                                            D1new.set(ii, 1, -D0new.get(ii, ii) * (1 - pMinReal));
-                                        }
-                                        MatrixCell newCell = new MatrixCell(2);
-                                        newCell.set(0, D0new);
-                                        newCell.set(1, D1new);
-                                        MAPj = Map_normalize.map_normalize(newCell);
-                                    }
-                                }
-                            }
-                        } catch (Exception ex) {
-                            // ignore
+                        // map2_fit gates the block and supplies its autocorrelation
+                        // decay rate, the non-unit eigenvalue trace(P)-1 of its
+                        // embedded chain; the block is the moment-preserving H2
+                        Matrix P = Map_embedded.map_embedded(MAPj);
+                        double trP = 0.0;
+                        for (int ii = 0; ii < P.getNumRows(); ii++) {
+                            trP += P.get(ii, ii);
                         }
+                        MAPj = balancedH2Block(E1j[j], SCVj[j], trP - 1.0);
                     }
                 }
             } catch (Exception e) {

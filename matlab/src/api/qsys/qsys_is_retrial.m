@@ -172,15 +172,10 @@ if isempty(arrivalProc) || ~iscell(arrivalProc) || length(arrivalProc) < 2
     return;
 end
 
-% Check if arrival is MAP/BMAP (has matrix structure)
-% For BMAP: proc is {D0, D1, D2, ...} or {alpha, A} for MAP
-% For Exp/PH at source: it's {1, -lambda} format
-if ~iscell(arrivalProc{1}) && size(arrivalProc{1}, 2) > 1
-    % This looks like a PH representation {alpha, A}, convert from arrival to MAP
-    % For now, we accept it - the solver_mam_retrial will handle conversion
-elseif iscell(arrivalProc{1})
-    % This might be BMAP format already
-end
+% Any cell of at least two blocks is accepted here: sn.proc holds the arrival
+% in MAP form {D0, D1} (BMAP {D0, D1, D2, ...}, Exp/PH/Erlang as their renewal
+% MAP), and solver_mam_retrial reads the blocks with extractBMAPMatrices after
+% assertMarkovian has refused a non-Markovian law by name.
 
 % Validate service process (must be PH/Exp)
 serviceProc = sn.proc{retrialStation}{retInfo.classIdx};

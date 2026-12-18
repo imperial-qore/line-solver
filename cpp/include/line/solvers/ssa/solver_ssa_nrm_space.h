@@ -48,16 +48,12 @@
  * than silently collapsed onto its mean rate, which would report the right
  * throughput and the wrong queue length.
  *
- * ONE DELIBERATE DIVERGENCE, and it is a reference defect that MATLAB has
- * already fixed on the other side. `solver_ssa_nrm_space.m` line 295 draws the
- * destination with `1+find(rand>=cdfVec{kfire},1)`. `find(...,1)` returns the
- * FIRST true index and the predicate holds on a prefix, so the expression
- * collapses to 2 for every draw above `cdfVec(1)`: with three or more
- * destinations the third onwards are never selected. `solver_ssa_nrm.m` line
- * 1464 names this misuse in a comment and uses the inverse CDF instead, and
- * `NrmEngine` is ported from the fixed form. This file uses the fixed form too,
- * because reproducing the defect would silently misroute jobs and would make the
- * two engines disagree on exactly the models they exist to cross-check.
+ * DESTINATION DRAW. The destination is drawn by inverse CDF: the first entry
+ * of the cumulative routing vector that exceeds the uniform. MATLAB's
+ * `solver_ssa_nrm_space.m` used `1+find(rand>=cdfVec{kfire},1)` until
+ * 2026-11-29, which collapses to 2 for every draw above `cdfVec(1)`, so with
+ * three or more destinations the third onwards were never chosen. MATLAB now
+ * uses the same inverse CDF as this file and `NrmEngine`.
  *
  * DOUBLE ONLY, for the reason `solver_ssa_nrm.h` gives: the clocks are `-log(u)`
  * of a uniform, there is no exact value to compute, and the answer's error is

@@ -101,10 +101,15 @@ std::size_t count_bscc(const Matrix<T>& Q) {
 /**
  * @param Q generator; the diagonal is recomputed by the block decomposition
  * @param init_index row of the declared initial state, or npos when absent
+ * @param pi0seed the first-entry distribution of a VANISHING initial state
+ *        (`CtmcResult::pi0_seed`, MATLAB `pi0seed`), used when `init_index` is
+ *        npos: stochastic complementation removed the declared state, so this
+ *        is the distribution the chain actually starts from; ignored when empty
  */
 template <class T>
 CtmcStationaryResult<T> ctmc_stationary(const Matrix<T>& Q,
-                                        std::size_t init_index = static_cast<std::size_t>(-1)) {
+                                        std::size_t init_index = static_cast<std::size_t>(-1),
+                                        const std::vector<T>& pi0seed = std::vector<T>()) {
     const std::size_t npos = static_cast<std::size_t>(-1);
     const std::size_t n = Q.rows();
     if (Q.cols() != n) throw InputError("ctmc_stationary: generator is not square");
@@ -115,6 +120,9 @@ CtmcStationaryResult<T> ctmc_stationary(const Matrix<T>& Q,
         if (init_index >= n) throw InputError("ctmc_stationary: initial state index out of range");
         pi0.assign(n, num_traits<T>::from_int(0));
         pi0[init_index] = num_traits<T>::from_int(1);
+        out.seeded = true;
+    } else if (pi0seed.size() == n) {
+        pi0 = pi0seed;
         out.seeded = true;
     }
 

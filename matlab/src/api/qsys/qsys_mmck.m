@@ -60,20 +60,9 @@ if ~isnumeric(K) || ~isscalar(K) || ~isreal(K) || K < c || floor(K) ~= K
     line_error(mfilename, 'K must be an integer >= c');
 end
 
-a = lambda / mu;
-rho = a / c;
-
-% Build unnormalized stationary distribution
-p = zeros(1, K+1);
-% Levels 0..c-1: Erlang-B partial sum terms
-for n = 0:(c-1)
-    p(n+1) = a^n / factorial(n);
-end
-% Levels c..K: geometric tail in rho beyond level c
-ac_over_cfact = a^c / factorial(c);
-for n = c:K
-    p(n+1) = ac_over_cfact * rho^(n-c);
-end
+n = 0:K;
+logp = n * (log(lambda) - log(mu)) - gammaln(min(n,c)+1) - max(n-c,0) * log(c);
+p = exp(logp - max(logp));
 % Normalize
 S = sum(p);
 if ~isfinite(S) || S <= 0
@@ -85,7 +74,7 @@ p = p / S;
 levels = 0:K;
 L = levels * p(:);                    % Mean # in system
 p_K = p(K+1);                         % Blocking probability
-lambdaEff = lambda * (1 - p_K);       % Effective throughput
+lambdaEff = lambda * sum(p(1:K));       % Effective throughput
 n_waiting = max(0, levels - c);       % Jobs waiting at each level
 Lq = n_waiting * p(:);                % Mean # in queue
 util = lambdaEff / (c * mu);          % Per-server utilization
@@ -107,7 +96,7 @@ result.throughput       = lambdaEff;
 result.lossProbability  = p_K;
 result.queueLengthDist  = p;
 result.varQueueLength   = (levels.^2) * p(:) - L^2;
-Pi = p(1:K) / (1 - p_K);
+Pi = p(1:K) / sum(p(1:K));
 result.arrivalDist      = Pi;
 nw = c:(K-1);
 m = nw - c + 1;

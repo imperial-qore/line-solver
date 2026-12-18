@@ -107,11 +107,27 @@ public class LineException extends RuntimeException {
         return errorId.toString();
     }
 
-    /**
-     * The vocabulary id of any throwable: its own for a {@link LineException},
-     * {@code LINE:Error} otherwise.
-     */
+    /** The first classified LINE failure in the cause chain. */
     public static ErrorId errorIdOf(Throwable t) {
-        return t instanceof LineException ? ((LineException) t).getErrorId() : ErrorId.UNCLASSIFIED;
+        for (int depth = 0; t != null && depth < 64; depth++, t = t.getCause()) {
+            if (t instanceof LineException) {
+                ErrorId id = ((LineException) t).getErrorId();
+                if (id.getCategory() != null) {
+                    return id;
+                }
+            }
+        }
+        return ErrorId.UNCLASSIFIED;
+    }
+
+    /** Re-throw a worker or reflected method's failure at its calling boundary. */
+    public static RuntimeException propagate(Throwable cause) {
+        if (cause instanceof Error) {
+            throw (Error) cause;
+        }
+        if (cause instanceof RuntimeException) {
+            return (RuntimeException) cause;
+        }
+        return create(errorIdOf(cause), cause.toString(), cause);
     }
 }

@@ -82,7 +82,9 @@ public final class Q_CT_MAP_D_C {
             k++;
         }
 
-        int numBlocks = 1 + Ps.size();
+        // A = zeros(m, max(c+1,k)*m): the NSF blocks are padded with zero blocks
+        // up to c+1, as Q_CT_MAP_D_C.m does
+        int numBlocks = Math.max(c + 1, 1 + Ps.size());
         Matrix A = new Matrix(m, m * numBlocks);
 
         for (int i = 0; i < m; i++) {
@@ -207,7 +209,90 @@ public final class Q_CT_MAP_D_C {
     private static List<Double> computeRefinedWaitingTime(
             Matrix pi, Matrix D0, Matrix P0, Matrix P1, double lambda, double s, int c, int m,
             Matrix thetaA, List<Double> baseW, int numSteps, double epsilon) {
-        // Simplified: returns base waiting time list (matches the JAR fallback behavior).
-        return baseW;
+        // Port of the NumSteps > 1 arm of Q_CT_MAP_D_C.m: W(t) at
+        // t = {tau, s+tau, 2s+tau, ...} for tau = step*s/NumSteps, through the
+        // vectors g of Neuts, P(0,tau) g_i = sum_{j<=i} pi_j - sum_k g_k P(i-k,tau).
+        int nW = baseW.size();
+        double wtAccum = baseW.get(nW - 1);
+        int numBlocks = pi.getNumCols() / m;
+        List<double[]> rows = new ArrayList<double[]>();
+        double[] wBase = new double[nW];
+        for (int idx = 0; idx < nW; idx++) {
+            wBase[idx] = baseW.get(idx);
+        }
+        rows.add(wBase);
+
+        for (int step = 1; step < numSteps; step++) {
+            double tau = step * s / numSteps;
+            double[] hTau = computePoissonTerms(lambda * tau, epsilon);
+            int Pterms = hTau.length;
+
+            Matrix[] Kold = new Matrix[Pterms];
+            Kold[0] = Matrix.eye(m);
+            for (int j = 1; j < Pterms; j++) {
+                Kold[j] = Kold[j - 1].mult(P0);
+            }
+
+            // P(0,tau) and P(k,tau), k > 0
+            Matrix P0tau = matrixExpm(D0.scale(tau));
+            Matrix Ptot = P0tau.copy();
+            List<Matrix> Ptau = new ArrayList<Matrix>();
+            int k = 1;
+            double probCum = minRowSum(Ptot);
+            while (probCum < 1 - epsilon) {
+                Matrix[] K = new Matrix[Pterms];
+                K[0] = P1.mult(Kold[0]);
+                double htemp = (k > Pterms) ? poissonPdf(k, lambda * tau) : hTau[k - 1];
+                Matrix Pk = K[0].scale(htemp);
+                for (int j = 1; j < Pterms; j++) {
+                    K[j] = P0.mult(K[j - 1]).add(P1.mult(Kold[j]));
+                    htemp = htemp * lambda * tau / (k + j);
+                    Pk = Pk.add(K[j].scale(htemp));
+                }
+                Ptau.add(Pk);
+                Ptot = Ptot.add(Pk);
+                Kold = K;
+                probCum = minRowSum(Ptot);
+                k++;
+            }
+            int Kmax = Ptau.size();
+
+            // Vectors g (h in Neuts), rows 1..numBlocks in the reference's 1-based numbering
+            Matrix sumPi = pi.getSlice(0, 1, 0, m);
+            Matrix[] g = new Matrix[numBlocks];
+            g[0] = sumPi.rightMatrixDivide(P0tau);
+            int i = 2;
+            while (g[i - 2].elementSum() < wtAccum && i <= numBlocks) {
+                sumPi = sumPi.add(pi.getSlice(0, 1, (i - 1) * m, i * m));
+                int Kstart = Math.max(0, i - 1 - Kmax);
+                Matrix sumG = g[Kstart].mult(Ptau.get(i - 2 - Kstart));
+                for (int kk = Kstart + 2; kk <= i - 1; kk++) {
+                    sumG = sumG.add(g[kk - 1].mult(Ptau.get(i - kk - 1)));
+                }
+                g[i - 1] = sumPi.sub(sumG).rightMatrixDivide(P0tau);
+                i++;
+            }
+            for (int r = i - 1; r < numBlocks; r++) {
+                g[r] = thetaA.copy();
+            }
+
+            // W(t) at t = {tau, s+tau, 2s+tau, ...}
+            double[] wt = new double[nW];
+            wt[nW - 1] = 1.0;
+            wt[0] = g[c - 1].elementSum();
+            for (int ii = 2; ii <= nW - 1; ii++) {
+                wt[ii - 1] = g[ii * c - 1].elementSum();
+            }
+            rows.add(wt);
+        }
+
+        // w = reshape([w; wt_1; ...; wt_{NumSteps-1}], 1, []): column-major interleave
+        List<Double> out = new ArrayList<Double>();
+        for (int col = 0; col < nW; col++) {
+            for (int row = 0; row < rows.size(); row++) {
+                out.add(rows.get(row)[col]);
+            }
+        }
+        return out;
     }
 }

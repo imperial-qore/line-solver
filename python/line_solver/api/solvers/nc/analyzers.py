@@ -155,8 +155,12 @@ def solver_nc_analyzer(
         if ret_floor.X is not None and ret_ceil.X is not None:
             result.XN = ret_floor.X + eta * (ret_ceil.X - ret_floor.X)
 
-        # Interpolate lG
-        result.lG = ret_floor.lG + np.sum(eta) * (ret_floor.lG - ret_ceil.lG)
+        # Interpolate lG in log space between the floor and the ceiling solve
+        # (solver_nc_analyzer.m): the weight is the mean fraction over the
+        # fractional classes. It used to read lGf + sum(eta)*(lGf - lGc), which
+        # extrapolates away from the ceiling.
+        _w = float(np.mean(eta[eta > FINE_TOL]))
+        result.lG = ret_floor.lG + _w * (ret_ceil.lG - ret_floor.lG)
 
         result.it = ret_floor.it + ret_ceil.it
         result.method = ret_ceil.method
@@ -263,8 +267,12 @@ def solver_ncld_analyzer(
         if ret_floor.X is not None and ret_ceil.X is not None:
             result.XN = ret_floor.X + eta * (ret_ceil.X - ret_floor.X)
 
-        # Interpolate lG
-        result.lG = ret_floor.lG + np.sum(eta) * (ret_floor.lG - ret_ceil.lG)
+        # Interpolate lG in log space between the floor and the ceiling solve
+        # (solver_nc_analyzer.m): the weight is the mean fraction over the
+        # fractional classes. It used to read lGf + sum(eta)*(lGf - lGc), which
+        # extrapolates away from the ceiling.
+        _w = float(np.mean(eta[eta > FINE_TOL]))
+        result.lG = ret_floor.lG + _w * (ret_ceil.lG - ret_floor.lG)
 
         result.it = ret_floor.it + ret_ceil.it
         result.method = ret_ceil.method

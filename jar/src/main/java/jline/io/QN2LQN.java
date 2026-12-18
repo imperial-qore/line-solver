@@ -93,10 +93,11 @@ public class QN2LQN {
                 T[i] = new Task(lqn, "T_" + sn.nodenames.get(i), Integer.MAX_VALUE, SchedStrategy.INF);
                 T[i].on(P[i]);
 
+                int isf = (int) sn.nodeToStateful.get(i); // sn.visits rows are stateful-indexed
                 for (int r = 0; r < nClasses; r++) {
                     int c = findChain(sn, r);
                     Matrix visits = sn.visits.get(c);
-                    if (visits.get(i, r) > 0) {
+                    if (visits.get(isf, r) > 0) {
                         E[i][r] = new Entry(lqn, "E" + (i + 1) + "_" + (r + 1));
                         E[i][r].on(T[i]);
                         Distribution serviceDist = ((jline.lang.nodes.Queue) model.getNodes().get(i)).getService(model.getClasses().get(r));
@@ -140,14 +141,19 @@ public class QN2LQN {
                     }
                 }
             } else if (nodeType == NodeType.Queue || nodeType == NodeType.Delay) {
+                int ist = (int) sn.nodeToStation.get(i); // sn.refstat is station-indexed
+                int isf = (int) sn.nodeToStateful.get(i); // sn.visits rows are stateful-indexed
                 for (int r = 0; r < nClasses; r++) {
                     int c = findChain(sn, r);
                     Matrix visits = sn.visits.get(c);
-                    if (visits.get(i, r) > 0) {
+                    if (visits.get(isf, r) > 0) {
                         Matrix inchainMat = sn.inchain.get(c);
                         int firstClassInChain = (int) inchainMat.get(0, 0);
+                        // NOT the chain anchor: this pairs one CLASS with its own reference
+                        // station, so it stays correct now that classes in a chain may name
+                        // different ones
                         int refstat = (int) sn.refstat.get(firstClassInChain);
-                        if (i == refstat && r == firstClassInChain) {
+                        if (ist == refstat && r == firstClassInChain) {
                             PA[c][i][r] = new Activity(lqn,
                                     "A" + (i + 1) + "_" + (r + 1),
                                     Immediate.getInstance());

@@ -301,14 +301,12 @@ struct BmapMap1Blocks {
  * Port of the block assembly and the stability test of
  * `solver_mam_bmap_map_1.m`.
  *
- * B0 IS NOT `qbd_mapmap1_blocks`'s Lbar. The reference adds the service
- * completion back onto the level-zero local block, `kron(I, S0 + S1)`, so the
- * service phase process keeps running while the queue is empty and the
- * completion it would have made is absorbed as a self-loop. That is a
- * modelling choice about an idle server, not an oversight, and it makes
- * B0 = A1 + A0 exactly. `qbd_mapmap1.h` instead stops the service process at
- * level zero with `kron(D0, I)`. The two chains differ, and both are here
- * under their own names.
+ * B0 is the STOPPED-SERVER block `kron(D0, I)`, the same as
+ * `qbd_mapmap1_blocks`'s Lbar: at level zero the service phase process is
+ * frozen in the phase the last completion left (alpha for a renewal PH
+ * service, since S1 = t*alpha) until the next arrival starts a service. The
+ * reference used to keep the service running while the queue was empty
+ * (`kron(I, S0 + S1)`), which on M/E2/1 missed Pollaczek-Khinchine.
  */
 template <class T>
 BmapMap1Blocks<T> solver_mam_bmap_map_1_blocks(const std::vector<Matrix<T>>& D,
@@ -328,7 +326,7 @@ BmapMap1Blocks<T> solver_mam_bmap_map_1_blocks(const std::vector<Matrix<T>>& D,
     b.A1 = madd(kron(D[0], Is), kron(Ia, service.D0));
     for (std::size_t k = 1; k <= b.K; ++k) b.Aup.push_back(kron(D[k], Is));
 
-    b.B0 = madd(kron(D[0], Is), kron(Ia, madd(service.D0, service.D1)));
+    b.B0 = kron(D[0], Is);
     b.Bup = b.Aup;
 
     b.lambda = batch_customer_rate(D);
@@ -355,7 +353,7 @@ struct MapBmap1Blocks {
     Matrix<T> A1;                  ///< level 0: phase changes only
     std::vector<Matrix<T>> Adown;  ///< Adown[k-1]: level -k, a batch service of k
 
-    Matrix<T> B1;                 ///< level 0 local block, service folded back
+    Matrix<T> B1;                 ///< level 0 local block, server stopped
     std::vector<Matrix<T>> Bto0;  ///< Bto0[j-1]: level j -> level 0, j = 1..K
 
     T lambda = num_traits<T>::from_int(0);
@@ -370,8 +368,8 @@ struct MapBmap1Blocks {
  *
  * THE BOUNDARY IS WHERE THE CLIPPING LIVES. `Bto0[j-1]` collects every batch
  * of size k >= j, so an oversized batch empties the queue instead of driving
- * the level negative, and `B1` collects the whole service mass at level zero
- * as a self-loop. Nothing is dropped: for every boundary level j the total
+ * the level negative, and `B1` is the stopped-server block kron(C0, I) at level
+ * zero. Nothing is dropped: for every boundary level j the total
  * outflow A0 + A1 + sum_{k<j} Adown[k-1] + Bto0[j-1] is again
  * kron(C0+C1, I) + kron(I, sum_k D_k), whose rows sum to zero. That identity
  * is the whole justification for the convention and is asserted in the tests.
@@ -407,8 +405,9 @@ MapBmap1Blocks<T> solver_mam_map_bmap_1_blocks(const Map<T>& arrival,
     b.A1 = madd(kron(arrival.D0, Is), kron(Ia, D[0]));
     for (std::size_t k = 1; k <= b.K; ++k) b.Adown.push_back(kron(Ia, D[k]));
 
-    b.B1 = b.A1;
-    for (std::size_t k = 1; k <= b.K; ++k) b.B1 = madd(b.B1, kron(Ia, D[k]));
+    // Level zero: the server is idle and its phase process is STOPPED, so only
+    // the arrival phase moves until the next arrival starts a service.
+    b.B1 = kron(arrival.D0, Is);
     for (std::size_t j = 1; j <= b.K; ++j) {
         Matrix<T> Bj(b.m, b.m, num_traits<T>::from_int(0));
         for (std::size_t k = j; k <= b.K; ++k) Bj = madd(Bj, kron(Ia, D[k]));

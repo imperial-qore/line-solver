@@ -456,6 +456,48 @@ public class LayeredModel {
     }
 
     /**
+     * Layered network solved without layer decomposition, through its Petri net image.
+     * <p>
+     * Features:
+     * - Two FCFS processors, reference task T1 (3 jobs) and a single-threaded server task T2
+     * - One synchronous call per cycle from T1 to T2
+     * - {@code jline.io.LQN2PN.convert(model)} translates the whole LQN into one generalised
+     *   stochastic Petri net: T1 is a closed class circulating through the place {@code T1_think},
+     *   the thread pool of T2 and each processor are classes of free/busy tokens, and the call
+     *   moves the caller's token to the request place of E2 and back at the reply
+     * - SolverCTMC on the net, with {@code config.state_space_gen = "reachable"} and
+     *   {@code force = true}, gives reference throughput 0.133957; SolverLN gives 0.134104
+     *
+     * @return configured layered network model
+     * @throws Exception if model creation fails
+     */
+    public static LayeredNetwork lqn_petrinet() throws Exception {
+        LayeredNetwork model = new LayeredNetwork("lqnPetriNet");
+
+        Processor P1 = new Processor(model, "P1", 1, SchedStrategy.FCFS);
+        Processor P2 = new Processor(model, "P2", 1, SchedStrategy.FCFS);
+
+        Task T1 = new Task(model, "T1", 3, SchedStrategy.REF).on(P1).setThinkTime(Exp.fitMean(10.0));
+        Task T2 = new Task(model, "T2", 1, SchedStrategy.FCFS).on(P2);
+
+        Entry E1 = new Entry(model, "E1").on(T1);
+        Entry E2 = new Entry(model, "E2").on(T2);
+
+        Activity A1 = new Activity(model, "AS1", Exp.fitMean(1.6)).on(T1);
+        A1.boundTo(E1);
+        Activity A2 = new Activity(model, "AS2", Immediate.getInstance()).on(T1);
+        A2.synchCall(E2, 1);
+        Activity A3 = new Activity(model, "AS3", Exp.fitMean(5.0)).on(T2);
+        A3.boundTo(E2);
+        Activity A4 = new Activity(model, "AS4", Exp.fitMean(1.0)).on(T2);
+        A4.repliesTo(E2);
+
+        T1.addPrecedence(ActivityPrecedence.Serial("AS1", "AS2"));
+        T2.addPrecedence(ActivityPrecedence.Serial("AS3", "AS4"));
+        return model;
+    }
+
+    /**
      * Layered network with infinite servers and APH service.
      * <p>
      * Features:
@@ -1058,18 +1100,17 @@ public class LayeredModel {
     }
 
     /**
-     * Large enterprise layered network model (ofbizExample substitute).
+     * A moderately large LQN of an Apache OFBiz deployment (lqn_ofbiz).
      * <p>
-     * Features:
-     * - 5 processors representing different system layers
-     * - Client layer with reference task (10 jobs) 
-     * - 3 service layers with FCFS tasks
-     * - Database layer with FCFS task
-     * - Serial activity precedence with synchronous calls
-     * - Representative of Apache OFBiz-style enterprise architecture
-     * - Each service layer makes database calls
+     * The model is READ, not built: it is the {@code ofbizExample.xml} resource, the
+     * same file as MATLAB's {@code examples/basic/layeredModel/lqn_ofbiz.xml}, which
+     * the MATLAB, Python and C++ twins parse as well. It has 9 processors and 9
+     * tasks, two of them reference tasks of 10 users each (think times 10 and 14)
+     * driving the request handlers of a front-end CPU. The runner
+     * {@code LayeredExamples.lqn_ofbiz} solves it with LQNS and with LN over NC
+     * layers, as the MATLAB example does.
      *
-     * @return configured large layered network model
+     * @return the parsed layered network, or null when the resource is missing or cannot be parsed
      * @throws Exception if model creation fails
      */
     public static LayeredNetwork lqn_ofbiz() throws Exception {
@@ -1260,6 +1301,162 @@ public class LayeredModel {
         T4.addPrecedence(ActivityPrecedence.Serial("AS3", "AS4"));
         T4.addPrecedence(ActivityPrecedence.Serial("AS5", "AS6"));
         T5.addPrecedence(ActivityPrecedence.Serial("AH13", "AH14"));
+
+        return model;
+    }
+
+    /**
+     * Creates the Sock Shop LQN of the ATOM autoscaler (lqn_atom_icdcs19):
+     * A. U. Gias, G. Casale, M. Woodside, "ATOM: Model-Driven Autoscaling for
+     * Microservices", ICDCS 2019, refined against the source of the Sock Shop
+     * services (microservices-demo: edge-router, front-end, catalogue, carts).
+     * <p>
+     * Demands, replication and the request mix are those of Fig. 3 of the
+     * paper. The structure follows the application rather than the figure:
+     * <ul>
+     * <li>Each user cycle issues exactly ONE HTTP request (an OR-fork at the
+     * client), and every request type has its own entry at the router and the
+     * front-end: Home, CatalogList, CatalogItem, CartGet, CartAdd, CartDelete.
+     * The figure folded List/Item into one Catalog entry and Get/Add/Delete
+     * into one Carts entry. The mix is the figure's: Home 0.34, Catalog 0.34
+     * split evenly over List and Item, Carts 0.32 split evenly over Get, Add
+     * and Delete.</li>
+     * <li>CartAdd calls CatalogSvc.Item before CartsSvc.Add: the front-end
+     * looks the price up in the catalogue (POST /cart in
+     * front-end/api/cart/index.js).</li>
+     * <li>Router (Traefik, Go), FrontEnd (Node.js event loop, non-blocking
+     * I/O) and CatalogSvc (Go, no sql.DB connection cap) hold no thread while
+     * waiting for a reply, so they are infinite-thread tasks. The FrontEnd
+     * processor is FCFS, since the single event loop runs each callback to
+     * completion. CartsSvc is Spring Boot on Tomcat, 200 worker threads by
+     * default. CatalogDb {151} and CartsDb {100} are the MySQL
+     * max_connections and MongoDB Java driver pool defaults, as in the
+     * figure.</li>
+     * <li>CartsDb operations per carts request, counted in the carts service
+     * with an item in the cart (one cart load is 2 queries, the cart plus a
+     * bulk fetch of its @DBRef items): Get 2, Add 8, Delete 8. The
+     * per-operation demand is the figure's 2.2 ms divided by the mean of 6
+     * operations per carts request, so a carts request still costs CartsDb
+     * 2.2 ms on average.</li>
+     * </ul>
+     * Call means: LINE reads a call mean under fan-out as the TOTAL over the
+     * callee replicas (LQNS reads it per replica), so a call mean of 1 here is
+     * one call.
+     *
+     * @return configured ATOM Sock Shop layered network model
+     * @throws Exception if model creation fails
+     */
+    public static LayeredNetwork lqn_atom_icdcs19() throws Exception {
+        LayeredNetwork model = new LayeredNetwork("atom_icdcs19");
+
+        // Processors, one CPU per container replica
+        Processor P0 = new Processor(model, "ClientProc", Integer.MAX_VALUE, SchedStrategy.INF);
+        Processor P1 = new Processor(model, "Proc1", 1, SchedStrategy.PS);    // edge router
+        Processor P2 = new Processor(model, "Proc2", 1, SchedStrategy.FCFS);  // front-end event loop
+        P2.setReplication(2);
+        Processor P3 = new Processor(model, "Proc3", 1, SchedStrategy.PS);    // catalogue
+        P3.setReplication(3);
+        Processor P4 = new Processor(model, "Proc4", 1, SchedStrategy.PS);    // carts
+        Processor P5 = new Processor(model, "Proc5", 1, SchedStrategy.PS);    // catalogue-db
+        Processor P6 = new Processor(model, "Proc6", 1, SchedStrategy.PS);    // carts-db
+
+        // Tasks
+        Task T0 = new Task(model, "Client", 3000, SchedStrategy.REF).on(P0);
+        T0.setThinkTime(Exp.fitMean(7.0));
+        Task T1 = new Task(model, "Router", Integer.MAX_VALUE, SchedStrategy.INF).on(P1);
+        Task T2 = new Task(model, "FrontEnd", Integer.MAX_VALUE, SchedStrategy.INF).on(P2);
+        T2.setReplication(2);
+        Task T3 = new Task(model, "CatalogSvc", Integer.MAX_VALUE, SchedStrategy.INF).on(P3);
+        T3.setReplication(3);
+        Task T4 = new Task(model, "CartsSvc", 200, SchedStrategy.FCFS).on(P4);
+        Task T5 = new Task(model, "CatalogDb", 151, SchedStrategy.FCFS).on(P5);
+        Task T6 = new Task(model, "CartsDb", 100, SchedStrategy.FCFS).on(P6);
+
+        // Fan-out (caller side) and fan-in (callee side), repl(a)*O = repl(b)*I
+        T1.setFanOut("FrontEnd", 2);
+        T2.setFanIn("Router", 1);
+        T2.setFanOut("CatalogSvc", 3);
+        T3.setFanIn("FrontEnd", 2);
+        T2.setFanOut("CartsSvc", 1);
+        T4.setFanIn("FrontEnd", 2);
+        T3.setFanOut("CatalogDb", 1);
+        T5.setFanIn("CatalogSvc", 3);
+
+        // Entries: one per request type at the router and at the front-end
+        String[] reqs = {"Home", "CatalogList", "CatalogItem", "CartGet", "CartAdd", "CartDelete"};
+        String[] routeNames = {"RouteHome", "RouteList", "RouteItem", "RouteCartGet", "RouteCartAdd", "RouteCartDelete"};
+        String[] reqActs = {"RHome", "RList", "RItem", "RCartGet", "RCartAdd", "RCartDelete"};
+        Entry browse = new Entry(model, "Browse").on(T0);
+        Entry[] route = new Entry[6];
+        for (int k = 0; k < 6; k++) {
+            route[k] = new Entry(model, routeNames[k]).on(T1);
+        }
+        Entry[] fe = new Entry[6];
+        for (int k = 0; k < 6; k++) {
+            fe[k] = new Entry(model, reqs[k]).on(T2);
+        }
+        Entry list = new Entry(model, "List").on(T3);
+        Entry item = new Entry(model, "Item").on(T3);
+        Entry get = new Entry(model, "Get").on(T4);
+        Entry add = new Entry(model, "Add").on(T4);
+        Entry delete = new Entry(model, "Delete").on(T4);
+        Entry catalogQuery = new Entry(model, "CatalogQuery").on(T5);
+        Entry cartsQuery = new Entry(model, "CartsQuery").on(T6);
+
+        // Client: each cycle issues exactly one request, chosen by the mix
+        Activity aBrowse = new Activity(model, "ABrowse", Immediate.getInstance()).on(T0).boundTo(browse);
+        List<Activity> requests = new ArrayList<Activity>();
+        for (int k = 0; k < 6; k++) {
+            requests.add(new Activity(model, reqActs[k], Immediate.getInstance()).on(T0)
+                    .synchCall(route[k], 1.0));
+        }
+        Activity aDone = new Activity(model, "ADone", Immediate.getInstance()).on(T0);
+        double[] mix = {0.34, 0.17, 0.17, 0.32 / 3, 0.32 / 3, 0.32 / 3};
+        Matrix probs = new Matrix(1, 6);
+        for (int k = 0; k < 6; k++) {
+            probs.set(0, k, mix[k]);
+        }
+        T0.addPrecedence(ActivityPrecedence.OrFork(aBrowse, requests, probs));
+        T0.addPrecedence(ActivityPrecedence.OrJoin(requests, aDone));
+
+        // Router: forwards each route to its front-end handler
+        for (int k = 0; k < 6; k++) {
+            new Activity(model, "A" + routeNames[k], Exp.fitMean(0.0012)).on(T1).boundTo(route[k])
+                    .synchCall(fe[k], 1.0).repliesTo(route[k]);
+        }
+
+        // Front-end handlers
+        new Activity(model, "AHome", Exp.fitMean(0.0021)).on(T2).boundTo(fe[0]).repliesTo(fe[0]);
+        new Activity(model, "ACatalogList", Exp.fitMean(0.0037)).on(T2).boundTo(fe[1])
+                .synchCall(list, 1.0).repliesTo(fe[1]);
+        new Activity(model, "ACatalogItem", Exp.fitMean(0.0037)).on(T2).boundTo(fe[2])
+                .synchCall(item, 1.0).repliesTo(fe[2]);
+        new Activity(model, "ACartGet", Exp.fitMean(0.0051)).on(T2).boundTo(fe[3])
+                .synchCall(get, 1.0).repliesTo(fe[3]);
+        new Activity(model, "ACartAdd", Exp.fitMean(0.0051)).on(T2).boundTo(fe[4])
+                .synchCall(item, 1.0).synchCall(add, 1.0).repliesTo(fe[4]);
+        new Activity(model, "ACartDelete", Exp.fitMean(0.0051)).on(T2).boundTo(fe[5])
+                .synchCall(delete, 1.0).repliesTo(fe[5]);
+
+        // Catalogue service: one MySQL query per request
+        new Activity(model, "AList", Exp.fitMean(0.0022)).on(T3).boundTo(list)
+                .synchCall(catalogQuery, 1.0).repliesTo(list);
+        new Activity(model, "AItem", Exp.fitMean(0.0019)).on(T3).boundTo(item)
+                .synchCall(catalogQuery, 1.0).repliesTo(item);
+
+        // Carts service: MongoDB operations per request (see the Javadoc)
+        new Activity(model, "AGet", Exp.fitMean(0.0048)).on(T4).boundTo(get)
+                .synchCall(cartsQuery, 2.0).repliesTo(get);
+        new Activity(model, "AAdd", Exp.fitMean(0.0174)).on(T4).boundTo(add)
+                .synchCall(cartsQuery, 8.0).repliesTo(add);
+        new Activity(model, "ADelete", Exp.fitMean(0.0056)).on(T4).boundTo(delete)
+                .synchCall(cartsQuery, 8.0).repliesTo(delete);
+
+        // Databases
+        new Activity(model, "ACatalogQuery", Exp.fitMean(0.0013)).on(T5).boundTo(catalogQuery)
+                .repliesTo(catalogQuery);
+        new Activity(model, "ACartsQuery", Exp.fitMean(0.0022 / 6)).on(T6).boundTo(cartsQuery)
+                .repliesTo(cartsQuery);
 
         return model;
     }

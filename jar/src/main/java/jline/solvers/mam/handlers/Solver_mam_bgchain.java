@@ -92,9 +92,11 @@ import jline.util.matrix.MatrixCell;
  * there makes the open queue length inherit the SCV-sensitivity of an M/PH/1
  * FCFS queue -- measured, a HyperExp of SCV 4 read 21% high where the exact
  * answer is the exponential one to five digits. At an FCFS station the service
- * law IS carried, and the background chain reads only the MEAN closed service
- * time, exact under PS by the same insensitivity and a first-moment surrogate
- * under FCFS.</p>
+ * law IS carried. The background chain reads only the MEAN closed service time
+ * at a PS or INF station, exact by the same insensitivity; at a FCFS station
+ * serving a non-exponential law it carries the service phases of the closed jobs
+ * in service ({@link Mam_bgchain_phased}, since 2026-12-04), which makes a single
+ * closed class exact there.</p>
  */
 public final class Solver_mam_bgchain {
     private Solver_mam_bgchain() {}
@@ -166,6 +168,14 @@ public final class Solver_mam_bgchain {
         boolean noAggr = (R == 1) || (naggr >= R - 1);
         int npass = noAggr ? 1 : R;
 
+        Matrix Sst = new Matrix(M, sn.nclasses);
+        for (int i = 0; i < M; i++) {
+            for (int k = 0; k < sn.nclasses; k++) {
+                double r = sn.rates.get(i, k);
+                Sst.set(i, k, (Double.isFinite(r) && r > 0) ? 1.0 / r : 0.0);
+            }
+        }
+
         double worst = 0.0;
         for (int pidx = 0; pidx < npass; pidx++) {
             List<List<Integer>> members = new ArrayList<List<Integer>>();
@@ -217,6 +227,50 @@ public final class Solver_mam_bgchain {
                 n *= binomial((int) Math.round(Nb) + m - 1, m - 1);
                 if (!Double.isFinite(n)) {
                     return Double.POSITIVE_INFINITY;
+                }
+            }
+            // A FCFS station serving a non-exponential law carries the
+            // phases of its jobs in service (Mam_bgchain_phased), which multiplies the
+            // count. The phase-free count is a lower bound of it, so a chain already
+            // above any usable size is not enumerated further.
+            if (n <= 1e6) {
+                int Bm = members.size();
+                int[] Nbs = new int[Bm];
+                boolean[][] suppm = new boolean[Mc][Bm];
+                Mam_bgchain_phased.ClassPh[][] phb = new Mam_bgchain_phased.ClassPh[Bm][Mc];
+                double[] flowOne = new double[C];
+                java.util.Arrays.fill(flowOne, 1.0);   // the phase COUNT does not depend on the weights
+                for (int b = 0; b < Bm; b++) {
+                    List<Integer> mem = members.get(b);
+                    double nbd = 0;
+                    for (int oi = 0; oi < mem.size(); oi++) {
+                        int o = mem.get(oi).intValue();
+                        nbd += dem.Nchain.get(0, o);
+                        for (int ii = 0; ii < Mc; ii++) {
+                            if (dem.Vchain.get(cst[ii], o) > GlobalConstants.Zero) suppm[ii][b] = true;
+                        }
+                    }
+                    Nbs[b] = (int) Math.round(nbd);
+                    for (int ii = 0; ii < Mc; ii++) {
+                        phb[b][ii] = Mam_bgchain_phased.classPh(sn, cst[ii], mem, dem.alpha, Sst, flowOne,
+                                dem.Vchain);
+                    }
+                }
+                SchedStrategy[] schedC = new SchedStrategy[Mc];
+                double[] nserversC = new double[Mc];
+                for (int ii = 0; ii < Mc; ii++) {
+                    schedC[ii] = sn.sched.get(sn.stations.get(cst[ii]));
+                    nserversC[ii] = sn.nservers.get(cst[ii], 0);
+                }
+                int[] phs = Mam_bgchain_phased.phasedStations(schedC, phb, suppm, Nbs);
+                if (phs.length > 0) {
+                    int[][] nph = new int[Mc][Bm];
+                    for (int ii = 0; ii < Mc; ii++) {
+                        for (int b = 0; b < Bm; b++) {
+                            nph[ii][b] = (phb[b][ii] != null) ? phb[b][ii].alpha.length : 1;
+                        }
+                    }
+                    n = Mam_bgchain_phased.phaseCount(Nbs, suppm, phs, nph, nserversC);
                 }
             }
             worst = Math.max(worst, n);
@@ -331,11 +385,12 @@ public final class Solver_mam_bgchain {
 
         // Open arrival streams
         double[] lambdaChain = new double[C];
+        Matrix refstatchain = jline.api.sn.SnGetRefstatChain.snGetRefstatChain(sn);
         Map<Integer, MatrixCell> chainArrival = new HashMap<Integer, MatrixCell>();
         for (int ci = 0; ci < openChains.size(); ci++) {
             int c = openChains.get(ci).intValue();
             Matrix inchain = sn.inchain.get(Integer.valueOf(c));
-            int isrc = (int) sn.refstat.get((int) inchain.get(0), 0);
+            int isrc = (int) refstatchain.get(c, 0);
             double lam = 0;
             MatrixCell acc = null;
             Station srcStation = sn.stations.get(isrc);
@@ -550,8 +605,18 @@ public final class Solver_mam_bgchain {
                     cshareC[ii] = cshare[cst[ii]];
                 }
 
+                // Service law of each background class at each support station: the
+                // chain carries the phases of the jobs in service wherever a FCFS
+                // station serves a non-exponential law (Mam_bgchain_phased).
+                Mam_bgchain_phased.ClassPh[][] phb = new Mam_bgchain_phased.ClassPh[B][Mc];
+                for (int b = 0; b < B; b++) {
+                    for (int ii = 0; ii < Mc; ii++) {
+                        phb[b][ii] = Mam_bgchain_phased.classPh(sn, cst[ii], members.get(b), dem.alpha, S,
+                                Xclosed, dem.Vchain);
+                    }
+                }
                 Mam_bgchain_ctmc.Result bg = Mam_bgchain_ctmc.mam_bgchain_ctmc(
-                        Nb, STb, Pb, schedC, nserversC, cshareC, suppb, options);
+                        Nb, STb, Pb, schedC, nserversC, cshareC, suppb, options, phb);
 
                 // Closed-class metrics of every chain this pass carries EXACTLY: the
                 // tagged one always, and every chain when nothing was aggregated.
@@ -595,7 +660,7 @@ public final class Solver_mam_bgchain {
                             result.RN.set(i, k, (x > GlobalConstants.Zero) ? q / x : 0.0);
                         }
                     }
-                    int iref = (int) sn.refstat.get((int) inchain.get(0), 0);
+                    int iref = (int) refstatchain.get(rb, 0);
                     double tputref = 0;
                     for (int ki = 0; ki < inchain.length(); ki++) {
                         tputref += result.TN.get(iref, (int) inchain.get(ki));
@@ -682,11 +747,13 @@ public final class Solver_mam_bgchain {
             }
         }
 
-        for (int c = 0; c < C; c++) {
-            Matrix inchain = sn.inchain.get(Integer.valueOf(c));
-            for (int ki = 0; ki < inchain.length(); ki++) {
-                int k = (int) inchain.get(ki);
-                result.XN.set(0, k, isopenchain[c] ? lambdaChain[c] : Xclosed[c]);
+        // A class's throughput is observed at its OWN reference station: the
+        // chain totals are the throughput of no single class (MATLAB
+        // solver_mam_bgchain, system measures).
+        for (int k = 0; k < K; k++) {
+            int iref = (int) sn.refstat.get(k);
+            if (iref >= 0 && iref < M) {
+                result.XN.set(0, k, result.TN.get(iref, k));
             }
         }
         for (int k = 0; k < K; k++) {
@@ -719,6 +786,22 @@ public final class Solver_mam_bgchain {
         int M = sn.nstations;
         int K = sn.nclasses;
         int Ngrid = cshare[0].length;
+
+        // options.config.bgenv: 'lump' (default) aggregates the background chain onto
+        // the closed occupancy of the station; 'full' keeps the whole chain as the
+        // QBD environment (the oracle for that lumping, MATLAB mam_bgchain_envfull).
+        boolean bgenvFull = false;
+        Object cfgEnv = options.config.get("bgenv");
+        if (cfgEnv != null && !String.valueOf(cfgEnv).isEmpty()) {
+            String envName = String.valueOf(cfgEnv).toLowerCase();
+            if (envName.equals("full")) {
+                bgenvFull = true;
+            } else if (!envName.equals("lump")) {
+                InputOutput.line_error(MFILENAME, "Unknown options.config.bgenv '" + cfgEnv
+                        + "'. Use 'lump' (the default: aggregate the background chain onto the closed occupancy "
+                        + "of the station) or 'full' (the whole chain as the QBD environment, no lumping).");
+            }
+        }
 
         for (int i = 0; i < M; i++) {
             SchedStrategy sched = sn.sched.get(sn.stations.get(i));
@@ -816,7 +899,9 @@ public final class Solver_mam_bgchain {
                         int[] esup;
                         int ipos = indexOf(cst, i);
                         if (ipos >= 0) {
-                            Mam_bgchain_env.Env env = Mam_bgchain_env.mam_bgchain_env(bg, ipos);
+                            Mam_bgchain_env.Env env = bgenvFull
+                                    ? Mam_bgchain_env.mam_bgchain_envfull(bg, ipos)
+                                    : Mam_bgchain_env.mam_bgchain_env(bg, ipos);
                             A = env.A;
                             esup = env.esup;
                         } else {
@@ -829,9 +914,14 @@ public final class Solver_mam_bgchain {
                             InputOutput.line_error(MFILENAME, "The modulated QBD of station " + i + " needs "
                                     + nphases + " phases (" + Da.get(0).getNumRows() + " arrival x " + esup.length
                                     + " environment x " + msTotal + " service), above the limit of " + qbdPhasesMax
-                                    + ". The environment axis is the closed population held by the station, so it "
-                                    + "grows with the closed population. Raise options.config.qbdphases_max, or "
-                                    + "reduce the closed population or the order of the arrival and service "
+                                    + ". The environment axis is "
+                                    + (bgenvFull
+                                        ? "the WHOLE background chain (options.config.bgenv='full'), so it grows as the "
+                                          + "chain does. Set options.config.bgenv='lump' to aggregate it onto the closed "
+                                          + "occupancy of the station, raise options.config.qbdphases_max"
+                                        : "the closed population held by the station, so it grows with the closed "
+                                          + "population. Raise options.config.qbdphases_max")
+                                    + ", or reduce the closed population or the order of the arrival and service "
                                     + "processes.");
                         }
 

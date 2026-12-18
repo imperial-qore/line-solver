@@ -65,10 +65,11 @@ def _jsim_file_to_network(filename: str):
 
     ext = os.path.splitext(filename)[1].lower()
     if ext == '.jmva':
-        raise LineUnsupportedValueError(
-            f"JMVA file format is not yet supported for direct LDES loading: {filename}. "
-            "Convert to JSIMG first using JMT."
-        , error_id='LINE:unsupported:Format')
+        # A JMVA document is a product-form description (demands, visits,
+        # populations, rates); the JMVA2LINE port builds the Network it denotes,
+        # which then takes the same JSON route to the engine as any model.
+        from ....io import JMVA2LINE
+        return JMVA2LINE(filename)
 
     tree = ET.parse(filename)
     root = tree.getroot()
@@ -557,6 +558,26 @@ def _ldes_loud(verbose):
     return getattr(verbose, 'value', verbose) != VerboseLevel.SILENT.value
 
 
+def _spn_changes_token_count(sn) -> bool:
+    """True when a transition mode fires a different number of tokens of some
+    class than it consumes (an AND-fork or AND-join mode, a token minted or
+    destroyed, as LQN2PN generates), so that class is not conserved by the net."""
+    nodetype = getattr(sn, 'nodetype', None)
+    nodeparam = getattr(sn, 'nodeparam', None)
+    if nodetype is None or nodeparam is None:
+        return False
+    for ind, nt in enumerate(np.asarray(nodetype).ravel()):
+        if int(nt) != int(NodeType.TRANSITION):
+            continue
+        tp = nodeparam[ind]
+        enabling = getattr(tp, 'enabling', None) or []
+        firing = getattr(tp, 'firing', None) or []
+        for en, fi in zip(enabling, firing):
+            if np.any(np.sum(np.asarray(fi, dtype=float), axis=0) != np.sum(np.asarray(en, dtype=float), axis=0)):
+                return True
+    return False
+
+
 def _closed_population_warnings(sn, QN) -> List[str]:
     """Closed-chain population conservation check on a steady-state QN (MATLAB parseSteady).
 
@@ -566,7 +587,7 @@ def _closed_population_warnings(sn, QN) -> List[str]:
     describe a different model. FCR models are excluded (a WAITQ waiter is parked
     outside the station rows), and so are fork-join models (a forked job is
     counted once per sibling task, so the rows sum to more than the population by
-    construction). A chain is flagged when |sum(QN) - N| > max(0.05*N, 0.05),
+    construction) and Petri nets whose transitions do not conserve a class. A chain is flagged when |sum(QN) - N| > max(0.05*N, 0.05),
     NaN entries being omitted from the sum.
 
     Returns one message per failing chain, empty when none fails.
@@ -579,6 +600,8 @@ def _closed_population_warnings(sn, QN) -> List[str]:
         return out
     nodetype = getattr(sn, 'nodetype', None)
     if nodetype is not None and np.any(np.asarray(nodetype) == NodeType.FORK):
+        return out
+    if _spn_changes_token_count(sn):
         return out
     chains = getattr(sn, 'chains', None)
     njobs = getattr(sn, 'njobs', None)
@@ -827,7 +850,7 @@ class SolverLDES(NetworkSolver):
         options: Optional[LDESOptions] = None,
         **kwargs
     ):
-        # Accept a JMT file path (.jsimg/.jsim/.jsimw) in place of a Network object
+        # Accept a JMT file path (.jsimg/.jsim/.jsimw/.jmva) in place of a Network object
         if isinstance(model, str):
             model = _jsim_file_to_network(model)
 
@@ -1064,12 +1087,58 @@ class SolverLDES(NetworkSolver):
                 # host lacks): treat it as absent, so the caller falls back to
                 # ldes.jar, downloading it if need be.
                 continue
+            if not SolverLDES._native_protocol_ok(native_path):
+                # Starts, but predates the wire protocol this client writes:
+                # such a binary silently drops model blocks it does not know.
+                continue
             return native_path
 
         return None
 
+    # Lowest `ldes --protocol` level a native binary must report; mirrors
+    # kLdesProtocol in cpp/src/cli/ldes_cli.cpp and SolverLDES.m.
+    LDES_PROTOCOL_REQUIRED = 1
+
     # (path, mtime) -> whether the binary starts; probed once per process.
     _native_start_cache: dict = {}
+    # (path, mtime) -> whether the binary speaks LDES_PROTOCOL_REQUIRED.
+    _native_protocol_cache: dict = {}
+
+    @staticmethod
+    def _native_protocol_ok(native_path: str) -> bool:
+        """True when the binary reports at least LDES_PROTOCOL_REQUIRED.
+
+        A native binary built before the model reader refused unknown keys
+        parses a newer document by ignoring what it does not understand, so a
+        global-dependence or server-parallelism block was dropped and the run
+        returned the unscaled model's results with no diagnostic. Such a binary
+        answers ``ldes --protocol`` with "unknown command" (exit 1), which is
+        how it is recognised here and skipped in favour of ldes.jar.
+        """
+        try:
+            key = (native_path, os.path.getmtime(native_path))
+        except OSError:
+            return False
+        cached = SolverLDES._native_protocol_cache.get(key)
+        if cached is not None:
+            return cached
+        level = None
+        try:
+            proc = subprocess.run([native_path, '--protocol'], capture_output=True, timeout=30)
+            m = re.match(r'\s*ldes-protocol\s+(\d+)', proc.stdout.decode('utf-8', errors='ignore'))
+            if proc.returncode == 0 and m:
+                level = int(m.group(1))
+        except (OSError, subprocess.SubprocessError):
+            level = None
+        ok = level is not None and level >= SolverLDES.LDES_PROTOCOL_REQUIRED
+        SolverLDES._native_protocol_cache[key] = ok
+        if not ok:
+            import warnings as _warnings
+            _warnings.warn(f"SolverLDES: the native engine {native_path} is stale (it reports "
+                           f"protocol {level if level is not None else 'none'}, this client "
+                           f"needs {SolverLDES.LDES_PROTOCOL_REQUIRED}); using ldes.jar "
+                           f"instead. Rebuild it with cpp/make.sh -O.")
+        return ok
 
     @staticmethod
     def _native_starts(native_path: str) -> bool:
@@ -1222,6 +1291,139 @@ class SolverLDES(NetworkSolver):
                 f"Please manually download from {ldes_url} and place in {common_dir}"
             , error_id='LINE:external:LDES')
 
+    # Native LDES builds published under https://line-solver.sourceforge.net/latest/
+    # by ldes/upload.sh, keyed by (platform.system(), platform.machine()). Only
+    # the Linux x86-64 engine is uploaded: on any other host nothing is fetched.
+    _LDES_NATIVE_PLATFORMS = {
+        ('Linux', 'x86_64'): 'ldes',
+        ('Linux', 'amd64'): 'ldes',
+    }
+    _LDES_NATIVE_URL_BASE = 'https://line-solver.sourceforge.net/latest'
+    # The download is attempted at most once per process.
+    _native_download_tried = False
+
+    @staticmethod
+    def _download_ldes_native() -> Optional[str]:
+        """Fetch the published native LDES binary into the common dir, or None.
+
+        Runs only on a host with a published build (_LDES_NATIVE_PLATFORMS) and
+        not under LINE_LDES_FORCE_JAR or LINE_LDES_DOWNLOAD=0. The file lands
+        in a temporary name first and replaces common/ldes only after it passes
+        the same checks as a binary found on disk (ELF architecture, it starts,
+        it speaks LDES_PROTOCOL_REQUIRED), so a working local build is never
+        overwritten by one that cannot run here. A rejected build is remembered
+        in common/ldes.rejected by its Last-Modified and size, so later
+        processes skip it with a HEAD request until a new one is uploaded.
+        Any network or filesystem failure returns None and the caller falls
+        back to ldes.jar.
+        """
+        if SolverLDES._native_download_tried:
+            return None
+        SolverLDES._native_download_tried = True
+        if os.environ.get('LINE_LDES_FORCE_JAR'):
+            return None
+        if os.environ.get('LINE_LDES_DOWNLOAD', '').strip() == '0':
+            return None
+        name = SolverLDES._LDES_NATIVE_PLATFORMS.get(
+            (platform.system(), platform.machine().lower()))
+        if name is None:
+            return None
+        url = '%s/%s' % (SolverLDES._LDES_NATIVE_URL_BASE, name)
+        common_dir = SolverLDES._get_common_dir()
+        target = os.path.join(common_dir, 'ldes')
+        marker = target + '.rejected'
+
+        stamp = None
+        try:
+            req = urllib.request.Request(url, method='HEAD')
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                stamp = '%s|%s' % (resp.headers.get('Last-Modified', ''),
+                                   resp.headers.get('Content-Length', ''))
+        except (OSError, ValueError) as e:
+            line_debug(f"SolverLDES: native ldes not reachable at {url}: {e}")
+            return None
+        try:
+            with open(marker) as f:
+                if f.read().strip() == stamp:
+                    return None
+        except OSError:
+            pass
+
+        tmp = None
+        try:
+            os.makedirs(common_dir, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix='ldes-', suffix='.part', dir=common_dir)
+            if _ldes_loud(None):
+                print(f"Downloading the native LDES engine from {url}...")
+            with os.fdopen(fd, 'wb') as out, urllib.request.urlopen(url, timeout=120) as resp:
+                shutil.copyfileobj(resp, out)
+            os.chmod(tmp, 0o755)
+
+            import warnings as _warnings
+            with _warnings.catch_warnings():
+                # The probes warn about "the native engine <tmp>"; one message
+                # about the download below is clearer than a temp path.
+                _warnings.simplefilter('ignore')
+                host_machine = SolverLDES._host_elf_machine()
+                bin_machine = SolverLDES._elf_machine(tmp)
+                ok = (bin_machine is not None
+                      and (host_machine is None or bin_machine == host_machine)
+                      and SolverLDES._native_starts(tmp)
+                      and SolverLDES._native_protocol_ok(tmp))
+            if not ok:
+                try:
+                    with open(marker, 'w') as f:
+                        f.write(stamp)
+                except OSError:
+                    pass
+                _warnings.warn(f"SolverLDES: the native engine published at {url} cannot "
+                               f"run on this host or predates protocol "
+                               f"{SolverLDES.LDES_PROTOCOL_REQUIRED}; using ldes.jar instead.")
+                return None
+            os.replace(tmp, target)
+            tmp = None
+            try:
+                os.remove(marker)
+            except OSError:
+                pass
+            if _ldes_loud(None):
+                print(f"Installed the native LDES engine at {target}")
+            return target
+        except OSError as e:
+            line_debug(f"SolverLDES: native ldes download from {url} failed: {e}")
+            return None
+        finally:
+            if tmp is not None:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+
+    @staticmethod
+    def _jar_fallback_cmd(runners: List[List[str]]) -> Optional[List[str]]:
+        """A JVM runner for the same arguments, when every runner is native.
+
+        The runners list holds a JVM entry only if a jar was already on disk
+        (getLdesRunners downloads ldes.jar only when no native binary exists).
+        When the native binary then fails at run time, this downloads ldes.jar
+        and returns "<java> -jar ldes.jar" followed by the failed runner's
+        "solve ..." arguments, or None when a JVM runner is already listed, no
+        JVM is found, or the download fails.
+        """
+        if not runners or any(len(c) > 1 and c[1] in ('-jar', '-cp') for c in runners):
+            return None
+        java_exe = SolverLDES.getJavaExe()
+        if java_exe is None:
+            return None
+        try:
+            jar = SolverLDES._get_ldes_jar_path(download=True)
+        except LineExternalError as e:
+            line_debug(f"SolverLDES: no ldes.jar fallback: {e}")
+            return None
+        if jar is None:
+            return None
+        return [java_exe, '-jar', jar] + runners[-1][1:]
+
     @staticmethod
     def getLdesCommonDir() -> str:
         """Directory holding ldes.jar and the optional native ldes binary.
@@ -1257,14 +1459,18 @@ class SolverLDES(NetworkSolver):
         """Ordered argv prefixes that run the LDES engine on a "solve ..." list.
 
         Mirrors MATLAB SolverLDES.getLdesRunners: the native C++ binary first,
-        then "<java> -jar ldes.jar" (the same engine), and possibly empty. MATLAB
+        then "<java> -jar ldes.jar" (the same engine; "<java> -cp jline.jar
+        jline.cli.LdesCLI" when only jline.jar is on disk), and possibly empty. MATLAB
         returns shell-quoted strings because it runs them through system(); here
         each runner is an argv list for subprocess.
 
         Args:
             native: offer the native binary (False when a flag only the jar
                 honours is requested, such as --respt-samples).
-            download: fetch ldes.jar when it is the ONLY engine left. With the
+            download: fetch the published native binary when none on disk is
+                usable and this host has a published build (see
+                _download_ldes_native), then fetch ldes.jar when it is the ONLY
+                engine left. With the
                 native binary in hand the jar is a fall-through candidate, and
                 fetching 24 MB from SourceForge to build an entry that will not
                 be used made the first LDES solve wait on the network and fail
@@ -1274,13 +1480,27 @@ class SolverLDES(NetworkSolver):
         """
         runners = []
         native_path = SolverLDES.getLdesNativePath() if native else None
+        if native and native_path is None and download:
+            native_path = SolverLDES._download_ldes_native()
         if native_path is not None:
             runners.append([native_path])
         java_exe = SolverLDES.getJavaExe()
         if java_exe is not None:
-            ldes_jar = SolverLDES._get_ldes_jar_path(download=(download and native_path is None))
+            ldes_jar = SolverLDES._get_ldes_jar_path(download=False)
+            jline_jar = None
+            if ldes_jar is None:
+                # jline.jar carries the same engine: LdesCLI is a class of it, though its
+                # manifest main class is LineCLI, so it is started by class name, not -jar.
+                # A tree built with `-P b` alone (no `-P ldes`) thus still reaches the engine,
+                # and a jar already on disk is preferred to a download.
+                from ...jar_dispatch import find_existing_jar
+                jline_jar = find_existing_jar('jline.jar')
+            if ldes_jar is None and jline_jar is None and download and native_path is None:
+                ldes_jar = SolverLDES._get_ldes_jar_path(download=True)
             if ldes_jar is not None:
                 runners.append([java_exe, '-jar', ldes_jar])
+            elif jline_jar is not None:
+                runners.append([java_exe, '-cp', jline_jar, 'jline.cli.LdesCLI'])
         return runners
 
     def getStruct(self) -> Any:
@@ -1350,8 +1570,12 @@ class SolverLDES(NetworkSolver):
                                       trajectory=trajectory,
                                       export_histogram=export_histogram,
                                       sample_path=sample_path)
+        # The LAYERED TRANSIENT (--timespan on a LayeredNetwork) is the jar's alone: the
+        # native layered engine refuses it (ldes_cli.cpp), so the native binary is not
+        # offered rather than paying for a failed process first.
+        native_ok = not respt_samples and not (self._is_layered() and self._layered_transient())
         runners = [prefix + ['solve', model_path, '-o', result_path] + flags
-                   for prefix in self.getLdesRunners(native=not respt_samples, download=True)]
+                   for prefix in self.getLdesRunners(native=native_ok, download=True)]
         if not runners:
             # Neither a usable native binary (absent, wrong CPU architecture,
             # or a non-Linux host) nor a JVM for ldes.jar: tell the user to
@@ -1548,6 +1772,11 @@ class SolverLDES(NetworkSolver):
         from ....layered import LayeredNetwork
         return isinstance(self.model, LayeredNetwork)
 
+    def _layered_transient(self) -> bool:
+        """True when options.timespan asks for a transient (finite end time)."""
+        ts = getattr(self.options, 'timespan', None)
+        return ts is not None and len(ts) >= 2 and math.isfinite(float(ts[1]))
+
     def _parse_ln_result_json(self, data: dict) -> 'LNLDESResult':
         """Parse the LAYERED `ldes-result` document.
 
@@ -1580,6 +1809,18 @@ class SolverLDES(NetworkSolver):
                     self._json_array_to_numpy(val), dtype=float).reshape(-1))
 
         result.cache_metrics = data.get('cacheMetrics', [])
+
+        # The layered transient block (--timespan): a time vector and [ntimes x nidx]
+        # matrices, row = instant, column = element (LDESResultIO.saveLN).
+        tran = data.get('transient')
+        if tran:
+            result.t = np.asarray(tran.get('t', []), dtype=float).reshape(-1)
+            result.tran_replications = int(tran.get('replications', 1) or 1)
+            for key in ('QLNt', 'ULNt', 'TLNt', 'QLNtCI', 'ULNtCI', 'TLNtCI'):
+                val = tran.get(key)
+                if val is not None:
+                    arr = np.asarray(self._json_array_to_numpy(val), dtype=float)
+                    setattr(result, key, arr.reshape(len(result.t), -1) if arr.size else arr)
 
         # As in the Network parser: a run stopped by --maxtime returned interim
         # estimates, so trip the armed budget and flag the result timed out.
@@ -1965,6 +2206,7 @@ class SolverLDES(NetworkSolver):
                 # reflective features (e.g. fork-join MMT serialization), so
                 # fall through to the JVM jar on failure.
                 last_err = ''
+                jar_fallback_tried = False
                 for ri, cmd in enumerate(runners):
                     if os.path.isfile(result_path):
                         os.remove(result_path)
@@ -1997,6 +2239,15 @@ class SolverLDES(NetworkSolver):
                         raise foreign_line_error(
                             f"LDES engine stopped on the wall-clock budget: {stderr.strip()}",
                             stderr, 'LDES')
+                    # Every runner so far was the native binary (a downloaded
+                    # one included) and it failed: fetch ldes.jar now, which
+                    # getLdesRunners skips while a native binary is present,
+                    # and append it so the loop tries the JVM engine next.
+                    if ri == len(runners) - 1 and not jar_fallback_tried:
+                        jar_fallback_tried = True
+                        fallback = self._jar_fallback_cmd(runners)
+                        if fallback is not None:
+                            runners.append(fallback)
                 else:
                     # The engine's own [LINE:...] id survives (a refusal stays a refusal); otherwise it is LDES's failure.
                     raise foreign_line_error(
@@ -2815,6 +3066,8 @@ class SolverLDES(NetworkSolver):
             result stays in self._tran_result.
         """
         from ....constants import TranResult
+        if self._is_layered():
+            return self._getTranAvgLayered()
         if self.options.timespan is None:
             sn = self._sn
             min_rate = float('inf')
@@ -2841,6 +3094,64 @@ class SolverLDES(NetworkSolver):
                         grid[i][k] = TranResult(d[:, 1].copy(), d[:, 0].copy())
             out.append(grid)
         return tuple(out)
+
+    def _getTranAvgLayered(self):
+        """Transient averages of a LayeredNetwork, one series per LQN ELEMENT.
+
+        The JAR's layered engine simulates [0, timespan[1]] from its initial state
+        (empty system, every reference user thinking) and reports, on the grid
+        k*T/tranobs, the bucket averages of QLen, Util and Tput of every element
+        with the definitions of getLNAvgTable (totals over replicas). With
+        ``replications`` R >= 2 each bucket is the mean over R independent paths
+        and the raw result (``self._tran_result``) carries the half-widths
+        QLNtCI/ULNtCI/TLNtCI.
+
+        Returns:
+            (QNt, UNt, TNt): each a list of length nidx indexed by the absolute LQN
+            element index (the index of getEnsembleAvg), holding TranResult(t, metric)
+            or None where getLNAvgTable reports NaN (QLen and Tput of a processor).
+            Util is the per-server fraction of getLNAvgTable (busy servers over the
+            reachable multiplicity of the host). The first point (t = 0) is the empty
+            start state.
+        """
+        from ....constants import TranResult
+        if not self._layered_transient():
+            # The JAR's default (SolverLDES.defaultLayeredHorizon): 30 times the largest
+            # mean think time, host demand, activity think time or interarrival time.
+            lsn = self.model.getStruct()
+            means = []
+            for attr in ('think', 'hostdem_proc', 'hostdem', 'actthink', 'arrival'):
+                vals = getattr(lsn, attr, None)
+                for v in (vals.values() if isinstance(vals, dict) else []):
+                    try:
+                        mv = float(v.getMean()) if hasattr(v, 'getMean') else float(v)
+                    except (TypeError, ValueError):
+                        continue
+                    means.append(mv)
+            means = [v for v in means if math.isfinite(v) and v > 0]
+            self.options.timespan = [0.0, 30.0 * (max(means) if means else 1.0)]
+        result = self.runAnalyzer(trajectory=True)
+        self._tran_result = result
+        if not isinstance(result, LNLDESResult) or result.QLNt is None:
+            raise LineExternalError(
+                "the LDES engine returned no layered transient block; ldes.jar older than "
+                "2026-12-14 does not simulate a LayeredNetwork over a timespan.",
+                error_id='LINE:external:LDES')
+        from ....layered import LayeredNetworkElement
+        lsn = self.model.getStruct()
+        types = np.asarray(lsn.type).ravel()
+        t = np.asarray(result.t, dtype=float).ravel()
+        n = int(result.nidx)
+        QNt, UNt, TNt = [None] * n, [None] * n, [None] * n
+        for i in range(n):
+            is_proc = int(types[i]) == int(LayeredNetworkElement.PROCESSOR)
+            m = self._hostProcessorMult(lsn, i)
+            u = np.asarray(result.ULNt[:, i], dtype=float)
+            UNt[i] = TranResult(t.copy(), (u / m if m > 1.0 else u).copy())
+            if not is_proc:
+                QNt[i] = TranResult(t.copy(), np.asarray(result.QLNt[:, i], dtype=float).copy())
+                TNt[i] = TranResult(t.copy(), np.asarray(result.TLNt[:, i], dtype=float).copy())
+        return QNt, UNt, TNt
 
     # =========================================================================
     # Sampling methods

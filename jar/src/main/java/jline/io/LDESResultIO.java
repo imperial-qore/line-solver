@@ -826,6 +826,31 @@ public class LDESResultIO {
             doc.add("cacheMetrics", cacheArr);
         }
 
+        // THE LAYERED TRANSIENT (--timespan, 2026-12-14): `t` is the time grid
+        // k*T/tranobs, k = 0..tranobs; QLNt, ULNt and TLNt are [ntimes x nidx] matrices,
+        // ROW k the instant t[k] and COLUMN i the element of the same index as the
+        // `metrics` vectors (raw conventions too: ULNt in busy servers). Row 0 is the
+        // empty start state; row k the bucket ending at t[k]. The *CI keys are the
+        // half-widths across the `replications` paths, null for one path.
+        if (result.QLNt != null) {
+            JsonObject tran = new JsonObject();
+            JsonArray tArr = new JsonArray();
+            if (result.t != null) {
+                for (int i = 0; i < result.t.getNumRows(); i++) {
+                    tArr.add(result.t.get(i, 0));
+                }
+            }
+            tran.add("t", tArr);
+            tran.addProperty("replications", result.tranReplications);
+            addMatrix(tran, "QLNt", result.QLNt);
+            addMatrix(tran, "ULNt", result.ULNt);
+            addMatrix(tran, "TLNt", result.TLNt);
+            addMatrix(tran, "QLNtCI", result.QLNtCI);
+            addMatrix(tran, "ULNtCI", result.ULNtCI);
+            addMatrix(tran, "TLNtCI", result.TLNtCI);
+            doc.add("transient", tran);
+        }
+
         // The observations themselves, one list per ENTRY in local index space.
         // Their own flag, as on the Network path: a run of any size carries a lot
         // of them and only a distributional question needs them.

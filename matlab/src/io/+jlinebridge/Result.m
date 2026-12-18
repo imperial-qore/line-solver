@@ -135,8 +135,9 @@ classdef Result
         end
 
         function sn = from_jline_struct(jnetwork, jsn)
-            %lst and rtfun are not implemented
-            %Due to the transformation of Java lambda to matlab function
+            % lst and rtfun are Java lambdas: they are carried back as MATLAB
+            % handles that call the Java function (lst_handle_from_java,
+            % rtfun_handle_from_java), so the struct stays tied to the JAR model.
             if nargin<2
                 jsn = jnetwork.getStruct(false);
             end
@@ -192,13 +193,6 @@ classdef Result
             sn.njobs = JLINE.from_jline_matrix(jsn.njobs);
             sn.nservers = JLINE.from_jline_matrix(jsn.nservers);
             sn.connmatrix = JLINE.from_jline_matrix(jsn.connmatrix);
-            % Fix for Java getConnectionMatrix bug: ensure connmatrix is nnodes x nnodes
-            if size(sn.connmatrix,1) < sn.nnodes
-                sn.connmatrix(sn.nnodes,1) = 0;
-            end
-            if size(sn.connmatrix,2) < sn.nnodes
-                sn.connmatrix(1,sn.nnodes) = 0;
-            end
             sn.scv = JLINE.from_jline_matrix(jsn.scv);
             sn.isstation = logical(JLINE.from_jline_matrix(jsn.isstation));
             sn.isstateful = logical(JLINE.from_jline_matrix(jsn.isstateful));
@@ -227,6 +221,23 @@ classdef Result
             sn.rt = JLINE.from_jline_matrix(jsn.rt);
             sn.nvars = JLINE.from_jline_matrix(jsn.nvars);
             sn.rtnodes = JLINE.from_jline_matrix(jsn.rtnodes);
+            % Laplace-Stieltjes transforms, lst{i}{r}, [] where the JAR holds none
+            sn.lst = cell(sn.nstations, 1);
+            for i = 1:sn.nstations
+                sn.lst{i,1} = cell(1, sn.nclasses);
+                if ~isempty(jsn.lst)
+                    jlst_i = jsn.lst.get(jstations.get(i-1));
+                    for r = 1:sn.nclasses
+                        if ~isempty(jlst_i)
+                            sn.lst{i}{r} = JLINE.lst_handle_from_java(jlst_i.get(jclasses.get(r-1)));
+                        end
+                    end
+                end
+            end
+            % State-dependent routing function rtfun(state_before, state_after)
+            if ~isempty(jsn.rtfun)
+                sn.rtfun = JLINE.rtfun_handle_from_java(jsn.rtfun, jnodes);
+            end
             sn.csmask = logical(JLINE.from_jline_matrix(jsn.csmask));
             sn.isslc = logical(JLINE.from_jline_matrix(jsn.isslc));
             sn.cap = JLINE.from_jline_matrix(jsn.cap);
@@ -922,6 +933,52 @@ classdef Result
                 end
             else
                 sn.sync = {};
+            end
+        end
+
+        function h = lst_handle_from_java(jfun)
+            % H = LST_HANDLE_FROM_JAVA(JFUN)
+            % MATLAB handle s -> E[exp(-sS)] onto a Java SerializableFunction<Complex,Complex>.
+            % It admits a complex argument and evaluates element by element, as the
+            % MATLAB evalLST handles do for an array s. [] when the JAR holds no transform.
+            if isempty(jfun)
+                h = [];
+                return;
+            end
+            h = @(s) reshape(arrayfun(@(z) JLINE.lst_eval_java(jfun, z), s), size(s));
+        end
+
+        function v = lst_eval_java(jfun, z)
+            jz = javaObject('org.apache.commons.math3.complex.Complex', real(z), imag(z));
+            jr = jfun.apply(jz);
+            v = complex(double(jr.getReal()), double(jr.getImaginary()));
+            if imag(v) == 0
+                v = real(v);
+            end
+        end
+
+        function h = rtfun_handle_from_java(jrtfun, jnodes)
+            % H = RTFUN_HANDLE_FROM_JAVA(JRTFUN, JNODES)
+            % MATLAB handle (state_before, state_after) -> stateful-lumped routing
+            % matrix onto the JAR's Function<Pair<Map<Node,Matrix>,Map<Node,Matrix>>,Matrix>.
+            % A state argument is a cell with one entry per node of the model, as in
+            % MATLAB's refreshSync (cellzeros(nnodes,1,0,0)); entry k is the state of
+            % node k and [] means no state.
+            h = @(state_before, state_after) JLINE.from_jline_matrix(jrtfun.apply( ...
+                javaObject('jline.util.Pair', JLINE.rtfun_state_map(state_before, jnodes), ...
+                JLINE.rtfun_state_map(state_after, jnodes))));
+        end
+
+        function jmap = rtfun_state_map(state, jnodes)
+            % java.util.HashMap<Node,Matrix> from a per-node cell of states
+            jmap = java.util.HashMap();
+            for k = 1:numel(state)
+                if isempty(state{k})
+                    jmat = javaObject('jline.util.matrix.Matrix', 0, 0);
+                else
+                    jmat = JLINE.from_line_matrix(state{k});
+                end
+                jmap.put(jnodes.get(k-1), jmat);
             end
         end
 

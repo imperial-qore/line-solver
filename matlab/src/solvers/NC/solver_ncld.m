@@ -82,7 +82,7 @@ while max(abs(1-eta./eta_1)) > options.iter_tol & iter < options.iter_max
 
     SCVchain = zeros(M,C);
     Nchain = zeros(1,C);
-    refstatchain = zeros(C,1);
+    refstatchain = sn_get_refstat_chain(sn);
     for c=1:C
         inchain = sn.inchain{c};
         isOpenChain = any(isinf(sn.njobs(inchain)));
@@ -90,7 +90,7 @@ while max(abs(1-eta./eta_1)) > options.iter_tol & iter < options.iter_max
             % we assume that the visits in L(i,inchain) are equal to 1
             Lchain(ist,c) = Vchain(ist,c) * ST(ist,inchain) * alpha(ist,inchain)';
             STchain(ist,c) = ST(ist,inchain) * alpha(ist,inchain)';
-            if isOpenChain && ist == sn.refstat(inchain(1)) % if this is a source ST = 1 / arrival rates
+            if isOpenChain && ist == refstatchain(c) % if this is a source ST = 1 / arrival rates
                 STchain(ist,c) = sumfinite(ST(ist,inchain)); % ignore degenerate classes with zero arrival rates
             else
                 STchain(ist,c) = ST(ist,inchain) * alpha(ist,inchain)';
@@ -98,10 +98,6 @@ while max(abs(1-eta./eta_1)) > options.iter_tol & iter < options.iter_max
             SCVchain(ist,c) = SCV(ist,inchain) * alpha(ist,inchain)';
         end
         Nchain(c) = sum(NK(inchain));
-        refstatchain(c) = sn.refstat(inchain(1));
-        if any((sn.refstat(inchain(1))-refstatchain(c))~=0)
-            line_error('LINE:input:Model', mfilename,sprintf('Classes in chain %d have different reference station.',c));
-        end
     end
     STchain(~isfinite(STchain))=0;
     Lchain(~isfinite(Lchain))=0;
@@ -110,7 +106,7 @@ while max(abs(1-eta./eta_1)) > options.iter_tol & iter < options.iter_max
     for c=1:C
         inchain = sn.inchain{c};
         if any(isinf(sn.njobs(inchain)))
-            rst = sn.refstat(inchain(1));
+            rst = refstatchain(c);
             if STchain(rst,c) > 0
                 lambda(c) = 1 / STchain(rst,c);
             end
@@ -144,7 +140,37 @@ while max(abs(1-eta./eta_1)) > options.iter_tol & iter < options.iter_max
         end
     end
     openChains = find(isinf(Nchain));
-    if ~isempty(openChains)
+    if strcmpi(options.method,'enum')
+    % Direct summation of the product form (pfqn_ncenum) over the closed
+    % compositions and, on an open chain, over 0..cutoff jobs per station. The
+    % stations split as on the ncldmx branch below: the open chains' Source is
+    % dropped, the delays fold into one think time per chain, the rest carry
+    % their limited load-dependent scaling. The chain cutoff at a station is
+    % the sum of its classes' cutoffs, options.cutoff being per station-class.
+    srcE = unique(refstatchain(openChains));
+    srcE = srcE(:)';
+    delayE = setdiff(infServers, srcE);
+    queueE = setdiff(1:M, [delayE, srcE]);
+    ZvecE = zeros(1,C);
+    if ~isempty(delayE)
+        ZvecE = sum(Lchain(delayE,:),1);
+    end
+    cutoffK = options.cutoff;
+    if isscalar(cutoffK)
+        cutoffK = cutoffK * ones(M,K);
+    end
+    cutoffC = zeros(numel(queueE),C);
+    for c=1:C
+        cutoffC(:,c) = sum(cutoffK(queueE, sn.inchain{c}), 2);
+    end
+    [lG,Xchain,Qq] = pfqn_ncenum(lambda, Lchain(queueE,:), Nchain, ZvecE, lldscaling(queueE,:), cutoffC);
+    Qchain = zeros(M,C);
+    Qchain(queueE,:) = Qq;
+    for ist = delayE
+        Qchain(ist,:) = Lchain(ist,:) .* Xchain;
+    end
+    method = 'enum';
+    elseif ~isempty(openChains)
     % Mixed limited load-dependent network: the chain-level normalizing constant
     % of Bruell-Balbo-Afshari effective capacity (pfqn_ncldmx), which carries the
     % closed subnetwork as a purely closed load-dependent one with rates

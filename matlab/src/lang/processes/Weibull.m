@@ -97,30 +97,46 @@ classdef Weibull < ContinuousDistribution
         function L = evalLST(self, s)
             % L = EVALST(S)
             % Evaluate the Laplace-Stieltjes transform of the distribution function at s
-            % The LST of Weibull distribution doesn't have a simple closed form.
-            % We compute it numerically using the definition: E[e^(-sX)] = ∫₀^∞ e^(-sx) f(x) dx
-            % where f(x) is the Weibull PDF
-            
+            %
+            % A*(s) = E[exp(-sX)] has no closed form for the Weibull. With
+            % y = (x/alpha)^r ~ Exp(1) and y = exp(t),
+            %
+            %     A*(s) = int_R exp(t - exp(t) - c exp(t/r)) dt,   c = s*alpha,
+            %
+            % an integrand that is smooth and bounded on the whole line for
+            % every shape r (the density's singularity at 0 for r < 1 is gone),
+            % decays like exp(t) to the left and doubly exponentially to the
+            % right. The window [tlo, thi] drops less than 1e-17 relative:
+            % tlo = -40 - r*max(0, log|c|) (the left tail is below exp(tlo),
+            % and A*(s) >= |c|^-r/e), thi = log(745) where exp(-exp(t))
+            % underflows, lowered to r*log(745/Re(c)) where exp(-c exp(t/r))
+            % does. Adaptive Gauss-Kronrod at RelTol 1e-12 (AbsTol at the
+            % underflow floor, as Pareto.evalLST), checked against mpmath at 20
+            % digits to 1.2e-15 over shapes 0.3..5, scales 0.5..3, s 1e-3..1e3.
+            % A complex s with Re(s) >= 0 is admitted, elementwise for an array.
+            % This replaced a 1000-point right-endpoint rectangle sum truncated
+            % at alpha*(-log(1e-10))^(1/r), which was biased low (2.3% at r = 1,
+            % s = alpha = 1, and wrong by 71% at r = 0.5).
+
             alpha = self.getParam(1).paramValue; % scale parameter
             r = self.getParam(2).paramValue; % shape parameter
-            
-            % Use numerical integration
-            % For practical purposes, we integrate up to a reasonable upper bound
-            upperBound = alpha * (-log(1e-10))^(1/r); % covers most of the distribution
-            n = 1000;
-            dx = upperBound / n;
-            L = 0.0;
-            
-            for i = 1:n
-                x = i * dx;
-                if x > 0
-                    % Weibull PDF: (r/α)(x/α)^(r-1) * exp(-(x/α)^r)
-                    pdf = (r / alpha) * (x / alpha)^(r - 1) * exp(-(x / alpha)^r);
-                    L = L + exp(-s * x) * pdf;
+
+            L = zeros(size(s));
+            for i = 1:numel(s)
+                si = s(i);
+                if si == 0
+                    L(i) = 1; % A*(0) = 1 exactly; skip the quadrature
+                else
+                    c = si * alpha;
+                    tlo = -40 - r * max(0, log(abs(c)));
+                    thi = log(745);
+                    if real(c) > 0
+                        thi = min(thi, r * log(745 / real(c)));
+                    end
+                    g = @(t) exp(t - exp(t) - c .* exp(t ./ r));
+                    L(i) = integral(g, tlo, thi, 'RelTol', 1e-12, 'AbsTol', realmin);
                 end
             end
-            
-            L = L * dx;
         end
         
         function proc = getProcess(self)

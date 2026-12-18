@@ -39,48 +39,32 @@ public final class Mtrace_moment {
             for (int c = 0; c < C; c++) {
                 int mark = marks.get(c);
 
+                // MATLAB mtrace_moment.m: the unnormalized entry is the mean over
+                // ALL samples of T^k masked by the class indicator (N-1 samples
+                // for Buchholz variables, N for Horvath variables); NORM then
+                // multiplies by N/count_c, where MATLAB's length(T-1) is N.
+                int N = T.length;
+                double sum = 0.0;
+                int classCount = 0;
                 if (after == 1) {
-                    double sum = 0.0;
-                    int count = 0;
-                    for (int i = 0; i < T.length - 1; i++) {
+                    for (int i = 0; i < N - 1; i++) {
                         if (A[i] == mark) {
                             sum += Math.pow(T[i + 1], k);
-                            count++;
+                            classCount++;
                         }
                     }
-                    M[c][j] = (count > 0) ? sum / count : 0.0;
-
-                    if (norm == 1) {
-                        int totalCount = A.length - 1;
-                        int classCount = 0;
-                        for (int i = 0; i < A.length - 1; i++) {
-                            if (A[i] == mark) classCount++;
-                        }
-                        if (classCount > 0) {
-                            M[c][j] = M[c][j] * (double) totalCount / classCount;
-                        }
-                    }
+                    M[c][j] = sum / (N - 1);
                 } else {
-                    double sum = 0.0;
-                    int count = 0;
-                    for (int i = 0; i < T.length; i++) {
+                    for (int i = 0; i < N; i++) {
                         if (A[i] == mark) {
                             sum += Math.pow(T[i], k);
-                            count++;
+                            classCount++;
                         }
                     }
-                    M[c][j] = (count > 0) ? sum / count : 0.0;
-
-                    if (norm == 1) {
-                        int totalCount = A.length;
-                        int classCount = 0;
-                        for (int a : A) {
-                            if (a == mark) classCount++;
-                        }
-                        if (classCount > 0) {
-                            M[c][j] = M[c][j] * (double) totalCount / classCount;
-                        }
-                    }
+                    M[c][j] = sum / N;
+                }
+                if (norm == 1) {
+                    M[c][j] = M[c][j] * N / classCount;
                 }
             }
         }

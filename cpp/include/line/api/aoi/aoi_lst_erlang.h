@@ -37,7 +37,15 @@ template <class T>
 Lst<T> aoi_lst_erlang(unsigned k, const T& mu) {
     if (k < 1) throw InputError("aoi_lst_erlang: the shape k must be a positive integer");
     detail::require_positive(mu, "aoi_lst_erlang", "the rate mu");
-    return [k, mu](const T& s) { return num_pow_int(T(mu / (mu + s)), k); };
+    Lst<T> lst = [k, mu](const T& s) { return num_pow_int(T(mu / (mu + s)), k); };
+    if constexpr (std::is_same<T, double>::value)
+        lst.set_complex([k, mu](const std::complex<double>& s) {
+            const std::complex<double> base = mu / (mu + s);
+            std::complex<double> out(1.0, 0.0);
+            for (unsigned i = 0; i < k; ++i) out *= base;
+            return out;
+        });
+    return lst;
 }
 
 }  // namespace aoi

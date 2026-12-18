@@ -140,6 +140,20 @@ if any(sn.nodetype == NodeType.Place)
     return
 end
 
+% -- Matching (FCFM) node ----------------------------------------------------
+% The only NC route is SOLVER_NC_MATCHING_ANALYZER (QSYS_MATCH_FCFM), which
+% reads no method name beyond 'default'/'exact'. Every other method would read
+% the placeholder rates lambda(N(r)) as service rates of an ordinary queue.
+if sn_is_matching_model(sn)
+    if ~any(strcmpi(method,{'default','exact'}))
+        reason = sprintf(['Method ''%s'' cannot represent a Matching node; use method ' ...
+            '''default'' or ''exact'' (qsys_match_fcfm), or SolverCTMC.'], method);
+        return
+    end
+    reason = sn_matching_refusal(sn);
+    return
+end
+
 % -- order-independent and pass-and-swap stations --------------------------
 % Every method other than the four listed reads sn.rates, which holds only the
 % single-job rate mu([r]) of an OI station: the rank rate mu(n) is silently
@@ -465,13 +479,14 @@ end
 
 % -- the closed forms that read fixed rates only ---------------------------
 % 'divdiff' is stated for single-server load-independent queues. A c-server
-% station reaches PFQN_NC as Seidmann's split, demand L/c plus a surrogate
-% delay L(c-1)/c, and the delay is what the closed form has no integral for
-% (Cor. 3.4), so PFQN_NC raises there. A server count has no feature name.
+% station would reach PFQN_NC as Seidmann's split, demand L/c plus a surrogate
+% delay L(c-1)/c; the delay itself is folded in exactly (Cor. 3.4), but the
+% split is an approximation of the c-server queue, so the exact closed form
+% would answer for a different model. A server count has no feature name.
 if strcmpi(method,'divdiff') && any(isfinite(sn.nservers) & sn.nservers > 1)
     reason = ['Method ''divdiff'' is the divided-difference closed form for single-server ' ...
-        'queues; a multiserver station enters the normalizing constant as Seidmann''s surrogate ' ...
-        'delay, which needs the integral form of Corollary 3.4. Use ''ca'', ''exact'' or ''default''.'];
+        'queues; a multiserver station would enter the normalizing constant through Seidmann''s ' ...
+        'approximation (a surrogate delay). Use ''ca'', ''exact'' or ''default''.'];
     return
 end
 % The three fixed-rate names PFQN_NCLD also serves are reached by SOLVER_NCLD

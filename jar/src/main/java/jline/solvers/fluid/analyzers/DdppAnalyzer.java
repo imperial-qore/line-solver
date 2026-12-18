@@ -8,7 +8,7 @@ package jline.solvers.fluid.analyzers;
 import jline.GlobalConstants;
 import jline.io.ErrorId;
 import jline.io.LineNumericalException;
-import jline.io.LineUnsupportedException;
+import jline.io.LineInputException;
 import jline.lang.JobClass;
 import jline.lang.NetworkStruct;
 import jline.lang.constant.NodeType;
@@ -81,10 +81,7 @@ public class DdppAnalyzer implements FluidAnalyzer {
 
         /** Throws the refusal as the exception class its category names. */
         public RuntimeException toException() {
-            if (errorId.is(ErrorId.NUMERICAL)) {
-                return new LineNumericalException(errorId, reason);
-            }
-            return new LineUnsupportedException(errorId, reason);
+            return jline.io.LineException.create(errorId, reason, null);
         }
     }
 
@@ -411,7 +408,7 @@ public class DdppAnalyzer implements FluidAnalyzer {
             }
             int refst = (int) sn.refstat.get(r, 0);
             if (len[refst][r] == 0) {
-                throw new LineUnsupportedException(ErrorId.input("Model"), String.format(
+                throw new LineInputException(ErrorId.input("Model"), String.format(
                         "Class %d has no service process at its reference station, so its population has no "
                         + "coordinate to start from.", r + 1));
             }

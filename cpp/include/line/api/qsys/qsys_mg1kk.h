@@ -56,9 +56,15 @@ namespace qsys {
  * @param K     number of sources
  * @param lst   service-time LST at real arguments
  * @param ES    mean service time
+ * @param means_only  skip the departure-epoch chain: the means are the Takacs
+ *              sum and never read it, so a caller that wants only them (the
+ *              MVA finite-source analyzer) pays O(K) instead of O(K^3), and
+ *              no accuracy warning; queueLengthDist, arrivalDist and
+ *              varQueueLength are then NaN, as when the chain is withdrawn
  */
-inline QsysRes qsys_mg1kk(double alpha, unsigned K, const std::function<double(double)>& lst, double ES) {
-    using resdetail::nchoosek_r;
+inline QsysRes qsys_mg1kk(double alpha, unsigned K, const std::function<double(double)>& lst, double ES,
+                          bool means_only = false) {
+    using resdetail::binom_row;
     if (!(alpha > 0.0)) throw Error("qsys_mg1kk: alpha must be a positive real scalar");
     if (K < 1) throw Error("qsys_mg1kk: K must be a positive integer");
     if (!lst) throw Error("qsys_mg1kk: svc must be a Distribution or an LST function handle");
@@ -67,15 +73,37 @@ inline QsysRes qsys_mg1kk(double alpha, unsigned K, const std::function<double(d
     std::vector<double> Bs(K + 1);
     for (unsigned k = 0; k <= K; ++k) Bs[k] = lst(k * alpha);
     double Bn = 1.0, S = 1.0;
-    for (unsigned nn = 1; nn + 1 <= K; ++nn) {
-        Bn = Bn * (1.0 - Bs[nn]) / Bs[nn];
-        S += nchoosek_r(K - 1.0, nn) * Bn;
+    {
+        const std::vector<double> cK = binom_row(K - 1);
+        for (unsigned nn = 1; nn + 1 <= K; ++nn) {
+            Bn = Bn * (1.0 - Bs[nn]) / Bs[nn];
+            S += cK[nn] * Bn;
+        }
     }
     const double P0 = 1.0 / (1.0 + K * alpha * ES * S);
     const double X = (1.0 - P0) / ES;
     const double ET = K / X - 1.0 / alpha;
     const double EW = ET - ES;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
 
+    // the reference's field order; the chain overwrites its three fields in place
+    QsysRes r;
+    r.set("meanQueueLength", X * ET);
+    r.set("varQueueLength", nan);
+    r.set("meanQueueLengthQ", X * EW);
+    r.set("meanWaitingTime", EW);
+    r.set("meanSojournTime", ET);
+    r.set("throughput", X);
+    r.set("utilization", 1.0 - P0);
+    r.set("meanOperating", K - X * ET);
+    r.set("queueLengthDist", std::vector<double>(K + 1, nan));
+    r.set("arrivalDist", std::vector<double>(K, nan));
+    r.analyzer = "exact:M/G/1/" + std::to_string(K) + "/" + std::to_string(K);
+    if (means_only) return r;
+
+    // binomial rows 0..K-1, once: the chain reads C(i, l) and C(nop, i) O(K^3) times
+    std::vector<std::vector<double>> C(K);
+    for (unsigned n = 0; n < K; ++n) C[n] = binom_row(n);
     Matrix<double> P(K, K, 0.0);
     for (unsigned j = 0; j < K; ++j) {
         const unsigned nop = j == 0 ? K - 1 : K - j;
@@ -83,8 +111,8 @@ inline QsysRes qsys_mg1kk(double alpha, unsigned K, const std::function<double(d
         for (unsigned i = 0; i <= nop; ++i) {
             double acc = 0.0;
             for (unsigned l = 0; l <= i; ++l)
-                acc += ((l % 2) ? -1.0 : 1.0) * nchoosek_r(i, l) * Bs[nop - i + l];
-            P(j, base + i) += nchoosek_r(nop, i) * acc;
+                acc += ((l % 2) ? -1.0 : 1.0) * C[i][l] * Bs[nop - i + l];
+            P(j, base + i) += C[nop][i] * acc;
         }
     }
     for (unsigned j = 0; j < K; ++j) {
@@ -98,8 +126,8 @@ inline QsysRes qsys_mg1kk(double alpha, unsigned K, const std::function<double(d
     // [P' - I] with its last balance row replaced by the normalization
     Matrix<double> A(K, K, 0.0);
     std::vector<double> b(K, 0.0);
-    for (unsigned r = 0; r + 1 < K; ++r)
-        for (unsigned cc = 0; cc < K; ++cc) A(r, cc) = P(cc, r) - (r == cc ? 1.0 : 0.0);
+    for (unsigned row = 0; row + 1 < K; ++row)
+        for (unsigned cc = 0; cc < K; ++cc) A(row, cc) = P(cc, row) - (row == cc ? 1.0 : 0.0);
     for (unsigned cc = 0; cc < K; ++cc) A(K - 1, cc) = 1.0;
     b[K - 1] = 1.0;
     std::vector<double> Pi = solve(A, b);
@@ -122,8 +150,8 @@ inline QsysRes qsys_mg1kk(double alpha, unsigned K, const std::function<double(d
         // read the chain, so only the distribution is withdrawn
         if (util::LineConsole::get_verbose() != util::VerboseLevel::SILENT)
             std::cerr << "[LINE] Warning: " << buf << std::endl;
-        std::fill(pn.begin(), pn.end(), std::numeric_limits<double>::quiet_NaN());
-        std::fill(Pi.begin(), Pi.end(), std::numeric_limits<double>::quiet_NaN());
+        std::fill(pn.begin(), pn.end(), nan);
+        std::fill(Pi.begin(), Pi.end(), nan);
     } else {
         pn[K] = std::max(pn[K], 0.0);
     }
@@ -132,18 +160,9 @@ inline QsysRes qsys_mg1kk(double alpha, unsigned K, const std::function<double(d
         EN += n * pn[n];
         EN2 += static_cast<double>(n) * n * pn[n];
     }
-    QsysRes r;
-    r.set("meanQueueLength", X * ET);
     r.set("varQueueLength", EN2 - EN * EN);
-    r.set("meanQueueLengthQ", X * EW);
-    r.set("meanWaitingTime", EW);
-    r.set("meanSojournTime", ET);
-    r.set("throughput", X);
-    r.set("utilization", 1.0 - P0);
-    r.set("meanOperating", K - X * ET);
     r.set("queueLengthDist", pn);
     r.set("arrivalDist", Pi);
-    r.analyzer = "exact:M/G/1/" + std::to_string(K) + "/" + std::to_string(K);
     return r;
 }
 

@@ -129,12 +129,12 @@ mva::MvaSolution<T> solver_mam_decmmap(const qn::NetworkStruct<T>& L, const MamO
             "network rather than refusing; use 'dec.source', 'dec.source.mmap' or 'mna'");
 
     // The chain arrival rate, as solver_mam.m computes it: the total rate the
-    // chain's classes are released at by the reference station of its first
-    // class, carried by every class of the chain.
+    // chain's classes are released at by the chain anchor
+    // (sn_get_refstat_chain), carried by every class of the chain.
     std::vector<T> lambda(K, zero);
     for (std::size_t c = 0; c < C; ++c) {
         if (L.inchain[c].empty()) continue;
-        const std::size_t rs = L.classes[L.inchain[c][0] - 1].refstat - 1;
+        const std::size_t rs = ::line::api::sn_get_refstat_chain(L)[c] - 1;  // chain anchor
         T tot = zero;
         for (std::size_t k : L.inchain[c]) {
             if (L.disabled[rs][k - 1]) continue;

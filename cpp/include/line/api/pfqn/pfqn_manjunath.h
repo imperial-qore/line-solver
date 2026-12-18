@@ -381,6 +381,8 @@ T pfqn_manjunath_series(const Matrix<T>& L, const Matrix<T>& Z, const std::vecto
  * @param A      (J x (M+Mz)*R) extra constraint coefficients, nonnegative integers
  * @param b      (J) extra constraint right-hand sides, integers
  * @param sense  one character per row, 'E' (=), 'L' (<=) or 'G' (>); empty means all 'L'
+ * @param options memory cap and per-class decomposition switch, see
+ *               PfqnManjunathOptions
  */
 template <class T>
 PfqnManjunathResult<T> pfqn_manjunath(const Matrix<T>& L, const std::vector<int>& N,

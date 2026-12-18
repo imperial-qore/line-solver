@@ -13,6 +13,7 @@ Key algorithms:
     MAP/PH queues: qsys_phph1, qsys_mapph1, qsys_mapm1, qsys_mapmc, qsys_mapmap1
     Scheduling: qsys_mg1_prio, qsys_mg1_srpt, qsys_mg1_fb, etc.
     Loss systems: qsys_mm1k_loss, qsys_mg1k_loss, qsys_mxm1, qsys_oi_loss
+    FCFM stochastic matching (Comte 2022): qsys_match_fcfm
     Skill-based FCFS-ALIS pool: qsys_fcfs_alis
     Transient M/M/1 and M/M/1/K: qsys_mm1_transient, qsys_mm1k_transient
     M/G/1 variants: qsys_mxg1, qsys_mg1_vacation, qsys_mg1_breakdown
@@ -122,6 +123,7 @@ _LAZY_SUBMODULES = {
     'qsys_mg1_setf': '.scheduling',
     'qsys_mm1k_loss': '.loss',
     'qsys_oi_loss': '.loss',
+    'qsys_match_fcfm': '.matching',
     'qsys_fcfs_alis': '.fcfs_alis',
     'qsys_mm1_transient': '.transient',
     'qsys_mm1k_transient': '.transient',
@@ -266,6 +268,7 @@ __all__ = [
     # Loss systems
     'qsys_mm1k_loss',
     'qsys_oi_loss',
+    'qsys_match_fcfm',
     'qsys_fcfs_alis',
     # Closed-form transient M/M/1 and M/M/1/K
     'qsys_mm1_transient',

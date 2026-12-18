@@ -1381,7 +1381,12 @@ def lsoda(f, y0, t_span, t_eval=None, rtol=1e-6, atol=1e-6, max_steps=500,
     data : object
         Extra data passed to f.
     dense_output : bool
-        If True, return interpolation-capable solution (not yet implemented).
+        If True, `result.sol` is an `LSODADenseOutput`: the Nordsieck history
+        of every accepted step, evaluated at any t in [t0, tf] as ODEPACK's
+        `DINTDY` does (Horner over the history of the step that covers t).
+        The values at `t_eval` are the same either way: the steps are the
+        ones itask=1 takes, so the interpolant at an output time is the one
+        `_intdy_return` reads.
     force_stiff : bool
         Start on BDF and never switch to Adams; see `LSODAOptions.force_stiff`
         and the caveat on `solver_fld.ode.native_lsoda.NativeLSODAStiff`.
@@ -1414,17 +1419,53 @@ def lsoda(f, y0, t_span, t_eval=None, rtol=1e-6, atol=1e-6, max_steps=500,
     y_results = [y0.copy()]
     success = True
     message = "Integration successful"
+    dense = None
 
-    for tout in t_out_list:
-        state = stepper.advance(float(tout), itask=1)
-        t_results.append(float(tout))
-        y_results.append(stepper.y)
-        if state <= 0:
-            success = False
-            message = stepper.message
-            break
+    if not dense_output:
+        for tout in t_out_list:
+            state = stepper.advance(float(tout), itask=1)
+            t_results.append(float(tout))
+            y_results.append(stepper.y)
+            if state <= 0:
+                success = False
+                message = stepper.message
+                break
+    else:
+        # One internal step per call (itask=2), which is the step sequence
+        # itask=1 takes, so each output time is read off the history of the
+        # first step reaching it, exactly as `_intdy_return` reads it; the
+        # history of every step is kept for the interpolant. The step budget
+        # between two output times is counted here, since an itask=2 call
+        # never exhausts it on its own.
+        dense = LSODADenseOutput(t0, y0, stepper.neq)
+        direction = 1.0 if tf >= t0 else -1.0
+        k = 0
+        steps_since_out = 0
+        while k < len(t_out_list):
+            tout = float(t_out_list[k])
+            if stepper.state != 1 and (stepper.c.tn - tout) * direction >= 0.0:
+                t_results.append(tout)
+                y_results.append(stepper.interpolate(tout))
+                k += 1
+                steps_since_out = 0
+                continue
+            if steps_since_out >= stepper.opt.mxstep:
+                success = False
+                message = "%d steps taken before reaching tout" % stepper.opt.mxstep
+                t_results.append(tout)
+                y_results.append(stepper.y)
+                break
+            state = stepper.advance(tout, itask=2)
+            if state <= 0:
+                success = False
+                message = stepper.message
+                t_results.append(tout)
+                y_results.append(stepper.y)
+                break
+            steps_since_out += 1
+            dense._append(stepper)
 
-    return LSODAResult(
+    result = LSODAResult(
         t=np.array(t_results),
         y=np.array(y_results),
         nfe=stepper.nfe,
@@ -1433,6 +1474,69 @@ def lsoda(f, y0, t_span, t_eval=None, rtol=1e-6, atol=1e-6, max_steps=500,
         success=success,
         message=message,
     )
+    result.sol = dense
+    return result
+
+
+class LSODADenseOutput:
+    """The continuous LSODA solution: one Nordsieck history per accepted step.
+
+    Step j covers [tn_j - hu_j, tn_j] and is evaluated there by `DINTDY` at
+    k = 0: with s = (t - tn_j)/h_j, y(t) = sum_{i=0..nq_j} yh_j[i] s^i by
+    Horner, where yh_j[i] = h_j^i y^(i)(tn_j)/i! is the history as the step
+    left it (rescaled to the step size about to be tried, as h_j is). A time
+    in the overlap of two steps is read from the earlier one, a time outside
+    [t0, t_last] from the nearest end step, as scipy's OdeSolution does.
+
+    Calling it with a scalar returns shape (neq,), with an array (neq, n).
+    """
+
+    def __init__(self, t0, y0, neq):
+        self.t0 = float(t0)
+        self.neq = int(neq)
+        self._y0 = np.asarray(y0, dtype=float).copy()
+        self.ts = []
+        self._steps = []
+
+    def _append(self, stepper):
+        c = stepper.c
+        n = self.neq
+        hist = np.array([c.yh[j][1:n + 1] for j in range(1, c.nq + 2)], dtype=float)
+        self.ts.append(float(c.tn))
+        self._steps.append((float(c.tn), float(c.h), int(c.nq), hist))
+
+    @property
+    def t_min(self):
+        return min(self.t0, self.ts[-1]) if self.ts else self.t0
+
+    @property
+    def t_max(self):
+        return max(self.t0, self.ts[-1]) if self.ts else self.t0
+
+    def _eval(self, t):
+        if not self._steps:
+            return self._y0.copy()
+        ts = np.asarray(self.ts)
+        if ts[-1] >= self.t0:
+            j = int(np.searchsorted(ts, t, side='left'))
+        else:
+            j = int(np.searchsorted(-ts, -t, side='left'))
+        j = min(max(j, 0), len(self._steps) - 1)
+        tn, h, nq, hist = self._steps[j]
+        s = (t - tn) / h
+        dky = hist[nq].copy()
+        for i in range(nq - 1, -1, -1):
+            dky = hist[i] + s * dky
+        return dky
+
+    def __call__(self, t):
+        t = np.asarray(t, dtype=float)
+        if t.ndim == 0:
+            return self._eval(float(t))
+        out = np.empty((self.neq, t.size))
+        for k, tk in enumerate(t.ravel()):
+            out[:, k] = self._eval(float(tk))
+        return out
 
 
 class LSODAResult:

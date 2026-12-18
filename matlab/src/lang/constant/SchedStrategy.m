@@ -86,6 +86,7 @@ classdef (Sealed) SchedStrategy
         PAS      = 38;  % Pass-and-swap (order-independent queue with class compatibility/swap graph)
         OI       = 39;  % Order-independent queue (pass-and-swap specialization with empty/zero swap graph)
         RR       = 40;  % Round robin with a finite time slice (quantum), preemptive-resume to the queue tail (Haverkort 6.4)
+        FCFM     = 41;  % First-come-first-matched (stochastic matching node over a class compatibility graph)
     end
 
     methods (Static)
@@ -111,7 +112,7 @@ classdef (Sealed) SchedStrategy
                              SchedStrategy.FCFSPRIO, SchedStrategy.FCFSPR, SchedStrategy.FCFSPI, SchedStrategy.FCFSPRPRIO, SchedStrategy.FCFSPIPRIO, ...
                              SchedStrategy.EDD, SchedStrategy.EDF, SchedStrategy.LPS, ...
                             SchedStrategy.PSJF, SchedStrategy.FB, SchedStrategy.LRPT, SchedStrategy.SETF, ...
-                            SchedStrategy.FSP, SchedStrategy.PAS, SchedStrategy.OI, SchedStrategy.RR])
+                            SchedStrategy.FSP, SchedStrategy.PAS, SchedStrategy.OI, SchedStrategy.RR, SchedStrategy.FCFM])
                 type = id;
             else
                 line_error(mfilename, 'Unrecognized scheduling strategy ID.');
@@ -205,6 +206,8 @@ classdef (Sealed) SchedStrategy
                     text = 'oi';
                 case SchedStrategy.RR
                     text = 'rr';
+                case SchedStrategy.FCFM
+                    text = 'fcfm';
                 otherwise
                     line_error(mfilename, 'Unrecognized scheduling strategy type.');
             end
@@ -305,6 +308,8 @@ classdef (Sealed) SchedStrategy
                     type = SchedStrategy.OI;
                 case 'rr'
                     type = SchedStrategy.RR;
+                case 'fcfm'
+                    type = SchedStrategy.FCFM;
                 case {'pri','pp'}
                     % LQNS preemptive priority resume (SCHEDULE_PPR). lqns spells
                     % it 'pri' (LQIO::SCHEDULE::PPR); 'pp' is the stale lqn-core.xsd
@@ -412,6 +417,8 @@ classdef (Sealed) SchedStrategy
                     property = 'OI';
                 case 'rr'
                     property = 'RR';
+                case 'fcfm'
+                    property = 'FCFM';
                 otherwise
                     line_error(mfilename, 'Unrecognized scheduling strategy property.');
             end
@@ -504,6 +511,8 @@ classdef (Sealed) SchedStrategy
                     text = 'SchedStrategy_OI';
                 case SchedStrategy.RR
                     text = 'SchedStrategy_RR';
+                case SchedStrategy.FCFM
+                    text = 'SchedStrategy_FCFM';
                 otherwise
                     line_error(mfilename, 'Unrecognized scheduling strategy feature.');
             end

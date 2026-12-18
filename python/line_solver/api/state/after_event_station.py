@@ -73,9 +73,14 @@ def after_event_station(sn, ind, inspace, event, job_class,
         is_breakdown_station = _is_breakdown_station(sn, ind)
     down_rate_scale = 1.0
     _in = np.atleast_2d(inspace)
+    # The status column trails every local variable EXCEPT a synchronous-call
+    # (REPLY) blocked-server block, which is the tail of the row (reply_block.py;
+    # MATLAB fromMarginal appends the block after sub_breakdownstatus), so the
+    # status sits just ahead of that block.
+    _bd_col = -1 - (_reply_width(sn, ind) if is_breakdown_station else 0)
     if is_breakdown_station and _in.size > 0 and \
             event in (EventType.DEP, EventType.PHASE):
-        if _in[0, -1] == 0:  # server down
+        if _in[0, _bd_col] == 0:  # server down
             down_rate = 0.0
             dsr = getattr(sn, 'downServiceRates', None)
             if dsr is not None:
@@ -94,9 +99,9 @@ def after_event_station(sn, ind, inspace, event, job_class,
 
     if event == EventType.FAILURE:
         # up server fails at rate breakdownMu regardless of serving state; only status column changes (memoryless service resumes on repair, no job moves).
-        if is_breakdown_station and _in.size > 0 and _in[0, -1] == 1:
+        if is_breakdown_station and _in.size > 0 and _in[0, _bd_col] == 1:
             outspace = _in.astype(float).copy()
-            outspace[:, -1] = 0
+            outspace[:, _bd_col] = 0
             # only the server status changes: no job moves, so no tag
             return (outspace,
                     np.full((outspace.shape[0], 1), float(sn.breakdownMu[ist])),
@@ -105,9 +110,9 @@ def after_event_station(sn, ind, inspace, event, job_class,
         return _empty_result(sn)
     elif event == EventType.REPAIR:
         # A down server is restored at the memoryless rate repairMu.
-        if is_breakdown_station and _in.size > 0 and _in[0, -1] == 0:
+        if is_breakdown_station and _in.size > 0 and _in[0, _bd_col] == 0:
             outspace = _in.astype(float).copy()
-            outspace[:, -1] = 1
+            outspace[:, _bd_col] = 1
             # REPAIR emits no START: the supported breakdown model RESUMES the
             # job the server was holding rather than restarting it
             return (outspace,
@@ -1501,7 +1506,11 @@ def _compute_dep_rate(sched, ist, S, job_class, k_phase, K, Ks,
             return 0.0
         niprio = float(np.sum(nirprio))
         if niprio > 0:
-            return mu_val * phi_val * kir_val * min(niprio, S) / niprio * lld * cd
+            # the most urgent cohort shares the servers alone, so the load
+            # level is its size niprio (afterEventStation.m, PSPRIO case); the
+            # class-dependence factor still reads the full nir there
+            lld_prio = _get_lld(lldscaling, ist, niprio, lldlimit)
+            return mu_val * phi_val * kir_val * min(niprio, S) / niprio * lld_prio * cd
         return 0.0
 
     elif sched == SchedStrategy.DPSPRIO:
@@ -1520,8 +1529,12 @@ def _compute_dep_rate(sched, ist, S, job_class, k_phase, K, Ks,
         _refuse_multiserver_sharing(S, 'DPS')
         w_sum = np.dot(w, nirprio)
         if w_sum > 0 and nirprio[job_class] > 0:
+            # load level and class dependence both read the most urgent
+            # cohort (afterEventStation.m, DPSPRIO case)
+            lld_prio = _get_lld(lldscaling, ist, float(np.sum(nirprio)), lldlimit)
+            cd_prio = _get_cd(cdscaling, ist, nirprio, job_class)
             return mu_val * phi_val * (kir_val / nirprio[job_class]) \
-                * w[job_class] * nirprio[job_class] / w_sum * lld * cd
+                * w[job_class] * nirprio[job_class] / w_sum * lld_prio * cd_prio
         return 0.0
 
     elif sched == SchedStrategy.GPSPRIO:
@@ -1543,8 +1556,12 @@ def _compute_dep_rate(sched, ist, S, job_class, k_phase, K, Ks,
         cir = np.minimum(nirprio, 1)
         w_cir = np.dot(w, cir)
         if w_cir > 0 and nirprio[job_class] > 0:
+            # load level and class dependence both read the most urgent
+            # cohort (afterEventStation.m, GPSPRIO case)
+            lld_prio = _get_lld(lldscaling, ist, float(np.sum(nirprio)), lldlimit)
+            cd_prio = _get_cd(cdscaling, ist, nirprio, job_class)
             return mu_val * phi_val * (kir_val / nirprio[job_class]) \
-                * w[job_class] / w_cir * lld * cd
+                * w[job_class] / w_cir * lld_prio * cd_prio
         return 0.0
 
     elif sched == SchedStrategy.POLLING:

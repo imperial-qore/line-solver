@@ -80,7 +80,9 @@ AghqResult<T> pfqn_aghq(const Matrix<T>& L, const std::vector<T>& N,
     AghqResult<T> res;
 
     if (Z.empty() || num_traits<T>::to_double(Zsum) < lang::GlobalConstants::Zero) {
-        const std::vector<T> umax = pfqn_le_fpi(L, N);
+        // MATLAB pfqn_aghq_fpi stops at 1e-11 or 100000 iterations, tighter than
+        // pfqn_le's own fixed point
+        const std::vector<T> umax = pfqn_le_fpi(L, N, 1e-11, 100000);
         // M = 1 leaves a 0x0 reduced Hessian, which pfqn_le_hessian refuses to form;
         // d = 0 then makes the rule a single node and ld = 0.
         const Matrix<T> A = (M < 2) ? Matrix<T>(0, 0) : pfqn_le_hessian(L, N, umax);

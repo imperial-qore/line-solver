@@ -151,10 +151,15 @@ public final class ComputePi {
             Matrix Rbusy = Matrix.getSubMatrix(R0, dtmat, dsexp, 0, R0.getNumCols());
 
             int da = arrival.getLambda0().length();
-            int Iidle_rows = dsexp - dtmat;
-            Matrix Iidle = new Matrix(Iidle_rows, da);
-            for (int i = 0; i < Math.min(Iidle_rows, da); i++) {
-                Iidle.set(i, i, 1.0);
+            // computePi.m: Iidle = eye(dsexp); Iidle = Iidle(:,(dtmat+1):dsexp); Iidle = kron(Iidle,eye(da)),
+            // a (dsexp*da) x ((dsexp-dtmat)*da) embedding of the not-all-busy phases. It was built as a
+            // (dsexp-dtmat) x da block, so every non-exponential service failed on a dimension mismatch.
+            int nIdle = dsexp - dtmat;
+            Matrix Iidle = new Matrix(dsexp * da, nIdle * da);
+            for (int j = 0; j < nIdle; j++) {
+                for (int a = 0; a < da; a++) {
+                    Iidle.set((dtmat + j) * da + a, j * da + a, 1.0);
+                }
             }
 
             Matrix Q0 = FJUtils.kronsum(Sedash, arrival.getLambda0());

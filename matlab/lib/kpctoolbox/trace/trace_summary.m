@@ -3,7 +3,7 @@ if nargin==1
     fid=1;
 end
 MEAN=mean(m);
-SCV=scv(m);
+SCV=trace_scv(m); % scv() is not defined on the LINE path
 SKEW=skewness(m);
 KURT=kurtosis(m);
 QUART=[prctile(m,25),prctile(m,50),prctile(m,75)];

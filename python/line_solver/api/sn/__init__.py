@@ -10,6 +10,7 @@ Key classes:
 
 Key functions:
     sn_get_demands_chain: Aggregate class-level parameters into chain-level
+    sn_get_refstat_chain: Visit-normalization anchor station of each chain
     sn_has_*: Network property predicates
     sn_is_*: Model type checks
     sn_get_*: Parameter extraction
@@ -31,6 +32,7 @@ _LAZY_SUBMODULES = {
     'sn_gd_balance': '.gd_balance',
     'sn_get_demands_chain': '.demands',
     'sn_interlock_chain': '.demands',
+    'sn_get_refstat_chain': '.refstat_chain',
     'SnGetDemandsResult': '.demands',
     'sn_deaggregate_chain_results': '.deaggregate',
     'SnDeaggregateResult': '.deaggregate',
@@ -168,6 +170,7 @@ __all__ = [
     'sn_region_members',
     # Chain functions
     'sn_get_demands_chain',
+    'sn_get_refstat_chain',
     'SnGetDemandsResult',
     'sn_deaggregate_chain_results',
     'SnDeaggregateResult',

@@ -166,21 +166,13 @@ inline double spn_propensity(const std::vector<double>& n, const SpnReaction& rx
 }
 
 /**
- * `ssa_firingdep_refusal.m`: the NRM cannot answer a net whose firing rates
- * depend on the marking, and says so by name.
- *
- * The NRM builds one CONSTANT-propensity reaction per timed mode, so the
- * g(marking) multiplier has no place in it and answering with the nominal rate
- * would be a wrong number under the caller's own method name.
- *
- * THE SAME SCOPE AS THE REFERENCE'S. The refusal binds the NRM only, because
- * the SERIAL engine reaches the multiplier for real -- the FIRE arm of
- * `after_global_event` (`state_events.h`) scales the mode's firing rate by
- * `firingdep[m](marking)` on the state it is leaving, which is exactly the
- * semantics SolverCTMC gives it. The gate therefore reads it with `raise=false`,
- * so `default` FALLS BACK to the serial engine, and with `raise=true` only when
- * the caller named `nrm`. MATLAB, the JAR and Python refused it under every SSA
- * method until 2026-10-18; they now share this rule.
+ * `ssa_nrm_guards.m`'s `g.firingdep`: whether a net declares a marking-dependent
+ * firing rate. Since 2026-12-06 the NRM SPN engine applies g(marking) at every
+ * propensity refresh (`propensity_g`, the reference's `spnPropG`), so an explicit
+ * `nrm` answers such a net; `ssa_nrm_eligible` reads this with `raise=false` only
+ * to keep `default` and `parallel` on the serial engine (the FIRE arm of
+ * `after_global_event`), so their seeded answers do not move. No caller asks it
+ * with `raise=true` any more.
  *
  * A FLUID NET IS EXEMPT. Its runner (`run_fluid`) recomputes every propensity at each segment, and the marking is
  * constant within a segment, so it applies g(marking) exactly, on the input-place marking the serial engine reads.
@@ -226,7 +218,6 @@ bool spn_nrm_supported(const qn::NetworkStruct<T>& sn, bool raise = true) {
     for (std::size_t i = 0; i < I; ++i)
         if (sn.nodes[i].nodetype == qn::NodeType::Transition) any_transition = true;
     if (!any_transition) return true;
-    if (!ssa_check_firingdep(sn, raise)) return false;
 
     for (std::size_t i = 0; i < I; ++i) {
         if (sn.nodes[i].nodetype == qn::NodeType::Transition) {
@@ -498,6 +489,22 @@ private:
     static const std::size_t kMaxImmSteps = 100000;
 
     std::size_t slot(std::size_t node0, std::size_t cls) const { return node0 * K_ + cls; }
+    /**
+     * `spnPropG`: `spn_propensity` times the marking-dependent firing multiplier g of
+     * reaction k, evaluated on the flat (node, class) marking of its input places, as
+     * the FIRE arm of `after_global_event` evaluates it. A disabled mode is not evaluated.
+     */
+    double propensity_g(const std::vector<double>& n, std::size_t k) const {
+        const Rx& rec = rx_[k];
+        double a = detail::spn_propensity(n, rec);
+        if (a > 0.0 && rec.gdep) {
+            std::vector<double> mk(NS_, 0.0);
+            for (std::size_t p : rec.gdep_read)
+                for (std::size_t c = 0; c < K_; ++c) mk[slot(p, c)] = n[slot(p, c)];
+            a *= rec.gdep(mk);
+        }
+        return a;
+    }
 
     void build();
     Rx build_mode(std::size_t ind0, std::size_t m) const;
@@ -536,14 +543,11 @@ void NrmSpnEngine<T>::build() {
     consumers_.assign(I_, std::vector<std::vector<std::size_t>>(K_));
     producers_.assign(I_, std::vector<std::vector<std::size_t>>(K_));
 
-    // Refused here as well as in the gate, as the reference raises it from
-    // inside its own builder too (`solver_ssa_nrm.m:3426`): that is the path a
-    // caller reaches with the checks disabled, and this engine must not run a
-    // net whose rates it would silently ignore however it was entered.
-    detail::ssa_check_firingdep(sn_, true);
+    // A marking-dependent firing rate is carried on the reaction (`gdep`) and
+    // applied at every propensity refresh of the run loop (`propensity_g`).
 
     // Fluid places (FSPN): one real level each, indexed q = fq_[node]. The structural rules are re-read here
-    // for the same reason as the firingdep refusal above: a builder entered with the gate skipped must not run.
+    // because a builder entered with the gate skipped must not run.
     fq_.assign(I_, -1);
     if (sn_.has_fluid_places()) {
         const api::SnFluidVerdict fv = api::sn_fluid_refusal(sn_);
@@ -797,7 +801,7 @@ typename NrmSpnEngine<T>::Rx NrmSpnEngine<T>::build_mode(std::size_t ind0, std::
             break;
         }
     // the marking-dependent firing multiplier, read on the input places as the serial engine reads it
-    // (`after_global_event`'s ep); only a fluid net reaches here with one, `ssa_check_firingdep` refusing the rest
+    // (`after_global_event`'s ep), and applied at every propensity refresh of both run loops
     const bool timed = !(m < tp.timing.size() && tp.timing[m] == lang::TimingStrategy::IMMEDIATE);
     if (timed && m < tp.firingdep.size() && tp.firingdep[m]) {
         const std::function<T(const std::vector<T>&)> g = tp.firingdep[m];
@@ -964,7 +968,7 @@ SsaSolution NrmSpnEngine<T>::run() {
     std::vector<double> Ak(nrx, 0.0), Pk(nrx, 0.0), Tk(nrx, 0.0), tau(nrx, 0.0);
     const double inf = std::numeric_limits<double>::infinity();
     for (std::size_t k = 0; k < nrx; ++k) {
-        Ak[k] = detail::spn_propensity(nvec, rx_[k]);
+        Ak[k] = propensity_g(nvec, k);
         Pk[k] = -std::log(rng_.uniform());
         tau[k] = Ak[k] > 0.0 ? (Pk[k] - Tk[k]) / Ak[k] : inf;
     }
@@ -1038,7 +1042,7 @@ SsaSolution NrmSpnEngine<T>::run() {
         // Advance the Gibson and Bruck clocks with the PRE-firing propensities,
         // then refresh every propensity from the new marking.
         for (std::size_t k = 0; k < nrx; ++k) Tk[k] += Ak[k] * dt;
-        for (std::size_t k = 0; k < nrx; ++k) Ak[k] = detail::spn_propensity(nvec, rx_[k]);
+        for (std::size_t k = 0; k < nrx; ++k) Ak[k] = propensity_g(nvec, k);
         Pk[kfire] -= std::log(rng_.uniform());
         for (std::size_t k = 0; k < nrx; ++k)
             tau[k] = Ak[k] > 0.0 ? (Pk[k] - Tk[k]) / Ak[k] : inf;

@@ -325,7 +325,72 @@ public class SolverSSA extends NetworkSolver {
     @Override
     public void getTranAvg() {
         assertNetworkLanguage("getTranAvg");
-        super.getTranAvg();
+        double[] span = options.timespan;
+        if (span == null || span.length != 2 || !Double.isFinite(span[0])
+                || !Double.isFinite(span[1]) || span[0] < 0 || span[1] <= span[0]) {
+            throw new jline.io.LineInputException(ErrorId.input("Option"),
+                    "SSA getTranAvg requires a finite timespan [t0, t1] with 0 <= t0 < t1.");
+        }
+        String method = options.method.toLowerCase(java.util.Locale.ROOT).replaceFirst("^ssa\\.", "");
+        if ("tstep".equals(method) || "mlmc".equals(method)) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"),
+                    "SSA getTranAvg requires an event-driven method.");
+        }
+        this.sn = model.getStruct(true);
+        if (sn.nodetype.contains(jline.lang.constant.NodeType.Fork)
+                || sn.nodetype.contains(jline.lang.constant.NodeType.Join)
+                || !jline.solvers.ssa.analyzers.Solver_ssa_analyzer.fluidRefusal(sn, "serial").isEmpty()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"),
+                    "SSA getTranAvg requires a serial trajectory without fork-join or fluid places.");
+        }
+        if (options.config.nreplicas < 1) {
+            throw new jline.io.LineInputException(ErrorId.input("Option"), "nreplicas must be positive.");
+        }
+        double width = span[1] - span[0];
+        Double step = options.timestep;
+        List<Double> times = new ArrayList<Double>();
+        if (step != null && Double.isFinite(step) && step > 0) {
+            for (int i = 0; span[0] + i * step < span[1]; i++) {
+                times.add(span[0] + i * step);
+            }
+        } else {
+            for (int i = 0; i < 100; i++) {
+                times.add(span[0] + width * (i / 100.0));
+            }
+        }
+        times.add(span[1]);
+        Matrix t = new Matrix(times.size(), 1);
+        for (int i = 0; i < times.size(); i++) {
+            t.set(i, 0, times.get(i));
+        }
+        SolverOptions run = options.copy();
+        run.method = "serial";
+        run.config.warmupfrac = 0.0;
+        run.confint = 0;
+        run.samples = options.events > 0 ? options.events : options.samples;
+        Matrix[][][] means = new Matrix[3][sn.nstations][sn.nclasses];
+        for (Matrix[][] metric : means) {
+            for (Matrix[] row : metric) {
+                for (int k = 0; k < row.length; k++) {
+                    row[k] = new Matrix(times.size(), 2);
+                    for (int j = 0; j < times.size(); j++) {
+                        row[k].set(j, 1, times.get(j));
+                    }
+                }
+            }
+        }
+        long start = System.nanoTime();
+        try (jline.util.LineTimeout.Scope scope = jline.util.LineTimeout.arm(options.timeout)) {
+            for (int r = 0; r < options.config.nreplicas; r++) {
+                run.seed = options.seed + r;
+                resetRandomGeneratorSeed(Integer.toUnsignedLong(run.seed));
+                solver_ssa_analyzer(sn, run.copy(), this, t, means);
+            }
+        }
+        this.tranHandles = model.getTranHandles();
+        setTranAvgResults(means[0], means[1], null, means[2], null, null,
+                (System.nanoTime() - start) / 1e9);
+        this.result.t = t;
     }
 
     @Override
@@ -388,6 +453,7 @@ public class SolverSSA extends NetworkSolver {
                 "SchedStrategy_DPSPRIO", "SchedStrategy_GPSPRIO",
                 "SchedStrategy_LCFSPRPRIO", "SchedStrategy_FCFSPRPRIO",
                 "SchedStrategy_PAS", "SchedStrategy_OI", "SchedStrategy_POLLING", "SchedStrategy_RR",
+                "SchedStrategy_FCFM",
                 "PollingTable", "PollingOrder", "PollingTimer", // serial method only; NRM refuses them
                 // Preemptive resume/restart families, as in MATLAB: the serial engine walks the
                 // same State.afterEventStation arms as SolverCTMC; the NRM refuses them by name.

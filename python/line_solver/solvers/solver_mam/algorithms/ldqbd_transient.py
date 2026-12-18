@@ -3,7 +3,9 @@ Transient analysis of open queues via standard QBD (matrix exponentiation).
 
 Supports single-class open models (Source -> Queue -> Sink).
 For M/M/c: scalar QBD levels (any number of servers).
-For M/PH/1: m-phase QBD levels (single server only).
+For M/PH/1: m-phase QBD levels.
+For M/PH/c, c > 1: the exact multiset levels of ldqbd_mphc (the phase counts
+of the min(n,c) busy servers).
 
 Infinite capacity: truncation to finite buffer + expm.
 Finite capacity: direct matrix exponentiation (expm).
@@ -15,6 +17,7 @@ All rights reserved.
 import numpy as np
 from scipy.linalg import expm
 from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
+from line_solver.api.mam.ldqbd_mphc import ldqbd_mphc
 
 
 def solver_mam_ldqbd_transient(sn, options):
@@ -101,8 +104,15 @@ def solver_mam_ldqbd_transient(sn, options):
         is_ph = True
         mu = 0.0
 
-    if is_ph and n_servers > 1:
-        raise LineUnsupportedValueError("Transient QBD with PH service supports single-server only.", error_id='LINE:unsupported:MultiServer')
+    # A renewal PH service on c > 1 servers takes the multiset blocks of
+    # ldqbd_mphc. A correlated (non-renewal) MAP service on c > 1 servers
+    # carries its phase across services, which the empty-queue initial state
+    # does not specify, so it stays refused (as in MATLAB).
+    is_phc = is_ph and n_servers > 1
+    if is_phc and not _is_renewal_map(D0, D1):
+        raise LineUnsupportedValueError(
+            "Transient QBD with a correlated (non-renewal) MAP service supports single-server only.",
+            error_id='LINE:unsupported:MultiServer')
 
     # PH-specific
     if is_ph:
@@ -134,7 +144,36 @@ def solver_mam_ldqbd_transient(sn, options):
         Cap = int(buf_cap)
 
     # Build generator Q
-    if not is_ph:
+    lvl_off = None
+    dep_rate = None
+    if is_phc and Cap == 0:
+        # a buffer of 0 admits no job: the chain is the single empty state
+        # (ldqbd_mphc needs a level above the empty one, so it is not called)
+        lvl_off = np.array([0, 1])
+        dim = 1
+        Q = np.zeros((1, 1))
+        dep_rate = [None]
+    elif is_phc:
+        # M/PH/c: multiset levels from ldqbd_mphc, no arrival out of level Cap
+        # (a Cap below n_servers is exact: level n holds min(n, n_servers) busy servers)
+        arr = np.full(Cap + 1, lam)
+        arr[Cap] = 0.0
+        Q0b, Q1b, Q2b = ldqbd_mphc(D0, D1, alpha, n_servers, arr)
+        sizes = [np.atleast_2d(B).shape[0] for B in Q1b]
+        lvl_off = np.concatenate([[0], np.cumsum(sizes)]).astype(int)
+        dim = int(lvl_off[-1])
+        Q = np.zeros((dim, dim))
+        dep_rate = [None] * (Cap + 1)
+        for n in range(Cap + 1):
+            rs, re = lvl_off[n], lvl_off[n + 1]
+            Q[rs:re, rs:re] = np.atleast_2d(Q1b[n])
+            if n < Cap:
+                Q[rs:re, lvl_off[n + 1]:lvl_off[n + 2]] = np.atleast_2d(Q0b[n])
+            if n > 0:
+                Bd = np.atleast_2d(Q2b[n - 1])
+                Q[rs:re, lvl_off[n - 1]:lvl_off[n]] = Bd
+                dep_rate[n] = Bd.sum(axis=1)
+    elif not is_ph:
         dim = Cap + 1
         Q = np.zeros((dim, dim))
         for n in range(Cap + 1):
@@ -198,6 +237,14 @@ def solver_mam_ldqbd_transient(sn, options):
         tput = 0.0
 
         for n in range(Cap + 1):
+            if is_phc:
+                pi_lvl = pi_t[0, lvl_off[n]:lvl_off[n + 1]]
+                p_n = np.sum(pi_lvl)
+                q += n * p_n
+                if n >= 1:
+                    u += (min(n, n_servers) / n_servers) * p_n
+                    tput += float(pi_lvl @ dep_rate[n])
+                continue
             if not is_ph:
                 p_n = pi_t[0, n]
             else:
@@ -235,6 +282,16 @@ def solver_mam_ldqbd_transient(sn, options):
     return Qt, Ut, Tt
 
 
+def _is_renewal_map(D0, D1):
+    """True when the MAP (D0, D1) is a renewal PH, i.e. D1 = t * alpha (rank one)."""
+    ns = D0.shape[0]
+    if ns == 1:
+        return True
+    t_exit = D1 @ np.ones((ns, 1))
+    alpha = _map_pie(D0, D1).reshape(1, -1)
+    return np.linalg.norm(D1 - t_exit @ alpha, 'fro') < 1e-9 * max(1.0, np.linalg.norm(D1, 'fro'))
+
+
 def _map_pie(D0, D1):
     """Compute stationary probability vector of the phase process."""
     S = D0 + D1
@@ -257,7 +314,12 @@ def _map_pie(D0, D1):
 
 
 def _map_mean(D0, D1):
-    """Compute mean inter-event time of a MAP."""
+    """Mean inter-event time of a MAP, 1 / (pi D1 1) with pi the stationary
+    vector of D0 + D1 (as MATLAB map_mean). The former form,
+    pi (-D0)^-1 1 / (pi D1 1), read the time-stationary phase as the
+    post-event one: on HyperExp(0.6, 2, 0.5) it gave 1.75 for a mean of 1.1,
+    which pushed an M/H2/c below saturation over rho = 1 and truncated it at
+    10000 levels."""
     S = D0 + D1
     n = S.shape[0]
     A = S.T.copy()
@@ -268,14 +330,7 @@ def _map_mean(D0, D1):
         pi = np.linalg.solve(A, b)
     except np.linalg.LinAlgError:
         pi = np.ones(n) / n
-    # Mean = pi * (-D0)^{-1} * ones / (pi * D1 * ones)
-    try:
-        neg_D0_inv = np.linalg.inv(-D0)
-    except np.linalg.LinAlgError:
-        return 1.0
-    ones = np.ones(n)
-    num = pi @ neg_D0_inv @ ones
-    den = pi @ D1 @ ones
+    den = pi @ D1 @ np.ones(n)
     if den > 0:
-        return num / den
+        return 1.0 / den
     return 1.0

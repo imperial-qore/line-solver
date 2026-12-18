@@ -236,6 +236,20 @@ public final class LQNX2SRVN {
         return SRVN2LQNX.formatNumber(x);
     }
 
+    /**
+     * The calls-mean of a synch-call or asynch-call. lqn-core.xsd requires it
+     * and no default is sound for it, so an absent or empty value is
+     * {@code LINE:input:Format}, as in the LQN readers.
+     */
+    private static String callsMean(El c, String actName) {
+        String text = c.get("calls-mean");
+        if (text == null || text.trim().isEmpty()) {
+            throw xerr("activity \"" + actName + "\" has a <" + c.tag + "> to entry \"" + str(c.get("dest"))
+                    + "\" with no calls-mean attribute; lqn-core.xsd requires it");
+        }
+        return num(c, "calls-mean");
+    }
+
     private static String name(El el) {
         return name(el, "name");
     }
@@ -335,7 +349,7 @@ public final class LQNX2SRVN {
                     row = new CallRow(kind, dst, K);
                     calls.add(row);
                 }
-                row.vals[k - 1] = num(c, "calls-mean", "0");
+                row.vals[k - 1] = callsMean(c, str(acts.get(k).get("name")));
             }
         }
         for (CallRow r : calls) out.add("  " + r.kind + " " + en + " " + r.dst + " " + join(" ", Arrays.asList(r.vals)) + " -1");
@@ -582,7 +596,7 @@ public final class LQNX2SRVN {
                     check(c, attrs("dest", "calls-mean"));
                     String dst = name(c, "dest");
                     out.add("  " + (c.tag.equals("synch-call") ? "y" : "z") + " " + an + " " + dst + " "
-                            + num(c, "calls-mean", "0"));
+                            + callsMean(c, an));
                 }
             }
             // (activity, [entries]) in first-appearance order

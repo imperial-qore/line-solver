@@ -48,8 +48,15 @@
  % (an infinite server, mu(k,n) = n) gets s_k = |N|, which is still exact:
  % populations above |N| do not occur, so redefining alpha_k there changes
  % nothing. It is merely expensive, since the inner sum costs prod_k s_k terms,
- % capped by |v| <= |N|. Think time is not admissible: a delay would have to
- % enter g_sigma, whose closed form covers queues only.
+ % capped by |v| <= |N|.
+ %
+ % THINK TIME. A delay of demand z is a factor of its own in the single-class
+ % constant, so it enters g_sigma: Eq. (8) holds with g_sigma replaced by
+ % the fixed-rate constant of the queues at the scaled demands AND the delay,
+ % g^z_sigma(n) = sum_{m=0..n} z^m/m! g_sigma(n-m), which is Corollary 3.4 of
+ % the SIGMETRICS 2017 paper at one class (see pfqn_explicit). The delay
+ % demand is NOT scaled: it has no rate function. At the outer sum the delay
+ % demand is z_t = sum_r t_r Z(r), as the queue demands are induced.
  %
  % NUMERICS. Both sums alternate in sign with terms far larger than the result,
  % so they are evaluated as signed log-sum-exps: this removes the floating-point
@@ -63,7 +70,7 @@
  % is homogeneous of degree N in theta exactly as in the fixed-rate case, so the
  % outer sum is skipped and Theorem 1 is evaluated once at theta = L.
  %
- % @fn pfqn_explicit_ld(L, N, mu, tol, method, maxloss)
+ % @fn pfqn_explicit_ld(L, N, mu, tol, method, maxloss, Z)
  % @param L Service demand matrix (MxR).
  % @param N Population vector (1xR).
  % @param mu Load-dependent rate matrix (Mx sum(N)), alpha_i(j) = mu(i,j); default all ones.
@@ -72,16 +79,21 @@
  % @param maxloss Cancellation budget in decimal digits. Finite values turn the
  %        warnings into a silent REFUSAL (lG=NaN) once the budget is exceeded,
  %        for callers that hold a fallback; default Inf keeps the warnings.
+ % @param Z Think time vector (1xR or DxR), an infinite server (default: none).
  % @return lG Logarithm of the normalizing constant.
  % @return G Normalizing constant.
  % @return method Expression actually used for g_sigma, 'distinct' (Eq. 15) or 'repeated' (Eq. 16).
  % @return lossDigits Decimal digits lost to cancellation.
 %}
 %}
-function [lG,G,method,lossDigits] = pfqn_explicit_ld(L,N,mu,tol,method,maxloss)
+function [lG,G,method,lossDigits] = pfqn_explicit_ld(L,N,mu,tol,method,maxloss,Z)
 N = N(:)';
 R = length(N);
 lossDigits = 0;
+if nargin<7 || isempty(Z)
+    Z = zeros(1,R);
+end
+Z = sum(Z,1); % several delays act as one, their demands add up
 if nargin<4 || isempty(tol)
     tol = eps; % machine precision, the tolerance is relative to max(sigma)
 end
@@ -102,8 +114,20 @@ if sum(N)==0
     lG = 0; G = 1; method = 'distinct';
     return
 end
+if numel(Z) ~= R
+    line_error(mfilename,'the think time vector must have one entry per class of N.');
+end
+if any(Z<0)
+    line_error(mfilename,'the think times must be nonnegative.');
+end
 if isempty(L)
-    lG = -Inf; G = 0; method = 'distinct';
+    % no queue: the delay alone, G = prod_r Z_r^N_r / N_r!
+    if any(Z==0 & N>0)
+        lG = -Inf;
+    else
+        lG = sum(N(N>0).*log(Z(N>0))) - sum(factln(N));
+    end
+    G = exp(lG); method = 'distinct';
     return
 end
 if size(L,2) ~= R
@@ -204,7 +228,7 @@ end
 
 if R==1
     % ---- single class: the divided difference is the identity, evaluate h ----
-    [lG,sgn,lossDigits] = hlld(L(:,1),M,Nt,alphaS,vcap,lcum,lbr,sbr,method,tol);
+    [lG,sgn,lossDigits] = hlld(L(:,1),M,Nt,alphaS,vcap,lcum,lbr,sbr,method,tol,Z);
 else
     % ---- outer divided-difference sum over 0 <= t <= N ----
     nterms = prod(N+1);
@@ -217,8 +241,9 @@ else
         idx = idx + 1;
         if sum(t)>0
             th = L*t(:);
-            if max(th)>0
-                [lh,sh,dl] = hlld(th,M,Nt,alphaS,vcap,lcum,lbr,sbr,method,tol);
+            zt = Z*t(:);
+            if max(th)>0 || zt>0
+                [lh,sh,dl] = hlld(th,M,Nt,alphaS,vcap,lcum,lbr,sbr,method,tol,zt);
                 innerLoss = max(innerLoss,dl);
                 if sh~=0
                     lterm(idx) = lh - sum(factln(t)) - sum(factln(N-t));
@@ -256,8 +281,9 @@ end
 % Theorem 1 of Casale-Harrison-Ong (2021), Eq. (8): the single-class limited
 % load-dependent constant at induced demands th and total population Nt, as the
 % finite sum over 0 <= v < s of the fixed-rate constant at the scaled demands
-% th/alpha(s), one population level lower for every job held back by v.
-function [lh,sh,lossDigits] = hlld(th,M,Nt,alphaS,vcap,lcum,lbr,sbr,method,tol)
+% th/alpha(s), one population level lower for every job held back by v. A
+% delay of demand z turns g_sigma into g^z_sigma (see gdelay below).
+function [lh,sh,lossDigits] = hlld(th,M,Nt,alphaS,vcap,lcum,lbr,sbr,method,tol,z)
 sigma = th ./ alphaS;
 lth = -Inf(M,1);
 lth(th>0) = log(th(th>0));
@@ -287,16 +313,7 @@ while v>=0
             sval = sval * sbr{i}(vi+1);
         end
         if sval~=0 && isfinite(lval)
-            if Nt-nv == 0
-                % g_sigma(0) = 1 by definition. Reading it off the partial
-                % fraction instead would spend digits on an alternating sum
-                % whose value is known exactly.
-                lg = 0; sg = 1; dl = 0;
-            elseif strcmp(method,'distinct')
-                [lg,sg,dl] = explicit_gdistinct(sigma,Nt-nv,M);
-            else
-                [lg,sg,dl] = explicit_grepeated(sigma,Nt-nv,M,tol);
-            end
+            [lg,sg,dl] = gdelay(sigma,Nt-nv,M,z,method,tol);
             lossDigits = max(lossDigits,dl);
             if sg~=0
                 lterm(idx) = lval + lg;
@@ -307,5 +324,49 @@ while v>=0
     v = pprod(v,vcap');
 end
 [lh,sh,dl] = explicit_signedlogsumexp(lterm,sterm);
+lossDigits = max(lossDigits,dl);
+end
+
+% Fixed-rate single-class constant of M queues at demands sigma and one delay
+% of demand z, population n: sum_{m=0..n} z^m/m! g_sigma(n-m), Corollary 3.4
+% of Casale (SIGMETRICS 2017) at one class. g_sigma(0) = 1 by definition:
+% reading it off the partial fraction instead would spend digits on an
+% alternating sum whose value is known exactly. z = 0 keeps the m = 0 term.
+function [lg,sg,lossDigits] = gdelay(sigma,n,M,z,method,tol)
+if z<=0
+    mmax = 0;
+else
+    mmax = n;
+end
+lterm = -Inf(mmax+1,1);
+sterm = zeros(mmax+1,1);
+lossDigits = 0;
+for m=0:mmax
+    k = n-m;
+    if k==0
+        lq = 0; sq = 1; dl = 0;
+    elseif strcmp(method,'distinct')
+        [lq,sq,dl] = explicit_gdistinct(sigma,k,M);
+    else
+        [lq,sq,dl] = explicit_grepeated(sigma,k,M,tol);
+    end
+    lossDigits = max(lossDigits,dl);
+    if sq~=0
+        if m>0
+            lterm(m+1) = lq + m*log(z) - factln(m);
+        else
+            lterm(m+1) = lq;
+        end
+        sterm(m+1) = sq;
+    end
+end
+if mmax==0
+    lg = lterm(1); sg = sterm(1);
+    if sg==0
+        lg = -Inf;
+    end
+    return
+end
+[lg,sg,dl] = explicit_signedlogsumexp(lterm,sterm);
 lossDigits = max(lossDigits,dl);
 end

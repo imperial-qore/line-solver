@@ -18,7 +18,9 @@ end
 for k=kset
     if nargin<3
         support=length(S)-k-1;
-        Sk=zeros(1,length(S)-k);
+        % one entry per window the loop fills (length(S)-k until 2026-12-05,
+        % which left a spurious trailing zero in var and mean)
+        Sk=zeros(1,length(S)-k-1);
         for t=1:(length(S)-k-1)
             Sk(t)=sum(S(t:(t+k-1))); % for all subsets of length k
         end
@@ -27,7 +29,7 @@ for k=kset
         % data is already aggregated
         % S is a sample of S=X1+...X_n
         keff=floor(k/n);
-        Sk=zeros(1,length(S)-keff);
+        Sk=zeros(1,length(S)-keff-1); % as many entries as the loop fills
         support=length(S)/(keff);
         for t=1:(length(S)-keff-1)
             Sk(t)=sum(S(t:(t+keff-1))); % for all subsets of length k

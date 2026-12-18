@@ -9,6 +9,8 @@ statistical measures from measurement traces.
 import numpy as np
 from typing import Union, Tuple, Optional
 
+from ..io.errors import LineInputError
+
 ArrayLike = Union[np.ndarray, list]
 
 def trace_mean(trace: ArrayLike) -> float:
@@ -32,7 +34,9 @@ def trace_var(trace: ArrayLike) -> float:
     """
     Compute the variance of trace data.
 
-    Uses population variance (ddof=0) for consistency with the JAR.
+    As trace_var.m (MATLAB var): the unbiased sample variance (ddof=1); the
+    variance of a single sample is 0 and of an empty trace NaN. This returned
+    the population variance (ddof=0) until 2026-12-06.
 
     Args:
         trace: Array of trace values.
@@ -42,12 +46,14 @@ def trace_var(trace: ArrayLike) -> float:
 
     Example:
         >>> trace_var([1.0, 2.0, 3.0, 4.0, 5.0])
-        2.0
+        2.5
     """
     trace = np.asarray(trace, dtype=np.float64).ravel()
-    e1 = np.mean(trace)
-    e2 = np.mean(trace ** 2)
-    return float(e2 - e1 * e1)
+    if trace.size == 0:
+        return float('nan')
+    if trace.size == 1:
+        return 0.0
+    return float(np.var(trace, ddof=1))
 
 def trace_scv(trace: ArrayLike) -> float:
     """
@@ -62,20 +68,26 @@ def trace_scv(trace: ArrayLike) -> float:
         Squared coefficient of variation.
 
     Example:
-        >>> trace_scv([1.0, 2.0, 3.0])  # Var=0.667, Mean=2, SCV=0.167
+        >>> trace_scv([1.0, 2.0, 3.0])  # Var=1, Mean=2, SCV=0.25
     """
     mean = trace_mean(trace)
     var = trace_var(trace)
     return float(var / (mean * mean)) if mean != 0 else 0.0
 
 def _autocov(X: np.ndarray) -> np.ndarray:
-    """Compute autocovariance using direct method."""
+    """Sample autocovariance of a centred trace, lags 0 .. M-2.
+
+    As kpctoolbox autocov.m (and the JAR and C++ ports): lag p is divided by
+    M-1-p, so the lag-0 term is the unbiased (n-1) variance. This port
+    divided by M-p until 2026-12-05, which made its trace_acf differ from
+    MATLAB's by (n-1)/n * (n-p)/(n-1-p) at lag p.
+    """
     M = len(X)
     max_lag = M - 1
 
     acv = np.zeros(max_lag)
     for p in range(max_lag):
-        acv[p] = np.mean(X[:M - p] * X[p:])
+        acv[p] = np.sum(X[:M - p] * X[p:]) / (M - 1 - p)
 
     return acv
 
@@ -136,12 +148,16 @@ def trace_gamma(trace: ArrayLike, limit: int = 1000) -> np.ndarray:
     Example:
         >>> gamma, rho0, residuals = trace_gamma(trace_data)
 
-    Mirrors trace_gamma.m: rho_k = RHO0 * gamma^k is fitted by ROBUST nonlinear
-    least squares over the whole range of gamma, started at 0.99. MATLAB uses
-    nlinfit with RobustWgtFun 'fair', whose weight 1/(1 + \|r\|/c) at the default
-    tuning c = 1.4 is exactly the derivative of the fair loss passed to
-    least_squares below, so the two minimize the same criterion. An unweighted
-    fit is the fallback, as MATLAB falls back to lsqcurvefit.
+    Mirrors trace_gamma.m: rho_k = RHO0 * gamma^k is fitted by
+    nlinfit(lag, rho, @geometric, 0.99) with RobustWgtFun 'fair' and MaxIter
+    1e5, reproduced step by step (see _nlinfit_fair_geometric): a preliminary
+    Levenberg-Marquardt fit gives the leverages, then the 'fair' weights
+    1/(1 + |u|) are recomputed from the leverage-adjusted residuals scaled by
+    1.4 * MAD/0.6745 until gamma stops changing. When a trial point overflows,
+    where nlinfit's FunValCheck raises an error, the unweighted fit on [-1, 1]
+    is used, as trace_gamma.m falls back to lsqcurvefit. Until 2026-12-05 this
+    port minimised scipy's 'fair' loss on the UNSCALED residuals, which is not
+    nlinfit's criterion (3e-4 off on a 1500-sample MMPP trace).
     """
     from scipy.optimize import least_squares
 
@@ -150,7 +166,7 @@ def trace_gamma(trace: ArrayLike, limit: int = 1000) -> np.ndarray:
     M1 = trace_mean(trace)
     M2 = np.mean(trace ** 2)
 
-    max_lag = min(limit, len(trace) - 1)
+    max_lag = min(limit, len(trace) - 2)
     lag = np.arange(1, max_lag + 1)
     rho = trace_acf(trace, lag)
     lag = lag[:len(rho)]
@@ -162,31 +178,102 @@ def trace_gamma(trace: ArrayLike, limit: int = 1000) -> np.ndarray:
     if lag.size == 0:
         return np.array([0.99, RHO0, 0.0])
 
-    def resid(x):
-        return RHO0 * (x[0] ** lag) - rho
+    k = lag.astype(np.float64)
+    try:
+        gamma = _nlinfit_fair_geometric(k, rho, RHO0, 0.99)
+    except FloatingPointError:
+        sol = least_squares(lambda x: RHO0 * (x[0] ** k) - rho, np.array([0.99]),
+                            bounds=(-1.0, 1.0))
+        gamma = float(sol.x[0])
 
-    def fair(z):
-        # rho(z), rho'(z), rho''(z) of the fair loss at tuning c; rho'(z) is the
-        # 1/(1 + |r|/c) weight itself. z = r^2, clipped off zero for rho''.
-        c = 1.4
-        u = np.sqrt(z) / c
-        zc = np.maximum(z, 1e-300)
-        return np.array([2.0 * c * c * (u - np.log1p(u)),
-                         1.0 / (1.0 + u),
-                         -0.5 / ((1.0 + u) ** 2 * np.sqrt(zc) * c)])
-
-    gamma = 0.99
-    for loss in (fair, 'linear'):
-        try:
-            sol = least_squares(resid, np.array([0.99]), bounds=(-1.0, 1.0),
-                                loss=loss, max_nfev=100000)
-            gamma = float(sol.x[0])
-            break
-        except (ValueError, ArithmeticError):  # this loss failed to fit: try the next one
-            continue
-
-    residuals = float(np.sum((rho - RHO0 * (gamma ** lag)) ** 2))
+    residuals = float(np.sum((rho - RHO0 * (gamma ** k)) ** 2))
     return np.array([gamma, RHO0, residuals])
+
+
+def _geometric_lmfit(k, y, rho0, b, w, maxiter):
+    """nlinfit's LMfit on y = rho0*b^k with weights w: initial lambda 0.01,
+    TolX = TolFun = 1e-8, forward-difference Jacobian with step eps^(1/3)*b.
+    Returns (b, iterations, weighted Jacobian at the last iterate's start);
+    raises FloatingPointError where nlinfit's FunValCheck does: a non-finite
+    sum whose vector (residuals, or the Jacobian for J'J) has a non-finite
+    entry. An overflowing r'r of finite residuals is NOT an error in nlinfit
+    (it only tests the vector), so the fit continues; until 2026-12-11 this
+    port raised on any non-finite r'r and fell back where MATLAB does not
+    (0.3338 against 0.8237 on a 1100-sample MMPP trace)."""
+    eps = np.finfo(np.float64).eps
+    fdstep = eps ** (1.0 / 3.0)
+    sw = np.sqrt(w)
+    lam = 0.01
+    J = None
+
+    def _funval_check(v, total):
+        if not np.isfinite(total) and not np.all(np.isfinite(v)):
+            raise FloatingPointError('trace_gamma: the model returns Inf or NaN')
+
+    with np.errstate(over='ignore', invalid='ignore'):
+        r = sw * (y - rho0 * b ** k)
+        sse = float(r @ r)
+        _funval_check(r, sse)
+        it = 0
+        while it < maxiter:
+            it += 1
+            bold, sseold, rold = b, sse, r
+            d = fdstep * bold if bold != 0 else fdstep
+            J = sw * (rho0 * (bold + d) ** k - rho0 * bold ** k) / d
+            jtj = float(J @ J)
+            _funval_check(J, jtj)
+            step = float(J @ rold) / (jtj * (1.0 + lam)) if jtj > 0 else 0.0
+            b = bold + step
+            r = sw * (y - rho0 * b ** k)
+            sse = float(r @ r)
+            _funval_check(r, sse)
+            stall = False
+            if sse < sseold:
+                lam = max(0.1 * lam, eps)
+            else:
+                while sse > sseold:
+                    lam *= 10.0
+                    if lam > 1e16:
+                        stall = True
+                        break
+                    step = float(J @ rold) / (jtj * (1.0 + lam)) if jtj > 0 else 0.0
+                    b = bold + step
+                    r = sw * (y - rho0 * b ** k)
+                    sse = float(r @ r)
+                    _funval_check(r, sse)
+            if abs(step) < 1e-8 * (np.sqrt(eps) + abs(b)):
+                break
+            if abs(sse - sseold) <= 1e-8 * sse:
+                break
+            if stall:
+                break
+    return b, it, J
+
+
+def _nlinfit_fair_geometric(k, y, rho0, beta0):
+    """nlinfit(k, y, @(g,k) rho0*g.^k, beta0) with RobustWgtFun 'fair'."""
+    eps = np.finfo(np.float64).eps
+    maxiter = 100000
+    _, _, J = _geometric_lmfit(k, y, rho0, beta0, np.ones_like(y), maxiter)
+    jj = float(J @ J)
+    h = np.minimum(0.9999, J * J / jj) if jj > 0 else np.zeros_like(y)
+    adj = 1.0 / np.sqrt(1.0 - h)
+    tiny_s = 1e-6 * float(np.std(y, ddof=1)) if y.size > 1 else 0.0
+    if tiny_s == 0.0:
+        tiny_s = 1.0
+    b = beta0
+    with np.errstate(over='ignore', invalid='ignore'):
+        radj = (y - rho0 * b ** k) * adj
+    while maxiter > 0:
+        b0 = b
+        s = float(np.median(np.abs(radj))) / 0.6745
+        w = 1.0 / (1.0 + np.abs(radj / (max(s, tiny_s) * 1.4)))
+        b, it, _ = _geometric_lmfit(k, y, rho0, b0, w, maxiter)
+        maxiter -= it
+        radj = (y - rho0 * b ** k) * adj
+        if abs(b - b0) < np.sqrt(eps) * max(abs(b), abs(b0)):
+            break
+    return float(b)
 
 def trace_iat2counts(trace: ArrayLike, scale: float) -> np.ndarray:
     """
@@ -206,21 +293,21 @@ def trace_iat2counts(trace: ArrayLike, scale: float) -> np.ndarray:
     S = np.asarray(trace, dtype=np.float64).ravel()
     n = len(S)
 
-    # Use JIT-accelerated counting for large traces
-    # Cumulative sum with 0 at start
-    CS = np.zeros(n + 1)
-    CS[1:] = np.cumsum(S)
-
-    C = []
+    # MATLAB trace_iat2counts: CS = cumsum(S) with no leading 0, so the window
+    # of arrival i spans CS[i] .. CS[i] + scale (0-based CS[i] = S[0]+...+S[i]).
+    # A leading 0 started every window one arrival early.
+    CS = np.cumsum(S)
+    C = np.zeros(max(n - 1, 0), dtype=np.int32)
     for i in range(n - 1):
         cur = i
-        while cur + 1 < n and CS[cur + 1] - CS[i] <= scale:
+        while CS[cur + 1] - CS[i] <= scale:
             cur += 1
-        C.append(cur - i)
-        if cur == n - 1:
-            break
+            if cur == n - 1:  # the window first hits the end of the trace
+                C[i] = cur - i
+                return C[:i + 1]
+        C[i] = cur - i
 
-    return np.array(C, dtype=np.int32)
+    return C
 
 def trace_idi(trace: ArrayLike, kset: ArrayLike, option: str = None, n: int = 1
               ) -> Tuple[np.ndarray, np.ndarray]:
@@ -252,7 +339,9 @@ def trace_idi(trace: ArrayLike, kset: ArrayLike, option: str = None, n: int = 1
                 continue
             support.append(support_val)
 
-            Sk = np.zeros(len(S) - k)
+            # one entry per window the loop fills (len(S) - k until
+            # 2026-12-05, which left a spurious trailing zero)
+            Sk = np.zeros(len(S) - k - 1)
             for t in range(len(S) - k - 1):
                 Sk[t] = np.sum(S[t:t + k])
 
@@ -267,7 +356,7 @@ def trace_idi(trace: ArrayLike, kset: ArrayLike, option: str = None, n: int = 1
             support_val = len(S) // keff
             support.append(support_val)
 
-            Sk = np.zeros(len(S) - keff)
+            Sk = np.zeros(max(0, len(S) - keff - 1))  # as many entries as the loop fills
             for t in range(len(S) - keff - 1):
                 Sk[t] = np.sum(S[t:t + keff])
 
@@ -293,7 +382,7 @@ def trace_idc(trace: ArrayLike) -> float:
         >>> idc = trace_idc(inter_arrival_times)
     """
     S = np.asarray(trace, dtype=np.float64).ravel()
-    k = min(1000, len(S) // 30)
+    k = min(1000, int(np.ceil(len(S) / 30)))
     if k < 1:
         k = 1
 
@@ -380,57 +469,75 @@ def trace_joint(trace: ArrayLike, lag: ArrayLike, order: ArrayLike) -> float:
 
 def trace_iat2bins(trace: ArrayLike, scale: float) -> Tuple[np.ndarray, np.ndarray]:
     """
-    Compute counts in bins with specified timescale.
+    Compute counts in bins with specified timescale (kpctoolbox trace_iat2bins.m).
+
+    CS = cumsum(S) (no leading 0) and bins = ceil((CS(n)-CS(1))/scale). The first
+    epoch CS(1) always falls in bin 1; bin i (1-based) then takes the epochs
+    CS(2..n) at or before i*scale that no earlier bin took. The loop runs to
+    bins+1, so C may carry a (bins+1)-th count holding the epochs after
+    bins*scale; it keeps length bins, with trailing zeros, when the epochs run
+    out first.
 
     Args:
         trace: Array of inter-arrival times.
         scale: Bin timescale.
 
     Returns:
-        Tuple of (counts per bin, bin membership for each element).
+        Tuple (C, bC): the counts per bin, and the 1-BASED bin of each of the n
+        epochs, as MATLAB returns them.
 
     Example:
         >>> counts, bins = trace_iat2bins(iat_data, 1.0)
     """
     S = np.asarray(trace, dtype=np.float64).ravel()
     n = len(S)
+    if n == 0:
+        raise LineInputError("trace_iat2bins: the trace must not be empty",
+                             error_id='LINE:input:Argument')
+    if not scale > 0:
+        raise LineInputError("trace_iat2bins: the bin width must be positive",
+                             error_id='LINE:input:Argument')
+    CS = np.cumsum(S)
 
-    # Use JIT-accelerated binning for large traces
-    CS = np.zeros(n + 1)
-    CS[1:] = np.cumsum(S)
-
-    num_bins = int(np.ceil((CS[n] - CS[0]) / scale))
-    C = np.zeros(num_bins, dtype=np.int32)
+    bins = int(np.ceil((CS[n - 1] - CS[0]) / scale))
+    C = [0] * bins
     bC = []
 
-    cur = 0
+    # cur and last are MATLAB's 1-based positions in CS, so CS(cur+1) is CS[cur]
+    cur = 1
     last = 0
-
-    for i in range(num_bins):
-        if cur >= n - 1:
+    for i in range(1, bins + 2):
+        if cur == n:
             break
-
-        while cur < n - 1 and CS[cur + 1] <= (i + 1) * scale:
+        while CS[cur] <= i * scale:
             cur += 1
-
-        C[i] = cur - last
-        for _ in range(cur - last):
-            bC.append(i)
+            if cur == n:
+                break
+        if i > len(C):
+            C.append(0)
+        C[i - 1] = cur - last
+        bC.extend([i] * (cur - last))
         last = cur
 
-    return C, np.array(bC, dtype=np.int32)
+    return np.array(C, dtype=np.int32), np.array(bC, dtype=np.int32)
 
 def _percentile(sorted_data: np.ndarray, p: float) -> float:
-    """Compute percentile of sorted data."""
-    index = (p / 100.0) * (len(sorted_data) - 1)
-    lower = int(np.floor(index))
-    upper = int(np.ceil(index))
+    """MATLAB prctile of sorted data.
 
-    if lower == upper:
-        return float(sorted_data[lower])
-
-    weight = index - lower
-    return float(sorted_data[lower] * (1 - weight) + sorted_data[upper] * weight)
+    The i-th smallest value (1-based) is the 100*(i-0.5)/n percentile,
+    percentiles in between are interpolated linearly and those outside
+    [100*0.5/n, 100*(n-0.5)/n] take the extreme values ("type 5", as the JAR
+    since 2026-12-03). This port used numpy's default "type 7" rule before.
+    """
+    n = len(sorted_data)
+    r = (p / 100.0) * n + 0.5
+    if r <= 1.0:
+        return float(sorted_data[0])
+    if r >= n:
+        return float(sorted_data[n - 1])
+    lower = int(np.floor(r))
+    weight = r - lower
+    return float(sorted_data[lower - 1] * (1 - weight) + sorted_data[lower] * weight)
 
 def trace_summary(trace: ArrayLike) -> np.ndarray:
     """
@@ -466,11 +573,14 @@ def trace_summary(trace: ArrayLike) -> np.ndarray:
     mad = float(np.median(np.abs(m - q50)))
 
     # Skewness and kurtosis
-    variance = trace_var(m)
+    # skewness(m) and kurtosis(m) use the POPULATION second moment
+    variance = float(np.mean((m - mean) ** 2))
     std = np.sqrt(variance) if variance > 0 else 1.0
     z = (m - mean) / std
     skew = float(np.mean(z ** 3))
-    kurt = float(np.mean(z ** 4) - 3.0)  # excess kurtosis
+    # MATLAB kurtosis(m): m4/m2^2 with population moments, NOT the excess
+    # kurtosis (no -3; ruled 2026-12-05).
+    kurt = float(np.mean(z ** 4))
 
     # ACF for lags 1-4
     acf = trace_acf(m, [1, 2, 3, 4])

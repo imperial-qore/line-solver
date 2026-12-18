@@ -292,10 +292,12 @@ classdef Prior < Distribution
 
         function SKEW = getSkewness(self)
             % SKEW = GETSKEWNESS()
-            % Get prior-weighted skewness (approximation using mixture formula)
-
-            % For mixture: use law of total cumulance (simplified)
-            % This is an approximation - exact formula is more complex
+            % Get the skewness of the mixture
+            %
+            % Exact: the mixture's third central moment is
+            % sum_i p_i * E[(X_i - mu)^3], and each term expands binomially
+            % around the component mean to m3_i + 3*v_i*delta_i + delta_i^3,
+            % delta_i = m_i - mu, since E[X_i - m_i] = 0.
             mu = self.getMean();
             sigma2 = self.getVar();
             sigma = sqrt(sigma2);

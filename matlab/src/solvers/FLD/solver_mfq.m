@@ -87,6 +87,16 @@ function [QN,UN,RN,TN,xvec_it,QNt,UNt,TNt,xvec_t,t,iters,runtime] = solver_mfq(s
     queueIdx = fluidInfo.queueStation;
     % Note: sinkIdx is a node index, but we don't need to access station arrays for sink
 
+    % One open class only: each class is solved as a fluid queue of its own, so
+    % several open classes sharing the server would each be analysed as if alone.
+    openArriving = find(isinf(sn.njobs) & sn.rates(sourceIdx, :) > 0);
+    if numel(openArriving) > 1
+        line_error('LINE:unsupported:Topology', mfilename, ...
+            ['MFQ solves one open class at a single queue; this model has %d open classes ', ...
+             'sharing the server, which MFQ would analyse as if each were alone. ', ...
+             'Use the priority MFQ (solver_mfq_prio) or another fluid method.'], numel(openArriving));
+    end
+
     line_debug('MFQ: Source station=%d, Queue station=%d', sourceIdx, queueIdx);
 
     % =========================================================================
@@ -100,7 +110,7 @@ function [QN,UN,RN,TN,xvec_it,QNt,UNt,TNt,xvec_t,t,iters,runtime] = solver_mfq(s
             line_debug('MFQ: Processing open class %d', k);
 
             % Extract MFQ parameters
-            [Qin, Rin, Qout, Rout, srv0stop, fluidInfo_k] = fluid_extract_params(sn, fluidInfo);
+            [Qin, Rin, Qout, Rout, srv0stop, fluidInfo_k] = fluid_extract_params(sn, fluidInfo, k);
 
             % Get arrival rate
             lambda = sn.rates(sourceIdx, k);
@@ -260,15 +270,19 @@ function [QN,UN,RN,TN,xvec_it,QNt,UNt,TNt,xvec_t,t,iters,runtime] = solver_mfq(s
     line_debug('MFQ completed in %.4f seconds', runtime);
 end
 
-function [Qin, Rin, Qout, Rout, srv0stop, fluidInfo] = fluid_extract_params(sn, fluidInfo)
+function [Qin, Rin, Qout, Rout, srv0stop, fluidInfo] = fluid_extract_params(sn, fluidInfo, classIdx)
 %FLUID_EXTRACT_PARAMS Extract FluFluQueue parameters from LINE network structure
 
     % Use station indices (not node indices)
     sourceIdx = fluidInfo.sourceStation;
     queueIdx = fluidInfo.queueStation;
 
-    % For now, analyze single-class (class 1)
-    classIdx = 1;
+    % CLASSIDX is the open class being analyzed. It read class 1 whatever the
+    % caller's loop index, so on a model whose open class is not class 1 the
+    % arrival and service processes were taken from the wrong class. The
+    % twins (JAR MFQAnalyzer, Python MFQMethod) read the class they are given.
+    % Several open classes reach this plain branch only through a direct call:
+    % FLUID_MFQ_ADMITS sends them to the priority branch or refuses them.
 
     % Default boundary behavior: service stops when empty (work-conserving)
     srv0stop = true;

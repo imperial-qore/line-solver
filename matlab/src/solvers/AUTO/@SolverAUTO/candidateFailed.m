@@ -16,8 +16,7 @@ function candidateFailed(self, ME, candidateName) %#ok<INUSL>
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
-if line_error_is(ME, 'input') || line_error_is(ME, 'internal') ...
-        || strcmp(ME.identifier, 'LINE:numerical:Timeout')
+if line_error_is_terminal(ME)
     rethrow(ME);
 end
 if line_error_is(ME, 'unsupported') || line_error_is(ME, 'external') ...

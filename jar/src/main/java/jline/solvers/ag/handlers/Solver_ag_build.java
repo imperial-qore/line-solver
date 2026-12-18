@@ -296,9 +296,14 @@ public final class Solver_ag_build {
                                         + "but only a NEGATIVE or CATASTROPHE signal has a G-network effect RCAT can represent.",
                                         sn.classnames.get(r), sn.classnames.get(s), stName));
                             }
+                            int sTgt = -1;
+                            if (!sCat && sn.signaltarget != null && s < sn.signaltarget.length()) {
+                                int raw = (int) Math.round(sn.signaltarget.get(s));
+                                if (raw >= 0) sTgt = raw;
+                            }
                             List<Integer> targets = new ArrayList<Integer>();
                             for (int t = 0; t < K; t++) {
-                                if ((int) processMap.get(jst, t) >= 0) targets.add(t);
+                                if ((int) processMap.get(jst, t) >= 0 && (sTgt < 0 || t == sTgt)) targets.add(t);
                             }
                             if (targets.size() > 1) {
                                 throw new RuntimeException(String.format("Signal class %s, produced by departures of class %s, "
@@ -448,6 +453,13 @@ public final class Solver_ag_build {
                     if (isCat) {
                         c.lamCat += srcRate * probSrc;
                         continue;
+                    }
+                    // Targeted NEGATIVE signal only acts on its declared victim class (0-based in JAR)
+                    if (sn.signaltarget != null && sSrc < sn.signaltarget.length()) {
+                        int tgt = (int) Math.round(sn.signaltarget.get(sSrc));
+                        if (tgt >= 0 && tgt != c.r) {
+                            continue;
+                        }
                     }
                     DiscreteDistribution removalDist = null;
                     if (sn.signalremdist != null && sSrc < sn.signalremdist.size()) {

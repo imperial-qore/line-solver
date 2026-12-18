@@ -32,7 +32,7 @@
  % <tr><td>alpha<td>Aggregation factors mapping classes to chains
  % <tr><td>Nchain<td>Population of each chain
  % <tr><td>SCVchain<td>Squared coefficient of variation of service times per station per chain
- % <tr><td>refstatchain<td>Reference station index for each chain
+ % <tr><td>refstatchain<td>Visit-normalization anchor station of each chain (sn_get_refstat_chain)
  % </table>
 %}
 function [Lchain,STchain,Vchain,alpha,Nchain,SCVchain,refstatchain] = sn_get_demands_chain(sn)
@@ -48,17 +48,21 @@ SCV(isnan(SCV))=1;
 ST = 1./sn.rates;
 ST(isnan(ST))=0;
 
+% classes in a chain may each name their own reference station; chain-level
+% quantities are gauged at the chain anchor, see sn_get_refstat_chain
+refstatchain = sn_get_refstat_chain(sn);
+
 alpha = zeros(sn.nstations,sn.nclasses);
 Vchain = zeros(sn.nstations,sn.nchains);
 for c=1:sn.nchains
     inchain = sn.inchain{c};
-    % a ref class that never visits the ref station gives a zero denominator,
+    % a ref class that never visits the anchor gives a zero denominator,
     % which turns every Vchain into Inf and then into 0 below
     useRefClass = sn.refclass(c)>0 && ...
-        sum(sn.visits{c}(sn.stationToStateful(sn.refstat(inchain(1))),sn.refclass(c))) > GlobalConstants.Zero;
+        sum(sn.visits{c}(sn.stationToStateful(refstatchain(c)),sn.refclass(c))) > GlobalConstants.Zero;
     if useRefClass % if the model has a ref class
         for i=1:sn.nstations
-            Vchain(i,c) = sum(sn.visits{c}(sn.stationToStateful(i),inchain)) / sum(sn.visits{c}(sn.stationToStateful(sn.refstat(inchain(1))),sn.refclass(c)));
+            Vchain(i,c) = sum(sn.visits{c}(sn.stationToStateful(i),inchain)) / sum(sn.visits{c}(sn.stationToStateful(refstatchain(c)),sn.refclass(c)));
             for kidx=1:length(inchain)
                 k = inchain(kidx);
                 alpha(i,k) = alpha(i,k) + sn.visits{c}(sn.stationToStateful(i),k) / sum(sn.visits{c}(sn.stationToStateful(i),inchain));
@@ -66,7 +70,7 @@ for c=1:sn.nchains
         end
     else
         for i=1:sn.nstations
-            Vchain(i,c) = sum(sn.visits{c}(sn.stationToStateful(i),inchain)) / sum(sn.visits{c}(sn.stationToStateful(sn.refstat(inchain(1))),inchain));
+            Vchain(i,c) = sum(sn.visits{c}(sn.stationToStateful(i),inchain)) / sum(sn.visits{c}(sn.stationToStateful(refstatchain(c)),inchain));
             for kidx=1:length(inchain)
                 k = inchain(kidx);
                 alpha(i,k) = alpha(i,k) + sn.visits{c}(sn.stationToStateful(i),k) / sum(sn.visits{c}(sn.stationToStateful(i),inchain));
@@ -78,9 +82,9 @@ end
 Vchain(~isfinite(Vchain))=0;
 for c=1:sn.nchains
     inchain = sn.inchain{c};
-    % an empty chain has no visit at its reference station, and 0/0 would put
+    % an empty chain has no visit at its anchor, and 0/0 would put
     % NaN back into Vchain after the isfinite cleanup above
-    vref = Vchain(sn.refstat(inchain(1)),c);
+    vref = Vchain(refstatchain(c),c);
     if abs(vref) > GlobalConstants.Zero
         Vchain(:,c) = Vchain(:,c) / vref;
     end
@@ -92,7 +96,6 @@ Lchain = zeros(M,C);
 STchain = zeros(M,C);
 SCVchain = zeros(1,C);
 Nchain = zeros(1,C);
-refstatchain = zeros(C,1);
 for c=1:sn.nchains
     inchain = sn.inchain{c};
     Nchain(c) = sum(N(inchain));
@@ -100,7 +103,7 @@ for c=1:sn.nchains
     for i=1:sn.nstations
         % we assume that the visits in L(i,inchain) are equal to 1
         STchain(i,c) = ST(i,inchain) * alpha(i,inchain)';
-        if isOpenChain && i == sn.refstat(inchain(1)) % if this is a source ST = 1 / arrival rates
+        if isOpenChain && i == refstatchain(c) % if this is a source ST = 1 / arrival rates
             STchain(i,c) = 1 / sumfinite(sn.rates(i,inchain)); % ignore degenerate classes with zero arrival rates
         else
             STchain(i,c) = ST(i,inchain) * alpha(i,inchain)';
@@ -110,10 +113,6 @@ for c=1:sn.nchains
         if alphachain>0
             SCVchain(i,c) = SCV(i,inchain) * alpha(i,inchain)' / alphachain;
         end
-    end
-    refstatchain(c) = sn.refstat(inchain(1));
-    if any((sn.refstat(inchain(1))-refstatchain(c))~=0)
-        line_error(mfilename,sprintf('Classes in chain %g have different reference station.',c));
     end
 end
 Lchain(~isfinite(Lchain))=0;

@@ -72,7 +72,7 @@ public final class Solver_mva_bound_analyzer {
                         i++;
                     }
                 }
-                Matrix V = sn.visits.get(0);
+                Matrix V = baStationVisits(sn);
                 double Z = 0.0;
                 int nondelays = 0;
                 {
@@ -157,7 +157,7 @@ public final class Solver_mva_bound_analyzer {
                         i++;
                     }
                 }
-                Matrix V = sn.visits.get(0);
+                Matrix V = baStationVisits(sn);
                 double Z = 0.0;
                 int nondelays = 0;
                 {
@@ -237,7 +237,7 @@ public final class Solver_mva_bound_analyzer {
                         i++;
                     }
                 }
-                Matrix V = sn.visits.get(0);
+                Matrix V = baStationVisits(sn);
                 double Z = 0.0;
                 int nondelays = 0;
                 {
@@ -326,7 +326,7 @@ public final class Solver_mva_bound_analyzer {
                         i++;
                     }
                 }
-                Matrix V = sn.visits.get(0);
+                Matrix V = baStationVisits(sn);
                 double Z = 0.0;
                 int nondelays = 0;
                 {
@@ -411,7 +411,7 @@ public final class Solver_mva_bound_analyzer {
                         i++;
                     }
                 }
-                Matrix V = sn.visits.get(0);
+                Matrix V = baStationVisits(sn);
                 double Z = 0.0;
                 int nondelays = 0;
                 {
@@ -503,7 +503,7 @@ public final class Solver_mva_bound_analyzer {
                         i++;
                     }
                 }
-                Matrix V = sn.visits.get(0);
+                Matrix V = baStationVisits(sn);
                 double Z = 0.0;
                 int nondelays = 0;
                 {
@@ -594,7 +594,7 @@ public final class Solver_mva_bound_analyzer {
                         i++;
                     }
                 }
-                Matrix V = sn.visits.get(0);
+                Matrix V = baStationVisits(sn);
                 double Z = 0.0;
                 int nondelays = 0;
                 {
@@ -690,7 +690,7 @@ public final class Solver_mva_bound_analyzer {
                         i++;
                     }
                 }
-                Matrix V = sn.visits.get(0);
+                Matrix V = baStationVisits(sn);
                 double Z = 0.0;
                 int nondelays = 0;
                 {
@@ -777,7 +777,7 @@ public final class Solver_mva_bound_analyzer {
                         i++;
                     }
                 }
-                Matrix V = sn.visits.get(0);
+                Matrix V = baStationVisits(sn);
                 double Z = 0.0;
                 int nondelays = 0;
                 {
@@ -868,7 +868,7 @@ public final class Solver_mva_bound_analyzer {
                         i++;
                     }
                 }
-                Matrix V = sn.visits.get(0);
+                Matrix V = baStationVisits(sn);
                 double Z = 0.0;
                 int nondelays = 0;
                 {
@@ -961,7 +961,7 @@ public final class Solver_mva_bound_analyzer {
                         i++;
                     }
                 }
-                Matrix V = sn.visits.get(0);
+                Matrix V = baStationVisits(sn);
                 int nondelays = 0;
                 {
                     int i = 0;
@@ -1165,7 +1165,7 @@ public final class Solver_mva_bound_analyzer {
         // Single-class hierarchical bound families (SolverBA). Each returns a
         // scalar chain-throughput bound; ba_fill builds per-station Q/U/R/T/C.
         if (isScHierMethod(method)) {
-            Matrix V = sn.visits.get(0);
+            Matrix V = baStationVisits(sn);
             double N = (double) sn.nclosedjobs;
             if (sn.nclasses != 1 || sn.nclosedjobs <= 0) {
                 throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "Method '" + method + "' supports single-class closed networks only.");
@@ -1452,7 +1452,7 @@ public final class Solver_mva_bound_analyzer {
         if (sn.nclasses != 1 || sn.nclosedjobs <= 0) {
             throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "Method '" + method + "' supports single-class closed networks only.");
         }
-        Matrix V = sn.visits.get(0);
+        Matrix V = baStationVisits(sn);
         double N = (double) sn.nclosedjobs;
         double Zt = baThink(sn, V);
         Matrix D = baQueueDemands(sn, V);
@@ -1572,6 +1572,21 @@ public final class Solver_mva_bound_analyzer {
         Matrix CN = new Matrix(1, 1);
         CN.set(0, 0, C);
         return new Matrix[]{QN, UN, RN, TN, CN};
+    }
+
+    // Station-indexed visit column of the (single) chain. sn.visits is
+    // STATEFUL-indexed (nstateful rows) while sn.rates, sn.sched and
+    // sn.stations are STATION-indexed; a Router (or any stateful non-station)
+    // placed before a station shifts the two apart, so the rows must be read
+    // through sn.stationToStateful, as sn_refresh_visits itself does.
+    // Mirrors ba_station_visits in solver_ba_analyzer.m.
+    private static Matrix baStationVisits(NetworkStruct sn) {
+        Matrix Vsf = sn.visits.get(0);
+        Matrix V = new Matrix(sn.nstations, 1);
+        for (int i = 0; i < sn.nstations; i++) {
+            V.set(i, 0, Vsf.get((int) sn.stationToStateful.get(i), 0));
+        }
+        return V;
     }
 
     // Aggregate think time: sum over infinite-server (delay) stations of V/rate.

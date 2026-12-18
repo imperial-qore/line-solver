@@ -18,6 +18,8 @@
  */
 package jline.api.aoi;
 
+import org.apache.commons.math3.complex.Complex;
+
 public final class Aoi_lcfsd_gim1 {
     private Aoi_lcfsd_gim1() {}
 
@@ -66,6 +68,19 @@ public final class Aoi_lcfsd_gim1 {
                 double gres = (1.0 - Y_lst.evaluate(s)) / (s * E_Y);
                 return (gres + rho * mu / ys * (Y_lst.evaluate(ys)
                         - gM * (1.0 - mu * mdYs) / (1.0 - mu * mdY))) * mu / ys;
+            }
+
+            @Override
+            public Complex evaluate(Complex s) {
+                if (s.abs() < 1e-12) return Complex.ONE;  // removable singularity of the residual-interarrival LST
+                Complex ys = s.add(mu);
+                double hs = 1e-6 * Math.max(1.0, ys.abs());
+                Complex mdYs = Y_lst.evaluate(ys.add(hs)).subtract(Y_lst.evaluate(ys.subtract(hs)))
+                        .divide(2.0 * hs).negate();
+                Complex gres = Complex.ONE.subtract(Y_lst.evaluate(s)).divide(s.multiply(E_Y));
+                Complex inner = Y_lst.evaluate(ys).subtract(
+                        Complex.ONE.subtract(mdYs.multiply(mu)).multiply(gM / (1.0 - mu * mdY)));
+                return gres.add(new Complex(rho * mu).divide(ys).multiply(inner)).multiply(mu).divide(ys);
             }
         };
         return new AoiLstResult(meanAoI, lstAoI, peakAoI);

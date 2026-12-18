@@ -258,6 +258,12 @@ if ~haveMarker || ~any(declared)
     end
 end
 
+% sn.rt is indexed by STATEFUL node, so a Router (or any other stateful node
+% that is not a station) ahead of the stations would shift the rows read by
+% station index. The station routing absorbs those nodes; with no such node it
+% is sn.rt unchanged.
+rtst = sn_rt_stations(sn);
+R = sn.nclasses;
 for i = 1:M
     if i == f || ~declared(i)
         continue
@@ -267,8 +273,7 @@ for i = 1:M
     end
     % Summed over class pairs so the test survives a multiclass sn, even though
     % the QRF gate upstream admits one class only.
-    R = sn.nclasses;
-    block = sn.rt((i-1)*R + (1:R), (f-1)*R + (1:R));
+    block = rtst((i-1)*R + (1:R), (f-1)*R + (1:R));
     if any(block(:) > 0)
         blockers(end+1) = i; %#ok<AGROW>
     end

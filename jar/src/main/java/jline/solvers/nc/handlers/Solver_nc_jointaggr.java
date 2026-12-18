@@ -93,9 +93,43 @@ public final class Solver_nc_jointaggr {
             }
             ST.removeNaN();
         } else {
+            // The approximate solve supplies the EFFECTIVE service times; the
+            // constant is taken on the same load-dependent lattice mu as the
+            // per-station numerators below (solver_nc_jointaggr.m). solver_nc's
+            // own lG is the Seidmann surrogate at a multiserver station and
+            // ignores lldscaling, so dividing these numerators by it did not sum
+            // to one (Delay -> PS -> PS(c=2), N=3: P(1,1,1) 0.15060 against the
+            // CTMC's 0.16518). Lchain(i,c) = Vchain(i,c) * sum_r STeff(i,r) alpha(i,r)
+            // over the classes of chain c, the demand solver_nc itself iterates on.
             jline.solvers.nc.SolverNC.SolverNCReturn ncResult = Solver_nc.solver_nc(sn, options);
-            lG = ncResult.lG;
             ST = ncResult.STeff;
+            Ret.snGetDemands ret = SnGetDemandsChain.snGetDemandsChain(sn);
+            Matrix Nchain_ret = ret.Nchain;
+            Matrix Lchain = new Matrix(M, sn.nchains);
+            for (int c = 0; c < sn.nchains; c++) {
+                Matrix inchain = sn.inchain.get(c);
+                for (int i = 0; i < M; i++) {
+                    double stc = 0.0;
+                    for (int t = 0; t < inchain.getNumElements(); t++) {
+                        int r = (int) inchain.get(t);
+                        double st = ST.get(i, r);
+                        double al = ret.alpha.get(i, r);
+                        if (Double.isFinite(st) && Double.isFinite(al)) {
+                            stc += st * al;
+                        }
+                    }
+                    double v = ret.Vchain.get(i, c);
+                    Lchain.set(i, c, Double.isFinite(v) ? v * stc : 0.0);
+                }
+            }
+            Matrix Zchain = Nchain_ret.copy();
+            Zchain.fill(0.0);
+            // the constant is exact (pfqn_ncld 'default'), as MATLAB calls it
+            // without the caller's options: an approximate NC method name such
+            // as 'cub' is not a load-dependent algorithm
+            SolverOptions ldopt = options.copy();
+            ldopt.method = "default";
+            lG = (Double) Pfqn_ncld.pfqn_ncld(Lchain, Nchain_ret, Zchain, mu, ldopt).lG;
         }
 
         double G = FastMath.exp(lG);

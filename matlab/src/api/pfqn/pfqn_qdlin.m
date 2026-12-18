@@ -64,9 +64,10 @@
  %        means none.
  % @param nservers (M x 1) server counts; empty means one server everywhere.
  % @param tol Convergence tolerance on the queue lengths (default 1e-6).
- % @param maxiter Iteration budget (default 1000). The outer sweep and each
- %        inner sweep are capped at sqrt(maxiter) and the total number of
- %        forward evaluations at min(maxiter,10000), as in solver_amvald.
+ % @param maxiter Iteration budget (default 1000). Each outer pass takes ONE
+ %        damped sweep at every reduced population N-1_s, carried over from the
+ %        previous pass, and one at N; the passes are bounded only by the total
+ %        number of forward evaluations, min(maxiter,10000), as in solver_amvald.
  % @param wtol Floor on the wait factor (default 1e-4), LINE's options.tol.
  % @return Q (M x R) mean queue lengths at the queueing stations.
  % @return U (M x R) per-class utilizations.
@@ -167,13 +168,25 @@ T = zeros(Ms,K);
 C = zeros(1,K);
 STeff = zeros(Ms,K);
 
-maxSweep = sqrt(maxiter);
+% ONE damped sweep per population per outer pass, each N-1_s iterate carried
+% into the next pass, and the passes bounded by the sweep budget alone, as in
+% solver_amvald for 'lin'/'qdlin'. Restarting the N-1_s solves from Q*(Nt-1)/Nt
+% and cutting them at sqrt(maxiter) sweeps built gamma from unconverged
+% iterates and made the recursion cycle. See _kb/06-solver-catalog.md.
 maxTotiter = min(maxiter,10000);
 iter = 0;
 outerIter = 0;
 QouterPrev = Q + Inf;
+keepQs = cell(1,K); % N-1_s iterates of the previous outer pass
+keepXs = cell(1,K);
+subResid = zeros(1,K); % residual of the last N-1_s sweep, per class s
+innerResid = Inf; % residual of the last population-N sweep, population included
 
-while (outerIter < 2 || max(max(abs(Q-QouterPrev))) > tol) && outerIter < maxSweep && iter <= maxTotiter
+% The residuals carry the population residual max_r |sum_k Q(k,r) - N(r)| as
+% well, as in solver_amvald: one damped sweep can leave Q unmoved while X is
+% still far from N/C, and a Q-only test would then stop on a population that is
+% not conserved.
+while (outerIter < 2 || max(max(abs(Q-QouterPrev))) > tol || max(subResid) > tol || innerResid > tol) && iter <= maxTotiter
     outerIter = outerIter + 1;
     QouterPrev = Q;
 
@@ -185,13 +198,19 @@ while (outerIter < 2 || max(max(abs(Q-QouterPrev))) > tol) && outerIter < maxSwe
         end
         Ns = N;
         Ns(s) = Ns(s) - 1;
-        shrink = (Nt-1)/Nt;
-        Qs = Q * shrink;
-        Xs = X * shrink;
+        if ~isempty(keepQs{s})
+            % continue from this population's iterate of the previous pass
+            Qs = keepQs{s};
+            Xs = keepXs{s};
+        else
+            shrink = (Nt-1)/Nt;
+            Qs = Q * shrink;
+            Xs = X * shrink;
+        end
 
         iterS = 0;
         QsPrev = Qs + Inf;
-        while (iterS < 2 || max(max(abs(Qs-QsPrev))) > tol) && iterS <= maxSweep
+        while iterS < 1
             iterS = iterS + 1;
             QsPrev = Qs;
             XsPrev = Xs;
@@ -218,7 +237,10 @@ while (outerIter < 2 || max(max(abs(Q-QouterPrev))) > tol) && outerIter < maxSwe
                     Qs(k,r) = omicron * Xs(r) * Ws(k,r) + (1-omicron) * QsPrev(k,r);
                 end
             end
+            subResid(s) = max(max(max(abs(Qs - QsPrev))), qdlin_pop_resid(Qs, Ns, nnzclasses, Ws));
         end
+        keepQs{s} = Qs;
+        keepXs{s} = Xs;
 
         % class-aggregate correction into slice 1, see the header
         if Nt > 1
@@ -240,7 +262,7 @@ while (outerIter < 2 || max(max(abs(Q-QouterPrev))) > tol) && outerIter < maxSwe
     % sweep at the full population N
     innerIter = 0;
     Qprev = Q + Inf;
-    while (innerIter < 2 || max(max(abs(Q-Qprev))) > tol) && innerIter <= maxSweep
+    while innerIter < 1
         innerIter = innerIter + 1;
         Qprev = Q;
         Xprev = X;
@@ -273,6 +295,7 @@ while (outerIter < 2 || max(max(abs(Q-QouterPrev))) > tol) && outerIter < maxSwe
                 U(k,r) = omicron * STeff(k,r) * X(r) + (1-omicron) * Uprev(k,r);
             end
         end
+        innerResid = max(max(max(abs(Q - Qprev))), qdlin_pop_resid(Q, N, nnzclasses, W));
     end
     if exhausted
         break
@@ -327,6 +350,17 @@ keep = ~isdelay;
 Q = Q(keep,:);
 U = U(keep,:);
 R = R(keep,:);
+end
+
+function res = qdlin_pop_resid(Q, Npop, nnzclasses, W)
+% Population residual max_r |sum_k Q(k,r) - Npop(r)|, solver_amvald's
+% amvald_pop_resid; a chain whose residence times all vanish is skipped.
+res = 0;
+for r = nnzclasses
+    if sum(W(:,r)) > 0
+        res = max(res, abs(sum(Q(:,r)) - Npop(r)));
+    end
+end
 end
 
 function [W, STeff] = qdlin_forward(ST, srv, isdelay, mu, gamma, Qin, Nin, K, wtol)

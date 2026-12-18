@@ -64,7 +64,7 @@ public final class Mam_bgchain_station {
         public double[] penv;
         /** E[min(e+k,c)*e/(e+k) | e], the share the background chain reads back. */
         public double[] cshare;
-        /** Environment support, ascending. */
+        /** Distinct environment occupancies, ascending: the index of penv and cshare. */
         public int[] esup;
     }
 
@@ -74,7 +74,7 @@ public final class Mam_bgchain_station {
      * @param alphaS   initial vector of the open service phase-type law
      * @param T        subgenerator of the open service phase-type law
      * @param A        environment generator from {@link Mam_bgchain_env}
-     * @param esup     closed jobs each environment state stands for, ascending
+     * @param esup     closed jobs each environment state stands for (repeats under bgenv='full')
      * @param nservers number of servers
      * @param gref     closed capacity share A was built at, one per environment state
      * @param Kmax     truncation level of the open queue
@@ -95,16 +95,45 @@ public final class Mam_bgchain_station {
 
         if (Kmax < 1) Kmax = 1;
 
-        // Split the environment into the closed departures from this station
-        // (which the open level throttles) and the arrivals to it (which it does not).
+        // Environment split by WHAT A TRANSITION DOES TO THE CLOSED OCCUPANCY HERE:
+        // a departure from this station (which the open level throttles), an arrival
+        // to it (which it does not) and, when the environment is the unlumped
+        // background chain, a move that leaves this station's occupancy alone (a
+        // closed job travelling between two OTHER stations), likewise untouched.
+        // The split is by esup rather than by triangle because esup REPEATS in that
+        // case; with the lumped environment, whose occupancies are distinct and
+        // sorted, Aeq is empty and the masks reduce to the triangles.
+        Integer[] order = new Integer[me];
+        for (int e = 0; e < me; e++) order[e] = Integer.valueOf(e);
+        final int[] esupIn = esup;
+        // Arrays.sort on objects is stable: ties keep the chain's own order
+        java.util.Arrays.sort(order, new java.util.Comparator<Integer>() {
+            public int compare(Integer x, Integer y) {
+                return Integer.compare(esupIn[x.intValue()], esupIn[y.intValue()]);
+            }
+        });
+        int[] esupSorted = new int[me];
+        double[] grefSorted = new double[me];
+        for (int e = 0; e < me; e++) {
+            esupSorted[e] = esupIn[order[e].intValue()];
+            grefSorted[e] = gref[order[e].intValue()];
+        }
+        esup = esupSorted;
+        gref = grefSorted;
         Matrix Adown = new Matrix(me, me);
         Matrix Aup = new Matrix(me, me);
+        Matrix Aeq = new Matrix(me, me);
         for (int e = 0; e < me; e++) {
             for (int ep = 0; ep < me; ep++) {
-                if (ep < e) {
-                    Adown.set(e, ep, A.get(e, ep));
-                } else if (ep > e) {
-                    Aup.set(e, ep, A.get(e, ep));
+                if (ep == e) continue;
+                double v = A.get(order[e].intValue(), order[ep].intValue());
+                if (v == 0) continue;
+                if (esup[e] > esup[ep]) {
+                    Adown.set(e, ep, v);
+                } else if (esup[e] < esup[ep]) {
+                    Aup.set(e, ep, v);
+                } else {
+                    Aeq.set(e, ep, v);
                 }
             }
         }
@@ -114,7 +143,7 @@ public final class Mam_bgchain_station {
         List<Matrix> Q2 = new ArrayList<Matrix>();
         List<double[]> phiae = new ArrayList<double[]>();
 
-        Matrix A0 = envAtLevel(Aup, Adown, esup, gref, 0, nservers);
+        Matrix A0 = envAtLevel(Aeq, Aup, Adown, esup, gref, 0, nservers);
         Q1.add(Da0.kron(Ime).add(1.0, Ima.kron(A0)));
         Q0.add(Da1.kron(Ime).kron(alphaS));
 
@@ -127,7 +156,7 @@ public final class Mam_bgchain_station {
                 System.arraycopy(share, 0, rep, a * me, me);
             }
             phiae.add(rep);
-            Matrix Ak = envAtLevel(Aup, Adown, esup, gref, k, nservers);
+            Matrix Ak = envAtLevel(Aeq, Aup, Adown, esup, gref, k, nservers);
             Matrix local = Da0kron.add(1.0, Ima.kron(Ak).kron(Ims)).add(1.0, diag(rep).kron(T));
             Q1.add(local);
             if (k < Kmax) {
@@ -159,7 +188,6 @@ public final class Mam_bgchain_station {
         res.QLen = 0;
         for (int k = 0; k <= Kmax; k++) res.QLen += k * plev.get(0, k);
         res.ploss = plev.get(0, Kmax);
-        res.esup = esup;
 
         double[] penv = new double[me];
         double[] gacc = new double[me];
@@ -203,11 +231,31 @@ public final class Mam_bgchain_station {
                 gacc[e] /= psum;
             }
         }
-        res.cshare = new double[me];
+        // The caller reads the share back per NUMBER of closed jobs held, so states
+        // that hold the same number are folded here (esup is sorted). With the
+        // lumped environment there is nothing to fold and this is the identity.
+        int neu = 0;
         for (int e = 0; e < me; e++) {
-            res.cshare[e] = penv[e] > GlobalConstants.Zero ? gacc[e] / penv[e] : 0.0;
+            if (e == 0 || esup[e] != esup[e - 1]) neu++;
         }
-        res.penv = penv;
+        int[] eu = new int[neu];
+        double[] penvu = new double[neu];
+        double[] gaccu = new double[neu];
+        int pos = -1;
+        for (int e = 0; e < me; e++) {
+            if (e == 0 || esup[e] != esup[e - 1]) {
+                pos++;
+                eu[pos] = esup[e];
+            }
+            penvu[pos] += penv[e];
+            gaccu[pos] += gacc[e];
+        }
+        res.cshare = new double[neu];
+        for (int e = 0; e < neu; e++) {
+            res.cshare[e] = penvu[e] > GlobalConstants.Zero ? gaccu[e] / penvu[e] : 0.0;
+        }
+        res.penv = penvu;
+        res.esup = eu;
         res.Util = util / nservers;
         res.Tput = tput;
         return res;
@@ -243,9 +291,10 @@ public final class Mam_bgchain_station {
     /**
      * Environment generator seen at open level k: the closed departures are
      * rescaled from the mean-field share gref to the share they hold against k
-     * open jobs, the closed arrivals are unchanged, the diagonal is rebuilt.
+     * open jobs, the closed arrivals and the moves that leave this station's
+     * occupancy alone are unchanged, the diagonal is rebuilt.
      */
-    static Matrix envAtLevel(Matrix Aup, Matrix Adown, int[] esup, double[] gref, int k, double nservers) {
+    static Matrix envAtLevel(Matrix Aeq, Matrix Aup, Matrix Adown, int[] esup, double[] gref, int k, double nservers) {
         int me = esup.length;
         double[] g = closedShare(esup, k, nservers);
         Matrix Ak = new Matrix(me, me);
@@ -254,7 +303,7 @@ public final class Mam_bgchain_station {
             double diag = 0;
             for (int ep = 0; ep < me; ep++) {
                 if (ep == e) continue;
-                double v = Aup.get(e, ep) + ratio * Adown.get(e, ep);
+                double v = Aeq.get(e, ep) + Aup.get(e, ep) + ratio * Adown.get(e, ep);
                 if (v != 0) {
                     Ak.set(e, ep, v);
                     diag += v;

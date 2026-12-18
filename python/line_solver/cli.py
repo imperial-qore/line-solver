@@ -19,6 +19,7 @@ Usage:
 import sys
 import os
 import argparse
+import contextlib
 import json
 import csv
 import numpy as np
@@ -32,12 +33,23 @@ from io import StringIO
 from line_solver import LINE, Network, VerboseLevel, GlobalConstants
 from line_solver.io import M2M
 from line_solver.layered import LayeredNetwork
-from line_solver.api.io.errors import LineError, LineExternalError, LineUnsupportedError, LineUnsupportedValueError
+from line_solver.api.io.errors import LineError, LineExternalError, LineInputError, LineUnsupportedError, LineUnsupportedValueError
 
 
 def _error_text(e):
     """A failure as the CLIs print it: ``[<id>] <message>`` for a LINE error, the message alone otherwise."""
     return '[%s] %s' % (e.identifier, e) if isinstance(e, LineError) else str(e)
+
+
+def _error_payload(exc):
+    payload = {'error': str(exc)}
+    if isinstance(exc, LineError):
+        payload['errorId'] = exc.identifier
+    return payload
+
+
+def analysis_failures(results):
+    return {name: value for name, value in results.items() if isinstance(value, Exception)}
 
 
 # Valid solver prefixes (for help text)
@@ -146,7 +158,7 @@ ANALYSIS_SOLVER_COMPAT = {
     'reward': ['ctmc'],
     'reward-steady': ['ctmc'],
     'reward-value': ['ctmc'],
-    'perct-respt': ['mam'],
+    'perct-respt': ['mam', 'mva'],
     'prob': ['ctmc', 'ssa'],
     'prob-aggr': ['ctmc', 'ssa', 'fld'],
     'prob-marg': ['mva', 'nc', 'mam'],  # get_prob_marg: MVA, NC and MAM only, as in MATLAB
@@ -830,261 +842,257 @@ def execute_single_analysis(solver, model, analysis_type, node_idx, class_idx, s
                             num_events, percentiles, reward_name,
                             sens_method='auto', sens_scheme='forward', sens_step=None,
                             busy_subnet=None, busy_orders=None):
-    """Execute a single analysis type and return results."""
-    try:
-        # Basic analysis types
-        if analysis_type == 'all':
-            results = {}
-            results['avg'] = solver.avg_table()
-            try:
-                if hasattr(solver, 'avg_sys_table'):
-                    results['sys'] = solver.avg_sys_table()
-            except NotImplementedError:  # this solver has no system-level table
-                pass
-            return results
-
-        elif analysis_type == 'avg':
-            return solver.avg_table()
-
-        elif analysis_type == 'sys':
+    """Run a single analysis and propagate its failure to the caller."""
+    # Basic analysis types
+    if analysis_type == 'all':
+        results = {}
+        results['avg'] = solver.avg_table()
+        try:
             if hasattr(solver, 'avg_sys_table'):
-                return solver.avg_sys_table()
-            return None
+                results['sys'] = solver.avg_sys_table()
+        except NotImplementedError:  # this solver has no system-level table
+            pass
+        return results
 
-        elif analysis_type == 'stage':
-            # `get_stage_table` belongs to SolverENV: only an Environment has
-            # several stages. A NETWORK HAS ONE IMPLICIT STAGE, so its stage
-            # table IS its average table, as it is in `jline.cli.LineCLI` and in
-            # the C++ line-cli (`normalize_analysis` maps stage -> avg there).
-            # Without the fallback this arm answered a Network with None, which
-            # the caller below reads as "this analysis does not apply" and
-            # prints nothing at all -- a method name accepted and then silently empty.
-            if hasattr(solver, 'get_stage_table'):
-                return solver.get_stage_table()
-            if hasattr(solver, 'avg_table'):
-                return solver.avg_table()
-            return None
+    elif analysis_type == 'avg':
+        return solver.avg_table()
 
-        elif analysis_type == 'chain':
-            if hasattr(solver, 'get_avg_chain_table'):
-                return solver.get_avg_chain_table()
-            return None
+    elif analysis_type == 'sys':
+        if hasattr(solver, 'avg_sys_table'):
+            return solver.avg_sys_table()
+        return None
 
-        elif analysis_type == 'node':
-            if hasattr(solver, 'get_avg_node_table'):
-                return solver.get_avg_node_table()
-            return None
+    elif analysis_type == 'stage':
+        # `get_stage_table` belongs to SolverENV: only an Environment has
+        # several stages. A NETWORK HAS ONE IMPLICIT STAGE, so its stage
+        # table IS its average table, as it is in `jline.cli.LineCLI` and in
+        # the C++ line-cli (`normalize_analysis` maps stage -> avg there).
+        # Without the fallback this arm answered a Network with None, which
+        # the caller below reads as "this analysis does not apply" and
+        # prints nothing at all -- a method name accepted and then silently empty.
+        if hasattr(solver, 'get_stage_table'):
+            return solver.get_stage_table()
+        if hasattr(solver, 'avg_table'):
+            return solver.avg_table()
+        return None
 
-        elif analysis_type == 'nodechain':
-            if hasattr(solver, 'get_avg_node_chain_table'):
-                return solver.get_avg_node_chain_table()
-            return None
+    elif analysis_type == 'chain':
+        if hasattr(solver, 'get_avg_chain_table'):
+            return solver.get_avg_chain_table()
+        return None
 
-        # Cache and the other station-class tables the reference publishes
-        # beside the AvgTable. Each has been on the solver API all along; only
-        # the -a vocabulary was missing.
-        elif analysis_type == 'cache':
-            if hasattr(solver, 'getAvgCacheTable'):
-                return solver.getAvgCacheTable()
-            return None
+    elif analysis_type == 'node':
+        if hasattr(solver, 'get_avg_node_table'):
+            return solver.get_avg_node_table()
+        return None
 
-        elif analysis_type == 'item':
-            if hasattr(solver, 'getAvgItemTable'):
-                return solver.getAvgItemTable()
-            return None
+    elif analysis_type == 'nodechain':
+        if hasattr(solver, 'get_avg_node_chain_table'):
+            return solver.get_avg_node_chain_table()
+        return None
 
-        elif analysis_type == 'orbit':
-            if hasattr(solver, 'getAvgOrbitTable'):
-                return solver.getAvgOrbitTable()
-            return None
+    # Cache and the other station-class tables the reference publishes
+    # beside the AvgTable. Each has been on the solver API all along; only
+    # the -a vocabulary was missing.
+    elif analysis_type == 'cache':
+        if hasattr(solver, 'getAvgCacheTable'):
+            return solver.getAvgCacheTable()
+        return None
 
-        elif analysis_type == 'fj':
-            if hasattr(solver, 'getAvgFJTable'):
-                return solver.getAvgFJTable()
-            return None
+    elif analysis_type == 'item':
+        if hasattr(solver, 'getAvgItemTable'):
+            return solver.getAvgItemTable()
+        return None
 
-        elif analysis_type == 'loss':
-            if hasattr(solver, 'getAvgLossTable'):
-                return solver.getAvgLossTable()
-            return None
+    elif analysis_type == 'orbit':
+        if hasattr(solver, 'getAvgOrbitTable'):
+            return solver.getAvgOrbitTable()
+        return None
 
-        elif analysis_type == 'region-loss':
-            if hasattr(solver, 'getAvgRegionLossTable'):
-                return solver.getAvgRegionLossTable()
-            return None
+    elif analysis_type == 'fj':
+        if hasattr(solver, 'getAvgFJTable'):
+            return solver.getAvgFJTable()
+        return None
 
-        elif analysis_type == 'deadline':
-            if hasattr(solver, 'getDeadlineTable'):
-                return solver.getDeadlineTable()
-            return None
+    elif analysis_type == 'loss':
+        if hasattr(solver, 'getAvgLossTable'):
+            return solver.getAvgLossTable()
+        return None
 
-        elif analysis_type == 'sens':
-            if hasattr(solver, 'getSensitivityTable'):
-                if sens_step is None:
-                    return solver.getSensitivityTable()
-                return solver.getSensitivityTable(sens_method, sens_step, sens_scheme)
-            return None
+    elif analysis_type == 'region-loss':
+        if hasattr(solver, 'getAvgRegionLossTable'):
+            return solver.getAvgRegionLossTable()
+        return None
 
-        elif analysis_type == 'normconst':
-            if hasattr(solver, 'getProbNormConstAggr'):
-                solver.avg_table()
-                return solver.getProbNormConstAggr()
-            return None
+    elif analysis_type == 'deadline':
+        if hasattr(solver, 'getDeadlineTable'):
+            return solver.getDeadlineTable()
+        return None
 
-        # Mean busy period of a NAMED subnetwork (Daduna, J. ACM 35(3), 1988).
-        # SolverNC evaluates the transform and SolverLDES measures it on the
-        # sample path; the subnetwork has no default, so a missing one is an
-        # error rather than a guess.
-        elif analysis_type == 'busyperiod':
-            if not busy_subnet:
+    elif analysis_type == 'sens':
+        if hasattr(solver, 'getSensitivityTable'):
+            if sens_step is None:
+                return solver.getSensitivityTable()
+            return solver.getSensitivityTable(sens_method, sens_step, sens_scheme)
+        return None
+
+    elif analysis_type == 'normconst':
+        if hasattr(solver, 'getProbNormConstAggr'):
+            solver.avg_table()
+            return solver.getProbNormConstAggr()
+        return None
+
+    # Mean busy period of a NAMED subnetwork (Daduna, J. ACM 35(3), 1988).
+    # SolverNC evaluates the transform and SolverLDES measures it on the
+    # sample path; the subnetwork has no default, so a missing one is an
+    # error rather than a guess.
+    elif analysis_type == 'busyperiod':
+        if not busy_subnet:
+            raise ValueError(
+                "-a busyperiod needs --busyperiod-subnet: the busy period is defined "
+                "for a named subnetwork of stations, and no default can choose one")
+        if not hasattr(solver, 'getAvgBusyPeriod'):
+            return None
+        orders = busy_orders or [1]
+        # The native getter returns MATLAB's `[b, lG, lH]`, the durations
+        # plus the two log normalizing-constant vectors the transform built.
+        # Only the durations are the -a busyperiod report; the constants are
+        # intermediate and are what -a normconst reports in its own right.
+        got = solver.getAvgBusyPeriod(list(busy_subnet), orders)
+        durations = got[0] if isinstance(got, tuple) else got
+        return {
+            'subnet': list(busy_subnet),
+            'orders': list(orders),
+            'b': [float(x) for x in np.atleast_1d(durations)],
+        }
+
+    elif analysis_type == 'interval':
+        if hasattr(solver, 'getInterval'):
+            return solver.getInterval()
+        return None
+
+    # Distribution analysis types
+    elif analysis_type == 'cdf-respt':
+        if hasattr(solver, 'get_cdf_respt'):
+            return solver.get_cdf_respt()
+        return None
+
+    elif analysis_type == 'cdf-passt':
+        if hasattr(solver, 'get_cdf_passt'):
+            return solver.get_cdf_passt()
+        return None
+
+    elif analysis_type == 'perct-respt':
+        if hasattr(solver, 'get_perct_respt'):
+            return solver.get_perct_respt(percentiles)
+        return None
+
+    # Transient analysis types
+    elif analysis_type == 'tran-avg':
+        if hasattr(solver, 'get_tran_avg'):
+            solver.get_tran_avg()
+            return "Transient analysis completed"
+        return None
+
+    elif analysis_type == 'tran-cdf-respt':
+        if hasattr(solver, 'get_tran_cdf_respt'):
+            return solver.get_tran_cdf_respt()
+        return None
+
+    elif analysis_type == 'tran-cdf-passt':
+        if hasattr(solver, 'get_tran_cdf_passt'):
+            return solver.get_tran_cdf_passt()
+        return None
+
+    # Probability analysis types
+    elif analysis_type == 'prob':
+        if hasattr(solver, 'get_prob') and node_idx is not None:
+            if state:
+                return solver.get_prob(node_idx, state)
+            else:
+                return solver.get_prob(node_idx)
+        return None
+
+    elif analysis_type == 'prob-aggr':
+        if hasattr(solver, 'get_prob_aggr') and node_idx is not None:
+            if state:
+                return solver.get_prob_aggr(node_idx, state)
+            else:
+                return solver.get_prob_aggr(node_idx)
+        return None
+
+    elif analysis_type == 'prob-marg':
+        if hasattr(solver, 'get_prob_marg') and node_idx is not None and class_idx is not None:
+            if state:
+                return solver.get_prob_marg(node_idx, class_idx, state)
+            else:
+                return solver.get_prob_marg(node_idx, class_idx)
+        return None
+
+    elif analysis_type == 'prob-sys':
+        if hasattr(solver, 'get_prob_sys'):
+            return solver.get_prob_sys()
+        return None
+
+    elif analysis_type == 'prob-sys-aggr':
+        if hasattr(solver, 'get_prob_sys_aggr'):
+            return solver.get_prob_sys_aggr()
+        return None
+
+    elif analysis_type == 'prob-sys-marg':
+        if hasattr(solver, 'getProbSysMarg'):
+            if not state:
                 raise ValueError(
-                    "-a busyperiod needs --busyperiod-subnet: the busy period is defined "
-                    "for a named subnetwork of stations, and no default can choose one")
-            if not hasattr(solver, 'getAvgBusyPeriod'):
-                return None
-            orders = busy_orders or [1]
-            # The native getter returns MATLAB's `[b, lG, lH]`, the durations
-            # plus the two log normalizing-constant vectors the transform built.
-            # Only the durations are the -a busyperiod report; the constants are
-            # intermediate and are what -a normconst reports in its own right.
-            got = solver.getAvgBusyPeriod(list(busy_subnet), orders)
-            durations = got[0] if isinstance(got, tuple) else got
-            return {
-                'subnet': list(busy_subnet),
-                'orders': list(orders),
-                'b': [float(x) for x in np.atleast_1d(durations)],
-            }
+                    "-a prob-sys-marg needs --state: the marginal is evaluated at a "
+                    "stated population vector")
+            return solver.getProbSysMarg(state)
+        return None
 
-        elif analysis_type == 'interval':
-            if hasattr(solver, 'getInterval'):
-                return solver.getInterval()
-            return None
+    # Sampling analysis types (SSA only)
+    elif analysis_type == 'sample':
+        if hasattr(solver, 'sample') and node_idx is not None and model is not None:
+            nodes = stateful_nodes(model)
+            if node_idx < len(nodes):
+                return solver.sample(nodes[node_idx], num_events)
+        return None
 
-        # Distribution analysis types
-        elif analysis_type == 'cdf-respt':
-            if hasattr(solver, 'get_cdf_respt'):
-                return solver.get_cdf_respt()
-            return None
+    elif analysis_type == 'sample-aggr':
+        if hasattr(solver, 'sample_aggr') and node_idx is not None and model is not None:
+            nodes = stateful_nodes(model)
+            if node_idx < len(nodes):
+                return solver.sample_aggr(nodes[node_idx], num_events)
+        return None
 
-        elif analysis_type == 'cdf-passt':
-            if hasattr(solver, 'get_cdf_passt'):
-                return solver.get_cdf_passt()
-            return None
+    elif analysis_type == 'sample-sys':
+        if hasattr(solver, 'sample_sys'):
+            return solver.sample_sys(num_events)
+        return None
 
-        elif analysis_type == 'perct-respt':
-            if hasattr(solver, 'get_perct_respt'):
-                return solver.get_perct_respt(percentiles)
-            return None
+    elif analysis_type == 'sample-sys-aggr':
+        if hasattr(solver, 'sample_sys_aggr'):
+            return solver.sample_sys_aggr(num_events)
+        return None
 
-        # Transient analysis types
-        elif analysis_type == 'tran-avg':
-            if hasattr(solver, 'get_tran_avg'):
-                solver.get_tran_avg()
-                return "Transient analysis completed"
-            return None
+    # Reward analysis types (CTMC only)
+    elif analysis_type == 'reward':
+        if hasattr(solver, 'get_reward_result'):
+            return solver.get_reward_result()
+        return None
 
-        elif analysis_type == 'tran-cdf-respt':
-            if hasattr(solver, 'get_tran_cdf_respt'):
-                return solver.get_tran_cdf_respt()
-            return None
+    elif analysis_type == 'reward-steady':
+        # `getAvgReward` is the name the getter actually has, here and in the
+        # JAR (`LineCLI` maps this same method name onto
+        # `SolverCTMC.getAvgReward`). `get_reward_steady_state` is a name no
+        # native solver carries, so the arm returned None and the method name was
+        # accepted and then answered nothing.
+        if hasattr(solver, 'getAvgReward'):
+            return solver.getAvgReward()
+        return None
 
-        elif analysis_type == 'tran-cdf-passt':
-            if hasattr(solver, 'get_tran_cdf_passt'):
-                return solver.get_tran_cdf_passt()
-            return None
-
-        # Probability analysis types
-        elif analysis_type == 'prob':
-            if hasattr(solver, 'get_prob') and node_idx is not None:
-                if state:
-                    return solver.get_prob(node_idx, state)
-                else:
-                    return solver.get_prob(node_idx)
-            return None
-
-        elif analysis_type == 'prob-aggr':
-            if hasattr(solver, 'get_prob_aggr') and node_idx is not None:
-                if state:
-                    return solver.get_prob_aggr(node_idx, state)
-                else:
-                    return solver.get_prob_aggr(node_idx)
-            return None
-
-        elif analysis_type == 'prob-marg':
-            if hasattr(solver, 'get_prob_marg') and node_idx is not None and class_idx is not None:
-                if state:
-                    return solver.get_prob_marg(node_idx, class_idx, state)
-                else:
-                    return solver.get_prob_marg(node_idx, class_idx)
-            return None
-
-        elif analysis_type == 'prob-sys':
-            if hasattr(solver, 'get_prob_sys'):
-                return solver.get_prob_sys()
-            return None
-
-        elif analysis_type == 'prob-sys-aggr':
-            if hasattr(solver, 'get_prob_sys_aggr'):
-                return solver.get_prob_sys_aggr()
-            return None
-
-        elif analysis_type == 'prob-sys-marg':
-            if hasattr(solver, 'getProbSysMarg'):
-                if not state:
-                    raise ValueError(
-                        "-a prob-sys-marg needs --state: the marginal is evaluated at a "
-                        "stated population vector")
-                return solver.getProbSysMarg(state)
-            return None
-
-        # Sampling analysis types (SSA only)
-        elif analysis_type == 'sample':
-            if hasattr(solver, 'sample') and node_idx is not None and model is not None:
-                nodes = stateful_nodes(model)
-                if node_idx < len(nodes):
-                    return solver.sample(nodes[node_idx], num_events)
-            return None
-
-        elif analysis_type == 'sample-aggr':
-            if hasattr(solver, 'sample_aggr') and node_idx is not None and model is not None:
-                nodes = stateful_nodes(model)
-                if node_idx < len(nodes):
-                    return solver.sample_aggr(nodes[node_idx], num_events)
-            return None
-
-        elif analysis_type == 'sample-sys':
-            if hasattr(solver, 'sample_sys'):
-                return solver.sample_sys(num_events)
-            return None
-
-        elif analysis_type == 'sample-sys-aggr':
-            if hasattr(solver, 'sample_sys_aggr'):
-                return solver.sample_sys_aggr(num_events)
-            return None
-
-        # Reward analysis types (CTMC only)
-        elif analysis_type == 'reward':
-            if hasattr(solver, 'get_reward_result'):
-                return solver.get_reward_result()
-            return None
-
-        elif analysis_type == 'reward-steady':
-            # `getAvgReward` is the name the getter actually has, here and in the
-            # JAR (`LineCLI` maps this same method name onto
-            # `SolverCTMC.getAvgReward`). `get_reward_steady_state` is a name no
-            # native solver carries, so the arm returned None and the method name was
-            # accepted and then answered nothing.
-            if hasattr(solver, 'getAvgReward'):
-                return solver.getAvgReward()
-            return None
-
-        elif analysis_type == 'reward-value':
-            if hasattr(solver, 'get_reward_value_function') and reward_name:
-                return solver.get_reward_value_function(reward_name)
-            return None
-
-    except Exception as e:  # noqa: BLE001 - CLI boundary: the analysis error is returned as the printed result
-        return f"Error: {_error_text(e)}"
+    elif analysis_type == 'reward-value':
+        if hasattr(solver, 'get_reward_value_function') and reward_name:
+            return solver.get_reward_value_function(reward_name)
+        return None
 
     return None
 
@@ -1093,7 +1101,7 @@ def get_solver_results(solver, analysis_str, model=None, node_idx=None, class_id
                        state_str=None, num_events=1000, percentiles_str='50,90,95,99',
                        reward_name=None, sens_method='auto', sens_scheme='forward',
                        sens_step=None, busy_subnet=None, busy_orders=None):
-    """Get results from solver based on analysis types (comma-separated)."""
+    """Collect each requested analysis by name, retaining its exception if it failed."""
     results = {}
 
     # Parse analysis types
@@ -1103,13 +1111,21 @@ def get_solver_results(solver, analysis_str, model=None, node_idx=None, class_id
 
     # Execute each analysis type
     for analysis_type in analysis_types:
-        result = execute_single_analysis(
-            solver, model, analysis_type,
-            node_idx, class_idx, state, num_events, percentiles, reward_name,
-            sens_method, sens_scheme, sens_step, busy_subnet, busy_orders
-        )
-        if result is not None:
-            results[analysis_type] = result
+        try:
+            result = execute_single_analysis(
+                solver, model, analysis_type,
+                node_idx, class_idx, state, num_events, percentiles, reward_name,
+                sens_method, sens_scheme, sens_step, busy_subnet, busy_orders
+            )
+            if result is None:
+                raise LineUnsupportedError(
+                    f"{type(solver).__name__} returned no result for analysis '{analysis_type}'",
+                    error_id='LINE:unsupported:Analysis',
+                )
+        except Exception as exc:  # noqa: BLE001 - report each failure without discarding successful analyses
+            results[analysis_type] = exc
+            continue
+        results[analysis_type] = result
 
     return results
 
@@ -1140,6 +1156,9 @@ def format_readable(results):
 
 def _format_single_result(value):
     """Format a single result value."""
+    if isinstance(value, Exception):
+        return f"Error: {_error_text(value)}"
+
     if value is None:
         return "(no result)"
 
@@ -1161,17 +1180,30 @@ def _format_single_result(value):
 
 def format_json(results):
     """Format results as JSON."""
-    json_results = {}
+    payload = _batch_payload(results)
+    return json.dumps(_convert_to_json_serializable(payload), indent=2, default=str)
 
-    for key, value in results.items():
-        if value is not None:
-            json_results[key] = _convert_to_json_serializable(value)
 
-    return json.dumps(json_results, indent=2, default=str)
+def _batch_payload(results):
+    """Preserve successful analysis keys and give failures a separate error field."""
+    failures = analysis_failures(results)
+    if len(results) == len(failures) == 1:
+        return _error_payload(next(iter(failures.values())))
+    payload = {key: value for key, value in results.items() if key not in failures and value is not None}
+    avg = payload.get('avg')
+    attrs = getattr(avg, 'attrs', {})
+    if 'truncation' in attrs:
+        payload['truncation'] = attrs['truncation']
+    if failures:
+        payload['errors'] = {key: _error_payload(exc) for key, exc in failures.items()}
+    return payload
 
 
 def _convert_to_json_serializable(value):
     """Convert a value to JSON-serializable format."""
+    if isinstance(value, Exception):
+        return _error_payload(value)
+
     if value is None:
         return None
 
@@ -1184,7 +1216,7 @@ def _convert_to_json_serializable(value):
         return {k: _convert_to_json_serializable(v) for k, v in value.items()}
 
     # List
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [_convert_to_json_serializable(v) for v in value]
 
     # Numpy array
@@ -1228,7 +1260,8 @@ def _write_csv_value(output, value):
     # DataFrame (pandas)
     if hasattr(value, 'to_csv'):
         value.to_csv(output, index=False)
-    # String
+    elif isinstance(value, Exception):
+        output.write(f'Error: {_error_text(value)}\n')
     elif isinstance(value, str):
         output.write(value)
         output.write("\n")
@@ -1243,7 +1276,7 @@ def _write_csv_value(output, value):
 
 def format_pickle(results):
     """Serialize results as pickle bytes."""
-    return pickle.dumps(results)
+    return pickle.dumps(_batch_payload(results) if analysis_failures(results) else results)
 
 
 def format_mat(model, output_filename):
@@ -1413,6 +1446,13 @@ def run_cli(args=None):
             busy_orders=busy_orders,
         )
 
+        failures = analysis_failures(results)
+        for name, exc in failures.items():
+            print(f"Error: {name}: {_error_text(exc)}", file=sys.stderr)
+            if level == 'debug':
+                import traceback
+                traceback.print_exception(exc)
+
         # Format and output results
         formatted = format_results(results, args.output, model)
 
@@ -1420,6 +1460,8 @@ def run_cli(args=None):
             sys.stdout.buffer.write(formatted)
         else:
             print(formatted)
+        if failures:
+            sys.exit(1)
 
     except Exception as e:  # noqa: BLE001 - CLI boundary: one-line error and exit status 1
         # A ONE-LINE ERROR, and the traceback only when asked for. `verbose` is
@@ -1432,6 +1474,19 @@ def run_cli(args=None):
             import traceback
             traceback.print_exc()
         sys.exit(1)
+
+
+def _parse_request_args(args):
+    """Parse one WebSocket request and return any argparse help/version reply."""
+    output = StringIO()
+    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+        try:
+            return create_parser().parse_args(args), None
+        except SystemExit as exc:
+            message = output.getvalue().strip()
+            if exc.code == 0:
+                return None, message
+            raise LineInputError(message, error_id='LINE:input:Argument') from None
 
 
 def run_server(port=5863, default_input_format=None, max_requests=None):
@@ -1475,12 +1530,14 @@ def run_server(port=5863, default_input_format=None, max_requests=None):
 
             try:
                 # Parse arguments (comma-separated)
-                arg_list = args_str.split(',')
+                arg_list = args_str.split(',') if args_str else []
                 arg_list.extend(['--file', temp_filename])
 
                 # Run CLI with these arguments
-                parser = create_parser()
-                parsed_args = parser.parse_args(arg_list)
+                parsed_args, reply = _parse_request_args(arg_list)
+                if reply is not None:
+                    await websocket.send(reply)
+                    return
 
                 # Load and solve
                 model = load_model(temp_filename, parsed_args.input, False)

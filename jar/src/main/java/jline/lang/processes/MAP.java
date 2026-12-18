@@ -322,7 +322,9 @@ public class MAP extends MarkovModulated implements Serializable {
 
     /**
      * Fit MAP from raw moments and autocorrelation function decay.
-     * This is a simplified version that creates a 2-phase MAP.
+     * Delegates to {@link MMPP2#fitRawMomentsAndACFDecay} and returns the fitted
+     * MMPP(2) as a 2-phase MAP. A failure of that fit propagates to the caller:
+     * it is not replaced by an exponential, which would match the mean only.
      *
      * @param m1 first raw moment
      * @param m2 second raw moment
@@ -331,19 +333,8 @@ public class MAP extends MarkovModulated implements Serializable {
      * @return fitted MAP process
      */
     public static MAP fitRawMomentsAndACFDecay(double m1, double m2, double m3, double gamma2) {
-        try {
-            // Use MMPP2 fitting as a starting point for 2-phase MAP
-            MMPP2 mmpp = MMPP2.fitRawMomentsAndACFDecay(m1, m2, m3, gamma2);
-            return new MAP(mmpp.D(0), mmpp.D(1));
-        } catch (Exception e) {
-            // Fallback: create exponential MAP
-            double rate = 1.0 / m1;
-            Matrix D0 = new Matrix(1, 1);
-            D0.set(0, 0, -rate);
-            Matrix D1 = new Matrix(1, 1);
-            D1.set(0, 0, rate);
-            return new MAP(D0, D1);
-        }
+        MMPP2 mmpp = MMPP2.fitRawMomentsAndACFDecay(m1, m2, m3, gamma2);
+        return new MAP(mmpp.D(0), mmpp.D(1));
     }
 
     /**

@@ -5,6 +5,7 @@
 package jline.api.pfqn.nc;
 
 import java.util.Arrays;
+import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
 
 /**
@@ -52,6 +53,23 @@ import java.util.function.ToDoubleFunction;
  * taumax, the rate is frozen at a uniform open cutoff T and T is doubled until
  * the tables move by less than tol (relative); the method is then
  * {@code oi.trunc}, and the run fails by name past maxstates macrostates.
+ *
+ * <p>ADMISSIBLE SET. With an admissible predicate, the station only holds count
+ * vectors n with admissible(n) true, and an arrival that would leave the set is
+ * lost. The stationary law is the unrestricted OI law renormalized over the set
+ * (Berezner, Kriel, Krzesinski 1995, Sec. 6; Berezner, Krzesinski 1996), which
+ * holds when the set contains 0 and is closed under removing a job (n
+ * admissible implies n - e_r admissible for every r with n_r &gt; 0); a mask
+ * that is not is refused by name. The recursion then runs over the admissible
+ * macrostates only. The cutoff search treats the mask as part of the rate and
+ * then probes it taumax beyond each saturated coordinate, growing the cutoffs
+ * until the mask is constant on each macrostate; a mask that does not saturate
+ * within taumax is frozen with the rate in {@code oi.trunc}. Example: the FCFM
+ * non-bipartite matching model (Comte 2022) is the open station with
+ * mu(n) = lambda(N(supp n)) and admissible(n) true when supp n is an
+ * independent set of the compatibility graph. A loss station is NOT
+ * quasi-reversible, so the tables with a mask describe the station in
+ * isolation only.
  */
 public final class Pfqn_oi_mixed {
     private Pfqn_oi_mixed() {}
@@ -103,6 +121,23 @@ public final class Pfqn_oi_mixed {
      */
     public static Result pfqn_oi_mixed(double[] lambda, double[] N, final ToDoubleFunction<int[]> mu,
                                        double tol, int taumax, double maxstates) {
+        return pfqn_oi_mixed(lambda, N, mu, tol, taumax, maxstates, null);
+    }
+
+    /**
+     * @param lambda     (R) closed visit ratios / open offered traffic (&gt;= 0)
+     * @param N          (R) closed populations, infinite for an open class
+     * @param mu         total rate mu(n) on the per-class count vector (length R)
+     * @param tol        relative tolerance of the {@code oi.trunc} branch
+     * @param taumax     per-class cutoff search limit
+     * @param maxstates  macrostate budget
+     * @param admissible admissible(n) on the per-class count vector (length R),
+     *                   true for an admissible state; null for no restriction
+     * @return the closed-lattice tables
+     */
+    public static Result pfqn_oi_mixed(double[] lambda, double[] N, final ToDoubleFunction<int[]> mu,
+                                       double tol, int taumax, double maxstates,
+                                       final Predicate<int[]> admissible) {
         if (mu == null) {
             throw new IllegalArgumentException("pfqn_oi_mixed: mu must be a rate function mu(n) on the per-class count vector.");
         }
@@ -177,8 +212,59 @@ public final class Pfqn_oi_mixed {
             }
         };
 
+        final Predicate<int[]> admA;
+        final ToDoubleFunction<int[]> fCut;
+        if (admissible == null) {
+            admA = null;
+            fCut = muA;
+        } else {
+            admA = new Predicate<int[]>() {
+                @Override
+                public boolean test(int[] na) {
+                    int[] n = new int[R];
+                    for (int a = 0; a < act.length; a++) {
+                        n[act[a]] = na[a];
+                    }
+                    return admissible.test(n);
+                }
+            };
+            if (!admA.test(new int[nact])) {
+                throw new IllegalArgumentException("pfqn_oi_mixed: the admissible set must contain the empty state.");
+            }
+            fCut = new ToDoubleFunction<int[]>() {
+                @Override
+                public double applyAsDouble(int[] na) {
+                    return admA.test(na) ? muA.applyAsDouble(na) : -1.0;   // -1 marks an inadmissible state
+                }
+            };
+        }
+
         int[] tauA = new int[nact];
-        boolean bounded = cutoffs(muA, openA, capA, taumax, maxstates, tauA);
+        boolean bounded = cutoffs(fCut, openA, capA, taumax, maxstates, tauA, null);
+        // The cutoff search compares neighbours inside the current box only, which a
+        // joint constraint such as sum(n) <= K passes long before it binds: verify the
+        // mask far beyond each saturated coordinate and grow the cutoffs until it holds.
+        while (bounded && admA != null) {
+            int[] bad = maskCheck(admA, tauA, openA, capA, taumax);
+            if (bad == null) break;
+            boolean[] grow = new boolean[nact];
+            double box = 1;
+            boolean over = false;
+            for (int a = 0; a < nact; a++) {
+                grow[a] = openA[a] && bad[a] > tauA[a];
+                if (grow[a]) tauA[a]++;
+                if (openA[a] && tauA[a] > taumax) over = true;
+                box *= openA[a] ? tauA[a] + 1 : capA[a] + 1;
+            }
+            if (over || box > maxstates) {
+                for (int a = 0; a < nact; a++) {
+                    if (grow[a]) tauA[a]--;
+                }
+                bounded = false;
+                break;
+            }
+            bounded = cutoffs(fCut, openA, capA, taumax, maxstates, tauA, tauA.clone());
+        }
         if (!bounded) {
             method = "oi.trunc";
             int T = 2;
@@ -212,7 +298,20 @@ public final class Pfqn_oi_mixed {
                         return muA.applyAsDouble(m);
                     }
                 };
-                Macro mac = macro(lamA, muT, tauT, openA, capA);
+                Predicate<int[]> admT = null;
+                if (admA != null) {
+                    admT = new Predicate<int[]>() {
+                        @Override
+                        public boolean test(int[] na) {
+                            int[] m = na.clone();
+                            for (int a = 0; a < m.length; a++) {
+                                if (openA[a]) m[a] = Math.min(m[a], tauF[a]);
+                            }
+                            return admA.test(m);
+                        }
+                    };
+                }
+                Macro mac = macro(lamA, muT, tauT, openA, capA, admT);
                 if (mac.stable) {
                     double[] Wn = new double[ncl];
                     double[][] Hn = new double[ncl][R];
@@ -232,7 +331,7 @@ public final class Pfqn_oi_mixed {
             }
             tauA = tauT;
         } else {
-            Macro mac = macro(lamA, muA, tauA, openA, capA);
+            Macro mac = macro(lamA, muA, tauA, openA, capA, admA);
             stable = mac.stable;
             if (stable) {
                 marginalize(mac, tauA, openA, capA, act, closedIdx, dimsC, W, H, S);
@@ -270,18 +369,18 @@ public final class Pfqn_oi_mixed {
     }
 
     /**
-     * Smallest open cutoffs tau with f(m + e_r) == f(m) whenever m_r = tau_r,
-     * over the box (open: 0..tau, closed: 0..cap). Closed classes are never
-     * searched. Writes tau in place; false when the search exceeds taumax or
-     * maxstates (tau then holds the last admissible cutoffs).
+     * Smallest open cutoffs tau (&gt;= tau0 when non-null) with f(m + e_r) == f(m)
+     * whenever m_r = tau_r, over the box (open: 0..tau, closed: 0..cap). Closed
+     * classes are never searched. Writes tau in place; false when the search
+     * exceeds taumax or maxstates (tau then holds the last admissible cutoffs).
      */
     private static boolean cutoffs(ToDoubleFunction<int[]> fAt, boolean[] openA, int[] capA,
-                                   int taumax, double maxstates, int[] tau) {
+                                   int taumax, double maxstates, int[] tau, int[] tau0) {
         int K = openA.length;
         double tolr = 1e-9;
         boolean anyOpen = false;
         for (int a = 0; a < K; a++) {
-            tau[a] = openA[a] ? 1 : 0;
+            tau[a] = openA[a] ? (tau0 != null ? Math.max(1, tau0[a]) : 1) : 0;
             anyOpen |= openA[a];
         }
         boolean changed = anyOpen;
@@ -334,6 +433,43 @@ public final class Pfqn_oi_mixed {
         return true;
     }
 
+    /**
+     * First count vector n with admA(n) false although admA(min(n, tau)) is
+     * true, probing each admissible macrostate m with every nonempty subset of
+     * its saturated open coordinates pushed FAR further out (null when none).
+     * For a set closed under removing a job, admissibility at the far point
+     * covers every state in between.
+     */
+    private static int[] maskCheck(Predicate<int[]> admA, int[] tau, boolean[] openA, int[] capA, int far) {
+        int K = openA.length;
+        int[] dims = new int[K];
+        long total = 1;
+        for (int j = 0; j < K; j++) {
+            dims[j] = openA[j] ? tau[j] + 1 : capA[j] + 1;
+            total *= dims[j];
+        }
+        int[] satIdx = new int[K];
+        for (long li = 0; li < total; li++) {
+            int[] m = new int[K];
+            long rem = li;
+            int ns = 0;
+            for (int j = 0; j < K; j++) {
+                m[j] = (int) (rem % dims[j]);
+                rem = rem / dims[j];
+                if (openA[j] && m[j] == tau[j]) satIdx[ns++] = j;
+            }
+            if (ns == 0 || !admA.test(m.clone())) continue;
+            for (int sbits = 1; sbits < (1 << ns); sbits++) {
+                int[] n = m.clone();
+                for (int b = 0; b < ns; b++) {
+                    if (((sbits >> b) & 1) == 1) n[satIdx[b]] += far;
+                }
+                if (!admA.test(n.clone())) return n;
+            }
+        }
+        return null;
+    }
+
     private static final class Macro {
         double[] G;
         double[][] H;
@@ -341,8 +477,12 @@ public final class Pfqn_oi_mixed {
         boolean stable;
     }
 
-    /** The saturation recursion over the box (open: 0..tau, closed: 0..cap). */
-    private static Macro macro(double[] lam, ToDoubleFunction<int[]> mu, int[] tau, boolean[] openA, int[] capA) {
+    /**
+     * The saturation recursion over the box (open: 0..tau, closed: 0..cap),
+     * restricted to the macrostates with adm(m) true when adm is non-null.
+     */
+    private static Macro macro(double[] lam, ToDoubleFunction<int[]> mu, int[] tau, boolean[] openA, int[] capA,
+                               Predicate<int[]> adm) {
         int R = lam.length;
         int[] dims = new int[R];
         int[] strides = new int[R];
@@ -382,9 +522,24 @@ public final class Pfqn_oi_mixed {
         out.stable = true;
         G[0] = 1.0;
         boolean[] satm = new boolean[R];
+        boolean[] admv = new boolean[ngrid];
+        Arrays.fill(admv, true);
         for (int kk = 1; kk < ngrid; kk++) {
             int k = ord[kk];
             int[] m = counts[k];
+            if (adm != null) {
+                admv[k] = adm.test(m.clone());
+                if (!admv[k]) {
+                    continue;   // outside the admissible set: weightless
+                }
+                for (int r = 0; r < R; r++) {
+                    if (m[r] > 0 && !admv[k - strides[r]]) {
+                        throw new IllegalArgumentException("pfqn_oi_mixed: the admissible set is not closed under "
+                                + "removing a job: macrostate " + Arrays.toString(m)
+                                + " is admissible but one of its predecessors is not.");
+                    }
+                }
+            }
             muv[k] = mu.applyAsDouble(m.clone());
             double satLam = 0;
             for (int r = 0; r < R; r++) {

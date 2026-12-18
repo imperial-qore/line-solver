@@ -39,7 +39,10 @@ inline Env snc_env_tokenbucket(double b, double r) {
 /**
  * @brief Deterministic token-bucket arrival envelope.
  *
- * @param theta accepted and ignored, for signature compatibility
+ * @param b bucket depth, units of work
+ * @param r token rate, work per slot
+ * @param theta must be positive; otherwise unused, since the envelope is
+ *              constant in theta (kept for signature compatibility)
  */
 inline Env snc_env_tokenbucket(double b, double r, double theta) {
     if (theta <= 0) throw InputError(ErrorKind{"Argument"}, "snc_env_tokenbucket: theta must be positive");

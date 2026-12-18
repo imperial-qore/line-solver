@@ -267,6 +267,9 @@ else
     AT = Table(Station,JobClass,ArvR);
     AvgTable = Table(Station, JobClass,  QLen, Util, RespT, ResidT, ArvR, Tput);
 end
+if isfield(self.result,'truncation')
+    AvgTable.Properties.UserData.truncation = self.result.truncation;
+end
 AvgTable = IndexedTable(AvgTable);
 end
 

@@ -393,6 +393,28 @@ void read_call_groups(const xml::Element* ae, RawActivity<T>& ac) {
     }
 }
 
+/**
+ * The calls-mean of a <synch-call>/<asynch-call> element, as parseXML.m's
+ * `calls_mean_from_lqnx`.
+ *
+ * lqn-core.xsd requires it and, unlike an absent host-demand-mean (read as 0, a
+ * documented LINE extension), no default is sound for it, so an absent or empty
+ * value is LINE:input:Format in all four codebases. Before this, `strtod("")`
+ * read it as 0 calls and the Rational path threw an unclassified error.
+ */
+template <class T>
+T calls_mean(const xml::Element* ce, const std::string& act_name, const std::string& kind) {
+    const std::string raw = ce->attr("calls-mean");
+    bool blank = true;
+    for (std::size_t i = 0; i < raw.size(); ++i)
+        if (!std::isspace(static_cast<unsigned char>(raw[i]))) blank = false;
+    if (!ce->has_attr("calls-mean") || blank)
+        throw InputError(ErrorKind{"Format"}, "lqn reader: activity '" + act_name + "' has a <" + kind +
+                         "> to entry '" + ce->attr("dest") +
+                         "' with no calls-mean attribute; lqn-core.xsd requires it");
+    return num_from_decimal<T>(raw);
+}
+
 }  // namespace detail
 
 /**
@@ -1536,10 +1558,10 @@ LqnModel<T> read_lqnx_model_doc(std::unique_ptr<xml::Element> doc) {
                         ac.task_slot = task_slot;
                         for (const xml::Element* ce : ae->by_tag("synch-call"))
                             ac.sync_calls.push_back(
-                                {ce->attr("dest"), num_from_decimal<T>(ce->attr("calls-mean"))});
+                                {ce->attr("dest"), detail::calls_mean<T>(ce, ac.name, "synch-call")});
                         for (const xml::Element* ce : ae->by_tag("asynch-call"))
                             ac.async_calls.push_back(
-                                {ce->attr("dest"), num_from_decimal<T>(ce->attr("calls-mean"))});
+                                {ce->attr("dest"), detail::calls_mean<T>(ce, ac.name, "asynch-call")});
                         detail::read_call_groups<T>(ae, ac);
                         by_phase[phase] = ac.name;
                         acts.push_back(ac);
@@ -1606,10 +1628,10 @@ LqnModel<T> read_lqnx_model_doc(std::unique_ptr<xml::Element> doc) {
                     ac.task_slot = task_slot;
                     for (const xml::Element* ce : ae->by_tag("synch-call"))
                         ac.sync_calls.push_back(
-                            {ce->attr("dest"), num_from_decimal<T>(ce->attr("calls-mean"))});
+                            {ce->attr("dest"), detail::calls_mean<T>(ce, ac.name, "synch-call")});
                     for (const xml::Element* ce : ae->by_tag("asynch-call"))
                         ac.async_calls.push_back(
-                            {ce->attr("dest"), num_from_decimal<T>(ce->attr("calls-mean"))});
+                            {ce->attr("dest"), detail::calls_mean<T>(ce, ac.name, "asynch-call")});
                     detail::read_call_groups<T>(ae, ac);
                     acts.push_back(ac);
                 }

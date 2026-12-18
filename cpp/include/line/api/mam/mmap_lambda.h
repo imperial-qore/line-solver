@@ -238,6 +238,7 @@ Mmap<T> mmap_scale(const Mmap<T>& in, const T& M) {
  * moves the hidden arrivals into D0 as phase changes. The result is the MAP of
  * the visible class alone, embedded in the joint phase process.
  *
+ * @param in   the marked process
  * @param hide 0-based class indices to hide
  */
 template <class T>

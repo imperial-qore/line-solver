@@ -352,115 +352,148 @@ std::vector<T> mem_gradient(const std::vector<T>& x, std::size_t M, std::size_t 
 }
 
 /**
- * Tree-reweighted (Bethe) free entropy at the uniform spanning-tree weight,
- * the objective of `qrf.bethe`.
+ * Convex perspective Bethe / tree-reweighted free entropy at the sharp global
+ * convexity threshold lambda = 1/(M-1), the objective of `qrf.bethe`.
  *
- * With lambda = 1/M this is lambda*sum_{i!=j} I(n_i;n_j) - sum_i H(n_i), the
- * NEGATIVE of a tree-reweighted entropy with uniform edge weight
- * rho_ij = 2*lambda on the complete station graph. H_rho is a convex
- * combination of tree entropies -- hence concave on the local marginal
- * polytope -- exactly when rho lies in the spanning tree polytope of K_M,
- * whose uniform point is rho_ij = 2/M. So lambda = 1/M is the LARGEST uniform
- * weight for which minimising this is a CONVEX program: every local optimum is
- * global and the answer stops depending on the start point. The Bethe weight
- * lambda = 1/2 (total edge mass C(M,2) against the M-1 a spanning tree can
- * carry) is outside that polytope for every M > 2 and coincides with 1/M at
- * M = 2.
+ * On any feasible point satisfying SYMMETRY and MARGINALS (including
+ * multi-configuration BAS tensors with MR >= 1),
  *
- * TWO DIFFERENCES FROM `mmi_objective`, BOTH DELIBERATE. The population loops
- * start at n = 0, the range the AMPL source states (`ni, nj in 0..F`) and the
- * one `mmi_objective` does not use, so the idle/idle cell -- the strongest
- * correlation in a closed chain -- is inside the sum; and the entropy term is
- * `mem_objective`'s body over the same restored range, which already carries
- * the sign a minimiser needs. Neither repair touches `qrf.mmi` or `qrf.mem`,
- * whose values are pinned by tests.
+ *   lambda*sum_{i!=j} I(X_i; X_j) - sum_i H(X_i)
+ *     = c*sum_{m,i,x_i} p_ii*log(p_ii)
+ *       + lambda*sum_{m,i!=j,x_i,x_j} p_ij*log(p_ij/p_ii),
  *
- * NUMERICAL NOTE. The restored n = 0 cells are structurally zero: they
- * contribute 0*log(tol) = 0 to the VALUE but log(tol) ~ -13.8 to the GRADIENT,
- * so the value is insensitive to the shift while the descent direction is not.
+ * with c = 1 - (M-1)*lambda. Each term p_ij*log(p_ij/p_ii) is the perspective
+ * of x*log(x), hence jointly convex on the nonnegative orthant, and c >= 0 iff
+ * lambda <= 1/(M-1) (Heskes 2006). At lambda = 1/(M-1) for M >= 2, c = 0.
+ *
+ * CONSISTENT MIXTURE SMOOTHING. Adding a uniform floor log(tol + p) breaks
+ * marginal consistency and introduces negative Hessian curvature near boundary
+ * zeros. Instead we evaluate the perspective functional at
+ * p_ii~ = (1 - eps)*p_ii + eps*u_i, p_ij~ = (1 - eps)*p_ij + eps*u_ij with
+ * S_i = (F_i + 1)*K_i, u_i = 1/(S_i*MR), u_ij = 1/(S_i*S_j*MR), and
+ * eps = qrf_logtol<T>(), preserving marginal consistency and global convexity
+ * on R^d_{>=0} with a bounded Lipschitz gradient up to p = 0.
  */
 template <class T>
 T bethe_objective(const std::vector<T>& x, std::size_t M, std::size_t N,
                   const std::vector<int>& K, const std::vector<int>& F, std::size_t MR) {
-    const T tol = qrf_logtol<T>();
-    const T lambda = num_traits<T>::from_int(1) / num_traits<T>::from_int(static_cast<long>(M));
+    const T zero = num_traits<T>::from_int(0);
+    const T one = num_traits<T>::from_int(1);
+    const T eps = qrf_logtol<T>();
+    const T one_m_eps = T(one - eps);
+    const T lambda = (M > 1) ? T(one / num_traits<T>::from_int(static_cast<long>(M - 1))) : zero;
+    const T c = T(one - num_traits<T>::from_int(static_cast<long>(M > 0 ? M - 1 : 0)) * lambda);
+    std::vector<long> S(M, 0);
+    for (std::size_t i = 0; i < M; ++i)
+        S[i] = static_cast<long>(F[i] + 1) * static_cast<long>(K[i]);
     const QrfVars<T> v = sub_qrfvar(x, M, N, K, MR);
-    T fobj = num_traits<T>::from_int(0);
-    for (std::size_t m = 0; m < MR; ++m)
-        for (std::size_t i = 0; i < M; ++i)
-            for (std::size_t ki = 0; ki < static_cast<std::size_t>(K[i]); ++ki)
-                for (std::size_t j = 0; j < M; ++j) {
-                    if (i == j) continue;
-                    for (std::size_t kj = 0; kj < static_cast<std::size_t>(K[j]); ++kj)
-                        for (std::size_t ni = 0; ni <= static_cast<std::size_t>(F[i]); ++ni)
-                            for (std::size_t nj = 0; nj <= static_cast<std::size_t>(F[j]); ++nj) {
-                                const T pij = v.p(i, ni, ki, j, nj, kj, m);
-                                const T pii = v.p(i, ni, ki, i, ni, ki, m);
-                                const T pjj = v.p(j, nj, kj, j, nj, kj, m);
-                                fobj += lambda * pij * (qrf_log<T>(tol + pij) -
-                                                        qrf_log<T>(tol + pii) -
-                                                        qrf_log<T>(tol + pjj));
+    T fobj = zero;
+    if (M <= 1) {
+        for (std::size_t m = 0; m < MR; ++m)
+            for (std::size_t i = 0; i < M; ++i) {
+                const T ui = T(one / num_traits<T>::from_int(S[i] * static_cast<long>(MR)));
+                for (std::size_t k = 0; k < static_cast<std::size_t>(K[i]); ++k)
+                    for (std::size_t ni = 0; ni <= static_cast<std::size_t>(F[i]); ++ni) {
+                        const T pt = T(one_m_eps * v.p(i, ni, k, i, ni, k, m) + eps * ui);
+                        fobj += T(c * pt * qrf_log<T>(pt));
+                    }
+            }
+    } else {
+        for (std::size_t m = 0; m < MR; ++m)
+            for (std::size_t i = 0; i < M; ++i) {
+                const T ui = T(one / num_traits<T>::from_int(S[i] * static_cast<long>(MR)));
+                for (std::size_t ki = 0; ki < static_cast<std::size_t>(K[i]); ++ki)
+                    for (std::size_t j = 0; j < M; ++j) {
+                        if (i == j) continue;
+                        const T uij = T(one / num_traits<T>::from_int(
+                                                  S[i] * S[j] * static_cast<long>(MR)));
+                        for (std::size_t kj = 0; kj < static_cast<std::size_t>(K[j]); ++kj)
+                            for (std::size_t ni = 0; ni <= static_cast<std::size_t>(F[i]); ++ni) {
+                                const T pii_t =
+                                    T(one_m_eps * v.p(i, ni, ki, i, ni, ki, m) + eps * ui);
+                                const T log_pii_t = qrf_log<T>(pii_t);
+                                for (std::size_t nj = 0; nj <= static_cast<std::size_t>(F[j]);
+                                     ++nj) {
+                                    const T pij_t =
+                                        T(one_m_eps * v.p(i, ni, ki, j, nj, kj, m) + eps * uij);
+                                    fobj += T(lambda * pij_t * (qrf_log<T>(pij_t) - log_pii_t));
+                                }
                             }
-                }
-    for (std::size_t m = 0; m < MR; ++m)
-        for (std::size_t i = 0; i < M; ++i)
-            for (std::size_t k = 0; k < static_cast<std::size_t>(K[i]); ++k)
-                for (std::size_t ni = 0; ni <= static_cast<std::size_t>(F[i]); ++ni) {
-                    const T pv = v.p(i, ni, k, i, ni, k, m);
-                    fobj += pv * qrf_log<T>(tol + pv);
-                }
+                    }
+            }
+    }
     return fobj;
 }
 
 /**
- * Gradient of bethe_objective.
+ * Exact free-variable gradient of bethe_objective.
  *
- * df/dp_ij = lambda*(log p_ij' + p_ij/p_ij' - log p_ii' - log p_jj') for
- * i != j, and df/dp_ii = log p_ii' + p_ii/p_ii'
- *                        - (lambda/p_ii')*sum_{j!=i,kj,nj}(p_ij + p_ji),
- * a primed denominator standing for the shifted value. The second sum is
- * accumulated by the scatter below, which visits both orderings of every pair.
+ * With p_ii~ = (1 - eps) * p_ii + eps * u_i and
+ * p_ij~ = (1 - eps) * p_ij + eps * u_ij (eps = qrf_logtol<T>()):
+ *
+ *   dg/dp_ij = (1 - eps) * lambda * (log p_ij~ - log p_ii~ + 1),  i != j,
+ *   dg/dp_ii = (1 - eps) * (c * (log p_ii~ + 1)
+ *                           - (lambda / p_ii~) * sum_{j!=i,kj,nj} p_ij~).
  */
 template <class T>
 std::vector<T> bethe_gradient(const std::vector<T>& x, std::size_t M, std::size_t N,
                               const std::vector<int>& K, const std::vector<int>& F, std::size_t MR,
                               const std::vector<long>& idx) {
-    const T tol = qrf_logtol<T>();
-    const T lambda = num_traits<T>::from_int(1) / num_traits<T>::from_int(static_cast<long>(M));
+    const T zero = num_traits<T>::from_int(0);
+    const T one = num_traits<T>::from_int(1);
+    const T eps = qrf_logtol<T>();
+    const T one_m_eps = T(one - eps);
+    const T lambda = (M > 1) ? T(one / num_traits<T>::from_int(static_cast<long>(M - 1))) : zero;
+    const T c = T(one - num_traits<T>::from_int(static_cast<long>(M > 0 ? M - 1 : 0)) * lambda);
+    std::vector<long> S(M, 0);
+    for (std::size_t i = 0; i < M; ++i)
+        S[i] = static_cast<long>(F[i] + 1) * static_cast<long>(K[i]);
     const QrfVars<T> v = sub_qrfvar(x, M, N, K, MR);
-    std::vector<T> g(x.size(), num_traits<T>::from_int(0));
-    for (std::size_t m = 0; m < MR; ++m)
-        for (std::size_t i = 0; i < M; ++i)
-            for (std::size_t ki = 0; ki < static_cast<std::size_t>(K[i]); ++ki)
-                for (std::size_t j = 0; j < M; ++j) {
-                    if (i == j) continue;
-                    for (std::size_t kj = 0; kj < static_cast<std::size_t>(K[j]); ++kj)
-                        for (std::size_t ni = 0; ni <= static_cast<std::size_t>(F[i]); ++ni) {
-                            const T pii = v.p(i, ni, ki, i, ni, ki, m);
-                            const long iii = idx[v.p2_at(i, ni, ki, i, ni, ki, m)];
-                            for (std::size_t nj = 0; nj <= static_cast<std::size_t>(F[j]); ++nj) {
-                                const T pij = v.p(i, ni, ki, j, nj, kj, m);
-                                const T pjj = v.p(j, nj, kj, j, nj, kj, m);
-                                const long iij = idx[v.p2_at(i, ni, ki, j, nj, kj, m)];
-                                const long ijj = idx[v.p2_at(j, nj, kj, j, nj, kj, m)];
-                                if (iij >= 0)
-                                    g[iij] += lambda * (qrf_log<T>(tol + pij) -
-                                                        qrf_log<T>(tol + pii) -
-                                                        qrf_log<T>(tol + pjj) + pij / (tol + pij));
-                                if (iii >= 0) g[iii] -= lambda * pij / (tol + pii);
-                                if (ijj >= 0) g[ijj] -= lambda * pij / (tol + pjj);
-                            }
+    std::vector<T> g(x.size(), zero);
+    if (M <= 1) {
+        for (std::size_t m = 0; m < MR; ++m)
+            for (std::size_t i = 0; i < M; ++i) {
+                const T ui = T(one / num_traits<T>::from_int(S[i] * static_cast<long>(MR)));
+                for (std::size_t k = 0; k < static_cast<std::size_t>(K[i]); ++k)
+                    for (std::size_t ni = 0; ni <= static_cast<std::size_t>(F[i]); ++ni) {
+                        const long ip = idx[v.p2_at(i, ni, k, i, ni, k, m)];
+                        if (ip >= 0) {
+                            const T pt = T(one_m_eps * v.p(i, ni, k, i, ni, k, m) + eps * ui);
+                            g[ip] += T(one_m_eps * c * (qrf_log<T>(pt) + one));
                         }
-                }
-    for (std::size_t m = 0; m < MR; ++m)
-        for (std::size_t i = 0; i < M; ++i)
-            for (std::size_t k = 0; k < static_cast<std::size_t>(K[i]); ++k)
-                for (std::size_t ni = 0; ni <= static_cast<std::size_t>(F[i]); ++ni) {
-                    const T pv = v.p(i, ni, k, i, ni, k, m);
-                    const long ip = idx[v.p2_at(i, ni, k, i, ni, k, m)];
-                    if (ip >= 0)
-                        g[ip] += qrf_log<T>(tol + pv) + pv / (tol + pv);
-                }
+                    }
+            }
+    } else {
+        const T scale = T(one_m_eps * lambda);
+        for (std::size_t m = 0; m < MR; ++m)
+            for (std::size_t i = 0; i < M; ++i) {
+                const T ui = T(one / num_traits<T>::from_int(S[i] * static_cast<long>(MR)));
+                for (std::size_t ki = 0; ki < static_cast<std::size_t>(K[i]); ++ki)
+                    for (std::size_t j = 0; j < M; ++j) {
+                        if (i == j) continue;
+                        const T uij = T(one / num_traits<T>::from_int(
+                                                  S[i] * S[j] * static_cast<long>(MR)));
+                        for (std::size_t kj = 0; kj < static_cast<std::size_t>(K[j]); ++kj)
+                            for (std::size_t ni = 0; ni <= static_cast<std::size_t>(F[i]); ++ni) {
+                                const T pii_t =
+                                    T(one_m_eps * v.p(i, ni, ki, i, ni, ki, m) + eps * ui);
+                                const T log_pii_t = qrf_log<T>(pii_t);
+                                const long iii = idx[v.p2_at(i, ni, ki, i, ni, ki, m)];
+                                T sum_pij_t = zero;
+                                for (std::size_t nj = 0; nj <= static_cast<std::size_t>(F[j]);
+                                     ++nj) {
+                                    const T pij_t =
+                                        T(one_m_eps * v.p(i, ni, ki, j, nj, kj, m) + eps * uij);
+                                    const long iij = idx[v.p2_at(i, ni, ki, j, nj, kj, m)];
+                                    if (iij >= 0)
+                                        g[iij] += T(scale * (qrf_log<T>(pij_t) - log_pii_t + one));
+                                    sum_pij_t += pij_t;
+                                }
+                                if (iii >= 0) g[iii] -= T(scale * (sum_pij_t / pii_t));
+                            }
+                    }
+            }
+    }
     return g;
 }
 
@@ -816,7 +849,13 @@ constexpr std::size_t kQrfNobloDenseMaxCols = 128;
  * itself.
  *
  * @param objective      convex objective
+ * @param gradient       gradient of the objective, called at each iterate
  * @param x0             a feasible point, from qrf_feasible_start
+ * @param polytope       the feasible polytope as an LP model; only its costs
+ *                       are replaced between rounds
+ * @param name           caller name used as the prefix of error messages
+ * @param max_iter       maximum number of Frank-Wolfe iterations
+ * @param gap_tol        the loop stops once the Frank-Wolfe gap falls to this
  * @param dense_max_cols the width above which each linear minimization goes to
  *                       the sparse backend; `lp_solve`'s own default unless the
  *                       caller is a no-blocking loop (kQrfNobloDenseMaxCols)
@@ -983,17 +1022,21 @@ std::vector<T> qrf_min_norm_point(const lp::LpModel<T>& polytope, const std::vec
  * `MaxIter = 100` slightly short of it.
  */
 template <class T>
-std::vector<T> qrf_feasible_start_lp(const lp::LpModel<T>& polytope, const std::string& name) {
+std::vector<T> qrf_feasible_start_lp(const lp::LpModel<T>& polytope, const std::string& name,
+                                     std::size_t dense_max_cols = 512) {
     const T zero = num_traits<T>::from_int(0);
     lp::LpModel<T> m = polytope;
     m.set_maximize(false);
     for (std::size_t j = 0; j < m.num_vars(); ++j) m.set_cost(j, zero);
-    const lp::LpSolution<T> sol = lp::lp_solve(m);
+    // the caller's routing limit, on both solves (HiGHS above it when compiled
+    // in; without HiGHS the dense tableau answers up to its own ceiling and a
+    // wider double polytope is refused, LINE:unsupported:LpSize)
+    const lp::LpSolution<T> sol = lp::lp_solve(m, dense_max_cols);
     if (sol.status != lp::LpStatus::Optimal)
         throw InputError(name +
                          ": the polytope is infeasible; a well-posed instance always has a "
                          "feasible point, so this is a modelling error");
-    return qrf_min_norm_point(m, sol.x, name);
+    return qrf_min_norm_point(m, sol.x, name, dense_max_cols);
 }
 
 /**

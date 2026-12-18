@@ -1,5 +1,5 @@
-function [W, H, S, stable, tau, method] = pfqn_oi_mixed(lambda, N, mu, options)
-% [W, H, S, STABLE, TAU, METHOD] = PFQN_OI_MIXED(LAMBDA, N, MU, OPTIONS)
+function [W, H, S, stable, tau, method] = pfqn_oi_mixed(lambda, N, mu, options, admissible)
+% [W, H, S, STABLE, TAU, METHOD] = PFQN_OI_MIXED(LAMBDA, N, MU, OPTIONS, ADMISSIBLE)
 %
 % Closed-lattice station tables of an order-independent (OI) station visited
 % by CLOSED and OPEN classes, with the open classes summed out exactly. Class r
@@ -43,12 +43,31 @@ function [W, H, S, stable, tau, method] = pfqn_oi_mixed(lambda, N, mu, options)
 % until the tables move by less than OPTIONS.tol (relative); METHOD is then
 % 'oi.trunc', and the run fails by name past OPTIONS.maxstates macrostates.
 %
+% ADMISSIBLE SET. With ADMISSIBLE given, the station only holds count vectors n
+% with ADMISSIBLE(n) true, and an arrival that would leave the set is lost. The
+% stationary law is the unrestricted OI law renormalized over the set (Berezner,
+% Kriel, Krzesinski 1995, Sec. 6; Berezner, Krzesinski 1996), which holds when
+% the set contains 0 and is closed under removing a job (n admissible implies
+% n - e_r admissible for every r with n_r > 0); a mask that is not is refused by
+% name. The recursion above then runs over the admissible macrostates only. The
+% cutoff search treats the mask as part of the rate and then probes it
+% OPTIONS.taumax beyond each saturated coordinate, growing the cutoffs until the
+% mask is constant on each macrostate; a mask that does not saturate within
+% OPTIONS.taumax is frozen with the rate in the 'oi.trunc' branch. Example: the FCFM non-bipartite
+% matching model (Comte 2022) is the open station with
+% mu(n) = lambda(N(supp n)) and ADMISSIBLE(n) true when supp n is an independent
+% set of the compatibility graph. A loss station is NOT quasi-reversible, so the
+% tables with a mask describe the station in isolation only.
+%
 % Parameters:
 %   lambda  - (1 x R) closed visit ratios / open offered traffic (>= 0).
 %   N       - (1 x R) closed populations, Inf for an open class.
 %   mu      - function handle mu(n) on the per-class count vector (1 x R).
 %   options - struct; fields tol (1e-8), taumax (64), maxstates (2e6). A solver
 %             options struct may be passed as is.
+%   admissible - optional function handle ADMISSIBLE(n) on the per-class count
+%             vector (1 x R) returning true for an admissible state; [] or
+%             omitted for no restriction.
 %
 % Returns:
 %   W      - (prod(Nc+1) x 1) column-major table over the closed lattice, Nc the
@@ -65,6 +84,12 @@ function [W, H, S, stable, tau, method] = pfqn_oi_mixed(lambda, N, mu, options)
 
 if nargin < 4 || isempty(options)
     options = struct();
+end
+if nargin < 5
+    admissible = [];
+end
+if ~isempty(admissible) && ~isa(admissible, 'function_handle')
+    line_error(mfilename, 'admissible must be a function handle admissible(n) on the per-class count vector.');
 end
 tol = oi_opt(options, 'tol', 1e-8);
 taumax = oi_opt(options, 'taumax', 64);
@@ -105,8 +130,37 @@ lamA = lambda(act);
 openA = isOpen(act);
 capA = Nc(act);                         % closed box extent (ignored for open)
 muA = @(na) oi_rate_san(mu, na, act, R);
+if isempty(admissible)
+    admA = [];
+    fCut = muA;
+else
+    admA = @(na) oi_adm(admissible, na, act, R);
+    if ~admA(zeros(1, numel(act)))
+        line_error(mfilename, 'the admissible set must contain the empty state.');
+    end
+    fCut = @(na) oi_rate_masked(muA, admA, na);   % -1 marks an inadmissible state
+end
 
-[tauA, bounded] = oi_cutoffs(muA, openA, capA, taumax, maxstates);
+[tauA, bounded] = oi_cutoffs(fCut, openA, capA, taumax, maxstates);
+% The cutoff search compares neighbours inside the current box only, which a
+% joint constraint such as sum(n) <= K passes long before it binds: verify the
+% mask far beyond each saturated coordinate and grow the cutoffs until it holds.
+while bounded && ~isempty(admA)
+    bad = oi_mask_check(admA, tauA, openA, capA, taumax);
+    if isempty(bad)
+        break
+    end
+    grow = openA & bad > tauA;
+    tauA(grow) = tauA(grow) + 1;
+    boxT = tauA + 1;
+    boxT(~openA) = capA(~openA) + 1;
+    if any(tauA(openA) > taumax) || prod(boxT) > maxstates
+        tauA(grow) = tauA(grow) - 1;
+        bounded = false;
+        break
+    end
+    [tauA, bounded] = oi_cutoffs(fCut, openA, capA, taumax, maxstates, tauA);
+end
 if ~bounded
     method = 'oi.trunc';
     T = max(max(tauA(openA)), 2);
@@ -122,7 +176,12 @@ if ~bounded
                 'the tables settled to tol = %g; give the station a saturating rate.'], T, maxstates, tol));
         end
         muT = @(na) muA(oi_freeze(na, tauT, openA));
-        [Ga, Ha, Sa, stable] = oi_macro(lamA, muT, tauT, openA, capA);
+        if isempty(admA)
+            admT = [];
+        else
+            admT = @(na) admA(oi_freeze(na, tauT, openA));
+        end
+        [Ga, Ha, Sa, stable] = oi_macro(lamA, muT, tauT, openA, capA, admT);
         if stable
             [Wn, Hn, Sn] = oi_marginalize(Ga, Ha, Sa, tauT, openA, capA, act, closedIdx, dimsC, R);
             if ~isempty(prevW) && max(abs(Wn - prevW) ./ max(abs(Wn), 1e-300)) < tol ...
@@ -136,7 +195,7 @@ if ~bounded
     end
     tauA = tauT;
 else
-    [Ga, Ha, Sa, stable] = oi_macro(lamA, muA, tauA, openA, capA);
+    [Ga, Ha, Sa, stable] = oi_macro(lamA, muA, tauA, openA, capA, admA);
     if stable
         [W, H, S] = oi_marginalize(Ga, Ha, Sa, tauA, openA, capA, act, closedIdx, dimsC, R);
     end
@@ -167,17 +226,38 @@ if ~isfinite(v) || v < 0
 end
 end
 
+function b = oi_adm(admissible, na, act, R)
+n = zeros(1, R);
+n(act) = na;
+b = logical(admissible(n));
+if ~isscalar(b)
+    line_error('pfqn_oi_mixed', 'admissible(n) must return a logical scalar.');
+end
+end
+
+function v = oi_rate_masked(muA, admA, na)
+if admA(na)
+    v = muA(na);
+else
+    v = -1;
+end
+end
+
 function n = oi_freeze(n, tau, openA)
 n(openA) = min(n(openA), tau(openA));
 end
 
-function [tau, bounded] = oi_cutoffs(fAt, openA, capA, taumax, maxstates)
-% Smallest open cutoffs tau with f(m + e_r) == f(m) whenever m_r = tau_r, over
-% the box (open: 0..tau, closed: 0..cap). Closed classes are never searched.
+function [tau, bounded] = oi_cutoffs(fAt, openA, capA, taumax, maxstates, tau0)
+% Smallest open cutoffs tau (>= TAU0 when given) with f(m + e_r) == f(m)
+% whenever m_r = tau_r, over the box (open: 0..tau, closed: 0..cap). Closed
+% classes are never searched.
 K = numel(openA);
 tolr = 1e-9;
 tau = zeros(1, K);
 tau(openA) = 1;
+if nargin >= 6
+    tau(openA) = max(tau(openA), tau0(openA));
+end
 bounded = true;
 boxOf = @(t) [t(openA) + 1, capA(~openA) + 1];
 changed = any(openA);
@@ -221,8 +301,42 @@ while changed
 end
 end
 
-function [G, H, S, stable] = oi_macro(lam, mu, tau, openA, capA)
-% The saturation recursion over the box (open: 0..tau, closed: 0..cap).
+function bad = oi_mask_check(admA, tau, openA, capA, far)
+% First count vector n with admA(n) false although admA(min(n, tau)) is true,
+% probing each admissible macrostate m with every nonempty subset of its
+% saturated open coordinates pushed FAR further out ([] when none). For a set
+% closed under removing a job, admissibility at the far point covers every
+% state in between.
+K = numel(openA);
+dims = tau + 1;
+dims(~openA) = capA(~openA) + 1;
+bad = [];
+for li = 0:(prod(dims) - 1)
+    m = zeros(1, K);
+    rem = li;
+    for j = 1:K
+        m(j) = mod(rem, dims(j));
+        rem = floor(rem / dims(j));
+    end
+    satIdx = find(openA & m == tau);
+    if isempty(satIdx) || ~admA(m)
+        continue
+    end
+    for sbits = 1:(2^numel(satIdx) - 1)
+        pick = satIdx(bitget(sbits, 1:numel(satIdx)) > 0);
+        n = m;
+        n(pick) = n(pick) + far;
+        if ~admA(n)
+            bad = n;
+            return
+        end
+    end
+end
+end
+
+function [G, H, S, stable] = oi_macro(lam, mu, tau, openA, capA, adm)
+% The saturation recursion over the box (open: 0..tau, closed: 0..cap),
+% restricted to the macrostates with adm(m) true when ADM is a function handle.
 R = numel(lam);
 dims = tau + 1;
 dims(~openA) = capA(~openA) + 1;
@@ -238,13 +352,25 @@ G = zeros(ngrid, 1);
 H = zeros(ngrid, R);
 S = zeros(ngrid, R);
 muv = zeros(ngrid, 1);
+masked = ~isempty(adm);
+admv = true(ngrid, 1);
 stable = true;
 G(1) = 1;
 for kk = 2:ngrid
     k = ord(kk);
     m = counts(k, :);
-    muv(k) = mu(m);
     pos = find(m > 0);
+    if masked
+        admv(k) = adm(m);
+        if ~admv(k)
+            continue    % outside the admissible set: weightless
+        end
+        if ~all(admv(k - strides(pos)))
+            line_error('pfqn_oi_mixed', sprintf(['the admissible set is not closed under removing a job: ' ...
+                'macrostate [%s] is admissible but one of its predecessors is not.'], num2str(m)));
+        end
+    end
+    muv(k) = mu(m);
     satm = false(1, R);
     satm(pos) = openA(pos) & (m(pos) == tau(pos));
     den = muv(k) - sum(lam(satm));

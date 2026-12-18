@@ -76,7 +76,7 @@ struct Mm1kTransientResult {
  * @param n0     initial number in system, integer in [0, K]
  * @param t      times, finite and >= 0
  * @param tol    tolerance in (0, 1)
- * @param method 'auto', 'spectral' or 'uniformization'
+ * @param method_in 'auto', 'spectral' or 'uniformization'
  */
 inline Mm1kTransientResult qsys_mm1k_transient(double lambda, double mu, double K, double n0,
                                                const std::vector<double>& t, double tol = 1e-14,

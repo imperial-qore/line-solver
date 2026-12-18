@@ -285,7 +285,8 @@ final class Pfqn_simplex {
     static Mode simplexMode(double[][] L, double[] N, double[] Z) {
         int M = L.length;
         int R = N.length;
-        Ret.pfqnLeFpiZ start = Pfqn_le_fpiZ.pfqn_le_fpiZ(toMatrix(L), toRow(N), toRow(Z));
+        // warm start at MATLAB pfqn_aghq_fpiZ's rule (1e-11, 100000 iterations)
+        Ret.pfqnLeFpiZ start = Pfqn_le_fpiZ.pfqn_le_fpiZ(toMatrix(L), toRow(N), toRow(Z), 1e-11, 100000);
         double[] x = new double[M];
         for (int i = 0; i < M; i++) {
             x[i] = start.u.get(i);

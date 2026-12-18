@@ -433,11 +433,12 @@ FluidSolution solver_fluid_kp_core(const qn::NetworkStruct<T>& sn, const FluidOp
     // Routing in stateful space, as `fluid_ode_system` reads it.
     const std::size_t S = sn.nof_stateful();
     const bool have_rt = sn.rt.rows() == S * K;
+    const Matrix<T> rtd = sn.rt_dynamics();  // pass-through Routers folded out
     std::vector<std::size_t> sf(M, 0);
     for (std::size_t i = 0; i < M; ++i) sf[i] = sn.stateful_of_station(i + 1) - 1;
     const auto route = [&](std::size_t i, std::size_t c, std::size_t j, std::size_t l) -> double {
         if (!have_rt) return 0.0;
-        return num_traits<T>::to_double(sn.rt(sf[i] * K + c, sf[j] * K + l));
+        return num_traits<T>::to_double(rtd(sf[i] * K + c, sf[j] * K + l));
     };
     // The probability that a completion at (i,r) LEAVES the network: sn.rt is
     // closed through the Source, so any destination that is not a service block is

@@ -1264,11 +1264,20 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         is not PS or INF must satisfy BOTH conditions below, because the
         background chain makes two separate first-moment substitutions there.
 
-        1. bgchain_ctmc builds its generator from the MEAN service time alone.
-           That is exact at a PS or INF station, which is insensitive to the
-           service law beyond its first moment, and exact under any discipline
-           when the law IS exponential. Measured on a closed Delay+FCFS cycle
-           with Erlang-3 service, the mean-only chain reads 2.8% off SolverCTMC.
+        1. bgchain_ctmc builds a station from the MEAN service time alone,
+           which is exact at a PS or INF station (insensitive to the service law
+           beyond its first moment) and under any discipline when the law IS
+           exponential. At a FCFS station, and at an HOL or FCFSPRPRIO one, which
+           bgchain admits only with a single priority level, the chain carries
+           the phases of the jobs in service instead (_bgchain_ctmc_phased),
+           which is EXACT when the model has ONE closed class (ruled
+           2026-12-05). A non-exponential law is therefore accepted at such a
+           station when the model has a single closed class and the law is a
+           renewal phase-type: a Markovian (D0, D1) pair of rank-one D1, since
+           the phased chain restarts every service from the entry vector and
+           reads only D0. A correlated MAP, an ME or RAP representation, a Det
+           kept unfitted, and every other discipline (LCFS, SIRO, ..., served at
+           the mean) are still refused here.
         2. The capacity a station's closed jobs hold is split over the background
            classes in proportion to their COUNTS, which is service in random
            order. That is exact under PS, and exact under FCFS only when the
@@ -1286,14 +1295,37 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         from ...constants import GlobalConstants, ProcessType
         from .algorithms.bgchain import _sched_name
 
+        from .algorithms.bgchain import _PHASED_SCHED
+        from .algorithms.mapmap1_exact import _is_markovian_map
+        from ...api.qsys.retrial import _proc_to_d0d1
+        from ...api.solvers.mam.handler import _is_renewal_map
+
         sn = self.sn
         procid = getattr(sn, 'procid', None)
         if procid is None:
             return False
         rates = np.asarray(getattr(sn, 'rates', None), dtype=float)
+        # Clause 1 is relaxed only for a model with a single closed class, the
+        # case in which the phased chain is exact.
+        njobs = np.asarray(sn.njobs, dtype=float).ravel()
+        single_closed = int(np.sum(np.isfinite(njobs))) == 1
+
+        def renewal_ph(entry):
+            d0d1 = _proc_to_d0d1(entry)
+            if d0d1 is None or d0d1[0].size == 0 or d0d1[1].size == 0:
+                return False
+            D0 = np.asarray(d0d1[0], dtype=float)
+            D1 = np.asarray(d0d1[1], dtype=float)
+            if D0.shape != D1.shape or D0.shape[0] != D0.shape[1] \
+                    or not np.all(np.isfinite(D0)) or not np.all(np.isfinite(D1)):
+                return False
+            return _is_markovian_map(D0, D1) and _is_renewal_map(D0, D1)
+
         for ist in range(int(sn.nstations)):
-            if _sched_name(sn, ist) in ('INF', 'PS', 'EXT'):
+            sname = _sched_name(sn, ist)
+            if sname in ('INF', 'PS', 'EXT'):
                 continue
+            phased_sched = sname in _PHASED_SCHED
             rate_here = None
             for r in range(int(sn.nclasses)):
                 if rates.size and (not np.isfinite(rates[ist, r]) or rates[ist, r] <= 0):
@@ -1306,7 +1338,9 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
                     return False
                 pname = p.name if hasattr(p, 'name') else str(p)
                 if pname != ProcessType.EXP.name:
-                    return False
+                    if not (single_closed and phased_sched and pname != ProcessType.DET.name
+                            and renewal_ph(sn.proc[ist][r])):
+                        return False
                 if rate_here is None:
                     rate_here = float(rates[ist, r])
                 elif abs(float(rates[ist, r]) - rate_here) > GlobalConstants.CoarseTol * rate_here:
@@ -1403,6 +1437,22 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         can_solve, reason = fj_solver.can_solve(self.sn)
         if not can_solve:
             raise ValueError(f"Not a valid Fork-Join network: {reason}")
+
+        # Stability (solver_mam_fj.m): every branch sees the whole arrival stream of the class, so
+        # lambda >= mu is an unstable branch queue, whose M/M/1 closed forms would report a negative
+        # QN and RN. Refused before any analysis, as in MATLAB, the JAR and C++.
+        from .fj.extractor import fj_extract_params
+        from line_solver.api.io.errors import LineNumericalError
+        fj_params = fj_extract_params(self.sn)
+        if fj_params is not None:
+            for r in range(fj_params.nclasses):
+                lam_r = float(fj_params.lambda_arr[r])
+                mu_r = float(fj_params.service_rates[0, r])
+                if lam_r >= mu_r:
+                    raise LineNumericalError(
+                        f"solver_mam_fj: class {r + 1} offers each fork-join branch a load of at least one: "
+                        f"arrival rate {lam_r:.4f} >= service rate {mu_r:.4f} (rho = lambda/mu must be < 1).",
+                        error_id='LINE:numerical:Instability')
 
         # First, solve using dec.source to get basic metrics
         dec_algo = DecSourceAlgorithm()
@@ -2042,7 +2092,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
 
         PercRT = []
         rows = []
-        perc_col_names = [f'P{int(p)}' for p in percentiles]
+        perc_col_names = [f"P{np.format_float_positional(float(p), trim='-')}" for p in percentiles]
 
         # Extract station/class names if available
         station_names = getattr(self.sn, 'nodenames', None) or [f'Station{i}' for i in range(nstations)]
@@ -2051,12 +2101,8 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         # The real passage-time laws, where the analysis covers the model; the
         # exponential of the mean stays only as the fallback for cells with no law
         from ..base import cdf_cells
-        cdf_by_cell = {}
-        try:
-            for ci, cr, F, t in cdf_cells(self.getCdfRespT()):
-                cdf_by_cell[(ci + 1, cr + 1)] = {'t': t, 'p': F}
-        except (RuntimeError, ValueError, NotImplementedError):
-            cdf_by_cell = {}
+        cdf_by_cell = {(ci + 1, cr + 1): {'t': t, 'p': F}
+                       for ci, cr, F, t in cdf_cells(self.getCdfRespT())}
 
         for i in range(nstations):
             for r in range(nclasses):
@@ -2256,27 +2302,15 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
             else avg_pie / tot
 
         levels = min(max_level, pdistr.size)
-        self._last_level_distribution = pdistr[:levels]
         return np.outer(pdistr[:levels], avg_pie)
 
-    def _mam_level_distribution(self, ist: int):
-        """The QUEUE-LENGTH law alone, which is what getProbMarg returns.
-
-        It is the level marginal of the same QBD `_mam_joint_level_phase`
-        builds, so the two cannot disagree about how many jobs the station
-        holds -- and it is the reference's own quantity: `getProbMarg.m` takes
-        `pdistr` from `MMAPPH1FCFS(..., 'ncDistr', maxLevel)` and returns it as
-        the curve, per class only through the class-marked arrival MMAP.
-        """
-        self._mam_joint_level_phase(ist)
-        return np.asarray(self._last_level_distribution, dtype=float)
-
-    def getProbMarg(self, station: int, jobclass: int) -> np.ndarray:
+    def getProbMarg(self, station: int, jobclass: int, state_m=None) -> np.ndarray:
         """Get marginal queue-length distribution at station for class.
 
         Args:
             station: Station index (0-based)
             jobclass: Job class index (0-based)
+            state_m: Optional queue lengths to return (as MATLAB getProbMarg's STATE_M)
 
         Returns:
             Marginal probability vector P(n_ir) for n=0,1,2,...
@@ -2294,17 +2328,146 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
             from ..cpp_dispatch import mam_prob_via_cpp
             ind = int(np.ravel(self.sn.stationToNode)[int(station)]) + 1
             return mam_prob_via_cpp(self, ind)['marginal'][int(jobclass)]
+        return self._mam_prob_marg(int(station), int(jobclass), state_m)
+
+    def _mam_prob_marg(self, ist: int, jobclass: int, state_m=None) -> np.ndarray:
+        """Port of @SolverMAM/getProbMarg.m (0-based station and class).
+
+        The CLASS law from MMAPPH1FCFS's ncDistr ('classes', jobclass), on the
+        service PH rescaled to mean 1/(rate*nservers). A closed model reads the
+        arrival stream as the Poisson MMAP at the station's class throughputs and
+        truncates the class law at the class population, as the reference does; an
+        open model superposes the Source's own arrival MAPs, marking each arrival
+        with its class in proportion to the class rate. The reference's closed
+        branch reads class 1's law whatever JOBCLASS is (no 'classes' argument);
+        the requested class is read here, as the open branch and the JAR do.
+        """
+        from ...constants import GlobalConstants
+        from ...api.mam.map_analysis import map_lambda, map_pie, map_scale, map_super
+        from ...api.sn.proc_form import proc_to_map
+        from ...lib.thirdparty.butools.queues import MMAPPH1FCFS
+        from ...api.io.logging import line_warning
+
+        sn = self.sn
+        nodetype = [sn.nodetype[int(n)] for n in np.ravel(sn.stationToNode)]
+        if ist >= sn.nstations:
+            raise LineUnsupportedValueError('getProbMarg: station number exceeds the number of stations in the model.',
+                                            error_id='LINE:input:Argument')
+        if jobclass >= sn.nclasses:
+            raise LineUnsupportedValueError('getProbMarg: job class index exceeds the number of classes in the model.',
+                                            error_id='LINE:input:Argument')
+        queue_stations = sum(1 for t in nodetype if t == NodeType.QUEUE)
+        if queue_stations > 1:
+            raise LineUnsupportedValueError(
+                "getProbMarg is not supported for networks with multiple queues in SolverMAM. The MAM solver "
+                "uses QBD (quasi-birth-death) analysis, which is fundamentally a single-queue method. Use "
+                "SolverCTMC or SolverSSA for marginal probabilities in networks with multiple queues.",
+                error_id='LINE:unsupported:Topology')
+        if queue_stations == 0:
+            raise LineUnsupportedValueError('getProbMarg: model does not contain any queue stations.',
+                                            error_id='LINE:unsupported:Topology')
+        if nodetype[ist] != NodeType.QUEUE:
+            raise LineUnsupportedValueError(
+                "getProbMarg in SolverMAM analyzes the queue station of the model; station %s is not a queue. "
+                "Use SolverCTMC or SolverSSA for its probabilities." % sn.nodenames[int(np.ravel(sn.stationToNode)[ist])],
+                error_id='LINE:unsupported:Topology')
+
         if self.result is None:
             self._ensureAvgResults()
 
-        # THE QBD LEVEL LAW, not a geometric fitted to the mean. The reference
-        # (@SolverMAM/getProbMarg.m) takes `pdistr` from MMAPPH1FCFS's ncDistr,
-        # and so does the C++ port; this used to return
-        # (1-rho)*rho^n over max(10, 3*mean) points, which is an M/M/1 shape
-        # whatever the service process is and stopped at 11 entries where both
-        # references report 100. The two agreed on the first few values only
-        # because the example was an M/M/1.
-        return self._mam_level_distribution(int(station))
+        K = sn.nclasses
+        N = np.asarray(sn.njobs, dtype=float).flatten()
+        rates = np.atleast_2d(np.asarray(sn.rates, dtype=float))
+        c_serv = float(np.ravel(np.asarray(sn.nservers, dtype=float))[ist])
+
+        # Service laws, rescaled to mean 1/(rate*nservers); a class with no service
+        # at the station is an immediate one (D0 = -Immediate, pie = 1).
+        sigma, S = [], []
+        for k in range(K):
+            D0k, D1k = proc_to_map(sn.proc[ist][k]) if sn.proc[ist][k] is not None else (None, None)
+            if D0k is None or np.any(np.isnan(np.asarray(D0k, dtype=float))):
+                sigma.append(np.matrix([[1.0]]))
+                S.append(np.matrix([[-GlobalConstants.Immediate]]))
+                continue
+            D0k, D1k = map_scale(np.asarray(D0k, dtype=float), np.asarray(D1k, dtype=float),
+                                 1.0 / rates[ist, k] / c_serv)
+            sigma.append(np.matrix(np.asarray(map_pie(D0k, D1k), dtype=float).reshape(1, -1)))
+            S.append(np.matrix(np.asarray(D0k, dtype=float)))
+
+        def _filter(P, msg):
+            P = np.asarray(P, dtype=float)
+            if state_m is None:
+                return P
+            idx = np.asarray(state_m, dtype=int).ravel()
+            if idx.size and int(np.max(idx)) > P.size - 1:
+                raise LineUnsupportedValueError('getProbMarg: ' + msg, error_id='LINE:input:Argument')
+            return P[idx]
+
+        if np.all(np.isfinite(N)):
+            max_level = int(np.sum(N[np.isfinite(N)])) + 1
+            TN = np.atleast_2d(np.asarray(self.result.TN, dtype=float))
+            lambda_total = float(np.sum(TN[ist, :K]))
+            if lambda_total < GlobalConstants.FineTol:
+                P = np.zeros(max_level)
+                P[0] = 1.0
+                return _filter(P, 'Requested state exceeds maximum population.')
+            if not N[jobclass] > 0:
+                raise LineUnsupportedValueError('getProbMarg: invalid class index or zero population for class.',
+                                                error_id='LINE:input:Argument')
+            D = [np.matrix([[-lambda_total]])] + [np.matrix([[TN[ist, k]]]) for k in range(K)]
+            pdistr = np.abs(np.asarray(MMAPPH1FCFS(D, sigma, S, 'ncDistr', max_level, 'classes', [jobclass + 1]),
+                                       dtype=float).flatten())
+            pdistr = pdistr / np.sum(pdistr)
+            nk = int(N[jobclass])
+            P = np.zeros(nk + 1)
+            m = min(nk + 1, pdistr.size)
+            P[:m] = pdistr[:m]
+            P = P / np.sum(P)
+            return _filter(P, 'Requested state exceeds maximum population for this class.')
+
+        # Open model: the Source is found by node type (in a mixed model the
+        # reference station of class 1 may be a Delay or a Queue).
+        src = next(i for i, t in enumerate(nodetype) if t == NodeType.SOURCE)
+        arr_maps = [None] * K
+        arr_lambda = np.zeros(K)
+        for k in range(K):
+            entry = sn.proc[src][k]
+            D0a, D1a = proc_to_map(entry) if entry is not None else (None, None)
+            if D0a is None or np.any(np.isnan(np.asarray(D0a, dtype=float))):
+                continue
+            arr_maps[k] = (np.asarray(D0a, dtype=float), np.asarray(D1a, dtype=float))
+            arr_lambda[k] = float(map_lambda(arr_maps[k][0], arr_maps[k][1]))
+        total_lambda = float(np.sum(arr_lambda))
+        if total_lambda < GlobalConstants.FineTol:
+            P = np.zeros(100)
+            P[0] = 1.0
+            return _filter(P, 'Requested state exceeds maximum queue length.')
+        # Superposition of the Source MAPs, each arrival marked with class k in
+        # proportion to lambda_k; a class with no arrivals is the zero-rate MAP,
+        # which leaves the superposition unchanged and gets a zero block.
+        sup = None
+        for k in range(K):
+            if arr_maps[k] is None:
+                continue
+            sup = arr_maps[k] if sup is None else map_super(sup[0], sup[1], arr_maps[k][0], arr_maps[k][1])
+        D = [np.matrix(sup[0])] + [np.matrix((arr_lambda[k] / total_lambda) * sup[1]) for k in range(K)]
+        max_level = 100
+        cutoff = getattr(self.options, 'cutoff', None)
+        if cutoff is not None:
+            cval = float(np.max(cutoff))
+            if np.isfinite(cval) and cval > 0:
+                max_level = int(cval)
+        aggr_util = 0.0
+        for k in range(K):
+            if np.isfinite(rates[ist, k]) and rates[ist, k] > 0:
+                aggr_util += arr_lambda[k] / (rates[ist, k] * c_serv)
+        if aggr_util >= 1 - GlobalConstants.FineTol:
+            line_warning('getProbMarg', 'System utilization %.2f%% is too high, distribution may be inaccurate.',
+                         aggr_util * 100)
+        pdistr = np.abs(np.asarray(MMAPPH1FCFS(D, sigma, S, 'ncDistr', max_level, 'classes', [jobclass + 1]),
+                                   dtype=float).flatten())
+        P = pdistr / np.sum(pdistr)
+        return _filter(P, 'Requested state exceeds maximum queue length.')
 
     # =====================================================================
     # ADDITIONAL STANDARD ACCESSOR METHODS

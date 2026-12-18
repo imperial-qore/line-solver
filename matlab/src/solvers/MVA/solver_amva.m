@@ -93,8 +93,9 @@ method = options.method;
 
 % The closed-population AMVA family (Bard-Schweitzer, SQNI, Tay, SCAT, AQL,
 % QSA, Bard LCP, JMT Chow, Hsieh-Lam PAM, clustering, Improved Linearizer,
-% Akyildiz-Bolch, Schmidt) lives ONLY in the product-form branch below. The
-% same predicate the report gates on decides here, so a name the report offers
+% Akyildiz-Bolch, Schmidt) lives ONLY in the product-form branch below, save
+% Bard-Schweitzer, whose name solver_amvald's plain arms implement and which
+% therefore takes the non-product-form tail as well. The same predicate the report gates on decides here, so a name the report offers
 % is a name that runs and a name it withholds errors rather than falling
 % through to solver_amvald and returning the qd-family answer -- or a table of
 % zeros -- under a method the caller did not ask for.
@@ -221,13 +222,13 @@ if cond1 && cond2 && (cond3 || (sn_has_product_form(sn) && sn_has_open_classes(s
             [Q(sn.nodeToStation(queueIdx),:),U(sn.nodeToStation(queueIdx),:),X] = pfqn_sqni(N,L,Z);
             totiter=1;
         case 'bs'
-            [X,Q(sn.nodeToStation(queueIdx),:),U(sn.nodeToStation(queueIdx),:),~,totiter] = pfqn_bs(L,N,Z,options.tol,options.iter_max,Q0,sn.sched(queueIdx));
+            [X,Q(sn.nodeToStation(queueIdx),:),U(sn.nodeToStation(queueIdx),:),~,totiter] = pfqn_bs(L,N,Z,options.tol,options.iter_max,Q0,sn.sched(sn.nodeToStation(queueIdx)));
         case 'lcp'
             % Bard LCP: the Schweitzer proportional term set to zero
-            [X,Q(sn.nodeToStation(queueIdx),:),U(sn.nodeToStation(queueIdx),:),~,totiter] = pfqn_lcp(L,N,Z,options.tol,options.iter_max,Q0,sn.sched(queueIdx));
+            [X,Q(sn.nodeToStation(queueIdx),:),U(sn.nodeToStation(queueIdx),:),~,totiter] = pfqn_lcp(L,N,Z,options.tol,options.iter_max,Q0,sn.sched(sn.nodeToStation(queueIdx)));
         case 'chow'
             % JMT Chow: full-population aggregate queue estimate (LCP fixed point)
-            [X,Q(sn.nodeToStation(queueIdx),:),U(sn.nodeToStation(queueIdx),:),~,totiter] = pfqn_chow(L,N,Z,options.tol,options.iter_max,Q0,sn.sched(queueIdx));
+            [X,Q(sn.nodeToStation(queueIdx),:),U(sn.nodeToStation(queueIdx),:),~,totiter] = pfqn_chow(L,N,Z,options.tol,options.iter_max,Q0,sn.sched(sn.nodeToStation(queueIdx)));
         case {'pamb','pami','pamt'}
             % Hsieh-Lam proportional approximations, noniterative
             [X,Q(sn.nodeToStation(queueIdx),:),U(sn.nodeToStation(queueIdx),:)] = pfqn_pam(L,N,Z,options.method);
@@ -250,7 +251,7 @@ if cond1 && cond2 && (cond3 || (sn_has_product_form(sn) && sn_has_open_classes(s
         case 'aql'
             [X,Q(sn.nodeToStation(queueIdx),:),U(sn.nodeToStation(queueIdx),:),~,totiter] = pfqn_aql(L,N,Z,options.tol,options.iter_max,Q0);
         case 'qsa'
-            [Q(sn.nodeToStation(queueIdx),:),U(sn.nodeToStation(queueIdx),:),~,~,X,totiter] = pfqn_qsa(L,N,Z,sn.sched(queueIdx),options.tol,options.iter_max,3,Q0);
+            [Q(sn.nodeToStation(queueIdx),:),U(sn.nodeToStation(queueIdx),:),~,~,X,totiter] = pfqn_qsa(L,N,Z,sn.sched(sn.nodeToStation(queueIdx)),options.tol,options.iter_max,3,Q0);
         case 'ab'
             % Akyildiz-Bolch AMVA for multi-server networks
             % Use L0/Z0 (original demands) since ab handles multi-server directly
@@ -259,12 +260,14 @@ if cond1 && cond2 && (cond3 || (sn_has_product_form(sn) && sn_has_open_classes(s
             if nDelays > 0
                 nservers_full = [Inf*ones(nDelays,1); nservers];
                 D_full = [Z0; L0];
-                V_full = [ones(nDelays,C); V(sn.nodeToStation(queueIdx),:)];
+                % D_full already holds DEMANDS (visits folded in), so the kernels get a
+                % visit INDICATOR: passing the visit ratios too counted them twice
+                V_full = [ones(nDelays,C); double(V(sn.nodeToStation(queueIdx),:)>0)];
                 sched_full = [SchedStrategy.INF*ones(nDelays,1); sn.sched(sn.nodeToStation(queueIdx))];
             else
                 nservers_full = nservers;
                 D_full = L0;
-                V_full = V(sn.nodeToStation(queueIdx),:);
+                V_full = double(V(sn.nodeToStation(queueIdx),:)>0);
                 sched_full = sn.sched(sn.nodeToStation(queueIdx));
             end
             [Q_tmp,U_tmp,~,~,X,totiter] = pfqn_ab_amva(D_full,N,V_full,nservers_full,sched_full,false,'ab');
@@ -283,12 +286,14 @@ if cond1 && cond2 && (cond3 || (sn_has_product_form(sn) && sn_has_open_classes(s
                 D_full = [Z0; L0];
                 S_full = [Inf*ones(nDelays,1); nservers];
                 sched_full = [SchedStrategy.INF*ones(nDelays,1); sn.sched(sn.nodeToStation(queueIdx))];
-                V_full = [ones(nDelays,C); V(sn.nodeToStation(queueIdx),:)];
+                % D_full already holds DEMANDS (visits folded in), so the kernels get a
+                % visit INDICATOR: passing the visit ratios too counted them twice
+                V_full = [ones(nDelays,C); double(V(sn.nodeToStation(queueIdx),:)>0)];
             else
                 D_full = L0;
                 S_full = nservers;
                 sched_full = sn.sched(sn.nodeToStation(queueIdx));
-                V_full = V(sn.nodeToStation(queueIdx),:);
+                V_full = double(V(sn.nodeToStation(queueIdx),:)>0);
             end
             [X_tmp,Q_tmp,~,~,~] = pfqn_schmidt(D_full,N,S_full,sched_full,V_full);
             if nDelays > 0
@@ -351,12 +356,17 @@ if cond1 && cond2 && (cond3 || (sn_has_product_form(sn) && sn_has_open_classes(s
                 end
                 switch options.config.multiserver
                     case 'conway'
-                        [Q(sn.nodeToStation(queueIdx),:),U(sn.nodeToStation(queueIdx),:),~,~,X,totiter] = pfqn_conwayms(L,N,Z,nservers,sn.sched(queueIdx),options.tol,options.iter_max,Q0);
+                        [Q(sn.nodeToStation(queueIdx),:),U(sn.nodeToStation(queueIdx),:),~,~,X,totiter] = pfqn_conwayms(L,N,Z,nservers,sn.sched(sn.nodeToStation(queueIdx)),options.tol,options.iter_max,Q0);
                     case 'krzesinski'
                         [Q(sn.nodeToStation(queueIdx),:),U(sn.nodeToStation(queueIdx),:),~,~,X,totiter] = pfqn_linearizermx(lambda,L,N,Z,nservers,sn.sched(sn.nodeToStation(queueIdx)),options.tol,options.iter_max, options.method, Q0);
                     case {'default', 'softmin', 'seidmann', 'suri'}
                         [Q,U,R,T,C,X,lG,totiter,converged] = solver_amvald(sn,Lchain,STchain,Vchain,alpha,Nchain,SCVchain,refstatchain,options);
-                        if ~isempty(converged) && ~converged && ~amvaConservesPopulation(sn,Q,Nchain)
+                        % pfqn_conwayms takes no arrival rates, so it is no
+                        % re-solve for a MIXED model: there it returned NaN and
+                        % getAvg zeroed every metric, including the throughputs
+                        % its saturation rule reads (an open class saturating a
+                        % station shared with a closed chain, chaos I21).
+                        if ~isempty(converged) && ~converged && all(isfinite(Nchain)) && ~amvaConservesPopulation(sn,Q,Nchain)
                             % The amvald fixed point can oscillate without converging on
                             % het-FCFS multiserver layers (e.g. lqn_bpmn layer 10), and its
                             % unconverged iterate violates the closed populations. Conway's
@@ -425,12 +435,13 @@ if cond1 && cond2 && (cond3 || (sn_has_product_form(sn) && sn_has_open_classes(s
         [Q,U,R,T,C,X] = sn_deaggregate_chain_results(sn, Lchain, [], STchain, Vchain, alpha, [], [], R, T, [], X);
     end
 else
-    % Nothing of the closed-population family can reach here: it is refused
-    % above by SUPPORTSCLOSEDPOPULATION, the one predicate the report also
-    % gates on. Keeping a second copy of that rule here is what let the two
-    % drift, so that 'bs', 'sqni', 'ab' and the two Schmidt arms fell through
-    % to solver_amvald and returned the qd-family answer under their name while
-    % 'aql', 'qsa', 'tay' and the Chapter-2 survey algorithms errored.
+    % Of the closed-population family only 'bs' reaches here: solver_amvald's
+    % plain arms are Bard-Schweitzer's (N_r-1)/N_r estimate with the het-FCFS
+    % and multiserver corrections. The rest are refused above by
+    % SUPPORTSCLOSEDPOPULATION, the one predicate the report also gates on;
+    % keeping a second copy of that rule here is what let 'sqni', 'ab' and the
+    % two Schmidt arms fall through and return a Schweitzer answer under their
+    % name while 'aql', 'qsa', 'tay' and the Chapter-2 survey algorithms errored.
     switch options.config.multiserver
         case {'conway','erlang','krzesinski'}
             options.config.multiserver = 'default';

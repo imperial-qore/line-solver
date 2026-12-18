@@ -42,8 +42,11 @@
  * the sibling checkout: does every shipped example still run.
  */
 
-#include <fcntl.h>
+#ifdef _WIN32
+#include <io.h>
+#else
 #include <unistd.h>
+#endif
 
 #include <cstddef>
 #include <cstdio>
@@ -54,6 +57,7 @@
 #include "doctest.h"
 
 #include "examples_common.h"
+#include "line/util/platform.h"
 
 namespace line_tests {
 
@@ -82,13 +86,13 @@ class StdoutCapture {
         std::cout.flush();
         m_sink = std::tmpfile();
         if (m_sink == NULL) return;
-        m_saved = ::dup(STDOUT_FILENO);
+        m_saved = line::platform::dup_fd(1);
         if (m_saved < 0) {
             std::fclose(m_sink);
             m_sink = NULL;
             return;
         }
-        m_ok = (::dup2(::fileno(m_sink), STDOUT_FILENO) >= 0);
+        m_ok = (line::platform::dup2_fd(::fileno(m_sink), 1) >= 0);
     }
 
     ~StdoutCapture() { restore(); }
@@ -99,10 +103,14 @@ class StdoutCapture {
         std::fflush(stdout);
         std::cout.flush();
         // The offset AFTER the flush is exactly what the example wrote.
+        #ifdef _WIN32
+        const long pos = ::_lseek(::fileno(m_sink), 0, SEEK_CUR);
+#else
         const long pos = ::lseek(::fileno(m_sink), 0, SEEK_CUR);
+#endif
         m_bytes = (pos > 0) ? static_cast<std::size_t>(pos) : 0;
-        ::dup2(m_saved, STDOUT_FILENO);
-        ::close(m_saved);
+        line::platform::dup2_fd(m_saved, 1);
+        line::platform::close_fd(m_saved);
         m_saved = -1;
         // tmpfile() is already unlinked, so closing it is the whole cleanup.
         std::fclose(m_sink);

@@ -1,9 +1,5 @@
 package jline.io;
 
-import jline.api.mam.Map_mean;
-import jline.api.mam.Map_scv;
-import jline.api.mam.Map_skew;
-import jline.api.mam.Map_var;
 import jline.lang .ClosedClass;
 import jline.lang.JobClass;
 import jline.lang.Mode;
@@ -15,6 +11,7 @@ import jline.lang.constant.RoutingStrategy;
 import jline.lang.constant.SchedStrategy;
 import jline.lang.constant.TimingStrategy;
 import jline.lang.NetworkStruct;
+import jline.lang.Region;
 import jline.lang.RoutingMatrix;
 import jline.lang.nodes.*;
 import jline.lang.nodes.Queue;
@@ -64,7 +61,7 @@ public class M2M {
      * 
      * <p>This method automatically detects the JMT file format based on its extension:
      * <ul>
-     *   <li>.jmva - JMVA files (not yet supported)</li>
+     *   <li>.jmva - JMVA files, through {@link #JMVA2LINE(String)}</li>
      *   <li>.jsim, .jsimg, .jsimw - JSIM simulation model files</li>
      * </ul>
      * </p>
@@ -97,7 +94,7 @@ public class M2M {
      * 
      * <p>This method automatically detects the JMT file format based on its extension:
      * <ul>
-     *   <li>.jmva - JMVA files (not yet supported)</li>
+     *   <li>.jmva - JMVA files, through {@link #JMVA2LINE(String)}</li>
      *   <li>.jsim, .jsimg, .jsimw - JSIM simulation model files</li>
      * </ul>
      * </p>
@@ -1128,15 +1125,11 @@ public class M2M {
                                                                 .getTextContent()));
                                     }
                                 }
-                                // Check if T has elements below the main diagonal (strict lower triangular)
-                                APH ax1;
+                                // As MATLAB JSIM2LINE: entries below the main diagonal make it a
+                                // general PH, imported as one; otherwise it is acyclic, an APH.
+                                Markovian ax1;
                                 if (Matrix.tril(T, -1).any()) {
-                                    line_warning(
-                                            mfilename(new Object() {
-                                            }),
-                                            "The input model uses a general PH distribution, which is not yet supported in LINE. Fitting the first three moments into an APH distribution.");
-                                    Matrix D = Matrix.negative(T).mult(Matrix.ones(T.getNumCols(), 1)).mult(alphaMatrix);
-                                    ax1 = APH.fitMeanAndSCV(Map_mean.map_mean(T, D), Map_var.map_var(T, D));
+                                    ax1 = new PH(alphaMatrix, T);
                                 } else {
                                     ax1 = new APH(alphaMatrix, T);
                                 }
@@ -1147,9 +1140,6 @@ public class M2M {
                                         mfilename(new Object() {
                                         }),
                                         "The model includes an arrival distribution not supported by the model-to-model transformation from JMT.");
-                                // xarv_statdistribattr.get(i).get(r).get(0).getNamedItem("name").getNodeValue();
-                                // Default to exponential distribution with rate 1 for unsupported arrival types
-                                ((Source) node.get(i)).setArrival(jobclass.get(r), new Exp(1));
                         }
                     }
                 }
@@ -1451,14 +1441,13 @@ public class M2M {
                                                                 .getTextContent()));
                                     }
                                 }
-                                APH ax1;
-                                if (Matrix.tril(T).any()) {
-                                    line_warning(
-                                            mfilename(new Object() {
-                                            }),
-                                            "The input model uses a general PH distribution, which is not yet supported in LINE. Fitting the first three moments into an APH distribution.");
-                                    Matrix D = Matrix.negative(T).mult(Matrix.ones(T.getNumCols(), 1)).mult(alphaMatrix);
-                                    ax1 = APH.fitMeanAndSCV(Map_mean.map_mean(T, D), Map_scv.map_scv(T, D));
+                                // As MATLAB JSIM2LINE: entries below the main diagonal make it a
+                                // general PH, imported as one; otherwise it is acyclic, an APH.
+                                // (The test used to be tril(T) WITH the diagonal, which is never
+                                // empty, so every Phase-Type service, acyclic or not, was refit.)
+                                Markovian ax1;
+                                if (Matrix.tril(T, -1).any()) {
+                                    ax1 = new PH(alphaMatrix, T);
                                 } else {
                                     ax1 = new APH(alphaMatrix, T);
                                 }
@@ -1485,9 +1474,6 @@ public class M2M {
                                         mfilename(new Object() {
                                         }),
                                         "The model includes a service distribution not supported by the model-to-model transformation from JMT.");
-                                // xsvc_statdistrib.get(i).get(r).get(0).getNamedItem("name").getNodeValue();
-                                // Default to exponential distribution with rate 1 for unsupported service types
-                                ((Queue) node.get(i)).setService(jobclass.get(r), new Exp(1), para_ir);
                         }
                     }
                 }
@@ -1606,6 +1592,27 @@ public class M2M {
                             break;
                     }
                 }
+            }
+        }
+
+        // Finite capacity regions (JSIM <blockingRegion>), the inverse of the
+        // writer's region export. They used to be skipped, so a document such as
+        // open_2class_3stat_fcr.jsimg, whose region drops class 1 above 4 jobs,
+        // was imported as an unconstrained and unstable model.
+        for (Element regionElem : getChildElements(xDoc, "blockingRegion")) {
+            importBlockingRegion(model, regionElem, jobclass, node, orig_node_name);
+        }
+
+        // Fork branches. With isSimplifiedFork=false JMT ignores the node-wide
+        // jobsPerLink and serves each branch from its OutPathEntry (an activation
+        // probability and a jobs-per-link distribution), which is what LINE's own
+        // writer (saveForkStrategy) emits for a per-link or random fanout. Reading
+        // jobsPerLink alone imported open_1class_3stat_advfork.jsimg (jobsPerLink=3,
+        // branches of 2, 1 and 1 jobs) with three jobs on every link, an unstable model.
+        for (int from = 0; from < node.size(); from++) {
+            if (node.get(from) instanceof Fork) {
+                importForkBranches((Fork) node.get(from), (Element) xsection.get(from).item(2),
+                        jobclass, node, orig_node_name);
             }
         }
 
@@ -2302,6 +2309,234 @@ public class M2M {
         } catch (NumberFormatException e) {
             throw new RuntimeException("JMVA2LINE: non-numeric " + what + " value '" + t
                     + "' (an unsubstituted SPEX variable?)");
+        }
+    }
+
+    /**
+     * Adds one finite capacity region read from a JSIM {@code <blockingRegion>}.
+     * JMT writes -1 for an unbounded constraint, which is LINE's
+     * {@link Region#UNBOUNDED}; a class whose {@code dropRules} says true drops,
+     * any other waits in the region queue.
+     */
+    private void importBlockingRegion(Network model, Element regionElem, List<JobClass> jobclass,
+                                      List<jline.lang.nodes.Node> node, List<String> origNodeName) {
+        List<jline.lang.nodes.Node> members = new ArrayList<jline.lang.nodes.Node>();
+        for (Element rn : getChildElements(regionElem, "regionNode")) {
+            int idx = origNodeName.indexOf(rn.getAttribute("nodeName"));
+            if (idx < 0 || node.get(idx) == null) {
+                line_error(ErrorId.input("Format"), mfilename(new Object() {
+                }), "JSIM2LINE: blocking region '" + regionElem.getAttribute("name")
+                        + "' names node '" + rn.getAttribute("nodeName") + "', which this document does not define.");
+            }
+            members.add(node.get(idx));
+        }
+        if (members.isEmpty()) {
+            return;
+        }
+        Region region = model.addRegion(members);
+        Element global = getChildElement(regionElem, "globalConstraint");
+        if (global != null && global.hasAttribute("maxJobs")) {
+            int maxJobs = (int) Double.parseDouble(global.getAttribute("maxJobs"));
+            if (maxJobs >= 0) {
+                region.setGlobalMaxJobs(maxJobs);
+            }
+        }
+        Element globalMem = getChildElement(regionElem, "globalMemoryConstraint");
+        if (globalMem != null && globalMem.hasAttribute("maxMemory")) {
+            double maxMem = Double.parseDouble(globalMem.getAttribute("maxMemory"));
+            if (maxMem >= 0) {
+                region.setGlobalMaxMemory(maxMem);
+            }
+        }
+        for (Element cc : getChildElements(regionElem, "classConstraint")) {
+            JobClass jc = jobClassByName(jobclass, cc.getAttribute("jobClass"));
+            int maxJobs = (int) Double.parseDouble(cc.getAttribute("maxJobsPerClass"));
+            if (jc != null && maxJobs >= 0) {
+                region.setClassMaxJobs(jc, maxJobs);
+            }
+        }
+        for (Element cm : getChildElements(regionElem, "classMemoryConstraint")) {
+            JobClass jc = jobClassByName(jobclass, cm.getAttribute("jobClass"));
+            int maxMem = (int) Double.parseDouble(cm.getAttribute("maxMemoryPerClass"));
+            if (jc != null && maxMem >= 0) {
+                region.setClassMaxMemory(jc, maxMem);
+            }
+        }
+        for (Element dr : getChildElements(regionElem, "dropRules")) {
+            JobClass jc = jobClassByName(jobclass, dr.getAttribute("jobClass"));
+            if (jc != null) {
+                region.setDropRule(jc, "true".equalsIgnoreCase(dr.getAttribute("dropThisClass").trim()));
+            }
+        }
+        for (Element cs : getChildElements(regionElem, "classSize")) {
+            JobClass jc = jobClassByName(jobclass, cs.getAttribute("jobClass"));
+            if (jc != null) {
+                region.setClassSize(jc, Double.parseDouble(cs.getAttribute("size")));
+            }
+        }
+        for (Element cw : getChildElements(regionElem, "classWeight")) {
+            JobClass jc = jobClassByName(jobclass, cw.getAttribute("jobClass"));
+            if (jc != null) {
+                region.setClassWeight(jc, Double.parseDouble(cw.getAttribute("weight")));
+            }
+        }
+    }
+
+    private static JobClass jobClassByName(List<JobClass> jobclass, String name) {
+        for (JobClass jc : jobclass) {
+            if (jc.getName().equals(name)) {
+                return jc;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Reads the per-branch fork strategy of a JSIM Fork section when
+     * {@code isSimplifiedFork} is false, the inverse of the writer's
+     * saveForkStrategy. Branches that are all certain and all carry the same
+     * fixed count collapse to the node-wide tasks per link; otherwise each branch
+     * gets its own count, distribution and activation probability.
+     */
+    private void importForkBranches(Fork fork, Element forkSection, List<JobClass> jobclass,
+                                    List<jline.lang.nodes.Node> node, List<String> origNodeName) {
+        Element simplified = null;
+        Element strategy = null;
+        for (Element par : getChildElements(forkSection, "parameter")) {
+            if ("isSimplifiedFork".equals(par.getAttribute("name"))) {
+                simplified = par;
+            } else if ("ForkStrategy".equals(par.getAttribute("name"))) {
+                strategy = par;
+            }
+        }
+        if (simplified == null || strategy == null) {
+            return;
+        }
+        Element simplifiedValue = getChildElement(simplified, "value");
+        if (simplifiedValue == null || !"false".equalsIgnoreCase(simplifiedValue.getTextContent().trim())) {
+            return;
+        }
+        List<Element> refClasses = getChildElements(strategy, "refClass");
+        List<Element> classStrategies = getChildElements(strategy, "subParameter");
+        List<int[]> keys = new ArrayList<int[]>();          // {class index, destination node index}
+        List<Double> probs = new ArrayList<Double>();
+        List<double[]> points = new ArrayList<double[]>();
+        List<double[]> weights = new ArrayList<double[]>();
+        for (int k = 0; k < refClasses.size() && k < classStrategies.size(); k++) {
+            String className = refClasses.get(k).getTextContent().trim();
+            int r = -1;
+            for (int c = 0; c < jobclass.size(); c++) {
+                if (jobclass.get(c).getName().equals(className)) {
+                    r = c;
+                    break;
+                }
+            }
+            if (r < 0) {
+                continue;
+            }
+            Element entryArray = getChildElement(classStrategies.get(k), "subParameter");
+            if (entryArray == null) {
+                continue;
+            }
+            for (Element outPath : getChildElements(entryArray, "subParameter")) {
+                String dest = null;
+                double prob = 1.0;
+                List<Double> pts = new ArrayList<Double>();
+                List<Double> wts = new ArrayList<Double>();
+                for (Element part : getChildElements(outPath, "subParameter")) {
+                    if ("outUnitProbability".equals(part.getAttribute("name"))) {
+                        for (Element f : getChildElements(part, "subParameter")) {
+                            Element v = getChildElement(f, "value");
+                            if (v == null) {
+                                continue;
+                            }
+                            if ("stationName".equals(f.getAttribute("name"))) {
+                                dest = v.getTextContent().trim();
+                            } else if ("probability".equals(f.getAttribute("name"))) {
+                                prob = Double.parseDouble(v.getTextContent().trim());
+                            }
+                        }
+                    } else if ("JobsPerLinkDis".equals(part.getAttribute("name"))) {
+                        for (Element entry : getChildElements(part, "subParameter")) {
+                            double n = Double.NaN;
+                            double w = Double.NaN;
+                            for (Element f : getChildElements(entry, "subParameter")) {
+                                Element v = getChildElement(f, "value");
+                                if (v == null) {
+                                    continue;
+                                }
+                                if ("numbers".equals(f.getAttribute("name"))) {
+                                    n = Double.parseDouble(v.getTextContent().trim());
+                                } else if ("probability".equals(f.getAttribute("name"))) {
+                                    w = Double.parseDouble(v.getTextContent().trim());
+                                }
+                            }
+                            if (!Double.isNaN(n) && !Double.isNaN(w) && w > 0) {
+                                pts.add(n);
+                                wts.add(w);
+                            }
+                        }
+                    }
+                }
+                int target = dest == null ? -1 : origNodeName.indexOf(dest);
+                if (target < 0 || pts.isEmpty()) {
+                    continue;
+                }
+                double[] pa = new double[pts.size()];
+                double[] wa = new double[wts.size()];
+                for (int e = 0; e < pa.length; e++) {
+                    pa[e] = pts.get(e);
+                    wa[e] = wts.get(e);
+                }
+                keys.add(new int[]{r, target});
+                probs.add(prob);
+                points.add(pa);
+                weights.add(wa);
+            }
+        }
+        if (keys.isEmpty()) {
+            return;
+        }
+        // uniform: every branch certain and carrying the same fixed count
+        boolean uniform = true;
+        double n0 = points.get(0)[0];
+        for (int b = 0; b < keys.size(); b++) {
+            if (probs.get(b) != 1.0 || points.get(b).length != 1 || points.get(b)[0] != n0) {
+                uniform = false;
+                break;
+            }
+        }
+        if (uniform) {
+            fork.setTasksPerLink((int) n0);
+            return;
+        }
+        fork.setTasksPerLink(1);
+        for (int b = 0; b < keys.size(); b++) {
+            JobClass jc = jobclass.get(keys.get(b)[0]);
+            jline.lang.nodes.Node destNode = node.get(keys.get(b)[1]);
+            // The per-link overrides are keyed by the fork's PROB destinations,
+            // so a fork left RAND, as the routing pass leaves a 'Branch
+            // Probabilities' strategy, silently drops them and is exported as a
+            // simplified fork. Every branch is a certain link of the fork, hence
+            // probability 1, as link(P) writes it.
+            fork.setProbRouting(jc, destNode, 1.0);
+            if (probs.get(b) != 1.0) {
+                fork.setBranchProbability(jc, destNode, probs.get(b));
+            }
+            if (points.get(b).length == 1) {
+                fork.setTasksPerLink(jc, points.get(b)[0], destNode);
+            } else {
+                double[] w = weights.get(b);
+                double tot = 0.0;
+                for (double x : w) {
+                    tot += x;
+                }
+                double[] wn = new double[w.length];
+                for (int e = 0; e < w.length; e++) {
+                    wn[e] = w[e] / tot;
+                }
+                fork.setTasksPerLinkDistribution(jc, new DiscreteSampler(wn, points.get(b)), destNode);
+            }
         }
     }
 

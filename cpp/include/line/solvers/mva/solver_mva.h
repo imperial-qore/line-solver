@@ -181,10 +181,11 @@ MvaSolution<T> solver_mva(const qn::NetworkStruct<T>& L, const ChainDemands<T>& 
         // A self-loop would let a job re-enter the station it just left, which
         // the two-station recursion has no term for.
         const std::size_t S = L.nof_stateful(), Rn = L.nclasses;
+        const Matrix<T> rtd_self = L.rt_dynamics();  // pass-through Routers folded out
         for (std::size_t ist : {lcfs[0], lcfspr[0]}) {
             const std::size_t sf = L.stateful_of_station(ist) - 1;
             for (std::size_t r = 0; r < Rn; ++r)
-                if (L.rt.rows() == S * Rn && L.rt(sf * Rn + r, sf * Rn + r) > zero)
+                if (rtd_self.rows() == S * Rn && rtd_self(sf * Rn + r, sf * Rn + r) > zero)
                     throw UnsupportedError(ErrorKind{"SchedStrategy_LCFS"},
                         "solver_mva: LCFS MVA does not support self-loops at stations");
         }
@@ -488,11 +489,16 @@ std::vector<T> suri_factor(const qn::NetworkStruct<T>& L, const Matrix<T>& Uin, 
 /**
  * Port of solver_amvald.m together with solver_amvald_forward.m, restricted to
  * the INF / PS / FCFS-family disciplines with no load or class dependence.
+ *
+ * @p relax runs the forward step with the saturation relaxation. Callers leave it
+ * false: this function sets it on its own rerun of a solve that did not converge
+ * (see the end of the function), so a model that converges without it keeps its
+ * answer bit for bit.
  */
 template <class T>
 MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T>& d,
                              const MvaOptions& opt, const std::string& method, bool& converged,
-                             const Matrix<T>& init_sol = Matrix<T>()) {
+                             const Matrix<T>& init_sol = Matrix<T>(), bool relax = false) {
     using qn::SchedStrategy;
     // EXACT ARITHMETIC HAS NO BOUNDED ITERATE HERE, which is why this refuses
     // rather than runs slowly. The exact product-form recursion is a fixed
@@ -524,6 +530,34 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
               s == SchedStrategy::FCFSPRPRIO))
             throw UnsupportedError(ErrorKind{"SchedStrategy"}, std::string("solver_amvald: ") + lang::sched_to_text(s) +
                                    " scheduling is not implemented in this port");
+    }
+    // The priority arms (HOL, FCFSPRPRIO) carry ONE priority per chain, so a chain whose
+    // classes have different priorities (class switching across priority levels) would be
+    // answered for its highest level alone, silently. Refused, as the reference's
+    // SolverMVA.supportsPreemptivePriority does.
+    for (std::size_t i = 0; i < M; ++i) {
+        const SchedStrategy s = L.stations[i].sched;
+        if (s != SchedStrategy::HOL && s != SchedStrategy::FCFSPRPRIO) continue;
+        for (std::size_t c = 0; c < L.inchain.size(); ++c) {
+            bool first = true;
+            int p0 = 0;
+            for (std::size_t k1 : L.inchain[c]) {
+                const int p = L.classes[k1 - 1].prio;
+                if (first) {
+                    p0 = p;
+                    first = false;
+                } else if (p != p0) {
+                    throw UnsupportedError(
+                        ErrorKind{"Structure"},
+                        "solver_amvald: chain " + std::to_string(c + 1) +
+                            " mixes classes of different priority (class switching across priority levels) and "
+                            "station " + std::to_string(i + 1) +
+                            " uses a priority discipline. The MVA priority arms carry one priority per chain; "
+                            "use SolverCTMC, SolverSSA or SolverJMT.");
+                }
+            }
+        }
+        break;
     }
     // A PURE-DELAY MODEL SELECTS NO APPROXIMATION, so the name is not asked
     // about there. With no queueing station the arrival-instant queue length is
@@ -627,6 +661,16 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
     const int max_totiter = std::min(opt.iter_max, 10000);
     line::util::LineConsole::loop("running the AMVA fixed point (tolerance %g)", opt.tol);
     const int inner_cap = static_cast<int>(std::sqrt(static_cast<double>(opt.iter_max)));
+    // The Linearizer takes ONE damped sweep per population per outer pass and
+    // carries each N-1_s iterate into the next pass, so its outer loop is bounded
+    // by the sweep budget alone. Restarting the N-1_s solves from Q*(Nt-1)/Nt and
+    // cutting them at sqrt(iter_max) sweeps built gamma from unconverged iterates
+    // and made the recursion cycle (2-server PS shared by two classes of 50:
+    // X 124.9 -> 87.7 -> 115 -> 124.9 at the default budget), although the
+    // Linearizer map itself contracts there (spectral radius 0.225). The other
+    // methods keep their nested loops. See _kb/06-solver-catalog.md (MVA section).
+    const int block_min = linmethod ? 1 : 2;
+    const int block_cap = linmethod ? 1 : inner_cap + 1;
 
     // The fixed point runs over CHAINS, so a chain takes the highest priority (lowest value)
     // of its classes; reading L.classes[c] with a chain index gave chain c class c's priority
@@ -1157,6 +1201,9 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
                     const bool light = num_traits<T>::to_double(load) < 0.75;
                     T base = load;
                     if (!light) {
+                        // Bk is P(all servers busy): a transient load > 1 must not be raised to c-1
+                        // (it diverged a saturated station, see _kb/06-solver-catalog.md)
+                        if (base > one) base = one;
                         const unsigned e = static_cast<unsigned>(std::llround(cs) - (hol_softmin ? 0 : 1));
                         base = num_pow_int(base, e);
                     }
@@ -1253,11 +1300,41 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
                 Wout(i, c) = w;
             }
         }
+
+        // Fixed-point-preserving relaxation at a loaded FCFS multiserver station, only
+        // on the rerun of a non-converged solve (relax; solver_amvald_forward.m): near
+        // saturation Bk = min(U,1)^(c-1) makes W so steep in the throughput that the
+        // loop's 0.5 under-relaxation cycles, so W moves from the Qin/(Xin V) of the
+        // previous iterate towards the new value by theta = 1/(1 + (c-1) min(U,1)^(c-1)).
+        // Every fixed point has Q = X V W, so the fixed points do not move; only the
+        // path to them does.
+        if (relax && (opt.multiserver == "default" || opt.multiserver == "seidmann")) {
+            for (std::size_t i = 0; i < M; ++i) {
+                const SchedStrategy sc = schedfw[i];
+                const double cs = L.stations[i].nservers;
+                if (!(cs > 1.0) || !std::isfinite(cs)) continue;
+                if (sc != SchedStrategy::FCFS && sc != SchedStrategy::SIRO && sc != SchedStrategy::LCFSPR) continue;
+                T load = zero;
+                for (std::size_t s : nnz) load += T(Xin[s] * d.Vchain(i, s) * STeffOut(i, s));
+                if (num_traits<T>::to_double(load) < 0.75) continue;
+                T base = load;
+                if (base > one) base = one;
+                base = num_pow_int(base, static_cast<unsigned>(std::llround(cs) - 1));
+                const T theta = T(one / T(one + num_traits<T>::from_double(cs - 1.0) * base));
+                for (std::size_t c : nnz) {
+                    if (!std::isfinite(Nc[c]) || !(Nc[c] > 0.0)) continue;
+                    if (!(Xin[c] > zero) || !(d.Vchain(i, c) > zero)) continue;
+                    const T Wprev = T(Qin(i, c) / T(Xin[c] * d.Vchain(i, c)));
+                    Wout(i, c) = T(Wprev + T(theta * T(Wout(i, c) - Wprev)));
+                }
+            }
+        }
     };
 
     // one inner fixed point at a given population vector
     auto inner_loop = [&](Matrix<T>& Q, std::vector<T>& X, Matrix<T>& U,
-                          const std::vector<double>& Nc, Matrix<T>& Wout, Matrix<T>& STeffOut) {
+                          const std::vector<double>& Nc, Matrix<T>& Wout, Matrix<T>& STeffOut,
+                          double& resid_out) {
         int iter = 0;
         Matrix<T> Qprev = Q;
         while (true) {
@@ -1302,14 +1379,34 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
                                 (one - omicron) * Uprev(i, c));
                 }
             }
-            if (iter >= 2) {
-                double err = 0.0;
-                for (std::size_t i = 0; i < M; ++i)
-                    for (std::size_t c = 0; c < K; ++c)
-                        err = std::max(err, std::fabs(num_traits<T>::to_double(Q(i, c) - Qprev(i, c))));
-                if (err <= opt.iter_tol) break;
+            double err = 0.0;
+            for (std::size_t i = 0; i < M; ++i)
+                for (std::size_t c = 0; c < K; ++c)
+                    err = std::max(err, std::fabs(num_traits<T>::to_double(Q(i, c) - Qprev(i, c))));
+            if (linmethod) {
+                // Population residual max_c |sum_i Q(i,c) - Nc(c)| over the closed
+                // chains (solver_amvald.m, amvald_pop_resid). A single damped sweep
+                // can leave Q unmoved while X is still far from N/C: with omicron =
+                // 0.5 and Q warm-started at its fixed point but X at its 1/sum(ST)
+                // seed, the second sweep repeats the first one's Q exactly, and a
+                // Q-only test then stops on a population that is not conserved
+                // (lqn_basic P2 layer: sum(Q) = 19 for N = 25 after 4 sweeps). A
+                // chain whose residence times all vanish is left to the Q test.
+                for (std::size_t c : nnz) {
+                    if (isopen[c]) continue;
+                    T sw = zero;
+                    T qc = zero;
+                    for (std::size_t i = 0; i < M; ++i) {
+                        sw += Wout(i, c);
+                        qc += Q(i, c);
+                    }
+                    if (!(sw > zero)) continue;
+                    err = std::max(err, std::fabs(num_traits<T>::to_double(qc) - Nc[c]));
+                }
             }
-            if (iter > inner_cap) break;
+            resid_out = err;
+            if (iter >= block_min && err <= opt.iter_tol) break;
+            if (iter >= block_cap) break;
         }
         return Qprev;
     };
@@ -1317,6 +1414,13 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
     Matrix<T> QouterPrev = Qchain;
     int outer = 0;
     converged = false;
+    // N-1_s iterates of the previous outer pass, and the residual of the last sweep
+    // at each population; the residuals decide `converged`, as in solver_amvald.m
+    std::vector<Matrix<T>> keep_Qs(K), keep_Us(K);
+    std::vector<std::vector<T>> keep_Xs(K);
+    std::vector<bool> have_keep(K, false);
+    std::vector<double> sub_resid(K, 0.0);
+    double inner_resid = std::numeric_limits<double>::infinity();
     while (true) {
         ++outer;
         QouterPrev = Qchain;
@@ -1334,15 +1438,26 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
                 Matrix<T> Qs = Qchain;
                 std::vector<T> Xs = Xchain;
                 Matrix<T> Us = Uchain;
-                for (std::size_t i = 0; i < M; ++i)
-                    for (std::size_t c = 0; c < K; ++c) {
-                        Qs(i, c) = T(Qs(i, c) * shrink);
-                        Us(i, c) = T(Us(i, c) * shrink);
-                    }
-                for (std::size_t c = 0; c < K; ++c) Xs[c] = T(Xs[c] * shrink);
+                if (have_keep[s]) {
+                    // continue from this population's iterate of the previous pass
+                    Qs = keep_Qs[s];
+                    Xs = keep_Xs[s];
+                    Us = keep_Us[s];
+                } else {
+                    for (std::size_t i = 0; i < M; ++i)
+                        for (std::size_t c = 0; c < K; ++c) {
+                            Qs(i, c) = T(Qs(i, c) * shrink);
+                            Us(i, c) = T(Us(i, c) * shrink);
+                        }
+                    for (std::size_t c = 0; c < K; ++c) Xs[c] = T(Xs[c] * shrink);
+                }
                 Matrix<T> Ws, STs;
                 const std::vector<T> Xs_in = Xs;
-                const Matrix<T> Qs_prev = inner_loop(Qs, Xs, Us, Ns, Ws, STs);
+                const Matrix<T> Qs_prev = inner_loop(Qs, Xs, Us, Ns, Ws, STs, sub_resid[s]);
+                keep_Qs[s] = Qs;
+                keep_Xs[s] = Xs;
+                keep_Us[s] = Us;
+                have_keep[s] = true;
                 // tau(s,r) rationale: see _kb/06-solver-catalog.md (cpp port notes: solver_mva.h)
                 for (std::size_t c : nnz) tau[s][c] = T(Xs[c] - XouterPrev[c]);
                 (void)Xs_in;
@@ -1392,7 +1507,7 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
         if (totiter >= max_totiter) break;
 
         Matrix<T> Wtmp, STtmp;
-        const Matrix<T> Qprev = inner_loop(Qchain, Xchain, Uchain, d.Nchain, Wtmp, STtmp);
+        const Matrix<T> Qprev = inner_loop(Qchain, Xchain, Uchain, d.Nchain, Wtmp, STtmp, inner_resid);
         Wchain = Wtmp;
         STeff = STtmp;
 
@@ -1400,9 +1515,14 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
         for (std::size_t i = 0; i < M; ++i)
             for (std::size_t c = 0; c < K; ++c)
                 err = std::max(err, std::fabs(num_traits<T>::to_double(Qchain(i, c) - QouterPrev(i, c))));
-        converged = err <= opt.iter_tol;
-        if (outer >= 2 && converged) break;
-        if (outer >= inner_cap || totiter > max_totiter) break;
+        const double max_sub = sub_resid.empty() ? 0.0 : *std::max_element(sub_resid.begin(), sub_resid.end());
+        // for the Linearizer the population-N residual carries the population
+        // residual as well, so it must meet tol before the loop may stop
+        const bool outer_ok = err <= opt.iter_tol && max_sub <= opt.iter_tol &&
+                              (!linmethod || inner_resid <= opt.iter_tol);
+        converged = outer_ok && inner_resid <= opt.iter_tol;
+        if (outer >= 2 && outer_ok) break;
+        if ((!linmethod && outer >= inner_cap) || totiter > max_totiter) break;
         if (line::util::timeout_exceeded()) break;
     }
 
@@ -1431,6 +1551,22 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
     for (std::size_t i = 0; i < M; ++i)
         for (std::size_t c = 0; c < K; ++c)
             if (Tchain(i, c) != zero) Rchain(i, c) = T(Qchain(i, c) / Tchain(i, c));
+    // solver_amvald.m:297-300 zeroes every non-finite X, U and R (Q is left as
+    // is). An open class that saturates a station drives its chain queue length
+    // there to Inf, and the closed chains sharing the station read NaN; zeroing R
+    // is what keeps that out of the deaggregated QN. Without it the MMT fork-join
+    // loop on lqn_bpmn layer T:R2B_Task fed the NaN to findPathsCS and threw in
+    // fj_ordstat_exp, where MATLAB, the JAR and python carry on.
+    if constexpr (num_traits<T>::has_transcendental) {
+        const auto nonfinite = [](const T& v) { return !std::isfinite(num_traits<T>::to_double(v)); };
+        for (std::size_t c = 0; c < K; ++c)
+            if (nonfinite(Xchain[c])) Xchain[c] = zero;
+        for (std::size_t i = 0; i < M; ++i)
+            for (std::size_t c = 0; c < K; ++c) {
+                if (nonfinite(Uchain(i, c))) Uchain(i, c) = zero;
+                if (nonfinite(Rchain(i, c))) Rchain(i, c) = zero;
+            }
+    }
     for (std::size_t c = 0; c < K; ++c) {
         if (d.Nchain[c] != 0.0) continue;
         Xchain[c] = zero;
@@ -1518,6 +1654,47 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
         std::snprintf(buf, sizeof(buf), "AMVA finished after %d sweeps", totiter);
         line::util::LineConsole::detail(buf);
     }
+
+    // Saturation rerun (solver_amvald.m). In deep saturation a finite FCFS/SIRO/LCFSPR
+    // multiserver station under the default/seidmann rule makes the plain iteration
+    // cycle (Bk = U^(c-1) is too steep for the 0.5 under-relaxation): Delay Z=2 + FCFS
+    // c=24 S=10 N=72 ('qd') is a period-3 cycle and the answer depends on iter_max.
+    // Such a solve is rerun from the same starting point with the fixed-point-preserving
+    // W relaxation of the forward step switched on, and its answer replaces this one
+    // only if it converged. A solve that converged here never reaches the rerun, so its
+    // answer is unchanged bit for bit. Only the forward step's own stations count
+    // (schedfw: a pool that never queues was re-marked INF above).
+    // A solve that carries fork-join auxiliary chains (the open classes the MMT
+    // transform adds) is NOT rerun: there an unstable auxiliary flow is a
+    // divergence, not a cycle, and the relaxation's shrinking steps let the stop
+    // test accept it. On lqn_bpmn (LN over MVA) the reruns reported converged
+    // layers with QLen up to 1e21 and the whole LN came back non-finite, while
+    // the same model without them converges in 92 outer iterations.
+    if (!relax && !converged && ocl_aux.empty() && (opt.multiserver == "default" || opt.multiserver == "seidmann")) {
+        bool any_closed = false;
+        for (std::size_t c = 0; c < K; ++c)
+            if (std::isfinite(d.Nchain[c]) && d.Nchain[c] > 0.0) any_closed = true;
+        bool relaxable = false;
+        for (std::size_t i = 0; i < M && any_closed; ++i) {
+            const double cs = L.stations[i].nservers;
+            const SchedStrategy sc = schedfw[i];
+            if (std::isfinite(cs) && cs > 1.0 &&
+                (sc == SchedStrategy::FCFS || sc == SchedStrategy::SIRO || sc == SchedStrategy::LCFSPR))
+                relaxable = true;
+        }
+        if (relaxable && !line::util::timeout_exceeded()) {
+            line::util::LineConsole::detail(
+                "AMVA did not converge with a saturated multiserver station; rerunning with the saturation relaxation");
+            bool conv2 = false;
+            MvaSolution<T> damped = solver_amvald(L, d, opt, method, conv2, init_sol, true);
+            if (conv2) {
+                damped.iter += totiter;
+                converged = true;
+                return damped;
+            }
+            out.iter = totiter + damped.iter;
+        }
+    }
     return out;
 }
 
@@ -1593,7 +1770,9 @@ MvaSolution<T> solver_amva(const qn::NetworkStruct<T>& L, const ChainDemands<T>&
 
     // The closed-population AMVA family (Bard-Schweitzer, SQNI, Tay, SCAT, AQL, QSA,
     // Bard LCP, JMT Chow, Hsieh-Lam PAM, clustering, Improved Linearizer,
-    // Akyildiz-Bolch, Schmidt) lives ONLY in the product-form branch below. The same
+    // Akyildiz-Bolch, Schmidt) lives ONLY in the product-form branch below, save
+    // Bard-Schweitzer, whose name solver_amvald's plain arms implement and which
+    // therefore takes the non-product-form exit as well. The same
     // predicate the report gates on decides here, so a name the report offers is a
     // name that runs and a name it withholds errors rather than falling through to
     // solver_amvald and returning the qd-family answer under a method the caller did
@@ -2026,7 +2205,13 @@ MvaSolution<T> solver_amva(const qn::NetworkStruct<T>& L, const ChainDemands<T>&
                     }
                 if (!std::isfinite(qc) || std::abs(qc - Nc) > 1e-3 * Nc) conserves = false;
             }
-            if (converged || conserves) return sol;
+            // pfqn_conwayms takes no arrival rates, so it is no re-solve for a
+            // MIXED model: it throws "negative population" there (an open class
+            // saturating a station shared with a closed chain, chaos I21).
+            bool mixed = false;
+            for (std::size_t c = 0; c < C; ++c)
+                if (!std::isfinite(d.Nchain[c])) mixed = true;
+            if (converged || conserves || mixed) return sol;
             MvaOptions o3 = opt;
             o3.multiserver = "conway";
             bool conv2 = true;
@@ -2283,7 +2468,7 @@ MvaSolution<T> solver_mvald(const qn::NetworkStruct<T>& L, const MvaOptions& opt
 
     // Rchain IS THE PER-VISIT RESPONSE TIME, Qchain / Tchain, not the residence
     // time Qchain / Xchain. `sn_deaggregate_chain_results` rebuilds the class
-    // queue length as `Rchain * Xchain * Vchain(i,c)/Vchain(refstat,c)`, so it
+    // queue length as `Rchain * Xchain * Vchain(i,c)` (Vchain is one at the anchor), so it
     // multiplies the visit ratio back IN; handing it a residence time counts
     // that ratio twice and the reported queue lengths then no longer sum to the
     // population. Invisible on every load-dependent model whose LD station has
@@ -2547,7 +2732,7 @@ MvaSolution<T> solver_sqd(const qn::NetworkStruct<T>& L, const ChainDemands<T>& 
 
     npfqn::SqdOptions<T> sopt;
     const npfqn::SqdResult<T> r =
-        npfqn::npfqn_sqd(ST, V, cap, isDelay, L.rt, s2sf, L.nclasses,
+        npfqn::npfqn_sqd(ST, V, cap, isDelay, L.rt_dynamics(), s2sf, L.nclasses,
                          static_cast<int>(std::llround(L.nclosedjobs())), sopt);
 
     // Vchain is normalized to 1 at the reference station, so the per-station
@@ -2605,7 +2790,7 @@ std::pair<std::string, std::string> mvablo_scope_reason(const qn::NetworkStruct<
     for (const auto& n : L.nodes)
         if (n.nodetype == qn::NodeType::Fork || n.nodetype == qn::NodeType::Join)
             return {"MVABLO does not support fork-join." + alt, "Fork"};
-    if (L.stateful_nodes.size() != L.nstations)
+    if (L.nof_stateful_compact() != L.nstations)
         return {"MVABLO supports networks whose stateful nodes are all stations (queues and delays)." + alt, "Node"};
     const std::size_t M = L.nstations;
     for (std::size_t i = 0; i < M; ++i) {
@@ -2631,8 +2816,9 @@ std::pair<std::string, std::string> mvablo_scope_reason(const qn::NetworkStruct<
     }
     const double N = L.nclosedjobs();
     const T zero = num_traits<T>::from_int(0);
+    const Matrix<T> rtd = L.rt_dynamics();  // pass-through Routers folded out
     auto rt = [&](std::size_t j, std::size_t i) {
-        return L.rt(L.stateful_of_station(j + 1) - 1, L.stateful_of_station(i + 1) - 1) > zero;
+        return rtd(L.stateful_of_station(j + 1) - 1, L.stateful_of_station(i + 1) - 1) > zero;
     };
     auto is_bas = [&](std::size_t i) {
         return L.droprule.size() > i && !L.droprule[i].empty() && L.droprule[i][0] == lang::DropStrategy::BAS;
@@ -2674,12 +2860,13 @@ MvaSolution<T> solver_mvablo(const qn::NetworkStruct<T>& L, const MvaOptions& op
     std::vector<double> K(M, std::numeric_limits<double>::infinity());
     std::vector<bool> isdelay(M, false);
     Matrix<T> P(M, M, zero);
+    const Matrix<T> rtd = L.rt_dynamics();  // pass-through Routers folded out
     for (std::size_t i = 0; i < M; ++i) {
         isdelay[i] = L.stations[i].sched == qn::SchedStrategy::INF;
         S[i] = T(one / L.service[i][0].rate());
         if (!isdelay[i] && !L.cap.empty()) K[i] = L.cap[i];
         for (std::size_t j = 0; j < M; ++j)
-            P(i, j) = L.rt(L.stateful_of_station(i + 1) - 1, L.stateful_of_station(j + 1) - 1);
+            P(i, j) = rtd(L.stateful_of_station(i + 1) - 1, L.stateful_of_station(j + 1) - 1);
     }
     const long N = std::lround(L.nclosedjobs());
     const pfqn::MvabloResult<T> r = pfqn::pfqn_mvablo(N, S, P, K, isdelay, opt.tol, opt.iter_max);
@@ -2733,7 +2920,7 @@ std::pair<std::string, std::string> debemva_scope_reason(const qn::NetworkStruct
     for (const auto& n : L.nodes)
         if (n.nodetype == qn::NodeType::Fork || n.nodetype == qn::NodeType::Join)
             return {"debeMVA does not support fork-join." + alt, "Fork"};
-    if (L.stateful_nodes.size() != L.nstations)
+    if (L.nof_stateful_compact() != L.nstations)
         return {"debeMVA supports networks whose stateful nodes are all stations (queues and delays)." + alt, "Node"};
     const std::size_t M = L.nstations;
     for (std::size_t i = 0; i < M; ++i) {
@@ -2767,8 +2954,9 @@ std::pair<std::string, std::string> debemva_scope_reason(const qn::NetworkStruct
                         std::to_string(static_cast<long>(cap)) + " below the population." + alt, "FiniteCapacity"};
     }
     const T zero = num_traits<T>::from_int(0);
+    const Matrix<T> rtd = L.rt_dynamics();  // pass-through Routers folded out
     auto rt = [&](std::size_t j, std::size_t i) {
-        return L.rt(L.stateful_of_station(j + 1) - 1, L.stateful_of_station(i + 1) - 1) > zero;
+        return rtd(L.stateful_of_station(j + 1) - 1, L.stateful_of_station(i + 1) - 1) > zero;
     };
     auto is_bas = [&](std::size_t i) {
         return L.droprule.size() > i && !L.droprule[i].empty() && L.droprule[i][0] == lang::DropStrategy::BAS;
@@ -2804,12 +2992,13 @@ MvaSolution<T> solver_debemva(const qn::NetworkStruct<T>& L, const MvaOptions& o
     std::vector<double> K(M, std::numeric_limits<double>::infinity());
     std::vector<bool> isdelay(M, false);
     Matrix<T> P(M, M, zero);
+    const Matrix<T> rtd = L.rt_dynamics();  // pass-through Routers folded out
     for (std::size_t i = 0; i < M; ++i) {
         isdelay[i] = L.stations[i].sched == qn::SchedStrategy::INF;
         S[i] = T(one / L.rates(i, 0));  // mean service time, any distribution at a delay
         if (!isdelay[i] && !L.cap.empty()) K[i] = L.cap[i];
         for (std::size_t j = 0; j < M; ++j)
-            P(i, j) = L.rt(L.stateful_of_station(i + 1) - 1, L.stateful_of_station(j + 1) - 1);
+            P(i, j) = rtd(L.stateful_of_station(i + 1) - 1, L.stateful_of_station(j + 1) - 1);
     }
     const long N = std::lround(L.nclosedjobs());
     const long budget = std::max<long>(opt.iter_max, 100000L);
@@ -2882,7 +3071,7 @@ OqnrcScope oqnrc_scope(const qn::NetworkStruct<T>& L) {
     for (const auto& n : L.nodes)
         if (n.nodetype == qn::NodeType::Fork || n.nodetype == qn::NodeType::Join)
             return refuse("OQNRC does not support fork-join.", "Fork");
-    if (L.stateful_nodes.size() != M)
+    if (L.nof_stateful_compact() != M)
         return refuse("OQNRC supports networks whose stateful nodes are all stations (Source, queues and delays).",
                       "Node");
     for (std::size_t i = 0; i < M; ++i) {

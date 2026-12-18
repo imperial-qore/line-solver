@@ -63,8 +63,8 @@
  *                      JSQ and SQ are NOT here: the NRM resolves all four at
  *                      firing time (`resolve_state_dependent_dest`).
  *   REFUSED IN EVERY CODEBASE'S NRM   Fork/Join, the blocking region rules
- *                      BAS / BBS / RSRD, a true-BAS station (`ssa_check_bas`),
- *                      and global (Whittle) dependence; the
+ *                      BAS / BBS / RSRD, a true-BAS station under PAS
+ *                      (`ssa_check_bas`), and global (Whittle) dependence; the
  *                      reference's `isNrmEligible` excludes the same set.
  *                      Reneging, balking and retrial orbits are refused by
  *                      `ssa_check_impatience`, and G-network signals
@@ -78,7 +78,11 @@
  * scaling (`cdfac`), finite capacity regions under DROP and WAITQ
  * (`fcr_outcome` / `fcr_release_cascade`), PAS / OI (`pas_rate` /
  * `pas_depart`), POLLING (`PollCtrl` and one switchover reaction per station)
- * and the Cache (`cache_fire`, drawing each READ from `after_event_cache`). The
+ * and the Cache (`cache_fire`, drawing each READ from `after_event_cache`); and
+ * on 2026-12-11 true BAS, BBS and RSRD station blocking (`bas_held_`, an open
+ * class now blocking at a blocking-rule destination) and REPLY held servers
+ * (`rep_held_`), served under an explicit `nrm` while `default` and `parallel`
+ * keep preferring the serial engine for them (`ssa_no_held_state`). The
  * tabulating engine of `solver_ssa_nrm_space.h` does not carry those five and
  * refuses them itself, by name.
  *
@@ -90,9 +94,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iostream>
+#include <limits>
+#include <map>
 #include <string>
 #include <vector>
 
+#include "line/api/sim/sim_dist.h"
 #include "line/api/sn/sn_nonmarkov_toph.h"
 #include "line/api/sn/sn_pn_firing_rates.h"
 #include "line/lang/qn/network_struct.h"
@@ -366,50 +374,82 @@ bool ssa_check_regions(const qn::NetworkStruct<T>& sn, bool raise = true) {
 }
 
 /**
- * True Blocking-After-Service, `ssa_nrm_guards.bas`: refused by the NRM in every codebase.
+ * True Blocking-After-Service, `ssa_nrm_guards.basnrm`: the NRM serves it since
+ * 2026-12-11 (decision L355, every codebase's NRM).
  *
  * A completion at a BAS station whose destination is full is HELD: the job stays
  * on the server, counted in the station's held-job block (`sn.isbasblocking`, one
- * counter per target code, BUG-110), and transfers once room frees. The NRM's
- * reactions see per-class counts only, so it cannot hold a completed job, and on
- * the BUG-110 model it lets the upstream Delay keep serving: X Tput 1.218 against
- * the exact 0.834. `default` and `parallel` therefore take the serial engine,
- * which carries the block. An explicit `nrm` is refused by name, because this
- * port's NRM has no fallback arm for it.
+ * counter per target code, BUG-110), and transfers once room frees. The NRM
+ * carries the same block as counters (`NrmEngine::bas_held_`): free-share
+ * departures, a become-blocked move and a zero-time transfer cascade. The one
+ * station it cannot serve is a PAS (or OI) blocking station, whose buffer holds the whole
+ * ordered list, so the class-r jobs in service the free share reads are not
+ * there; the reference falls back to the serial engine there, and this port's
+ * NRM, having no fallback arm, refuses it by name.
  */
 template <class T>
 bool ssa_check_bas(const qn::NetworkStruct<T>& sn, bool raise = true) {
     for (std::size_t ind = 0; ind < sn.isbasblocking.size(); ++ind) {
-        if (!sn.isbasblocking[ind]) continue;
+        if (!sn.isbasblocking[ind] || ind >= sn.nodes.size()) continue;
+        const std::size_t ist = sn.nodes[ind].station;
+        if (ist == 0 || ist > sn.stations.size()) continue;
+        // PAS and OI, as the reference's `sched == PAS` test (it canonicalizes OI to PAS)
+        if (!detail::sched_is_list(sn.stations[ist - 1].sched)) continue;
         if (!raise) return false;
         throw UnsupportedError(ErrorKind{"BAS"},
             "SolverSSA(method='nrm'): node '" + sn.nodes[ind].name + "' blocks after service "
-            "(BAS). The NRM has no held-job counter for a completed job waiting for room "
-            "downstream; use method='serial'");
+            "(BAS) under PAS/OI. The NRM's held-job counter reads the class-r jobs in service, "
+            "which a PAS/OI list does not separate from the waiting ones; use method='serial'");
     }
     return true;
 }
 
 /**
- * Synchronous calls (REPLY signals), `ssa_nrm_guards.reply`: refused by the NRM in every codebase.
+ * Synchronous calls (REPLY signals), `ssa_nrm_guards.replynrm`: the NRM serves
+ * them since 2026-12-11 (decision L356, every codebase's NRM).
  *
- * A calling job leaves its caller and keeps the server there until the reply returns. The
- * serial engine carries that hold in the reply block of the local row (`after_event`), while
- * the NRM's reactions see per-class counts only and have no held-server counter, so the caller
- * would free its server at once. `default` and `parallel` therefore take the serial engine,
- * and an explicit `nrm` falls back to it with a warning, as the reference does.
+ * A calling job leaves its caller and keeps the server there until the reply
+ * returns. The NRM carries the hold as a counter per (caller, calling class)
+ * (`NrmEngine::rep_held_`) that lowers the effective server count, blocks the
+ * promotion, and lets the arriving reply take the held server at once. It does so
+ * at a buffered (FCFS family) or INF caller, whose service rate the held servers
+ * reach through the buffer; a processor-sharing or polling caller would need them
+ * inside its rate law, so there an explicit `nrm` falls back to the serial
+ * engine with a warning, as the reference does.
  */
 template <class T>
 bool ssa_check_reply(const qn::NetworkStruct<T>& sn, bool raise = true) {
     for (std::size_t ind = 0; ind < sn.replyblock.size(); ++ind)
         for (std::size_t k = 0; k < sn.replyblock[ind].size(); ++k) {
             if (!sn.replyblock[ind][k]) continue;
+            const std::size_t ist = ind < sn.nodes.size() ? sn.nodes[ind].station : 0;
+            if (ist == 0 || ist > sn.stations.size()) continue;
+            const lang::SchedStrategy sc = sn.stations[ist - 1].sched;
+            if (sc == lang::SchedStrategy::INF || sched_is_buffered(sc)) continue;
             if (!raise) return false;
             throw UnsupportedError(ErrorKind{"SyncCall"},
                 "SolverSSA(method='nrm'): class '" + sn.classes[k].name + "' makes a synchronous "
-                "call (REPLY signal) from node '" + sn.nodes[ind].name + "'. The NRM has no "
-                "held-server counter for a pending reply; use method='serial'");
+                "call (REPLY signal) from node '" + sn.nodes[ind].name + "', which is neither a "
+                "buffered (FCFS family) nor an INF station. The NRM holds a server for a pending "
+                "reply only there; use method='serial'");
         }
+    return true;
+}
+
+/**
+ * True BAS and REPLY, `ssa_nrm_guards.bas` / `.reply`: the PREFERENCE half.
+ *
+ * An explicit `nrm` runs both in the NRM (`ssa_check_bas`, `ssa_check_reply`
+ * above), but `default` and `parallel` keep the serial engine for them, so their
+ * seeded answers do not move, as the reference's `ssa_nrm_eligible` does.
+ */
+template <class T>
+bool ssa_no_held_state(const qn::NetworkStruct<T>& sn) {
+    for (std::size_t ind = 0; ind < sn.isbasblocking.size(); ++ind)
+        if (sn.isbasblocking[ind]) return false;
+    for (std::size_t ind = 0; ind < sn.replyblock.size(); ++ind)
+        for (std::size_t k = 0; k < sn.replyblock[ind].size(); ++k)
+            if (sn.replyblock[ind][k]) return false;
     return true;
 }
 
@@ -458,14 +498,18 @@ bool ssa_check_impatience(const qn::NetworkStruct<T>& sn, bool raise = true) {
 template <class T>
 bool ssa_nrm_eligible(const qn::NetworkStruct<T>& sn) {
     // Immediate feedback keeps the fed-back job on the server it just used, which
-    // the serial engine expresses through `after_event`'s `no_promote` arc. The
-    // NRM has no such arc: its reactions see per-class counts, not which job holds
-    // the server, so a self-loop there is a class switch with re-queueing. An
-    // explicit `method='nrm'` still RUNS the model with that approximation,
-    // warning in as many words (`ssa_nrm_supports`, the GATE, deliberately does
-    // not test this); this only keeps `default` and `parallel` from PREFERRING an
-    // approximation over the exact serial engine.
+    // the serial engine expresses through `after_event`'s `no_promote` arc and the
+    // NRM, since 2026-12-06, in `update_buffers` (a START without promotion). An
+    // explicit `method='nrm'` answers it; this only keeps `default` and
+    // `parallel` on the serial engine, so their seeded answers do not move.
     if (sn.has_immediate_feedback()) return false;
+    // A marking-dependent firing rate runs in the NRM SPN engine (`propensity_g`),
+    // but `default` and `parallel` keep the serial engine for it, so their seeded
+    // answers do not move: a preference, not a gate.
+    if (!ssa_check_firingdep(sn, false)) return false;
+    // True BAS and REPLY run in the NRM under an explicit `method='nrm'`, but
+    // `default` and `parallel` keep the serial engine for them: a preference.
+    if (!ssa_no_held_state(sn)) return false;
     return ssa_check_nodes(sn, false) && ssa_check_scheduling(sn, false) &&
            ssa_check_routing(sn, false) && ssa_check_phases(sn, false) &&
            ssa_check_cdscaling(sn, false) && ssa_check_regions(sn, false) &&
@@ -550,6 +594,9 @@ template <class T>
 SsaSolution ssa_serial_avg(const qn::NetworkStruct<T>& sn, const SsaOptions& opt,
                            std::vector<SsaCacheRatio>* cache) {
     SsaSerialSolution<T> s = solver_ssa_serial_analyzer(sn, ssa_serial_options(opt));
+    // The path of a fork-join model is the tag-augmented one, whose classes are
+    // not the caller's; the latency is read off a path in the caller's classes.
+    if (s.fjclassmap.empty()) ssa_serial_retrieval_latency(s.solved_sn ? *s.solved_sn : sn, s);
     if (cache) *cache = s.cache;
     return s.avg;
 }
@@ -671,8 +718,12 @@ SsaSolution solver_ssa_nrm_analyzer(const qn::NetworkStruct<T>& sn, const SsaOpt
                 return spn.run();
             }
         // The reference's engine switch, taken AFTER the gate above because the
-        // gate is the NRM's and not one engine's.
-        if (opt.state_space_gen != "none" && opt.state_space_gen != "default")
+        // gate is the NRM's and not one engine's. True-BAS held jobs and REPLY
+        // held servers are counters of the buffered engine that the tabulating
+        // one does not carry, so such a model runs the buffered engine under
+        // every state_space_gen, as `solver_ssa_analyzer_nrm.m` does.
+        if (opt.state_space_gen != "none" && opt.state_space_gen != "default" &&
+            detail::ssa_no_held_state(sn))
             return solver_ssa_nrm_space_analyzer(sn, detail::ssa_space_options(opt)).avg;
         NrmEngine<T> eng(sn, opt);
         SsaSolution out = eng.run();
@@ -713,9 +764,9 @@ SsaSolution solver_ssa_nrm_analyzer(const qn::NetworkStruct<T>& sn, const SsaOpt
  * realized hit and miss shares of every Cache node, which are a SOLVER RESULT
  * and the only thing that tells a node table apart from the 1/2-1/2 `link()`
  * offers. It is an out-parameter rather than a field of `SsaSolution` because
- * that struct is the metric table the three engines share, and only two of them
- * have a cache to report, the serial engine and (since 2026-09-24) the NRM; the
- * parallel engine averages replicas that carry none.
+ * that struct is the metric table the three engines share. All three fill it:
+ * the serial engine, the NRM (since 2026-09-24) and the parallel engine, which
+ * reports the 1/R average of its replicas' serial write-backs.
  */
 template <class T>
 SsaSolution solver_ssa_engine(const qn::NetworkStruct<T>& sn, const SsaOptions& opt_in,
@@ -735,25 +786,10 @@ SsaSolution solver_ssa_engine(const qn::NetworkStruct<T>& sn, const SsaOptions& 
         opt.method = "nrm";
         return solver_ssa_nrm_analyzer(sn, opt, cache);
     }
-    // A fed-back job keeps its server, which the reference encodes in
-    // `State.afterEvent`'s immfeed self-loop, and only the SERIAL engine has that
-    // arc -- here as in the reference. `solver_ssa_analyzer_nrm.m:29` warns in as
-    // many words that the NRM "does not model immediate feedback (immfeed);
-    // self-loops are treated as class-switching with re-queueing" and then runs,
-    // so the name stays offerable and only the approximation is announced.
-    // `ssa_nrm_eligible` excludes immediate feedback, so `default` and `parallel`
-    // reach the exact serial engine and only an EXPLICIT `nrm` warns.
-    if (sn.has_immediate_feedback()) {
-        const std::string& mm = opt.method;
-        const bool runs_nrm =
-            mm == "nrm" || ((mm == "default" || mm == "para" || mm == "pana" || mm == "parallel") &&
-                            detail::ssa_nrm_eligible(sn));
-        if (runs_nrm)
-            std::cerr << "[LINE] Warning: SolverSSA(method=nrm) does not model immediate feedback "
-                         "(immfeed); self-loops are treated as class-switching with re-queueing. "
-                         "Use method='serial' for immediate feedback."
-                      << std::endl;
-    }
+    // A fed-back job keeps its server (`State.afterEvent`'s immfeed self-loop).
+    // The NRM carries the same arc in `update_buffers`, so an explicit `nrm`
+    // answers the model exactly. `ssa_nrm_eligible` still excludes immediate
+    // feedback, so `default` and `parallel` keep taking the serial engine.
     const std::string& m = opt.method;
     if (qn::ssa_method_is_tstep(m)) {
         // `solver_ssa_analyzer.m`'s 'tstep' arm: its own engine, no sample path, no batch-means CI; the
@@ -778,11 +814,13 @@ SsaSolution solver_ssa_engine(const qn::NetworkStruct<T>& sn, const SsaOptions& 
         return solver_ssa_nrm_analyzer(sn, opt, cache);  // raises, by name
     }
     if (m == "nrm") {
-        // `solver_ssa_analyzer.m`'s explicit 'nrm' arm: a synchronous call falls back to the
-        // serial engine with a warning rather than refusing, in every codebase.
+        // `solver_ssa_analyzer.m`'s explicit 'nrm' arm: a synchronous call from a caller that
+        // is neither buffered nor INF falls back to the serial engine with a warning rather
+        // than refusing, as the reference does.
         if (!detail::ssa_check_reply(sn, false)) {
-            std::cerr << "[LINE] Warning: SolverSSA: NRM does not support synchronous calls "
-                         "(REPLY signals); falling back to the serial method."
+            std::cerr << "[LINE] Warning: SolverSSA: NRM holds a server for a pending REPLY only "
+                         "at a buffered (FCFS family) or INF caller; falling back to the serial "
+                         "method."
                       << std::endl;
             return detail::ssa_serial_avg(sn, opt, cache);
         }
@@ -793,7 +831,11 @@ SsaSolution solver_ssa_engine(const qn::NetworkStruct<T>& sn, const SsaOptions& 
         // The reference's own preference, `solver_ssa_analyzer.m` lines 143-157:
         // an NRM-eligible model runs once on the NRM rather than R times here.
         if (detail::ssa_nrm_eligible(sn)) return solver_ssa_nrm_analyzer(sn, opt, cache);
-        return solver_ssa_parallel_analyzer(sn, detail::ssa_parallel_options(opt)).avg;
+        // The replica-averaged cache write-back (hit, miss, delayed shares and the
+        // retrieval latency) goes to `cache` as the serial and NRM arms fill it.
+        SsaParallelSolution<T> ps = solver_ssa_parallel_analyzer(sn, detail::ssa_parallel_options(opt));
+        if (cache) *cache = ps.cache;
+        return ps.avg;
     }
     throw UnsupportedError(ErrorKind{"Method"}, "SolverSSA: '" + m +
                            "' is not a valid method; the reference offers 'default', 'ssa', "
@@ -818,6 +860,88 @@ qn::NetworkStruct<T> sn_with_ssa_cache_split(const qn::NetworkStruct<T>& base,
 template <class T>
 SsaSolution ssa_imm_tput_balance(const qn::NetworkStruct<T>& sn, const SsaSolution& in);
 
+/**
+ * Port of `ssa_batch_ci.m` (JAR `Solver_ssa_analyzer.batchCI`, python `batch_ci.py`): the batch-means
+ * half-widths `t_{1-a/2,B-1} * s / sqrt(B)` of QLen, Util, RespT, Tput, ArvR and ResidT, `s` the sample
+ * standard deviation of the B batch means (Schmeiser, Oper. Res. 30(3), 1982). Every metric carries the
+ * interval of the estimator it is reported with: an Immediate station takes its per-batch Tput from flow
+ * balance as the point value does, and ArvR and ResidT are the same maps `getAvg` applies to the point
+ * values. With fewer than two batches nothing is attached, and the caller says so.
+ */
+template <class T>
+bool ssa_attach_batch_ci(const qn::NetworkStruct<T>& sn, SsaSolution& r, double level) {
+    const std::size_t B = r.batch_Q.size();
+    if (B < 2 || r.batch_U.size() != B || r.batch_T.size() != B || r.batch_R.size() != B) return false;
+    const std::size_t M = sn.nstations, K = sn.nclasses;
+    std::vector<Matrix<double> > Tb(B), Rb(B), Ab(B), Wb(B);
+    for (std::size_t b = 0; b < B; ++b) {
+        SsaSolution bs;
+        bs.QN = r.batch_Q[b];
+        bs.UN = r.batch_U[b];
+        bs.TN = r.batch_T[b];
+        bs.RN = r.batch_R[b];
+        bs.XN.assign(K, 0.0);
+        bs.CN.assign(K, 0.0);
+        const SsaSolution bal = ssa_imm_tput_balance(sn, bs);
+        Tb[b] = bal.TN;
+        Rb[b] = bal.RN;
+        Matrix<T> tT(M, K), rT(M, K);
+        for (std::size_t i = 0; i < M; ++i)
+            for (std::size_t c = 0; c < K; ++c) {
+                tT(i, c) = num_traits<T>::from_double(bal.TN(i, c));
+                rT(i, c) = num_traits<T>::from_double(bal.RN(i, c));
+            }
+        const Matrix<T> An = mva::sn_get_arvr_from_tput<T>(sn, tT);
+        const Matrix<T> Wn = mva::sn_get_residt_from_respt<T>(sn, rT);
+        Ab[b] = Matrix<double>(M, K, 0.0);
+        Wb[b] = Matrix<double>(M, K, 0.0);
+        for (std::size_t i = 0; i < M; ++i)
+            for (std::size_t c = 0; c < K; ++c) {
+                if (An.rows() == M && An.cols() == K) Ab[b](i, c) = num_traits<T>::to_double(An(i, c));
+                if (Wn.rows() == M && Wn.cols() == K) {
+                    const double w = num_traits<T>::to_double(Wn(i, c));
+                    Wb[b](i, c) = std::isnan(w) ? 0.0 : w;
+                }
+            }
+    }
+    const double tq = sim::sim_tinv(1.0 - (1.0 - level) / 2.0, static_cast<double>(B - 1));
+    const double nb = static_cast<double>(B);
+    auto hw = [&](const std::vector<Matrix<double> >& X) -> Matrix<double> {
+        Matrix<double> out(M, K, 0.0);
+        for (std::size_t i = 0; i < M; ++i)
+            for (std::size_t c = 0; c < K; ++c) {
+                double mean = 0.0;
+                for (std::size_t b = 0; b < B; ++b) mean += X[b](i, c);
+                mean /= nb;
+                double ss = 0.0;
+                for (std::size_t b = 0; b < B; ++b) {
+                    const double d = X[b](i, c) - mean;
+                    ss += d * d;
+                }
+                out(i, c) = tq * std::sqrt(ss / (nb - 1.0)) / std::sqrt(nb);
+            }
+        return out;
+    };
+    r.QNCI = hw(r.batch_Q);
+    r.UNCI = hw(r.batch_U);
+    r.TNCI = hw(Tb);
+    r.RNCI = hw(Rb);
+    r.ANCI = hw(Ab);
+    r.WNCI = hw(Wb);
+    return true;
+}
+
+/** The `ssa_confint` step: attach the intervals, or say that this run kept no batches. */
+template <class T>
+void ssa_finish_confint(const qn::NetworkStruct<T>& sn, SsaSolution& r, const SsaOptions& opt) {
+    if (!(opt.confint > 0.0) || r.method == "tstep") return;
+    if (!ssa_attach_batch_ci<T>(sn, r, opt.confint))
+        std::cerr << "[LINE] Warning: SolverSSA: no confidence interval: the " << r.method
+                  << " run kept no batch means (see ssa_batch_ci); rerun with method='serial' or 'nrm' "
+                     "and more samples."
+                  << std::endl;
+}
+
 template <class T>
 SsaSolution solver_ssa(const qn::NetworkStruct<T>& sn, const SsaOptions& opt,
                        std::vector<SsaCacheRatio>* cache = nullptr) {
@@ -839,13 +963,18 @@ SsaSolution solver_ssa(const qn::NetworkStruct<T>& sn, const SsaOptions& opt,
             no.phfit = api::PhFit::Ph;
             api::sn_nonmarkov_toph(converted, no);
             const SsaSolution raw = solver_ssa_engine(converted, opt, cr);
-            return detail::ssa_pn_token_rates(
-                converted, ssa_imm_tput_balance(sn_with_ssa_cache_split<T>(converted, *cr), raw));
+            const qn::NetworkStruct<T> csplit = sn_with_ssa_cache_split<T>(converted, *cr);
+            SsaSolution fin = detail::ssa_pn_token_rates(converted, ssa_imm_tput_balance(csplit, raw));
+            ssa_finish_confint<T>(csplit, fin, opt);
+            return fin;
         }
     }
     const SsaSolution raw = solver_ssa_engine(sn, opt, cr);
     // solver_ssa_analyzer.m / solver_ssa_analyzer_nrm.m apply ssa_imm_tput_balance before runAnalyzer's token rates.
-    return detail::ssa_pn_token_rates(sn, ssa_imm_tput_balance(sn_with_ssa_cache_split<T>(sn, *cr), raw));
+    const qn::NetworkStruct<T> ssplit = sn_with_ssa_cache_split<T>(sn, *cr);
+    SsaSolution fin = detail::ssa_pn_token_rates(sn, ssa_imm_tput_balance(ssplit, raw));
+    ssa_finish_confint<T>(ssplit, fin, opt);
+    return fin;
 }
 
 /**
@@ -856,10 +985,12 @@ SsaSolution solver_ssa(const qn::NetworkStruct<T>& sn, const SsaOptions& opt,
  * only the nodes it simulated, so pairing the two off in order would write one
  * cache's measurement onto another on any model holding more than one.
  *
- * `residt` becomes `latency` unchanged, NaN included. The reference warns that
- * retrieval latency is not implemented and reports NaN in every codebase, so
- * carrying the NaN IS parity; dropping the field would report "not computed"
- * about a quantity the engine did state.
+ * `residt` becomes `latency` unchanged, NaN included: the serial engine
+ * (`ssa_serial_retrieval_latency`), the NRM and the parallel engine fill it on a
+ * retrieval cache, and a NaN (off a retrieval system, a class that reads no
+ * request, or a cache node no replica reports) is carried rather than dropped,
+ * since dropping the field would report "not computed" about a quantity the
+ * engine did state.
  */
 template <class T>
 solvers::CacheMetrics<T> cache_metrics_of_ssa(const qn::NetworkStruct<T>& sn,

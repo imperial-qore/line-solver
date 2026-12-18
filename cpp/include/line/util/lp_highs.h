@@ -36,8 +36,11 @@
  */
 
 #include <cstddef>
+#include <string>
+#include <type_traits>
 #include <vector>
 
+#include "line/util/error.h"
 #include "line/util/simplex.h"
 
 #ifdef LINE_MP_HAVE_HIGHS
@@ -164,6 +167,46 @@ inline LpSolution<double> highs_solve(const LpModel<double>& model) {
 #endif  // LINE_MP_HAVE_HIGHS
 
 /**
+ * The widest double LP the dense tableau is trusted to finish: 2048 columns.
+ *
+ * It is a property of `simplex_solve`, NOT of the caller, and it is distinct
+ * from `lp_solve`'s `dense_max_cols`, which only picks the backend when HiGHS is
+ * there. Below the ceiling the dense tableau is correct and finishes, only more
+ * slowly than HiGHS (O(rows * cols) per pivot), so a HiGHS-less build keeps
+ * answering exactly as it did before the ceiling existed. Above it the measured
+ * runs did not finish at all: `example_bas_small.m` is 3894 columns and never
+ * returned (see _kb/08-build-and-test.md), so such a call is refused by name
+ * instead of hanging silently.
+ */
+constexpr std::size_t kDenseSimplexMaxCols = 2048;
+
+/**
+ * The dispatch of a build WITHOUT the sparse backend, callable in any build.
+ *
+ * Rational and every extended-precision T take the exact dense path at any
+ * width, as they do with HiGHS compiled in. A double model wider than
+ * `max_cols` (by default the dense ceiling `kDenseSimplexMaxCols`) is REFUSED by
+ * name (`LINE:unsupported:LpSize`) rather than run for hours; at or below it is
+ * the dense tableau, exactly what `lp_solve` ran there before. `lp_solve` calls
+ * this in a HiGHS-less build; it is public, with the width as a parameter, so
+ * the refusal can be exercised where HiGHS is present.
+ */
+template <class T>
+LpSolution<T> lp_solve_dense_only(const LpModel<T>& model,
+                                  std::size_t max_cols = kDenseSimplexMaxCols) {
+    if (std::is_same<T, double>::value && model.num_vars() > max_cols)
+        throw UnsupportedError(ErrorKind{"LpSize"},
+                               "lp_solve: a double-precision LP of " +
+                                   std::to_string(model.num_vars()) +
+                                   " columns is wider than the dense simplex ceiling of " +
+                                   std::to_string(max_cols) +
+                                   " and this build has no sparse LP backend (HiGHS); the dense "
+                                   "tableau does not finish at this size. Rebuild with "
+                                   "LINE_MP_USE_HIGHS");
+    return simplex_solve(model);
+}
+
+/**
  * Solve, choosing the backend by arithmetic and size.
  *
  * Rational and every extended-precision T always take the exact dense path, at
@@ -171,11 +214,22 @@ inline LpSolution<double> highs_solve(const LpModel<double>& model) {
  * A double model goes to HiGHS only once it is wider than `dense_max_cols`,
  * so small models keep bit-for-bit the answers their goldens were taken with
  * and the two backends stay comparable on exactly the instances the tests use.
+ * Without HiGHS the dense tableau answers up to `kDenseSimplexMaxCols` and a
+ * wider double model is refused (see `lp_solve_dense_only`).
  */
 template <class T>
 LpSolution<T> lp_solve(const LpModel<T>& model, std::size_t dense_max_cols = 512) {
+#ifdef LINE_MP_HAVE_HIGHS
+    // only non-double T reach the primary template here (double has the
+    // specialization below), and they take the exact dense path at any width
     (void)dense_max_cols;
     return simplex_solve(model);
+#else
+    // without HiGHS there is no backend to route to: the dense tableau answers
+    // up to its own ceiling, whatever the caller's routing cut
+    (void)dense_max_cols;
+    return lp_solve_dense_only(model);
+#endif
 }
 
 #ifdef LINE_MP_HAVE_HIGHS

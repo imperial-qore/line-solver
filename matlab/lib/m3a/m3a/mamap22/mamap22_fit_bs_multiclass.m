@@ -221,7 +221,7 @@ else
     
     [q1,q2,q3] = fit(B(1), S(1,1));
     
-    % options used to solve nonlinear problem
+    % separation of the left/right sides of the repair from M1
     tol = 1e-6;
     
     
@@ -232,31 +232,6 @@ else
         m3a_printf('Fitting MAMAP(2,2) B+S: exact fit found\n');
         exact = 1;
     elseif adjust
-        % YALMIP is only needed by the nonconvex repair, so its options are
-        % built here rather than above: an EXACT closed-form fit must not
-        % require a YALMIP installation.
-        yalmip_nonlinear_opt = sdpsettings(...
-            'verbose',2,...
-            'solver','bmibnb',...
-            'debug',0,...
-            'showprogress',0,...
-            'usex0',1,...
-            'bmibnb.relgaptol',1e-3,...
-            'bmibnb.absgaptol',1e-6,...
-            'bmibnb.maxiter',1000,...
-            'bmibnb.lowrank', 1,...
-            'bmibnb.lpreduce',1,... % without this, crappy lower bounds for some problems
-            'bmibnb.pdtol',-1e-8,... % x >= if x > -pdtol
-            'bmibnb.eqtol',+1e-10,... % x == 0 if abs(x) < +eqtol
-            'bmibnb.roottight',1,...
-            'bmibnb.uppersolver','fmincon-standard',...
-            'fmincon.Algorithm','sqp',...
-            'fmincon.TolCon',1e-6,...
-            'fmincon.TolX',1e-6,...
-            'fmincon.GradObj','on',...
-            'fmincon.GradConstr','on',...
-            'fmincon.Hessian','off',...
-            'fmincon.LargeScale','off');
         [q1,q2,q3] = solve_nonlinear();
     end
     
@@ -333,33 +308,32 @@ fS = mmap_sigma(mmap);
         
         m3a_printf('Fitting MAMAP(2,2) B+S: running approximate fitting (nonlinear)\n');
         
-        % for now we support only one of the formulations
-        solve_nonlinear_func = @solve_nonlinear_hybrid;
-        
         % trivial solution
         eobj = make_objective(M1, p(1)^2);
         m3a_printf('Fitting MAMAP(2,2) B+S: B1 == M1, objective = %e\n', eobj);
         % left solution
-        [lfeas,lobj,lF1,lS11] = solve_nonlinear_func('left');
+        [lfeas,lobj,lF1,lS11] = solve_nonlinear_hybrid('left');
         if lfeas
             m3a_printf('Fitting MAMAP(2,2) B+S: B1 < M1, objective = %e\n', lobj);
         else
             m3a_printf('Fitting MAMAP(2,2) B+S: B1 < M1 infeasible\n');
+            lobj = Inf;
         end
         % right solution
-        [rfeas,robj,rF1,rS11] = solve_nonlinear_func('right');
+        [rfeas,robj,rF1,rS11] = solve_nonlinear_hybrid('right');
         if rfeas
             m3a_printf('Fitting MAMAP(2,2) B+S: B1 > M1, objective = %e\n', robj);
         else
             m3a_printf('Fitting MAMAP(2,2) B+S: B1 > M1 infeasible\n');
+            robj = Inf;
         end
-        % pick best solution
-        if (~lfeas && ~rfeas) || (eobj < lobj && eobj < robj)
+        % pick best solution; an infeasible side scores Inf
+        if eobj <= lobj && eobj <= robj
             obj = eobj;
             q1 = p(1);
             q2 = p(1);
             q3 = p(1);
-        elseif ~rfeas || lobj < robj
+        elseif lobj <= robj
             obj = lobj;
             [q1,q2,q3] = fit(lF1, lS11);
         else
@@ -369,50 +343,35 @@ fS = mmap_sigma(mmap);
         
     end
 
-% used for non-degenerate cases: hybrid space
+% used for non-degenerate cases: hybrid space (B1, free marking, S11).
+% The bilinear program is solved exactly by mamap22_bilinear_repair.
     function [feas,bobj,bB1,bS11] = solve_nonlinear_hybrid(side)
-        vB1 = sdpvar(1,1);
-        vS11 = sdpvar(1,1);
+        P1 = p(1);
         if form == 1
-            vq2 = sdpvar(1,1);
-            scale = U(11);
-            q1exp = -(G(12)*p(1) - vB1*G(3)*p(1) + vq2*(G(11)*G(3) - G(12)*G(2)))/Y(3);
-            q2num = U(7)*vB1^2*p(1)^2 + U(8)*vB1*p(1)^2 + U(9)*vS11 + U(10)*p(1)^2;
-            q2den = p(1)*(U(11)*vB1 + U(12));
-            q3exp = +(G(10)*p(1) - vB1*G(1)*p(1) + vq2*(G(11)*G(1) - G(10)*G(2)))/Y(3);
-            hcstr = [0 <= q1exp <= 1, 0 <= vq2 <= 1, vq2*q2den/scale == q2num/scale, 0 <= q3exp <= 1, 0 <= vS11 <= 1, vB1 >= 0];
+            % (q1,q3) affine in (B1,q2); q2*den(B1) == num(B1) + U(9)*S11
+            alpha = [-G(12)*P1/Y(3), G(10)*P1/Y(3)];
+            beta  = [G(3)*P1/Y(3), -G(1)*P1/Y(3)];
+            gamma = [-(G(11)*G(3)-G(12)*G(2))/Y(3), (G(11)*G(1)-G(10)*G(2))/Y(3)];
+            cf = [P1*U(12), P1*U(11), U(10)*P1^2, U(8)*P1^2, U(7)*P1^2, U(9)];
         else
-            vq3 = sdpvar(1,1);
-            scale = V(11);
-            q1exp = +(E(10)*p(1) - vB1*E(2)*p(1) + vq3*(E(11)*E(2) - E(10)*E(3)))/Z(3);
-            q2exp = -(E(9)*p(1) - vB1*E(1)*p(1) + vq3*(E(11)*E(1) - E(3)*E(9)))/Z(3);
-            q3num = V(7)*vB1^2*p(1)^2 + V(8)*vB1*p(1)^2 + V(9)*p(1)^2 + V(10)*vS11;
-            q3den = p(1)*(V(11)*vB1 + V(12));
-            hcstr = [0 <= q1exp <= 1, 0 <= q2exp <= 1, vq3*q3den/scale == q3num/scale, 0 <= vq3 <= 1, 0 <= vS11 <= 1, vB1 >= 0];
+            % (q1,q2) affine in (B1,q3); q3*den(B1) == num(B1) + V(10)*S11
+            alpha = [E(10)*P1/Z(3), -E(9)*P1/Z(3)];
+            beta  = [-E(2)*P1/Z(3), E(1)*P1/Z(3)];
+            gamma = [(E(11)*E(2)-E(10)*E(3))/Z(3), -(E(11)*E(1)-E(3)*E(9))/Z(3)];
+            cf = [P1*V(12), P1*V(11), V(9)*P1^2, V(8)*P1^2, V(7)*P1^2, V(10)];
         end
         if strcmp(side,'left')
-            hcstr = [hcstr, vB1 <= M1-tol];
+            xlo = 0; xhi = M1-tol;
         else
-            hcstr = [hcstr, vB1 >= M1+tol];
+            xlo = M1+tol; xhi = Inf;
         end
-        hobj = make_objective(vB1,vS11);
-        hsol = solvesdp(hcstr, hobj, yalmip_nonlinear_opt);
-        if hsol.problem == 0
-            m3a_printf('Fitting MAMAP(2,2) B+S: solver (hybrid space) objective = %f\n', double(hobj));
-            feas = 1;
-            bobj = double(hobj);
-            bB1 = double(vB1);
-            bS11 = double(vS11);
-        elseif hsol.problem == 1 || hsol.problem == 12
-            m3a_printf('Fitting MAMAP(2,2) B+S: program is infeasible\n');
-            feas = 0;
-            bobj = nan;
-            bB1 = nan;
-            bS11 = nan;
+        [feas,bobj,bB1,bS11] = mamap22_bilinear_repair(alpha, beta, gamma, ...
+            cf(1), cf(2), cf(3), cf(4), cf(5), cf(6), B(1), S(1,1), ...
+            classWeights(1)*bsWeights(1), classWeights(1)*bsWeights(2), xlo, xhi);
+        if feas
+            m3a_printf('Fitting MAMAP(2,2) B+S: exact repair (hybrid space) objective = %f\n', bobj);
         else
-            fname = tempname;
-            save(fname,'map','p','B','S');
-            error('Fitting MAMAP(2,2) B+S: solver (hybrid space) error: %s, input saved to %s\n', hsol.info, fname);
+            m3a_printf('Fitting MAMAP(2,2) B+S: program is infeasible\n');
         end
     end
 

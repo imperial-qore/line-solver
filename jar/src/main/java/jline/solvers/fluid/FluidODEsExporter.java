@@ -72,6 +72,8 @@ public class FluidODEsExporter {
         public double[][] dpsw;
         public double[] fcfsPhaseW;
         public double alpha;
+        /** Per-station load-dependent scaling row carried by the closing drift, null when none. */
+        public double[][] lld;
         // initial condition
         public double[] x0;
     }
@@ -120,7 +122,50 @@ public class FluidODEsExporter {
             buildJForm(sys, sn, M, K, method);
         }
         buildX0(sys, sn, options, M, K);
+        sys.lld = exportLld(sys, sn, M);
         return sys;
+    }
+
+    /**
+     * Per-station load-dependent scaling row carried by the drift, or null.
+     * Only the 'closing' drift evaluates alpha(n_i): psi = min(n,c)*alpha(n),
+     * and n*alpha(n) at a delay, on the PS, FCFS, DPS and INF branches.
+     * 'statedep' and 'softmin' integrate without it and the matrix/pnorm W form
+     * has no load dependence, so they typeset none. A row of ones scales nothing
+     * and is left out, as the drift leaves it out. Mirrors export_lld in MATLAB
+     * exportODEs.m.
+     */
+    private static double[][] exportLld(SymODEs sys, NetworkStruct sn, int M) {
+        double[][] lld = new double[M][];
+        if (!sys.form.equals("J") || !sys.method.equals("closing") || sn.lldscaling == null
+                || sn.lldscaling.isEmpty()) {
+            return lld;
+        }
+        int rows = Math.min(M, sn.lldscaling.getNumRows());
+        int cols = sn.lldscaling.getNumCols();
+        for (int i = 0; i < rows; i++) {
+            SchedStrategy si = sys.sched[i];
+            if (si != SchedStrategy.PS && si != SchedStrategy.FCFS && si != SchedStrategy.DPS
+                    && si != SchedStrategy.INF) {
+                continue;
+            }
+            double[] row = new double[cols];
+            boolean scales = false;
+            for (int j = 0; j < cols; j++) {
+                row[j] = sn.lldscaling.get(i, j);
+                if (row[j] != 1.0) {
+                    scales = true;
+                }
+            }
+            if (scales) {
+                lld[i] = row;
+            }
+        }
+        return lld;
+    }
+
+    private static boolean hasLld(SymODEs sys, int i) {
+        return sys.lld != null && i >= 0 && i < sys.lld.length && sys.lld[i] != null;
     }
 
     private static boolean isDisabled(Matrix mu) {
@@ -674,6 +719,18 @@ public class FluidODEsExporter {
                         sys.eventVar[e] + 1, sys.factorType[e], cformat(sys.coeff[e], 15)));
             }
         }
+        for (int i = 0; i < sys.stationNames.size(); i++) {
+            if (hasLld(sys, i)) {
+                StringBuilder a = new StringBuilder();
+                for (int j = 0; j < sys.lld[i].length; j++) {
+                    if (j > 0) {
+                        a.append(",");
+                    }
+                    a.append(cformat(sys.lld[i][j], 15));
+                }
+                L.add(String.format(Locale.US, "%% LLD station=%d alpha=%s", i + 1, a.toString()));
+            }
+        }
 
         L.add("\\documentclass{article}");
         L.add("\\usepackage{amsmath}");
@@ -875,6 +932,15 @@ public class FluidODEsExporter {
         if (anyFcfsStation && (sys.method.equals("matrix") || sys.method.equals("closing"))) {
             L.add("\\item For FCFS stations with non-exponential service, the solver may iteratively re-fit the service distributions (non-exponential approximation); the exported system uses the nominal model parameters.");
         }
+        boolean anyLld = false;
+        for (int i = 0; i < sys.stationNames.size(); i++) {
+            if (hasLld(sys, i)) {
+                anyLld = true;
+            }
+        }
+        if (anyLld) {
+            L.add("\\item At a load-dependent station the capacity is scaled by $\\alpha_{i}(n)$, the station rate multiplier read at the continuous mass $n$: linear interpolation of the tabulated $a_{1},\\dots,a_{L}$ between consecutive integers, clamped to $a_{1}$ below $n=1$ and to $a_{L}$ above $n=L$ (\\texttt{fluid\\_lld\\_scaling}). An infinite server then clears $x_{v}\\,\\alpha_{i}(n_{i})$.");
+        }
         if (options != null && options.config != null && options.config.hide_immediate) {
             L.add("\\item \\texttt{hide\\_immediate} is enabled in the solver options: the numerical integration may further eliminate immediate transitions by state-space reduction; the exported system is the unreduced one.");
         }
@@ -934,6 +1000,7 @@ public class FluidODEsExporter {
         boolean[] needN = new boolean[M];
         boolean[] needNT = new boolean[M];
         boolean[] needNH = new boolean[M];
+        boolean[] needA = new boolean[M];
         String[] gdef = new String[M];
         for (int v = 0; v < n; v++) {
             String f = varType[v];
@@ -941,11 +1008,22 @@ public class FluidODEsExporter {
                 continue;
             }
             int i = varStation[v];
-            if (f.equals("min")) {
+            boolean ld = hasLld(sys, i);
+            String atex = "";
+            if (ld) {
+                needA[i] = true;
+                atex = String.format(Locale.US, "\\,\\alpha_{%d}(n_{%d}(\\mathbf{x}))", i + 1, i + 1);
+            }
+            if (f.equals("lin")) {
+                // alpha_i(n_i) scales an infinite server: n_i must be defined
+                if (ld) {
+                    needN[i] = true;
+                }
+            } else if (f.equals("min")) {
                 needN[i] = true;
                 gdef[i] = String.format(Locale.US,
-                        "g_{%d}(\\mathbf{x}) &= \\frac{\\min(n_{%d}(\\mathbf{x}),\\, %s)}{n_{%d}(\\mathbf{x})}",
-                        i + 1, i + 1, fmtnum(sys.S[i]), i + 1);
+                        "g_{%d}(\\mathbf{x}) &= \\frac{\\min(n_{%d}(\\mathbf{x}),\\, %s)%s}{n_{%d}(\\mathbf{x})}",
+                        i + 1, i + 1, fmtnum(sys.S[i]), atex, i + 1);
             } else if (f.equals("pnorm")) {
                 needN[i] = true;
                 gdef[i] = String.format(Locale.US,
@@ -955,8 +1033,8 @@ public class FluidODEsExporter {
                 needN[i] = true;
                 needNT[i] = true;
                 gdef[i] = String.format(Locale.US,
-                        "g_{%d}(\\mathbf{x}) &= \\frac{\\min(n_{%d}(\\mathbf{x}),\\, %s)}{\\tilde{n}_{%d}(\\mathbf{x})}",
-                        i + 1, i + 1, fmtnum(sys.S[i]), i + 1);
+                        "g_{%d}(\\mathbf{x}) &= \\frac{\\min(n_{%d}(\\mathbf{x}),\\, %s)%s}{\\tilde{n}_{%d}(\\mathbf{x})}",
+                        i + 1, i + 1, fmtnum(sys.S[i]), atex, i + 1);
             } else if (f.equals("dpspw")) {
                 needN[i] = true;
                 needNT[i] = true;
@@ -1028,6 +1106,19 @@ public class FluidODEsExporter {
         for (int i = 0; i < M; i++) {
             if (gdef[i] != null) {
                 defs.add(gdef[i] + "\\\\");
+            }
+        }
+        for (int i = 0; i < M; i++) {
+            if (needA[i]) {
+                StringBuilder a = new StringBuilder();
+                for (int j = 0; j < sys.lld[i].length; j++) {
+                    if (j > 0) {
+                        a.append(",\\, ");
+                    }
+                    a.append(fmtnum(sys.lld[i][j]));
+                }
+                defs.add(String.format(Locale.US, "\\alpha_{%d}(n) &= \\mathrm{interp}\\bigl(n;\\ %s\\bigr)\\\\",
+                        i + 1, a.toString()));
             }
         }
         for (int v = 0; v < n; v++) {
@@ -1103,6 +1194,10 @@ public class FluidODEsExporter {
 
     private static String factorTex(SymODEs sys, int v, String ftype, int station, int classIdx, int[] others) {
         if (ftype.equals("lin")) {
+            if (hasLld(sys, station)) {
+                return String.format(Locale.US, "x_{%d}\\,\\alpha_{%d}(n_{%d}(\\mathbf{x}))", v + 1,
+                        station + 1, station + 1);
+            }
             return String.format(Locale.US, "x_{%d}", v + 1);
         } else if (ftype.equals("min") || ftype.equals("pnorm") || ftype.equals("dpsmin")
                 || ftype.equals("fcfsw") || ftype.equals("fcfsws")) {

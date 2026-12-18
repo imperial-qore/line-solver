@@ -8,7 +8,10 @@ function result = qsys_mapg1(D0, D1, serviceMoments, varargin)
 %                    (k = 2 or 3 for best accuracy)
 %
 % The general service time is fitted to a Phase-Type distribution using
-% moment matching before analysis.
+% moment matching before analysis. A deterministic service (cv2 = m2/m1^2 - 1
+% within 1e-12 of zero, and m3 = m1^3 when given) has no PH fit and is solved
+% exactly by QSYS_MAPD1 instead. Moments no distribution on [0, inf) can have
+% (cv2 < 0, or m1*m3 < m2^2) raise LINE:input:Argument.
 %
 % RESULT = QSYS_MAPG1(..., 'numQLMoms', K) computes K queue length moments
 % RESULT = QSYS_MAPG1(..., 'numQLProbs', N) computes N queue length probs
@@ -24,7 +27,7 @@ function result = qsys_mapg1(D0, D1, serviceMoments, varargin)
 %   sojournTimeMoments- Raw moments of sojourn time
 %   analyzer          - Name of analyzer used
 %
-% See also MMAPPH1FCFS, APHFrom3Moments, qsys_mapph1
+% See also MMAPPH1FCFS, APHFrom3Moments, qsys_mapph1, qsys_mapd1
 
 % Parse optional arguments
 p = inputParser;
@@ -36,6 +39,44 @@ parse(p, varargin{:});
 numQLMoms = p.Results.numQLMoms;
 numQLProbs = p.Results.numQLProbs;
 numSTMoms = p.Results.numSTMoms;
+
+% Admissibility of the moments, and the deterministic case. cv2 is scale-free,
+% so "cv2 = 0" is read within MAPG1_DET_TOL of zero: a caller that writes
+% [m1, m1^2] for a deterministic service leaves cv2 a few ulps off zero
+% (e.g. [0.1, 0.01] gives cv2 = -2.2e-16), and no PH fit exists there anyway.
+MAPG1_DET_TOL = 1e-12;
+m1 = serviceMoments(1);
+if length(serviceMoments) >= 2
+    cv2 = serviceMoments(2) / (m1 * m1) - 1.0;
+    if cv2 < -MAPG1_DET_TOL
+        line_error('LINE:input:Argument', mfilename, ...
+            sprintf('the second service moment %g is below m1^2 = %g (cv2 = %g < 0): no distribution has these moments', ...
+            serviceMoments(2), m1 * m1, cv2));
+    end
+    isDet = abs(cv2) <= MAPG1_DET_TOL;
+    if length(serviceMoments) >= 3
+        m2 = serviceMoments(2);
+        m3 = serviceMoments(3);
+        if isDet
+            % a degenerate law has every moment fixed: m3 must be m1^3
+            if abs(m3 / (m1 ^ 3) - 1.0) > MAPG1_DET_TOL
+                line_error('LINE:input:Argument', mfilename, ...
+                    sprintf('m2 = m1^2 makes the service deterministic, so m3 must be m1^3 = %g, not %g', ...
+                    m1 ^ 3, m3));
+            end
+        elseif m1 * m3 - m2 * m2 < -MAPG1_DET_TOL * m2 * m2
+            % Stieltjes moment condition on [0, inf): det([m1 m2; m2 m3]) >= 0
+            line_error('LINE:input:Argument', mfilename, ...
+                sprintf('the third service moment %g is below m2^2/m1 = %g: no distribution on [0, inf) has these moments', ...
+                m3, m2 * m2 / m1));
+        end
+    end
+    if isDet
+        % Deterministic service: the exact MAP/D/1 queue, not a PH fit
+        result = mapg1Deterministic(D0, D1, m1, numQLMoms, numQLProbs, numSTMoms);
+        return
+    end
+end
 
 % Fit service distribution to PH using moment matching
 [sigma, S] = fitServiceToPH(serviceMoments);
@@ -51,7 +92,9 @@ SCell = {S};
 [ncMoms, ncDistr, stMoms] = MMAPPH1FCFS(D, sigmaCell, SCell, ...
     'ncMoms', numQLMoms, 'ncDistr', numQLProbs, 'stMoms', numSTMoms);
 
-% Compute utilization from arrival and service rates
+% Compute utilization from arrival and service rates. Every branch of
+% fitServiceToPH preserves m1 (APHFrom3Moments clamps m2 and m3 only), so the
+% input mean is the fitted law's mean.
 theta = ctmc_solve(D0 + D1);
 lambda = sum(theta * D1);
 
@@ -88,6 +131,41 @@ result.analyzer = 'BUTools:MMAPPH1FCFS';
 
 end
 
+function result = mapg1Deterministic(D0, D1, s, numQLMoms, numQLProbs, numSTMoms)
+% MAPG1DETERMINISTIC The cv2 = 0 case: qsys_mapd1, returned in this
+% function's result layout. The queue-length moments are those of the whole
+% distribution qsys_mapd1 returns, and queueLengthDist keeps its first
+% numQLProbs entries (zero-padded), as MMAPPH1FCFS's ncDistr does.
+% sojournTimeMoments carries the mean only: MAP/D/1 has no closed form for the
+% higher sojourn moments under a non-Poisson arrival.
+r = qsys_mapd1(D0, D1, s);
+ql = r.queueLengthDist(:)';
+n = 0:(length(ql) - 1);
+qlMoms = zeros(1, numQLMoms);
+for k = 1:numQLMoms
+    qlMoms(k) = sum((n .^ k) .* ql);
+end
+dist = zeros(1, numQLProbs);
+m = min(numQLProbs, length(ql));
+dist(1:m) = ql(1:m);
+result = struct();
+result.meanQueueLength = r.meanQueueLength;
+result.meanWaitingTime = r.meanWaitingTime;
+result.meanSojournTime = r.meanSojournTime;
+result.utilization = r.utilization;
+result.queueLengthDist = dist;
+result.queueLengthMoments = qlMoms;
+if numSTMoms >= 1
+    % MAP/D/1 has no closed form for E[T^k], k >= 2, under a non-Poisson
+    % arrival: the mean is exact and the higher orders are NaN, so the vector
+    % keeps the numSTMoms length of the MMAPPH1FCFS branch
+    result.sojournTimeMoments = [r.meanSojournTime, NaN(1, numSTMoms - 1)];
+else
+    result.sojournTimeMoments = [];
+end
+result.analyzer = r.analyzer;
+end
+
 function [sigma, S] = fitServiceToPH(moments)
 % FITSERVICETOPH Fits a general service time distribution to PH.
 %
@@ -122,11 +200,9 @@ elseif length(moments) >= 2
     m2 = moments(2);
     cv2 = m2 / (m1 * m1) - 1.0;  % Squared coefficient of variation
 
-    if cv2 <= 0
-        % Deterministic or near-deterministic: use Erlang approximation
-        k = max(1, round(1.0 / max(cv2, 0.01)));
-        [sigma, S] = createErlangPH(m1, k);
-    elseif cv2 < 1
+    % cv2 <= 0 never reaches here: qsys_mapg1 refuses cv2 < 0 and sends
+    % cv2 = 0 to qsys_mapd1
+    if cv2 < 1
         % Hypoexponential: the Tijms mixture of Erlang-(k-1) and Erlang-k with
         % a common rate, which matches both moments exactly. A rounded
         % Erlang-k would match only the mean (cv2 = 0.99 became an Erlang-2,
@@ -150,21 +226,6 @@ function [sigma, S] = createExponentialPH(mean)
 % Creates an exponential PH distribution.
 sigma = 1;
 S = -1.0 / mean;
-end
-
-function [sigma, S] = createErlangPH(mean, k)
-% Creates an Erlang-k PH distribution.
-mu = k / mean;
-sigma = zeros(1, k);
-sigma(1) = 1.0;
-
-S = zeros(k, k);
-for i = 1:k
-    S(i, i) = -mu;
-    if i < k
-        S(i, i+1) = mu;
-    end
-end
 end
 
 function [sigma, S] = createErlangMixturePH(mean, cv2)

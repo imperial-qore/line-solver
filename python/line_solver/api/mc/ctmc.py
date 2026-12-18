@@ -1816,6 +1816,13 @@ def ctmc_ssg(sn: Any, options: Optional[Dict] = None) -> CtmcSsgResult:
     if options is None:
         options = {}
 
+    from ..io.errors import LineInputError
+    fjsync = getattr(sn, 'fjsync', None)
+    if fjsync is not None and len(fjsync) > 0:
+        # fork firings break per-chain population conservation, so the
+        # population-lattice enumeration cannot generate FJ state spaces
+        raise LineInputError("Fork-join models require reachability-based state space generation (options.config.state_space_gen='reachable').", error_id='LINE:input:Model')
+
     # Get cutoff from options
     cutoff = options.get('cutoff', None)
 
@@ -1845,35 +1852,23 @@ def ctmc_ssg(sn: Any, options: Optional[Dict] = None) -> CtmcSsgResult:
     else:
         state_space_aggr = np.zeros((0, sn.nstations * nclasses))
 
-    # Process states to compute aggregated representation
-    sync = sn.sync if hasattr(sn, 'sync') else []
-    A = len(sync) if sync else 0
-
+    # Aggregated state space: per station, the per-class job counts of the
+    # station's local row (MATLAB ctmc_ssg.m, State.toMarginal). The hashed
+    # entries are 0-based rows of sn.space[isf].
+    isstateful = np.asarray(sn.isstateful).ravel()
+    isstation = np.asarray(sn.isstation).ravel()
+    node_to_stateful = np.asarray(sn.nodeToStateful).ravel()
+    node_to_station = np.asarray(sn.nodeToStation).ravel()
     for s in range(state_space_hashed.shape[0] if state_space_hashed.size > 0 else 0):
-        state = state_space_hashed[s, :] if state_space_hashed.ndim > 1 else state_space_hashed
-
-        state_cell = {}
-        for ind in range(sn.nnodes if hasattr(sn, 'nnodes') else sn.nstations):
-            isstateful = sn.isstateful(ind) if hasattr(sn, 'isstateful') else True
-            if isstateful:
-                isf = sn.nodeToStateful[ind] if hasattr(sn, 'nodeToStateful') else ind
-                if isf < len(node_state_space) and node_state_space.get(isf) is not None:
-                    space_isf = node_state_space[isf]
-                    state_idx = int(state[isf]) if isf < len(state) else 0
-                    if state_idx < len(space_isf):
-                        state_cell[isf] = space_isf[state_idx]
-
-                isstation = sn.isstation(ind) if hasattr(sn, 'isstation') else True
-                if isstation:
-                    ist = sn.nodeToStation[ind] if hasattr(sn, 'nodeToStation') else ind
-                    if isf in state_cell:
-                        ni, nir, sir, kir = toMarginal(sn, ind, state_cell[isf])
-                        start_col = ist * nclasses
-                        end_col = (ist + 1) * nclasses
-                        if nir.ndim == 1:
-                            state_space_aggr[s, start_col:end_col] = nir
-                        else:
-                            state_space_aggr[s, start_col:end_col] = nir[0, :]
+        state = state_space_hashed[s, :]
+        for ind in range(sn.nnodes):
+            if not isstateful[ind] or not isstation[ind]:
+                continue
+            isf = int(node_to_stateful[ind])
+            ist = int(node_to_station[ind])
+            row = np.atleast_2d(node_state_space[isf])[int(state[isf])]
+            _, nir, _, _ = toMarginal(sn, ind, row)
+            state_space_aggr[s, ist * nclasses:(ist + 1) * nclasses] = np.asarray(nir, dtype=float).ravel()[:nclasses]
 
     return CtmcSsgResult(
         state_space=state_space,

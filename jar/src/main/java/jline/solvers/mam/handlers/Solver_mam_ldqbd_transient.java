@@ -5,6 +5,8 @@
 package jline.solvers.mam.handlers;
 
 import jline.io.ErrorId;
+import jline.api.mam.LdqbdMphc;
+import jline.api.mam.Mam_is_renewal_map;
 import jline.api.mam.Map_mean;
 import jline.api.mam.Map_pie;
 import jline.io.InputOutput;
@@ -85,12 +87,6 @@ public final class Solver_mam_ldqbd_transient {
             mu = 0.0;
         }
 
-        if (isPH && nServers > 1) {
-            InputOutput.line_error(InputOutput.mfilename(new Object() {}),
-                    "Transient QBD with PH service supports single-server only.");
-            return emptyTransientResult(M, K);
-        }
-
         Matrix D1 = null;
         Matrix alpha = null;
         Matrix t_exit = null;
@@ -101,6 +97,17 @@ public final class Solver_mam_ldqbd_transient {
             }
             alpha = Map_pie.map_pie(PH_queue);
             t_exit = D0.mult(Matrix.ones(nPhases, 1)).scale(-1.0);
+        }
+
+        // A renewal PH service on c > 1 servers takes the multiset blocks of
+        // ldqbd_mphc. A correlated (non-renewal) MAP service on c > 1 servers
+        // carries its phase across services, which the empty-queue initial state
+        // does not specify, so it stays refused (as in MATLAB).
+        boolean isPHc = isPH && nServers > 1;
+        if (isPHc && !Mam_is_renewal_map.mam_is_renewal_map(D0, D1)) {
+            InputOutput.line_error(ErrorId.unsupported("MultiServer"), InputOutput.mfilename(new Object() {}),
+                    "Transient QBD with a correlated (non-renewal) MAP service supports single-server only.");
+            return emptyTransientResult(M, K);
         }
 
         double T_start = options.timespan[0];
@@ -130,8 +137,44 @@ public final class Solver_mam_ldqbd_transient {
 
         Matrix Q;
         int dim;
+        int[] lvlOff = null;
+        Matrix[] depRate = null;
 
-        if (!isPH) {
+        if (isPHc && Cap == 0) {
+            // a buffer of 0 admits no job: the chain is the single empty state
+            // (ldqbd_mphc needs a level above the empty one, so it is not called)
+            lvlOff = new int[]{0, 1};
+            dim = 1;
+            Q = new Matrix(1, 1);
+            depRate = new Matrix[1];
+        } else if (isPHc) {
+            // M/PH/c: multiset levels from ldqbd_mphc, no arrival out of level Cap
+            // (a Cap below nServers is exact: level n holds min(n, nServers) busy servers)
+            double[] arr = new double[Cap + 1];
+            for (int n = 0; n < Cap; n++) {
+                arr[n] = lambda;
+            }
+            arr[Cap] = 0.0;
+            LdqbdMphc.Blocks blk = LdqbdMphc.ldqbd_mphc(D0, D1, alpha, nServers, arr, null);
+            lvlOff = new int[Cap + 2];
+            for (int n = 0; n <= Cap; n++) {
+                lvlOff[n + 1] = lvlOff[n] + blk.Q1.get(n).getNumRows();
+            }
+            dim = lvlOff[Cap + 1];
+            Q = new Matrix(dim, dim);
+            depRate = new Matrix[Cap + 1];
+            for (int n = 0; n <= Cap; n++) {
+                setBlock(Q, lvlOff[n], lvlOff[n], blk.Q1.get(n));
+                if (n < Cap) {
+                    setBlock(Q, lvlOff[n], lvlOff[n + 1], blk.Q0.get(n));
+                }
+                if (n > 0) {
+                    Matrix Bd = blk.Q2.get(n - 1);
+                    setBlock(Q, lvlOff[n], lvlOff[n - 1], Bd);
+                    depRate[n] = Bd.mult(Matrix.ones(Bd.getNumCols(), 1));
+                }
+            }
+        } else if (!isPH) {
             dim = Cap + 1;
             Q = new Matrix(dim, dim);
             for (int n = 0; n <= Cap; n++) {
@@ -211,6 +254,20 @@ public final class Solver_mam_ldqbd_transient {
             double tput = 0.0;
 
             for (int n = 0; n <= Cap; n++) {
+                if (isPHc) {
+                    double pLvl = 0.0;
+                    for (int j = lvlOff[n]; j < lvlOff[n + 1]; j++) {
+                        pLvl += pi_current.get(0, j);
+                    }
+                    q += n * pLvl;
+                    if (n >= 1) {
+                        u += ((double) Math.min(n, nServers) / nServers) * pLvl;
+                        for (int j = lvlOff[n]; j < lvlOff[n + 1]; j++) {
+                            tput += pi_current.get(0, j) * depRate[n].get(j - lvlOff[n], 0);
+                        }
+                    }
+                    continue;
+                }
                 double p_n;
                 if (!isPH) {
                     p_n = pi_current.get(0, n);
@@ -268,6 +325,17 @@ public final class Solver_mam_ldqbd_transient {
         Tt[queueIdx][0] = tResult;
 
         return new TransientResult(Qt, Ut, Tt);
+    }
+
+    private static void setBlock(Matrix Q, int r0, int c0, Matrix B) {
+        for (int i = 0; i < B.getNumRows(); i++) {
+            for (int j = 0; j < B.getNumCols(); j++) {
+                double v = B.get(i, j);
+                if (v != 0.0) {
+                    Q.set(r0 + i, c0 + j, v);
+                }
+            }
+        }
     }
 
     private static TransientResult emptyTransientResult(int M, int K) {

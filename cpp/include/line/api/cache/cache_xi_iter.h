@@ -11,8 +11,7 @@
  * Lagrange multipliers of a multi-list cache by the Gast-Van Houdt iteration.
  *
  * Templated port of matlab/src/api/cache/cache_xi_iter.m, cross-checked
- * against jar/src/main/java/jline/api/cache/Cache_xi_iter.java (and its
- * verbatim duplicate Cache_xi_bvh.java).
+ * against jar/src/main/java/jline/api/cache/Cache_xi_iter.java.
  *
  * Writing pp(0,k) = 1 and pp(l,k) = gamma(k,l-1), the stationary occupancy of
  * list l under the asymptotic independence approximation is
@@ -33,12 +32,15 @@
  * particular that the 50 halvings cap the achievable accuracy at about 1e-15
  * of the bracket regardless of the precision of T.
  *
- * REFERENCE DEFECT (MATLAB): the third argument is declared as `tmax` and is
- * assigned Inf when absent, but is never read in the body, so it has no
- * effect. cache_spm passes its own `xi0` warm start into that slot, meaning
- * the warm start silently does nothing. The argument is not offered here.
+ * WARM START: the optional third argument xi0 (one entry per list) seeds the
+ * multipliers of the first sweep in place of the cold start z = 1, as MATLAB's
+ * third argument does since 2026-12-04 (it used to be declared `tmax` and never
+ * read, so cache_spm's warm start silently did nothing). It does not move the
+ * fixed point, only the path to it. An empty xi0 means the cold start; a
+ * non-finite or negative entry, or the wrong length, is an InputError.
  */
 
+#include <cmath>
 #include <cstddef>
 #include <vector>
 
@@ -73,10 +75,12 @@ T xi_iter_occupancy(const std::vector<T>& ppl, const std::vector<T>& a, const T&
  *
  * @param gamma (n x h) access factors
  * @param m     (h) list capacities
+ * @param xi0   (h) initial multipliers, or empty for the cold start z = 1
  * @return (h) multipliers xi
  */
 template <class T>
-std::vector<T> cache_xi_iter(const Matrix<T>& gamma, const std::vector<int>& m) {
+std::vector<T> cache_xi_iter(const Matrix<T>& gamma, const std::vector<int>& m,
+                             const std::vector<T>& xi0 = std::vector<T>()) {
     static_assert(num_traits<T>::has_transcendental,
                   "cache_xi_iter requires transcendental arithmetic");
     const std::size_t n = gamma.rows();
@@ -99,6 +103,17 @@ std::vector<T> cache_xi_iter(const Matrix<T>& gamma, const std::vector<int>& m) 
         for (std::size_t k = 0; k < n; ++k) pp(l + 1, k) = gamma(k, l);
 
     std::vector<T> z(h + 1, one), zold(h + 1, zero);
+    if (!xi0.empty()) {
+        if (xi0.size() != h)
+            throw InputError(ErrorKind{"Argument"},
+                             "cache_xi_iter: xi0 must be a finite, nonnegative vector with one entry per list");
+        for (std::size_t l = 0; l < h; ++l) {
+            if (!std::isfinite(num_traits<T>::to_double(xi0[l])) || xi0[l] < zero)
+                throw InputError(ErrorKind{"Argument"},
+                                 "cache_xi_iter: xi0 must be a finite, nonnegative vector with one entry per list");
+            z[l + 1] = xi0[l];  // warm start: seeds the sweep, the fixed point is unchanged
+        }
+    }
     const T reltol = num_traits<T>::from_double(1e-12);
 
     for (int sweep = 0;; ++sweep) {

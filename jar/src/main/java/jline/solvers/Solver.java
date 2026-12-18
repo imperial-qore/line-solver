@@ -272,9 +272,7 @@ public abstract class Solver {
         // Handle standard options
         switch (key.toLowerCase()) {
             case "cache":
-                if (value instanceof Boolean) {
-                    options.cache = (Boolean) value;
-                }
+                options.cache = booleanOptionValue(key, value);
                 break;
             case "cutoff":
                 if (value instanceof Double) {
@@ -307,18 +305,16 @@ public abstract class Solver {
                 }
                 break;
             case "force":
-                if (value instanceof Boolean) {
-                    options.force = (Boolean) value;
-                }
+                options.force = booleanOptionValue(key, value);
                 break;
             case "hide_immediate":
-                if (value instanceof Boolean) {
-                    options.hide_immediate = (Boolean) value;
-                }
+                options.hide_immediate = booleanOptionValue(key, value);
                 break;
             case "init_sol":
                 if (value instanceof Matrix) {
                     options.init_sol = (Matrix) value;
+                } else {
+                    rejectOptionValue(key, value);
                 }
                 break;
             case "iter_max":
@@ -328,6 +324,8 @@ public abstract class Solver {
                     options.iter_max = ((Double) value).intValue();
                 } else if (value instanceof String) {
                     options.iter_max = Integer.parseInt((String) value);
+                } else {
+                    rejectOptionValue(key, value);
                 }
                 break;
             case "iter_tol":
@@ -337,42 +335,50 @@ public abstract class Solver {
                     options.iter_tol = ((Integer) value).doubleValue();
                 } else if (value instanceof String) {
                     options.iter_tol = Double.parseDouble((String) value);
+                } else {
+                    rejectOptionValue(key, value);
                 }
                 break;
             case "keep":
-                if (value instanceof Boolean) {
-                    options.keep = (Boolean) value;
-                }
+                options.keep = booleanOptionValue(key, value);
                 break;
             case "lang":
                 if (value instanceof String) {
                     options.lang = (String) value;
+                } else {
+                    rejectOptionValue(key, value);
                 }
                 break;
             case "method":
                 if (value instanceof String) {
                     options.method = (String) value;
+                } else {
+                    rejectOptionValue(key, value);
                 }
                 break;
             case "remote":
-                if (value instanceof Boolean) {
-                    options.remote = (Boolean) value;
-                }
+                options.remote = booleanOptionValue(key, value);
                 break;
             case "remote_endpoint":
                 if (value instanceof String) {
                     options.remote_endpoint = (String) value;
+                } else {
+                    rejectOptionValue(key, value);
                 }
                 break;
             case "restUrl":
             case "rest_url":
                 if (value instanceof String) {
                     options.restUrl = (String) value;
+                } else {
+                    rejectOptionValue(key, value);
                 }
                 break;
             case "container":
                 if (value instanceof String) {
                     options.container = (String) value;
+                } else {
+                    rejectOptionValue(key, value);
                 }
                 break;
             case "samples":
@@ -382,6 +388,8 @@ public abstract class Solver {
                     options.samples = ((Double) value).intValue();
                 } else if (value instanceof String) {
                     options.samples = Integer.parseInt((String) value);
+                } else {
+                    rejectOptionValue(key, value);
                 }
                 break;
             case "seed":
@@ -391,12 +399,12 @@ public abstract class Solver {
                     options.seed = ((Double) value).intValue();
                 } else if (value instanceof String) {
                     options.seed = Integer.parseInt((String) value);
+                } else {
+                    rejectOptionValue(key, value);
                 }
                 break;
             case "stiff":
-                if (value instanceof Boolean) {
-                    options.stiff = (Boolean) value;
-                }
+                options.stiff = booleanOptionValue(key, value);
                 break;
             case "timespan":
                 if (value instanceof double[]) {
@@ -405,7 +413,13 @@ public abstract class Solver {
                     Matrix m = (Matrix) value;
                     if (m.getNumCols() == 2 && m.getNumRows() == 1) {
                         options.timespan = new double[]{m.get(0, 0), m.get(0, 1)};
+                    } else {
+                        line_error(ErrorId.input("Option"), mfilename(new Object() {
+                        }), String.format("Option 'timespan' must be a 1x2 Matrix, got %dx%d.",
+                                m.getNumRows(), m.getNumCols()));
                     }
+                } else {
+                    rejectOptionValue(key, value);
                 }
                 break;
             case "tol":
@@ -415,6 +429,8 @@ public abstract class Solver {
                     options.tol = ((Integer) value).doubleValue();
                 } else if (value instanceof String) {
                     options.tol = Double.parseDouble((String) value);
+                } else {
+                    rejectOptionValue(key, value);
                 }
                 break;
             case "warmup":
@@ -451,7 +467,24 @@ public abstract class Solver {
                         case "debug":
                             options.verbose = VerboseLevel.DEBUG;
                             break;
+                        default:
+                            rejectOptionValue(key, value);
+                            break;
                     }
+                } else if (value instanceof Integer) {
+                    // MATLAB's numeric verbosity: 0 silent, 1 standard, 2 debug
+                    int level = (Integer) value;
+                    if (level == 0) {
+                        options.verbose = VerboseLevel.SILENT;
+                    } else if (level == 1) {
+                        options.verbose = VerboseLevel.STD;
+                    } else if (level == 2) {
+                        options.verbose = VerboseLevel.DEBUG;
+                    } else {
+                        rejectOptionValue(key, value);
+                    }
+                } else {
+                    rejectOptionValue(key, value);
                 }
                 break;
             default:
@@ -473,6 +506,32 @@ public abstract class Solver {
                 setOptionField(options, f, value);
                 break;
         }
+    }
+
+    /**
+     * Refuses an option value whose type (or, for an enumerated string, whose
+     * spelling) the option does not accept. Dropping it in silence would leave the
+     * solver on the default for that option and report the run as if it had been set.
+     */
+    private static void rejectOptionValue(String key, Object value) {
+        line_error(ErrorId.input("Option"), mfilename(new Object() {
+        }), String.format("Unsupported value for option '%s': %s.", key,
+                value == null ? "null" : value.getClass().getName() + " " + String.valueOf(value)));
+    }
+
+    /**
+     * The value of a logical option. A number is read as MATLAB reads one where a
+     * logical is expected, nonzero meaning true; any other type is refused.
+     */
+    private static boolean booleanOptionValue(String key, Object value) {
+        if (value instanceof Boolean) {
+            return (Boolean) value;
+        }
+        if (value instanceof Number) {
+            return ((Number) value).doubleValue() != 0.0;
+        }
+        rejectOptionValue(key, value);
+        return false;
     }
 
     /** The name of the public field of {@link SolverOptions.Config} matching {@code key}, or null. */

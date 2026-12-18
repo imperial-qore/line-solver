@@ -8,7 +8,11 @@ classdef Workflow < Model
     %
     % Supported precedence patterns:
     %   - Serial: Sequential execution
-    %   - AndFork/AndJoin: Parallel execution with synchronization
+    %   - AndFork/AndJoin: Parallel execution with synchronization. A join
+    %     with quorum K of N branches (a partial join) releases its successor
+    %     when the K-th branch completes, so its law is the K-th order
+    %     statistic of the branch completion times; the N-K stragglers
+    %     still run but delay nothing downstream
     %   - OrFork/OrJoin: Probabilistic branching
     %   - Loop: Geometric repetition, with the same semantics as the
     %     LayeredNetwork POST_LOOP precedence: the loop body is executed a
@@ -215,17 +219,16 @@ classdef Workflow < Model
                 end
             end
 
-            % Check 5: partial (quorum) AND-joins are refused rather than
-            % silently served as full joins, which would be a different law
+            % Check 5: the quorum of a partial AND-join counts branches, so it
+            % must be a whole number. A quorum of 0 (or empty) or of at least
+            % the number of branches is a full join
             for p = 1:length(self.precedences)
                 prec = self.precedences(p);
                 if prec.preType == ActivityPrecedenceType.PRE_AND && ~isempty(prec.preParams)
                     quorum = prec.preParams(1);
-                    if quorum > 0 && quorum < length(prec.preActs)
+                    if quorum > 0 && quorum < length(prec.preActs) && quorum ~= round(quorum)
                         isValid = false;
-                        msg = sprintf(['AND-join with quorum %d of %d is not supported by Workflow: ', ...
-                            'a partial join is not the maximum of the branches. Use a full join, or ', ...
-                            'SolverLN with method=''default'', which routes the join explicitly.'], ...
+                        msg = sprintf('AND-join quorum must be a whole number of branches (got %g of %d).', ...
                             quorum, length(prec.preActs));
                         return;
                     end
@@ -625,6 +628,7 @@ classdef Workflow < Model
             branchNodes = zeros(1, nb);
             bstatus = cell(1, nb);
             bstop = zeros(1, nb);
+            quorum = 0; % 0 is a full join; K in 1..NB-1 a partial one
 
             for b = 1:nb
                 [S, bkids, st, sa, okb] = self.spParseSeq(S, branchHeads(b), stopSet);
@@ -669,6 +673,12 @@ classdef Workflow < Model
                     return;
                 end
                 nextAct = postInds(1);
+                if isAnd && ~isempty(joinPrec.preParams)
+                    q = joinPrec.preParams(1);
+                    if q > 0 && q < nb
+                        quorum = q;
+                    end
+                end
             elseif all(strcmp(bstatus, 'end'))
                 % Branches terminate the workflow. An AND-fork with no join
                 % still synchronises at the end of the workflow
@@ -681,7 +691,8 @@ classdef Workflow < Model
             end
 
             if isAnd
-                [S, knode] = self.spAddNode(S, 'par', 0, branchNodes, [], 0);
+                % The COUNT slot of a 'par' node carries the quorum of its join
+                [S, knode] = self.spAddNode(S, 'par', 0, branchNodes, [], quorum);
             else
                 [S, knode] = self.spAddNode(S, 'or', 0, branchNodes, probs, 0);
             end
@@ -831,10 +842,21 @@ classdef Workflow < Model
                         [alpha, T] = Workflow.composeSerial(alpha, T, a2, T2);
                     end
                 case 'par'
-                    [alpha, T] = self.composeNode(kids(1));
-                    for i = 2:numel(kids)
-                        [a2, T2] = self.composeNode(kids(i));
-                        [alpha, T] = Workflow.composeParallel(alpha, T, a2, T2);
+                    quorum = self.spTree.count(k);
+                    if quorum > 0 && quorum < numel(kids)
+                        % Partial join: the QUORUM-th order statistic of the branches
+                        alphas = cell(1, numel(kids));
+                        Ts = cell(1, numel(kids));
+                        for i = 1:numel(kids)
+                            [alphas{i}, Ts{i}] = self.composeNode(kids(i));
+                        end
+                        [alpha, T] = Workflow.composeOrderStatistic(alphas, Ts, quorum);
+                    else
+                        [alpha, T] = self.composeNode(kids(1));
+                        for i = 2:numel(kids)
+                            [a2, T2] = self.composeNode(kids(i));
+                            [alpha, T] = Workflow.composeParallel(alpha, T, a2, T2);
+                        end
                     end
                 case 'or'
                     alphas = cell(1, numel(kids));
@@ -946,10 +968,13 @@ classdef Workflow < Model
         end
 
         function [alpha, T] = composeWorkflow(self, startActs, endActs, adjList, forkInfo, joinInfo, loopInfo)
-            % COMPOSEWORKFLOW Compose the workflow CTMC
+            % COMPOSEWORKFLOW Compose the workflow CTMC of a graph that is not
+            % series-parallel
             %
-            % Uses a simplified approach: process precedences in order,
-            % building up the CTMC incrementally.
+            % A purely serial graph is concatenated in topological order; any
+            % other graph goes to the block composition, which is a heuristic.
+            % Its AND blocks compose a full join as the maximum of the branches
+            % and a partial join as the order statistic of its quorum.
 
             n = length(self.activities);
 
@@ -1120,8 +1145,9 @@ classdef Workflow < Model
                         postIdx = join.postAct;
                         parallelInds = fork.postActs;
 
-                        % Compose parallel activities using Kronecker sum (map_max structure)
-                        [alpha_par, T_par] = self.composeAndForkBlock(parallelInds, blockAlpha, blockT);
+                        % Compose parallel activities using Kronecker sum (map_max
+                        % structure), or the order statistic of a partial join
+                        [alpha_par, T_par] = self.composeAndForkBlock(parallelInds, blockAlpha, blockT, join.quorum);
 
                         % Store parallel block result - DO NOT compose with pre/post here
                         % The pre/post connections will be handled by topological composition
@@ -1284,8 +1310,22 @@ classdef Workflow < Model
             end
         end
 
-        function [alpha, T] = composeAndForkBlock(self, parallelInds, blockAlpha, blockT)
+        function [alpha, T] = composeAndForkBlock(self, parallelInds, blockAlpha, blockT, quorum)
             % COMPOSEANDFORKBLOCK Compose parallel activities using Kronecker sum
+            %
+            % QUORUM in 1..N-1 makes the join partial, whose law is the
+            % QUORUM-th order statistic of the N branches
+
+            if nargin >= 5 && ~isempty(quorum) && quorum(1) > 0 && quorum(1) < length(parallelInds)
+                alphas = cell(1, length(parallelInds));
+                Ts = cell(1, length(parallelInds));
+                for i = 1:length(parallelInds)
+                    alphas{i} = blockAlpha{parallelInds(i)};
+                    Ts{i} = blockT{parallelInds(i)};
+                end
+                [alpha, T] = Workflow.composeOrderStatistic(alphas, Ts, quorum(1));
+                return;
+            end
 
             % Start with first parallel activity
             alpha = blockAlpha{parallelInds(1)};
@@ -1588,6 +1628,96 @@ classdef Workflow < Model
                 for j = 1:n2
                     bothIdx = (i-1)*n2 + j;
                     alpha_out(bothIdx) = alpha1(i) * alpha2(j);
+                end
+            end
+        end
+
+        function [alpha_out, T_out] = composeOrderStatistic(alphas, Ts, k)
+            % COMPOSEORDERSTATISTIC K-th order statistic of independent PH laws
+            %
+            % [ALPHA_OUT, T_OUT] = COMPOSEORDERSTATISTIC(ALPHAS, TS, K)
+            %
+            % Time until K of the N branches (ALPHAS{i}, TS{i}), started
+            % together, have absorbed: the law of a partial AND-join of quorum
+            % K, the minimum for K=1 and the maximum for K=N. The chain is the
+            % product of the branch chains, with a branch either in one of its
+            % phases or done, restricted to the tuples with fewer than K done
+            % branches; it absorbs on the K-th completion.
+            %
+            % A state is the tuple (s_1,...,s_N), s_i in 1..n_i an active
+            % phase and s_i = n_i+1 the done marker, listed in lexicographic
+            % order with s_1 the slowest digit. A defective ALPHAS{i} starts
+            % branch i done with probability 1-sum(ALPHAS{i}); the mass on
+            % tuples that start with K or more done branches is the atom at
+            % zero of the result.
+
+            nb = numel(Ts);
+            k = round(k);
+            if k < 1 || k > nb
+                line_error(mfilename, sprintf('Order statistic %d of %d branches is undefined.', k, nb));
+            end
+            nph = zeros(1, nb);
+            for i = 1:nb
+                nph(i) = size(Ts{i}, 1);
+            end
+            radix = nph + 1;
+            ntuples = prod(radix);
+            % place value of digit i, s_1 the slowest
+            place = ones(1, nb);
+            for i = nb-1:-1:1
+                place(i) = place(i+1) * radix(i+1);
+            end
+
+            % Enumerate the transient tuples and number them
+            stateOf = zeros(ntuples, 1);
+            tuples = zeros(0, nb);
+            for lin = 0:ntuples-1
+                s = mod(floor(lin ./ place), radix) + 1;
+                if sum(s == radix) < k
+                    tuples(end+1, :) = s; %#ok<AGROW>
+                    stateOf(lin+1) = size(tuples, 1);
+                end
+            end
+            ns = size(tuples, 1);
+
+            absRate = cell(1, nb);
+            w = cell(1, nb); % initial weight of each local state, done last
+            for i = 1:nb
+                absRate{i} = -Ts{i} * ones(nph(i), 1);
+                ai = reshape(alphas{i}, 1, []);
+                w{i} = [ai, 1 - sum(ai)];
+            end
+
+            T_out = zeros(ns);
+            alpha_out = zeros(1, ns);
+            for st = 1:ns
+                s = tuples(st, :);
+                ndone = sum(s == radix);
+                p = 1;
+                for i = 1:nb
+                    p = p * w{i}(s(i));
+                end
+                alpha_out(st) = p;
+                lin0 = (s - 1) * place';
+                for i = 1:nb
+                    j = s(i);
+                    if j == radix(i)
+                        continue; % branch i is done
+                    end
+                    for jj = 1:nph(i)
+                        if jj == j
+                            T_out(st, st) = T_out(st, st) + Ts{i}(j, j);
+                        elseif Ts{i}(j, jj) ~= 0
+                            dst = stateOf(lin0 + (jj - j) * place(i) + 1);
+                            T_out(st, dst) = T_out(st, dst) + Ts{i}(j, jj);
+                        end
+                    end
+                    if ndone + 1 < k && absRate{i}(j) ~= 0
+                        % branch i completes and the quorum is still short
+                        dst = stateOf(lin0 + (radix(i) - j) * place(i) + 1);
+                        T_out(st, dst) = T_out(st, dst) + absRate{i}(j);
+                    end
+                    % otherwise its completion is the K-th: implicit absorption
                 end
             end
         end

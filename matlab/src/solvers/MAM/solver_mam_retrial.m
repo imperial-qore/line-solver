@@ -330,22 +330,19 @@ if length(proc) >= 2 && isnumeric(proc{1}) && isnumeric(proc{2})
     % Find a row with non-zero exit rate
     idx = find(S0 > 1e-10, 1);
     if isempty(idx)
-        % All rows have zero exit rate - use uniform
-        beta = ones(1, n) / n;
-    else
-        % alpha = D1(idx,:) / S0(idx)
-        beta = D1(idx, :) / S0(idx);
+        % no phase can complete service: D0 is not a subgenerator of a PH
+        line_error('LINE:input:Model', mfilename, ...
+            'The service process has no exit rate (-D0*e has no positive entry), so it is not a phase-type distribution.');
     end
+    % alpha = D1(idx,:) / S0(idx)
+    beta = D1(idx, :) / S0(idx);
 
-    % Ensure beta is row vector and sums to 1
+    % A valid {D0,D1} has zero row sums, so the recovered entry vector sums to
+    % one; anything else is a malformed service process, not a vector to rescale
     beta = beta(:)';
     if abs(sum(beta) - 1) > 1e-6
-        % Normalize
-        if sum(beta) > 0
-            beta = beta / sum(beta);
-        else
-            beta = ones(1, n) / n;
-        end
+        line_error('LINE:input:Model', mfilename, ...
+            'The PH entry vector recovered from the service process sums to %g, not 1: the rows of D0+D1 must sum to zero.', sum(beta));
     end
 end
 

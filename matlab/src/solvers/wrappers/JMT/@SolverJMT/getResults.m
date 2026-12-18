@@ -85,6 +85,35 @@ for c = 1:sn.nchains
         unmeasuredCell(sn.visits{c}(:,r) == 0, r) = 0;
     end
 end
+% A JOIN is the one station where visits and presence part: sn.visits counts
+% the parents it RELEASES, while the jobs it holds are the siblings that ARRIVE.
+% When the parent's class differs from the class its siblings arrive in (a class
+% switch after the Fork, fj_cs_postfork), the parent's class departs the Join
+% without ever waiting there, so its unmeasured queue measures are exactly 0. A
+% class arrives iff a station it visits routes into the Join in that class.
+K = sn.nclasses;
+for c = 1:sn.nchains
+    inchain = find(sn.chains(c,:));
+    for ist = find(sn.nodetype(sn.stationToNode) == NodeType.Join)'
+        jsf = sn.stationToStateful(ist);
+        for r = inchain
+            if sn.visits{c}(jsf, r) == 0
+                continue
+            end
+            arrives = false;
+            for s = inchain
+                src = find(sn.visits{c}(:, s) > 0);
+                if any(sn.rt((src-1)*K + s, (jsf-1)*K + r) > 0)
+                    arrives = true;
+                    break
+                end
+            end
+            if ~arrives
+                unmeasuredCell(ist, r) = 0;
+            end
+        end
+    end
+end
 % A cell no JMT measure ever SAMPLED (analyzed + discarded = 0 in every measure
 % reported for that station and class) never held a job of that class during
 % the run, so it is 0 too. sn.visits cannot see this under REDUCIBLE routing:

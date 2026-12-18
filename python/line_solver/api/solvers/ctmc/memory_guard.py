@@ -232,6 +232,11 @@ def predict_bytes(log_nstates, calib):
 # unbounded time inside a memory GATE.
 ORDER_GRID_MAX = 1.0e6
 
+# Largest population whose phase-weighted placements are convolved exactly; past
+# it each slot is priced at its largest phase weight (still an upper bound). The
+# convolution costs O(n^2) per weighted slot.
+PHASE_SERIES_MAX = 512
+
 
 def _log_sum_exp(vals):
     finite = [v for v in vals if v > -float('inf')]
@@ -245,6 +250,34 @@ def _log_binom(n, k):
     if k < 0 or k > n:
         return -float('inf')
     return math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1)
+
+
+def _log_unit_series(u, n):
+    """Log of C(t+u-1, t), t = 0..n: placements of t jobs over u unit-weight slots."""
+    if u <= 0:
+        return [0.0] + [-float('inf')] * n
+    return [math.lgamma(t + u) - math.lgamma(u) - math.lgamma(t + 1) for t in range(n + 1)]
+
+
+def _log_conv(a, b, n):
+    """Log-space convolution of two log series, truncated to degrees 0..n."""
+    a = np.asarray(a, dtype=float)
+    b = np.asarray(b, dtype=float)
+    out = []
+    for t in range(n + 1):
+        lo = max(0, t - (len(b) - 1))
+        hi = min(t, len(a) - 1)
+        if lo > hi:
+            out.append(-float('inf'))
+            continue
+        v = a[lo:hi + 1] + b[t - hi:t - lo + 1][::-1]
+        v = v[np.isfinite(v)]
+        if v.size == 0:
+            out.append(-float('inf'))
+            continue
+        top = float(np.max(v))
+        out.append(top + math.log(float(np.sum(np.exp(v - top)))))
+    return out
 
 
 def _station_terms(caps, cap_total, log_phase=None, levels=None):
@@ -285,7 +318,8 @@ def _station_terms(caps, cap_total, log_phase=None, levels=None):
 
 
 def _log_ordered_joint(caps_per_station, cap_total_per_station, njobs, m_rem, log_phase_per_station=None,
-                       levels_per_station=None, unit_of=None, m_rem_unit=None):
+                       levels_per_station=None, unit_of=None, m_rem_unit=None, log_w_per_station=None,
+                       close_log_unit=None):
     """Log count of (placement, ordering) configurations over ALL
     order-preserving stations at once, with the leftovers spread over `m_rem`
     share stations.
@@ -305,6 +339,11 @@ def _log_ordered_joint(caps_per_station, cap_total_per_station, njobs, m_rem, lo
     the chain, not per class, so each station enumerates the class mixes the
     chain's remaining jobs can take there. `m_rem_unit[u]`, when given, is the
     number of share (station, class) slots unit u can spread its leftovers over.
+
+    PHASE WEIGHTS. `log_w_per_station[a][k]`, when given, is the log series of the
+    phase (and MAP memory) configurations of m class-k jobs at ordered station a,
+    m = 0..caps; `close_log_unit[u]`, when not None, is the log series of unit u's
+    weighted placements over its remaining slots and replaces the plain binomial.
     """
     U = len(njobs)
     if unit_of is None:
@@ -313,9 +352,11 @@ def _log_ordered_joint(caps_per_station, cap_total_per_station, njobs, m_rem, lo
         log_phase_per_station = [None] * len(caps_per_station)
     if levels_per_station is None:
         levels_per_station = [None] * len(caps_per_station)
+    if log_w_per_station is None:
+        log_w_per_station = [None] * len(caps_per_station)
     state = {tuple(int(n) for n in njobs): 0.0}
-    for caps, cap_tot, lph, lev in zip(caps_per_station, cap_total_per_station, log_phase_per_station,
-                                       levels_per_station):
+    for caps, cap_tot, lph, lev, lw in zip(caps_per_station, cap_total_per_station, log_phase_per_station,
+                                           levels_per_station, log_w_per_station):
         nxt = {}
         for rem, acc in state.items():
             avail = [min(int(caps[k]), rem[unit_of[k]]) for k in range(len(caps))]
@@ -327,6 +368,8 @@ def _log_ordered_joint(caps_per_station, cap_total_per_station, njobs, m_rem, lo
                     continue
                 key = tuple(rem[u] - used[u] for u in range(U))
                 v = acc + lmult
+                if lw is not None:
+                    v += sum(lw[k][x] for k, x in enumerate(m))
                 prev = nxt.get(key)
                 nxt[key] = v if prev is None else _log_sum_exp([prev, v])
         state = nxt
@@ -338,7 +381,9 @@ def _log_ordered_joint(caps_per_station, cap_total_per_station, njobs, m_rem, lo
         ok = True
         for u, r in enumerate(rem):
             mr = m_rem if m_rem_unit is None else m_rem_unit[u]
-            if mr >= 1:
+            if close_log_unit is not None and close_log_unit[u] is not None:
+                v += close_log_unit[u][r]
+            elif mr >= 1:
                 v += _log_binom(r + mr - 1, r)
             elif r > 0:
                 ok = False
@@ -416,6 +461,44 @@ def _never_occupies(sn, M, K):
     return never
 
 
+def _matching_log_words(sn, i, K, cap_v):
+    """Log of an upper bound on the words a Matching (FCFM) station can hold.
+
+    A word is a sequence of at most W (class, patience phase) pairs whose classes
+    are pairwise incompatible. Every letter after the first is therefore of the
+    first letter's class or of a class incompatible with it, so with p_k patience
+    phases for class k and b_k = p_k + sum of p_j over the j incompatible with k,
+
+        words <= 1 + sum_k p_k * sum_{n=0}^{W-1} b_k^n.
+
+    Equality holds when incompatibility is transitive, a complete compatibility
+    graph included (b_k = p_k: the word holds one class). An uncapped station has
+    only the empty word, as State.matchingSpace enumerates it.
+    """
+    W = float(cap_v[i]) if i < cap_v.size else float('inf')
+    if not np.isfinite(W) or W < 1:
+        return 0.0
+    W = int(math.floor(W))
+    ind = int(np.asarray(sn.stationToNode).flatten()[i])
+    npar = sn.nodeparam.get(ind) if isinstance(sn.nodeparam, dict) else sn.nodeparam[ind]
+    G = np.atleast_2d(np.asarray(npar['compatibility'], dtype=float))
+    ph = np.ones(K)
+    iproc = getattr(sn, 'impatienceProc', None)
+    for k in range(K):
+        try:
+            proc = iproc[i][k] if iproc is not None else None
+        except (IndexError, KeyError, TypeError):
+            proc = None
+        if proc is not None:
+            ph[k] = max(1, np.asarray(proc[0]).shape[0])
+    terms = [0.0]
+    for k in range(K):
+        b = ph[k] + sum(ph[j] for j in range(K) if j != k and G[k, j] == 0)
+        lb = math.log(b)
+        terms.append(math.log(ph[k]) + _log_sum_exp([n * lb for n in range(W)]))
+    return _log_sum_exp(terms)
+
+
 def _cache_transit_classes(sn, K):
     """Per Cache node (with an item count), the classes that visit it, i.e. the
     classes its in-transit job slot can hold."""
@@ -455,8 +538,10 @@ def state_space_log_size(sn, options=None):
     The estimate multiplies four factors, summed in log space: stars-and-bars
     job placements per class (open classes truncated at the cutoff), the
     class-sequence multiplicity of every order-preserving buffer, the
-    service-phase multiplicity at each station, and one routing pointer per
-    (node, class) doing RROBIN or WRROBIN. Mirrors MATLAB
+    service-phase multiplicity of the jobs in service (weighted into the
+    placements, see ``_log_weight``), and one routing pointer per (node, class)
+    doing RROBIN (over the outlinks) or WRROBIN (over the positions of the
+    weighted cycle). Mirrors MATLAB
     ctmc_state_space_logsize.m and JAR MemoryGuard.stateSpaceLogSize.
 
     Args:
@@ -467,6 +552,7 @@ def state_space_log_size(sn, options=None):
         The natural log of the worst-case number of states.
     """
     from ...sn.network_struct import SchedStrategy, RoutingStrategy
+    from ...state.routing_pointer import wrr_weighted_outlinks
 
     M = sn.nstations
     K = sn.nclasses
@@ -500,8 +586,9 @@ def state_space_log_size(sn, options=None):
     #     sum over m (jobs at the ordered station, m_k <= n_k) of
     #         multinomial(sum m; m) * prod_k C(n_k - m_k + Mrem - 1, n_k - m_k)
     # which counts placement and ordering together and cannot overlap. Measured:
-    # sdroute 9504 (passes, and the residual 4.8x over truth is the phase and
-    # round-robin conservatism, a separate open item), mmap1 4.2e6 (refuses).
+    # sdroute 9504 then (passes; the residual 4.8x over truth was the phase
+    # factor taken at full occupancy, closed since by _log_weight: 1980, exact),
+    # mmap1 4.2e6 (refuses).
     #
     # A G-network signal is consumed on arrival and never occupies a buffer slot,
     # so it takes no position in a sequence and keeps its ordinary placement term.
@@ -537,6 +624,8 @@ def state_space_log_size(sn, options=None):
     ord_idx = []
     for i in range(M):
         sched = sn.sched.get(i) if isinstance(sn.sched, dict) else None
+        if sched == SchedStrategy.FCFM:
+            continue  # a Matching station is priced by its own word count below
         if i in preempt_idx or (len(buffered) > 1 and sched != SchedStrategy.EXT
                                 and sched not in share_sched):
             ord_idx.append(i)
@@ -549,6 +638,21 @@ def state_space_log_size(sn, options=None):
     cap_v = np.asarray(sn.cap).flatten() if getattr(sn, 'cap', None) is not None else np.array([])
     ccap = np.atleast_2d(sn.classcap) if getattr(sn, 'classcap', None) is not None and np.size(sn.classcap) else None
     never = _never_occupies(sn, M, K)
+
+    # MATCHING (FCFM). The local state is the ordered word of WAITING jobs, and
+    # the waiting classes are always pairwise incompatible, since an arrival
+    # compatible with a waiting job leaves with it. Pricing the station as an
+    # ordered FCFS buffer counted every word over all K classes: a complete
+    # graph on 3 classes at capacity 12 read 7.97e5 states against the 37 the
+    # generator enumerates, 21 GB under the byte model, and the gate refused it
+    # whenever the host had less than 35 GB free. The station is therefore taken
+    # out of the placement and ordering terms and priced by its words.
+    log_match = 0.0
+    for i in range(M):
+        sched = sn.sched.get(i) if isinstance(sn.sched, dict) else None
+        if sched == SchedStrategy.FCFM:
+            never[i, :] = True
+            log_match += _matching_log_words(sn, i, K, cap_v)
 
     def _admits(i, k):
         """Whether station i can hold a class-k job at all."""
@@ -630,20 +734,106 @@ def state_space_log_size(sn, options=None):
             unit_of[k] = len(unit_classes)
             unit_classes.append([k])
 
+    # PHASES ARE PRICED PER PLACEMENT, NOT AT FULL OCCUPANCY. A station keeps the
+    # phases of the jobs it is SERVING, so m class-k jobs at station i carry
+    # C(s+P-1, P-1) phase configurations, s = m at a sharing station and
+    # min(m, c) elsewhere. Multiplying every station's factor at its own maximum
+    # occupancy, as a separate term, priced configurations in which every station
+    # holds the whole population at once: sdroute_twoclasses_closed read 9504
+    # against the 1980 the generator enumerates. The weight now rides with the
+    # placement it belongs to. A MAP (or MMPP2) class at a FCFS station also keeps
+    # its carried phase (the memory local variable of State.fromMarginal): P
+    # values while no class-k job is served, determined by the served phase at a
+    # single server, and P values beside the pair form (at most P^2 pairs) at a
+    # multiserver station. The source's arrival phase stays a separate factor.
+    nservers_v = np.asarray(sn.nservers, dtype=float).flatten() if getattr(sn, 'nservers', None) is not None \
+        else np.array([])
+    procid_m = getattr(sn, 'procid', None)
+    from ....constants import ProcessType as _PT
+    _lw_cache = {}
+
+    def _log_weight(i, k, m):
+        """Log of the phase (and MAP memory) configurations of m class-k jobs at station i."""
+        key = (i, k, m)
+        if key in _lw_cache:
+            return _lw_cache[key]
+        val = 0.0
+        sched = sn.sched.get(i) if isinstance(sn.sched, dict) else None
+        if sched != SchedStrategy.EXT and i not in preempt_idx and _admits(i, k):
+            p = 1.0
+            if phasessz_m is not None and i < phasessz_m.shape[0] and k < phasessz_m.shape[1]:
+                p = float(phasessz_m[i, k])
+                if not np.isfinite(p) or p < 1:
+                    p = 1.0
+            c = float(nservers_v[i]) if i < nservers_v.size else 1.0
+            is_map = False
+            if sched == SchedStrategy.FCFS and procid_m is not None:
+                try:
+                    is_map = procid_m[i, k] in (_PT.MAP, _PT.MMPP2)
+                except (TypeError, KeyError, IndexError):
+                    is_map = False
+            if sched in share_sched or not np.isfinite(c):
+                srv = float(m)
+            else:
+                srv = float(min(m, c))
+            if is_map:
+                if m == 0:
+                    val = math.log(p)
+                elif np.isfinite(c) and c <= 1:
+                    val = _log_binom(srv + p - 1, p - 1)
+                else:
+                    pq = p * p
+                    val = _log_binom(srv + pq - 1, pq - 1) + math.log(p)
+            elif p > 1:
+                val = _log_binom(srv + p - 1, p - 1)
+        _lw_cache[key] = val
+        return val
+
+    def _is_weighted(i, k, n):
+        # the weight never decreases with m and is never negative, so it is
+        # nonzero somewhere in 0..n exactly when it is nonzero at n
+        return _log_weight(i, k, int(n)) != 0.0
+
+    def _weighted_series(slots, n):
+        """Log series, t = 0..n, of the weighted placements of t jobs over `slots`,
+        or None when every slot has unit weight (the plain binomial applies)."""
+        n = int(n)
+        weighted = [(i, k) for i, k in slots if _is_weighted(i, k, n)]
+        if not weighted:
+            return None
+        if n > PHASE_SERIES_MAX:
+            # past the cap the convolution is not affordable: every slot at its
+            # largest weight (the weight never decreases with m), an upper bound
+            top = sum(_log_weight(i, k, n) for i, k in weighted)
+            return [v + top for v in _log_unit_series(len(slots), n)]
+        series = _log_unit_series(len(slots) - len(weighted), n)
+        for i, k in weighted:
+            series = _log_conv(series, [_log_weight(i, k, m) for m in range(n + 1)], n)
+        return series
+
     def _unit_placement_term(u, stations, nk):
         """Log count of placing unit u's jobs over its admitted (station, class) pairs."""
         cls = unit_classes[u]
         if len(cls) == 1:
             return _placement_term(cls[0], nk)
         n = nk[cls[0]]
+        series = _weighted_series([(i, k) for i in stations for k in cls if _admits(i, k)], n)
+        if series is not None:
+            return series[int(n)]
         p = max(sum(_admitting(k, stations) for k in cls), 1)
         return math.lgamma(n + p) - math.lgamma(p) - math.lgamma(n + 1)
 
     def _placement_term(k, nk):
         if not np.isfinite(NK[k]):
+            series = _weighted_series([(i, k) for i in non_ext if _admits(i, k)], nk[k])
+            if series is not None:
+                return _log_sum_exp(series)
             mo = _admitting(k, non_ext)
             return (math.lgamma(1 + nk[k] + mo) - math.lgamma(1 + mo)
                     - math.lgamma(1 + nk[k]))
+        series = _weighted_series([(i, k) for i in range(M) if _admits(i, k)], nk[k])
+        if series is not None:
+            return series[int(nk[k])]
         mk = max(_admitting(k, range(M)), 1)
         return (math.lgamma(1 + nk[k] + mk - 1)
                 - math.lgamma(1 + mk - 1) - math.lgamma(1 + nk[k]))
@@ -710,8 +900,13 @@ def state_space_log_size(sn, options=None):
                     sched = sn.sched.get(i) if isinstance(sn.sched, dict) else None
                     lev_per.append(([classprio[k] for k in buffered], float(np.asarray(sn.nservers).flatten()[i]))
                                    if sched == SchedStrategy.LCFSPRIO and classprio is not None else None)
+                log_w_per = [[[_log_weight(i, k, x) for x in range(caps_per[a][bi] + 1)]
+                              for bi, k in enumerate(buffered)] for a, i in enumerate(ord_idx)]
+                close_log = [_weighted_series([(i, k) for i in rem_idx for k in unit_classes[u]
+                                               if _admits(i, k)], njobs_u[ui])
+                             for ui, u in enumerate(bunits)]
                 lp += _log_ordered_joint(caps_per, captot_per, njobs_u, m_rem, log_phase_per,
-                                                  lev_per, b_unit_of, m_rem_u)
+                                                  lev_per, b_unit_of, m_rem_u, log_w_per, close_log)
             else:
                 total = float(sum(njobs_b))
                 if len(njobs_b) > 1:  # one class has a single sequence; only a preempt station gets here with it
@@ -721,12 +916,21 @@ def state_space_log_size(sn, options=None):
                 for k in buffered:
                     mk = _admitting(k, rem_idx)
                     if mk >= 1:
-                        lp += (math.lgamma(1 + nk[k] + mk - 1)
-                                        - math.lgamma(1 + mk - 1)
-                                        - math.lgamma(1 + nk[k]))
+                        series = _weighted_series([(i, k) for i in rem_idx if _admits(i, k)], nk[k])
+                        if series is not None:
+                            lp += series[int(nk[k])]
+                        else:
+                            lp += (math.lgamma(1 + nk[k] + mk - 1)
+                                            - math.lgamma(1 + mk - 1)
+                                            - math.lgamma(1 + nk[k]))
                 for i in preempt_idx:
                     for k in buffered:
                         lp += nk[k] * _log_phases(i, k)
+                # an ordered station's phases at its largest occupancy (the weight
+                # never decreases with m)
+                for i in ord_idx:
+                    for k in buffered:
+                        lp += _log_weight(i, k, int(nk[k]))
         return lp
 
     # A CACHE'S IN-TRANSIT SLOT holds no job or one job of any class visiting the
@@ -775,8 +979,8 @@ def state_space_log_size(sn, options=None):
         nservers = np.asarray(sn.nservers).flatten() if sn.nservers is not None else np.array([])
         for i in range(min(M, phasessz.shape[0])):
             sched = sn.sched.get(i) if isinstance(sn.sched, dict) else None
-            if i in preempt_idx:
-                continue  # every job's phase is already in the ordered term
+            if sched != SchedStrategy.EXT:
+                continue  # priced with the placements, see _log_weight
             for k in range(min(K, phasessz.shape[1])):
                 p = float(phasessz[i, k])
                 if not np.isfinite(p) or p <= 1 or not _admits(i, k):
@@ -800,12 +1004,19 @@ def state_space_log_size(sn, options=None):
         connmatrix = np.atleast_2d(connmatrix)
         for ind in range(min(routing.shape[0], connmatrix.shape[0])):
             nout = int(np.count_nonzero(connmatrix[ind, :]))
-            if nout <= 1:
-                continue
-            nrr = int(np.count_nonzero((routing[ind, :] == RoutingStrategy.RROBIN)
-                                       | (routing[ind, :] == RoutingStrategy.WRROBIN)))
-            if nrr > 0:
+            nrr = int(np.count_nonzero(routing[ind, :] == RoutingStrategy.RROBIN))
+            if nrr > 0 and nout > 1:
                 log_nstates += nrr * math.log(nout)
+            # A WRROBIN pointer is a POSITION in the weighted cycle (each outlink
+            # repeated by its rounded weight, the positions ctmc_ssg enumerates),
+            # so it takes as many values as the cycle is long: weights [3 1]
+            # give 4 positions over 2 links. Pricing it at log(nout)
+            # under-counted the space whenever a weight exceeded 1.
+            for r in np.flatnonzero(routing[ind, :] == RoutingStrategy.WRROBIN):
+                wol = wrr_weighted_outlinks(sn, ind, int(r))
+                ncyc = len(wol) if wol else nout
+                if ncyc > 1:
+                    log_nstates += math.log(ncyc)
 
     # CACHE CONTENT: a Cache keeps the ORDERED placement of C = sum(itemcap)
     # distinct items out of n, n!/(n-C)! local states, times its in-transit job
@@ -842,7 +1053,7 @@ def state_space_log_size(sn, options=None):
     # set (sharing station) or the sequence (ordered station) of tags held there,
     # which the placement count above never sees.
     log_nstates += _fj_tag_log_size(sn, cutoff_scalar, share_sched)
-    return log_nstates
+    return log_nstates + log_match
 
 
 def _fj_tag_log_size(sn, cutoff, share_sched):

@@ -85,9 +85,13 @@ public final class Pfqn_explicit {
      * alternating terms, and their cancellation, to a closed form that carries none of them.
      * What is left is O(K^2) work at any population.</p>
      *
-     * <p>Only single-server load-independent queues are admissible: infinite servers need the
-     * integral form of Corollary 3.4 and load-dependent rates need Pfqn_explicit_ld, which keeps
-     * this closed form as its inner kernel.</p>
+     * <p>THINK TIME. Infinite servers enter through Corollary 3.4: applying the finite
+     * difference (13) to the integrand of Eq. (20) leaves the same outer sum, with g_t(|N|) the
+     * single-class constant of the K queues at theta_k(t) and one delay of demand
+     * z_t = sum_r t_r Z(r), i.e. the positive-weight convolution
+     * sum_m z_t^m/m! gq_t(|N|-m) with the queue-only constant gq_t of Eqs. (15)-(16).
+     * Load-dependent rates need Pfqn_explicit_ld, which keeps this closed form as its inner
+     * kernel.</p>
      *
      * <p>NUMERICS. Both expressions alternate in sign with terms far larger than the result,
      * so they are evaluated as signed log-sum-exps: this removes the floating-point RANGE
@@ -105,7 +109,24 @@ public final class Pfqn_explicit {
      */
     public static Result pfqn_explicit(Matrix L, Matrix N, double tol, String method,
                                        double maxloss) {
+        return pfqn_explicit(L, N, tol, method, maxloss, null);
+    }
+
+    /**
+     * Explicit closed-form normalizing constant with think time (Corollary 3.4).
+     *
+     * @param L       service demand matrix (K x R) of single-server load-independent queues
+     * @param N       population vector (1 x R)
+     * @param tol     relative tolerance declaring two induced demands redundant
+     * @param method  "auto", "distinct" (force Eq. 15) or "repeated" (force Eq. 16)
+     * @param maxloss cancellation budget in decimal digits
+     * @param Z       think times (1 x R or D x R, rows summed); null or empty for none
+     * @return the constant, its logarithm, the expression used and the digits lost
+     */
+    public static Result pfqn_explicit(Matrix L, Matrix N, double tol, String method,
+                                       double maxloss, Matrix Z) {
         int R = N.length();
+        double[] Zv = thinkVector(Z, R, "pfqn_explicit");
         if (Double.isNaN(tol)) {
             tol = Math.ulp(1.0); // machine precision, the tolerance is relative to max(theta)
         }
@@ -128,7 +149,18 @@ public final class Pfqn_explicit {
             return new Result(0.0, 1.0, "distinct", 0.0);
         }
         if (L == null || L.isEmpty()) {
-            return new Result(Double.NEGATIVE_INFINITY, 0.0, "distinct", 0.0);
+            // no queue: the delay alone, G = prod_r Z_r^N_r / N_r!
+            double lG0 = 0.0;
+            for (int r = 0; r < R; r++) {
+                double nr = N.get(r);
+                if (nr > 0) {
+                    if (Zv[r] <= 0) {
+                        return new Result(Double.NEGATIVE_INFINITY, 0.0, "distinct", 0.0);
+                    }
+                    lG0 += nr * FastMath.log(Zv[r]) - factln(nr);
+                }
+            }
+            return new Result(lG0, FastMath.exp(lG0), "distinct", 0.0);
         }
         if (L.getNumCols() != R) {
             throw new IllegalArgumentException(
@@ -191,7 +223,7 @@ public final class Pfqn_explicit {
             for (int i = 0; i < K; i++) {
                 th[i] = L.get(i, 0);
             }
-            total = "distinct".equals(expr) ? gdistinct(th, Nt, K) : grepeated(th, Nt, K, tol);
+            total = gdelay(th, Nt, K, Zv[0], expr, tol);
         } else {
             // ---- outer divided-difference sum over 0 <= t <= N ----
             List<Double> lterm = new ArrayList<Double>();
@@ -213,9 +245,12 @@ public final class Pfqn_explicit {
                     for (int i = 0; i < K; i++) {
                         thmax = Math.max(thmax, th[i]);
                     }
-                    if (thmax > 0) {
-                        SignedLse g = "distinct".equals(expr) ? gdistinct(th, Nt, K)
-                                : grepeated(th, Nt, K, tol);
+                    double zt = 0.0;
+                    for (int r = 0; r < R; r++) {
+                        zt += Zv[r] * t[r];
+                    }
+                    if (thmax > 0 || zt > 0) {
+                        SignedLse g = gdelay(th, Nt, K, zt, expr, tol);
                         innerLoss = Math.max(innerLoss, g.lossDigits);
                         if (g.sgn != 0) {
                             double l = g.lS;
@@ -264,6 +299,81 @@ public final class Pfqn_explicit {
     /** Overload with the documented defaults: machine precision, 'auto', no budget. */
     public static Result pfqn_explicit(Matrix L, Matrix N) {
         return pfqn_explicit(L, N, Double.NaN, "auto", Double.POSITIVE_INFINITY);
+    }
+
+    /**
+     * Think times as a vector of R entries, the rows of a D x R matrix summed since several
+     * delays act as one. Null or empty is no think time. Shared with Pfqn_explicit_ld.
+     */
+    public static double[] thinkVector(Matrix Z, int R, String caller) {
+        double[] Zv = new double[R];
+        if (Z == null || Z.isEmpty()) {
+            return Zv;
+        }
+        if (Z.getNumCols() != R) {
+            if (Z.getNumRows() == R && Z.getNumCols() == 1) {
+                for (int r = 0; r < R; r++) {
+                    Zv[r] = Z.get(r, 0);
+                }
+            } else {
+                throw new IllegalArgumentException(
+                        caller + ": the think time vector must have one entry per class of N.");
+            }
+        } else {
+            for (int i = 0; i < Z.getNumRows(); i++) {
+                for (int r = 0; r < R; r++) {
+                    Zv[r] += Z.get(i, r);
+                }
+            }
+        }
+        for (int r = 0; r < R; r++) {
+            if (Zv[r] < 0) {
+                throw new IllegalArgumentException(caller + ": the think times must be nonnegative.");
+            }
+        }
+        return Zv;
+    }
+
+    /**
+     * Single-class constant of K queues at demands th and one delay of demand z, population
+     * Nt: Corollary 3.4 of Casale (SIGMETRICS 2017) at one class, i.e. the convolution
+     * sum_m z^m/m! gq(Nt-m) of the delay term with the queue-only constant gq of Eq. (15)
+     * ("distinct") or Eq. (16) ("repeated"). gq(0) = 1 is taken exactly rather than read off
+     * an alternating partial fraction, and z = 0 keeps the m = 0 term alone. Shared with
+     * Pfqn_explicit_ld.
+     */
+    public static SignedLse gdelay(double[] th, double Nt, int K, double z, String expr,
+                                   double tol) {
+        int ntot = (int) FastMath.rint(Nt);
+        int mmax = z > 0 ? ntot : 0;
+        double[] lterm = new double[mmax + 1];
+        double[] sterm = new double[mmax + 1];
+        Arrays.fill(lterm, Double.NEGATIVE_INFINITY);
+        double loss = 0.0;
+        for (int m = 0; m <= mmax; m++) {
+            int n = ntot - m;
+            SignedLse q;
+            if (n == 0) {
+                q = new SignedLse(0.0, 1, 0.0);
+            } else if ("distinct".equals(expr)) {
+                q = gdistinct(th, n, K);
+            } else {
+                q = grepeated(th, n, K, tol);
+            }
+            loss = Math.max(loss, q.lossDigits);
+            if (q.sgn != 0) {
+                lterm[m] = m > 0 ? q.lS + m * FastMath.log(z) - factln(m) : q.lS;
+                sterm[m] = q.sgn;
+            }
+        }
+        if (mmax == 0) {
+            if (sterm[0] == 0) {
+                return new SignedLse(Double.NEGATIVE_INFINITY, 0, loss);
+            }
+            return new SignedLse(lterm[0], (int) sterm[0], loss);
+        }
+        SignedLse out = signedLogSumExp(lterm, sterm);
+        return new SignedLse(out.lS, out.sgn, Math.max(loss, out.lossDigits));
     }
 
     /** Induced demands theta_k(t) = sum_r t_r L(k,r). Shared with Pfqn_explicit_ld. */

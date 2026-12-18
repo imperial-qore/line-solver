@@ -8,7 +8,7 @@ Key algorithms:
     ctmc_courtois: Courtois decomposition
     ctmc_kms: Koury-McAllister-Stewart aggregation-disaggregation
     ctmc_takahashi: Takahashi's aggregation-disaggregation
-    ctmc_multi: Multigrid aggregation-disaggregation
+    ctmc_multigrid: Multigrid aggregation-disaggregation
 
 References:
     Original MATLAB: matlab/src/api/mc/ctmc_*.m
@@ -493,7 +493,7 @@ def ctmc_takahashi(Q: np.ndarray, MS: List[List[int]],
     )
 
 
-def ctmc_multi(Q: np.ndarray, MS: List[List[int]],
+def ctmc_multigrid(Q: np.ndarray, MS: List[List[int]],
                MSS: List[List[int]]) -> TakahashiResult:
     """
     Multigrid aggregation-disaggregation method.
@@ -509,7 +509,7 @@ def ctmc_multi(Q: np.ndarray, MS: List[List[int]],
         TakahashiResult with multigrid solution
 
     References:
-        Original MATLAB: matlab/src/api/mc/ctmc_multi.m
+        Original MATLAB: matlab/src/api/mc/ctmc_multigrid.m
     """
     Q = np.asarray(Q, dtype=np.float64)
     nStates = Q.shape[0]
@@ -554,7 +554,7 @@ def ctmc_multi(Q: np.ndarray, MS: List[List[int]],
     # matrix, i.e. the largest ROW sum (see ctmc_courtois).
     eps = np.max(np.sum(B, axis=1))
 
-    # Compute epsMAX (ctmc_multi.m): make each diagonal block stochastic by a
+    # Compute epsMAX (ctmc_multigrid.m): make each diagonal block stochastic by a
     # normalization condition in the diagonal position, then take the second
     # largest eigenvalue modulus of each block.
     procRows = 0
@@ -643,5 +643,5 @@ __all__ = [
     'ctmc_courtois',
     'ctmc_kms',
     'ctmc_takahashi',
-    'ctmc_multi',
+    'ctmc_multigrid',
 ]

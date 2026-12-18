@@ -89,7 +89,7 @@ for c=1:sn.nchains
         classElem.setAttribute('name',sprintf('Chain%02d',c));
     else
         classElem = mvaDoc.createElement('openclass');
-        classElem.setAttribute('rate',num2str(sum(sn.rates(sourceid,sn.chains(c,:)))));
+        classElem.setAttribute('rate',jmvaNum(sum(sn.rates(sourceid,sn.chains(c,:)))));
         classElem.setAttribute('name',sprintf('Chain%02d',c));
     end
     classesElem.appendChild(classElem);
@@ -132,7 +132,7 @@ for i=1:sn.nstations
         if isLoadDep(i)
             statSrvTimeElem = mvaDoc.createElement('servicetimes');
             statSrvTimeElem.setAttribute('customerclass',sprintf('Chain%02d',c));
-            ldSrvString = num2str(STchain(i,c));
+            ldSrvString = jmvaNum(STchain(i,c));
             % For open models (Inf population), use nservers as cutoff
             % since service time is constant at S/c for n >= c
             if any(isinf(NK))
@@ -142,14 +142,14 @@ for i=1:sn.nstations
             end
 
             for n=2:ldLimit
-                ldSrvString = sprintf('%s;%s',ldSrvString,num2str(STchain(i,c)/min( n, cEff(i) )));
+                ldSrvString = sprintf('%s;%s',ldSrvString,jmvaNum(STchain(i,c)/min( n, cEff(i) )));
             end
             statSrvTimeElem.appendChild(mvaDoc.createTextNode(ldSrvString));
             srvTimesElem.appendChild(statSrvTimeElem);
         else
             statSrvTimeElem = mvaDoc.createElement('servicetime');
             statSrvTimeElem.setAttribute('customerclass',sprintf('Chain%02d',c));
-            statSrvTimeElem.appendChild(mvaDoc.createTextNode(num2str(STchain(i,c))));
+            statSrvTimeElem.appendChild(mvaDoc.createTextNode(jmvaNum(STchain(i,c))));
             srvTimesElem.appendChild(statSrvTimeElem);
         end
     end
@@ -163,7 +163,7 @@ for i=1:sn.nstations
         else
             val = 0;
         end
-        statVisitElem.appendChild(mvaDoc.createTextNode(num2str(val)));
+        statVisitElem.appendChild(mvaDoc.createTextNode(jmvaNum(val)));
         visitsElem.appendChild(statVisitElem);
     end
     statElem.appendChild(visitsElem);
@@ -171,11 +171,9 @@ for i=1:sn.nstations
     stationsElem.appendChild(statElem);
 end
 
-refstatchain = zeros(C,1);
-for c=1:sn.nchains
-    inchain = sn.inchain{c};
-    refstatchain(c) = sn.refstat(inchain(1));
-end
+% JMVA carries one reference station per chain, so the chain anchor is what
+% the document can express
+refstatchain = sn_get_refstat_chain(sn);
 
 for c=1:sn.nchains
     classRefElem = mvaDoc.createElement('Class');
@@ -209,4 +207,13 @@ mvaElem.appendChild(parametersElem);
 mvaElem.appendChild(algParamsElem);
 
 xmlwrite(outputFileName, mvaDoc);
+end
+
+function str = jmvaNum(x)
+% STR = JMVANUM(X) round-trip decimal text of a rate, demand or visit ratio.
+% Bare num2str keeps about five significant digits (0.66667 for 2/3), which
+% gave every jmva* result a systematic error of order 1e-6 against the same
+% model written at full precision; the JAR, Python and C++ writers already emit
+% round-trip text. '%.17g' reads back as the same double.
+str = sprintf('%.17g', x);
 end

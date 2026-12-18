@@ -31,17 +31,25 @@
  * read distribution and attaches the list-to-list access-cost matrices;
  * `qn::CacheParam` carries `pread` and `accost` in exactly the shape it consumes.
  *
- * THE TTL FAMILY IS SINGLE-STREAM. `cache_ttl_lrua` and `cache_ttl_hlru` read
- * only the FIRST user stream in the reference (`lambda(1,i,j)`, `R{1,i}`), so
- * the port passes the first reading class's per-item rates and access graphs,
- * which is what those two consume. A model with more than one reading class is
- * therefore an LRU/h-LRU approximation over its first read law, matching the
- * reference exactly rather than silently aggregating.
+ * THE TTL FAMILY SUPERPOSES THE READING CLASSES. The port passes every class's
+ * per-item rates (and, for LRU, access graphs) from `da_cache_isolate`, as the
+ * reference passes its full (u x n x h+1) array. `cache_ttl_lrua` merges the
+ * classes' Poisson streams into one (rates summed, routing rows mixed by rate),
+ * as `cache_ttl_lrua.m` does for u > 1, and `cache_ttl_hlru` sums the users'
+ * rates (`lam = sum_v lambda(v,:,min(2,h+1))`). A model with several reading
+ * classes is therefore approximated over their aggregate read stream.
+ *
+ * A MARKED (MMAP) SOURCE IS NOT IRM. When every class that reads an LRU cache
+ * is a mark of the Source's marked arrival (`Source.setMarkedArrival`,
+ * `sn.markidx`), the request stream of item k is the MAP that keeps the arrivals
+ * of the marks reading it, each thinned by that class's read probability of k,
+ * and hides every other arrival: `D1c{k} = sum_v Dmark{v} * pread{v}(k)`,
+ * `D0c{k} = D0 + D1 - D1c{k}`. Those per-item MAPs go to `cache_ttl_lrum_map`
+ * (the LRU(m)-MAP TTL approximation), as in the reference; a reading class that
+ * is not a mark sends the model back to `cache_ttl_lrua`.
  *
  * WHAT IS REFUSED BY NAME. The exact solution of any policy other than RR/FIFO,
- * SFIFO, CLIMB and QLRU, and the marked-MAP LRU sub-branch, follow the
- * reference's own `line_error`s. The marked-MAP branch needs an MMAP Source
- * with per-item marks, which the builder cannot yet construct.
+ * SFIFO, CLIMB and QLRU follows the reference's own `line_error`s.
  *
  * Arithmetic: RR/FIFO exact (cache_mva) is field arithmetic and runs at any T;
  * the FPI approximation evaluates a fixed point on a tolerance and needs a
@@ -55,6 +63,8 @@
 #include "line/api/cache/cache_prob_fpi.h"
 #include "line/api/cache/cache_ttl_hlru.h"
 #include "line/api/cache/cache_ttl_lrua.h"
+#include "line/api/cache/cache_ttl_lrum_map.h"
+#include "line/api/mam/map_moment.h"
 #include "line/api/da/da_cache_isolate.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/mva/mva_types.h"
@@ -157,10 +167,10 @@ CacheResult<T> solver_mva_cache_analyzer(const qn::NetworkStruct<T>& L, const Mv
         }
     } else if (ch.replacestrat == lang::ReplacementStrategy::LRU ||
                ch.replacestrat == lang::ReplacementStrategy::HLRU) {
-        // The TTL characteristic-time approximations, over the FIRST reading
-        // class's stream (see the header note). A marked-MAP Source would take
-        // the reference's cache_ttl_lrum_map branch, which is not reachable
-        // here, so a plain rate stream is the only case.
+        // The TTL characteristic-time approximations, over the superposed
+        // stream of the reading classes (see the header note), or, for LRU fed
+        // by a marked Source whose every reader is a mark, the per-item MAP
+        // approximation.
         if constexpr (!num_traits<T>::has_transcendental) {
             throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "solver_mva_cache_analyzer: the LRU / h-LRU characteristic-time approximation "
@@ -174,7 +184,61 @@ CacheResult<T> solver_mva_cache_analyzer(const qn::NetworkStruct<T>& L, const Mv
                 }
             if (rd == ch.pread.size())
                 throw InputError("solver_mva_cache_analyzer: no class reads the cache");
-            if (ch.replacestrat == lang::ReplacementStrategy::HLRU) {
+            // the first class carrying a mark of the Source's marked arrival
+            // (the reference's find(sn.markidx(source_ist,:)>0,1)); 0 = none
+            std::size_t mkcls = 0;
+            for (std::size_t r = 1; r <= R; ++r)
+                if (L.markidx_of(src, r) > 0) {
+                    mkcls = r;
+                    break;
+                }
+            bool lrum_done = false;
+            if (ch.replacestrat == lang::ReplacementStrategy::LRU && mkcls > 0) {
+                const lang::Distrib<T>& dd = L.service[src - 1][mkcls - 1];
+                const std::size_t ph = dd.D0.rows();
+                std::vector<mam::Map<T> > items(n);
+                bool allmarked = true;
+                for (std::size_t k = 0; k < n; ++k) {
+                    Matrix<T> D1c(ph, ph, zero);
+                    for (std::size_t v = 0; v < R && v < ch.pread.size(); ++v) {
+                        if (ch.pread[v].empty()) continue;  // the class does not read
+                        const std::size_t mk = L.markidx_of(src, v + 1);
+                        if (mk > 0) {
+                            if (mk > dd.Dmark.size())
+                                throw InputError(
+                                    "solver_mva_cache_analyzer: class " + std::to_string(v + 1) +
+                                    " carries mark " + std::to_string(mk) +
+                                    ", which the Source's marked arrival process does not have");
+                            const Matrix<T>& Dk = dd.Dmark[mk - 1];
+                            for (std::size_t a = 0; a < ph; ++a)
+                                for (std::size_t b = 0; b < ph; ++b)
+                                    D1c(a, b) = T(D1c(a, b) + Dk(a, b) * ch.pread[v][k]);
+                        } else if (sourceRate[v] > zero) {
+                            bool reads = false;
+                            for (std::size_t kk = 0; kk < ch.pread[v].size(); ++kk)
+                                if (ch.pread[v][kk] > zero) reads = true;
+                            if (reads) allmarked = false;  // an unmarked reader mixed in
+                        }
+                    }
+                    Matrix<T> D0c(ph, ph, zero);
+                    for (std::size_t a = 0; a < ph; ++a)
+                        for (std::size_t b = 0; b < ph; ++b)
+                            D0c(a, b) = T(dd.D0(a, b) + dd.D1(a, b) - D1c(a, b));
+                    items[k].D0 = D0c;
+                    items[k].D1 = D1c;
+                }
+                if (allmarked) {
+                    std::vector<T> mT(ch.itemcap.size());
+                    for (std::size_t l = 0; l < ch.itemcap.size(); ++l)
+                        mT[l] = num_traits<T>::from_int(ch.itemcap[l]);
+                    pij = cache::cache_ttl_lrum_map(items, mT, num_traits<T>::from_double(1e-12)).pij;
+                    method = "ttl";
+                    lrum_done = true;
+                }
+            }
+            if (lrum_done) {
+                // the marked-MAP LRU(m) approximation answered above
+            } else if (ch.replacestrat == lang::ReplacementStrategy::HLRU) {
                 // cache_ttl_hlru wants the (users x n) request-rate matrix and
                 // sums over the user rows: MATLAB passes the full lambda and
                 // does lam = sum_v lambda(v,:,min(2,h+1)). Build one row per
@@ -187,9 +251,10 @@ CacheResult<T> solver_mva_cache_analyzer(const qn::NetworkStruct<T>& L, const Mv
                 pij = cache::cache_ttl_hlru(lam_h, ch.itemcap);
                 method = "ttl";
             } else {
-                // cache_ttl_lrua reads user 1 literally (lambda(1,...), R{1,...});
-                // MATLAB passes the full array but only ever indexes the first
-                // user row, so the LRU stream is class index 0, not `rd`.
+                // the per-class overload of cache_ttl_lrua superposes the
+                // classes' streams (rates summed, routing rows mixed by rate)
+                // before the fixed point, as cache_ttl_lrua.m does for u > 1;
+                // MATLAB passes the full array, so every class enters here.
                 std::vector<T> mT(ch.itemcap.size());
                 for (std::size_t l = 0; l < ch.itemcap.size(); ++l)
                     mT[l] = num_traits<T>::from_int(ch.itemcap[l]);

@@ -48,7 +48,13 @@ end
 % Get population and class information
 N = sn.njobs;
 if ~all(isfinite(N))
-    line_error('LINE:unsupported:OpenClass', mfilename, 'getProbMarg not yet implemented for models with open classes.');
+    % open or mixed: the product-form marginal with the open classes entering
+    % through their utilizations. The support is unbounded, so the vector stops
+    % where the remaining mass falls below 1e-12 (see solver_nc_marg_mixed)
+    Pmarg = solver_nc_marg_mixed(sn, ist);
+    logPmarg = -Inf(size(Pmarg));
+    logPmarg(Pmarg > 0) = log(Pmarg(Pmarg > 0));
+    return
 end
 
 R = sn.nclasses;  % Number of classes

@@ -383,7 +383,7 @@ def pfqn_mva_ilock(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
     Args:
         L: Service demand matrix (M x R) where M is stations, R is classes
         N: Population vector (1 x R or R,) - number of jobs per class
-        Z: Think time vector (1 x R or R,) - think time per class (default 0)
+        Z: Think times (1 x R or R,), or (K x R) with one row per delay, summed over rows (default 0)
         mi: Additive term of the residence-time recursion
             C(i,s)=L(i,s)*(mi(i)+Qarv), 1 for a queueing station (default 1).
             THIS IS NOT A SERVER COUNT: mi(i)=c inflates the residence time by c
@@ -420,7 +420,13 @@ def pfqn_mva_ilock(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
     if Z is None:
         Z = np.zeros(R)
     else:
-        Z = np.asarray(Z, dtype=np.float64).flatten()
+        Z = np.asarray(Z, dtype=np.float64)
+        if Z.ndim == 2 and Z.shape[1] == R:
+            # A (K x R) Z carries one row per delay station: the per-class think
+            # time is the column sum, as in pfqn_mvams and MATLAB pfqn_mva_ilock.
+            Z = Z.sum(axis=0)
+        else:
+            Z = Z.flatten()
         if len(Z) != R:
             raise ValueError(f"Think time vector length ({len(Z)}) must match number of classes ({R})")
 

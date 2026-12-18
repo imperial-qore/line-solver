@@ -104,7 +104,9 @@ Matrix<T> proportional_start(const Matrix<T>& L, const std::vector<T>& N) {
  * @param L   (M x R) service demands
  * @param N   (R) class populations
  * @param Z   (R) think times; empty means none
+ * @param scheme the arrival-queue correction (QLI or FLI)
  * @param tol convergence tolerance on the queue lengths
+ * @param max_iter cap on the number of sweeps
  */
 template <class T>
 WsResult<T> pfqn_wangsevcik(const Matrix<T>& L, const std::vector<T>& N,

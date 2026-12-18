@@ -25,11 +25,17 @@ public final class MainFJ {
         public final int K;                     // Number of parallel queues
         public final double[] percentiles;      // Percentile levels (0-100 scale)
         public final double[] RTp;              // Response time percentile values
+        public final int C;                     // Truncation level the row was computed at (0 if not recorded)
 
         public FJPercentileResult(int K, double[] percentiles, double[] RTp) {
+            this(K, percentiles, RTp, 0);
+        }
+
+        public FJPercentileResult(int K, double[] percentiles, double[] RTp, int C) {
             this.K = K;
             this.percentiles = percentiles;
             this.RTp = RTp;
+            this.C = C;
         }
 
         @Override
@@ -37,13 +43,13 @@ public final class MainFJ {
             if (this == o) return true;
             if (!(o instanceof FJPercentileResult)) return false;
             FJPercentileResult that = (FJPercentileResult) o;
-            return K == that.K && java.util.Arrays.equals(percentiles, that.percentiles)
+            return K == that.K && C == that.C && java.util.Arrays.equals(percentiles, that.percentiles)
                     && java.util.Arrays.equals(RTp, that.RTp);
         }
 
         @Override
         public int hashCode() {
-            int r = Objects.hash(K);
+            int r = Objects.hash(K, C);
             r = 31 * r + java.util.Arrays.hashCode(percentiles);
             r = 31 * r + java.util.Arrays.hashCode(RTp);
             return r;
@@ -81,37 +87,42 @@ public final class MainFJ {
                     + " >= mean service rate " + service.mu + " (load = " + load + ")");
         }
 
-        // Use the last C value from Cs array
-        int C = Cs[Cs.length - 1];
+        if (Cs == null || Cs.length == 0) {
+            throw new IllegalArgumentException("mainFJ: no truncation level C was given");
+        }
 
-        // Compute percentiles for K=1 (exact)
+        // Compute percentiles for K=1 (exact); they do not depend on C
         Matrix percentileRT_1 = ReturnRT1.returnRT1(arrival, service, pers);
 
-        // Compute percentiles for K=2 (approximation)
-        Matrix percentileRT_2 = ReturnRT2.returnRT2(arrival, service, pers, C, tMode);
+        double[] percentilesScaled = new double[pers.length];
+        for (int i = 0; i < pers.length; i++) {
+            percentilesScaled[i] = pers[i] * 100.0;
+        }
 
+        // One answer per truncation level, C-major (all K at Cs[0], then all K
+        // at Cs[1], ...), as mainFJ.m's numel(Cs) x numel(K) cell. The reference
+        // used to loop over Cs and keep only the last C's percentiles; with a
+        // single C (what LINE passes) the list is one entry per K, as before.
         List<FJPercentileResult> results = new ArrayList<FJPercentileResult>();
+        for (int C : Cs) {
+            // Compute percentiles for K=2 (approximation)
+            Matrix percentileRT_2 = ReturnRT2.returnRT2(arrival, service, pers, C, tMode);
 
-        for (int k : K) {
-            double[] percentilesScaled = new double[pers.length];
-            for (int i = 0; i < pers.length; i++) {
-                percentilesScaled[i] = pers[i] * 100.0;
-            }
-            double[] RTp = new double[pers.length];
-
-            for (int p = 0; p < pers.length; p++) {
-                if (k == 1) {
-                    RTp[p] = percentileRT_1.get(p, 1);
-                } else if (k == 2) {
-                    RTp[p] = percentileRT_2.get(p, 1);
-                } else {
-                    double rt1 = percentileRT_1.get(p, 1);
-                    double rt2 = percentileRT_2.get(p, 1);
-                    RTp[p] = rt1 + (rt2 - rt1) * Math.log((double) k) / Math.log(2.0);
+            for (int k : K) {
+                double[] RTp = new double[pers.length];
+                for (int p = 0; p < pers.length; p++) {
+                    if (k == 1) {
+                        RTp[p] = percentileRT_1.get(p, 1);
+                    } else if (k == 2) {
+                        RTp[p] = percentileRT_2.get(p, 1);
+                    } else {
+                        double rt1 = percentileRT_1.get(p, 1);
+                        double rt2 = percentileRT_2.get(p, 1);
+                        RTp[p] = rt1 + (rt2 - rt1) * Math.log((double) k) / Math.log(2.0);
+                    }
                 }
+                results.add(new FJPercentileResult(k, percentilesScaled.clone(), RTp, C));
             }
-
-            results.add(new FJPercentileResult(k, percentilesScaled, RTp));
         }
 
         return results;

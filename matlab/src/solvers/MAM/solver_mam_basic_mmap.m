@@ -14,9 +14,10 @@ if sn_is_open_model(sn)
     K = sn.nclasses;
     C = sn.nchains;
     lambda = zeros(1,K);
+    refstatchain = sn_get_refstat_chain(sn);
     for c=1:C
         inchain = sn.inchain{c};
-        lambdas_inchain = sn.rates(sn.refstat(inchain(1)), inchain);
+        lambdas_inchain = sn.rates(refstatchain(c), inchain);
         lambdas_inchain = lambdas_inchain(isfinite(lambdas_inchain));
         lambda(inchain) = sum(lambdas_inchain);
     end

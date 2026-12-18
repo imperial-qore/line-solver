@@ -154,8 +154,10 @@ def solver_mam_bmap_map_1(D: List[np.ndarray], S0: np.ndarray,
     # B = [B0, B1, B2, ..., BK] for level 0 (empty queue)
     B = np.zeros((m, m * (K + 1)))
 
-    # B0: At level 0, no service (add S1 back as self-loop)
-    B0 = np.kron(D0, I_ms) + np.kron(I_ma, S0 + S1)
+    # B0: at level 0 the server is idle and its phase process is STOPPED, so
+    # the phase the last completion left (alpha for a renewal PH service) is
+    # frozen until the next arrival starts a service there.
+    B0 = np.kron(D0, I_ms)
     B[:, 0:m] = B0
 
     # B_k = D_k \otimes I_ms for k >= 1 (batch arrivals from empty queue)

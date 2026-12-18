@@ -63,7 +63,7 @@ public final class Wf_parallel_detector {
         return pairs;
     }
 
-    private static Map<Integer, List<Integer>> buildAdjacencyMap(Matrix linkMatrix) {
+    static Map<Integer, List<Integer>> buildAdjacencyMap(Matrix linkMatrix) {
         Map<Integer, List<Integer>> adjacency = new HashMap<Integer, List<Integer>>();
 
         for (int i = 0; i < linkMatrix.getNumRows(); i++) {
@@ -81,7 +81,7 @@ public final class Wf_parallel_detector {
         return adjacency;
     }
 
-    private static boolean isValidForkJoinPair(
+    static boolean isValidForkJoinPair(
             int fork, int join, Map<Integer, List<Integer>> adjacency,
             Set<Integer> forkSet, Set<Integer> joinSet) {
         Queue<Integer> queue = new LinkedList<Integer>();
@@ -116,7 +116,7 @@ public final class Wf_parallel_detector {
         return joinPaths != null && joinPaths > 1;
     }
 
-    private static List<Integer> findParallelServices(
+    static List<Integer> findParallelServices(
             Matrix linkMatrix, List<Integer> serviceNodes, int forkNode, int joinNode) {
         List<Integer> parallelServices = new ArrayList<Integer>();
         Set<Integer> serviceSet = new HashSet<Integer>(serviceNodes);

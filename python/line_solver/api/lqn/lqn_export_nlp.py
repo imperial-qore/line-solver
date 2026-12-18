@@ -81,7 +81,13 @@ completion is taken as exponential, and
     E[max] = sum over nonempty S of (-1)^(|S|+1) / sum_{i in S} 1/m(i)
 
 is a rational, analytic, degree-one-homogeneous function of the branch means,
-carried as ONE RESIDUAL per forking entry. The linear block loses that entry's
+carried as ONE RESIDUAL per forking entry. A QUORUM join that fires on k of
+the n branches takes the k-th order statistic instead, the general-k form of
+``fj_ordstat_exp``; the script's ``fj_ordstat_exp`` is that function and
+``fj_max_exp`` its k = n case. Each block carries its quorum in FORK_QUORUM
+(1 <= k <= n); a genuine quorum (k < n) over more than 15 branches is refused by
+name, since fj_ordstat_exp leaves its exact sum there.
+The linear block loses that entry's
 equality and the objective gains a residual, so the counting above is
 preserved. This is the closure ``fj_quorum_moments`` already applies inside
 SolverLN; the difference is that here it sits INSIDE the fixed point rather
@@ -99,10 +105,11 @@ one server for its elapsed time, where a forking entry in fact ties up several
 at once. Simultaneous resource possession is outside QD-AMVA, so a task whose
 entries fork is served right on time and approximately on thread contention.
 
-A QUORUM join, which fires on k of n branches, is refused: the k-th order
-statistic is a different closure and is not this one. So is a branch that
-carries neither host demand nor a call, whose completion time is identically
-zero, and so is a fork nested inside another fork's branch.
+A QUORUM join, which fires on k of n branches, is priced by the k-th order
+statistic above; it is refused only for k < n over more than 15 branches. A
+branch that carries neither host demand nor a call, whose completion time is
+identically zero, is refused, and so is a fork nested inside another fork's
+branch.
 
 The emitted ``solve()`` runs Newton on the square system first, since the
 minimum wanted is a root. Its starting point is the empty network, which is the
@@ -411,9 +418,15 @@ def _read_block(lqn, A, H, srcs, reach, prd, post, pre, quo):
         return None, ('the join %s takes %d AND predecessors where the fork at %s '
                       'opens %d branches' % (nm(j), len(tails), lbl, len(H)))
     q = int(_atv(quo, j))
-    if q != len(H):
-        return None, ('quorum join at %s fires on %d of %d branches; the k-th '
-                      'order statistic is a different closure' % (nm(j), q, len(H)))
+    if q < 1 or q > len(H):
+        return None, ('quorum join at %s fires on %d of %d branches, which no '
+                      'order statistic describes' % (nm(j), q, len(H)))
+    if q < len(H) and len(H) > 15:
+        # fj_ordstat_exp leaves its exact alternating sum for a genuine quorum
+        # over more than MAXEXACT = 15 branches (fj_quorum_moments), which the
+        # program could not differentiate by complex step
+        return None, ('quorum join at %s fires on %d of %d branches; the k-th order '
+                      'statistic is exact only up to 15 branches' % (nm(j), q, len(H)))
 
     branches = [sorted(r - common) for r in Rs]
     seen = set()
@@ -443,7 +456,7 @@ def _read_block(lqn, A, H, srcs, reach, prd, post, pre, quo):
             return None, ('branch %s of the AND-fork at %s has no host demand and '
                           'no call, so its completion time is identically zero'
                           % (nm(H[i]), lbl))
-    return {'join': j, 'tails': tails, 'branches': branches}, ''
+    return {'join': j, 'tails': tails, 'branches': branches, 'quorum': q}, ''
 
 
 # ----------------------------------------------------------------------
@@ -505,6 +518,7 @@ def _collect(lqn, name: Optional[str], fork: str = 'refuse') -> Dict:
     p['fork_branches'] = [[[apos[a] for a in br] for br in b['branches']]
                           for b in blocks]
     p['fork_label'] = [b['label'] for b in blocks]
+    p['fork_quorum'] = [int(b['quorum']) for b in blocks]
 
     p['entry_order'] = _entry_order(p)
     return p
@@ -840,6 +854,8 @@ def _params(p: Dict) -> List[str]:
     L.append(_arr('FORK_ENTRY', p['fork_entry'], 'index into ENTRIES'))
     L.append(_arr('FORK_BRANCHES', p['fork_branches'], 'per block, per branch, into ACTS'))
     L.append(_arr('FORK_LABEL', p['fork_label'], 'fork source -> join target'))
+    L.append(_arr('FORK_QUORUM', p['fork_quorum'],
+                  'branches the join waits for; the branch count is an AND-join'))
     L += _rates(p)
     return L
 
@@ -924,26 +940,36 @@ SEQ_ACTS_OF_ENTRY = [[a for a in ACTS_OF_ENTRY[e] if a not in FORK_ACTS]
                      for e in range(NE)]
 
 
-def fj_max_exp(m):
-    # E[max] of K independent EXPONENTIAL branch completion times of means m.
-    # The max of exponentials is not exponential, but its mean is a rational
-    # function of theirs:
+def fj_ordstat_exp(m, k=None):
+    # Mean of the k-th smallest of n independent EXPONENTIAL branch completion
+    # times of means m, i.e. the instant a k-of-n (quorum) join fires; k = n,
+    # the default, is the AND-join, E[max]. This is LINE's fj_ordstat_exp,
     #
-    #   E[max] = sum over nonempty S of (-1)^(|S|+1) / sum_{i in S} 1/m(i)
+    #   E[X_(k)] = sum_{j=s+1..n} (-1)^(j-s-1) C(j-1,s) e_j,   s = n - k,
+    #   e_j      = sum over |S| = j of 1 / sum_{i in S} 1/m(i),
     #
-    # written here with the reciprocals cleared, so a branch of zero mean
-    # contributes zero instead of dividing by it. Two equal branches of mean D
-    # give 1.5*D, against the 2*D a sequential sum charges and the D a max of
-    # the means would. Homogeneous of degree one, so it does not matter whether
-    # the branch times are read per fork execution or per entry invocation.
+    # (Thomasian, ACM Comput. Surv. 47(2), 2014, Eq. 18-19), written here with
+    # the reciprocals cleared so the program can differentiate it by complex
+    # step. A branch of zero mean completes at once: a subset holding one
+    # contributes zero, the limit of 1/sum 1/m, which counts the branch toward
+    # the quorum as fj_ordstat_exp does by dropping it. Two equal branches of
+    # mean D give 1.5*D under an AND-join, against the 2*D a sequential sum
+    # charges and the D a max of the means would. Homogeneous of degree one, so
+    # it does not matter whether the branch times are read per fork execution or
+    # per entry invocation.
     #
     # THIS IS AN ASSUMPTION ABOUT BRANCH SHAPE, and the program carries no shape
     # otherwise: deterministic branches of the same means would give D. It is
     # the same closure fj_quorum_moments applies inside SolverLN.
-    k = len(m)
+    n = len(m)
+    if k is None:
+        k = n
+    s = n - k
     tot = 0.0
-    for mask in range(1, 1 << k):
-        S = [i for i in range(k) if (mask >> i) & 1]
+    for mask in range(1, 1 << n):
+        S = [i for i in range(n) if (mask >> i) & 1]
+        if len(S) <= s:
+            continue
         num, den = 1.0, 0.0
         for i in S:
             num = num * m[i]
@@ -952,8 +978,18 @@ def fj_max_exp(m):
                 if j != i:
                     q = q * m[j]
             den = den + q
-        tot = tot + (1.0 if len(S) % 2 else -1.0) * num / den
+        if num == 0:
+            continue                    # a zero-mean branch: 1/sum 1/m -> 0
+        c = 1.0                         # C(|S|-1, s)
+        for r in range(s):
+            c = c * (len(S) - 1 - r) / (r + 1)
+        tot = tot + (1.0 if (len(S) - s) % 2 else -1.0) * c * num / den
     return tot
+
+
+def fj_max_exp(m):
+    # E[max] of the branch times: fj_ordstat_exp with k = n, the AND-join.
+    return fj_ordstat_exp(m, len(m))
 
 
 REF_TASKS = [t for t in range(NT) if TASK_ISREF[t]]
@@ -1351,7 +1387,8 @@ def build_residuals():
                     A[i, col('W', a)] += ACT_VISITS[a]
                     for c in CALLS_OF_ACT[a]:
                         A[i, col('R', c)] += ACT_VISITS[a] * CALL_MEAN[c]
-            mnl.append((k, fj_max_exp, -1.0, np.zeros(A.shape[0]), A))
+            mnl.append((k, (lambda m, q=FORK_QUORUM[b]: fj_ordstat_exp(m, q)), -1.0,
+                        np.zeros(A.shape[0]), A))
         k += 1
 
     # host congestion, QD-AMVA. W(a)*G(h) = D(a)*(1 + Qbar(h,a)): the work an
@@ -1576,8 +1613,8 @@ def _sweep(Q, Qt):
             # concurrent branches: held for the longest, not for their sum
             s = _compose(SEQ_ACTS_OF_ENTRY[e], W, R)
             for b in BLOCKS_OF_ENTRY[e]:
-                s += fj_max_exp(np.array([_compose(br, W, R)
-                                          for br in FORK_BRANCHES[b]]))
+                s += fj_ordstat_exp(np.array([_compose(br, W, R)
+                                              for br in FORK_BRANCHES[b]]), FORK_QUORUM[b])
             S[e] = s
         else:
             S[e] = SA[e]
@@ -1782,7 +1819,7 @@ def report(x):
             m = np.array([_compose(br, W, R) for br in FORK_BRANCHES[b]])
             out.append('%-24s %8d %12.6g %12.6g'
                        % (FORK_LABEL[b], m.size, float(m.sum()),
-                          float(fj_max_exp(m))))
+                          float(fj_ordstat_exp(m, FORK_QUORUM[b]))))
         out.append('the concurrent time is E[max] taken over EXPONENTIAL branches; '
                    'see the header')
 

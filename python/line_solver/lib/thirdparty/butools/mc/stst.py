@@ -11,10 +11,9 @@ import numpy.linalg as la
 from .. import checkPrecision, checkInput
 from .check import CheckGenerator, CheckProbMatrix
 # Create a butools-like namespace for backward compatibility
-class _butools_settings:
-    checkPrecision = checkPrecision
-    checkInput = checkInput
-butools = _butools_settings()
+# The package itself, so that its flags (checkInput, checkPrecision, verbose)
+# are read when used; a class copying them here froze them at import time.
+from ... import butools
 
 
 def CRPSolve (Q):

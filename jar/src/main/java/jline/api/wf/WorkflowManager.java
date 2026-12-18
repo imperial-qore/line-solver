@@ -262,7 +262,8 @@ public class WorkflowManager {
         Wf_analyzer.DetectedPatterns patterns = analysis.detectedPatterns;
         metrics.put("sequenceEfficiency", calculateSequenceEfficiency(patterns.sequences));
         metrics.put("parallelEfficiency", calculateParallelEfficiency(patterns.parallels));
-        metrics.put("loopEfficiency", calculateLoopEfficiency(patterns.loops, analysis.originalWorkflow.linkMatrix));
+        metrics.put("loopEfficiency", calculateLoopEfficiency(patterns.loops, analysis.originalWorkflow.linkMatrix,
+                analysis.originalWorkflow.routerNodes));
         metrics.put("branchEfficiency", calculateBranchEfficiency(patterns.branches));
         return metrics;
     }
@@ -283,10 +284,18 @@ public class WorkflowManager {
         return Math.max(0.1, 1.0 - (avgParallelism - 2.0) / 10.0);
     }
 
-    private double calculateLoopEfficiency(List<Integer> loops, Matrix linkMatrix) {
+    /**
+     * One minus the mean loop probability of the detected loops, each read off
+     * the link matrix by {@link Wf_loop_detector#getLoopProbability} (the same
+     * average as the analysis's loopStats avgLoopProbability).
+     */
+    private double calculateLoopEfficiency(List<Integer> loops, Matrix linkMatrix, List<Integer> routerNodes) {
         if (loops.isEmpty()) return 1.0;
-        // Simplified: average probability of 0.5 per loop
-        double avgProb = 0.5;
+        double sum = 0.0;
+        for (Integer loopNode : loops) {
+            sum += Wf_loop_detector.getLoopProbability(loopNode, linkMatrix, routerNodes);
+        }
+        double avgProb = sum / loops.size();
         return 1.0 - avgProb;
     }
 

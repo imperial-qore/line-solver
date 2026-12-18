@@ -8,8 +8,9 @@ function [Q,U,R,T,C,X,lG,runtime] = solver_ba_spnlp_analyzer(sn, options)
 %
 % METHOD NAMES. Four, in two families:
 %
-%   spnlp2.upper     Markovian LP, upper side          exponential firing
-%   spnlp2.lower     Markovian LP, lower side          exponential firing
+%   spnlp2.upper     Markovian LP, upper side          exponential firing,
+%                                                      phase-type expanded
+%   spnlp2.lower     Markovian LP, lower side          (Liu 1998, Sec. 7)
 %   spnlp1.upper  operational LP, upper side        any phase-type firing
 %   spnlp1.lower  operational LP, lower side        any phase-type firing
 %
@@ -67,9 +68,11 @@ end
 % ----- model gates -----
 % BA_SPNLP_REFUSAL is the predicate SolverBA.supportsModelMethod reports, so
 % the run raises the sentence the report gave: a Petri net at all, no queueing
-% place, and every firing mode timed with one finite constant rate (phase-type
-% admitted by the operational pair alone). SPN_LPBND keeps its own copies of
-% the mode tests as the library's guard.
+% place, and every firing mode timed with one finite constant rate (a
+% phase-type mode is read by its mean on the operational pair and expanded into
+% the state machine of its phases on the Markovian one, which refuses it only
+% when another mode can disable it before it fires). SPN_LPBND keeps its own
+% copies of the mode tests as the library's guard.
 reason = ba_spnlp_refusal(sn, method);
 if ~isempty(reason)
     line_error('LINE:unsupported:Structure', mfilename, '%s', reason);

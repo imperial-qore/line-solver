@@ -21,10 +21,11 @@
  * the first window that reaches the end of the trace, because from there on
  * the count is censored.
  *
- * DIVERGENCE, MATLAB vs JAR: the JAR compares CS[cur+1]-CS[i] with its CS
- * indexed from 0, where CS[i] is the epoch of arrival i-1, not i. Its window
- * therefore starts one arrival too early and its counts are shifted by one
- * index relative to MATLAB. MATLAB is the reference here.
+ * JAR AGREEMENT (since 2026-12-03): Trace_var.trace_iat2counts delegates to
+ * Mtrace_count.mtrace_iat2counts, a 1-based transcription of the MATLAB loop
+ * (CS[k] is the sum of the first k inter-arrival times, truncation at the first
+ * window that reaches the end included), so the three codebases count the same
+ * windows. The JAR formerly indexed CS from 0 and shifted every count by one.
  *
  * ARITHMETIC: only additions and comparisons, exact in Rational.
  */

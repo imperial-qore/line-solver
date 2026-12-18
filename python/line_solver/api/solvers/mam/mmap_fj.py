@@ -1203,8 +1203,9 @@ def solver_mam_basic_mmap(sn: NetworkStruct,
         K = sn.nclasses
         C = sn.nchains
         rates = np.asarray(sn.rates, dtype=np.float64)
-        refstat = np.asarray(sn.refstat).flatten().astype(int)
         inchain_map = getattr(sn, 'inchain', None) or {}
+        from ...sn.refstat_chain import sn_get_refstat_chain
+        refstatchain = sn_get_refstat_chain(sn, inchain_map)
         lambda_r = np.zeros(K)
         for c in range(C):
             if c not in inchain_map:
@@ -1212,7 +1213,7 @@ def solver_mam_basic_mmap(sn: NetworkStruct,
             inchain = np.asarray(inchain_map[c]).flatten().astype(int)
             if inchain.size == 0:
                 continue
-            lambdas_inchain = rates[refstat[inchain[0]], inchain]
+            lambdas_inchain = rates[int(refstatchain[c]), inchain]  # chain anchor
             lambdas_inchain = lambdas_inchain[np.isfinite(lambdas_inchain)]
             lambda_r[inchain] = float(np.sum(lambdas_inchain))
         result = solver_mam_basic_mmap_inner(sn, options, lambda_r)

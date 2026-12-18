@@ -677,14 +677,47 @@ public class REPL {
      * Save the current model
      */
     private void saveModel(String filename) {
-        writer.println("Save functionality not yet implemented");
+        if (currentNetwork == null) {
+            writer.println("No network defined. Use 'new network' first.");
+            return;
+        }
+        try {
+            LineModelIO.save(currentNetwork, filename);
+            writer.println("Saved network " + currentNetwork.getName() + " to " + filename);
+        } catch (IOException e) {
+            writer.println("Error saving model: " + e.getMessage());
+        }
     }
     
     /**
-     * Load a model from file
+     * Load a model from file (line-model JSON, as written by save), replacing the current network. The node and
+     * class names of the loaded network become the names the other commands refer to; variables are kept.
      */
     private void loadModel(String filename) {
-        writer.println("Load functionality not yet implemented");
+        Object model;
+        try {
+            model = LineModelIO.load(filename);
+        } catch (IOException e) {
+            writer.println("Error loading model: " + e.getMessage());
+            return;
+        }
+        if (!(model instanceof Network)) {
+            writer.println("Cannot load " + filename + ": the REPL edits a Network, but the file holds a "
+                    + model.getClass().getSimpleName());
+            return;
+        }
+        currentNetwork = (Network) model;
+        nodes.clear();
+        jobClasses.clear();
+        routingMatrix = null;
+        for (Node node : currentNetwork.getNodes()) {
+            nodes.put(node.getName(), node);
+        }
+        for (JobClass jobClass : currentNetwork.getClasses()) {
+            jobClasses.put(jobClass.getName(), jobClass);
+        }
+        writer.println("Loaded network " + currentNetwork.getName() + " from " + filename
+                + " (" + nodes.size() + " nodes, " + jobClasses.size() + " classes)");
     }
     
     /**
@@ -815,6 +848,9 @@ public class REPL {
                 tokens.add(matcher.group(1));
             } else if (matcher.group(2) != null) {
                 tokens.add(matcher.group(2));
+            } else if (matcher.group(3).startsWith("#")) {
+                // An unquoted word starting with # opens a comment that runs to the end of the line
+                break;
             } else {
                 tokens.add(matcher.group(3));
             }
@@ -1105,7 +1141,7 @@ public class REPL {
         writer.println("  - Names are case-sensitive");
         writer.println("  - Quotes optional for single-word names");
         writer.println("  - Use quotes for names with spaces: \"Web Server\"");
-        writer.println("  - Comments start with # (not implemented yet)");
+        writer.println("  - Comments start with # and run to the end of the line (whole-line or trailing)");
         writer.println("  - Commands are case-insensitive");
         writer.println("  - Partial command matching supported (e.g., 'q' for 'quit')");
     }

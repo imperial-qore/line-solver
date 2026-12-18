@@ -5,8 +5,14 @@ empty = cellfun(@isempty, MMAP);
 MMAP(empty)=[];
 n = length(MMAP);
 
-if nargin<2%~exist('config','var')
-    config = struct('merge','default');
+if nargin<2 || isempty(config)
+    config = struct();
+end
+if ~isfield(config,'merge')
+    config.merge = 'default';
+end
+if ~isfield(config,'compress')
+    config.compress = 'default';
 end
 
 if n == 1
@@ -17,26 +23,20 @@ else
         case {'default','super'}
             SMMAP = MMAP{1};
             for j=2:n
-                if ~isempty(MMAP{j})
-                    SMMAP = mmap_super(SMMAP, MMAP{j},'match');
-                end
+                SMMAP = mmap_super(SMMAP, MMAP{j},'match');
             end
         case 'mixture'
             SMMAP = MMAP{1};
             for j=2:n
-                if ~isempty(MMAP{j})
-                    SMMAP = mmap_super(SMMAP, MMAP{j},'match');
-                    if mmap_isfeasible(SMMAP)
-                        SMMAP = mmap_mixture_fit_mmap(SMMAP);
-                    end
+                SMMAP = mmap_super(SMMAP, MMAP{j},'match');
+                if mmap_isfeasible(SMMAP)
+                    SMMAP = mmap_mixture_fit_mmap(SMMAP);
                 end
             end
         case 'interpos'
             FLOW = {};
             for j=1:n
-                if ~isempty(MMAP{j})
-                    FLOW{end+1} = m3pp2m_fitc_theoretical(MMAP{j}, 'exact_delta', 1, 1e6);
-                end
+                FLOW{end+1} = m3pp2m_fitc_theoretical(MMAP{j}, 'exact_delta', 1, 1e6);
             end
             SMMAP = m3pp2m_interleave(FLOW);
             % the interleave concatenates the class lists of its flows, while mark k

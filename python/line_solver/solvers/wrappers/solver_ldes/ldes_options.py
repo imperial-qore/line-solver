@@ -259,6 +259,21 @@ class LNLDESResult:
 
     cache_metrics: list = field(default_factory=list)
 
+    # Transient series (--timespan, the document's `transient` block, 2026-12-14).
+    # t is the grid k*T/tranobs (k = 0..tranobs); each series is [ntimes x nidx], row k
+    # the instant t[k] and column i the element of the same index as QLN. Row 0 is
+    # the empty start state, row k the bucket ending at t[k]. ULNt is RAW like ULN
+    # (busy servers). The *CI arrays are half-widths across `tran_replications`
+    # independent paths (None for one path). None on a steady-state run.
+    t: Optional[np.ndarray] = None
+    QLNt: Optional[np.ndarray] = None
+    ULNt: Optional[np.ndarray] = None
+    TLNt: Optional[np.ndarray] = None
+    QLNtCI: Optional[np.ndarray] = None
+    ULNtCI: Optional[np.ndarray] = None
+    TLNtCI: Optional[np.ndarray] = None
+    tran_replications: int = 0
+
     entryRespTimeSamples: Optional[list] = None
     """Per-entry response time observations, one array per entry in LOCAL index
     space. ``RLN`` is their mean; these are what ``getCdfRespT`` builds the

@@ -105,6 +105,12 @@ QrfRates<T> qrf_build_q(std::size_t M, const std::vector<int>& K, const Matrix<T
  * alpha[i,n] multiplying BOTH the background term v and the completion term
  * rt[i,i] mu. Dropping alpha from the v term is as wrong as dropping the index.
  *
+ * @param M  number of queues
+ * @param K  phases per queue
+ * @param mu (M x Kmax*Kmax) completion rates
+ * @param v  (M x Kmax*Kmax) background rates
+ * @param rt (M x M) routing matrix
+ * @param N  total population
  * @param alpha (M x N), 0-based in the population, so alpha(i, n-1) is the
  *              AMPL alpha[i,n]; an empty matrix means all ones
  */
@@ -172,8 +178,12 @@ struct QrfConstraints {
  *
  * @param x  decision vector
  * @param q  the rates, whose arity selects the model
+ * @param M  number of queues
+ * @param MR number of rows of the blocking-state matrix
  * @param BB (MR x M) blocking-state matrix
  * @param F  (M) capacity per queue
+ * @param N  total population
+ * @param K  phases per queue
  */
 template <class T>
 QrfConstraints<T> sub_qrfcon_noblo(const std::vector<T>& x, const QrfRates<T>& q, std::size_t M,
@@ -476,8 +486,9 @@ QrfMetrics<T> qrf_noblo_mmi(std::size_t M, const std::vector<int>& K, std::size_
  *
  * The polytope, the phase-1 feasible start and the NLP call are exactly those
  * of `qrf_noblo_mmi`; the objective is the only difference. See
- * `bethe_objective` in `mapqn_qrf_common.h` for what it is and why the uniform
- * edge weight is lambda = 1/M.
+ * `bethe_objective` in `mapqn_qrf_common.h` for the sharp global convexity
+ * threshold lambda = 1/(M-1), the perspective form, and consistent mixture
+ * smoothing.
  *
  * ONE SOLVE, NO RESTARTS. The objective is convex on this polytope, so there
  * is no second local minimum for a restart to find; the single solve from the
@@ -535,6 +546,12 @@ QrfMetrics<T> qrf_noblo_mem(const std::vector<std::pair<Matrix<T>, Matrix<T>>>& 
  * rate at which a station empties at population n from the rate at n', so the
  * polytope stops pinning the utilization.
  *
+ * @param M  number of queues
+ * @param K  phases per queue
+ * @param N  total population
+ * @param mu (M x Kmax*Kmax) completion rates
+ * @param v  (M x Kmax*Kmax) background rates
+ * @param rt (M x M) routing matrix
  * @param alpha (M x N) load-dependent scaling, alpha(i, n-1) being the AMPL
  *              alpha[i,n]; an empty matrix means all ones
  */

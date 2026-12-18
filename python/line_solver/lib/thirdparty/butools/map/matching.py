@@ -17,10 +17,9 @@ from .basemap import MarginalMomentsFromMAP, LagCorrelationsFromMAP
 from ..moments.conv import MomsFromReducedMoms
 
 from .. import checkInput, checkPrecision
-class _butools_settings:
-    checkInput = checkInput
-    checkPrecision = checkPrecision
-butools = _butools_settings()
+# The package itself, so that its flags (checkInput, checkPrecision, verbose)
+# are read when used; a class copying them here froze them at import time.
+from ... import butools
 
 
 def MRAPFromMoments (moms, Nm):

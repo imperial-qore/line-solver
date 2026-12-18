@@ -1,4 +1,4 @@
-function solver = chooseSolverRanked(self, order, methodToken)
+function [solver, remaining] = chooseSolverRanked(self, order, methodToken)
 % SOLVER = CHOOSESOLVERRANKED(ORDER, METHODTOKEN)
 %
 % First solver in ORDER (a vector of CANDIDATE_* slot ids) that exists and
@@ -21,6 +21,7 @@ if nargin < 3
 end
 
 solver = [];
+remaining = [];
 for k = 1:numel(order)
     s = order(k);
     if s < 1 || s > numel(self.solvers) || isempty(self.solvers{s})
@@ -34,11 +35,12 @@ for k = 1:numel(order)
             % LayeredNetwork solvers return [bool, reason]; take the first output.
             supported = candidate.supports(self.model);
         end
-    catch
-        supported = true;
-    end
-    if supported && s == self.CANDIDATE_CTMC
-        supported = SolverCTMC.isStateSpaceTractable(self.model, candidate.getOptions());
+        if supported && isa(candidate, 'SolverCTMC')
+            supported = SolverCTMC.isStateSpaceTractable(self.model, candidate.getOptions());
+        end
+    catch ME
+        self.candidateFailed(ME, class(candidate));
+        continue
     end
     if supported
         % Pin the delegate's method: the gate above only ASKED whether the
@@ -53,6 +55,7 @@ for k = 1:numel(order)
         end
         candidate.setOptions(opts);
         solver = candidate;
+        remaining = order(k+1:end);
         return
     end
 end

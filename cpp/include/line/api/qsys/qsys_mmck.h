@@ -75,12 +75,15 @@ MmckResult<T> qsys_mmck(const T& lambda, const T& mu, unsigned c, unsigned K) {
     if (K < c) throw InputError("qsys_mmck: K must be an integer >= c");
 
     const T a = lambda / mu;
-    const T rho = a / num_traits<T>::from_int(static_cast<long>(c));
-
+    // Recur outwards from a mode so weights stay bounded, including in rational arithmetic.
+    unsigned mode = 0;
+    while (mode < K && num_traits<T>::from_int(std::min(mode + 1, c)) <= a) ++mode;
     std::vector<T> p(K + 1, zero);
-    for (unsigned n = 0; n < c; ++n) p[n] = num_pow_int(a, n) / num_factorial<T>(n);
-    const T ac_over_cfact = num_pow_int(a, c) / num_factorial<T>(c);
-    for (unsigned n = c; n <= K; ++n) p[n] = ac_over_cfact * num_pow_int(rho, n - c);
+    p[mode] = one;
+    for (unsigned n = mode; n > 0; --n)
+        p[n-1] = p[n] * (num_traits<T>::from_int(std::min(n, c)) / a);
+    for (unsigned n = mode + 1; n <= K; ++n)
+        p[n] = p[n-1] * (a / num_traits<T>::from_int(std::min(n, c)));
 
     T S = zero;
     for (const T& v : p) S += v;
@@ -97,7 +100,9 @@ MmckResult<T> qsys_mmck(const T& lambda, const T& mu, unsigned c, unsigned K) {
     r.meanQueueLength = L;
     r.meanQueueLengthQ = Lq;
     r.lossProbability = p[K];
-    const T lambdaEff = lambda * (one - p[K]);
+    T admitted = zero;
+    for (unsigned n = 0; n < K; ++n) admitted += p[n];
+    const T lambdaEff = lambda * admitted;
     r.throughput = lambdaEff;
     r.utilization = lambdaEff / (num_traits<T>::from_int(static_cast<long>(c)) * mu);
     if (lambdaEff > zero) {
@@ -111,7 +116,7 @@ MmckResult<T> qsys_mmck(const T& lambda, const T& mu, unsigned c, unsigned K) {
     for (unsigned n = 0; n <= K; ++n) EN2 += num_traits<T>::from_int(static_cast<long>(n) * n) * p[n];
     r.varQueueLength = EN2 - L * L;
     r.arrivalDist.resize(K);
-    for (unsigned n = 0; n < K; ++n) r.arrivalDist[n] = p[n] / (one - p[K]);
+    for (unsigned n = 0; n < K; ++n) r.arrivalDist[n] = p[n] / admitted;
     // an admitted arrival finding nw >= c jobs waits Erlang(nw-c+1, c mu)
     const T theta = num_traits<T>::from_int(static_cast<long>(c)) * mu;
     T probWait = zero, EW2 = zero;

@@ -26,23 +26,25 @@
 % strongly connected marked graph and all four transitions carry the same
 % throughput.
 %
-% Table 2 of the paper reports four bound columns on five rate vectors. All
-% four are reproduced below to the three decimals it prints. The one column not
-% reproduced is its u.b.1, which is the upper side further tightened by the
-% subnet-throughput theorems (its Thms 1 and 2); those are not implemented, so
-% u.b.2 is the column to compare against.
+% Table 2 of the paper reports five bound columns on five rate vectors, and all
+% five are reproduced below to the three decimals it prints. u.b.1 is the
+% upper side further tightened by the subnet-throughput theorems (its Thms 1
+% and 2), which are opt-in through OPTIONS.subnet: each mode's throughput is
+% capped by its throughput in a circuit of the marked graph (or a strongly
+% connected state machine) considered in isolation, solved exactly as a
+% product form.
 mus = [1 1.25 2 0.5; 1 1.25 2 2.5; 1 1.25 1.25 2.5; 1 1.25 1.25 1; ...
     1.111 1.111 1.111 1.111];
-pub = [1.165 1.951 2.000 0.930 2.000
-       1.829 2.978 3.529 1.481 4.000
-       1.581 2.873 3.333 1.333 4.000
-       1.359 2.757 3.333 1.111 4.000
-       1.350 2.667 2.963 1.111 4.444];
+pub = [1.165 1.951 2.000 0.930 2.000 1.994
+       1.829 2.978 3.529 1.481 4.000 3.306
+       1.581 2.873 3.333 1.333 4.000 3.306
+       1.359 2.757 3.333 1.111 4.000 3.306
+       1.350 2.667 2.963 1.111 4.444 2.963];
 
 line_printf('\nLiu (1998) Table 2: total throughput of the production line\n');
-line_printf('%-5s %-32s %-19s %-19s\n', 'case', 'Markovian LP', 'published', 'operational LP');
-line_printf('%-5s %9s %9s %9s   %9s %9s   %9s %9s\n', ...
-    '', 'lower', 'simul', 'upper', 'l.b.', 'u.b.2', 'o.l.b.', 'o.u.b.');
+line_printf('%-5s %-42s %-29s %-19s\n', 'case', 'Markovian LP', 'published', 'operational LP');
+line_printf('%-5s %9s %9s %9s %9s   %9s %9s %9s   %9s %9s\n', ...
+    '', 'lower', 'simul', 'upper1', 'upper2', 'l.b.', 'u.b.1', 'u.b.2', 'o.l.b.', 'o.u.b.');
 for c = 1:size(mus,1)
     sn = i_prodline(mus(c,:)).getStruct();
     % The liveness rows of the reference's Table 1 are OPT-IN, because they hold
@@ -51,10 +53,11 @@ for c = 1:size(mus,1)
     % are the whole of the lower side, so the published l.b. needs them.
     bLo = spn_lpbnd(sn, struct('markovian', true, 'assumelive', true));
     bUp = spn_lpbnd(sn, struct('markovian', true));
+    bUp1 = spn_lpbnd(sn, struct('markovian', true, 'subnet', true));
     bOp = spn_lpbnd(sn, struct('markovian', false, 'assumelive', true));
-    line_printf('%-5d %9.4f %9.4f %9.4f   %9.3f %9.3f   %9.4f %9.4f\n', c, ...
-        sum(bLo.modeTput(1,:)), pub(c,2), sum(bUp.modeTput(2,:)), ...
-        pub(c,1), pub(c,3), sum(bOp.modeTput(1,:)), sum(bOp.modeTput(2,:)));
+    line_printf('%-5d %9.4f %9.4f %9.4f %9.4f   %9.3f %9.3f %9.3f   %9.4f %9.4f\n', c, ...
+        sum(bLo.modeTput(1,:)), pub(c,2), sum(bUp1.modeTput(2,:)), sum(bUp.modeTput(2,:)), ...
+        pub(c,1), pub(c,6), pub(c,3), sum(bOp.modeTput(1,:)), sum(bOp.modeTput(2,:)));
 end
 
 %% Through SolverBA, on a net with an inhibitor arc

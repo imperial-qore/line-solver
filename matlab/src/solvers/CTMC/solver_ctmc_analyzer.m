@@ -1,4 +1,4 @@
-function [QN,UN,RN,TN,CN,XN,InfGen,StateSpace,StateSpaceAggr,EventFiltration,runtime,fname,sncopy,AuxFiltration,StartN,PreemptN] = solver_ctmc_analyzer(sn, options, stationaryFcn)
+function [QN,UN,RN,TN,CN,XN,InfGen,StateSpace,StateSpaceAggr,EventFiltration,runtime,fname,sncopy,AuxFiltration,StartN,PreemptN,probSysState] = solver_ctmc_analyzer(sn, options, stationaryFcn)
 % [QN,UN,RN,TN,CN,XN,INFGEN,STATESPACE,STATESPACEAGGR,EVENTFILTRATION,RUNTIME,FNAME,sn,AUXFILTRATION,STARTN,PREEMPTN] = SOLVER_CTMC_ANALYZER(sn, OPTIONS)
 %
 % AUXFILTRATION carries the derived START/PREEMPT filtrations (see
@@ -99,7 +99,13 @@ elseif issym(InfGen)
     probSysState = ctmc_solve(InfGen, options);
 else
     LineConsole.step('solving for the stationary distribution');
-    probSysState = ctmc_stationary(InfGen, StateSpace, sn, options);
+    % a vanishing initial state is carried through the complementation as its
+    % first-entry distribution (solver_ctmc, AuxFiltration.pi0)
+    pi0seed = [];
+    if isstruct(AuxFiltration) && isfield(AuxFiltration,'pi0')
+        pi0seed = AuxFiltration.pi0;
+    end
+    probSysState = ctmc_stationary(InfGen, StateSpace, sn, options, pi0seed);
 end
 LineConsole.step('stationary distribution obtained, computing the mean metrics');
 probSysState = probSysState(:)';
@@ -397,6 +403,16 @@ for k=1:K
         end
     end
     CN(k) = NK(k)./XN(k);
+end
+
+% Matching (FCFM) stations: matched jobs leave inside the arrival transition,
+% so no DEP rate exists; the matched throughput and the response time over
+% accepted arrivals are read off the stationary distribution.
+for ist = find(sched(:)' == SchedStrategy.FCFM)
+    cols = istSpaceShift(ist) + (1:istSpaceWidth(ist));
+    [TN(ist,:), accN] = solver_ctmc_matching_tput(sn, ist, StateSpace(wset, cols), probSysState);
+    RN(ist,:) = QN(ist,:) ./ accN;
+    RN(ist, accN <= 0) = 0;
 end
 
 QN(isnan(QN))=0;

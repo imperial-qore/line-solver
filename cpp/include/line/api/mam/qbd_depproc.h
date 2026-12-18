@@ -23,7 +23,7 @@
  *
  * ETAQA keeps levels 0..n-1 explicitly and lumps every level from n upwards
  * into a single aggregate block, using G to describe how the aggregate returns
- * to level n-1: Bbar = B + F G and Bhat = F G, with Lhat = F + L. The
+ * to level n-1: Bbar = B - F G and Bhat = F G, with Lhat = F + L. The
  * descriptor has (n+1) blocks of order na*ns; a transition that carries a
  * departure goes into D1 and everything else into D0.
  *
@@ -32,41 +32,17 @@
  * reduction cannot be exact. Everything downstream of R and G is a finite
  * sequence of matrix products and inverses.
  *
- * REFERENCE DEFECTS (reproduced here verbatim, see the tests).
- *
- * 1. qbd_depproc_etaqa returns a pair (D0, D1) that is NOT a conservative
- *    generator: (D0 + D1) e is nonzero in the last two block rows, so the
- *    result is not a MAP and map_lambda / map_prob applied to it are
- *    meaningless. Two independent causes, both an off-by-one in the block
- *    index arithmetic:
- *      a) the line
- *           D0(((n-1)*lvlsz+1):n*lvlsz, ((n-1)*lvlsz+1):n*lvlsz) = Lhat
- *         addresses the FULL padded matrix, whose block rows are 0..n after
- *         the two zero paddings, so it writes Lhat = F + L into block
- *         (n-1, n-1), the last EXPLICIT level, and not into block (n, n), the
- *         aggregate. Block (n-1, n-1) already has the up-block F sitting at
- *         (n-1, n), so that row acquires F twice and its row sum becomes F e
- *         instead of 0, while the aggregate keeps a bare L.
- *      b) the aggregate row carries both Bbar = B + F G at (n, n-1) and
- *         Bhat = F G at (n, n), so F G is counted twice there; the row sum is
- *         F G e = F e rather than 0.
- *    Measured on the M/M/1 instance of the test (lambda = 0.6, mu = 1, n = 4):
- *    ||(D0 + D1) e||_inf = 0.6 = lambda, concentrated in exactly those two
- *    rows and zero everywhere else.
- *
- * 2. qbd_depproc_etaqa_ps additionally puts the FULL down-block Bbar at
- *    (n, n-1) into BOTH D0 and D1, instead of splitting it (1 - 1/n) / (1/n)
- *    the way it splits B at every explicit level and Bhat at the aggregate.
- *    The aggregate therefore fires that transition at twice its rate, once as
- *    a departure and once silently, and (D0 + D1) e picks up a further Bbar e.
- *    It also divides by j at level j starting from j = 1, so the level-1 row
- *    gets B * (1 - 1/1) = 0 for the non-departure part, which is right, but
- *    the loop stops at n-1 and never treats the boundary the same way.
- *
- * The port does NOT repair either: these functions are the reference for the
- * JAR and Python ports and a silent divergence would be worse than a
- * reproduced defect. qbd_depproc_etaqa_residual below measures ||(D0+D1)e||_inf
- * so a caller can see it, and the tests pin the measured value.
+ * CONSERVATION (fixed 2026-11-29 in all four codebases). The MATLAB reference
+ * used to return a descriptor whose (D0 + D1) e was nonzero in the last two
+ * block rows (||.||_inf = lambda on M/M/1): Lhat was written to block
+ * (n-1, n-1) instead of the aggregate (n, n), and the aggregate down-block was
+ * B + F G next to F G, counting F G twice; the PS variant also put the full
+ * down-block into both D0 and D1. The aggregate down-block is now B - F G, so
+ * each row sums to (L + F + B) e = 0, and the PS variant splits it
+ * (n-1)/n : 1/n like Bhat. The FCFS result is then EXACT: rate, SCV and lag-1
+ * autocorrelation equal those of the untruncated departure process to 1e-12.
+ * It is a signed representation (a RAP), because B - F G can be negative, so
+ * solver_mam's map_normalize, which clips negatives, gives up that exactness.
  */
 
 #include <cstddef>
@@ -113,7 +89,7 @@ struct EtaqaPieces {
     Matrix<T> F, L, B, L0;
     Matrix<T> R, G;
     Matrix<T> Lhat;  ///< F + L
-    Matrix<T> Bbar;  ///< B + F G
+    Matrix<T> Bbar;  ///< B - F G
     Matrix<T> Bhat;  ///< F G
     std::size_t lvlsz;
 };
@@ -133,7 +109,7 @@ EtaqaPieces<T> etaqa_pieces(const Map<T>& arrival, const Map<T>& service) {
     // G recomputation rationale: see _kb/03-api-layer.md (cpp port notes: mam)
     p.G = matmul(inverse(msub(mscale(p.L, T(num_traits<T>::from_int(-1))), matmul(p.R, p.B))), p.B);
     p.Lhat = madd(p.F, p.L);
-    p.Bbar = madd(p.B, matmul(p.F, p.G));
+    p.Bbar = msub(p.B, matmul(p.F, p.G));
     p.Bhat = matmul(p.F, p.G);
     return p;
 }
@@ -168,8 +144,8 @@ Map<T> qbd_depproc_etaqa(const Map<T>& arrival, const Map<T>& service, std::size
     // Boundary row: [L0, F] over the first two block columns.
     put_block(D0, 0, 0, p.L0);
     put_block(D0, 0, 1, p.F);
-    // Reference defect 1a: Lhat lands on block (n-1, n-1), not on the aggregate.
-    put_block(D0, n - 1, n - 1, p.Lhat);
+    // The aggregate's local block: an arrival there stays in the aggregate.
+    put_block(D0, n, n, p.Lhat);
 
     Matrix<T> D1(dim, dim, zero);
     put_block(D1, n, n - 1, p.Bbar);
@@ -211,13 +187,13 @@ Map<T> qbd_depproc_etaqa_ps(const Map<T>& arrival, const Map<T>& service, std::s
     for (std::size_t r = 1; r + 1 <= n; ++r) put_block(D0, r, r + 1, p.F);
     put_block(D0, 0, 0, p.L0);
     put_block(D0, 0, 1, p.F);
-    put_block(D0, n - 1, n - 1, p.Lhat);
-    // Reference defect 2: the full Bbar goes into D0 as well as into D1.
-    add_block(D0, n, n - 1, p.Bbar);
+    put_block(D0, n, n, p.Lhat);
+    // The aggregate's completions split (n-1)/n hidden and 1/n observed.
+    add_block(D0, n, n - 1, mscale(p.Bbar, T((nT - one) / nT)));
     add_block(D0, n, n, mscale(p.Bhat, T((nT - one) / nT)));
 
     Matrix<T> D1(dim, dim, zero);
-    put_block(D1, n, n - 1, p.Bbar);
+    put_block(D1, n, n - 1, mscale(p.Bbar, T(one / nT)));
     put_block(D1, n, n, mscale(p.Bhat, T(one / nT)));
 
     for (std::size_t j = 1; j + 1 <= n; ++j) {
@@ -233,8 +209,8 @@ Map<T> qbd_depproc_etaqa_ps(const Map<T>& arrival, const Map<T>& service, std::s
 }
 
 /**
- * ||(D0 + D1) e||_inf, zero for a genuine MAP. Exposed so a caller can see
- * reference defects 1 and 2 rather than discovering them downstream.
+ * ||(D0 + D1) e||_inf, zero (to rounding) for a conservative descriptor.
+ * Both constructions above satisfy it since the 2026-11-29 fix.
  */
 template <class T>
 T qbd_depproc_residual(const Map<T>& m) {

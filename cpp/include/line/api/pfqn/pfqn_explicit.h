@@ -38,9 +38,13 @@
  * therefore gated on num_traits<T>::has_transcendental; a caller that wants the
  * same constant in exact arithmetic wants pfqn_ca.
  *
- * ADMISSIBILITY. Single-server load-independent queues only: infinite servers
- * need the integral form of Corollary 3.4 and load-dependent rates need
- * pfqn_explicit_ld, which keeps this closed form as its inner kernel.
+ * THINK TIME. Infinite servers enter through Corollary 3.4: applying the
+ * finite difference (13) to the integrand of Eq. (20) leaves the same outer
+ * sum, with g_t(|N|) the single-class constant of the K queues at theta_k(t)
+ * and one delay of demand z_t = sum_r t_r Z(r), i.e. the positive-weight
+ * convolution sum_m z_t^m/m! gq_t(|N|-m) with the queue-only constant gq_t of
+ * Eqs. (15)-(16). Load-dependent rates need pfqn_explicit_ld, which keeps this
+ * closed form as its inner kernel.
  */
 
 #include <algorithm>
@@ -258,6 +262,95 @@ SignedLse<T> explicit_grepeated(const std::vector<T>& th, const T& Nt, std::size
     return explicit_signed_logsumexp(lin, sgv);
 }
 
+/**
+ * Single-class constant of K queues at demands th and one delay of demand z,
+ * population Nt: Corollary 3.4 of Casale (SIGMETRICS 2017) at one class, i.e.
+ * the convolution sum_m z^m/m! gq(Nt-m) of the delay term with the queue-only
+ * constant gq of Eq. (15) (distinct = true) or Eq. (16). gq(0) = 1 is taken
+ * exactly rather than read off an alternating partial fraction, and z = 0
+ * keeps the m = 0 term alone. Shared with pfqn_explicit_ld.
+ */
+template <class T>
+SignedLse<T> explicit_gdelay(const std::vector<T>& th, long Nt, std::size_t K, const T& z,
+                             bool distinct, double tol) {
+    using std::log;
+    const T zero = num_traits<T>::from_int(0);
+    const double dinf = std::numeric_limits<double>::infinity();
+    const long mmax = (z > zero) ? Nt : 0L;
+    std::vector<T> lterm(static_cast<std::size_t>(mmax + 1), num_traits<T>::from_double(-dinf));
+    std::vector<double> sterm(static_cast<std::size_t>(mmax + 1), 0.0);
+    double loss = 0.0;
+    for (long m = 0; m <= mmax; ++m) {
+        const long n = Nt - m;
+        SignedLse<T> q;
+        if (n == 0) {
+            q.lS = zero;
+            q.sgn = 1;
+            q.lossDigits = 0.0;
+        } else if (distinct) {
+            q = explicit_gdistinct(th, num_traits<T>::from_int(n), K);
+        } else {
+            q = explicit_grepeated(th, num_traits<T>::from_int(n), K, tol);
+        }
+        loss = std::max(loss, q.lossDigits);
+        if (q.sgn != 0) {
+            const std::size_t mi = static_cast<std::size_t>(m);
+            if (m > 0) {
+                lterm[mi] = T(q.lS + num_traits<T>::from_int(m) * log(z) -
+                              num_factln<T>(num_traits<T>::from_int(m)));
+            } else {
+                lterm[mi] = q.lS;
+            }
+            sterm[mi] = static_cast<double>(q.sgn);
+        }
+    }
+    if (mmax == 0) {
+        SignedLse<T> out;
+        out.lS = (sterm[0] != 0.0) ? lterm[0] : num_traits<T>::from_double(-dinf);
+        out.sgn = (sterm[0] != 0.0) ? static_cast<int>(sterm[0]) : 0;
+        out.lossDigits = loss;
+        return out;
+    }
+    SignedLse<T> out = explicit_signed_logsumexp(lterm, sterm);
+    out.lossDigits = std::max(out.lossDigits, loss);
+    return out;
+}
+
+/**
+ * Think times as R per-class totals: the rows of a D x R matrix summed by the
+ * caller, so an empty vector means none. Throws on a wrong length or a
+ * negative entry. Shared with pfqn_explicit_ld.
+ */
+template <class T>
+std::vector<T> explicit_think_vector(const std::vector<T>& Z, std::size_t R, const char* caller) {
+    const T zero = num_traits<T>::from_int(0);
+    if (Z.empty()) return std::vector<T>(R, zero);
+    if (Z.size() != R)
+        throw InputError(std::string(caller) +
+                         ": the think time vector must have one entry per class of N");
+    for (const T& z : Z)
+        if (z < zero) throw InputError(std::string(caller) + ": the think times must be nonnegative");
+    return Z;
+}
+
+/**
+ * Logarithm of the delay-only constant prod_r Z_r^N_r / N_r!, the value of a
+ * network with no queue; -inf when a populated class has no think time.
+ */
+template <class T>
+T explicit_delay_only_lG(const std::vector<T>& Zv, const std::vector<int>& N) {
+    using std::log;
+    const T zero = num_traits<T>::from_int(0);
+    T l = zero;
+    for (std::size_t r = 0; r < N.size(); ++r) {
+        if (N[r] <= 0) continue;
+        if (!(Zv[r] > zero)) return num_traits<T>::from_double(-std::numeric_limits<double>::infinity());
+        l = T(l + num_traits<T>::from_int(N[r]) * log(Zv[r]) -
+              num_factln<T>(num_traits<T>::from_int(N[r])));
+    }
+    return l;
+}
+
 }  // namespace detail
 
 /**
@@ -271,12 +364,15 @@ SignedLse<T> explicit_grepeated(const std::vector<T>& th, const T& Nt, std::size
  * @param maxloss cancellation budget in decimal digits; a finite value turns the
  *                overrun into a silent REFUSAL (valid = false) for callers that
  *                hold a fallback, the default keeps the result whatever it costs
+ * @param Z       think time per class (R entries, the rows of a D x R matrix
+ *                summed); empty for none. The delay of Corollary 3.4
  */
 template <class T>
 ExplicitResult<T> pfqn_explicit(const Matrix<T>& L, const std::vector<int>& N,
                                 double tol = std::numeric_limits<double>::epsilon(),
                                 const std::string& method = "auto",
-                                double maxloss = std::numeric_limits<double>::infinity()) {
+                                double maxloss = std::numeric_limits<double>::infinity(),
+                                const std::vector<T>& Z = std::vector<T>()) {
     static_assert(num_traits<T>::has_transcendental,
                   "pfqn_explicit requires transcendental arithmetic: the alternating sums are "
                   "carried as signed log-sum-exps so that no intermediate can overflow. Use "
@@ -304,7 +400,13 @@ ExplicitResult<T> pfqn_explicit(const Matrix<T>& L, const std::vector<int>& N,
         res.G = num_traits<T>::from_int(1);
         return res;
     }
-    if (L.rows() == 0 || L.cols() == 0) return res;
+    const std::vector<T> Zv = detail::explicit_think_vector(Z, R, "pfqn_explicit");
+    if (L.rows() == 0 || L.cols() == 0) {
+        // no queue: the delay alone, G = prod_r Z_r^N_r / N_r!
+        res.lG = detail::explicit_delay_only_lG(Zv, N);
+        res.G = exp(res.lG);
+        return res;
+    }
     if (static_cast<std::size_t>(L.cols()) != R)
         throw InputError("pfqn_explicit: the demand matrix must have one column per class of N");
     const std::size_t K = static_cast<std::size_t>(L.rows());
@@ -312,7 +414,6 @@ ExplicitResult<T> pfqn_explicit(const Matrix<T>& L, const std::vector<int>& N,
         for (std::size_t r = 0; r < R; ++r)
             if (L(i, r) < zero)
                 throw InputError("pfqn_explicit: the demand matrix must be nonnegative");
-    const T Nt = num_traits<T>::from_int(Nsum);
 
     // ---- redundancy scan: are the induced demands pairwise distinct at every t? ----
     const auto induced = [&](const std::vector<int>& t) {
@@ -370,8 +471,7 @@ ExplicitResult<T> pfqn_explicit(const Matrix<T>& L, const std::vector<int>& N,
         // ---- single class: the divided difference is the identity, evaluate g ----
         std::vector<T> th(K);
         for (std::size_t i = 0; i < K; ++i) th[i] = L(i, 0);
-        total = (expr == "distinct") ? detail::explicit_gdistinct(th, Nt, K)
-                                     : detail::explicit_grepeated(th, Nt, K, tol);
+        total = detail::explicit_gdelay(th, Nsum, K, Zv[0], expr == "distinct", tol);
     } else {
         // ---- outer divided-difference sum over 0 <= t <= N ----
         std::vector<T> lterm;
@@ -386,10 +486,12 @@ ExplicitResult<T> pfqn_explicit(const Matrix<T>& L, const std::vector<int>& N,
                 T thmax = th[0];
                 for (const T& v : th)
                     if (v > thmax) thmax = v;
-                if (thmax > zero) {
+                T zt = zero;
+                for (std::size_t r = 0; r < R; ++r)
+                    zt = T(zt + Zv[r] * num_traits<T>::from_int(t[r]));
+                if (thmax > zero || zt > zero) {
                     const detail::SignedLse<T> g =
-                        (expr == "distinct") ? detail::explicit_gdistinct(th, Nt, K)
-                                             : detail::explicit_grepeated(th, Nt, K, tol);
+                        detail::explicit_gdelay(th, Nsum, K, zt, expr == "distinct", tol);
                     innerLoss = std::max(innerLoss, g.lossDigits);
                     if (g.sgn != 0) {
                         T l = g.lS;

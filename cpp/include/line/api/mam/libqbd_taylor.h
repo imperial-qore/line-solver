@@ -242,10 +242,9 @@ struct TaylorSeriesResult {
 };
 
 /**
- * libQBD's `TaylorSeriesAdaptive`, restricted to the reference grid that
+ * libQBD's `TaylorSeriesAdaptive`: the reference grid that
  * `solver_mam_ldqbd_transient` reads (`get_reference_times` and
- * `get_reference_dists`); the interpolation to arbitrary points is not ported
- * because no caller in this tree asks for it.
+ * `get_reference_dists`). The law at an arbitrary time is `taylor_series_at`.
  *
  * @param pi0       initial law, one row vector per level
  * @param error     per-step truncation target (the reference passes options.tol)
@@ -298,6 +297,62 @@ TaylorSeriesResult<T> taylor_series_adaptive(const LibQbdProcess<T>& proc,
         out.times.push_back(out.times.back() + 1.0 / min_elem);
     }
     return out;
+}
+
+/**
+ * The law at an ARBITRARY time t in [0, last reference point], by the same
+ * Taylor series restarted from the reference point at or below t.
+ *
+ * With h = 1/|min diagonal| the grid step and x = (t - t_i)/h in [0, 1), the
+ * law is pi(t) = sum_{k>=0} x^k/k! * pi(t_i) (Q h)^k, so the grid's own series is
+ * the x = 1 case. The stopping rule is the grid's (the same incomplete gamma
+ * bound, which only shrinks for x < 1), so the truncation target is the
+ * caller's `error`. A t beyond the grid is an error rather than an
+ * extrapolation, as a time past `max_time` was never integrated.
+ */
+template <class T>
+std::vector<std::vector<T>> taylor_series_at(const LibQbdProcess<T>& proc,
+                                             const TaylorSeriesResult<T>& grid, double t,
+                                             double error) {
+    static_assert(num_traits<T>::has_transcendental,
+                  "taylor_series_at evaluates an incomplete gamma truncation bound");
+    if (grid.times.empty() || grid.times.size() != grid.dists.size())
+        throw InputError("taylor_series_at: the reference grid is empty or inconsistent");
+    if (!(t >= grid.times.front()) || t > grid.times.back())
+        throw InputError("taylor_series_at: the time lies outside the integrated horizon");
+    std::size_t i = 0;
+    while (i + 1 < grid.times.size() && grid.times[i + 1] <= t) ++i;
+    if (t == grid.times[i]) return grid.dists[i];
+    const double min_elem = -num_traits<T>::to_double(proc.min_element());
+    if (!(min_elem > 0.0))
+        throw NumericError(ErrorKind{"Degenerate"}, "taylor_series_at: the generator has no negative diagonal");
+    const unsigned max_degree = 177u;
+    const double x = (t - grid.times[i]) * min_elem;
+    const T min_elem_inv = num_traits<T>::from_double(1.0 / min_elem);
+
+    std::vector<std::vector<T>> deriv = grid.dists[i];
+    std::vector<std::vector<T>> res = deriv;
+    unsigned k = 0;
+    double two_delta_in_n = 0.5;
+    double er = std::numeric_limits<double>::infinity();
+    while (er > error && k < max_degree) {
+        deriv = proc.mul_row(deriv, min_elem_inv);
+        const double c = std::exp((static_cast<double>(k) + 1.0) * std::log(x) -
+                                  std::lgamma(static_cast<double>(k) + 2.0));
+        const T ct = num_traits<T>::from_double(c);
+        if (res.size() < deriv.size()) res.resize(deriv.size());
+        for (std::size_t l = 0; l < deriv.size(); ++l) {
+            if (res[l].size() < deriv[l].size()) res[l].resize(deriv[l].size(), num_traits<T>::from_int(0));
+            for (std::size_t j = 0; j < deriv[l].size(); ++j) res[l][j] += ct * deriv[l][j];
+        }
+        double nrm = 0.0;
+        for (const std::vector<T>& lv : deriv)
+            for (const T& v : lv) nrm += std::fabs(num_traits<T>::to_double(v));
+        er = nrm * gammainc_lower(static_cast<double>(k) + 2.0, 2.0) * std::exp(2.0) * two_delta_in_n;
+        two_delta_in_n *= 0.5;
+        ++k;
+    }
+    return res;
 }
 
 }  // namespace mam

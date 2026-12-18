@@ -97,8 +97,8 @@ classdef SolverBA < NetworkSolver
     %                         Single-class closed, single-server, no delay, FCFS
     %                         at the MAP station, and phases at ONE station
     %                         (permuted to last).
-    %     qrf.bethe           Tree-reweighted (Bethe) free entropy, lambda=1/M
-    %     qrf.bas.bethe       Bethe free entropy over the BAS polytope
+    %     qrf.bethe           Convex perspective Bethe free entropy, lambda=1/(M-1)
+    %     qrf.bas.bethe       Convex perspective Bethe free entropy over the BAS polytope
     %     qrf.mem, qrf.mmi.ld, qrf.bas.*, qrf.rsrd  further QRF sub-methods
     %   Petri-net moment-relaxation bounds (solver_ba_spnlp_analyzer):
     %     spnlp2.upper / spnlp2.lower        Markovian LP over the marking

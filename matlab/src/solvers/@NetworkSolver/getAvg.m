@@ -127,7 +127,6 @@ if ~isempty(Q)
         zeroMaskQ = RNclass < 10 * GlobalConstants.FineTol;
     end
     QNclass = filterMetric(Q, self.result.Avg.Q, zeroMaskQ, sn, K, M, unmeasured);
-    maskprobe('Q', QNclass, filterMetric(Q, self.result.Avg.Q, [], sn, K, M), class(self), RNclass);
 else
     QNclass = [];
 end
@@ -140,7 +139,6 @@ if ~isempty(U)
         zeroMaskU = RNclass < 10 * GlobalConstants.FineTol;
     end
     UNclass = filterMetric(U, self.result.Avg.U, zeroMaskU, sn, K, M, unmeasured);
-    maskprobe('U', UNclass, filterMetric(U, self.result.Avg.U, [], sn, K, M), class(self), RNclass);
 else
     UNclass = [];
 end
@@ -175,9 +173,10 @@ if ~isempty(UNclass)
     % Finite-server open station unstable when offered load rho >= 1: Util capped
     % at 1.0, QLen/RespT set Inf. see _kb/06-solver-catalog.md for rationale
     anyUnstable = false;
-    if any(isinf(sn.njobs)) && ~isempty(TNclass)
+    satSt = false(size(UNclass,1),1);
+    openCls = isinf(sn.njobs(:).');
+    if any(openCls) && ~isempty(TNclass)
         srcStations = sn.nodeToStation(sn.nodetype==NodeType.Source);
-        openCls = isinf(sn.njobs(:).');
         for i = 1:size(UNclass,1)
             c = sn.nservers(i);
             if ~isfinite(c) || c <= 0 || any(srcStations==i)
@@ -189,7 +188,9 @@ if ~isempty(UNclass)
             % nominal server) saturated at a load of 2. Whoever solved the
             % station decided its stability from mu itself (the analytical OI
             % route reports Inf there; CTMC/LDES cap it with a buffer).
-            if sn.sched(i) == SchedStrategy.OI || sn.sched(i) == SchedStrategy.PAS
+            % A Matching (FCFM) station has no server at all: its stability is
+            % NCond on the compatibility graph, decided by its own solver.
+            if sn.sched(i) == SchedStrategy.OI || sn.sched(i) == SchedStrategy.PAS || sn.sched(i) == SchedStrategy.FCFM
                 continue
             end
             % A STATION WITH A BINDING BUFFER CANNOT BE UNSTABLE, however heavily
@@ -204,8 +205,11 @@ if ~isempty(UNclass)
             if isfield(sn,'cap') && numel(sn.cap) >= i && isfinite(sn.cap(i))
                 bounded = true;
             end
+            % Only an OPEN class's classcap bounds the open queue. A closed
+            % class's classcap is its chain population at every station, so
+            % counting it made the rule skip every mixed model (chaos I21).
             if ~bounded && isfield(sn,'classcap') && size(sn.classcap,1) >= i
-                bounded = any(isfinite(sn.classcap(i,:)));
+                bounded = any(isfinite(sn.classcap(i,openCls)));
             end
             if ~bounded && isfield(sn,'regionmembers') && ~isempty(sn.regionmembers)
                 for f = 1:numel(sn.regionmembers)
@@ -253,15 +257,65 @@ if ~isempty(UNclass)
             rhoTot = sum(rho);
             if rhoOpen >= 1 && rhoTot > 0
                 anyUnstable = true;
-                UNclass(i,:) = rho / rhoTot; % station total capped to 1.0
-                % Saturated station: QLen/RespT Inf for open classes.
+                satSt(i) = true;
+                % Station total capped to 1.0, all of it carried by the open
+                % classes: a closed class gets the capacity they leave, none.
+                UNclass(i,:) = 0;
+                UNclass(i,openCls) = rho(openCls) / rhoOpen;
+                % Saturated station: QLen/RespT/ResidT Inf for open classes
+                % (ResidT since 2026-11-29: the pre-saturation RN*V it kept
+                % was whatever iterate the analyzer stopped on).
                 % see _kb/06-solver-catalog.md for rationale
                 if ~isempty(RNclass)
                     RNclass(i,openCls) = Inf;
                 end
+                if ~isempty(WNclass)
+                    WNclass(i,openCls) = Inf;
+                end
                 if ~isempty(QNclass)
                     QNclass(i,openCls) = Inf;
                 end
+            end
+        end
+    end
+    if anyUnstable && ~all(openCls)
+        % A CLOSED CHAIN GETS NO CAPACITY AT A SATURATED STATION (chaos I21,
+        % I22; decided 2026-11-29). The open classes there already offer at
+        % least the whole server, so a closed job that reaches it is never
+        % served: the chain's throughput is 0 everywhere and its population
+        % ends up at the saturated stations it visits, split by visit ratio
+        % when there are several. Residence there is Inf, elsewhere 0. This is
+        % a post-processing rule, as the open-class one is, so every analyzer
+        % gets the same answer whatever its own mixed decomposition did past
+        % rho_open = 1 (Bruell-Balbo-Afshari presumes rho_open < 1).
+        for c = 1:sn.nchains
+            inchain = find(sn.chains(c,:));
+            if any(openCls(inchain))
+                continue
+            end
+            Vsat = zeros(size(UNclass,1), numel(inchain));
+            for i = find(satSt).'
+                Vsat(i,:) = sn.visits{c}(sn.stationToStateful(i), inchain);
+            end
+            if ~any(Vsat(:) > 0)
+                continue
+            end
+            stuck = Vsat > 0;
+            TNclass(:,inchain) = 0;
+            UNclass(:,inchain) = 0;
+            if ~isempty(ANclass)
+                ANclass(:,inchain) = 0;
+            end
+            if ~isempty(QNclass)
+                QNclass(:,inchain) = sum(sn.njobs(inchain)) * Vsat / sum(Vsat(:));
+            end
+            infAt = zeros(size(Vsat));
+            infAt(stuck) = Inf;
+            if ~isempty(RNclass)
+                RNclass(:,inchain) = infAt;
+            end
+            if ~isempty(WNclass)
+                WNclass(:,inchain) = infAt;
             end
         end
     end
@@ -274,26 +328,6 @@ if ~isempty(UNclass)
         line_warning(mfilename,'The model has unstable queues (utilization >= 1); station utilization is reported capped at 1.0, queue length and response time as Inf.\n')
     end
 end
-end
-
-function maskprobe(tag, withMask, noMask, solverName, RN)
-% TEMPORARY MEASUREMENT ONLY (task #32 blast radius). Returns nothing and
-% changes no result: it records where dropping the R-based zeroMask at
-% getAvg.m:181/:193 would change the reported metric. Appends to a file rather
-% than a global so an example calling `clear all` cannot wipe the record.
-f = getenv('LINE_MASKPROBE_FILE');
-if isempty(f), return; end
-d = abs(noMask - withMask);
-[ii, rr] = find(d > 0);
-if isempty(ii), return; end
-nm = getenv('LINE_MASKPROBE_NAME');
-fid = fopen(f, 'a');
-if fid < 0, return; end
-for z = 1:numel(ii)
-    fprintf(fid, '%s\t%s\t%s\t%d\t%d\t%.17g\t%.17g\t%.17g\n', nm, solverName, tag, ...
-        ii(z), rr(z), withMask(ii(z), rr(z)), noMask(ii(z), rr(z)), RN(ii(z), rr(z)));
-end
-fclose(fid);
 end
 
 function outData = filterMetric(handle, metric, zeroMask, sn, K, M, unmeasured)

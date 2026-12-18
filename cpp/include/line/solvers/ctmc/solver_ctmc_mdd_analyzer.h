@@ -103,11 +103,14 @@ Matrix<T> mdd_station_routing(const NetworkStruct<T>& sn) {
     const T zero = num_traits<T>::from_int(0);
     const std::size_t M = sn.nstations, R = sn.nclasses;
     Matrix<T> P(M, M, zero);
+    // A pass-through Router is stateful but never holds a job: read the routing
+    // with it folded out, as the descriptor's dynamics see it.
+    const Matrix<T> rtd = sn.rt_dynamics();
     for (std::size_t i = 0; i < M; ++i) {
         const std::size_t si = sn.stateful_of_station(i + 1) - 1;
         for (std::size_t j = 0; j < M; ++j) {
             const std::size_t sj = sn.stateful_of_station(j + 1) - 1;
-            P(i, j) = sn.rt(si * R, sj * R);
+            P(i, j) = rtd(si * R, sj * R);
         }
     }
     for (std::size_t i = 0; i < M; ++i) {

@@ -287,7 +287,7 @@ public class NetworkStruct implements Copyable, Cloneable {
     public List<NodeType> nodetype;
     public List<String> classnames;
     public List<String> nodenames;
-    SerializableFunction<Pair<Map<Node, Matrix>, Map<Node, Matrix>>, Matrix> rtfun;
+    public SerializableFunction<Pair<Map<Node, Matrix>, Map<Node, Matrix>>, Matrix> rtfun;
 
     // Objects - to be removed
     public List<Station> stations;

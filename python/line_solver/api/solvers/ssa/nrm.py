@@ -322,19 +322,21 @@ def _nrm_eligible(sn) -> bool:
     if sn_polling_extension(sn):
         return False
     # Immediate feedback keeps the fed-back job on the server it just used, which
-    # the serial engine expresses through after_event's no_promote arc. The NRM has
-    # no such arc: its reactions see per-class counts, not which job holds the
-    # server, so a self-loop there is a class switch with re-queueing. An explicit
-    # method='nrm' still RUNS the model with that approximation, warning in as many
-    # words (nrm_supports, the GATE, deliberately does not test this); this keeps
-    # 'default' and 'parallel' from PREFERRING an approximation over the exact
-    # serial engine.
+    # the serial engine expresses through after_event's no_promote arc and the NRM
+    # through _update_buffers (_is_immfeed_self_loop: a START without promotion).
+    # An explicit method='nrm' runs it (nrm_supports, the GATE, does not test
+    # this); 'default' and 'parallel' keep PREFERRING the serial engine for it,
+    # as in MATLAB and C++ (decision of 2026-12-06).
     if _immfeed_effective(sn):
+        return False
+    # True-BAS held jobs (_Bas) are carried by an explicit 'nrm', but 'default' and
+    # 'parallel' keep preferring the serial engine for them (decision of 2026-12-06).
+    if _bas_declared(sn):
         return False
     return (_fcr_nrm_ok(sn) and _impatience_nrm_ok(sn)
             and _phase_nrm_ok(sn) and _cache_nrm_ok(sn) and _gd_nrm_ok(sn)
             and _reply_nrm_ok(sn) and _sdr_nrm_ok(sn) and _firingdep_nrm_ok(sn)
-            and _orbitext_nrm_ok(sn) and _bas_nrm_ok(sn))
+            and _orbitext_nrm_ok(sn))
 
 
 def _immfeed_effective(sn) -> bool:
@@ -398,9 +400,6 @@ def nrm_supports(sn):
     if not _cache_nrm_ok(sn):
         return False, ("The 'nrm' engine cannot reproduce this cache configuration. "
                        "Use method='serial'.")
-    if not _reply_nrm_ok(sn):
-        return False, ("The 'nrm' engine has no held-server counter for a synchronous call "
-                       "(REPLY signal). Use method='serial'.")
     if not _sdr_nrm_ok(sn):
         return False, ("The 'nrm' engine draws destinations from the static routing table, so it "
                        "cannot evaluate state-dependent (SDR) routing. Use method='serial'.")
@@ -409,12 +408,12 @@ def nrm_supports(sn):
                        "customers (set_orbit_persistence) or orbital search (set_orbital_search). "
                        "Use method='serial'.")
     if not _bas_nrm_ok(sn):
-        return False, ("The 'nrm' engine has no held-job arcs for true BAS blocking, so a "
-                       "departure towards a full destination would stay in service. "
-                       "Use method='serial'.")
-    fd_why = firingdep_reason(sn)
-    if fd_why:
-        return False, fd_why
+        return False, ("The 'nrm' engine reads the in-service count of a true-BAS blocking "
+                       "station as population minus waiting, which an order-independent (PAS) "
+                       "station does not keep. Use method='serial'.")
+    # A marking-dependent firing rate runs in the SPN run loop (rec.gdep), so it
+    # no longer withholds the name; _nrm_eligible still keeps 'default' on the
+    # serial engine for it (a preference, not a gate).
     return True, ''
 
 
@@ -435,27 +434,36 @@ def _orbitext_nrm_ok(sn) -> bool:
     return True
 
 
-def _bas_nrm_ok(sn) -> bool:
-    """True when no station is the blocking side of a true-BAS relation. A BAS
-    station holds a completed job its full destination refused in the held-job
-    block of its local state, and only the serial engine walks those arcs
-    (become-blocked, transfer). The NRM's reactions just disable a departure
-    towards a full destination, which keeps the job in service and over-reports
-    throughput (X Tput 1.218 against the exact 0.834 on the BUG-110 model), so a
-    BAS model runs on the serial engine (MATLAB ssa_nrm_guards.bas). Reads the
-    declaration directly, not sn.isbasblocking, which only the serial engine fills."""
+def _bas_declared(sn) -> bool:
+    """True when some station is the blocking side of a true-BAS relation
+    (sn.isbasblocking, or the declaration read directly for an unrefreshed struct)."""
     from ...state.ctmc_ssg import _declares_blocked_marker
     for ind in range(int(sn.nnodes)):
         if bool(sn.isstation[ind]) and _declares_blocked_marker(sn, ind)[0]:
-            return False
+            return True
+    return False
+
+
+def _bas_nrm_ok(sn) -> bool:
+    """True when the NRM can carry the true-BAS held jobs of this model (_Bas): every
+    blocking station keeps a waiting buffer the free-share rate can read. A blocking
+    station under an order-independent (PAS) discipline keeps its whole ordered list
+    instead, so its in-service count is not population minus waiting and the model
+    runs on the serial engine. Polling and round-robin BAS stations are refused when
+    the struct is compiled (_populate_isbasblocking)."""
+    from ...state.ctmc_ssg import _declares_blocked_marker
+    for ind in range(int(sn.nnodes)):
+        if bool(sn.isstation[ind]) and _declares_blocked_marker(sn, ind)[0]:
+            if _is_list_sched(ind, sn):
+                return False
     return True
 
 
 def _reply_nrm_ok(sn) -> bool:
-    """True when no synchronous call (REPLY signal) holds a server anywhere. The
-    NRM has no held-server counter and annihilates every signal on arrival, so a
-    REPLY model runs on the serial engine, which drives the REPLY arm of
-    after_event_station like SolverCTMC (MATLAB ssa_nrm_guards.reply)."""
+    """True when no synchronous call (REPLY signal) holds a server anywhere. Not a
+    gate: an explicit 'nrm' carries the hold (_Rep), and this predicate only keeps
+    'default' and 'parallel' preferring the serial engine for such a model, as in
+    MATLAB and C++ (decision of 2026-12-06)."""
     rb = getattr(sn, 'replyblock', None)
     return rb is None or not np.any(np.asarray(rb) > 0)
 
@@ -483,43 +491,21 @@ def _sdr_nrm_ok(sn) -> bool:
     return True
 
 
-def firingdep_reason(sn) -> str:
-    """Why the NRM cannot run a net with marking-dependent firing rates, or ''.
-
-    The NRM builds one constant-propensity reaction per timed mode, so the
-    g(marking) multiplier of ``Transition.set_firing_rate_dependence`` has no
-    place in it and answering with the nominal rate would be a wrong number under
-    the caller's own method name. The SERIAL engine applies it: it drives
-    ``after_global_event``, which scales the mode's rate by
-    ``firingdep[m](marking)`` on the state it is leaving, the code and marking
-    matrix SolverCTMC enumerates. So an explicit ``method='nrm'`` is refused by
-    name and every other method runs the serial engine. Mirrors MATLAB
-    ssa_firingdep_refusal.m and C++ ssa_check_firingdep (solver_ssa_nrm_spn.h).
-
-    A FLUID NET IS EXEMPT. Its runner (``_spn_fluid_run``) recomputes every
-    propensity at each segment, and the marking is constant within a segment,
-    so it applies g(marking) exactly, on the input-place marking the serial
-    engine reads.
-    """
+def _firingdep_declared(sn) -> bool:
+    """True when a transition mode of a non-fluid net carries a marking-dependent
+    firing rate. Not a refusal: ``_nrm_eligible`` reads it so that ``default``
+    and ``parallel`` keep the serial engine for such a net, as in MATLAB and C++."""
     from ...sn.fluid_places import sn_has_fluid_places
     if sn_has_fluid_places(sn):
-        return ''
+        return False
     for ind in range(sn.nnodes):
         if sn.nodetype[ind] != NodeType.TRANSITION:
             continue
         tp = sn.nodeparam[ind]
         fd = getattr(tp, 'firingdep', None) if not isinstance(tp, dict) else tp.get('firingdep', None)
-        if not fd:
-            continue
-        for m, g in enumerate(fd):
-            if g is not None:
-                name = sn.nodenames[ind] if getattr(sn, 'nodenames', None) is not None else str(ind)
-                return ("SolverSSA: transition '%s' mode %d uses a marking-dependent firing rate "
-                        "(set_firing_rate_dependence), which the NRM does not support: it builds one "
-                        "constant-propensity reaction per timed mode and never evaluates the handle. "
-                        "Ask for method='serial', which applies it, or use SolverCTMC or SolverLDES."
-                        % (name, m + 1))
-    return ''
+        if fd and any(g is not None for g in fd):
+            return True
+    return False
 
 
 def _spn_nrm_readable(sn) -> bool:
@@ -615,8 +601,9 @@ def ssa_fluid_refusal(sn, method: str = 'default'):
 
 
 def _firingdep_nrm_ok(sn) -> bool:
-    """True when no transition mode carries a marking-dependent firing rate."""
-    return firingdep_reason(sn) == ''
+    """True when no transition mode carries a marking-dependent firing rate (a
+    dispatch PREFERENCE for the serial engine, not a gate: see _firingdep_declared)."""
+    return not _firingdep_declared(sn)
 
 
 def _gd_nrm_ok(sn) -> bool:
@@ -1185,9 +1172,19 @@ class _Sig:
         iss = getattr(sn, 'issignal', None)
         if iss is None or np.size(iss) == 0 or not np.any(np.asarray(iss)):
             return
+        # A REPLY class is a signal that is NOT annihilated: it carries the call
+        # result onward and releases the caller's held server (_Rep), so it is
+        # routed as an ordinary job here.
+        from ...state.reply_block import is_reply_class
+        issig = np.asarray(iss).ravel().astype(bool).copy()
+        for r in range(issig.size):
+            if issig[r] and is_reply_class(sn, r):
+                issig[r] = False
+        if not np.any(issig):
+            return
         self.on = True
         self.sn = sn
-        self.issignal = np.asarray(iss).ravel().astype(bool)
+        self.issignal = issig
         self.nonsignal = [r for r in range(len(self.issignal)) if not self.issignal[r]]
 
 
@@ -1462,16 +1459,20 @@ class _Block:
     arc, which is why the two now agree.
 
     The gate is deliberately NARROWER than State.afterEventStation's: it fires
-    only for a CLOSED class, so every open-class drop path -- M/M/1/K included --
-    keeps the sample path it had. A station whose cap cannot bind (the usual
+    for a CLOSED class, and for an OPEN class only at a destination whose drop
+    rule blocks (BAS, BBS, RSRD, or sn.isbasdestination), so every open-class drop
+    path -- M/M/1/K included -- keeps the sample path it had. A station whose cap cannot bind (the usual
     cap = N default) never enters ``can``, so ``on`` stays False and the whole
     mechanism costs nothing on models that do not need it.
     """
 
-    __slots__ = ('on', 'can', 'cap', 'ccap', 'node2st')
+    __slots__ = ('on', 'can', 'cap', 'ccap', 'node2st', 'last_dest')
 
     def __init__(self, sn, R: int):
         self.on = False
+        # the destination slot of the last refused firing, read by the true-BAS
+        # become-blocked move (_Bas) to find the held job's target
+        self.last_dest = -1
         M = int(sn.nstations)
         self.node2st = np.asarray(sn.nodeToStation).flatten().astype(int)
         cap = np.asarray(sn.cap, dtype=float).flatten() if getattr(sn, 'cap', None) is not None \
@@ -1494,10 +1495,25 @@ class _Block:
         closed_total = float(np.sum(njobs[np.isfinite(njobs)]))
         any_open = bool(np.any(np.isinf(njobs)))
         can = np.zeros((M, R), dtype=bool)
+        from ...state.after_event_station import _arrival_is_lost
         for ist in range(M):
             for r in range(R):
-                if r >= njobs.size or np.isinf(njobs[r]):
-                    continue                      # open class: refusal LOSES, handled above
+                if r >= njobs.size:
+                    continue
+                if np.isinf(njobs[r]):
+                    # An OPEN class LOSES a refused arrival (_capacity_loss), unless
+                    # the destination declares a blocking rule (BAS, BBS, RSRD, or
+                    # the upstream BAS form, sn.isbasdestination): then the arrival
+                    # is not enabled and the upstream departure waits, as
+                    # State.after_event_station removes the row. Without this the
+                    # NRM fired into the full station (an open BBS tandem with a
+                    # capacity-1 second queue held 0.97 there and 0.50 upstream,
+                    # against the exact 0.49 and 2.55).
+                    lim_st = cap[ist] if ist < cap.size else np.inf
+                    lim_cl = ccap[ist, r] if (ist < ccap.shape[0] and r < ccap.shape[1]) else np.inf
+                    if (np.isfinite(lim_st) or np.isfinite(lim_cl)) and not _arrival_is_lost(sn, ist, r):
+                        can[ist, r] = True
+                    continue
                 lim_st = cap[ist] if ist < cap.size else np.inf
                 lim_cl = ccap[ist, r] if (ist < ccap.shape[0] and r < ccap.shape[1]) else np.inf
                 binds_st = np.isfinite(lim_st) and (any_open or lim_st < closed_total)
@@ -1543,6 +1559,253 @@ class _Block:
             if pop >= lim:
                 return True
         return False
+
+
+class _Bas:
+    """True-BAS held jobs of the NRM (BUG-110), the reaction-network twin of the
+    trailing held-job block the serial engine and SolverCTMC carry.
+
+    STATE. One counter per (blocking station, target code), ``held[ind][k]`` for
+    the code ``codes[ind][k] = bas_code(r, jst, s)`` of ``ctmc_ssg.bas_marker_codes``:
+    the number of completed class-r jobs station ``ind`` holds for station jst,
+    where they will enter as class s. A held job STAYS in the population of its
+    station (nvec, and svcph at a buffered-PH node, in the phase it completed
+    from) and keeps its server; it is not in the waiting buffer.
+
+    REACTIONS. (1) A departure of class r at a blocking station fires at its
+    ordinary propensity times the FREE SHARE (nr - h_r)/nr, nr the class-r jobs in
+    service there (held ones included) and h_r the class-r jobs held; a single
+    server holding any job does not complete at all (ssa_bas_enabled.m, "fresh"
+    arc). (2) When the routing draw of such a departure meets a destination that
+    refuses it (_Block) and the target code is one of the station's, the firing
+    is the BECOME-BLOCKED move: one more job held for that code, nothing else
+    changes, and it is not a departure (it is netted out of TN like a blocked
+    firing). A refusal for a target that is not a code of the station stays a
+    disabled departure, as State.basBlockArc returns nothing there. (3) A held
+    job TRANSFERS as soon as its target admits it, in zero time: the serial
+    engine's transfer arc runs at the immediate rate 1e7 with routing
+    probability 1, and the transfer IS a departure of the blocking station (a
+    START for the job it promotes there) and an arrival at the target. When
+    several held jobs could enter, one (station, code) pair is picked uniformly,
+    as equal 1e7 rates do, and the cascade repeats until none can.
+
+    MEASURES (ssa_bas_held.m, serial _add_bas_held). QLen in the DESTINATION
+    convention (BUG-82): the held-job time integral is taken off (ind, r) and
+    added to (jst, s). Util at an INF blocking station drops the held jobs; at
+    any other blocking station Util is the rate form T/mu/c of the serial
+    analyzer, which the held (and blocked) time does not enter. RespT is read
+    from the shifted QLen, TN counts the transfers and not the become-blocked
+    moves.
+    """
+
+    __slots__ = ('on', 'nodes', 'codes', 'held', 'code_of', 'dec', 'single', 'is_inf', 'ist')
+
+    def __init__(self, sn, R: int):
+        self.on = False
+        self.nodes = []
+        self.codes = {}
+        self.held = {}
+        self.code_of = {}
+        self.dec = {}
+        self.single = {}
+        self.is_inf = {}
+        self.ist = {}
+        isb = getattr(sn, 'isbasblocking', None)
+        if isb is None or not np.any(np.asarray(isb).ravel() == 1):
+            return
+        from ...state.ctmc_ssg import _is_bas_station, bas_marker_codes, bas_decode, _bas_single_server
+        for ind in range(int(sn.nnodes)):
+            if not bool(sn.isstation[ind]):
+                continue
+            ist = int(sn.nodeToStation[ind])
+            if not _is_bas_station(sn, ist):
+                continue
+            codes = bas_marker_codes(sn, ind)
+            if not codes:
+                continue
+            self.nodes.append(ind)
+            self.codes[ind] = list(codes)
+            self.held[ind] = np.zeros(len(codes))
+            self.dec[ind] = [bas_decode(sn, c) for c in codes]
+            self.code_of[ind] = {self.dec[ind][k]: k for k in range(len(codes))}
+            self.single[ind] = _bas_single_server(sn, ist)
+            self.is_inf[ind] = _sched_of(sn, ist) in (SchedStrategy.INF, SchedStrategy.EXT)
+            self.ist[ind] = ist
+        self.on = len(self.nodes) > 0
+
+    def held_class(self, ind: int, r: int) -> float:
+        """Class-r jobs held at node ind, over all of their targets."""
+        h = self.held[ind]
+        return float(sum(h[k] for k, (rr, _j, _s) in enumerate(self.dec[ind]) if rr == r))
+
+    def any_held(self) -> bool:
+        return any(np.any(self.held[ind] > 0) for ind in self.nodes)
+
+    def free_share(self, ind: int, r: int, X, bufs, smap: _Smap) -> float:
+        """(nr - h_r)/nr of class r at the blocking node ind, 0 for a blocked single server."""
+        h = self.held[ind]
+        if not np.any(h > 0):
+            return 1.0
+        if self.single[ind]:
+            return 0.0
+        waiting = sum(1 for cl in bufs[ind] if cl == r + 1) if bufs is not None else 0
+        nr = _class_pop(X, smap, ind, r) - waiting
+        hr = self.held_class(ind, r)
+        if nr <= 0 or nr - hr <= 0:
+            return 0.0
+        return (nr - hr) / nr
+
+
+class _Rep:
+    """Servers held for a pending REPLY (synchronous call) in the NRM, the twin of the
+    reply block the serial engine carries (api/state/reply_block, MATLAB ssa_reply_held.m).
+
+    STATE. ``held[ind][r]``, one counter per (caller node ind, calling class r) with
+    ``sn.replyblock[ind, r] > 0``: the servers of ind kept by class-r jobs that left
+    for their callee and wait for the REPLY class ``sn.syncreply[r]``. While held, a
+    server serves nobody: the effective server count ``mi[ind]`` drops by the total
+    held there, so an arrival that finds the remaining servers busy waits.
+
+    REACTIONS. A departure of a calling class r from ind (any destination) increments
+    ``held[ind][r]`` and does NOT promote a waiting job into the server it vacated
+    (State.after_event_station, no_promote). An arrival at ind of the REPLY class of
+    a calling class r with ``held[ind][r] > 0`` decrements it and enters service at
+    once in the released server, never queueing behind waiting jobs (the reply
+    passes through, _handle_arv_reply); its own (typically Immediate) completion then
+    promotes as any departure does. A reply that matches no held call is an ordinary
+    arrival of its class.
+
+    MEASURES (serial _add_reply_held). The held time integral is added to QLen and to
+    Util (divided by the server count) of (ind, r), and left out of RespT, which is
+    (QLen - held)/Tput. Tput is unchanged.
+    """
+
+    __slots__ = ('on', 'held', 'reply_to', 'servers', 'ist', 'nodes')
+
+    def __init__(self, sn, R: int):
+        self.on = False
+        self.held = {}
+        self.reply_to = {}
+        self.servers = {}
+        self.ist = {}
+        self.nodes = []
+        rb = getattr(sn, 'replyblock', None)
+        if rb is None or not np.any(np.asarray(rb) > 0):
+            return
+        rb = np.atleast_2d(np.asarray(rb))
+        syncreply = np.asarray(getattr(sn, 'syncreply', np.full(R, -1))).ravel()
+        for ind in range(min(int(sn.nnodes), rb.shape[0])):
+            if not bool(sn.isstation[ind]) or not np.any(rb[ind] > 0):
+                continue
+            ist = int(sn.nodeToStation[ind])
+            self.nodes.append(ind)
+            self.held[ind] = np.zeros(R)
+            self.ist[ind] = ist
+            self.servers[ind] = float(np.asarray(sn.nservers, dtype=float).ravel()[ist])
+            # reply class -> the calling class it releases at this node
+            self.reply_to[ind] = {}
+            for r in range(R):
+                if rb[ind, r] > 0 and r < syncreply.size and int(syncreply[r]) >= 0:
+                    self.reply_to[ind][int(syncreply[r])] = r
+        self.on = len(self.nodes) > 0
+
+    def is_call(self, ind: int, r: int) -> bool:
+        return ind in self.held and r in self.reply_to[ind].values()
+
+    def releases(self, ind: int, s: int) -> int:
+        """Calling class whose held server an arriving class-s job releases at ind, or -1."""
+        if ind not in self.held:
+            return -1
+        r = self.reply_to[ind].get(s, -1)
+        return r if r >= 0 and self.held[ind][r] > 0 else -1
+
+
+def _bas_dest_slot(sn, smap: _Smap, jst: int, s: int, bufph_node) -> int:
+    """State slot a transferred class-s job enters at station jst: the class slot at a
+    buffered-PH node (its phase is drawn when it starts service), otherwise the slot of
+    an entry phase drawn from pie."""
+    jnd = int(sn.stationToNode[jst])
+    off = int(smap.ph_off[jnd, s])
+    nph = int(smap.nph[jnd, s])
+    if nph <= 1 or (bufph_node is not None and bufph_node[jnd]):
+        return off
+    return off + _draw_entry_phase(sn, jnd, s, nph)
+
+
+def _bas_transfer_cascade(bas: _Bas, block: '_Block', nvec, buffers, fromIR, fromIdx, n_dep_only,
+                          is_phase, mi, R, sn, smap: _Smap, svcph, bufph_node,
+                          is_buf_svc, dep_phase, start_count, preempt_count, xfer_count) -> bool:
+    """Move every held job whose target now admits it (see _Bas). Returns True when a
+    job moved, so the caller refreshes every propensity."""
+    moved = False
+    while True:
+        cand = []
+        for ind in bas.nodes:
+            h = bas.held[ind]
+            for k in range(h.size):
+                if h[k] <= 0:
+                    continue
+                r, jst, s = bas.dec[ind][k]
+                jnd = int(sn.stationToNode[jst])
+                probe = int(smap.ph_off[jnd, s])
+                src = int(smap.ph_off[ind, r])
+                if block.is_blocked(nvec, probe, src, R, smap):
+                    continue
+                cand.append((ind, k))
+        if not cand:
+            return moved
+        ind, k = cand[int(np.random.random() * len(cand))] if len(cand) > 1 else cand[0]
+        r, jst, s = bas.dec[ind][k]
+        # the held job leaves from a phase it occupies (uniform over the occupied
+        # departure reactions of its class, as the transfer arcs of the serial
+        # engine are one per DEP outcome row)
+        jjs = []
+        for jj in range(n_dep_only):
+            if fromIR[jj][0] != ind or fromIR[jj][1] != r or is_phase[jj]:
+                continue
+            if bufph_node is not None and bufph_node[ind] and is_buf_svc is not None and is_buf_svc[jj]:
+                if svcph[ind][r, int(dep_phase[jj])] > 0:
+                    jjs.append(jj)
+            elif nvec[fromIdx[jj]] > 0:
+                jjs.append(jj)
+        if not jjs:
+            raise LineInternalError('A true-BAS held job of class %d at node %d occupies no phase.'
+                                    % (r, ind), error_id='LINE:internal:Invariant')
+        jj = jjs[int(np.random.random() * len(jjs))] if len(jjs) > 1 else jjs[0]
+        dslot = _bas_dest_slot(sn, smap, jst, s, bufph_node)
+        bas.held[ind][k] -= 1.0
+        nvec[fromIdx[jj]] -= 1.0
+        nvec[dslot] += 1.0
+        xfer_count[ind, r] += 1.0
+        _update_buffers(jj, nvec, buffers, fromIR, dslot, mi, R, sn, smap, svcph, bufph_node,
+                        is_buf_svc, dep_phase, start_count, preempt_count)
+        moved = True
+
+
+def _blocking_sources(sn, block: '_Block', routing, fromIR, n_dep_only, is_phase, smap: _Smap, R: int):
+    """(M x R) mask of the non-INF station classes with a departure a full destination can
+    refuse (_Block.can at one of its destinations), or None when there is none."""
+    if not block.on:
+        return None
+    _nnz, dest_row, _cdf = routing
+    M = int(sn.nstations)
+    out = np.zeros((M, R), dtype=bool)
+    for k in range(n_dep_only):
+        if is_phase[k]:
+            continue
+        ind, r = fromIR[k]
+        if not sn.isstation[ind]:
+            continue
+        ist = int(sn.nodeToStation[ind])
+        if _sched_of(sn, ist) in (SchedStrategy.INF, SchedStrategy.EXT):
+            continue
+        for d in dest_row[k]:
+            jnd = int(smap.node[int(d)])
+            jst = int(block.node2st[jnd]) if jnd < block.node2st.size else -1
+            if jst >= 0 and block.can[jst, int(smap.cls[int(d)])]:
+                out[ist, r] = True
+                break
+    return out if out.any() else None
 
 
 # =============================================================================
@@ -2253,9 +2516,10 @@ def _build_nrm_problem(sn):
                     row[fromIdx[k]] = -np.inf
                 else:
                     row[fromIdx[k]] = -1.0
+                    rt_row = _immfeed_route_row(sn, rtnodes, ind, r, R, I)
                     for jnd in range(I):
                         for s in range(R):
-                            p = rtnodes[ind * R + r, jnd * R + s]
+                            p = rt_row[jnd * R + s]
                             if p <= 0:
                                 continue
                             if bufph_class[jnd, s]:
@@ -3016,6 +3280,7 @@ def _fire_reaction(kfire, nvec, S, routing, src_row, jsq_flags=None, R=1,
         # any gate that would consume it, because a job that cannot leave its
         # station never gets the chance to balk or to be dropped.
         if block is not None and block.is_blocked(nvec, dest, src_row, R, smap):
+            block.last_dest = dest
             return _BLOCKED
         lost = balk is not None and balk.on and _balk_draw(balk, nvec, dest, R, smap)
         # an open arrival at a full physically-capped destination is lost like a balk; mirrors State.afterEventStation's finite-capacity gate.
@@ -3060,6 +3325,7 @@ def _fire_reaction(kfire, nvec, S, routing, src_row, jsq_flags=None, R=1,
         # Same closed-class block as above; a phase change is not an arrival.
         if (not phase_fire and block is not None
                 and block.is_blocked(nvec, dest, src_row, R, smap)):
+            block.last_dest = dest
             return _BLOCKED
         lost = (not phase_fire and balk is not None and balk.on
                 and _balk_draw(balk, nvec, dest, R, smap))
@@ -3099,7 +3365,8 @@ def _draw_entry_phase(sn, jnd, s, nphjs):
 
 def _update_buffers(kfire, nvec, buffers, fromIR, destPos, mi, R, sn, smap: _Smap,
                     svcph=None, bufph_node=None, is_buf_svc=None, dep_phase=None,
-                    start_count=None, preempt_count=None):
+                    start_count=None, preempt_count=None, no_promote=False,
+                    arrival_in_service=False):
     """Maintain the ordered per-node buffers after reaction kfire fires. At a
     buffered-PH node the same events also move jobs in and out of the in-service
     phase multiset svcph; the returned flag says whether svcph changed so the
@@ -3114,6 +3381,23 @@ def _update_buffers(kfire, nvec, buffers, fromIR, destPos, mi, R, sn, smap: _Sma
         svcph[ind][r, int(dep_phase[kfire])] -= 1.0
         svc_changed = True
 
+    # Immediate feedback (sn.immfeed, State.immfeedSyncMask): a departure routed
+    # straight back to its own buffered station, in a class the station holds
+    # its server for, keeps the server. The vacated server is NOT given to a
+    # waiting job and the fed-back job seizes it again at once, as
+    # after_event does under no_promote: the buffer is untouched and the
+    # fed-back job starts a fresh service (a START, and a fresh entry phase at a
+    # buffered-PH node).
+    if _is_immfeed_self_loop(ind, destPos, sn, smap) and _is_buffered(ind, sn):
+        s = int(smap.cls[destPos])
+        if start_count is not None:
+            start_count[ind, s] += 1.0
+        if bufph_node is not None and bufph_node[ind]:
+            ke = _draw_entry_phase(sn, ind, s, int(smap.nph[ind, s]))
+            svcph[ind][s, ke] += 1.0
+            svc_changed = True
+        return svc_changed
+
     # an order-independent departure is a pass-and-swap rewrite (chain shift + slot removal), not a promotion.
     if _is_list_sched(ind, sn) and buffers[ind]:
         old_list = list(buffers[ind])
@@ -3123,10 +3407,13 @@ def _update_buffers(kfire, nvec, buffers, fromIR, destPos, mi, R, sn, smap: _Sma
         # positions cross from a zero increment to a positive one -- the same
         # rule State.afterEventStationPAS tags.
         _add_oi_started(sn, ind, old_list, list(buffers[ind]), R, start_count)
-        return svc_changed
+        # No early return: the arrival half below must still run, so a PAS
+        # departure routed to a buffered station joins that station's buffer.
+        # The promotion block is skipped because _is_buffered is False here.
 
     # departure from a buffered station promotes the discipline's chosen job; except a retrial station (orbit re-enters only via RETRY, not on departure).
-    if (_is_buffered(ind, sn) and buffers[ind]
+    # A synchronous call (no_promote, _Rep) keeps the vacated server for its REPLY.
+    if (_is_buffered(ind, sn) and buffers[ind] and not no_promote
             and not _is_retrial_station(ind, sn)):
         pos = _pick_from_buffer(buffers[ind], sn, int(sn.nodeToStation[ind]))
         promoted = int(buffers[ind][pos])   # class id (1-based)
@@ -3142,6 +3429,17 @@ def _update_buffers(kfire, nvec, buffers, fromIR, destPos, mi, R, sn, smap: _Sma
 
     # Destination is the (state-row) position selected by the routing draw
     if destPos < 0:
+        return svc_changed
+    if arrival_in_service:
+        # A REPLY that releases its caller's held server takes that server at once
+        # (_Rep): a service start, never a place in the buffer.
+        jnd_a, s_a = int(smap.node[destPos]), int(smap.cls[destPos])
+        if start_count is not None:
+            start_count[jnd_a, s_a] += 1.0
+        if bufph_node is not None and bufph_node[jnd_a]:
+            ke = _draw_entry_phase(sn, jnd_a, s_a, int(smap.nph[jnd_a, s_a]))
+            svcph[jnd_a][s_a, ke] += 1.0
+            svc_changed = True
         return svc_changed
     arr_changed = _apply_arrival_buffer(int(smap.node[destPos]), int(smap.cls[destPos]),
                                         nvec, buffers, mi, R, sn, smap, svcph, bufph_node,
@@ -3182,6 +3480,61 @@ def _oi_increments(mu_fun, c):
         inc.append(mu_cur - mu_prev)
         mu_prev = mu_cur
     return inc
+
+
+def _is_immfeed_self_loop(ind, dest_pos, sn, smap: _Smap) -> bool:
+    """True when the firing at node ``ind`` routes its job back to ``ind`` in a
+    class the station holds its server for (``sn.immfeed``). The class read is
+    the destination one, as ``State.immfeedSyncMask`` reads the passive class."""
+    if dest_pos is None or dest_pos < 0 or not sn.isstation[ind]:
+        return False
+    immfeed = getattr(sn, 'immfeed', None)
+    if immfeed is None:
+        return False
+    immfeed = np.asarray(immfeed)
+    if immfeed.size == 0 or int(smap.node[dest_pos]) != ind:
+        return False
+    ist = int(sn.nodeToStation[ind])
+    s = int(smap.cls[dest_pos])
+    if immfeed.ndim != 2 or not (0 <= ist < immfeed.shape[0] and 0 <= s < immfeed.shape[1]):
+        return False
+    return bool(immfeed[ist, s])
+
+
+def _immfeed_route_row(sn, rtnodes, ind, r, R, I):
+    """Routing row of departures of class r at node ``ind``.
+
+    At a station with an immediate-feedback class the ClassSwitch nodes that
+    link() inserts for a class-switching self-loop are FOLDED into the row, as
+    refreshSync folds them into sn.rt for the serial engine: a ClassSwitch is a
+    zero-time pass-through, so the fold leaves the routing law unchanged and lets
+    the departure land directly on (ind, s), where _update_buffers recognises the
+    self-loop. Every other node's row is sn.rtnodes unchanged.
+    """
+    row = np.asarray(rtnodes[ind * R + r, :], dtype=float)
+    immfeed = getattr(sn, 'immfeed', None)
+    if not sn.isstation[ind] or immfeed is None or np.asarray(immfeed).size == 0:
+        return row
+    ist = int(sn.nodeToStation[ind])
+    imf = np.asarray(immfeed)
+    if imf.ndim != 2 or ist >= imf.shape[0] or not np.any(imf[ist, :]):
+        return row
+    row = row.copy()
+    for _ in range(I):
+        moved = False
+        for jnd in range(I):
+            if sn.nodetype[jnd] != NodeType.CLASSSWITCH:
+                continue
+            for c in range(R):
+                w = row[jnd * R + c]
+                if w <= 0.0:
+                    continue
+                row[jnd * R + c] = 0.0
+                row = row + w * np.asarray(rtnodes[jnd * R + c, :], dtype=float)
+                moved = True
+        if not moved:
+            break
+    return row
 
 
 def _apply_arrival_buffer(jnd, r, nvec, buffers, mi, R, sn, smap: _Smap,
@@ -3260,12 +3613,8 @@ def solver_ssa_nrm(sn, options: Optional[SolverSSAOptions] = None) -> SolverSSAR
     if options.seed and options.seed > 0:
         np.random.seed(options.seed)
 
-    # immediate feedback (sn.immfeed) not modeled by NRM; self-loops become re-queueing class-switching, so an immfeed model warns (use method='serial').
-    if _immfeed_effective(sn):
-        import warnings
-        warnings.warn("SolverSSA(method='nrm') does not model immediate feedback "
-                      "(immfeed); self-loops are treated as class-switching with "
-                      "re-queueing. Use method='serial' for immediate feedback.")
+    # Immediate feedback (sn.immfeed) is modeled: a fed-back job keeps its
+    # server (_update_buffers, _is_immfeed_self_loop), as in the serial engine.
 
     samples = options.samples
     # mu/phi/pie/phasessz/phaseshift/phases and sn.proc rewrites are snapshotted and restored so nothing leaks into a later solver sharing this sn.
@@ -3282,6 +3631,122 @@ def solver_ssa_nrm(sn, options: Optional[SolverSSAOptions] = None) -> SolverSSAR
     finally:
         for f, v in _orig.items():
             setattr(sn, f, v)
+
+
+def _nrm_normalize(QN, UN, TN, total_time, sn, servers, rate_util=None):
+    """Normalize the running integrals into the point estimates QN, UN, TN.
+
+    QN and UN are time integrals and TN the departure-rate integral NET of the blocked firings,
+    all over a span of length ``total_time``. Shared by the point estimate and by every batch of
+    the confidence interval (MATLAB nrmNormalize). Returns new arrays.
+    """
+    M = sn.nstations
+    K = sn.nclasses
+    QN = QN.copy()
+    UN = UN.copy()
+    TN = TN.copy()
+    if total_time > 0:
+        QN /= total_time
+        UN /= total_time
+        TN /= total_time
+
+    # class-dependent stations report utilization as T*S/peak against the declared per-class peak rate, matching the analytic solvers and serial SSA.
+    cd_cell = getattr(sn, 'cdscaling', None)
+    cd_peak = getattr(sn, 'cdscalingpeak', None)
+    jd_cell = getattr(sn, 'jdscaling', None)
+    jd_peak = getattr(sn, 'jdscalingpeak', None)
+    if (cd_cell is not None and cd_peak is not None) or (jd_cell is not None and jd_peak is not None):
+        for ist in range(M):
+            has_cd = cd_cell is not None and ist < len(cd_cell) and cd_cell[ist] is not None
+            has_jd = jd_cell is not None and ist < len(jd_cell) and jd_cell[ist] is not None
+            if not (has_cd or has_jd):
+                continue
+            for kk in range(K):
+                rate = sn.rates[ist, kk]
+                # effective peak = product of declared cd and jd peaks (missing = 1)
+                peak = 1.0
+                if has_cd:
+                    peak *= cd_peak[ist, kk]
+                if has_jd:
+                    peak *= jd_peak[ist, kk]
+                if np.isfinite(rate) and rate > 0 and np.isfinite(peak) and peak > 0:
+                    UN[ist, kk] = TN[ist, kk] / rate / peak
+                else:
+                    UN[ist, kk] = 0.0
+
+    # Load-dependent stations report the same work-based utilization, T*S/peak
+    # against peak = max(c, max(alpha)). The accumulator above integrates BUSY
+    # TIME, which is a different quantity once alpha(n) != 1: a server running
+    # alpha(n) times faster does the same work in less time, so busy time reads
+    # it as no busier than one at its nominal rate. That put NRM at 0.9587 on a
+    # 4-job closed model with alpha = [1 1.5 2 2.5] where CTMC, MVA, NC and
+    # serial SSA all report 0.6612 -- and left the two SSA engines disagreeing
+    # with each other. INF keeps U = Q, as everywhere else.
+    _lld_all = getattr(sn, 'lldscaling', None)
+    if _lld_all is not None:
+        _lld_all = np.atleast_2d(np.asarray(_lld_all, dtype=float))
+        for ist in range(M):
+            if ist >= _lld_all.shape[0] or _lld_all.shape[1] == 0:
+                continue
+            _row = _lld_all[ist, :]
+            if np.allclose(_row, 1.0):
+                continue
+            if _sched_of(sn, ist) in (SchedStrategy.INF, SchedStrategy.EXT):
+                continue
+            peak = max(float(servers[ist]), float(np.max(_row)))
+            for kk in range(K):
+                rate = sn.rates[ist, kk]
+                if np.isfinite(rate) and rate > 0 and peak > 0:
+                    UN[ist, kk] = TN[ist, kk] / rate / peak
+                else:
+                    UN[ist, kk] = 0.0
+
+    # A station whose departures a full destination can refuse reports the rate
+    # form T/mu/c (rate_util, see _blocking_sources), as the serial analyzer does.
+    if rate_util is not None:
+        for ist, kk in zip(*np.nonzero(rate_util)):
+            rate = sn.rates[ist, kk]
+            c = float(servers[ist])
+            if np.isfinite(rate) and rate > 0 and np.isfinite(c) and c > 0:
+                UN[ist, kk] = TN[ist, kk] / rate / c
+
+    return QN, UN, TN
+
+
+def _nrm_batch_init(samples, n_warm, M, K):
+    """Snapshot schedule of the batch means: ssa_batch_count() batches of equal firing count over
+    the post-warmup path, or none below 10 firings a batch (MATLAB nrmBatchInit)."""
+    from .batch_ci import ssa_batch_count, MIN_BATCH_EVENTS
+    B = ssa_batch_count()
+    every = (samples - n_warm) // B
+    return {'B': B, 'every': every, 'on': every >= MIN_BATCH_EVENTS, 'k': 0,
+            'Q': np.zeros((B, M, K)), 'U': np.zeros((B, M, K)), 'T': np.zeros((B, M, K)),
+            'H': np.zeros((B, M, K)), 't': np.zeros(B)}
+
+
+def _nrm_batch_stats(bm, sn, servers, rate_util=None):
+    """Per-batch Q/U/T/R (B x M x K) from the snapshots, or None when fewer than two batches
+    closed (a short path or a wall-clock stop). Each batch is the difference of two snapshots
+    and goes through the SAME normalization as the point estimate (MATLAB nrmBatchStats)."""
+    if bm is None or not bm['on'] or bm['k'] < 2:
+        return None
+    M = sn.nstations
+    K = sn.nclasses
+    B = bm['k']
+    out = {k: np.zeros((B, M, K)) for k in ('Q', 'U', 'T', 'R')}
+    pQ = np.zeros((M, K)); pU = np.zeros((M, K)); pT = np.zeros((M, K)); pH = np.zeros((M, K)); pt = 0.0
+    for b in range(B):
+        Qb, Ub, Tb = _nrm_normalize(bm['Q'][b] - pQ, bm['U'][b] - pU, bm['T'][b] - pT,
+                                    bm['t'][b] - pt, sn, servers, rate_util)
+        # servers held for a REPLY are in QLen but not in RespT (_Rep)
+        dtb = bm['t'][b] - pt
+        Hb = (bm['H'][b] - pH) / dtb if dtb > 0 else np.zeros((M, K))
+        Rb = np.zeros((M, K))
+        pos = Tb > 0
+        Rb[pos] = (Qb[pos] - Hb[pos]) / Tb[pos]
+        out['Q'][b], out['U'][b], out['T'][b], out['R'][b] = Qb, Ub, Tb, Rb
+        pQ, pU, pT, pH, pt = bm['Q'][b], bm['U'][b], bm['T'][b], bm['H'][b], bm['t'][b]
+    return out
 
 
 def _solver_ssa_nrm_run(sn, options, samples) -> SolverSSAReturn:
@@ -3330,6 +3795,22 @@ def _solver_ssa_nrm_run(sn, options, samples) -> SolverSSAReturn:
     # Closed-class destination blocking; inert (on == False) unless some station
     # carries a cap a closed class can actually reach. See _Block.
     block = _Block(sn, R)
+    # True-BAS held jobs (BUG-110): held-job counters, the free-share factor on the
+    # departures of a blocking station, and the transfer cascade. See _Bas.
+    bas = _Bas(sn, R)
+    if bas.on:
+        def _bas_wrap(f, ind_, r_):
+            return lambda X, bufs, svc: f(X, bufs, svc) * bas.free_share(ind_, r_, X, bufs, smap)
+        for _j in range(n_dep_only):
+            if fromIR[_j][0] in bas.held and not is_phase[_j]:
+                a[_j] = _bas_wrap(a[_j], fromIR[_j][0], fromIR[_j][1])
+    # transfers of held jobs: departures of the blocking station that no reaction fired
+    xfer_count = np.zeros((sn.nnodes, R))
+    # Servers held for a pending REPLY (synchronous call), see _Rep. The effective
+    # server count mi[ind] drops by the servers held there; mi is the array every
+    # propensity closure and buffer test reads, so it is updated in place.
+    rep = _Rep(sn, R)
+    reply_int = np.zeros((M, K))   # held-server time integral, kept out of RespT
     servers = np.asarray(sn.nservers).flatten()
     # Same normalized weights the propensities use, so the PS-family
     # utilization accumulator applies identical sharing factors.
@@ -3338,6 +3819,20 @@ def _solver_ssa_nrm_run(sn, options, samples) -> SolverSSAReturn:
     # measured hit probability (State.afterEventCache convention).
     cache_prod = np.zeros((sn.nnodes, R))   # per (cache node, PRODUCED class) count
     cache_dly = np.zeros((sn.nnodes, R))    # per (cache node, READ class) delayed hits
+    # Time integral of block B of every retrieval cache, per (cache node, READ
+    # class): the requests merged onto an in-flight fetch, the d_k term of the
+    # retrieval-system expected latency. Block B trails the cache local state
+    # (cache_retrieval_class_map orders its columns); pure bookkeeping, no draw.
+    cache_bint = np.zeros((sn.nnodes, R))
+    cache_b_nodes = []                       # (cache node, rc_orig_class list)
+    for _cind in range(sn.nnodes):
+        if is_cache_node[_cind]:
+            _rsc = _np_get(sn.nodeparam[_cind], 'retrieval_system_capacity', 0)
+            if _rsc is not None and np.any(np.atleast_1d(np.asarray(_rsc, dtype=float)) > 0):
+                from ...state.ctmc_ssg import cache_retrieval_class_map
+                _rc_orig = [int(x) for x in cache_retrieval_class_map(sn, _cind)[2]]
+                if _rc_orig:
+                    cache_b_nodes.append((_cind, _rc_orig))
 
     numReactions = S.shape[1]
     Ak = np.array([a[i](nvec, buffers, svcph) for i in range(numReactions)])
@@ -3350,6 +3845,11 @@ def _solver_ssa_nrm_run(sn, options, samples) -> SolverSSAReturn:
     routing = _build_routing(S)
     jsq_flags = _build_jsq_flags(sn, fromIR, routing)
     sq_k = _build_sq_k(sn, fromIR, routing)
+    # Stations whose departures a full destination can refuse (BAS held, or a
+    # disabled BBS/RSRD/closed departure): their Util takes the rate form T/mu/c of
+    # the serial analyzer, since the busy-time integral would count a server that
+    # holds a refused job as serving. INF keeps U = Q.
+    rate_util = _blocking_sources(sn, block, routing, fromIR, n_dep_only, is_phase, smap, R)
 
     sim_time = 0.0
     total_time = 0.0
@@ -3372,6 +3872,14 @@ def _solver_ssa_nrm_run(sn, options, samples) -> SolverSSAReturn:
     # have been drawn, so the initial transient enters no estimate.
     n_warm = _nrm_warmup(options, samples)
     warm_pending = n_warm > 0
+    # Batch means for the confidence intervals: the running integrals are snapshotted every
+    # bm['every'] firings after the warmup reset, so batch b is the difference of two snapshots
+    # and goes through the SAME normalization as the point estimate (_nrm_normalize).
+    from ....solvers.base import parse_confint as _parse_confint
+    bm = (_nrm_batch_init(samples, n_warm, M, K)
+          if _parse_confint(getattr(options, 'confint', False))[0] else None)
+    if bm is not None and not bm['on']:
+        bm = None
     n = 0
     from line_solver.api.io import console as _console
     _console.loop('drawing the sample path: %d samples requested', samples)
@@ -3401,7 +3909,8 @@ def _solver_ssa_nrm_run(sn, options, samples) -> SolverSSAReturn:
             warm_pending = False
             QN[:] = 0.0; UN[:] = 0.0; TN[:] = 0.0; total_time = 0.0
             start_count[:] = 0.0; preempt_count[:] = 0.0; block_count[:] = 0.0
-            cache_prod[:] = 0.0; cache_dly[:] = 0.0
+            cache_prod[:] = 0.0; cache_dly[:] = 0.0; xfer_count[:] = 0.0; reply_int[:] = 0.0
+            cache_bint[:] = 0.0
         if (n + 1) % _console_every == 0:
             _console.iter_line((n + 1) // _console_every,
                                'simulated %d of %d samples (%.0f%%), simulated time %.4g',
@@ -3456,6 +3965,42 @@ def _solver_ssa_nrm_run(sn, options, samples) -> SolverSSAReturn:
                         nsrv = servers[ist]
                         UN[ist, kk] += (in_service / nsrv) * dt
 
+        # True-BAS held jobs in the destination convention (BUG-82): off the
+        # holding station, onto the target; an INF holder stops counting them busy.
+        if bas.on:
+            for _bind in bas.nodes:
+                _h = bas.held[_bind]
+                if not np.any(_h > 0):
+                    continue
+                _bist = bas.ist[_bind]
+                for _k in range(_h.size):
+                    if _h[_k] <= 0:
+                        continue
+                    _r, _jst, _s = bas.dec[_bind][_k]
+                    QN[_bist, _r] -= _h[_k] * dt
+                    QN[_jst, _s] += _h[_k] * dt
+                    if bas.is_inf[_bind]:
+                        UN[_bist, _r] -= _h[_k] * dt
+        # Servers held for a REPLY count in QLen and Util of the calling class (_Rep).
+        if rep.on:
+            for _rind in rep.nodes:
+                _rh = rep.held[_rind]
+                if not np.any(_rh > 0):
+                    continue
+                _rist = rep.ist[_rind]
+                QN[_rist, :] += _rh * dt
+                reply_int[_rist, :] += _rh * dt
+                if rep.servers[_rind] > 0 and np.isfinite(rep.servers[_rind]):
+                    UN[_rist, :] += _rh / rep.servers[_rind] * dt
+        # Block B of every retrieval cache (merged requests), per read class.
+        for _cind, _rc_orig in cache_b_nodes:
+            _buf = buffers[_cind]
+            _boff = len(_buf) - len(_rc_orig)
+            for _j, _oc in enumerate(_rc_orig):
+                _v = _buf[_boff + _j]
+                if _v:
+                    cache_bint[_cind, _oc] += _v * dt
+
         sim_time = tau_fire
         cache_changed = False
         if is_cache_rx[kfire]:
@@ -3488,6 +4033,31 @@ def _solver_ssa_nrm_run(sn, options, samples) -> SolverSSAReturn:
             src_row = fromIdx[kfire]
             dest_pos = _fire_reaction(kfire, nvec, S, routing, src_row, jsq_flags, R, fcr, fromIR, sq_k, balk, sig, buffers, mi, rr, smap, fcr_buf, sn=sn, is_phase=is_phase, block=block)
 
+            if dest_pos == _BLOCKED and bas.on and fromIR[kfire][0] in bas.held \
+                    and kfire < n_dep_only and not is_phase[kfire]:
+                # True BAS: the refused completion is the BECOME-BLOCKED move when its
+                # target is a code of the station. One more job held for it; the job
+                # stays in place, so only the station's own rates change (free share).
+                _bind, _r = fromIR[kfire]
+                _jnd = int(smap.node[block.last_dest])
+                _k = bas.code_of[_bind].get((_r, int(sn.nodeToStation[_jnd]),
+                                             int(smap.cls[block.last_dest])), -1)
+                if _k >= 0:
+                    bas.held[_bind][_k] += 1.0
+                    block_count[_bind, _r] += 1.0
+                    for i in range(numReactions):
+                        a_old = Ak[i]
+                        Ak[i] = a[i](nvec, buffers, svcph)
+                        a_new = Ak[i]
+                        if i == kfire or a_old <= 0.0:
+                            new_tau = (sim_time - np.log(np.random.random()) / a_new) if a_new > 0.0 else float('inf')
+                        elif a_new <= 0.0:
+                            new_tau = float('inf')
+                        else:
+                            new_tau = (a_old / a_new) * (pq.get_key(i) - sim_time) + sim_time
+                        pq.update(i, new_tau)
+                    n += 1
+                    continue
             if dest_pos == _BLOCKED:
                 # The departure did not happen: no slot, no buffer and no
                 # controller moved, so every propensity is what it was and only
@@ -3533,9 +4103,28 @@ def _solver_ssa_nrm_run(sn, options, samples) -> SolverSSAReturn:
             # to the hit/miss class above; there is no job buffer at a cache node.
             pass
         else:
+            _no_promote = False
+            _arr_in_svc = False
+            if rep.on:
+                # A calling departure keeps its server; a REPLY arrival releases it.
+                _sind, _sr = fromIR[kfire]
+                if kfire < n_dep_only and not is_phase[kfire] and rep.is_call(_sind, _sr):
+                    rep.held[_sind][_sr] += 1.0
+                    mi[_sind] -= 1.0
+                    _no_promote = True
+                if dest_pos is not None and dest_pos >= 0:
+                    _jnd = int(smap.node[dest_pos])
+                    _cr = rep.releases(_jnd, int(smap.cls[dest_pos]))
+                    if _cr >= 0:
+                        rep.held[_jnd][_cr] -= 1.0
+                        mi[_jnd] += 1.0
+                        _arr_in_svc = True
             svc_changed = _update_buffers(kfire, nvec, buffers, fromIR, dest_pos, mi, R,
                                           sn, smap, svcph, bufph_node, is_buf_svc, dep_phase,
-                                          start_count, preempt_count)
+                                          start_count, preempt_count, no_promote=_no_promote,
+                                          arrival_in_service=_arr_in_svc)
+            if _no_promote or _arr_in_svc:
+                svc_changed = True
 
         # polling controller advance (DEP/SWITCH/parked-arrival) mirrors State.afterEventStation and forces a full propensity refresh.
         poll_changed = False
@@ -3601,6 +4190,13 @@ def _solver_ssa_nrm_run(sn, options, samples) -> SolverSSAReturn:
                                                            start_count, preempt_count)
             svc_changed = svc_changed or rel_changed
 
+        # True BAS: every held job whose target now admits it transfers at once.
+        if bas.on and bas.any_held():
+            if _bas_transfer_cascade(bas, block, nvec, buffers, fromIR, fromIdx, n_dep_only,
+                                     is_phase, mi, R, sn, smap, svcph, bufph_node, is_buf_svc,
+                                     dep_phase, start_count, preempt_count, xfer_count):
+                svc_changed = True
+
         # a polling move, WAITQ release, or svcph update changes rates outside the fired reaction's static dependency set, so any forces a full refresh.
         refresh_set = range(numReactions) if (poll_changed or n_released > 0 or svc_changed or cache_changed) else D[kfire]
         for i in refresh_set:
@@ -3619,78 +4215,42 @@ def _solver_ssa_nrm_run(sn, options, samples) -> SolverSSAReturn:
             pq.update(i, new_tau)
 
         n += 1
+        if bm is not None and n > n_warm and (n - n_warm) % bm['every'] == 0 and bm['k'] < bm['B']:
+            _bk = bm['k']
+            bm['Q'][_bk] = QN
+            bm['U'][_bk] = UN
+            _Tb = TN.copy()
+            for _ist in range(M):
+                _Tb[_ist, :] -= block_count[int(sn.stationToNode[_ist]), :]
+                _Tb[_ist, :] += xfer_count[int(sn.stationToNode[_ist]), :]
+            bm['T'][_bk] = _Tb
+            bm['H'][_bk] = reply_int
+            bm['t'][_bk] = total_time
+            bm['k'] = _bk + 1
 
     StartN = np.zeros((M, R))
     PreemptN = np.zeros((M, R))
     if total_time > 0:
-        QN /= total_time
-        UN /= total_time
-        for _ist in range(M):
-            _ind = int(sn.stationToNode[_ist])
-            # net the blocked firings out of the departure-rate integral
-            TN[_ist, :] -= block_count[_ind, :]
-        TN /= total_time
         for _ist in range(M):
             _ind = int(sn.stationToNode[_ist])
             # counts of events over the simulated time: a rate, like TN
             StartN[_ist, :] = start_count[_ind, :] / total_time
             PreemptN[_ist, :] = preempt_count[_ind, :] / total_time
-
-    # class-dependent stations report utilization as T*S/peak against the declared per-class peak rate, matching the analytic solvers and serial SSA.
-    cd_cell = getattr(sn, 'cdscaling', None)
-    cd_peak = getattr(sn, 'cdscalingpeak', None)
-    jd_cell = getattr(sn, 'jdscaling', None)
-    jd_peak = getattr(sn, 'jdscalingpeak', None)
-    if (cd_cell is not None and cd_peak is not None) or (jd_cell is not None and jd_peak is not None):
-        for ist in range(M):
-            has_cd = cd_cell is not None and ist < len(cd_cell) and cd_cell[ist] is not None
-            has_jd = jd_cell is not None and ist < len(jd_cell) and jd_cell[ist] is not None
-            if not (has_cd or has_jd):
-                continue
-            for kk in range(K):
-                rate = sn.rates[ist, kk]
-                # effective peak = product of declared cd and jd peaks (missing = 1)
-                peak = 1.0
-                if has_cd:
-                    peak *= cd_peak[ist, kk]
-                if has_jd:
-                    peak *= jd_peak[ist, kk]
-                if np.isfinite(rate) and rate > 0 and np.isfinite(peak) and peak > 0:
-                    UN[ist, kk] = TN[ist, kk] / rate / peak
-                else:
-                    UN[ist, kk] = 0.0
-
-    # Load-dependent stations report the same work-based utilization, T*S/peak
-    # against peak = max(c, max(alpha)). The accumulator above integrates BUSY
-    # TIME, which is a different quantity once alpha(n) != 1: a server running
-    # alpha(n) times faster does the same work in less time, so busy time reads
-    # it as no busier than one at its nominal rate. That put NRM at 0.9587 on a
-    # 4-job closed model with alpha = [1 1.5 2 2.5] where CTMC, MVA, NC and
-    # serial SSA all report 0.6612 -- and left the two SSA engines disagreeing
-    # with each other. INF keeps U = Q, as everywhere else.
-    _lld_all = getattr(sn, 'lldscaling', None)
-    if _lld_all is not None:
-        _lld_all = np.atleast_2d(np.asarray(_lld_all, dtype=float))
-        for ist in range(M):
-            if ist >= _lld_all.shape[0] or _lld_all.shape[1] == 0:
-                continue
-            _row = _lld_all[ist, :]
-            if np.allclose(_row, 1.0):
-                continue
-            if _sched_of(sn, ist) in (SchedStrategy.INF, SchedStrategy.EXT):
-                continue
-            peak = max(float(servers[ist]), float(np.max(_row)))
-            for kk in range(K):
-                rate = sn.rates[ist, kk]
-                if np.isfinite(rate) and rate > 0 and peak > 0:
-                    UN[ist, kk] = TN[ist, kk] / rate / peak
-                else:
-                    UN[ist, kk] = 0.0
+    TNnet = TN.copy()
+    for _ist in range(M):
+        # net the blocked firings out of the departure-rate integral, and add the
+        # true-BAS transfers, which are departures no reaction fired
+        TNnet[_ist, :] -= block_count[int(sn.stationToNode[_ist]), :]
+        TNnet[_ist, :] += xfer_count[int(sn.stationToNode[_ist]), :]
+    QN, UN, TN = _nrm_normalize(QN, UN, TNnet, total_time, sn, servers, rate_util)
+    batch_stats = _nrm_batch_stats(bm, sn, servers, rate_util)
+    # servers held for a REPLY are in QLen and Util, not in RespT (_Rep)
+    held_mean = reply_int / total_time if total_time > 0 else np.zeros((M, K))
 
     for kk in range(K):
         XN[kk] = TN[int(sn.refstat[kk]), kk]
         for ist in range(M):
-            RN[ist, kk] = QN[ist, kk] / TN[ist, kk] if TN[ist, kk] > 0 else 0.0
+            RN[ist, kk] = (QN[ist, kk] - held_mean[ist, kk]) / TN[ist, kk] if TN[ist, kk] > 0 else 0.0
         if XN[kk] > 0 and kk < len(NK) and np.isfinite(NK[kk]):
             CN[kk] = NK[kk] / XN[kk]
 
@@ -3720,16 +4280,54 @@ def _solver_ssa_nrm_run(sn, options, samples) -> SolverSSAReturn:
                         adhp[r] = dly / tot
                         if dly > 0:
                             has_delayed = True
+            # Retrieval-system expected latency (eq. latency tot), the estimator of
+            # the serial engine (SolverSSA._compute_retrieval_latency_ssa, MATLAB
+            # solver_ssa_analyzer_serial): Z_r = (inflight_r + d_r) / (hit_r +
+            # miss_r departure rate at the cache), inflight_r the population of
+            # the retrieval classes of read class r (QN), d_r the time average
+            # of block B, and the hit-class departures already holding the
+            # released delayed hits. Only a cache with a retrieval system gets one.
+            lat = None
+            rsqi = _np_get(npm, 'retrieval_system_queue_indices', None)
+            rpc = _np_get(npm, 'retrieval_classes', None)
+            if isinstance(rsqi, dict) and rpc is not None and any(rsqi.get(r) for r in range(R)):
+                rpc_arr = np.atleast_2d(np.asarray(rpc))
+                lat = np.full(R, np.nan)
+                for r in range(R):
+                    if not rsqi.get(r):
+                        continue
+                    inflight = 0.0
+                    if r < rpc_arr.shape[1]:
+                        for i in range(rpc_arr.shape[0]):
+                            rc = int(rpc_arr[i, r])
+                            if 0 <= rc < QN.shape[1]:
+                                inflight += float(np.sum(QN[:, rc]))
+                    read_rate = 0.0
+                    if total_time > 0:
+                        if r < len(hitcl) and hitcl[r] >= 0:
+                            read_rate += cache_prod[ind, int(hitcl[r])] / total_time
+                        if r < len(misscl) and misscl[r] >= 0:
+                            read_rate += cache_prod[ind, int(misscl[r])] / total_time
+                    if read_rate > GlobalConstants.Zero:
+                        lat[r] = (inflight + cache_bint[ind, r] / total_time) / read_rate
+                    else:
+                        from ...io.logging import line_warning
+                        line_warning('solver_ssa_nrm',
+                                     'Cache receives no read requests; reporting NaN expected latency.')
             if isinstance(npm, dict):
                 npm['actualhitprob'] = ahp
                 npm['actualmissprob'] = amp
                 if has_delayed:
                     npm['actualdelayedhitprob'] = adhp
+                if lat is not None:
+                    npm['actualresidt'] = lat
             else:
                 npm.actualhitprob = ahp
                 npm.actualmissprob = amp
                 if has_delayed:
                     npm.actualdelayedhitprob = adhp
+                if lat is not None:
+                    npm.actualresidt = lat
 
     ret = SolverSSAReturn()
     ret.Q = QN
@@ -3749,6 +4347,7 @@ def _solver_ssa_nrm_run(sn, options, samples) -> SolverSSAReturn:
     ret.samples = n
     ret.timedOut = _wc.fired
     ret.method = 'nrm'
+    ret.batch_stats = batch_stats
     return ret
 
 
@@ -3886,12 +4485,13 @@ def _spn_build_mode(sn, smap, ind, m, tp, NS, fq=None):
             t = int(np.flatnonzero(fr[:, 0] == d['node'])[0])
             rec.flow_fun[t] = d['fun']
             rec.flow_read[t] = [int(r) for r in d['read']]
-        # the marking-dependent firing multiplier, read on the input places as the serial engine reads it
-        fdl = getattr(tp, 'firingdep', None)
-        if (not _spn_is_immediate(tp.timingstrategies[m]) and fdl is not None and m < len(fdl)
-                and fdl[m] is not None):
-            rec.gdep = fdl[m]
-            rec.gdep_read = [int(i) for i in np.flatnonzero(np.any(en > 0, axis=1))]
+    # the marking-dependent firing multiplier, read on the input places as the
+    # serial engine reads it; both the discrete and the fluid run loops apply it
+    fdl = getattr(tp, 'firingdep', None)
+    if (not _spn_is_immediate(tp.timingstrategies[m]) and fdl is not None and m < len(fdl)
+            and fdl[m] is not None):
+        rec.gdep = fdl[m]
+        rec.gdep_read = [int(i) for i in np.flatnonzero(np.any(en > 0, axis=1))]
     return rec
 
 
@@ -4061,14 +4661,10 @@ def _solver_ssa_nrm_spn(sn, options, samples) -> SolverSSAReturn:
         nmodes = int(getattr(tp, 'nmodes', 0) if not isinstance(tp, dict)
                      else tp.get('nmodes', 0))
         for m in range(nmodes):
-            # Marking-dependent firing rates change the propensity with the marking;
-            # the NRM does not apply the g(marking) multiplier (the serial engine,
-            # CTMC and LDES do), so reject rather than silently simulate the nominal
-            # rate. The handler refuses an explicit 'nrm' first and 'default' never
-            # prefers the NRM here; this is the direct-call path.
-            _fd_why = firingdep_reason(sn) if m == 0 else ''
-            if _fd_why:
-                raise LineUnsupportedError(_fd_why, error_id='LINE:unsupported:FiringRateDependence')
+            # A marking-dependent firing rate (set_firing_rate_dependence) is carried
+            # on the record (rec.gdep, read on the input places) and applied to the
+            # propensity at every refresh of the run loop, as the serial engine's
+            # after_global_event applies it on the marking it leaves.
             rec = _spn_build_mode(sn, smap, ind, m, tp, NS, fq)
             if _spn_is_immediate(tp.timingstrategies[m]):
                 imm.append(rec)
@@ -4205,8 +4801,18 @@ def _solver_ssa_nrm_spn(sn, options, samples) -> SolverSSAReturn:
     # element by element (token counts are integers, so the enabling degrees and caps are exact either
     # way), and the random draws are taken from numpy in the same order, so a seed gives the same bits.
     tk = _SpnTables(rx, imm, NS)
+    # the g(marking) multiplier of every mode that carries one, evaluated on the
+    # (I x K) input-place marking matrix the serial engine passes to the handle
+    gdep_rx = [(k, rx[k].gdep, rx[k].gdep_read) for k in range(nR) if rx[k].gdep is not None]
+
+    def _props(nv_):
+        A_ = tk.props(nv_)
+        for k_, g_, rows_ in gdep_rx:
+            if A_[k_] > 0.0:
+                A_[k_] *= float(g_(_spn_mark_mat(nv_, rows_, smap, I, K)))
+        return A_
     nv = [float(x) for x in nvec]
-    Ak = tk.props(nv)
+    Ak = _props(nv)
     Pk = [float(x) for x in -np.log(np.random.random(nR))]
     Tk = [0.0] * nR
     tau = [(Pk[k] - Tk[k]) / Ak[k] if Ak[k] != 0.0 else np.inf for k in range(nR)]
@@ -4296,7 +4902,7 @@ def _solver_ssa_nrm_spn(sn, options, samples) -> SolverSSAReturn:
 
         # advance Gibson & Bruck clocks with pre-firing propensities, then refresh every propensity (a firing plus its immediate cascade can touch any place).
         Tk = [Tk[k] + Ak[k] * dt for k in range(nR)]
-        Ak = tk.props(nv)
+        Ak = _props(nv)
         Pk[kfire] = Pk[kfire] - float(np.log(np.random.random()))
         tau = [(Pk[k] - Tk[k]) / Ak[k] if Ak[k] != 0.0 else np.inf for k in range(nR)]
 
@@ -5071,6 +5677,18 @@ def solver_ssa_nrm_dispatch(sn, options: Optional[SolverSSAOptions] = None) -> S
     """The NRM engine, or its state-space variant when options.config.state_space_gen asks for one."""
     ssg = str(getattr(options, 'state_space_gen', 'default') or 'default')
     if ssg in ('none', 'default'):
+        return solver_ssa_nrm(sn, options)
+    # A stochastic Petri net has no queueing state vector for the tabulating
+    # runner to record (it would read Places and Transitions as routed queueing
+    # nodes and leave an open net's fed Place empty), so it runs the SPN runner
+    # of solver_ssa_nrm under every state_space_gen, as MATLAB
+    # solver_ssa_analyzer_nrm and the C++ analyzer do.
+    if any(sn.nodetype[i] == NodeType.TRANSITION for i in range(sn.nnodes)):
+        return solver_ssa_nrm(sn, options)
+    # The true-BAS held jobs (_Bas) and the servers held for a REPLY (_Rep) are
+    # counters beside the state vector, which the tabulating runner does not
+    # record, so such a model runs the counting NRM under every state_space_gen.
+    if _bas_declared(sn) or not _reply_nrm_ok(sn):
         return solver_ssa_nrm(sn, options)
     return solver_ssa_nrm_space_metrics(sn, options)
 

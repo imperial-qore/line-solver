@@ -450,11 +450,51 @@ classdef SolverLDES < NetworkSolver
             if ~isempty(hostm) && ~isempty(binm) && hostm ~= binm
                 return;  % present but built for a different CPU architecture
             end
+            if ~SolverLDES.nativeProtocolOk(cand)
+                return;  % starts, but predates the wire protocol written here
+            end
             p = cand;
         end
 
-        function runners = getLdesRunners()
+        function ok = nativeProtocolOk(path)
+            % OK = NATIVEPROTOCOLOK(PATH)
+            % True when the native binary reports `ldes --protocol` at or
+            % above the level this client requires (kLdesProtocol in
+            % cpp/src/cli/ldes_cli.cpp, LDES_PROTOCOL_REQUIRED in the Python
+            % client). A binary from before the model reader refused unknown
+            % keys reads a newer model.json by dropping the blocks it does not
+            % know (globalDependence, serverParallelism, ...) and returns the
+            % unscaled model's numbers with no diagnostic; it answers
+            % "unknown command" with exit 1, which is how it is recognised and
+            % skipped for ldes.jar. Probed once per (path, modification time).
+            required = 1;
+            persistent cache
+            if isempty(cache)
+                cache = containers.Map('KeyType','char','ValueType','logical');
+            end
+            d = dir(path);
+            if isempty(d)
+                ok = false;
+                return;
+            end
+            key = sprintf('%s|%.10f', path, d(1).datenum);
+            if isKey(cache, key)
+                ok = cache(key);
+                return;
+            end
+            [rc, out] = system(sprintf('"%s" --protocol 2>/dev/null', path));
+            tok = regexp(out, 'ldes-protocol\s+(\d+)', 'tokens', 'once');
+            ok = rc == 0 && ~isempty(tok) && str2double(tok{1}) >= required;
+            cache(key) = ok;
+            if ~ok
+                line_warning(mfilename, ['The native LDES engine %s is stale (it does not report ', ...
+                    'protocol %d); using ldes.jar instead. Rebuild it with cpp/make.sh -O.'], path, required);
+            end
+        end
+
+        function runners = getLdesRunners(download)
             % RUNNERS = GETLDESRUNNERS()
+            % RUNNERS = GETLDESRUNNERS(DOWNLOAD)
             % Ordered list of command prefixes that run the LDES engine on a
             % "solve ..." argument list, exchanging only JSON. The native C++
             % binary (common/ldes) is tried first for fast startup; the full-JVM
@@ -462,8 +502,16 @@ classdef SolverLDES < NetworkSolver
             % The JVM fallback is needed because the AOT native binary lacks some
             % reflective/serialization features (e.g. the fork-join MMT transform
             % serializes jline.lang.Model). Returns a cellstr (possibly empty).
+            % DOWNLOAD (default false) fetches the published native binary
+            % when none on disk is usable (see lineDownloadLdesNative).
+            if nargin < 1 || isempty(download)
+                download = false;
+            end
             runners = {};
             nativePath = SolverLDES.getLdesNativePath();
+            if isempty(nativePath) && download
+                nativePath = lineDownloadLdesNative(true);
+            end
             if ~isempty(nativePath)
                 runners{end+1} = sprintf('"%s"', nativePath);
             end
@@ -473,6 +521,19 @@ classdef SolverLDES < NetworkSolver
                 javaExe = SolverLDES.getJavaExe();
                 if exist(ldesJar, 'file') == 2 && ~isempty(javaExe)
                     runners{end+1} = sprintf('"%s" -jar "%s"', javaExe, ldesJar);
+                elseif ~isempty(javaExe)
+                    % jline.jar carries the same engine (jline.cli.LdesCLI; its
+                    % manifest main class is LineCLI, so it is started by class
+                    % name). Every MATLAB session has it, so a native binary
+                    % that fails at run time, a downloaded one included, still
+                    % has a JVM engine behind it when ldes.jar is absent.
+                    jlineJar = fullfile(commonDir, 'jline.jar');
+                    if exist(jlineJar, 'file') ~= 2
+                        jlineJar = which('jline.jar');
+                    end
+                    if ~isempty(jlineJar) && exist(jlineJar, 'file') == 2
+                        runners{end+1} = sprintf('"%s" -cp "%s" jline.cli.LdesCLI', javaExe, jlineJar);
+                    end
                 end
             end
         end

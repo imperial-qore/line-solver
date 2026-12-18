@@ -270,6 +270,29 @@ inline std::string numd(const Element* el, const std::string& key, const char* d
     return *num(el, key, buf, dflt);
 }
 
+/**
+ * The calls-mean of a synch-call or asynch-call. lqn-core.xsd requires it and no
+ * default is sound for it, so an absent or blank value is LINE:input:Format, as
+ * in the LQN readers.
+ */
+inline std::string calls_mean(const Element* c, const std::string& act_name) {
+    const std::string* text = get(c, "calls-mean");
+    bool blank = true;
+    if (text) {
+        for (std::size_t i = 0; i < text->size(); ++i) {
+            const char ch = (*text)[i];
+            if (ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' && ch != '\f' && ch != '\v') {
+                blank = false;
+                break;
+            }
+        }
+    }
+    if (blank)
+        throw xerr("activity \"" + act_name + "\" has a <" + c->name + "> to entry \"" + show(c, "dest") +
+                   "\" with no calls-mean attribute; lqn-core.xsd requires it");
+    return numd(c, "calls-mean", "0");
+}
+
 /** `[A-Za-z_][A-Za-z0-9_]+$` under re.match, where `$` also matches before a final newline. */
 inline bool srvn_name_ok(const std::string& nm) {
     std::size_t n = nm.size();
@@ -303,7 +326,7 @@ struct CallRow {
     std::vector<std::string> vals;
 };
 
-/** `acts` maps phase -> <activity>; the E-section lines of one entry's phases. */
+/** `acts` maps phase -> `<activity>`; the E-section lines of one entry's phases. */
 inline void phase_lists(const std::map<int, const Element*>& acts,
                         std::vector<std::pair<std::string, std::vector<std::string>>>& lines,
                         std::vector<CallRow>& calls) {
@@ -355,7 +378,7 @@ inline void phase_lists(const std::map<int, const Element*>& acts,
                 calls.push_back(CallRow{key.first, key.second, std::vector<std::string>(K, "0")});
                 row = &calls.back();
             }
-            row->vals[k - 1] = numd(c, "calls-mean", "0");
+            row->vals[k - 1] = calls_mean(c, show(it->second, "name"));
         }
     }
 }
@@ -423,7 +446,7 @@ inline void activity_section(const Element* t, const Element* ta, std::vector<st
             check(c, {"dest", "calls-mean"});
             const std::string letter = c->name == "synch-call" ? "y" : "z";
             const std::string dst = name(c, "dest");
-            out.push_back("  " + letter + " " + an + " " + dst + " " + numd(c, "calls-mean", "0"));
+            out.push_back("  " + letter + " " + an + " " + dst + " " + calls_mean(c, an));
         }
     }
     // (activity, [entries]) in first-appearance order

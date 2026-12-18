@@ -8,9 +8,9 @@ from ..mc.stst import DTMCSolve
 from ..utils.misc import Diag
 
 from .. import checkInput
-class _butools_settings:
-    checkInput = checkInput
-butools = _butools_settings()
+# The package itself, so that its flags (checkInput, checkPrecision, verbose)
+# are read when used; a class copying them here froze them at import time.
+from ... import butools
 
 
 

@@ -101,11 +101,14 @@ public final class Pfqn_stdf_heur {
                             List<MatrixCell> mapList = new ArrayList<MatrixCell>();
                             mapList.add(Map_exponential.map_exponential(1.0 / rates.get(kIdx, r)));
 
+                            double qSum = Q1.sumRows(kIdx);
                             for (int s = 0; s < R; s++) {
-                                double qSum = Q1.sumRows(kIdx);
-                                if (qSum > GlobalConstants.FineTol) {
-                                    double rate = Q1.get(kIdx, s) * (n - S.get(kIdx) + 1) / qSum / rates.get(kIdx, s);
-                                    mapList.add(Map_exponential.map_exponential(rate));
+                                // MATLAB pfqn_stdf_heur.m: a class absent from station k at
+                                // N-e_r (Q1(k,s) = 0) has a mean-0 exponential, a point mass
+                                // at 0 that adds nothing to the sum, so it is left out.
+                                if (Q1.get(kIdx, s) > 0) {
+                                    double mean = Q1.get(kIdx, s) * (n - S.get(kIdx) + 1) / qSum / rates.get(kIdx, s);
+                                    mapList.add(Map_exponential.map_exponential(mean));
                                 }
                             }
                             hMAPr[n] = Map_sumind.map_sumind(mapList.toArray(new MatrixCell[0]));

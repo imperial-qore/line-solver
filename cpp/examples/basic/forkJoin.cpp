@@ -849,17 +849,15 @@ void fj_mixed_openclosed() {
 }
 
 /**
- * A Fork with NO Join, which this port cannot yet build.
+ * A Fork with NO Join, as the reference suites ship it: an OPEN model whose
+ * fork branches each end at the Sink, so the siblings never synchronise.
  *
- * `network_builder.h`'s link-time check refuses an unjoined Fork outright, and
- * `fj_driver.h` refuses one again in the transform, both on the ground that
- * MATLAB's `sortForks` recurses without end on such a model. That holds for a
- * CLOSED model; this one is OPEN, and native Python solves it today (MVA gives
- * Queue1 QLen 1, Queue2 0.33314, Queue3 0.19913, agreeing with the JMT run
- * stored in fj_nojoin.ipynb), so the blanket refusal is a port gap and not a
- * reference limitation. The model is built exactly as the reference builds it
- * and the library's own message is what the driver reports; nothing here works
- * around it, because a worked-around gap is one nobody fixes.
+ * `network_builder.h` admits such a fork when a Sink is reachable from it (it
+ * refuses only a join-less fork whose siblings can neither merge nor depart,
+ * which `sortForks` cannot recurse out of either), and `fj_driver.h` drives
+ * forkLambda from the fork's own firing rate, as `fjFixedPoint.m:142-152` does.
+ * Native Python MVA gives Queue1 QLen 1, Queue2 0.33314, Queue3 0.19913,
+ * agreeing with the JMT run stored in fj_nojoin.ipynb.
  */
 void fj_nojoin() {
     Net m = fj_nojoin_model();

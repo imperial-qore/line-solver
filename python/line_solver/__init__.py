@@ -175,6 +175,8 @@ _LAZY_TOPLEVEL_EXPORTS = {
     'line_install': '.install',
     'qn2jsimg': '.api.io.jmt_io',
     'lqn2qn': '.api.io.converters',
+    'lqn2pn': '.api.io.converters',
+    'LQN2PN': '.io.lqn2pn',
     'ModelAdapter': '.io.model_adapter',
     'save_model': '.io.linemodel_io',
     'load_model': '.io.linemodel_io',

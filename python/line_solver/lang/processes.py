@@ -239,7 +239,7 @@ class MarkovProcess:
         nearly-complete-decomposability index of the partition, and the largest
         index for which the approximation is meant to hold.
         """
-        from ..api.mc.aggregation import (ctmc_courtois, ctmc_kms, ctmc_multi,
+        from ..api.mc.aggregation import (ctmc_courtois, ctmc_kms, ctmc_multigrid,
                                           ctmc_takahashi)
         Q = np.asarray(self.infGen, dtype=np.float64)
         method = str(method).lower()
@@ -252,7 +252,7 @@ class MarkovProcess:
         elif method == 'multi':
             if param is None:
                 line_error('aggregate', "The 'multi' method requires the second-level partition MSS.", error_id='LINE:input:Argument')
-            res = ctmc_multi(Q, MS, param)
+            res = ctmc_multigrid(Q, MS, param)
         else:
             line_error('aggregate', "Unknown aggregation method '%s'." % method, error_id='LINE:unsupported:Method')
         return res.p, res.eps, res.epsMAX

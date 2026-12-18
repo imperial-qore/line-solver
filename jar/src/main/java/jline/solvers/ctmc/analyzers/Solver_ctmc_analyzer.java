@@ -140,7 +140,10 @@ public class Solver_ctmc_analyzer {
         } else {
             jline.io.LineConsole.step("solving for the stationary distribution");
             // every CTMC solve uses block decomposition; the irreducible case is the degenerate BSCC / no-transient one -- see jline.solvers.ctmc.CtmcStationary
-            probSysState = jline.solvers.ctmc.CtmcStationary.solve(InfGen, StateSpace, sn, options);
+            // a vanishing initial state is carried through the complementation as
+            // its first-entry distribution (Solver_ctmc, ResultCTMC.getPi0)
+            probSysState = jline.solvers.ctmc.CtmcStationary.solve(InfGen, StateSpace, sn, options,
+                    solverCTMCResult.getPi0());
         }
         jline.io.LineConsole.step("stationary distribution obtained, computing the mean metrics");
 
@@ -246,13 +249,12 @@ public class Solver_ctmc_analyzer {
                 if (!isDropRegion) {
                     continue;
                 }
-                Matrix regf = sn.region.get(f);
-                for (int i = 0; i < M && i < regf.getNumRows(); i++) {
-                    for (int c = 0; c < regf.getNumCols(); c++) {
-                        if (regf.get(i, c) != -1) {
-                            inDropRegion[i] = true;
-                            break;
-                        }
+                // membership is read from sn.regionmembers, never re-derived from -1
+                // (a lincon-only region has an all -1 Rmat), as the MATLAB twin does
+                boolean[] memb = jline.api.sn.SnRegionMembers.snRegionMembers(sn, f, sn.region.get(f), null);
+                for (int i = 0; i < M && i < memb.length; i++) {
+                    if (memb[i]) {
+                        inDropRegion[i] = true;
                     }
                 }
             }
@@ -641,6 +643,33 @@ public class Solver_ctmc_analyzer {
                 }
             }
             CN.set(k, NK.get(k) / XN.get(k));
+        }
+        // Matching (FCFM) stations: matched jobs leave inside the arrival
+        // transition, so no DEP rate exists; the matched throughput and the
+        // response time over accepted arrivals are read off the stationary
+        // distribution (MATLAB solver_ctmc_matching_tput).
+        for (int i = 0; i < M; i++) {
+            if (!jline.lang.state.MatchingStation.isMatching(sn, i)) {
+                continue;
+            }
+            int c0 = (int) istSpaceShift.get(i);
+            int c1 = c0 + (int) istSpaceWidth.get(0, i);
+            int nw = wset.length();
+            Matrix mspace = new Matrix(nw, c1 - c0);
+            double[] mprob = new double[nw];
+            for (int index = 0; index < nw; index++) {
+                int st = (int) wset.get(index);
+                for (int c = c0; c < c1; c++) {
+                    mspace.set(index, c - c0, StateSpaceWork.get(st, c));
+                }
+                mprob[index] = probSysState.get(st);
+            }
+            jline.lang.state.MatchingStation.Tput mt = jline.lang.state.MatchingStation.matchingTput(sn, i, mspace, mprob);
+            for (int k = 0; k < K; k++) {
+                TN.set(i, k, mt.X[k]);
+                UN.set(i, k, 0);
+                RN.set(i, k, mt.acc[k] > 0 ? QN.get(i, k) / mt.acc[k] : 0);
+            }
         }
         QN.setNaNToZero();
         CN.setNaNToZero();

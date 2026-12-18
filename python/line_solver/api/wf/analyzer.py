@@ -144,18 +144,34 @@ class WfAnalyzer:
         if hasattr(self._network, 'getLinkedRoutingMatrix'):
             routing_matrix = self._network.getLinkedRoutingMatrix()
             if routing_matrix:
-                for from_class, class_routing in routing_matrix.items():
-                    for to_class, matrix in class_routing.items():
-                        for i in range(matrix.shape[0]):
-                            for j in range(matrix.shape[1]):
-                                prob = matrix[i, j]
-                                if prob > ZERO:
-                                    links.append((i, j, prob))
-        elif hasattr(self._network, 'nodes'):
-            # Create basic sequential connections
-            nodes = self._network.nodes
-            for i in range(len(nodes) - 1):
-                links.append((i, i + 1, 1.0))
+                # One link per node pair: the class pairs are summed into a
+                # node-level routing and each source row renormalized, as the
+                # C++ twin does from sn.rtnodes. Listing every (r, s) block
+                # separately would repeat each fork or branch row once per class
+                # pair, so the probabilities out of a node would sum to ~K.
+                # rtorig is a dict of dicts or a list of lists, keyed [r][s]
+                rows = routing_matrix.values() if isinstance(routing_matrix, dict) else routing_matrix
+                agg = None
+                for class_routing in rows:
+                    blocks = class_routing.values() if isinstance(class_routing, dict) else class_routing
+                    for matrix in blocks:
+                        if matrix is None:
+                            continue
+                        if hasattr(matrix, 'toarray'):
+                            matrix = matrix.toarray()
+                        m = np.asarray(matrix, dtype=float)
+                        if m.ndim != 2 or m.size == 0:
+                            continue
+                        # every block is the same nodes x nodes matrix
+                        agg = m.copy() if agg is None else agg + m
+                if agg is not None:
+                    for i in range(agg.shape[0]):
+                        rowsum = float(np.sum(agg[i, :]))
+                        if not rowsum > ZERO:
+                            continue
+                        for j in range(agg.shape[1]):
+                            if agg[i, j] > ZERO:
+                                links.append((i, j, agg[i, j] / rowsum))
 
         # Create matrix representation
         if links:
@@ -178,10 +194,10 @@ class WfAnalyzer:
             'router_nodes': []
         }
 
-        if self._network is None or not hasattr(self._network, 'nodes'):
+        if self._network is None or not hasattr(self._network, 'get_nodes'):
             return result
 
-        nodes = self._network.nodes
+        nodes = self._network.get_nodes()
 
         for index, node in enumerate(nodes):
             node_type = type(node).__name__
@@ -200,18 +216,41 @@ class WfAnalyzer:
         self,
         service_nodes: List[int]
     ) -> Dict[int, ServiceParameters]:
-        """Extract service parameters from service nodes."""
+        """
+        Service law of each service node, as the C++ twin reads it: the first
+        enabled class's declared law at the node's station, alpha = map_pie of
+        its (D0, D1) representation and T = D0. A node whose every class is
+        disabled keeps the unit exponential, the identity of the collapse.
+        """
         params = {}
 
-        if self._network is None or not hasattr(self._network, 'nodes'):
+        if self._network is None or not hasattr(self._network, 'get_struct'):
             return params
 
-        nodes = self._network.nodes
+        from ..mam import map_pie
+        from ...constants import ProcessType
 
+        sn = self._network.get_struct()
+        node_to_station = np.asarray(sn.nodeToStation).flatten()
+        procid = np.asarray(sn.procid, dtype=object) if sn.procid is not None else None
         for node_index in service_nodes:
-            if node_index < len(nodes):
-                # Create default PH parameters (exponential distribution)
-                params[node_index] = self._create_default_ph()
+            p = self._create_default_ph()
+            ist = int(node_to_station[node_index]) if node_index < len(node_to_station) else -1
+            if ist >= 0 and sn.proc is not None:
+                for r in range(sn.nclasses):
+                    if procid is not None and procid[ist, r] == ProcessType.DISABLED:
+                        continue
+                    rep = sn.proc[ist][r]
+                    if rep is None or len(rep) < 2:
+                        continue
+                    D0 = np.asarray(rep[0], dtype=float)
+                    D1 = np.asarray(rep[1], dtype=float)
+                    if D0.size == 0 or not np.all(np.isfinite(D0)):
+                        continue
+                    alpha = np.asarray(map_pie(D0, D1), dtype=float).reshape(1, -1)
+                    p = ServiceParameters(alpha, D0)
+                    break
+            params[node_index] = p
 
         return params
 

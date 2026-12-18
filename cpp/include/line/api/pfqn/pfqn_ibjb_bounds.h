@@ -47,7 +47,7 @@ struct IbjbBounds {
 /**
  * @brief Dallery (1987) improved balanced job bounds.
  *
- * @param L (M) loadings of the single-server stations; zeros are dropped
+ * @param Lin (M) loadings of the single-server stations; zeros are dropped
  * @param N population, at least 1
  * @param Z total loading of the delay station
  */

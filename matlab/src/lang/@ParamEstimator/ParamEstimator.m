@@ -255,6 +255,9 @@ classdef ParamEstimator < handle
             % seed of the stream drawn by the sampling estimators ('gibbs');
             % empty draws from the global stream, as before
             options.seed = [];
+            % prior density of a demand for the 'mcmc' estimator, a function
+            % handle @(theta) density; empty keeps the uniform prior
+            options.prior = [];
         end
 
         function desc = getRequiredMetrics(method)

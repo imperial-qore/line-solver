@@ -113,6 +113,10 @@ CacheMissResult<T> cache_miss(const Matrix<T>& gamma, const std::vector<int>& m)
  * sigma, cap), and the per-item constants drop item k from sigma as well.
  * Empty sigma or cap falls back to the unconstrained form, as in the reference.
  *
+ * @param gamma  (n x h) access factors
+ * @param m      (h) list capacities
+ * @param lambda (u x n) per-user per-item request rates, MATLAB's
+ *               lambda(:,:,1); pass an empty matrix for the miss rate alone
  * @param sigma (n) per-item storage costs
  * @param cap   (h) per-list storage cost caps
  */

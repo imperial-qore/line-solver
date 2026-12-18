@@ -22,6 +22,18 @@ import numpy as np
 from scipy.optimize import brentq
 from typing import Tuple, Callable, Optional
 
+from line_solver.api.io.errors import LineNumericalError, LineNumericalValueError
+
+
+def _unstable(msg):
+    """rho >= 1 refusal, MATLAB's LINE:numerical:Instability."""
+    return LineNumericalError(msg, error_id='LINE:numerical:Instability')
+
+
+def _unstable_value(msg):
+    """The same refusal at a site that raised ValueError before the vocabulary."""
+    return LineNumericalValueError(msg, error_id='LINE:numerical:Instability')
+
 
 def aoi_fcfs_mm1(lambd: float, mu: float) -> Tuple[float, float, float]:
     """
@@ -52,7 +64,7 @@ def aoi_fcfs_mm1(lambd: float, mu: float) -> Tuple[float, float, float]:
 
     rho = lambd / mu
     if rho >= 1:
-        raise ValueError(f"System unstable: rho = {rho:.4f} >= 1")
+        raise _unstable_value(f"System unstable: rho = {rho:.4f} >= 1")
 
     # Mean AoI
     meanAoI = (1 / mu) * (1 + 1 / rho + rho ** 2 / (1 - rho))
@@ -94,7 +106,7 @@ def aoi_fcfs_md1(lambd: float, d: float) -> Tuple[float, float, float]:
 
     rho = lambd * d
     if rho >= 1:
-        raise ValueError(f"System unstable: rho = {rho:.4f} >= 1")
+        raise _unstable_value(f"System unstable: rho = {rho:.4f} >= 1")
 
     # Mean interarrival time
     E_Y = 1 / lambd
@@ -146,7 +158,7 @@ def aoi_fcfs_dm1(d: float, mu: float) -> Tuple[float, float, float]:
     lambd = 1 / d
     rho = lambd / mu
     if rho >= 1:
-        raise ValueError(f"System unstable: rho = {rho:.4f} >= 1")
+        raise _unstable_value(f"System unstable: rho = {rho:.4f} >= 1")
 
     # Find sigma: root of exp(-mu*d*(1-sigma)) = sigma
     def sigma_eq(sig):
@@ -213,7 +225,7 @@ def aoi_lcfspr_mm1(lambd: float, mu: float) -> Tuple[float, float, float]:
 
     rho = lambd / mu
     if rho >= 1:
-        raise ValueError(f"System unstable: rho = {rho:.4f} >= 1")
+        raise _unstable_value(f"System unstable: rho = {rho:.4f} >= 1")
 
     # Mean AoI for preemptive LCFS
     meanAoI = (1 / mu) * (1 + 1 / rho)
@@ -249,6 +261,9 @@ def aoi_lcfspr_md1(lambd: float, d: float) -> Tuple[float, float, float]:
         raise ValueError("Arrival rate lambda must be positive")
     if d <= 0:
         raise ValueError("Service time d must be positive")
+    rho = lambd * d
+    if rho >= 1:
+        raise _unstable("System unstable: rho = lambda*d = %.4f >= 1" % rho)
 
     # Mean AoI for preemptive LCFS: the delivery rate is lambda*exp(-lambda*d)
     meanAoI = np.exp(lambd * d) / lambd
@@ -282,6 +297,9 @@ def aoi_lcfspr_dm1(d: float, mu: float) -> Tuple[float, float, float]:
         raise ValueError("Interarrival time d must be positive")
     if mu <= 0:
         raise ValueError("Service rate mu must be positive")
+    rho = 1 / (d * mu)
+    if rho >= 1:
+        raise _unstable("System unstable: rho = 1/(tau*mu) = %.4f >= 1" % rho)
 
     # Mean AoI for preemptive LCFS: backward recurrence U(0,d) plus Exp(mu)
     meanAoI = d / 2 + 1 / mu
@@ -330,7 +348,7 @@ def aoi_fcfs_mgi1(lambd: float, H_lst: Callable, E_H: float,
 
     rho = lambd * E_H
     if rho >= 1:
-        raise ValueError(f"System unstable: rho = {rho:.4f} >= 1")
+        raise _unstable_value(f"System unstable: rho = {rho:.4f} >= 1")
 
     # Mean interarrival time
     E_Y = 1 / lambd
@@ -425,7 +443,7 @@ def aoi_fcfs_gim1(Y_lst: Callable, mu: float, E_Y: float,
     lambd = 1 / E_Y
     rho = lambd / mu
     if rho >= 1:
-        raise ValueError(f"System unstable: rho = {rho:.4f} >= 1")
+        raise _unstable_value(f"System unstable: rho = {rho:.4f} >= 1")
 
     # Find sigma: root of Y*(mu - mu*sigma) = sigma
     def sigma_eq(sig):
@@ -509,6 +527,9 @@ def aoi_lcfspr_mgi1(lambd: float, H_lst: Callable, E_H: float,
         raise ValueError("Arrival rate lambda must be positive")
     if E_H <= 0:
         raise ValueError("Mean service time E_H must be positive")
+    rho = lambd * E_H
+    if rho >= 1:
+        raise _unstable("System unstable: rho = lambda*E_H = %.4f >= 1" % rho)
 
     # Mean AoI for preemptive LCFS: the delivery rate is lambda*H*(lambda)
     meanAoI = 1 / (lambd * float(np.real(H_lst(lambd))))
@@ -553,6 +574,9 @@ def aoi_lcfspr_gim1(Y_lst: Callable, mu: float, E_Y: float,
         raise ValueError("Mean interarrival time E_Y must be positive")
     if E_Y2 < E_Y ** 2:
         raise ValueError("Second moment E_Y2 must be >= E_Y^2")
+    rho = 1 / (E_Y * mu)
+    if rho >= 1:
+        raise _unstable("System unstable: rho = 1/(E_Y*mu) = %.4f >= 1" % rho)
 
     # Mean AoI for preemptive LCFS: mean backward recurrence time plus 1/mu
     lambd = 1 / E_Y
@@ -636,7 +660,7 @@ def aoi_lcfss_mgi1(lambd: float, H_lst: Callable, E_H: float,
 
     rho = lambd * E_H
     if rho >= 1:
-        raise ValueError(f"System unstable: rho = {rho:.4f} >= 1")
+        raise _unstable_value(f"System unstable: rho = {rho:.4f} >= 1")
 
     hL = float(np.real(H_lst(lambd)))
     mdH = -_lst_d1(H_lst, lambd)  # E[H exp(-lambd H)]
@@ -690,7 +714,7 @@ def aoi_lcfss_gim1(Y_lst: Callable, mu: float, E_Y: float,
     lambd = 1 / E_Y
     rho = lambd / mu
     if rho >= 1:
-        raise ValueError(f"System unstable: rho = {rho:.4f} >= 1")
+        raise _unstable_value(f"System unstable: rho = {rho:.4f} >= 1")
 
     def gamma_eq(x):
         return float(np.real(Y_lst(mu - mu * x))) - x

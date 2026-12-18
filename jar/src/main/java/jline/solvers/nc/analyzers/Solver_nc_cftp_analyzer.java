@@ -259,6 +259,30 @@ public class Solver_nc_cftp_analyzer {
                         + i + ".");
             }
         }
+        // The four State constructs the Kijima-Matsui balance function has no term
+        // for (MATLAB solver_nc_cftp_supports). Repeated here because the analyzer
+        // asks this predicate and not the featset, so a run with enableChecks=false
+        // would otherwise sample the plain Gordon-Newell chain.
+        if (anyEntry(sn.impatienceClass)) {
+            return ("The cftp method does not support impatience (reneging or balking): "
+                    + "the balance function it samples has no abandonment.");
+        }
+        if (anyEntry(sn.balkingStrategy)) {
+            return ("The cftp method does not support balking: "
+                    + "the balance function it samples admits every arrival.");
+        }
+        if (anyEntry(sn.retrialProc) || anyEntry(sn.retrialType)) {
+            return ("The cftp method does not support retrial orbits: "
+                    + "the balance function it samples has no orbit.");
+        }
+        if (sn.hasbreakdown != null) {
+            for (int ind = 0; ind < sn.hasbreakdown.getNumElements(); ind++) {
+                if (sn.hasbreakdown.get(ind) == 1) {
+                    return ("The cftp method does not support server breakdowns: "
+                            + "the balance function it samples has no outage.");
+                }
+            }
+        }
         if (sn.lldscaling != null && sn.lldscaling.getNumElements() > 0) {
             return ("The cftp method does not support load-dependent service rates.");
         }
@@ -284,6 +308,27 @@ public class Solver_nc_cftp_analyzer {
             }
         }
         return "";
+    }
+
+    /**
+     * True when a per-station, per-class sn map holds at least one non-null entry
+     * (the JAR stores these maps sparsely: an absent or null entry means "not set").
+     */
+    private static <V> boolean anyEntry(java.util.Map<Station, ? extends java.util.Map<?, V>> m) {
+        if (m == null) {
+            return false;
+        }
+        for (java.util.Map<?, V> inner : m.values()) {
+            if (inner == null) {
+                continue;
+            }
+            for (V v : inner.values()) {
+                if (v != null) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** Refuses every model outside the closed single-class product form. */

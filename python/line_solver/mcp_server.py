@@ -478,7 +478,7 @@ def solve_line_model(code: str, format: str = "text", session_id: str = "") -> s
         else:
             exec_globals = _make_exec_namespace()
     except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
-        return _error(f"Error importing line_solver: {e}", format)
+        return _error(f"Error importing line_solver: {e}", format, e)
 
     # Capture stdout
     old_stdout = sys.stdout
@@ -489,7 +489,7 @@ def solve_line_model(code: str, format: str = "text", session_id: str = "") -> s
     except _TimeoutError as te:
         sys.stdout = old_stdout
         return _error(str(te), format)
-    except Exception:  # noqa: BLE001 - MCP tool boundary: error returned to the client
+    except Exception as exc:  # noqa: BLE001 - MCP tool boundary: error returned to the client
         sys.stdout = old_stdout
         output = captured.getvalue()
         tb = traceback.format_exc()
@@ -497,7 +497,7 @@ def solve_line_model(code: str, format: str = "text", session_id: str = "") -> s
         if output.strip():
             parts.append(output.strip())
         parts.append(f"Error:\n{tb}")
-        return _error("\n".join(parts), format)
+        return _error("\n".join(parts), format, exc)
     finally:
         sys.stdout = old_stdout
 
@@ -1601,6 +1601,24 @@ def _analysis_header(title: str, rows: list, warnings: list) -> list:
     return head
 
 
+def _failed_analyses(results, format, debug=False):
+    """Render an all-failed batch as a tool error. Mixed batches keep each result."""
+    from . import cli as line_cli
+    failures = line_cli.analysis_failures(results)
+    if not failures or len(failures) != len(results):
+        return None
+    messages = []
+    for name, exc in failures.items():
+        message = f"Error: {_exc_text(exc)}"
+        messages.append(message if len(failures) == 1 else f"{name}: {message}")
+        if debug:
+            messages.append("".join(traceback.format_exception(exc)))
+    message = "\n".join(messages)
+    if format == "json" and len(failures) > 1:
+        return json.dumps({"error": message, "errors": line_cli._convert_to_json_serializable(failures)})
+    return _error(message, format, next(iter(failures.values())))
+
+
 def _render_analysis(results: dict, metadata: dict, header: list, format: str) -> str:
     """Render a CLI results dict under the analyze family's own contract.
 
@@ -1613,24 +1631,21 @@ def _render_analysis(results: dict, metadata: dict, header: list, format: str) -
 
     values = {k: v for k, v in results.items() if v is not None}
 
-    # `execute_single_analysis` returns a failure AS the result, a string
-    # beginning "Error: ". That is the CLI's error channel, so it is rendered
-    # as this server's error rather than as a result a json caller would have
-    # to sniff for -- and than one sweep_parameter could not read back at all.
-    failed = [v for v in values.values() if isinstance(v, str) and v.startswith("Error: ")]
-    if values and len(failed) == len(values):
-        return _error("\n".join(failed), format)
+    failure = _failed_analyses(values, format)
+    if failure is not None:
+        return failure
 
     single = next(iter(values.values())) if len(values) == 1 else None
 
     if format == "json":
-        if single is not None:
-            payload = _sanitize_json(line_cli._convert_to_json_serializable(single))
-        else:
-            payload = {k: _sanitize_json(line_cli._convert_to_json_serializable(v))
-                       for k, v in values.items()}
-        return json.dumps({"results": payload, "metadata": metadata},
-                          indent=2, default=str)
+        batch = line_cli._batch_payload(values)
+        errors = batch.pop("errors", None)
+        payload = single if single is not None else batch
+        response = {"results": _sanitize_json(line_cli._convert_to_json_serializable(payload)),
+                    "metadata": metadata}
+        if errors:
+            response["errors"] = errors
+        return json.dumps(response, indent=2, default=str)
 
     if not values:
         body = "(no results: the analysis produced no output)"
@@ -2654,13 +2669,16 @@ def _solve_and_format(
             uq_solver=uq_solver, busyperiod=busyperiod,
             busyperiod_subnet=busyperiod_subnet, sens_method=sens_method,
             sens_scheme=sens_scheme, sens_step=sens_step, options=options)
+        failure = _failed_analyses(results, err_format, debug=(level == "debug"))
+        if failure is not None:
+            return failure
         formatted = line_cli.format_results(results, output, model,
                                             output_file or None)
     except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
         message = "Error: %s" % _exc_text(e)
         if level == "debug":
             message += "\n" + traceback.format_exc()
-        return _error(message, err_format)
+        return _error(message, err_format, e)
 
     if isinstance(formatted, bytes):
         formatted = formatted.hex()

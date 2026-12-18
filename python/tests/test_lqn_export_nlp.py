@@ -380,13 +380,12 @@ def test_fork_raises_throughput_over_the_same_work_in_series():
     assert block(ns_f, xf, 'Xe')[ec] > block(ns_s, xs, 'Xe')[ec]
 
 
-def test_refuses_a_quorum_join_by_name():
-    # A join that fires on k of n branches is the k-th order statistic, which
-    # is a different closure; carrying it under this one would be wrong.
-    with pytest.raises(LqnNlpExportError) as err:
-        export_nlp(forked(quorum=1), fork='exp')
-    assert 'quorum join at tail' in str(err.value)
-    assert '1 of 2' in str(err.value)
+def test_one_of_two_quorum_waits_for_the_first_completion():
+    ns, x = run_emitted(forked(quorum=1), fork='exp')
+    assert ns['objective'](x) < 1e-12
+    first_completion = 1 / (1 / 0.30 + 1 / 0.15)
+    elapsed = block(ns, x, 'S')[ns['ENTRIES'].index('ES')]
+    assert elapsed == pytest.approx(0.01 + first_completion + 0.02, rel=1e-9)
 
 
 def test_refuses_branches_that_never_rejoin():

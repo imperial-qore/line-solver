@@ -11,6 +11,12 @@ import java.util.Map;
 
 import jline.examples.java.advanced.CDFRespTModel;
 import jline.examples.java.advanced.CyclicPollingModel;
+import jline.examples.java.advanced.FCRegionModel;
+import jline.examples.java.advanced.SwitchoverTimesModel;
+import jline.examples.java.basic.CacheModel;
+import jline.examples.java.basic.CacheRetrievalSystemModel;
+import jline.examples.java.basic.ClassSwitchingModel;
+import jline.examples.java.basic.OpenNHPPModel;
 import jline.examples.java.basic.ForkJoinModel;
 import jline.examples.java.advanced.InitStateModel;
 import jline.examples.java.advanced.LoadDependentModel;
@@ -44,6 +50,33 @@ public final class ModelRegistry {
         register("oqn_oneline", new Supplier<Network>() { public Network get() { return OpenModel.oqn_oneline(); } });
         register("oqn_cs_routing", new Supplier<Network>() { public Network get() { return OpenModel.oqn_cs_routing(); } });
         register("oqn_vsinks", new Supplier<Network>() { public Network get() { return OpenModel.oqn_vsinks(); } });
+        register("oqn_trace_driven", new Supplier<Network>() { public Network get() { return OpenModel.oqn_trace_driven(); } });
+        register("oqn_nhpp", new Supplier<Network>() { public Network get() { return OpenNHPPModel.oqn_nhpp(); } });
+
+        // Class switching
+        register("cs_implicit", new Supplier<Network>() { public Network get() { return ClassSwitchingModel.cs_implicit(); } });
+        register("cs_multi_diamond", new Supplier<Network>() { public Network get() { return ClassSwitchingModel.cs_multi_diamond(); } });
+        register("cs_single_diamond", new Supplier<Network>() { public Network get() { return ClassSwitchingModel.cs_single_diamond(); } });
+        register("cs_transient_class", new Supplier<Network>() { public Network get() { return ClassSwitchingModel.cs_transient_class(); } });
+
+        // Caches and retrieval
+        register("cache_compare_replc", new Supplier<Network>() { public Network get() { return CacheModel.cache_compare_replc(); } });
+        register("cache_replc_fifo", new Supplier<Network>() { public Network get() { return CacheModel.cache_replc_fifo(); } });
+        register("cache_replc_lru", new Supplier<Network>() { public Network get() { return CacheModel.cache_replc_lru(); } });
+        register("cache_replc_routing", new Supplier<Network>() { public Network get() { return CacheModel.cache_replc_routing(); } });
+        register("cache_replc_rr", new Supplier<Network>() { public Network get() { return CacheModel.cache_replc_rr(); } });
+        register("retrieval_default", new Supplier<Network>() { public Network get() { return CacheRetrievalSystemModel.retrieval_default(); } });
+
+        // Finite capacity regions
+        register("fcr_constraints", new Supplier<Network>() { public Network get() { return FCRegionModel.fcr_constraints(); } });
+        register("fcr_lossn", new Supplier<Network>() { public Network get() { return FCRegionModel.fcr_lossn(); } });
+        register("fcr_mm1kdrop", new Supplier<Network>() { public Network get() { return FCRegionModel.fcr_mm1kdrop(); } });
+        register("fcr_mm1waitq", new Supplier<Network>() { public Network get() { return FCRegionModel.fcr_mm1waitq(); } });
+        register("fcr_oqndrop", new Supplier<Network>() { public Network get() { return FCRegionModel.fcr_oqndrop(); } });
+        register("fcr_oqnwaitq", new Supplier<Network>() { public Network get() { return FCRegionModel.fcr_oqnwaitq(); } });
+
+        // Switchover times
+        register("switchover_basic", new Supplier<Network>() { public Network get() { return SwitchoverTimesModel.switchover_basic(); } });
 
         // Closed networks
         register("cqn_repairmen", new Supplier<Network>() { public Network get() { return ClosedModel.cqn_repairmen(); } });
@@ -105,6 +138,7 @@ public final class ModelRegistry {
         register("spn_inhibiting", new Supplier<Network>() { public Network get() { return StochPetriNetModel.spn_inhibiting(); } });
         register("spn_open_sevenplaces", new Supplier<Network>() { public Network get() { return StochPetriNetModel.spn_open_sevenplaces(); } });
         register("spn_twomodes", new Supplier<Network>() { public Network get() { return StochPetriNetModel.spn_twomodes(); } });
+        register("spn_pareto_service", new Supplier<Network>() { public Network get() { return StochPetriNetModel.spn_pareto_service(); } });
 
         // State-dependent routing
         register("sdroute_open", new Supplier<Network>() { public Network get() { return StateDepRoutingModel.sdroute_open(); } });

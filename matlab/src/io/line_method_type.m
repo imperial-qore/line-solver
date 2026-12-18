@@ -128,12 +128,28 @@ add({'exact','mva','mvac','recal','conv','ca','comom','comomld', ...
 % mixed open/closed limited load dependence: the Bruell-Balbo-Afshari
 % effective-capacity MVA evaluates the product form itself, no expansion
 add({'ncldmx'}, 'exact', 'deterministic');
+% direct summation of the product form: exact on a closed model; an open
+% chain is truncated at options.cutoff, which the caller sets
+add({'enum'}, 'exact', 'deterministic');
 add({'mm1','mmk','mxm1','mxg1','mm1k','mg1','gm1','mapm1ps','pas'}, ...
     'exact', 'deterministic');
 add({'gimc','mg1kk','ddckk','mmckk','mg1.prio.pr','mmc.prio','mg1.sjf'}, 'exact', 'deterministic');
+% the M/GI/1 Pollaczek-Khinchine and GI/M/1 sigma-root closed forms under
+% their GI spellings, and Erlang-A (M/M/s+M), solved as its exact chain
+% (a non-exponential patience is refused, never approximated)
+add({'mgi1','gim1','erlanga'}, 'exact', 'deterministic');
+% the exact Mt/G/Inf mean (Eick, Massey and Whitt 1993)
+add({'mtginf'}, 'exact', 'deterministic');
+% loss network: 'ms' is a spelling of the exact residue transform
+add({'nc.ms'}, 'exact', 'deterministic');
+% the reachable CTMC built and solved through a multi-valued decision diagram
+add({'mdd'}, 'exact', 'deterministic');
 % the isolated order-independent loss queue: the OI law renormalized over a
 % finite admissible set (qsys_oi_loss), summed exactly
 add({'oi.loss'}, 'exact', 'deterministic');
+add({'mg1.sjf.fit'}, 'approximate', 'deterministic');
+% FCFM matching node product form over independent sets (qsys_match_fcfm)
+add({'matching'}, 'exact', 'deterministic');
 add({'mg1.prio','mg1.breakdown','mg1.fb','mg1.srpt','mg1.psjf','mg1.setf','mg1.lrpt', ...
     'mm1.dps'}, 'exact', 'deterministic');
 % MDD-rec: the normalising constant of a product form, summed EXACTLY over the
@@ -170,6 +186,12 @@ add({'amva','bs','aql','qsa','lin','gflin','egflin','dmlin','qd','qdlin','qdaql'
 % open-network decomposition and general-service closed forms
 add({'qna','rqna','gig1','gigk','klb','kraemer','mg1k','mm1k.approx'}, ...
     'approximate', 'deterministic');
+% robust queueing (Bandi-Bertsimas-Youssef), the priority AMVA, the
+% Halfin-Whitt QED limit and the M/GI/s/r+GI engineering solution
+add({'rqt','priomva','qed','mgisrgi'}, 'approximate', 'deterministic');
+% Birman-Kogan saddle point, uniform expansion and load concealment; the
+% cache ray/WKB saddle point; Morrison's heavy-usage DPS expansion
+add({'bk','bkue','lc','rayint','morrison'}, 'approximate', 'deterministic');
 % asymptotic expansions and entropy/fixed-point methods over the
 % normalizing constant
 % the Norlund-Rice Laplace (nrl, nrp) and Edgeworth (nre) evaluations and the
@@ -185,6 +207,9 @@ add({'oi.trunc'}, 'approximate', 'deterministic');
 % mean-field, diffusion and ODE methods
 add({'fld','fluid','matrix','closing','statedep','softmin','pnorm','mfq', ...
     'rmf','tbi','kp','minnormal','mnrefined','refined','ddpp','dae'}, 'approximate', 'deterministic');
+% the many-server fluid limits of a single queue with abandonment (Liu-Whitt,
+% Liu-Whitt-Yu), the modified offered load, and 'aoi', the 'mfq' alias
+add({'ggisgi','ggingi','tvms','mol','aoi'}, 'approximate', 'deterministic');
 % phase-type network decomposition
 add({'mam','dec','mna','ldqbd','qbd','qiu', ...
     'cdf','reneging','retrial','bgchain'}, 'approximate', 'deterministic');
@@ -202,6 +227,11 @@ add({'ag.meanfield','ag.grouped'}, 'approximate', 'deterministic');
 add({'ln','ln.mva','layers','ln.dec','enhanced','ln.fld','moment3','lqns','srvn', ...
     'srvn.ph','srvn.cs','flat','flat.cs','flat.ph','nlp','lqns.default','exactmva','srvn.exactmva','qns','env','env.blend', ...
     'blend','blending','mean','meancov','env.meancov','smp','env.smp','dec.avg','occupation','env.occupation'}, 'approximate', 'deterministic');
+% the environment's transient mean-field and state-vector analyzers, and its
+% closed-form fast-switching limit
+add({'env.meanfield','statevec','env.avg'}, 'approximate', 'deterministic');
+% UQ tensor-product (quadrature) design over the Priors; 'dd' is its alias
+add({'uq.dd','uq.quad'}, 'approximate', 'deterministic');
 % approximate JMT analytical algorithms
 add({'jmva.amva','jmva.chow','jmva.bs','jmva.aql','jmva.lin','jmva.dmlin'}, ...
     'approximate', 'deterministic');
@@ -216,7 +246,7 @@ add({'ba','aba','bjb','mbjb','gb','pb','sb','mw','pbh','bjbh','cbh', ...
     'ssd','sib','scb','ldac','kriz','ibjb','ldsy','looping','bpt','bgt','qr','lr','qrf','cub.upper', ...
     'qrf.mem','harel', ...
     'auto.upper','auto.lower', ...
-    'qrf.bas.mem','spnlp1','spnlp2'}, 'bound', 'deterministic');
+    'qrf.bas.mem','spnlp1','spnlp2','snc','mapamva'}, 'bound', 'deterministic');
 
 % ---- approximate, randomized ---------------------------------------------
 % discrete-event simulation
@@ -224,6 +254,9 @@ add({'ssa','ldes','serial','para','pana','parallel','nrm','jsim', ...
     'jmt','lqsim','sim','uq'}, 'approximate', 'randomized');
 % fixed-increment time-stepped simulation (SSA 'tstep', WanSH23): biased in h
 add({'tstep'}, 'approximate', 'randomized');
+% multilevel Monte Carlo over tau-leaping levels (SSA 'mlmc'), and the UQ
+% design that samples the Priors jointly
+add({'mlmc','uq.mc'}, 'approximate', 'randomized');
 % Monte Carlo and sampling-based evaluation of the normalizing constant
 add({'mci','imci','amci','lhsmci','ls','is','sampling','lossn.mci'}, ...
     'approximate', 'randomized');

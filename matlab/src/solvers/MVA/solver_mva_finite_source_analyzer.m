@@ -15,7 +15,7 @@ function [Q,U,R,T,C,X,lG,runtime,totiter,actualmethod] = solver_mva_finite_sourc
 T0 = tic;
 totiter = 0;
 lG = NaN;
-actualmethod = SolverMVA.finiteSourceVariant(sn, options.method);
+[actualmethod, lst] = SolverMVA.finiteSourceVariant(sn, options.method);
 if isempty(actualmethod)
     line_error('LINE:unsupported:Structure', mfilename, 'no finite-source closed form for this model');
 end
@@ -32,7 +32,8 @@ ES = 1 / sn.rates(queue_ist, 1);
 switch actualmethod
     case 'mg1kk'
         line_debug('Using M/G/1/K/K exact solution (K=%d)', N);
-        res = qsys_mg1kk(1/EO, N, sn_renewal_lst(sn, queue_ist), ES);
+        % means only: the analyzer reads the Takacs means, never the chain
+        res = qsys_mg1kk(1/EO, N, lst, ES, true);
     case 'ddckk'
         line_debug('Using D/D/c/K/K exact solution (c=%d, K=%d)', c, N);
         res = qsys_ddckk(EO, ES, c, N);

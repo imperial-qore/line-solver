@@ -228,9 +228,18 @@ for idx = 1:num_points
         term_n = (1/lambda) * weight * sum_k;
         W_bar(idx) = W_bar(idx) + term_n;
 
-        % Store conditional distribution if requested
+        % Conditional CCDF given the arrival finds n customers: the phase law
+        % at such an arrival epoch is weight/(weight*e), so that
+        % sum_n P(N=n)*W_bar_n = W_bar with P(N=n) = weight*e/lambda (as in
+        % map_m1ps_sojourn.m). It used to be the unweighted phase mean
+        % sum(sum_k)/M, which is no probability for M > 1.
         if nargout > 1
-            W_bar_n{n+1}(idx) = sum(sum_k) / M;
+            wsum = weight * ones(M, 1);
+            if wsum > 0
+                W_bar_n{n+1}(idx) = (weight * sum_k) / wsum;
+            else
+                W_bar_n{n+1}(idx) = 0;
+            end
         end
     end
 end

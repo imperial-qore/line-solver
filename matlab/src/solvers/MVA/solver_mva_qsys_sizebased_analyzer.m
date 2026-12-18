@@ -77,9 +77,30 @@ switch schedType
         [W, ~] = qsys_mg1_setf(lambda, mu, cs);
         actualmethod = 'mg1.setf';
     case SchedStrategy.SJF
-        line_debug('Using M/G/1/SJF (non-preemptive shortest job first) exact solution');
-        [W, ~] = qsys_mg1_sjf(lambda, mu, cs);
+        line_debug('Using M/G/1/SJF (non-preemptive shortest job first)');
+        % Thin each hyperexponential class into independent Poisson streams of exponential jobs.
+        owner = []; weight = []; rate = []; cv = [];
+        for k = 1:K
+            if sn.procid(queue_ist,k) == ProcessType.HYPEREXP
+                D = sn.proc{queue_ist}{k};
+                rates = -diag(D{1});
+                probs = full(D{2}(1,:))' / rates(1);
+                nz = probs > 0;
+                rate = [rate; rates(nz)];
+                weight = [weight; probs(nz)];
+                cv = [cv; ones(nnz(nz),1)];
+                owner = [owner; repmat(k,nnz(nz),1)];
+            else
+                rate(end+1,1) = mu(k); weight(end+1,1) = 1;
+                cv(end+1,1) = cs(k); owner(end+1,1) = k;
+            end
+        end
+        Wb = qsys_mg1_sjf(lambda(owner).*weight, rate, cv);
+        W = accumarray(owner, weight.*Wb, [K,1]);
         actualmethod = 'mg1.sjf';
+        if any(~ismember(sn.procid(queue_ist,:), [ProcessType.DET, ProcessType.EXP, ProcessType.HYPEREXP]))
+            actualmethod = 'mg1.sjf.fit';
+        end
     otherwise
         line_error('LINE:unsupported:Scheduling', mfilename, 'Unsupported scheduling type for size-based analyzer.');
 end

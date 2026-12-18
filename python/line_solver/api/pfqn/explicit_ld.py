@@ -11,18 +11,20 @@ from typing import Optional, Tuple
 
 import numpy as np
 
-from .explicit import (_factln, _gdistinct, _grepeated, _population_lattice,
+from .explicit import (_factln, _gdelay, _population_lattice,
                        _signed_logsumexp)
 
 __all__ = ['pfqn_explicit_ld']
 
 
-def _hlld(th, M, Nt, alphaS, vcap, lcum, lbr, sbr, method, tol):
+def _hlld(th, M, Nt, alphaS, vcap, lcum, lbr, sbr, method, tol, z=0.0):
     """Theorem 1, Eq. (8): the single-class LLD constant at induced demands th.
 
     The finite sum over 0 <= v < s of the fixed-rate constant at the scaled
     demands th/alpha(s), one population level lower for every job held back by
-    v. Returns log|h|, sign(h) and the decimal digits lost to cancellation.
+    v. A delay of demand z turns g_sigma into the constant of the queues AND
+    the delay (pfqn_explicit's _gdelay). Returns log|h|, sign(h) and the
+    decimal digits lost to cancellation.
     """
     sigma = th / alphaS
     with np.errstate(divide='ignore'):
@@ -50,15 +52,9 @@ def _hlld(th, M, Nt, alphaS, vcap, lcum, lbr, sbr, method, tol):
             sval *= sbr[i][vi]
         if sval == 0 or not np.isfinite(lval):
             continue
-        if Nt - nv == 0:
-            # g_sigma(0) = 1 by definition. Reading it off the partial fraction
-            # instead would spend digits on an alternating sum whose value is
-            # known exactly.
-            lg, sg, dl = 0.0, 1.0, 0.0
-        elif method == 'distinct':
-            lg, sg, dl = _gdistinct(sigma, float(Nt - nv), M)
-        else:
-            lg, sg, dl = _grepeated(sigma, float(Nt - nv), M, tol)
+        # g_sigma(0) = 1 is taken exactly inside _gdelay rather than read off
+        # an alternating partial fraction whose value is known.
+        lg, sg, dl = _gdelay(sigma, float(Nt - nv), M, z, method, tol)
         lossDigits = max(lossDigits, dl)
         if sg == 0:
             continue
@@ -69,7 +65,7 @@ def _hlld(th, M, Nt, alphaS, vcap, lcum, lbr, sbr, method, tol):
 
 
 def pfqn_explicit_ld(L, N, mu=None, tol: Optional[float] = None, method: str = 'auto',
-                     maxloss: float = np.inf) -> Tuple[float, float, str, float]:
+                     maxloss: float = np.inf, Z=None) -> Tuple[float, float, str, float]:
     r"""Explicit closed-form normalizing constant of a multiclass LLD network.
 
     Load-dependent counterpart of pfqn_explicit. It evaluates the same
@@ -107,8 +103,14 @@ def pfqn_explicit_ld(L, N, mu=None, tol: Optional[float] = None, method: str = '
     (an infinite server, mu(k,n) = n) gets s_k = \|N\|, which is still exact:
     populations above \|N\| do not occur, so redefining alpha_k there changes
     nothing. It is merely expensive, since the inner sum costs prod_k s_k terms,
-    capped by \|v\| <= \|N\|. Think time is not admissible: a delay would have to
-    enter g_sigma, whose closed form covers queues only.
+    capped by \|v\| <= \|N\|.
+
+    THINK TIME. A delay of demand z is a factor of its own in the single-class
+    constant, so Eq. (8) holds with g_sigma replaced by the fixed-rate constant
+    of the queues at the scaled demands AND the delay,
+    sum_{m=0..n} z^m/m! g_sigma(n-m), Corollary 3.4 of the SIGMETRICS 2017
+    paper at one class. The delay demand is not scaled, and at the outer sum it
+    is z_t = sum_r t_r Z(r).
 
     NUMERICS. Both sums alternate in sign with terms far larger than the result,
     so they are evaluated as signed log-sum-exps. phi_k is sign-definite when
@@ -133,6 +135,7 @@ def pfqn_explicit_ld(L, N, mu=None, tol: Optional[float] = None, method: str = '
         maxloss: Cancellation budget in decimal digits. Finite values turn the
             warnings into a silent REFUSAL (lG=nan) once the budget is exceeded,
             for callers that hold a fallback; default inf keeps the warnings.
+        Z: Think time vector (1xR or DxR), an infinite server (default: none).
 
     Returns:
         (lG, G, method, lossDigits): the logarithm of the normalizing constant,
@@ -152,11 +155,25 @@ def pfqn_explicit_ld(L, N, mu=None, tol: Optional[float] = None, method: str = '
         return -np.inf, 0.0, 'distinct', 0.0
     if np.sum(N) == 0:
         return 0.0, 1.0, 'distinct', 0.0
+    if Z is None:
+        Zv = np.zeros(R)
+    else:
+        Zv = np.asarray(Z, dtype=float)
+        Zv = np.sum(Zv.reshape(-1, R), axis=0) if Zv.size > 0 else np.zeros(R)
+    if Zv.size != R:
+        raise ValueError('the think time vector must have one entry per class of N.')
+    if np.any(Zv < 0):
+        raise ValueError('the think times must be nonnegative.')
     L = np.asarray(L, dtype=float)
     if L.ndim == 1:
         L = L.reshape(-1, 1)
     if L.size == 0:
-        return -np.inf, 0.0, 'distinct', 0.0
+        # no queue: the delay alone, G = prod_r Z_r^N_r / N_r!
+        if np.any((Zv == 0) & (N > 0)):
+            return -np.inf, 0.0, 'distinct', 0.0
+        pos = N > 0
+        lG = float(np.sum(N[pos] * np.log(Zv[pos])) - np.sum(_factln(N)))
+        return lG, float(np.exp(lG)), 'distinct', 0.0
     if L.shape[1] != R:
         raise ValueError('the demand matrix must have one column per class of N.')
     if np.any(L < 0):
@@ -237,7 +254,8 @@ def pfqn_explicit_ld(L, N, mu=None, tol: Optional[float] = None, method: str = '
 
     if R == 1:
         # ---- single class: the divided difference is the identity ----
-        lG, sgn, lossDigits = _hlld(L[:, 0], M, Nt, alphaS, vcap, lcum, lbr, sbr, method, tol)
+        lG, sgn, lossDigits = _hlld(L[:, 0], M, Nt, alphaS, vcap, lcum, lbr, sbr, method, tol,
+                                    float(Zv[0]))
     else:
         # ---- outer divided-difference sum over 0 <= t <= N ----
         lterm = []
@@ -247,9 +265,10 @@ def pfqn_explicit_ld(L, N, mu=None, tol: Optional[float] = None, method: str = '
             if t.sum() <= 0:
                 continue
             th = L @ t
-            if th.max() <= 0:
+            zt = float(Zv @ t)
+            if th.max() <= 0 and zt <= 0:
                 continue
-            lh, sh, dl = _hlld(th, M, Nt, alphaS, vcap, lcum, lbr, sbr, method, tol)
+            lh, sh, dl = _hlld(th, M, Nt, alphaS, vcap, lcum, lbr, sbr, method, tol, zt)
             innerLoss = max(innerLoss, dl)
             if sh == 0:
                 continue

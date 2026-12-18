@@ -2103,6 +2103,7 @@ class ClosingMethod:
         QN, UN, RN, TN = self._metrics_from_state(
             x_final, M, K, Mu, Phi, nservers, sched, schedparam, q_indices, Kic)
         TN = self._add_immediate_tput(TN, x_final, M, K)
+        UN = self._analyzer_util_correction(QN, UN, TN, nservers, sched)
         # RN follows TN, so it is recomputed rather than left over the pre-correction
         # throughput; a station whose only completions were the instantaneous ones
         # would otherwise report an infinite response time.
@@ -2114,16 +2115,81 @@ class ClosingMethod:
         UNt = {}
         TNt = {}
         if xvec_t is not None and np.ndim(xvec_t) == 2 and xvec_t.shape[0] > 1:
-            Qtr, Utr, Ttr = self._metrics_from_states(
+            Qtr, _, Ttr = self._metrics_from_states(
                 np.maximum(xvec_t, 0.0), M, K, Mu, Phi, nservers,
                 sched, schedparam, q_indices, Kic)
+            # solver_fluid.m:154-165: the transient utilization of the closing
+            # method is min(QNt/S, QNt/sum_k QNt) at every station (S = Inf at
+            # a delay, so 0 there), with MATLAB's NaN-skipping elementwise min
+            # and NaN read as 0; solver_fluid_analyzer.m then sets UNt = QNt for
+            # a served class at a delay. The steady-state UN is corrected by
+            # the analyzer rule above; this trajectory is not.
+            S_raw = np.asarray(self.sn.nservers, dtype=float).ravel()
             for i in range(M):
+                Qtot = np.sum(Qtr[:, i, :], axis=1)
                 for k in range(K):
                     QNt[(i, k)] = Qtr[:, i, k]
-                    UNt[(i, k)] = Utr[:, i, k]
+                    with np.errstate(divide='ignore', invalid='ignore'):
+                        u = np.fmin(Qtr[:, i, k] / S_raw[i], Qtr[:, i, k] / Qtot)
+                    u[np.isnan(u)] = 0.0
+                    UNt[(i, k)] = u
                     TNt[(i, k)] = Ttr[:, i, k]
+            fluid_analyzer_inf_transient(QN, QNt, UNt, sched)
+            fluid_analyzer_tnt_rewrite(QN, UNt, TNt, self.sn.rates, self.sn.nservers, sched)
 
         return QN, UN, RN, TN, QNt, UNt, TNt
+
+    def _closing_lldrow(self, i):
+        """Station i's load-dependent scaling row, or None when it scales nothing.
+
+        As solver_fluid_closing.m: the row is used only when some entry differs
+        from one, so a station without load dependence keeps the bare min().
+        """
+        lld = getattr(self.sn, 'lldscaling', None)
+        if lld is None or np.size(lld) == 0:
+            return None
+        lld = np.atleast_2d(np.asarray(lld, dtype=float))
+        if i >= lld.shape[0]:
+            return None
+        row = lld[i, :]
+        if not np.any(np.abs(row - 1.0) > GlobalConstants.Zero):
+            return None
+        return row
+
+    def _closing_psi(self, i, xi, c):
+        """Capacity term psi(n) = min(n, c) * alpha(n) of station i, elementwise.
+
+        solver_fluid_closing.m scales every PS/DPS/FCFS/SIRO completion by
+        psi(xi)/xi with psi from fluid_capacity_closure at zero variance: the
+        drift applies the load-dependent scaling, so the metrics must too, or
+        Tput and Util drop it while the queue lengths carry it.
+        """
+        xi = np.asarray(xi, dtype=float)
+        psi = np.minimum(xi, c)
+        row = self._closing_lldrow(i)
+        if row is not None:
+            psi = psi * lld_scaling(row, xi)[0].reshape(xi.shape)
+        return psi
+
+    def _closing_seff(self, nservers):
+        """Seff = max(c_i, max_n alpha_i(n)), the normaliser of a station's Util.
+
+        A load-dependent station clears alpha(n) times the nominal work, so its
+        utilization normalises by the PEAK scaling (solver_fluid_closing.m and
+        solver_fluid_analyzer.m). Without load dependence Seff == nservers.
+        """
+        seff = np.asarray(nservers, dtype=float).ravel().copy()
+        lld = getattr(self.sn, 'lldscaling', None)
+        if lld is not None and np.size(lld) > 0:
+            lld = np.atleast_2d(np.asarray(lld, dtype=float))
+            for i in range(min(len(seff), lld.shape[0])):
+                seff[i] = max(seff[i], float(np.max(lld[i, :])))
+        return seff
+
+    def _analyzer_util_correction(self, QN, UN, TN, nservers, sched):
+        """solver_fluid_analyzer.m:324-353, applied to the closing/tbi metrics."""
+        return fluid_analyzer_util_correction(
+            QN, UN, TN, self.sn.rates, self._closing_seff(nservers), sched)
 
     def _metrics_from_states(
         self, X: np.ndarray, M: int, K: int, Mu: List, Phi: List,
@@ -2149,17 +2215,20 @@ class ClosingMethod:
                 Q[:, i, :] = 0.0
         T = np.zeros((nt, M, K))
         U = np.zeros((nt, M, K))
+        seff = self._closing_seff(nservers)
         for i in range(M):
             delay = sched[i] == SchedStrategy.INF
             xi = np.sum(Q[:, i, :], axis=1)
             pos = xi > 0
             safe_xi = np.where(pos, xi, 1.0)
+            if not delay and sched[i] != SchedStrategy.EXT:
+                psi = self._closing_psi(i, xi, nservers[i])
             if delay:
                 rf = None
             elif sched[i] == SchedStrategy.EXT:
                 rf = np.ones(nt)
             elif sched[i] in (SchedStrategy.PS, SchedStrategy.FCFS, SchedStrategy.SIRO):
-                rf = np.where(pos, np.minimum(xi, nservers[i]) / safe_xi, 0.0)
+                rf = np.where(pos, psi / safe_xi, 0.0)
             elif sched[i] == SchedStrategy.DPS:
                 w = schedparam[i, :]
                 wxi = Q[:, i, :] @ w
@@ -2171,7 +2240,7 @@ class ClosingMethod:
                 if Mu[i][k] is None or Phi[i][k] is None:
                     continue
                 if sched[i] == SchedStrategy.DPS:
-                    rf = np.where(okw, w[k] / safe_w * np.minimum(xi, nservers[i]), 0.0)
+                    rf = np.where(okw, w[k] / safe_w * psi, 0.0)
                 shift = q_indices[i, k]
                 for f in range(Kic[i, k]):
                     if f >= len(Mu[i][k]) or f >= len(Phi[i][k]):
@@ -2188,10 +2257,43 @@ class ClosingMethod:
                     T[:, i, k] += xs * phi_f
                     if mu_f != 0:
                         U[:, i, k] += np.where(xs > 0, xs / mu_f if mu_f else 0.0, 0.0)
-            if not delay and nservers[i] > 0:
-                U[:, i, :] = U[:, i, :] / nservers[i]
+            if not delay and seff[i] > 0:
+                U[:, i, :] = U[:, i, :] / seff[i]
         U = np.minimum(U, Q)
         return Q, U, T
+
+    def _dps_projected(self, i, x_final, K, schedparam, psi_i, q_indices, Kic):
+        """Projected number in service per coordinate of DPS station i.
+
+        Port of local_dps_projected in solver_fluid_closing.m: the weighted share
+        w_k x_j / sum_l w_l x_l times psi, projected onto 0 <= r_j <= x_j,
+        sum(r) = psi as the closing drift does (project_rate; the upper bound is
+        dropped at a load-dependent station). Returned in the global coordinate
+        layout of x_final, zero outside the station block; None when the station
+        holds no weighted mass.
+        """
+        coords = []
+        wv = []
+        w = schedparam[i, :]
+        for k in range(K):
+            shift = int(q_indices[i, k])
+            for f in range(int(Kic[i, k])):
+                if shift + f < len(x_final):
+                    coords.append(shift + f)
+                    wv.append(float(w[k]))
+        if not coords:
+            return None
+        coords = np.asarray(coords, dtype=int)
+        wv = np.asarray(wv, dtype=float)
+        x = np.asarray(x_final, dtype=float)[coords]
+        wx = float(wv @ x)
+        if not (np.sum(x) > 0 and wx > 0):
+            return None
+        rb = project_rate((wv * x) / wx * psi_i, x,
+                          self._closing_lldrow(i) is None, psi_i)
+        r = np.zeros(len(x_final))
+        r[coords] = rb
+        return r
 
     def _metrics_from_state(
         self, x_final: np.ndarray, M: int, K: int, Mu: List, Phi: List,
@@ -2228,6 +2330,7 @@ class ClosingMethod:
         # Compute throughputs
         TN = np.zeros((M, K))
         Xservice = [[np.zeros(max(1, Kic[i, k])) for k in range(K)] for i in range(M)]
+        seff = self._closing_seff(nservers)
 
         for i in range(M):
             if delay_nodes[i]:
@@ -2244,6 +2347,8 @@ class ClosingMethod:
             else:
                 # Non-delay node - compute based on scheduling
                 xi = np.sum(QN[i, :])  # Total jobs at station
+                # psi(xi) = min(xi, c) * alpha(xi), as solver_fluid_closing.m
+                psi_i = float(self._closing_psi(i, xi, nservers[i]))
 
                 if xi > 0 or sched[i] == SchedStrategy.EXT:
                     for k in range(K):
@@ -2271,22 +2376,29 @@ class ClosingMethod:
 
                             elif sched[i] in [SchedStrategy.INF, SchedStrategy.PS]:
                                 if xi > 0:
-                                    rate_factor = min(xi, nservers[i]) / xi
+                                    rate_factor = psi_i / xi
                                     TN[i, k] += x_f * mu_f * phi_f * rate_factor
                                     Xservice[i][k][f] = x_f * mu_f * rate_factor
 
                             elif sched[i] == SchedStrategy.DPS:
-                                # DPS throughput computation
-                                w = schedparam[i, :]
-                                wxi = np.sum(w * QN[i, :])
-                                if wxi > 0:
-                                    rate_factor = w[k] / wxi * min(xi, nservers[i])
-                                    TN[i, k] += x_f * mu_f * phi_f * rate_factor
-                                    Xservice[i][k][f] = x_f * mu_f * rate_factor
+                                # THE DRIFT PROJECTS THE WEIGHTED SHARE onto
+                                # 0 <= r_j <= x_j, sum(r) = psi (project_rate),
+                                # so a heavily weighted class with little mass is
+                                # served by at most its own mass. Reading the
+                                # unprojected share reported a TN that violated
+                                # flow balance (cqn_scheduling_dps Queue2/Class2:
+                                # TN 0.2414 against arrivals 0.1). As
+                                # solver_fluid_closing.m, the transient
+                                # (_metrics_from_states) keeps the plug-in share.
+                                r_proj = self._dps_projected(
+                                    i, x_final, K, schedparam, psi_i, q_indices, Kic)
+                                if r_proj is not None:
+                                    TN[i, k] += r_proj[idx] * mu_f * phi_f
+                                    Xservice[i][k][f] = r_proj[idx] * mu_f
 
                             elif sched[i] in [SchedStrategy.FCFS, SchedStrategy.SIRO]:
                                 if xi > 0:
-                                    rate_factor = min(xi, nservers[i]) / xi
+                                    rate_factor = psi_i / xi
                                     TN[i, k] += x_f * mu_f * phi_f * rate_factor
                                     Xservice[i][k][f] = x_f * mu_f * rate_factor
 
@@ -2300,12 +2412,11 @@ class ClosingMethod:
                         mu_pos = np.array([Mu[i][k][f] for f in range(len(Xservice[i][k])) if idx_pos[f]])
                         UN[i, k] = np.sum(Xservice[i][k][idx_pos] / mu_pos)
 
-            # Normalize by number of servers for non-delay nodes
-            if not delay_nodes[i] and nservers[i] > 0:
-                UN[i, :] = UN[i, :] / nservers[i]
+            # Normalize by Seff (the server count, or the peak load-dependent
+            # scaling when larger) for non-delay nodes, as solver_fluid_closing.m
+            if not delay_nodes[i] and seff[i] > 0:
+                UN[i, :] = UN[i, :] / seff[i]
 
-        # Cap utilization at queue length (MATLAB convention)
-        UN = np.minimum(UN, QN)
 
         # Compute response times using Little's Law. A CLASS THE MODEL NEVER
         # ROUTES HERE HAS NO RESPONSE TIME, and neither QN nor TN says so by its
@@ -2338,6 +2449,119 @@ class ClosingMethod:
                 XN[0, k] = np.max(TN[:, k])
 
         return XN
+
+
+def fluid_analyzer_seff(sn):
+    """Seff = max(c_i, max_n alpha_i(n)) per station, as solver_fluid_analyzer.m.
+
+    A load-dependent station clears alpha(n) times the nominal work, so its
+    utilization normalises by the PEAK scaling. Without load dependence Seff
+    equals sn.nservers (Inf at a delay, where the analyzer never reads it).
+    """
+    M = int(sn.nstations)
+    seff = np.ones(M)
+    ns = getattr(sn, 'nservers', None)
+    if ns is not None:
+        ns = np.asarray(ns, dtype=float).ravel()
+        seff[:min(M, ns.size)] = ns[:min(M, ns.size)]
+    lld = getattr(sn, 'lldscaling', None)
+    if lld is not None and np.size(lld) > 0:
+        lld = np.atleast_2d(np.asarray(lld, dtype=float))
+        for i in range(min(M, lld.shape[0])):
+            seff[i] = max(seff[i], float(np.max(lld[i, :])))
+    return seff
+
+
+def fluid_station_sched(sn):
+    """sn.sched as a per-station list (the struct holds a dict keyed by station)."""
+    M = int(sn.nstations)
+    sched = [SchedStrategy.PS] * M
+    raw = getattr(sn, 'sched', None)
+    if raw is not None:
+        for i in range(M):
+            if isinstance(raw, dict):
+                if i in raw:
+                    sched[i] = raw[i]
+            elif i < len(raw):
+                sched[i] = raw[i]
+    return sched
+
+
+def fluid_analyzer_util_correction(QN, UN, TN, rates0, seff, sched):
+    """solver_fluid_analyzer.m:311-353, the analyzer's correction of a method's UN.
+
+    Per station and served class (QN > 0): an INF station reports UN = QN;
+    elsewhere UN = min(1, QN/Seff, sum(UN0 over sd) * (TN/rate) /
+    sum(TN/rate over sd)) with UN0 the method's uncorrected utilization and
+    rate the TRUE service rate (sn.rates of the declared model, not of the FCFS
+    refit). A class with QN == 0 has UN = 0. MATLAB's min over a vector skips
+    NaN, so a NaN share drops out; a NaN left over is reported as 0.
+    """
+    QN = np.asarray(QN, dtype=float)
+    UN = np.array(UN, dtype=float, copy=True)
+    UN0 = UN.copy()
+    M, K = QN.shape
+    rates0 = np.asarray(rates0, dtype=float)
+    seff = np.asarray(seff, dtype=float).ravel()
+    for i in range(M):
+        sd = QN[i, :] > 0
+        UN[i, ~sd] = 0.0
+        for k in np.where(sd)[0]:
+            if sched[i] == SchedStrategy.INF:
+                UN[i, k] = QN[i, k]
+                continue
+            with np.errstate(divide='ignore', invalid='ignore'):
+                load = TN[i, sd] / rates0[i, sd]
+                share = np.sum(UN0[i, sd]) * (TN[i, k] / rates0[i, k]) / np.sum(load)
+                qs = QN[i, k] / seff[i] if seff[i] > 0 else np.inf
+            cands = [v for v in (1.0, qs, share) if not np.isnan(v)]
+            UN[i, k] = min(cands)
+    UN[np.isnan(UN)] = 0.0
+    return UN
+
+
+def fluid_analyzer_inf_transient(QN, QNt, UNt, sched):
+    """solver_fluid_analyzer.m:331-333: a served class at a delay has UNt = QNt.
+
+    The analyzer rewrites the transient utilization only there; every other
+    station keeps the trajectory its method returned. UNt and QNt are dicts
+    keyed by (station, class); UNt is updated in place and returned.
+    """
+    if not QNt:
+        return UNt
+    QN = np.asarray(QN, dtype=float)
+    M, K = QN.shape
+    for i in range(M):
+        if sched[i] != SchedStrategy.INF:
+            continue
+        for k in range(K):
+            if QN[i, k] > 0 and (i, k) in QNt:
+                UNt[(i, k)] = np.array(QNt[(i, k)], dtype=float, copy=True)
+    return UNt
+
+
+def fluid_analyzer_tnt_rewrite(QN, UNt, TNt, rates0, nservers, sched):
+    """solver_fluid_analyzer.m:333,342,349: rewrite TNt from UNt*rates*nservers."""
+    if not UNt:
+        return TNt
+    QN = np.asarray(QN, dtype=float)
+    rates0 = np.asarray(rates0, dtype=float)
+    S = np.asarray(nservers, dtype=float).ravel() if nservers is not None else np.ones(QN.shape[0])
+    M, K = QN.shape
+    for i in range(M):
+        for k in range(K):
+            if QN[i, k] <= 0 or (i, k) not in UNt:
+                continue
+            u = UNt[(i, k)]
+            if u is None or np.size(u) == 0:
+                continue
+            r_ik = rates0[i, k] if (i < rates0.shape[0] and k < rates0.shape[1]) else 0.0
+            if sched[i] == SchedStrategy.INF:
+                TNt[(i, k)] = np.asarray(u, dtype=float) * r_ik
+            else:
+                s_i = S[i] if i < S.size else 1.0
+                TNt[(i, k)] = np.asarray(u, dtype=float) * r_ik * s_i
+    return TNt
 
 
 def solve_closing(sn, options: Optional[SolverFLDOptions] = None) -> FLDResult:

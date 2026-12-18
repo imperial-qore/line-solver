@@ -35,16 +35,13 @@
  * asks for the queue-length DISTRIBUTION (truncated at the class population)
  * where the open one asks only for the mean.
  *
- * WHAT THE REFERENCE GETS WRONG, REPRODUCED RATHER THAN CORRECTED. Three
- * things, each of which changes reported numbers:
+ * WHAT THE REFERENCE GETS WRONG, REPRODUCED RATHER THAN CORRECTED. Two
+ * things, each of which changes reported numbers (a third, the open
+ * analyzer's PS branch assigning to the unused `TN`, `UN`, `QN`, `RN` so a PS
+ * station reported nothing, was fixed in `solver_mna_open.m` on 2026-12-06
+ * and is ported here since 2026-12-11; its departure SCV d2 is still never
+ * set, as in the reference):
  *
- *  - A PS STATION IN THE OPEN ANALYZER REPORTS NOTHING. `solver_mna_open.m`'s
- *    PS branch assigns to `TN`, `UN`, `QN`, `RN`, which are fresh undefined
- *    variables in that function -- the metrics it returns are `T`, `U`, `Q`,
- *    `R`. So a PS station keeps the zeros it was initialised with, and its
- *    departure SCV d2 is never set either. The closed analyzer's PS branch
- *    writes the right names and does work. Reproduced: silently redirecting
- *    the writes would report queue lengths MATLAB does not report.
  *  - THE CLOSED ANALYZER READS ONE CLASS'S DISTRIBUTION FOR EVERY CLASS.
  *    `[pdistr] = MMAPPH1FCFS(..., 'ncDistr', maxLevel)` captures only the FIRST
  *    output, i.e. class 1's marginal, and the per-class truncation loop then
@@ -152,11 +149,13 @@ void check_gates(const qn::NetworkStruct<T>& L, const std::string& who) {
         throw UnsupportedError(ErrorKind{"Fork"}, who +
                                ": Fork nodes are not supported yet by the QNA-family solvers, as "
                                "the reference's line_error states");
-    if (L.nof_stateful() != L.nstations)
+    // A pass-through Router is stateful but folded out of the routing these
+    // analyzers read (`rt_compact`), as it was before every Router was stateful.
+    if (L.nof_stateful_compact() != L.nstations)
         throw UnsupportedError(ErrorKind{"Topology"},
             who + ": the reference indexes the stateful-indexed sn.rt with station indices, which "
                   "is only correct when every stateful node is a station; this model has " +
-            std::to_string(L.nof_stateful()) + " stateful nodes and " +
+            std::to_string(L.nof_stateful_compact()) + " stateful nodes and " +
             std::to_string(L.nstations) + " stations");
 }
 
@@ -209,13 +208,14 @@ Matrix<T> init_flow_scv(const qn::NetworkStruct<T>& L, const std::vector<bool>& 
                         const Matrix<T>& kRR) {
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     const std::size_t M = L.nstations, K = L.nclasses;
+    const Matrix<T> rtc = L.rt_compact();  // STATION-indexed: pass-through Routers folded out
     Matrix<T> f2(M * K, M * K, zero);
     for (std::size_t i = 0; i < M; ++i)
         for (std::size_t j = 0; j < M; ++j) {
             if (is_source[j]) continue;
             for (std::size_t r = 0; r < K; ++r)
                 for (std::size_t s = 0; s < K; ++s) {
-                    const T p = L.rt(i * K + r, j * K + s);
+                    const T p = rtc(i * K + r, j * K + s);
                     if (p > zero) f2(i * K + r, j * K + s) = T(one + p * T(one - kRR(i, r)));
                 }
         }
@@ -228,7 +228,9 @@ Matrix<T> init_flow_scv(const qn::NetworkStruct<T>& L, const std::vector<bool>& 
  */
 template <class T>
 void superpose(const qn::NetworkStruct<T>& L, const Matrix<T>& Tp, const Matrix<T>& f2,
-               Matrix<T>& a1, Matrix<T>& a2) {
+               Matrix<T>& a1, Matrix<T>& a2, const Matrix<T>& rtc) {
+    // rtc is L.rt_compact(), STATION-indexed with the pass-through Routers folded
+    // out; the caller builds it once, since this runs on every sweep.
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     const std::size_t M = L.nstations, K = L.nclasses;
     for (std::size_t i = 0; i < M; ++i) {
@@ -241,7 +243,7 @@ void superpose(const qn::NetworkStruct<T>& L, const Matrix<T>& Tp, const Matrix<
         for (std::size_t j = 0; j < M; ++j)
             for (std::size_t r = 0; r < K; ++r)
                 for (std::size_t s = 0; s < K; ++s) {
-                    const T p = L.rt(j * K + s, i * K + r);
+                    const T p = rtc(j * K + s, i * K + r);
                     if (!(p > zero)) continue;
                     a1(i, r) = T(a1(i, r) + Tp(j, s) * p);
                     // A station with no throughput divides by zero in MATLAB and
@@ -264,7 +266,9 @@ void superpose(const qn::NetworkStruct<T>& L, const Matrix<T>& Tp, const Matrix<
  */
 template <class T>
 void split(const qn::NetworkStruct<T>& L, const std::vector<bool>& is_source,
-           const std::vector<T>& d2, const Matrix<T>& kRR, Matrix<T>& f2) {
+           const std::vector<T>& d2, const Matrix<T>& kRR, Matrix<T>& f2,
+           const Matrix<T>& rtc) {
+    // rtc is L.rt_compact(), built once by the caller (see superpose).
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     const std::size_t M = L.nstations, K = L.nclasses;
     for (std::size_t i = 0; i < M; ++i)
@@ -272,7 +276,7 @@ void split(const qn::NetworkStruct<T>& L, const std::vector<bool>& is_source,
             if (is_source[j]) continue;
             for (std::size_t r = 0; r < K; ++r)
                 for (std::size_t s = 0; s < K; ++s) {
-                    const T p = L.rt(i * K + r, j * K + s);
+                    const T p = rtc(i * K + r, j * K + s);
                     if (p > zero) f2(i * K + r, j * K + s) = T(one + p * T(d2[i] - kRR(i, r)));
                 }
         }
@@ -427,6 +431,7 @@ mva::MvaSolution<T> solver_mna_open(const qn::NetworkStruct<T>& L, const MamOpti
         is_source[i] = (L.stations[i].nodetype == qn::NodeType::Source);
     // deterministic (round-robin) split degrees, 1 where the split is Markovian
     const Matrix<T> kRR = npfqn::npfqn_traffic_split_rr(L);
+    const Matrix<T> rtc = L.rt_compact();  // STATION-indexed: pass-through Routers folded out
     Matrix<T> f2 = init_flow_scv(L, is_source, kRR);
 
     Matrix<T> Q(M, K, zero), U(M, K, zero), R(M, K, zero), Tp(M, K, zero);
@@ -437,7 +442,7 @@ mva::MvaSolution<T> solver_mna_open(const qn::NetworkStruct<T>& L, const MamOpti
     std::vector<T> d2c(C, zero);
     std::size_t sourceIdx = 0;
     for (std::size_t c = 0; c < C; ++c) {
-        const std::size_t ref = L.classes[L.inchain[c][0] - 1].refstat;
+        const std::size_t ref = ::line::api::sn_get_refstat_chain(L)[c];  // chain anchor (the Source)
         sourceIdx = ref;
         std::vector<T> lam_in, scv_in;
         for (std::size_t k : L.inchain[c]) {
@@ -450,16 +455,10 @@ mva::MvaSolution<T> solver_mna_open(const qn::NetworkStruct<T>& L, const MamOpti
         for (std::size_t a = 0; a < L.inchain[c].size(); ++a)
             Tp(ref - 1, L.inchain[c][a] - 1) = lam_in[a];
     }
-    // `d2(sourceIdx) = d2c(sourceIdx,:)*lambda'/sum(lambda)` runs ONCE, after
-    // the chain loop, so it seeds only the LAST chain's reference station. The
-    // row index into the 1 x C vector d2c is that same station, so MATLAB
-    // itself only evaluates this when the station is the first one.
-    if (sourceIdx != 1)
-        throw UnsupportedError(ErrorKind{"Topology"},
-            "solver_mna_open: the reference seeds the source departure SCV with "
-            "d2c(sourceIdx,:), indexing the 1 x nchains vector d2c by the reference STATION " +
-            std::to_string(sourceIdx) +
-            "; MATLAB evaluates that only when the reference station is station 1");
+    // `d2(sourceIdx) = d2c*lambda'/sum(lambda)` runs ONCE, after the chain
+    // loop, so it seeds only the LAST chain's reference station. (The
+    // reference used to index the 1 x C vector d2c by that STATION, which
+    // errored unless the Source was station 1; fixed 2026-12-06.)
     {
         T num = zero, den = zero;
         for (std::size_t c = 0; c < C; ++c) {
@@ -484,7 +483,7 @@ mva::MvaSolution<T> solver_mna_open(const qn::NetworkStruct<T>& L, const MamOpti
                 for (std::size_t m = 0; m < M; ++m)
                     for (std::size_t k : L.inchain[c]) Tp(m, k - 1) = T(V(m, k - 1) * lambda[c]);
 
-        superpose(L, Tp, f2, a1, a2);
+        superpose(L, Tp, f2, a1, a2, rtc);
 
         // The reference walks the NODES and maps each to its station; no branch
         // reads another station's iterate, so station order is equivalent.
@@ -504,10 +503,26 @@ mva::MvaSolution<T> solver_mna_open(const qn::NetworkStruct<T>& L, const MamOpti
                         R(i, r) = (Tp(i, r) > zero) ? T(Q(i, r) / Tp(i, r)) : zero;
                     }
             } else if (sched == SchedStrategy::PS) {
-                // Deliberately empty: see the file header. The reference's PS
-                // branch writes TN/UN/QN/RN, which are not the metrics it
-                // returns, so this station contributes nothing and leaves d2 at
-                // whatever the previous sweep left there.
+                // As solver_mna_open.m writes it (the reference assigned to the
+                // unused TN/UN/QN/RN until 2026-12-06): the M/M/1-PS forms per
+                // chain, Q = U/(1 - min(1 - FineTol, sum U)), with d2 left at
+                // what the previous sweep left there, as the reference leaves it.
+                for (std::size_t c = 0; c < C; ++c) {
+                    for (std::size_t k : L.inchain[c]) {
+                        const std::size_t r = k - 1;
+                        Tp(i, r) = T(lambda[c] * V(i, r));
+                        U(i, r) = T(S(i, r) * Tp(i, r));
+                    }
+                    T usum = zero;
+                    for (std::size_t r = 0; r < K; ++r) usum += U(i, r);
+                    const T cap = T(one - num_traits<T>::from_double(GlobalConstants::FineTol));
+                    const T Uden = (usum < cap) ? T(usum) : T(cap);
+                    for (std::size_t k : L.inchain[c]) {
+                        const std::size_t r = k - 1;
+                        Q(i, r) = T(U(i, r) / T(one - Uden));
+                        R(i, r) = (Tp(i, r) > zero) ? T(Q(i, r) / Tp(i, r)) : zero;
+                    }
+                }
             } else if (sched == SchedStrategy::FCFS) {
                 T lambda_ist = zero;
                 for (std::size_t r = 0; r < K; ++r) lambda_ist += a1(i, r);
@@ -531,7 +546,7 @@ mva::MvaSolution<T> solver_mna_open(const qn::NetworkStruct<T>& L, const MamOpti
             }
         }
 
-        split(L, is_source, d2, kRR, f2);
+        split(L, is_source, d2, kRR, f2, rtc);
 
         std::vector<T> xnew(2 * M * K, zero);
         for (std::size_t i = 0; i < M; ++i)
@@ -706,6 +721,7 @@ mva::MvaSolution<T> solver_mna_closed(const qn::NetworkStruct<T>& L, const MamOp
     // (check_model_method). The all-ones degree keeps the shared helpers on the
     // Markovian branch, which is what the reference computes.
     const Matrix<T> kRR_one(M, K, one);
+    const Matrix<T> rtc = L.rt_compact();  // STATION-indexed: pass-through Routers folded out
 
     // ---- the bisection bracket -------------------------------------------
     // The bottleneck bound on the throughput at the reference station: a
@@ -780,7 +796,7 @@ mva::MvaSolution<T> solver_mna_closed(const qn::NetworkStruct<T>& L, const MamOp
                 for (std::size_t m = 0; m < M; ++m)
                     for (std::size_t k : L.inchain[c]) Tp(m, k - 1) = T(V(m, k - 1) * lambda[c]);
 
-        superpose(L, Tp, f2, a1, a2);
+        superpose(L, Tp, f2, a1, a2, rtc);
 
         for (std::size_t i = 0; i < M; ++i) {
             if (L.stations[i].nodetype == qn::NodeType::Join) continue;  // no-op in the reference
@@ -849,7 +865,7 @@ mva::MvaSolution<T> solver_mna_closed(const qn::NetworkStruct<T>& L, const MamOp
             }
         }
 
-        split(L, is_source, d2, kRR_one, f2);
+        split(L, is_source, d2, kRR_one, f2, rtc);
 
         std::vector<T> xnew(2 * M * K, zero);
         for (std::size_t i = 0; i < M; ++i)

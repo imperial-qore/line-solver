@@ -171,7 +171,7 @@ std::size_t lqn_quorum_from_json(const json& p, std::size_t nbranches) {
  * source-code generators in code_gen.h need, so the model is exposed as well.
  */
 template <class T>
-lqn::LqnModel<T> build_lqn_model_from_json(const detail::json& root) {
+lqn::LqnModel<T> build_lqn_model_from_json(const detail::json& root) try {
     using detail::json;
     const json& model = root.contains("model") ? root.at("model") : root;
     const std::string mtype = model.value("type", std::string("LayeredNetwork"));
@@ -479,6 +479,8 @@ lqn::LqnModel<T> build_lqn_model_from_json(const detail::json& root) {
     }
     if (model.contains("name") && model.at("name").is_string()) m.name = model.at("name").get<std::string>();
     return m;
+} catch (const detail::json::exception& e) {
+    throw InputError(ErrorKind{"Model"}, std::string("lqn_json_reader: invalid model: ") + e.what());
 }
 
 /**
@@ -503,14 +505,7 @@ inline bool is_layered_json_text(const std::string& text) {
     std::size_t i = 0;
     while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i]))) ++i;
     if (i >= text.size() || text[i] != '{') return false;
-    detail::json root;
-    try {
-        root = detail::json::parse(text);
-    } catch (const detail::json::parse_error&) {
-        return false;
-    }
-    const detail::json& model = root.contains("model") ? root.at("model") : root;
-    return model.value("type", std::string()) == "LayeredNetwork";
+    return linemodel_type(detail::json::parse(text, nullptr, false)) == "LayeredNetwork";
 }
 
 /**
@@ -528,14 +523,7 @@ inline bool is_layered_json(const std::string& path) {
     while (in.get(c) && std::isspace(static_cast<unsigned char>(c))) {}
     if (c != '{') return false;
     in.seekg(0);
-    detail::json root;
-    try {
-        in >> root;
-    } catch (const detail::json::parse_error&) {
-        return false;
-    }
-    const detail::json& model = root.contains("model") ? root.at("model") : root;
-    return model.value("type", std::string()) == "LayeredNetwork";
+    return linemodel_type(detail::json::parse(in, nullptr, false)) == "LayeredNetwork";
 }
 
 /** Parse a LayeredNetwork model.json file into its intermediate `LqnModel<T>`. */
@@ -543,13 +531,7 @@ template <class T>
 lqn::LqnModel<T> read_lqn_json_model(const std::string& path) {
     std::ifstream in(path.c_str());
     if (!in) throw InputError(ErrorKind{"File"}, "lqn_json_reader: cannot open " + path);
-    detail::json root;
-    try {
-        in >> root;
-    } catch (const detail::json::parse_error& e) {
-        throw InputError(ErrorKind{"Format"}, "lqn_json_reader: malformed JSON in " + path + ": " + e.what());
-    }
-    return build_lqn_model_from_json<T>(root);
+    return build_lqn_model_from_json<T>(detail::read_model_document(in, path));
 }
 
 /** Parse a LayeredNetwork model.json file into an `LqnStruct<T>`. */
@@ -557,13 +539,7 @@ template <class T>
 lqn::LqnStruct<T> read_lqn_json(const std::string& path) {
     std::ifstream in(path.c_str());
     if (!in) throw InputError(ErrorKind{"File"}, "lqn_json_reader: cannot open " + path);
-    detail::json root;
-    try {
-        in >> root;
-    } catch (const detail::json::parse_error& e) {
-        throw InputError(ErrorKind{"Format"}, "lqn_json_reader: malformed JSON in " + path + ": " + e.what());
-    }
-    return build_lqn_from_json<T>(root);
+    return build_lqn_from_json<T>(detail::read_model_document(in, path));
 }
 
 /**

@@ -936,6 +936,9 @@ end
 Q = ctmc_makeinfgen(Q);
 
 %% drop states unreachable from the initial state
+% initState is the row of the declared initial state, carried through the pruning
+% and the stochastic complement below to seed the transient (DfiltAux.pi0)
+initState = -1;
 % see _kb/06-solver-catalog.md (CTMC section, unreachable-state pruning) for rationale
 if ~isempty(sn.state) && all(~cellfun(@isempty, sn.state))
     % The per-station initial rows carry only as many buffer slots as the
@@ -1011,6 +1014,7 @@ if ~isempty(sn.state) && all(~cellfun(@isempty, sn.state))
             for t = find(~cellfun(@isempty, trigArvD(:)'))
                 trigArvD{t} = trigArvD{t}(keep,keep);
             end
+            initState = find(keep == initState, 1);
             for a=1:A
                 Dfilt{a} = Dfilt{a}(keep,keep);
             end
@@ -1050,7 +1054,29 @@ if options.config.hide_immediate % if want to remove immediate transitions
     stateSpace(imm,:) = [];
     stateSpaceAggr(imm,:) = [];
     %    full(Q)
-    [Q,~,Q12,~,Q22] = ctmc_stochcomp(Q, nonimm);
+    [Q,~,Q12,~,Q22,~,Xentry] = ctmc_stochcomp(Q, nonimm);
+    % Carry the declared initial state through the complementation, as the JAR
+    % Solver_ctmc does. A retained initial state just moves to its position in
+    % nonimm; a VANISHING one is left in zero time, so its seed is the
+    % first-entry distribution (-Q22)^-1 Q21 over the retained states, the row
+    % of Xentry at its position in the eliminated set (ascending state index,
+    % as ctmc_stochcomp orders it). See _kb/11-conventions-and-gotchas.md.
+    if initState > 0
+        posNonimm = find(nonimm == initState, 1);
+        if ~isempty(posNonimm)
+            DfiltAux.pi0 = zeros(1, numel(nonimm));
+            DfiltAux.pi0(posNonimm) = 1;
+        else
+            immSorted = setdiff(1:(numel(nonimm)+size(Xentry,1)), nonimm);
+            posImm = find(immSorted == initState, 1);
+            if ~isempty(posImm) && posImm <= size(Xentry,1)
+                entryRow = full(Xentry(posImm,:));
+                if sum(entryRow) > 0
+                    DfiltAux.pi0 = entryRow / sum(entryRow);
+                end
+            end
+        end
+    end
     %    full(Q)
     if FJ > 0 || ~isempty(imm)
         % see _kb/06-solver-catalog.md (Vanishing states, rate complement) for rationale

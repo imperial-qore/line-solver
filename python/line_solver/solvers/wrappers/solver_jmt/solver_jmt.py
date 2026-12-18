@@ -62,6 +62,48 @@ def jmt_replications(value):
     return int(f)
 
 
+def jmt_preload_draw(seed, priors):
+    """The rows a JSIM sample run preloads, drawn from the state priors (shared rule, 2026-12-11).
+
+    Decision of 2026-12-06 (TODO "JSIM preload follows stateprior"): the transient ensemble and
+    the sample paths DRAW each replication's initial state from a prior with more than one
+    non-zero entry. The rule is shared by the four codebases, so they preload the same states:
+
+    * stream: one MT19937 seeded with the run's JSIM seed by Matsumoto-Nishimura init_genrand,
+      each u from two 32-bit outputs a, b as genrand_res53, u = ((a >> 5) * 2^26 + (b >> 6)) / 2^53.
+      That is MATLAB's RandStream('mt19937ar', 'Seed', seed) and rand, numpy's
+      RandomState(seed).random_sample(), C++ std::mt19937(seed) with the res53 formula, and
+      commons-math3 MersenneTwister(seed) with nextInt() and the same formula. Replication k of
+      the ensemble runs at seed + k - 1 and so draws from its own stream; init_genrand
+      decorrelates adjacent seeds, which an affine seed map into a linear generator would not;
+    * order: the stateful nodes in ascending stateful index; a node takes ONE draw u when its
+      prior has more than one non-zero entry, and none otherwise;
+    * inverse CDF: the row is the first k (0-based) with u * c[-1] < c[k], c = cumsum(prior)
+      summed left to right, so a zero-prior row is never selected.
+
+    Args:
+        seed: the JSIM seed of the run, an integer in [0, 2^32 - 1]; 0 is read as 5489, the
+            reference seed of init_genrand, as MATLAB's RandStream reads it.
+        priors: per stateful node in stateful order, its prior vector or None.
+
+    Returns:
+        dict stateful index -> selected row (0-based), only for the nodes that drew.
+    """
+    seed = int(seed)
+    rng = np.random.RandomState(5489 if seed == 0 else seed)
+    out = {}
+    for isf, prior in enumerate(priors):
+        if prior is None:
+            continue
+        p = np.ravel(np.asarray(prior, dtype=float))
+        if np.count_nonzero(p > 0) <= 1:
+            continue
+        u = float(rng.random_sample())
+        c = np.cumsum(p)
+        out[isf] = int(np.flatnonzero(u * c[-1] < c)[0])
+    return out
+
+
 #: The JMVA algorithms that solve a CLOSED product-form network only.
 #:
 #: RECAL, CoMoM, Chow, Bard-Schweitzer (both spellings), AQL, Linearizer and De
@@ -127,8 +169,14 @@ def jmt_method_refusal(sn, method, options=None, engine=None):
         # An EDD or EDF station whose served classes carry no due date: JSIM aborts on such a job.
         # JSIM only, since the JMVA feature set withdraws EDD/EDF outright.
         if not method.lower().startswith('jmva'):
-            from ....api.solvers.jmt.handler import jmt_deadline_refusal, jmt_cache_promotion
+            from ....api.solvers.jmt.handler import (jmt_deadline_refusal, jmt_cache_promotion,
+                                                      jmt_retrial_refusal)
             why = jmt_deadline_refusal(sn)
+            if why:
+                return why
+            # a retrial orbit together with patience or balking: JMT's retrial queue
+            # has no impatience section, so the writer refuses it and the gate must too
+            why = jmt_retrial_refusal(sn)
             if why:
                 return why
             # every Cache the JSIM writer would refuse (FIFO above capacity 1, access graphs
@@ -300,12 +348,6 @@ def jmt_buffer_capacity_refusal(sn, method):
     is_jmva = name.startswith('jmva')
     if not is_jmva and name not in ('default', 'jsim'):
         return ''
-    if getattr(sn, 'isbasdestination', None) is None:
-        # Derived, and the native struct refresh does not build it: populate it
-        # exactly as the JSIM writer does, so _jmt_station_cap_assert sees a BAS
-        # declared on the UPSTREAM station here as it does there (BUG-83).
-        from ....api.state.ctmc_ssg import _populate_isbasblocking
-        _populate_isbasblocking(sn)
     cap = getattr(sn, 'cap', None)
     if cap is None:
         return ''
@@ -1082,29 +1124,25 @@ class SolverJMT(NetworkSolver):
             states = sample_result['state']
 
             if len(timestamps) >= 2:
-                # Get target state from the model's current state
+                # The target is the model's current state, read per station as
+                # MATLAB getProbSysAggr does: State.toMarginal on the station's
+                # declared state row (sn.state is indexed by stateful node).
+                from ....api.state.marginal import toMarginal
+                sn = self.model.getStruct()
                 nstations = sn.nstations
                 nclasses = sn.nclasses
                 target_state = np.zeros((nstations, nclasses))
-
-                # Get state from sn.state dict
-                if hasattr(sn, 'state') and sn.state is not None:
-                    for ist in range(nstations):
-                        node_idx = int(sn.stationToNode[ist]) if sn.stationToNode is not None else ist
-                        stateful_idx = int(sn.nodeToStateful[node_idx]) if sn.nodeToStateful is not None and node_idx < len(sn.nodeToStateful) else -1
-                        if stateful_idx >= 0 and isinstance(sn.state, dict):
-                            for key, state_vec in sn.state.items():
-                                key_idx = -1
-                                if hasattr(key, 'statefulIndex'):
-                                    key_idx = key.statefulIndex
-                                elif hasattr(key, 'getStatefulIndex'):
-                                    key_idx = key.getStatefulIndex()
-                                if key_idx == stateful_idx:
-                                    if state_vec is not None:
-                                        state_arr = np.asarray(state_vec).flatten()
-                                        for r in range(min(nclasses, len(state_arr))):
-                                            target_state[ist, r] = state_arr[r]
-                                    break
+                st2node = np.asarray(sn.stationToNode).flatten()
+                st2sf = np.asarray(sn.stationToStateful).flatten()
+                for ist in range(nstations):
+                    isf = int(st2sf[ist])
+                    if isf < 0 or sn.state is None or isf >= len(sn.state) or sn.state[isf] is None:
+                        continue
+                    _, nir, _, _ = toMarginal(sn, int(st2node[ist]),
+                                              np.asarray(sn.state[isf], dtype=float).flatten())
+                    nir = np.asarray(nir, dtype=float).reshape(-1)
+                    ncol = min(nclasses, nir.size)
+                    target_state[ist, :ncol] = nir[:ncol]
 
                 # see _kb/06-solver-catalog.md (Wrappers: "JMT python wrapper:
                 # export/import internals") for the vectorized snapshot matching
@@ -1164,7 +1202,8 @@ class SolverJMT(NetworkSolver):
             isf = int(np.asarray(sn.nodeToStateful).flatten()[ind])
             _, nir, _, _ = toMarginal(sn, ind, np.asarray(sn.state[isf], dtype=float).flatten())
             state_a = np.asarray(nir, dtype=float).reshape(-1)[:int(sn.nclasses)]
-        path = self.sampleAggr(self.model.get_nodes()[ind])
+        # the whole logged run, as MATLAB sampleAggr(node) with no event count
+        path = self.sampleAggr(self.model.get_nodes()[ind], None)
         states = np.atleast_2d(np.asarray(path['state'], dtype=float))
         t = np.asarray(path['t'], dtype=float).reshape(-1)
         dt = np.append(np.diff(t), 0.0)
@@ -1285,11 +1324,11 @@ class SolverJMT(NetworkSolver):
             # text): jsim exports both, and the structural capacity gate keeps
             # refusing the buffers JMT would answer unconstrained (closed WAITQ,
             # BBS, RSRD, retrial-with-limit); the JMVA set withdraws the buffer.
-            # 'Retrial' is NOT declared, and this port is the only one that
-            # withholds it: MATLAB, the JAR and C++ pick the retrial Queue
-            # constructor and write the per-class orbit delay, while this writer
-            # has no such branch, so the orbit would simply not be exported.
-            'MultiServer', 'FiniteCapacity',
+            # Retrial: the queue takes the retrial Queue constructor and the
+            # per-class orbit delay, as MATLAB writeJSIM does. A retrial with a
+            # limit on a buffer that can fill is refused by the capacity gate, and
+            # one sharing a station with patience or balking by jmt_retrial_refusal.
+            'MultiServer', 'FiniteCapacity', 'Retrial',
         }
 
     @staticmethod
@@ -1337,6 +1376,8 @@ class SolverJMT(NetworkSolver):
             'Firing', 'Storage',
             'Region',
             'Reneging', 'Balking',
+            # JMVA has no orbit element: the retrial would simply not be solved.
+            'Retrial',
             'SetupDelayOff', 'ServerParallelism', 'HeteroServers',
             'SchedStrategy_DPS', 'SchedStrategy_GPS', 'SchedStrategy_HOL',
             'SchedStrategy_PSPRIO', 'SchedStrategy_DPSPRIO', 'SchedStrategy_GPSPRIO',
@@ -2091,8 +2132,11 @@ class SolverJMT(NetworkSolver):
             raise RuntimeError("JMT log-based sampling requires the routing "
                                "matrix (rtorig).")
 
+        Plinked, is_node_logged = self._drop_auto_class_switches(model_copy, Plinked, is_node_logged)
+
         log_path = tempfile.mkdtemp(prefix='jmt_sample_logs_')
         model_copy.link_and_log(Plinked, is_node_logged, log_path)
+        self._draw_preload(model_copy)
 
         # ONE JSIM run over the caller's horizon: the whole options object crosses (seed, horizon,
         # backend), and 'jsim' rather than 'default' keeps the copy out of the transient ensemble.
@@ -2104,10 +2148,102 @@ class SolverJMT(NetworkSolver):
         jmt.runAnalyzer()
         return model_copy, log_path
 
-    def _node_preload(self, node_idx, K):
-        """Initial per-class population at a node (INIT row of the trajectory)."""
-        from ....api.sn.transforms import sn_get_state_aggr
+    @staticmethod
+    def _drop_auto_class_switches(model_copy, Plinked, is_node_logged):
+        """Remove the ClassSwitch nodes that link() added from a model copy.
+
+        MATLAB resetNetwork (called by sampleAggr/sampleSysAggr/getCdfRespT on
+        the copy) deletes the class-switch nodes before linkAndLog relinks the
+        copy with sn.rtorig, which carries the switching in its class blocks.
+        Python reset_network keeps them, so link_and_log created a second set of
+        CS nodes with the SAME names next to the stale, unrouted first set: the
+        JSIM document then had two stations per CS name and no job ever reached
+        the logged node (empty logs, getProbAggr/getProbSysAggr answered 0 on
+        statepr_allprobs_*). The rows and columns of the dropped nodes in rtorig
+        are zero, since they are the auto nodes and not the user's routing.
+
+        Returns the routing blocks and the logging mask restricted to the kept
+        nodes, in their new order.
+        """
+        from ....lang.nodes import ClassSwitch
+        nodes = list(model_copy._nodes)
+        keep = [i for i, nd in enumerate(nodes)
+                if not (isinstance(nd, ClassSwitch) and getattr(nd, '_auto_added', False))]
+        if len(keep) == len(nodes):
+            return Plinked, is_node_logged
+        model_copy._nodes = [nodes[i] for i in keep]
+        for new_idx, nd in enumerate(model_copy._nodes):
+            nd._set_index(new_idx)
+        model_copy._links = set()
+        model_copy.reset_network()
+        idx = np.ix_(keep, keep)
+        if isinstance(Plinked, dict):
+            Pk = {r: {s: np.asarray(B, dtype=float)[idx] for s, B in row.items()}
+                  for r, row in Plinked.items()}
+        else:
+            Pk = [[np.asarray(B, dtype=float)[idx] for B in row] for row in Plinked]
+        return Pk, [is_node_logged[i] for i in keep]
+
+    def _draw_preload(self, model_copy):
+        """Preload a sample run's copy with states DRAWN from the node priors (jmt_preload_draw).
+
+        A node whose prior has more than one non-zero entry gets the drawn row as its single
+        state, with the trivial prior, so the JSIM writer preloads it; the rows are kept on
+        ``self._drawn_preload`` (by node index of this solver's model) so that _node_preload
+        starts the reconstructed trajectory from the same state. The draw uses the run's seed,
+        which the transient ensemble steps per replication.
+        """
+        from ....api.solvers.jmt.handler import jsim_state_candidates
+        self._drawn_preload = {}
+        # a partial initial state is dropped whole (Network._refresh_state), prior included
+        if hasattr(self.model, 'has_init_state') and not self.model.has_init_state():
+            return
         sn = self._sn if self._sn is not None else self.model.get_struct()
+        nodes = self.model.get_nodes()
+        stateful = [int(i) for i in np.ravel(np.asarray(sn.statefulToNode))] \
+            if getattr(sn, 'statefulToNode', None) is not None else []
+        cands = []
+        priors = []
+        for ind in stateful:
+            space, prior = jsim_state_candidates(nodes[ind] if ind < len(nodes) else None)
+            cands.append(space)
+            priors.append(prior)
+        drawn = jmt_preload_draw(self.options.seed, priors)
+        if not drawn:
+            return
+        by_name = {nd.name: nd for nd in model_copy.get_nodes()}
+        for isf, k in drawn.items():
+            ind = stateful[isf]
+            row = np.asarray(cands[isf][k, :], dtype=float)
+            self._drawn_preload[ind] = row
+            target = by_name.get(sn.nodenames[ind])
+            if target is None:
+                continue
+            target.setState(np.atleast_2d(row))
+            target.set_state_space(np.atleast_2d(row))
+            target.setStatePrior(np.array([1.0]))
+
+    def _node_preload(self, node_idx, K):
+        """Initial per-class population at a node (INIT row of the trajectory).
+
+        The row the JSIM document preloaded: the one drawn for this run (_draw_preload), else the
+        one the writer selects from the node's prior (jsim_preload_row), else the node's state.
+        """
+        from ....api.sn.transforms import sn_get_state_aggr
+        from ....api.solvers.jmt.handler import jsim_preload_row
+        from ....api.state.marginal import toMarginal
+        sn = self._sn if self._sn is not None else self.model.get_struct()
+        isf = int(sn.nodeToStateful[node_idx]) if sn.nodeToStateful is not None else -1
+        drawn = getattr(self, '_drawn_preload', None) or {}
+        row = drawn.get(node_idx)
+        if row is None and isf >= 0 and sn.state is not None and isf < len(sn.state):
+            own = np.asarray(sn.state[isf], dtype=float)
+            sel = jsim_preload_row(sn, self.model, node_idx, own)
+            if not np.array_equal(np.ravel(sel), np.ravel(own)):
+                row = sel
+        if row is not None:
+            _, nir, _, _ = toMarginal(sn, node_idx, np.asarray(row, dtype=float))
+            return np.asarray(nir, dtype=float)[0, :K].copy()
         preload = np.zeros(K)
         preload_map = sn_get_state_aggr(sn)
         isf = int(sn.nodeToStateful[node_idx]) if sn.nodeToStateful is not None else -1
@@ -2384,6 +2520,8 @@ class SolverJMT(NetworkSolver):
         if Plinked is None:
             raise RuntimeError("getCdfRespT requires routing matrix (rtorig)")
 
+        Plinked, is_node_logged = self._drop_auto_class_switches(cdfmodel, Plinked, is_node_logged)
+
         # Step 3: Set up logging
         log_path = tempfile.mkdtemp(prefix='jmt_cdf_logs_')
         cdfmodel.link_and_log(Plinked, is_node_logged, log_path)
@@ -2466,7 +2604,7 @@ class SolverJMT(NetworkSolver):
 
         PercRT = []
         rows = []
-        perc_col_names = [f'P{int(p)}' for p in percentiles]
+        perc_col_names = [f"P{np.format_float_positional(float(p), trim='-')}" for p in percentiles]
         percentiles_normalized = percentiles / 100.0
 
         station_names = self._sn.nodenames if self._sn.nodenames else [f'Station{i}' for i in range(M)]

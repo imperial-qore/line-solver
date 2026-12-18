@@ -52,5 +52,11 @@ docker pull imperialqore/line-sage-rest:latest
 ```
 LINE then starts and stops the container automatically.
 
+## Scientific validation
+
+The September 2026 normalizing-constant benchmark snapshot compares six approximations against exact convolution on 587 seeded closed-network models. It records log-normalizer errors and, for selected cases, throughput errors. The study includes the per-model results and the report generator. From a checkout with the Python dependencies installed, run `python experiments/nc_asymptotics/run_grid.py --output current-grid.jsonl`, then `python experiments/nc_asymptotics/summarize.py current-grid.jsonl`. The archived results reflect the solver versions used in September 2026. [Benchmark and results](../experiments/nc_asymptotics)
+
+The loss-network regression suite checks published Ross (1995) examples. [Published-value checks](tests/test_lossn_ross95.py)
+
 ## License
 Released under the [BSD-3 license](http://opensource.org/licenses/BSD-3-Clause).

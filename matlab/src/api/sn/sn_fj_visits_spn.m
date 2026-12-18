@@ -1,566 +1,549 @@
-function nodevisits = sn_fj_visits_spn(sn)
-% SN_FJ_VISITS_SPN Compute fork-join node visit ratios via auxiliary SPN models
+function [nodevisits, visits, status] = sn_fj_visits_spn(sn, method)
+% SN_FJ_VISITS_SPN Fork-join visits from an auxiliary single-token Petri net
 %
-% NODEVISITS = SN_FJ_VISITS_SPN(SN) builds, for each class that passes
-% through a fork-join pair, an auxiliary closed Stochastic Petri Net
-% capturing the fork/join synchronization semantics. The SPN is solved
-% with SolverCTMC and the throughput ratios give the per-node visit ratios.
+% [NODEVISITS, VISITS, STATUS] = SN_FJ_VISITS_SPN(SN) builds, for each chain,
+% one net per closed set of parent states, carrying ONE parent token. The net
+% follows a single job through the fork-join structure, so its place
+% throughputs, read against the reference station, ARE the visits per parent
+% cycle:
 %
-% Population-preserving approach: the SPN uses population = B (number of
-% fork branches). The pre-fork station consumes B tokens and produces 1
-% per branch. The Join consumes 1 per branch and produces B. This ensures
-% token conservation and correct CTMC analysis.
+%   - a Place per (node, class); a routing probability is a mode rate
+%   - a Fork is a Transition with one mode per fan-out REALISATION (which
+%     branches fire, how many tasks each link carries); the mode also drops a
+%     ticket naming the realisation
+%   - siblings reaching the Join, in whatever class, wait in ONE place; the
+%     Join consumes the ticket together with every sibling that realisation
+%     emitted and releases the parent in the class it had at the Fork
+%   - a quorum join is modelled as waiting for all siblings: the stragglers
+%     still visit their stations, and a visit count does not depend on when
+%     the join fires. A realisation emitting fewer siblings than the quorum
+%     has no Join mode, so the net deadlocks and the chain says so
+%   - a fork that no join closes: every sibling but one is absorbed at the Sink
+%   - siblings move ONE AT A TIME under a control place, which keeps the state
+%     space to a walker plus counters instead of every interleaving
+%   - a class with a spawn (sn.classspawn) emits, on each departure from a
+%     station, a token of the spawned class there. The spawned token walks
+%     first; the trigger's continuation waits in a deferred place until every
+%     surplus token has died, at the Sink or at a node it cannot leave (the
+%     phase-2 end of LQN2QN), so the net stays finite while the spawned token
+%     stands in for its trigger at a Join. A reply signal needs nothing: it is
+%     routed in the chain of the call it answers
 %
-% The function handles:
-%   - Multiple fork-join pairs (including serial fork-joins)
-%   - Multiple classes
+% Unlike the mean-flow rule (every visited station carries 1) this is exact
+% under routing choices, loops and bypasses inside a branch, partial forks,
+% random and per-link task counts, nesting and class switching.
+%
+% METHOD selects how the net is solved. 'marking' (default) enumerates the
+% markings of the net and solves that chain with ctmc_solve. 'ctmc' hands the
+% same net to SolverCTMC, which carries the enabling state of every transition
+% beside the marking: the same visits, at many times the states (3212 against
+% 119 on a random two-link fork), kept as a cross-check.
 %
 % Returns:
-%   nodevisits - cell(1, nchains), each entry is (nnodes x nclasses)
-%                with visit ratios normalized to reference station = 1
+%   nodevisits - cell(1,nchains) of (nnodes x nclasses): ARRIVALS at each node
+%                per parent cycle (a Join carries its task inflow)
+%   visits     - cell(1,nchains) of (nstateful x nclasses): DEPARTURES per
+%                parent cycle (a Join releases one parent)
+%   status     - cell(1,nchains): 'ok', 'empty', or the reason the net of the
+%                chain could not be solved
 %
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
+if nargin < 2 || isempty(method)
+    method = 'marking';
+end
 I = sn.nnodes;
 K = sn.nclasses;
 nchains = sn.nchains;
-inchain = sn.inchain;
-refstat = sn.refstat;
+refstatchain = sn_get_refstat_chain(sn, sn.inchain);
+rt = full(sn.rtnodes);
+% a spawn fires on a SERVICE completion, so only at a station
+spawn = -ones(K, 1);
+if isfield(sn, 'classspawn') && ~isempty(sn.classspawn)
+    spawn(1:numel(sn.classspawn)) = sn.classspawn(:); % 0-based, -1 none
+end
+isst = sn.nodeToStation(:)' > 0;
 
 nodevisits = cell(1, nchains);
+visits = cell(1, nchains);
+status = cell(1, nchains);
 for c = 1:nchains
-    nodevisits{c} = zeros(I, K);
-end
-
-if ~any(sn.fj(:))
-    return
-end
-
-% For each chain, build and solve an SPN for each class in the chain
-for c = 1:nchains
-    for kidx = 1:length(inchain{c})
-        r = inchain{c}(kidx);
-
-        % Extract the single-class sub-routing from rtnodes
-        P_r = zeros(I, I);
-        for i = 1:I
-            for j = 1:I
-                P_r(i, j) = sn.rtnodes((i-1)*K + r, (j-1)*K + r);
+    inchain = sn.inchain{c};
+    nv = zeros(I, K);
+    dep = zeros(I, K);
+    status{c} = 'ok';
+    anchor = sn.stationToNode(refstatchain(c));
+    % one net per closed set of parent states: under parent-class release a
+    % chain can split into classes that never exchange a parent
+    covered = false(I, K);
+    comps = {};
+    for r = inchain(:)'
+        x = [sn.stationToNode(sn.refstat(r)), r];
+        if covered(x(1), x(2)) || sum(rt((x(1)-1)*K + x(2), :)) <= 0
+            continue
+        end
+        seen = component(sn, rt, x, spawn, isst);
+        fresh = seen & ~covered;
+        w = 0;
+        for q = inchain(:)'
+            if fresh(sn.stationToNode(sn.refstat(q)), q) && isfinite(sn.njobs(q))
+                w = w + sn.njobs(q);
             end
         end
-
-        % Find nodes visited by this class (reachable from reference station)
-        refnode = sn.stationToNode(refstat(r));
-        visited = false(1, I);
-        visited(refnode) = true;
-        changed = true;
-        while changed
-            changed = false;
-            for i = 1:I
-                if visited(i)
-                    for j = 1:I
-                        if P_r(i, j) > 0 && ~visited(j)
-                            visited(j) = true;
-                            changed = true;
-                        end
-                    end
-                end
-            end
-        end
-
-        % Skip if this class doesn't pass through any fork
-        has_fork = false;
-        for i = 1:I
-            if visited(i) && sn.nodetype(i) == NodeType.Fork
-                has_fork = true;
-                break;
-            end
-        end
-        if ~has_fork
-            for i = 1:I
-                if visited(i)
-                    nodevisits{c}(i, r) = 1;
-                end
-            end
-            continue;
-        end
-
-        % Build auxiliary SPN model
-        nodevisits{c}(:, r) = build_and_solve_spn(sn, P_r, visited, r, refnode);
+        covered = covered | seen;
+        comps{end+1} = struct('start', x, 'seen', seen, 'w', w); %#ok<AGROW>
     end
-
-    % Normalize by reference station
-    refnode_c = sn.stationToNode(refstat(inchain{c}(1)));
-    for kidx = 1:length(inchain{c})
-        r = inchain{c}(kidx);
-        normVal = nodevisits{c}(refnode_c, r);
-        if normVal > GlobalConstants.FineTol
-            nodevisits{c}(:, r) = nodevisits{c}(:, r) / normVal;
-        end
+    if ~isempty(comps) && all(isfinite(sn.njobs(inchain))) && sum(sn.njobs(inchain)) <= 0
+        % a closed chain with no job of its own (one fed only by classspawn)
+        % has no parent to follow; its spawner's net walks it
+        comps = {};
     end
-end
-end
-
-function visits_r = build_and_solve_spn(sn, P_r, visited, r, refnode)
-% BUILD_AND_SOLVE_SPN Construct and solve auxiliary SPN for one class
-%
-% Uses a population-preserving approach:
-%   - Population = total leaf branches (B) across all fork-join pairs
-%   - Pre-fork station: requires B tokens, produces 1 per leaf branch
-%   - Branch stations: normal 1-in-1-out service
-%   - Join: requires 1 from each branch done, produces B in post-join dest
-%
-% The throughput ratios are NOT uniform across the station Places, although an
-% earlier version of this comment said so. The pre-fork transition consumes all
-% B tokens at once and the Join returns them, so a station INSIDE a fork-join
-% region fires once per B firings of the cycle: after the normalisation on the
-% reference station, a station outside the region is 1, a station inside it is
-% 1/B, and a Fork or a Join, which holds no Place, is 0. This solve is what
-% defines the function; the JAR reproduces it through SolverCTMC, and the
-% Python and C++ ports evaluate the same rule analytically.
-
-I = sn.nnodes;
-visits_r = zeros(I, 1);
-
-visitedNodes = find(visited);
-nVisited = length(visitedNodes);
-if nVisited == 0
-    return;
-end
-
-% Classify visited nodes
-stationNodes = [];
-forkNodes = [];
-joinNodes = [];
-for idx = 1:nVisited
-    nd = visitedNodes(idx);
-    if sn.nodetype(nd) == NodeType.Fork
-        forkNodes(end+1) = nd; %#ok<AGROW>
-    elseif sn.nodetype(nd) == NodeType.Join
-        joinNodes(end+1) = nd; %#ok<AGROW>
-    elseif sn.isstation(nd) && sn.nodetype(nd) ~= NodeType.Source && sn.nodetype(nd) ~= NodeType.Sink
-        stationNodes(end+1) = nd; %#ok<AGROW>
-    end
-end
-
-% Compute leaf count for each Join node (bottom-up, handles arbitrary nesting)
-% join_leaves(jnd) = number of leaf tokens that flow through this Join
-% (indexed by node index; NaN entries denote Joins not yet resolved)
-join_leaves = nan(1, I);
-for pass = 1:length(joinNodes) % iterate until stable
-    for jidx = 1:length(joinNodes)
-        jnd = joinNodes(jidx);
-        srcNodes_j = find(P_r(:, jnd) > 0 & visited');
-        lc = 0;
-        for si = 1:length(srcNodes_j)
-            srcNd = srcNodes_j(si);
-            if sn.nodetype(srcNd) == NodeType.Join && ~isnan(join_leaves(srcNd))
-                lc = lc + join_leaves(srcNd);
+    if isempty(comps)
+        status{c} = 'empty';
+    else
+        wtot = sum(cellfun(@(s) s.w, comps));
+        for k = 1:length(comps)
+            if wtot > 0 && comps{k}.w <= 0
+                continue % no job starts here: its share is zero
+            end
+            [nvk, depk, st] = solve_component(sn, rt, comps{k}.start, comps{k}.seen, anchor, inchain, method, spawn, isst);
+            if ~strcmp(st, 'ok')
+                status{c} = st;
+                nv = zeros(I, K);
+                dep = zeros(I, K);
+                break
+            end
+            if wtot > 0
+                share = comps{k}.w / wtot;
             else
-                lc = lc + 1; % station or unresolved
+                share = 1 / length(comps);
             end
+            nv = nv + share * nvk;
+            dep = dep + share * depk;
         end
-        join_leaves(jnd) = lc;
     end
+    nodevisits{c} = nv;
+    visits{c} = dep(sn.statefulToNode, :);
+end
 end
 
-% Compute total leaf branches B (= population for conservation)
-% For each fork, resolve to leaf stations; B = max leaf count across outermost forks
-B = 0;
-for idx = 1:length(forkNodes)
-    fnd = forkNodes(idx);
-    % Check if this Fork is an outermost fork (not a descendant of another fork)
-    % An outermost fork has its upstream being a station, not another fork
-    srcNodes = find(P_r(:, fnd) > 0 & visited');
-    is_outermost = true;
-    for si = 1:length(srcNodes)
-        if sn.nodetype(srcNodes(si)) == NodeType.Join
-            is_outermost = false; % serial fork - Join feeds this Fork
-            break;
-        end
-    end
-    if is_outermost
-        [leafs, leafw] = resolve_fork_dests(sn, P_r, visited, fnd, r);
-        % The EXPECTED sibling count, which is the leaf count exactly when every
-        % link is certain and carries one task. Under a variable forking level it
-        % is generally FRACTIONAL, and a fractional token population is not a net
-        % anyone can enumerate: that is why the solve below is skipped exactly
-        % there and the closed form answers instead.
-        if isempty(leafs)
-            line_error(mfilename, 'A Fork reaches no station on any branch, so the auxiliary net has nothing to synchronize.');
-        end
-        B = max(B, sum(leafw));
-    end
-end
-if B == 0
-    B = 1;
-end
-if B <= 0
-    line_error(mfilename, 'A Fork emits no task in expectation, so its Join can never fire; at least one branch must be certain to emit at least one task.');
-end
-
-% THE NET BELOW IS THE PLAIN FORK'S NET. It puts B tokens in a closed SPN whose
-% pre-fork transition emits ONE token per branch, so it is balanced only when
-% every branch carries exactly one task: give it a fork whose links carry three
-% each, and it deadlocks and reports zero throughput everywhere. Under a
-% variable forking level B is the expected sibling count, which is generally not
-% an integer either -- and a fractional token population is not a net anyone can
-% enumerate. The rule that solve produces is available in closed form -- a
-% station outside the fork-join region carries 1, one inside it carries 1/B, a
-% Fork and a Join carry 0 -- and it is what answers whenever the fork varies.
-% The plain fork keeps taking the solve, which is what holds the two in step.
-isVariableFork = false;
-for idx = 1:length(forkNodes)
-    fnd = forkNodes(idx);
-    if ~isfield(sn.nodeparam{fnd},'fanOutLink') || isempty(sn.nodeparam{fnd}.fanOutLink)
+function seen = component(sn, rt, start, spawn, isst)
+% States (node, class) a parent token starting at START, and the tokens it
+% spawns, can occupy
+I = sn.nnodes;
+K = sn.nclasses;
+seen = false(I, K);
+todo = start;
+while ~isempty(todo)
+    x = todo(end, :);
+    todo(end, :) = [];
+    if seen(x(1), x(2))
         continue
     end
-    taken = sn.nodeparam{fnd}.fanOutProb > 0;
-    if any(sn.nodeparam{fnd}.fanOutProb(taken) ~= 1) || ...
-            any(sn.nodeparam{fnd}.fanOutLink(taken) ~= sn.nodeparam{fnd}.fanOut) || ...
-            ~all(cellfun(@isempty, sn.nodeparam{fnd}.fanOutDist(:)))
-        isVariableFork = true;
+    seen(x(1), x(2)) = true;
+    for y = find(rt((x(1)-1)*K + x(2), :) > 0)
+        todo(end+1, :) = [ceil(y / K), y - (ceil(y / K) - 1) * K]; %#ok<AGROW>
+    end
+    if spawn(x(2)) >= 0 && isst(x(1))
+        todo(end+1, :) = [x(1), spawn(x(2)) + 1]; %#ok<AGROW>
+    end
+    if sn.nodetype(x(1)) == NodeType.Fork % the parent reappears at the Join in ITS class
+        for jn = find(sn.fj(x(1), :) > 0)
+            todo(end+1, :) = [jn, x(2)]; %#ok<AGROW>
+        end
     end
 end
-if isVariableFork || abs(B - round(B)) > GlobalConstants.FineTol
-    inRegion = false(1, I);
-    for idx = 1:length(forkNodes)
-        fnd = forkNodes(idx);
-        srcNodes = find(P_r(:, fnd) > 0 & visited');
-        if any(arrayfun(@(s) sn.nodetype(s) == NodeType.Join, srcNodes))
-            continue % a serial stage, inside a region already fixed
-        end
-        frontier = fnd;
-        while ~isempty(frontier)
-            nd = frontier(1); frontier(1) = [];
-            dests = find(P_r(nd, :) > 0 & visited);
-            for di = 1:length(dests)
-                j = dests(di);
-                if sn.nodetype(j) == NodeType.Join || inRegion(j)
-                    continue
-                end
-                inRegion(j) = true;
-                frontier(end+1) = j; %#ok<AGROW>
-            end
-        end
+end
+
+function d = link_dist(sn, f, r, j)
+% [ntasks, prob] rows for the link Fork f -> node j in class r
+n = 1;
+pr = 1.0;
+base = [];
+if ~isempty(sn.nodeparam) && length(sn.nodeparam) >= f && isstruct(sn.nodeparam{f})
+    p = sn.nodeparam{f};
+    if isfield(p, 'fanOutDist') && ~isempty(p.fanOutDist) && ~isempty(p.fanOutDist{j, r})
+        dist = p.fanOutDist{j, r};
+        pv = dist.getParam(1).paramValue;
+        xv = dist.getParam(2).paramValue;
+        keep = pv > 0;
+        base = [round(xv(keep(:)')'), pv(keep(:)')'];
+    elseif isfield(p, 'fanOutLink') && ~isempty(p.fanOutLink)
+        n = round(p.fanOutLink(j, r));
+    elseif isfield(p, 'fanOut') && ~isempty(p.fanOut)
+        n = round(p.fanOut);
     end
-    for idx = 1:length(stationNodes)
-        nd = stationNodes(idx);
-        if inRegion(nd)
-            visits_r(nd) = 1/B;
+    if isfield(p, 'fanOutProb') && ~isempty(p.fanOutProb)
+        pr = p.fanOutProb(j, r);
+    end
+end
+if isempty(base)
+    base = [n, 1.0];
+end
+base(:, 2) = base(:, 2) * pr;
+if pr < 1.0
+    base(end+1, :) = [0, 1.0 - pr];
+end
+[u, ~, ic] = unique(base(:, 1));
+d = [u, accumarray(ic, base(:, 2))];
+end
+
+function [nv, dep, status] = solve_component(sn, rt, start, seen, anchor, inchain, method, spawn, isst)
+I = sn.nnodes;
+K = sn.nclasses;
+nv = zeros(I, K);
+dep = zeros(I, K);
+status = 'ok';
+isjoin = @(i) sn.nodetype(i) == NodeType.Join;
+    function s = inname(i, r)
+        if isjoin(i)
+            s = sprintf('A%d_%d', i, r);
         else
-            visits_r(nd) = 1;
+            s = sprintf('N%d_%d', i, r);
         end
     end
-    return
-end
-
-% Build SPN model
-model = Network('fj_spn_aux');
-
-% Create Places for station nodes
-places = cell(1, I);
-for idx = 1:length(stationNodes)
-    nd = stationNodes(idx);
-    places{nd} = Place(model, sprintf('P_%s', sn.nodenames{nd}));
-end
-
-% Create "done" Places for stations that route to a Join
-pre_join = cell(1, I);
-for idx = 1:length(stationNodes)
-    nd = stationNodes(idx);
-    dstNodes = find(P_r(nd, :) > 0 & visited);
-    for di = 1:length(dstNodes)
-        if sn.nodetype(dstNodes(di)) == NodeType.Join
-            pre_join{nd} = Place(model, sprintf('P_%s_done', sn.nodenames{nd}));
-            break;
+    function s = outname(i, r)
+        if isjoin(i)
+            s = sprintf('O%d_%d', i, r);
+        else
+            s = sprintf('N%d_%d', i, r);
         end
     end
-end
-
-% For inner Joins that route to outer Joins (nested fork-join)
-for idx = 1:length(joinNodes)
-    jnd = joinNodes(idx);
-    dstNodes = find(P_r(jnd, :) > 0 & visited);
-    for di = 1:length(dstNodes)
-        if sn.nodetype(dstNodes(di)) == NodeType.Join
-            pre_join{jnd} = Place(model, sprintf('P_%s_done', sn.nodenames{jnd}));
-            break;
+placeNames = {};
+    function addPlace(name)
+        if ~any(strcmp(placeNames, name))
+            placeNames{end+1} = name;
         end
     end
+% a transition is struct(name, modes); a mode is struct(rate, ins, outs, inh)
+% with ins/outs cell rows {placeName, count}
+trans = {};
+tickets = {}; % rows {joinNode, ticketName, ntot, class}
+pend = {};    % rows {pendingName, targetName}
+defer = {};   % rows {deferredName, targetName}: continuations of a spawn
+kill = false;
+[si, sr] = find(seen);
+states = sortrows([si, sr]);
+for s = 1:size(states, 1)
+    addPlace(inname(states(s, 1), states(s, 2)));
+    addPlace(outname(states(s, 1), states(s, 2)));
 end
-
-% Intermediate Places for Join -> Fork connections (serial fork-join)
-inter_jf = cell(1, I);
-for idx = 1:length(joinNodes)
-    jnd = joinNodes(idx);
-    dstNodes = find(P_r(jnd, :) > 0 & visited);
-    for di = 1:length(dstNodes)
-        if sn.nodetype(dstNodes(di)) == NodeType.Fork
-            inter_jf{jnd} = Place(model, sprintf('P_%s_to_%s', sn.nodenames{jnd}, sn.nodenames{dstNodes(di)}));
-            break;
+mkmode = @(rate, ins, outs, inh) struct('rate', rate, 'ins', {ins}, 'outs', {outs}, 'inh', inh);
+for s = 1:size(states, 1)
+    i = states(s, 1);
+    r = states(s, 2);
+    ys = find(rt((i-1)*K + r, :) > 0);
+    dj = ceil(ys / K);
+    ds = ys - (dj - 1) * K;
+    dp = rt((i-1)*K + r, ys);
+    if isjoin(i) % an arrival in class r joins the common waiting place
+        addPlace(sprintf('W%d', i));
+        addPlace('Ctl');
+        trans{end+1} = struct('name', sprintf('TA%d_%d', i, r), 'modes', ...
+            {{mkmode(1.0, {inname(i, r), 1}, {sprintf('W%d', i), 1; 'Ctl', 1}, false)}}); %#ok<AGROW>
+    end
+    if sn.nodetype(i) ~= NodeType.Fork
+        if ~isempty(ys) && spawn(r) >= 0 && isst(i)
+            % the spawned token walks; the continuation is deferred until the
+            % surplus token it adds (Kill) has died
+            sp = inname(i, spawn(r) + 1);
+            addPlace('Kill');
+            kill = true;
+            modes = cell(1, length(ys));
+            for k = 1:length(ys)
+                tgt = inname(dj(k), ds(k));
+                dn = ['D', tgt];
+                addPlace(dn);
+                if isempty(defer) || ~any(strcmp(defer(:, 1), dn))
+                    defer(end+1, :) = {dn, tgt}; %#ok<AGROW>
+                end
+                modes{k} = mkmode(dp(k), {outname(i, r), 1}, {sp, 1; dn, 1; 'Kill', 1}, false);
+            end
+            trans{end+1} = struct('name', ['T', outname(i, r)], 'modes', {modes}); %#ok<AGROW>
+        elseif ~isempty(ys)
+            modes = cell(1, length(ys));
+            for k = 1:length(ys)
+                % inh marks the Sink's wrap to the Source, held back while a
+                % sibling of a join-less fork is still to be absorbed
+                modes{k} = mkmode(dp(k), {outname(i, r), 1}, {inname(dj(k), ds(k)), 1}, sn.nodetype(i) == NodeType.Sink);
+            end
+            trans{end+1} = struct('name', ['T', outname(i, r)], 'modes', {modes}); %#ok<AGROW>
         end
+        continue
     end
-end
-
-% ClosedClass with B tokens at reference Place
-jobclass = ClosedClass(model, 'Token', B, places{refnode});
-
-transitions = {};
-transInfo = {};
-
-% Create timed service Transitions for each station
-for idx = 1:length(stationNodes)
-    nd = stationNodes(idx);
-    ist = sn.nodeToStation(nd);
-
-    % Service rate
-    is_timed = false;
-    rate = 0;
-    if ist > 0 && ~isempty(sn.rates) && ist <= size(sn.rates, 1) && r <= size(sn.rates, 2) && sn.rates(ist, r) > 0 && ~isinf(sn.rates(ist, r))
-        rate = sn.rates(ist, r);
-        is_timed = true;
+    jn = find(sn.fj(i, :) > 0);
+    if length(jn) > 1
+        status = 'fork with several joins';
+        return
     end
-
-    % Determine effective output Places by resolving through Fork/Join routing
-    dstNodes = find(P_r(nd, :) > 0 & visited);
-    out_places = {};
-    enable_count = 1; % how many tokens to require/consume
-    for di = 1:length(dstNodes)
-        dstNd = dstNodes(di);
-        if sn.nodetype(dstNd) == NodeType.Fork
-            % Resolve Fork to leaf stations; require B tokens (population-preserving)
-            forkDests = resolve_fork_dests(sn, P_r, visited, dstNd);
-            enable_count = B; % require all B tokens
-            for fi = 1:length(forkDests)
-                if ~isempty(places{forkDests(fi)})
-                    out_places{end+1} = places{forkDests(fi)}; %#ok<AGROW>
+    dists = cell(1, length(ys));
+    sizes = zeros(1, length(ys));
+    for k = 1:length(ys)
+        dists{k} = link_dist(sn, i, r, dj(k));
+        sizes(k) = size(dists{k}, 1);
+    end
+    modes = {};
+    nreal = prod(sizes);
+    for q = 0:(nreal - 1)
+        % the q-th realisation: one (count, prob) row per link
+        rem_ = q;
+        prob = 1.0;
+        ntot = 0;
+        outs = cell(0, 2);
+        for k = 1:length(ys)
+            row = mod(rem_, sizes(k)) + 1;
+            rem_ = floor(rem_ / sizes(k));
+            n = dists{k}(row, 1);
+            prob = prob * dists{k}(row, 2);
+            ntot = ntot + n;
+            if n > 0
+                % CONTROL: siblings wait in a pending place and move one at a
+                % time (Ctl + tokens in motion = 1)
+                tgt = inname(dj(k), ds(k));
+                pn = ['P', tgt];
+                addPlace(pn);
+                outs(end+1, :) = {pn, n}; %#ok<AGROW>
+                if isempty(pend) || ~any(strcmp(pend(:, 1), pn))
+                    pend(end+1, :) = {pn, tgt}; %#ok<AGROW>
                 end
             end
-        elseif sn.nodetype(dstNd) == NodeType.Join
-            if ~isempty(pre_join{nd})
-                out_places{end+1} = pre_join{nd}; %#ok<AGROW>
-            end
-        elseif sn.isstation(dstNd)
-            if ~isempty(places{dstNd})
-                out_places{end+1} = places{dstNd}; %#ok<AGROW>
-            end
+        end
+        addPlace('Ctl');
+        outs(end+1, :) = {'Ctl', 1}; %#ok<AGROW>
+        if ~isempty(jn)
+            tk = sprintf('K%d_%d_%d', i, r, q);
+            addPlace(tk);
+            tickets(end+1, :) = {jn(1), tk, ntot, r}; %#ok<AGROW>
+            outs(end+1, :) = {tk, 1}; %#ok<AGROW>
+        elseif ntot > 1
+            % no join closes this fork: all siblings but one die at the Sink
+            addPlace('Kill');
+            kill = true;
+            outs(end+1, :) = {'Kill', ntot - 1}; %#ok<AGROW>
+        end
+        if prob > 0
+            modes{end+1} = mkmode(prob, {outname(i, r), 1}, outs, false); %#ok<AGROW>
         end
     end
-
-    if isempty(out_places), continue; end
-
-    tName = sprintf('T_svc_%s', sn.nodenames{nd});
-    T = Transition(model, tName);
-    mode = T.addMode('serve');
-
-    if is_timed
-        T.setDistribution(mode, Exp(rate));
-    else
-        T.setTimingStrategy(mode, TimingStrategy.IMMEDIATE);
-        T.setFiringWeights(mode, 1.0);
-    end
-
-    T.setEnablingConditions(mode, jobclass, places{nd}, enable_count);
-    T.setFiringOutcome(mode, jobclass, places{nd}, -enable_count);
-    for oi = 1:length(out_places)
-        T.setFiringOutcome(mode, jobclass, out_places{oi}, 1);
-    end
-
-    transitions{end+1} = T; %#ok<AGROW>
-    transInfo{end+1} = struct('type', 'service', 'nd', nd, ...
-        'inPlaces', {{places{nd}}}, 'outPlaces', {out_places}); %#ok<AGROW>
+    trans{end+1} = struct('name', ['T', outname(i, r)], 'modes', {modes}); %#ok<AGROW>
 end
-
-% Create Immediate Join Transitions
-for idx = 1:length(joinNodes)
-    jnd = joinNodes(idx);
-    srcNodes = find(P_r(:, jnd) > 0 & visited');
-    dstNodes = find(P_r(jnd, :) > 0 & visited);
-
-    % Collect input "done" Places and their source nodes
-    in_places = {};
-    in_src_nodes = [];
-    for si = 1:length(srcNodes)
-        srcNd = srcNodes(si);
-        if ~isempty(pre_join{srcNd})
-            in_places{end+1} = pre_join{srcNd}; %#ok<AGROW>
-            in_src_nodes(end+1) = srcNd; %#ok<AGROW>
-        end
-    end
-    if isempty(in_places), continue; end
-
-    % Compute enabling counts per input: 1 for stations, join_leaves for inner joins
-    en_counts = ones(1, length(in_places));
-    for ii = 1:length(in_src_nodes)
-        srcNd = in_src_nodes(ii);
-        if sn.nodetype(srcNd) == NodeType.Join && ~isnan(join_leaves(srcNd))
-            en_counts(ii) = join_leaves(srcNd);
-        end
-    end
-
-    % produce_count = join_leaves(jnd) = total leaf tokens through this Join
-    if ~isnan(join_leaves(jnd))
-        produce_count = join_leaves(jnd);
-    else
-        produce_count = sum(en_counts);
-    end
-
-    % Determine post-Join output Places
-    out_places = {};
-    for di = 1:length(dstNodes)
-        dstNd = dstNodes(di);
-        if sn.nodetype(dstNd) == NodeType.Fork
-            % Serial fork-join
-            if ~isempty(inter_jf{jnd})
-                out_places{end+1} = inter_jf{jnd}; %#ok<AGROW>
+if ~isempty(tickets)
+    for jnode = unique(cell2mat(tickets(:, 1)))'
+        addPlace(sprintf('W%d', jnode));
+        modes = {};
+        for t = find(cell2mat(tickets(:, 1)) == jnode)'
+            ntot = tickets{t, 3};
+            r = tickets{t, 4};
+            req = -1;
+            if ~isempty(sn.nodeparam) && isstruct(sn.nodeparam{jnode}) && isfield(sn.nodeparam{jnode}, 'joinRequired') ...
+                    && ~isempty(sn.nodeparam{jnode}.joinRequired) && ~isempty(sn.nodeparam{jnode}.joinRequired{r})
+                req = sn.nodeparam{jnode}.joinRequired{r};
             end
-        elseif sn.nodetype(dstNd) == NodeType.Join
-            % Nested: inner Join -> outer Join
-            if ~isempty(pre_join{jnd})
-                out_places{end+1} = pre_join{jnd}; %#ok<AGROW>
+            if ntot < max(req, 1) % the join can never fire on this realisation
+                continue
             end
-        elseif sn.isstation(dstNd)
-            if ~isempty(places{dstNd})
-                out_places{end+1} = places{dstNd}; %#ok<AGROW>
-            end
+            addPlace(sprintf('O%d_%d', jnode, r));
+            modes{end+1} = mkmode(1.0, {tickets{t, 2}, 1; 'Ctl', 1; sprintf('W%d', jnode), ntot}, ...
+                {sprintf('O%d_%d', jnode, r), 1}, false); %#ok<AGROW>
         end
-    end
-    if isempty(out_places), continue; end
-
-    tName = sprintf('T_join_%s', sn.nodenames{jnd});
-    T = Transition(model, tName);
-    mode = T.addMode('sync');
-    T.setTimingStrategy(mode, TimingStrategy.IMMEDIATE);
-    T.setFiringWeights(mode, 1.0);
-
-    for ii = 1:length(in_places)
-        T.setEnablingConditions(mode, jobclass, in_places{ii}, en_counts(ii));
-        T.setFiringOutcome(mode, jobclass, in_places{ii}, -en_counts(ii));
-    end
-    for oi = 1:length(out_places)
-        T.setFiringOutcome(mode, jobclass, out_places{oi}, produce_count);
-    end
-
-    transitions{end+1} = T; %#ok<AGROW>
-    transInfo{end+1} = struct('type', 'join', 'nd', jnd, ...
-        'inPlaces', {in_places}, 'outPlaces', {out_places}); %#ok<AGROW>
-end
-
-% Create Immediate Fork Transitions for Join -> Fork connections (serial FJ)
-for idx = 1:length(joinNodes)
-    jnd = joinNodes(idx);
-    if isempty(inter_jf{jnd}), continue; end
-
-    dstNodes = find(P_r(jnd, :) > 0 & visited);
-    for di = 1:length(dstNodes)
-        dstNd = dstNodes(di);
-        if sn.nodetype(dstNd) ~= NodeType.Fork, continue; end
-
-        forkDests = resolve_fork_dests(sn, P_r, visited, dstNd);
-        if isempty(forkDests), continue; end
-
-        tName = sprintf('T_fork_%s_%s', sn.nodenames{jnd}, sn.nodenames{dstNd});
-        T = Transition(model, tName);
-        mode = T.addMode('fork');
-        T.setTimingStrategy(mode, TimingStrategy.IMMEDIATE);
-        T.setFiringWeights(mode, 1.0);
-
-        T.setEnablingConditions(mode, jobclass, inter_jf{jnd}, B);
-        T.setFiringOutcome(mode, jobclass, inter_jf{jnd}, -B);
-        fork_out = {};
-        for fi = 1:length(forkDests)
-            if ~isempty(places{forkDests(fi)})
-                T.setFiringOutcome(mode, jobclass, places{forkDests(fi)}, 1);
-                fork_out{end+1} = places{forkDests(fi)}; %#ok<AGROW>
-            end
-        end
-
-        transitions{end+1} = T; %#ok<AGROW>
-        transInfo{end+1} = struct('type', 'fork', 'nd', jnd, ...
-            'inPlaces', {{inter_jf{jnd}}}, 'outPlaces', {fork_out}); %#ok<AGROW>
+        trans{end+1} = struct('name', sprintf('TJ%d', jnode), 'modes', {modes}); %#ok<AGROW>
     end
 end
+if kill
+    % a surplus token dies at the Sink or at a node it cannot leave
+    isend = false(size(states, 1), 1);
+    for s = 1:size(states, 1)
+        nt = sn.nodetype(states(s, 1));
+        isend(s) = nt == NodeType.Sink || (nt ~= NodeType.Fork && nt ~= NodeType.Join ...
+            && sum(rt((states(s, 1)-1)*K + states(s, 2), :)) <= 0);
+    end
+    ends = states(isend, :);
+    if isempty(ends)
+        status = 'surplus tokens with no Sink or end node to die at';
+        return
+    end
+    addPlace('Ctl');
+    modes = cell(1, size(ends, 1));
+    for k = 1:size(ends, 1)
+        modes{k} = mkmode(1.0, {outname(ends(k, 1), ends(k, 2)), 1; 'Kill', 1}, {'Ctl', 1}, false);
+    end
+    trans{end+1} = struct('name', 'TKill', 'modes', {modes});
+end
+for k = 1:size(pend, 1)
+    trans{end+1} = struct('name', ['TP', pend{k, 1}], 'modes', ...
+        {{mkmode(1.0, {pend{k, 1}, 1; 'Ctl', 1}, {pend{k, 2}, 1}, false)}}); %#ok<AGROW>
+end
+for k = 1:size(defer, 1)
+    trans{end+1} = struct('name', ['T', defer{k, 1}], 'modes', ...
+        {{mkmode(1.0, {defer{k, 1}, 1; 'Ctl', 1}, {defer{k, 2}, 1}, true)}}); %#ok<AGROW>
+end
 
-% Set up routing matrix
+startName = outname(start(1), start(2));
+if ~strcmp(method, 'ctmc')
+    [names, tput, status] = token_game(trans, placeNames, startName, kill);
+    if ~strcmp(status, 'ok')
+        return
+    end
+else
+% build the net
+model = Network('fj_spn_aux');
+pl = containers.Map();
+for k = 1:length(placeNames)
+    pl(placeNames{k}) = Place(model, placeNames{k});
+end
+jobclass = ClosedClass(model, 'Tok', 1, pl(startName));
+arcs = cell(0, 2); % {from, to} node handles
+for t = 1:length(trans)
+    if isempty(trans{t}.modes)
+        continue
+    end
+    T = Transition(model, trans{t}.name);
+    for k = 1:length(trans{t}.modes)
+        md = trans{t}.modes{k};
+        mode = T.addMode(sprintf('m%d', k));
+        T.setDistribution(mode, Exp(md.rate));
+        for a = 1:size(md.ins, 1)
+            T.setEnablingConditions(mode, jobclass, pl(md.ins{a, 1}), md.ins{a, 2});
+            T.setFiringOutcome(mode, jobclass, pl(md.ins{a, 1}), -md.ins{a, 2});
+            arcs(end+1, :) = {pl(md.ins{a, 1}), T}; %#ok<AGROW>
+        end
+        if md.inh && kill
+            T.setInhibitingConditions(mode, jobclass, pl('Kill'), 1);
+            arcs(end+1, :) = {pl('Kill'), T}; %#ok<AGROW>
+        end
+        for b = 1:size(md.outs, 1)
+            T.setFiringOutcome(mode, jobclass, pl(md.outs{b, 1}), md.outs{b, 2});
+            arcs(end+1, :) = {T, pl(md.outs{b, 1})}; %#ok<AGROW>
+        end
+    end
+end
 R = model.initRoutingMatrix();
-for tidx = 1:length(transitions)
-    T = transitions{tidx};
-    info = transInfo{tidx};
-    for ii = 1:length(info.inPlaces)
-        R{1,1}(info.inPlaces{ii}, T) = 1;
-    end
-    for oi = 1:length(info.outPlaces)
-        R{1,1}(T, info.outPlaces{oi}) = 1;
-    end
+for a = 1:size(arcs, 1)
+    R{1,1}(arcs{a, 1}, arcs{a, 2}) = 1;
 end
 model.link(R);
-
-% Set initial state: B tokens at reference, 0 everywhere else
-places{refnode}.setState(B);
-for i = 1:I
-    if ~isempty(places{i}) && i ~= refnode
-        places{i}.setState(0);
-    end
-    if ~isempty(pre_join{i})
-        pre_join{i}.setState(0);
-    end
-    if ~isempty(inter_jf{i})
-        inter_jf{i}.setState(0);
-    end
+for k = 1:length(placeNames)
+    pl(placeNames{k}).setState(double(strcmp(placeNames{k}, startName)));
 end
 
-% Solve with CTMC
 try
-    solver = SolverCTMC(model);
-    avg = solver.getAvgTable();
-
-    % Extract throughput ratios as visit ratios
-    stationNames = avg.Station;
-    tputVals = avg.Tput;
-
-    for idx = 1:nVisited
-        nd = visitedNodes(idx);
-        if ~isempty(places{nd})
-            placeName = places{nd}.name;
-            rowIdx = find(strcmp(string(stationNames), placeName));
-            if ~isempty(rowIdx)
-                visits_r(nd) = tputVals(rowIdx(1));
-            end
+    options = SolverCTMC.defaultOptions;
+    options.verbose = 0;
+    avg = SolverCTMC(model, options).getAvgTable();
+catch ME
+    status = sprintf('%s', ME.message);
+    return
+end
+names = string(avg.Station);
+tput = avg.Tput;
+end
+    function v = tp(name)
+        row = find(names == name, 1);
+        if isempty(row)
+            v = 0;
+        else
+            v = tput(row);
         end
     end
-catch ME
-    line_warning(mfilename, sprintf('SPN CTMC solve failed for class %d: %s', r, ME.message));
+ref = 0;
+for r = inchain(:)'
+    if seen(anchor, r)
+        ref = ref + tp(outname(anchor, r));
+    end
+end
+if ~isfinite(ref) || ref < 1e-12
+    status = 'deadlock';
+    return
+end
+for s = 1:size(states, 1)
+    i = states(s, 1);
+    r = states(s, 2);
+    nv(i, r) = tp(inname(i, r)) / ref;
+    dep(i, r) = tp(outname(i, r)) / ref;
 end
 end
 
-function [stDests, stWeights] = resolve_fork_dests(sn, P_r, visited, forkNd, r, w)
-% RESOLVE_FORK_DESTS Recursively resolve Fork destinations to station nodes
-%
-% The second output is the EXPECTED number of tasks each leaf receives per
-% firing of the outermost fork: P(branch fires) times E[tasks on that link],
-% multiplied down through any nesting. A plain fork gives every link exactly 1,
-% so the weighted leaf count collapses to the leaf count it has always been.
-if nargin < 5, r = 1; end
-if nargin < 6, w = 1; end
-stDests = [];
-stWeights = [];
-hasFan = isfield(sn.nodeparam{forkNd},'fanOutLink') && ~isempty(sn.nodeparam{forkNd}.fanOutLink);
-branchDests = find(P_r(forkNd, :) > 0 & visited);
-for bdi = 1:length(branchDests)
-    bd = branchDests(bdi);
-    wbd = w;
-    if hasFan
-        wbd = w * sn.nodeparam{forkNd}.fanOutProb(bd,r) * sn.nodeparam{forkNd}.fanOutLink(bd,r);
+function [names, tput, status] = token_game(trans, placeNames, startName, kill)
+% Stationary place throughputs of the net, from its marking graph.
+names = string(placeNames(:));
+P = length(placeNames);
+tput = zeros(P, 1);
+status = 'ok';
+maxstates = 10000;
+rate = []; In = zeros(0, P); Out = zeros(0, P); inh = [];
+for t = 1:length(trans)
+    for k = 1:length(trans{t}.modes)
+        md = trans{t}.modes{k};
+        if md.rate <= 0
+            continue
+        end
+        vin = zeros(1, P); vout = zeros(1, P);
+        for a = 1:size(md.ins, 1)
+            j = find(names == md.ins{a, 1}, 1);
+            vin(j) = vin(j) + md.ins{a, 2};
+        end
+        for b = 1:size(md.outs, 1)
+            j = find(names == md.outs{b, 1}, 1);
+            vout(j) = vout(j) + md.outs{b, 2};
+        end
+        rate(end+1, 1) = md.rate; %#ok<AGROW>
+        In(end+1, :) = vin; %#ok<AGROW>
+        Out(end+1, :) = vout; %#ok<AGROW>
+        inh(end+1, 1) = md.inh && kill; %#ok<AGROW>
     end
-    if sn.nodetype(bd) == NodeType.Fork
-        [d2, w2] = resolve_fork_dests(sn, P_r, visited, bd, r, wbd);
-        stDests = [stDests, d2]; %#ok<AGROW>
-        stWeights = [stWeights, w2]; %#ok<AGROW>
-    elseif sn.isstation(bd)
-        stDests = [stDests, bd]; %#ok<AGROW>
-        stWeights = [stWeights, wbd]; %#ok<AGROW>
+end
+kidx = find(names == "Kill", 1);
+M = zeros(64, P);
+M(1, names == startName) = 1;
+n = 1;
+edges = zeros(0, 3); % from, to, mode
+h = 1;
+while h <= n
+    mk = M(h, :);
+    for q = 1:length(rate)
+        if inh(q) && mk(kidx) >= 1
+            continue
+        end
+        if any(mk < In(q, :))
+            continue
+        end
+        nx = mk - In(q, :) + Out(q, :);
+        [found, at] = ismember(nx, M(1:n, :), 'rows');
+        if ~found
+            if n >= maxstates
+                status = sprintf('more than %d markings (unbounded net?)', maxstates);
+                return
+            end
+            n = n + 1;
+            if n > size(M, 1)
+                M(2*size(M, 1), P) = 0;
+            end
+            M(n, :) = nx;
+            at = n;
+        end
+        edges(end+1, :) = [h, at, q]; %#ok<AGROW>
     end
+    h = h + 1;
+end
+Q = zeros(n, n);
+for e = 1:size(edges, 1)
+    a = edges(e, 1); b = edges(e, 2); r = rate(edges(e, 3));
+    Q(a, b) = Q(a, b) + r;
+    Q(a, a) = Q(a, a) - r;
+end
+if any(diag(Q) == 0)
+    % A dead marking is absorbing, so the chain has no unique stationary
+    % vector and ctmc_solve refuses it. The token starts in marking 1, so the
+    % limit from there is the one meant: a chain that always dies gives zero
+    % throughput everywhere and the caller reports 'deadlock'.
+    pi0 = zeros(1, n);
+    pi0(1) = 1;
+    pie = ctmc_solve_reducible(Q, pi0);
+else
+    pie = ctmc_solve(Q);
+end
+for e = 1:size(edges, 1)
+    tput = tput + pie(edges(e, 1)) * rate(edges(e, 3)) * In(edges(e, 3), :)';
 end
 end

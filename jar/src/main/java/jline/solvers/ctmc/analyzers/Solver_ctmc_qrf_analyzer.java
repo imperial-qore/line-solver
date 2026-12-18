@@ -21,6 +21,7 @@ import jline.api.mapqn.Mapqn_qrf_noblo_mmi_ld;
 import jline.api.mapqn.Mapqn_qrf_noblo_mmi_linear;
 import jline.api.mapqn.Mapqn_solution;
 import jline.api.sn.SnRefreshVisits;
+import jline.api.sn.SnRtStations;
 import jline.io.InputOutput;
 import jline.lang.JobClass;
 import jline.lang.NetworkStruct;
@@ -113,10 +114,14 @@ public final class Solver_ctmc_qrf_analyzer {
             }
         }
 
+        // sn.rt is STATEFUL-indexed, so a stateful node that is not a station (a Router)
+        // is absorbed by the stochastic complement of SnRtStations rather than indexed
+        // around; K=1, so its station-major rows are the station indices directly.
+        Matrix rtStations = SnRtStations.snRtStations(withVisits(sn)).getLeft();
         double[][] rt = new double[M][M];
         for (int i = 0; i < M; i++) {
             for (int j = 0; j < M; j++) {
-                rt[i][j] = sn.rt.get(i, j);
+                rt[i][j] = rtStations.get(i, j);
             }
         }
 
@@ -152,9 +157,9 @@ public final class Solver_ctmc_qrf_analyzer {
             QN_qrf = extractQN(sol, M);
         } else if ("qrf.bethe".equals(method)) {
             // Same polytope and same phase-1 start as qrf.mmi; the objective is
-            // the tree-reweighted (Bethe) free entropy at the uniform
-            // spanning-tree weight lambda = 1/M, the largest uniform weight at
-            // which the program is convex.
+            // the convex perspective Bethe / tree-reweighted free entropy at the
+            // sharp convexity threshold lambda = 1/(M-1) with consistent mixture
+            // smoothing.
             Mapqn_solution sol = Mapqn_qrf_noblo_bethe.solve(M, 1, KPhases, N, mu, v, rt);
             UN_qrf = extractUN(sol, M);
             QN_qrf = extractQN(sol, M);
@@ -236,13 +241,9 @@ public final class Solver_ctmc_qrf_analyzer {
             QN.set(i, 0, QN_qrf[i]);
         }
 
-        Matrix V;
-        if (sn.visits != null && !sn.visits.isEmpty()) {
-            V = Matrix.cellsum(sn.visits);
-        } else {
-            NetworkStruct snUpdated = SnRefreshVisits.snRefreshVisits(sn, sn.chains, sn.rt, sn.rtnodes);
-            V = Matrix.cellsum(snUpdated.visits);
-        }
+        // per-STATION visits: cellsum(sn.visits) is STATEFUL-indexed and the loops below
+        // walk stations, so a Router before the stations would shift every row
+        Matrix V = SnRtStations.snRtStations(withVisits(sn)).getRight();
 
         int refstat = (int) sn.refstat.get(0, 0);
 
@@ -532,13 +533,9 @@ public final class Solver_ctmc_qrf_analyzer {
                             + "of the blocking network.");
         }
 
-        Matrix V;
-        if (sn.visits != null && !sn.visits.isEmpty()) {
-            V = Matrix.cellsum(sn.visits);
-        } else {
-            NetworkStruct snUpdated = SnRefreshVisits.snRefreshVisits(sn, sn.chains, sn.rt, sn.rtnodes);
-            V = Matrix.cellsum(snUpdated.visits);
-        }
+        // per-STATION visits: cellsum(sn.visits) is STATEFUL-indexed and the loops below
+        // walk stations, so a Router before the stations would shift every row
+        Matrix V = SnRtStations.snRtStations(withVisits(sn)).getRight();
 
         double XNEst = 0.0;
         for (int i = 0; i < M; i++) {
@@ -585,5 +582,13 @@ public final class Solver_ctmc_qrf_analyzer {
         }
 
         return new double[][]{UN_qrf, QN_qrf};
+    }
+
+    /** sn with its visits populated, refreshing them once when they are unset. */
+    private static NetworkStruct withVisits(NetworkStruct sn) {
+        if (sn.visits != null && !sn.visits.isEmpty()) {
+            return sn;
+        }
+        return SnRefreshVisits.snRefreshVisits(sn, sn.chains, sn.rt, sn.rtnodes);
     }
 }

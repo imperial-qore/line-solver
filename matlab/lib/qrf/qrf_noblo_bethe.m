@@ -1,41 +1,34 @@
 function [UN,QN,p2opt]=qrf_noblo_bethe(M,MR,K,N,mu,v,rt)
-% QRF_NOBLO_BETHE No-blocking quadratic reduction under the tree-reweighted
-% (Bethe) free entropy.
+% QRF_NOBLO_BETHE No-blocking quadratic reduction under the convex
+% perspective Bethe / tree-reweighted free entropy.
 %
-% Same polytope, same phase-1 start and the same fmincon call as
-% QRF_NOBLO_MMI; the objective is the only difference. Writing lambda = 1/M,
+% Same polytope, same phase-1 start and fmincon call as QRF_NOBLO_MMI; the
+% objective is the only difference. Writing lambda = 1/(M-1) for M > 1
+% (0 for M <= 1) and c = 1 - (M-1)*lambda, on any feasible point satisfying
+% SYMMETRY and MARGINALS,
 %
-%   f(p) = lambda * sum_m sum_{i~=j} sum_{ki,kj} sum_{ni,nj>=0}
-%              p_ij*(log p_ij - log p_ii - log p_jj)
-%        + sum_m sum_i sum_k sum_{n>=0} p_ii*log p_ii
+%   lambda * sum_{i~=j} I(X_i; X_j) - sum_i H(X_i)
+%     = c * sum_{m,i,x_i} p_ii * log(p_ii)
+%       + lambda * sum_{m,i~=j,x_i,x_j} p_ij * log(p_ij / p_ii).
 %
-% i.e. lambda*sum_{i~=j} I(n_i;n_j) - sum_i H(n_i), the NEGATIVE of the
-% tree-reweighted entropy with uniform edge weight rho_ij = 2*lambda on the
-% complete station graph.
+% WHY lambda = 1/(M-1) AND PERSPECTIVE + MIXTURE SMOOTHING. Each term
+% p_ij * log(p_ij / p_ii) is the perspective of x*log(x), hence jointly
+% convex on the entire nonnegative orthant, and c >= 0 iff lambda <= 1/(M-1)
+% (the sharp global convexity threshold; Heskes 2006). At lambda = 1/(M-1)
+% for M >= 2, c = 0 and the objective is a sum of conditional relative
+% entropies. Adding an additive floor log(tau + p) breaks marginal
+% consistency and introduces negative Hessian curvature near boundary zeros;
+% instead we evaluate the perspective form at the consistent mixture
 %
-% WHY lambda = 1/M AND NOT THE BETHE 1/2. H_rho is a convex combination of
-% tree entropies, hence concave on the local marginal polytope, exactly when
-% rho lies in the spanning tree polytope of K_M. The uniform point of that
-% polytope is rho_ij = 2/M, i.e. lambda = 1/M, which is therefore the LARGEST
-% uniform weight for which minimising f is a CONVEX program -- every local
-% optimum global, the answer a property of the model rather than of the start
-% point. The Bethe weight lambda = 1/2 (rho_ij = 1, total edge mass
-% nchoosek(M,2) against the M-1 a spanning tree can carry) is outside it for
-% every M > 2 and coincides with 1/M only at M = 2.
+%   p_ii~ = (1 - eps) * p_ii + eps * u_i,      u_i  = 1 / (S_i * MR),
+%   p_ij~ = (1 - eps) * p_ij + eps * u_ij,     u_ij = 1 / (S_i * S_j * MR),
 %
-% TWO DIFFERENCES FROM THE CODED mmi(), BOTH DELIBERATE. Its population loops
-% run from n = 0, as the AMPL source's `ni, nj in 0..F` does and as mmi() does
-% not, so the idle/idle cell -- the strongest correlation in a closed chain --
-% is inside the sum; and the entropy term carries the sign a MINIMISER needs,
-% which is mem() negated. Both are repaired here by construction, without
-% touching 'qrf.mmi' or 'qrf.mem', whose values are pinned by tests.
+% with S_i = (F_i + 1) * K_i and eps = 1e-6. Because sum_{x_j} u_ij = u_i,
+% the smoothed point stays marginally consistent and the objective is
+% C^infinity and globally convex on R^d_{>=0} with a bounded Lipschitz
+% gradient up to p = 0.
 %
-% NUMERICAL NOTE. Restoring the n = 0 cells brings the structurally zero
-% entries inside the sum: they contribute 0*log(LOGTOL) = 0 to the VALUE but
-% log(LOGTOL) ~ -13.8 to the gradient, so the objective is insensitive to
-% LOGTOL while the descent direction is not. Measured across LOGTOL in
-% {1e-4, 1e-6, 1e-8} the optimum moves by under 1e-7 in U, but do not freeze
-% test digits below that.
+% Neither qrf_noblo_mmi nor qrf_noblo_mem is modified here.
 %
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
@@ -79,24 +72,24 @@ n = M*(N+1)*max(K)*M*(N+1)*max(K)*MR + M*max(K);
 
 options = optimset('fmincon');
 options.Display = 'off';
-%options.LargeScale = 'off';
-options.MaxIter =  100;
-%options.MaxFunEvals = 1e10;
-%options.MaxSQPIter = 500;
-%options.TolCon = 1e-8;
-%options.Algorithm = 'sqp';
-%options.OutputFcn =  @outfun;
+options.GradObj = 'on';
+options.Algorithm = 'sqp';
+options.MaxIter = 300;
+options.TolCon = 1e-12;
+options.TolFun = 1e-12;
+options.TolX = 1e-12;
 
+idxP2 = build_p2_index();
 
-% Start on the polytope: from an infeasible start fmincon exhausts its
-% iteration budget restoring feasibility and returns a point outside the
-% polytope. See qrf_noblo_start.
-x = qrf_noblo_start(@(z) sub_qrfcon(z,q,M,MR,BB,F,N), n);
+% Start on the polytope and recover the exact reduced linear constraints so
+% fmincon enforces A*x <= b and Aeq*x == beq directly rather than via a
+% nonlinear callback. See qrf_noblo_start.
+[x, Aineq, bineq, Aeq, beq] = qrf_noblo_start(@(z) sub_qrfcon(z,q,M,MR,BB,F,N), n);
 
 % One solve from the phase-1 feasible point: f is convex on this polytope
 % (see the header), so there is no second local minimum for a restart to
 % find and no multi-start loop is needed.
-[xopt, fopt] = fmincon(@(x) bethe(x),x,[],[],[],[],x*0,x*0+1,@(x) sub_qrfcon(x,q,M,MR,BB,F,N),options);
+[xopt, fopt] = fmincon(@(x) bethe(x),x,Aineq,bineq,Aeq,beq,x*0,x*0+1,[],options);
 [p2opt,~] = sub_qrfvar(xopt);
 
 for ti=1:M
@@ -112,30 +105,18 @@ for ti=1:M
     end
 end
 
-    function fobj = bethe(x)
-    % BETHE Tree-reweighted free entropy at the uniform spanning-tree weight.
-    %
-    % Term 1 is the body of mmi() with its population loops started at 0, the
-    % range the AMPL source states ("sum {nj in 0..F[j]} sum {ni in 0..F[i]}"),
-    % scaled by lambda = 1/M. Term 2 is the body of mem() over the same
-    % restored range and with the sign a minimiser needs: mem() returns +H and
-    % is handed to a MAXIMISE in AMPL, so -H = +sum p log p is what enters a
-    % minimisation.
-        [p2,~] = sub_qrfvar(x);
-        fobj = 0;
-        LOGTOL = 1e-6;
-        lambda = 1/M;
-        % lambda * sum_{i~=j} I(n_i;n_j)
-        for m = 1:MR
-            for i = 1:M
-                for ki = 1:K(i)
-                    for j = 1:M
-                        if i~=j
-                            for kj = 1:K(j)
-                                for ni = 1+(0:F(i))
-                                    for nj = 1+(0:F(j))
-                                         fobj = fobj + lambda*p2(i,ni,ki,j,nj,kj,m)*(log(LOGTOL+p2(i,ni,ki,j,nj,kj,m))-log(LOGTOL+p2(i,ni,ki,i,ni,ki,m))-log(LOGTOL+p2(j,nj,kj,j,nj,kj,m)));
-                                    end
+    function idxP2 = build_p2_index()
+        ctr = 1;
+        idxP2 = zeros(M,N+1,max(K),M,N+1,max(K),MR);
+        for j = 1:M
+            for nj = 1+(0:N)
+                for k = 1:K(j)
+                    for i = 1:M
+                        for ni = 1+(0:N)
+                            for h = 1:K(i)
+                                for m = 1:MR
+                                    idxP2(j,nj,k,i,ni,h,m) = ctr;
+                                    ctr = ctr + 1;
                                 end
                             end
                         end
@@ -143,12 +124,73 @@ end
                 end
             end
         end
-        % - sum_i H(n_i), i.e. +sum p log p over the diagonal cells
-        for m = 1:MR
-            for i = 1:M
-                for k = 1:K(i)
-                    for ni = 1+(0:F(i))
-                        fobj = fobj + p2(i,ni,k,i,ni,k,m)*log(LOGTOL + p2(i,ni,k,i,ni,k,m));
+    end
+
+    function [fobj, gobj] = bethe(x)
+    % BETHE Convex perspective Bethe free entropy and exact gradient at
+    % lambda = 1/(M-1) with consistent mixture smoothing (eps = 1e-6).
+        [p2,~] = sub_qrfvar(x);
+        fobj = 0;
+        epsMix = 1e-6;
+        oneMEps = 1 - epsMix;
+        if M > 1
+            lambda = 1 / (M - 1);
+        else
+            lambda = 0;
+        end
+        c = 1 - (M - 1) * lambda;
+        S = (F(:)' + 1) .* K(:)';
+        needGrad = (nargout > 1);
+        if needGrad
+            gobj = zeros(size(x));
+        end
+        if c ~= 0
+            for m = 1:MR
+                for i = 1:M
+                    ui = 1 / (S(i) * MR);
+                    for k = 1:K(i)
+                        for ni = 1+(0:F(i))
+                            pt = oneMEps * p2(i,ni,k,i,ni,k,m) + epsMix * ui;
+                            fobj = fobj + c * pt * log(pt);
+                            if needGrad
+                                idxII = idxP2(i,ni,k,i,ni,k,m);
+                                gobj(idxII) = gobj(idxII) + oneMEps * c * (log(pt) + 1);
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if lambda ~= 0
+            for m = 1:MR
+                for i = 1:M
+                    ui = 1 / (S(i) * MR);
+                    for ki = 1:K(i)
+                        for j = 1:M
+                            if i == j, continue; end
+                            uij = 1 / (S(i) * S(j) * MR);
+                            for kj = 1:K(j)
+                                for ni = 1+(0:F(i))
+                                    piiT = oneMEps * p2(i,ni,ki,i,ni,ki,m) + epsMix * ui;
+                                    logPiiT = log(piiT);
+                                    idxII = idxP2(i,ni,ki,i,ni,ki,m);
+                                    sumPijT = 0;
+                                    for nj = 1+(0:F(j))
+                                        pijT = oneMEps * p2(i,ni,ki,j,nj,kj,m) + epsMix * uij;
+                                        logDiff = log(pijT) - logPiiT;
+                                        fobj = fobj + lambda * pijT * logDiff;
+                                        if needGrad
+                                            idxIJ = idxP2(i,ni,ki,j,nj,kj,m);
+                                            gobj(idxIJ) = gobj(idxIJ) + oneMEps * lambda * (logDiff + 1);
+                                            sumPijT = sumPijT + pijT;
+                                        end
+                                    end
+                                    if needGrad
+                                        gobj(idxII) = gobj(idxII) - oneMEps * lambda * (sumPijT / piiT);
+                                    end
+                                end
+                            end
+                        end
                     end
                 end
             end

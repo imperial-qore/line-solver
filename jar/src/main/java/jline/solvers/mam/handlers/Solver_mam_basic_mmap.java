@@ -27,13 +27,13 @@ public final class Solver_mam_basic_mmap {
             int K = sn.nclasses;
             int C = sn.nchains;
             double[] lambda = new double[K];
+            Matrix refstatchain = jline.api.sn.SnGetRefstatChain.snGetRefstatChain(sn);
             for (int c = 0; c < C; c++) {
                 Matrix inchain = sn.inchain.get(c);
                 if (inchain == null || inchain.length() == 0) {
                     continue;
                 }
-                int refClass = (int) inchain.get(0);
-                int refStation = (int) sn.refstat.get(refClass);
+                int refStation = (int) refstatchain.get(c, 0);
                 double chainLambda = 0.0;
                 for (int i = 0; i < inchain.length(); i++) {
                     double rate = sn.rates.get(refStation, (int) inchain.get(i));

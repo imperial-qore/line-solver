@@ -22,15 +22,13 @@
  * characteristic is matched exactly and independently, since the components do
  * not interact.
  *
- * REFERENCE DEFECT (m3pp_superpos_fitc_theoretical.m): it calls
- * mmap_count_moment, which is defined NOWHERE in the MATLAB tree -- neither in
- * m3a nor in matlab/src/api. The entry point therefore raises "Unrecognized
- * function" before any fitting happens and cannot execute. The function is
- * defined in the JAR (jline.api.mam.Mmap_count_moment) as the counting moments
- * of the per-class MARGINAL MAP, {D0 + sum_{j != k} D1_j, D1_k}, which is the
- * standard definition and is what mmap_count_moment in map_count_moment.h
- * implements; that is what this port calls. MATLAB was NOT edited.
- * m3pp_superpos_fitc_trace.m is unaffected: it reads its moments off the trace.
+ * CLASS COUNT MOMENTS (m3pp_superpos_fitc_theoretical.m): the count moments
+ * of class k are those of its MARGINAL MAP {D0 + sum_{j != k} D1_j, D1_k},
+ * which MATLAB forms as {MMAP{1} + MMAP{2} - MMAP{2+k}, MMAP{2+k}} and passes
+ * to map_count_moment; the JAR (jline.api.mam.Mmap_count_moment) and
+ * mmap_count_moment in map_count_moment.h use the same definition, and this
+ * port calls the latter. m3pp_superpos_fitc_trace.m reads its moments off the
+ * trace.
  *
  * Gated on transcendental arithmetic, through mmpp2_fitc.
  */

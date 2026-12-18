@@ -600,9 +600,13 @@ THE MODULATED LAWS 'MAP' AND 'MMPP2' ARE IN THE BASE ENVELOPE FOR THE
                 # LineUnsupportedValueError: the analyzer raised these refusals as
                 # ValueError before the gate existed, and callers catch that.
                 raise LineUnsupportedValueError(msg, error_id=self.unsupported_refusal_id(method, reason))
+        # lang='java' delegates to jline.jar (-s ba, a LineCLI token since 2026-08-27).
+        if getattr(self.options, 'lang', 'python') == 'java':
+            from ..jar_dispatch import populate_java_result
+            populate_java_result(self)
+            return self
         # lang='cpp' delegates to the C++ line-cli (-s ba); an absent binary is the
         # only automatic fallback, a bound family the port lacks propagates by name.
-        # There is no lang='java' counterpart: the JAR CLI has no `ba` token.
         if getattr(self.options, 'lang', 'python') == 'cpp':
             from ..cpp_dispatch import LineCliNotAvailable, populate_cpp_result
             try:

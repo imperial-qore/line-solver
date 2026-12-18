@@ -274,9 +274,9 @@ def pfqn_is(L, N, Z=None, options=None):
     demand of the class at that position, L(i,q_p); for the delay it is Z(q_p)/p;
     for an OI/P&S station it is the reciprocal rank rate 1/mu_i(supp(q_1..q_p)).
 
-    With ell = sum(N), an ordering c of all ell jobs is drawn by placing a
-    uniformly random present class at each step (probability p(c) = product of the
-    reciprocal branching factors), and the sum over ALL ways of cutting c into
+    With ell = sum(N), an ordering c of all ell jobs is drawn as a uniform shuffle
+    of the jobs (class r with probability proportional to its remaining jobs, so
+    p(c) = prod_r(N_r!)/ell!), and the sum over ALL ways of cutting c into
     contiguous per-station segments is computed exactly by dynamic programming::
 
         G(N) = E_{C~p}[ S(C)/p(C) ],
@@ -293,7 +293,9 @@ def pfqn_is(L, N, Z=None, options=None):
     Z : (R,) array, optional
         Aggregated think time (delay) demand; None or zeros if none.
     options : dict or options object, optional
-        Fields ``samples`` (default 1e4) and ``seed`` (optional).
+        Fields ``samples`` (default 1e4), ``seed`` (optional) and ``proposal``
+        (``'counts'`` default, ``'uniform'`` or ``'mixture'``; see
+        :func:`pfqn_ld_is`).
 
     Returns
     -------
@@ -585,16 +587,13 @@ def _pfqn_nc_compute(L, N, Z, method, options, tol, samples, iter_max, verbose):
         _, lG = pfqn_ca(L, N, Z_row)
     elif method == 'divdiff':
         # Divided-difference closed form, Casale (SIGMETRICS 2017), Eqs. (15)
-        # and (16). Load-independent single-server queues only: a think time
-        # needs the integral form of Corollary 3.4, which is not implemented.
+        # and (16), over load-independent single-server queues; a think time
+        # enters through Corollary 3.4 as the delay of each single-class
+        # constant of the outer sum (see pfqn_explicit).
         # Unlike the default route below this one keeps pfqn_explicit's
         # warnings, since a caller that named the method has no fallback.
         from .explicit import pfqn_explicit
-        if float(np.sum(Z_row)) > 0:
-            raise ValueError("pfqn_nc: the 'divdiff' method requires a model without think "
-                             "time, which needs the integral form of Corollary 3.4. Use "
-                             "'ca' or 'default'.")
-        lG, _, expr, _ = pfqn_explicit(L, N)
+        lG, _, expr, _ = pfqn_explicit(L, N, Z=Z_row)
         resolved = 'divdiff/' + expr
     elif method == 'clw':
         # Choudhury-Leung-Whitt generating function inversion: each
@@ -646,7 +645,10 @@ def _pfqn_nc_compute(L, N, Z, method, options, tol, samples, iter_max, verbose):
                     X, Q = pfqn_bklc(L, N, Z_row, 'mva', maxiter=iter_max)[:2]
                     resolved = 'ble/lc'
         elif float(np.sum(Z_row)) == 0:  # single queue, no delay
-            lG = float(-np.dot(N, np.log(L[0, :])))
+            # G = (sum N)!/prod N_r! * prod_r L_r^N_r (MATLAB pfqn_nc.m). Reached when
+            # the only classes with think time have no demand here and were split off.
+            lG = float(_factln_array(np.sum(N)) - np.sum(_factln_array(N))
+                       + np.dot(N, np.log(L[0, :])))
             resolved = 'exact'
         else:  # repairman model
             if np.all(N < 10000):
@@ -840,6 +842,47 @@ def _pfqn_nc_compute(L, N, Z, method, options, tol, samples, iter_max, verbose):
     return float(lG), X, Q, resolved
 
 
+def _panacea_series(p: int, order: int):
+    """Coefficients of the McKenna-Mitra normal-usage series, orders 0..order.
+
+    Writing N_j = beta_j Nt and x_j = sum_i gammatilde_ij v_i with v_i iid
+    Exp(1), the PANACEA integral is E[prod_j (1 + x_j/Nt)^(beta_j Nt)]
+    exp(-sum_j beta_j x_j) = E[exp(S)] with
+    S = sum_{k>=2} (-1)^(k+1)/k Nt^-(k-1) sum_j beta_j x_j^k. The coefficient
+    of Nt^-n in exp(S) follows from the power-series exponential,
+    n F_n = sum_{k=1..n} k s_k F_{n-k}, s_k = (-1)^k/(k+1) sum_j beta_j x_j^(k+1),
+    and E[prod_j x_j^m_j] = prod_j m_j! G(gammatilde, m). Returns, per order n,
+    a list of (coef, a, m): the term coef * prod_j beta_j^a_j * G(gammatilde, m),
+    with prod_j m_j! folded into coef. Terms are not merged, so a monomial may
+    appear more than once. Orders 1 and 2 reproduce the explicit A1 and A2 of
+    the reference.
+    """
+    zero = np.zeros(p)
+    F = [[(1.0, zero, zero)]]
+    for n in range(1, order + 1):
+        acc = []
+        for k in range(1, n + 1):
+            ck = (k / n) * ((-1.0) ** k) / (k + 1)
+            for c, a, m in F[n - k]:
+                for j in range(p):
+                    a2 = a.copy()
+                    a2[j] += 1
+                    m2 = m.copy()
+                    m2[j] += k + 1
+                    acc.append((ck * c, a2, m2))
+        F.append(acc)
+    out = []
+    for n in range(order + 1):
+        terms = []
+        for c, a, m in F[n]:
+            mf = 1.0
+            for mj in m:
+                mf *= factorial(int(mj))
+            terms.append((c * mf, a, m))
+        out.append(terms)
+    return out
+
+
 def pfqn_panacea(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
                  terms: int = 3) -> Tuple[float, float]:
     """
@@ -852,17 +895,20 @@ def pfqn_panacea(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
         L: Service demand matrix (M x R)
         N: Population vector (R,)
         Z: Think time vector (R,)
-        terms: Number of terms in the normal-usage asymptotic series
-            (1, 2, or 3; default 3), as selectable in the original PANACEA
-            package (Ramakrishnan-Mitra, BSTJ 61(10):2849-2872, 1982)
+        terms: Number of terms in the normal-usage asymptotic series, a
+            positive integer (default 3). Terms 1..3 are those selectable in
+            the original PANACEA package (Ramakrishnan-Mitra, BSTJ
+            61(10):2849-2872, 1982); higher orders follow from the general
+            recursion of _panacea_series
 
     Returns:
         Tuple (G, lG) - normalizing constant and its log, both NaN when the
         model is not in normal usage
     """
-    if terms not in (1, 2, 3):
-        raise LineInputError("The terms parameter must be 1, 2, or 3 "
-                         "(higher-order coefficients are not implemented).", error_id='LINE:input:Argument')
+    if isinstance(terms, bool) or not float(terms).is_integer() or terms < 1:
+        raise LineInputError("The terms parameter must be a positive integer.",
+                             error_id='LINE:input:Argument')
+    terms = int(terms)
     L = np.atleast_2d(np.asarray(L, dtype=float))
     N = np.asarray(N, dtype=float).flatten()
     q, p = L.shape
@@ -910,6 +956,14 @@ def pfqn_panacea(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
                     A2 += 0.5 * beta[j] * beta[k] * pfqn_ca(gammatilde, m)[0]
 
     I = [A0, A1 / Nt, A2 / Nt ** 2][:terms]
+    if terms >= 4:
+        # orders 3.. by the general recursion; orders 0..2 stay explicit above
+        series = _panacea_series(p, terms - 1)
+        for n in range(3, terms):
+            An = 0.0
+            for c, a, m in series[n]:
+                An += c * float(np.prod(beta ** a)) * pfqn_ca(gammatilde, m)[0]
+            I.append(An / Nt ** n)
     sumI = sum(I)
     if sumI <= 0:
         return float('nan'), float('nan')

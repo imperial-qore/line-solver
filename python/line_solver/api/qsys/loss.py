@@ -187,6 +187,11 @@ def qsys_mg1k_loss_mgs(lambda_val: float, mu: float, mu_scv: float,
         J. MacGregor Smith, "Optimal Design and Performance Modelling of M/G/1/K Queueing Systems"
     """
     rho = lambda_val / mu
+    if rho == 1:
+        # The closed form is 0/0 at rho=1. The exponents differ by exactly
+        # one, so the ratio tends to 1/a2 at rho=1 with a2 = 2(scv+K)/(1+scv);
+        # at scv=1 this is 1/(K+1), the M/M/1/K loss under its uniform law.
+        return (1 + mu_scv) / (2 * (mu_scv + K)), rho
     s = np.sqrt(mu_scv)
     sqrt_rho = np.sqrt(rho)
 

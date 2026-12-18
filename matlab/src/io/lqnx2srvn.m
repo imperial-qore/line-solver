@@ -383,6 +383,17 @@ text = [strjoin(out(1:nOut), newline), newline];
         v = srvn_format_number(x);
     end
 
+    function v = callsMean(c, actName)
+        % lqn-core.xsd requires calls-mean and no default is sound for it, so
+        % an absent or empty value is LINE:input:Format, as in the LQN readers
+        k = find(strcmp(an{c}, 'calls-mean'), 1);
+        if isempty(k) || isempty(strtrim(av{c}{k}))
+            srvnw_xerr(sprintf(['activity "%s" has a <%s> to entry "%s" with no calls-mean attribute; ', ...
+                'lqn-core.xsd requires it'], actName, tags{c}, getd(c, 'dest', 'None')));
+        end
+        v = num(c, 'calls-mean', []);
+    end
+
     function nm = nameOf(el, attr)
         k = find(strcmp(an{el}, attr), 1);
         if isempty(k)
@@ -462,7 +473,7 @@ text = [strjoin(out(1:nOut), newline), newline];
                     calls(end + 1, :) = {letter, dst, repmat({'0'}, 1, K)}; %#ok<AGROW>
                     row = size(calls, 1);
                 end
-                calls{row, 3}{k} = num(c, 'calls-mean', '0');
+                calls{row, 3}{k} = callsMean(c, getd(acts(k), 'name', 'None'));
             end
         end
     end
@@ -497,7 +508,7 @@ text = [strjoin(out(1:nOut), newline), newline];
                 else
                     letter = 'z';
                 end
-                emit(['  ', letter, ' ', aname, ' ', nameOf(c, 'dest'), ' ', num(c, 'calls-mean', '0')]);
+                emit(['  ', letter, ' ', aname, ' ', nameOf(c, 'dest'), ' ', callsMean(c, aname)]);
             end
         end
         % replies: activity -> entries, in first-appearance order

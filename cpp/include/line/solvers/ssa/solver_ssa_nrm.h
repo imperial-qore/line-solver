@@ -191,6 +191,7 @@ public:
         rr_cursor_.assign(I_ * K_ + K_ + 1, 0);
         build_dependencies();
         build_initial_state();
+        build_held();
     }
 
     /** Run `opt.samples` firings and return the time-averaged metrics. */
@@ -271,6 +272,98 @@ private:
     Matrix<double> block_cnt_;
 
     /**
+     * TRUE BAS held jobs (BUG-110), `basPrecompute` in `solver_ssa_nrm.m`: the
+     * reaction-network twin of the held-job block the serial engine and SolverCTMC
+     * carry (`NetworkStruct::bas_marker_codes`).
+     *
+     * One counter per (blocking station node, target code): `bas_held_[ind][kc]`
+     * completed class-r jobs the node holds for station jst, which they will enter
+     * as class s, with `bas_dec_[ind][kc] = {r, jst, s}` (0-based) decoded from
+     * `bas_codes_[ind][kc]`. A held job stays in the population of its node (and in
+     * the service-phase multiset at a buffered-PH node, in the phase it completed
+     * from) and keeps its server; it is not in the buffer.
+     *
+     * A departure of class r at a blocking node fires at its ordinary propensity
+     * times the free share (nr-hr)/nr (`bas_free_share`); a departure whose routing
+     * draw meets a refusing destination that is one of the node's codes is the
+     * BECOME-BLOCKED move (one more held job, nothing else changes, not a
+     * departure); a held job transfers in zero time as soon as its target admits it
+     * (`bas_transfer_cascade`, counted in `xfer_cnt_` and added to TN).
+     */
+    bool bas_on_ = false;
+    std::vector<std::size_t> bas_nodes_;
+    std::vector<std::vector<std::size_t>> bas_codes_;
+    std::vector<std::vector<std::vector<std::size_t>>> bas_dec_;
+    std::vector<char> bas_single_, bas_inf_;
+    /** Per reaction: a departure (not a phase change) of a blocking node. */
+    std::vector<char> bas_dep_rx_;
+    /** Mutable path state, reset by `run`. */
+    std::vector<std::vector<double>> bas_held_;
+    /** True-BAS transfers per (station, class): departures the propensity integral misses. */
+    Matrix<double> xfer_cnt_;
+    /**
+     * (station, class) pairs whose Util takes the rate form T/mu/c after
+     * normalization (`rateUtilMask`): a non-INF station class with a departure
+     * one of whose destinations the gate can refuse, where the busy-time integral
+     * would count a server holding a refused job (BAS) or sitting behind a disabled
+     * departure (BBS, RSRD, closed blocking) as serving.
+     */
+    std::vector<std::vector<char>> rate_util_;
+    bool rate_util_on_ = false;
+
+    /**
+     * Servers held for a pending REPLY (synchronous call), `repPrecompute` in
+     * `solver_ssa_nrm.m`: one counter per (caller node, calling class r) with
+     * `sn.replyblock[ind][r]`. A departure of a calling class holds one server and
+     * promotes nobody into it, whatever its destination; an arrival of the REPLY
+     * class of r while the counter is positive releases it and enters service at
+     * once, never the buffer. `mi_eff_` is the server count the buffer logic reads,
+     * `mi_` less the servers held. The held time enters QLen and Util of the
+     * calling class and is left out of RespT (`hint`, in `run`).
+     */
+    bool rep_on_ = false;
+    std::vector<std::size_t> rep_nodes_;
+    std::vector<std::vector<char>> rep_call_;
+    /** (node, reply class) -> calling class + 1, 0 when none. */
+    std::vector<std::vector<std::size_t>> rep_reply_to_;
+    /** Mutable path state, reset by `run`. */
+    std::vector<std::vector<double>> rep_held_;
+    std::vector<double> mi_eff_;
+
+    void build_held();
+    /** `basFreeShare`: the factor a blocking node's departure propensity is scaled by. */
+    double bas_free_share(std::size_t k, const std::vector<double>& X,
+                          const std::vector<std::vector<std::size_t>>& bufs) const;
+    /** The propensity the run loop uses: `propensity` times the true-BAS free share. */
+    double held_propensity(std::size_t k, const std::vector<double>& X,
+                           const std::vector<std::vector<std::size_t>>& bufs,
+                           const std::vector<Matrix<double>>& svc) const {
+        const double a = propensity(k, X, bufs, svc);
+        if (!bas_on_ || !bas_dep_rx_[k] || !(a > 0.0)) return a;
+        return a * bas_free_share(k, X, bufs);
+    }
+    /** The rate form T/mu/c of Util at the `rate_util_` station classes. */
+    void apply_rate_util(Matrix<double>& U, const Matrix<double>& Tn) const {
+        for (std::size_t ist = 0; ist < M_; ++ist)
+            for (std::size_t k = 0; k < K_; ++k) {
+                if (!rate_util_[ist][k]) continue;
+                const double c = nservers_[ist];
+                const double rate = num_traits<T>::to_double(sn_.rates(ist, k));
+                if (std::isfinite(rate) && rate > 0.0 && std::isfinite(c) && c > 0.0)
+                    U(ist, k) = Tn(ist, k) / rate / c;
+            }
+    }
+    bool bas_any_held() const {
+        for (std::size_t ind : bas_nodes_)
+            for (double h : bas_held_[ind])
+                if (h > 0.0) return true;
+        return false;
+    }
+    /** `basTransferCascade`: move every held job whose target admits it, in zero time. */
+    bool bas_transfer_cascade(std::vector<double>& X, std::vector<std::vector<std::size_t>>& bufs,
+                              std::vector<Matrix<double>>& svc, bool& svc_changed);
+
+    /**
      * One finite capacity region, `fcrPrecompute`: its member NODES, so the gate
      * reads the population straight off the state vector, the caps reduced over
      * the member rows (infinity = unbounded), and the per-class rule.
@@ -303,9 +396,18 @@ private:
     std::vector<std::vector<T>> cache_var0_, cache_var_;
     /** Jobs PRODUCED per (cache node, class), and merges per (cache node, read class). */
     Matrix<double> cache_prod_, cache_dly_;
+    /**
+     * Time integral of block B (the requests merged onto an in-flight fetch) per
+     * (cache node, READ class), the `d_k` term of the retrieval-system expected
+     * latency; `cache_b_orig_[ind]` is the originating class (1-based) of each
+     * trailing block-B column, `cache_retrieval_class_map` order, empty at a
+     * cache without a retrieval system. Pure bookkeeping: it draws nothing.
+     */
+    Matrix<double> cache_bint_;
+    std::vector<std::vector<std::size_t>> cache_b_orig_;
     std::vector<SsaCacheRatio> cache_out_;
     void cache_fire(const Rx& x, std::vector<double>& X, std::size_t& dest_pos, bool& have_dest);
-    void cache_write_back();
+    void cache_write_back(const Matrix<double>& QN, double total_time);
 
     struct PollCtrl {
         int mode = 0;
@@ -535,9 +637,16 @@ private:
     void apply_arrival_buffer(std::size_t jnd, std::size_t s, const std::vector<double>& X,
                               std::vector<std::vector<std::size_t>>& bufs,
                               std::vector<Matrix<double>>& svc, bool& svc_changed);
+    /**
+     * `no_promote`: the departure is a synchronous call that keeps its server for
+     * the pending REPLY, so no waiting job is promoted. `arrival_in_service`: the
+     * arrival is a REPLY that takes the server its call held, so it enters
+     * service at once and never joins the buffer.
+     */
     void update_buffers(std::size_t kfire, const std::vector<double>& X,
                         std::vector<std::vector<std::size_t>>& bufs, std::size_t dest_pos,
-                        bool have_dest, std::vector<Matrix<double>>& svc, bool& svc_changed);
+                        bool have_dest, std::vector<Matrix<double>>& svc, bool& svc_changed,
+                        bool no_promote = false, bool arrival_in_service = false);
 
     /** Fill `sd_*` on a reaction leaving a node that routes by strategy. */
     void build_state_dependent_dest(Rx& x);
@@ -564,6 +673,45 @@ private:
     }
 
     static constexpr std::size_t npos = static_cast<std::size_t>(-1);
+
+    /**
+     * `immfeedRouteRow`: the routing row of class-r departures at node ind. At a
+     * station with an immediate-feedback class the ClassSwitch nodes that link()
+     * inserts for a class-switching self-loop are FOLDED into the row, as
+     * refreshSync folds them into sn.rt for the serial engine: a ClassSwitch is a
+     * zero-time pass-through, so the fold leaves the routing law unchanged and
+     * lets the departure land directly on (ind, s), where `update_buffers`
+     * recognises the self-loop. Every other node's row is `sn.rtnodes` unchanged.
+     */
+    std::vector<double> immfeed_route_row(std::size_t ind, std::size_t r) const {
+        const std::size_t ncol = I_ * K_;
+        std::vector<double> row(ncol, 0.0);
+        for (std::size_t j = 0; j < ncol; ++j)
+            row[j] = num_traits<T>::to_double(sn_.rtnodes(ind * K_ + r, j));
+        if (!is_station_[ind]) return row;
+        const std::size_t ist = to_station_[ind];
+        if (ist >= sn_.immfeed.size()) return row;
+        bool any = false;
+        for (std::size_t c = 0; c < sn_.immfeed[ist].size(); ++c)
+            if (sn_.immfeed[ist][c]) any = true;
+        if (!any) return row;
+        for (std::size_t pass = 0; pass < I_; ++pass) {
+            bool moved = false;
+            for (std::size_t jnd = 0; jnd < I_; ++jnd) {
+                if (sn_.nodes[jnd].nodetype != qn::NodeType::ClassSwitch) continue;
+                for (std::size_t c = 0; c < K_; ++c) {
+                    const double w = row[jnd * K_ + c];
+                    if (!(w > 0.0)) continue;
+                    row[jnd * K_ + c] = 0.0;
+                    for (std::size_t j = 0; j < ncol; ++j)
+                        row[j] += w * num_traits<T>::to_double(sn_.rtnodes(jnd * K_ + c, j));
+                    moved = true;
+                }
+            }
+            if (!moved) break;
+        }
+        return row;
+    }
 };
 
 // ---------------------------------------------------------------------------
@@ -1153,10 +1301,10 @@ void NrmEngine<T>::build_reactions() {
             continue;
         }
         S_(x.from, k) -= 1.0;
+        const std::vector<double> rt_row = immfeed_route_row(x.node, x.cls);
         for (std::size_t jnd = 0; jnd < I_; ++jnd)
             for (std::size_t s = 0; s < K_; ++s) {
-                const double p =
-                    num_traits<T>::to_double(sn_.rtnodes(x.node * K_ + x.cls, jnd * K_ + s));
+                const double p = rt_row[jnd * K_ + s];
                 if (!(p > 0.0)) continue;
                 if (buf_ph_class_[jnd][s]) {
                     // The arrival lands in the total-population slot; whether it
@@ -1227,7 +1375,22 @@ void NrmEngine<T>::build_reactions() {
     for (std::size_t ist = 0; ist < M_; ++ist)
         for (std::size_t r = 0; r < K_; ++r) {
             const double nj = sn_.classes[r].population;
-            if (std::isinf(nj)) continue;  // open: refusal LOSES
+            if (std::isinf(nj)) {
+                // An OPEN class LOSES a refused arrival (`capacity_loss`), unless
+                // the destination asks for blocking (a BAS, BBS or RSRD drop rule,
+                // or the upstream BAS form `isbasdestination`, `arrival_is_lost`):
+                // then the arrival is not enabled and the upstream departure
+                // waits, as `after_event` removes the row. Without this the NRM
+                // fired into the full station (an open BBS tandem with a
+                // capacity-1 second queue held 0.97 there against the exact 0.30).
+                const double occap = sn_.classcap[ist][r];
+                const bool capped = !std::isinf(sn_.cap[ist]) || (occap > 0.0 && !std::isinf(occap));
+                if (capped && !qn::arrival_is_lost(sn_, ist + 1, r + 1)) {
+                    blk_can_[ist][r] = 1;
+                    blk_on_ = true;
+                }
+                continue;
+            }
             const double ccap = sn_.classcap[ist][r];
             const bool binds_st =
                 !std::isinf(sn_.cap[ist]) && (any_open || sn_.cap[ist] < closed_total);
@@ -1433,6 +1596,204 @@ void NrmEngine<T>::build_dependencies() {
         }
         for (std::size_t j = 0; j < nrx; ++j)
             if (hit[j]) D_[k].push_back(j);
+    }
+}
+
+/**
+ * `basPrecompute`, `rateUtilMask` and `repPrecompute`: the held-job and
+ * held-server state of the run loop, and the stations whose Util takes the rate
+ * form. Each is inert (its `*_on_` flag false) unless the model declares it.
+ */
+template <class T>
+void NrmEngine<T>::build_held() {
+    const std::size_t nrx = rx_.size();
+    bas_on_ = false;
+    bas_nodes_.clear();
+    bas_codes_.assign(I_, std::vector<std::size_t>());
+    bas_dec_.assign(I_, std::vector<std::vector<std::size_t>>());
+    bas_single_.assign(I_, 0);
+    bas_inf_.assign(I_, 0);
+    bas_dep_rx_.assign(nrx, 0);
+    bas_held_.assign(I_, std::vector<double>());
+    bool any_bas = false;
+    for (std::size_t ind = 0; ind < sn_.isbasblocking.size(); ++ind)
+        if (sn_.isbasblocking[ind]) any_bas = true;
+    if (any_bas) {
+        for (std::size_t ind = 0; ind < I_; ++ind) {
+            if (!is_station_[ind]) continue;
+            const std::vector<std::size_t> codes = sn_.bas_marker_codes(ind + 1);
+            if (codes.empty()) continue;
+            const std::size_t ist = to_station_[ind];
+            bas_nodes_.push_back(ind);
+            bas_codes_[ind] = codes;
+            bas_held_[ind].assign(codes.size(), 0.0);
+            for (std::size_t kc = 0; kc < codes.size(); ++kc) {
+                std::size_t r1 = 0, jst1 = 0, s1 = 0;
+                sn_.bas_decode(codes[kc], r1, jst1, s1);
+                std::vector<std::size_t> d(3, 0);
+                d[0] = r1 - 1;
+                d[1] = jst1 - 1;
+                d[2] = s1 - 1;
+                bas_dec_[ind].push_back(d);
+            }
+            bas_single_[ind] = sn_.bas_single_server(ist + 1) ? 1 : 0;
+            bas_inf_[ind] =
+                (sched_[ist] == SchedStrategy::INF || sched_[ist] == SchedStrategy::EXT) ? 1 : 0;
+        }
+    }
+    bas_on_ = !bas_nodes_.empty();
+    if (bas_on_)
+        for (std::size_t k = 0; k < nrx; ++k) {
+            const Rx& x = rx_[k];
+            if (x.is_phase || x.is_sw || x.is_cache) continue;
+            if (std::find(bas_nodes_.begin(), bas_nodes_.end(), x.node) != bas_nodes_.end())
+                bas_dep_rx_[k] = 1;
+        }
+
+    // `rateUtilMask`: a non-INF station class with a departure one of whose
+    // destination slots (`P = S; P(P<0) += 1`, so a self-loop counts) the gate
+    // can refuse.
+    rate_util_.assign(M_, std::vector<char>(K_, 0));
+    rate_util_on_ = false;
+    if (blk_on_)
+        for (std::size_t k = 0; k < nrx; ++k) {
+            const Rx& x = rx_[k];
+            if (x.is_phase || x.is_sw || x.is_cache || !is_station_[x.node]) continue;
+            const std::size_t ist = to_station_[x.node];
+            if (sched_[ist] == SchedStrategy::INF || sched_[ist] == SchedStrategy::EXT) continue;
+            for (std::size_t i = 0; i < NS_; ++i) {
+                const double v = S_(i, k);
+                const double pv = v < 0.0 ? v + 1.0 : v;
+                if (!(pv > 0.0)) continue;
+                const std::size_t jnd = slot_node_[i];
+                if (!is_station_[jnd]) continue;
+                if (blk_can_[to_station_[jnd]][slot_class_[i]]) {
+                    rate_util_[ist][x.cls] = 1;
+                    rate_util_on_ = true;
+                    break;
+                }
+            }
+        }
+
+    // `repPrecompute`: the (caller node, calling class) pairs holding a server
+    // for a pending REPLY, and the calling class each reply class releases.
+    rep_on_ = false;
+    rep_nodes_.clear();
+    rep_call_.assign(I_, std::vector<char>(K_, 0));
+    rep_reply_to_.assign(I_, std::vector<std::size_t>(K_, 0));
+    rep_held_.assign(I_, std::vector<double>(K_, 0.0));
+    for (std::size_t ind = 0; ind < I_ && ind < sn_.replyblock.size(); ++ind) {
+        if (!is_station_[ind]) continue;
+        bool any = false;
+        for (std::size_t r = 0; r < K_ && r < sn_.replyblock[ind].size(); ++r) {
+            if (!sn_.replyblock[ind][r]) continue;
+            if (r >= sn_.syncreply.size() || sn_.syncreply[r] == 0 || sn_.syncreply[r] > K_)
+                continue;
+            rep_call_[ind][r] = 1;
+            rep_reply_to_[ind][sn_.syncreply[r] - 1] = r + 1;
+            any = true;
+        }
+        if (any) rep_nodes_.push_back(ind);
+    }
+    rep_on_ = !rep_nodes_.empty();
+    mi_eff_ = mi_;
+}
+
+/**
+ * `basFreeShare`: (nr-hr)/nr for the class-r departure reaction `k` of a
+ * blocking node, nr the class-r jobs there minus those waiting in the buffer
+ * (held ones included), hr the class-r jobs held over every target. A single
+ * server holding any job does not complete at all (the fresh arc is absent),
+ * and the factor is 1 while nothing is held there.
+ */
+template <class T>
+double NrmEngine<T>::bas_free_share(std::size_t k, const std::vector<double>& X,
+                                    const std::vector<std::vector<std::size_t>>& bufs) const {
+    if (!bas_dep_rx_[k]) return 1.0;
+    const std::size_t ind = rx_[k].node, r = rx_[k].cls;
+    const std::vector<double>& h = bas_held_[ind];
+    double hr = 0.0;
+    bool any = false;
+    for (std::size_t kc = 0; kc < h.size(); ++kc) {
+        if (h[kc] > 0.0) any = true;
+        if (bas_dec_[ind][kc][0] == r) hr += h[kc];
+    }
+    if (!any) return 1.0;
+    if (bas_single_[ind]) return 0.0;
+    double waiting = 0.0;
+    for (std::size_t c : bufs[ind])
+        if (c == r) waiting += 1.0;
+    const double nr = class_pop(X, ind, r) - waiting;
+    if (nr <= 0.0 || nr - hr <= 0.0) return 0.0;
+    return (nr - hr) / nr;
+}
+
+/**
+ * `basTransferCascade`: move every held job whose target now admits it, in
+ * zero time (the serial transfer arc runs at the immediate rate). Each round
+ * collects the (node, code) pairs with a held job whose target passes the
+ * destination gate (`capacity_block`, probing the class slot of the target
+ * with the class slot of the held job), picks one uniformly (equal transfer
+ * rates), takes the job from a uniformly drawn occupied departure reaction of
+ * its class (one serial transfer arc per departure outcome), moves it, and runs
+ * the ordinary buffer update of that departure (promotion at the source with
+ * its START, the arrival buffering at the target). The transfer is a departure
+ * of the blocking station (`xfer_cnt_`, added to TN). Returns whether anything
+ * moved.
+ */
+template <class T>
+bool NrmEngine<T>::bas_transfer_cascade(std::vector<double>& X,
+                                        std::vector<std::vector<std::size_t>>& bufs,
+                                        std::vector<Matrix<double>>& svc, bool& svc_changed) {
+    bool moved = false;
+    for (;;) {
+        std::vector<std::size_t> cand_ind, cand_kc;
+        for (std::size_t ind : bas_nodes_) {
+            const std::vector<double>& h = bas_held_[ind];
+            for (std::size_t kc = 0; kc < h.size(); ++kc) {
+                if (!(h[kc] > 0.0)) continue;
+                const std::size_t r = bas_dec_[ind][kc][0];
+                const std::size_t jst = bas_dec_[ind][kc][1];
+                const std::size_t s = bas_dec_[ind][kc][2];
+                const std::size_t jnd = sn_.station_to_node[jst] - 1;
+                if (capacity_block(X, phoff_[jnd][s], phoff_[ind][r])) continue;
+                cand_ind.push_back(ind);
+                cand_kc.push_back(kc);
+            }
+        }
+        if (cand_ind.empty()) return moved;
+        const std::size_t pick = cand_ind.size() > 1 ? rng_.index(cand_ind.size()) : 0;
+        const std::size_t ind = cand_ind[pick], kc = cand_kc[pick];
+        const std::size_t r = bas_dec_[ind][kc][0];
+        const std::size_t jst = bas_dec_[ind][kc][1];
+        const std::size_t s = bas_dec_[ind][kc][2];
+        std::vector<std::size_t> jjs;
+        for (std::size_t jj = 0; jj < rx_.size(); ++jj) {
+            if (!bas_dep_rx_[jj]) continue;
+            const Rx& y = rx_[jj];
+            if (y.node != ind || y.cls != r) continue;
+            if (buf_ph_node_[ind] && y.is_buf_svc) {
+                if (svc[ind](r, y.dep_phase) > 0.0) jjs.push_back(jj);
+            } else if (X[y.from] > 0.0) {
+                jjs.push_back(jj);
+            }
+        }
+        if (jjs.empty())
+            throw InternalError(ErrorKind{"Invariant"},
+                "solver_ssa_nrm: a true-BAS held job of class '" + sn_.classes[r].name +
+                "' at node '" + sn_.nodes[ind].name + "' occupies no phase");
+        const std::size_t jj = jjs.size() > 1 ? jjs[rng_.index(jjs.size())] : jjs[0];
+        const std::size_t jnd = sn_.station_to_node[jst] - 1;
+        const std::size_t dslot = (nph_[jnd][s] <= 1 || buf_ph_node_[jnd])
+                                      ? phoff_[jnd][s]
+                                      : phoff_[jnd][s] + draw_entry_phase(jnd, s);
+        bas_held_[ind][kc] -= 1.0;
+        X[rx_[jj].from] -= 1.0;
+        X[dslot] += 1.0;
+        xfer_cnt_(to_station_[ind], r) += 1.0;
+        update_buffers(jj, X, bufs, dslot, true, svc, svc_changed);
+        moved = true;
+        svc_changed = true;
     }
 }
 
@@ -1764,13 +2125,10 @@ bool NrmEngine<T>::capacity_loss(const std::vector<double>& X, std::size_t slot)
     const std::size_t ist = to_station_[jnd];
     const qn::DropStrategy dr = sn_.droprule[ist][dst];
     if (dr == qn::DropStrategy::WAITQ) return false;  // cutoff-only, or unset
-    if (dr == qn::DropStrategy::BAS || dr == qn::DropStrategy::BBS ||
-        dr == qn::DropStrategy::RSRD)
-        throw UnsupportedError(ErrorKind{"FiniteCapacity"}, "solver_ssa_nrm: station '" + sn_.stations[ist].name +
-                               "' declares the blocking drop rule for class '" +
-                               sn_.classes[dst].name +
-                               "'; blocking-after-service is not ported to the C++ NRM");
-    if (!std::isinf(sn_.classes[dst].population)) return false;  // closed: block, never lose
+    // A blocking rule (BAS, BBS, RSRD, or the upstream BAS form) and a closed
+    // class are never lost: `capacity_block` refuses them instead, and a true-BAS
+    // station then holds the job (`bas_held_`).
+    if (!qn::arrival_is_lost(sn_, ist + 1, dst + 1)) return false;
     const std::vector<double> cc = class_counts(X, jnd);
     double tot = 0.0;
     for (double v : cc) tot += v;
@@ -1883,7 +2241,8 @@ void NrmEngine<T>::apply_arrival_buffer(std::size_t jnd, std::size_t s,
     double total = 0.0;
     for (double v : cc) total += v;
     bool entered = false;
-    if (total > mi_[jnd]) {
+    // `mi_eff_`: the servers not held for a pending REPLY (`rep_held_`).
+    if (total > mi_eff_[jnd]) {
         if (sched_[to_station_[jnd]] == SchedStrategy::LCFSPR) {
             // Preempt-resume: the arrival seizes a server and the incumbent it
             // displaces is the one that joins the buffer, which is what leaves
@@ -2016,9 +2375,17 @@ void NrmEngine<T>::cache_fire(const Rx& x, std::vector<double>& X, std::size_t& 
  * them: every read leaves as exactly one of the three, the released delayed
  * hits are carved out of the hit class's production, and the retrieval
  * classes, which have no hit class, get no share of their own.
+ *
+ * With a retrieval system, also the retrieval-system expected latency (eq.
+ * latency tot), the estimator of `ssa_serial_retrieval_latency` and of
+ * `solver_ssa_nrm.m`: Z_k = (inflight_k + d_k) / (hit_k + miss_k departure
+ * rate at the cache), `inflight_k` the population of read class k's retrieval
+ * classes in `QN`, `d_k` the time average of block B (`cache_bint_`) and the
+ * denominator the hit-class plus miss-class production over the simulated
+ * time, which already holds the released delayed hits.
  */
 template <class T>
-void NrmEngine<T>::cache_write_back() {
+void NrmEngine<T>::cache_write_back(const Matrix<double>& QN, double total_time) {
     cache_out_.clear();
     const double nan = std::numeric_limits<double>::quiet_NaN();
     for (std::size_t ind = 0; ind < I_; ++ind) {
@@ -2043,6 +2410,20 @@ void NrmEngine<T>::cache_write_back() {
                 dly[k] = td / (th + tm);
                 if (td > 0.0) any_delayed = true;
             }
+            if (cp.retrieval_capacity <= 0 || !(total_time > 0.0)) continue;
+            const typename std::map<std::size_t, std::vector<std::size_t>>::const_iterator rq =
+                cp.retrieval_queues.find(k);
+            if (rq == cp.retrieval_queues.end() || rq->second.empty()) continue;
+            double inflight = 0.0;
+            for (std::size_t i = 0; i < cp.retrieval_classes.size(); ++i) {
+                if (k >= cp.retrieval_classes[i].size()) continue;
+                const std::size_t rc = cp.retrieval_classes[i][k];
+                if (rc == 0 || rc > QN.cols()) continue;
+                for (std::size_t ist = 0; ist < QN.rows(); ++ist) inflight += QN(ist, rc - 1);
+            }
+            const double read_rate = (th + tm) / total_time;
+            if (read_rate > 1e-14)
+                cr.residt[k] = (inflight + cache_bint_(ind, k) / total_time) / read_rate;
         }
         if (any_delayed) cr.delayedprob = dly;
         cache_out_.push_back(cr);
@@ -2054,7 +2435,8 @@ template <class T>
 void NrmEngine<T>::update_buffers(std::size_t kfire, const std::vector<double>& X,
                                   std::vector<std::vector<std::size_t>>& bufs,
                                   std::size_t dest_pos, bool have_dest,
-                                  std::vector<Matrix<double>>& svc, bool& svc_changed) {
+                                  std::vector<Matrix<double>>& svc, bool& svc_changed,
+                                  bool no_promote, bool arrival_in_service) {
     const Rx& x = rx_[kfire];
     const std::size_t ind = x.node;
     // The completing job leaves the phase it occupied; the promotion below
@@ -2062,6 +2444,27 @@ void NrmEngine<T>::update_buffers(std::size_t kfire, const std::vector<double>& 
     if (buf_ph_node_[ind] && x.is_buf_svc && !x.is_phase) {
         svc[ind](x.cls, x.dep_phase) -= 1.0;
         svc_changed = true;
+    }
+    // Immediate feedback (`sn.immfeed`, `State.immfeedSyncMask`): a departure
+    // routed straight back to its own buffered station, in a class the station
+    // holds its server for, keeps the server. The vacated server is NOT given to
+    // a waiting job and the fed-back job seizes it again at once, as
+    // `after_event` does under no_promote: the buffer is untouched and the
+    // fed-back job starts a fresh service (a START, and a fresh entry phase at a
+    // buffered-PH node).
+    if (have_dest && !x.is_phase && is_station_[ind] && slot_node_[dest_pos] == ind &&
+        detail::sched_is_buffered(sched_[to_station_[ind]]) &&
+        (is_poll_.empty() || !is_poll_[ind])) {
+        const std::size_t ist = to_station_[ind];
+        const std::size_t s = slot_class_[dest_pos];
+        if (ist < sn_.immfeed.size() && s < sn_.immfeed[ist].size() && sn_.immfeed[ist][s]) {
+            tag(ind, s, false);  // the fed-back job seizes the server it just left
+            if (buf_ph_node_[ind]) {
+                svc[ind](s, draw_entry_phase(ind, s)) += 1.0;
+                svc_changed = true;
+            }
+            return;
+        }
     }
     // A PAS / OI departure is not a promotion but a pass-and-swap rewrite of the
     // whole list. Unlike the reference, which returns here, the ARRIVAL half
@@ -2073,8 +2476,11 @@ void NrmEngine<T>::update_buffers(std::size_t kfire, const std::vector<double>& 
         const std::vector<std::size_t> old = bufs[ind];
         pas_depart(ind, bufs[ind], x.cls);
         pas_tag_started(ind, old, bufs[ind]);
-    } else if (is_station_[ind] && detail::sched_is_buffered(sched_[to_station_[ind]]) &&
-        !bufs[ind].empty() && !x.is_phase) {
+    } else if (!no_promote && is_station_[ind] &&
+               detail::sched_is_buffered(sched_[to_station_[ind]]) && !bufs[ind].empty() &&
+               !x.is_phase) {
+        // A synchronous call (`no_promote`) keeps its server for the REPLY, so
+        // nothing is promoted into it.
         const std::size_t pos = pick_from_buffer(bufs[ind], to_station_[ind]);
         const std::size_t promoted = bufs[ind][pos];
         bufs[ind].erase(bufs[ind].begin() + static_cast<std::ptrdiff_t>(pos));
@@ -2084,9 +2490,26 @@ void NrmEngine<T>::update_buffers(std::size_t kfire, const std::vector<double>& 
             svc_changed = true;
         }
     }
-    if (have_dest)
+    if (have_dest && arrival_in_service && is_station_[slot_node_[dest_pos]] &&
+        detail::sched_is_buffered(sched_[to_station_[slot_node_[dest_pos]]]) &&
+        !detail::sched_is_list(sched_[to_station_[slot_node_[dest_pos]]])) {
+        // A REPLY passes through: it takes the server its call held, never the
+        // buffer, even when jobs wait (`after_event`'s reply arm).
+        const std::size_t jnd = slot_node_[dest_pos], s = slot_class_[dest_pos];
+        tag(jnd, s, false);
+        if (buf_ph_node_[jnd]) {
+            svc[jnd](s, draw_entry_phase(jnd, s)) += 1.0;
+            svc_changed = true;
+        }
+    } else if (have_dest && !x.is_phase) {
+        // A phase change moves a job between the phases of its own service at the
+        // same station: no job arrives and none starts, so it neither joins a
+        // buffer nor raises a START (`updateBuffers`, where an INF/PS phase move
+        // is a no-op). Routing it here tagged every phase step at an INF or PS
+        // station with phase-type service as a start, over-counting StartN.
         apply_arrival_buffer(slot_node_[dest_pos], slot_class_[dest_pos], X, bufs, svc,
                              svc_changed);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2110,6 +2533,12 @@ SsaSolution NrmEngine<T>::run() {
     start_cnt_ = Matrix<double>(M_, K_, 0.0);
     preempt_cnt_ = Matrix<double>(M_, K_, 0.0);
     block_cnt_ = Matrix<double>(M_, K_, 0.0);
+    xfer_cnt_ = Matrix<double>(M_, K_, 0.0);
+    // REPLY held-server time integral: it enters QLen and Util, not RespT.
+    Matrix<double> hint(M_, K_, 0.0);
+    for (std::size_t ind : bas_nodes_) std::fill(bas_held_[ind].begin(), bas_held_[ind].end(), 0.0);
+    for (std::size_t ind : rep_nodes_) std::fill(rep_held_[ind].begin(), rep_held_[ind].end(), 0.0);
+    mi_eff_ = mi_;
     if (nrx == 0) return out;
 
     std::vector<double> nvec = nvec0_;
@@ -2120,6 +2549,15 @@ SsaSolution NrmEngine<T>::run() {
     cache_var_ = cache_var0_;
     cache_prod_ = Matrix<double>(I_, K_, 0.0);
     cache_dly_ = Matrix<double>(I_, K_, 0.0);
+    cache_bint_ = Matrix<double>(I_, K_, 0.0);
+    cache_b_orig_.assign(I_, std::vector<std::size_t>());
+    for (std::size_t ind = 0; ind < I_; ++ind) {
+        if (!is_cache_node_[ind]) continue;
+        const qn::CacheParam<T>& cp = sn_.nodeparam.find(ind + 1)->second;
+        if (cp.retrieval_capacity <= 0 || cp.retrieval_classes.empty()) continue;
+        std::vector<std::size_t> rcl, rci;
+        qn::cache_retrieval_class_map(cp, rcl, rci, cache_b_orig_[ind]);
+    }
     // Seed each polling controller as `State.pollingInit` does: walk from buffer
     // 1 and settle on the first tangible state, so the seed is reachable.
     poll_ctrl_.assign(I_, PollCtrl());
@@ -2134,7 +2572,7 @@ SsaSolution NrmEngine<T>::run() {
 
     std::vector<double> Ak(nrx, 0.0), Pk(nrx, 0.0), Tk(nrx, 0.0), tau(nrx, 0.0);
     for (std::size_t k = 0; k < nrx; ++k) {
-        Ak[k] = propensity(k, nvec, bufs, svc);
+        Ak[k] = held_propensity(k, nvec, bufs, svc);
         Pk[k] = -std::log(rng_.uniform());
         tau[k] = Ak[k] > 0.0 ? (Pk[k] - Tk[k]) / Ak[k] : std::numeric_limits<double>::infinity();
     }
@@ -2149,6 +2587,14 @@ SsaSolution NrmEngine<T>::run() {
     // estimate; the path itself runs on, as `solver_ssa_nrm.m` does.
     const std::size_t n_warm = ssa_warmup_firings(opt_.warmupfrac, opt_.samples);
     bool time_stopped = false;
+    // BATCH-MEANS SNAPSHOTS (`nrmBatchInit`): every `bm_every` firings after the warmup the running
+    // integrals are copied out, so batch b is the difference of two snapshots. They only READ the
+    // tallies, so no stream is touched and the point estimate is unchanged when none are kept.
+    const std::size_t bm_B = ssa_batch_count();
+    const std::size_t bm_every = (opt_.samples > n_warm) ? (opt_.samples - n_warm) / bm_B : 0;
+    const bool bm_on = opt_.confint > 0.0 && bm_every >= ssa_batch_min_events();
+    std::vector<Matrix<double> > bm_Q, bm_U, bm_T, bm_H;
+    std::vector<double> bm_t;
     for (; n < opt_.samples; ++n) {
         // Wall-clock budget (options.timeout), read every 1024 firings, as
         // `solver_ssa_nrm.m` does: the tallies so far are the interim solution.
@@ -2164,8 +2610,11 @@ SsaSolution NrmEngine<T>::run() {
             start_cnt_ = Matrix<double>(M_, K_, 0.0);
             preempt_cnt_ = Matrix<double>(M_, K_, 0.0);
             block_cnt_ = Matrix<double>(M_, K_, 0.0);
+            xfer_cnt_ = Matrix<double>(M_, K_, 0.0);
+            hint = Matrix<double>(M_, K_, 0.0);
             cache_prod_ = Matrix<double>(I_, K_, 0.0);
             cache_dly_ = Matrix<double>(I_, K_, 0.0);
+            cache_bint_ = Matrix<double>(I_, K_, 0.0);
         }
         if ((n + 1) % console_every == 0)
             line::util::LineConsole::iter(
@@ -2276,6 +2725,49 @@ SsaSolution NrmEngine<T>::run() {
             }
         }
 
+        // True BAS: a held job counts at its DESTINATION (BUG-82 convention, as
+        // the serial engine's held-job shift does), and at an INF holder it stops
+        // counting as busy.
+        if (bas_on_)
+            for (std::size_t ind : bas_nodes_) {
+                const std::vector<double>& h = bas_held_[ind];
+                const std::size_t ista = to_station_[ind];
+                for (std::size_t kc = 0; kc < h.size(); ++kc) {
+                    if (!(h[kc] > 0.0)) continue;
+                    const std::size_t rH = bas_dec_[ind][kc][0];
+                    const std::size_t jstH = bas_dec_[ind][kc][1];
+                    const std::size_t sH = bas_dec_[ind][kc][2];
+                    out.QN(ista, rH) -= h[kc] * dt;
+                    out.QN(jstH, sH) += h[kc] * dt;
+                    if (bas_inf_[ind]) out.UN(ista, rH) -= h[kc] * dt;
+                }
+            }
+        // REPLY: a held server counts in QLen and Util of the calling class, and
+        // is taken out of RespT below.
+        if (rep_on_)
+            for (std::size_t ind : rep_nodes_) {
+                const std::size_t istr = to_station_[ind];
+                for (std::size_t k = 0; k < K_; ++k) {
+                    const double hr = rep_held_[ind][k];
+                    if (!(hr > 0.0)) continue;
+                    out.QN(istr, k) += hr * dt;
+                    out.UN(istr, k) += hr / nservers_[istr] * dt;
+                    hint(istr, k) += hr * dt;
+                }
+            }
+        // Block B of every retrieval cache (merged requests), per read class.
+        for (std::size_t ind = 0; ind < I_; ++ind) {
+            const std::vector<std::size_t>& orig = cache_b_orig_[ind];
+            if (orig.empty()) continue;
+            const std::vector<T>& lv = cache_var_[ind];
+            if (lv.size() < orig.size()) continue;
+            const std::size_t boff = lv.size() - orig.size();
+            for (std::size_t j = 0; j < orig.size(); ++j) {
+                const double v = num_traits<T>::to_double(lv[boff + j]);
+                if (v != 0.0 && orig[j] >= 1 && orig[j] <= K_) cache_bint_(ind, orig[j] - 1) += v * dt;
+            }
+        }
+
         // Apply the firing.
         const Rx& x = rx_[kfire];
         std::size_t dest_pos = npos;
@@ -2284,6 +2776,8 @@ SsaSolution NrmEngine<T>::run() {
         // (the source departs either way), or it is BLOCKED -- cancelled with
         // the source keeping the job and no slot changing. See `capacity_block`.
         bool blocked = false;
+        // The destination slot whose refusal blocked the firing (true-BAS become-blocked).
+        std::size_t blocked_dest = npos;
         if (x.is_cache) {
             cache_fire(x, nvec, dest_pos, have_dest);
         } else if (x.nnzP > 1 || !x.sd_node.empty()) {
@@ -2306,6 +2800,7 @@ SsaSolution NrmEngine<T>::run() {
             // its station never departs at all. See `capacity_block`.
             if (capacity_block(nvec, slot, x.from)) {
                 blocked = true;
+                blocked_dest = slot;
             } else {
             // The loss is decided on the PRE-arrival population, so it is drawn
             // before the state is updated: the source still releases the job and
@@ -2327,6 +2822,7 @@ SsaSolution NrmEngine<T>::run() {
         } else if (x.det_dest != npos && !x.is_phase &&
                    capacity_block(nvec, x.det_dest, x.from)) {
             blocked = true;   // same closed-class block; a phase change is never one
+            blocked_dest = x.det_dest;
         } else {
             bool lost = x.det_dest != npos && !x.is_phase && capacity_loss(nvec, x.det_dest);
             // Single-destination departures cross region boundaries too; a phase
@@ -2349,9 +2845,29 @@ SsaSolution NrmEngine<T>::run() {
         }
 
         bool svc_changed = false;
+        bool held_changed = false;
         if (blocked) {
             // nothing moved, so no buffer and no service phase may change
             if (is_station_[x.node]) block_cnt_(to_station_[x.node], x.cls) += 1.0;
+            // True BAS become-blocked: the completed job stays on its server,
+            // held for the refusing target (one more job in that code's
+            // counter); it is not a departure, so it stays netted out of TN
+            // through block_cnt_. A refusal for a target that is not one of the
+            // node's codes is an ordinary disabled departure.
+            if (bas_on_ && bas_dep_rx_[kfire] && blocked_dest != npos) {
+                const std::size_t jndB = slot_node_[blocked_dest];
+                if (is_station_[jndB]) {
+                    const std::size_t codeB =
+                        1 + x.cls + K_ * (slot_class_[blocked_dest] + K_ * to_station_[jndB]);
+                    const std::vector<std::size_t>& codes = bas_codes_[x.node];
+                    for (std::size_t kc = 0; kc < codes.size(); ++kc)
+                        if (codes[kc] == codeB) {
+                            bas_held_[x.node][kc] += 1.0;
+                            held_changed = true;
+                            break;
+                        }
+                }
+            }
         } else if (x.is_phase && buf_ph_node_[x.node]) {
             // A buffered-PH phase change frees no server and adds no arrival:
             // only the in-service multiset moves.
@@ -2359,7 +2875,32 @@ SsaSolution NrmEngine<T>::run() {
             svc[x.node](x.cls, x.phase_to) += 1.0;
             svc_changed = true;
         } else if (!x.is_sw) {
-            update_buffers(kfire, nvec, bufs, dest_pos, have_dest, svc, svc_changed);
+            // Synchronous calls. A departure of a calling class keeps its server
+            // for the REPLY, whatever its destination, so nothing is promoted
+            // into it; a REPLY arriving where its call holds a server takes that
+            // server at once. The calling-departure update comes first, then the
+            // release, then the buffer update.
+            bool no_promote = false, arr_in_svc = false;
+            if (rep_on_) {
+                if (!x.is_phase && !x.is_cache && rep_call_[x.node][x.cls]) {
+                    rep_held_[x.node][x.cls] += 1.0;
+                    mi_eff_[x.node] -= 1.0;
+                    no_promote = true;
+                    held_changed = true;
+                }
+                if (have_dest) {
+                    const std::size_t jndR = slot_node_[dest_pos];
+                    const std::size_t cr = rep_reply_to_[jndR][slot_class_[dest_pos]];
+                    if (cr > 0 && rep_held_[jndR][cr - 1] > 0.0) {
+                        rep_held_[jndR][cr - 1] -= 1.0;
+                        mi_eff_[jndR] += 1.0;
+                        arr_in_svc = true;
+                        held_changed = true;
+                    }
+                }
+            }
+            update_buffers(kfire, nvec, bufs, dest_pos, have_dest, svc, svc_changed, no_promote,
+                           arr_in_svc);
         }
         // A read rewrites the contents and places jobs outside the stoichiometry.
         if (x.is_cache) svc_changed = true;
@@ -2455,20 +2996,40 @@ SsaSolution NrmEngine<T>::run() {
             fcr_release_cascade(nvec, bufs, fcr_buf, svc, svc_changed) > 0)
             svc_changed = true;
 
+        // True BAS: every held job whose target now admits it transfers, in
+        // zero time (the serial transfer arc runs at the immediate rate).
+        if (bas_on_ && !blocked && bas_any_held() &&
+            bas_transfer_cascade(nvec, bufs, svc, svc_changed))
+            held_changed = true;
+
         for (std::size_t k = 0; k < nrx; ++k) Tk[k] += Ak[k] * dt;
 
         // svcph is not part of the stoichiometry, so the static dependency set
         // cannot see a change to it; a move there forces a full refresh.
-        if (svc_changed) {
-            for (std::size_t k = 0; k < nrx; ++k) Ak[k] = propensity(k, nvec, bufs, svc);
+        // A held-job or held-server move changes rates outside the static
+        // dependency set too (the free share, the effective server count).
+        if (svc_changed || held_changed) {
+            for (std::size_t k = 0; k < nrx; ++k) Ak[k] = held_propensity(k, nvec, bufs, svc);
         } else {
-            for (std::size_t k : D_[kfire]) Ak[k] = propensity(k, nvec, bufs, svc);
+            for (std::size_t k : D_[kfire]) Ak[k] = held_propensity(k, nvec, bufs, svc);
         }
 
         Pk[kfire] -= std::log(rng_.uniform());
         for (std::size_t k = 0; k < nrx; ++k)
             tau[k] =
                 Ak[k] > 0.0 ? (Pk[k] - Tk[k]) / Ak[k] : std::numeric_limits<double>::infinity();
+
+        if (bm_on && n + 1 > n_warm && (n + 1 - n_warm) % bm_every == 0 && bm_t.size() < bm_B) {
+            Matrix<double> tn_net(M_, K_, 0.0);
+            for (std::size_t ist = 0; ist < M_; ++ist)
+                for (std::size_t k = 0; k < K_; ++k)
+                    tn_net(ist, k) = out.TN(ist, k) - block_cnt_(ist, k) + xfer_cnt_(ist, k);
+            bm_Q.push_back(out.QN);
+            bm_U.push_back(out.UN);
+            bm_T.push_back(tn_net);
+            bm_H.push_back(hint);
+            bm_t.push_back(total_time);
+        }
     }
     // A budget that ran out inside the warmup leaves only warmup tallies, which
     // the estimate is defined to exclude: no interim solution exists.
@@ -2482,8 +3043,11 @@ SsaSolution NrmEngine<T>::run() {
             for (std::size_t k = 0; k < K_; ++k) {
                 out.QN(ist, k) /= total_time;
                 out.UN(ist, k) /= total_time;
-                // net the blocked firings out of the departure-rate integral
-                out.TN(ist, k) = (out.TN(ist, k) - block_cnt_(ist, k)) / total_time;
+                // net the blocked firings out of the departure-rate integral, and
+                // add the true-BAS transfers it misses
+                out.TN(ist, k) =
+                    (out.TN(ist, k) - block_cnt_(ist, k) + xfer_cnt_(ist, k)) / total_time;
+                hint(ist, k) /= total_time;
                 // COUNTS over the simulated time, where TN above integrates a
                 // rate: the two estimators of the same quantity agree in the
                 // limit and differ by simulation error at any finite budget.
@@ -2536,15 +3100,88 @@ SsaSolution NrmEngine<T>::run() {
         }
     }
 
+    // A station class whose departures a full destination can refuse reports
+    // the rate form T/mu/c (`rate_util_`), as the serial analyzer does.
+    if (rate_util_on_) apply_rate_util(out.UN, out.TN);
+
     for (std::size_t k = 0; k < K_; ++k) {
         out.XN[k] = out.TN(sn_.classes[k].refstat - 1, k);
+        // REPLY held servers enter QLen but not RespT.
         for (std::size_t ist = 0; ist < M_; ++ist)
-            out.RN(ist, k) = out.TN(ist, k) > 0.0 ? out.QN(ist, k) / out.TN(ist, k) : 0.0;
+            out.RN(ist, k) =
+                out.TN(ist, k) > 0.0 ? (out.QN(ist, k) - hint(ist, k)) / out.TN(ist, k) : 0.0;
         if (out.XN[k] > 0.0) out.CN[k] = sn_.classes[k].population / out.XN[k];
+    }
+    // Batch b of the post-warmup path, estimated by the point estimator above (`nrmBatchStats`): the
+    // difference of two snapshots over the span between them, with the same class- / joint- and
+    // load-dependent utilization overrides, and RespT = QLen / Tput where Tput > 0.
+    if (bm_on && bm_t.size() >= 2) {
+        for (std::size_t b = 0; b < bm_t.size(); ++b) {
+            Matrix<double> Qb = bm_Q[b], Ub = bm_U[b], Tb = bm_T[b], Hb = bm_H[b];
+            double span = bm_t[b];
+            if (b > 0) {
+                for (std::size_t ist = 0; ist < M_; ++ist)
+                    for (std::size_t k = 0; k < K_; ++k) {
+                        Qb(ist, k) -= bm_Q[b - 1](ist, k);
+                        Ub(ist, k) -= bm_U[b - 1](ist, k);
+                        Tb(ist, k) -= bm_T[b - 1](ist, k);
+                        Hb(ist, k) -= bm_H[b - 1](ist, k);
+                    }
+                span -= bm_t[b - 1];
+            }
+            if (span > 0.0)
+                for (std::size_t ist = 0; ist < M_; ++ist)
+                    for (std::size_t k = 0; k < K_; ++k) {
+                        Qb(ist, k) /= span;
+                        Ub(ist, k) /= span;
+                        Tb(ist, k) /= span;
+                        Hb(ist, k) /= span;
+                    }
+            for (std::size_t ist = 0; ist < M_; ++ist) {
+                const auto& st = sn_.stations[ist];
+                if (st.cdscaling || st.jdscaling) {
+                    for (std::size_t k = 0; k < K_; ++k) {
+                        double peak = 1.0;
+                        if (st.cdscaling) peak *= num_traits<T>::to_double(st.cdscalingpeak[k]);
+                        if (st.jdscaling) peak *= num_traits<T>::to_double(st.jdscalingpeak[k]);
+                        const double rate = num_traits<T>::to_double(sn_.rates(ist, k));
+                        Ub(ist, k) = (std::isfinite(rate) && rate > 0.0 && peak > 0.0)
+                                         ? Tb(ist, k) / rate / peak
+                                         : 0.0;
+                    }
+                }
+            }
+            for (std::size_t ist = 0; ist < M_; ++ist) {
+                if (lld_[ist].empty()) continue;
+                double peak = nservers_[ist];
+                bool non_unit = false;
+                for (double al : lld_[ist]) {
+                    if (al != 1.0) non_unit = true;
+                    if (al > peak) peak = al;
+                }
+                if (!non_unit) continue;
+                if (sched_[ist] == SchedStrategy::INF || sched_[ist] == SchedStrategy::EXT) continue;
+                for (std::size_t k = 0; k < K_; ++k) {
+                    const double rate = num_traits<T>::to_double(sn_.rates(ist, k));
+                    Ub(ist, k) = (std::isfinite(rate) && rate > 0.0 && peak > 0.0)
+                                     ? Tb(ist, k) / rate / peak
+                                     : 0.0;
+                }
+            }
+            if (rate_util_on_) apply_rate_util(Ub, Tb);
+            Matrix<double> Rb(M_, K_, 0.0);
+            for (std::size_t ist = 0; ist < M_; ++ist)
+                for (std::size_t k = 0; k < K_; ++k)
+                    if (Tb(ist, k) > 0.0) Rb(ist, k) = (Qb(ist, k) - Hb(ist, k)) / Tb(ist, k);
+            out.batch_Q.push_back(Qb);
+            out.batch_U.push_back(Ub);
+            out.batch_T.push_back(Tb);
+            out.batch_R.push_back(Rb);
+        }
     }
     out.simulated_time = total_time;
     out.samples = n;
-    cache_write_back();
+    cache_write_back(out.QN, total_time);
     return out;
 }
 

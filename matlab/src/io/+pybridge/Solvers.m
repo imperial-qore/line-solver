@@ -229,16 +229,25 @@ classdef Solvers
                 cand = [cand, {'events', int32(options.events)}];
                 explicit{end+1} = 'events';
             end
+            % THE REQUEST IS `confint`, not `confidence_level`. The native
+            % simulators (SolverSSA, SolverJMT) form their half-widths only when
+            % their own `confint` field is set (parse_confint, as MATLAB's
+            % Solver.parseConfInt); `confidence_level` alone reached SSA as a
+            % level with intervals off, and JMT, which declares no such field,
+            % refused it. So `confint` crosses as the caller set it and is the
+            % explicit request; `confidence_level` rides along only where the
+            % class declares it.
             if isfield(options, 'confint') && ~isempty(options.confint)
                 if islogical(options.confint)
                     if options.confint
-                        cand = [cand, {'confidence_level', 0.95}];
-                        explicit{end+1} = 'confidence_level';
+                        cand = [cand, {'confint', true, 'confidence_level', 0.95}];
+                        explicit{end+1} = 'confint';
                     end
                 elseif isnumeric(options.confint) && isscalar(options.confint) ...
                         && options.confint > 0 && options.confint < 1
-                    cand = [cand, {'confidence_level', double(options.confint)}];
-                    explicit{end+1} = 'confidence_level';
+                    cand = [cand, {'confint', double(options.confint), ...
+                        'confidence_level', double(options.confint)}];
+                    explicit{end+1} = 'confint';
                 end
             end
             % VERBOSITY IS THE CALLER'S, not a constant. It was pinned to false

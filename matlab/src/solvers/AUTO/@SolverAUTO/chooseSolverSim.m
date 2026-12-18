@@ -1,4 +1,4 @@
-function solver = chooseSolverSim(self, method)
+function [solver, remaining] = chooseSolverSim(self, method)
 % SOLVER = CHOOSESOLVERSIM(METHOD)
 %
 % Ranked choice restricted to simulators. LDES leads everywhere except
@@ -15,19 +15,19 @@ switch class(self.model)
             otherwise
                 order = [self.CANDIDATE_LDES, self.CANDIDATE_SSA];
         end
-        solver = self.chooseSolverRanked(order);
+        [solver, remaining] = self.chooseSolverRanked(order);
         if isempty(solver)
             line_error('LINE:unsupported:Structure', mfilename,'No simulator supports this model');
         end
     case 'LayeredNetwork'
         % lqsim is the layered simulator; the LN solvers are the fallback.
-        solver = self.chooseSolverRanked([self.CANDIDATE_LQNS, self.CANDIDATE_LN_MVA, ...
+        [solver, remaining] = self.chooseSolverRanked([self.CANDIDATE_LQNS, self.CANDIDATE_LN_MVA, ...
             self.CANDIDATE_LN_NC]);
         if isempty(solver)
             line_error('LINE:unsupported:Structure', mfilename,'No LayeredNetwork simulator available');
         end
     case 'Environment'
-        solver = self.chooseSolverRanked([self.CANDIDATE_ENV_MVA, self.CANDIDATE_ENV_NC, ...
+        [solver, remaining] = self.chooseSolverRanked([self.CANDIDATE_ENV_MVA, self.CANDIDATE_ENV_NC, ...
             self.CANDIDATE_ENV_FLUID]);
         if isempty(solver)
             line_error('LINE:unsupported:Structure', mfilename,'No Environment solver available');

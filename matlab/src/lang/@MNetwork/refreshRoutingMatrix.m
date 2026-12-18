@@ -37,7 +37,13 @@ end
 
 isStateDep = any(sn.isstatedep(:,3));
 
-rnodefuncell = cell(M*K,M*K);
+% State-dependent entries of the node routing matrix, one row each:
+% [row, col, strategy code, ind, jnd, r, s], with code 1=RROBIN, 2=WRROBIN,
+% 3=JSQ, 4=SQ, 5=SDR. Every other entry is the constant rtnodes(row,col), so an
+% evaluation (sub_rteval) starts from rtnodes and overwrites these rows only.
+% This replaces a cell of (M*K)^2 closures invoked through cellfun on every
+% evaluation, whose dispatch cost far exceeded the entries themselves.
+sdEntry = zeros(0,7);
 
 if isStateDep
     for ind=1:M % from
@@ -47,20 +53,16 @@ if isStateDep
                     if sn.isstatedep(ind,3)
                         switch sn.routing(ind,r)
                             case RoutingStrategy.RROBIN
-                                rnodefuncell{(ind-1)*K+r, (jnd-1)*K+s} = @(state_before, state_after) sub_rr(ind, jnd, r, s, linksmat, state_before, state_after);
+                                sdEntry(end+1,:) = [(ind-1)*K+r, (jnd-1)*K+s, 1, ind, jnd, r, s]; %#ok<AGROW>
                             case RoutingStrategy.WRROBIN
-                                rnodefuncell{(ind-1)*K+r, (jnd-1)*K+s} = @(state_before, state_after) sub_wrr(ind, jnd, r, s, linksmat, state_before, state_after);
+                                sdEntry(end+1,:) = [(ind-1)*K+r, (jnd-1)*K+s, 2, ind, jnd, r, s]; %#ok<AGROW>
                             case RoutingStrategy.JSQ
-                                rnodefuncell{(ind-1)*K+r, (jnd-1)*K+s} = @(state_before, state_after) sub_jsq(ind, jnd, r, s, linksmat, state_before, state_after);
+                                sdEntry(end+1,:) = [(ind-1)*K+r, (jnd-1)*K+s, 3, ind, jnd, r, s]; %#ok<AGROW>
                             case RoutingStrategy.SQ
-                                rnodefuncell{(ind-1)*K+r, (jnd-1)*K+s} = @(state_before, state_after) sub_sq(ind, jnd, r, s, linksmat, state_before, state_after);
+                                sdEntry(end+1,:) = [(ind-1)*K+r, (jnd-1)*K+s, 4, ind, jnd, r, s]; %#ok<AGROW>
                             case RoutingStrategy.SDR
-                                rnodefuncell{(ind-1)*K+r, (jnd-1)*K+s} = @(state_before, state_after) sub_sdr(ind, jnd, r, s, linksmat, state_before, state_after);
-                            otherwise
-                                rnodefuncell{(ind-1)*K+r, (jnd-1)*K+s} = @(~,~) rtnodes((ind-1)*K+r, (jnd-1)*K+s);
+                                sdEntry(end+1,:) = [(ind-1)*K+r, (jnd-1)*K+s, 5, ind, jnd, r, s]; %#ok<AGROW>
                         end
-                    else
-                        rnodefuncell{(ind-1)*K+r, (jnd-1)*K+s} = @(~,~) rtnodes((ind-1)*K+r, (jnd-1)*K+s);
                     end
                 end
             end
@@ -82,7 +84,7 @@ for ind=stateful
 end
 
 if isStateDep
-    rtfunraw = @(state_before, state_after) dtmc_stochcomp(cell2mat(cellfun(@(f) f(state_before, state_after), rnodefuncell,'UniformOutput',false)), statefulNodesClasses);
+    rtfunraw = @(state_before, state_after) sub_rteval(state_before, state_after);
     rtfun = rtfunraw;
     %rtfun = memoize(rtfunraw); % memoize to reduce the number of stoch comp calls
     %rtfun.CacheSize = 6000^2;
@@ -104,29 +106,65 @@ sn.rtfun = rtfun;
 sn.chains = chains;
 sn.nchains = nchains;
 sn.inchain = inchain;
-for c=1:sn.nchains
-    if range(sn.refstat(inchain{c}))>0
-        line_error(mfilename,sprintf('Classes within chain %d (classes: %s) have different reference stations.',c,mat2str(find(sn.chains(c,:)))));
-    end
-end
+% classes within a chain may each name their own reference station: chain
+% visits are gauged at the chain anchor (sn_get_refstat_chain) while class
+% throughput and cycle time are read at that class's own station
 self.sn = sn;
 
-    function p = sub_rr(ind, jnd, r, s, linksmat, state_before, state_after)
+    function P = sub_rteval(state_before, state_after)
+        % P = SUB_RTEVAL(STATE_BEFORE, STATE_AFTER)
+        % State-dependent routing matrix for one transition, lumped onto the
+        % stateful nodes. The struct is read from the model ONCE and handed to
+        % every entry function.
+        snl = self.sn;
+        P = rtnodes;
+        % The matrix is sparse exactly when the assembled one would have been:
+        % a sparse constant entry or a sparse state-dependent entry.
+        sparseOut = issparse(P) && size(sdEntry,1) < numel(P);
+        if issparse(P) && ~sparseOut
+            P = full(P);
+        end
+        for e = 1:size(sdEntry,1)
+            ei = sdEntry(e,4); ej = sdEntry(e,5); er = sdEntry(e,6); es = sdEntry(e,7);
+            switch sdEntry(e,3)
+                case 1
+                    pe = sub_rr(ei, ej, er, es, linksmat, state_before, state_after, snl);
+                case 2
+                    pe = sub_wrr(ei, ej, er, es, linksmat, state_before, state_after, snl);
+                case 3
+                    pe = sub_jsq(ei, ej, er, es, linksmat, state_before, state_after, snl);
+                case 4
+                    pe = sub_sq(ei, ej, er, es, linksmat, state_before, state_after, snl);
+                otherwise
+                    pe = sub_sdr(ei, ej, er, es, linksmat, state_before, state_after, snl);
+            end
+            if issparse(pe)
+                sparseOut = true;
+            end
+            P(sdEntry(e,1), sdEntry(e,2)) = pe;
+        end
+        if sparseOut && ~issparse(P)
+            P = sparse(P);
+        end
+        P = dtmc_stochcomp(P, statefulNodesClasses);
+    end
+
+    function p = sub_rr(ind, jnd, r, s, linksmat, state_before, state_after, snl)
         % P = SUB_RR(IND, JND, R, S, LINKSMAT, STATE_BEFORE, STATE_AFTER)
 
-        isf = self.sn.nodeToStateful(ind);
+        isf = snl.nodeToStateful(ind);
         if isempty(state_before{isf})
             p = min(linksmat(ind,jnd),1);
         else
             if r==s
-                p = double(state_after{isf}(sub_routeslot(ind, r, state_after{isf}))==jnd);
+                p = double(state_after{isf}(sub_routeslot(ind, r, state_after{isf}, snl))==jnd);
             else
                 p = 0;
             end
         end
     end
 
-    function slot = sub_routeslot(ind, r, state_i)
+    function slot = sub_routeslot(ind, r, state_i, snl)
         % SLOT = SUB_ROUTESLOT(IND, R, STATE_I)
         % Column of STATE_I holding the round-robin pointer of class R at node
         % IND.
@@ -143,24 +181,24 @@ self.sn = sn;
         % polling controller of a POLLING station), and also whenever only some
         % of the classes route round-robin, in which case a pointer is confused
         % with a service phase.
-        R = self.sn.nclasses;
-        nodeblock = self.sn.nvars(ind, 2*R+1);
-        after = sum(self.sn.nvars(ind, (R+r+1):(2*R)));
+        R = snl.nclasses;
+        nodeblock = snl.nvars(ind, 2*R+1);
+        after = sum(snl.nvars(ind, (R+r+1):(2*R)));
         slot = numel(state_i) - nodeblock - after;
     end
 
-    function p = sub_wrr(ind, jnd, r, s, linksmat, state_before, state_after)
+    function p = sub_wrr(ind, jnd, r, s, linksmat, state_before, state_after, snl)
         % P = SUB_WRR(IND, JND, R, S, LINKSMAT, STATE_BEFORE, STATE_AFTER)
         % WRR slot holds a POSITION in weighted_outlinks; map it to the
         % destination node index before comparing.
 
-        isf = self.sn.nodeToStateful(ind);
+        isf = snl.nodeToStateful(ind);
         if isempty(state_before{isf})
             p = min(linksmat(ind,jnd),1);
         else
             if r==s
-                pos = state_after{isf}(sub_routeslot(ind, r, state_after{isf}));
-                np = self.sn.nodeparam{ind}{r};
+                pos = state_after{isf}(sub_routeslot(ind, r, state_after{isf}, snl));
+                np = snl.nodeparam{ind}{r};
                 if isfield(np,'weighted_outlinks') && ~isempty(np.weighted_outlinks) ...
                         && pos >= 1 && pos <= length(np.weighted_outlinks)
                     dest = np.weighted_outlinks(pos);
@@ -176,19 +214,19 @@ self.sn = sn;
         end
     end
 
-    function p = sub_jsq(ind, jnd, r, s, linksmat, state_before, state_after) %#ok<INUSD>
+    function p = sub_jsq(ind, jnd, r, s, linksmat, state_before, state_after, snl) %#ok<INUSD>
         % P = SUB_JSQ(IND, JND, R, S, LINKSMAT, STATE_BEFORE, STATE_AFTER) %#OK<INUSD>
 
-        isf = self.sn.nodeToStateful(ind);
+        isf = snl.nodeToStateful(ind);
         if isempty(state_before{isf})
             p = min(linksmat(ind,jnd),1);
         else
             if r==s
-                n = Inf*ones(1,self.sn.nnodes);
-                for knd=1:self.sn.nnodes
+                n = Inf*ones(1,snl.nnodes);
+                for knd=1:snl.nnodes
                     if linksmat(ind,knd)
-                        ksf = self.sn.nodeToStateful(knd);
-                        n(knd) = State.toMarginal(self.sn, knd, state_before{ksf});
+                        ksf = snl.nodeToStateful(knd);
+                        n(knd) = State.toMarginal(snl, knd, state_before{ksf});
                     end
                 end
                 if n(jnd) == min(n)
@@ -203,7 +241,7 @@ self.sn = sn;
     end
 
 
-    function p = sub_sdr(ind, jnd, r, s, linksmat, state_before, state_after) %#ok<INUSD>
+    function p = sub_sdr(ind, jnd, r, s, linksmat, state_before, state_after, snl) %#ok<INUSD>
         % P = SUB_SDR(IND, JND, R, S, LINKSMAT, STATE_BEFORE, STATE_AFTER)
         % Krzesinski (1987) product-form state-dependent routing, eq. (10).
         % IND is the entry center e of Q(V,V); the probability of proceeding to
@@ -211,7 +249,7 @@ self.sn = sn;
         % subnetwork populations, and the residual mass returns the customer to
         % the departure center d, which is the busy form of waiting of Sec. 2.5.
 
-        isf = self.sn.nodeToStateful(ind);
+        isf = snl.nodeToStateful(ind);
         if isempty(state_before{isf})
             p = min(linksmat(ind,jnd),1);
             return
@@ -219,12 +257,12 @@ self.sn = sn;
         if r ~= s
             p = 0; return;
         end
-        sdr = self.sn.nodeparam{ind}{r}.sdr;
-        n = zeros(1, self.sn.nnodes);
-        for knd = 1:self.sn.nnodes
-            ksf = self.sn.nodeToStateful(knd);
+        sdr = snl.nodeparam{ind}{r}.sdr;
+        n = zeros(1, snl.nnodes);
+        for knd = 1:snl.nnodes
+            ksf = snl.nodeToStateful(knd);
             if ~isnan(ksf) && ksf >= 1 && ~isempty(state_before{ksf})
-                n(knd) = State.toMarginal(self.sn, knd, state_before{ksf});
+                n(knd) = State.toMarginal(snl, knd, state_before{ksf});
             end
         end
         [Pb, Ped] = pfqn_sdrprob(sdr, n);
@@ -239,7 +277,7 @@ self.sn = sn;
         end
     end
 
-    function p = sub_sq(ind, jnd, r, s, linksmat, state_before, state_after) %#ok<INUSD>
+    function p = sub_sq(ind, jnd, r, s, linksmat, state_before, state_after, snl) %#ok<INUSD>
         % P = SUB_SQ(IND, JND, R, S, LINKSMAT, STATE_BEFORE, STATE_AFTER)
         % SQ(d), shortest queue of d: matches LDES semantics in
         % Solver_ssj.kt:selectSQDestination.
@@ -259,7 +297,7 @@ self.sn = sn;
             sqCache = configureDictionary('string','cell');
         end
 
-        isf = self.sn.nodeToStateful(ind);
+        isf = snl.nodeToStateful(ind);
         if isempty(state_before{isf})
             p = min(linksmat(ind,jnd),1);
             return;
@@ -272,7 +310,7 @@ self.sn = sn;
         if ndest == 0 || ~any(eligible == jnd)
             p = 0; return;
         end
-        np = self.sn.nodeparam{ind}{r};
+        np = snl.nodeparam{ind}{r};
         if isfield(np,'d') && ~isempty(np.d)
             d = np.d;
         else
@@ -282,8 +320,8 @@ self.sn = sn;
         n = zeros(1, ndest);
         for i = 1:ndest
             knd = eligible(i);
-            ksf = self.sn.nodeToStateful(knd);
-            n(i) = State.toMarginal(self.sn, knd, state_before{ksf});
+            ksf = snl.nodeToStateful(knd);
+            n(i) = State.toMarginal(snl, knd, state_before{ksf});
         end
         jnd_pos = find(eligible == jnd, 1);
 

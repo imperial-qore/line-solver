@@ -5,6 +5,7 @@
 package jline.cli;
 
 import jline.io.ErrorId;
+import jline.io.LineException;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -93,10 +94,11 @@ public final class AgWorker {
     /** One coordinator session: its own agents, its own lifetime. */
     private static void serve(Socket client, boolean log) {
         List<Agent> agents = new ArrayList<Agent>();
+        PrintWriter out = null;
         try {
             BufferedReader in = new BufferedReader(
                     new InputStreamReader(client.getInputStream(), "UTF-8"));
-            PrintWriter out = new PrintWriter(client.getOutputStream(), true);
+            out = new PrintWriter(client.getOutputStream(), true);
 
             String line;
             while ((line = in.readLine()) != null) {
@@ -156,6 +158,10 @@ public final class AgWorker {
                 }
             }
         } catch (Exception e) {
+            if (out != null) {
+                ErrorId id = e instanceof java.io.IOException ? ErrorId.external("AgWorker") : LineException.errorIdOf(e);
+                out.println(error(id, e.getMessage() == null ? e.toString() : e.getMessage()));
+            }
             if (log) {
                 System.out.println("session ended: " + e.getMessage());
             }

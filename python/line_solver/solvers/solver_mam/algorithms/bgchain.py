@@ -58,9 +58,11 @@ exponential of the same mean before the QBD is built. This QBD tracks ONE servic
 phase for the whole station, so carrying the phase-type there makes the open
 queue length inherit the SCV-sensitivity of an M/PH/1 FCFS queue -- measured, a
 HyperExp of SCV 4 read 21% high where the exact answer is the exponential one to
-five digits. At an FCFS station the service law IS carried, and the background
-chain reads only the MEAN closed service time, exact under PS by the same
-insensitivity and a first-moment surrogate under FCFS.
+five digits. At an FCFS station the service law IS carried. The background chain
+reads only the MEAN closed service time at a PS or INF station, exact by the same
+insensitivity; at a FCFS station serving a non-exponential law it carries the
+service phases of the closed jobs in service (``_bgchain_ctmc_phased``, since
+2026-12-04), which makes a single closed class exact there.
 
 References:
     Original MATLAB: matlab/src/solvers/MAM/solver_mam_bgchain.m
@@ -108,7 +110,8 @@ def _block(m, N):
     return space_closed_single(m, N)
 
 
-def bgchain_ctmc(Nb, STb, Pb, sched_names, nservers, cshare, supp=None, bgstates_max=20000):
+def bgchain_ctmc(Nb, STb, Pb, sched_names, nservers, cshare, supp=None, bgstates_max=20000,
+                 phb=None):
     """Build and solve the background modulating chain.
 
     The chain carries B = 1 or 2 background classes. B = 1 is the single closed
@@ -160,6 +163,9 @@ def bgchain_ctmc(Nb, STb, Pb, sched_names, nservers, cshare, supp=None, bgstates
     if supp is None:
         supp = np.ones((Mc, B), dtype=bool)
     supp = np.asarray(supp, dtype=bool)
+    if phb is not None and _phased_stations(sched_names, phb, supp, Nb):
+        return _bgchain_ctmc_phased(Nb, STb, Pb, sched_names, nservers, cshare, supp,
+                                    bgstates_max, phb)
     # Each class is enumerated over ITS OWN stations only; see the supp arg.
     sp, compb, idxb, nst = [], [], [], []
     for b in range(B):
@@ -301,6 +307,385 @@ def bgchain_ctmc(Nb, STb, Pb, sched_names, nservers, cshare, supp=None, bgstates
             'QLen': QLen, 'Tput': Tput, 'Ubusy': Ubusy, 'nstates': nstates}
 
 
+def bgchain_class_ph(sn, i, mem, inchain, alpha, S, Xclosed, Vchain):
+    """Service law of one background class at station i, as a phase-type
+    (initial vector, subgenerator, non-exponential flag).
+
+    A chain serves at station i the mixture of its classes' laws weighted by
+    their visit shares alpha(i,k), each scaled to its mean S(i,k); an
+    aggregate class mixes its member chains by their flow share
+    Xclosed*Vchain, the weights its mean STb is formed with. The mean of the
+    result is therefore STb(i,b) exactly. The flag is True when some
+    component is of order above one, i.e. when the law is NOT a mixture of
+    exponentials of the class laws, which is when the background chain must
+    carry the phase."""
+    flows = []
+    for o in mem:
+        flows.append(Xclosed[o] * Vchain[i, o] if len(mem) > 1 else 1.0)
+    ftot = float(sum(flows))
+    if ftot <= 0:
+        flows = [1.0] * len(mem)
+        ftot = float(len(mem))
+    pies, gens, nonexp = [], [], False
+    for o, fo in zip(mem, flows):
+        atot = float(sum(alpha[i, k] for k in inchain[o] if alpha[i, k] > 0))
+        if atot <= 0:
+            continue
+        for k in inchain[o]:
+            a = alpha[i, k]
+            if a <= 0 or S[i, k] <= 0:
+                continue
+            d0d1 = _proc_to_d0d1(sn.proc[i][k])
+            if d0d1 is None or not np.all(np.isfinite(d0d1[0])):
+                d0 = np.array([[-1.0 / S[i, k]]])
+                d1 = -d0
+            else:
+                d0, d1 = map_scale(d0d1[0], d0d1[1], S[i, k])
+            d0 = np.atleast_2d(np.asarray(d0, dtype=float))
+            if d0.shape[0] > 1:
+                nonexp = True
+            pie = np.asarray(map_pie(d0, d1), dtype=float).ravel()
+            pies.append(pie * (fo / ftot) * (a / atot))
+            gens.append(d0)
+    if not gens:
+        return None
+    n = sum(g.shape[0] for g in gens)
+    a_vec = np.zeros(n)
+    T = np.zeros((n, n))
+    pos = 0
+    for pie, g in zip(pies, gens):
+        m = g.shape[0]
+        a_vec[pos:pos + m] = pie
+        T[pos:pos + m, pos:pos + m] = g
+        pos += m
+    a_vec = a_vec / a_vec.sum()
+    return (a_vec, T, nonexp)
+
+
+def _insvc_configs(n, c, P):
+    """Number of in-service configurations of a phased station holding the
+    class counts n: min(sum n, c) jobs in service, s_b <= n_b of class b, each
+    in one of the P_b phases of its law (multisets, jobs being exchangeable)."""
+    from math import comb
+    B = len(n)
+    s = min(int(sum(n)), int(c))
+
+    def rec(b, left):
+        if b == B:
+            return 1 if left == 0 else 0
+        tot = 0
+        for sb in range(0, min(int(n[b]), left) + 1):
+            ways = comb(sb + int(P[b]) - 1, int(P[b]) - 1) if P[b] > 0 else (1 if sb == 0 else 0)
+            if ways:
+                tot += ways * rec(b + 1, left - sb)
+        return tot
+    return rec(0, s)
+
+
+def _phased_state_count(Nb, supp, phased, orders, nservers):
+    """Number of states of the phase-augmented background chain, without
+    building it: the population compositions of each class over its stations,
+    each weighted by the in-service configurations of the phased stations.
+
+    Only the phased stations are enumerated; the rest of a class's population
+    is spread over its non-phased stations in nchoosek(r+m-1, m-1) ways."""
+    from math import comb
+    supp = np.asarray(supp, dtype=bool)
+    B = len(Nb)
+    phased = list(phased)
+    mfree = [int(sum(1 for i in range(supp.shape[0]) if supp[i, b] and i not in phased))
+             for b in range(B)]
+
+    def spread(r, m):
+        if m == 0:
+            return 1 if r == 0 else 0
+        return comb(r + m - 1, m - 1)
+
+    def rec(idx, rem):
+        if idx == len(phased):
+            out = 1
+            for b in range(B):
+                out *= spread(rem[b], mfree[b])
+                if out == 0:
+                    return 0
+            return out
+        i = phased[idx]
+        ranges = [range(0, rem[b] + 1) if supp[i, b] else range(0, 1) for b in range(B)]
+        tot = 0
+        for n in np.ndindex(*[len(r) for r in ranges]):
+            n = list(n)
+            f = _insvc_configs(n, nservers[i], [orders[i, b] for b in range(B)])
+            if f:
+                tot += f * rec(idx + 1, [rem[b] - n[b] for b in range(B)])
+        return tot
+    return float(rec(0, [int(x) for x in Nb]))
+
+
+# Disciplines at which the background chain carries the closed service phase
+_PHASED_SCHED = ('FCFS', 'HOL', 'FCFSPRPRIO')
+# Phase-free chain size above which bgchain_states does not count the phases
+_PHASED_COUNT_MAX = 1e6
+
+
+def _phased_stations(sched_names, phb, supp, Nb):
+    """Stations of the chain support whose closed service must carry phases.
+
+    A station qualifies when it is FCFS, or HOL or FCFSPRPRIO, which bgchain
+    admits only with a single priority level (bgchain applicability), where
+    they ARE FCFS, and some background class there has a component law of order
+    above one. Every other station keeps the mean-only rate: INF and PS are
+    insensitive to the law beyond its mean."""
+    Mc = len(sched_names)
+    out = []
+    for i in range(Mc):
+        if sched_names[i] not in _PHASED_SCHED:
+            continue
+        for b in range(len(Nb)):
+            if Nb[b] > 0 and supp[i, b] and phb[b][i] is not None and phb[b][i][2]:
+                out.append(i)
+                break
+    return out
+
+
+def _bgchain_ctmc_phased(Nb, STb, Pb, sched_names, nservers, cshare, supp, bgstates_max, phb):
+    """The background chain with a SERVICE-PHASE AXIS at the FCFS stations where
+    some background class is served under a law of order above one (MATLAB
+    mam_bgchain_ctmc_phased.m). Same arguments and result as ``bgchain_ctmc``.
+
+    The mean-only chain is exact at an INF or PS station and under any
+    discipline when the law IS exponential; at a FCFS station with Erlang-3
+    service it returned the exponential answer to every digit. The state here is
+    the population vector plus, at each phased station, the counts of its
+    min(e,c) jobs in service over the (class, phase) pairs. A job in phase p
+    moves to q at rate f*T[p,q] and completes at f*t[p], with f = held/min(e,c)
+    and held = cshare[i,e]; on a completion with jobs waiting the next job is
+    drawn in RANDOM ORDER among the waiting ones and starts in phase p' with
+    probability alpha[p']; an arrival finding a free server starts the same way.
+    With one closed class this is exact under FCFS. With several it keeps the
+    random-order surrogate the mean-only chain makes. A completion routed back to
+    its own station leaves and re-enters, which is not a no-op for a phase-type
+    law. The states are those reachable from one initial configuration; their
+    number is ``_phased_state_count``, checked against bgstates_max first.
+    """
+    STb = np.asarray(STb, dtype=float)
+    Mc = STb.shape[0]
+    B = len(Nb)
+    supp = np.asarray(supp, dtype=bool)
+    nservers = np.asarray(nservers, dtype=float).ravel()
+    cshare = np.asarray(cshare, dtype=float)
+    ngrid = cshare.shape[1]
+    phs = _phased_stations(sched_names, phb, supp, Nb)
+    isph = np.zeros(Mc, dtype=bool)
+    isph[phs] = True
+
+    mu = np.zeros((Mc, B))
+    for b in range(B):
+        for i in range(Mc):
+            if np.isfinite(STb[i, b]) and STb[i, b] > 0:
+                mu[i, b] = 1.0 / STb[i, b]
+    # per (station, class) PH at phased stations; order-1 when exponential
+    pa, pT, pt, nph, off = {}, {}, {}, {}, {}
+    for i in phs:
+        o = 0
+        for b in range(B):
+            if phb[b][i] is not None:
+                a, T = phb[b][i][0], phb[b][i][1]
+            else:
+                a, T = np.array([1.0]), np.array([[-mu[i, b] if mu[i, b] > 0 else -1.0]])
+            a = np.asarray(a, dtype=float).ravel()
+            T = np.atleast_2d(np.asarray(T, dtype=float))
+            pa[i, b], pT[i, b], pt[i, b] = a, T, -T.sum(axis=1)
+            nph[i, b] = len(a)
+            off[i, b] = o
+            o += len(a)
+        nph[i] = o
+
+    c_int = {i: int(round(nservers[i])) for i in phs}
+
+    nstates_bound = _phased_state_count(Nb, supp, phs, nph, nservers)
+    if nstates_bound > bgstates_max:
+        raise LineNumericalError(
+            'The background chain of this model has %d states, above the limit of %d. The chain '
+            'enumerates the closed-class population vector over the %d stations the closed classes '
+            'visit, together with the service phases of the jobs in service at its FCFS '
+            'stations, and it carries %d classes. Lower options.config["bgaggr"] to aggregate '
+            'more of the closed chains into fewer classes, raise options.config["bgstates_max"] to '
+            'solve it anyway, or reduce the closed populations or the order of the service '
+            'processes.' % (int(nstates_bound), bgstates_max, Mc, B),
+            error_id='LINE:numerical:StateSpace')
+
+    # initial state: every class at the first station of its support
+    pop = np.zeros((Mc, B), dtype=int)
+    for b in range(B):
+        idx = np.where(supp[:, b])[0]
+        pop[idx[0] if idx.size else 0, b] = int(Nb[b])
+    insvc = {}
+    for i in phs:
+        m = np.zeros(nph[i], dtype=int)
+        free = min(int(pop[i].sum()), c_int[i])
+        for b in range(B):
+            take = min(free, pop[i, b])
+            if take > 0:
+                p0 = int(np.argmax(pa[i, b] > 0))
+                m[off[i, b] + p0] += take
+                free -= take
+        insvc[i] = m
+
+    def key(pop, insvc):
+        return tuple(pop.ravel().tolist()) + tuple(x for i in phs for x in insvc[i].tolist())
+
+    def unkey(k):
+        pop = np.array(k[:Mc * B], dtype=int).reshape(Mc, B)
+        ins, pos = {}, Mc * B
+        for i in phs:
+            ins[i] = np.array(k[pos:pos + nph[i]], dtype=int)
+            pos += nph[i]
+        return pop, ins
+
+    def arrive(pop, ins, j, b, w):
+        """Distribution over states after a class-b arrival at j: list of (pop, ins, prob)."""
+        pop = pop.copy(); pop[j, b] += 1
+        if not isph[j] or pop[j].sum() - 1 >= c_int[j]:
+            return [(pop, ins, w)]
+        out = []
+        for p, ap in enumerate(pa[j, b]):
+            if ap <= 0:
+                continue
+            ins2 = dict(ins); ins2[j] = ins[j].copy(); ins2[j][off[j, b] + p] += 1
+            out.append((pop, ins2, w * ap))
+        return out
+
+    def depart_start(pop, ins, i, w):
+        """After a departure at phased i (pop/ins already decremented), start a
+        waiting job in random order if one waits."""
+        e = int(pop[i].sum())
+        if e < c_int[i]:
+            return [(pop, ins, w)]
+        s = np.array([ins[i][off[i, b]:off[i, b] + nph[i, b]].sum() for b in range(B)])
+        wait = pop[i] - s
+        tot = wait.sum()
+        if tot <= 0:
+            return [(pop, ins, w)]
+        out = []
+        for b in range(B):
+            if wait[b] <= 0:
+                continue
+            for p, ap in enumerate(pa[i, b]):
+                if ap <= 0:
+                    continue
+                ins2 = dict(ins); ins2[i] = ins[i].copy(); ins2[i][off[i, b] + p] += 1
+                out.append((pop, ins2, w * (wait[b] / tot) * ap))
+        return out
+
+    def transitions(k):
+        pop, ins = unkey(k)
+        outl = []       # (dest_key, rate)
+        tput = np.zeros((Mc, B))
+        capb = np.zeros(Mc)
+        ubshare = np.zeros((Mc, B))
+        for i in range(Mc):
+            e = int(pop[i].sum())
+            if e == 0:
+                continue
+            if sched_names[i] == 'INF':
+                held = float(e)
+            else:
+                held = cshare[i, min(e, ngrid - 1)]
+            if held <= 0:
+                continue
+            capb[i] = held
+            if not isph[i]:
+                for b in range(B):
+                    if pop[i, b] == 0 or mu[i, b] == 0:
+                        continue
+                    r = held * (pop[i, b] / e) * mu[i, b]
+                    tput[i, b] = r
+                    ubshare[i, b] = pop[i, b] / e
+                    for j in range(Mc):
+                        if j == i or Pb[b][i, j] <= 0:
+                            continue
+                        pop2 = pop.copy(); pop2[i, b] -= 1
+                        for (pp, ii2, w) in arrive(pop2, ins, j, b, 1.0):
+                            outl.append((key(pp, ii2), r * Pb[b][i, j] * w))
+                continue
+            nsv = min(e, c_int[i])
+            f = held / nsv
+            for b in range(B):
+                o = off[i, b]
+                ubshare[i, b] = ins[i][o:o + nph[i, b]].sum() / nsv
+                for p in range(nph[i, b]):
+                    mcount = ins[i][o + p]
+                    if mcount == 0:
+                        continue
+                    # phase moves
+                    for q in range(nph[i, b]):
+                        if q == p or pT[i, b][p, q] <= 0:
+                            continue
+                        ins2 = dict(ins); ins2[i] = ins[i].copy()
+                        ins2[i][o + p] -= 1; ins2[i][o + q] += 1
+                        outl.append((key(pop, ins2), f * mcount * pT[i, b][p, q]))
+                    # completion
+                    rc = f * mcount * pt[i, b][p]
+                    if rc <= 0:
+                        continue
+                    tput[i, b] += rc
+                    pop2 = pop.copy(); pop2[i, b] -= 1
+                    ins2 = dict(ins); ins2[i] = ins[i].copy(); ins2[i][o + p] -= 1
+                    for (pp, ii3, w1) in depart_start(pop2, ins2, i, 1.0):
+                        for j in range(Mc):
+                            pij = Pb[b][i, j]
+                            if pij <= 0:
+                                continue
+                            for (pq, ii4, w2) in arrive(pp, ii3, j, b, w1):
+                                outl.append((key(pq, ii4), rc * pij * w2))
+        return outl, tput, capb, ubshare
+
+    k0 = key(pop, insvc)
+    index = {k0: 0}
+    keys = [k0]
+    rows, cols, vals = [], [], []
+    tputs, caps, ushares = [], [], []
+    h = 0
+    while h < len(keys):
+        k = keys[h]
+        outl, tp, cb, us = transitions(k)
+        tputs.append(tp); caps.append(cb); ushares.append(us)
+        for (kd, r) in outl:
+            if kd == k:
+                continue
+            if kd not in index:
+                index[kd] = len(keys)
+                keys.append(kd)
+            rows.append(h); cols.append(index[kd]); vals.append(r)
+        h += 1
+    nstates = len(keys)
+    Q = np.zeros((nstates, nstates))
+    for r_, c_, v_ in zip(rows, cols, vals):
+        Q[r_, c_] += v_
+    Q = ctmc_makeinfgen(Q)
+    pi = np.array([1.0]) if nstates == 1 else np.asarray(ctmc_solve(Q), dtype=float).ravel()
+    pi = np.maximum(pi, 0.0)
+    pi = pi / pi.sum()
+
+    space = np.zeros((nstates, Mc, B), dtype=int)
+    for s, k in enumerate(keys):
+        space[s] = np.array(k[:Mc * B], dtype=int).reshape(Mc, B)
+    totocc = space.sum(axis=2)
+    tputs = np.array(tputs); caps = np.array(caps); ushares = np.array(ushares)
+    QLen = np.zeros((Mc, B)); Tput = np.zeros((Mc, B)); Ubusy = np.zeros((Mc, B))
+    for b in range(B):
+        QLen[:, b] = pi @ space[:, :, b]
+        Tput[:, b] = pi @ tputs[:, :, b]
+    for i in range(Mc):
+        if sched_names[i] == 'INF':
+            Ubusy[i, :] = QLen[i, :]
+        else:
+            for b in range(B):
+                Ubusy[i, b] = float(pi @ (caps[:, i] * ushares[:, i, b])) / nservers[i]
+    return {'space': space, 'totocc': totocc, 'pi': pi, 'Q': Q,
+            'QLen': QLen, 'Tput': Tput, 'Ubusy': Ubusy, 'nstates': nstates}
+
+
 def bgchain_states(sn, config=None):
     """Number of states of the background-chain CTMC, WITHOUT building it.
 
@@ -349,6 +734,15 @@ def bgchain_states(sn, config=None):
     no_aggr = (R == 1) or (naggr >= R - 1)
     passes = [closed_chains[0]] if no_aggr else closed_chains
 
+    alpha = np.asarray(dem.alpha, dtype=float)
+    rates = np.asarray(sn.rates, dtype=float)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        S = 1.0 / rates
+    S[~np.isfinite(S)] = 0.0
+    nservers = np.asarray(sn.nservers, dtype=float).ravel()
+    sched_names = [_sched_name(sn, int(i)) for i in cst]
+    flow_one = np.ones(C)   # the phase COUNT does not depend on the mixing weights
+
     def _binomial(n, k):
         # nchoosek in floating point, so a chain far above any usable size still compares
         if k < 0 or k > n:
@@ -382,6 +776,25 @@ def bgchain_states(sn, config=None):
             n *= _binomial(Nb + m - 1, m - 1)
             if not np.isfinite(n):
                 return float('inf')
+        # A FCFS station serving a non-exponential law carries the
+        # phases of its jobs in service (bgchain_ctmc), which multiplies the
+        # count. The phase-free count is a lower bound of it, so a chain already
+        # above any usable size is not enumerated further.
+        if n <= _PHASED_COUNT_MAX:
+            Nbs = [int(round(sum(Nchain[c] for c in mem))) for mem in members]
+            suppm = np.zeros((Mc, len(members)), dtype=bool)
+            for b, mem in enumerate(members):
+                for o in mem:
+                    suppm[:, b] |= Vchain[cst, o] > GlobalConstants.Zero
+            phb = [[bgchain_class_ph(sn, int(i), mem, inchain, alpha, S, flow_one, Vchain)
+                    if mem else None for i in cst] for mem in members]
+            phs = _phased_stations(sched_names, phb, suppm, Nbs)
+            if phs:
+                orders = {}
+                for ii in phs:
+                    for b in range(len(members)):
+                        orders[ii, b] = phb[b][ii][1].shape[0] if phb[b][ii] is not None else 1
+                n = _phased_state_count(Nbs, suppm, phs, orders, nservers[cst])
         worst = max(worst, n)
     return worst
 
@@ -715,7 +1128,9 @@ class BgchainAlgorithm(MAMAlgorithm):
         Lchain = np.asarray(dem.Lchain, dtype=float)
         alpha = np.asarray(dem.alpha, dtype=float)
         Nchain = np.asarray(dem.Nchain, dtype=float).ravel()
-        refstat = np.asarray(sn.refstat, dtype=int).ravel()
+        # chain-level gauge, see sn_get_refstat_chain
+        from ....api.sn.refstat_chain import sn_get_refstat_chain
+        refstatchain = sn_get_refstat_chain(sn)
 
         inchain = {c: np.asarray(sn.inchain[c], dtype=int).ravel() for c in range(C)}
         isopenchain = np.array([bool(np.any(np.isinf(njobs[inchain[c]]))) for c in range(C)])
@@ -756,7 +1171,7 @@ class BgchainAlgorithm(MAMAlgorithm):
         lambda_chain = np.zeros(C)
         chain_arrival = {}
         for c in open_chains:
-            isrc = int(refstat[inchain[c][0]])
+            isrc = int(refstatchain[c])
             acc = None
             lam = 0.0
             for k in inchain[c]:
@@ -880,8 +1295,13 @@ class BgchainAlgorithm(MAMAlgorithm):
                 Pb = [_row_normalize(P) for P in Pb]
 
                 sched_names = [_sched_name(sn, int(i)) for i in cst]
+                # Service law of each background class at each support station:
+                # the chain carries the phases of the jobs in service wherever a
+                # FCFS station serves a non-exponential law (_phased_stations).
+                phb = [[bgchain_class_ph(sn, int(i), mem, inchain, alpha, S, Xclosed, Vchain)
+                        if mem else None for i in cst] for mem in members]
                 bg = bgchain_ctmc(Nb, STb, Pb, sched_names, nservers[cst],
-                                  cshare[cst, :], suppb, bgstates_max)
+                                  cshare[cst, :], suppb, bgstates_max, phb)
 
                 # Closed-class metrics of every chain this pass carries EXACTLY:
                 # the tagged one always, and every chain when nothing was aggregated.
@@ -911,7 +1331,7 @@ class BgchainAlgorithm(MAMAlgorithm):
                             TN[i, k] = x
                             UN[i, k] = q if sched_names[ii] == 'INF' else bg['Ubusy'][ii, b] * wk
                             RN[i, k] = q / x if x > GlobalConstants.Zero else 0.0
-                    iref = int(refstat[inchain[rb][0]])
+                    iref = int(refstatchain[rb])
                     tputref = float(TN[iref, inchain[rb]].sum())
                     vref = Vchain[iref, rb]
                     Xclosed[rb] = tputref / vref if vref > GlobalConstants.Zero else tputref
@@ -963,9 +1383,13 @@ class BgchainAlgorithm(MAMAlgorithm):
                         # Utilization Law: a c-server station holds TN*S/c
                         UN[i, k] = lambda_open[i, k] * S[i, k] / nservers[i]
 
-        for c in range(C):
-            for k in inchain[c]:
-                XN[k] = lambda_chain[c] if isopenchain[c] else Xclosed[c]
+        # a class's throughput is observed at its OWN reference station; the
+        # chain totals are the throughput of no single class (MATLAB
+        # solver_mam_bgchain, system measures)
+        refstat = np.asarray(sn.refstat).ravel().astype(int)
+        for k in range(K):
+            if 0 <= refstat[k] < M:
+                XN[k] = TN[refstat[k], k]
         CN = RN.sum(axis=0)
 
         for arr in (QN, UN, RN, TN, CN, XN):

@@ -390,6 +390,9 @@ SysResult<T> solver_get_avg_sys(const qn::NetworkStruct<T>& sn, const mva::AvgRe
     out.CN.assign(C, zero);
     out.XN.assign(C, zero);
     const std::size_t nsf = sn.nof_stateful();
+    // Station to station: a pass-through Router between a station and the
+    // reference station is folded out, as it was before every Router was stateful.
+    const Matrix<T> rtd = sn.rt_dynamics();
 
     for (std::size_t c = 0; c < C; ++c) {
         const std::vector<std::size_t>& inchain = sn.inchain[c];
@@ -402,7 +405,8 @@ SysResult<T> solver_get_avg_sys(const qn::NetworkStruct<T>& sn, const mva::AvgRe
         // Read off the routing matrix rather than from any one station's
         // throughput, because a chain completes wherever its routing returns to
         // the reference station and that can be several places at once.
-        const std::size_t ref = sn.classes[inchain[0] - 1].refstat;
+        // read at the chain anchor, which classes in the chain need not share
+        const std::size_t ref = ::line::api::sn_get_refstat_chain(sn)[c];
         if (ref != 0 && r.TN.rows() == M) {
             const std::size_t refsf = sn.stateful_of_station(ref);
             std::vector<std::size_t> ss;
@@ -419,7 +423,7 @@ SysResult<T> solver_get_avg_sys(const qn::NetworkStruct<T>& sn, const mva::AvgRe
                     if (std::isnan(tn)) continue;
                     for (std::size_t j = 0; j < ss.size(); ++j) {
                         const std::size_t s = ss[j];
-                        out.XN[c] = T(out.XN[c] + T(sn.rt((isf - 1) * K + (rr - 1),
+                        out.XN[c] = T(out.XN[c] + T(rtd((isf - 1) * K + (rr - 1),
                                                           (refsf - 1) * K + (s - 1)) *
                                                    r.TN(i, rr - 1)));
                     }
@@ -439,7 +443,7 @@ SysResult<T> solver_get_avg_sys(const qn::NetworkStruct<T>& sn, const mva::AvgRe
                     "getAvgSys: edge-based chain definition is not supported for open queueing "
                     "networks -- the chain holds a non-completing class, so there is no single "
                     "flow whose reciprocal is the cycle time");
-            const std::size_t refst = sn.classes[inchain[0] - 1].refstat;
+            const std::size_t refst = ::line::api::sn_get_refstat_chain(sn)[c];  // chain anchor
             T acc = zero;
             for (std::size_t j = 0; j < inchain.size(); ++j) {
                 const T v = T(alpha(refst - 1, inchain[j] - 1) * CNclass[inchain[j] - 1]);

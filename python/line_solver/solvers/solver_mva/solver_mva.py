@@ -1367,7 +1367,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             lambda_arr[k] = float(self.rates[source_ist, k]) * visits[k]
             mu[k] = float(self.rates[queue_ist, k])
             scv = float(self._sn.scv[queue_ist, k])
-            cs[k] = np.sqrt(scv) if np.isfinite(scv) and scv > 0 else 1.0
+            cs[k] = np.sqrt(scv) if np.isfinite(scv) and scv >= 0 else 1.0
 
         if np.any(lambda_arr <= 0) or np.any(mu <= 0):
             raise ValueError('solver_mva_qsys_sizebased_analyzer: invalid arrival or '
@@ -1377,6 +1377,12 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             line_warning('solver_mva_qsys_sizebased_analyzer',
                          'System is unstable (rho = %.4f >= 1).' % rho)
 
+        from ...constants import ProcessType
+        actual_method = 'mg1.' + sched_type.lower()
+        if sched_type == 'SJF' and any(
+            kind not in (ProcessType.DET, ProcessType.EXP, ProcessType.HYPEREXP) for kind in self._sn.procid[queue_ist]
+        ):
+            actual_method = 'mg1.sjf.fit'
         if sched_type == 'SRPT':
             W, _ = qsys_mg1_srpt(lambda_arr, mu, cs)
         elif sched_type == 'PSJF':
@@ -1387,7 +1393,23 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             W, _ = qsys_mg1_lrpt(lambda_arr, mu, cs)
         elif sched_type == 'SJF':
             # M/G/1 non-preemptive shortest job first (MATLAB case SchedStrategy.SJF)
-            W, _, _ = qsys_mg1_sjf(lambda_arr, mu, cs)
+            # Thin Poisson arrivals by their service branch and average back over each original class.
+            owners, weights, rates, cvs = [], [], [], []
+            for k, kind in enumerate(self._sn.procid[queue_ist]):
+                if kind == ProcessType.HYPEREXP:
+                    d0, d1 = self._sn.proc[queue_ist][k][:2]
+                    branch_rates = -np.diag(d0)
+                    probs = np.asarray(d1)[0] / branch_rates[0]
+                else:
+                    branch_rates, probs = [mu[k]], [1.0]
+                for rate, prob in zip(branch_rates, probs):
+                    if prob > 0:
+                        owners.append(k)
+                        weights.append(prob)
+                        rates.append(rate)
+                        cvs.append(1.0 if kind == ProcessType.HYPEREXP else cs[k])
+            branch_times, _, _ = qsys_mg1_sjf(lambda_arr[owners] * weights, rates, cvs)
+            W = np.bincount(owners, weights=np.asarray(weights) * np.ravel(branch_times), minlength=R)
         else:
             W, _ = qsys_mg1_setf(lambda_arr, mu, cs)
         W = np.asarray(W, dtype=float).flatten()
@@ -1421,7 +1443,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             'runtime': 0,
             'lastiter': 1,
             # the closed form used, as MATLAB's actualmethod
-            'method': 'mg1.' + sched_type.lower(),
+            'method': actual_method,
         }
         return self._result
 
@@ -1483,7 +1505,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         }
         return self._result
 
-    def _run_finite_source_analysis(self, variant):
+    def _run_finite_source_analysis(self, variant, lst=None):
         """Finite-source (machine repair) branch: N jobs cycling between a Delay
         (the operating time of the sources) and one FCFS Queue, in the variant
         finiteSourceVariant names:
@@ -1511,7 +1533,10 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         ES = 1.0 / rates[queue_ist, 0]
         if variant == 'mg1kk':
             line_debug('Using M/G/1/K/K exact solution (K=%d)' % N, options=self.options)
-            res = qsys_mg1kk(1.0 / EO, N, _sn_renewal_lst(sn, queue_ist), ES)
+            if lst is None:
+                lst = _sn_renewal_lst(sn, queue_ist)
+            # means only: the analyzer reads the Takacs means, never the chain
+            res = qsys_mg1kk(1.0 / EO, N, lst, ES, means_only=True)
         elif variant == 'ddckk':
             line_debug('Using D/D/c/K/K exact solution (c=%d, K=%d)' % (c, N), options=self.options)
             res = qsys_ddckk(EO, ES, c, N)
@@ -2386,10 +2411,77 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                   "completed in %.6fs." % (actualmethod, _t.time() - t0))
         return self
 
+    @staticmethod
+    def _marie_reason(sn):
+        """Why the 'marie' method cannot solve `sn`, or '' when it can.
+
+        Port of MATLAB mva_marie_reason.m, the one predicate that both
+        supportsModelMethod and the analyzer ask, so the reported and the run
+        answers cannot drift apart. The multiserver rule is keyed on the CHAIN
+        count, as there: the single-chain isolation carries a server count, the
+        multichain one does not.
+        """
+        from ...lang.base import SchedStrategy as _S
+        from ...api.sn.predicates import sn_has_fork_join
+        from ...api.solvers.mva.analyzers import _has_classdep_routing
+        njobs = np.asarray(sn.njobs, dtype=float).ravel()
+        nodetype = list(sn.nodetype) if sn.nodetype is not None else []
+        if np.any(np.isinf(njobs)) or any(nt == NodeType.SOURCE for nt in nodetype):
+            return ("The 'marie' method supports closed models only; this model has open "
+                    "classes. Use another SolverMVA method (e.g. 'default').")
+        if _has_classdep_routing(sn):
+            return ("The 'marie' method aggregates the classes of a chain into one demand "
+                    "vector, which is exact only when every class is routed alike; this model "
+                    "switches class or routes its classes with different probabilities. Use "
+                    "another SolverMVA method (e.g. 'default').")
+        if any(nt == NodeType.CACHE for nt in nodetype) or sn_has_fork_join(sn):
+            return ("The 'marie' method has no cache or fork-join arm. Use another "
+                    "SolverMVA method (e.g. 'default').")
+
+        def _nonempty(x):
+            if x is None:
+                return False
+            return len(x) > 0 if isinstance(x, (list, tuple, dict)) else np.size(x) > 0
+        if (_nonempty(getattr(sn, 'lldscaling', None)) or _nonempty(getattr(sn, 'cdscaling', None))
+                or _nonempty(getattr(sn, 'jdscaling', None))):
+            return ("The 'marie' method isolates each station from its chain demands and "
+                    "SCVs alone and carries no load-, class- or joint-dependent scaling. Use "
+                    "another SolverMVA method (e.g. 'default').")
+        M = int(sn.nstations)
+        ns_all = np.asarray(sn.nservers, dtype=float).ravel()
+        sched = sn.sched if sn.sched is not None else {}
+
+        def _sched_name(i):
+            sv = sched.get(i) if isinstance(sched, dict) else (sched[i] if i < len(sched) else None)
+            if sv is None:
+                return ''
+            return getattr(sv, 'name', None) or str(sv)
+        queue_ns = []
+        for i in range(M):
+            name = _sched_name(i)
+            is_delay = (not np.isfinite(ns_all[i])) or name == _S.INF.name
+            if is_delay:
+                continue
+            if name not in (_S.FCFS.name, _S.PS.name, _S.LCFSPR.name):
+                return ("The 'marie' method supports FCFS, PS, LCFSPR and Delay "
+                        "stations only; station %d has an unsupported scheduling strategy. Use "
+                        "another SolverMVA method." % (i + 1))
+            queue_ns.append(ns_all[i])
+        queue_ns = np.asarray(queue_ns, dtype=float)
+        queue_ns[~np.isfinite(queue_ns)] = 1.0
+        if int(sn.nchains) > 1 and np.any(queue_ns > 1):
+            return ("The 'marie' method supports multiserver queueing stations for "
+                    "single-chain models only; this model is multichain with a multiserver station.")
+        return ''
+
     def _run_marie(self):
         import time as _t
         t0 = _t.time()
         from ...api.pfqn.marie import pfqn_marie
+        # one predicate for the gate and the run (MATLAB solver_mva_marie_analyzer.m)
+        _why = SolverMVA._marie_reason(self._sn)
+        if _why:
+            raise LineUnsupportedError(_why, error_id='LINE:unsupported:Structure')
         if self.nclasses != 1:
             return self._run_marie_multi(t0)
         inf = self._marie_inf_mask()
@@ -2404,6 +2496,10 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                     if getattr(self._sn, 'scv', None) is not None
                     else np.ones(self.nstations))
         scv = np.asarray(scv_full, dtype=float)[~inf]
+        # the server count enters the isolation as min(n, c) rate scaling, as in
+        # solver_mva_marie_analyzer.m; dropping it solved a c-server queue as one server
+        ns = np.asarray(self.nservers, dtype=float).ravel()[~inf]
+        ns = np.where(np.isfinite(ns), ns, 1.0)
         if D.shape[0] == 0:
             # Nothing to isolate: with every station an infinite server the
             # aggregation-decomposition degenerates to the exact delay solution
@@ -2412,7 +2508,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             Qm = np.zeros(0)
             Um = np.zeros(0)
         else:
-            X, Qm, Um, Cm, it, mu = pfqn_marie(D, N, Z, scv)
+            X, Qm, Um, Cm, it, mu = pfqn_marie(D, N, Z, scv, nservers=ns)
             Xchain = float(np.asarray(X).flatten()[0])
             Qm = np.asarray(Qm, dtype=float).flatten()
             Um = np.asarray(Um, dtype=float).flatten()
@@ -2506,6 +2602,8 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                     if getattr(self._sn, 'scv', None) is not None
                     else np.ones((M, R)))
         scv = scv_full[~inf, :]
+        # a multiserver queue in a multichain model was refused by _marie_reason
+        # (mva_marie_reason.m keys that rule on the chain count) before this arm
         if D.shape[0] == 0:
             # Nothing to isolate: see the single-class arm above.
             X = np.zeros(R)
@@ -2575,6 +2673,54 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             fcfs.append('INF' not in name and 'PS' not in name)
         return njobs, fcfs
 
+    def _maybe_conway_resolve(self, result, deagg, Nchain, method, orig_ms, mi):
+        """Re-solve an unconverged, population-violating closed multiserver AMVA iterate with Conway."""
+        if getattr(result, 'converged', None) is not False:
+            return None
+        if method not in ('lin', 'gflin', 'egflin'):
+            return None
+        if orig_ms not in ('default', 'softmin', 'seidmann', 'suri', 'erlang'):
+            return None
+        N_arr = np.asarray(Nchain, dtype=float).ravel()
+        if not np.all(np.isfinite(N_arr)):
+            return None
+        _il = self._interlock_matrix()
+        if _il is not None and np.size(_il) > 0:
+            return None
+        _max_s, _ = self._amva_multiserver_rule(mi)
+        if _max_s <= 1:
+            return None
+        from ...api.sn import sn_has_product_form_not_het_fcfs, sn_has_load_dependence
+        if not sn_has_product_form_not_het_fcfs(self._sn) or sn_has_load_dependence(self._sn):
+            return None
+        if ((getattr(self._sn, 'cdscaling', None) is not None and np.size(self._sn.cdscaling) > 0)
+                or (getattr(self._sn, 'jdscaling', None) is not None and np.size(self._sn.jdscaling) > 0)):
+            return None
+        from ...api.solvers.mva.analyzers import _amva_conserves_population, solver_amva as _api_amva
+        if _amva_conserves_population(self._sn, deagg.Q, N_arr):
+            return None
+        from ...api.io.logging import line_warning
+        from ...api.solvers.mva.handler import SolverMVAOptions as _ApiOpts
+        line_warning(
+            'solver_amva',
+            'AMVA (%s multiserver) did not converge and violates the closed populations; '
+            're-solving with the Conway multiserver linearizer.',
+            orig_ms,
+        )
+        _o = _ApiOpts()
+        _o.method = method
+        _o.tol = self.options.tol
+        _o.iter_tol = self.options.iter_tol
+        _o.iter_max = getattr(self.options, 'iter_max', None) or self.options.max_iter
+        _o.init_sol = getattr(self.options, 'init_sol', None)
+        _cfg = dict(self.options.config) if isinstance(getattr(self.options, 'config', None), dict) else {}
+        _cfg['multiserver'] = 'conway'
+        _o.config = _cfg
+        _cw = _api_amva(self._sn, _o)
+        self._lastiter = int(getattr(result, 'totiter', 0) or 0) + int(getattr(_cw, 'it', 0) or 0)
+        self._lastconverged = None
+        return _cw
+
     def _amva_multiserver_rule(self, mi):
         """(max finite server count over the AMVA queueing stations, config rule).
 
@@ -2607,6 +2753,25 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         """
         max_servers, rule = self._amva_multiserver_rule(mi)
         return max_servers > 1 and rule == 'softmin'
+
+    def _bs_needs_amvald(self):
+        """True when 'bs' must go to solver_amvald rather than pfqn_bs.
+
+        MATLAB solver_amva.m runs pfqn_bs only inside its product-form branch and
+        hands every other closed model to solver_amvald under the 'bs' name, whose
+        plain arms are Schweitzer's (N_r-1)/N_r estimate with the het-FCFS and
+        multiserver corrections. The exits, in MATLAB's order: an interlocked
+        model (only solver_amvald carries the correction), cond1 (not strict
+        product form, het FCFS included) and cond2 (load dependence).
+        """
+        if self._sn is None:
+            return False
+        IL = self._interlock_matrix()
+        if IL is not None and np.size(IL) > 0:
+            return True
+        from ...api.sn import sn_has_product_form_not_het_fcfs
+        from ...api.sn.predicates import sn_has_load_dependence
+        return (not sn_has_product_form_not_het_fcfs(self._sn)) or sn_has_load_dependence(self._sn)
 
     def _lin_family_needs_amvald(self, mi):
         """True when lin/gflin/egflin must go to solver_amvald for multiserver.
@@ -2825,10 +2990,10 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         if _bfam in ('aba', 'bjb', 'pb', 'gb', 'sb', 'mw', 'pbh', 'bjbh',
                      'cbh', 'ssd', 'cub', 'mbjb', 'sib', 'scb', 'ldac',
                      'looping'):
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 "Method '%s' is a bound method served by SolverBA; use "
                 "SolverBA(model, method='%s'). Bound methods were moved out of "
-                "SolverMVA." % (_m0, _m0))
+                "SolverMVA." % (_m0, _m0), error_id='LINE:unsupported:Method')
         # lang='java' delegates to the canonical JAR, populating the native result container; imported lazily so a JVM-free install never touches this path.
         if getattr(self.options, 'lang', 'python') == 'java':
             # native OI/PAS gate applied before lang='java' delegation so both langs raise the same exception rather than an opaque JAR RuntimeError.
@@ -2872,10 +3037,9 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         _method = str(getattr(self.options, 'method', 'default')).lower()
         _use_rqna_feats = (_method == 'rqna')
         if not _use_rqna_feats and _method == 'default' and self._sn is not None:
-            from ...api.sn import sn_has_bursty_arrival
-            _use_rqna_feats = (self._sn.nclasses == 1
-                               and np.all(np.isinf(self._sn.njobs))
-                               and sn_has_bursty_arrival(self._sn))
+            # the resolution itself, so a bursty model whose rqna feature set
+            # refuses it (a multiserver station) falls through as resolveMethod does
+            _use_rqna_feats = (self.resolveMethod(self.options) == 'rqna')
 
         # reject features outside MVA featset (finite capacity, FCR, JSQ/RROBIN, ...) not silently give unconstrained product-form; mirrors runAnalyzerChecks.
         model = getattr(self, 'model', None)
@@ -2933,11 +3097,12 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         # The closed Delay + FCFS Queue cycle has finite-source closed forms
         # (M/G/1/K/K, D/D/c/K/K, M/M/c/K/K) that hold outside product form too
         # (MATLAB mvaDispatch.m isFiniteSource branch).
-        _fs_variant = SolverMVA.finiteSourceVariant(self._sn, _method) if self._sn is not None else ''
+        _fs_lst = []
+        _fs_variant = SolverMVA.finiteSourceVariant(self._sn, _method, _fs_lst) if self._sn is not None else ''
         if _fs_variant:
             line_debug("Closed Delay + FCFS Queue cycle, routing to finite_source_analyzer",
                        options=self.options)
-            result = self._run_finite_source_analysis(_fs_variant)
+            result = self._run_finite_source_analysis(_fs_variant, _fs_lst[0] if _fs_lst else None)
             self._print_completion_banner(result)
             return result
 
@@ -3159,7 +3324,9 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         # The closed-population AMVA family (Bard-Schweitzer, SQNI, Tay, SCAT,
         # AQL, QSA, Bard LCP, JMT Chow, Hsieh-Lam PAM, clustering, Improved
         # Linearizer, Akyildiz-Bolch, Schmidt) lives ONLY in the closed
-        # product-form branch below. The same predicate the report gates on
+        # product-form branch below, save Bard-Schweitzer, whose name
+        # solver_amvald's plain arms implement (_bs_needs_amvald). The same
+        # predicate the report gates on
         # decides here, so a name the report offers is a name that runs, and a
         # name it withholds errors by name instead of being answered with a
         # table of zeros or with the qd-family numbers under someone else's.
@@ -4530,6 +4697,9 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                         )
 
                     self._apply_interlock(amvald_options)
+                    _orig_ms = self._amva_multiserver_rule(mi)[1]
+                    if _orig_ms in ('conway', 'erlang', 'krzesinski'):
+                        amvald_options.config.multiserver = 'default'
                     result = solver_amvald(
                         self._sn, Lchain, STchain, Vchain, alpha,
                         Nchain, SCVchain, refstatchain, amvald_options
@@ -4545,12 +4715,16 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                         self._sn, Lchain, None, STchain, Vchain, alpha,
                         None, Uchain_for_deagg, result.R, result.T, None, result.X
                     )
-
-                    QN = deagg.Q
-                    UN = deagg.U
-                    RN = deagg.R
-                    TN = deagg.T
-                    XN = deagg.X.flatten()
+                    _cw = self._maybe_conway_resolve(result, deagg, Nchain, 'lin', _orig_ms, mi)
+                    if _cw is not None:
+                        QN, UN, RN, TN = _cw.Q, _cw.U, _cw.R, _cw.T
+                        XN = _cw.X.flatten()
+                    else:
+                        QN = deagg.Q
+                        UN = deagg.U
+                        RN = deagg.R
+                        TN = deagg.T
+                        XN = deagg.X.flatten()
                     AN = TN.copy()
                     used_chain_deaggregation = True
                 elif not has_product_form_early:
@@ -4668,7 +4842,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
 
                         XN = XN_out.flatten()
 
-            elif method == 'bs' and not self._amva_softmin_multiserver(mi):
+            elif method == 'bs' and not self._amva_softmin_multiserver(mi) and not self._bs_needs_amvald():
                 line_debug("Using bound method: %s", method, options=self.options)
                 # Bard-Schweitzer needs solver tol/iter, warm start, per-station sched explicit, else api defaults (looser tol, all-PS); mirrors solver_amva.m:148.
                 from ...lang.base import SchedStrategy as _SchedBase
@@ -4834,9 +5008,19 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                     self._amva_seidmann_unapply(QN, RN, TN, queue_indices, L, mi, XN)
 
             elif method in ('pamb', 'pami', 'pamt'):
-                # Hsieh-Lam proportional approximations, noniterative
+                # Hsieh-Lam proportional approximations, noniterative. pfqn_pam has
+                # no server-count argument, so a multiserver model is Seidmann-
+                # transformed first, as MATLAB solver_amva.m does for its whole
+                # product-form arm; without it every station was solved as a
+                # single server (X 0.604 against the exact 1.068 on Delay +
+                # FCFS c=3 + PS, N=[4,3]).
                 from ...api.pfqn import pfqn_pam
-                XN_out, QN_out, UN_out, RN_out = pfqn_pam(L, N, Z, method)
+                _pm_L, _pm_Z = L, Z
+                _pm_max_servers, _pm_rule = self._amva_multiserver_rule(mi)
+                _pm_seidmann = _pm_max_servers > 1 and _pm_rule in ('default', 'seidmann')
+                if _pm_seidmann:
+                    _pm_L, _pm_Z = self._amva_seidmann(L, Z, mi)
+                XN_out, QN_out, UN_out, RN_out = pfqn_pam(_pm_L, N, _pm_Z, method)
                 self._lastiter = 1
                 TN_out = np.tile(XN_out, (QN_out.shape[0], 1))
                 for idx, q_idx in enumerate(queue_indices):
@@ -4846,14 +5030,22 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                     TN[q_idx, :] = TN_out[idx, :]
                     AN[q_idx, :] = TN_out[idx, :]
                 XN = XN_out.flatten()
+                if _pm_seidmann:
+                    self._amva_seidmann_unapply(QN, RN, TN, queue_indices, L, mi, XN)
 
             elif method == 'clust':
-                # de Souza e Silva-Lavenberg-Muntz clustering approximation
+                # de Souza e Silva-Lavenberg-Muntz clustering approximation, on the
+                # Seidmann-transformed demands for a multiserver model (as pamb/bs)
                 from ...api.pfqn import pfqn_clust
                 _cl_tol = getattr(self.options, 'tol', None) or 1e-6
                 _cl_imax = getattr(self.options, 'iter_max', None) or 1000
+                _cl_L, _cl_Z = L, Z
+                _cl_max_servers, _cl_rule = self._amva_multiserver_rule(mi)
+                _cl_seidmann = _cl_max_servers > 1 and _cl_rule in ('default', 'seidmann')
+                if _cl_seidmann:
+                    _cl_L, _cl_Z = self._amva_seidmann(L, Z, mi)
                 XN_out, QN_out, UN_out, RN_out, _cliter = pfqn_clust(
-                    L, N, Z, None, None, 'lin', _cl_tol, _cl_imax)
+                    _cl_L, N, _cl_Z, None, None, 'lin', _cl_tol, _cl_imax)
                 self._lastiter = _cliter
                 self._lastiterbudget = _cl_imax
                 TN_out = np.tile(XN_out, (QN_out.shape[0], 1))
@@ -4864,6 +5056,8 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                     TN[q_idx, :] = TN_out[idx, :]
                     AN[q_idx, :] = TN_out[idx, :]
                 XN = XN_out.flatten()
+                if _cl_seidmann:
+                    self._amva_seidmann_unapply(QN, RN, TN, queue_indices, L, mi, XN)
 
             elif method == 'dmlin':
                 # de Souza e Silva-Muntz Improved Linearizer: the Linearizer
@@ -5126,6 +5320,9 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
 
                         # Call solver_amvald
                         self._apply_interlock(amvald_options)
+                        _orig_ms = self._amva_multiserver_rule(mi)[1]
+                        amvald_options.config.multiserver = 'default' if _orig_ms in (
+                            'conway', 'erlang', 'krzesinski') else _orig_ms
                         result = solver_amvald(
                             self._sn, Lchain, STchain, Vchain, alpha,
                             Nchain, SCVchain, refstatchain, amvald_options
@@ -5142,13 +5339,17 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                             self._sn, Lchain, None, STchain, Vchain, alpha,
                             None, Uchain_for_deagg, result.R, result.T, None, result.X
                         )
-
-                        # Copy disaggregated results
-                        QN = deagg.Q
-                        UN = deagg.U
-                        RN = deagg.R
-                        TN = deagg.T
-                        XN = deagg.X.flatten()
+                        _cw = self._maybe_conway_resolve(result, deagg, Nchain, method, _orig_ms, mi)
+                        if _cw is not None:
+                            QN, UN, RN, TN = _cw.Q, _cw.U, _cw.R, _cw.T
+                            XN = _cw.X.flatten()
+                        else:
+                            # Copy disaggregated results
+                            QN = deagg.Q
+                            UN = deagg.U
+                            RN = deagg.R
+                            TN = deagg.T
+                            XN = deagg.X.flatten()
                         AN = TN.copy()
                         used_chain_deaggregation = True
                     else:
@@ -5303,7 +5504,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             elif method in ('qd', 'qdlin', 'qli', 'fli') or method == 'priomva' or (
                     method in ('lin', 'gflin', 'egflin')
                     and (_amva_needs_amvald(self._sn) or self._lin_family_needs_amvald(mi))) or (
-                    method == 'bs' and self._amva_softmin_multiserver(mi)):
+                    method == 'bs' and (self._amva_softmin_multiserver(mi) or self._bs_needs_amvald())):
                 # 'priomva' is UNCONDITIONAL here: the preemptive-resume arm lives in
                 # solver_amvald's forward step and nowhere else, so a priomva model that
                 # fell through this chain reached the exact-MVA `else` below and was
@@ -5352,16 +5553,22 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                     self._sn, Lchain, None, STchain, Vchain, alpha,
                     None, Uchain_for_deagg, result.R, result.T, None, result.X
                 )
-                QN = deagg.Q
-                UN = deagg.U
-                RN = deagg.R
-                TN = deagg.T
-                XN = deagg.X.flatten()
-                AN = TN.copy()
-                # class-dependent stations report Util=T*S/peak (sn.cdscalingpeak); mirrors the post-pass MATLAB solver_amvald.m applies to the 'amva' arm.
-                from ...api.solvers.mva.amvald import solver_amvald_cd_peak_post, solver_amvald_jd_peak_post
-                UN = solver_amvald_cd_peak_post(self._sn, UN, TN)
-                UN = solver_amvald_jd_peak_post(self._sn, UN, TN)
+                _cw = self._maybe_conway_resolve(result, deagg, Nchain, method, _ms, mi)
+                if _cw is not None:
+                    QN, UN, RN, TN = _cw.Q, _cw.U, _cw.R, _cw.T
+                    XN = _cw.X.flatten()
+                    AN = TN.copy()
+                else:
+                    QN = deagg.Q
+                    UN = deagg.U
+                    RN = deagg.R
+                    TN = deagg.T
+                    XN = deagg.X.flatten()
+                    AN = TN.copy()
+                    # class-dependent stations report Util=T*S/peak (sn.cdscalingpeak); mirrors the post-pass MATLAB solver_amvald.m applies to the 'amva' arm.
+                    from ...api.solvers.mva.amvald import solver_amvald_cd_peak_post, solver_amvald_jd_peak_post
+                    UN = solver_amvald_cd_peak_post(self._sn, UN, TN)
+                    UN = solver_amvald_jd_peak_post(self._sn, UN, TN)
                 used_chain_deaggregation = True
 
 
@@ -5960,7 +6167,10 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                 self.prob = None
 
         result_adapter = ResultAdapter(self._result)
-        return get_prob_aggr(self._get_network_struct(), result_adapter, ist)
+        # The solver's method is passed through: getProbAggr.m answers
+        # method 'exact' on a closed model with the exact product-form marginal.
+        return get_prob_aggr(self._get_network_struct(), result_adapter, ist,
+                             method=self.options.method)
 
     def getProbMarg(
         self, ist: int, jobclass: int, state_m: Optional[np.ndarray] = None
@@ -6005,7 +6215,9 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                 self.prob = None
 
         result_adapter = ResultAdapter(self._result)
-        return get_prob_marg(self._get_network_struct(), result_adapter, ist, jobclass)
+        # getProbMarg.m refuses method 'exact' on a multiserver closed model.
+        return get_prob_marg(self._get_network_struct(), result_adapter, ist, jobclass,
+                             method=self.options.method)
 
     def getProbSysAggr(self) -> Tuple[float, float]:
         """
@@ -6044,7 +6256,10 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                 self.prob = None
 
         result_adapter = ResultAdapter(self._result)
-        return get_prob_sys_aggr(self._get_network_struct(), result_adapter)
+        # As getProbSysAggr.m: method 'exact' on a closed model gives the exact
+        # product-form joint.
+        return get_prob_sys_aggr(self._get_network_struct(), result_adapter,
+                                 method=self.options.method)
 
     def getProbNormConstAggr(self) -> float:
         """
@@ -6746,7 +6961,8 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         """
         Get response time cumulative distribution function (CDF).
 
-        Uses exponential approximation: CDF(t) = 1 - exp(-t / E[R])
+        At a delay station the response distribution is the service law.
+        At other stations the exponential fit is CDF(t) = 1 - exp(-t / E[R])
         where E[R] is the mean response time from MVA.
 
         Args:
@@ -6758,9 +6974,8 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             from the 0.001 to the 0.999 quantile, or None for a pair with zero
             response time (MATLAB's cell shape, ``cdf_cell``).
 
-        Notes:
-            - Uses exponential approximation for single-class exponential service
-            - For multi-phase or non-exponential, this is approximate
+        At a delay station the per-visit response follows the service law. At a
+        queue this fallback matches an exponential distribution to the solved mean.
 
         Example:
             >>> RD = solver.getCdfRespT()
@@ -6770,43 +6985,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         if getattr(self.options, 'lang', 'python') == 'java':
             from ..jar_dispatch import cdf_respt_via_jar
             return solver_cdf_cell(self, cdf_respt_via_jar(self))
-        if self._result is None:
-            self._ensureAvgResults()
-
-        if R is None:
-            R = self._result['RN']
-
-        RD = []  # Result list
-
-        for i in range(self.nstations):
-            for r in range(self.nclasses):
-                mean_resp_t = R[i, r]
-
-                # Skip if no response time (no service at this station)
-                if mean_resp_t <= 0:
-                    continue
-
-                # Exponential CDF: F(t) = 1 - exp(-t/mean)
-                # Rate parameter: lambda = 1 / mean_resp_t
-                lambda_rate = 1.0 / mean_resp_t
-
-                # Generate time points from quantiles
-                # Use quantiles 0.001 to 0.999 to avoid singularities
-                quantiles = np.linspace(0.001, 0.999, 100)
-                times = -np.log(1 - quantiles) / lambda_rate
-
-                # Compute CDF values
-                cdf_vals = 1 - np.exp(-lambda_rate * times)
-
-                # Store result
-                RD.append({
-                    'station': i + 1,  # 1-based indexing
-                    'class': r + 1,    # 1-based indexing
-                    't': times,
-                    'p': cdf_vals,
-                })
-
-        return solver_cdf_cell(self, RD)
+        return super().getCdfRespT(R)
 
     def getPerctRespT(
         self,
@@ -6817,7 +6996,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         """
         Extract percentiles from response time distribution.
 
-        Computes percentile points from the exponential CDF approximation.
+        Uses the service law at delays and a mean-matched exponential fit elsewhere.
 
         Args:
             percentiles: List of percentiles to extract (0-100)
@@ -6838,9 +7017,8 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             is t_p = -ln(1-p) * E[R] with p in [0,1].
 
         Notes:
-            Percentiles outside (0,100) are clipped, stations with zero response
-            time give empty lists, and results match the exponential percentile
-            formula.
+            Percentiles must lie in (0,100). Stations with zero response
+            time give empty lists. The Method column identifies the distribution used.
 
         Example::
 
@@ -6862,21 +7040,20 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             percentiles = [10, 25, 50, 75, 90, 95, 99]
 
         # Normalize percentiles to [0, 100]
-        percentiles = np.asarray(percentiles)
-        percentiles = np.clip(percentiles, 0.01, 99.99)
+        percentiles = np.atleast_1d(np.asarray(percentiles, dtype=float))
+        if not np.all((percentiles > 0) & (percentiles < 100)):
+            raise ValueError("percentiles must lie strictly between 0 and 100")
         percentiles_normalized = percentiles / 100.0  # Convert to [0, 1]
 
-        # Get CDFs
-        from ..base import cdf_cells
-        RD = self.getCdfRespT()
+        means = self.getAvgRespT()
 
         PercRT = []
         rows = []
 
         # Create column names for DataFrame
-        perc_col_names = [f'P{int(p)}' for p in percentiles]
+        perc_col_names = [f"P{np.format_float_positional(float(p), trim='-')}" for p in percentiles]
 
-        for ci, cr, _F, _t in cdf_cells(RD):
+        for ci, cr in zip(*np.where(np.isfinite(means) & (means > 0))):
             station = ci + 1
             class_id = cr + 1
 
@@ -6884,16 +7061,8 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             if jobclass is not None and class_id != jobclass:
                 continue
 
-            # Extract mean response time
-            mean_resp_t = self._result['RN'][station - 1, class_id - 1]
-
-            if mean_resp_t <= 0:
-                continue
-
-            # Compute percentile values using exponential formula
-            # For exponential: t_p = -ln(1-p) * E[R]
-            lambda_rate = 1.0 / mean_resp_t
-            perc_values = -np.log(1 - percentiles_normalized) / lambda_rate
+            perc_values, law_method = self._response_quantiles(
+                ci, cr, means[ci, cr], percentiles_normalized)
 
             # Store in result list
             PercRT.append({
@@ -6901,6 +7070,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                 'class': class_id,
                 'percentiles': percentiles.tolist(),
                 'values': perc_values.tolist(),
+                'method': law_method,
             })
 
             # Add row to DataFrame
@@ -6908,6 +7078,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                 'Station': self.station_names[station - 1] if station - 1 < len(self.station_names) else f'Station{station}',
                 'Class': self.class_names[class_id - 1] if class_id - 1 < len(self.class_names) else f'Class{class_id}',
             }
+            row_data['Method'] = law_method
             for perc_col, perc_val in zip(perc_col_names, perc_values):
                 row_data[perc_col] = perc_val
 
@@ -7035,9 +7206,14 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                 if not oqnrc_scope_reason(self._sn)[0]:
                     return 'oqnrc'
             from ...api.sn import sn_has_bursty_arrival
+            # RQNA is a candidate, not a verdict: when its own feature set
+            # refuses the model (a multiserver station: its workload is the
+            # GI/G/1 one) the resolution falls through to the next candidate
+            # instead of naming a method that cannot run.
             if (self._sn.nclasses == 1
                     and np.all(np.isinf(self._sn.njobs))
-                    and sn_has_bursty_arrival(self._sn)):
+                    and sn_has_bursty_arrival(self._sn)
+                    and self.supportsModelMethod('rqna')[0]):
                 return 'rqna'
             # A single-class open station with reneging: resolve to the
             # abandonment method BEFORE the feature gate runs, which is what
@@ -7356,6 +7532,10 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             if ok:
                 from ...api.solvers.mva.mapqn import mva_supports_mapqn
                 ok, reason = mva_supports_mapqn(sn, method)
+            if ok and mva_base_method(method) == 'marie':
+                # MATLAB SolverMVA.supportsMarie: the predicate the analyzer raises on
+                reason = SolverMVA._marie_reason(sn)
+                ok = not reason
             if ok and method == 'gimc':
                 # MATLAB SolverMVA.supportsQueueingSystem 'gimc' premise
                 reason = SolverMVA.gimcPremiseReason(sn)
@@ -7386,7 +7566,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         return why + " Use method 'mgisrgi', which takes any Markovian patience."
 
     @staticmethod
-    def finiteSourceVariant(sn, method):
+    def finiteSourceVariant(sn, method, lst_out=None):
         """The finite-source closed form _run_finite_source_analysis answers
         under METHOD on a closed single-class model of N jobs cycling between a
         Delay and one FCFS Queue (one visit each), or '' when there is none:
@@ -7397,6 +7577,10 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
           exponential (product form covers that case)
         - ``'ddckk'``: deterministic Delay and service, c servers
         - ``'mmckk'``: exponential Delay and service, c servers (by name)
+
+        The renewal LST of the queue's service is built only when an
+        ``'mg1kk'`` answer hinges on it (a PH fit and a rank test); when
+        ``lst_out`` is a list it is appended there, so the analyzer reuses it.
 
         Mirrors MATLAB SolverMVA.finiteSourceVariant.
         """
@@ -7433,8 +7617,13 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         dexp, qexp = pd_ == _PT.EXP, pq_ == _PT.EXP
         ddet, qdet = pd_ == _PT.DET, pq_ == _PT.DET
         single = nserv == 1 or N == 1
-        from ...api.sn.renewal_lst import sn_renewal_lst
-        renewal = sn_renewal_lst(sn, queue_ist) is not None
+        lst = None
+        if dexp and single and (method == 'mg1kk' or (not qexp and method in ('default', 'exact'))):
+            from ...api.sn.renewal_lst import sn_renewal_lst
+            lst = sn_renewal_lst(sn, queue_ist)
+            if lst is not None and lst_out is not None:
+                lst_out.append(lst)
+        renewal = lst is not None
         if method in ('default', 'exact'):
             if dexp and single and not qexp and renewal:
                 return 'mg1kk'

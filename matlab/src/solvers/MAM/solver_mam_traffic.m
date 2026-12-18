@@ -101,7 +101,16 @@ for ind=1:I
         elseif length(FLOWS)==1
             ARV{ind} = FLOWS{1};
         else %length(FLOWS)==0
-            ARV{ind} = LINKS{jnd,1}; % all links are zeros, take one
+            % no flow into this node carries traffic: take any (zero-rate) link
+            % INTO it, else a silent MMAP with one mark per class
+            arv = [{0,0}, repmat({0},1,R)];
+            for jnc=1:Inc
+                if ~isempty(LINKS{jnc,inc})
+                    arv = LINKS{jnc,inc};
+                    break;
+                end
+            end
+            ARV{ind} = arv;
         end
     else
         ARV{ind} = [];

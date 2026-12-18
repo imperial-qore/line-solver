@@ -215,17 +215,29 @@ public class RoutingMatrix implements Serializable {
     }
 
     public void addNode(Node node) {
-        if (this.nodes.contains(node)) {
-            return;
+        if (registerNode(node)) {
+            expandRoutings();
         }
+    }
 
+    /**
+     * Appends {@code node} to the node list and index map without resizing the class-pair routing matrices;
+     * returns false when the node is already registered. A caller adding several nodes registers them all and
+     * then calls {@link #expandRoutings()} once.
+     */
+    private boolean registerNode(Node node) {
+        if (this.nodes.contains(node)) {
+            return false;
+        }
         int nodeIdx = this.nodes.size();
-
         this.nodes.add(node);
         this.nodeIndexMap.put(node, nodeIdx);
+        return true;
+    }
 
+    /** Resizes every class-pair routing matrix to the current node count, keeping its entries. */
+    private void expandRoutings() {
         int I = this.nodes.size();
-
         for (List<Matrix> classArray : this.routings) {
             for (int i = 0; i < classArray.size(); i++)
                 classArray.get(i).expandMatrix(I, I, classArray.get(i).getNonZeros());
@@ -324,7 +336,11 @@ public class RoutingMatrix implements Serializable {
         }
 
         //line 209 - 220
+        // The class switch nodes are registered first and the K^2 class-pair matrices are resized ONCE to the final
+        // node count: resizing them per added node (addNode) cost one expansion of every matrix per class switch,
+        // 12.8% of LQN2QN.convert on 51-replication-flat. Nothing reads the routings inside this loop.
         int[][] csid = new int[nNodes][nNodes];
+        boolean csAdded = false;
         for (int i = 0; i < nNodes; i++) {
             for (int j = 0; j < nNodes; j++) {
                 Matrix classRouting = csnodematrix.get(i).get(j);
@@ -332,10 +348,13 @@ public class RoutingMatrix implements Serializable {
                     String csname = "CS_" + nodes.get(i).getName() + "_to_" + nodes.get(j).getName();
                     ClassSwitch csnode = new ClassSwitch(model, csname, classRouting);
                     csnode.autoAdded = true;
-                    this.addNode(csnode); //line 239 - 243
+                    csAdded |= this.registerNode(csnode); //line 239 - 243
                     csid[i][j] = model.getNumberOfNodes() - 1;
                 }
             }
+        }
+        if (csAdded) {
+            this.expandRoutings();
         }
 
         // lines 222-233

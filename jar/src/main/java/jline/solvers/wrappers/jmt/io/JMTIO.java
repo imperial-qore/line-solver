@@ -354,21 +354,21 @@ public class JMTIO {
         int nclasses = sn.nclasses;
         Matrix[][] result = new Matrix[nclasses][];
 
-        Map<Integer, Double> jobArvTimes = new HashMap<>();
-        Map<Integer, Integer> jobClasses = new HashMap<>();
-
-        for (String[] row : arvData) {
-            if (row.length >= 4) {
-                try {
-                    double timestamp = Double.parseDouble(row[1]);
-                    int jobId = (int) Double.parseDouble(row[2]);
-                    String className = row[3].trim();
-                    int classIdx = findClassIndex(sn, className);
-
-                    jobArvTimes.put(jobId, timestamp);
-                    jobClasses.put(jobId, classIdx);
-                } catch (NumberFormatException e) {
-                    // Skip malformed rows
+        List<double[]> arrivals = new ArrayList<>();
+        List<double[]> departures = new ArrayList<>();
+        for (int pass = 0; pass < 2; pass++) {
+            List<String[]> rows = pass == 0 ? arvData : depData;
+            List<double[]> into = pass == 0 ? arrivals : departures;
+            for (String[] row : rows) {
+                if (row.length >= 4) {
+                    try {
+                        double timestamp = Double.parseDouble(row[1]);
+                        double jobId = Math.floor(Double.parseDouble(row[2]));
+                        int classIdx = findClassIndex(sn, row[3].trim());
+                        into.add(new double[]{timestamp, jobId, classIdx});
+                    } catch (NumberFormatException e) {
+                        // Skip malformed rows
+                    }
                 }
             }
         }
@@ -379,26 +379,13 @@ public class JMTIO {
             respTimes.add(new ArrayList<>());
             arvTimestamps.add(new ArrayList<>());
         }
-
-        for (String[] row : depData) {
-            if (row.length >= 4) {
-                try {
-                    double depTimestamp = Double.parseDouble(row[1]);
-                    int jobId = (int) Double.parseDouble(row[2]);
-
-                    if (jobArvTimes.containsKey(jobId)) {
-                        double arvTime = jobArvTimes.get(jobId);
-                        int classIdx = jobClasses.get(jobId);
-                        double respTime = depTimestamp - arvTime;
-
-                        if (classIdx >= 0 && classIdx < nclasses) {
-                            respTimes.get(classIdx).add(respTime);
-                            arvTimestamps.get(classIdx).add(arvTime);
-                        }
-                    }
-                } catch (NumberFormatException e) {
-                    // Skip malformed rows
-                }
+        // Passages paired by job id, as MATLAB JMTIO.parseTranRespT does: one
+        // sample per visit, none for a dropped or a preloaded job.
+        for (double[] p : pairLogPassages(arrivals, departures)) {
+            int classIdx = (int) p[2];
+            if (classIdx >= 0 && classIdx < nclasses) {
+                respTimes.get(classIdx).add(p[1]);
+                arvTimestamps.get(classIdx).add(p[0]);
             }
         }
 
@@ -418,6 +405,89 @@ public class JMTIO {
         }
 
         return result;
+    }
+
+    /**
+     * Pairs the arrival and departure records of one logged node BY JOB ID: the
+     * pairing rule of MATLAB {@code JMTIO.parseTranRespT}.
+     *
+     * <p>A job's passages are its arrivals, each matched with the departure that
+     * follows it. A dropped job (logged on arrival, never on departure) and a job
+     * still inside at the end leave an unmatched arrival, which is discarded; a
+     * departure with no arrival before it (a job already at the node when
+     * logging started) is discarded too. A fed-back job departs and re-arrives AT
+     * THE SAME TIMESTAMP, so records sharing a timestamp are taken
+     * departure-first when the job is inside the node and arrival-first
+     * otherwise.
+     *
+     * @param arrivals   rows {timestamp, jobId, classIdx}
+     * @param departures rows {timestamp, jobId, classIdx}
+     * @return one row {arrivalTimestamp, responseTime, arrivalClassIdx, jobId}
+     *         per passage, in job-id then time order
+     */
+    public static List<double[]> pairLogPassages(List<double[]> arrivals, List<double[]> departures) {
+        java.util.TreeMap<Double, List<double[]>> byJob = new java.util.TreeMap<>();
+        for (double[] a : arrivals) {
+            List<double[]> evs = byJob.get(a[1]);
+            if (evs == null) {
+                evs = new ArrayList<>();
+                byJob.put(a[1], evs);
+            }
+            evs.add(new double[]{a[0], 1.0, a[2]});
+        }
+        for (double[] d : departures) {
+            List<double[]> evs = byJob.get(d[1]);
+            if (evs == null) {
+                evs = new ArrayList<>();
+                byJob.put(d[1], evs);
+            }
+            evs.add(new double[]{d[0], -1.0, d[2]});
+        }
+        List<double[]> out = new ArrayList<>();
+        for (Map.Entry<Double, List<double[]>> entry : byJob.entrySet()) {
+            double jobId = entry.getKey();
+            List<double[]> evs = entry.getValue();
+            // List.sort is stable, so ties keep their insertion order
+            evs.sort((x, y) -> Double.compare(x[0], y[0]));
+            boolean inside = false;
+            double pendTs = 0.0;
+            double pendCls = 0.0;
+            int n = evs.size();
+            int i = 0;
+            while (i < n) {
+                int j = i;
+                while (j + 1 < n && evs.get(j + 1)[0] == evs.get(i)[0]) {
+                    j++;
+                }
+                List<double[]> arvs = new ArrayList<>();
+                List<double[]> deps = new ArrayList<>();
+                for (int k = i; k <= j; k++) {
+                    if (evs.get(k)[1] > 0) {
+                        arvs.add(evs.get(k));
+                    } else {
+                        deps.add(evs.get(k));
+                    }
+                }
+                int ia = 0;
+                int id = 0;
+                while (ia < arvs.size() || id < deps.size()) {
+                    if (inside && id < deps.size()) {
+                        out.add(new double[]{pendTs, deps.get(id)[0] - pendTs, pendCls, jobId});
+                        inside = false;
+                        id++;
+                    } else if (ia < arvs.size()) {
+                        pendTs = arvs.get(ia)[0];
+                        pendCls = arvs.get(ia)[2];
+                        inside = true;
+                        ia++;
+                    } else {
+                        id++;
+                    }
+                }
+                i = j + 1;
+            }
+        }
+        return out;
     }
 
     /**

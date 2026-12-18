@@ -158,11 +158,11 @@ def solver_mam_map_bmap_1(C0: np.ndarray, C1: np.ndarray,
     # Construct B matrix for boundary levels
     B = np.zeros((m * (K + 2), m))
 
-    # B1: Level 0 transitions (no service from empty queue)
-    B1 = np.kron(C0, I_ms) + np.kron(I_ma, D[0])
-    # Add all service transitions back to level 0
-    for k in range(1, K + 1):
-        B1 = B1 + np.kron(I_ma, D[k])
+    # B1: level 0 transitions, arrival phase changes only. The server is idle
+    # and its phase process is STOPPED at level 0: the phase the last batch
+    # completion left is frozen until the next arrival starts a service there
+    # (the convention of bmap_map_1 and of the LDES bulk server).
+    B1 = np.kron(C0, I_ms)
     B[0:m, :] = B1
 
     # B_{j+1} for j = 1, ..., K: Transitions to level 0 from level j

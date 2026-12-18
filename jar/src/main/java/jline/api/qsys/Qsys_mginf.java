@@ -2,7 +2,7 @@ package jline.api.qsys;
 
 import java.util.HashMap;
 
-import jline.GlobalConstants;
+import org.apache.commons.math3.special.Gamma;
 
 public final class Qsys_mginf {
     private Qsys_mginf() {}
@@ -34,24 +34,13 @@ public final class Qsys_mginf {
      * M/G/inf queue analysis with state probability.
      */
     public static HashMap<String, Object> qsys_mginf(double lambda, double mu, double cv2, int k) {
+        if (k < 0) throw new IllegalArgumentException("k must be non-negative");
         HashMap<String, Object> result = qsys_mginf(lambda, mu, cv2);
 
         double rho = lambda / mu;
-        double pk = Math.exp(-rho) * Math.pow(rho, (double) k) / factorial(k);
+        double pk = k == 0 ? Math.exp(-rho) : Math.exp(-rho + k * Math.log(rho) - Gamma.logGamma(k + 1.0));
         result.put("pk", pk);
 
-        return result;
-    }
-
-    private static double factorial(int n) {
-        if (n == 0 || n == 1) return 1.0;
-        double result = 1.0;
-        for (int i = 2; i <= n; i++) {
-            result *= i;
-            if (Double.isInfinite(result)) {
-                return GlobalConstants.Inf;
-            }
-        }
         return result;
     }
 }

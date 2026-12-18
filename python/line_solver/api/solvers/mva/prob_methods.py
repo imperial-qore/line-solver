@@ -14,6 +14,7 @@ caching to avoid recomputation.
 import numpy as np
 from typing import Tuple, Optional, Dict
 from ...sn import NetworkStruct
+from ...io.errors import LineUnsupportedError
 from ..common import (
     schmidt_binomial_prob_aggr,
     schmidt_binomial_prob_marg,
@@ -45,7 +46,10 @@ def get_prob_aggr(
         sn: Network structure with state information
         result: Solver results containing mean queue lengths Q[i,r]
         ist: Station index (1-based, as used by MATLAB)
-        method: Computation method ('binomial_approx' or 'exact')
+        method: The solver's method. Any value other than 'exact' selects
+            the binomial approximation; 'exact' on a closed model returns the
+            exact product-form marginal F_i(n_i) G_{-i}(N - n_i) / G(N), as
+            getProbAggr.m evaluates it through solver_nc_margaggr.
 
     Returns:
         (log_prob, prob): Tuple of log probability and probability value
@@ -54,7 +58,6 @@ def get_prob_aggr(
 
     Raises:
         ValueError: If result.Q is not computed or station index invalid
-        NotImplementedError: If method='exact' (future enhancement)
 
     Notes:
         - Results are cached to avoid recomputation
@@ -66,6 +69,9 @@ def get_prob_aggr(
 
     if ist < 1 or ist > sn.nstations:
         raise ValueError(f"Invalid station index {ist}. Must be in [1, {sn.nstations}]")
+
+    exact_closed = (method == 'exact'
+                    and np.all(np.isfinite(np.asarray(sn.njobs, dtype=float))))
 
     # Check cache first
     if result.prob and result.prob.has_cached_aggr(ist, method):
@@ -108,6 +114,17 @@ def get_prob_aggr(
     for r in range(K):
         N[r] = sn.njobs[r] if r < len(sn.njobs) else 0
 
+    if exact_closed:
+        # The exact product-form marginal, Pr[n_i] = F_i(n_i) G_{-i}(N - n_i) / G(N),
+        # a ratio of normalizing constants, as getProbAggr.m takes it from
+        # solver_nc_margaggr under SolverNC's 'exact' method.
+        log_prob = _exact_log_prob_aggr(sn, i, nir)
+        prob = float(np.exp(log_prob)) if np.isfinite(log_prob) else 0.0
+        if result.prob is None:
+            result.prob = ProbabilityResults()
+        result.prob.cache_aggr(ist, method, log_prob, prob)
+        return log_prob, prob
+
     # Compute probability: the closed classes' binomials, plus the open classes'
     # product-form terms at this station when the model is mixed.
     log_prob, prob = schmidt_binomial_prob_aggr(result.Q, N, nir, i)
@@ -147,7 +164,9 @@ def get_prob_marg(
         ist: Station index (1-based)
         jobclass: Job class index (1-based)
         state_m: Optional state values (for future extensions)
-        method: Computation method ('binomial_approx')
+        method: The solver's method. getProbMarg.m answers 'exact' with the
+            same binomial, after refusing a multiserver station
+            (LINE:unsupported:MultiServer), so only that refusal differs.
 
     Returns:
         (states, probs): Tuple of:
@@ -188,6 +207,10 @@ def get_prob_marg(
         N[k] = sn.njobs[k] if k < len(sn.njobs) else 0
 
     if np.all(np.isfinite(N)):
+        if method == 'exact' and np.any(np.asarray(sn.nservers, dtype=float).ravel() != 1):
+            raise LineUnsupportedError(
+                "MVALDMX exact marginalized probabilities require single-server stations.",
+                error_id='LINE:unsupported:MultiServer')
         states, probs = schmidt_binomial_prob_marg(result.Q, N, i, r)
     else:
         states, probs = _open_prob_marg(sn, result, i, r)
@@ -346,14 +369,16 @@ def get_prob_sys_aggr(
     Args:
         sn: Network structure with state
         result: Solver results with Q values
-        method: Computation method ('binomial_approx')
+        method: The solver's method. Any value other than 'exact' selects
+            Schmidt's approximation; 'exact' on a closed model returns the
+            exact product-form joint prod_i F_i(n_i) / G(N), as
+            getProbSysAggr.m evaluates it through solver_nc_jointaggr.
 
     Returns:
         (log_prob, prob): Log probability and probability of system state
 
     Raises:
         ValueError: If Q or state not available
-        NotImplementedError: For exact method
 
     Notes:
         - Assumes station independence (valid for product-form networks)
@@ -364,6 +389,9 @@ def get_prob_sys_aggr(
 
     if sn.state is None or len(sn.state) == 0:
         raise ValueError("Network state not available.")
+
+    exact_closed = (method == 'exact'
+                    and np.all(np.isfinite(np.asarray(sn.njobs, dtype=float))))
 
     # Check cache first
     if result.prob and result.prob.sys_aggr_prob is not None:
@@ -406,6 +434,18 @@ def get_prob_sys_aggr(
     N = np.array([sn.njobs[r] if r < len(sn.njobs) else 0 for r in range(K)],
                  dtype=float)
 
+    if exact_closed:
+        # The exact product-form joint, Pr[n] = prod_i F_i(n_i) / G(N), as
+        # getProbSysAggr.m takes it from solver_nc_jointaggr under 'exact'.
+        log_prob = _exact_log_prob_sys_aggr(sn, state_matrix)
+        prob = float(np.exp(log_prob)) if np.isfinite(log_prob) else 0.0
+        if result.prob is None:
+            result.prob = ProbabilityResults()
+        result.prob.sys_aggr_prob = prob
+        result.prob.logNormConstAggr = log_prob
+        result.prob.computation_method = method
+        return log_prob, prob
+
     # Compute system probability: the closed classes' multinomial, plus the open
     # classes' product-form contribution per station when the model is mixed.
     log_prob, prob = schmidt_binomial_prob_sys(result.Q, N, state_matrix)
@@ -422,6 +462,68 @@ def get_prob_sys_aggr(
     result.prob.computation_method = method
 
     return log_prob, prob
+
+
+_NCLD_EXACT = {'method': 'exact', 'tol': 1e-6}
+
+
+def _exact_lG(ctx) -> float:
+    """log G(N) of the closed network on the load-dependent lattice ctx.mu, by the exact recursion."""
+    from ...pfqn.ncld import pfqn_ncld
+    C = ctx.Nchain.size
+    return float(pfqn_ncld(ctx.Lchain, ctx.Nchain.reshape(1, -1), np.zeros((1, C)),
+                           ctx.mu, dict(_NCLD_EXACT)).lG)
+
+
+def _exact_log_F(ctx, i: int, nivec: np.ndarray) -> float:
+    """log F_i(n_i), the station-i factor of the product form at the per-class counts nivec."""
+    from ...pfqn.ncld import pfqn_ncld
+    nivec = np.asarray(nivec, dtype=float).reshape(1, -1)
+    return float(pfqn_ncld(ctx.ST[i:i + 1, :] * ctx.V[i:i + 1, :], nivec,
+                           np.zeros_like(nivec), ctx.mu[i:i + 1, :], dict(_NCLD_EXACT)).lG)
+
+
+def _exact_log_prob_aggr(sn: NetworkStruct, i: int, nir: np.ndarray) -> float:
+    """
+    log Pr[n_i] = log F_i(n_i) + log G_{-i}(N - n_i) - log G(N) for a closed model:
+    solver_nc_margaggr.m evaluated with SolverNC's 'exact' options, which is
+    what getProbAggr.m calls under method 'exact'. The constants are taken by
+    the exact recursion, not pfqn_ncld's default, which carries a relative
+    error of order 1e-9 on these lattices.
+    """
+    from ...pfqn.ncld import pfqn_ncld
+    from ..nc.prob import _margaggr_context
+    ctx = _margaggr_context(sn, 0.0)  # lG supplied so the default solve is skipped
+    nir = np.asarray(nir, dtype=float).reshape(-1)
+    if np.any(nir < 0):
+        return float('nan')
+    Nminus = ctx.Nchain - nir @ ctx.chains
+    if np.any(Nminus < 0):
+        return float('-inf')
+    C = ctx.Nchain.size
+    if ctx.Lchain.shape[0] > 1:
+        lG_minus_i = float(pfqn_ncld(np.delete(ctx.Lchain, i, axis=0), Nminus.reshape(1, -1),
+                                     np.zeros((1, C)), np.delete(ctx.mu, i, axis=0),
+                                     dict(_NCLD_EXACT)).lG)
+    else:
+        lG_minus_i = 0.0
+    return _exact_log_F(ctx, i, nir) + lG_minus_i - _exact_lG(ctx)
+
+
+def _exact_log_prob_sys_aggr(sn: NetworkStruct, state_matrix: np.ndarray) -> float:
+    """
+    log Pr[n] = sum_i log F_i(n_i) - log G(N) for a closed model, as
+    solver_nc_jointaggr.m evaluates it under method 'exact' (stations holding
+    no job contribute F_i = 1).
+    """
+    from ..nc.prob import _margaggr_context
+    ctx = _margaggr_context(sn, 0.0)  # lG supplied so the default solve is skipped
+    lPr = 0.0
+    for i in range(state_matrix.shape[0]):
+        nivec = np.asarray(state_matrix[i, :], dtype=float).reshape(-1)
+        if np.any(nivec @ ctx.chains > 0):
+            lPr += _exact_log_F(ctx, i, nivec)
+    return lPr - _exact_lG(ctx)
 
 
 def get_prob_norm_const_aggr(

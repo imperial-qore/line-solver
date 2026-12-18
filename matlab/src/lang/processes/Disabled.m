@@ -12,7 +12,6 @@ classdef Disabled < ContinuousDistribution & DiscreteDistribution
             self@ContinuousDistribution('Disabled',1,[NaN,NaN]);
             self@DiscreteDistribution('Disabled',1,[NaN,NaN]);
             setParam(self, 1, 'value', NaN);
-            % not implemented yet
             self.obj = jline.lang.processes.Disabled();
         end
     end

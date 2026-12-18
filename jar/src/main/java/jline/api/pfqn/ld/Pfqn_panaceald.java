@@ -12,7 +12,7 @@ import jline.util.matrix.Matrix;
 import org.apache.commons.math3.util.FastMath;
 
 import jline.io.ErrorId;
-import jline.io.LineUnsupportedException;
+import jline.io.LineInputException;
 /**
  * Mitra-McKenna (JACM 33(3):568-592, 1986) load-dependent PANACEA: the
  * expansion coefficients A_n are linear combinations of partition functions of
@@ -30,8 +30,8 @@ public final class Pfqn_panaceald {
      * Compute the load-dependent PANACEA approximation
      */
     public static Ret.pfqnNc pfqn_panaceald(Matrix L, Matrix N, Matrix Z, Matrix mu, int terms) {
-        if (terms < 1 || terms > 3) {
-            throw new LineUnsupportedException(ErrorId.unsupported("ExpansionOrder"), "The terms parameter must be 1, 2, or 3 (higher-order coefficients are not implemented).");
+        if (terms < 1) {
+            throw new LineInputException(ErrorId.input("Argument"), "The terms parameter must be a positive integer.");
         }
         int M = L.getNumRows();
         int R = L.getNumCols();
@@ -148,7 +148,8 @@ public final class Pfqn_panaceald {
         // Expansion coefficients (5.4). The large parameter N cancels
         // identically between beta_j=K_j/N, Gamma=N*r and the 1/N^n scaling, so
         // the demands are taken as r and beta as N.
-        double[] A = new double[]{1.0, 0.0, 0.0};
+        double[] A = new double[FastMath.max(3, terms)];
+        A[0] = 1.0;
         if (terms >= 2) {
             for (int j = 0; j < R; j++) {
                 int[] k = new int[R];
@@ -169,6 +170,23 @@ public final class Pfqn_panaceald {
                     k2[j] = 2;
                     k2[s] = 2;
                     A[2] += 0.5 * N.get(j) * N.get(s) * pseudonet(r, k2, mups);
+                }
+            }
+        }
+        if (terms >= 4) {
+            // orders 3.. by the general recursion, with N_j in place of beta_j and the
+            // pseudonetwork in place of pfqn_ca, as for orders 1..2 above
+            java.util.List<java.util.List<double[]>> series =
+                    jline.api.pfqn.nc.Pfqn_panacea.panaceaSeries(R, terms - 1);
+            for (int n = 3; n < terms; n++) {
+                for (double[] row : series.get(n)) {
+                    double w = row[0];
+                    int[] k = new int[R];
+                    for (int j = 0; j < R; j++) {
+                        w *= FastMath.pow(N.get(j), row[1 + j]);
+                        k[j] = (int) row[1 + R + j];
+                    }
+                    A[n] += w * pseudonet(r, k, mups);
                 }
             }
         }

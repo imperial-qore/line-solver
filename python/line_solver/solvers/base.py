@@ -15,8 +15,11 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
-from ..api.io.logging import line_warning, LineError
-from line_solver.api.io.errors import LineInputError, LineInternalError, LineNumericalError, LineUnsupportedError, LineUnsupportedValueError, LineNumericalValueError
+from ..api.io.logging import line_warning
+from ..api.io.errors import (
+    LineError, LineInputError, LineInternalError, LineNumericalError, LineNumericalValueError,
+    LineUnsupportedError, LineUnsupportedValueError, make_line_error,
+)
 
 
 def method_label(requested, resolved):
@@ -74,7 +77,7 @@ def _init_fast_df():
         _FAST_BLOCK_MGR = BlockManager
         _FAST_STRING_ARRAY = StringArray
         _FAST_DF_OK = True
-    except Exception:
+    except (ImportError, AttributeError, TypeError):  # pandas internals moved or changed
         _FAST_DF_OK = False
 
 
@@ -114,8 +117,8 @@ def _fast_two_str_six_float_df(col0_name, st_col, col1_name, cl_col, q, u, r, w,
             b_num = _FAST_NEW_BLOCK_2D(num_2d, placement=_FAST_BP_NUM)
             mgr = _FAST_BLOCK_MGR((b0, b1, b_num), [cols, idx])
             return pd.DataFrame._from_mgr(mgr, axes=[cols, idx])
-        except Exception:
-            pass
+        except (AttributeError, TypeError, ValueError, AssertionError):
+            pass  # pandas internals rejected the blocks: build through the public constructor
     return pd.DataFrame({
         col0_name: st_col,
         col1_name: cl_col,
@@ -320,11 +323,17 @@ _register(('exact', 'mva', 'mvac', 'recal', 'conv', 'ca', 'comom', 'comomld',
 # mixed open/closed limited load dependence: the Bruell-Balbo-Afshari
 # effective-capacity MVA evaluates the product form itself, no expansion
 _register(('ncldmx',), _EXACT_DET)
+# direct summation of the product form: exact on a closed model; an open chain
+# is truncated at options.cutoff, which the caller sets
+_register(('enum',), _EXACT_DET)
 _register(('mm1', 'mmk', 'mxm1', 'mxg1', 'mm1k', 'mg1', 'gm1', 'mapm1ps', 'pas'), _EXACT_DET)
 _register(('gimc', 'mg1kk', 'ddckk', 'mmckk', 'mg1.prio.pr', 'mmc.prio', 'mg1.sjf'), _EXACT_DET)
 # the isolated order-independent loss queue: the OI law renormalized over a
 # finite admissible set (qsys_oi_loss), summed exactly
 _register(('oi.loss',), _EXACT_DET)
+_register(('mg1.sjf.fit',), _APPROX_DET)
+# FCFM matching node product form over independent sets (qsys_match_fcfm)
+_register(('matching',), _EXACT_DET)
 _register(('mg1.prio', 'mg1.breakdown', 'mg1.fb', 'mg1.srpt', 'mg1.psjf', 'mg1.setf',
            'mg1.lrpt', 'mm1.dps'), _EXACT_DET)
 # state-space enumeration: every CTMC path
@@ -413,6 +422,22 @@ _register(('mcmc', 'nc.mcmc'), _APPROX_RND)
 _register(('diffusion',), _APPROX_RND)
 # the approximate sampler stops before coalescence
 _register(('cftp.approx',), _APPROX_RND)
+
+# methods that had only the per-solver default (in step with line_method_type.m):
+# M/GI/1 and GI/M/1 under their GI spellings, Erlang-A as its exact chain, the
+# exact Mt/G/Inf mean, the loss-network residue transform 'ms' and the MDD CTMC
+_register(('mgi1', 'gim1', 'erlanga', 'mtginf', 'nc.ms', 'mdd'), _EXACT_DET)
+# robust queueing, priority AMVA, QED limit, M/GI/s/r+GI; Birman-Kogan saddle
+# point, uniform expansion and load concealment; cache ray/WKB expansion;
+# Morrison's DPS expansion; many-server fluid limits with abandonment, modified
+# offered load, 'aoi' (the 'mfq' alias); the environment's mean-field,
+# state-vector and fast-switching analyzers; the UQ quadrature design ('dd')
+_register(('rqt', 'priomva', 'qed', 'mgisrgi', 'bk', 'bkue', 'lc', 'rayint',
+           'morrison', 'ggisgi', 'ggingi', 'tvms', 'mol', 'aoi', 'env.meanfield',
+           'statevec', 'env.avg', 'uq.dd', 'uq.quad'), _APPROX_DET)
+_register(('snc', 'mapamva'), _BOUND_DET)
+# multilevel Monte Carlo (SSA 'mlmc') and the sampled UQ design
+_register(('mlmc', 'uq.mc'), _APPROX_RND)
 
 # per-solver default for a method with no entry of its own; '#' keeps the
 # solver name out of the method namespace, since 'mva' is also a method
@@ -787,6 +812,9 @@ class SolverFeatureSet:
         # Round robin with a finite quantum (Haverkort 1998, Sect. 6.4),
         # appended at the tail in all four codebases.
         'SchedStrategy_RR',
+        # First-come-first-matched stochastic matching node (Matching),
+        # appended at the tail in all four codebases.
+        'SchedStrategy_FCFM',
     ]
 
     # The registry name a specialization falls back to when it is not declared.
@@ -923,6 +951,14 @@ class SolverFeatureSet:
 _FEATURE_REASON = re.compile(r'\(feature: ([A-Za-z][A-Za-z0-9_]*)')
 
 
+class ResponseTimeCurves(list):
+    """Station-by-class quantile curves and the distribution used for each cell."""
+
+    def __init__(self, nstations, nclasses):
+        super().__init__([[None] * nclasses for _ in range(nstations)])
+        self.methods = [[None] * nclasses for _ in range(nstations)]
+
+
 def cdf_cell(rd, nstations, nclasses):
     """The ONE return shape of every CDF getter, MATLAB's: ``RD[i][r]`` is an
     (n, 2) array whose columns are [F, t], or None where no law is defined.
@@ -935,10 +971,11 @@ def cdf_cell(rd, nstations, nclasses):
         return rd
     if not rd:
         return []  # no law at all (e.g. a topology the analysis does not cover)
-    RD = [[None for _ in range(nclasses)] for _ in range(nstations)]
+    RD = ResponseTimeCurves(nstations, nclasses)
     for e in rd or []:
         i, r = int(e['station']) - 1, int(e['class']) - 1
         if 0 <= i < nstations and 0 <= r < nclasses:
+            RD.methods[i][r] = e.get('method')
             RD[i][r] = np.column_stack([np.ravel(np.asarray(e['p'], dtype=float)),
                                         np.ravel(np.asarray(e['t'], dtype=float))])
     return RD
@@ -1127,10 +1164,7 @@ def _timeout_result_flag(store):
     if isinstance(store, dict):
         avg = store.get('Avg')
         return bool(store.get('timedOut', False)) or (isinstance(avg, dict) and bool(avg.get('timedOut', False)))
-    try:
-        return bool(getattr(store, 'timedOut', False))
-    except Exception:
-        return False
+    return bool(getattr(store, 'timedOut', False))
 
 
 def _timeout_warn(solver, budget):
@@ -1140,8 +1174,8 @@ def _timeout_warn(solver, budget):
         gn = type(solver).__dict__.get('getName') or getattr(type(solver), 'getName', None)
         if callable(gn):
             name = gn(solver) or name
-    except Exception:
-        pass
+    except (AttributeError, TypeError):
+        pass  # a getName that cannot answer leaves the class name
     line_warning(str(name), '%s stopped early on the wall-clock time budget (options.timeout=%gs); '
                  'the returned metrics are the interim solution.' % (name, budget))
 
@@ -1178,7 +1212,7 @@ def timed_run(fn):
         try:
             store = self._resultStore() if hasattr(type(self), '_resultStore') else \
                 (self.__dict__.get('_result') or self.__dict__.get('result'))
-        except Exception:
+        except AttributeError:  # no result store attribute yet
             store = self.__dict__.get('_result') or self.__dict__.get('result')
         flagged = scope.tripped
         if flagged:
@@ -2060,7 +2094,7 @@ class NetworkSolver(Solver):
                 _vals = _sched.values() if isinstance(_sched, dict) else list(_sched)
                 if any(getattr(v, 'name', None) == 'RR' for v in _vals):
                     tokens.append('rr')
-            except Exception:
+            except (LineError, TypeError):
                 pass  # a model that cannot report its struct contributes no token
 
         # AN NNPP ARRIVAL STREAM is generated by thinning (Lewis-Shedler), and by SCIATA (Liu, Kuhl, Liu,
@@ -2077,12 +2111,12 @@ class NetworkSolver(Solver):
                     for i, r in _nnpp:
                         try:
                             _disp = float(np.asarray(_snn.proc[i][r][3]).ravel()[0])
-                        except Exception:
+                        except (IndexError, KeyError, TypeError, ValueError):
                             _disp = float('nan')
                         if _disp != 1.0:
                             tokens.append('sciata')
                             break
-            except Exception:
+            except (LineError, TypeError):
                 pass  # a model that cannot report its struct contributes no token
 
         # A DELAYED-HIT (RETRIEVAL) CACHE is solved by its own analyzer whatever the method name says: SolverMVA
@@ -2348,7 +2382,19 @@ class NetworkSolver(Solver):
         cap = getattr(self, '_cap_unstable_open_util', None)
         if callable(cap):
             cap()
+        return self._avgTupleFromResult()
 
+    def _avgTupleFromResult(self):
+        """(Q, U, R, T, A, W) read off the stored result AS IT STANDS.
+
+        getAvg applies the saturated open-station rule first; a caller that
+        needs the analyzer's own iterate (the fork-join fixed point, whose MATLAB
+        twin fjFixedPoint.m calls the raw solveFcn and never getAvg.m) calls
+        _ensureAvgResults and then this, so the rule is never applied mid
+        iteration. Since 2026-11-29 that rule zeroes a closed chain behind a
+        saturated station, and a transient saturation inside the loop then fed
+        TN = 0 back into the fork rates and diverged (lqn_bpmn).
+        """
         Q = self._avgMetric('Q')
         U = self._avgMetric('U')
         R = self._avgMetric('R')
@@ -2434,20 +2480,10 @@ class NetworkSolver(Solver):
                 _timeout_mark_result(self._resultStore())
                 self.__dict__['_timed_out'] = True
                 _timeout_warn(self, _tscope.budget)
-        except LineError as refusal:
-            # A LineError is a decision, not a crash: the message says
-            # everything, and the analyzer frames under it (runAnalyzer ->
-            # runAnalyzerChecks -> ...) are LINE talking to itself. Re-raising
-            # with the traceback cleared drops them, so what the user reads is
-            # their own line, the accessor they called, and the reason. `from
-            # None` suppresses the "During handling of the above exception"
-            # block, which would put the frames straight back.
-            #
-            # This is the one interception point every accessor reaches, so it
-            # is also the only place that has to do it. Unlike the MATLAB twin
-            # a traceback survives, deliberately -- pdb, IDEs and Jupyter all
-            # navigate by one.
-            raise refusal.with_traceback(None) from None
+        except LineUnsupportedError as refusal:
+            # Keep a deliberate refusal concise. An explicit cause and its
+            # traceback still belong to the caller, including in debug output.
+            raise refusal.with_traceback(None) from refusal.__cause__
         finally:
             _console.close_run(self)
 
@@ -2677,7 +2713,9 @@ class NetworkSolver(Solver):
 
         THE RESIDENCE TIME IS TAKEN OFF THE PRE-SATURATION RESPONSE TIMES, which
         getAvg.m computes before the Inf overwrite; they are kept beside the
-        capped ones and read back by _avgRespTUncapped. Idempotent.
+        capped ones and read back by _avgRespTUncapped. The saturated cells
+        themselves are Inf in that copy too (2026-11-29), as getAvg.m sets the
+        open classes' ResidT Inf there. Idempotent.
         """
         if self.__dict__.get('_unstable_util_capped', False):
             return
@@ -2689,7 +2727,9 @@ class NetworkSolver(Solver):
         if result is None or sn is None:
             return
         from ..api.sn.transforms import (cap_unstable_open_util,
-                                         saturate_unstable_open_metrics)
+                                         saturate_unstable_open_metrics,
+                                         saturate_closed_chains,
+                                         _unstable_open_stations)
 
         def _get(name):
             for field in self._AVG_FIELDS[name]:
@@ -2709,6 +2749,7 @@ class NetworkSolver(Solver):
         tfield, TN = _get('T')
         if UN is None or TN is None or UN.ndim != 2 or UN.shape != TN.shape:
             return
+        sat = [i for i, _, _, _ in _unstable_open_stations(TN, sn)]
         UNcap, any_unstable = cap_unstable_open_util(UN, TN, sn)
         if not any_unstable:
             return
@@ -2716,8 +2757,40 @@ class NetworkSolver(Solver):
         qfield, QN = _get('Q')
         rfield, RN = _get('R')
         if QN is not None and RN is not None and QN.shape == UN.shape:
-            self.__dict__['_RN_uncapped'] = RN.copy()
+            RNunc = RN.copy()
             QN, RN, TN, _ = saturate_unstable_open_metrics(QN, RN, TN, sn)
+            # An open class's residence time at a station it saturates is Inf
+            # like its response time (2026-11-29): the pre-saturation RN*V was
+            # whatever iterate the analyzer stopped on. Both the uncapped copy
+            # and a stored W take the cells the open rule made Inf.
+            sat_open = np.isinf(RN) & ~np.isinf(RNunc)
+            RNunc[sat_open] = np.inf
+            if 'W' in self._AVG_FIELDS:
+                wfield, WN = _get('W')
+                if WN is not None and WN.shape == RN.shape:
+                    WN = WN.copy()
+                    WN[sat_open] = np.inf
+                    _put(wfield, WN)
+            # A closed chain stuck behind a saturated station (chaos I21/I22).
+            # Its residence time is Inf there too, so the uncapped copy the
+            # residence times are read from takes the same cells.
+            QN, UNcap, RN, TN, stuck = saturate_closed_chains(
+                QN, UNcap, RN, TN, sn, sat)
+            if stuck.any():
+                cols = stuck.any(axis=0)
+                RNunc[:, cols] = RN[:, cols]
+                # A stored residence or arrival rate of such a chain follows:
+                # residence Inf where it is stuck, 0 elsewhere, no arrivals.
+                for name, value in (('W', RN), ('A', np.zeros_like(RN))):
+                    if name not in self._AVG_FIELDS:
+                        continue
+                    xfield, X = _get(name)
+                    if X is not None and X.shape == RN.shape:
+                        X = X.copy()
+                        X[:, cols] = value[:, cols]
+                        _put(xfield, X)
+            self.__dict__['_RN_uncapped'] = RNunc
+            _put(ufield, UNcap)
             _put(qfield, QN)
             _put(rfield, RN)
             _put(tfield, TN)
@@ -3449,8 +3522,10 @@ class NetworkSolver(Solver):
                  d(.)/d(rate) = -(L/rate) d(.)/dL, since
                  L(i,r) = visits(i,r)/rate(i,r). Available only on the solvers
                  that evaluate that recursion, SolverMVA and SolverNC, and only
-                 for single-server queues plus an optional delay, with mixed
-                 (open+closed) models excluded.
+                 for single-server queues plus an optional delay. A mixed
+                 (open+closed) model differentiates the mixed MVA: the closed
+                 chains see the demands inflated by 1/(1-U_open) and the open
+                 classes the closed queue at their arrival instants.
 
         'fd'     Forward or central finite differences on the CALLING solver's
                  own predictions: the service process at (station,class) is
@@ -3576,7 +3651,7 @@ class NetworkSolver(Solver):
     @staticmethod
     def _sensitivityExactScope(sn):
         """Scope of the analytic branch: single-server stations (a delay, with
-        infinite servers, is allowed) and not a mixed open-and-closed model.
+        infinite servers, is allowed), in an open, closed or mixed model.
         Class switching is supported: the branch aggregates classes into chains
         before differentiating.
         """
@@ -3592,9 +3667,6 @@ class NetworkSolver(Solver):
             return False, ("getSensitivityTable supports single-server "
                            "stations only.")
         N = np.asarray(sn.njobs, dtype=float).flatten()
-        if np.any(np.isinf(N)) and np.any(np.isfinite(N)):
-            return False, ("getSensitivityTable does not yet support mixed "
-                           "(open+closed) networks.")
         return True, ''
 
     def _sensitivityExact(self, sn, queue_nodes, R):
@@ -3664,7 +3736,91 @@ class NetworkSolver(Solver):
             # a class reached only by class switching has no source rate (NaN): it adds no external arrivals
             lambda_c[c] = float(np.nansum(lam[cls]))
 
-        if not is_open:
+        is_mixed = is_open and bool(np.any(np.isfinite(N)))
+        if is_mixed:
+            # ---- mixed branch: differentiated mixed MVA (pfqn_mvamx) ------
+            # The open chains load station i with U_o(i) = sum of their
+            # rho(i,r) = lambda_c(c)*D(i,r). The closed chains are then solved
+            # by MVA on the inflated demands Dt(i,k) = Dc(i,k)/(1-U_o(i)), and
+            # an open class sees the closed queue at its arrival instants:
+            #   Q(i,r) = rho(i,r)*(1+Qct(i))/(1-U_o(i)),  Qct(i) = sum_k Q(i,k).
+            # A closed rate mu(i,r) enters only Dt(i,k) of its own chain, so its
+            # chain factor is -D(i,r)/mu(i,r)/(1-U_o(i)); an open rate moves
+            # U_o(i) and through it every Dt(i,k) at that station.
+            closed = [c for c in range(C) if np.isfinite(Nc[c]) and not any(
+                np.isinf(N[r]) for r in np.flatnonzero(
+                    np.asarray(chains[c, :]).flatten()))]
+            kpos = {c: k for k, c in enumerate(closed)}
+            Ck = len(closed)
+            rho = np.zeros((Mq, R))
+            for ist in range(Mq):
+                for r in range(R):
+                    if np.isinf(N[r]) and D[ist, r] > 0:
+                        rho[ist, r] = lambda_c[int(chain_of[r])] * D[ist, r]
+            Uo = rho.sum(axis=1)
+            # An open load at or above 1 leaves the mixed model without a steady
+            # state; the inflated demands Dc/(1-Uo) would then be negative or Inf.
+            for ist in range(Mq):
+                if not (Uo[ist] < 1.0):
+                    raise LineInputError(
+                        'getSensitivityTable: the open classes load station %d to %g >= 1; '
+                        'the mixed model is unstable and has no exact sensitivities.'
+                        % (ist + 1, Uo[ist]), error_id='LINE:input:Unstable')
+            Dt = np.zeros((Mq, Ck))
+            for k, c in enumerate(closed):
+                Dt[:, k] = Dc[:, c] / (1.0 - Uo)
+            sens = pfqn_sens(Dt, Nc[closed], Zc[closed])
+            Qct = np.asarray(sens.Q, dtype=float).sum(axis=1)
+            for ist in range(Mq):
+                den = 1.0 - Uo[ist]
+                for r in range(R):
+                    if not mask[ist, r]:
+                        continue
+                    c = int(chain_of[r])
+                    rate = rates[ist, r]
+                    Dir = D[ist, r]
+                    if c in kpos:
+                        k = kpos[c]
+                        visits = Dir * rate
+                        p = ist * Ck + k
+                        chain = -Dir / rate        # dDc(i,c)/dmu(i,r)
+                        chainT = chain / den       # dDt(i,k)/dmu(i,r)
+                        Xc = sens.X[k] if np.ndim(sens.X) == 1 else sens.X[0, k]
+                        Qc = sens.Q[ist, k]
+                        dXc = sens.dX[k, p] * chainT
+                        dQc = sens.dQ[ist, k, p] * chainT
+                        alpha = Dir / Dc[ist, c]
+                        dalpha = chain * (Dc[ist, c] - Dir) / Dc[ist, c] ** 2
+                        Qir = alpha * Qc
+                        dQir = dalpha * Qc + alpha * dQc
+                        Tir = Xc * visits
+                        dTir = dXc * visits
+                        dTput[ist, r] = dTir
+                        dQLen[ist, r] = dQir
+                        dUtil[ist, r] = dXc * Dir + Xc * chain
+                        if Tir > 0:
+                            dRespT[ist, r] = (dQir * Tir - Qir * dTir) / Tir ** 2
+                    else:
+                        drho = -rho[ist, r] / rate
+                        dUo = drho                 # own class only
+                        # dQct(i)/dmu(i,r) through every inflated demand at i
+                        dQct = 0.0
+                        for k2, c2 in enumerate(closed):
+                            if Dc[ist, c2] <= 0:
+                                continue
+                            dDt = Dc[ist, c2] * dUo / den ** 2
+                            p2 = ist * Ck + k2
+                            dQct += float(np.sum(sens.dQ[ist, :, p2])) * dDt
+                        G = 1.0 + Qct[ist]
+                        svct = 1.0 / rate
+                        dsvct = -svct / rate
+                        dQLen[ist, r] = (drho * G / den + rho[ist, r] * dQct / den
+                                         + rho[ist, r] * G * dUo / den ** 2)
+                        dRespT[ist, r] = (dsvct * G / den + svct * dQct / den
+                                          + svct * G * dUo / den ** 2)
+                        dUtil[ist, r] = drho
+                        dTput[ist, r] = 0.0        # open Tput = lambda*visits
+        elif not is_open:
             # ---- closed branch: differentiated MVA at chain level ---------
             sens = pfqn_sens(Dc, Nc, Zc)
             for ist in range(Mq):
@@ -4932,7 +5088,8 @@ class NetworkSolver(Solver):
                             if visit_ref > 0:
                                 CNclass[r] += visits_c[si, r] * RN[i, r] / visit_ref
 
-        # alpha: per-(station,class) completing-class visit weights
+        # alpha: per-(station,class) completing-class visit weights, each class
+        # normalized at its own reference station
         alpha = np.zeros((nstations, nclasses))
         for c in range(nchains):
             if c not in sn.inchain:
@@ -4958,6 +5115,10 @@ class NetworkSolver(Solver):
 
         CNchain = np.zeros(nchains)
         XNchain = np.zeros(nchains)
+        # classes in a chain may each name their own reference station; chain-level
+        # throughput and cycle time are read at the chain anchor
+        from ..api.sn.refstat_chain import sn_get_refstat_chain
+        refstatchain = sn_get_refstat_chain(sn)
         # sn.rt is indexed by stateful node: absorb the non-station ones (e.g. a Cache)
         # so that rows and columns below are station indexed like TN (MATLAB sn_rt_stations)
         rtst = None
@@ -4971,7 +5132,9 @@ class NetworkSolver(Solver):
             completingclasses = [k for k in inchain if k < nclasses and completes[k]]
 
             if TN is not None and np.asarray(TN).size > 0:
-                ref = int(sn.refstat[inchain[0]]) if hasattr(sn, 'refstat') and len(inchain) > 0 else 0
+                # the chain system throughput is read at the chain anchor, which classes
+                # in the chain need not individually share
+                ref = int(refstatchain[c])
                 for i in range(nstations):
                     for r in completingclasses:
                         if r >= nclasses or np.isnan(TN[i, r]):
@@ -4989,7 +5152,7 @@ class NetworkSolver(Solver):
 
             nJobsChain = sum(njobs[k] for k in inchain if k < nclasses)
             if np.isinf(nJobsChain):
-                refstat = int(sn.refstat[inchain[0]]) if hasattr(sn, 'refstat') and len(inchain) > 0 else 0
+                refstat = int(refstatchain[c])
                 sumfinite = 0.0
                 for k in inchain:
                     if k >= nclasses:
@@ -5574,10 +5737,10 @@ class NetworkSolver(Solver):
         ok, reason = self.supportsModelMethod(method)
         if not ok:
             if method == req:
-                raise LineUnsupportedError('This model contains features not supported by the solver. %s' % reason,
-                                           error_id=self.unsupported_refusal_id(method, reason))
-            raise LineUnsupportedError("This model contains features not supported by the solver's '%s' method. %s"
-                                       % (method, reason), error_id=self.unsupported_refusal_id(method, reason))
+                raise make_line_error('This model contains features not supported by the solver. %s' % reason,
+                                      self.unsupported_refusal_id(method, reason))
+            raise make_line_error("This model contains features not supported by the solver's '%s' method. %s"
+                                  % (method, reason), self.unsupported_refusal_id(method, reason))
 
     def supportsResolvedMethod(self, options):
         """The gate as the run asks it: resolve the method first, then
@@ -5681,35 +5844,41 @@ class NetworkSolver(Solver):
         """Get average waiting times (alias for getAvgWaitT)."""
         return self.getAvgWaitT()
 
+    def _response_quantiles(self, i, r, mean, probabilities):
+        """Per-visit inverse CDF: service law at a delay, exponential fit elsewhere."""
+        from ..lang.nodes import Delay
+        from ..distributions import Det, Exp, Prior
+        probabilities = np.asarray(probabilities, dtype=float)
+        model = self.model
+        if hasattr(model, 'get_stations'):
+            station = model.get_stations()[i]
+            if isinstance(station, Delay):
+                law = station.get_service(model.get_classes()[r])
+                if not np.isclose(law.getMean(), mean, rtol=1e-8, atol=0):
+                    return -mean * np.log1p(-probabilities), 'exponential-fit'
+                if isinstance(law, Det):
+                    return np.full_like(probabilities, law.getMean()), 'service-law'
+                if isinstance(law, Exp):
+                    return -law.getMean() * np.log1p(-probabilities), 'service-law'
+                return np.array([Prior.quantile(law, p) for p in probabilities]), 'service-law'
+        return -mean * np.log1p(-probabilities), 'exponential-fit'
+
     def getCdfRespT(self, R=None):
-        """Response time CDF at steady state, the base exponential fallback.
-
-        Mirrors MATLAB @NetworkSolver/getCdfRespT and JAR NetworkSolver: an
-        exponential law with the right mean per (station, class), tabulated on
-        100 quantile points. It is a trivial approximation that says nothing
-        about the tail; solvers with a distributional result override it, and
-        the simulators refuse instead of inheriting it.
-
-        Returns:
-            RD[i][r], an (n, 2) array of [F, t] for every (station, class) pair
-            with a finite positive mean response time and None elsewhere, the
-            shape every CDF getter returns (``cdf_cell``).
-        """
+        """Per-station [probability, time] quantiles, with the declared law at delays."""
         _, _, Rm, _, _, _ = self.getAvg()
         if R is None:
             R = Rm
         if R is None or getattr(R, 'size', 0) == 0:
             return []
         nstations, nclasses = R.shape
-        RD = [[None for _ in range(nclasses)] for _ in range(nstations)]
+        RD = ResponseTimeCurves(nstations, nclasses)
         for i in range(nstations):
             for r in range(nclasses):
                 mean_resp_t = R[i, r]
                 if not np.isfinite(mean_resp_t) or mean_resp_t <= 0:
                     continue
-                lambda_rate = 1.0 / mean_resp_t
                 quantiles = np.linspace(0.001, 0.999, 100)
-                times = -np.log(1 - quantiles) / lambda_rate
+                times, RD.methods[i][r] = self._response_quantiles(i, r, mean_resp_t, quantiles)
                 RD[i][r] = np.column_stack([quantiles, times])
         return RD
 

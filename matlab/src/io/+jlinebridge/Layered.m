@@ -9,9 +9,12 @@ classdef Layered
         function set_layered_rate_dependence(jelem, sn, eidx)
             % SET_LAYERED_RATE_DEPENDENCE(JELEM, SN, EIDX)
             %
-            % Load dependence is a numeric vector and crosses to the JAR; the
-            % class- and joint-dependent scalings are MATLAB function handles
-            % with no Java counterpart, so they are refused rather than dropped.
+            % Load dependence is a numeric vector and crosses to the JAR. Class-
+            % and joint-dependent scalings are MATLAB function handles: when the
+            % layered model has a bounded population (closed reference tasks with
+            % finite multiplicities, synchronous calls only, no open arrivals),
+            % tabulate the handle over the reachable operand simplex into a
+            % PrecomputedCDFunction; otherwise refuse with LINE:unsupported:Backend.
             if isfield(sn,'lldscaling') && numel(sn.lldscaling)>=eidx && ~isempty(sn.lldscaling{eidx})
                 alpha = sn.lldscaling{eidx};
                 jalpha = javaObject('jline.util.matrix.Matrix', 1, numel(alpha));
@@ -22,8 +25,174 @@ classdef Layered
             end
             hascd = isfield(sn,'cdscaling') && numel(sn.cdscaling)>=eidx && ~isempty(sn.cdscaling{eidx});
             hasjd = isfield(sn,'jdscaling') && numel(sn.jdscaling)>=eidx && ~isempty(sn.jdscaling{eidx});
-            if hascd || hasjd
-                line_error('LINE:unsupported:Backend', 'JLINE','Class- and joint-dependence on %s are MATLAB function handles and cannot be marshalled to the JAR; solve this model with lang=''matlab''.', sn.names{eidx});
+            if ~(hascd || hasjd)
+                return
+            end
+            [ok, opMax, Nmax, why] = jlinebridge.Layered.layered_pop_bound(sn, eidx);
+            if ~ok
+                line_error('LINE:unsupported:Backend', 'JLINE', ...
+                    'Class- and joint-dependence on %s cannot be marshalled to the JAR as a lookup table (%s); solve this model with lang=''matlab''.', ...
+                    sn.names{eidx}, why);
+            end
+            if hascd
+                serfun = jlinebridge.Layered.layered_handle_to_serializablefun(sn.cdscaling{eidx}, opMax, Nmax);
+                peak = sn.cdscalingpeak{eidx};
+                jpeak = javaObject('jline.util.matrix.Matrix', 1, numel(peak));
+                for jj = 1:numel(peak)
+                    jpeak.set(0, jj-1, double(peak(jj)));
+                end
+                jelem.setClassDependence(serfun, jpeak);
+            end
+            if hasjd
+                serfun = jlinebridge.Layered.layered_handle_to_serializablefun(sn.jdscaling{eidx}, opMax, Nmax);
+                peak = sn.jdscalingpeak{eidx};
+                jpeak = javaObject('jline.util.matrix.Matrix', 1, numel(peak));
+                for jj = 1:numel(peak)
+                    jpeak.set(0, jj-1, double(peak(jj)));
+                end
+                jelem.setJointDependence(serfun, jpeak);
+            end
+        end
+
+        function [ok, opMax, Nmax, why] = layered_pop_bound(sn, eidx)
+            % LAYERED_POP_BOUND Finite operand-population domain for host/task EIDX.
+            ok = false;
+            opMax = [];
+            Nmax = 0;
+            why = '';
+
+            % Open arrivals make layer populations unbounded.
+            if isfield(sn, 'arrival') && ~isempty(sn.arrival)
+                for ii = 1:numel(sn.arrival)
+                    arr = sn.arrival{ii};
+                    if ~isempty(arr) && ~isa(arr, 'Disabled')
+                        why = 'model has open arrivals';
+                        return
+                    end
+                end
+            end
+            % Open arrival gated on arrival_mean (same convention as entry marshalling below).
+            if isfield(sn, 'arrival_mean') && ~isempty(sn.arrival_mean)
+                am = full(sn.arrival_mean(:));
+                if any(~isnan(am) & am > 0)
+                    why = 'model has open arrivals';
+                    return
+                end
+            end
+
+            % Asynchronous calls spawn unbounded concurrent requests.
+            if isfield(sn, 'calltype') && ~isempty(sn.calltype) && any(full(sn.calltype(:)) == CallType.ASYNC)
+                why = 'model has asynchronous calls';
+                return
+            end
+            if isfield(sn, 'isasynccaller') && ~isempty(sn.isasynccaller) && any(full(sn.isasynccaller(:)) ~= 0)
+                why = 'model has asynchronous calls';
+                return
+            end
+
+            % Need closed reference tasks with finite multiplicities.
+            if ~isfield(sn, 'isref') || isempty(sn.isref)
+                why = 'model has no closed reference tasks';
+                return
+            end
+            refIdx = find(full(sn.isref(:)) ~= 0);
+            if isempty(refIdx)
+                why = 'model has no closed reference tasks';
+                return
+            end
+            refMult = full(sn.mult(refIdx));
+            if any(~isfinite(refMult)) || any(refMult <= 0)
+                why = 'reference task has infinite multiplicity';
+                return
+            end
+            refRepl = ones(size(refMult));
+            if isfield(sn, 'repl') && numel(sn.repl) >= max(refIdx)
+                refRepl = full(sn.repl(refIdx));
+                if any(~isfinite(refRepl)) || any(refRepl <= 0)
+                    why = 'reference task has infinite replication';
+                    return
+                end
+            end
+            Nmax = round(sum(refMult(:) .* refRepl(:)));
+            if ~isfinite(Nmax) || Nmax <= 0
+                why = 'reference task population is not finite and positive';
+                return
+            end
+
+            if eidx <= sn.nhosts
+                ops = sn.tasksof{eidx};
+            else
+                ops = sn.entriesof{eidx};
+            end
+            d = numel(ops);
+            if d == 0
+                why = 'element has no operands to tabulate';
+                return
+            end
+            opMax = repmat(Nmax, 1, d);
+            if eidx <= sn.nhosts
+                for kk = 1:d
+                    tidx = ops(kk);
+                    m_k = full(sn.mult(tidx));
+                    r_k = 1;
+                    if isfield(sn, 'repl') && numel(sn.repl) >= tidx
+                        r_k = full(sn.repl(tidx));
+                    end
+                    if isfinite(m_k) && isfinite(r_k) && m_k > 0 && r_k > 0
+                        opMax(kk) = min(Nmax, round(m_k * r_k));
+                    end
+                end
+            end
+
+            % Exact count of lattice points with 0 <= n_k <= opMax(k) and sum(n) <= Nmax.
+            dp = zeros(1, Nmax + 1);
+            dp(1) = 1;
+            maxTableStates = 100000;
+            for kk = 1:d
+                ub = opMax(kk);
+                ndp = zeros(1, Nmax + 1);
+                for s = 0:Nmax
+                    if dp(s + 1) == 0
+                        continue
+                    end
+                    hi = min(ub, Nmax - s);
+                    ndp((s + 1):(s + hi + 1)) = ndp((s + 1):(s + hi + 1)) + dp(s + 1);
+                end
+                dp = ndp;
+                if sum(dp) > maxTableStates
+                    why = sprintf('reachable state table exceeds %d entries (Nmax=%d, operands=%d)', maxTableStates, Nmax, d);
+                    return
+                end
+            end
+            ok = true;
+        end
+
+        function serfun = layered_handle_to_serializablefun(handle, opMax, Nmax)
+            % LAYERED_HANDLE_TO_SERIALIZABLEFUN Tabulate handle over bounded operand simplex.
+            d = numel(opMax);
+            serfun = jline.util.PrecomputedCDFunction(d);
+            jlinebridge.Layered.enumerate_layered_states(handle, serfun, opMax, Nmax, zeros(1, d), 1, 0);
+        end
+
+        function enumerate_layered_states(handle, serfun, opMax, Nmax, state, idx, used)
+            d = numel(opMax);
+            if idx > d
+                val = handle(state);
+                jstate = jline.util.matrix.Matrix(1, d);
+                for r = 1:d
+                    jstate.set(0, r - 1, state(r));
+                end
+                if isscalar(val)
+                    serfun.addValue(jstate, double(val));
+                else
+                    serfun.addValue(jstate, double(val(:)'));
+                end
+                return
+            end
+            hi = min(opMax(idx), Nmax - used);
+            for n = 0:hi
+                state(idx) = n;
+                jlinebridge.Layered.enumerate_layered_states(handle, serfun, opMax, Nmax, state, idx + 1, used + n);
             end
         end
 
@@ -242,7 +411,10 @@ classdef Layered
                             p = sn.think_params{tidx};
                             T{t}.setThinkTime(jline.lang.processes.Lognormal(p(1), p(2)));
                         otherwise
-                            line_error('LINE:unsupported:Backend', 'JLINE',sprintf('JLINE conversion does not support the %s distribution for task think time yet.',char(sn.think_type(tidx))));
+                            % ME, RAP, MMPP2, Replayer/Trace, the counting laws and every
+                            % other family the struct holds only as primitives: marshal the
+                            % Distribution object itself, which sn.think keeps.
+                            T{t}.setThinkTime(JLINE.from_line_distribution(sn.think{tidx}));
                     end
                 end
                 % Setup time rebuilt from (type,mean,scv,params) -- see _kb/12-interfaces-and-docs.md
@@ -342,7 +514,9 @@ classdef Layered
                         p = sn.hostdem_params{aidx};
                         jHostDem = javaObject('jline.lang.processes.Lognormal', p(1), p(2));
                     otherwise
-                        line_error('LINE:unsupported:Backend', 'JLINE',sprintf('JLINE conversion does not support the %s distribution for host demand yet.',char(sn.hostdem_type(aidx))));
+                        % ME, RAP, MMPP2, Replayer/Trace, counting laws: marshal the
+                        % Distribution object that sn.hostdem keeps.
+                        jHostDem = JLINE.from_line_distribution(sn.hostdem{aidx});
                 end
                 A{a} = javaObject('jline.lang.layered.Activity', model, sn.names{aidx}, jHostDem);
                 A{a}.on(T{onTask});
@@ -440,7 +614,8 @@ classdef Layered
                             p = sn.think_params{h};
                             P{h}.setThinkTime(jline.lang.processes.Lognormal(p(1), p(2)));
                         otherwise
-                            line_error('LINE:unsupported:Backend', 'JLINE',sprintf('JLINE conversion does not support the %s distribution yet.',char(sn.think_type(h))));
+                            % see the task think-time case above
+                            P{h}.setThinkTime(JLINE.from_line_distribution(sn.think{h}));
                     end
                 end
             end

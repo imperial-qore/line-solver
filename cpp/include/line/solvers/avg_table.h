@@ -42,6 +42,8 @@ struct AvgTable {
     std::vector<std::string> SysClass;
     std::vector<double> SysRespT, SysTput;
     std::string solver, method;
+    std::vector<std::vector<std::size_t>> truncation_cutoff;
+    double boundary_mass = 0.0;
     int iter = 0;
     bool has_lognormconst = false;
     double lognormconst = 0.0;
@@ -181,7 +183,7 @@ std::ostream& operator<<(std::ostream& out, const AvgFJTable& table);
  * `SolverNC.getAvgLinkTable()`: the per-link measures of a loss network (an open model whose single
  * Delay sits in one DROP finite capacity region), one row per link j and class r with A(j,r) > 0.
  * Each row of the admission rule A n <= C is a link (GlobalMaxJobs, GlobalMaxMemory,
- * ClassMaxJobs:<class>, Constraint<k>). Capacity is C_j, Demand A(j,r), Occupancy the mean busy
+ * ClassMaxJobs:\<class\>, Constraint\<k\>). Capacity is C_j, Demand A(j,r), Occupancy the mean busy
  * units of link j over all classes, LinkBlocking the probability that link j alone lacks room for a
  * class-r job, RouteLoss the probability that the region drops a class-r job. Computed by
  * `lossn_links` with the method of the last run. Empty on any other model.
@@ -208,6 +210,7 @@ struct BoundsTable {
 /** One response-time CDF curve: `F` the CDF value, `t` the time it is reached. */
 struct CdfCurve {
     std::vector<double> F, t;
+    std::string method;
 };
 
 /**
@@ -225,6 +228,31 @@ struct SymbolicSolution {
     std::vector<std::string> symbols;  ///< x1..xE, empty where an event has no positive rate
     std::vector<double> rate0;         ///< nominal value of each symbol
     std::string engine;                ///< backend that answered, e.g. "sage"
+};
+
+/**
+ * `getSymbolicGenerator`: the infinitesimal generator as expression strings.
+ *
+ * No backend is contacted: the generator is linear in the rate symbols. The
+ * strings are not comparable with another codebase's by text (see
+ * `SymbolicSolution`); substitute `rate0` and compare numbers.
+ */
+struct SymbolicGenerator {
+    std::vector<std::vector<std::string> > Q;  ///< Q[i][j], "0" where the entry is zero
+    std::vector<std::string> symbols;          ///< x1..xE, empty where an event has no positive rate
+    std::vector<double> rate0;                 ///< nominal value of each symbol
+    bool invert_symbol = false;                ///< entries carry c/x_e instead of c*x_e
+};
+
+/**
+ * `getSymbolicDrift`: the right-hand side of the fluid ODE as expression strings.
+ *
+ * Only the smooth methods have one (pnorm smoothing, softmin, and the
+ * fluid-J factors without a min); the others are refused by name.
+ */
+struct SymbolicDrift {
+    std::vector<std::string> vars;  ///< x1..xn, one per state variable
+    std::vector<std::string> rhs;   ///< d x_i / dt, one expression per variable
 };
 
 /** `getTranAvg`: the transient mean queue length per (station, class). */

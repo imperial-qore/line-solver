@@ -926,7 +926,7 @@ def ctmc_takahashi(Q: np.ndarray, MS: list,
     return r.p, r.p_1, r.pcourt, r.Qperm, r.eps, r.epsMAX
 
 
-def ctmc_multi(Q: np.ndarray, MS: list, MSS: list) -> Tuple:
+def ctmc_multigrid(Q: np.ndarray, MS: list, MSS: list) -> Tuple:
     """
     Multigrid aggregation-disaggregation method.
 
@@ -948,7 +948,7 @@ def ctmc_multi(Q: np.ndarray, MS: list, MSS: list) -> Tuple:
             eps: NCD index
             epsMAX: Maximum acceptable eps
 
-    MATLAB: matlab/src/api/mc/ctmc_multi.m
+    MATLAB: matlab/src/api/mc/ctmc_multigrid.m
     """
     Q = np.asarray(Q, dtype=np.float64)
     n = Q.shape[0]
@@ -1359,7 +1359,7 @@ __all__ = [
     'ctmc_courtois',
     'ctmc_kms',
     'ctmc_takahashi',
-    'ctmc_multi',
+    'ctmc_multigrid',
     'ctmc_solve_reducible',
     'ctmc_solve_reducible_blkdecomp',
     'weaklyconncomp',

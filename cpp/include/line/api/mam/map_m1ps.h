@@ -71,18 +71,19 @@
  *      map_compute_R and map_compute_R_quadratic and the tests check they
  *      agree to the residual of the defining equation.
  *
- * REFERENCE DEFECT. The second output of both functions, W_bar_n, is
- * documented as "the conditional complementary distribution for customers
- * finding n customers in the system", but both compute it as
- * sum(sum_k)/M -- the arithmetic MEAN OVER PHASES of the uniformized
- * h-weighted sum, with no reference to the phase distribution at an arrival
- * and no normalization by the probability of finding n customers. It is not a
- * conditional distribution: on the M/M/1-PS instance of the tests (M = 1,
- * lambda = 0.8, mu = 1) the n = 0 curve at x = 0 is 1.0 and DECREASES
- * correctly, but for M > 1 the phases are weighted uniformly rather than by
- * pie, so it is not a probability of anything. The port returns it under the
- * name w_bar_n_unweighted to make the meaning explicit, and computes it
- * identically so a caller comparing against MATLAB sees the same numbers.
+ * SECOND OUTPUT. W_bar_n(n, x) is the sojourn CCDF CONDITIONAL on the
+ * arrival finding n customers already present (Masuyama and Takine, ORL 31(6)
+ * 2003, Theorem 1 read level by level): the phase law at such an arrival
+ * epoch is pi_0 R^n D normalized, so
+ *
+ *   W_bar_n(n, x) = pi_0 R^n D sum_k p_k(x) h_{n,k} / (pi_0 R^n D e),
+ *
+ * and sum_n P(N = n) W_bar_n(n, x) = W_bar(x) with
+ * P(N = n) = pi_0 R^n D e / lambda. map_m1ps_sojourn.m computes it so, and so
+ * does the JAR (Map_m1ps.java); map_m1ps_cdfrespt.m used the unweighted
+ * phase mean sum(sum_k)/M until 2026-12-05, which is no probability of
+ * anything for M > 1. Checked against a tagged-customer CTMC (exact,
+ * truncated at 300 others) to 1e-12.
  */
 
 #include <cmath>
@@ -299,9 +300,9 @@ std::vector<std::vector<std::vector<T>>> map_m1ps_h_recursive(const Matrix<T>& C
 template <class T>
 struct MapM1psResult {
     std::vector<T> w_bar;  ///< Pr[W > x] at each requested point
-    /// The reference's second output, sum_i (sum_k)_i / M, per level n and
-    /// per point. NOT a conditional distribution; see the header note.
-    std::vector<std::vector<T>> w_bar_n_unweighted;
+    /// Pr[W > x | the arrival finds n customers], per level n and per point;
+    /// see the header note.
+    std::vector<std::vector<T>> w_bar_n;
     std::size_t n_levels;   ///< levels actually summed
     std::size_t k_max;      ///< largest uniformization index used
 };
@@ -437,7 +438,7 @@ MapM1psResult<T> map_m1ps_sojourn(const Matrix<T>& C, const Matrix<T>& D, const 
     out.n_levels = N_epsilon + 1;
     out.k_max = 0;
     out.w_bar.assign(x.size(), zero);
-    out.w_bar_n_unweighted.assign(N_epsilon + 1, std::vector<T>(x.size(), zero));
+    out.w_bar_n.assign(N_epsilon + 1, std::vector<T>(x.size(), zero));
 
     for (std::size_t idx = 0; idx < x.size(); ++idx) {
         const T xv = x[idx];
@@ -459,9 +460,9 @@ MapM1psResult<T> map_m1ps_sojourn(const Matrix<T>& C, const Matrix<T>& D, const 
             T term = zero;
             for (std::size_t i = 0; i < M; ++i) term += weights[n][i] * sum_k[i];
             out.w_bar[idx] += term / lambda;
-            T s = zero;
-            for (const T& v : sum_k) s += v;
-            out.w_bar_n_unweighted[n][idx] = s / num_traits<T>::from_int(static_cast<long>(M));
+            T wsum = zero;
+            for (const T& v : weights[n]) wsum += v;
+            out.w_bar_n[n][idx] = (wsum > zero) ? T(term / wsum) : T(zero);
         }
     }
     (void)e;
@@ -580,7 +581,7 @@ MapM1psResult<T> map_m1ps_cdfrespt(const Matrix<T>& C, const Matrix<T>& D, const
     out.n_levels = N_actual + 1;
     out.k_max = K_global;
     out.w_bar.assign(x.size(), zero);
-    out.w_bar_n_unweighted.assign(N_actual + 1, std::vector<T>(x.size(), zero));
+    out.w_bar_n.assign(N_actual + 1, std::vector<T>(x.size(), zero));
 
     for (std::size_t idx = 0; idx < x.size(); ++idx) {
         const std::size_t L = Lp[idx], K = Kp[idx];
@@ -594,9 +595,9 @@ MapM1psResult<T> map_m1ps_cdfrespt(const Matrix<T>& C, const Matrix<T>& D, const
             T term = zero;
             for (std::size_t i = 0; i < M; ++i) term += weights[n][i] * sum_k[i];
             out.w_bar[idx] += term / lambda;
-            T s = zero;
-            for (const T& v : sum_k) s += v;
-            out.w_bar_n_unweighted[n][idx] = s / num_traits<T>::from_int(static_cast<long>(M));
+            T wsum = zero;
+            for (const T& v : weights[n]) wsum += v;
+            out.w_bar_n[n][idx] = (wsum > zero) ? T(term / wsum) : T(zero);
         }
     }
     return out;

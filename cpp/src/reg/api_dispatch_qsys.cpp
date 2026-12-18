@@ -79,6 +79,7 @@
 #include "line/api/qsys/qsys_maxima_twomoment.h"
 #include "line/api/qsys/qsys_mg1_ps.h"
 #include "line/api/qsys/qsys_mm1_transient.h"
+#include "line/api/qsys/qsys_match_fcfm.h"
 #include "line/api/qsys/qsys_mm1k_transient.h"
 #include "line/api/qsys/qsys_ddckk.h"
 #include "line/api/qsys/qsys_engset.h"
@@ -2480,6 +2481,55 @@ struct OpQsysMm1kTransient {
     }
 };
 
+/**
+ * result = qsys_match_fcfm(lambda, G, K): the FCFM stochastic matching model.
+ * K is optional (default Inf, no capacity). When K = Inf and NCond fails the
+ * measures are Inf/NaN, so every double is encoded through finite_or_text.
+ */
+struct OpQsysMatchFcfm {
+    static Json finite_or_text(double v) {
+        if (std::isnan(v)) return Json("NaN");
+        if (std::isinf(v)) return Json(v > 0 ? "Inf" : "-Inf");
+        return Json(v);
+    }
+    static Json vec(const std::vector<double>& v) {
+        Json a = Json::array();
+        for (double x : v) a.push_back(finite_or_text(x));
+        return a;
+    }
+    static Json mat(const std::vector<std::vector<double> >& m) {
+        Json a = Json::array();
+        for (const auto& row : m) a.push_back(vec(row));
+        return a;
+    }
+    static Json run(Args& a) {
+        const std::vector<double> lambda = a.vector<double>("lambda");
+        const Matrix<double> Gm = a.matrix<double>("G");
+        const double K = a.has("K") ? a.number<double>("K") : std::numeric_limits<double>::infinity();
+        a.done();
+        std::vector<std::vector<double> > G(Gm.rows(), std::vector<double>(Gm.cols(), 0.0));
+        for (std::size_t i = 0; i < Gm.rows(); ++i)
+            for (std::size_t j = 0; j < Gm.cols(); ++j) G[i][j] = Gm(i, j);
+        const qsys::MatchFcfmResult r = qsys::qsys_match_fcfm(lambda, G, K);
+        Json res = Json::object();
+        res["Q"] = vec(r.Q);
+        res["W"] = vec(r.W);
+        res["X"] = vec(r.X);
+        res["omega"] = vec(r.omega);
+        res["pblock"] = vec(r.pblock);
+        res["pmatch"] = mat(r.pmatch);
+        res["rmatch"] = mat(r.rmatch);
+        res["P0"] = finite_or_text(r.P0);
+        res["Z"] = finite_or_text(r.Z);
+        res["piSet"] = vec(r.piSet);
+        res["stable"] = r.stable;
+        res["analyzer"] = "qsys_match_fcfm";
+        Json out;
+        out["result"] = res;
+        return out;
+    }
+};
+
 }  // namespace
 
 void register_api_qsys(DispatchTable& t) {
@@ -2581,6 +2631,7 @@ void register_api_qsys(DispatchTable& t) {
     t["qsys_engset"] = make<DoubleOnly<OpQsysEngset> >();
     t["qsys_mm1_transient"] = make<DoubleOnly<OpQsysMm1Transient> >();
     t["qsys_mm1k_transient"] = make<DoubleOnly<OpQsysMm1kTransient> >();
+    t["qsys_match_fcfm"] = make<DoubleOnly<OpQsysMatchFcfm> >();
     t["qsys_mg1kk"] = make<DoubleOnly<OpQsysMg1kk> >();
     t["qsys_mmcc"] = make<DoubleOnly<OpQsysMmcc> >();
     t["qsys_mgc_ps"] = make<DoubleOnly<OpQsysMgcPs> >();

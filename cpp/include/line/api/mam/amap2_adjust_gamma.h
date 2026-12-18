@@ -29,33 +29,34 @@
  * and Smirni's AMAP(2) characterization, transcribed from the reference's
  * compute_gamma_bounds and nonlcon_theoretical.
  *
- * ACCEPTANCE CONTRACT (see line/util/auglag.h). Methods 1 and 2 are driven in
- * MATLAB by patternsearch (a direct-search method with a Nelder-Mead search
- * step) and method 4 by PSwarm, a stochastic particle swarm. This port uses
- * the augmented Lagrangian with a simplex inner solver for 1 and 2, and a
- * deterministic multi-start bounded simplex search for 4. None of these
- * reproduce the reference's iterates, and PSwarm in particular is not
- * reproducible even against itself. What is guaranteed and tested is the
- * specification:
- *   1. the returned triple satisfies the AMAP(2) feasibility conditions, so
- *      amap2_fitall_gamma admits at least one solution for it;
- *   2. an input that is already feasible is returned unchanged by every
- *      method (objective zero);
- *   3. the achieved objective -- the reference's own weighted relative
- *      deviation -- is returned in Amap2AdjustGammaResult::objective so it can
- *      be compared against any other optimizer's on the same input.
+ * ONE SEARCH IN FOUR CODEBASES. Methods 1, 2 and 4 used to run patternsearch
+ * and PSwarm in MATLAB and a different optimizer in each port. They now run
+ * one hand-written deterministic search, transcribed expression by expression
+ * in MATLAB, the JAR, Python and here, so the four agree up to floating-point
+ * rounding (fitdetail::amap2_golden1d and its callers below):
+ *   - for fixed (M2, M3) the feasible GAMMA set is an interval and the
+ *     objective is separable, so the optimal GAMMA is the target clamped into
+ *     it; GAMMA is eliminated exactly;
+ *   - method 2 and 4 then search M3 in one dimension; method 1 searches M2
+ *     and, for every M2, M3 (nested);
+ *   - every 1-D search evaluates 101 equispaced points (strict < keeps the
+ *     earliest on ties), then runs 60 golden-section steps in the bracket of
+ *     the best grid point's neighbours and keeps the golden point only if it
+ *     is strictly better;
+ *   - unbounded or wide intervals are cut with the objective F of a
+ *     closed-form feasible incumbent: no point whose own term exceeds F can be
+ *     optimal (1% margin). Incumbents: the method-3 point (method 1), the
+ *     reference start FM3 (method 2), M3_lb + tol (method 4).
+ * An already-feasible triple is returned unchanged (its incumbent objective
+ * is zero, so the intervals collapse onto the targets). An infeasible point is
+ * an ok=false value, never a sentinel number, since T may be multiprecision.
  *
- * ON THE `constraints` ARGUMENT. The reference selects between two constraint
- * sets: constraints = 2 (default) is the theoretical characterization used
- * here, and constraints = 1 replaces it by the indicator
- * "amap2_fit_decay returns something", a zero/one function of x. That
- * indicator is discontinuous, has zero gradient wherever it is defined, and
- * carries no information about the direction of feasibility; it is usable by
- * patternsearch only because a direct-search poll needs no derivative. It is
- * NOT ported: an augmented Lagrangian on a 0/1 constraint degenerates into an
- * unguided penalty. Requesting it raises UnsupportedError rather than silently
- * substituting the theoretical set (which is what the JAR does -- it accepts
- * the argument and ignores it).
+ * ON THE `constraints` ARGUMENT. constraints = 2 (default) is the theoretical
+ * region above. constraints = 1, for methods 1 and 2, additionally rejects a
+ * point at which amap2_fitall_gamma returns no AMAP(2). The reference used to
+ * call amap2_fit_decay there, which exists in no codebase, so the option was
+ * unusable in MATLAB; all four codebases now apply the same filter on top of
+ * the theoretical region. Methods 3 and 4 never read it.
  *
  * Gated on transcendental arithmetic: square roots in the bounds and
  * tolerance-driven optimization.
@@ -64,15 +65,11 @@
 #include <cstddef>
 #include <vector>
 
-#include "line/api/mam/amap2_assemble.h"
+#include "line/api/mam/amap2_fitall_gamma.h"
 #include "line/api/mam/aph2_adjust.h"
 #include "line/api/mam/map_fit_detail.h"
-#include "line/api/mam/map_moment.h"
-#include "line/api/mam/map_transform.h"
 #include "line/num/number.h"
-#include "line/util/auglag.h"
 #include "line/util/error.h"
-#include "line/util/neldermead.h"
 
 namespace line {
 namespace mam {
@@ -223,16 +220,283 @@ bool amap2_gamma_feasible(const T& M1, const T& M2, const T& M3, const T& GAMMA,
     return true;
 }
 
+namespace fitdetail {
+
+/** An objective value; ok = false stands for +Inf (an infeasible point). */
+template <class T>
+struct Amap2Val {
+    bool ok;
+    T f;
+};
+
+/** a < b, with ok = false read as +Inf. */
+template <class T>
+inline bool amap2_lt(const Amap2Val<T>& a, const Amap2Val<T>& b) {
+    return a.ok && (!b.ok || a.f < b.f);
+}
+
+/** a <= b, with ok = false read as +Inf. */
+template <class T>
+inline bool amap2_le(const Amap2Val<T>& a, const Amap2Val<T>& b) {
+    return !b.ok || (a.ok && a.f <= b.f);
+}
+
+constexpr int AMAP2_GRID = 100;
+constexpr int AMAP2_GOLDEN = 60;
+
+template <class T>
+inline T amap2_gridpt(const T& a, const T& b, int k) {
+    if (k == AMAP2_GRID) return b;
+    return a + ((b - a) * num_traits<T>::from_int(k)) / num_traits<T>::from_int(AMAP2_GRID);
+}
+
+template <class T>
+inline T amap2_max(const T& a, const T& b) {
+    return b > a ? b : a;
+}
+
+template <class T>
+inline T amap2_min(const T& a, const T& b) {
+    return b < a ? b : a;
+}
+
+template <class T>
+inline T amap2_clamp(const T& x, const T& lo, const T& hi) {
+    if (x < lo) return lo;
+    if (x > hi) return hi;
+    return x;
+}
+
+/**
+ * Deterministic bounded 1-D minimization shared with the MATLAB, JAR and
+ * Python ports: 101-point grid scan, then 60 golden-section steps around the
+ * best grid point. Ties keep the earlier point. Returns the argmin in x.
+ */
+template <class T, class H>
+Amap2Val<T> amap2_golden1d(const H& h, const T& a, const T& b, T& x) {
+    const Amap2Val<T> fa = h(a);
+    if (!(b > a)) {
+        x = a;
+        return fa;
+    }
+    int kbest = 0;
+    Amap2Val<T> fgrid = fa;
+    for (int k = 1; k <= AMAP2_GRID; ++k) {
+        const Amap2Val<T> fk = h(amap2_gridpt(a, b, k));
+        if (amap2_lt(fk, fgrid)) {
+            fgrid = fk;
+            kbest = k;
+        }
+    }
+    const T xgrid = amap2_gridpt(a, b, kbest);
+    if (!fgrid.ok) {
+        x = xgrid;
+        return fgrid;
+    }
+    T lo = amap2_gridpt(a, b, kbest > 0 ? kbest - 1 : 0);
+    T hi = amap2_gridpt(a, b, kbest < AMAP2_GRID ? kbest + 1 : AMAP2_GRID);
+    const T r = (num_traits<T>::from_int(3) - num_sqrt(num_traits<T>::from_int(5))) /
+                num_traits<T>::from_int(2);
+    T c = lo + r * (hi - lo);
+    T d = hi - r * (hi - lo);
+    Amap2Val<T> fc = h(c);
+    Amap2Val<T> fd = h(d);
+    for (int it = 0; it < AMAP2_GOLDEN; ++it) {
+        if (amap2_le(fc, fd)) {
+            hi = d;
+            d = c;
+            fd = fc;
+            c = lo + r * (hi - lo);
+            fc = h(c);
+        } else {
+            lo = c;
+            c = d;
+            fc = fd;
+            d = hi - r * (hi - lo);
+            fd = h(d);
+        }
+    }
+    const bool takec = amap2_le(fc, fd);
+    const T xg = takec ? c : d;
+    const Amap2Val<T> fg = takec ? fc : fd;
+    if (amap2_lt(fg, fgrid)) {
+        x = xg;
+        return fg;
+    }
+    x = xgrid;
+    return fgrid;
+}
+
+/**
+ * Cut [lo, hi] (hi_finite = false for an unbounded interval) to the points
+ * whose own term c*(x/target-1)^2 does not exceed the incumbent objective F,
+ * with a 1% margin; without a finite incumbent an unbounded interval is cut at
+ * ten times its scale. The result is always finite.
+ */
+template <class T>
+void amap2_trim(T& lo, T& hi, bool hi_finite, const T& target, const Amap2Val<T>& F,
+                const T& c) {
+    const T one = num_traits<T>::from_int(1);
+    if (F.ok) {
+        const T s = num_traits<T>::from_double(1.01) * num_sqrt(T(F.f / c));
+        lo = amap2_max(lo, T(target * (one - s)));
+        hi = hi_finite ? amap2_min(hi, T(target * (one + s))) : T(target * (one + s));
+    } else if (!hi_finite) {
+        hi = num_traits<T>::from_int(10) * amap2_max(lo, target);
+    }
+}
+
+/** Normalized third-moment interval [l2, u2] of an AMAP(2), 3/2 <= n2 < 2. */
+template <class T>
+void amap2_m3_bounds(const T& n2, T& l2, T& u2) {
+    const T one = num_traits<T>::from_int(1);
+    const T two = num_traits<T>::from_int(2);
+    const T three = num_traits<T>::from_int(3);
+    const T six = num_traits<T>::from_int(6);
+    const T twelve = num_traits<T>::from_int(12);
+    const T p2 = three * (n2 - two) / (three * n2) *
+                 (-two * num_sqrt(three) / num_sqrt(T(twelve - six * n2)) - one);
+    const T a2 = (n2 - two) / (p2 * (one - n2) + num_sqrt(T(p2 * p2 + (two * p2 * (n2 - two)))));
+    l2 = three * (a2 + one) / (a2 * p2 + one) - (six * a2) / (two + a2 * p2 * (two * a2 + two));
+    u2 = six * (n2 - one) / n2;
+}
+
+/**
+ * Theoretical GAMMA interval (rows 4-5 of the feasibility region) intersected
+ * with [-1, 1-tol]; false when it is empty or a square-root argument is
+ * negative.
+ */
+template <class T>
+bool amap2_gamma_interval(const T& n2, const T& n3, const T& tol, T& lo, T& hi) {
+    const T zero = num_traits<T>::from_int(0);
+    const T one = num_traits<T>::from_int(1);
+    const T two = num_traits<T>::from_int(2);
+    const T three = num_traits<T>::from_int(3);
+    const T six = num_traits<T>::from_int(6);
+    const T nine = num_traits<T>::from_int(9);
+    const T twelve = num_traits<T>::from_int(12);
+    const T eighteen = num_traits<T>::from_int(18);
+    const T twentyfour = num_traits<T>::from_int(24);
+    const T twentyseven = num_traits<T>::from_int(27);
+    const T half = num_traits<T>::from_rational(1, 2);
+    T lb, ub;
+    if (n2 < two) {
+        lb = -(n2 * (n3 - six) + six) / (three * n2 - six);
+        const T disc = n2 * n2 - ((two * n2) * n3) / three;
+        if (disc < zero) return false;
+        const T t = half * (n2 - two) + half * num_sqrt(disc);
+        ub = -(two * t * t) / (n2 - two);
+    } else if (n2 > two) {
+        if (n3 < nine - twelve / n2) {
+            lb = -(n2 * (n3 - six) + six) / (three * n2 - six);
+        } else {
+            const T arg = n2 * (n2 * (eighteen * n2 + n3 * (n3 - eighteen) - twentyseven) +
+                                twentyfour * n3);
+            if (arg < zero) return false;
+            const T x1 = num_sqrt(arg);
+            const T x2 = n2 * (n3 - nine);
+            lb = (x2 - x1 + twelve) / (x2 + x1 + twelve);
+        }
+        ub = one;
+    } else {
+        lb = -one;
+        ub = one;
+    }
+    lo = amap2_max(lb, T(-one));
+    hi = amap2_min(ub, T(one - tol));
+    return lo <= hi;
+}
+
+/**
+ * GAMMA interval of methods 3 and 4 (upper end shrunk by tol), with the same
+ * expressions as amap2_gamma_bounds; false when a square-root argument is
+ * negative, in which case lb and ub are not set.
+ */
+template <class T>
+bool amap2_gamma_bounds_checked(const T& M1, const T& M2a, const T& M3a, const T& tol, T& lb,
+                                T& ub) {
+    const T zero = num_traits<T>::from_int(0);
+    const T one = num_traits<T>::from_int(1);
+    const T two = num_traits<T>::from_int(2);
+    const T three = num_traits<T>::from_int(3);
+    const T six = num_traits<T>::from_int(6);
+    const T nine = num_traits<T>::from_int(9);
+    const T twelve = num_traits<T>::from_int(12);
+    const T eighteen = num_traits<T>::from_int(18);
+    const T twentyfour = num_traits<T>::from_int(24);
+    const T twentyseven = num_traits<T>::from_int(27);
+    const T half = num_traits<T>::from_rational(1, 2);
+    const T N2a = M2a / (M1 * M1);
+    const T N3a = M3a / (M2a * M1);
+    if (N2a < two) {
+        const T disc = N2a * N2a - ((two * N2a) * N3a) / three;
+        if (disc < zero) return false;
+        lb = -(N2a * (N3a - six) + six) / (three * N2a - six);
+        const T t = half * (N2a - two) + half * num_sqrt(disc);
+        ub = -(two * t * t) / (N2a - two);
+        ub = ub * (one - tol);
+    } else if (N3a < nine - twelve / N2a) {
+        lb = -(N2a * (N3a - six) + six) / (three * N2a - six);
+        ub = one - tol;
+    } else {
+        const T arg = N2a * (N2a * (eighteen * N2a + N3a * (N3a - eighteen) - twentyseven) +
+                             twentyfour * N3a);
+        if (arg < zero) return false;
+        const T x1 = num_sqrt(arg);
+        const T x2 = N2a * (N3a - nine);
+        lb = (x2 - x1 + twelve) / (x2 + x1 + twelve);
+        ub = one - tol;
+    }
+    return true;
+}
+
+/** Targets and options of a method 1 or 2 search. */
+template <class T>
+struct Amap2Search12 {
+    T M1, M2, M3, GAMMA, w0, w1, w2, tol;
+    int constraints;
+
+    T gamma12(const T& M2x, const T& M3x) const {
+        T lo = num_traits<T>::from_int(0), hi = lo;
+        amap2_gamma_interval(T(M2x / (M1 * M1)), T(M3x / (M1 * M2x)), tol, lo, hi);
+        return amap2_clamp(GAMMA, lo, hi);
+    }
+
+    /** Squared objective of methods 1 and 2 with GAMMA eliminated. */
+    Amap2Val<T> eval(const T& M2x, const T& M3x, bool withM2) const {
+        Amap2Val<T> v;
+        v.ok = false;
+        v.f = num_traits<T>::from_int(0);
+        T lo = v.f, hi = v.f;
+        if (!amap2_gamma_interval(T(M2x / (M1 * M1)), T(M3x / (M1 * M2x)), tol, lo, hi)) return v;
+        const T G = amap2_clamp(GAMMA, lo, hi);
+        if (constraints == 1 && amap2_fitall_gamma<T>(M1, M2x, M3x, G).empty()) return v;
+        const T d3 = (M3x - M3) / M3 * w1;
+        const T dg = (G - GAMMA) / GAMMA * w2;
+        if (withM2) {
+            const T d2 = (M2x - M2) / M2 * w0;
+            v.f = (d2 * d2 + d3 * d3) + dg * dg;
+        } else {
+            v.f = d3 * d3 + dg * dg;
+        }
+        v.ok = true;
+        return v;
+    }
+};
+
+}  // namespace fitdetail
+
 /**
  * Nearest AMAP(2)-feasible characteristics.
  *
  * @param M1,M2,M3,GAMMA the requested characteristics
  * @param weights        the three weights on (M2, M3, GAMMA); the reference
- *                       default is (10, 1, 10). Ignored by methods 3 and 4's
- *                       first component, exactly as in the reference
+ *                       default is (10, 1, 10). Ignored by method 3; the M2
+ *                       weight is ignored by methods 2 and 4. Method 1 needs
+ *                       the M2 and M3 weights positive, method 2 the M3 one
  * @param method         1..4, see the header comment; the reference default 3
- * @param constraints    2 for the theoretical region (the only one ported);
- *                       1 raises UnsupportedError
+ * @param constraints    2 for the theoretical region, 1 to also require
+ *                       amap2_fitall_gamma to admit the point (methods 1, 2)
  * @param tol            the strict-inequality slack, the reference's 1e-2
  */
 template <class T>
@@ -242,28 +506,41 @@ Amap2AdjustGammaResult<T> amap2_adjust_gamma(const T& M1, const T& M2, const T& 
     static_assert(num_traits<T>::has_transcendental,
                   "amap2_adjust_gamma requires transcendental arithmetic");
     using std::sqrt;
+    using fitdetail::Amap2Val;
     const T zero = num_traits<T>::from_int(0);
     const T one = num_traits<T>::from_int(1);
     const T two = num_traits<T>::from_int(2);
     const T three = num_traits<T>::from_int(3);
+    const T six = num_traits<T>::from_int(6);
     const T half = num_traits<T>::from_rational(1, 2);
     const T threehalf = num_traits<T>::from_rational(3, 2);
 
     if (M1 <= zero) throw InputError("amap2_adjust_gamma: non-positive first moment");
     if (weights.size() != 3) throw InputError("amap2_adjust_gamma: three weights are required");
-    if (constraints == 1)
-        throw UnsupportedError(ErrorKind{"Option"},
-            "amap2_adjust_gamma: constraints = 1 uses a 0/1 feasibility indicator that only a "
-            "direct-search poll can exploit; not ported");
-    if (constraints != 2) throw InputError("amap2_adjust_gamma: constraints must be 1 or 2");
+    if (constraints != 1 && constraints != 2) throw InputError("amap2_adjust_gamma: constraints must be 1 or 2");
+    if (method < 1 || method > 4) throw InputError("amap2_adjust_gamma: method must be 1, 2, 3 or 4");
 
-    // the reference's fun / fun2 divide by the targets
+    // the objectives divide by the targets
     if (method != 3 && (M2 == zero || M3 == zero || GAMMA == zero))
         throw InputError(
             "amap2_adjust_gamma: methods 1, 2 and 4 minimize a RELATIVE deviation, which is "
             "undefined when a target is zero; use method 3");
 
+    const auto no_feasible = []() {
+        return NumericError(ErrorKind{"Infeasible"}, "amap2_adjust_gamma: no feasible point found");
+    };
+
     Amap2AdjustGammaResult<T> r;
+    fitdetail::Amap2Search12<T> P;
+    P.M1 = M1;
+    P.M2 = M2;
+    P.M3 = M3;
+    P.GAMMA = GAMMA;
+    P.w0 = weights[0];
+    P.w1 = weights[1];
+    P.w2 = weights[2];
+    P.tol = tol;
+    P.constraints = constraints;
 
     if (method == 3) {
         // priorities M2 > M3 > GAMMA; entirely closed form
@@ -274,192 +551,151 @@ Amap2AdjustGammaResult<T> amap2_adjust_gamma(const T& M1, const T& M2, const T& 
         fitdetail::amap2_gamma_bounds(M1, r.M2a, r.M3a, tol, lb, ub);
         r.GAMMAa = GAMMA < lb ? lb : (GAMMA > ub ? ub : GAMMA);
     } else if (method == 1) {
-        // joint search over (M2, M3, GAMMA)
-        const T w0 = weights[0], w1 = weights[1], w2 = weights[2];
-        auto f = [M2, M3, GAMMA, w0, w1, w2](const std::vector<T>& x) {
-            const T a0 = (x[0] - M2) / M2 * w0;
-            const T a1 = (x[1] - M3) / M3 * w1;
-            const T a2 = (x[2] - GAMMA) / GAMMA * w2;
-            using std::sqrt;
-            return sqrt(T(a0 * a0 + a1 * a1 + a2 * a2));
+        if (!(P.w0 > zero) || !(P.w1 > zero))
+            throw InputError("amap2_adjust_gamma: method 1 requires positive weights on M2 and M3");
+        // incumbent: the closed-form method 3 point
+        const Aph2AdjustResult<T> ad = aph2_adjust(M1, M2, M3);
+        const Amap2Val<T> F = P.eval(ad.M2a, ad.M3a, true);
+        const T c2 = P.w1 * P.w1;
+        const T n2top = two - num_traits<T>::from_double(1e-12);
+        const T eps = num_traits<T>::from_double(1e-8);
+        // best M3 at fixed M2: its value, and the argmin in x
+        auto inner1 = [&](const T& M2x, T& x) -> Amap2Val<T> {
+            Amap2Val<T> bad;
+            bad.ok = false;
+            bad.f = zero;
+            const T n2 = M2x / (M1 * M1);
+            if (n2 < threehalf) {
+                x = M2x;
+                return bad;
+            }
+            T lo, hi;
+            bool hi_finite;
+            if (n2 <= two) {
+                T l2, u2;
+                fitdetail::amap2_m3_bounds(fitdetail::amap2_min(n2, n2top), l2, u2);
+                lo = l2 * M1 * M2x;
+                hi = u2 * M1 * M2x;
+                hi_finite = true;
+            } else {
+                lo = (threehalf * n2 + eps) * M1 * M2x;
+                hi = lo;
+                hi_finite = false;
+            }
+            fitdetail::amap2_trim(lo, hi, hi_finite, M3, F, c2);
+            if (hi < lo) {
+                x = lo;
+                return bad;
+            }
+            return fitdetail::amap2_golden1d(
+                [&](const T& y) { return P.eval(M2x, y, true); }, lo, hi, x);
         };
-        auto g = [M1](const std::vector<T>& x) {
-            return fitdetail::amap2_feasibility(M1, x[0], x[1], x[2]);
-        };
-
-        // the reference's analytically feasible starting point
-        const Map<T> feas =
-            GAMMA > zero
-                ? map_scale(amap2_assemble(one, T(one / three), half, T(two / three), 1), M1)
-                : map_scale(amap2_assemble(one, T(two / three), half, T(two / three), 2), M1);
-        std::vector<unsigned> lags(2);
-        lags[0] = 3;
-        lags[1] = 4;
-        const std::vector<T> acf = map_acf(feas, lags);
-        std::vector<T> x0(3);
-        x0[0] = map_moment(feas, 2);
-        x0[1] = map_moment(feas, 3);
-        x0[2] = acf[1] / acf[0];
-
-        // deterministic second start rationale: see _kb/03-api-layer.md (cpp port notes: mam)
-        const Aph2AdjustResult<T> ad3 = aph2_adjust(M1, M2, M3);
-        T lb3 = zero, ub3 = zero;
-        fitdetail::amap2_gamma_bounds(M1, ad3.M2a, ad3.M3a, tol, lb3, ub3);
-        std::vector<T> x1(3);
-        x1[0] = ad3.M2a;
-        x1[1] = ad3.M3a;
-        x1[2] = GAMMA < lb3 ? lb3 : (GAMMA > ub3 ? ub3 : GAMMA);
-
-        std::vector<Bound<T>> bnd(3);
-        bnd[0] = bound_lower(zero);
-        bnd[1] = bound_lower(zero);
-        bnd[2] = bound_box(T(-one), T(one - tol));
-
-        AugLagOptions<T> opt = auglag_defaults<T>();
-        opt.ctol = num_traits<T>::from_double(1e-10);
-        const AugLagResult<T> s0 = auglag(f, NoConstraints<T>(), g, x0, bnd, opt);
-        const AugLagResult<T> s1 = auglag(f, NoConstraints<T>(), g, x1, bnd, opt);
-        const bool f0 = s0.violation <= opt.ctol;
-        const bool f1 = s1.violation <= opt.ctol;
-        const bool take1 = (f1 && !f0) || (f1 == f0 && s1.fval < s0.fval);
-        const AugLagResult<T>& sol = take1 ? s1 : s0;
-        r.M2a = sol.x[0];
-        r.M3a = sol.x[1];
-        r.GAMMAa = sol.x[2];
+        T M2lo = threehalf * (M1 * M1);
+        T M2hi = M2lo;
+        fitdetail::amap2_trim(M2lo, M2hi, false, M2, F, T(P.w0 * P.w0));
+        T M2a = zero;
+        const Amap2Val<T> f = fitdetail::amap2_golden1d(
+            [&](const T& M2x) {
+                T unused = zero;
+                return inner1(M2x, unused);
+            },
+            M2lo, M2hi, M2a);
+        if (!f.ok) throw no_feasible();
+        T M3a = zero;
+        inner1(M2a, M3a);
+        r.M2a = M2a;
+        r.M3a = M3a;
+        r.GAMMAa = P.gamma12(M2a, M3a);
     } else if (method == 2) {
-        // M2 forced feasible in closed form, then a search over (M3, GAMMA)
-        r.M2a = M2 > threehalf * M1 * M1 ? M2 : T(threehalf * M1 * M1);
-        // The M3 interval comes from the ADJUSTED M2a: the unadjusted M2 can invert it.
-        const T n2 = r.M2a / (M1 * M1);
-        T M3_LB, M3_UB, FM3;
-        bool ub_finite = true;
-        if (n2 >= threehalf && n2 < two) {
-            const T p2 = three * (n2 - two) / (three * n2) *
-                         (-two * fitdetail::num_sqrt(three) /
-                              fitdetail::num_sqrt(T(num_traits<T>::from_int(12) -
-                                                    num_traits<T>::from_int(6) * n2)) -
-                          one);
-            const T inner = p2 * p2 + two * p2 * (n2 - two);
-            const T a2 = (n2 - two) /
-                         (p2 * (one - n2) + (inner > zero ? fitdetail::num_sqrt(inner) : zero));
-            const T l2 = three * (a2 + one) / (a2 * p2 + one) -
-                         num_traits<T>::from_int(6) * a2 /
-                             (two + a2 * p2 * (two * a2 + two));
-            const T u2 = num_traits<T>::from_int(6) * (n2 - one) / n2;
-            FM3 = (l2 + (u2 - l2) / two) * M1 * r.M2a;
-            M3_LB = l2 * M1 * r.M2a;
-            M3_UB = u2 * M1 * r.M2a;
+        if (!(P.w1 > zero))
+            throw InputError("amap2_adjust_gamma: method 2 requires a positive weight on M3");
+        // force feasibility of the second moment
+        const T M2a = fitdetail::amap2_max(T(threehalf * (M1 * M1)), M2);
+        // the M3 interval comes from the ADJUSTED M2a: the unadjusted M2 can invert it
+        const T n2 = M2a / (M1 * M1);
+        T FM3, M3_LB, M3_UB;
+        bool ub_finite;
+        if (threehalf <= n2 && n2 < two) {
+            T l2, u2;
+            fitdetail::amap2_m3_bounds(n2, l2, u2);
+            FM3 = (l2 + (u2 - l2) / two) * M1 * M2a;
+            M3_LB = l2 * M1 * M2a;
+            M3_UB = u2 * M1 * M2a;
+            ub_finite = true;
         } else {
-            FM3 = threehalf * r.M2a * r.M2a / M1 + tol;
+            FM3 = threehalf * M2a * M2a / M1 + tol;
             M3_LB = FM3;
-            M3_UB = FM3;  // unused, the bound is one-sided
+            M3_UB = FM3;
             ub_finite = false;
         }
-
-        const T w1 = weights[1], w2 = weights[2];
-        auto f = [M3, GAMMA, w1, w2](const std::vector<T>& x) {
-            const T a1 = (x[0] - M3) / M3 * w1;
-            const T a2 = (x[1] - GAMMA) / GAMMA * w2;
-            using std::sqrt;
-            return sqrt(T(a1 * a1 + a2 * a2));
-        };
-        const T M2a_c = r.M2a;
-        auto g = [M1, M2a_c](const std::vector<T>& x) {
-            return fitdetail::amap2_feasibility(M1, M2a_c, x[0], x[1]);
-        };
-
-        std::vector<T> x0(2);
-        x0[0] = FM3;
-        x0[1] = zero;  // a null decay rate is always feasible
-        std::vector<Bound<T>> bnd(2);
-        bnd[0] = ub_finite ? bound_box(M3_LB, M3_UB) : bound_lower(M3_LB);
-        bnd[1] = bound_box(T(-one), T(one - tol));
-
-        AugLagOptions<T> opt = auglag_defaults<T>();
-        opt.ctol = num_traits<T>::from_double(1e-10);
-        const AugLagResult<T> sol = auglag(f, NoConstraints<T>(), g, x0, bnd, opt);
-        r.M3a = sol.x[0];
-        r.GAMMAa = sol.x[1];
-    } else if (method == 4) {
-        // priorities M2 > GAMMA > M3
+        const Amap2Val<T> F = P.eval(M2a, FM3, false);
+        fitdetail::amap2_trim(M3_LB, M3_UB, ub_finite, M3, F, T(P.w1 * P.w1));
+        T M3a = zero;
+        const Amap2Val<T> f = fitdetail::amap2_golden1d(
+            [&](const T& x) { return P.eval(M2a, x, false); }, M3_LB, M3_UB, M3a);
+        if (!f.ok) throw no_feasible();
+        r.M2a = M2a;
+        r.M3a = M3a;
+        r.GAMMAa = P.gamma12(M2a, M3a);
+    } else {
+        // method 4: priorities M2 > GAMMA > M3
         const T M1sq = M1 * M1;
-        const T scv = (M2 - M1sq) / M1sq;
+        const T scv = ((M2 - M1sq) / M1sq);
         T scva;
         if (scv < half) {
             r.M2a = threehalf * M1sq;
-            scva = (r.M2a - M1sq) / M1sq;
+            scva = ((r.M2a - M1sq) / M1sq);
         } else {
             r.M2a = M2;
             scva = scv;
         }
+        const T M1cu = M1 * M1 * M1;
         T M3_lb, M3_ub;
         bool ub_finite;
         if (scva <= one) {
             const T d = one - scva;
-            M3_lb = three * fitdetail::pw(M1, 3) *
+            M3_lb = three * M1cu *
                     (three * scva - one + fitdetail::num_sqrt(two) * d * fitdetail::num_sqrt(d));
-            M3_ub = num_traits<T>::from_int(6) * fitdetail::pw(M1, 3) * scva;
+            M3_ub = six * M1cu * scva;
             ub_finite = true;
         } else {
-            M3_lb = threehalf * fitdetail::pw(M1, 3) * (one + scva) * (one + scva);
+            M3_lb = threehalf * M1cu * (one + scva) * (one + scva);
             M3_ub = M3_lb;
             ub_finite = false;
         }
 
         if (ub_finite && num_abs(T(M3_lb - M3_ub)) < tol) {
+            // exponential
             r.M3a = (M3_lb + M3_ub) / two;
             r.GAMMAa = zero;
         } else {
+            const T M2a = r.M2a;
             const T w1 = weights[1], w2 = weights[2];
-            const T M2a_c = r.M2a;
-            auto obj = [M1, M2a_c, M3, GAMMA, w1, w2, tol](const std::vector<T>& x) {
-                T lb = num_traits<T>::from_int(0), ub = num_traits<T>::from_int(0);
-                fitdetail::amap2_gamma_bounds(M1, M2a_c, x[0], tol, lb, ub);
-                const T ga = GAMMA < lb ? lb : (GAMMA > ub ? ub : GAMMA);
-                const T a1 = x[0] / M3 - num_traits<T>::from_int(1);
-                const T a2 = ga / GAMMA - num_traits<T>::from_int(1);
-                return T(w1 * a1 * a1 + w2 * a2 * a2);
+            auto eval4 = [&](const T& M3x) -> Amap2Val<T> {
+                Amap2Val<T> v;
+                v.ok = false;
+                v.f = zero;
+                T lb = zero, ub = zero;
+                if (!fitdetail::amap2_gamma_bounds_checked(M1, M2a, M3x, tol, lb, ub)) return v;
+                const T G = fitdetail::amap2_max(lb, fitdetail::amap2_min(GAMMA, ub));
+                const T dd = M3x / M3 - one;
+                const T e = G / GAMMA - one;
+                v.f = w1 * (dd * dd) + w2 * (e * e);
+                v.ok = true;
+                return v;
             };
-
-            // deterministic multi-start rationale: see _kb/03-api-layer.md (cpp port notes: mam)
-            const T lo = M3_lb + tol;
-            std::vector<T> starts;
-            const unsigned nstart = 9;
-            for (unsigned k = 0; k < nstart; ++k) {
-                const T frac = num_traits<T>::from_int(long(k)) /
-                               num_traits<T>::from_int(long(nstart - 1));
-                if (ub_finite)
-                    starts.push_back(T(lo + frac * (M3_ub - lo)));
-                else
-                    starts.push_back(T(lo * (one + frac * num_traits<T>::from_int(9))));
-            }
-
-            std::vector<Bound<T>> bnd(1);
-            bnd[0] = ub_finite ? bound_box(lo, M3_ub) : bound_lower(lo);
-
-            NelderMeadOptions<T> nmo = nelder_mead_defaults<T>();
-            nmo.xtol = num_traits<T>::from_double(1e-12);
-            nmo.ftol = num_traits<T>::from_double(1e-16);
-
-            T bestf = zero;
-            T bestx = lo;
-            bool have = false;
-            for (std::size_t k = 0; k < starts.size(); ++k) {
-                std::vector<T> x0(1, starts[k]);
-                const NelderMeadResult<T> s = nelder_mead_box(obj, x0, bnd, nmo);
-                if (!have || s.fval < bestf) {
-                    bestf = s.fval;
-                    bestx = s.x[0];
-                    have = true;
-                }
-            }
-            r.M3a = bestx;
+            T lo = M3_lb + tol;
+            T hi = M3_ub;
+            const Amap2Val<T> F = eval4(lo);
+            fitdetail::amap2_trim(lo, hi, ub_finite, M3, F, w1);
+            T M3a = zero;
+            const Amap2Val<T> f = fitdetail::amap2_golden1d(eval4, lo, hi, M3a);
+            if (!f.ok) throw no_feasible();
+            r.M3a = M3a;
             T lb = zero, ub = zero;
-            fitdetail::amap2_gamma_bounds(M1, r.M2a, r.M3a, tol, lb, ub);
-            r.GAMMAa = GAMMA < lb ? lb : (GAMMA > ub ? ub : GAMMA);
+            fitdetail::amap2_gamma_bounds_checked(M1, M2a, M3a, tol, lb, ub);
+            r.GAMMAa = fitdetail::amap2_max(lb, fitdetail::amap2_min(GAMMA, ub));
         }
-    } else {
-        throw InputError("amap2_adjust_gamma: method must be 1, 2, 3 or 4");
     }
 
     // the reference's own objective, reported for comparison

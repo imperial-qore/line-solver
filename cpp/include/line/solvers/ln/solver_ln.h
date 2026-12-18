@@ -297,6 +297,9 @@ struct LnOptions {
     std::string interlock_refpath_scope = "merging";
     std::string relax = "fixed";
     double relax_factor = 0.5;
+    /** `options.config.relax_min` / `relax_history`: floor of the adaptive omega and the window of error changes it reads. */
+    double relax_min = 0.1;
+    int relax_history = 5;
     /** Options handed to each layer solver; SolverMVA defaults. */
     mva::MvaOptions layer;
     /**
@@ -617,7 +620,7 @@ public:
      * Nested blocking of the reference tasks trapped at a zero-capacity element
      * (ln_zero_capacity): every element on a blocked call path holds the requests
      * stuck below it and never completes one. A processor keeps its undefined
-     * queue length. Port of trappedOverlay in @SolverLN/getEnsembleAvg.m.
+     * queue length. Port of trappedOverlay in `@SolverLN/getEnsembleAvg.m`.
      */
     LnSolution<T> trapped_overlay(LnSolution<T> s) const {
         if (!zerocap.any_trapped()) return s;
@@ -1126,6 +1129,8 @@ private:
     std::vector<mva::FjMmt<T>> fj_tr;
     std::vector<std::vector<T>> fj_lambda;
     double relax_omega = 1.0;
+    /** Recent max queue-length errors read by the 'adaptive' and 'auto' relaxation modes (converged.m). */
+    std::vector<double> relax_err_history;
     /** Live only while a NOISY layer engine is in force; null otherwise. */
     std::shared_ptr<LnStochController<T>> stoch_ctl;
     long averagingstart = -1;
@@ -1467,8 +1472,10 @@ private:
         }
         if (requested == "srvn.ph" || requested == "srvn") {
             ph_laws_ready = false;
-            // srvn.ph switches the interlock correction off; see has_interlock
-            if (requested == "srvn.ph" || (!has_interlock() && probe_srvn_ph())) {
+            // srvn.ph switches the interlock correction off; see has_interlock. It
+            // also queues a call burst as ONE visit; see ph_mixed_bursts
+            if (requested == "srvn.ph"
+                || (!has_interlock() && probe_srvn_ph() && !ph_mixed_bursts())) {
                 lnmethod = "srvn.ph";
                 assert_warmstart_encoding();
                 build_layers_ph();
@@ -1754,19 +1761,19 @@ private:
         const double rawrepl = lqn.repl[idx];
         std::size_t nreplicas = 1;
         if (!flat && rawrepl > 1.0 && !callers.empty()) {
-            // A replicated server is pooled into ONE station instead of one per
-            // replica when every caller already addresses all of its replicas:
-            // on a host layer that is the callers replicating in step with it,
-            // on a task layer it is a declared fan-out covering every replica.
-            // With no fan-out declared the lookup is 0 < rawrepl and the layer
-            // materialises the replicas, which is the reference's answer too.
-            bool reduce = true;
+            // A replicated HOST is solved as ONE representative replica when
+            // every caller task is replicated in step with it: replica i of the
+            // task runs on replica i of the host. A TASK layer is never reduced
+            // on fan-out: a call mean is the TOTAL over the callee replicas (one
+            // call reaches one member of the fan-out block, as in LDES and
+            // LQN2QN), so a representative fed the caller's whole stream and
+            // then scaled by the replica count charged every call once per
+            // replica -- lqn_atom_icdcs19's FrontEnd read 2x its Router. MATLAB
+            // buildLayersRecursive.m.
+            bool reduce = ishostlayer;
             if (ishostlayer) {
                 for (std::size_t c : callers)
                     if (lqn.repl[c] != rawrepl) reduce = false;
-            } else {
-                for (std::size_t c : callers)
-                    if (lqn.fanout_at(c, idx) < rawrepl) reduce = false;
             }
             nreplicas = reduce ? 1 : static_cast<std::size_t>(std::llround(rawrepl));
             if (reduce && !ishostlayer) single_replica_tasks.insert(idx);
@@ -1980,8 +1987,8 @@ private:
         // class index of each LQN element and each call, 0 when absent
         std::vector<std::size_t> cls(lqn.nidx + 1, 0);
         std::vector<std::size_t> callcls(lqn.ncalls + 1, 0);
-        // `<call>.Aux`, present only for a call whose mean count differs from the
-        // replica count; 0 elsewhere. See the routing in route_sync_call.
+        // `<call>.Aux`, present only for a call whose mean count is not 1 (and
+        // that is not a group member); 0 elsewhere. See route_sync_call.
         std::vector<std::size_t> auxcallcls(lqn.ncalls + 1, 0);
 
         // A caller carries a closed class when its own PROCESSOR is served here
@@ -2408,9 +2415,16 @@ private:
                     for (std::size_t ta : lqn.actsof[seedidx]) minRespT += lqn.hostdem[ta].mean;
                     for (std::size_t st : servers_for(seedidx))
                         m.set_service(st, callcls[cidx], Distrib<T>::exp_mean(minRespT));
-                    // .Aux class rationale: see _kb/06-solver-catalog.md (cpp port notes: solver_ln.h)
-                    if (lqn.callproc_mean[cidx] !=
-                        num_traits<T>::from_double(double(nreplicas))) {
+                    // .Aux class rationale: see _kb/06-solver-catalog.md (cpp port notes: solver_ln.h).
+                    // Needed whenever the call does not happen exactly once per
+                    // activity execution, a property of callmean ALONE, as in
+                    // MATLAB, the JAR and Python, and as route_sync_call assumes:
+                    // it takes the > 1 branch through .Aux on callmean against 1.
+                    // Comparing against nreplicas left a 3-call into a 3-replica
+                    // callee (51-replication's B1 -> C1) with no .Aux class and
+                    // routed it to class 0, a SIGSEGV in refresh_chains; the
+                    // task-layer fan-out reduction used to hide it at nreplicas 1.
+                    if (lqn.callproc_mean[cidx] != Tone()) {
                         qn::JobClass xc;
                         xc.name = lqn.callhashnames[cidx] + ".Aux";
                         xc.type = JobClassType::CLOSED;
@@ -2558,14 +2572,27 @@ private:
             bool next_is_fork = false;
             for (std::size_t sx : nexts)
                 if (lqn.actposttype[sx] == PrecedenceType::POST_AND) next_is_fork = true;
-            const Ctx preFork = st;
+            // Captured at the FIRST POST_AND successor, not up front, so a call
+            // this activity issues before the fork stays sequential and the
+            // branches start from its continuation (buildLayersRecursive.m:912).
+            bool forkSaved = false;
+            Ctx preFork = st;
             std::vector<std::size_t> andSuccs;
             for (std::size_t sx : nexts)
                 if (lqn.actposttype[sx] == PrecedenceType::POST_AND) andSuccs.push_back(sx);
 
             for (std::size_t k = 0; k < nexts.size(); ++k) {
                 const std::size_t nextaidx = nexts[k];
-                if (next_is_fork) st = preFork;
+                if (next_is_fork) {
+                    if (!forkSaved) {
+                        if (lqn.actposttype[nextaidx] == PrecedenceType::POST_AND) {
+                            forkSaved = true;
+                            preFork = st;
+                        }
+                    } else {
+                        st = preFork;
+                    }
+                }
                 bool isLoop = lqn.graph.get(aidx, nextaidx) != lqn.dag.get(aidx, nextaidx);
                 if (lqn.parent[aidx] != lqn.parent[nextaidx]) {
                     // a call to an entry of another task
@@ -2824,8 +2851,8 @@ private:
         // buildLayersRecursive.m:473 puts the entry-arrival routing here for the
         // same reason: the walk above rewrites whole rows of P and would erase
         // an arc written before it. Both kinds route Source -> server -> Sink
-        // within one class, so they never join a closed class in a chain --
-        // refresh_chains would reject that, the two carrying different refstats.
+        // within one class, so they never join a closed class in a chain, which
+        // would make the chain neither open nor closed.
         if (sourceStation != 0) {
             const T nrep = num_traits<T>::from_int(int(nreplicas));
             for (std::size_t cidx : async_here) {
@@ -3133,6 +3160,20 @@ private:
 
         // a priority-scheduling processor orders its callers by task priority
         apply_host_task_priorities(m, idxSet);
+        // Every server station of the layer declares immediate feedback for
+        // every class, the reference's `srvStation{sidx}{m}.setImmediateFeedback(true)`
+        // (buildLayersRecursive.m; the JAR and Python do the same). A job that
+        // comes straight back to the server it left keeps it, and `sn.immfeed`
+        // is what tells the layer engine so: CTMC, SSA and LDES carry it, MVA
+        // and NC note it, JMT is refused on it. Set here and not where the
+        // station is made because the flag is per class and the classes are
+        // only complete now. buildLayersPH declares none, and neither does the
+        // phase builder below.
+        for (std::size_t sidx : idxSet)
+            for (std::size_t st : srv[sidx])
+                if (st >= 1 && st <= m.stations.size())
+                    m.stations[st - 1].immfeed.assign(m.classes.size(), true);
+        m.refresh_immfeed();
         m.refresh_chains();
         // The chain columns of every handle emitted above, now that the chains
         // exist. The slots are shared with the handles, so filling them here
@@ -3156,10 +3197,10 @@ private:
         // and the reference builds it as a `Network`, so buildLayers's
         // `getStruct()` runs the MMT node-visit pass on it: layer P:P2 of
         // lqn_workflows reports a Join visit of 4.3333, not the 1 the routing
-        // solve leaves. THE LATER `refresh_chains()` CALLS DO NOT REPEAT IT, and
-        // that is the reference's behaviour rather than an oversight here:
-        // SolverLN.m re-runs `refreshChains()` alone after a routing reset,
-        // which recomputes the visits WITHOUT the pass.
+        // solve leaves. EVERY LATER `refresh_chains()` ON A LAYER REPEATS IT, as
+        // the reference's refreshChains does since 2026-12-02 (it calls
+        // refreshForkJoinVisits on a compiled model): the routing solve overwrites
+        // the pass, and a layer left without it disagrees with a fresh struct.
         api::sn_fj_nodevisits_mmt(m);
     }
 
@@ -3179,6 +3220,52 @@ private:
     bool layer_solver_is_stochastic() const {
         return opt.layer_solver == "ssa" || opt.layer_solver == "ldes" || opt.layer_solver == "jmt";
     }
+
+  public:
+    /**
+     * Port of regionCapableLayerSolver (SolverLN.m), the engine the default
+     * layer factory hands a layer carrying an admission constraint: the first
+     * of SolverCTMC, SolverLDES and SolverSSA whose feature set covers the
+     * layer, in that order of decreasing accuracy. Selection is by feature
+     * set, as `SolverX.supports` is, not by state-space size.
+     *
+     * Returns "" when the layer has no region, or when the user's layer solver
+     * is LDES or JMT, which declare Region and keep the layer as given. Throws
+     * the reference's refusal when none of the three covers the layer.
+     */
+    std::string region_layer_engine(std::size_t e) const {
+        if (e >= ensemble.size() || ensemble[e].regions.empty()) return std::string();
+        if (opt.layer_solver == "ldes" || opt.layer_solver == "jmt") return std::string();
+        const qn::NetworkStruct<T>& sn = ensemble[e];
+        const qn::FeatureSet used = qn::used_lang_features(sn);
+        if (qn::feature_set_supports("SolverCTMC", qn::ctmc_feature_set("default"), used).ok)
+            return "ctmc";
+        if (qn::feature_set_supports("SolverLDES", qn::ldes_feature_set("default"), used).ok)
+            return "ldes";
+        if (qn::feature_set_supports("SolverSSA", qn::ssa_feature_set("default"), used).ok)
+            return "ssa";
+        throw UnsupportedError(ErrorKind{"Region"},
+            "LN layer " + ensemble[e].name + " carries an admission constraint but none of "
+            "SolverCTMC, SolverLDES, SolverSSA supports it. Supply a layer solver factory explicitly.");
+    }
+
+    /**
+     * SolverLN.init's `any(self.stochlayers)`: true when some layer is solved
+     * by a simulator, either because the layer solver is one or because the
+     * default factory sends an admission-constrained layer to LDES or SSA. It
+     * selects the Robbins-Monro controller, as the reference's stochiter
+     * 'auto' does.
+     */
+    bool any_layer_is_stochastic() const {
+        if (layer_solver_is_stochastic()) return true;
+        for (std::size_t e = 0; e < ensemble.size(); ++e) {
+            const std::string reng = region_layer_engine(e);
+            if (reng == "ldes" || reng == "ssa") return true;
+        }
+        return false;
+    }
+
+  private:
 
     /**
      * The seed SolverLN.pre gives stochastic layer e (0-based here) in Robbins-Monro mode:
@@ -3778,6 +3865,7 @@ private:
         build_entry_service_matrix();
 
         relax_omega = (opt.relax == "fixed" || opt.relax == "adaptive") ? opt.relax_factor : 1.0;
+        relax_err_history.clear();
 
         servt_prev.assign(N + 1, std::numeric_limits<double>::quiet_NaN());
         residt_prev.assign(N + 1, std::numeric_limits<double>::quiet_NaN());
@@ -3835,7 +3923,7 @@ private:
      */
     void iterate() {
         init();
-        const bool stoch = layer_solver_is_stochastic();
+        const bool stoch = any_layer_is_stochastic();
         if (stoch) {
             LnStochConfig cfg;
             cfg.iter_tol = opt.iter_tol;
@@ -4050,7 +4138,7 @@ private:
         qn::Layer<T>& L = ensemble[e];
         L.refresh_rt();
         ssa::SsaOptions so = opt.layer_ssa;
-        so.seed = static_cast<unsigned long>(static_cast<long>(so.seed) + sens_rep_offset());
+        so.seed = static_cast<unsigned long>(layer_seed(static_cast<long>(opt.layer_ssa.seed), e));
         so.samples = sens_rep_samples(so.samples);
         const ssa::SsaSolution s = ssa::solver_ssa(L, so);
         mva::MvaSolution<T> out;
@@ -4251,17 +4339,19 @@ private:
         // recomputed on each solve because the layer's class populations move
         // between outer iterations, and the buffers are derived from them.
         ensemble[e].refresh_capacity();
-        // A layer carrying an admission constraint goes to CTMC whatever the
-        // layer solver is, as adaptiveSolverFactory does (SolverLN.m:1047-1089):
-        // MVA and the fluid path both refuse a Region by name, so leaving the
-        // layer on them would refuse a model the reference solves. The
-        // reference then falls back to LDES and SSA; neither is reachable here
-        // (there is no cpp LDES, and cpp SSA refuses regions), so CTMC is the
-        // only path and its state-space bound is this port's real limit.
+        // A layer carrying an admission constraint leaves the user's layer
+        // solver, as adaptiveSolverFactory does (regionCapableLayerSolver,
+        // SolverLN.m): MVA and the fluid path both refuse a Region by name, so
+        // leaving the layer on them would refuse a model the reference solves.
+        // region_layer_engine picks CTMC, then LDES, then SSA, by feature set.
         // An explicit LDES or JMT factory keeps the layer: both declare Region,
         // so the reference's assertLayerSolverSupportsModel admits them as given.
-        if (!ensemble[e].regions.empty() && opt.layer_solver != "ldes" && opt.layer_solver != "jmt")
-            return solve_layer_ctmc(e);
+        {
+            const std::string reng = region_layer_engine(e);
+            if (reng == "ctmc") return solve_layer_ctmc(e);
+            if (reng == "ldes") return solve_layer_ldes(e);
+            if (reng == "ssa") return solve_layer_ssa(e);
+        }
         // A setup no longer forces the MAM decomposition on the layer
         // (SolverLN.m, 2026-08-11): the cold start is charged to the entry by
         // setup_charge(), not wired into the station, so the layer is an
@@ -4387,6 +4477,7 @@ private:
         update_routing_probabilities(it);
         for (std::size_t e : route_reset) {
             ensemble[e].refresh_chains();
+            api::sn_fj_nodevisits_mmt(ensemble[e]);
             layer_init_sol[e] = Matrix<T>();
         }
         // moment3 needs no refreshProcesses here: this port keeps the service
@@ -4446,6 +4537,34 @@ private:
             if (it == iter_min) {
                 line::util::LineConsole::step("started averaging the iterates to aid convergence");
                 averagingstart = it;
+            }
+        }
+
+        // Port of the "Update relaxation factor for adaptive/auto modes" block of converged.m: an
+        // oscillating error history lowers omega ('adaptive') or switches relaxation on ('auto').
+        if (it > 1 && (opt.relax == "adaptive" || opt.relax == "auto")) {
+            relax_err_history.push_back(maxitererr[it]);
+            const std::size_t wnd = static_cast<std::size_t>(std::max(opt.relax_history, 1));
+            if (relax_err_history.size() > wnd)
+                relax_err_history.erase(relax_err_history.begin(),
+                                        relax_err_history.end() - static_cast<std::ptrdiff_t>(wnd));
+            if (relax_err_history.size() >= 3) {
+                std::vector<double> diff_err;
+                for (std::size_t q = 1; q < relax_err_history.size(); ++q)
+                    diff_err.push_back(relax_err_history[q] - relax_err_history[q - 1]);
+                std::size_t sign_changes = 0;
+                for (std::size_t q = 0; q + 1 < diff_err.size(); ++q)
+                    if (diff_err[q] * diff_err[q + 1] < 0.0) ++sign_changes;
+                const bool oscillating =
+                    static_cast<double>(sign_changes) >= static_cast<double>(diff_err.size()) * 0.5;
+                if (opt.relax == "auto" && relax_omega == 1.0) {
+                    if (oscillating) relax_omega = opt.relax_factor;
+                } else if (opt.relax == "adaptive") {
+                    if (oscillating)
+                        relax_omega = std::max(opt.relax_min, relax_omega * 0.8);
+                    else if (sign_changes == 0 && maxitererr[it] < maxitererr[it - 1])
+                        relax_omega = std::min(1.0, relax_omega * 1.05);
+                }
             }
         }
 
@@ -4874,6 +4993,59 @@ private:
      * the second only finds out by composing the per-entry workflows -- work the
      * build then reuses, since those laws do not depend on the iterate.
      */
+    /**
+     * True when some task that does not share its threads is reached in call bursts
+     * of different sizes.
+     *
+     * 'srvn.ph' folds the calls an invocation makes to a server into ONE service law,
+     * so the server layer queues a whole burst as one visit. A real caller returns to
+     * the queue after every reply, so at a server that serves in arrival order (FCFS,
+     * LCFS, SIRO, HOL) the two differ as soon as the bursts differ: a caller making a
+     * single call then waits behind the whole burst of another rather than behind one
+     * of its calls. On 1 + 3 callers making 1 and 3 calls of mean 0.1 to a one-thread
+     * FCFS task, the encoding gave X1 = 0.987 against LDES 2.141, while 'srvn.cs',
+     * which carries the calls as visits, gave 2.139. Equal bursts (3 and 3) and a PS
+     * task agree under both encodings, so the 'srvn' alias takes 'srvn.cs' only here.
+     *
+     * A burst is the expected number of synchronous calls ONE invocation of a caller
+     * ENTRY makes to the task, from the static execution counts of its workflow; a
+     * caller task whose entries make different numbers of calls is a mixed burst as
+     * well, since the encoding mixes them into one class. Read after probe_srvn_ph,
+     * which composes the workflows. Port of SolverLN.phMixedBursts.
+     */
+    bool ph_mixed_bursts() {
+        for (std::size_t t = 1; t <= lqn.ntasks; ++t) {
+            const std::size_t tidx = lqn.tshift + t;
+            const SchedStrategy sch = lqn.sched[tidx];
+            const double mult = tidx < lqn.mult.size() ? lqn.mult[tidx] : 1.0;
+            if (ignore[tidx] || lqn.isref[tidx] || sch == SchedStrategy::INF
+                || sch == SchedStrategy::REF || sch == SchedStrategy::PS
+                || sch == SchedStrategy::DPS || sch == SchedStrategy::GPS
+                || sch == SchedStrategy::PSPRIO || sch == SchedStrategy::DPSPRIO
+                || sch == SchedStrategy::GPSPRIO || std::isinf(mult))
+                continue;
+            double bmin = std::numeric_limits<double>::infinity();
+            double bmax = 0.0;
+            for (std::size_t e = 1; e <= lqn.nentries; ++e) {
+                const std::size_t eidx = lqn.eshift + e;
+                if (!ph_has_wf[eidx]) continue;
+                const std::unordered_map<std::size_t, T>& ex = ph_execs[eidx];
+                double b = 0.0;
+                for (std::size_t aidx : lqn.actsof[eidx])
+                    for (std::size_t cidx : lqn.callsof[aidx])
+                        if (lqn.calltype[cidx] == CallType::SYNC
+                            && lqn.parent[lqn.callpair_dst[cidx]] == tidx)
+                            b += dbl(ex.at(aidx)) * dbl(lqn.callproc_mean[cidx]);
+                if (b > GlobalConstants::FineTol) {
+                    bmin = std::min(bmin, b);
+                    bmax = std::max(bmax, b);
+                }
+            }
+            if (bmax > 0.0 && bmax - bmin > GlobalConstants::CoarseTol * bmax) return true;
+        }
+        return false;
+    }
+
     bool probe_srvn_ph() {
         try {
             ph_assert_supported();
@@ -4906,6 +5078,12 @@ private:
          * this one station, so it is recorded here rather than recomputed.
          */
         double npop = 0.0;
+        /**
+         * Closed population of each class of the model this server sits in, by
+         * class index (1-based, 0 unused). With svcmean_by_class it gives the
+         * most work a job can find at the station (ph_layer_work).
+         */
+        std::vector<double> pop_by_class;
     };
 
     // per-entry workflows and their composed laws
@@ -5614,7 +5792,10 @@ private:
             util.assign(N + 1, Tzero());
             thinkt.assign(N + 1, Tzero());
             update_layers_ph(0);
-            for (qn::Layer<T>& e : ensemble) e.refresh_chains();
+            for (qn::Layer<T>& e : ensemble) {
+                e.refresh_chains();
+                api::sn_fj_nodevisits_mmt(e);
+            }
             return;
         }
 
@@ -5671,7 +5852,10 @@ private:
         // update_layers_ph only rebuilds rt; the cached rates still hold the build-time
         // placeholders (an async Source seeded Immediate, rate 1e8, saturates iteration 1)
         // until post() refreshes them, so refresh here as MATLAB's setService invalidation does
-        for (qn::Layer<T>& e : ensemble) e.refresh_chains();
+        for (qn::Layer<T>& e : ensemble) {
+            e.refresh_chains();
+            api::sn_fj_nodevisits_mmt(e);
+        }
     }
 
     /**
@@ -5761,6 +5945,7 @@ private:
 
         // One closed class per caller task
         std::vector<std::size_t> class_of_caller(lqn.nidx + 1, 0);
+        std::vector<double> pop_of_caller(lqn.nidx + 1, 0.0);
         double npop = 0.0;
         for (std::size_t c : all_callers) {
             // ph_flat_server_set has refused every replicated element, so the
@@ -5788,6 +5973,7 @@ private:
             jc.attr_idx = c;
             const std::size_t k = m.add_class(jc);
             class_of_caller[c] = k;
+            pop_of_caller[c] = nj;
             m.attr_tasks.emplace_back(k, c);
             npop += nj;
             const double zt = dbl(ref_think_time(c));
@@ -5939,6 +6125,8 @@ private:
             L.svcmean_by_class.assign(nclasses + 1, Tzero());
             L.open_arrivals = open_of[idx];
             L.npop = npop < 1.0 ? 1.0 : npop;
+            L.pop_by_class.assign(nclasses + 1, 0.0);
+            for (std::size_t c : all_callers) L.pop_by_class[class_of_caller[c]] = pop_of_caller[c];
             ph_layers[idx] = L;
             ph_has_layer[idx] = true;
         }
@@ -6004,19 +6192,16 @@ private:
                         const std::vector<std::size_t>& callers, bool ishost) {
         m.name = lqn.hashnames[idx];
 
-        // Replicas of the server station, with the same fan-out reduction as the
-        // default builder: a caller that reaches every replica sees one
-        // representative
+        // Replicas of the server station, with the same reduction as the
+        // default builder: only a host co-replicated with all its callers is
+        // solved as one representative replica
         const double rawrepl = lqn.repl[idx];
         std::size_t nreplicas = 1;
         if (rawrepl > 1.0 && !callers.empty()) {
-            bool reduce = true;
+            bool reduce = ishost;
             if (ishost) {
                 for (std::size_t c : callers)
                     if (lqn.repl[c] != rawrepl) reduce = false;
-            } else {
-                for (std::size_t c : callers)
-                    if (lqn.fanout_at(c, idx) < rawrepl) reduce = false;
             }
             nreplicas = reduce ? 1 : static_cast<std::size_t>(std::llround(rawrepl));
             if (reduce && !ishost) single_replica_tasks.insert(idx);
@@ -6227,6 +6412,8 @@ private:
             if (std::isfinite(v) && v > 0.0) np += v;
         }
         L.npop = np < 1.0 ? 1.0 : np;
+        L.pop_by_class.assign(m.classes.size() + 1, 0.0);
+        for (std::size_t c : callers) L.pop_by_class[L.class_of_caller[c]] = m.classes[L.class_of_caller[c] - 1].population;
         apply_host_task_priorities(m, std::vector<std::size_t>{idx});
         m.refresh_chains();
         ph_layers[idx] = L;
@@ -6386,33 +6573,59 @@ private:
 
     /**
      * Ratio of a residence time to the mean of the law it was measured against,
-     * bounded above by the layer population: a job can wait behind at most every
-     * other job in a closed layer.
+     * bounded above by max(npop, wmax/S): wmax is the most work a job can find
+     * at the station including its own (ph_layer_work), the bound when nobody
+     * overtakes it, and npop the closed population of the model, the bound when
+     * at most npop jobs share the server. An open stream makes wmax infinite and
+     * removes the cap.
      */
-    static T ph_inflation_of(const T& R, const T& S, double npop) {
+    static T ph_inflation_of(const T& R, const T& S, double wmax, double npop) {
         double f = 1.0;
         const double s = num_traits<T>::to_double(S), r = num_traits<T>::to_double(R);
         if (s > GlobalConstants::FineTol && std::isfinite(r) && r > 0.0) f = r / s;
         if (!std::isfinite(f) || f < 1.0) f = 1.0;
-        if (std::isfinite(npop) && npop >= 1.0 && f > npop) f = npop;
+        if (s > GlobalConstants::FineTol && std::isfinite(wmax)) {
+            const double cap = std::max(npop, wmax / s);
+            if (std::isfinite(cap) && cap >= 1.0 && f > cap) f = cap;
+        }
         return num_traits<T>::from_double(f);
     }
 
-    /** Total closed population of a layer, i.e. how many jobs a job can queue behind. */
-    double ph_layer_pop(const PHLayer& L, std::size_t idx) const {
-        // A server that also takes an OPEN stream has no such bound: a job can
-        // queue behind any number of open jobs, so capping the inflation at the
-        // closed population would erase exactly the wait the open stream causes.
+    /**
+     * Most work a job can find at the station of a layer, its own included:
+     * every closed job of the MODEL the server sits in, each holding the mean of
+     * its own class's service law there.
+     *
+     * The bound is on WORK and not on job count. A cap of N service times of the
+     * job's OWN class is right only when every class holds the server equally
+     * long: a caller making one call queues behind callers making three, and
+     * capping its inflation at N erased the difference, so the caller layers
+     * demanded more than the server layer completed (1 + 3 callers, 1 and 3 calls
+     * of mean 0.1: demand 10.7 against a server rate of 9.7). With equal means
+     * the bound is N service times, exactly the old cap.
+     *
+     * WORK bounds a job that nobody overtakes (FCFS). Under processor sharing a
+     * short job finishes and comes back while a long one is still in service, so
+     * the long job can stay longer than the work it first found: there the bound
+     * is the job COUNT, at most N jobs sharing the server (1 + 3 callers, mean
+     * bursts 0.1 and 0.3 at a PS server: R/S = 3.48 for the long burst against
+     * W/S = 3.33). ph_inflation_of takes the larger of the two, which holds under
+     * either discipline.
+     *
+     * A server that also takes an OPEN stream has no such bound: a job can queue
+     * behind any number of open jobs, so capping the inflation at the closed
+     * population would erase exactly the wait the open stream causes.
+     */
+    static double ph_layer_work(const PHLayer& L) {
         if (!L.open_arrivals.empty()) return std::numeric_limits<double>::infinity();
-        // Under "flat.ph" this is every caller of the single network and not only
-        // the callers of this one station, so it is taken from the layer record.
-        if (L.npop >= 1.0) return L.npop;
-        double n = 0.0;
-        for (std::size_t c : L.callers) {
-            const double v = njobs(c, idx);
-            if (std::isfinite(v) && v > 0.0) n += v;
+        double w = 0.0;
+        const std::size_t K = std::min(L.pop_by_class.size(), L.svcmean_by_class.size());
+        for (std::size_t k = 1; k < K; ++k) {
+            const double n = L.pop_by_class[k];
+            const double sk = num_traits<T>::to_double(L.svcmean_by_class[k]);
+            if (std::isfinite(n) && n > 0.0 && std::isfinite(sk) && sk > 0.0) w += n * sk;
         }
-        return n < 1.0 ? 1.0 : n;
+        return w;
     }
 
     /**
@@ -6443,7 +6656,11 @@ private:
             if (idxhash[hidx] < 0 || !ph_has_layer[hidx]) continue;
             const PHLayer& L = ph_layers[hidx];
             const LayerResult<T>& res = results.back()[std::size_t(idxhash[hidx])];
-            const double npop = ph_layer_pop(L, hidx);
+            const double wmax = ph_layer_work(L);
+            // disciplines whose waiting time is blind to the length of the burst
+            const SchedStrategy hsched = lqn.sched[hidx];
+            const bool commonWait = hsched == SchedStrategy::FCFS || hsched == SchedStrategy::SIRO ||
+                                    hsched == SchedStrategy::LCFS;
             for (std::size_t c : L.callers) {
                 const std::size_t k = L.class_of_caller[c];
                 T X = Tzero(), Q = Tzero();
@@ -6452,7 +6669,7 @@ private:
                     Q = T(Q + res.QN(s - 1, k - 1));
                 }
                 const T R = ph_residence(Q, X, res.RN(L.qstations[0] - 1, k - 1));
-                const T f = ph_inflation_of(R, L.svcmean_by_class[k], npop);
+                const T f = ph_inflation_of(R, L.svcmean_by_class[k], wmax, L.npop);
                 if (!std::isfinite(dbl(X)) || dbl(X) < 0.0) X = Tzero();
                 // TOTAL over the replicas. The processor layer of a replicated
                 // element models ONE representative replica, so X is one replica's
@@ -6467,7 +6684,15 @@ private:
                 for (std::size_t eidx : lqn.entriesof[c]) {
                     const T sh = dbl(ph_share[eidx]) > 0.0 ? ph_share[eidx] : Tzero();
                     const T w = T(sh * X);
-                    inflNum[eidx] = T(inflNum[eidx] + w * f);
+                    T fe = f;
+                    if (commonWait && dbl(ph_hostmean[eidx]) > GlobalConstants::FineTol) {
+                        // one visit of this class is one execution of SOME entry of c, and a
+                        // FCFS, SIRO or LCFS processor makes every entry wait the same
+                        // (f-1)*S before its own burst, so the entry is stretched by
+                        // 1 + (f-1)*S/hostmean, not by f, which is the PS law (updateMetricsPH.m)
+                        fe = T(Tone() + (f - Tone()) * L.svcmean_by_class[k] / ph_hostmean[eidx]);
+                    }
+                    inflNum[eidx] = T(inflNum[eidx] + w * fe);
                     inflDen[eidx] = T(inflDen[eidx] + w);
                 }
             }
@@ -6482,7 +6707,7 @@ private:
                 }
                 if (!std::isfinite(dbl(X)) || dbl(X) <= 0.0) continue;
                 const T f = ph_inflation_of(ph_residence(Q, X, res.RN(L.qstations[0] - 1, k - 1)),
-                                            L.svcmean_by_class[k], npop);
+                                            L.svcmean_by_class[k], wmax, L.npop);
                 inflNum[eidx] = T(inflNum[eidx] + X * f);
                 inflDen[eidx] = T(inflDen[eidx] + X);
                 openTput[eidx] = T(openTput[eidx] + X);
@@ -6509,7 +6734,7 @@ private:
             if (idxhash[tidx] < 0 || !ph_has_layer[tidx]) continue;
             const PHLayer& L = ph_layers[tidx];
             const LayerResult<T>& res = results.back()[std::size_t(idxhash[tidx])];
-            const double npop = ph_layer_pop(L, tidx);
+            const double wmax = ph_layer_work(L);
             for (std::size_t c : L.callers) {
                 const std::size_t k = L.class_of_caller[c];
                 T X = Tzero(), Q = Tzero();
@@ -6519,7 +6744,7 @@ private:
                 }
                 if (!std::isfinite(dbl(X)) || dbl(X) < 0.0) X = Tzero();
                 const T g = ph_inflation_of(ph_residence(Q, X, res.RN(L.qstations[0] - 1, k - 1)),
-                                            L.svcmean_by_class[k], npop);
+                                            L.svcmean_by_class[k], wmax, L.npop);
                 for (std::size_t cidx = 1; cidx <= lqn.ncalls; ++cidx) {
                     if (lqn.calltype[cidx] != CallType::SYNC) continue;
                     if (lqn.parent[lqn.callpair_src[cidx]] != c) continue;
@@ -8588,7 +8813,10 @@ private:
                 L.set_route(r.cfrom, r.cto, r.nodefrom, r.nodeto, T(entry_tput / Xtot));
                 updated = true;
             }
-            if (updated) L.refresh_chains();
+            if (updated) {
+                L.refresh_chains();
+                api::sn_fj_nodevisits_mmt(L);
+            }
         }
     }
 

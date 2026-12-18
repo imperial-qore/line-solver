@@ -31,6 +31,7 @@ import jline.lang.nodeparam.QueueNodeParam;
 import jline.lang.processes.DiscreteDistribution;
 import jline.lang.state.AfterEventStation;
 import jline.lang.state.Polling;
+import jline.solvers.ssa.SSABatchStats;
 import jline.lang.state.State;
 import jline.lang.state.ToMarginal;
 import jline.solvers.Solver;
@@ -969,9 +970,10 @@ public final class Solver_ssa_nrm {
      * when its state lookup cannot find the over-capacity target and drops the
      * arc, so the two agree.
      * </p><p>
-     * The gate is deliberately NARROWER than AfterEventStation's: it fires only
-     * for a CLOSED class, so every open-class drop path -- M/M/1/K included --
-     * keeps the sample path it had. A cap that cannot bind (the usual cap = N
+     * The gate is deliberately NARROWER than AfterEventStation's: it fires for a
+     * CLOSED class, and for an OPEN class only at a destination whose drop rule
+     * blocks (BAS, BBS, RSRD, or sn.isbasdestination), so every open-class drop
+     * path -- M/M/1/K included -- keeps the sample path it had. A cap that cannot bind (the usual cap = N
      * default) never enters {@code can}, so {@code on} stays false and the whole
      * mechanism costs nothing on models that do not need it.
      * </p>
@@ -982,6 +984,9 @@ public final class Solver_ssa_nrm {
         double[] cap;         // station total capacity, +Inf when unbounded
         double[][] ccap;      // per-class capacity, +Inf when unset
         int[] node2st;        // node -> station, -1 for a non-station node
+        // destination slot of the last refused firing, read by the true-BAS
+        // become-blocked move (Bas) to find the held job's target
+        int lastDest = -1;
     }
 
     /** Builds the {@link Blk} gate for this model; see that class. */
@@ -1020,7 +1025,17 @@ public final class Solver_ssa_nrm {
                 blk.ccap[ist][r] = (lim > 0) ? lim : Double.POSITIVE_INFINITY;
                 double nj = sn.njobs.get(r);
                 if (Double.isInfinite(nj)) {
-                    continue;   // open class: refusal LOSES, handled by capacityLoss
+                    // An OPEN class LOSES a refused arrival (capacityLoss), unless the
+                    // destination declares a blocking rule (BAS, BBS, RSRD, or the
+                    // upstream BAS form, sn.isbasdestination): then the arrival is not
+                    // enabled and the upstream departure waits, as AfterEventStation
+                    // removes the row. Without this the NRM fired into the full station.
+                    if ((Double.isFinite(blk.cap[ist]) || Double.isFinite(blk.ccap[ist][r]))
+                            && !State.arrivalIsLost(sn, ist, r)) {
+                        blk.can[ist][r] = true;
+                        blk.on = true;
+                    }
+                    continue;
                 }
                 boolean bindsSt = Double.isFinite(blk.cap[ist])
                         && (anyOpen || blk.cap[ist] < closedTotal);
@@ -1082,6 +1097,381 @@ public final class Solver_ssa_nrm {
             }
         }
         return false;
+    }
+
+    /**
+     * True-BAS held jobs of the NRM (BUG-110), the reaction-network twin of the
+     * trailing held-job block of the serial engine and SolverCTMC (MATLAB
+     * ssa_bas_enabled.m / ssa_bas_held.m). Same semantics as the Python twin
+     * nrm._Bas.
+     * <p>
+     * STATE: one counter per (blocking station, target code) {@code held[ind][k]},
+     * code {@code codes[ind][k] = BasBlock.code(r, jst, s)}: completed class-r jobs
+     * station ind holds for station jst, where they enter as class s. A held job
+     * stays in the population of its station (and in svcph at a buffered-PH node)
+     * and keeps its server; it is not in the waiting buffer.
+     * </p><p>
+     * REACTIONS: (1) a departure of class r at a blocking station fires at its
+     * ordinary propensity times the free share (nr - h_r)/nr (nr in service, held
+     * included), and not at all at a single server holding a job; (2) a refused
+     * departure whose target is a code of the station is the become-blocked move:
+     * one more job held, nothing else changes, netted out of TN like a blocked
+     * firing; (3) a held job transfers in zero time once its target admits it, as a
+     * departure of the blocking station and an arrival at the target, one
+     * (station, code) pair drawn uniformly per transfer.
+     * </p><p>
+     * MEASURES: QLen in the destination convention (BUG-82); Util at an INF holder
+     * drops the held jobs, at any other blocking station it is T/mu/c (see
+     * blockingSources); RespT from the shifted QLen; TN counts the transfers.
+     * </p>
+     */
+    static final class Bas {
+        boolean on = false;
+        int[] nodes = new int[0];
+        int[][] codes;        // per node, null when the node is not a blocking station
+        int[][][] dec;        // per node and code: {r, jst, s}
+        double[][] held;      // per node and code: held jobs
+        boolean[] single;     // per node: single server (not INF, one server)
+        boolean[] isInf;      // per node: INF/EXT station
+        int[] ist;            // per node: its station
+    }
+
+    /** Builds the {@link Bas} counters for this model; see that class. */
+    static Bas basPrecompute(NetworkStruct sn) {
+        Bas b = new Bas();
+        int I = sn.nnodes;
+        b.codes = new int[I][];
+        b.dec = new int[I][][];
+        b.held = new double[I][];
+        b.single = new boolean[I];
+        b.isInf = new boolean[I];
+        b.ist = new int[I];
+        List<Integer> nodes = new ArrayList<Integer>();
+        if (sn.isbasblocking == null) {
+            return b;
+        }
+        for (int ind = 0; ind < I; ind++) {
+            if (sn.isstation.get(ind) == 0.0 || !jline.lang.state.BasBlock.isBlocking(sn, ind)) {
+                continue;
+            }
+            int[] c = jline.lang.state.BasBlock.codes(sn, ind);
+            if (c == null || c.length == 0) {
+                continue;
+            }
+            int st = (int) sn.nodeToStation.get(ind);
+            b.codes[ind] = c;
+            b.dec[ind] = new int[c.length][];
+            for (int k = 0; k < c.length; k++) {
+                b.dec[ind][k] = jline.lang.state.BasBlock.decode(sn, c[k]);
+            }
+            b.held[ind] = new double[c.length];
+            b.single[ind] = jline.lang.state.BasBlock.singleServer(sn, st);
+            SchedStrategy sch = sn.sched.get(sn.stations.get(st));
+            b.isInf[ind] = sch == SchedStrategy.INF || sch == SchedStrategy.EXT;
+            b.ist[ind] = st;
+            nodes.add(ind);
+        }
+        b.nodes = toIntArray(nodes);
+        b.on = b.nodes.length > 0;
+        return b;
+    }
+
+    /** Index of the code (r, jst, s) among the codes of node ind, or -1. */
+    static int basCodeIndex(Bas b, int ind, int r, int jst, int s) {
+        if (b.codes[ind] == null) {
+            return -1;
+        }
+        for (int k = 0; k < b.dec[ind].length; k++) {
+            int[] d = b.dec[ind][k];
+            if (d[0] == r && d[1] == jst && d[2] == s) {
+                return k;
+            }
+        }
+        return -1;
+    }
+
+    static boolean basAnyHeld(Bas b) {
+        for (int ind : b.nodes) {
+            for (double h : b.held[ind]) {
+                if (h > 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** (nr - h_r)/nr of class r at the blocking node ind, 0 for a blocked single server. */
+    static double basFreeShare(Bas b, int ind, int r, Matrix X, ArrayDeque<Integer>[] bufs, Smap sm) {
+        double[] h = b.held[ind];
+        double tot = 0.0;
+        double hr = 0.0;
+        for (int k = 0; k < h.length; k++) {
+            tot += h[k];
+            if (b.dec[ind][k][0] == r) {
+                hr += h[k];
+            }
+        }
+        if (tot <= 0) {
+            return 1.0;
+        }
+        if (b.single[ind]) {
+            return 0.0;
+        }
+        int waiting = 0;
+        if (bufs != null && bufs[ind] != null) {
+            for (Integer cl : bufs[ind]) {
+                if (cl == r + 1) waiting++;
+            }
+        }
+        double nr = classPop(X, sm, ind, r) - waiting;
+        if (nr <= 0 || nr - hr <= 0) {
+            return 0.0;
+        }
+        return (nr - hr) / nr;
+    }
+
+    /** A departure propensity of a true-BAS blocking station times its free share (Bas). */
+    private static final class BasProp implements BiFunction<Matrix, ArrayDeque<Integer>[], Double> {
+        private final BiFunction<Matrix, ArrayDeque<Integer>[], Double> f;
+        private final Bas bas;
+        private final int ind;
+        private final int r;
+        private final Smap sm;
+
+        BasProp(BiFunction<Matrix, ArrayDeque<Integer>[], Double> f, Bas bas, int ind, int r, Smap sm) {
+            this.f = f;
+            this.bas = bas;
+            this.ind = ind;
+            this.r = r;
+            this.sm = sm;
+        }
+
+        @Override
+        public Double apply(Matrix X, ArrayDeque<Integer>[] bufs) {
+            double v = f.apply(X, bufs);
+            if (v == 0.0) {
+                return 0.0;
+            }
+            return v * basFreeShare(bas, ind, r, X, bufs, sm);
+        }
+    }
+
+    /**
+     * State slot a transferred class-s job enters at station jst: the class slot at a
+     * buffered-PH node (its phase is drawn when it starts service), otherwise the slot
+     * of an entry phase drawn from pie.
+     */
+    private static int basDestSlot(NetworkStruct sn, Smap sm, int jst, int s, boolean[] bufPHNode) {
+        int jnd = (int) sn.stationToNode.get(jst);
+        if (sm.nph[jnd][s] <= 1 || bufPHNode[jnd]) {
+            return sm.slot(jnd, s, 0);
+        }
+        return sm.slot(jnd, s, drawEntryPhase(sn, sm, jnd, s));
+    }
+
+    /**
+     * Moves every held job whose target now admits it (Bas). Returns true when a job
+     * moved, so the caller refreshes every propensity.
+     */
+    private static boolean basTransferCascade(Bas bas, Blk blk, Matrix nvec, ArrayDeque<Integer>[] buffers,
+                                              List<int[]> fromIR, List<Integer> fromIdx, int nDepRx,
+                                              boolean[] isPhaseRx, double[] mi, int R, NetworkStruct sn,
+                                              Smap sm, double[][][] svcph, boolean[] bufPHNode,
+                                              boolean[] isBufSvcRx, List<Integer> depPhase,
+                                              double[][] startCount, double[][] preemptCount,
+                                              double[][] xferCount) {
+        boolean moved = false;
+        while (true) {
+            List<int[]> cand = new ArrayList<int[]>();
+            for (int ind : bas.nodes) {
+                double[] h = bas.held[ind];
+                for (int k = 0; k < h.length; k++) {
+                    if (h[k] <= 0) {
+                        continue;
+                    }
+                    int[] d = bas.dec[ind][k];
+                    int jnd = (int) sn.stationToNode.get(d[1]);
+                    int probe = sm.slot(jnd, d[2], 0);
+                    int src = sm.slot(ind, d[0], 0);
+                    if (capacityBlock(blk, nvec, probe, src, R, sm)) {
+                        continue;
+                    }
+                    cand.add(new int[]{ind, k});
+                }
+            }
+            if (cand.isEmpty()) {
+                return moved;
+            }
+            int[] pick = cand.size() > 1 ? cand.get((int) (Maths.rand() * cand.size())) : cand.get(0);
+            int ind = pick[0];
+            int k = pick[1];
+            int[] d = bas.dec[ind][k];
+            int r = d[0];
+            // the held job leaves from a phase it occupies, uniformly over the occupied
+            // departure reactions of its class (one transfer arc per DEP outcome row in
+            // the serial engine)
+            List<Integer> jjs = new ArrayList<Integer>();
+            for (int jj = 0; jj < nDepRx; jj++) {
+                if (fromIR.get(jj)[0] != ind || fromIR.get(jj)[1] != r || isPhaseRx[jj]) {
+                    continue;
+                }
+                if (bufPHNode[ind] && jj < isBufSvcRx.length && isBufSvcRx[jj]) {
+                    if (svcph[ind][r][depPhase.get(jj)] > 0) {
+                        jjs.add(jj);
+                    }
+                } else if (nvec.get(fromIdx.get(jj), 0) > 0) {
+                    jjs.add(jj);
+                }
+            }
+            if (jjs.isEmpty()) {
+                throw new RuntimeException("A true-BAS held job of class " + r + " at node " + ind
+                        + " occupies no phase.");
+            }
+            int jj = jjs.size() > 1 ? jjs.get((int) (Maths.rand() * jjs.size())) : jjs.get(0);
+            int dslot = basDestSlot(sn, sm, d[1], d[2], bufPHNode);
+            bas.held[ind][k] -= 1.0;
+            int srcSlot = fromIdx.get(jj);
+            nvec.set(srcSlot, 0, nvec.get(srcSlot, 0) - 1.0);
+            nvec.set(dslot, 0, nvec.get(dslot, 0) + 1.0);
+            xferCount[ind][r] += 1.0;
+            updateBuffers(jj, nvec, buffers, fromIR, dslot, mi, R, sn, sm, svcph, bufPHNode, isBufSvcRx,
+                    depPhase, startCount, preemptCount, false, false);
+            moved = true;
+        }
+    }
+
+    /**
+     * (M x R) mask of the non-INF station classes with a departure a full destination
+     * can refuse ({@code blk.can} at one of its destinations), or null when there is
+     * none. Their Util takes the rate form T/mu/c of the serial analyzer, since the
+     * busy-time integral counts a server holding a refused job as serving.
+     */
+    private static boolean[][] blockingSources(NetworkStruct sn, Blk blk, Routing rt, List<int[]> fromIR,
+                                               int nDepRx, boolean[] isPhaseRx, Smap sm, int R) {
+        if (!blk.on) {
+            return null;
+        }
+        int M = sn.nstations;
+        boolean[][] out = new boolean[M][R];
+        boolean any = false;
+        for (int k = 0; k < nDepRx; k++) {
+            if (isPhaseRx[k] || rt.destRow[k] == null) {
+                continue;
+            }
+            int ind = fromIR.get(k)[0];
+            int r = fromIR.get(k)[1];
+            if (sn.isstation.get(ind) == 0.0) {
+                continue;
+            }
+            int ist = (int) sn.nodeToStation.get(ind);
+            SchedStrategy sch = sn.sched.get(sn.stations.get(ist));
+            if (sch == SchedStrategy.INF || sch == SchedStrategy.EXT) {
+                continue;
+            }
+            for (int dpos : rt.destRow[k]) {
+                int jnd = sm.node[dpos];
+                int jst = jnd < blk.node2st.length ? blk.node2st[jnd] : -1;
+                if (jst >= 0 && blk.can[jst][sm.cls[dpos]]) {
+                    out[ist][r] = true;
+                    any = true;
+                    break;
+                }
+            }
+        }
+        return any ? out : null;
+    }
+
+    /** UN = TN/mu/c at the station classes of the rate-form mask (blockingSources). */
+    private static void applyRateUtil(Matrix UN, Matrix TN, boolean[][] rateUtil, NetworkStruct sn, int M, int K) {
+        if (rateUtil == null) {
+            return;
+        }
+        for (int ist = 0; ist < M; ist++) {
+            for (int kk = 0; kk < K; kk++) {
+                if (!rateUtil[ist][kk]) {
+                    continue;
+                }
+                double rate = sn.rates.get(ist, kk);
+                double c = sn.nservers.get(ist);
+                if (Double.isFinite(rate) && rate > 0 && Double.isFinite(c) && c > 0) {
+                    UN.set(ist, kk, TN.get(ist, kk) / rate / c);
+                }
+            }
+        }
+    }
+
+    /**
+     * Servers held for a pending REPLY (synchronous call) in the NRM, the twin of the
+     * reply block of the serial engine (MATLAB ssa_reply_held.m); same semantics as
+     * the Python twin nrm._Rep. {@code held[ind][r]} counts the servers of caller ind
+     * kept by class-r jobs waiting for their REPLY class sn.syncreply(r). A calling
+     * departure increments it and does not promote a waiting job; the effective server
+     * count mi[ind] drops by the servers held. An arrival of the REPLY class with a
+     * held server decrements it and takes the released server at once. The held time
+     * integral is added to QLen and to Util/c of (ind, r) and left out of RespT.
+     */
+    static final class Rep {
+        boolean on = false;
+        int[] nodes = new int[0];
+        double[][] held;      // per node and calling class, null when the node holds none
+        int[][] replyTo;      // per node and arriving class s: the calling class it releases, or -1
+        boolean[][] isCall;   // per node and class: a departure of the class holds its server here
+        int[] ist;
+    }
+
+    /** Builds the {@link Rep} counters for this model; see that class. */
+    static Rep repPrecompute(NetworkStruct sn) {
+        Rep rp = new Rep();
+        int I = sn.nnodes;
+        int R = sn.nclasses;
+        rp.held = new double[I][];
+        rp.replyTo = new int[I][];
+        rp.isCall = new boolean[I][];
+        rp.ist = new int[I];
+        if (sn.replyblock == null || sn.replyblock.isEmpty() || sn.syncreply == null) {
+            return rp;
+        }
+        List<Integer> nodes = new ArrayList<Integer>();
+        for (int ind = 0; ind < Math.min(I, sn.replyblock.getNumRows()); ind++) {
+            if (sn.isstation.get(ind) == 0.0) {
+                continue;
+            }
+            boolean anyCall = false;
+            int[] rt = new int[R];
+            java.util.Arrays.fill(rt, -1);
+            boolean[] call = new boolean[R];
+            for (int r = 0; r < Math.min(R, sn.replyblock.getNumCols()); r++) {
+                if (sn.replyblock.get(ind, r) > 0) {
+                    int sr = (int) sn.syncreply.get(r);
+                    if (sr >= 0 && sr < R) {
+                        rt[sr] = r;
+                        call[r] = true;
+                        anyCall = true;
+                    }
+                }
+            }
+            if (!anyCall) {
+                continue;
+            }
+            rp.held[ind] = new double[R];
+            rp.replyTo[ind] = rt;
+            rp.isCall[ind] = call;
+            rp.ist[ind] = (int) sn.nodeToStation.get(ind);
+            nodes.add(ind);
+        }
+        rp.nodes = toIntArray(nodes);
+        rp.on = rp.nodes.length > 0;
+        return rp;
+    }
+
+    /** Calling class whose held server an arriving class-s job releases at node ind, or -1. */
+    static int repReleases(Rep rp, int ind, int s) {
+        if (rp.held[ind] == null) {
+            return -1;
+        }
+        int r = rp.replyTo[ind][s];
+        return (r >= 0 && rp.held[ind][r] > 0) ? r : -1;
     }
 
     /**
@@ -1231,6 +1621,13 @@ public final class Solver_ssa_nrm {
         int nnon = 0;
         for (int r = 0; r < R; r++) {
             issignal[r] = sn.issignal.get(r) != 0.0;
+            // A REPLY class is a signal that is NOT annihilated: it carries the call
+            // result onward and releases the caller's held server (Rep), so it is
+            // routed as an ordinary job.
+            if (issignal[r] && sn.signaltype != null && r < sn.signaltype.size()
+                    && sn.signaltype.get(r) == SignalType.REPLY) {
+                issignal[r] = false;
+            }
             if (issignal[r]) any = true; else nnon++;
         }
         if (!any) {
@@ -1603,18 +2000,8 @@ public final class Solver_ssa_nrm {
     public static SolverSSAResultNRM solver_ssa_nrm(NetworkStruct sn_in, SolverOptions options) {
         RandomManager.setMasterSeed(options.seed);
 
-        // Immediate feedback (sn.immfeed) is not modeled by the NRM reaction
-        // network: self-loops are handled as ordinary class-switching with
-        // re-queueing. Warn so an immfeed model is not silently given the
-        // re-queueing result; the serial SSA engine (Solver_ssa) honors it.
-        // THE RAW MATRIX IS THE WRONG QUESTION: JobClass.setImmediateFeedback marks
-        // a class at EVERY station, so a model no self-loop can exercise would warn
-        // about a feature that does nothing in it. SnHasImmfeed is the effective
-        // test, and is what MATLAB's ssa_nrm_guards and C++ ask.
-        if (jline.api.sn.SnHasImmfeed.snHasImmfeed(sn_in)) {
-            line_warning(mfilename(new Object() {
-            }), "SolverSSA (method=nrm) does not model immediate feedback (immfeed); self-loops are treated as class-switching with re-queueing. Use method=serial for immediate feedback.");
-        }
+        // Immediate feedback (sn.immfeed) is modeled: a fed-back job keeps its
+        // server (updateBuffers, isImmfeedSelfLoop), as in the serial engine.
 
         final NetworkStruct sn = sn_in.copy();
         final int samples = options.samples;
@@ -1834,9 +2221,10 @@ public final class Solver_ssa_nrm {
                         Srow[fromIdx.get(k - 1)] = GlobalConstants.NegInf;
                     } else {
                         Srow[fromIdx.get(k - 1)] = -1.0;
+                        double[] rtRow = immfeedRouteRow(sn, ind, r, R, I);
                         for (int jnd = 0; jnd < I; jnd++) {
                             for (int s = 0; s < R; s++) {
-                                double p = sn.rtnodes.get(ind * R + r, jnd * R + s);
+                                double p = rtRow[jnd * R + s];
                                 if (p > 0) {
                                     if (bufPHClass[jnd][s]) {
                                         // A job arriving at a buffered-PH destination
@@ -2701,7 +3089,13 @@ phaseFlag.add(Boolean.FALSE);
 
         long[][] cacheProd = new long[I][R];   // per (cache node, PRODUCED class) count
         long[][] cacheDly = new long[I][R];    // per (cache node, READ class) delayed hits
-        nrm_direct(S, D, a, nvec0, buffers0, samples, options, QN, UN, RN, TN, CN, XN, StartN, PreemptN, sn, fromIdx, fromIR, mi, fcr, balk, sig, rrp, isRenegeRx, isRetryRx, sm, nDepRx, isPhaseRx, anyPoll, pinfo, isPollNode, pollCtrl, isPollSwRx, pollSwNode, svcph, bufPHNode, isBufSvcRx, depPhase, phaseToArr, isCacheRx, cacheHitSlotArr, cacheMissSlotArr, isCacheNode, cacheContents0, cacheProd, cacheDly, cacheRetrDest);
+        // time integral of block B (merged requests) per (cache node, READ class),
+        // and the simulated time it and the production counts are divided by
+        double[][] cacheBint = new double[I][R];
+        double[] simTimeOut = new double[1];
+        SSABatchStats[] batchOut = new SSABatchStats[1];
+        nrm_direct(S, D, a, nvec0, buffers0, samples, options, QN, UN, RN, TN, CN, XN, StartN, PreemptN, sn, fromIdx, fromIR, mi, fcr, balk, sig, rrp, isRenegeRx, isRetryRx, sm, nDepRx, isPhaseRx, anyPoll, pinfo, isPollNode, pollCtrl, isPollSwRx, pollSwNode, svcph, bufPHNode, isBufSvcRx, depPhase, phaseToArr, isCacheRx, cacheHitSlotArr, cacheMissSlotArr, isCacheNode, cacheContents0, cacheProd, cacheDly, cacheRetrDest, batchOut, cacheBint, simTimeOut);
+        final double simTime = simTimeOut[0];
 
         // Write the measured hit/miss probabilities into each Cache node's param
         // (afterEventCache convention: actualhitprob(r) = hit throughput /
@@ -2747,11 +3141,60 @@ phaseFlag.add(Boolean.FALSE);
                         }
                     }
                 }
+                // Retrieval-system expected latency (eq. latency tot), the estimator
+                // of Solver_ssa_analyzer_serial (MATLAB solver_ssa_nrm): by Little's
+                // law over the retrieval sub-system,
+                //   Z_r = (inflight_r + d_r) / (hit_r + miss_r departure rate),
+                // inflight_r the population of the retrieval classes of read class r
+                // (QN), d_r the time average of block B (cacheBint, integrated by
+                // nrm_direct) and the denominator the hit-class plus miss-class
+                // departure rate at the cache, which already holds the released
+                // delayed hits. A read class without a retrieval system reads NaN.
+                boolean latencyWarned = false;
+                for (int r = 0; r < R && r < cnp.hitclass.length(); r++) {
+                    double actualresidt = Double.NaN;
+                    List<Integer> rsqi = (cnp.retrievalSystemQueueIndices != null)
+                            ? cnp.retrievalSystemQueueIndices.get(r) : null;
+                    if (rsqi != null && !rsqi.isEmpty()) {
+                        double inflight = 0.0;
+                        Matrix rcm = cnp.retrievalClasses;
+                        if (rcm != null && rcm.getNumCols() > r) {
+                            for (int i = 0; i < rcm.getNumRows(); i++) {
+                                int rc = (int) rcm.get(i, r);
+                                if (rc >= 0 && rc < QN.getNumCols()) {
+                                    for (int ist = 0; ist < QN.getNumRows(); ist++) {
+                                        inflight += QN.get(ist, rc);
+                                    }
+                                }
+                            }
+                        }
+                        double readRate = 0.0;
+                        if (simTime > 0) {
+                            int hc = (int) cnp.hitclass.get(r);
+                            int mc = (r < cnp.missclass.length()) ? (int) cnp.missclass.get(r) : -1;
+                            if (hc >= 0) readRate += cacheProd[ind][hc] / simTime;
+                            if (mc >= 0) readRate += cacheProd[ind][mc] / simTime;
+                        }
+                        if (readRate > GlobalConstants.Zero) {
+                            actualresidt = (inflight + cacheBint[ind][r] / simTime) / readRate;
+                        } else if (!latencyWarned) {
+                            line_warning("solver_ssa_nrm",
+                                    "Cache receives no read requests; reporting NaN expected latency.");
+                            latencyWarned = true;
+                        }
+                    }
+                    if (cnp.actualresidt == null || cnp.actualresidt.length() < K) {
+                        cnp.actualresidt = new Matrix(1, K);
+                        cnp.actualresidt.fill(Double.NaN);
+                    }
+                    cnp.actualresidt.set(r, actualresidt);
+                }
             }
         }
 
         SolverSSAResultNRM nrmResult = new SolverSSAResultNRM(QN, UN, RN, TN, CN, XN, sn);
         nrmResult.setTagRates(StartN, PreemptN);
+        nrmResult.batchStats = batchOut[0];
         return nrmResult;
     }
 
@@ -2826,9 +3269,9 @@ phaseFlag.add(Boolean.FALSE);
         // ind, class c. Place throughput is their aggregate firing rate (once per
         // firing, unweighted -- the depRates the CTMC accumulates from PRE events).
         Map<Integer, List<Integer>> consumers = new java.util.HashMap<Integer, List<Integer>>();
-        // A marking-dependent firing rate has no constant propensity: refused here as well as in
-        // the analyzer, so a caller reaching this builder directly never gets the nominal rate.
-        jline.solvers.ssa.analyzers.Solver_ssa_analyzer.assertNrmFiringDependence(sn);
+        // A marking-dependent firing rate (setFiringRateDependence) is carried on the record
+        // (rec.gdep, read on the input places) and applied at every propensity refresh of the
+        // run loop (spnPropG), as the serial engine's State.handleFireEvent applies it.
         // Fluid places (FSPN): one real level each, indexed q = fq[node] (-1 for any other node).
         int[] fq = new int[I];
         java.util.Arrays.fill(fq, -1);
@@ -3019,7 +3462,7 @@ phaseFlag.add(Boolean.FALSE);
         spnCollapse(nvec, imm, maxImmSteps);
         if (hasPlaceCaps) applyPlaceCaps(nvec, allSlots, pcapSlot, placeTotalCap, placeTotalSlots);
         double[] Ak = new double[nR];
-        for (int k = 0; k < nR; k++) Ak[k] = spnProp(nvec, rx.get(k));
+        for (int k = 0; k < nR; k++) Ak[k] = spnPropG(nvec, rx.get(k), sm, I, K);
         double[] Pk = new double[nR];
         for (int k = 0; k < nR; k++) Pk[k] = -Math.log(Maths.rand());
         double[] Tk = new double[nR];
@@ -3084,7 +3527,7 @@ phaseFlag.add(Boolean.FALSE);
             spnCollapse(nvec, imm, maxImmSteps);
 
             for (int k = 0; k < nR; k++) Tk[k] += Ak[k] * dt;
-            for (int k = 0; k < nR; k++) Ak[k] = spnProp(nvec, rx.get(k));
+            for (int k = 0; k < nR; k++) Ak[k] = spnPropG(nvec, rx.get(k), sm, I, K);
             Pk[kfire] -= Math.log(Maths.rand());
             for (int k = 0; k < nR; k++) tau[k] = (Ak[k] == 0.0) ? Double.POSITIVE_INFINITY : (Pk[k] - Tk[k]) / Ak[k];
 
@@ -3278,6 +3721,19 @@ phaseFlag.add(Boolean.FALSE);
         double eff = Math.min(d, rx.nservers);
         if (eff <= 0.0) return 0.0;
         return rx.baseRate * eff;
+    }
+
+    /**
+     * spnProp times the marking-dependent firing multiplier g(marking) of the mode,
+     * evaluated on the (I x K) input-place marking matrix the serial engine passes
+     * to the handle. A disabled mode is not evaluated.
+     */
+    private static double spnPropG(Matrix nvec, SpnRx rx, Smap sm, int I, int K) {
+        double a = spnProp(nvec, rx);
+        if (a > 0.0 && rx.gdep != null) {
+            a *= rx.gdep.apply(spnMarkMat(nvec, sm, rx.gdepRead, I, K));
+        }
+        return a;
     }
 
     /** A capacity is enforceable only if it is a finite number (Inf or NaN means none). */
@@ -3944,7 +4400,10 @@ phaseFlag.add(Boolean.FALSE);
             int[][] cacheContents0,
             long[][] cacheProd,
             long[][] cacheDly,
-            int[][] cacheRetrDest) {
+            int[][] cacheRetrDest,
+            SSABatchStats[] batchOut,
+            double[][] cacheBint,
+            double[] simTimeOut) {
         int numReactions = S.getNumCols();
         Matrix nvec = nvec0.copy();
         // Working copy of the per-cache contents (item in each slot), mutated by
@@ -3952,6 +4411,25 @@ phaseFlag.add(Boolean.FALSE);
         int[][] cacheContents = new int[cacheContents0.length][];
         for (int i = 0; i < cacheContents0.length; i++) {
             if (cacheContents0[i] != null) cacheContents[i] = cacheContents0[i].clone();
+        }
+        // Retrieval caches whose block B (the requests merged onto an in-flight
+        // fetch, trailing the contents, State.cacheRetrievalClassMap column order)
+        // is integrated over time into cacheBint per READ class, the d_k term of the
+        // retrieval-system expected latency. Pure bookkeeping: it draws nothing.
+        List<Integer> cacheBNodeList = new ArrayList<Integer>();
+        List<int[]> cacheBOrigList = new ArrayList<int[]>();
+        for (int i = 0; i < cacheContents0.length; i++) {
+            if (isCacheNode[i] && cacheContents0[i] != null) {
+                jline.lang.nodeparam.CacheNodeParam bnp =
+                        (jline.lang.nodeparam.CacheNodeParam) sn.nodeparam.get(sn.nodes.get(i));
+                if (bnp.retrievalSystemCapacity > 0) {
+                    int[] rcOrig = State.cacheRetrievalClassMap(sn, i)[2];
+                    if (rcOrig.length > 0) {
+                        cacheBNodeList.add(i);
+                        cacheBOrigList.add(rcOrig);
+                    }
+                }
+            }
         }
         @SuppressWarnings("unchecked")
         ArrayDeque<Integer>[] buffers = new ArrayDeque[buffers0.length];
@@ -3995,10 +4473,32 @@ phaseFlag.add(Boolean.FALSE);
         // Closed-class destination blocking; inert unless some station carries a
         // cap a closed class can actually reach. See Blk.
         final Blk blk = blkPrecompute(sn, R);
+        // True-BAS held jobs (BUG-110): held-job counters, the free-share factor on
+        // the departures of a blocking station, and the transfer cascade. See Bas.
+        final Bas bas = basPrecompute(sn);
+        final BiFunction<Matrix, ArrayDeque<Integer>[], Double>[] ap = a.clone();
+        if (bas.on) {
+            for (int j = 0; j < nDepRx; j++) {
+                int indj = fromIR.get(j)[0];
+                if (bas.codes[indj] != null && !isPhaseRx[j]) {
+                    ap[j] = new BasProp(a[j], bas, indj, fromIR.get(j)[1], sm);
+                }
+            }
+        }
+        // transfers of held jobs: departures of the blocking station no reaction fired
+        double[][] xferCount = new double[sn.nnodes][R];
+        // Servers held for a pending REPLY (synchronous call), see Rep. The effective
+        // server count mi[ind] drops by the servers held there; mi is the array every
+        // propensity closure and buffer test reads, so it is updated in place.
+        final Rep rep = repPrecompute(sn);
+        double[][] replyInt = new double[M][K];
+        // Stations whose departures a full destination can refuse report Util in the
+        // rate form T/mu/c, as the serial analyzer does (blockingSources).
+        final boolean[][] rateUtil = blockingSources(sn, blk, rt, fromIR, nDepRx, isPhaseRx, sm, R);
 
         // Initialise propensities and absolute firing times: tau_k = -ln(U) / a_k
         double[] Ak = new double[numReactions];
-        for (int i = 0; i < numReactions; i++) Ak[i] = a[i].apply(nvec, buffers);
+        for (int i = 0; i < numReactions; i++) Ak[i] = ap[i].apply(nvec, buffers);
         IndexedMinHeap pq = new IndexedMinHeap(numReactions);
         for (int kk = 0; kk < numReactions; kk++) {
             pq.key[kk] = (Ak[kk] > 0.0) ? -Math.log(Maths.rand()) / Ak[kk] : Double.POSITIVE_INFINITY;
@@ -4027,6 +4527,18 @@ phaseFlag.add(Boolean.FALSE);
         // Warmup discard (Solver_ssa_analyzer.ssaWarmupFrac): the tallies restart once nWarm firings
         // have been drawn, so the initial transient enters no estimate. The path itself runs on.
         final int nWarm = ssaNrmWarmup(options, samples);
+        // Batch means: snapshots of the running integrals every bmEvery firings
+        // after warmup; a batch is the difference of consecutive snapshots,
+        // normalized as the point estimate is (nrmNormalize).
+        final int bmB = SSABatchStats.BATCHES;
+        final int bmEvery = (samples - nWarm) / bmB;
+        final boolean bmOn = bmEvery >= SSABatchStats.MIN_BATCH_EVENTS;
+        int bmK = 0;
+        double[][] bmQ = bmOn ? new double[bmB][M * K] : null;
+        double[][] bmU = bmOn ? new double[bmB][M * K] : null;
+        double[][] bmT = bmOn ? new double[bmB][M * K] : null;
+        double[][] bmH = bmOn ? new double[bmB][M * K] : null;
+        double[] bmTime = bmOn ? new double[bmB] : null;
         while (n < samples && (n == 0 || !jline.util.LineTimeout.exceeded(256))) {
             if (n == nWarm && nWarm > 0) {
                 QN.fill(0.0); UN.fill(0.0); TN.fill(0.0); totalTime = 0.0;
@@ -4035,6 +4547,9 @@ phaseFlag.add(Boolean.FALSE);
                 for (double[] row : blockCount) java.util.Arrays.fill(row, 0.0);
                 for (long[] row : cacheProd) if (row != null) java.util.Arrays.fill(row, 0L);
                 for (long[] row : cacheDly) if (row != null) java.util.Arrays.fill(row, 0L);
+                for (double[] row : xferCount) java.util.Arrays.fill(row, 0.0);
+                for (double[] row : replyInt) java.util.Arrays.fill(row, 0.0);
+                for (double[] row : cacheBint) if (row != null) java.util.Arrays.fill(row, 0.0);
             }
             int kfire = pq.peekMin();
             double tauFire = pq.peekMinKey();
@@ -4101,6 +4616,50 @@ phaseFlag.add(Boolean.FALSE);
                     }
                 }
             }
+            // True-BAS held jobs in the destination convention (BUG-82): off the
+            // holding station, onto the target; an INF holder stops counting them busy.
+            if (bas.on) {
+                for (int bind : bas.nodes) {
+                    double[] h = bas.held[bind];
+                    int bist = bas.ist[bind];
+                    for (int k = 0; k < h.length; k++) {
+                        if (h[k] <= 0) continue;
+                        int[] d = bas.dec[bind][k];
+                        QN.set(bist, d[0], QN.get(bist, d[0]) - h[k] * dt);
+                        QN.set(d[1], d[2], QN.get(d[1], d[2]) + h[k] * dt);
+                        if (bas.isInf[bind]) {
+                            UN.set(bist, d[0], UN.get(bist, d[0]) - h[k] * dt);
+                        }
+                    }
+                }
+            }
+            // Servers held for a REPLY count in QLen and Util of the calling class (Rep).
+            if (rep.on) {
+                for (int rind : rep.nodes) {
+                    double[] rh = rep.held[rind];
+                    int rist = rep.ist[rind];
+                    double c = S_servers.get(rist);
+                    for (int kk = 0; kk < K; kk++) {
+                        if (rh[kk] <= 0) continue;
+                        QN.set(rist, kk, QN.get(rist, kk) + rh[kk] * dt);
+                        replyInt[rist][kk] += rh[kk] * dt;
+                        if (c > 0 && Double.isFinite(c)) {
+                            UN.set(rist, kk, UN.get(rist, kk) + rh[kk] / c * dt);
+                        }
+                    }
+                }
+            }
+            // Block B of every retrieval cache (merged requests), per read class.
+            for (int bi = 0; bi < cacheBNodeList.size(); bi++) {
+                int bcn = cacheBNodeList.get(bi);
+                int[] borig = cacheBOrigList.get(bi);
+                int[] bcc = cacheContents[bcn];
+                int b0 = bcc.length - borig.length;
+                for (int j = 0; j < borig.length; j++) {
+                    int v = bcc[b0 + j];
+                    if (v != 0) cacheBint[bcn][borig[j]] += v * dt;
+                }
+            }
 
             simTime = tauFire;
             int destPos;
@@ -4152,6 +4711,37 @@ phaseFlag.add(Boolean.FALSE);
                 destPos = fireReaction(kfire, nvec, S, rt, fromIdx, jsqReaction, sqD, R, fcr, fcrBuf, fromIR, balk, sig, rrp, buffers, mi, sm, isPhaseRx, sn, blk);
             }
 
+            if (destPos == BLOCKED && bas.on && kfire < nDepRx && !isPhaseRx[kfire]
+                    && bas.codes[fromIR.get(kfire)[0]] != null) {
+                // True BAS: the refused completion is the BECOME-BLOCKED move when its
+                // target is a code of the station. One more job held for it; the job
+                // stays in place, so only the station's own rates change (free share).
+                int bind = fromIR.get(kfire)[0];
+                int br = fromIR.get(kfire)[1];
+                int bjnd = sm.node[blk.lastDest];
+                int bk = basCodeIndex(bas, bind, br, (int) sn.nodeToStation.get(bjnd), sm.cls[blk.lastDest]);
+                if (bk >= 0) {
+                    bas.held[bind][bk] += 1.0;
+                    blockCount[bind][br]++;
+                    for (int i = 0; i < numReactions; i++) {
+                        double aOld = Ak[i];
+                        Ak[i] = ap[i].apply(nvec, buffers);
+                        double aNew = Ak[i];
+                        double newTau;
+                        if (i == kfire || aOld <= 0.0) {
+                            newTau = (aNew > 0.0) ? simTime - Math.log(Maths.rand()) / aNew : Double.POSITIVE_INFINITY;
+                        } else if (aNew <= 0.0) {
+                            newTau = Double.POSITIVE_INFINITY;
+                        } else {
+                            newTau = (aOld / aNew) * (pq.getKey(i) - simTime) + simTime;
+                        }
+                        pq.update(i, newTau);
+                    }
+                    n++;
+                    printProgress(options, n);
+                    continue;
+                }
+            }
             if (destPos == BLOCKED) {
                 // The departure did not happen: no slot, no buffer and no
                 // controller moved, so every propensity is what it was and only
@@ -4168,8 +4758,32 @@ phaseFlag.add(Boolean.FALSE);
                 continue;
             }
 
+            boolean heldChanged = false;
             if (!isCacheRx[kfire]) {
-                maintainBuffers(kfire, nvec, buffers, fromIR, destPos, mi, R, sn, isRenegeRx, isRetryRx, sm, svcph, bufPHNode, isBufSvcRx, depPhase, isPhaseRx, phaseToArr, startCount, preemptCount);
+                boolean noPromote = false;
+                boolean arrInSvc = false;
+                if (rep.on) {
+                    // A calling departure keeps its server; a REPLY arrival releases it.
+                    int sind = fromIR.get(kfire)[0];
+                    int sr = fromIR.get(kfire)[1];
+                    if (kfire < nDepRx && !isPhaseRx[kfire] && !isRenegeRx[kfire] && !isRetryRx[kfire]
+                            && rep.isCall[sind] != null && rep.isCall[sind][sr]) {
+                        rep.held[sind][sr] += 1.0;
+                        mi[sind] -= 1.0;
+                        noPromote = true;
+                    }
+                    if (destPos >= 0) {
+                        int ajnd = sm.node[destPos];
+                        int cr = repReleases(rep, ajnd, sm.cls[destPos]);
+                        if (cr >= 0) {
+                            rep.held[ajnd][cr] -= 1.0;
+                            mi[ajnd] += 1.0;
+                            arrInSvc = true;
+                        }
+                    }
+                }
+                maintainBuffers(kfire, nvec, buffers, fromIR, destPos, mi, R, sn, isRenegeRx, isRetryRx, sm, svcph, bufPHNode, isBufSvcRx, depPhase, isPhaseRx, phaseToArr, startCount, preemptCount, noPromote, arrInSvc);
+                heldChanged = noPromote || arrInSvc;
             }
 
             // A firing that touches a buffered-PH node changes svcph, which the
@@ -4191,6 +4805,13 @@ phaseFlag.add(Boolean.FALSE);
             if (fcr.on && fcr.anyWaitq) {
                 nReleased = fcrReleaseCascade(fcr, nvec, buffers, fcrBuf, mi, R, sn, sm, svcph, bufPHNode, startCount, preemptCount);
             }
+            // True BAS: every held job whose target now admits it transfers at once.
+            if (bas.on && basAnyHeld(bas)) {
+                if (basTransferCascade(bas, blk, nvec, buffers, fromIR, fromIdx, nDepRx, isPhaseRx, mi, R, sn, sm,
+                        svcph, bufPHNode, isBufSvcRx, depPhase, startCount, preemptCount, xferCount)) {
+                    heldChanged = true;
+                }
+            }
 
             // Refresh the affected reactions' propensities and putative times.
             // The fired reaction always draws a fresh exponential; every other
@@ -4198,10 +4819,10 @@ phaseFlag.add(Boolean.FALSE);
             // move or a WAITQ release changes rates outside the fired reaction's
             // static dependency set, so either widens the refresh set to all
             // reactions rather than only D[kfire].
-            Iterable<Integer> refreshSet = (pollChanged || nReleased > 0 || svcChanged || cacheChanged) ? allReactionsIdx : D[kfire];
+            Iterable<Integer> refreshSet = (pollChanged || nReleased > 0 || svcChanged || cacheChanged || heldChanged) ? allReactionsIdx : D[kfire];
             for (Integer i : refreshSet) {
                 double aOld = Ak[i];
-                Ak[i] = a[i].apply(nvec, buffers);
+                Ak[i] = ap[i].apply(nvec, buffers);
                 double aNew = Ak[i];
                 double newTau;
                 if (i == kfire) {
@@ -4218,20 +4839,87 @@ phaseFlag.add(Boolean.FALSE);
             }
 
             n++;
+            if (bmOn && n > nWarm && (n - nWarm) % bmEvery == 0 && bmK < bmB) {
+                for (int ist = 0; ist < M; ist++) {
+                    int indTag = (int) sn.stationToNode.get(ist);
+                    for (int kk = 0; kk < K; kk++) {
+                        bmQ[bmK][ist * K + kk] = QN.get(ist, kk);
+                        bmU[bmK][ist * K + kk] = UN.get(ist, kk);
+                        bmT[bmK][ist * K + kk] = TN.get(ist, kk) - blockCount[indTag][kk] + xferCount[indTag][kk];
+                        bmH[bmK][ist * K + kk] = replyInt[ist][kk];
+                    }
+                }
+                bmTime[bmK] = totalTime;
+                bmK++;
+            }
             printProgress(options, n);
         }
 
+        // net the blocked firings out of the departure-rate integral
+        for (int ist = 0; ist < M; ist++) {
+            int indTag = (int) sn.stationToNode.get(ist);
+            for (int kk = 0; kk < K; kk++) {
+                // net the blocked firings out, add the true-BAS transfers, which are
+                // departures no reaction fired
+                TN.set(ist, kk, TN.get(ist, kk) - blockCount[indTag][kk] + xferCount[indTag][kk]);
+            }
+        }
+        nrmNormalize(QN, UN, TN, totalTime, sn, M, K);
+        applyRateUtil(UN, TN, rateUtil, sn, M, K);
+        if (totalTime > 0) {
+            for (int ist = 0; ist < M; ist++) {
+                int indTag = (int) sn.stationToNode.get(ist);
+                for (int kk = 0; kk < K; kk++) {
+                    // counts of events over the simulated time: a rate, like TN
+                    StartN.set(ist, kk, startCount[indTag][kk] / totalTime);
+                    PreemptN.set(ist, kk, preemptCount[indTag][kk] / totalTime);
+                }
+            }
+        }
+        simTimeOut[0] = totalTime;
+        if (batchOut != null) {
+            batchOut[0] = nrmBatchStats(bmOn, bmK, bmQ, bmU, bmT, bmTime, bmH, rateUtil, sn, M, K);
+        }
+
+        for (int kk = 0; kk < K; kk++) {
+            XN.set(0, kk, TN.get((int) sn.refstat.get(kk), kk));
+            for (int ist = 0; ist < M; ist++) {
+                if (TN.get(ist, kk) > 0) {
+                    // servers held for a REPLY are in QLen and Util, not in RespT (Rep)
+                    double heldMean = totalTime > 0 ? replyInt[ist][kk] / totalTime : 0.0;
+                    RN.set(ist, kk, (QN.get(ist, kk) - heldMean) / TN.get(ist, kk));
+                } else {
+                    RN.set(ist, kk, 0.0);
+                }
+            }
+            if (XN.get(0, kk) > 0) {
+                CN.set(0, kk, NK.get(kk) / XN.get(0, kk));
+            }
+        }
+
+        QN.apply(Double.NaN, 0.0, "equal");
+        UN.apply(Double.NaN, 0.0, "equal");
+        RN.apply(Double.NaN, 0.0, "equal");
+        XN.apply(Double.NaN, 0.0, "equal");
+        TN.apply(Double.NaN, 0.0, "equal");
+        CN.apply(Double.NaN, 0.0, "equal");
+    }
+
+    /**
+     * Turns the running integrals of the NRM into time averages, in place:
+     * QN, UN and TN (already net of the blocked departures) over {@code
+     * totalTime}, then the class-, joint- and load-dependent Util overrides.
+     * Shared by the reported estimate and by every batch of the batch-means
+     * intervals, so both come from one estimator. Mirrors MATLAB nrmNormalize.
+     */
+    private static void nrmNormalize(Matrix QN, Matrix UN, Matrix TN, double totalTime,
+                                     NetworkStruct sn, int M, int K) {
         if (totalTime > 0) {
             for (int ist = 0; ist < M; ist++) {
                 for (int kk = 0; kk < K; kk++) {
                     QN.set(ist, kk, QN.get(ist, kk) / totalTime);
                     UN.set(ist, kk, UN.get(ist, kk) / totalTime);
-                    // counts of events over the simulated time: a rate, like TN
-                    int indTag = (int) sn.stationToNode.get(ist);
-                    // net the blocked firings out of the departure-rate integral
-                    TN.set(ist, kk, (TN.get(ist, kk) - blockCount[indTag][kk]) / totalTime);
-                    StartN.set(ist, kk, startCount[indTag][kk] / totalTime);
-                    PreemptN.set(ist, kk, preemptCount[indTag][kk] / totalTime);
+                    TN.set(ist, kk, TN.get(ist, kk) / totalTime);
                 }
             }
         }
@@ -4278,27 +4966,61 @@ phaseFlag.add(Boolean.FALSE);
         }
 
         applyLoadDependentUtil(sn, UN, TN, M, K);
+    }
 
-        for (int kk = 0; kk < K; kk++) {
-            XN.set(0, kk, TN.get((int) sn.refstat.get(kk), kk));
+    /**
+     * Per-batch QN/UN/TN/RN from the snapshots of nrm_direct, or null when fewer
+     * than two batches closed (a short path or a wall-clock stop). Mirrors
+     * MATLAB nrmBatchStats.
+     */
+    private static SSABatchStats nrmBatchStats(boolean on, int nb, double[][] bq, double[][] bu,
+                                               double[][] bt, double[] btime,
+                                               NetworkStruct sn, int M, int K) {
+        return nrmBatchStats(on, nb, bq, bu, bt, btime, null, null, sn, M, K);
+    }
+
+    /**
+     * nrmBatchStats with the REPLY held-server snapshots bh (left out of RespT, Rep)
+     * and the rate-form Util mask (blockingSources); either may be null.
+     */
+    private static SSABatchStats nrmBatchStats(boolean on, int nb, double[][] bq, double[][] bu,
+                                               double[][] bt, double[] btime, double[][] bh,
+                                               boolean[][] rateUtil,
+                                               NetworkStruct sn, int M, int K) {
+        if (!on || nb < 2) {
+            return null;
+        }
+        SSABatchStats bs = new SSABatchStats(nb, M, K);
+        double prevTime = 0.0;
+        for (int b = 0; b < nb; b++) {
+            Matrix Qb = new Matrix(M, K);
+            Matrix Ub = new Matrix(M, K);
+            Matrix Tb = new Matrix(M, K);
             for (int ist = 0; ist < M; ist++) {
-                if (TN.get(ist, kk) > 0) {
-                    RN.set(ist, kk, QN.get(ist, kk) / TN.get(ist, kk));
-                } else {
-                    RN.set(ist, kk, 0.0);
+                for (int kk = 0; kk < K; kk++) {
+                    int c = ist * K + kk;
+                    Qb.set(ist, kk, bq[b][c] - (b > 0 ? bq[b - 1][c] : 0.0));
+                    Ub.set(ist, kk, bu[b][c] - (b > 0 ? bu[b - 1][c] : 0.0));
+                    Tb.set(ist, kk, bt[b][c] - (b > 0 ? bt[b - 1][c] : 0.0));
                 }
             }
-            if (XN.get(0, kk) > 0) {
-                CN.set(0, kk, NK.get(kk) / XN.get(0, kk));
+            double bdt = btime[b] - prevTime;
+            nrmNormalize(Qb, Ub, Tb, bdt, sn, M, K);
+            applyRateUtil(Ub, Tb, rateUtil, sn, M, K);
+            prevTime = btime[b];
+            for (int ist = 0; ist < M; ist++) {
+                for (int kk = 0; kk < K; kk++) {
+                    double t = Tb.get(ist, kk);
+                    int c = ist * K + kk;
+                    double hb = (bh != null && bdt > 0) ? (bh[b][c] - (b > 0 ? bh[b - 1][c] : 0.0)) / bdt : 0.0;
+                    bs.Q[b][ist][kk] = Qb.get(ist, kk);
+                    bs.U[b][ist][kk] = Ub.get(ist, kk);
+                    bs.T[b][ist][kk] = t;
+                    bs.R[b][ist][kk] = t > 0 ? (Qb.get(ist, kk) - hb) / t : 0.0;
+                }
             }
         }
-
-        QN.apply(Double.NaN, 0.0, "equal");
-        UN.apply(Double.NaN, 0.0, "equal");
-        RN.apply(Double.NaN, 0.0, "equal");
-        XN.apply(Double.NaN, 0.0, "equal");
-        TN.apply(Double.NaN, 0.0, "equal");
-        CN.apply(Double.NaN, 0.0, "equal");
+        return bs;
     }
 
     // 0-indexed offset of 1-indexed position J in 1-indexed list I of a cache.
@@ -4844,6 +5566,37 @@ phaseFlag.add(Boolean.FALSE);
             int[] phaseToArr,
             double[][] startCount,
             double[][] preemptCount) {
+        maintainBuffers(kfire, nvec, buffers, fromIR, destPos, mi, R, sn, isRenegeRx, isRetryRx, sm, svcph,
+                bufPHNode, isBufSvcRx, depPhase, isPhaseRx, phaseToArr, startCount, preemptCount, false, false);
+    }
+
+    /**
+     * maintainBuffers with the two synchronous-call flags (Rep): noPromote keeps the
+     * server a calling departure vacates for its REPLY, and arrivalInService puts a
+     * REPLY that releases its caller's held server straight into that server.
+     */
+    private static void maintainBuffers(
+            int kfire,
+            Matrix nvec,
+            ArrayDeque<Integer>[] buffers,
+            List<int[]> fromIR,
+            int destPos,
+            double[] mi,
+            int R,
+            NetworkStruct sn,
+            boolean[] isRenegeRx,
+            boolean[] isRetryRx,
+            Smap sm,
+            double[][][] svcph,
+            boolean[] bufPHNode,
+            boolean[] isBufSvcRx,
+            List<Integer> depPhase,
+            boolean[] isPhaseRx,
+            int[] phaseToArr,
+            double[][] startCount,
+            double[][] preemptCount,
+            boolean noPromote,
+            boolean arrivalInService) {
         if (kfire < isRetryRx.length && isRetryRx[kfire]) {
             // A successful retry moves one orbiting job into the free server. The
             // population is unchanged (it was already counted at the station), so
@@ -4878,7 +5631,7 @@ phaseFlag.add(Boolean.FALSE);
             return;
         }
         updateBuffers(kfire, nvec, buffers, fromIR, destPos, mi, R, sn, sm, svcph, bufPHNode, isBufSvcRx, depPhase,
-                startCount, preemptCount);
+                startCount, preemptCount, noPromote, arrivalInService);
     }
 
     private static void updateBuffers(
@@ -4896,7 +5649,9 @@ phaseFlag.add(Boolean.FALSE);
             boolean[] isBufSvcRx,
             List<Integer> depPhase,
             double[][] startCount,
-            double[][] preemptCount) {
+            double[][] preemptCount,
+            boolean noPromote,
+            boolean arrivalInService) {
         int ind = fromIR.get(kfire)[0];
 
         // Buffered-PH departure: the completing job leaves service, so drop it from
@@ -4904,6 +5659,25 @@ phaseFlag.add(Boolean.FALSE);
         // below refills the freed server from the buffer at a fresh entry phase.
         if (bufPHNode[ind] && kfire < isBufSvcRx.length && isBufSvcRx[kfire]) {
             svcph[ind][fromIR.get(kfire)[1]][depPhase.get(kfire)] -= 1.0;
+        }
+
+        // Immediate feedback (sn.immfeed, State.immfeedSyncMask): a departure
+        // routed straight back to its own buffered station, in a class the
+        // station holds its server for, keeps the server. The vacated server is
+        // NOT given to a waiting job and the fed-back job seizes it again at
+        // once, as State.afterEvent does under noPromote: the buffer is
+        // untouched and the fed-back job starts a fresh service (a START, and a
+        // fresh entry phase at a buffered-PH node).
+        if (isImmfeedSelfLoop(ind, destPos, sn, sm) && isBuffered(ind, sn)) {
+            int s = sm.cls[destPos];
+            if (startCount != null) {
+                startCount[ind][s] += 1.0;
+            }
+            if (bufPHNode[ind]) {
+                int ke = drawEntryPhase(sn, sm, ind, s);
+                svcph[ind][s][ke] += 1.0;
+            }
+            return;
         }
 
         // A pass-and-swap station keeps the full ordered list, so a departure is
@@ -4917,7 +5691,10 @@ phaseFlag.add(Boolean.FALSE);
             // positions cross from a zero increment to a positive one -- the
             // same rule AfterEventStation.afterEventStationPas tags.
             addOiStarted(sn, ind, oldList, listOf(buffers[ind]), R, startCount);
-            return;
+            // No early return: the arrival half below must still run, so a PAS
+            // departure routed to a buffered station joins that station's
+            // buffer. The promotion block is skipped because isBuffered is false
+            // at a list-scheduled station.
         }
 
         // Handle departure from a buffered source node: the freed server takes
@@ -4925,7 +5702,8 @@ phaseFlag.add(Boolean.FALSE);
         // is the exception -- the freed server is NOT filled from the orbit,
         // orbiting jobs re-enter only through RETRY events at the memoryless
         // retrial rate (State.afterEventStation suppresses promotion likewise).
-        if (isBuffered(ind, sn) && !buffers[ind].isEmpty() && !isRetrialStation(ind, sn)) {
+        // A synchronous call (noPromote, Rep) keeps the vacated server for its REPLY.
+        if (isBuffered(ind, sn) && !buffers[ind].isEmpty() && !noPromote && !isRetrialStation(ind, sn)) {
             int pos = pickFromBuffer(buffers[ind], sn, (int) sn.nodeToStation.get(ind));
             int promoted = elemAt(buffers[ind], pos) - 1;   // class id -> 0-based class
             removeAt(buffers[ind], pos);
@@ -4944,8 +5722,98 @@ phaseFlag.add(Boolean.FALSE);
         if (destPos < 0) {
             return;
         }
+        if (arrivalInService) {
+            // A REPLY that releases its caller's held server takes that server at
+            // once (Rep): a service start, never a place in the buffer.
+            int jndA = sm.node[destPos];
+            int sA = sm.cls[destPos];
+            if (startCount != null) {
+                startCount[jndA][sA] += 1.0;
+            }
+            if (bufPHNode[jndA]) {
+                int ke = drawEntryPhase(sn, sm, jndA, sA);
+                svcph[jndA][sA][ke] += 1.0;
+            }
+            return;
+        }
         applyArrivalBuffer(sm.node[destPos], sm.cls[destPos], nvec, buffers, mi, R, sn, sm, svcph, bufPHNode,
                 startCount, preemptCount);
+    }
+
+    /**
+     * Routing row of departures of class r at node ind. At a station with an
+     * immediate-feedback class the ClassSwitch nodes that link() inserts for a
+     * class-switching self-loop are FOLDED into the row, as refreshSync folds them
+     * into sn.rt for the serial engine: a ClassSwitch is a zero-time pass-through,
+     * so the fold leaves the routing law unchanged and lets the departure land
+     * directly on (ind, s), where updateBuffers recognises the self-loop. Every
+     * other node's row is sn.rtnodes unchanged.
+     */
+    private static double[] immfeedRouteRow(NetworkStruct sn, int ind, int r, int R, int I) {
+        int ncol = I * R;
+        double[] row = new double[ncol];
+        for (int j = 0; j < ncol; j++) {
+            row[j] = sn.rtnodes.get(ind * R + r, j);
+        }
+        if (sn.isstation.get(ind) == 0.0 || sn.immfeed == null) {
+            return row;
+        }
+        int ist = (int) sn.nodeToStation.get(ind);
+        if (ist < 0 || ist >= sn.immfeed.getNumRows()) {
+            return row;
+        }
+        boolean any = false;
+        for (int c = 0; c < sn.immfeed.getNumCols(); c++) {
+            if (sn.immfeed.get(ist, c) != 0.0) {
+                any = true;
+            }
+        }
+        if (!any) {
+            return row;
+        }
+        for (int pass = 0; pass < I; pass++) {
+            boolean moved = false;
+            for (int jnd = 0; jnd < I; jnd++) {
+                if (sn.nodetype.get(jnd) != NodeType.ClassSwitch) {
+                    continue;
+                }
+                for (int c = 0; c < R; c++) {
+                    double w = row[jnd * R + c];
+                    if (w <= 0.0) {
+                        continue;
+                    }
+                    row[jnd * R + c] = 0.0;
+                    for (int j = 0; j < ncol; j++) {
+                        row[j] += w * sn.rtnodes.get(jnd * R + c, j);
+                    }
+                    moved = true;
+                }
+            }
+            if (!moved) {
+                break;
+            }
+        }
+        return row;
+    }
+
+    /**
+     * True when the firing at node ind routes its job back to ind in a class the
+     * station holds its server for (sn.immfeed). The class read is the
+     * destination one, as State.immfeedSyncMask reads the passive class.
+     */
+    private static boolean isImmfeedSelfLoop(int ind, int destPos, NetworkStruct sn, Smap sm) {
+        if (destPos < 0 || sn.immfeed == null || sn.isstation.get(ind) == 0.0) {
+            return false;
+        }
+        if (sm.node[destPos] != ind) {
+            return false;
+        }
+        int ist = (int) sn.nodeToStation.get(ind);
+        int s = sm.cls[destPos];
+        if (ist < 0 || ist >= sn.immfeed.getNumRows() || s < 0 || s >= sn.immfeed.getNumCols()) {
+            return false;
+        }
+        return sn.immfeed.get(ist, s) != 0.0;
     }
 
     /**
@@ -5327,6 +6195,7 @@ phaseFlag.add(Boolean.FALSE);
             // before any gate that would consume it, because a job that cannot
             // leave its station never gets the chance to balk or to be dropped.
             if (capacityBlock(blk, nvec, destPos, src, R, sm)) {
+                blk.lastDest = destPos;
                 return BLOCKED;
             }
             // Balking is decided on the pre-arrival population, so it is drawn
@@ -5379,6 +6248,7 @@ phaseFlag.add(Boolean.FALSE);
             int destPos = rt.destRow[kfire][0];
             // Same closed-class block as above (a phase change never reaches here).
             if (capacityBlock(blk, nvec, destPos, fromIdx.get(kfire), R, sm)) {
+                blk.lastDest = destPos;
                 return BLOCKED;
             }
             boolean lost = balk.on && balkDraw(balk, nvec, destPos, R, sm);

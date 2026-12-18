@@ -10,10 +10,12 @@ import jline.api.npfqn.Npfqn_nonexp_approx;
 import jline.api.pfqn.ld.Pfqn_fnc;
 import jline.api.pfqn.ld.Pfqn_mushift;
 import jline.api.pfqn.ld.Pfqn_ncldmx;
+import jline.api.pfqn.ld.Pfqn_ncenum;
 import jline.api.pfqn.ld.Pfqn_ncld;
 import jline.api.sn.SnDeaggregateChainResults;
 import jline.api.sn.SnGetDemandsChain;
 import jline.api.sn.SnGetProductFormParams;
+import jline.api.sn.SnGetRefstatChain;
 import jline.io.InputOutput;
 import jline.io.Ret;
 import jline.lang.NetworkStruct;
@@ -171,8 +173,9 @@ public final class Solver_ncld {
             SCVchain.zero();
             Matrix Nchain = new Matrix(1, C);
             Nchain.zero();
-            Matrix refstatchain = new Matrix(C, 1);
-            refstatchain.zero();
+            // classes in a chain may each name their own reference station; chain-level
+            // quantities are gauged at the chain anchor, see SnGetRefstatChain
+            Matrix refstatchain = SnGetRefstatChain.snGetRefstatChain(sn);
             for (int c = 0; c < C; c++) {
                 Matrix inchain = sn.inchain.get(c);
                 boolean isOpenChain = false;
@@ -193,7 +196,7 @@ public final class Solver_ncld {
                     double lchainVal = Vchain.get(i, c) * STinchain.mult(alphainchain.transpose()).toDouble();
                     Lchain.set(i, c, lchainVal);
                     STchain.set(i, c, STinchain.mult(alphainchain.transpose()).toDouble());
-                    if (isOpenChain && (double) i == sn.refstat.get((int) inchain.get(0))) {
+                    if (isOpenChain && (double) i == refstatchain.get(c, 0)) { // if this is a source ST = 1 / arrival rates
                         Matrix STinchainFinite = STinchain.copy();
                         STinchainFinite.removeInfinity();
                         STchain.set(i, c, STinchainFinite.elementSum());
@@ -207,10 +210,6 @@ public final class Solver_ncld {
                     NKinchain.set(i, NK.get((int) inchain.get(i)));
                 }
                 Nchain.set(c, NKinchain.elementSum());
-                refstatchain.set(c, sn.refstat.get((int) inchain.get(0)));
-                if ((sn.refstat.get((int) inchain.get(0)) - refstatchain.get(c)) != 0.0) {
-                    throw new RuntimeException(String.format("Classes in chain %d have different reference station.", c));
-                }
             }
             for (int i = 0; i < STchain.getNumRows(); i++) {
                 for (int j = 0; j < STchain.getNumCols(); j++) {
@@ -234,7 +233,7 @@ public final class Solver_ncld {
                     }
                 }
                 if (isOpen) {
-                    int rst = (int) sn.refstat.get((int) inchain.get(0));
+                    int rst = (int) refstatchain.get(c, 0);
                     if (STchain.get(rst, c) > 0) {
                         lambdaChain.set(c, 1.0 / STchain.get(rst, c));
                     }
@@ -286,7 +285,77 @@ public final class Solver_ncld {
                 }
             }
             Matrix Xchain;
-            if (!openChains.isEmpty()) {
+            if (options.method.equalsIgnoreCase("enum")) {
+                // Direct summation of the product form (Pfqn_ncenum) over the
+                // closed compositions and, on an open chain, over 0..cutoff jobs
+                // per station. Stations split as on the ncldmx branch below; the
+                // chain cutoff at a station is the sum of its classes' cutoffs,
+                // options.cutoff being per station-class (solver_ncld.m).
+                java.util.Set<Integer> srcSet = new java.util.HashSet<Integer>();
+                for (int c : openChains) {
+                    srcSet.add((int) refstatchain.get(c));
+                }
+                List<Integer> delayE = new ArrayList<Integer>();
+                for (Integer i : infServers) {
+                    if (!srcSet.contains(i)) {
+                        delayE.add(i);
+                    }
+                }
+                List<Integer> queueE = new ArrayList<Integer>();
+                for (int i = 0; i < M; i++) {
+                    if (!srcSet.contains(i) && !delayE.contains(i)) {
+                        queueE.add(i);
+                    }
+                }
+                int nqE = queueE.size();
+                Matrix ZvecE = new Matrix(1, C);
+                for (Integer di : delayE) {
+                    for (int c = 0; c < C; c++) {
+                        ZvecE.set(c, ZvecE.get(c) + Lchain.get(di, c));
+                    }
+                }
+                Matrix LqE = new Matrix(nqE, C);
+                int lldW = lldscaling.getNumCols();
+                Matrix muE = new Matrix(nqE, lldW);
+                Matrix cutE = new Matrix(nqE, C);
+                Matrix cutK = options.cutoff;
+                for (int qi = 0; qi < nqE; qi++) {
+                    int ist = queueE.get(qi);
+                    for (int c = 0; c < C; c++) {
+                        LqE.set(qi, c, Lchain.get(ist, c));
+                        Matrix inchain = sn.inchain.get(c);
+                        double cc = 0;
+                        for (int k = 0; k < inchain.getNumElements(); k++) {
+                            int kk = (int) inchain.get(k);
+                            if (cutK == null || cutK.isEmpty()) {
+                                cc = Double.POSITIVE_INFINITY;
+                            } else if (cutK.getNumElements() == 1) {
+                                cc += cutK.get(0);
+                            } else {
+                                cc += cutK.get(ist, kk);
+                            }
+                        }
+                        cutE.set(qi, c, cc);
+                    }
+                    for (int j = 0; j < lldW; j++) {
+                        muE.set(qi, j, lldscaling.get(ist, j));
+                    }
+                }
+                Pfqn_ncenum.Result eret = Pfqn_ncenum.pfqn_ncenum(lambdaChain, LqE, Nchain, ZvecE, muE, cutE);
+                Xchain = eret.XN;
+                lG = eret.lG;
+                method = "enum";
+                for (int qi = 0; qi < nqE; qi++) {
+                    for (int c = 0; c < C; c++) {
+                        Qchain.set(queueE.get(qi), c, eret.QN.get(qi, c));
+                    }
+                }
+                for (Integer di : delayE) {
+                    for (int c = 0; c < C; c++) {
+                        Qchain.set(di, c, Lchain.get(di, c) * Xchain.get(c));
+                    }
+                }
+            } else if (!openChains.isEmpty()) {
                 // Mixed limited load-dependent network: the chain-level normalizing
                 // constant of Bruell-Balbo-Afshari effective capacity (pfqn_ncldmx),
                 // which never enumerates the closed population lattice.

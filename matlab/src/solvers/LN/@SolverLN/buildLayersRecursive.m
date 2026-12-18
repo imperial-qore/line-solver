@@ -9,19 +9,20 @@ idx = idxSet(1); % layer key: model name, ensemble slot and update-map column
 jobPosKey = zeros(lqn.nidx,1);
 curClassKey = cell(lqn.nidx,1);
 curStationKey = cell(lqn.nidx,1);
-% Fan-out check: see _kb/06-solver-catalog.md (LN section) for rationale
+% Representative-replica check: see _kb/06-solver-catalog.md (LN section).
+% Only a HOST layer whose callers are all co-replicated with it is reduced to
+% one representative replica: replica i of the task runs on replica i of the
+% host, so each host replica carries exactly one task replica's load. A TASK
+% layer is never reduced on fan-out: a call mean is the TOTAL over the callee
+% replicas (one call reaches one member of the fan-out block, as in LDES and
+% LQN2QN), so a representative replica fed the caller's whole stream and then
+% scaled by the replica count charged every call once per replica --
+% lqn_atom_icdcs19's FrontEnd read 2x its Router (554.9 against 277.5), where
+% LDES and lqsim give 337.5 and 337.3 for both.
 rawReplicas = lqn.repl(idx);
 reduceFanout = false;
 if ~flat && rawReplicas > 1 && ~isempty(callers)
-    if ~ishostlayer && isfield(lqn, 'fanout') && ~isempty(lqn.fanout)
-        reduceFanout = true;
-        for c = callers(:)'
-            if lqn.fanout(c, idx) < rawReplicas
-                reduceFanout = false;
-                break;
-            end
-        end
-    elseif ishostlayer
+    if ishostlayer
         reduceFanout = true;
         for c = callers(:)'
             if lqn.repl(c) ~= rawReplicas

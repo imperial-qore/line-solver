@@ -49,11 +49,11 @@ classdef Options
             % SolverAG's own knob. maxStates is a TRUNCATION LEVEL and therefore
             % part of the answer rather than a budget, so it travels: a run
             % truncated at the port's 100 when the caller asked for 500 is a
-            % different number reported as theirs. The execution backends do
-            % NOT travel -- line-cli exposes no flag for them and its AgOptions
-            % always sweeps serially -- so a non-serial one is refused rather
-            % than dropped, which is the same silent-acceptance rule the CLI
-            % applies from its side.
+            % different number reported as theirs. The execution backend
+            % travels too: exec and nworkers cross by their schema cpp flags
+            % (--exec, --nworkers) in configFlags below, while endpoints is
+            % translated here because line-cli reads it as ONE comma-separated
+            % list, which the generic jsonencode of a cell array would not be.
             if strcmp(token, 'ag') && isfield(options, 'config') && isstruct(options.config)
                 maxStates = [];
                 if isfield(options.config, 'maxStates')
@@ -62,14 +62,12 @@ classdef Options
                 if ~isempty(maxStates) && maxStates > 0
                     args = [args, {'--max-states', sprintf('%d', round(maxStates))}];
                 end
-                if isfield(options.config, 'exec') && ~isempty(options.config.exec) && ...
-                        ~strcmpi(char(options.config.exec), 'serial')
-                    line_error('LINE:unsupported:Backend', 'CPPLINE', sprintf(['lang=''cpp'' cannot serve SolverAG with ' ...
-                        'options.config.exec=''%s'': line-cli exposes no execution-backend flag, ' ...
-                        'so the port always sweeps the agents serially. The backends produce the ' ...
-                        'SAME iterates, so this refuses only the placement of the work, not an ' ...
-                        'answer: use lang=''matlab'', lang=''java'' or lang=''python'' when the ' ...
-                        'pool or the remote workers are the point.'], char(options.config.exec)));
+                if isfield(options.config, 'endpoints') && ~isempty(options.config.endpoints)
+                    ep = options.config.endpoints;
+                    if ischar(ep) || isstring(ep)
+                        ep = cellstr(ep);
+                    end
+                    args = [args, {'--endpoints', strjoin(cellfun(@char, ep, 'UniformOutput', false), ',')}];
                 end
             end
             % A sample path has a length and a stream; JSIM has both, and dropping them would run at the port's defaults rather than the caller's seed.
@@ -81,6 +79,13 @@ classdef Options
                 % line-cli refuses 0 outright, so only a positive one is sent.
                 if isfield(options, 'seed') && ~isempty(options.seed) && options.seed > 0
                     args = [args, {'--seed', sprintf('%d', round(options.seed))}];
+                end
+                % options.confint (true = 95%, or a level in (0,1)): batch-means half-widths
+                if strcmp(token, 'ssa') && isfield(options, 'confint') && ~isempty(options.confint)
+                    [ciOn, ciLevel] = Solver.parseConfInt(options.confint);
+                    if ciOn
+                        args = [args, {'--confint', CPPLINE.num2arg(ciLevel)}];
+                    end
                 end
                 % the fixed step of SSA 'tstep' (line-cli takes --timestep there)
                 if strcmp(token, 'ssa') && isfield(options, 'method') && strcmpi(char(options.method), 'tstep') && ...
@@ -127,8 +132,8 @@ classdef Options
             end
             % Every other config key crosses by its schema cpp flag. replications travels only
             % on the JMT transient (jmtReplicationFlags) and passage_method only with -a firstpasst.
-            args = [args, CPPLINE.configFlags(options, solverName, {'multiserver', 'maxStates', ...
-                'qrf_params', 'qrf_alpha', 'replications', 'passage_method'})];
+            args = [args, CPPLINE.configFlags(options, solverName, {'multiserver', 'maxStates', 'endpoints', ...
+                'qrf_params', 'qrf_alpha', 'replications', 'passage_method', 'nreplicas'})];
         end
 
         function args = configFlags(options, solverName, handled)

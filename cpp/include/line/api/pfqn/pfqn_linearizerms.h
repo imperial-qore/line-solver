@@ -26,11 +26,10 @@
  * function is called.
  *
  * Convergence norm. MATLAB tests norm(Q - Qlast), the SPECTRAL norm of the
- * difference; this port tests the Frobenius norm, which dominates it. The
- * fixed point is identical and the test is if anything stricter, so no
- * solution accepted here would be rejected by the reference; the alternative
- * would be a singular value decomposition inside the inner loop of an
- * approximation, at every arithmetic, for no change in the answer.
+ * difference, and so does this port (detail::spectral_norm_diff, a Jacobi
+ * eigenvalue sweep on the Gram matrix in double). It used to test the
+ * Frobenius norm, which dominates the spectral one and could run a sweep the
+ * reference does not, moving the returned iterate and iteration count.
  *
  * MATLAB-vs-JAR disagreement, resolved in MATLAB's favour. Both references
  * select the FCFS residence-time formula from the WHOLE type vector rather
@@ -53,6 +52,8 @@
  * only one of them carries the guard.
  */
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <vector>
 
@@ -67,6 +68,75 @@ namespace line {
 namespace pfqn {
 
 namespace detail {
+
+/**
+ * Spectral (2-)norm of the difference of two equally shaped matrices, AS A
+ * DOUBLE: MATLAB's norm(A - B), which the convergence tests of
+ * pfqn_linearizerms.m and pfqn_conwayms.m read. The largest singular value is
+ * the square root of the largest eigenvalue of the Gram matrix D*D' (or D'*D,
+ * whichever is smaller), found here by cyclic Jacobi rotations so the stopping
+ * test needs no LAPACK. Like enorm_diff, the difference is taken in T and only
+ * then dropped to double, since the result is only ever compared with a double
+ * tolerance. A difference holding NaN or Inf has no singular values to
+ * compute; its Frobenius norm (NaN or Inf) is returned, which fails the
+ * convergence test exactly as MATLAB's does.
+ */
+template <class T>
+double spectral_norm_diff(const Matrix<T>& A, const Matrix<T>& B) {
+    const std::size_t m = A.rows(), n = A.cols();
+    std::vector<double> d(m * n, 0.0);
+    double fro2 = 0.0;
+    for (std::size_t i = 0; i < m; ++i)
+        for (std::size_t j = 0; j < n; ++j) {
+            const T diff = A(i, j) - B(i, j);
+            const double v = num_traits<T>::to_double(diff);
+            d[i * n + j] = v;
+            fro2 += v * v;
+        }
+    if (!std::isfinite(fro2) || fro2 == 0.0) return std::sqrt(fro2);
+    const bool rowGram = m <= n;
+    const std::size_t k = rowGram ? m : n;
+    std::vector<double> G(k * k, 0.0);
+    for (std::size_t a = 0; a < k; ++a)
+        for (std::size_t b = 0; b < k; ++b) {
+            double g = 0.0;
+            if (rowGram) {
+                for (std::size_t j = 0; j < n; ++j) g += d[a * n + j] * d[b * n + j];
+            } else {
+                for (std::size_t i = 0; i < m; ++i) g += d[i * n + a] * d[i * n + b];
+            }
+            G[a * k + b] = g;
+        }
+    for (int sweep = 0; sweep < 100; ++sweep) {
+        double off = 0.0;
+        for (std::size_t p = 0; p < k; ++p)
+            for (std::size_t q = p + 1; q < k; ++q) off += G[p * k + q] * G[p * k + q];
+        if (off <= 1e-30 * fro2 * fro2) break;
+        for (std::size_t p = 0; p < k; ++p)
+            for (std::size_t q = p + 1; q < k; ++q) {
+                const double apq = G[p * k + q];
+                if (apq == 0.0) continue;
+                const double theta = (G[q * k + q] - G[p * k + p]) / (2.0 * apq);
+                const double t = (theta >= 0.0 ? 1.0 : -1.0) /
+                                 (std::fabs(theta) + std::sqrt(theta * theta + 1.0));
+                const double c = 1.0 / std::sqrt(t * t + 1.0);
+                const double s = t * c;
+                for (std::size_t r = 0; r < k; ++r) {
+                    const double grp = G[r * k + p], grq = G[r * k + q];
+                    G[r * k + p] = c * grp - s * grq;
+                    G[r * k + q] = s * grp + c * grq;
+                }
+                for (std::size_t r = 0; r < k; ++r) {
+                    const double gpr = G[p * k + r], gqr = G[q * k + r];
+                    G[p * k + r] = c * gpr - s * gqr;
+                    G[q * k + r] = s * gpr + c * gqr;
+                }
+            }
+    }
+    double lmax = 0.0;
+    for (std::size_t p = 0; p < k; ++p) lmax = std::max(lmax, G[p * k + p]);
+    return std::sqrt(lmax);
+}
 
 /**
  * ForwardMVA of the multiserver Linearizer. P and PB are read from the frozen
@@ -221,7 +291,7 @@ int linms_core(const Matrix<T>& L, std::size_t M, std::size_t R, const std::vect
         const Matrix<T> Qlast = Q;
         linms_estimate(M, R, N_1, Q, P, PB, Delta, DeltaP, DeltaPB, nservers, Q1, P1, PB1);
         linms_forward_mva(L, M, R, N_1, Z, nservers, allFCFS, Q1, P1, PB1, Q, W, X, P, PB);
-        const double e = enorm_diff(Q, Qlast);
+        const double e = spectral_norm_diff(Q, Qlast);
         if (e < tol || iter > maxiter) break;
     }
     return iter;

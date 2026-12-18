@@ -91,6 +91,21 @@ switch options.lang
             line_error('LINE:unsupported:Structure', mfilename, ncrefusal);
         end
 
+        % Matching (FCFM) node -> solver_nc_matching_analyzer, the exact
+        % order-independent product form of Comte (2022) via qsys_match_fcfm.
+        if sn_is_matching_model(sn)
+            line_debug(options, 'NC: Matching node, routing to solver_nc_matching_analyzer');
+            [QN,UN,RN,TN,CN,XN,lG,runtime,iter,actualmethod,mres] = solver_nc_matching_analyzer(sn, options);
+            AN = sn_get_arvr_from_tput(sn, TN, self.getAvgTputHandles());
+            if strcmp(origmethod,'default')
+                actualmethod = ['default/' actualmethod];
+            end
+            self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,actualmethod,iter);
+            self.result.Prob.logNormConstAggr = real(lG);
+            self.result.Match = mres;
+            return
+        end
+
         % Kijima-Matsui monotone CFTP draws iid states from the closed
         % single-class product form, and never evaluates G(N): it cancels in
         % the pairwise conditional the sampler inverts, so no lG is reported.
@@ -261,8 +276,8 @@ switch options.lang
                         line_debug(options, 'Default method: config.multiserver=lld not applicable (no finite multiserver, non-closed model, or lattice over budget), keeping Seidmann');
                     end
                 end
-            case {'exact','is','panald'}
-                % 'is' and 'panald' need the same model as 'exact' (same
+            case {'exact','is','panald','enum'}
+                % 'is', 'panald' and 'enum' need the same model as 'exact' (same
                 % multiserver conversion),
                 % except OI/P&S which route to solver_nc_analyzer (pfqn_pas_is /
                 % pfqn_oi_is); see _kb/06-solver-catalog.md (NC section)
@@ -484,7 +499,7 @@ switch options.lang
                                 line_debug(options, 'NC method=exact, open model, routing to nc_analyzer');
                                 [QN,UN,RN,TN,CN,XN,lG,runtime,iter,actualmethod] = solver_nc_analyzer(sn, options);
                             end
-                        case {'rd','nrp','nrl','nre','comomld','panald'}
+                        case {'rd','nrp','nrl','nre','comomld','panald','enum'}
                             line_debug(options, 'NC method=%s, routing to ncld_analyzer', options.method);
                             [QN,UN,RN,TN,CN,XN,lG,runtime,iter,actualmethod] = solver_ncld_analyzer(sn, options);
                         otherwise

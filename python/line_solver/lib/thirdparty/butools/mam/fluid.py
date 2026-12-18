@@ -12,10 +12,9 @@ import math
 from .. import verbose
 from ..mc.stst import CTMCSolve
 from ..utils.misc import Diag, Linsolve
-# Create butools-like namespace for backward compatibility
-class _butools_settings:
-    verbose = verbose
-butools = _butools_settings()
+# The package itself, so that its flags (checkInput, checkPrecision, verbose)
+# are read when used; a class copying them here froze them at import time.
+from ... import butools
 
 def FluidFundamentalMatrices (Fpp, Fpm, Fmp, Fmm, matrices, precision=1e-14, maxNumIt=150, method="ADDA"):
     """

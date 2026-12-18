@@ -291,12 +291,59 @@ CtmcSens<T> solver_ctmc_sensitivity(const NetworkStruct<T>& sn, const CtmcOption
     if (reward.size() != n)
         throw InputError("solver_ctmc_sensitivity: the reward must have one entry per state");
 
-    // Eq. (9.83) with dr/dtheta = 0: a reward that itself depends on theta needs
-    // the second term, which the reference does not carry either.
+    // Eq. (9.83) with dr/dtheta = 0: a fixed reward vector does not depend on
+    // theta. A reward that does goes through solver_ctmc_sensitivity_reward_fn.
     T er = num_traits<T>::from_int(0);
     for (std::size_t s = 0; s < n; ++s) {
         out.S += T(out.dpi[s] * reward[s]);
         er += T(out.pi[s] * reward[s]);
+    }
+    if (std::fabs(num_traits<T>::to_double(er)) > GlobalConstants::Zero) {
+        out.SS = T(num_traits<T>::from_double(theta) / er * out.S);
+        out.scaled_valid = true;
+    }
+    return out;
+}
+
+/**
+ * `@@SolverCTMC/getSensitivity` with a reward of (space, sn), i.e. one that
+ * may depend on theta: Eq. (9.83) in full,
+ *   d E[r] / d theta = sum_i r_i d pi_i / d theta + sum_i pi_i d r_i / d theta.
+ *
+ * `reward_of(s)` returns the reward rate per state of the chain built from the
+ * struct `s` (the state space is the same for every theta, so the caller may
+ * capture it). It is evaluated on `sn` for r, and on copies of `sn` with theta
+ * set to theta +/- h for the central difference d r / d theta, h being the
+ * step of the generator difference.
+ */
+template <class T>
+CtmcSens<T> solver_ctmc_sensitivity_reward_fn(
+    const NetworkStruct<T>& sn, const CtmcOptions& opt, const CtmcSensParam<T>& param,
+    const std::function<std::vector<T>(const NetworkStruct<T>&)>& reward_of,
+    const std::string& method = "fd",
+    const CtmcSymbolicOptions& symopt = CtmcSymbolicOptions()) {
+    if (!reward_of)
+        throw InputError("solver_ctmc_sensitivity_reward_fn: the reward function is empty");
+    CtmcSens<T> out = solver_ctmc_sensitivity(sn, opt, param, std::vector<T>(), method, symopt);
+    const std::size_t n = out.pi.size();
+    const double theta = param.value;
+    const double h = param.step > 0 ? param.step : std::max(std::fabs(theta), 1.0) * 1e-6;
+
+    NetworkStruct<T> up = sn, dn = sn;
+    param.set(up, theta + h);
+    param.set(dn, theta - h);
+    const std::vector<T> r = reward_of(sn);
+    const std::vector<T> rp = reward_of(up);
+    const std::vector<T> rm = reward_of(dn);
+    if (r.size() != n || rp.size() != n || rm.size() != n)
+        throw InputError("solver_ctmc_sensitivity_reward_fn: the reward must have one entry per state");
+
+    const T twoh = num_traits<T>::from_double(2.0 * h);
+    T er = num_traits<T>::from_int(0);
+    for (std::size_t s = 0; s < n; ++s) {
+        const T dr = T((rp[s] - rm[s]) / twoh);
+        out.S += T(out.dpi[s] * r[s] + out.pi[s] * dr);
+        er += T(out.pi[s] * r[s]);
     }
     if (std::fabs(num_traits<T>::to_double(er)) > GlobalConstants::Zero) {
         out.SS = T(num_traits<T>::from_double(theta) / er * out.S);

@@ -435,10 +435,15 @@ public class SolverBA extends NetworkSolver {
         for (int a = 0; a < M - 1; a++) {
             muM[a] = sn.rates.get(perm[a], 0);
         }
+        // sn.rt and sn.visits are STATEFUL-indexed: a stateful node that is not
+        // a station (a Router) is absorbed by the stochastic complement of
+        // snRtStations, whose rows are the stations in station order (one
+        // class), and the visits are read through stationToStateful.
+        Matrix rtst = jline.api.sn.SnRtStations.snRtStations(sn).getLeft();
         Matrix r = new Matrix(M, M);
         for (int a = 0; a < M; a++) {
             for (int b = 0; b < M; b++) {
-                r.set(a, b, sn.rt.get(perm[a], perm[b]));
+                r.set(a, b, rtst.get(perm[a], perm[b]));
             }
         }
 
@@ -447,7 +452,7 @@ public class SolverBA extends NetworkSolver {
         double[] Sp = new double[M];
         for (int a = 0; a < M; a++) {
             int i = perm[a];
-            Vp[a] = visits.get(i, 0);
+            Vp[a] = visits.get((int) sn.stationToStateful.get(i), 0);
             MatrixCell procI = sn.proc.get(sn.stations.get(i)) != null
                     ? sn.proc.get(sn.stations.get(i)).get(jobClass) : null;
             Sp[a] = (procI != null && procI.size() > 0)
@@ -566,7 +571,8 @@ public class SolverBA extends NetworkSolver {
         double[] V = new double[M];
         double totV = 0.0;
         for (int i = 0; i < M; i++) {
-            V[i] = visits.get(i, 0);
+            // sn.visits is STATEFUL-indexed; read it through stationToStateful
+            V[i] = visits.get((int) sn.stationToStateful.get(i), 0);
             totV += V[i];
         }
         double[] mu = new double[M];

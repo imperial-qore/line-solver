@@ -95,6 +95,48 @@ class SolverCTMCOptions:
     # Every step from the generator to the means is a field operation, so 'exact'
     # returns the exact rational stationary law here.
     arith: Optional[str] = None
+    # Number of value iterations of the reward value function (getRewardResult); MATLAB options.rewardIterations
+    reward_iterations: int = 1000
+
+
+class RewardResult:
+    """Value functions and steady-state rewards of ``SolverCTMC.getRewardResult`` (JAR RewardResult).
+
+    Attributes:
+        value_function: dict reward name -> (Tmax+1, nstates) array of V^k(s), the value iteration
+            V^{k+1}(s) = r(s) + sum_s' P(s,s') V^k(s') on the uniformized chain P = Q/q + I.
+        time: (Tmax+1,) array, the iteration index k scaled by the uniformization rate q (k/q).
+        reward_names: list of reward names, in declaration order.
+        state_space: aggregated state space, one row per CTMC state.
+        steady_state: dict reward name -> E[r] under the stationary distribution.
+        runtime: seconds spent.
+    """
+
+    def __init__(self, value_function, time, reward_names, state_space, steady_state, runtime):
+        self.value_function = value_function
+        self.time = time
+        self.reward_names = reward_names
+        self.state_space = state_space
+        self.steady_state = steady_state
+        self.runtime = runtime
+
+    def getValueFunction(self):
+        return self.value_function
+
+    def getTime(self):
+        return self.time
+
+    def getRewardNames(self):
+        return self.reward_names
+
+    def getStateSpace(self):
+        return self.state_space
+
+    def getSteadyState(self):
+        return self.steady_state
+
+    def getRuntime(self):
+        return self.runtime
 
 
 class _QRFResult:
@@ -169,6 +211,26 @@ def _eventRates(F):
         rates[e] = pos.min()
         shapes[e] = Fe / rates[e]
     return rates, shapes
+
+
+def _reward_takes_struct(reward):
+    """True when a getSensitivity reward callable is the theta-dependent form
+    reward(space, sn): it has at least two REQUIRED positional parameters.
+
+    Only required ones count, so a one-argument reward with an optional
+    second parameter keeps being called as reward(space), as it always was;
+    a callable whose signature cannot be read is taken to be reward(space).
+    """
+    import inspect
+    try:
+        params = inspect.signature(reward).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    required = [p for p in params
+                if p.kind in (inspect.Parameter.POSITIONAL_ONLY,
+                              inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                and p.default is inspect.Parameter.empty]
+    return len(required) >= 2
 
 
 class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
@@ -2023,6 +2085,8 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
 
         from ..base import build_avg_table
         df = build_avg_table(station_names, class_names, QN, UN, RN, WN, AN_stat, TN)
+        if hasattr(self._result, 'truncation'):
+            df.attrs['truncation'] = self._result.truncation
 
         if not self._table_silent:
             print(df.to_string(index=False))
@@ -2411,7 +2475,7 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
 
         PercRT = []
         rows = []
-        perc_col_names = [f'P{int(p)}' for p in percentiles]
+        perc_col_names = [f"P{np.format_float_positional(float(p), trim='-')}" for p in percentiles]
 
         for i in range(nstations):
             for r in range(nclasses):
@@ -3461,6 +3525,111 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
 
     get_avg_reward = getAvgReward
 
+    def getRewardResult(self) -> 'RewardResult':
+        """Value functions and steady-state rewards of the declared rewards (JAR getRewardResult).
+
+        The value function of reward r is V^k(s), k = 0..Tmax with Tmax = options.reward_iterations
+        (default 1000): V^0 = 0 and V^{k+1}(s) = r(s) + sum_s' P(s,s') V^k(s') on the chain
+        uniformized at its largest exit rate q (P = Q/q + I), so V^k is the expected reward
+        accumulated over k uniformized steps (time k/q) from state s. The steady-state reward is
+        E[r] = pi . r under the stationary distribution. Mirrors MATLAB solver_ctmc_reward and
+        Solver_ctmc_reward.java, with the Q, the aggregated state space and pi of this solver's
+        own solve.
+
+        Reward callables cannot cross the JSON round-trip to jline.jar or line-cli, so under
+        lang='java' and lang='cpp' this is answered on a native CTMC solve, as getAvgReward is.
+        The result is cached until clearRewardResult().
+
+        Raises:
+            LineInputError: when no reward is declared (model.setReward).
+        """
+        cached = getattr(self, '_reward_result', None)
+        if cached is not None:
+            return cached
+        import time as _time
+        from scipy import sparse as _sp
+        t0 = _time.time()
+        if hasattr(self.model, 'get_rewards'):
+            rewards_dict = self.model.get_rewards()
+        elif hasattr(self.model, '_rewards'):
+            rewards_dict = self.model._rewards
+        else:
+            rewards_dict = {}
+        if not rewards_dict:
+            raise LineInputError("No rewards defined. Use model.setReward(name, rewardFn) before calling reward analysis.")
+        saved_lang = self.options.lang
+        saved_result = self._result
+        try:
+            if saved_lang != 'python':
+                self.options.lang = 'python'
+                self._result = None
+            if self._result is None:
+                self._ensureAvgResults()
+            res = self._result
+            space = res.space_aggr if getattr(res, 'space_aggr', None) is not None else res.space
+            Q = res.infgen
+            pi = res.pi
+            if Q is None or space is None or len(space) == 0 or pi is None:
+                raise LineInternalError('No CTMC state space available for reward analysis.')
+            Q = _sp.csr_matrix(Q) if _sp.issparse(Q) else _sp.csr_matrix(np.asarray(Q, dtype=float))
+            nstates = Q.shape[0]
+            names, Rmat = self.reward_matrix_over(space, rewards_dict, nstates)
+        finally:
+            if saved_lang != 'python':
+                self.options.lang = saved_lang
+                self._result = saved_result
+        Tmax = getattr(self.options, 'reward_iterations', None)
+        Tmax = 1000 if Tmax is None else int(Tmax)
+
+        pi = np.asarray(pi, dtype=float).ravel().copy()
+        pi[pi < GlobalConstants.Zero] = 0.0
+        pi = pi / pi.sum()
+        steady = {nm: float(pi @ Rmat[i]) for i, nm in enumerate(names)}
+
+        q = float(np.max(np.abs(Q.diagonal())))
+        if q == 0.0:
+            q = 1.0  # absorbing states only
+        P = (Q / q + _sp.identity(nstates, format='csr')).tocsr()
+        V = {}
+        for i, nm in enumerate(names):
+            Vr = np.zeros((Tmax + 1, nstates))
+            v_prev = np.zeros(nstates)
+            for k in range(Tmax):
+                v_prev = Rmat[i] + P.dot(v_prev)
+                Vr[k + 1] = v_prev
+            V[nm] = Vr
+        time_vec = np.arange(Tmax + 1) / q
+        self._reward_result = RewardResult(V, time_vec, list(names), np.asarray(space), steady,
+                                           _time.time() - t0)
+        return self._reward_result
+
+    def getRewardValueFunction(self, name: str) -> np.ndarray:
+        """The (Tmax+1, nstates) value function V^k(s) of reward ``name`` (JAR getRewardValueFunction)."""
+        result = self.getRewardResult()
+        V = result.value_function.get(name)
+        if V is None:
+            raise LineInputError("Reward '%s' not found. Available rewards: %s"
+                                 % (name, ', '.join(result.reward_names)), error_id='LINE:input:Argument')
+        return V
+
+    def getRewardTimeVector(self) -> np.ndarray:
+        """Time vector of the value function: k/q for k = 0..Tmax, q the uniformization rate."""
+        return self.getRewardResult().time
+
+    def getRewardNames(self) -> List[str]:
+        """Names of the declared rewards, in declaration order."""
+        return list(self.getRewardResult().reward_names)
+
+    def clearRewardResult(self) -> None:
+        """Drop the cached reward result, forcing getRewardResult to recompute."""
+        self._reward_result = None
+
+    get_reward_result = getRewardResult
+    get_reward_value_function = getRewardValueFunction
+    get_reward_time_vector = getRewardTimeVector
+    get_reward_names = getRewardNames
+    clear_reward_result = clearRewardResult
+
     def getTranCdfRespT(self, t_max: float = 10.0, n_points: int = 100) -> List[Dict]:
         """Not supported, as in the reference, whose base class raises.
 
@@ -4140,8 +4309,10 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                 ``set`` callable (model, value) -> None applying theta;
                 ``step`` optional finite-difference step, default value*1e-6.
             reward: reward rate vector over the states, or a callable mapping
-                the state space to one. If omitted, dpi is returned and S is
-                None.
+                the state space to one, ``reward(space)``, or a callable of two
+                required positional arguments, ``reward(space, sn)``, for a
+                reward that depends on theta (see the Note). If omitted, dpi is
+                returned and S is None.
             method: 'fd' (default) or 'symbolic'.
 
                 'fd' obtains the generator derivative dQ/dtheta by central
@@ -4174,10 +4345,16 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             pi the steady-state distribution.
 
         Note:
-            This returns d(E[r])/dtheta with dr/dtheta = 0, i.e. it assumes
-            the reward rates do not themselves depend on theta. Rewards that
-            depend on theta need the second term of Eq. (9.83) and are not
-            handled here.
+            Rewards that depend on theta. Eq. (9.83) reads
+            d(E[r])/dtheta = sum_i r_i d(pi_i)/dtheta + sum_i pi_i d(r_i)/dtheta.
+            A numeric reward, or a callable of one argument, is taken not to
+            depend on theta, so only the first term applies. A callable of two
+            required positional arguments, ``reward(space, sn)``, is a reward
+            that may: it is called with the NetworkStruct of the model at
+            theta, and its own derivative d(r)/dtheta, the second term, is
+            obtained by central differences of r over the structs of copies of
+            the model at theta+h and theta-h (the state space is held fixed,
+            as for the generator). Mirrors MATLAB's @(space, sn) handles.
         """
         from ...api.mc.ctmc import ctmc_solve, ctmc_sens
         from ...constants import GlobalConstants
@@ -4219,13 +4396,31 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         if reward is None:
             return None, None, dpi, pi
 
-        r = reward(space) if callable(reward) else reward
+        dr = np.zeros(n)
+        if callable(reward):
+            if _reward_takes_struct(reward):
+                # A reward of (space, sn): evaluated on the model at theta, and
+                # differenced over the models at theta+h and theta-h for
+                # d(r)/dtheta, Eq. (9.83) second term.
+                r = reward(space, self.model.getStruct())
+                rp = np.asarray(reward(space, self._perturbedStruct(param, theta + h)),
+                                dtype=np.float64).flatten()
+                rm = np.asarray(reward(space, self._perturbedStruct(param, theta - h)),
+                                dtype=np.float64).flatten()
+                if rp.size != n or rm.size != n:
+                    raise ValueError('reward must have one entry per state')
+                dr = (rp - rm) / (2 * h)
+            else:
+                r = reward(space)
+        else:
+            r = reward
         r = np.asarray(r, dtype=np.float64).flatten()
         if r.size != n:
             raise ValueError('reward must have one entry per state')
 
-        # Eq. (9.83) with dr/dtheta = 0
-        S = float(dpi @ r)
+        # Eq. (9.83): the distribution term plus the reward term (zero unless
+        # the reward depends on theta)
+        S = float(dpi @ r + pi @ dr)
         Er = float(pi @ r)
         SS = (theta / Er) * S if abs(Er) > GlobalConstants.Zero else float('nan')
         return S, SS, dpi, pi
@@ -4369,6 +4564,16 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                              dtype=np.float64)
             dpi = dpi + drate[e] * dvals
         return dpi, pi
+
+    def _perturbedStruct(self, param, value):
+        """The struct of a copy of the model with theta set to VALUE, for a
+        reward that reads the model parameters. Hard refresh for the same
+        reason as in _perturbedGenerator.
+        """
+        modelCopy = self.model.copy()
+        param['set'](modelCopy, value)
+        modelCopy.refresh_struct()
+        return modelCopy.getStruct()
 
     def _perturbedGenerator(self, param, value):
         """Rebuild the generator with theta set to VALUE, on a copy of the
@@ -6226,6 +6431,8 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             'SchedStrategy_LPS',
             'SchedStrategy_PAS',
             'SchedStrategy_OI',
+            # Matching node: ordered word of (class, patience phase), after_event_station_matching
+            'SchedStrategy_FCFM',
             'SchedStrategy_POLLING',
             # round robin with a finite quantum (Haverkort 1998, Sect. 6.4), api/state/round_robin.py
             'SchedStrategy_RR',
@@ -6306,6 +6513,7 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                       'OpenSignal', 'ClosedSignal', 'SignalType_NEGATIVE', 'SignalType_REPLY',
                       'SignalType_CATASTROPHE', 'SignalBatchRemoval', 'SignalRemovalPolicy',
                       'SchedStrategy_POLLING', 'SchedStrategy_PAS', 'SchedStrategy_OI', 'SchedStrategy_RR',
+                      'SchedStrategy_FCFM',
                       # the pools live in the explicit generator's state handlers
                       'HeteroServers',
                       # the level decomposition reads rates, servers and phases

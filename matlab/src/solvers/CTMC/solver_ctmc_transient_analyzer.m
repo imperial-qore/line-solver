@@ -16,7 +16,7 @@ PH = sn.proc;
 
 line_debug('CTMC transient analyzer starting: nstations=%d, nclasses=%d', M, K);
 
-[InfGen,StateSpace,StateSpaceAggr,EventFiltration,~,depRates,sn] = solver_ctmc(sn, options); % sn is updated with the state space
+[InfGen,StateSpace,StateSpaceAggr,EventFiltration,~,depRates,sn,DfiltAux] = solver_ctmc(sn, options); % sn is updated with the state space
 
 if options.keep
     fname = lineTempName;
@@ -41,14 +41,21 @@ end
 pi0 = zeros(1,length(InfGen));
 
 state0 = matchrow(StateSpace, state);
-if state0 == -1
-    state0 = matchrow(StateSpace, round(state));
-    state = round(state);
+if state0 == -1 && isstruct(DfiltAux) && isfield(DfiltAux,'pi0') && numel(DfiltAux.pi0) == length(InfGen)
+    % a vanishing initial state is absent from the complemented chain:
+    % start from the first-entry distribution solver_ctmc carried for it
+    % (as the JAR SolverCTMC.ctmcTransientPi0)
+    pi0 = DfiltAux.pi0(:)';
+else
     if state0 == -1
-        line_error('LINE:input:Model', mfilename,'Initial state not contained in the state space.');
+        state0 = matchrow(StateSpace, round(state));
+        state = round(state);
+        if state0 == -1
+            line_error('LINE:input:Model', mfilename,'Initial state not contained in the state space.');
+        end
     end
+    pi0(state0) = 1; % find initial state and set it to probability 1
 end
-pi0(state0) = 1; % find initial state and set it to probability 1
 
 % see _kb/06-solver-catalog.md (CTMC section, time-inhomogeneous generator) for rationale
 rate_sched = [];

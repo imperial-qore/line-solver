@@ -60,9 +60,18 @@ end
 subMAPs{1}=kpcMAP;
 
 for j=2:J
-    MAPj=map_feasblock(E1j(j),(1+SCVj(j))*E1j(j)^2,E3j(j),G2j(j));
     try
-        feasible = map_isfeasible(MAPj);
+        MAPj=map_feasblock(E1j(j),(1+SCVj(j))*E1j(j)^2,E3j(j),G2j(j));
+    catch ME
+        % map_block refuses an infeasible moment set at SCV >= 3 instead of
+        % returning a matrix that is not a MAP: handled as an infeasible MAP
+        if ~isBlockRefusal(ME)
+            rethrow(ME);
+        end
+        MAPj = {};
+    end
+    try
+        feasible = ~isempty(MAPj) && map_isfeasible(MAPj);
     catch
         if verbose > 0
             fprintf(1, "Could not check feasibility of MAP-%d", j);
@@ -91,13 +100,12 @@ for j=2:J
                     error=5;
                     return
                 end
-            end            
-            lambda=eig(-inv(MAPj{1}));
-            D0 = diag(-1./(lambda));
+            end
+            % map2_fit gates the block and supplies its autocorrelation decay
+            % rate, the non-unit eigenvalue of the embedded chain, trace(P)-1;
+            % the block itself is the moment-preserving H2 of balancedH2Block
             P = map_embedded(MAPj);
-            p = min(eig(P));
-            D1 = -D0*[p,1-p;p,1-p];
-            MAPj=map_normalize({D0,D1});
+            MAPj = balancedH2Block(E1j(j), SCVj(j), trace(P)-1);
         end
     end
     if isempty(MAPj)
@@ -127,4 +135,35 @@ kpcMAP=map_normalize(kpcMAP);
 %     fprintf("SCV: %f (%f)\n", map_scv(subMAPs{j}), SCVj(j));
 %     fprintf("G2: %f (%f)\n", map_gamma(subMAPs{j}), G2j(j));
 % end
+end
+
+function MAP = balancedH2Block(E1, SCV, g)
+% MAP(2) with a balanced-means hyperexponential marginal of mean E1 and squared
+% coefficient of variation SCV >= 1, and autocorrelation decay rate g.
+%
+% The branch probabilities p1 = (1 + sqrt((SCV-1)/(SCV+1)))/2, p2 = 1 - p1 and
+% the rates mu_i = 2 p_i / E1 give each branch the mean contribution E1/2, so
+% the marginal has mean E1 and second moment E1^2 (SCV+1) for every SCV >= 1
+% (SCV = 1 is the exponential). After each event the next phase is kept with
+% probability g and otherwise redrawn from (p1, p2): the embedded chain
+% P = g I + (1-g) e (p1, p2) has stationary vector (p1, p2), so every
+% inter-event time is the H2 above, and its non-unit eigenvalue g is the decay
+% rate of the lag-k autocorrelation. P is a stochastic matrix only for
+% g >= -p2/p1, so a more negative g is raised to that bound; the mean and the
+% SCV hold for every g.
+p1 = (1 + sqrt((SCV-1)/(SCV+1)))/2;
+p2 = 1 - p1;
+mu = [2*p1/E1; 2*p2/E1];
+g = max(g, -p2/p1);
+P = g*eye(2) + (1-g)*[p1, p2; p1, p2];
+D0 = diag(-mu);
+MAP = {D0, -D0*P};
+end
+
+function b = isBlockRefusal(ME)
+% true for map_block's refusal of an infeasible moment set at SCV >= 3,
+% recognised by its error identifier LINE:numerical:Infeasible alone (not by
+% the wording or the prefix of its message, which line_error formats and may
+% change); any other error, including another input error, is rethrown
+b = strcmp(ME.identifier, 'LINE:numerical:Infeasible');
 end

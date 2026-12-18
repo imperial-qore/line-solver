@@ -49,6 +49,7 @@ namespace api {
  * Port of sn_get_state_aggr: the per-class job counts of each stateful node's
  * state row, with the phase and buffer encoding aggregated away.
  *
+ * @param sn    the network structure the state rows belong to
  * @param state state[isf] is the row of the (isf+1)-th stateful node
  * @return out[isf] is that node's (ni, nir) pair
  */
@@ -90,9 +91,23 @@ Matrix<T> sn_declared_marginal(const qn::NetworkStruct<T>& sn) {
         const std::size_t ind = sn.station_to_node[i];  // 1-based node index
         const typename std::map<std::size_t, Matrix<T>>::const_iterator ss =
             sn.statespace.find(ind);
-        if (ss == sn.statespace.end() || ss->second.rows() != 1 || ss->second.cols() == 0) continue;
+        if (ss == sn.statespace.end() || ss->second.rows() == 0 || ss->second.cols() == 0) continue;
+        // Several rows: the first row of maximal prior, as SolverCTMC.runAnalyzer picks the
+        // steady-state initial state (`maxpos(prior)`). Without a matching prior only a
+        // one-row space names a state.
+        std::size_t r0 = 0;
+        const typename std::map<std::size_t, std::vector<T>>::const_iterator pr =
+            sn.stateprior.find(ind);
+        if (pr != sn.stateprior.end() && pr->second.size() == ss->second.rows()) {
+            for (std::size_t q = 1; q < pr->second.size(); ++q)
+                if (num_traits<T>::to_double(pr->second[q]) >
+                    num_traits<T>::to_double(pr->second[r0]))
+                    r0 = q;
+        } else if (ss->second.rows() != 1) {
+            continue;
+        }
         std::vector<T> row(ss->second.cols());
-        for (std::size_t c = 0; c < ss->second.cols(); ++c) row[c] = ss->second(0, c);
+        for (std::size_t c = 0; c < ss->second.cols(); ++c) row[c] = ss->second(r0, c);
         // A row the encoding cannot decode is left to the default marking rather
         // than reported as zeros: zeros are a state, and the wrong one.
         std::pair<T, std::vector<T>> m;
@@ -119,6 +134,7 @@ Matrix<T> sn_declared_marginal(const qn::NetworkStruct<T>& sn) {
  * Port of `State.isValid`, which is the whole body of sn_is_state_valid once
  * the marginals are formed.
  *
+ * @param sn the network structure (station capacities, servers, chains)
  * @param n (nstations x nclasses) jobs present
  * @param s (nstations x nclasses) jobs in service
  */

@@ -123,9 +123,13 @@ classdef MMPP2 < MarkovModulated
         end
 
         function id = getIDI(self)
-            % IDI = GETIDI() % INDEX OF DISPERSION FOR INTERVALS
+            % IDI = GETIDI() % ASYMPTOTIC INDEX OF DISPERSION FOR INTERVALS
+            %
+            % lim_k Var(X_1+...+X_k) / (k E[X]^2) = SCV*(1+2*sum_j rho_j),
+            % which is exactly the asymptotic index of dispersion for counts,
+            % so the asymptotic IDI is getIDC() (as the JAR getIDI returns).
 
-            id = self.getIDC(self); % only asymptotic for now
+            id = self.getIDC();
         end
 
         function n = getNumberOfPhases(~)

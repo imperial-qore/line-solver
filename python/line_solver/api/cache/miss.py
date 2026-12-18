@@ -19,6 +19,7 @@ import numpy as np
 from typing import Tuple, Optional
 from .erec import cache_erec, cache_erec_aux
 from .spm import cache_spm, cache_prob_spm
+from line_solver.api.io.errors import LineInputError
 
 
 def cache_miss(gamma: np.ndarray, m: np.ndarray,
@@ -131,16 +132,18 @@ def cache_xi_fp(gamma: np.ndarray, m: np.ndarray,
     pi0 = np.ones(n) / (h + 1)
     pij = np.zeros((n, h))
 
-    if xi_init is not None:
-        xi = np.asarray(xi_init, dtype=np.float64).ravel()
-    else:
-        xi = np.zeros(h)
-        for l in range(h):
-            mean_gamma = np.mean(gamma[:, l])
-            if mean_gamma > 0:
-                xi[l] = m[l] / mean_gamma / (n + np.sum(m) - 1)
-            else:
-                xi[l] = 1.0
+    xi = np.zeros(h)
+    if xi_init is not None and np.size(xi_init) > 0:
+        # Warm start: the state of the iteration is pi0 (xi is recomputed from
+        # it first thing in every sweep), so the initial xi enters through the
+        # pi0 it implies, as in MATLAB cache_xi_fp.m.
+        xi0 = np.asarray(xi_init, dtype=np.float64).ravel()
+        if xi0.size != h or not np.all(np.isfinite(xi0)) or np.any(xi0 < 0):
+            raise LineInputError(
+                "cache_xi_fp: xi must be a finite, nonnegative vector with one entry per list.",
+                error_id='LINE:input:Argument')
+        pij = np.abs(gamma * xi0[np.newaxis, :]) / np.abs(1 + gamma @ xi0)[:, np.newaxis]
+        pi0 = np.maximum(tol, 1 - np.sum(pij, axis=1))
 
     for it in range(max_iter):
         pi0_old = pi0.copy()
@@ -291,10 +294,16 @@ def cache_miss_spm(gamma: np.ndarray, m: np.ndarray,
         if np.sum(gamma[k, :]) > 0:
             # Remove item k
             gamma_sub = np.delete(gamma, k, axis=0)
-            _, lE1[k], _ = cache_spm(gamma_sub, m)
+            # warm start from the full instance's multipliers; the degenerate
+            # saddle (every item cached) reports xi = inf, which is no
+            # starting point, so that case starts cold
+            if np.all(np.isfinite(xi)):
+                _, lE1[k], _ = cache_spm(gamma_sub, m, xi)
+            else:
+                _, lE1[k], _ = cache_spm(gamma_sub, m)
             pi0[k] = np.exp(lE1[k] - lE)
 
-            # Check validity and recompute if needed
+            # Check validity and recompute xi from a cold start if needed
             if pi0[k] > 1 or pi0[k] < 0:
                 _, lE1[k], _ = cache_spm(gamma_sub, m)
                 pi0[k] = np.exp(lE1[k] - lE)

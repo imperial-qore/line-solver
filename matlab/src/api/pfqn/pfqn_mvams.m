@@ -17,7 +17,7 @@
  % @param S Number of servers per station (default: ones).
  % @return XN System throughput.
  % @return QN Mean queue lengths.
- % @return UN Utilization.
+ % @return UN Per-class utilization (M x R), U(i,r) = X(r)*L(i,r)/S(i), on every branch.
  % @return CN Residence times (M x R), as in PFQN_MVA.
  % @return lG Logarithm of normalizing constant.
 %}
@@ -78,9 +78,13 @@ else % if the model has multi-server nodes
         % Reiser (1981) limited queue-dependent MVA: marginals only up to
         % c_i-1, two population levels in memory, p_i(0|n) from the
         % complement system rather than by subtraction. It returns the
-        % (M x R) residence time of the PFQN_MVA contract, PFQN_MVALD's
-        % per-station UN, and honours MI as PFQN_MVA does (replicas).
-        [XN,QN,UN,CN,lG] = pfqn_mvams_closed(L,N,Z,mi,S);
+        % (M x R) residence time of the PFQN_MVA contract and honours MI as
+        % PFQN_MVA does (replicas). Its UN is the per-station busy probability
+        % 1-p_i(0|N) (M x 1); this dispatcher returns the per-class
+        % utilization U(i,r) = X(r)*L(i,r)/S(i) on every branch instead, the
+        % (M x R) quantity PFQN_MVALDMS returns on the mixed branch.
+        [XN,QN,~,CN,lG] = pfqn_mvams_closed(L,N,Z,mi,S);
+        UN = repmat(XN(:)',M,1) .* L ./ repmat(S(:),1,R);
     end
 end
 return

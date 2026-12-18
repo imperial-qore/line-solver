@@ -45,14 +45,15 @@ namespace pfqn {
  * @param Z       (R) aggregated think times; empty or all zero for no delay
  * @param samples number of importance samples
  * @param rng     explicit generator, advanced by the call
+ * @param prop    ordering proposal (default IsProposal::Counts, see pfqn_ld_is)
  */
 template <class T>
 NcResult<T> pfqn_is(const Matrix<T>& L, const std::vector<int>& N, const std::vector<T>& Z,
-                    std::size_t samples, McRng& rng) {
+                    std::size_t samples, McRng& rng, IsProposal prop = IsProposal::Counts) {
     static_assert(num_traits<T>::has_transcendental,
                   "pfqn_is requires transcendental arithmetic: it is a Monte Carlo estimator, "
                   "inexact by construction, and reports the log of its own estimate");
-    return pfqn_ld_is(L, N, Z, Matrix<T>(), samples, rng);
+    return pfqn_ld_is(L, N, Z, Matrix<T>(), samples, rng, prop);
 }
 
 /** Reference default of 1e4 samples. */

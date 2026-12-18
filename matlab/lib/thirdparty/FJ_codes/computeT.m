@@ -42,7 +42,17 @@ if contains(T_Mode,'Sylvest','IgnoreCase',true)
     DS = kron(eye(ms),arrival.lambda1)*A_jump_Arr;
     [U,Tr] = schur(ID0,'complex');
     % U'*Tr*U = A
+    % LINE: the fixed point is capped (500 steps, far past the linear
+    % convergence of any admitted model) and a stall is reported by name; the
+    % original iterated without a cap and could hang.
+    maxIter = 500;
+    it = 0;
     while(max(max(abs(Told-Tnew)))>10^(-10))
+        it = it + 1;
+        if it > maxIter
+            line_error('LINE:numerical:NonConvergence', mfilename, ...
+                'the Sylvester iteration for the T matrix did not reach 1e-10 in %d steps; use the NARE route (T_Mode = ''NARE'')', maxIter);
+        end
         Told = Tnew;
         L = Q_Sylvest(U,Tr,Tnew);
         Tnew = S_Arr + L*DS;

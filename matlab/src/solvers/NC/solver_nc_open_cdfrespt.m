@@ -260,9 +260,10 @@ function L = local_traffic(sn)
 M = sn.nstations;
 K = sn.nclasses;
 L = zeros(M, K);
+refstatchain = sn_get_refstat_chain(sn);
 for c = 1:sn.nchains
     inchain = find(sn.chains(c, :));
-    ref = sn.refstat(inchain(1));
+    ref = refstatchain(c);
     lamc = sum(sn.rates(ref, inchain), 'omitnan');
     if ~(lamc > 0)
         continue

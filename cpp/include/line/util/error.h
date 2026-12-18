@@ -134,6 +134,34 @@ public:
     InternalError(const ErrorKind& kind, const std::string& what) : Error("internal", kind.name, what) {}
 };
 
+/** A subprocess prints its vocabulary identifier in brackets on the diagnostic line. */
+inline std::string reported_error_id(const std::string& text) {
+    const auto begin = text.find("[LINE:");
+    if (begin == std::string::npos) return {};
+    const auto end = text.find(']', begin);
+    return end == std::string::npos ? std::string() : text.substr(begin + 1, end - begin - 1);
+}
+
+/** Throw the reported category when the foreign identifier is well formed. */
+inline void throw_reported_error(const std::string& id, const std::string& message) {
+    if (id.compare(0, 5, "LINE:") != 0) return;
+    const auto split = id.find(':', 5);
+    if (split == std::string::npos) return;
+    const ErrorKind kind{id.substr(split + 1)};
+    if (!error_detail::valid_kind(kind.name)) return;
+    const auto category = id.substr(5, split - 5);
+    if (category == "input") throw InputError(kind, message);
+    if (category == "internal") throw InternalError(kind, message);
+    if (category == "unsupported") throw UnsupportedError(kind, message);
+    if (category == "numerical") throw NumericError(kind, message);
+    if (category == "external") throw ExternalError(kind, message);
+}
+
+inline bool terminal_error_id(const std::string& id) {
+    return id == "LINE:numerical:Timeout" || id.compare(0, 11, "LINE:input:") == 0 ||
+           id.compare(0, 14, "LINE:internal:") == 0;
+}
+
 }  // namespace line
 
 #endif  // LINE_UTIL_ERROR_H

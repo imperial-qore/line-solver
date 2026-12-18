@@ -12,6 +12,8 @@ import java.util.HashMap;
 import java.util.Map;
 
 import jline.api.mc.Ctmc_solve;
+import jline.io.ErrorId;
+import jline.io.LineInputException;
 import jline.lang.processes.APH;
 import jline.lib.butools.APHFrom3Moments;
 import jline.lib.butools.MMAPPH1FCFS;
@@ -45,6 +47,38 @@ public final class Qsys_mapg1 {
             throw new IllegalArgumentException("At least 1 service moment is required");
         }
 
+        // Admissibility of the moments, and the deterministic case (MATLAB
+        // qsys_mapg1.m): cv2 within DET_TOL of zero is deterministic service and
+        // goes to qsys_mapd1; cv2 < 0 or m1*m3 < m2^2 is LINE:input:Argument.
+        double m1 = serviceMoments[0];
+        if (serviceMoments.length >= 2) {
+            double m2 = serviceMoments[1];
+            double cv2 = m2 / (m1 * m1) - 1.0;
+            if (cv2 < -DET_TOL) {
+                throw new LineInputException(ErrorId.input("Argument"),
+                        "qsys_mapg1: the second service moment " + m2 + " is below m1^2 = " + (m1 * m1)
+                                + " (cv2 = " + cv2 + " < 0): no distribution has these moments");
+            }
+            boolean isDet = Math.abs(cv2) <= DET_TOL;
+            if (serviceMoments.length >= 3) {
+                double m3 = serviceMoments[2];
+                if (isDet) {
+                    if (Math.abs(m3 / (m1 * m1 * m1) - 1.0) > DET_TOL) {
+                        throw new LineInputException(ErrorId.input("Argument"),
+                                "qsys_mapg1: m2 = m1^2 makes the service deterministic, so m3 must be m1^3 = "
+                                        + (m1 * m1 * m1) + ", not " + m3);
+                    }
+                } else if (m1 * m3 - m2 * m2 < -DET_TOL * m2 * m2) {
+                    throw new LineInputException(ErrorId.input("Argument"),
+                            "qsys_mapg1: the third service moment " + m3 + " is below m2^2/m1 = " + (m2 * m2 / m1)
+                                    + ": no distribution on [0, inf) has these moments");
+                }
+            }
+            if (isDet) {
+                return mapg1Deterministic(D0, D1, m1, numQLMoms, numQLProbs, numSTMoms);
+            }
+        }
+
         // Fit service distribution to PH using moment matching
         Matrix[] phPair = fitServiceToPH(serviceMoments);
         Matrix sigma = phPair[0];
@@ -66,7 +100,9 @@ public final class Qsys_mapg1 {
                 numQLMoms, numQLProbs, numSTMoms,
                 null, false, false, null, null);
 
-        // Compute utilization from arrival and service rates
+        // Compute utilization from arrival and service rates. Every branch of
+        // fitServiceToPH preserves m1 (APHFrom3Moments clamps m2 and m3 only),
+        // so the input mean is the fitted law's mean.
         Matrix theta = Ctmc_solve.ctmc_solve(D0.add(D1));
         double lambda = theta.mult(D1).elementSum();
 
@@ -89,6 +125,51 @@ public final class Qsys_mapg1 {
 
         return new QsysMapPhResult(meanQL, meanWT, meanST, rho, ncDistr, ncMoms, stMoms,
                 "BUTools:MMAPPH1FCFS");
+    }
+
+    /**
+     * "cv2 = 0" within this tolerance: cv2 is scale-free, and [m1, m1^2] written
+     * in floating point leaves it a few ulps off zero ([0.1, 0.01] gives
+     * cv2 = -2.2e-16).
+     */
+    private static final double DET_TOL = 1e-12;
+
+    /**
+     * The cv2 = 0 case: qsys_mapd1 in qsys_mapg1's result layout (MATLAB
+     * mapg1Deterministic). Queue-length moments are those of the whole
+     * distribution qsys_mapd1 returns; queueLengthDist keeps its first
+     * numQLProbs entries (zero-padded); sojournTimeMoments has length numSTMoms,
+     * the exact mean followed by NaN, as MAP/D/1 has no closed form for the
+     * higher sojourn moments under a non-Poisson arrival.
+     */
+    private static QsysMapPhResult mapg1Deterministic(Matrix D0, Matrix D1, double s,
+                                                      int numQLMoms, int numQLProbs, int numSTMoms) {
+        QsysMapDcResult r = Qsys_mapd1.qsys_mapd1(D0, D1, s);
+        Matrix ql = r.getQueueLengthDist();
+        int nq = ql.getNumElements();
+        // a quantity not requested is null, as MMAPPH1FCFS leaves it
+        Matrix qlMoms = numQLMoms >= 1 ? new Matrix(1, numQLMoms) : null;
+        for (int k = 1; k <= numQLMoms; k++) {
+            double acc = 0.0;
+            for (int i = 0; i < nq; i++) {
+                acc += Math.pow(i, k) * ql.get(i);
+            }
+            qlMoms.set(0, k - 1, acc);
+        }
+        Matrix dist = numQLProbs >= 1 ? new Matrix(1, numQLProbs) : null;
+        for (int i = 0; i < Math.min(numQLProbs, nq); i++) {
+            dist.set(0, i, ql.get(i));
+        }
+        Matrix stMoms = null;
+        if (numSTMoms >= 1) {
+            stMoms = new Matrix(1, numSTMoms);
+            stMoms.set(0, 0, r.getMeanSojournTime());
+            for (int k = 1; k < numSTMoms; k++) {
+                stMoms.set(0, k, Double.NaN);
+            }
+        }
+        return new QsysMapPhResult(r.getMeanQueueLength(), r.getMeanWaitingTime(), r.getMeanSojournTime(),
+                r.getUtilization(), dist, qlMoms, stMoms, r.getAnalyzer());
     }
 
     /**
@@ -117,10 +198,9 @@ public final class Qsys_mapg1 {
             double m2 = moments[1];
             double cv2 = m2 / (m1 * m1) - 1.0;
 
-            if (cv2 <= 0.0) {
-                // Deterministic or near-deterministic: Erlang approximation (MATLAB rounds)
-                return createErlangPH(m1, Math.max(1, (int) Math.round(1.0 / Math.max(cv2, 0.01))));
-            } else if (cv2 < 1.0) {
+            // cv2 <= 0 never reaches here: qsys_mapg1 refuses cv2 < 0 and sends
+            // cv2 = 0 to qsys_mapd1
+            if (cv2 < 1.0) {
                 return createErlangMixturePH(m1, cv2);
             } else if (cv2 == 1.0) {
                 return createExponentialPH(m1);
@@ -137,20 +217,6 @@ public final class Qsys_mapg1 {
         alpha.set(0, 0, 1.0);
         Matrix A = new Matrix(1, 1);
         A.set(0, 0, -1.0 / mean);
-        return new Matrix[] { alpha, A };
-    }
-
-    private static Matrix[] createErlangPH(double mean, int k) {
-        double mu = (double) k / mean;
-        Matrix alpha = new Matrix(1, k);
-        alpha.set(0, 0, 1.0);
-        Matrix A = new Matrix(k, k);
-        for (int i = 0; i < k; i++) {
-            A.set(i, i, -mu);
-            if (i < k - 1) {
-                A.set(i, i + 1, mu);
-            }
-        }
         return new Matrix[] { alpha, A };
     }
 

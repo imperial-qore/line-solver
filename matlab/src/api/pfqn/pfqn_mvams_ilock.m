@@ -67,5 +67,32 @@ if any(lambda ~= 0)
     line_error(mfilename,'the interlock correction is available in exact MVA for closed single-server models only; use an AMVA method for this model.');
 end
 
-[XN,QN,UN,CN,lG] = pfqn_mva_ilock(L,N,Z,mi,IL);
+% An infinite-server row is a delay: its residence time is its demand whatever
+% the queue, so it is folded into the think time and the interlocked recursion
+% runs on the queueing rows only, as PFQN_MVAMS_CLOSED treats an Inf server
+% count. Its rows are rebuilt afterwards: C = L, Q = X*L and, as in the
+% PFQN_MVAMS contract U(i,r) = X(r)*L(i,r)/S(i), U = 0.
+infRows = isinf(S(:))';
+if any(infRows)
+    if isvector(Z) && size(Z,2)~=R
+        Z = Z(:)';
+    end
+    Z = sum([Z; L(infRows,:)],1);
+    mi = mi(:);
+    [XNq,QNq,UNq,CNq,lG] = pfqn_mva_ilock(L(~infRows,:),N,Z,mi(~infRows),IL);
+    XN = XNq;
+    if isempty(XN)
+        QN = QNq; UN = UNq; CN = CNq;
+        return
+    end
+    nInf = sum(infRows);
+    QN = zeros(M,R); UN = zeros(M,R); CN = zeros(M,R);
+    QN(~infRows,:) = QNq;
+    UN(~infRows,:) = UNq;
+    CN(~infRows,:) = CNq;
+    CN(infRows,:) = L(infRows,:);
+    QN(infRows,:) = repmat(XN(:)',nInf,1) .* L(infRows,:);
+else
+    [XN,QN,UN,CN,lG] = pfqn_mva_ilock(L,N,Z,mi,IL);
+end
 end

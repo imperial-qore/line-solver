@@ -10,10 +10,9 @@ import numpy.linalg as la
 # Use local butools settings instead of external package
 from .. import checkPrecision, verbose
 # Create a butools-like namespace for backward compatibility
-class _butools_settings:
-    checkPrecision = checkPrecision
-    verbose = verbose
-butools = _butools_settings()
+# The package itself, so that its flags (checkInput, checkPrecision, verbose)
+# are read when used; a class copying them here froze them at import time.
+from ... import butools
 
 def CheckGenerator (Q, transient=False, prec=None):
     """

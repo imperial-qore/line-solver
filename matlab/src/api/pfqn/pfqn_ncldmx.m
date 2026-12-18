@@ -106,6 +106,25 @@ else
     lGopen = sum(log(Eopen));
 end
 
+% A CLOSED CLASS GETS NO CAPACITY AT A SATURATED STATION (chaos I22, decided
+% 2026-11-29, the rule getAvg applies above every solver). Where
+% Lo_i C_i(b_i) >= 1 the open classes already offer the whole server, EC_i is
+% the negative continuation and muEff = 1/EC would put the log of a negative
+% number inside the closed recursion. A closed class with demand there is never
+% served: throughput 0, its population held at the saturated stations it visits
+% (split by demand), and it leaves the recursion, which the remaining closed
+% classes then solve exactly. lG is theirs.
+sat = Eopen <= 0;
+stuckClasses = closedClasses(N(closedClasses) > 0 & any(D(sat,closedClasses) > 0, 1));
+if ~isempty(stuckClasses)
+    closedClasses = setdiff(closedClasses, stuckClasses);
+    Nc = N(closedClasses);
+    Kc = sum(Nc);
+    % no remaining closed class has demand at a saturated station, so its row
+    % of the recursion is empty and its rate is immaterial
+    EC(sat,:) = 1;
+end
+
 % closed-conditional normalizing constant
 Dc = D(:,closedClasses);
 Zc = Z(closedClasses);
@@ -125,6 +144,10 @@ end
 XN = zeros(1,R);
 QN = zeros(M,R);
 XN(openClasses) = lambda(openClasses);
+for r = stuckClasses
+    Dsat = D(:,r) .* sat;
+    QN(:,r) = N(r) * Dsat / sum(Dsat);
+end
 
 Cc = numel(closedClasses);
 lGr = zeros(1,Cc);
@@ -170,6 +193,11 @@ if ~isempty(openClasses)
         Qtot = zeros(M,1);
     end
     for ist=1:M
+        if sat(ist)
+            % unbounded open backlog at a saturated station
+            QN(ist,openClasses(D(ist,openClasses) > 0)) = Inf;
+            continue
+        end
         b = lld_level(mup(ist,:));
         ECinf = EC(ist, min(b, size(EC,2)));
         acc = ECinf * (Qtot(ist) + 1);

@@ -847,7 +847,7 @@ SN_CONTRACT = {
         'types': ('list',),
         'shapes': ('MxK',),
         'absent': None,
-        'doc': '(D0,D1) MAP/PH representation of retrial delay; empty when no retrial',
+        'doc': 'retrial delay as getProcess returns it: (D0,D1) for a Markovian law, the parameter list for Det/Gamma/Uniform/Pareto/Weibull/Lognormal; empty exactly when no retrial',
     },
     'retrialType': {
         'group': 'required',

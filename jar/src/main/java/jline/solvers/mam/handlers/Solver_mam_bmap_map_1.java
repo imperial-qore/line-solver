@@ -122,8 +122,10 @@ public final class Solver_mam_bmap_map_1 {
         // B = [B0, B1, B2, ..., BK] for level 0 (empty queue)
         Matrix B = Matrix.zeros(m, m * (K + 1));
 
-        // B0: At level 0, no service (add S1 back as self-loop)
-        Matrix B0 = D0.kron(I_ms).add(I_ma.kron(S0.add(S1)));
+        // B0: at level 0 the server is idle and its phase process is STOPPED, so
+        // the phase the last completion left (alpha for a renewal PH service) is
+        // frozen until the next arrival starts a service there.
+        Matrix B0 = D0.kron(I_ms);
         for (int i = 0; i < m; i++) {
             for (int j = 0; j < m; j++) {
                 B.set(i, j, B0.get(i, j));

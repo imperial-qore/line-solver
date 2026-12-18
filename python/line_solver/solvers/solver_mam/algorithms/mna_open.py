@@ -78,6 +78,7 @@ def solver_mna_open(sn, options=None) -> MAMResult:
     from ....constants import GlobalConstants
     from ....distributions.markovian import APH
     from ....lib.thirdparty.butools.queues import MMAPPH1FCFS
+    from ....lib.thirdparty import butools
     import numpy.matlib as ml
 
     start_time = time.time()
@@ -147,9 +148,11 @@ def solver_mna_open(sn, options=None) -> MAMResult:
     d2c = np.zeros(C)
     source_idx = 0
     inchain = sn.inchain if sn.inchain else {}
+    from ....api.sn.refstat_chain import sn_get_refstat_chain
+    refstatchain = sn_get_refstat_chain(sn)
     for c in range(C):
         classes_c = np.asarray(inchain[c], dtype=int).ravel()
-        source_idx = int(np.asarray(sn.refstat).ravel()[classes_c[0]])
+        source_idx = int(refstatchain[c])
         lam_c = rates[source_idx, classes_c]
         scv_c = scv[source_idx, classes_c]
         lambda_chain[c] = np.sum(lam_c[np.isfinite(lam_c)])
@@ -320,11 +323,19 @@ def solver_mna_open(sn, options=None) -> MAMResult:
                     R[ist, k] = 0.0
                     Q[ist, k] = 0.0
         else:
-            Qret = MMAPPH1FCFS(
-                [ml.matrix(np.asarray(D, dtype=np.float64)) for D in D_arr],
-                [ml.matrix(np.asarray(pv, dtype=np.float64).reshape(1, -1)) for pv in pie_list],
-                [ml.matrix(np.asarray(Tm, dtype=np.float64)) for Tm in D0_list],
-                'ncMoms', 1)
+            # MATLAB runs BuTools with BUT_CHECK_INPUT = false (lineStart),
+            # and sn_nonmarkov_toph fits a law with SCV < 1 by an ME whose pie
+            # has negative entries, which the PH check would refuse.
+            saved_check_input = butools.checkInput
+            butools.checkInput = False
+            try:
+                Qret = MMAPPH1FCFS(
+                    [ml.matrix(np.asarray(D, dtype=np.float64)) for D in D_arr],
+                    [ml.matrix(np.asarray(pv, dtype=np.float64).reshape(1, -1)) for pv in pie_list],
+                    [ml.matrix(np.asarray(Tm, dtype=np.float64)) for Tm in D0_list],
+                    'ncMoms', 1)
+            finally:
+                butools.checkInput = saved_check_input
             for k in range(K):
                 Q[ist, k] = float(np.ravel(Qret[k])[0]) if K > 1 else float(np.ravel(Qret)[0])
                 R[ist, k] = Q[ist, k] / T[ist, k] if T[ist, k] > 0 else 0.0
@@ -337,7 +348,8 @@ def solver_mna_open(sn, options=None) -> MAMResult:
     CN[np.isnan(CN)] = 0
     for c in range(C):
         classes_c = np.asarray(inchain[c], dtype=int).ravel()
-        X[0, classes_c] = lambda_chain[c] * V[int(np.asarray(sn.refstat).ravel()[classes_c[0]]), classes_c]
+        # per-class: each class is read at its own reference station
+        X[0, classes_c] = lambda_chain[c] * V[np.asarray(sn.refstat).ravel().astype(int)[classes_c], classes_c]
 
     return MAMResult(
         QN=Q,

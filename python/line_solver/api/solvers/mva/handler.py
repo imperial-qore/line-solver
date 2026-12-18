@@ -120,6 +120,15 @@ def mva_supports_closed_population(sn, method):
             "function of the closed population vector N, so it is defined for "
             "closed models only; use 'default', 'lin', 'qd' or 'qna' for a model "
             "with open classes" % base)
+    # Bard-Schweitzer is the one member with an arm OUTSIDE the product-form
+    # branch: the arrival-instant estimate solver_amvald uses when no
+    # qd/lin/qli/fli term is asked for is Schweitzer's (N_r-1)/N_r scaling of the
+    # own chain (deltaclass), carrying the heterogeneous-FCFS and multiserver
+    # corrections. A closed non-product-form model, e.g. an LQN task layer, is
+    # therefore solved approximately under its own name. Refusing it (3.0.7 to
+    # 3.0.9) took 'bs' away from every non-trivial SolverLN layer.
+    if base == 'bs':
+        return True, ''
     # ab, schmidt and schmidt-ext ARE the class-dependent FCFS algorithms, so
     # heterogeneous FCFS service means are their subject matter rather than a
     # disqualification.

@@ -8,6 +8,8 @@
  */
 package jline.api.aoi;
 
+import org.apache.commons.math3.complex.Complex;
+
 
 import jline.io.ErrorId;
 import jline.io.LineNumericalException;
@@ -55,6 +57,12 @@ public final class Aoi_lcfspr_mgi1 {
             public double evaluate(double s) {
                 double f = lambda * H_lst.evaluate(s + lambda);
                 return f / (s + f);
+            }
+
+            @Override
+            public Complex evaluate(Complex s) {
+                Complex f = H_lst.evaluate(s.add(lambda)).multiply(lambda);
+                return f.divide(s.add(f));
             }
         };
 

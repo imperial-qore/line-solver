@@ -59,6 +59,7 @@ public class LdesCLI {
         System.out.println("                         station,class,remaining,elapsed,qage,sage,order[,id]");
         System.out.println("  --trackjobs            Export the final job-level state and tagged departures");
         System.out.println("  --trajectory           Request trajectory data");
+        System.out.println("                         (a LayeredNetwork writes its transient block under --timespan)");
         System.out.println("  --sample-path <N>      Export the exact sample path: N rows of events and LINE State");
         System.out.println("                         (one replication, no warmup removal)");
         System.out.println("  --respt-samples        Export per-job response time samples (empirical CDF input);");
@@ -96,6 +97,13 @@ public class LdesCLI {
         double[] timespan = null;
         boolean trajectory = false;
         boolean resptSamples = false;
+        // --initsol places counts on a station x class layout, which a layered model does
+        // not have: the layered branch refuses it by name, as the native engine does.
+        boolean initSolGiven = false;
+        // The other flags that change WHAT is simulated or reported and have no layered
+        // counterpart, in the order given: the layered branch refuses the first of them by
+        // name, with the native engine's wording (ldes_cli.cpp), rather than ignoring it.
+        java.util.List<String> networkOnlyGiven = new java.util.ArrayList<String>();
         boolean hasSamples = false;
         boolean hasMaxEvents = false;
 
@@ -212,6 +220,7 @@ public class LdesCLI {
                     opts.tranfilter = args[++i];
                     break;
                 case "--tranobs":
+                    networkOnlyGiven.add("--tranobs");
                     if (i + 1 >= args.length) {
                         System.err.println("Error: --tranobs requires a value.");
                         return 1;
@@ -378,9 +387,11 @@ public class LdesCLI {
                     trajectory = true;
                     break;
                 case "--export-histogram":
+                    networkOnlyGiven.add("--export-histogram");
                     opts.exportStateHistogram = true;
                     break;
                 case "--busyperiod":
+                    networkOnlyGiven.add("--busyperiod");
                     if (i + 1 >= args.length) {
                         System.err.println("Error: --busyperiod requires the highest order.");
                         return 1;
@@ -393,6 +404,7 @@ public class LdesCLI {
                     }
                     break;
                 case "--busyperiod-subnet":
+                    networkOnlyGiven.add("--busyperiod-subnet");
                     if (i + 1 >= args.length) {
                         System.err.println("Error: --busyperiod-subnet requires comma-separated station indexes.");
                         return 1;
@@ -421,12 +433,14 @@ public class LdesCLI {
                             initSol.set(0, v, Double.parseDouble(vals[v]));
                         }
                         opts.init_sol = initSol;
+                        initSolGiven = true;
                     } catch (NumberFormatException e) {
                         System.err.println("Error: Invalid initsol values.");
                         return 1;
                     }
                     break;
                 case "--initjobs":
+                    networkOnlyGiven.add("--initjobs");
                     if (i + 1 >= args.length) {
                         System.err.println("Error: --initjobs requires ';'-separated rows.");
                         return 1;
@@ -452,6 +466,7 @@ public class LdesCLI {
                     }
                     break;
                 case "--trackjobs":
+                    networkOnlyGiven.add("--trackjobs");
                     opts.track_jobs = true;
                     break;
                 case "--sample-path":
@@ -513,14 +528,17 @@ public class LdesCLI {
             // its own document: its metrics are indexed by LQN element, not by
             // (station, class), so nothing downstream of here is shared.
             if (loaded instanceof LayeredNetwork) {
+                // --timespan runs the layered TRANSIENT (2026-12-14): the series ride in the
+                // document's `transient` block. --tranobs sets its grid, and --trajectory,
+                // which the clients send with every transient request, is accepted with it
+                // (the series are written either way). Without --timespan both still refuse.
                 if (timespan != null) {
-                    System.err.println("Error: --timespan is a Network-path option; the layered "
-                            + "engine reports steady state only.");
-                    return 1;
+                    networkOnlyGiven.remove("--tranobs");
                 }
-                if (trajectory) {
+                if (trajectory && timespan == null) {
                     System.err.println("Error: --trajectory is a Network-path option; the layered "
-                            + "engine records no station-level sample path.");
+                            + "engine records no station-level sample path (use --timespan for the "
+                            + "layered transient series).");
                     return 1;
                 }
                 if (opts.samplePathEvents > 0) {
@@ -528,9 +546,27 @@ public class LdesCLI {
                             + "engine has no LINE State layout to record.");
                     return 1;
                 }
+                if (initSolGiven) {
+                    System.err.println("Error: --initsol is a Network-path option; the layered engine "
+                            + "reports the steady state and has no station x class state to place or record.");
+                    return 1;
+                }
+                if (!networkOnlyGiven.isEmpty()) {
+                    System.err.println("Error: " + networkOnlyGiven.get(0) + " is a Network-path option; "
+                            + "the layered engine reports the steady state and has no station x class "
+                            + "state to place or record.");
+                    return 1;
+                }
                 LayeredNetwork lnModel = (LayeredNetwork) loaded;
+                if (timespan != null) {
+                    opts.timespan = timespan;  // before the constructor snapshots opts
+                }
                 SolverLDES lnSolver = new SolverLDES(lnModel, opts);
-                lnSolver.getAvg();
+                if (timespan != null) {
+                    lnSolver.getTranAvg();
+                } else {
+                    lnSolver.getAvg();
+                }
                 LNLDESResult lnResult = (LNLDESResult) lnSolver.result;
                 LDESResultIO.saveLN(lnResult, lnModel.getStruct(), outputPath, resptSamples);
                 return 0;
@@ -577,10 +613,23 @@ public class LdesCLI {
     }
 
     /**
+     * Wire protocol level, printed by {@code ldes --protocol}. Kept equal to
+     * {@code kLdesProtocol} in cpp/src/cli/ldes_cli.cpp, where level 1 marks the
+     * native reader that refuses a key it does not consume. The MATLAB and
+     * Python clients probe the NATIVE binary with it and fall back to ldes.jar
+     * when it answers below the level they require.
+     */
+    public static final int PROTOCOL = 1;
+
+    /**
      * Main entry point for the LDES standalone JAR.
      * @param args Command line arguments
      */
     public static void main(String[] args) {
+        if (args.length == 1 && "--protocol".equals(args[0])) {
+            System.out.println("ldes-protocol " + PROTOCOL);
+            System.exit(0);
+        }
         // Accept both "solve model.json ..." and "model.json ..." (implicit solve)
         if (args.length > 0 && "solve".equals(args[0])) {
             String[] solveArgs = new String[args.length - 1];

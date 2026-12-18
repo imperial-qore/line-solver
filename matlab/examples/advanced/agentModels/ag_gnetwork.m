@@ -1,6 +1,6 @@
-%% G-Network (Gelenbe Network) with Negative Customers
+%% Network with Signals That Remove Customers
 %
-% This example demonstrates SolverAG, the agent-based solver, on a G-network with negative customers.
+% This example demonstrates SolverAG, the agent-based solver, on a network with signals that remove customers.
 % Negative customers (signals) remove jobs from queues when they arrive,
 % modeling job cancellations or service interrupts.
 %
@@ -47,7 +47,7 @@ queue1.setService(posClass, Exp(mu1));
 queue2.setService(posClass, Exp(mu2));
 
 % Negative signal class (removes jobs from target queue)
-% Using Signal class with SignalType.NEGATIVE for automatic G-network handling
+% Using Signal class with SignalType.NEGATIVE for automatic signal handling
 negClass = Signal(model, 'Negative', SignalType.NEGATIVE);
 source.setArrival(negClass, Exp(lambda_neg));
 % A signal is a TRIGGER, not a job: the agent builder reads only its Source

@@ -360,6 +360,9 @@ void mqn_singleserver_fcfs() {
     SolverOpts nc;
     nc.cutoff = 3.0;
     nc.seed = 23000;
+    // The reference runs SolverNC on the generic Solver.defaultOptions, whose
+    // config.highvar is 'default' (SolverNC's own default is 'interp').
+    nc.highvar = "default";
     section("NC");
     print_avg(solve_avg("NC", model, nc));
 

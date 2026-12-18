@@ -35,8 +35,8 @@ class AvgResultsMixin:
         if self.result is None:
             self._ensureAvgResults()
         # The saturated open-station rule of getAvg.m, which every solver owes.
-        # WN is read off the analyzer's own response times below, so the
-        # residence column keeps the pre-saturation value as the reference does.
+        # WN is read off the uncapped response times below, whose saturated open
+        # cells the rule has set Inf, as getAvg.m does to WNclass.
         cap = getattr(self, '_cap_unstable_open_util', None)
         if callable(cap):
             cap()

@@ -107,6 +107,23 @@ end
 
 % Else continue to main body below
 usectx = nargin >= 8 && ~isempty(ctx);
+% Idle-class departure: no class job in a service phase, hence no successor
+% (see State.afterEventInit, depFast). This is the bulk of the calls a
+% simulation makes, since it re-evaluates every synchronization at every step,
+% and it returns exactly what the full path below returns for them.
+if usectx && event == EventType.DEP && ctx.depFast(ind) && ~isobject(eventCache) && ~isempty(inspace)
+    ist = sn.nodeToStation(ind);
+    Kc = ctx.phasessz(ist,class);
+    if Kc > 0
+        c0 = size(inspace,2) - ctx.depSumK(ind) - ctx.depV(ind) + ctx.phaseshift(ist,class);
+        if ~any(any(inspace(:,(c0+1):(c0+Kc))))
+            outprob = 1;
+            outstart = zeros(0, sn.nclasses);
+            outpreempt = zeros(0, sn.nclasses);
+            return
+        end
+    end
+end
 if usectx
     % Loop-invariant setup precomputed once by State.afterEventInit
     M = ctx.M;
@@ -242,8 +259,8 @@ if sn.isstation(ind)
                 space_var = zeros(size(inspace,1), 0);
                 V = 0;
             end
-        elseif sn.sched(ist) == SchedStrategy.PAS
-            % PAS/OI layout: [ordered-list(cap) | routing vars(V)]; no server split.
+        elseif sn.sched(ist) == SchedStrategy.PAS || sn.sched(ist) == SchedStrategy.FCFM
+            % PAS/OI and Matching (FCFM) layout: [ordered word(cap) | routing vars(V)]; no server split.
             space_var = inspace(:,(end-V+1):end);
             space_srv = zeros(size(inspace,1), 0);
             space_buf = inspace(:,1:(end-V));
@@ -317,6 +334,16 @@ end
 % that hold no server write nothing at all. From here on the two matrices have
 % exactly one row per successor, so a caller can index them with the same row
 % indices as outspace.
-outstart = State.tagPad(outstart, size(outspace,1), sn.nclasses);
-outpreempt = State.tagPad(outpreempt, size(outspace,1), sn.nclasses);
+% The empty case is State.tagPad's first branch, taken inline: it is by far the
+% most frequent one and this is the hottest call site of the state kernel.
+if isempty(outstart)
+    outstart = zeros(size(outspace,1), sn.nclasses);
+else
+    outstart = State.tagPad(outstart, size(outspace,1), sn.nclasses);
+end
+if isempty(outpreempt)
+    outpreempt = zeros(size(outspace,1), sn.nclasses);
+else
+    outpreempt = State.tagPad(outpreempt, size(outspace,1), sn.nclasses);
+end
 end

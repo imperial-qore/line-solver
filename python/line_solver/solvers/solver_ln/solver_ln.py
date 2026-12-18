@@ -186,6 +186,9 @@ class PHLayer:
         # that is every caller of the single network, not only the callers of
         # this one station, so it is recorded here rather than recomputed.
         self.npop: float = 0.0
+        # Closed population of each caller class (class index -> jobs). With the
+        # per-class service means it bounds the work a job can queue behind.
+        self.pop_by_class: Dict[int, float] = {}
 
 
 from .._solver_base import OptionsDict  # noqa: E402  (one definition, shared)
@@ -1440,7 +1443,12 @@ class SolverLN(EnsembleSolver):
                 if self._has_interlock():
                     # srvn.ph switches the interlock correction off; see _has_interlock
                     line_debug("LN: method=srvn takes srvn.cs, the model is interlocked")
-                elif self._probe_srvn_ph():
+                elif self._probe_srvn_ph() and self._ph_mixed_bursts():
+                    # srvn.ph queues a call burst as ONE visit; see _ph_mixed_bursts
+                    self._ph_laws_ready = False
+                    line_debug("LN: method=srvn takes srvn.cs, callers queue mixed call bursts "
+                               "at a server that does not share")
+                elif self._ph_laws_ready:
                     self.lnmethod = 'srvn.ph'
                     self._assert_warmstart_encoding()
                     self._build_layers_ph()
@@ -1730,172 +1738,6 @@ class SolverLN(EnsembleSolver):
                     if np.isfinite(tn_val) and tn_val >= 0:
                         self.tput[aidx] = tn_val
 
-    def _get_fork_fanout(self, aidx: int) -> int:
-        """
-        Get the fork fanout correction factor for an activity.
-
-        For activities that are in a fork branch (after fork, before join),
-        returns the number of parallel branches so throughput can be corrected.
-        For fork sources, join targets, and non-fork activities, returns 1.
-
-        Without Fork/Join nodes, probabilistic routing divides throughput by
-        the number of branches. This function identifies activities that need
-        correction (multiplication by fanout) to recover the correct throughput.
-
-        Activities needing correction:
-        1. Fork sources (B1) - routing normalization divides their throughput
-        2. POST_AND activities (fork branch targets like B2, B3, B4)
-        3. Activities in fork branch chains (successors of POST_AND before join)
-
-        Activities NOT needing correction:
-        - Join targets (B6) - receive sum from all branches
-        """
-        lqn = self.lqn
-
-        if not hasattr(lqn, 'graph') or lqn.graph is None:
-            return 1
-
-        graph = lqn.graph
-        if not isinstance(graph, np.ndarray):
-            return 1
-
-        post_and_value = 12  # ActivityPrecedenceType.ID_POST_AND
-        pre_and_value = 2    # ActivityPrecedenceType.ID_PRE_AND
-
-        def is_post_and_activity(act_idx: int) -> bool:
-            """Check if an activity is POST_AND (fork branch target)."""
-            if not hasattr(lqn, 'actposttype') or lqn.actposttype is None:
-                return False
-            actposttype = lqn.actposttype
-            if not isinstance(actposttype, np.ndarray):
-                return False
-            flat_posttype = actposttype.flatten()
-            if 0 < act_idx < len(flat_posttype):
-                return flat_posttype[act_idx] == post_and_value
-            return False
-
-        def is_join_target(act_idx: int) -> bool:
-            """Check if an activity is a join target (has PRE_AND predecessors)."""
-            # A join target has predecessors that are PRE_AND (join sources)
-            if not hasattr(lqn, 'actpretype') or lqn.actpretype is None:
-                return False
-            actpretype = lqn.actpretype
-            if not isinstance(actpretype, np.ndarray):
-                return False
-            flat_pretype = actpretype.flatten()
-
-            # Check if ANY predecessor of this activity is PRE_AND
-            for pred_idx in range(graph.shape[0]):
-                if pred_idx != act_idx and graph[pred_idx, act_idx] > 0:
-                    if 0 < pred_idx < len(flat_pretype) and flat_pretype[pred_idx] == pre_and_value:
-                        return True
-            return False
-
-        def count_post_and_successors(act_idx: int) -> int:
-            """Count POST_AND successors of an activity."""
-            count = 0
-            for succ_idx in range(graph.shape[1]):
-                if graph[act_idx, succ_idx] > 0 and is_post_and_activity(succ_idx):
-                    count += 1
-            return count
-
-        def is_fork_source(act_idx: int) -> bool:
-            """Check if an activity is a fork source (has POST_AND successors)."""
-            return count_post_and_successors(act_idx) > 1 and not is_post_and_activity(act_idx)
-
-        def get_fork_fanout_for_activity(act_idx: int, visited: set) -> int:
-            """Recursively determine fork fanout for an activity."""
-            if act_idx in visited:
-                return 1
-            visited.add(act_idx)
-
-            # Join targets don't need correction - they receive from all branches
-            if is_join_target(act_idx):
-                return 1
-
-            # fork sources need throughput correction (routing normalization dilutes it) but not visit correction (already correct).
-            if is_fork_source(act_idx):
-                return count_post_and_successors(act_idx)
-
-            # Case 1: Activity is POST_AND (fork branch target)
-            if is_post_and_activity(act_idx):
-                # Find predecessor (fork source) and count its POST_AND successors
-                for pred_idx in range(graph.shape[0]):
-                    if pred_idx != act_idx and graph[pred_idx, act_idx] > 0:
-                        fanout = count_post_and_successors(pred_idx)
-                        if fanout > 1:
-                            return fanout
-                return 1
-
-            # Case 2: Activity is in a fork branch chain (predecessor has fanout)
-            for pred_idx in range(graph.shape[0]):
-                if pred_idx != act_idx and graph[pred_idx, act_idx] > 0:
-                    # Check if predecessor is POST_AND or has fanout
-                    pred_fanout = get_fork_fanout_for_activity(pred_idx, visited)
-                    if pred_fanout > 1:
-                        return pred_fanout
-
-            return 1
-
-        return get_fork_fanout_for_activity(aidx, set())
-
-    def _get_max_caller_fork_fanout(self, tidx: int) -> int:
-        """
-        Get the maximum fork fanout among all activities that call this task.
-
-        For tasks called from AND-fork branches, this returns the fork fanout
-        so that throughput can be corrected (multiplied back after probabilistic
-        routing approximation divides it).
-
-        Args:
-            tidx: Task index
-
-        Returns:
-            Maximum fork fanout among callers (1 if no AND-fork callers)
-        """
-        lqn = self.lqn
-        max_fanout = 1
-        task_name = self._get_hashname(tidx) if tidx else str(tidx)
-
-        # Get entries of this task
-        entries = self._get_entries_of_task(tidx)
-        if not entries:
-            return 1
-
-        # For each entry, find calling activities via callpair
-        if not hasattr(lqn, 'callpair') or lqn.callpair is None:
-            return 1
-
-        callpair = lqn.callpair
-        if not isinstance(callpair, np.ndarray):
-            return 1
-
-        for eidx in entries:
-            # Find calls targeting this entry (column 2 of callpair has target entry index)
-            for cidx in range(callpair.shape[0]):
-                if cidx < callpair.shape[0]:
-                    tgt_eidx = int(callpair[cidx, 1]) if callpair.shape[1] > 1 else 0
-                    if tgt_eidx == eidx:
-                        # Found a call to this entry - get the source activity
-                        src_aidx = self._get_call_source_activity(cidx)
-                        if src_aidx is not None and src_aidx > 0:
-                            # Get fork fanout of the calling activity
-                            fanout = self._get_fork_fanout(src_aidx)
-                            src_name = self._get_hashname(src_aidx) if src_aidx else str(src_aidx)
-                            max_fanout = max(max_fanout, fanout)
-
-        return max_fanout
-
-    # NOTE: Visit correction for fork-join activities is NOT implemented because MVA
-    # recomputes visits internally from the routing matrix, ignoring any manual
-    # modifications to nodevisits. Instead, throughput correction is applied in
-    # get_ensemble_avg by multiplying raw MVA throughputs by the fork fanout.
-    #
-    # For exact MATLAB parity, Fork/Join/Router nodes would need to be added to the
-    # layer models (as MATLAB does in buildLayersRecursive.m), but this is a
-    # significant undertaking. The current throughput correction provides reasonable
-    # approximations for most fork-join networks.
-
     def _build_layer_recursive(self, idx_set, callers: List[int], is_host_layer: bool,
                                servt_map, thinkt_map, actthinkt_map,
                                arvproc_map, call_map, route_map, flat: bool = False):
@@ -1954,18 +1796,18 @@ class SolverLN(EnsembleSolver):
         nservers = self._get_nservers(idx)
         sched = self._get_sched(idx)
 
-        # fan-out replication: single replica when caller fan-out covers task replicas; see _kb/06-solver-catalog.md LN Fan-out single-replica modeling.
+        # Representative-replica check (MATLAB buildLayersRecursive.m). Only a HOST
+        # layer whose callers are all co-replicated with it is reduced to one
+        # representative replica: replica i of the task runs on replica i of the
+        # host. A TASK layer is never reduced on fan-out: a call mean is the TOTAL
+        # over the callee replicas (one call reaches one member of the fan-out
+        # block, as in LDES and LQN2QN), so a representative fed the caller's whole
+        # stream and then scaled by the replica count charged every call once per
+        # replica -- lqn_atom_icdcs19's FrontEnd read 2x its Router.
         raw_replicas = 1 if flat else int(self._get_repl(idx))
         reduce_fanout = False
         if raw_replicas > 1 and len(callers) > 0:
-            if not is_host_layer and hasattr(lqn, 'fanout') and lqn.fanout is not None:
-                reduce_fanout = True
-                for c in callers:
-                    fo = lqn.fanout[c, idx] if c < lqn.fanout.shape[0] and idx < lqn.fanout.shape[1] else 0
-                    if fo < raw_replicas:
-                        reduce_fanout = False
-                        break
-            elif is_host_layer:
+            if is_host_layer:
                 reduce_fanout = True
                 for c in callers:
                     if int(self._get_repl(c)) != raw_replicas:
@@ -2164,7 +2006,7 @@ class SolverLN(EnsembleSolver):
                                         arvproc_map, call_map, route_map,
                                         reduce_fanout=reduce_fanout, flat=flat)
 
-        # fork-join visit correction not applied here: MVA recomputes visits internally; throughput correction in get_ensemble_avg handles FJ semantics.
+        # an AND fork is a Fork/Router/Join in the layer model (see _build_layer_recursive), so no fanout correction of visits or throughputs exists.
 
         # Store the layer model
         self.ensemble[idx] = layer_model
@@ -2685,10 +2527,9 @@ class SolverLN(EnsembleSolver):
                                     arvproc_map, call_map, route_map,
                                     reduce_fanout: bool = False, flat: bool = False):
         """
-        Create classes and routing for a layer (simplified version).
-
-        This is a simplified implementation. For 100% parity, the full
-        MATLAB buildLayersRecursive logic would need to be ported.
+        Create classes and routing for a layer (the class, routing and AND fork/join wiring of
+        MATLAB buildLayersRecursive: a Fork, one Router per branch and a Join are added to a layer
+        whose activity graph forks, so fork-join semantics come from the layer model itself).
         """
         lqn = self.lqn
 
@@ -9119,6 +8960,58 @@ class SolverLN(EnsembleSolver):
                                             self.util[tidx] = UN[nodeidx_0, classidx_0]
                                         break
 
+    def _ph_mixed_bursts(self) -> bool:
+        """True when some task that does not share its threads is reached in call
+        bursts of different sizes.
+
+        'srvn.ph' folds the calls an invocation makes to a server into ONE service
+        law, so the server layer queues a whole burst as one visit. A real caller
+        returns to the queue after every reply, so at a server that serves in
+        arrival order (FCFS, LCFS, SIRO, HOL) the two differ as soon as the
+        bursts differ: one caller making a single call then waits behind the
+        whole burst of another rather than behind one of its calls. On 1 + 3
+        callers making 1 and 3 calls of mean 0.1 to a one-thread FCFS task, the
+        encoding gave X1 = 0.987 against LDES 2.141, while 'srvn.cs', which
+        carries the calls as visits, gave 2.139. Equal bursts (3 and 3) and a PS
+        task agree under both encodings, so the 'srvn' alias takes 'srvn.cs' only
+        here.
+
+        A burst is the expected number of synchronous calls ONE invocation of a
+        caller ENTRY makes to the task, from the static execution counts of its
+        workflow; a caller task whose entries make different numbers of calls is
+        a mixed burst as well, since the encoding mixes them into one class.
+        Read after _probe_srvn_ph, which composes the workflows. Mirrors MATLAB
+        SolverLN.phMixedBursts.
+        """
+        lqn = self.lqn
+        sharing = (SchedStrategy.INF, SchedStrategy.REF, SchedStrategy.PS, SchedStrategy.DPS,
+                   SchedStrategy.GPS, SchedStrategy.PSPRIO, SchedStrategy.DPSPRIO,
+                   SchedStrategy.GPSPRIO)
+        for t in range(lqn.ntasks):
+            tidx = lqn.tshift + t
+            if self.ignore[tidx] or self._is_ref_task(tidx) or self._get_sched(tidx) in sharing \
+                    or not np.isfinite(float(lqn.mult[0, tidx])):
+                continue
+            bmin, bmax = np.inf, 0.0
+            for e in range(lqn.nentries):
+                eidx = lqn.eshift + e
+                ex = self._ph_execs[eidx]
+                if ex is None:
+                    continue
+                b = 0.0
+                for aidx in self._ph_acts_of(eidx):
+                    for cidx in lqn.callsof.get(aidx, []):
+                        if self._ph_call_type(cidx) != CallType.SYNC:
+                            continue
+                        if int(lqn.parent[int(lqn.callpair[cidx, 1]), 0]) == tidx:
+                            b += ex[aidx] * self._ph_call_mean(cidx)
+                if b > GlobalConstants.FineTol:
+                    bmin = min(bmin, b)
+                    bmax = max(bmax, b)
+            if bmax > 0 and bmax - bmin > GlobalConstants.CoarseTol * bmax:
+                return True
+        return False
+
     def _has_interlock(self) -> bool:
         """True when the interlock correction would act on this model.
 
@@ -11699,6 +11592,14 @@ class SolverLN(EnsembleSolver):
         Returns:
             (QN, UN, TN): each an (M x K) numpy array, off-block cells 0.
         """
+        # A solver whose fixed point never ran natively -- lang='java', whose
+        # getAvg delegated the whole ensemble to the JAR -- holds layer solvers
+        # at their BUILD-TIME parameters (1e-8 call times), and their getAvg
+        # would solve those placeholders. Gate on self.results, as
+        # getSensitivityTable does; see _kb/11-conventions-and-gotchas.md
+        # lang=java SolverLN skips iterate().
+        if not self.results and self.ensemble:
+            self.iterate()
         ens = self.ensemble if self.ensemble else []
         nl = min(int(self.nlayers), len(self.solvers), len(ens))
         Msz = [int(ens[e].get_number_of_stations()) for e in range(nl)]
@@ -12319,6 +12220,7 @@ class SolverLN(EnsembleSolver):
 
         # One closed class per caller task
         class_of_caller = {}
+        pop_by_class = {}
         npop = 0.0
         for c in all_callers:
             # _ph_flat_server_set has refused every replicated element, so the
@@ -12328,6 +12230,7 @@ class SolverLN(EnsembleSolver):
             cls.setReferenceClass(True)
             cls.attribute = [LayeredNetworkElement.TASK, c]
             class_of_caller[c] = cls.get_index()
+            pop_by_class[cls.get_index()] = float(int(njobs))
             model.attribute['tasks'].append([cls.get_index(), c])
             npop += njobs
             client_delay.set_service(cls, Exp.fitMean(max(GlobalConstants.FineTol,
@@ -12453,6 +12356,7 @@ class SolverLN(EnsembleSolver):
             L.svcmean_by_class = {}
             L.open_arrivals = list(open_arrivals_of[idx])
             L.npop = max(npop, 1.0)
+            L.pop_by_class = pop_by_class
             self._ph_layer[idx] = L
 
         self.ensemble[0] = model
@@ -12562,6 +12466,7 @@ class SolverLN(EnsembleSolver):
             cls.setReferenceClass(True)
             cls.attribute = [LayeredNetworkElement.TASK, c]
             L.class_of_caller[c] = cls.get_index()
+            L.pop_by_class[cls.get_index()] = float(int(njobs))
             model.attribute['tasks'].append([cls.get_index(), c])
             client_delay.set_service(cls, Exp.fitMean(max(GlobalConstants.FineTol,
                                                           self._ref_think_mean(c))))
@@ -13152,14 +13057,17 @@ class SolverLN(EnsembleSolver):
             res = self.results[-1][int(self.idxhash[hidx])]
             if not res:
                 continue
-            npop = self._ph_layer_pop(L, hidx)
+            wmax = self._ph_layer_work(L, hidx)
+            # disciplines whose waiting time is blind to the length of the burst
+            common_wait = self._get_sched(hidx) in (SchedStrategy.FCFS, SchedStrategy.SIRO,
+                                                    SchedStrategy.LCFS)
             for c in L.callers:
                 k = L.class_of_caller[c]
                 kc = k - 1  # result matrices index classes from zero
                 X = self._ph_sum_over(res['TN'], L.qstations, kc)
                 R = self._ph_residence(self._ph_sum_over(res['QN'], L.qstations, kc), X,
                                     res['RN'][L.qstations[0] - 1, kc])
-                f = self._ph_inflation_of(R, L.svcmean_by_class.get(k, 0.0), npop)
+                f = self._ph_inflation_of(R, L.svcmean_by_class.get(k, 0.0), wmax, L.npop)
                 if not np.isfinite(X) or X < 0:
                     X = 0.0
                 # TOTAL over the replicas. The processor layer of a replicated element
@@ -13172,9 +13080,18 @@ class SolverLN(EnsembleSolver):
                 if rc > 1 and self.njobs[c, hidx] >= self._ph_maxmult(c) * rc:
                     rc = 1.0
                 task_tput[c] += rc * X
+                S = L.svcmean_by_class.get(k, 0.0)
                 for eidx in self._ph_entries_of(c):
                     w = max(self._ph_share[eidx], 0.0) * X
-                    infl_num[eidx] += w * f
+                    fe = f
+                    if common_wait and self._ph_hostmean[eidx] > GlobalConstants.FineTol:
+                        # one visit of this class is one execution of SOME entry of
+                        # c, and a FCFS, SIRO or LCFS processor makes every entry
+                        # wait the same (f-1)*S before its own burst, so the entry
+                        # is stretched by 1 + (f-1)*S/hostmean, not by f, which is
+                        # the PS law (updateMetricsPH.m)
+                        fe = 1.0 + (f - 1.0) * S / self._ph_hostmean[eidx]
+                    infl_num[eidx] += w * fe
                     infl_den[eidx] += w
             for (k, tag) in L.open_arrivals:
                 if tag <= 0:
@@ -13187,7 +13104,7 @@ class SolverLN(EnsembleSolver):
                 f = self._ph_inflation_of(
                     self._ph_residence(self._ph_sum_over(res['QN'], L.qstations, kc), X,
                                     res['RN'][L.qstations[0] - 1, kc]),
-                    L.svcmean_by_class.get(k, 0.0), npop)
+                    L.svcmean_by_class.get(k, 0.0), wmax, L.npop)
                 infl_num[eidx] += X * f
                 infl_den[eidx] += X
                 open_tput[eidx] += X
@@ -13213,7 +13130,7 @@ class SolverLN(EnsembleSolver):
             res = self.results[-1][int(self.idxhash[tidx])]
             if not res:
                 continue
-            npop = self._ph_layer_pop(L, tidx)
+            wmax = self._ph_layer_work(L, tidx)
             for c in L.callers:
                 k = L.class_of_caller[c]
                 kc = k - 1
@@ -13223,7 +13140,7 @@ class SolverLN(EnsembleSolver):
                 g = self._ph_inflation_of(
                     self._ph_residence(self._ph_sum_over(res['QN'], L.qstations, kc), X,
                                     res['RN'][L.qstations[0] - 1, kc]),
-                    L.svcmean_by_class.get(k, 0.0), npop)
+                    L.svcmean_by_class.get(k, 0.0), wmax, L.npop)
                 for cidx in self._ph_sync_calls_between(c, tidx):
                     eidx = int(lqn.callpair[cidx, 1])
                     v = self._ph_call_mean(cidx) * g * self._ph_entrymean[eidx]
@@ -13736,17 +13653,15 @@ class SolverLN(EnsembleSolver):
 
     def _ph_replica_count(self, idx: int, callers: List[int], ishost: bool) -> int:
         """
-        Replicas of the server station, with the same fan-out reduction as the
-        default builder: a caller that reaches every replica sees one representative.
+        Replicas of the server station, with the same reduction as the default
+        builder: only a host co-replicated with all its callers is solved as one
+        representative replica; a task layer is never reduced on fan-out.
         """
-        lqn = self.lqn
         raw = int(self._ph_repl(idx))
         if raw <= 1 or not callers:
             return max(1, raw)
         reduce = False
-        if not ishost and getattr(lqn, 'fanout', None) is not None:
-            reduce = all(lqn.fanout[c, idx] >= raw for c in callers)
-        elif ishost:
+        if ishost:
             reduce = all(int(self._ph_repl(c)) == raw for c in callers)
         if reduce:
             if not ishost:
@@ -13770,11 +13685,28 @@ class SolverLN(EnsembleSolver):
                 njobs = min(tot, 1000.0)
         return float(njobs)
 
-    def _ph_layer_pop(self, L: PHLayer, idx: int) -> float:
-        """Closed population of the MODEL the server sits in, i.e. how many jobs a
-        job can queue behind. Under 'flat.ph' that is every caller of the single
-        network and not only the callers of this one station, which is why it is
-        taken from the layer record rather than recomputed from the callers.
+    def _ph_layer_work(self, L: PHLayer, idx: int) -> float:
+        """Most work a job can find ahead of it, plus its own, at the station of
+        layer L: every closed job of the MODEL the server sits in, each holding the
+        mean of its own class's service law there. Under 'flat.ph' the model is the
+        single network, so every caller counts, though only the classes that visit
+        this station carry a service mean here.
+
+        The bound is on WORK and not on job count. A cap of N service times of the
+        job's OWN class is right only when every class holds the server for the
+        same time: a caller making one call queues behind callers making three, and
+        capping its inflation at N erased the difference, so the caller layers
+        demanded more than the server layer completed (1 + 3 callers, 1 and 3
+        calls of mean 0.1: demand 10.7 against a server rate of 9.7). With equal
+        means the bound is N service times, exactly the old cap.
+
+        WORK bounds a job that nobody overtakes (FCFS). Under processor sharing a
+        short job finishes and comes back while a long one is still in service, so
+        the long job can stay longer than the work it first found: there the bound
+        is the job COUNT, at most N jobs sharing the server (1 + 3 callers, mean
+        bursts 0.1 and 0.3 at a PS server: R/S = 3.48 for the long burst against
+        W/S = 3.33). _ph_inflation_of takes the larger of the two, which holds
+        under either discipline.
 
         A server that also takes an OPEN stream has no such bound: a job can queue
         behind any number of open jobs, so capping the inflation at the closed
@@ -13782,14 +13714,13 @@ class SolverLN(EnsembleSolver):
         caller saw no wait at all behind an open stream of rate 0.1)."""
         if getattr(L, 'open_arrivals', None):
             return float('inf')
-        if getattr(L, 'npop', 0.0) >= 1.0:
-            return float(L.npop)
-        n = 0.0
-        for c in L.callers:
-            v = self.njobs[c, idx]
-            if np.isfinite(v) and v > 0:
-                n += v
-        return max(n, 1.0)
+        pops = getattr(L, 'pop_by_class', None) or {}
+        w = 0.0
+        for k, n in pops.items():
+            sk = L.svcmean_by_class.get(k, 0.0)
+            if np.isfinite(n) and n > 0 and np.isfinite(sk) and sk > 0:
+                w += n * sk
+        return w
 
     @staticmethod
     def _ph_residence(Q: float, X: float, RN: float) -> float:
@@ -13804,19 +13735,24 @@ class SolverLN(EnsembleSolver):
         return RN
 
     @staticmethod
-    def _ph_inflation_of(R: float, S: float, npop: float) -> float:
+    def _ph_inflation_of(R: float, S: float, wmax: float, npop: float) -> float:
         """
         Ratio of a residence time to the mean of the law it was measured against,
-        bounded above by the layer population: a job can wait behind at most every
-        other job in a closed layer.
+        bounded above by max(NPOP, WMAX / S): WMAX is the most work a job can find
+        at the station including its own (_ph_layer_work), the bound when nobody
+        overtakes it, and NPOP the closed population of the model, the bound when
+        at most NPOP jobs share the server. An open stream makes WMAX infinite and
+        removes the cap.
         """
         f = 1.0
         if S > GlobalConstants.FineTol and np.isfinite(R) and R > 0:
             f = R / S
         if not np.isfinite(f) or f < 1:
             f = 1.0
-        if np.isfinite(npop) and npop >= 1 and f > npop:
-            f = npop
+        if S > GlobalConstants.FineTol and np.isfinite(wmax):
+            cap = max(npop, wmax / S)
+            if np.isfinite(cap) and cap >= 1 and f > cap:
+                f = cap
         return f
 
     def _ph_sync_calls_between(self, c: int, tidx: int) -> List[int]:
@@ -14220,6 +14156,12 @@ class SolverLN(EnsembleSolver):
         set_state() on a solver built with a different layer-solver factory.
         """
         import copy
+        # The snapshot is of the SOLVED per-layer state. Under lang='java' the
+        # ensemble average is the JAR's and iterate() never ran, so the fields
+        # still hold the build-time placeholders; run the fixed point first,
+        # as getSensitivityTable does.
+        if not self.results and self.ensemble:
+            self.iterate()
         state = {}
         for attr in self._STATE_ATTRS:
             if hasattr(self, attr):
@@ -14397,13 +14339,17 @@ class SolverLN(EnsembleSolver):
                 "there are no per-layer sensitivities to report. Use a layered method "
                 "('srvn', 'srvn.ph', 'flat.cs') for getSensitivityTable.", error_id='LINE:unsupported:Analysis')
 
-        # The layered CLI has no sensitivity analysis, so the derivatives below are
-        # native; refuse rather than label them as C++ numbers.
+        # lang='cpp': the layered CLI's `-a sens` runs the same per-layer table.
         if getattr(self.options, 'lang', 'python') == 'cpp':
-            raise LineUnsupportedError(
-                "lang='cpp' delegates the steady-state layered solve only; the per-layer "
-                "sensitivities are computed natively. Use lang='python' for "
-                "getSensitivityTable.", error_id='LINE:unsupported:Lang')
+            from ..cpp_dispatch import ln_sens_table_via_cpp
+            crow, cmethod = ln_sens_table_via_cpp(self, method=method, step=step, scheme=scheme)
+            table = pd.DataFrame(crow, columns=['Layer', 'Station', 'JobClass',
+                                                'dTput_dRate', 'dRespT_dRate',
+                                                'dQLen_dRate', 'dUtil_dRate'])
+            table.attrs['method'] = cmethod
+            table.attrs['layer_methods'] = []
+            table.attrs['sens'] = []
+            return table
 
         # gate accessors on self.results, not the ensemble table; see _kb/11-conventions-and-gotchas.md lang=java SolverLN skips iterate().
         if not self.results:

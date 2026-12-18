@@ -1,13 +1,18 @@
-function [chains, visits, rt, nodevisits, rtnodes] = refreshChains(self, propagate)
-% [CHAINS, VISITS, RT, NODEVISITS, RTNODES] = REFRESHCHAINS(PROPAGATE)
+function [chains, visits, rt, nodevisits, rtnodes] = refreshChains(self, propagate, forkjoin)
+% [CHAINS, VISITS, RT, NODEVISITS, RTNODES] = REFRESHCHAINS(PROPAGATE, FORKJOIN)
 %
 % PROPAGATE : true if the change needs to trigger recomputation of visits and station capacities (default: true)
+% FORKJOIN  : true to reapply the fork-join visit corrections on a compiled model (default: true);
+%             refreshStruct passes false and runs refreshForkJoinVisits itself once nodeparam is built
 
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
 if nargin<2 || nargin<3
     propagate = true;
+end
+if nargin<3
+    forkjoin = true;
 end
 
 %% obtain routing matrix
@@ -100,6 +105,13 @@ self.sn = sn;
 %% call dependent capacity refresh
 if propagate
     refreshCapacity(self); % capacity depends on chains and rates
+end
+
+%% fork-join corrections, which sn_refresh_visits has just overwritten
+if propagate && forkjoin && self.hasStruct && any(self.sn.nodetype == NodeType.Fork)
+    refreshForkJoinVisits(self);
+    visits = self.sn.visits;
+    nodevisits = self.sn.nodevisits;
 end
 
 end

@@ -58,6 +58,7 @@
 #include "line/api/pfqn/pfqn_ssd.h"
 #include "line/api/pfqn/pfqn_xzgsblow.h"
 #include "line/api/pfqn/pfqn_xzgsbup.h"
+#include "line/api/sn/sn_rt_stations.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/lang/qn/solver_feature_sets.h"
 #include "line/solvers/ba/solver_ba_bgt.h"
@@ -1218,9 +1219,13 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
                 par.muMAP(a, b) = MAPs[map_idx].second(a, b);
                 par.v(a, b) = (a == b) ? zero : MAPs[map_idx].first(a, b);
             }
+        // L.rt is STATEFUL-indexed: a stateful node that is not a station (a
+        // Router) is absorbed by the stochastic complement of sn_rt_stations,
+        // whose rows are the stations in station order (one class).
+        const Matrix<T> rtst = api::sn_rt_stations(L).rtst;
         par.r = Matrix<T>(M, M, zero);
         for (std::size_t a = 0; a < M; ++a)
-            for (std::size_t b = 0; b < M; ++b) par.r(a, b) = L.rt(perm[a], perm[b]);
+            for (std::size_t b = 0; b < M; ++b) par.r(a, b) = rtst(perm[a], perm[b]);
 
         std::vector<T> Vp(M, zero), Sp(M, zero);
         for (std::size_t a = 0; a < M; ++a) {

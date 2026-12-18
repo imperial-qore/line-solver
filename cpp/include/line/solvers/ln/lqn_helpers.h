@@ -351,6 +351,7 @@ struct LnInterlockChoice {
  * not do. IT DOWNGRADES, IT DOES NOT REFUSE: whatever refpath cannot carry,
  * 'ilrate' analyses exactly as it did before the option existed.
  *
+ * @param lqn           the layered network structure being analysed
  * @param requested     `config.interlock_method`, case-insensitive; empty means 'ilrate'
  * @param interlocking  `config.interlocking`; false means no correction of any kind, 'none'
  * @param lnmethod      the resolved encoding ("srvn.cs", "moment3", ...)

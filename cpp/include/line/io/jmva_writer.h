@@ -268,7 +268,8 @@ std::string write_jmva(const qn::NetworkStruct<T>& L, const std::string& path,
     // the whole model, so this is not cosmetic.
     f << "    <ReferenceStation number=\"" << C << "\">\n";
     for (std::size_t c = 0; c < C; ++c) {
-        std::size_t ref = L.classes[L.inchain[c][0] - 1].refstat;  // 1-based station
+        // JMVA carries one reference station per chain: the chain anchor
+        std::size_t ref = ::line::api::sn_get_refstat_chain(L)[c];  // 1-based station
         if (L.stations[ref - 1].nodetype == qn::NodeType::Source) {
             for (std::size_t i = 0; i < M; ++i) {
                 const qn::NodeType nt = L.stations[i].nodetype;

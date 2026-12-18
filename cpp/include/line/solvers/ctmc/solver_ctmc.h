@@ -127,6 +127,16 @@ struct CtmcResult {
      * evaluation per (state, source).
      */
     std::vector<std::size_t> vanishing;
+    /**
+     * The SEED CARRY of a vanishing initial state: when the declared initial
+     * state is one of the rows `ctmc_eliminate_vanishing` complements out (an SPN
+     * Transition's DISABLED latch, whose ENABLE is immediate), it is left in zero
+     * time, so the chain starts from its FIRST-ENTRY distribution over the
+     * retained states, its row of (-Q22)^-1 Q21 normalized. Indexed like `space`;
+     * empty when the initial state was retained or is unknown. Read by the
+     * transient analyzer, as MATLAB `DfiltAux.pi0` and JAR `ResultCTMC.getPi0`.
+     */
+    std::vector<T> pi0_seed;
 };
 
 namespace ctmc_detail {
@@ -1356,16 +1366,18 @@ CtmcResult<T> solver_ctmc(const NetworkStruct<T>& sn, const std::vector<NetState
                 if (pev.node == 0 || pev.node > sn.nodes.size()) continue;
                 const std::size_t isf_v = sn.stateful_index(pev.node);
                 if (isf_v == 0 || pev.cls == 0 || pev.cls > sn.nclasses) continue;
-                // THE ARC MULTIPLICITY IS PART OF THE FLOW. A place loses (or
-                // gains) `weight` tokens per firing, not one, so a rate counted
-                // per firing is a firing rate and not a job rate. Measured
-                // against the reference: `spn_closed_fourplaces`, whose cycle moves 2
-                // tokens a firing and the unweighted count reported exactly half
-                // its throughput, while `spn_twomodes`, whose two arcs have
-                // multiplicities 4 and 2, was off by exactly those two factors
-                // at its two places. Multiplicity 1 is the common case and
-                // leaves `spn_basic_closed`/`_open` unchanged.
-                const T flow = T(completed * pev.weight);
+                // THE RATE COUNTS FIRINGS, NOT TOKENS (ruled 2026-12-05), as
+                // `solver_ctmc.m:867-890` and native Python do: one completion
+                // is one departure at each PRE place and one arrival at each
+                // POST place whatever the arc multiplicity. The conversion to
+                // tokens happens ONCE, downstream, in `sn_pn_avg_rates`, which
+                // recovers the mode firing rates from these counts and
+                // multiplies by the arc weights. Weighting here as well (as
+                // this block did until 2026-12-05) applied the multiplicity
+                // twice: `spn_closed_fourplaces` read Tput 1.15385 against the
+                // reference's 0.57692, and `spn_closed_twoplaces` lost flow
+                // balance (P1 Class1 ArvR 0.9136 against Tput 0.9545).
+                const T flow = completed;
                 // EVERY FIRE completion takes the rate complement, not only an
                 // immediate one: `solver_ctmc.m:833-855` complements
                 // `Dfilt_gsync_comp{g}` for all of them, and for a timed mode the
@@ -1556,8 +1568,10 @@ CtmcResult<T> solver_ctmc(const NetworkStruct<T>& sn, const std::vector<NetState
  * A no-op when the model declared no immediate source, which is the common case.
  */
 template <class T>
-void ctmc_eliminate_vanishing(CtmcResult<T>& res) {
+void ctmc_eliminate_vanishing(CtmcResult<T>& res,
+                              std::size_t init = static_cast<std::size_t>(-1)) {
     const T zero = num_traits<T>::from_int(0);
+    res.pi0_seed.clear();
     if (res.vanishing.empty()) {
         res.Qimm = Matrix<T>();
         res.arv_rates_imm.clear();
@@ -1577,6 +1591,23 @@ void ctmc_eliminate_vanishing(CtmcResult<T>& res) {
 
     const mc::StochCompResult<T> sc = mc::ctmc_stochcomp(res.Q, nonimm);
     const std::size_t nk = nonimm.size(), nd = res.vanishing.size();
+
+    // Seed carry: a vanishing initial state is replaced by its first-entry
+    // distribution, the row of sc.X at its position in the eliminated set,
+    // which ctmc_stochcomp orders by ascending state index.
+    if (init < n && is_van[init]) {
+        std::size_t p = 0;
+        for (std::size_t s = 0; s < init; ++s)
+            if (is_van[s]) ++p;
+        if (p < sc.X.rows() && sc.X.cols() == nk) {
+            T tot = zero;
+            for (std::size_t a = 0; a < nk; ++a) tot = T(tot + sc.X(p, a));
+            if (tot > zero) {
+                res.pi0_seed.assign(nk, zero);
+                for (std::size_t a = 0; a < nk; ++a) res.pi0_seed[a] = T(sc.X(p, a) / tot);
+            }
+        }
+    }
 
     // The rate complement, batched: one elimination of (-Q22) serves every
     // (stateful, class) pair of both directions, which is what keeps the cost at
@@ -2499,6 +2530,32 @@ CtmcAvg<T> solver_ctmc_avg_from_pi(const NetworkStruct<T>& sn, const CtmcResult<
         a.CN[k - 1] = std::isfinite(nk) && num_traits<T>::to_double(a.XN[k - 1]) > 0
                           ? T(num_traits<T>::from_double(nk) / a.XN[k - 1])
                           : zero;
+    }
+
+    // MATCHING (FCFM) stations: matched jobs leave inside the ARV transition,
+    // so there is no departure to count. The matched throughput comes from the
+    // stationary probabilities (matching::matching_tput), nothing is in service,
+    // and the response time is QLen over the ACCEPTED arrival rate, so an arrival
+    // matched at once counts with zero wait and a lost one does not count.
+    for (std::size_t ist = 1; ist <= M; ++ist) {
+        if (!qn::matching::is_matching(sn, ist)) continue;
+        const std::size_t isf = sn.stateful_of_station(ist);
+        if (isf == 0) continue;
+        std::vector<const std::vector<T>*> rows;
+        std::vector<double> prob;
+        rows.reserve(n);
+        prob.reserve(n);
+        for (std::size_t s = 0; s < n; ++s) {
+            rows.push_back(&r.space[s].local[isf - 1]);
+            prob.push_back(num_traits<T>::to_double(p[s]));
+        }
+        const qn::matching::Tput mt = qn::matching::matching_tput(sn, ist, rows, prob);
+        for (std::size_t k = 0; k < R; ++k) {
+            a.TN(ist - 1, k) = num_traits<T>::from_double(mt.X[k]);
+            a.UN(ist - 1, k) = zero;
+            a.RN(ist - 1, k) = mt.acc[k] > 0 ? T(a.QN(ist - 1, k) / num_traits<T>::from_double(mt.acc[k]))
+                                             : zero;
+        }
     }
     return a;
 }

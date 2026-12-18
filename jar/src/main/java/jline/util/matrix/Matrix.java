@@ -3132,14 +3132,176 @@ public final class Matrix implements Serializable {
         }
         
         int n = getNumRows();
-        
-        // balancing (LAPACK DGEBAL) not implemented, no-op here: see _kb/11-conventions-and-gotchas.md
-        Matrix A = this.copy();
+
+        // Balancing, as LAPACK DGEBAL with JOB = 'B' (the step Higham 2005 and
+        // the LAPACK-based expm implementations apply first). Rows and columns
+        // that isolate an eigenvalue are permuted to the bottom and to the left,
+        // then the remaining block ilo..ihi is scaled by powers of 2 so that each
+        // row and column have comparable 2-norms. B = D^-1 P^T A P D is similar
+        // to A and exp(A) = P D exp(B) D^-1 P^T; the scaling is exact in binary
+        // floating point and only shrinks ||B||_1, so the Pade step below needs
+        // fewer squarings and carries a smaller error on badly scaled matrices.
+        double[][] w = new double[n][n];
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+                w[i][j] = get(i, j);
+            }
+        }
+        int[] perm = new int[n];
+        for (int i = 0; i < n; i++) {
+            perm[i] = i;
+        }
         double[] scale = new double[n];
         Arrays.fill(scale, 1.0);
         int ilo = 0;
         int ihi = n - 1;
-        
+        boolean balanced = false;
+        boolean allIsolated = (n == 0);
+        // Rows isolating an eigenvalue (no off-diagonal entry in columns 0..ihi) go to the bottom
+        boolean noconvBal = true;
+        while (noconvBal && !allIsolated) {
+            noconvBal = false;
+            for (int i = ihi; i >= 0; i--) {
+                boolean canSwap = true;
+                for (int j = 0; j <= ihi; j++) {
+                    if (i != j && w[i][j] != 0.0) {
+                        canSwap = false;
+                        break;
+                    }
+                }
+                if (canSwap) {
+                    if (i != ihi) {
+                        double[] rowTmp = w[i];
+                        w[i] = w[ihi];
+                        w[ihi] = rowTmp;
+                        for (int k = 0; k < n; k++) {
+                            double t = w[k][i];
+                            w[k][i] = w[k][ihi];
+                            w[k][ihi] = t;
+                        }
+                        int pt = perm[i];
+                        perm[i] = perm[ihi];
+                        perm[ihi] = pt;
+                        balanced = true;
+                    }
+                    noconvBal = true;
+                    if (ihi == 0) {
+                        allIsolated = true;
+                        break;
+                    }
+                    ihi--;
+                }
+            }
+        }
+        if (!allIsolated) {
+            // Columns isolating an eigenvalue (no off-diagonal entry in rows ilo..ihi) go to the left
+            noconvBal = true;
+            while (noconvBal) {
+                noconvBal = false;
+                int jStart = ilo;
+                for (int j = jStart; j <= ihi; j++) {
+                    boolean canSwap = true;
+                    for (int i = ilo; i <= ihi; i++) {
+                        if (i != j && w[i][j] != 0.0) {
+                            canSwap = false;
+                            break;
+                        }
+                    }
+                    if (canSwap) {
+                        if (j != ilo) {
+                            double[] rowTmp = w[j];
+                            w[j] = w[ilo];
+                            w[ilo] = rowTmp;
+                            for (int k = 0; k < n; k++) {
+                                double t = w[k][j];
+                                w[k][j] = w[k][ilo];
+                                w[k][ilo] = t;
+                            }
+                            int pt = perm[j];
+                            perm[j] = perm[ilo];
+                            perm[ilo] = pt;
+                            balanced = true;
+                        }
+                        noconvBal = true;
+                        ilo++;
+                    }
+                }
+            }
+            // Scale the block ilo..ihi by powers of 2 (DGEBAL, SCLFAC = 2, FACTOR = 0.95)
+            final double sfmin1 = Double.MIN_NORMAL / Math.ulp(1.0);
+            final double sfmax1 = 1.0 / sfmin1;
+            final double sfmin2 = sfmin1 * 2.0;
+            final double sfmax2 = 1.0 / sfmin2;
+            noconvBal = true;
+            while (noconvBal) {
+                noconvBal = false;
+                for (int i = ilo; i <= ihi; i++) {
+                    double c = 0.0;
+                    double r = 0.0;
+                    for (int k = ilo; k <= ihi; k++) {
+                        c = Math.hypot(c, w[k][i]);
+                        r = Math.hypot(r, w[i][k]);
+                    }
+                    double ca = 0.0;
+                    for (int k = 0; k <= ihi; k++) {
+                        ca = Math.max(ca, Math.abs(w[k][i]));
+                    }
+                    double ra = 0.0;
+                    for (int k = ilo; k < n; k++) {
+                        ra = Math.max(ra, Math.abs(w[i][k]));
+                    }
+                    if (c == 0.0 || r == 0.0) {
+                        continue;
+                    }
+                    if (Double.isNaN(c + ca + r + ra)) {
+                        // DGEBAL refuses a NaN entry; leaving the row unscaled lets the
+                        // NaN propagate through the Pade step exactly as without balancing
+                        continue;
+                    }
+                    double g = r / 2.0;
+                    double f = 1.0;
+                    double s = c + r;
+                    while (c < g && Math.max(f, Math.max(c, ca)) < sfmax2 && Math.min(r, Math.min(g, ra)) > sfmin2) {
+                        f *= 2.0;
+                        c *= 2.0;
+                        ca *= 2.0;
+                        r /= 2.0;
+                        g /= 2.0;
+                        ra /= 2.0;
+                    }
+                    g = c / 2.0;
+                    while (g >= r && Math.max(r, ra) < sfmax2 && Math.min(Math.min(f, c), Math.min(g, ca)) > sfmin2) {
+                        f /= 2.0;
+                        c /= 2.0;
+                        g /= 2.0;
+                        ca /= 2.0;
+                        r *= 2.0;
+                        ra *= 2.0;
+                    }
+                    if (c + r >= 0.95 * s) {
+                        continue;
+                    }
+                    if (f < 1.0 && scale[i] < 1.0 && f * scale[i] <= sfmin1) {
+                        continue;
+                    }
+                    if (f > 1.0 && scale[i] > 1.0 && scale[i] >= sfmax1 / f) {
+                        continue;
+                    }
+                    scale[i] *= f;
+                    noconvBal = true;
+                    balanced = true;
+                    for (int k = 0; k < n; k++) {
+                        w[i][k] /= f;
+                    }
+                    for (int k = 0; k < n; k++) {
+                        w[k][i] *= f;
+                    }
+                }
+            }
+        }
+        // An unbalanced matrix goes through unchanged, so the result is the same as without this step
+        Matrix A = balanced ? new Matrix(w) : this.copy();
+
         double nrmA = A.norm1();
         
         Matrix expA;
@@ -3228,18 +3390,21 @@ public final class Matrix implements Serializable {
             }
         }
         
-        // Unbalance the result
-        Matrix result = expA.copy();
-        for (int j = ilo; j <= ihi; j++) {
-            double scj = scale[j];
-            for (int i = 0; i < n; i++) {
-                if (i == j) continue;
-                result.set(j, i, result.get(j, i) * scj);
-                result.set(i, j, result.get(i, j) / scj);
+        // Undo the balancing: exp(A)(perm[i], perm[j]) = scale[i] * exp(B)(i, j) / scale[j]
+        if (!balanced) {
+            return expA.copy();
+        }
+        double[][] out = new double[n][n];
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+                double v = expA.get(i, j);
+                if (i != j) {
+                    v = v * scale[i] / scale[j];
+                }
+                out[perm[i]][perm[j]] = v;
             }
         }
-        
-        return result;
+        return new Matrix(out);
     }
     
     /**
@@ -5953,11 +6118,32 @@ public final class Matrix implements Serializable {
         ComplexMatrix T = new ComplexMatrix(Tr.copy(), new Matrix(n, n));
         ComplexMatrix U = new ComplexMatrix(Ur.copy(), new Matrix(n, n));
 
+        // A nonzero subdiagonal is not always a 2x2 block: commons-math3 leaves its deflation
+        // residue in place. Relative size decides, and of two ADJACENT survivors (never both
+        // genuine) the relatively smaller is the residue: see _kb/03-api-layer.md ("Matrix.schurComplex")
+        double[] relSub = new double[Math.max(n - 1, 0)];
+        for (int i = 0; i < n - 1; i++) {
+            double den = Math.abs(Tr.get(i, i)) + Math.abs(Tr.get(i + 1, i + 1));
+            if (den == 0.0) {
+                den = Tr.elementMaxAbs();
+            }
+            relSub[i] = den > 0.0 ? Math.abs(Tr.get(i + 1, i)) / den : 0.0;
+        }
+        double ulp = Math.ulp(1.0);
+
         // Scan for 2x2 blocks on the diagonal and diagonalize them
         int k = 0;
         while (k < n - 1) {
-            double subdiag = Tr.get(k + 1, k);
-            if (Math.abs(subdiag) > 1e-14) {
+            boolean isBlock = relSub[k] > ulp;
+            if (isBlock && k + 2 < n && relSub[k + 1] > ulp) {
+                if (relSub[k] <= relSub[k + 1]) {
+                    T.set(k + 1, k, new org.apache.commons.math3.complex.Complex(0.0, 0.0));
+                    k += 1;
+                    continue;
+                }
+                T.set(k + 2, k + 1, new org.apache.commons.math3.complex.Complex(0.0, 0.0));
+            }
+            if (isBlock) {
                 // Found a 2x2 block at rows/cols [k, k+1]
                 double a = Tr.get(k, k);
                 double b = Tr.get(k, k + 1);
@@ -5969,7 +6155,7 @@ public final class Matrix implements Serializable {
                 double trace = a + d;
                 double disc = (a - d) * (a - d) + 4.0 * b * c;
 
-                // Complex pair: lambda = trace/2 +/- i*sqrt(-disc)/2. A subdiagonal above the cutoff with
+                // Complex pair: lambda = trace/2 +/- i*sqrt(-disc)/2. A non-negligible subdiagonal with
                 // disc >= 0 is an unsplit REAL pair, which needs a real rotation and real eigenvalues.
                 double realPart = trace / 2.0;
                 double imagPart = 0.0;
@@ -6069,6 +6255,8 @@ public final class Matrix implements Serializable {
 
                 k += 2;  // Skip past the 2x2 block
             } else {
+                // deflation residue below the backward error of the Schur form: drop it
+                T.set(k + 1, k, new org.apache.commons.math3.complex.Complex(0.0, 0.0));
                 k += 1;
             }
         }

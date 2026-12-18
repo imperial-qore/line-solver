@@ -608,10 +608,10 @@ end
 LineConsole.compileDetail('computing the routing table and the chains');
 if any(nodetypes == NodeType.Cache)
     % this also refreshes the routing matrix and the visits
-    refreshChains(self, false); % wantVisits
+    refreshChains(self, true, false); % wantVisits (the two-argument form always propagated), fork-join step deferred
 else
     % this also refreshes the routing matrix and the visits
-    refreshChains(self, true); % wantVisits
+    refreshChains(self, true, false); % wantVisits, fork-join step deferred
 end
 LineConsole.compileDetail('found %s over %s', LineConsole.plural(self.sn.nchains,'chain'), ...
     LineConsole.plural(self.sn.nclasses,'class','classes'));
@@ -641,50 +641,11 @@ self.ratesDirty = false;
 % (see MNetwork.structVersion) is treated as stale.
 self.structVersion = self.structVersion + 1;
 
-if any(sn.fj(:)) && ~self.isFJAugmented % if there are forks
-    % Recompute visits post-mmt: sum auxiliary-class visits into originals (skipped on FJ tag-augmented copies) -- see _kb/04-networkstruct.md
-    %try
-    [nonfjmodel, fjclassmap, forkmap, fanOut] = ModelAdapter.mmt(self);
-    if any(fanOut==1)
-        % in this case, one of the forks is degenerate with a single
-        % outgoing link so no visit correction is needed
-        line_warning(mfilename,'The specified fork-join topology has partial support, only SolverJMT simulation results may be reliable.\n');
-        %    return;
-    end
-    fsn = nonfjmodel.getStruct();
-    for new_chain=(sn.nchains+1):fsn.nchains
-        anyAuxClass = fsn.inchain{new_chain}(1);
-        origFork = forkmap(anyAuxClass);
-        origChain = find(sn.chains(:,fjclassmap(anyAuxClass))); % original chain of the class
-        fsn.nodevisits{new_chain}(fsn.nodetype == NodeType.Source | fsn.nodetype == NodeType.Sink | fsn.nodetype == NodeType.Fork,:) = 0;
-        Vaux = fsn.nodevisits{new_chain}(:,fsn.inchain{new_chain});
-        if fsn.nnodes ~= sn.nnodes
-            % Build mapping from fsn nodes to sn nodes by name
-            % This handles cases where ClassSwitch/Source/Sink differ between models
-            VauxMapped = zeros(sn.nnodes, size(Vaux,2));
-            for fsnRow = 1:fsn.nnodes
-                nodeName = fsn.nodenames{fsnRow};
-                snRow = find(strcmp(sn.nodenames, nodeName), 1);
-                if ~isempty(snRow)
-                    % This fsn node exists in sn - copy its visit data
-                    VauxMapped(snRow, :) = Vaux(fsnRow, :);
-                end
-                % Nodes not in sn (ClassSwitch, Source, Sink) are skipped
-            end
-            Vaux = VauxMapped;
-        end
-        X = sn.nodevisits{origChain};
-        for jaux=1:length(fsn.inchain{new_chain})
-            % Pair via fjclassmap explicitly; positional pairing against sn.inchain{origChain} breaks under mmt confinement -- see _kb/04-networkstruct.md
-            a = fsn.inchain{new_chain}(jaux);
-            if a > length(fjclassmap) || fjclassmap(a) <= 0
-                continue; % not an auxiliary class
-            end
-            j = fjclassmap(a); % original class mirrored by aux class a
-            self.sn.nodevisits{origChain}(:,j) = sn.nodeparam{origFork}.fanOut*(X(:,j) + Vaux(:,jaux));
-        end
-    end
-end
+% Fork-join corrections of the visits (single-token station visits, auxiliary
+% node visits). A separate step because refreshChains repeats it whenever it
+% recomputes the visits of a compiled model.
+refreshForkJoinVisits(self);
+sn = self.sn;
 
 LineConsole.compileDetail('refreshing finite capacity regions');
 sn = refreshRegions(self);

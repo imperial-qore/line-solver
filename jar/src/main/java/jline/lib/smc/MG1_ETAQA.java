@@ -6,6 +6,8 @@
  */
 package jline.lib.smc;
 
+import jline.io.ErrorId;
+import jline.io.LineInputException;
 import jline.util.matrix.Matrix;
 
 public final class MG1_ETAQA {
@@ -230,20 +232,53 @@ public final class MG1_ETAQA {
 
     /**
      * Computes the G matrix for M/G/1-type Markov chains. Port of
-     * MG1_G_ETAQA.m: the generator is uniformized by dividing through by
-     * -min(diag(A1)) and adding the identity back onto A1, then handed to
-     * cyclic reduction.
+     * MG1_G_ETAQA.m. The input is DISCRETE when every row of
+     * [A0 A1 ... A_max] sums to 1 and CONTINUOUS when every row sums to 0,
+     * each within 1e-12 scaled by max(1, sum(abs(row))); anything else is
+     * LINE:input:Argument. A discrete input goes to cyclic reduction as it
+     * is; a generator is first uniformized by dividing through by
+     * -min(diag(A1)) and adding the identity back onto A1.
      *
-     * The uniformization is UNCONDITIONAL because the reference's own
-     * discrete-time test is write-only: MG1_G_ETAQA.m assigns a flag named
-     * isdicrete and reads one named isdiscrete, so the branch never changes.
-     * For the generators LINE passes it that is the correct branch anyway.
+     * Until 2026-12-05 the reference assigned a flag named isdicrete and read
+     * one named isdiscrete, so every input was uniformized, and this port
+     * reproduced that.
      */
     public static Matrix mg1_g_etaqa(Matrix A) {
         int r = A.getNumRows();
         if (A.getNumCols() % r != 0) {
             throw new IllegalArgumentException(
                     "MG1_G_ETAQA: A is not a block sequence of A's width");
+        }
+        boolean discrete = true;
+        boolean continuous = true;
+        double minRow = Double.POSITIVE_INFINITY;
+        double maxRow = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i < r; i++) {
+            double rowsum = 0.0;
+            double rowabs = 0.0;
+            for (int j = 0; j < A.getNumCols(); j++) {
+                double v = A.get(i, j);
+                rowsum += v;
+                rowabs += Math.abs(v);
+            }
+            double rowtol = 1e-12 * Math.max(1.0, rowabs);
+            if (Math.abs(rowsum - 1.0) > rowtol) {
+                discrete = false;
+            }
+            if (Math.abs(rowsum) > rowtol) {
+                continuous = false;
+            }
+            minRow = Math.min(minRow, rowsum);
+            maxRow = Math.max(maxRow, rowsum);
+        }
+        if (discrete) {
+            return MG1_pi.mg1_cr(A.copy());
+        }
+        if (!continuous) {
+            throw new LineInputException(ErrorId.input("Argument"),
+                    "MG1_G_ETAQA: the rows of [A0 A1 ... A_max] must all sum to 1 (discrete time) "
+                            + "or all to 0 (continuous time); row sums range over [" + minRow + ", "
+                            + maxRow + "]");
         }
         Matrix A1 = A.extractCols(r, 2 * r);
         double t = Double.MAX_VALUE;
@@ -273,9 +308,10 @@ public final class MG1_ETAQA {
      * left-hand side is one fixed m x m system, so the n-th moment costs n
      * solves of that size however heavy the tail is.
      *
-     * REPRODUCED REFERENCE DEFECT: F0j is built from block dega down to block
-     * 2 but indexed from 1, so F0j(j) is the tail sum starting at j+1 rather
-     * than at j.
+     * REFERENCE INDEXING: F0j is built from block dega down to block 2 and
+     * indexed from 1, so F0j(j) is the tail sum starting at j+1. That is the
+     * definition the moment formula uses, not a defect (the moments agree
+     * with a truncated CTMC to 1e-9, checked 2026-12-05).
      */
     public static double mg1_qlen_etaqa(Matrix B, Matrix A, Matrix pi, int n) {
         int m = A.getNumRows();
@@ -340,7 +376,7 @@ public final class MG1_ETAQA {
             fhat0j[j - 1] = Bw.extractCols(mb + (j - 1) * m, mb + j * m).add(fhat0j[j]);
         }
 
-        // F0(j) = sum_{l>=j+1} A(l), the reference's off-by-one indexing
+        // F0(j) = sum_{l>=j+1} A(l), the reference's indexing (a definition, not a defect)
         int nf0 = dega - 1;
         Matrix[] f0j = new Matrix[nf0 > 0 ? nf0 : 0];
         if (nf0 > 0) {

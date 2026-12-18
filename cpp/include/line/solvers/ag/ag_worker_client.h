@@ -23,6 +23,7 @@
  * through the reversed rates, so anyone holding them can solve it.
  */
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstddef>
@@ -32,17 +33,11 @@
 #include <string>
 #include <vector>
 
-#include <arpa/inet.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
-
 #include "json.hpp"
 
 #include "line/util/error.h"
 #include "line/util/matrix.h"
+#include "line/util/platform.h"
 
 namespace line {
 namespace ag {
@@ -87,7 +82,7 @@ class AgWorkerPool {
                 "AgOptions::endpoints to \"host:port\" strings, each one an ag-worker "
                 "started with 'java -cp jline.jar jline.cli.AgWorker -p <port>'");
         }
-        fds_.assign(endpoints_.size(), -1);
+        fds_.assign(endpoints_.size(), platform::kInvalidSocket);
         live_.assign(endpoints_.size(), true);
     }
 
@@ -120,6 +115,7 @@ class AgWorkerPool {
                     throw ExternalError(ErrorKind{"AgWorker"}, "worker did not acknowledge the assignment");
                 }
             } catch (const std::exception& e) {
+                rethrow_if_terminal(e);
                 std::cerr << "[LINE] Warning: AG worker " << endpoints_[w]
                           << " is unreachable (" << e.what()
                           << "); its agents run on the coordinator instead" << std::endl;
@@ -157,6 +153,7 @@ class AgWorkerPool {
                     pending[k] = false;
                 }
             } catch (const std::exception& e) {
+                rethrow_if_terminal(e);
                 std::cerr << "[LINE] Warning: AG worker " << endpoints_[w]
                           << " failed mid-sweep (" << e.what()
                           << "); its agents are solved on the coordinator for the rest of "
@@ -168,6 +165,16 @@ class AgWorkerPool {
     }
 
   private:
+    void rethrow_if_terminal(const std::exception& e) {
+        const auto* failure = dynamic_cast<const Error*>(&e);
+        if (!failure || !terminal_error_id(failure->id())) return;
+        // A new attempt must assign every agent again after a partial assignment or sweep.
+        for (std::size_t w = 0; w < fds_.size(); ++w) close_one(w);
+        std::fill(live_.begin(), live_.end(), true);
+        assigned_ = false;
+        throw;
+    }
+
     /**
      * Round-robin in agent index order, computed before any connection is
      * attempted so a dead worker does not shift the others' agents. A pure
@@ -215,28 +222,12 @@ class AgWorkerPool {
         const std::string host = ep.substr(0, colon);
         const std::string port = ep.substr(colon + 1);
 
-        addrinfo hints{};
-        hints.ai_family = AF_UNSPEC;
-        hints.ai_socktype = SOCK_STREAM;
-        addrinfo* res = nullptr;
-        if (::getaddrinfo(host.c_str(), port.c_str(), &hints, &res) != 0 || res == nullptr) {
+        platform::ConnectFailure why = platform::ConnectFailure::None;
+        const platform::socket_t fd = platform::tcp_connect_blocking(host, port, timeout_, why);
+        if (why == platform::ConnectFailure::Resolve) {
             throw ExternalError(ErrorKind{"AgWorker"}, "cannot resolve " + ep);
         }
-        int fd = -1;
-        for (addrinfo* p = res; p != nullptr; p = p->ai_next) {
-            fd = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
-            if (fd < 0) continue;
-            timeval tv{};
-            tv.tv_sec = static_cast<long>(timeout_);
-            tv.tv_usec = static_cast<long>((timeout_ - tv.tv_sec) * 1e6);
-            ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-            ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-            if (::connect(fd, p->ai_addr, p->ai_addrlen) == 0) break;
-            ::close(fd);
-            fd = -1;
-        }
-        ::freeaddrinfo(res);
-        if (fd < 0) throw ExternalError(ErrorKind{"AgWorker"}, "cannot connect to " + ep);
+        if (fd == platform::kInvalidSocket) throw ExternalError(ErrorKind{"AgWorker"}, "cannot connect to " + ep);
         fds_[w] = fd;
     }
 
@@ -244,42 +235,48 @@ class AgWorkerPool {
         const std::string line = msg.dump() + "\n";
         std::size_t sent = 0;
         while (sent < line.size()) {
-            const ssize_t n = ::send(fds_[w], line.data() + sent, line.size() - sent, 0);
-            if (n <= 0) throw ExternalError(ErrorKind{"AgWorker"}, "send failed: " + std::string(std::strerror(errno)));
+            const long n = platform::send_some(fds_[w], line.data() + sent, line.size() - sent);
+            if (n <= 0) throw ExternalError(ErrorKind{"AgWorker"}, "send failed: " + platform::socket_error_text(platform::last_socket_error()));
             sent += static_cast<std::size_t>(n);
         }
         std::string reply;
         char ch = 0;
         while (true) {
-            const ssize_t n = ::recv(fds_[w], &ch, 1, 0);
+            const long n = platform::recv_some(fds_[w], &ch, 1);
             if (n <= 0) throw ExternalError(ErrorKind{"AgWorker"}, "worker closed the connection");
             if (ch == '\n') break;
             reply.push_back(ch);
         }
         nlohmann::json j = nlohmann::json::parse(reply);
-        if (j.contains("error")) throw ExternalError(ErrorKind{"AgWorker"}, j.at("error").get<std::string>());
+        if (j.contains("error")) {
+            const auto message = j.at("error").get<std::string>();
+            const auto id = j.find("errorId");
+            throw_reported_error(id != j.end() && id->is_string() ? id->get<std::string>()
+                                                                  : reported_error_id(message), message);
+            throw ExternalError(ErrorKind{"AgWorker"}, message);
+        }
         return j;
     }
 
     void close_one(std::size_t w) {
-        if (fds_[w] >= 0) {
-            ::close(fds_[w]);
-            fds_[w] = -1;
+        if (fds_[w] != platform::kInvalidSocket) {
+            platform::close_socket(fds_[w]);
+            fds_[w] = platform::kInvalidSocket;
         }
     }
 
     void close_all() {
         for (std::size_t w = 0; w < fds_.size(); ++w) {
-            if (fds_[w] < 0) continue;
+            if (fds_[w] == platform::kInvalidSocket) continue;
             const std::string bye = "{\"op\":\"bye\"}\n";
-            ::send(fds_[w], bye.data(), bye.size(), 0);
+            platform::send_some(fds_[w], bye.data(), bye.size());
             close_one(w);
         }
     }
 
     std::vector<std::string> endpoints_;
     double timeout_;
-    std::vector<int> fds_;
+    std::vector<platform::socket_t> fds_;
     std::vector<bool> live_;
     std::vector<std::vector<std::size_t>> owns_;
     bool assigned_ = false;

@@ -722,11 +722,56 @@ class ModelAdapter:
                 # Then set source->fork and join->sink for diagonal only
                 for r in inchain:
                     oclass_r = oclass_map.get(r)
-                    if oclass_r is not None:
+                    # only a class that forks here enters at the fork, as in mmt.m
+                    if oclass_r is not None and orig_fanout[f, r] > 0:
                         P[oclass_r.get_index0()][oclass_r.get_index0()][source.get_index0(), f] = 1.0
                         # Set join->sink routing (no-op if no join)
                         if has_join:
                             P[oclass_r.get_index0()][oclass_r.get_index0()][join_idx, sink.get_index0()] = 1.0
+
+                # Confine the auxiliary routing to the fork-join scope PER (node,
+                # class), as mmt.m does: a class-aware BFS from the fork over the
+                # ORIGINAL classes' rows, stopping at the join, marks the states a
+                # sibling can occupy, and every other non-infrastructure row of the
+                # auxiliary copies is cleared. Without it the copied out-of-scope
+                # class switches tied every auxiliary class of the chain into ONE
+                # chain (lqn_bpmn's fork layers: 2 chains, MATLAB 11). Only rows no
+                # sibling reaches are cleared, so no throughput moves. An auxiliary
+                # class the BFS never reaches leaves Source straight for Sink.
+                inchain_l = [int(x) for x in inchain]
+                pnnodes = P[inchain_l[0]][inchain_l[0]].shape[0]
+                infra = np.zeros(pnnodes, dtype=bool)
+                infra[f] = True
+                if has_join:
+                    infra[join_idx] = True
+                for nd in range(min(pnnodes, len(nonfjmodel._nodes))):
+                    if isinstance(nonfjmodel._nodes[nd], (Source, Sink)):
+                        infra[nd] = True
+                visited = np.zeros((pnnodes, nclasses), dtype=bool)
+                bfs = []
+                for r in inchain_l:
+                    for s_ in inchain_l:
+                        if np.any(P[r][s_][f, :] > 0) and not visited[f, r]:
+                            visited[f, r] = True
+                            bfs.append((f, r))
+                while bfs:
+                    cn, cc = bfs.pop(0)
+                    for s_ in inchain_l:
+                        for nd in np.where(P[cc][s_][cn, :] > 0)[0]:
+                            if not visited[nd, s_]:
+                                visited[nd, s_] = True
+                                if not has_join or nd != join_idx:
+                                    bfs.append((int(nd), s_))
+                for nd in range(pnnodes):
+                    if infra[nd]:
+                        continue
+                    for r in inchain_l:
+                        if not visited[nd, r]:
+                            for s_ in inchain_l:
+                                P[oclass_map[r].get_index0()][oclass_map[s_].get_index0()][nd, :] = 0.0
+                for r in inchain_l:
+                    if not np.any(visited[:, r]):
+                        P[oclass_map[r].get_index0()][oclass_map[r].get_index0()][source.get_index0(), sink.get_index0()] = 1.0
 
         # see _kb/12-interfaces-and-docs.md (ModelAdapter mmt/fjtag port notes) for rationale
         from ..lang.nodes import ClassSwitch
@@ -1177,15 +1222,23 @@ class ModelAdapter:
 
     @staticmethod
     def _nested_forks(start_node: int, end_node: int, conn: np.ndarray,
-                      forks: np.ndarray, sn) -> np.ndarray:
+                      forks: np.ndarray, sn, seen=None) -> np.ndarray:
         """Find nested forks between start and end nodes."""
         if start_node == end_node:
             return forks
+        # A branch may hold a routing loop (a self-loop, a retry), and the walk
+        # is a pure reachability question, so each node is expanded once: a
+        # second visit cannot clear a flag the first one left set.
+        if seen is None:
+            seen = np.zeros(len(sn.nodetype), dtype=bool)
+        if seen[start_node]:
+            return forks
+        seen[start_node] = True
 
         for i in np.where(conn[start_node, :] > 0)[0]:
             if sn.nodetype[i] == NodeType.FORK:
                 forks[i] = 0
-            forks = forks & ModelAdapter._nested_forks(i, end_node, conn, forks, sn)
+            forks = forks & ModelAdapter._nested_forks(i, end_node, conn, forks, sn, seen)
 
         return forks
 
@@ -1193,9 +1246,16 @@ class ModelAdapter:
     def find_paths(sn, P: np.ndarray, start: int, end_node: int, r: int,
                    to_merge: List[int], QN: np.ndarray, TN: np.ndarray,
                    current_time: float, fjclassmap: np.ndarray,
-                   fjforkmap: np.ndarray, nonfjmodel) -> np.ndarray:
+                   fjforkmap: np.ndarray, nonfjmodel, on_path=None,
+                   visits=None) -> np.ndarray:
         """
         Find response times along each path from start to end_node.
+
+        The walk follows SIMPLE paths only, as findPathsCS does: a path that
+        returns to a node it already holds is a routing loop, not a new branch.
+        Each step is the time of ONE visit times the mean number of visits per
+        entry to that node inside the section (_fj_section_visits), so a
+        station a loop of the section re-enters is charged all its visits.
 
         Args:
             sn: Network structure
@@ -1210,6 +1270,9 @@ class ModelAdapter:
             fjclassmap: Class mapping for auxiliary classes
             fjforkmap: Fork mapping for auxiliary classes
             nonfjmodel: Transformed model
+            on_path: nodes already held by the current path
+            visits: mean visits per entry to each node of the section; None
+                computes it here, at the top of the walk, and hands it down
 
         Returns:
             Array of response times for each parallel path
@@ -1220,9 +1283,19 @@ class ModelAdapter:
             if not np.isnan(station):
                 q_len = np.sum(QN[int(station), to_merge])
                 tput = np.sum(TN[int(station), to_merge])
-                if tput > 0:
-                    return np.array([current_time - q_len / tput])
+                # unguarded, as in findPaths.m/findPathsCS.m: a merge set that
+                # never completes here leaves a NaN/Inf branch fj_ordstat_exp drops
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    return np.array([current_time - np.float64(q_len) / np.float64(tput)])
             return np.array([current_time])
+
+        if visits is None:
+            visits = ModelAdapter._fj_section_visits(P, start, end_node, P.shape[0])
+        if on_path is None:
+            on_path = frozenset()
+        if start in on_path:
+            return np.array([])
+        on_path = on_path | {start}
 
         ri = []
         for i in np.where(P[start, :] > 0)[0]:
@@ -1233,8 +1306,6 @@ class ModelAdapter:
             if not np.isnan(station):
                 q_len = np.sum(QN[int(station), to_merge])
                 tput = np.sum(TN[int(station), to_merge])
-                if tput <= 0:
-                    tput = 1
 
             if sn.nodetype[i] == NodeType.FORK:
                 # Handle nested fork
@@ -1252,7 +1323,7 @@ class ModelAdapter:
                     paths = ModelAdapter.find_paths(
                         sn, P, i, join_idx, r,
                         to_merge + [s], QN, TN, 0,
-                        fjclassmap, fjforkmap, nonfjmodel
+                        fjclassmap, fjforkmap, nonfjmodel, on_path, visits
                     )
 
                     # The inner join fires on the k-th branch completion, k = the
@@ -1276,26 +1347,36 @@ class ModelAdapter:
                     nested_ri = ModelAdapter.find_paths(
                         sn, P, join_idx, end_node, r,
                         to_merge, QN, TN, current_time + d0,
-                        fjclassmap, fjforkmap, nonfjmodel
+                        fjclassmap, fjforkmap, nonfjmodel, on_path, visits
                     )
                     ri.extend(nested_ri)
             else:
                 # Regular node, add response time and continue
+                # unguarded q/t, as in the reference: a zero-throughput station
+                # turns the branch NaN/Inf and fj_ordstat_exp drops it
+                # q/t is the time of ONE visit; a station that a loop of the
+                # section re-enters is visited visits[i] times per entry
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    step = np.float64(q_len) / np.float64(tput)
+                    if i != end_node:
+                        step = step * visits[i]
                 nested_ri = ModelAdapter.find_paths(
                     sn, P, i, end_node, r,
-                    to_merge, QN, TN, current_time + q_len / tput,
-                    fjclassmap, fjforkmap, nonfjmodel
+                    to_merge, QN, TN, current_time + step,
+                    fjclassmap, fjforkmap, nonfjmodel, on_path, visits
                 )
                 ri.extend(nested_ri)
 
-        return np.array(ri) if ri else np.array([current_time])
+        # a dead end (a node that reaches no join) contributes no path, as
+        # in the MATLAB reference (findPaths/findPathsCS return [])
+        return np.array(ri, dtype=float)
 
     @staticmethod
     def find_paths_cs(sn, P: np.ndarray, cur_node: int, end_node: int,
                       cur_class: int, to_merge: List[int], QN: np.ndarray,
                       TN: np.ndarray, current_time: float,
                       fjclassmap: np.ndarray, fjforkmap: np.ndarray,
-                      nonfjmodel, on_path=None, inner=None) -> np.ndarray:
+                      nonfjmodel, on_path=None, inner=None, visits=None) -> np.ndarray:
         """
         Find response times along paths with class switches.
 
@@ -1322,6 +1403,9 @@ class ModelAdapter:
                 order-statistic sojourn the path is charged for crossing it. This
                 is the second output INNER of MATLAB findPathsCS, which
                 fjFixedPoint reads to report FJRespT of an inner pair.
+            visits: mean visits per entry to each row of P inside the section
+                (see _fj_section_visits); None computes it here, at the top of
+                the walk, and hands it down.
 
         Returns:
             Array of response times, one per parallel path
@@ -1332,8 +1416,10 @@ class ModelAdapter:
             if not np.isnan(station):
                 q_len = np.sum(QN[int(station), to_merge])
                 tput = np.sum(TN[int(station), to_merge])
-                if tput > 0:
-                    return np.array([current_time - q_len / tput])
+                # unguarded, as in findPaths.m/findPathsCS.m: a merge set that
+                # never completes here leaves a NaN/Inf branch fj_ordstat_exp drops
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    return np.array([current_time - np.float64(q_len) / np.float64(tput)])
             return np.array([current_time])
 
         ri = []
@@ -1357,6 +1443,11 @@ class ModelAdapter:
         row_idx = cur_class * orig_nodes + cur_node
         if row_idx < 0 or row_idx >= P.shape[0]:
             return np.array([current_time])
+
+        # mean visits per entry to each (class, node) of the section, computed
+        # once at the top of the walk and handed down
+        if visits is None:
+            visits = ModelAdapter._fj_section_visits(P, row_idx, end_node, orig_nodes)
 
         # enumerate SIMPLE paths only: a call mean above one adds a geometric
         # loop through the .Aux class, so the fork-to-join graph is cyclic
@@ -1385,8 +1476,6 @@ class ModelAdapter:
                 if not np.isnan(station):
                     q_len = np.sum(QN[int(station), cur_merge])
                     tput = np.sum(TN[int(station), cur_merge])
-                    if tput <= 0:
-                        tput = 1
 
             # Check if next node is a (nested) Fork
             if sn.nodetype[next_node] == NodeType.FORK:
@@ -1405,7 +1494,7 @@ class ModelAdapter:
                     paths = ModelAdapter.find_paths_cs(
                         sn, P, next_node, join_idx, next_class,
                         cur_merge + [s], QN, TN, 0,
-                        fjclassmap, fjforkmap, nonfjmodel, on_path, inner
+                        fjclassmap, fjforkmap, nonfjmodel, on_path, inner, visits
                     )
 
                     # Compute E[max] for synchronization
@@ -1427,19 +1516,77 @@ class ModelAdapter:
                     nested_ri = ModelAdapter.find_paths_cs(
                         sn, P, join_idx, end_node, next_class,
                         cur_merge, QN, TN, current_time + d0,
-                        fjclassmap, fjforkmap, nonfjmodel, on_path, inner
+                        fjclassmap, fjforkmap, nonfjmodel, on_path, inner, visits
                     )
                     ri.extend(nested_ri)
             else:
                 # Regular node: add response time and continue
+                # unguarded q/t, as in the reference: a zero-throughput station
+                # turns the branch NaN/Inf and fj_ordstat_exp drops it
+                # q/t is the time of ONE visit; a station that a loop of the
+                # section re-enters is visited visits[transition] times per
+                # entry, and the simple-path walk never follows that loop itself
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    step = np.float64(q_len) / np.float64(tput)
+                    if next_node != end_node:
+                        step = step * visits[transition]
                 nested_ri = ModelAdapter.find_paths_cs(
                     sn, P, next_node, end_node, next_class,
-                    cur_merge, QN, TN, current_time + q_len / tput,
-                    fjclassmap, fjforkmap, nonfjmodel, on_path, inner
+                    cur_merge, QN, TN, current_time + step,
+                    fjclassmap, fjforkmap, nonfjmodel, on_path, inner, visits
                 )
                 ri.extend(nested_ri)
 
-        return np.array(ri) if ri else np.array([current_time])
+        # a dead end (a node that reaches no join) contributes no path, as
+        # in the MATLAB reference (findPaths/findPathsCS return [])
+        return np.array(ri, dtype=float)
+
+    @staticmethod
+    def _fj_section_visits(P: np.ndarray, start_row: int, end_node: int,
+                           orig_nodes: int) -> np.ndarray:
+        """Mean visits per entry to each row of P inside a fork-join section.
+
+        The section is every row P reaches from START_ROW without entering
+        END_NODE, which is absorbing in every class; rows are class-major,
+        row = class * orig_nodes + node. Entry x of the result is N(x, x) of the
+        section's fundamental matrix N = (I - Q)^-1, the mean number of visits a
+        token that has just entered x makes to x before it leaves the section:
+        1/(1-p) at a station with a self-loop of probability p. A row that no
+        loop of the section re-enters, and every row outside the section,
+        carries exactly 1, so a loop-free section charges what it did before
+        to the last bit.
+        """
+        n = P.shape[0]
+        v = np.ones(n)
+        inside = np.zeros(n, dtype=bool)
+        inside[start_row] = True
+        todo = [start_row]
+        while todo:
+            x = todo.pop()
+            for y in np.where(P[x, :] > 0)[0]:
+                if y % orig_nodes == end_node or inside[y]:
+                    continue
+                inside[y] = True
+                todo.append(y)
+        idx = np.where(inside)[0]
+        Q = P[np.ix_(idx, idx)]
+        # rows on a cycle of the section: x reaches itself through Q
+        m = len(idx)
+        cyclic = np.zeros(m, dtype=bool)
+        for a in range(m):
+            seen = np.zeros(m, dtype=bool)
+            stack = list(np.where(Q[a, :] > 0)[0])
+            while stack:
+                b = stack.pop()
+                if seen[b]:
+                    continue
+                seen[b] = True
+                stack.extend(np.where(Q[b, :] > 0)[0])
+            cyclic[a] = seen[a]
+        if np.any(cyclic):
+            Nf = np.linalg.inv(np.eye(m) - Q)
+            v[idx[cyclic]] = np.diag(Nf)[cyclic]
+        return v
 
     @staticmethod
     def paths(sn, P: np.ndarray, cur_node: int, end_node: int, r: int,

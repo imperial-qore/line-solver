@@ -9,7 +9,7 @@
  *
  * Every entry is its reference script's model and its `__main__` block, in the
  * same order and with the same solvers and methods. What the port cannot answer
- * it refuses BY NAME: JMT, LDES and LQNS have no C++ engine, and
+ * it refuses BY NAME: whatever the JMT, LDES and LQNS clients cannot serve, and
  * `getAvgChainTable` has no C++ counterpart. Two of these scripts
  * (`cqn_mmpp2_service`, `cqn_twoclass_erl`) run ONLY wrapper solvers, so they
  * build their model and refuse both calls rather than answering with a native

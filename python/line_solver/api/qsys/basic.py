@@ -5,7 +5,6 @@ Native Python implementations for M/M/1, M/M/k, M/G/1, G/M/1, and M/G/inf queues
 """
 
 import numpy as np
-from math import factorial
 from typing import Dict, Optional, Any
 
 
@@ -321,18 +320,15 @@ def qsys_mmck(lambda_val: float, mu: float, c: int, K: int, tPoints=None,
         condMeanWaitingTime, varWaitingTime, varSojournTime; with tPoints the
         waiting/sojourn CDFs, with percentiles (in (0,100)) their percentiles.
     """
-    import math
+    from scipy.special import gammaln
     c = int(c)
     K = int(K)
-    a = lambda_val / mu
-    rho = a / c
-
-    p = np.zeros(K + 1)
-    for n in range(0, c):
-        p[n] = a ** n / math.factorial(n)
-    ac_over_cfact = a ** c / math.factorial(c)
-    for n in range(c, K + 1):
-        p[n] = ac_over_cfact * rho ** (n - c)
+    n = np.arange(K + 1)
+    if lambda_val <= 0 or mu <= 0 or c < 1 or K < c:
+        raise ValueError("qsys_mmck requires positive rates and 1 <= c <= K")
+    log_a = np.log(lambda_val) - np.log(mu)
+    logp = n * log_a - gammaln(np.minimum(n, c) + 1) - np.maximum(n - c, 0) * np.log(c)
+    p = np.exp(logp - logp.max())
     S = float(np.sum(p))
     if not np.isfinite(S) or S <= 0:
         raise ValueError("qsys_mmck: stationary distribution failed to normalize")
@@ -341,7 +337,7 @@ def qsys_mmck(lambda_val: float, mu: float, c: int, K: int, tPoints=None,
     levels = np.arange(K + 1)
     L = float(levels @ p)
     p_K = float(p[K])
-    lambda_eff = lambda_val * (1.0 - p_K)
+    lambda_eff = lambda_val * np.sum(p[:K])
     n_waiting = np.maximum(0, levels - c)
     Lq = float(n_waiting @ p)
     util = lambda_eff / (c * mu)
@@ -379,7 +375,7 @@ def _mmck_res(p, L, Wq, mu, c, K, tPoints, pct):
                                  erlmix_sojourn_ccdf)
     levels = np.arange(K + 1)
     res = {'varQueueLength': float((levels ** 2) @ p) - L ** 2}
-    Pi = p[:K] / (1 - p[K])
+    Pi = p[:K] / np.sum(p[:K])
     res['arrivalDist'] = Pi
     nw = np.arange(c, K)
     m = nw - c + 1
@@ -693,8 +689,12 @@ def qsys_mginf(lambda_val: float, mu: float, k: Optional[int] = None) -> Dict[st
     }
 
     if k is not None:
-        # Poisson probability P(X=k) = exp(-rho) * rho^k / k!
-        result['Pk'] = np.exp(-rho) * (rho ** k) / factorial(k)
+        from operator import index
+        from scipy.stats import poisson
+        k = index(k)
+        if k < 0:
+            raise ValueError("k must be non-negative")
+        result['Pk'] = float(poisson.pmf(k, rho))
 
     return result
 

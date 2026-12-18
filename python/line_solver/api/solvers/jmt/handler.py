@@ -342,7 +342,8 @@ def _write_polling_get_strategy(queue_elem: ET.Element, polling_type: PollingTyp
         value.text = str(int(polling_k))
 
 
-def _write_switchover_service_time_strategy(parent: ET.Element, procid: int, proc, rate: float, scv: float = 1.0):
+def _write_switchover_service_time_strategy(parent: ET.Element, procid: int, proc, rate: float, scv: float = 1.0,
+                                            what: str = 'switchover time'):
     """Write service time strategy for switchover distributions.
 
     Args:
@@ -351,6 +352,8 @@ def _write_switchover_service_time_strategy(parent: ET.Element, procid: int, pro
         proc: Process data (distribution parameters, e.g., list of matrices for PH)
         rate: Service rate (for simple distributions)
         scv: Squared coefficient of variation (for distributions that need it)
+        what: What the distribution is, for the refusal message (the retrial
+            orbit delay is written through this function as well)
     """
     service_time_node = ET.SubElement(parent, 'subParameter')
 
@@ -549,7 +552,7 @@ def _write_switchover_service_time_strategy(parent: ET.Element, procid: int, pro
     else:
         name = getattr(procid, 'name', None) or getattr(ProcessType._value2member_map_.get(procid), 'name', str(procid))
         raise LineUnsupportedError(
-            'SolverJMT cannot export a %s switchover time to JMT.' % name,
+            'SolverJMT cannot export a %s %s to JMT.' % (name, what),
             error_id='LINE:unsupported:Distribution')
 
 
@@ -1363,10 +1366,10 @@ def _write_jsim_file(sn: NetworkStruct, model_path: str, options: SolverJMTOptio
     M = sn.nstations
     K = sn.nclasses
 
-    # BUG-83: sn.isbasdestination is derived, and unlike MATLAB/JAR/C++ the
-    # native struct refresh does not build it, so it is populated here exactly
-    # as ssa/serial.py does. _drop_strategy_text and _jmt_station_cap_assert
-    # both read it to see BAS declared on the UPSTREAM station.
+    # BUG-83: sn.isbasdestination is built by the struct refresh; this strict
+    # pass re-derives it and refuses a polling+BAS station by name.
+    # _drop_strategy_text and _jmt_station_cap_assert both read it to see BAS
+    # declared on the UPSTREAM station.
     from ...state.ctmc_ssg import _populate_isbasblocking
     _populate_isbasblocking(sn)
 
@@ -1610,12 +1613,21 @@ def _write_jsim_file(sn: NetworkStruct, model_path: str, options: SolverJMTOptio
             metric.set('type', 'Arrival Rate')
             metric.set('verbose', 'false')
 
-    # 6. Tardiness - skip Source and Sink (only if classes have deadlines)
+    # 6. Tardiness - skip Source and Sink, and every class without a finite deadline
+    # (MATLAB saveMetrics.m). JMT measures station tardiness against the job's current
+    # station soft deadline, which stays at its initial -1.0 wherever <classSoftDeadlines>
+    # is absent, so for a class without a deadline it read now+1 and grew with the clock;
+    # system tardiness is measured against <userClass softDeadline>, written as 0.0 for
+    # such a class, so it read the system response time. Such a class has zero tardiness
+    # by definition and keeps the 0 _parse_jsim_tardiness starts from, without asking JMT.
+    has_deadline = [bool(np.isfinite(_class_deadline(sn, r))) for r in range(K)]
     for i in range(M):
         node_name, is_source, is_sink, _, _ = _get_station_info(i)
         if is_source or is_sink:
             continue
         for r in range(K):
+            if not has_deadline[r]:
+                continue
             metric = ET.SubElement(sim, 'measure')
             metric.set('alpha', alpha_str)
             metric.set('name', f'Performance_{i+1}')
@@ -1630,8 +1642,10 @@ def _write_jsim_file(sn: NetworkStruct, model_path: str, options: SolverJMTOptio
     # emits the SysTard handles right after the per-station Tard ones, and
     # saveMetric.m blanks nodeType/referenceNode for a system-level index. The
     # measure list is what JMT tests its precision target against, so a missing
-    # one is not merely a missing column.
+    # one is not merely a missing column. Only classes with a finite deadline (see 6).
     for r in range(K):
+        if not has_deadline[r]:
+            continue
         metric = ET.SubElement(sim, 'measure')
         metric.set('alpha', alpha_str)
         metric.set('name', 'Performance_1')
@@ -1864,7 +1878,7 @@ def _write_jsim_file(sn: NetworkStruct, model_path: str, options: SolverJMTOptio
                 # State.toMarginal as in writeJSIM: the raw state is per-class-per-phase, so its first K entries are not the per-class counts.
                 from ...state.marginal import toMarginal
                 _, nir_states, _, _ = toMarginal(
-                    sn, node_idx, np.asarray(s0[stateful_idx]))
+                    sn, node_idx, jsim_preload_row(sn, model, node_idx, np.asarray(s0[stateful_idx])))
                 nir = np.asarray(nir_states)[0, :K].astype(float)
                 has_explicit_state = True
 
@@ -2598,6 +2612,66 @@ def _soft_deadline_text(sn, r) -> str:
     return _matlab_num2str(d) if np.isfinite(d) else '0.0'
 
 
+def jsim_state_candidates(node):
+    """The candidate initial states of a node and their prior, or (None, None).
+
+    A node given several stacked states keeps them as its state space with a prior over the
+    rows (StatefulNode._split_candidate_states), and its current state is row 0. The pair is
+    CURRENT only while the state is still that row 0: a later single-row setState leaves the
+    old pair behind, and then the single row is the declared state, as in MATLAB, where
+    setState replaces the stacked rows.
+    """
+    if node is None:
+        return None, None
+    space = getattr(node, '_state_space', None)
+    prior = getattr(node, '_state_prior', None)
+    state = getattr(node, '_state', None)
+    if space is None or prior is None or state is None:
+        return None, None
+    space = np.atleast_2d(np.asarray(space, dtype=float))
+    prior = np.ravel(np.asarray(prior, dtype=float))
+    if space.shape[0] < 2 or prior.size != space.shape[0]:
+        return None, None
+    row0 = np.ravel(np.asarray(state, dtype=float))
+    if row0.size != space.shape[1] or not np.array_equal(row0, space[0, :]):
+        return None, None
+    return space, prior
+
+
+def jsim_preload_row(sn, model, node_idx: int, state_row):
+    """The state row a JSIM document preloads at a station (MATLAB writeJSIM.m, preload block).
+
+    JSIM preloads ONE state. Several candidate rows are weighted by the node's prior: a prior with
+    a single non-zero entry selects that row, and a prior with more than one is refused, since one
+    document cannot hold a distribution (decision of 2026-12-06, TODO "JSIM preload follows
+    stateprior"). The transient ensemble and the sample paths DRAW each replication's state from
+    the prior before they write the document (SolverJMT._draw_preload), so they reach here with a
+    single row. Without candidates the node's own state row is returned unchanged.
+    """
+    node = None
+    # a state on a strict subset of the stateful nodes is dropped whole by the struct refresh
+    # (Network._refresh_state, as MATLAB getState runs initDefault), and its prior with it
+    if model is not None and not (model.has_init_state() if hasattr(model, 'has_init_state') else True):
+        return state_row
+    if model is not None:
+        nodes = model.get_nodes() if hasattr(model, 'get_nodes') else getattr(model, 'nodes', None)
+        if nodes is not None and node_idx < len(nodes):
+            node = nodes[node_idx]
+    space, prior = jsim_state_candidates(node)
+    if space is None:
+        return state_row
+    nz = np.flatnonzero(prior > 0)
+    if len(nz) > 1:
+        raise LineUnsupportedError(
+            "Station %s has %d initial states with non-zero prior, but a JSIM run preloads a single "
+            "state. Use getTranAvg or sample*, which draw each replication's initial state from the "
+            "prior, or set a prior with one non-zero entry." % (sn.nodenames[node_idx], len(nz)),
+            error_id='LINE:unsupported:Analysis')
+    if len(nz) == 1:
+        return space[int(nz[0]), :]
+    return state_row
+
+
 def jmt_deadline_refusal(sn) -> str:
     """The due date an EDD or EDF station needs and the model does not carry; '' when none is missing.
 
@@ -2633,27 +2707,134 @@ def jmt_deadline_refusal(sn) -> str:
 
 
 def _write_class_soft_deadlines(node_elem: ET.Element, node_idx: int, sn: NetworkStruct):
-    """<classSoftDeadlines> of an EDD or EDF station, one <softDeadline> per class in <userClass> order
+    """<classSoftDeadlines> of a station, one <softDeadline> per class in <userClass> order
     (SimLoader parses them positionally into Queue.setSoftDeadlines). The deadline is RELATIVE to the
     arrival at the station, since the engine adds the current time, as SolverLDES reads
-    sn.classdeadline. Only EDD/EDF stations get it: no other put strategy reads the array (MATLAB
+    sn.classdeadline. Written at every EDD/EDF station (whose buffer it orders) and at every other
+    station, the Source excepted, serving at least one class with a finite deadline: JMT measures
+    station Tardiness against the job's current-station soft deadline, which without the element
+    stays at -1.0 or at the last EDD station's stamp (decision of 2026-12-06; MATLAB
     saveClassSoftDeadlines.m)."""
     n2s = getattr(sn, 'nodeToStation', None)
     if n2s is None or node_idx >= len(n2s) or int(n2s[node_idx]) < 0:
         return
     ist = int(n2s[node_idx])
     sched = sn.sched.get(ist) if isinstance(sn.sched, dict) else sn.sched[ist]
-    if sched not in (SchedStrategy.EDD, SchedStrategy.EDF):
-        return
-    reason = jmt_deadline_refusal(sn)
-    if reason:
-        raise LineUnsupportedError(reason)
+    if sched in (SchedStrategy.EDD, SchedStrategy.EDF):
+        reason = jmt_deadline_refusal(sn)
+        if reason:
+            raise LineUnsupportedError(reason)
+    else:
+        if sn.nodetype is not None and sn.nodetype[node_idx] == NodeType.SOURCE:
+            return
+        # served here (rate not NaN, the test jmt_deadline_refusal applies) with a finite deadline
+        rates = np.atleast_2d(np.asarray(sn.rates, dtype=float)) if getattr(sn, 'rates', None) is not None else None
+        if not any((rates is None or not np.isnan(rates[ist, r])) and np.isfinite(_class_deadline(sn, r))
+                   for r in range(sn.nclasses)):
+            return
     deadlines = ET.SubElement(node_elem, 'classSoftDeadlines')
     for r in range(sn.nclasses):
         d = _class_deadline(sn, r)
-        # a class without a deadline here is not served at this station (refused above otherwise);
-        # the engine never reads its slot
+        # at an EDD/EDF station a class without a deadline is not served there (refused above
+        # otherwise); at any other station it keeps no Tard measure: its slot is never read
         ET.SubElement(deadlines, 'softDeadline').text = '%.12f' % (d if np.isfinite(d) else 0.0)
+
+
+def _jmt_retrial_processes(sn: NetworkStruct, ist: int, K: int) -> List[Optional[Tuple[ProcessType, Any, float, float]]]:
+    """Per-class orbit delay of station ist as (ProcessType, process, rate, scv), None where a class has no orbit.
+
+    Read from sn.retrialType, retrialProc, retrialMu and retrialPhi, which hold the
+    delay of every class configured with set_retrial. The SCV is carried because the
+    Gamma, Pareto, Weibull, Lognormal and Uniform arms rebuild their parameters from it.
+
+    A retrial WITH A LIMIT is not refused here. Where its buffer can fill, the gate
+    refuses it (jmt_buffer_capacity_refusal: JMT reads no "retrial with limit" drop
+    rule); where it cannot, no job ever enters the orbit, so the delay written here
+    is never sampled. This is what MATLAB writeJSIM does.
+    """
+    rtype = getattr(sn, 'retrialType', None)
+    if rtype is None or ist is None or ist < 0:
+        return [None] * K
+    rtype = np.atleast_2d(np.asarray(rtype))
+    if ist >= rtype.shape[0]:
+        return [None] * K
+    rproc = getattr(sn, 'retrialProc', None)
+    rmu = np.asarray(sn.retrialMu, dtype=float)
+    rphi = np.asarray(sn.retrialPhi, dtype=float)
+    out: List[Optional[Tuple[ProcessType, Any, float, float]]] = []
+    for r in range(K):
+        # The orbit is keyed on retrialType, which is 0 exactly when no delay is
+        # set (Python's ProcessType starts at EXP = 1). retrialProc holds a
+        # (D0, D1) only for a Markovian delay and MATLAB's getProcess parameter
+        # list otherwise (Det, Gamma, Uniform, Lognormal, ...), whose arms below
+        # read the rate and SCV instead.
+        if r >= rtype.shape[1] or int(rtype[ist, r]) == 0:
+            out.append(None)
+            continue
+        proc = None
+        if rproc is not None and ist < len(rproc) and r < len(rproc[ist]):
+            proc = rproc[ist][r]
+        out.append((ProcessType(int(rtype[ist, r])), proc, float(rmu[ist, r]), float(rphi[ist, r])))
+    return out
+
+
+def _jmt_station_retrial_refusal(sn: NetworkStruct, ist: int) -> str:
+    """Why station ist cannot be written to JSIM because of its retrial orbit; '' when it can.
+
+    JMT's retrial Queue constructor takes the orbit distributions in place of the
+    impatience section, so patience or balking on a station that also has a retrial
+    would be dropped without a trace. MATLAB and the JAR still drop it (TODO.md).
+    """
+    K = int(sn.nclasses)
+    if not any(d is not None for d in _jmt_retrial_processes(sn, ist, K)):
+        return ''
+    imp = getattr(sn, 'impatienceDist', None)
+    for r in range(K):
+        has_patience = (imp is not None and 0 <= ist < len(imp) and r < len(imp[ist])
+                        and imp[ist][r] is not None)
+        if has_patience or _has_queue_length_balking(sn, ist, r):
+            name = sn.nodenames[int(sn.stationToNode[ist])]
+            return ("SolverJMT: station '%s' combines a retrial orbit with patience or balking "
+                    "(class '%s'). JMT's retrial queue has no impatience section, so the patience "
+                    "would be silently dropped. Use SolverCTMC, SolverSSA or SolverLDES."
+                    % (name, sn.classnames[r]))
+    return ''
+
+
+def jmt_retrial_refusal(sn: NetworkStruct) -> str:
+    """The first station whose retrial the JSIM writer refuses; '' when there is none.
+
+    Asked by SolverJMT's gate (jmt_method_refusal) and by the writer, so
+    supportsModelMethod and the run give the same answer.
+    """
+    for ist in range(int(sn.nstations)):
+        why = _jmt_station_retrial_refusal(sn, ist)
+        if why:
+            return why
+    return ''
+
+
+def _write_retrial_distributions(queue: ET.Element, classnames: List[str],
+                                 dists: List[Optional[Tuple[ProcessType, Any, float, float]]]) -> None:
+    """Write the orbit delay of each class, as MATLAB saveRetrialDistributions does.
+
+    The section sits between the drop strategies and the get strategy of a queue
+    that has a retrial. A class with no orbit gets an Exp(1) placeholder, which is
+    what MATLAB writes, so the array has one entry per class in class order.
+    """
+    param = ET.SubElement(queue, 'parameter')
+    param.set('array', 'true')
+    param.set('classPath', 'jmt.engine.NetStrategies.ServiceStrategy')
+    param.set('name', 'retrialDistributions')
+    for r, d in enumerate(dists):
+        ET.SubElement(param, 'refClass').text = classnames[r]
+        if d is None:
+            _write_switchover_service_time_strategy(param, ProcessType.EXP, None, 1.0,
+                                                    what='retrial delay')
+        else:
+            procid, proc, rate, scv = d
+            _write_switchover_service_time_strategy(param, procid, proc, rate, scv,
+                                                    what='retrial delay')
 
 
 def _write_queue_node(node_elem: ET.Element, node_idx: int, sn: NetworkStruct, classnames: List[str],
@@ -2742,6 +2923,19 @@ def _write_queue_node(node_elem: ET.Element, node_idx: int, sn: NetworkStruct, c
         # blocking queue was exported as a DROPPING one instead.
         value.text = _drop_strategy_text(sn, ist, r)
 
+    # Retrial orbit (MATLAB writeJSIM): a queue with a retrial takes the retrial
+    # Queue constructor, whose orbit distributions sit where the impatience section
+    # would be, so the two are never written together (see the impatience block).
+    retrial_dists = _jmt_retrial_processes(sn, ist, K)
+    has_retrial = any(d is not None for d in retrial_dists)
+    if has_retrial:
+        # The gate refuses this first (jmt_retrial_refusal); asked again so a
+        # direct writer call cannot emit a station whose patience JMT would drop.
+        why = _jmt_station_retrial_refusal(sn, ist)
+        if why:
+            raise LineUnsupportedError(why, error_id='LINE:unsupported:Structure')
+        _write_retrial_distributions(queue, classnames, retrial_dists)
+
     # 3. Queue get strategy
     # Check if this is a polling queue
     is_polling_queue = False
@@ -2825,41 +3019,44 @@ def _write_queue_node(node_elem: ET.Element, node_idx: int, sn: NetworkStruct, c
             sub_param.set('classPath', 'jmt.engine.NetStrategies.QueuePutStrategies.TailStrategy')
             sub_param.set('name', 'TailStrategy')
 
-    # see _kb/06-solver-catalog.md (JMT: "impatience (reneging/balking) export")
-    impatience_param = ET.SubElement(queue, 'parameter')
-    impatience_param.set('array', 'true')
-    impatience_param.set('classPath', 'jmt.engine.NetStrategies.ImpatienceStrategies.Impatience')
-    impatience_param.set('name', 'Impatience')
-
-    for r in range(K):
-        ref_class = ET.SubElement(impatience_param, 'refClass')
-        ref_class.text = classnames[r]
-
-        pdist = None
-        if getattr(sn, 'impatienceDist', None) is not None                 and 0 <= ist < len(sn.impatienceDist) and r < len(sn.impatienceDist[ist]):
-            pdist = sn.impatienceDist[ist][r]
-        imp_sub = ET.SubElement(impatience_param, 'subParameter')
+    # Impatience is withdrawn on a retrial queue: MATLAB writeJSIM takes the retrial
+    # constructor (orbit, get, put) instead of the impatience one (get, put, impatience).
+    if not has_retrial:
         # see _kb/06-solver-catalog.md (JMT: "impatience (reneging/balking) export")
-        if _has_queue_length_balking(sn, ist, r):
-            imp_sub.set('classPath', 'jmt.engine.NetStrategies.ImpatienceStrategies.Balking')
-            imp_sub.set('name', 'Balking')
-            nservers_ist = None
-            if sn.nservers is not None and ist < np.asarray(sn.nservers).ravel().size:
-                nservers_ist = np.asarray(sn.nservers).ravel()[ist]
-            _write_balking_strategy(imp_sub, _balking_thresholds(sn, ist, r), nservers_ist)
-        elif pdist is not None:
-            imp_sub.set('classPath', 'jmt.engine.NetStrategies.ImpatienceStrategies.Reneging')
-            imp_sub.set('name', 'Reneging')
-            _write_distribution_param(imp_sub, pdist)
-        else:
-            # No impatience configured: still a Reneging entry, carrying null.
-            # Naming the entry after the abstract Impatience type left JMT's
-            # SimLoader with a class it cannot instantiate (MATLAB
-            # saveImpatience.m emits Reneging in both cases).
-            imp_sub.set('classPath', 'jmt.engine.NetStrategies.ImpatienceStrategies.Reneging')
-            imp_sub.set('name', 'Reneging')
-            value = ET.SubElement(imp_sub, 'value')
-            value.text = 'null'
+        impatience_param = ET.SubElement(queue, 'parameter')
+        impatience_param.set('array', 'true')
+        impatience_param.set('classPath', 'jmt.engine.NetStrategies.ImpatienceStrategies.Impatience')
+        impatience_param.set('name', 'Impatience')
+
+        for r in range(K):
+            ref_class = ET.SubElement(impatience_param, 'refClass')
+            ref_class.text = classnames[r]
+
+            pdist = None
+            if getattr(sn, 'impatienceDist', None) is not None                     and 0 <= ist < len(sn.impatienceDist) and r < len(sn.impatienceDist[ist]):
+                pdist = sn.impatienceDist[ist][r]
+            imp_sub = ET.SubElement(impatience_param, 'subParameter')
+            # see _kb/06-solver-catalog.md (JMT: "impatience (reneging/balking) export")
+            if _has_queue_length_balking(sn, ist, r):
+                imp_sub.set('classPath', 'jmt.engine.NetStrategies.ImpatienceStrategies.Balking')
+                imp_sub.set('name', 'Balking')
+                nservers_ist = None
+                if sn.nservers is not None and ist < np.asarray(sn.nservers).ravel().size:
+                    nservers_ist = np.asarray(sn.nservers).ravel()[ist]
+                _write_balking_strategy(imp_sub, _balking_thresholds(sn, ist, r), nservers_ist)
+            elif pdist is not None:
+                imp_sub.set('classPath', 'jmt.engine.NetStrategies.ImpatienceStrategies.Reneging')
+                imp_sub.set('name', 'Reneging')
+                _write_distribution_param(imp_sub, pdist)
+            else:
+                # No impatience configured: still a Reneging entry, carrying null.
+                # Naming the entry after the abstract Impatience type left JMT's
+                # SimLoader with a class it cannot instantiate (MATLAB
+                # saveImpatience.m emits Reneging in both cases).
+                imp_sub.set('classPath', 'jmt.engine.NetStrategies.ImpatienceStrategies.Reneging')
+                imp_sub.set('name', 'Reneging')
+                value = ET.SubElement(imp_sub, 'value')
+                value.text = 'null'
 
     # Server section
     server = ET.SubElement(node_elem, 'section')
@@ -5120,7 +5317,9 @@ def _write_fork_node(node_elem: ET.Element, node_idx: int, sn: NetworkStruct, cl
     value = ET.SubElement(jpl_param, 'value')
     # sn.nodeparam carries fanOut as a float; the parameter is declared
     # java.lang.Integer, so JMT's Integer(String) ctor rejects "1.0" outright.
-    value.text = str(int(round(float(fan_out))))
+    # Rounded half away from zero as MATLAB int2str does (Python's round() is
+    # half-to-even, which wrote 2 for a mean fanout of 2.5 where MATLAB writes 3).
+    value.text = str(int(np.floor(float(fan_out) + 0.5)))
 
     # block parameter
     block_param = ET.SubElement(fork, 'parameter')
@@ -5771,8 +5970,36 @@ def _jmt_unmeasured_value(sn: NetworkStruct, r: int, i: Optional[int] = None) ->
                 return 0.0
             if i is not None and 0 <= i < v.shape[0] and float(v[i, r]) == 0.0:
                 return 0.0
+            if i is not None and 0 <= i < v.shape[0] and not _jmt_class_arrives_at_join(sn, c, i, r):
+                return 0.0
             return float('nan')
     return float('nan')
+
+
+def _jmt_class_arrives_at_join(sn: NetworkStruct, c: int, i: int, r: int) -> bool:
+    """False only at a Join that class r departs without ever arriving in (getResults.m).
+
+    A Join is the one station where visits and presence part: sn.visits counts the parents
+    it RELEASES, while the jobs it holds are the siblings that ARRIVE. When the parent's class
+    differs from the class its siblings arrive in (a class switch after the Fork,
+    fj_cs_postfork), the parent's class departs the Join without ever waiting there, so its
+    unmeasured queue measures are exactly 0. A class arrives iff a station it visits routes
+    into the Join in that class.
+    """
+    nd = int(np.asarray(sn.stationToNode).ravel()[i])
+    if int(sn.nodetype[nd]) != int(NodeType.JOIN):
+        return True
+    K = sn.nclasses
+    v = np.asarray(sn.visits[c])
+    jsf = int(np.asarray(sn.stationToStateful).ravel()[i])
+    rt = np.asarray(sn.rt.todense() if hasattr(sn.rt, 'todense') else sn.rt)
+    for s in range(K):
+        if not sn.chains[c, s]:
+            continue
+        for src in np.flatnonzero(v[:, s] > 0):
+            if rt[int(src) * K + s, jsf * K + r] > 0:
+                return True
+    return False
 
 
 def _parse_jsim_tardiness(result_path: str, sn: NetworkStruct):
@@ -5979,7 +6206,9 @@ def _parse_jmva_results(result_path: str, sn: NetworkStruct):
     ST = np.where(np.isnan(ST), 0.0, ST)
 
     nservers = np.asarray(sn.nservers, dtype=float).ravel()
-    refstat = np.asarray(sn.refstat).ravel().astype(int)
+    # JMVA carries one reference station per chain (write_jmva exports the
+    # chain anchor), so its chain measures are gauged there, not at refstat[k]
+    refstatchain = np.asarray(demands.refstatchain).ravel().astype(int)
     station_to_node = np.asarray(sn.stationToNode).ravel().astype(int)
     nodenames = sn.nodenames if sn.nodenames else []
 
@@ -6032,7 +6261,7 @@ def _parse_jmva_results(result_path: str, sn: NetworkStruct):
                     # station in this chain, so it holds none of the chain's
                     # measure. MATLAB reaches the same rows as 0*Inf = NaN.
                     stc = STchain[i, c]
-                    vref = Vchain[int(refstat[k]), c]
+                    vref = Vchain[int(refstatchain[c]), c]
                     if mtype == 'Utilization':
                         if vref == 0:
                             continue
@@ -6363,6 +6592,58 @@ def _compute_region_carried(sn, TN):
     return carried
 
 
+def jmt_log_passages(arrivals, departures):
+    """Pair the arrival and departure records of one logged node BY JOB ID.
+
+    Port of the pairing rule of MATLAB ``JMTIO.parseTranRespT``. ``arrivals``
+    and ``departures`` are iterables of ``(timestamp, job_id, class_idx)``.
+    Returns ``(arrival_ts, response_time, class_idx, job_id)`` per passage, in
+    job-id then time order, the class being the one the job ARRIVED in.
+
+    A job's passages are its arrivals, each matched with the departure that
+    follows it. A dropped job (logged on arrival, never on departure) and a job
+    still inside at the end leave an unmatched arrival, which is discarded; a
+    departure with no arrival before it (a job already at the node when logging
+    started) is discarded too. A fed-back job departs and re-arrives AT THE SAME
+    TIMESTAMP, so records sharing a timestamp are taken departure-first when the
+    job is inside the node and arrival-first otherwise.
+    """
+    job_events = {}
+    for ts, jid, cls in arrivals:
+        job_events.setdefault(jid, []).append((float(ts), +1, cls))
+    for ts, jid, cls in departures:
+        job_events.setdefault(jid, []).append((float(ts), -1, cls))
+    out = []
+    for jid in sorted(job_events):
+        events = sorted(job_events[jid], key=lambda x: x[0])
+        inside = False
+        pend_ts = 0.0
+        pend_cls = 0
+        i = 0
+        n = len(events)
+        while i < n:
+            j = i
+            while j + 1 < n and events[j + 1][0] == events[i][0]:
+                j += 1
+            arvs = [e for e in events[i:j + 1] if e[1] > 0]
+            deps = [e for e in events[i:j + 1] if e[1] < 0]
+            ia = 0
+            idp = 0
+            while ia < len(arvs) or idp < len(deps):
+                if inside and idp < len(deps):
+                    out.append((pend_ts, deps[idp][0] - pend_ts, pend_cls, jid))
+                    inside = False
+                    idp += 1
+                elif ia < len(arvs):
+                    pend_ts, _, pend_cls = arvs[ia]
+                    inside = True
+                    ia += 1
+                else:
+                    idp += 1
+            i = j + 1
+    return out
+
+
 def parse_tran_resp_t(arv_file: str, dep_file: str, class_names: List[str] = None) -> Tuple[List[np.ndarray], np.ndarray, np.ndarray]:
     """
     Parse arrival and departure logs to calculate response times.
@@ -6439,75 +6720,18 @@ def parse_tran_resp_t(arv_file: str, dep_file: str, class_names: List[str] = Non
     class_to_idx = {name: i for i, name in enumerate(all_classes)}
     num_classes = len(all_classes)
 
-    # Mirrors MATLAB parseTranRespT: combine +1 arrivals/-1 departures per
-    # job, sort by timestamp, discard pre-first-arrival data, pair alternately.
-    # Group events by job ID
-    job_events = {}
-    for ts, jid, cls in zip(job_arv_ts, job_arv_id, job_arv_class):
-        if jid not in job_events:
-            job_events[jid] = []
-        # Arrival: +1
-        job_events[jid].append((ts, +1, class_to_idx.get(cls, 0)))
-
-    for ts, jid, cls in zip(job_dep_ts, job_dep_id, job_dep_class):
-        if jid not in job_events:
-            job_events[jid] = []
-        # Departure: -1
-        job_events[jid].append((ts, -1, class_to_idx.get(cls, 0)))
-
-    # Calculate response times per class
+    # Mirrors MATLAB JMTIO.parseTranRespT: arrivals and departures are paired
+    # by job id (see jmt_log_passages for the drop, preload and tie rules).
     class_resp_t = [[] for _ in range(num_classes)]
     all_resp_t = []
     all_arv_ts = []
-
-    for jid, events in job_events.items():
-        if len(events) < 2:
-            continue
-
-        # Sort by timestamp
-        events = sorted(events, key=lambda x: x[0])
-
-        # Find first arrival (event_type = +1)
-        first_arv_idx = None
-        for i, (ts, event_type, cls) in enumerate(events):
-            if event_type > 0:
-                first_arv_idx = i
-                break
-
-        if first_arv_idx is None:
-            continue
-
-        # Find last departure (event_type = -1)
-        last_dep_idx = None
-        for i in range(len(events) - 1, -1, -1):
-            if events[i][1] < 0:
-                last_dep_idx = i
-                break
-
-        if last_dep_idx is None or last_dep_idx <= first_arv_idx:
-            continue
-
-        # Keep only events from first arrival to last departure
-        events = events[first_arv_idx:last_dep_idx + 1]
-
-        # Pair arrivals with departures alternately
-        # Events should now alternate: arv, dep, arv, dep, ...
-        i = 0
-        while i + 1 < len(events):
-            arv_ts, arv_type, arv_cls = events[i]
-            dep_ts, dep_type, dep_cls = events[i + 1]
-
-            # Verify this is an arrival followed by departure
-            if arv_type > 0 and dep_type < 0:
-                resp_t = dep_ts - arv_ts
-                if resp_t >= 0:
-                    class_resp_t[arv_cls].append(resp_t)
-                    all_resp_t.append(resp_t)
-                    all_arv_ts.append(arv_ts)
-                i += 2
-            else:
-                # Skip mismatched events (shouldn't happen normally)
-                i += 1
+    passages = jmt_log_passages(
+        [(ts, jid, class_to_idx.get(cls, 0)) for ts, jid, cls in zip(job_arv_ts, job_arv_id, job_arv_class)],
+        [(ts, jid, class_to_idx.get(cls, 0)) for ts, jid, cls in zip(job_dep_ts, job_dep_id, job_dep_class)])
+    for arv_ts, resp_t, cls_idx, _jid in passages:
+        class_resp_t[cls_idx].append(resp_t)
+        all_resp_t.append(resp_t)
+        all_arv_ts.append(arv_ts)
 
     # Convert to numpy arrays
     class_resp_t = [np.array(rt) if rt else np.array([]) for rt in class_resp_t]
@@ -6646,7 +6870,8 @@ def parse_logs(model, is_node_logged: List[bool], metric_type: str = 'RespT') ->
         metric_type: Type of metric to extract ('RespT' or 'QLen')
 
     Returns:
-        Dict mapping (node_idx, class_idx) to response time data
+        Dict mapping (node_idx, class_idx) to the logged data: 'RespT' and the
+        passage arrival timestamps 't', or 'QLen', 'event' and 't'
     """
     import os
 
@@ -6657,6 +6882,9 @@ def parse_logs(model, is_node_logged: List[bool], metric_type: str = 'RespT') ->
     nclasses = len(class_names) if class_names else 1
 
     log_data = {}
+    ordered_classes = list(class_names) if class_names else None
+    sn = model.getStruct() if hasattr(model, 'getStruct') else None
+    node_preload = None
 
     for ind in range(nnodes):
         if not is_node_logged[ind]:
@@ -6670,14 +6898,40 @@ def parse_logs(model, is_node_logged: List[bool], metric_type: str = 'RespT') ->
             continue
 
         if metric_type == 'RespT':
-            class_resp_t, _, _ = parse_tran_resp_t(arv_file, dep_file)
+            # As JMTIO.parseLogs: t is the arrival timestamp of each passage
+            # (jobResTArvTS), RespT the per-class response times.
+            class_resp_t, _, job_resp_t_arv_ts = parse_tran_resp_t(
+                arv_file, dep_file, ordered_classes)
 
             for r, resp_times in enumerate(class_resp_t):
                 if len(resp_times) > 0:
                     log_data[(ind, r)] = {
                         'RespT': resp_times,
-                        't': np.arange(len(resp_times))  # Placeholder for timestamps
+                        't': job_resp_t_arv_ts,
                     }
+
+        elif metric_type == 'QLen':
+            # As JMTIO.parseLogs: the per-class queue-length trajectory rebuilt
+            # by parseTranState from the node's initial (preload) state.
+            if sn is None or not sn.isstateful[ind]:
+                continue
+            if node_preload is None:
+                from ...sn.transforms import sn_get_state_aggr
+                node_preload = sn_get_state_aggr(sn)
+            isf = int(sn.nodeToStateful[ind])
+            preload = np.zeros(nclasses)
+            if isf in node_preload and node_preload[isf] is not None:
+                pl = np.ravel(np.asarray(node_preload[isf], dtype=float))
+                preload[:min(nclasses, len(pl))] = pl[:min(nclasses, len(pl))]
+            state, evtype, evclass, evjob = parse_tran_state(
+                arv_file, dep_file, preload, ordered_classes)
+            for r in range(nclasses):
+                log_data[(ind, r)] = {
+                    't': state[:, 0],
+                    'QLen': state[:, 1 + r],
+                    'event': [(evtype[e], ind, r, float(state[e, 0]), evjob[e])
+                              for e in range(len(evtype)) if evclass[e] == r],
+                }
 
     return log_data
 

@@ -102,6 +102,12 @@ public class QueueNodeParam extends ServiceNodeParam {
     public jline.util.matrix.Matrix swapGraph;
 
     /**
+     * Matching (FCFM) class compatibility graph (nclasses x nclasses, symmetric
+     * 0/1, zero diagonal), from {@code Matching.setCompatibility}.
+     */
+    public jline.util.matrix.Matrix compatibility;
+
+    /**
      * Round-robin (RR) time-slice (quantum) distribution by job class, from
      * {@code Queue.setQuantum} (Haverkort 1998, Sect. 6.4).
      */

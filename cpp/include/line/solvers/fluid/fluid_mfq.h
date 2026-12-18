@@ -38,6 +38,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <string>
 #include <vector>
 
 #include "line/api/mam/map_moment.h"
@@ -146,6 +147,17 @@ MfqResult fluid_mfq(const qn::NetworkStruct<T>& sn, const MfqTopology& top, doub
         throw UnsupportedError(ErrorKind{"Topology"},
             "fluid mfq: the method solves a single Markov-modulated fluid queue and needs a model "
             "of exactly one open class flowing Source -> Queue -> Sink");
+    // One open class only: each class is solved as a fluid queue of its own, so
+    // several open classes sharing the server would each be analysed as if
+    // alone (MATLAB solver_mfq, JAR MFQAnalyzer and Python MFQMethod refuse it).
+    std::size_t arriving = 0;
+    for (std::size_t r : top.open_classes)
+        if (sn.service[top.source][r].type != lang::ProcessType::DISABLED) ++arriving;
+    if (arriving > 1)
+        throw UnsupportedError(ErrorKind{"Topology"},
+            "fluid mfq: MFQ solves one open class at a single queue; this model has " +
+            std::to_string(arriving) + " open classes sharing the server, which MFQ would analyse "
+            "as if each were alone. Use the priority MFQ (method 'mfq.prio') or another fluid method");
     const lang::Distrib<T>& arr = sn.service[top.source][top.cls];
     const lang::Distrib<T>& svc = sn.service[top.queue][top.cls];
 

@@ -1,6 +1,7 @@
 package jline.solvers.ssa.handlers;
 
 import jline.lang.NetworkStruct;
+import jline.solvers.ssa.SSABatchStats;
 import jline.util.matrix.Matrix;
 
 /** Result returned by solver_ssa_nrm. */
@@ -20,6 +21,11 @@ public final class SolverSSAResultNRM {
     public Matrix StartN;
     /** Derived PREEMPT rate [stations x classes]. */
     public Matrix PreemptN;
+    /**
+     * Per-batch estimates for the batch-means confidence intervals, or null
+     * when the path closed fewer than two batches (see Solver_ssa_nrm.nrm_direct).
+     */
+    public SSABatchStats batchStats;
 
     public SolverSSAResultNRM(Matrix QN, Matrix UN, Matrix RN, Matrix TN, Matrix CN, Matrix XN, NetworkStruct sn) {
         this.QN = QN;

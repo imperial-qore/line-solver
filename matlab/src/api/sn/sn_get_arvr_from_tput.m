@@ -86,9 +86,10 @@ if ~isempty(TH) && ~isempty(TN)
                     actualDlyProb(1:numel(dl)) = dl;
                 end
                 % Find the chain and reference station for this cache
+                refstatchain = sn_get_refstat_chain(sn);
                 for c = 1:sn.nchains
                     inchain = sn.inchain{c};
-                    refstat = sn.refstat(c);
+                    refstat = refstatchain(c); % chain anchor station (sn.refstat is per CLASS, c is a chain)
                     totalTput = sum(TN(refstat, inchain));
 
                     % Set throughput for hit/miss classes

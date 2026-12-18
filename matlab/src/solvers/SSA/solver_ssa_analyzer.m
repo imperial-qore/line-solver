@@ -45,6 +45,7 @@ RNCI = [];
 TNCI = [];
 ANCI = [];
 WNCI = [];
+batchStats = []; % per-batch estimates of the engine that runs, for ssa_batch_ci
 StartN = zeros(M,K);
 PreemptN = zeros(M,K);
 tranStartTag = {};
@@ -89,12 +90,10 @@ switch options.method
         % only the serial engine applies the multiplier.
         if any(sn.nodetype == NodeType.Transition) && nrmGuards.gd && nrmGuards.spn && nrmGuards.firingdep && nrmGuards.immfeed && nrmGuards.reply && nrmGuards.sdr
             line_debug('Default method: SPN detected, using NRM');
-            [XN,UN,QN,RN,TN,CN,tranSysState,tranSync,sn,StartN,PreemptN] = ...
+            [XN,UN,QN,RN,TN,CN,tranSysState,tranSync,sn,StartN,PreemptN,batchStats] = ...
                 solver_ssa_analyzer_nrm(sn, options);
             method = 'nrm';
-            if confintEnabled && ~isempty(tranSysState) && length(tranSysState) > 1
-                [QNCI, UNCI, RNCI, TNCI, ANCI, WNCI] = ssa_compute_batch_means_ci(tranSysState, sn, confintLevel, options);
-            end
+            [QNCI, UNCI, RNCI, TNCI, ANCI, WNCI] = ssa_confint(confintEnabled, batchStats, confintLevel, sn, method);
             runtime = toc(Tstart);
             return
         end
@@ -104,13 +103,11 @@ switch options.method
         if nrmSupported
             line_debug('Default method: using NRM (Next Reaction Method)\n');
             line_debug('Using NRM method (fast path), calling solver_ssa_analyzer_nrm');
-            [XN,UN,QN,RN,TN,CN,tranSysState,tranSync,sn,StartN,PreemptN] = ...
+            [XN,UN,QN,RN,TN,CN,tranSysState,tranSync,sn,StartN,PreemptN,batchStats] = ...
                 solver_ssa_analyzer_nrm(sn, options);
             method = 'nrm';
             % Compute CI using batch means if enabled
-            if confintEnabled && ~isempty(tranSysState) && length(tranSysState) > 1
-                [QNCI, UNCI, RNCI, TNCI, ANCI, WNCI] = ssa_compute_batch_means_ci(tranSysState, sn, confintLevel, options);
-            end
+            [QNCI, UNCI, RNCI, TNCI, ANCI, WNCI] = ssa_confint(confintEnabled, batchStats, confintLevel, sn, method);
             runtime = toc(Tstart);
             return
         else
@@ -121,13 +118,10 @@ switch options.method
         end
 
     case 'nrm'
-        if ~nrmGuards.firingdep
-            % A marking-dependent firing rate is refused, not served by a fallback:
-            % the NRM has one constant propensity per timed mode, and the caller
-            % named it, so the message points at method='serial' (as in C++).
-            [~, fdWhy] = ssa_firingdep_refusal(sn);
-            line_error('LINE:unsupported:Structure', mfilename, fdWhy);
-        elseif ~nrmGuards.renege
+        % A marking-dependent firing rate (nrmGuards.firingdep) runs in the NRM
+        % SPN engine, which applies g(marking) at every propensity refresh
+        % (solver_ssa_nrm spnPropG); 'default' keeps the serial engine for it.
+        if ~nrmGuards.renege
             % Phase-type patience would need the remaining-patience phase of
             % each waiting job, which the reaction network does not carry
             line_warning(mfilename, 'NRM supports only exponential (memoryless) patience for reneging; falling back to the serial method.');
@@ -158,16 +152,21 @@ switch options.method
             line_warning(mfilename, 'NRM does not support non-persistent retrial customers or orbital search; falling back to the serial method.');
             options.method = 'serial';
             sn.method = 'default/serial';
-        elseif ~nrmGuards.bas
-            % True BAS holds a refused job at the blocking station, in the
-            % held-job block only the serial engine walks (BUG-110).
-            line_warning(mfilename, 'NRM has no held-job arcs for true BAS blocking; falling back to the serial method.');
+        elseif ~nrmGuards.basnrm
+            % True BAS runs in the NRM (held-job counters, basPrecompute in
+            % solver_ssa_nrm) except at a PAS blocking station, whose buffer
+            % holds the whole ordered list, so the class-r jobs in service that
+            % the free share reads are not available there.
+            line_warning(mfilename, 'NRM has no held-job counter for a true-BAS blocking station under PAS; falling back to the serial method.');
             options.method = 'serial';
             sn.method = 'default/serial';
-        elseif ~nrmGuards.reply
-            % A synchronous call holds the caller's server until its REPLY
-            % returns; the reaction network has no counter for the hold.
-            line_warning(mfilename, 'NRM does not support synchronous calls (REPLY signals); falling back to the serial method.');
+        elseif ~nrmGuards.replynrm
+            % Synchronous calls run in the NRM (held-server counters,
+            % repPrecompute in solver_ssa_nrm) when every caller is a buffered
+            % or INF station, whose service rate the held servers reach through
+            % the buffer; a processor-sharing or polling caller would need the
+            % held servers inside its rate law.
+            line_warning(mfilename, 'NRM holds a server for a pending REPLY only at a buffered (FCFS family) or INF caller; falling back to the serial method.');
             options.method = 'serial';
             sn.method = 'default/serial';
         elseif ~nrmGuards.sdr
@@ -189,14 +188,12 @@ switch options.method
             % FIFO), so no region rule forces a serial fallback here.
             line_debug('Using explicit NRM method, calling solver_ssa_analyzer_nrm');
 
-            [XN,UN,QN,RN,TN,CN,tranSysState,tranSync,sn,StartN,PreemptN] = ...
+            [XN,UN,QN,RN,TN,CN,tranSysState,tranSync,sn,StartN,PreemptN,batchStats] = ...
                 solver_ssa_analyzer_nrm(sn, options);
             method = 'nrm';
             sn.method = 'default/nrm';
             % Compute CI using batch means if enabled
-            if confintEnabled && ~isempty(tranSysState) && length(tranSysState) > 1
-                [QNCI, UNCI, RNCI, TNCI, ANCI, WNCI] = ssa_compute_batch_means_ci(tranSysState, sn, confintLevel, options);
-            end
+            [QNCI, UNCI, RNCI, TNCI, ANCI, WNCI] = ssa_confint(confintEnabled, batchStats, confintLevel, sn, method);
             runtime = toc(Tstart);
             return
         end
@@ -221,7 +218,7 @@ end
 switch options.method
     case {'serial'}
         line_debug('Using serial method, calling solver_ssa_analyzer_serial');
-        [XN,UN,QN,RN,TN,CN,tranSysState,tranSync,sn,StartN,PreemptN,tranStartTag,tranPreemptTag] = ...
+        [XN,UN,QN,RN,TN,CN,tranSysState,tranSync,sn,StartN,PreemptN,tranStartTag,tranPreemptTag,batchStats] = ...
             solver_ssa_analyzer_serial(sn, init_state, options, false);
         method = 'serial';
 
@@ -231,12 +228,10 @@ switch options.method
         % replicated serial simulation.
         if ssa_nrm_eligible(sn)
             line_debug('Parallel method: model is NRM-eligible, using NRM');
-            [XN,UN,QN,RN,TN,CN,tranSysState,tranSync,sn,StartN,PreemptN] = ...
+            [XN,UN,QN,RN,TN,CN,tranSysState,tranSync,sn,StartN,PreemptN,batchStats] = ...
                 solver_ssa_analyzer_nrm(sn, options);
             method = 'nrm';
-            if confintEnabled && ~isempty(tranSysState) && length(tranSysState) > 1
-                [QNCI, UNCI, RNCI, TNCI, ANCI, WNCI] = ssa_compute_batch_means_ci(tranSysState, sn, confintLevel, options);
-            end
+            [QNCI, UNCI, RNCI, TNCI, ANCI, WNCI] = ssa_confint(confintEnabled, batchStats, confintLevel, sn, method);
             runtime = toc(Tstart);
             return
         end
@@ -249,7 +244,7 @@ switch options.method
             if strcmp(ME.identifier,'MATLAB:spmd:NoPCT')
                 line_printf(['Parallel Computing Toolbox unavailable – ',...
                     'falling back to serial SSA.\n']);
-                [XN,UN,QN,RN,TN,CN,tranSysState,tranSync,sn,StartN,PreemptN,tranStartTag,tranPreemptTag] = ...
+                [XN,UN,QN,RN,TN,CN,tranSysState,tranSync,sn,StartN,PreemptN,tranStartTag,tranPreemptTag,batchStats] = ...
                     solver_ssa_analyzer_serial(sn, init_state, options, true);
                 method = 'serial';
             else
@@ -262,142 +257,41 @@ switch options.method
             'Unknown analysis method: %s', options.method);
 end
 
+% A Matching (FCFM) station fires no DEP: matched jobs leave inside the ARV
+% transition. Its throughput is the time average, over the sampled path, of the
+% per-state matching rates, as SolverCTMC computes it from pi.
+fcfm = find(sn.sched(:)' == SchedStrategy.FCFM);
+if ~isempty(fcfm) && iscell(tranSysState) && numel(tranSysState) > 1
+    dt = diff([0; tranSysState{1}(:)]);
+    pw = dt' / sum(dt);
+    for ist = fcfm
+        [TN(ist,:), accN] = solver_ctmc_matching_tput(sn, ist, tranSysState{1+sn.stationToStateful(ist)}, pw);
+        RN(ist,:) = QN(ist,:) ./ accN;
+        RN(ist, accN <= 0) = 0;
+    end
+end
+
 % TN at Immediate stations from flow balance (solver_ssa_analyzer_nrm applies it itself)
 [TN, RN, CN, XN] = ssa_imm_tput_balance(sn, QN, RN, TN, CN, XN);
 
-% Compute CI using batch means if enabled
-if confintEnabled && ~isempty(tranSysState) && length(tranSysState) > 1
-    [QNCI, UNCI, RNCI, TNCI, ANCI, WNCI] = ssa_compute_batch_means_ci(tranSysState, sn, confintLevel, options);
-end
+% Batch-means confidence intervals, from the engine's own per-batch estimates
+[QNCI, UNCI, RNCI, TNCI, ANCI, WNCI] = ssa_confint(confintEnabled, batchStats, confintLevel, sn, method);
 
 runtime = toc(Tstart);
 end
 
-function [QNCI, UNCI, RNCI, TNCI, ANCI, WNCI] = ssa_compute_batch_means_ci(tranSysState, sn, confintLevel, options)
-% SSA_COMPUTE_BATCH_MEANS_CI Compute confidence intervals using batch means method
-%
-% tranSysState{1} contains the cumulative time at each sample
-% tranSysState{2:end} contain the state vectors for each stateful node
-
-M = sn.nstations;
-K = sn.nclasses;
-QNCI = zeros(M, K);
-UNCI = zeros(M, K);
-RNCI = zeros(M, K);
-TNCI = zeros(M, K);
-ANCI = zeros(M, K);
-WNCI = zeros(M, K);
-
-% Extract time and state data
-if iscell(tranSysState) && length(tranSysState) > 1
-    times = tranSysState{1};
-    nSamples = length(times);
-
-    if nSamples < 20
-        % Not enough samples for batch means
-        return;
-    end
-
-    % Number of batches (use 10-30 batches for good CI estimation)
-    numBatches = min(20, floor(nSamples / 10));
-    if numBatches < 2
-        return;
-    end
-    batchSize = floor(nSamples / numBatches);
-
-    % Discard initial transient before batch means: use
-    % options.config.warmupfrac when set (> 0), else the legacy 10% discard
-    if isfield(options,'config') && isfield(options.config,'warmupfrac') ...
-            && ~isempty(options.config.warmupfrac) && options.config.warmupfrac > 0
-        warmupfrac = options.config.warmupfrac;
-    else
-        warmupfrac = 0.1;
-    end
-    transientCutoff = max(1, floor(nSamples * warmupfrac));
-
-    % Extract queue length data from tranSysState
-    % tranSysState{2:end} contains state vectors for each stateful node
-    % We need to compute marginal queue lengths per station/class
-
-    % Compute batch means for queue lengths
-    for ist = 1:M
-        isf = sn.stationToStateful(ist);
-        if isf > 0 && (1 + isf) <= length(tranSysState)
-            stateData = tranSysState{1 + isf};
-            if isempty(stateData)
-                continue;
-            end
-
-            for k = 1:K
-                % Extract queue length for this station/class from state data
-                % The state data format depends on the scheduling strategy
-                % For simplicity, we'll use the marginal extraction
-                ind = sn.stationToNode(ist);
-
-                % Compute time-weighted batch means
-                batchMeans = zeros(1, numBatches);
-                for b = 1:numBatches
-                    startIdx = transientCutoff + (b-1) * batchSize + 1;
-                    endIdx = min(transientCutoff + b * batchSize, nSamples);
-                    if startIdx > nSamples || startIdx >= endIdx
-                        continue;
-                    end
-
-                    % Compute time-weighted average for this batch
-                    % times contains cumulative times, compute inter-sample durations
-                    if startIdx > 1
-                        prevTime = times(startIdx - 1);
-                    else
-                        prevTime = 0;
-                    end
-                    batchTimes = times(startIdx:endIdx);
-
-                    if length(batchTimes) >= 1
-                        % Compute time duration each state was held
-                        if startIdx == 1
-                            dt = [batchTimes(1); diff(batchTimes)];
-                        else
-                            dt = [batchTimes(1) - prevTime; diff(batchTimes)];
-                        end
-
-                        % Extract queue lengths from state data
-                        % For now, sum all columns to get total jobs at the station
-                        % This works for most queue types where state represents job counts
-                        qLengths = sum(stateData(startIdx:endIdx, :), 2);
-
-                        totalTime = sum(dt);
-                        if totalTime > 0
-                            batchMeans(b) = sum(qLengths .* dt) / totalTime;
-                        end
-                    end
-                end
-
-                % Count valid batches (non-NaN)
-                validMask = ~isnan(batchMeans);
-                batchMeans = batchMeans(validMask);
-                nBatches = length(batchMeans);
-
-                if nBatches >= 2
-                    % Compute mean and standard error
-                    batchMean = mean(batchMeans);
-                    batchStd = std(batchMeans);
-                    stdErr = batchStd / sqrt(nBatches);
-
-                    % t-critical value for confidence level
-                    alpha = 1 - confintLevel;
-                    tCrit = tinv(1 - alpha/2, nBatches - 1);
-
-                    % Confidence interval half-width
-                    QNCI(ist, k) = tCrit * stdErr;
-                end
-            end
-        end
-    end
-
-    % For utilization, response time, and throughput CIs, use relative scaling
-    % These are derived from queue length CI using Little's law relationships
-    UNCI = QNCI; % Simplified - utilization CI scales similarly
-    RNCI = QNCI; % Response time CI - would need service rate info
-    TNCI = QNCI; % Throughput CI - would need arrival rate info
+function [QNCI, UNCI, RNCI, TNCI, ANCI, WNCI] = ssa_confint(confintEnabled, batchStats, confintLevel, sn, method)
+% Half-widths from the batches the engine returned (ssa_batch_ci). When an
+% interval was asked for and the engine kept no batches (the parallel
+% replications, the state-space NRM variant, a Petri net under NRM, or a path
+% too short for 20 batches of 10 events), say so instead of reporting none
+% silently or a width of zero.
+QNCI = []; UNCI = []; RNCI = []; TNCI = []; ANCI = []; WNCI = [];
+if ~confintEnabled
+    return
+end
+[QNCI, UNCI, RNCI, TNCI, ANCI, WNCI] = ssa_batch_ci(batchStats, confintLevel, sn);
+if isempty(QNCI)
+    line_warning(mfilename, 'No confidence interval: the %s run kept no batch means (see ssa_batch_ci); rerun with method=''serial'' or ''nrm'' and more samples.', method);
 end
 end

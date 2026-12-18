@@ -254,6 +254,22 @@ class ReplacementStrategy(IntEnum):
             return f'ReplacementStrategy_{strategy.name}'
 
 
+def invalidates_struct(setter):
+    """Decorate a node setter whose effect is read into the NetworkStruct, so
+    that every exit of the setter discards the model's cached sn (as the JAR's
+    Queue/Station/Source setters call resetStruct). Without it a setter called
+    after the first getStruct() is silently dropped: the solver reads the stale
+    sn and solves the model without the setting, with no error."""
+    import functools
+
+    @functools.wraps(setter)
+    def wrapper(self, *args, **kwargs):
+        result = setter(self, *args, **kwargs)
+        self._invalidate_struct()
+        return result
+    return wrapper
+
+
 class Element(ABC):
     """Abstract base class for all LINE network elements."""
 
@@ -432,6 +448,9 @@ class JobClass(NetworkElement):
         """Set scheduling priority."""
         self._priority = value
         self._invalidate_java()
+        # sn.classprio is read from the class when the struct is built, so a
+        # cached struct must go (as for set_patience).
+        self._invalidate_struct()
 
     @property
     def deadline(self) -> float:
@@ -500,6 +519,9 @@ class JobClass(NetworkElement):
         """Set whether immediate feedback is enabled globally for this class."""
         self._immediate_feedback = bool(value)
         self._invalidate_java()
+        # sn.immfeed is read from the class when the struct is built, so a
+        # cached struct must go (as for set_patience).
+        self._invalidate_struct()
 
     def setImmediateFeedback(self, value: bool) -> None:
         """Set immediate feedback for this class (MATLAB-compatible name)."""
@@ -564,6 +586,13 @@ class JobClass(NetworkElement):
             raise TypeError(
                 "impatience_type must be an ImpatienceType, got %r"
                 % (impatience_type,))
+        # BALKING is state-based (set_balking), not a patience timer: refused here as in MATLAB
+        # JobClass.setPatience and the JAR, instead of being stored and served as reneging.
+        if impatience_type == ImpatienceType.BALKING:
+            raise LineUnsupportedError(
+                "BALKING is not supported via setPatience (timer-based). Use setBalking(BalkingStrategy, "
+                "thresholds) for state-based balking, or use ImpatienceType.RENEGING for timer-based "
+                "abandonment.", error_id='LINE:unsupported:Balking')
         from .classes import ClosedClass
         if impatience_type == ImpatienceType.RENEGING and isinstance(self, ClosedClass):
             closed_reneging_refusal(self.name)
@@ -571,6 +600,11 @@ class JobClass(NetworkElement):
         self._patience_type = impatience_type
         self._patience_distribution = distribution
         self._invalidate_java()
+        # The class-level patience is read into sn (patienceProc, impatience*)
+        # when the struct is built, so a cached struct must go, as the station
+        # setters discard it: otherwise a patience set after getStruct() was
+        # silently ignored by the next solve.
+        self._invalidate_struct()
 
     def get_patience(self):
         """Get patience distribution (if any)."""
@@ -609,8 +643,7 @@ class JobClass(NetworkElement):
 
     def setPriority(self, value: int) -> None:
         """Set scheduling priority ."""
-        self._priority = value
-        self._invalidate_java()
+        self.priority = value
 
     def getDeadline(self) -> float:
         """Get relative deadline ."""
@@ -1099,12 +1132,9 @@ class StatefulNode(Node):
             destination: Destination node
             prob: Routing probability (0 to 1)
         """
-        if not hasattr(self, '_prob_routing'):
-            self._prob_routing = {}
-        if jobclass not in self._prob_routing:
-            self._prob_routing[jobclass] = {}
-        self._prob_routing[jobclass][destination] = prob
-        self._invalidate_java()
+        # As MATLAB setProbRouting, which is setRouting(class, PROB, ...): the
+        # (node, class) strategy turns to PROB along with the probability.
+        self.set_routing(jobclass, RoutingStrategy.PROB, destination, prob)
 
     def get_prob_routing(self, jobclass: JobClass):
         """Get probabilistic routing for a job class."""

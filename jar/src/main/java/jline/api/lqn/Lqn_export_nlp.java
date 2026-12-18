@@ -232,6 +232,8 @@ public final class Lqn_export_nlp {
         int join;
         List<Integer> tails;
         List<List<Integer>> branches;
+        /** Quorum K of the join, 1 &lt;= K &lt;= number of branches (K = N is the AND-join). */
+        int quorum;
         String label;
     }
 
@@ -557,9 +559,17 @@ public final class Lqn_export_nlp {
             return null;
         }
         int q = (int) atv(quo, j);
-        if (q != H.size()) {
+        if (q < 1 || q > H.size()) {
             why[0] = "quorum join at " + elemName(lqn, j) + " fires on " + q + " of " + H.size()
-                    + " branches; the k-th order statistic is a different closure";
+                    + " branches, which no order statistic describes";
+            return null;
+        }
+        if (q < H.size() && H.size() > 15) {
+            // fj_ordstat_exp leaves its exact alternating sum for a genuine quorum
+            // over more than MAXEXACT = 15 branches (fj_quorum_moments), which the
+            // program could not differentiate by complex step
+            why[0] = "quorum join at " + elemName(lqn, j) + " fires on " + q + " of " + H.size()
+                    + " branches; the k-th order statistic is exact only up to 15 branches";
             return null;
         }
         List<List<Integer>> branches = new ArrayList<List<Integer>>();
@@ -623,6 +633,7 @@ public final class Lqn_export_nlp {
         blk.join = j;
         blk.tails = tails;
         blk.branches = branches;
+        blk.quorum = q;
         return blk;
     }
 
@@ -656,6 +667,7 @@ public final class Lqn_export_nlp {
         int[] callCallerTask;
         int[] forkEntry;
         int[][][] forkBranches;
+        int[] forkQuorum;
         String[] forkLabel;
         int[] entryOrder;
         double alpha;
@@ -761,9 +773,11 @@ public final class Lqn_export_nlp {
         p.forkEntry = new int[nb];
         p.forkBranches = new int[nb][][];
         p.forkLabel = new String[nb];
+        p.forkQuorum = new int[nb];
         for (int b = 0; b < nb; b++) {
             Block blk = blocks.get(b);
             p.forkEntry[b] = epos.get(blk.entry);
+            p.forkQuorum[b] = blk.quorum;
             p.forkBranches[b] = new int[blk.branches.size()][];
             for (int i = 0; i < blk.branches.size(); i++) {
                 List<Integer> br = blk.branches.get(i);
@@ -996,71 +1010,120 @@ public final class Lqn_export_nlp {
     }
 
     /**
-     * E[max] of K independent EXPONENTIAL branch completion times of means m,
-     * python's {@code fj_max_exp}: the inclusion-exclusion sum with the
-     * reciprocals cleared.
+     * E[max] of the branch completion times, python's {@code fj_max_exp}:
+     * {@link #fjOrdstatExp(double[], int)} with k = n, the AND-join.
      */
     public static double fjMaxExp(double[] m) {
-        int k = m.length;
+        return fjOrdstatExp(m, m.length);
+    }
+
+    /**
+     * Mean of the k-th smallest of n independent EXPONENTIAL branch completion
+     * times of means m, the instant a k-of-n (quorum) join fires: python's
+     * {@code fj_ordstat_exp} in the emitted script, LINE's fj_ordstat_exp with
+     * the reciprocals cleared,
+     * E[X_(k)] = sum_{j=s+1..n} (-1)^(j-s-1) C(j-1,s) e_j, s = n-k,
+     * e_j = sum over |S| = j of prod_{i in S} m_i / sum_{i in S} prod_{l in S, l != i} m_l.
+     * A subset holding a zero-mean branch contributes zero (the limit of
+     * 1/sum 1/m), which counts that branch toward the quorum.
+     */
+    public static double fjOrdstatExp(double[] m, int k) {
+        int n = m.length;
+        int nstrag = n - k;
         double tot = 0.0;
-        for (int mask = 1; mask < (1 << k); mask++) {
+        for (int mask = 1; mask < (1 << n); mask++) {
+            if (Integer.bitCount(mask) <= nstrag) {
+                continue;
+            }
             double num = 1.0;
             double den = 0.0;
             int size = 0;
-            for (int i = 0; i < k; i++) {
+            for (int i = 0; i < n; i++) {
                 if (((mask >> i) & 1) == 0) {
                     continue;
                 }
                 size++;
                 num = num * m[i];
                 double q = 1.0;
-                for (int j = 0; j < k; j++) {
+                for (int j = 0; j < n; j++) {
                     if (j != i && ((mask >> j) & 1) != 0) {
                         q = q * m[j];
                     }
                 }
                 den = den + q;
             }
-            tot = tot + (size % 2 == 1 ? 1.0 : -1.0) * num / den;
+            if (num == 0.0) {
+                continue; // a zero-mean branch: 1/sum 1/m -> 0
+            }
+            tot = tot + ordstatCoef(size, nstrag) * num / den;
         }
         return tot;
     }
 
     static LqnNlpComplex fjMaxExp(LqnNlpComplex[] m) {
-        int k = m.length;
+        return fjOrdstatExp(m, m.length);
+    }
+
+    /** {@link #fjOrdstatExp(double[], int)} at a complex argument, for the complex step. */
+    static LqnNlpComplex fjOrdstatExp(LqnNlpComplex[] m, int k) {
+        int n = m.length;
+        int nstrag = n - k;
         LqnNlpComplex tot = LqnNlpComplex.real(0.0);
-        for (int mask = 1; mask < (1 << k); mask++) {
+        for (int mask = 1; mask < (1 << n); mask++) {
+            if (Integer.bitCount(mask) <= nstrag) {
+                continue;
+            }
             LqnNlpComplex num = LqnNlpComplex.real(1.0);
             LqnNlpComplex den = LqnNlpComplex.real(0.0);
             int size = 0;
-            for (int i = 0; i < k; i++) {
+            for (int i = 0; i < n; i++) {
                 if (((mask >> i) & 1) == 0) {
                     continue;
                 }
                 size++;
                 num = num.mul(m[i]);
                 LqnNlpComplex q = LqnNlpComplex.real(1.0);
-                for (int j = 0; j < k; j++) {
+                for (int j = 0; j < n; j++) {
                     if (j != i && ((mask >> j) & 1) != 0) {
                         q = q.mul(m[j]);
                     }
                 }
                 den = den.add(q);
             }
-            tot = tot.add(num.mul(size % 2 == 1 ? 1.0 : -1.0).div(den));
+            if (num.re == 0.0 && num.im == 0.0) {
+                continue; // a zero-mean branch: 1/sum 1/m -> 0
+            }
+            tot = tot.add(num.mul(ordstatCoef(size, nstrag)).div(den));
         }
         return tot;
     }
 
+    /** (-1)^(size-nstrag-1) * C(size-1, nstrag), the weight of a subset of this size. */
+    private static double ordstatCoef(int size, int nstrag) {
+        double c = 1.0;
+        for (int r = 0; r < nstrag; r++) {
+            c = c * (size - 1 - r) / (r + 1);
+        }
+        return ((size - nstrag) % 2 == 1 ? 1.0 : -1.0) * c;
+    }
+
     /** Gradient of {@link #fjMaxExp} by complex step per coordinate, python's {@code mgrad}. */
     public static double[] mgrad(double[] u) {
+        return mgrad(u, u.length);
+    }
+
+    /**
+     * Gradient of {@link #fjOrdstatExp(double[], int)} at quorum k by complex
+     * step per coordinate, python's {@code mgrad} over its {@code fj_ordstat_exp(m, q)} closure.
+     */
+    public static double[] mgrad(double[] u, int k) {
         double[] g = new double[u.length];
         for (int j = 0; j < u.length; j++) {
             LqnNlpComplex[] z = new LqnNlpComplex[u.length];
             for (int i = 0; i < u.length; i++) {
                 z[i] = LqnNlpComplex.of(u[i], i == j ? 1e-20 : 0.0);
             }
-            g[j] = fjMaxExp(z).im / 1e-20;
+            g[j] = fjOrdstatExp(z, k).im / 1e-20;
         }
         return g;
     }
@@ -1128,6 +1191,8 @@ public final class Lqn_export_nlp {
         public final int[] CALL_CALLER_TASK;
         public final int[] FORK_ENTRY;
         public final int[][][] FORK_BRANCHES;
+        /** Quorum of each fork block's join (equal to its branch count for an AND-join). */
+        public final int[] FORK_QUORUM;
         public final String[] FORK_LABEL;
         public final double SOFTMIN_ALPHA;
         public final String[] HOST_LLD;
@@ -1197,6 +1262,7 @@ public final class Lqn_export_nlp {
         final double[][] nlA;
         final int[] mnlK;
         final double[] mnlS;
+        final int[] mnlQ;
         final double[][] mnlA0;
         final double[][][] mnlA;
 
@@ -1232,6 +1298,7 @@ public final class Lqn_export_nlp {
             CALL_CALLER_TASK = p.callCallerTask;
             FORK_ENTRY = p.forkEntry;
             FORK_BRANCHES = p.forkBranches;
+            FORK_QUORUM = p.forkQuorum;
             FORK_LABEL = p.forkLabel;
             SOFTMIN_ALPHA = p.alpha;
             HOST_LLD = p.hostLld;
@@ -1628,7 +1695,7 @@ public final class Lqn_export_nlp {
                     for (int i = 0; i < FORK_BRANCHES[b].length; i++) {
                         composeRow(A[i], FORK_BRANCHES[b][i], 1.0);
                     }
-                    mnl.add(new Object[]{k, -1.0, A});
+                    mnl.add(new Object[]{k, -1.0, A, FORK_QUORUM[b]});
                 }
                 k++;
             }
@@ -1722,6 +1789,7 @@ public final class Lqn_export_nlp {
             int nm = mnl.size();
             mnlK = new int[nm];
             mnlS = new double[nm];
+            mnlQ = new int[nm];
             mnlA0 = new double[nm][];
             mnlA = new double[nm][][];
             for (int i = 0; i < nm; i++) {
@@ -1729,6 +1797,7 @@ public final class Lqn_export_nlp {
                 mnlK[i] = (Integer) o[0];
                 mnlS[i] = (Double) o[1];
                 mnlA[i] = (double[][]) o[2];
+                mnlQ[i] = (Integer) o[3];
                 mnlA0[i] = new double[mnlA[i].length];
             }
         }
@@ -1864,7 +1933,7 @@ public final class Lqn_export_nlp {
                 r[nlK[i]] += nlS[i] * rateReal(nlF[i], u);
             }
             for (int i = 0; i < mnlK.length; i++) {
-                r[mnlK[i]] += mnlS[i] * fjMaxExp(mnlArgs(i, x));
+                r[mnlK[i]] += mnlS[i] * fjOrdstatExp(mnlArgs(i, x), mnlQ[i]);
             }
             return r;
         }
@@ -1886,7 +1955,7 @@ public final class Lqn_export_nlp {
                 }
             }
             for (int i = 0; i < mnlK.length; i++) {
-                double[] g = mgrad(mnlArgs(i, x));
+                double[] g = mgrad(mnlArgs(i, x), mnlQ[i]);
                 double[][] A = mnlA[i];
                 for (int j = 0; j < NVAR; j++) {
                     double s = 0.0;
@@ -1983,7 +2052,7 @@ public final class Lqn_export_nlp {
                         for (int i = 0; i < m.length; i++) {
                             m[i] = compose(FORK_BRANCHES[b][i], W, R);
                         }
-                        s += fjMaxExp(m);
+                        s += fjOrdstatExp(m, FORK_QUORUM[b]);
                     }
                     S[e] = s;
                 } else {

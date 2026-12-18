@@ -182,14 +182,12 @@ switch options.method
     case 'divdiff'
         % Divided-difference closed form with the limited load-dependent kernel
         % of Casale-Harrison-Ong (Perform. Eval. 2021), Theorem 1. A think time
-        % would have to enter g_sigma, whose closed form covers queues only, so
-        % it is refused here as pfqn_nc refuses it in the fixed-rate case.
+        % enters g_sigma as a delay, Corollary 3.4 of Casale (SIGMETRICS 2017)
+        % at one class (see pfqn_explicit_ld).
         % Unlike the default route this one keeps pfqn_explicit_ld's warnings,
         % since a caller that named the method has no fallback.
-        if sum(Z(:))>0
-            line_error(mfilename,'The ''divdiff'' method requires a model without think time, which needs the integral form of Corollary 3.4. Use ''exact'' or ''default''.');
-        end
-        [lG,~,expr] = pfqn_explicit_ld(L, N, mu);
+        % Routing and demand scaling can leave equivalent poles several ulps apart.
+        [lG,~,expr] = pfqn_explicit_ld(L, N, mu, 16*eps, [], [], sum(Z,1));
         method = ['divdiff.ld/',expr];
     case 'rd'
         [lG] = pfqn_rd(L, N, Z, mu, options);

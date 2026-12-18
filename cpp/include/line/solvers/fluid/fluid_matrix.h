@@ -181,11 +181,12 @@ FluidMatrixSystem fluid_matrix_system(const qn::NetworkStruct<T>& sn,
         const std::size_t isf = sn.stateful_of_station(i + 1) - 1;
         for (std::size_t r = 0; r < K; ++r) keep_idx.push_back(isf * K + r);
     }
+    const Matrix<T> rtd = sn.rt_dynamics();  // pass-through Routers folded out
     Matrix<double> rt_full(S * K, S * K, 0.0);
     if (sn.rt.rows() == S * K)
         for (std::size_t a = 0; a < S * K; ++a)
             for (std::size_t b = 0; b < S * K; ++b)
-                rt_full(a, b) = num_traits<T>::to_double(sn.rt(a, b));
+                rt_full(a, b) = num_traits<T>::to_double(rtd(a, b));
     Matrix<double> P = mc::dtmc_stochcomp(rt_full, keep_idx);
 
     // Per-class arrival rate of each EXT station, and the removal of any

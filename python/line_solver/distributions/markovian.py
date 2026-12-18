@@ -281,20 +281,72 @@ class PH(ContinuousDistribution, Markovian):
         """Get the exit rate vector."""
         return self._t.copy()
 
+    def _raw_moments(self, k: int):
+        """Raw moments E[X^1..X^k] in closed form, or None for the degenerate cases.
+
+        These are the map_mean/map_var/map_skew values of the MAP (T, t*alpha), which
+        is what MATLAB's Markovian.getMean et al. return, without the CTMC solve those
+        go through: as (-T)^{-1} t = e, the embedded DTMC of that MAP is P = e*alpha,
+        so its stationary vector is alpha and E[X^j] = j! alpha (-T)^{-j} e.
+        Routing through map_* instead cost ~2.5x on LN (getMean is called ~16000 times
+        per lqn_ofbiz solve, each one a ctmc_solve). None hands back to map_* the
+        cases it treats specially (zero, non-finite or singular T, an entry vector
+        summing to zero or to more than one).
+
+        A DEFECTIVE alpha (0 < sum < 1, an atom at zero of mass 1 - sum) takes the
+        UNCONDITIONAL moments k! alpha (-T)^{-k} e, the atom included, as MATLAB
+        Markovian.defectivePHMoments and C++ Distrib::phase_type do; map_* does not
+        apply there, since D0+D1 is not a generator.
+        """
+        T = self._T
+        s = float(self._alpha.sum())
+        if s <= 0.0 or s > 1.0 + 1e-10 or not np.any(T) or not np.isfinite(T).all():
+            return None
+        try:
+            Tinv = linalg.inv(-T)
+        except linalg.LinAlgError:
+            return None
+        # map_moment refuses cond_2(T) >= 1/eps. cond_2 <= n * cond_1, so passing
+        # n * cond_1 < 1/eps implies map_moment would accept too, at no SVD cost;
+        # anything closer to singular goes to map_* and is decided there.
+        n = T.shape[0]
+        c1 = n * np.abs(T).sum(axis=0).max() * np.abs(Tinv).sum(axis=0).max()
+        if not np.isfinite(c1) or c1 * np.finfo(np.float64).eps >= 1.0:
+            return None
+        v = self._alpha / s if abs(s - 1.0) <= 1e-10 else self._alpha
+        out = []
+        for j in range(1, k + 1):
+            v = j * (v @ Tinv)
+            out.append(float(v.sum()))
+        return out
+
     def getMean(self) -> float:
         """Get the mean."""
-        from ..api.mam import map_mean
-        return float(map_mean(self.getD0(), self.getD1()))
+        m = self._raw_moments(1)
+        if m is None:
+            from ..api.mam import map_mean
+            return float(map_mean(self.getD0(), self.getD1()))
+        return m[0] if m[0] > 0 else float('inf')
 
     def getVar(self) -> float:
         """Get the variance."""
-        from ..api.mam import map_var
-        return float(map_var(self.getD0(), self.getD1()))
+        m = self._raw_moments(2)
+        if m is None:
+            from ..api.mam import map_var
+            return float(map_var(self.getD0(), self.getD1()))
+        mean = m[0] if m[0] > 0 else float('inf')
+        return float(max(0, m[1] - mean ** 2))
 
     def getSkew(self) -> float:
         """Get the skewness (the base Distribution returns 0.0)."""
-        from ..api.mam import map_skew
-        return float(map_skew(self.getD0(), self.getD1()))
+        m = self._raw_moments(3)
+        if m is None:
+            from ..api.mam import map_skew
+            return float(map_skew(self.getD0(), self.getD1()))
+        m1, m2, m3 = m
+        M3 = m3 - 3 * m2 * m1 + 2 * m1 ** 3
+        scv = max(0, (m2 - m1 * m1) / (m1 * m1)) if m1 > 0 else 1.0
+        return float(M3 / (np.sqrt(scv) * m1) ** 3) if scv > 0 else 0.0
 
     def getNumberOfPhases(self) -> int:
         """Get the number of phases."""
@@ -504,85 +556,21 @@ class APH(PH):
             T = np.diag([-rate] * k) + np.diag([rate] * (k - 1), 1)
             return alpha, T
 
-        if scv < 1:
-            # SCV < 1: Use Erlang-like structure
-            k = max(1, int(np.ceil(1.0 / scv)))
-            rate = k / mean
-            alpha = np.zeros(k)
-            alpha[0] = 1.0
-            T = np.diag([-rate] * k) + np.diag([rate] * (k - 1), 1)
-
-            # Adjust first phase for exact moment matching
-            if k > 1:
-                var = scv * mean ** 2
-                # Solve for rates that match mean and variance
-                alpha, T = self._erlang_adjust(mean, scv, k)
-            return alpha, T
-
-        elif scv == 1.0:
+        if scv == 1.0:
             # SCV = 1: Exponential
             rate = 1.0 / mean
             return np.array([1.0]), np.array([[-rate]])
 
-        else:
-            # SCV > 1: Use hyperexponential structure
-            return self._hyperexp_match(mean, scv)
-
-    def _erlang_adjust(self, mean: float, scv: float, k: int) -> Tuple[np.ndarray, np.ndarray]:
-        """Adjust Erlang to match mean and SCV < 1."""
-        # Use mixture of Erlang-k and Erlang-(k-1) via starting phase selection
-        # Starting in phase 0 gives Erlang-k, starting in phase 1 gives Erlang-(k-1)
-        # SCV of Erlang-k is 1/k, SCV of Erlang-(k-1) is 1/(k-1)
-        if k <= 1:
-            rate = 1.0 / mean
-            return np.array([1.0]), np.array([[-rate]])
-
-        # Check if we can use pure Erlang-k (when scv = 1/k)
-        scv_k = 1.0 / k
-        if abs(scv - scv_k) < 1e-10:
-            # Pure Erlang-k
-            rate = k / mean
-            alpha = np.zeros(k)
-            alpha[0] = 1.0
-            T = np.diag([-rate] * k) + np.diag([rate] * (k - 1), 1)
-            return alpha, T
-
-        # For SCV between 1/k and 1/(k-1), use mixture
-        # p = probability of starting in phase 0 (Erlang-k)
-        # 1-p = probability of starting in phase 1 (Erlang-(k-1))
-        #
-        # Using moment matching:
-        # Mean = (p*k + (1-p)*(k-1)) / r = mean  =>  r = (k - 1 + p) / mean
-        # For the mixture SCV, solving gives:
-        # p = (k - 1) * (1 - scv*(k-1)) / (scv*(k-1) - 1 + 1/k * (k - scv*(k-1)*(k-1)))
-        # Simplified: p such that target SCV is achieved
-
-        # Simpler approach: linear interpolation based on SCV
-        # SCV = 1/k when p=1, SCV = 1/(k-1) when p=0
-        # p = (1/(k-1) - scv) / (1/(k-1) - 1/k) = (1/(k-1) - scv) * k * (k-1) / 1
-        scv_k_minus_1 = 1.0 / (k - 1) if k > 1 else 1.0
-        p = (scv_k_minus_1 - scv) / (scv_k_minus_1 - scv_k)
-        p = max(0, min(1, p))
-
-        # Rate to match mean: mean = (p*k + (1-p)*(k-1)) / rate
-        effective_phases = p * k + (1 - p) * (k - 1)
-        rate = effective_phases / mean
-
-        # Construct mixed Erlang representation
-        alpha = np.zeros(k)
-        alpha[0] = p
-        if k > 1:
-            alpha[1] = 1 - p
-        else:
-            alpha[0] = 1.0
-
-        T = np.diag([-rate] * k) + np.diag([rate] * (k - 1), 1)
-        return alpha, T
+        # Any other SCV > 0: BuTools APHFrom2Moments, as MATLAB
+        # APH.fitMeanAndSCV. For SCV < 1 it returns N = ceil(1/SCV) phases and
+        # matches both moments exactly.
+        return self._hyperexp_match(mean, scv)
 
     def _hyperexp_match(self, mean: float, scv: float) -> Tuple[np.ndarray, np.ndarray]:
         """Match moments using BUTools APHFrom2Moments algorithm.
 
-        This produces a 2-phase APH with the same structure as MATLAB's
+        This produces an N-phase APH, N = max(ceil(1/SCV), 2), valid for any
+        SCV > 0, with the same structure as MATLAB's
         BUTools APHFrom2Moments, ensuring identical simulation results
         when using the same seed in JMT.
 
@@ -1513,6 +1501,19 @@ class MMPP2(MAP):
         """Index of Dispersion for Counts (snake_case alias for getIDC)."""
         return self.getIDC()
 
+    def getIDI(self) -> float:
+        """Asymptotic Index of Dispersion for Intervals.
+
+        lim_k Var(X_1+...+X_k) / (k E[X]^2) = SCV*(1+2*sum_j rho_j), which is
+        exactly the asymptotic index of dispersion for counts, so it is getIDC()
+        (as MATLAB MMPP2.getIDI and the JAR return).
+        """
+        return self.getIDC()
+
+    def get_idi(self) -> float:
+        """Asymptotic Index of Dispersion for Intervals (snake_case alias for getIDI)."""
+        return self.getIDI()
+
     @staticmethod
     def fitRawMomentsAndACFDecay(m1: float, m2: float, m3: float, gamma2: float) -> 'MMPP2':
         """MMPP(2) matching three raw moments and the ACF decay rate.
@@ -1900,7 +1901,7 @@ class ME(ContinuousDistribution, Markovian):
                 "real parts, and the dominant eigenvalue is real.", error_id='LINE:input:Argument')
 
         # see _kb/01-model-classes.md (ME/RAP section) for rationale
-        if checkDensity and _butools_settings().checkInput:
+        if checkDensity:
             is_neg, f_min, t_min = _scan_negative_density(alpha_row, self._A)
             if is_neg:
                 line_warning('ME',
@@ -3020,23 +3021,25 @@ class RAP(ContinuousDistribution, Markovian):
         self._spectral = None
 
     def _compute_stationary(self) -> np.ndarray:
-        """Compute the stationary distribution of the underlying CTMC."""
+        """Solve pi (H0 + H1) = 0, pi e = 1.
+
+        For a RAP, H0 + H1 need not be a generator, and its stationary vector
+        may have NEGATIVE entries (any similarity transform B^-1 H B with
+        B e = e of a MAP is the same process, and moves pi to pi B). That
+        signed vector is the one the moment formulas need, as MATLAB
+        RAP.getMean (map_mean, through ctmc_solve, no clipping) uses; it used
+        to be clipped at zero here, which changed the mean of such a RAP.
+        """
         Q = self._H0 + self._H1
         n = Q.shape[0]
 
-        # Solve pi * Q = 0 with sum(pi) = 1
         A = np.vstack([Q.T, np.ones(n)])
         b = np.zeros(n + 1)
         b[-1] = 1.0
 
         try:
             pi, _, _, _ = linalg.lstsq(A, b)
-            pi = np.maximum(pi, 0)
-            if pi.sum() > 0:
-                pi /= pi.sum()
-            else:
-                pi = np.ones(n) / n
-            return pi
+            return pi / pi.sum()
         except linalg.LinAlgError:
             return np.ones(n) / n
 
@@ -3286,11 +3289,50 @@ class RAP(ContinuousDistribution, Markovian):
         """Create RAP from Poisson process (same as exponential)."""
         return RAP.from_exp(rate)
 
+    @staticmethod
+    def fit_moments(moments) -> 'RAP':
+        """Create a RENEWAL RAP matching the given raw moments.
+
+        The interval law is the matrix-exponential (alpha, A) of BuTools
+        MEFromMoments (as :meth:`ME.fit_moments`), and every arrival restarts
+        it: H0 = A and H1 = (-A e) alpha, so every lag-k autocorrelation is
+        zero. Matches MATLAB ``RAP.fitMoments`` and the JAR
+        ``RAP.fitMoments``.
+
+        Args:
+            moments: the first 2n-1 raw moments, for a RAP of order n.
+        """
+        from ..lib.thirdparty.butools.ph.appie import MEFromMoments
+        alpha, A = MEFromMoments([float(m) for m in np.ravel(moments)])
+        alpha = np.asarray(alpha, dtype=float).ravel()
+        A = np.asarray(A, dtype=float)
+        exit_rates = -A.sum(axis=1)
+        return RAP(A, np.outer(exit_rates, alpha))
+
+    @staticmethod
+    def fit_moments_and_correlations(moments, correlations) -> 'RAP':
+        """Create a RAP matching the given raw moments and lag correlations.
+
+        BuTools RAPFromMomentsAndCorrelations (Mitchell and van de Liefvoort,
+        2003): 2n-1 raw moments and 2n-3 lag-k autocorrelation coefficients,
+        k = 1, 2, ..., give a RAP of order n. Matches MATLAB
+        ``RAP.fitMomentsAndCorrelations`` and the JAR twin. As BuTools warns,
+        nothing guarantees that the joint densities of the result are
+        nonnegative; the constructor still checks the RAP representation.
+        """
+        from ..lib.thirdparty.butools.map.matching import RAPFromMomentsAndCorrelations
+        moms = np.array(np.ravel(moments), dtype=float)
+        corrs = np.array(np.ravel(correlations), dtype=float)
+        H0, H1 = RAPFromMomentsAndCorrelations(moms, corrs)
+        return RAP(np.asarray(H0, dtype=float), np.asarray(H1, dtype=float))
+
     # CamelCase aliases for API compatibility
     fromExp = from_exp
     fromErlang = from_erlang
     fromMAP = from_map
     fromPoisson = from_poisson
+    fitMoments = fit_moments
+    fitMomentsAndCorrelations = fit_moments_and_correlations
 
     # Snake_case aliases for getters
     def get_h0(self) -> np.ndarray:

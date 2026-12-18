@@ -47,7 +47,7 @@ def __getattr__(name):
     raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
 
 
-__all__ = ['IndexedTable', 'ModelAdapter', 'M2M', 'QN2JSIMG', 'qn2jsimg', 'LQN2QN', 'lqn2qn',
+__all__ = ['IndexedTable', 'ModelAdapter', 'M2M', 'QN2JSIMG', 'qn2jsimg', 'LQN2QN', 'lqn2qn', 'LQN2PN', 'lqn2pn',
            'save_model', 'load_model', 'save_pnml', 'load_pnml',
            'JSIM2LINE', 'JMVA2LINE', 'JMT2LINE', 'pnml_save', 'pnml_load',
            'QN2LQN', 'qn2lqn', 'MAPQN2RENV', 'MAP2RENV', 'map2renv']
@@ -358,6 +358,11 @@ class M2M:
                     marking[ordered_classes.index(jc)] = float(pop)
             node.setState(marking)
 
+        # Finite capacity regions (<blockingRegion>), the twin of
+        # M2M.importBlockingRegion and jsimImportRegion in JSIM2LINE.m.
+        from ..api.io.jmt_io import build_jsim_regions
+        build_jsim_regions(model, spec, node_map, class_map)
+
         return model
 
     def _create_distribution(self, svc_spec):
@@ -409,8 +414,52 @@ class M2M:
             return Lognormal(params.get('mu', 0.0), params.get('sigma', 1.0))
         elif dist_type == 'Uniform':
             return Uniform(params.get('min', 0.0), params.get('max', 1.0))
-        else:
-            # Fall back to exponential with unit rate for unsupported JMT distrs.
+
+        # The remaining branches read the distrPar children positionally, as
+        # MATLAB JSIM2LINE does (par(1), par(2), ...).
+        values = svc_spec.get('values', [])
+        if dist_type == 'Replayer':
+            from ..distributions import Replayer
+            return Replayer(values[0])
+        elif dist_type == 'Trace':
+            from ..distributions import Trace
+            return Trace(np.loadtxt(values[0], dtype=float))
+        elif dist_type in ('Burst (MMPP2)', 'MMPP2'):
+            from ..distributions import MMPP2
+            return MMPP2(values[0], values[1], values[2], values[3])
+        elif dist_type == 'Burst (MAP)':
+            from ..distributions import MAP
+            D0 = np.array(values[0], dtype=float)
+            D1 = np.array(values[1], dtype=float)
+            return MAP(D0, D1)
+        elif dist_type == 'Phase-Type':
+            from ..distributions import PH, APH
+            alpha = np.array(values[0], dtype=float).ravel()
+            T = np.array(values[1], dtype=float)
+            if np.any(np.tril(T, -1) != 0):  # not APH, use general PH
+                return PH(alpha, T)
+            return APH(alpha, T)
+
+        # MATLAB JSIM2LINE 'otherwise' branch: warn, then moment-match an APH
+        # taking the first parameter as the rate and the second as the CoV,
+        # falling back (with a second warning) to Exp(1) only if that fails.
+        from ..api.io.errors import LineError
+        from ..api.io.logging import line_warning
+        from ..distributions import APH
+        line_warning('JSIM2LINE', 'The model includes a distribution (%s) not directly '
+                     'supported by the model-to-model transformation from JMT. '
+                     'Attempting APH moment-matching.', dist_type)
+        try:
+            mean_val = 1.0 / float(values[0])  # JMT stores rate (lambda) as first parameter
+            if len(values) >= 2:
+                scv_val = float(values[1]) ** 2  # JMT stores c (CoV) as second parameter
+                return APH.fit(mean_val, scv_val)
+            return Exp(float(values[0]))
+        except LineError:
+            raise
+        except (ValueError, TypeError, IndexError, ArithmeticError) as me:
+            line_warning('JSIM2LINE', 'APH moment-matching failed for distribution %s: %s. '
+                         'Using Exp(1) as fallback.', dist_type, str(me))
             return Exp(1.0)
 
     def JMVA2LINE(self, filename, modelName=None):
@@ -804,7 +853,10 @@ def LQN2QN(lqn, replication='auto'):
       the read step and sits on that node; its two CacheAccess successors
       become the hit and the miss class, and since the class switch is made by
       the Cache node itself, the routes leaving it are written in the successor
-      class.
+      class. A read activity that carries host demand, a think time or calls
+      runs them first, as ordinary steps at its processor, and the lookup is
+      then one further step on the Cache node, as the layered engine accesses
+      the cache when the read activity completes.
     - An asynchronous call is lowered to a non-blocking visit: the caller does
       not hold its server, but is serialised behind the callee, since a closed
       network cannot create the second token a concurrent send would need.
@@ -1451,17 +1503,14 @@ def LQN2QN(lqn, replication='auto'):
             """One step for the host demand, plus one per unrolled call stage."""
             hidx = host_key(tidx, trep)
 
-            if cache_node is not None:
-                # A read step holds no demand and issues no call: the lookup is
-                # instantaneous, the work is done on the hit or miss branch.
+            if cache_node is not None and not (lsn.callsof.get(aidx)
+                                               or demand_of(aidx) is not None
+                                               or act_think_of(aidx) is not None):
+                # A read with no demand, think time or call is the lookup alone:
+                # one instantaneous step on the Cache node, the work being done
+                # on the hit or miss branch.
                 read_step = add_step(aidx, hidx, None, sname(lsn.names[aidx]), False, False, ref_key)
                 step_node[read_step] = cache_node
-                if lsn.callsof.get(aidx):
-                    warnings.warn("LQN2QN: calls issued by cache read activity %s are "
-                                  "ignored." % lsn.names[aidx])
-                if demand_of(aidx) is not None:
-                    warnings.warn("LQN2QN: host demand of cache read activity %s is "
-                                  "ignored." % lsn.names[aidx])
                 visited_exit[aidx] = (read_step, False)
                 return read_step
 
@@ -1552,6 +1601,17 @@ def LQN2QN(lqn, replication='auto'):
                         add_route(cur, nxt, 1.0 - prob)
                     cur = (nxt, False)
 
+            if cache_node is not None:
+                # A read that does work executes it first, as the layered engine
+                # does (host demand, think time, calls), and the cache is accessed
+                # when the activity completes: the lookup is a last step on the
+                # Cache node, which the hit/miss wiring reads as the read step.
+                read_step = add_step(aidx, hidx, None, sname("%s_read" % lsn.names[aidx]),
+                                     False, False, ref_key)
+                step_node[read_step] = cache_node
+                add_route(cur, read_step, 1.0)
+                cur = (read_step, False)
+
             visited_exit[aidx] = cur
             return entry_step
 
@@ -1581,43 +1641,10 @@ def LQN2QN(lqn, replication='auto'):
                 return entry_step
 
             # see _kb/04-networkstruct.md (lqn2qn activity-walk mechanics) for rationale
-            if replies_here(aidx):
-                if cache_node is not None and len(succ) >= 2:
-                    # see _kb/04-networkstruct.md (lqn2qn activity-walk mechanics) for rationale
-                    trig_h = add_step(aidx, host_key(tidx, trep), None,
-                                      sname("%s_ph2h" % lsn.names[aidx]), False, False, ref_key)
-                    trig_m = add_step(aidx, host_key(tidx, trep), None,
-                                      sname("%s_ph2m" % lsn.names[aidx]), False, False, ref_key)
-                    add_cache_route(entry_step, trig_h)
-                    add_cache_route(entry_step, trig_m)
-                    if has_retrieval(tidx):
-                        warnings.warn("LQN2QN: delayed-hit retrieval of %s is not "
-                                      "represented on a cache read with phase-2 "
-                                      "successors." % lsn.names[tidx])
-                    cache_wiring.append((cache_node, entry_step, trig_h, trig_m,
-                                         lsn.itemproc.get(eidx), int(lsn.nitems[eidx, 0]),
-                                         None, None))
-                    reply_exits.append((trig_h, False, 1.0))
-                    reply_exits.append((trig_m, False, 1.0))
-                    saved_stack = list(thread_stack)
-                    del thread_stack[:]
-                    thread_stack.append((tidx, trep))
-                    n_t0 = len(terminals)
-                    for hm in range(2):
-                        s_entry = walk(succ[hm])
-                        if step_node[s_entry] is not None:
-                            hm_head = add_step(aidx, host_key(tidx, trep), None,
-                                               sname("%s_ph2b%d" % (lsn.names[aidx], hm + 1)),
-                                               False, False, ref_key)
-                            add_route((hm_head, False), s_entry, 1.0)
-                            s_entry = hm_head
-                        spawn_pairs.append((trig_h if hm == 0 else trig_m, s_entry))
-                    for (ts, tsig, tpr) in terminals[n_t0:]:
-                        ph2_exits.append((ts, tsig, tpr, ref_key))
-                    del terminals[n_t0:]
-                    del thread_stack[:]
-                    thread_stack.extend(saved_stack)
-                    return entry_step
+            # A replying cache read with a hit/miss pair is phase 1, as the layered
+            # engine serves it: the branches reply at their chain ends and a delayed
+            # hit waits for its fetch before the reply.
+            if replies_here(aidx) and not (cache_node is not None and len(succ) >= 2):
                 # see _kb/04-networkstruct.md (lqn2qn activity-walk mechanics) for rationale
                 ok_ctx = (cache_node is None
                           and (not fork_owner_stack or is_and_join_pre(aidx)))
@@ -1682,8 +1709,8 @@ def LQN2QN(lqn, replication='auto'):
                 else:
                     h_entry = walk(succ[0])
                     m_entry = walk(succ[1])
-                    add_cache_route(entry_step, h_entry)
-                    add_cache_route(entry_step, m_entry)
+                    add_cache_route(exit_port[0], h_entry)
+                    add_cache_route(exit_port[0], m_entry)
                     fetch, fetch_svc = None, None
                     if has_retrieval(tidx):
                         # The fetch is what the miss branch does, so its demand moves
@@ -1695,7 +1722,7 @@ def LQN2QN(lqn, replication='auto'):
                             warnings.warn("LQN2QN: calls of miss activity %s stay outside "
                                           "the retrieval system, so they are not coalesced "
                                           "across concurrent misses." % lsn.names[succ[1]])
-                    cache_wiring.append((cache_node, entry_step, h_entry, m_entry,
+                    cache_wiring.append((cache_node, exit_port[0], h_entry, m_entry,
                                          lsn.itemproc.get(eidx), int(lsn.nitems[eidx, 0]),
                                          fetch, fetch_svc))
                     return entry_step
@@ -2038,3 +2065,5 @@ def LQN2QN(lqn, replication='auto'):
 
 # Alias for snake_case
 lqn2qn = LQN2QN
+
+from .lqn2pn import LQN2PN, lqn2pn  # noqa: E402

@@ -54,6 +54,20 @@ T pff_delay(const std::vector<T>& Z, const std::vector<int>& n) {
     int total = 0;
     for (int v : n) total += v;
     if (total == 0) return num_traits<T>::from_int(1);
+    if constexpr (std::is_floating_point<T>::value) {
+        // In IEEE double Z^n and n! overflow on their own long before their
+        // ratio does (150^400 and 400! are both past 1e308, their ratio is
+        // about e^22.7), and Inf/Inf left G NaN. Accumulate the logarithm as
+        // MATLAB pfqn_ca's Fz does: exp(sum_r n_r log Z_r - log n_r!).
+        double lf = 0.0;
+        for (std::size_t r = 0; r < n.size(); ++r) {
+            if (n[r] == 0) continue;
+            if (Z[r] == num_traits<T>::from_int(0)) return num_traits<T>::from_int(0);
+            lf += static_cast<double>(n[r]) * std::log(static_cast<double>(Z[r])) -
+                  std::lgamma(static_cast<double>(n[r]) + 1.0);
+        }
+        return static_cast<T>(std::exp(lf));
+    }
     T f = num_traits<T>::from_int(1);
     for (std::size_t r = 0; r < n.size(); ++r) {
         if (n[r] == 0) continue;

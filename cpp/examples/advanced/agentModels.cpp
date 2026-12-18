@@ -152,8 +152,8 @@ void ag_tandem_open() {
     // why, so there is no call to record and nothing to refuse. The C++ side
     // declines it for the same reason (solver_ag_autocat.h needs an LP/NLP
     // solver), which is the reference's situation and not a divergence from it.
-    note("Note: 'exact' method (AutoCAT) is not yet implemented in native Python");
-    note("It falls back to INAP with a warning in the JAR version");
+    note("Note: the 'exact' method (AutoCAT) is retired, since it needs MATLAB's");
+    note("linprog/fmincon. INAP above is the method used for this model.");
     section("MVA");
     run_mva(sn);
 }
@@ -255,7 +255,7 @@ void ag_jackson_network() {
 // ---------------------------------------------------------------------------
 
 /**
- * A G-network: a second class of NEGATIVE customers that removes jobs instead
+ * A network with signals: a second class of NEGATIVE customers that removes jobs instead
  * of joining a queue.
  *
  * A signal is an ordinary open class carrying `set_signal`, which is where the
@@ -287,7 +287,7 @@ void ag_gnetwork() {
     serial(P, neg, {src, q1, q2, snk});
     m.link(P);
 
-    note("=== G-Network with Negative Customers ===\n");
+    note("=== Network with Signals That Remove Customers ===\n");
     section("AG");
     run_ag_inap(m.get_struct());
 }

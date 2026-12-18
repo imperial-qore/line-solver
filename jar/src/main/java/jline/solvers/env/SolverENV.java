@@ -9,11 +9,13 @@
 package jline.solvers.env;
 
 import jline.io.LineUnsupportedException;
+import jline.io.LineInputException;
 import jline.io.ErrorId;
 import jline.GlobalConstants;
 import static jline.GlobalConstants.Inf;
 import static jline.io.InputOutput.line_debug;
 import static jline.io.InputOutput.line_warning;
+import static jline.io.InputOutput.line_warning_always;
 
 import jline.io.Ret;
 import jline.lang.*;
@@ -66,7 +68,7 @@ import static jline.api.mc.Ctmc_makeinfgen.ctmc_makeinfgen;
 import static jline.api.mc.Ctmc_solve.ctmc_solve;
 import static jline.api.mc.Ctmc_kms.ctmc_kms;
 import static jline.api.mc.Ctmc_takahashi.ctmc_takahashi;
-import static jline.api.mc.Ctmc_multi.ctmc_multi;
+import static jline.api.mc.Ctmc_multigrid.ctmc_multigrid;
 import static jline.api.mc.Dtmc_solve.dtmc_solve;
 import static jline.api.mam.Map_mean.map_mean;
 import static jline.util.Utils.isInf;
@@ -131,6 +133,9 @@ public class SolverENV extends EnsembleSolver {
 
     // ---- State-vector analyzer (options.method='statevec') working data ----
     private boolean statevecMethod;
+    // Mean-field coupling, discrete (CTMC) stages: the mean-preserving entry prior of each stage, built by
+    // EnvStagePrior.dependentRounding. Null until the first handoff (MATLAB SolverENV.stagePrior).
+    private EnvStagePrior[] stagePrior;
     private Matrix E0rate;            // raw env rate matrix (zero diagonal); cf. MATLAB self.E0
     private SvStage[] svStages;       // per-stage generator + backend metadata
     private Matrix[] piEnter;         // per-stage entry distribution
@@ -411,6 +416,26 @@ public class SolverENV extends EnsembleSolver {
                                 + "stages layer by layer. Use method 'occupation'.", e + 1, method));
             }
         }
+        String envMethodCheck = (options != null && options.method != null)
+                ? options.method.toLowerCase() : "default";
+        boolean needsTransientStages = !("avg".equals(envMethodCheck)
+                || "dec".equals(envMethodCheck)
+                || "occupation".equals(envMethodCheck)
+                || "statevec".equals(envMethodCheck));
+        if (needsTransientStages) {
+            for (int e = 0; e < E; e++) {
+                if (envSolvers[e] instanceof NetworkSolver
+                        && !(envModels[e] instanceof LayeredNetwork)
+                        && !envSolvers[e].supportsTransientAnalysis()) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("Structure"), String.format(
+                            "SolverENV: the mean-field environment coupling integrates each stage over its "
+                                    + "sojourn, so it needs transient averages from the stage solver, which %s "
+                                    + "(stage %d) does not produce. Use a transient stage solver (e.g. SolverFluid "
+                                    + "or SolverCTMC), or method='dec', 'avg' or 'occupation'.",
+                            envSolvers[e].getClass().getSimpleName(), e + 1));
+                }
+            }
+        }
         if (!this.SMPMethod) {
             String method = (options != null && options.method != null) ? options.method : "default";
             for (int e = 0; e < E; e++) {
@@ -508,40 +533,6 @@ public class SolverENV extends EnsembleSolver {
             }
         }
         return converged;
-
-//        Matrix mapes = new Matrix(1, E);
-//        for (int e = 0; e < E; e++) {
-//            for (int i = 0; i < M; i++) {
-//                for (int j = 0; j < K; j++) {
-//                    // Error is calculated only on entry value (t = 0)
-//                    mapes.set(
-//                            0,
-//                            e,
-//                            FastMath.max(
-//                                    mapes.get(0, e),
-//                                    Utils.mape(
-//                                            Matrix.extractRows(results.get(it).get(e).QNt[i][j], 0, 1, null),
-//                                            Matrix.extractRows(results.get(it - 1).get(e).QNt[i][j], 0, 1, null))));
-//                }
-//            }
-//        }
-//        return mapes.elementMax() < options.iter_tol;
-
-        // TODO: refactor converge test from blending method
-//        for (int e = 0; e < E; e++) {
-//            for (int i = 0; i < M; i++) {
-//                for (int j = 0; j < K; j++) {
-//                    // Error is calculated only on entry value (t = 0)
-//                    double diff = (results.get(it).get(e).QN.get(i,j) - results.get(it - 1).get(e).QN.get(i,j)) /
-//                            results.get(it - 1).get(e).QN.get(i,j);;
-//                    if (FastMath.abs(diff) > options.iter_tol) {
-//                        return false;
-//                    }
-//                }
-//            }
-//        }
-//        return true;
-
     }
 
     @Override
@@ -707,6 +698,7 @@ public class SolverENV extends EnsembleSolver {
             uncompressed = null;
         }
         envObj.init();
+        stagePrior = new EnvStagePrior[getNumberOfModels()];
         compressionResult = null;
         if (compression) {
             if (envObj.isSemiMarkov()) {
@@ -853,6 +845,60 @@ public class SolverENV extends EnsembleSolver {
             dtmcP = envObj.probEmb;
             this.holdTime = envObj.holdMean;
             this.pi = envObj.probEnv;
+        }
+        if (!statevecMethod) {
+            warnNonSmpCompetingArcs();
+        }
+    }
+
+    /**
+     * The mean-field coupling without 'smp' averages a stage's exit over the holding-time CDF alone, whatever the
+     * destination. That is exact when the competing transitions are exponential (the race leaves the exit time
+     * independent of the winner) and biased otherwise. The numbers are kept (owner decision 2026-12-06) and the user
+     * is pointed at setSMPMethod(true), whose exits are resolved by destination. The stages named are exactly those
+     * destResolved resolves under 'smp'. MATLAB SolverENV.warnNonSmpCompetingArcs_.
+     */
+    private void warnNonSmpCompetingArcs() {
+        if (SMPMethod) {
+            return;
+        }
+        if (options != null && options.sojourn != null && options.sojourn.equalsIgnoreCase("deterministic")) {
+            return; // every exit is read at d_e, by destination or not
+        }
+        StringBuilder stages = new StringBuilder();
+        int E = envObj.probEmb.getNumRows();
+        for (int e = 0; e < E; e++) {
+            int succ = 0;
+            for (int h = 0; h < envObj.probEmb.getNumCols(); h++) {
+                if (envObj.probEmb.get(e, h) > 0) {
+                    succ++;
+                }
+            }
+            if (succ < 2) {
+                continue;
+            }
+            boolean flag = envObj.isKernelStage(e);
+            if (!flag) {
+                for (Distribution arc : envObj.getStageArcs(e)) {
+                    if (arc != null && !(arc instanceof Exp)) {
+                        flag = true;
+                        break;
+                    }
+                }
+            }
+            if (flag) {
+                if (stages.length() > 0) {
+                    stages.append(", ");
+                }
+                stages.append(e + 1);
+            }
+        }
+        if (stages.length() > 0) {
+            // unsuppressed: a correctness limitation is flagged for every model (InputOutput.line_warning_always)
+            line_warning_always("SolverENV", "The mean-field coupling weights the exit of stage(s) %s by the holding-time "
+                    + "distribution alone, which is exact only for competing exponential transitions; these stages "
+                    + "have two or more destinations and a non-exponential transition. Call setSMPMethod(true) to "
+                    + "weight each exit by its destination.", stages.toString());
         }
     }
 
@@ -1024,21 +1070,6 @@ public class SolverENV extends EnsembleSolver {
             cdfDiff = cdfDiff.transpose();
             wE = Matrix.concatRows(wE, cdfDiff, null);
             }
-            // TODO: refactor from blending method
-//            int tR = results.get(it).get(e).t.getNumRows();
-//
-//            // weight is CDF of the exponential distribution
-//            double lambda = tmE.get(e, e);
-//            Matrix weight = new Matrix(tR, 1);
-//            double[] expVals = new double[tR];
-//            for (int j = 0; j < tR; j++) {
-//                expVals[j] = 1 - exp(lambda * results.get(it).get(e).t.get(j, 0));
-//            }
-//
-//            for (int j = 0; j < tR-1; j++) {
-//                weight.set(j, 0, expVals[j+1] - expVals[j]);
-//            }
-//            weight.set(tR - 1,0, 0.0);
 
             // A NaN weight left every (i, r) untouched when the guard stood
             // inside the loop, so skipping the loop outright is the same
@@ -1170,11 +1201,18 @@ public class SolverENV extends EnsembleSolver {
                 }
             }
 
+            Matrix qInit = QEntry[e];
             if (!(envSolvers[e] instanceof SolverFluid) && !(envModels[e] instanceof LayeredNetwork)) {
-                roundMarginalForDiscreteSolver(QEntry[e], sn[0]);
+                // A discrete stage cannot start from a fractional marginal. It starts from the MEAN-PRESERVING
+                // PRIOR over lattice states that dependent rounding builds from it (owner decision 2026-12-06), and
+                // analyze() mixes the stage transient over that prior. Rounding to ONE state lost the mean, and its
+                // tie-break picked a different fixed point in each codebase. The model is left at the prior's first
+                // state (MATLAB solver_env_meanfield_analyzer post_).
+                stagePrior[e] = EnvStagePrior.dependentRounding(QEntry[e], sn[0]);
+                qInit = stagePrior[e].states.get(0);
             }
             envSolvers[e].reset();
-            initFromMarginalOf(envModels[e], QEntry[e]);
+            initFromMarginalOf(envModels[e], qInit);
             if (cEntry != null) {
                 // The second half of the handoff. initFromMarginal carries the mean through
                 // the MODEL; a covariance has no place on a model object, so it is handed to
@@ -1184,7 +1222,7 @@ public class SolverENV extends EnsembleSolver {
                 // options.init_sol, so without it a 'kp' stage would restart empty every
                 // iteration.
                 if (envSolvers[e].options.config != null) {
-                    envSolvers[e].options.config.init_qlen = new Matrix(QEntry[e]);
+                    envSolvers[e].options.config.init_qlen = new Matrix(qInit);
                     envSolvers[e].options.config.init_qcov = cEntry;
                 }
             }
@@ -2630,9 +2668,22 @@ public class SolverENV extends EnsembleSolver {
                 }
                 solverLDES.sn = sn_des;
                 stageResult = solverLDES.runMethodSpecificAnalyzer();
+            } else if (envSolvers[e] instanceof NetworkSolver) {
+                NetworkSolver stageSolver = (NetworkSolver) envSolvers[e];
+                if (!stageSolver.supportsTransientAnalysis()) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("StageSolver"),
+                        "getSamplePathTable requires a transient-capable stage solver, got: " +
+                        stageSolver.getClass().getSimpleName());
+                }
+                Matrix qInit = Q_current.copy();
+                roundMarginalForDiscreteSolver(qInit, sn[0]);
+                initFromMarginalOf(envModels[e], qInit);
+                stageSolver.reset();
+                solverTranAvgOf(stageSolver);
+                stageResult = stageSolver.result;
             } else {
                 throw new LineUnsupportedException(ErrorId.unsupported("StageSolver"),
-                    "getSamplePathTable requires SolverFluid or SolverLDES as stage solver, got: " +
+                    "getSamplePathTable requires a transient-capable NetworkSolver as stage solver, got: " +
                     envSolvers[e].getClass().getSimpleName());
             }
 
@@ -2994,7 +3045,7 @@ public class SolverENV extends EnsembleSolver {
      */
     public StageOccupation getStageOccupation() {
         if (options == null || !"occupation".equalsIgnoreCase(options.method)) {
-            throw new LineUnsupportedException(ErrorId.input("Method"),
+            throw new LineInputException(ErrorId.input("Method"),
                     "getStageOccupation is defined for SolverENV method 'occupation'.");
         }
         if (this.result == null || this.result.QN == null || this.result.QN.isEmpty() || this.occupation == null) {
@@ -4038,8 +4089,24 @@ public class SolverENV extends EnsembleSolver {
         // inherit it.
         double[] savedTranpoints = this.envSolvers[e].options.tranpoints;
         this.envSolvers[e].options.tranpoints = stageCdfGrid(e);
+        EnvStagePrior prior = (stagePrior != null && e < stagePrior.length) ? stagePrior[e] : null;
+        SolverResult mixed = null;
         try {
-            solverTranAvgOf(this.envSolvers[e]);
+            if (prior != null && prior.probs.length > 1) {
+                // A discrete stage entered from a fractional marginal: its transient is the mixture over the
+                // mean-preserving prior, one stage solve per lattice state (MATLAB SolverENV.stagePriorTranAvg_).
+                List<SolverResult> parts = new ArrayList<SolverResult>();
+                for (Matrix nState : prior.states) {
+                    initFromMarginalOf(envModels[e], nState);
+                    this.envSolvers[e].reset();
+                    this.envSolvers[e].options.init_sol = new Matrix(0, 0);
+                    solverTranAvgOf(this.envSolvers[e]);
+                    parts.add(this.envSolvers[e].result.deepCopy());
+                }
+                mixed = EnvStagePrior.mix(parts, prior.probs);
+            } else {
+                solverTranAvgOf(this.envSolvers[e]);
+            }
         } finally {
             this.envSolvers[e].options.tranpoints = savedTranpoints;
         }
@@ -4052,7 +4119,7 @@ public class SolverENV extends EnsembleSolver {
         cacheStageQCov(e);
 
         // see _kb/06-solver-catalog.md (JAR-only implementation notes: per-iteration result deep copy)
-        SolverResult stageResult = this.envSolvers[e].result.deepCopy();
+        SolverResult stageResult = (mixed != null) ? mixed : this.envSolvers[e].result.deepCopy();
 
         // Set QN/UN/TN to entry state (first time point) for convergence checking.
         // Matching MATLAB converged(): compares Qik.metric(1) which is the t=0 value.
@@ -4963,7 +5030,7 @@ public class SolverENV extends EnsembleSolver {
                     singleton.add(i);
                     mss.add(singleton);
                 }
-                jline.api.mc.Ctmc_multi.CtmcMultiResult result = ctmc_multi(Q, msList, mss);
+                jline.api.mc.Ctmc_multigrid.CtmcMultigridResult result = ctmc_multigrid(Q, msList, mss);
                 cr.p = result.p;
                 cr.eps = result.eps;
                 cr.epsMax = result.epsMAX;

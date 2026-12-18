@@ -122,8 +122,12 @@ def solver_ctmc_qrf_analyzer(sn, options):
             K_phases[i] = 1
             MAPs.append([np.array([[-1.0]]), np.array([[1.0]])])
 
-    # Build routing matrix (M x M) from sn.rt
-    rt_raw = np.asarray(sn.rt)
+    # Build routing matrix (M x M) from sn.rt. sn.rt is STATEFUL-indexed, so a
+    # stateful node that is not a station (a Router) is absorbed by the
+    # stochastic complement of sn_rt_stations rather than indexed around; K=1,
+    # so its station-major rows are the station indices directly.
+    from ...sn.transforms import sn_rt_stations
+    rt_raw = np.asarray(sn_rt_stations(sn)[0], dtype=float)
     rt = np.zeros((M, M))
     for i in range(M):
         for j in range(M):
@@ -162,9 +166,9 @@ def solver_ctmc_qrf_analyzer(sn, options):
 
     elif method == 'qrf.bethe':
         # Same polytope and same phase-1 start as 'qrf.mmi'; the objective is
-        # the tree-reweighted (Bethe) free entropy at the uniform spanning-tree
-        # weight lambda = 1/M, the largest uniform weight at which the program
-        # is convex.
+        # the convex perspective Bethe / tree-reweighted free entropy at the
+        # sharp convexity threshold lambda = 1/(M-1) with consistent mixture
+        # smoothing.
         from ...mapqn.qrf_noblo_bethe import qrf_noblo_bethe
         MR = 1
         UN_qrf, QN_qrf = qrf_noblo_bethe(M, MR, K_phases, N, mu, v, rt)
@@ -381,8 +385,13 @@ def _get_visit_ratios(sn):
 
 
 def _sum_visits(sn):
-    """Sum the per-chain visit matrices in sn.visits, or None when there are none."""
-    if hasattr(sn, 'visits') and sn.visits is not None:
+    """Sum the per-chain visit matrices in sn.visits, or None when there are none.
+
+    The rows are returned in STATION order: sn.visits is STATEFUL-indexed and
+    every caller walks stations, so a stateful node that is not a station (a
+    Router before the stations) would otherwise shift every row.
+    """
+    if hasattr(sn, 'visits') and sn.visits is not None and len(sn.visits) > 0:
         # Sum visit matrices across chains
         V = None
         if isinstance(sn.visits, dict):
@@ -400,7 +409,10 @@ def _sum_visits(sn):
                         V = v_arr.copy()
                     else:
                         V += v_arr
-        return V
+        if V is None:
+            return None
+        V = np.asarray(V, dtype=float).reshape(int(sn.nstateful), -1)
+        return V[np.asarray(sn.stationToStateful).ravel().astype(int), :]
     return None
 
 

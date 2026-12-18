@@ -128,11 +128,7 @@ else
             'Use getPerctRespT(p, [], ''forktail'') for the topology-driven approximation.'], fjInfo.errorMsg);
     end
     % Extract percentiles from CDF
-    try
-        RD = self.getCdfRespT();
-    catch
-        line_error('LINE:unsupported:Analysis', mfilename, 'Unable to compute percentiles. getCdfRespT not available for this model.');
-    end
+    RD = self.getCdfRespT();
 
     for idx = 1:length(classes)
         r = classes(idx);

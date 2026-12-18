@@ -3,7 +3,10 @@ function [Qt, Ut, Tt] = solver_mam_ldqbd_transient(sn, options)
 %
 % Supports single-class open models (Source -> Queue -> Sink).
 % For M/M/c: scalar QBD levels (any number of servers).
-% For M/PH/1: m-phase QBD levels (single server only).
+% For M/PH/1: m-phase QBD levels.
+% For M/PH/c, c > 1: the exact multiset levels of ldqbd_mphc (the phase counts
+% of the min(n,c) busy servers), level sizes growing over 0..c and repeating
+% above.
 %
 % Infinite capacity: libQBD adaptive Taylor series.
 % Finite capacity: direct matrix exponentiation (expm).
@@ -51,8 +54,14 @@ else
     t_exit = -D0 * ones(nPhases, 1);
 end
 
-if isPH && nServers > 1
-    line_error('LINE:unsupported:MultiServer', mfilename, 'Transient QBD with PH service supports single-server only.');
+% A renewal PH service on c > 1 servers takes the multiset blocks of
+% ldqbd_mphc. A correlated (non-renewal) MAP service on c > 1 servers carries
+% its phase across services, which the empty-queue initial state below does not
+% specify, so it stays refused.
+isPHc = isPH && nServers > 1;
+if isPHc && ~mam_is_renewal_map(D0, D1)
+    line_error('LINE:unsupported:MultiServer', mfilename, ['Transient QBD with a correlated (non-renewal) ' ...
+        'MAP service supports single-server only.']);
 end
 
 %% Time parameters
@@ -64,7 +73,34 @@ if ~isinf(bufCap)
     %% Finite capacity: assemble full generator Q and use expm
     Cap = bufCap;
 
-    if ~isPH
+    if isPHc && Cap == 0
+        % a buffer of 0 admits no job: the chain is the single empty state
+        % (ldqbd_mphc needs a level above the empty one, so it is not called)
+        lvlOff = [0, 1];
+        dim = 1;
+        Q = 0;
+        depRate = {};
+    elseif isPHc
+        % M/PH/c/N: multiset levels from ldqbd_mphc, no arrival out of level Cap
+        % (a Cap below nServers is exact: level n holds min(n, nServers) busy servers)
+        [Q0b, Q1b, Q2b] = ldqbd_mphc(D0, D1, alpha, nServers, [lambda * ones(1, Cap), 0]);
+        lvlSize = cellfun(@(x) size(x, 1), Q1b(:)');
+        lvlOff = [0, cumsum(lvlSize)];
+        dim = lvlOff(end);
+        Q = zeros(dim, dim);
+        depRate = cell(1, Cap);
+        for n = 0:Cap
+            rows = lvlOff(n+1)+1:lvlOff(n+2);
+            Q(rows, rows) = Q1b{n+1};
+            if n < Cap
+                Q(rows, lvlOff(n+2)+1:lvlOff(n+3)) = Q0b{n+1};
+            end
+            if n > 0
+                Q(rows, lvlOff(n)+1:lvlOff(n+1)) = Q2b{n};
+                depRate{n} = sum(Q2b{n}, 2);
+            end
+        end
+    elseif ~isPH
         % M/M/c/N: scalar levels, (Cap+1) x (Cap+1) generator
         dim = Cap + 1;
         Q = zeros(dim, dim);
@@ -136,6 +172,16 @@ if ~isinf(bufCap)
         % Extract metrics from pi_t
         q = 0; u = 0; tput = 0;
         for n = 0:Cap
+            if isPHc
+                piLvl = pi_t(lvlOff(n+1)+1:lvlOff(n+2));
+                p_n = sum(piLvl);
+                q = q + n * p_n;
+                if n >= 1
+                    u = u + (min(n, nServers) / nServers) * p_n;
+                    tput = tput + piLvl * depRate{n};
+                end
+                continue;
+            end
             if ~isPH
                 p_n = pi_t(n + 1);
             else
@@ -173,7 +219,19 @@ else
     %% Infinite capacity: use libQBD adaptive Taylor series
     proc = libqbd.QBD();
 
-    if ~isPH
+    if isPHc
+        % M/PH/c: multiset levels 0..c from ldqbd_mphc, repeating from c+1 on
+        [Q0b, Q1b, Q2b] = ldqbd_mphc(D0, D1, alpha, nServers, lambda * ones(1, nServers + 2));
+        proc.add_zero_level(Q1b{1}, Q0b{1});
+        for n = 1:nServers
+            proc.add_level(Q2b{n}, Q1b{n+1}, Q0b{n+1});
+        end
+        proc.add_final_level(Q2b{nServers+1}, Q1b{nServers+2});
+        depRate = cell(1, nServers + 1);
+        for n = 1:nServers + 1
+            depRate{n} = sum(Q2b{n}, 2);
+        end
+    elseif ~isPH
         % M/M/c: scalar QBD levels
         % Level 0: boundary
         proc.add_zero_level(-lambda, lambda);
@@ -223,7 +281,9 @@ else
             p_n = sum(dist{n + 1});
             q = q + n * p_n;
             u = u + (min(n, nServers) / nServers) * p_n;
-            if ~isPH
+            if isPHc
+                tput = tput + dist{n + 1} * depRate{min(n, nServers + 1)};
+            elseif ~isPH
                 tput = tput + min(n, nServers) * mu * p_n;
             else
                 tput = tput + dist{n + 1} * t_exit;

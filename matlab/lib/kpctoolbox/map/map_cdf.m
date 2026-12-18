@@ -14,14 +14,28 @@ function CDFVALS=map_cdf(MAP,POINTS)
 %  - map_cdf(MAP,1) returns Pr[T<=1], being T an interarrival time
 %  - map_cdf(MAP,[1,5]) returns [Pr[T<=1], Pr[T<=5]]
 
+%  The CDF is the absorption probability of the phase process with an
+%  absorbing state appended: with d = -D0*e the exit-rate vector,
+%    expm([D0 d; 0 0]*t) = [expm(D0*t), (I - expm(D0*t))*e; 0 1],
+%  so F(t) = pie*(I - expm(D0*t))*e is read from the last column. This is
+%  the same value as 1 - pie*expm(D0*t)*e, but it is never formed as a
+%  difference with 1: at small t that difference has no correct digit
+%  (relative error 1 at t = 1e-12 on a PH-3), while the absorbing column
+%  keeps full relative accuracy. It is valid for an ME/RAP representation
+%  too, since it uses no sign property of D0.
+
 CDFVALS=0*POINTS(:)';
 pie = map_pie(MAP);
-e1=ones(length(MAP{2}),1);
+n = length(MAP{1});
+d = -MAP{1}*ones(n,1);
+A = [MAP{1}, d; zeros(1,n+1)];
 if year(matlabRelease.Date)>2023 || strcmpi(matlabRelease.Release,"R2023b")
-    CDFVALS=1-sum(expmv(MAP{1}',pie',POINTS)' ,2)';
+    Y = expmv(A',[pie(:);0],POINTS);
+    CDFVALS = Y(end,:);
 else
     for t=1:length(POINTS)
-        CDFVALS(t)=1-pie*expm(MAP{1}*POINTS(t))*e1;
+        E = expm(A*POINTS(t));
+        CDFVALS(t) = pie*E(1:n,end);
     end
 end
 end

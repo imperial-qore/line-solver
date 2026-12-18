@@ -61,7 +61,14 @@ for k=fcfsNodes(:)'
                     % the heuristic here is to use the rates per class
                     C = {map_exponential(1/rates(k,r))};
                     for s=1:R
-                        C = {C{:}, map_exponential(Q1(k,s)*(n-S(k)+1)/sum(Q1(k,:))/rates(k,s))};                        
+                        % A class absent from station k at N-e_r (Q1(k,s)=0, e.g. a
+                        % class of population one when s==r) has a share of zero of
+                        % the jobs ahead: its exponential has mean 0, a point mass at
+                        % 0, which adds nothing to the sum. Building it instead gives
+                        % an infinite rate and a NaN CDF.
+                        if Q1(k,s) > 0
+                            C = {C{:}, map_exponential(Q1(k,s)*(n-S(k)+1)/sum(Q1(k,:))/rates(k,s))};
+                        end
                     end
                     hMAPr{1+n} = map_sumind(C);
                 end

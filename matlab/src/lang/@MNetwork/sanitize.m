@@ -62,6 +62,41 @@ if isempty(self.sn)
                     self.nodes{ist}.classCap(k) = Inf;
                     self.nodes{ist}.dropRule(k) = DropStrategy.WAITQ;
                 end
+            case 'Matching'
+                % A Matching node has no service time. Each class slot gets a
+                % representative rate, as PAS does (setServiceRateFunction):
+                % Exp(lambda(N(r))), the rate at which a lone waiting class-r
+                % job is matched, so refreshRates/procid stay consistent. A
+                % class with no compatible class cannot use the node.
+                G = self.nodes{ist}.getCompatibility(K);
+                lam = zeros(1, K);
+                src = self.getSource;
+                for k=1:K
+                    if ~isempty(src) && k <= length(src.input.sourceClasses) && ~isempty(src.input.sourceClasses{k}) ...
+                            && ~isa(src.input.sourceClasses{k}{3}, 'Disabled')
+                        lam(k) = 1 / src.input.sourceClasses{k}{3}.getMean;
+                    end
+                end
+                for k=1:K
+                    if any(G(k,:))
+                        rate_k = sum(lam(G(k,:)));
+                        if ~(isfinite(rate_k) && rate_k > 0)
+                            rate_k = 1;
+                        end
+                        dist = Exp(rate_k);
+                    else
+                        dist = Disabled.getInstance();
+                    end
+                    self.nodes{ist}.serviceProcess{k} = dist;
+                    self.nodes{ist}.server.serviceProcess{k} = {[],ServiceStrategy.LI,dist};
+                    if length(self.nodes{ist}.classCap) < k
+                        self.nodes{ist}.classCap(k) = Inf;
+                    end
+                    self.nodes{ist}.schedStrategyPar(k) = 0;
+                    if isa(dist, 'Disabled')
+                        self.nodes{ist}.setRouting(self.classes{k},RoutingStrategy.DISABLED);
+                    end
+                end
             case 'Queue'
                 hasEnabledService = false;
                 for k=1:K

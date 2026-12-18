@@ -19,7 +19,7 @@
  * a named class, and a chain-aggregated demand has no such job in it.
  *
  * The demand is normalized by the visits of the chain's REFERENCE CLASS at the
- * reference station when the chain has one, and left unnormalized when it does
+ * chain anchor (sn_get_refstat_chain) when the chain has one, and left unnormalized when it does
  * not, exactly as the reference does. That divisor is what makes D a demand per
  * system completion rather than per visit.
  *
@@ -33,6 +33,7 @@
 #include <cstddef>
 #include <vector>
 
+#include "line/api/sn/sn_get_refstat_chain.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/num/number.h"
 #include "line/util/matrix.h"
@@ -99,7 +100,10 @@ PfParams<T> sn_get_product_form_params(const qn::NetworkStruct<T>& sn) {
         static_cast<std::size_t>(std::ceil(Nct)) + static_cast<std::size_t>(maxS);
 
     // The per-class demand: visits at this station over the service rate, over
-    // the reference class's visits at the reference station.
+    // the reference class's visits at the chain anchor: the reference-class
+    // demand normalization is a chain-level gauge (sn_get_refstat_chain), not
+    // the class's own reference station.
+    const std::vector<std::size_t> refstatchain = api::sn_get_refstat_chain(sn);
     const auto demand = [&](std::size_t ist, std::size_t r) {
         std::size_t c = sn.nchains;
         for (std::size_t cc = 0; cc < sn.nchains; ++cc)
@@ -109,7 +113,7 @@ PfParams<T> sn_get_product_form_params(const qn::NetworkStruct<T>& sn) {
         const std::size_t sf = sn.stateful_of_station(ist) - 1;
         T num = T(sn.visits[c](sf, r) / sn.rates(ist - 1, r));
         if (sn.refclass[c] > 0) {
-            const std::size_t rsf = sn.stateful_of_station(sn.classes[r].refstat) - 1;
+            const std::size_t rsf = sn.stateful_of_station(refstatchain[c]) - 1;
             const T den = sn.visits[c](rsf, sn.refclass[c] - 1);
             if (den == zero) return zero;
             num = T(num / den);

@@ -135,24 +135,18 @@ def _qn_process_spec(sn, model, ist: int, k: int):
 def _qn_class_ref_node(sn, k: int) -> int:
     """Node index of the reference station of class k, as QN2MATLAB picks it.
 
-    A class with jobs uses its own reference station. A zero-population class takes its chain's
-    reference station (the refstat of the chain's populated closed classes, else its own refstat),
-    since refreshRoutingMatrix rejects a chain whose classes name different reference stations;
-    failing that, the first station with a non-null rate for it. Port of zeroPopRefNode in
-    matlab/src/io/QN2MATLAB.m.
+    A class with jobs uses its own reference station. A zero-population class also keeps its
+    own reference station rather than its chain's, since classes within a chain may name
+    different ones; failing that, the first station with a non-null rate for it. Port of
+    zeroPopRefNode in matlab/src/io/QN2MATLAB.m.
     """
     njobs = sn.njobs[k]
     if njobs > 0:
         return int(sn.stationToNode[int(sn.refstat[k])])
     ist = -1
-    chains = np.asarray(getattr(sn, 'chains', np.zeros((0, sn.nclasses))))
     refstat = getattr(sn, 'refstat', None)
-    rows = np.where(chains[:, k] > 0)[0] if chains.size > 0 else []
-    if len(rows) > 0 and refstat is not None and len(refstat) > k:
-        inchain = np.where(chains[rows[0], :] > 0)[0]
-        nj = np.asarray(sn.njobs, dtype=float)[inchain]
-        cand = [refstat[c] for c in inchain[(nj > 0) & np.isfinite(nj)]] or [refstat[k]]
-        c0 = float(cand[0])
+    if refstat is not None and len(refstat) > k:
+        c0 = float(np.asarray(refstat).ravel()[k])
         if np.isfinite(c0) and c0 == round(c0) and 0 <= c0 < sn.nstations:
             ist = int(c0)
     if ist < 0:

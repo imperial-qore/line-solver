@@ -192,9 +192,24 @@ public final class Pfqn_linearizerms {
             T = ret2.T;
             P = ret2.P;
             PB = ret2.PB;
-            if (Q.sub(Qlast).norm() < tol || iter > maxiter) hasConverged = true;
+            if (spectralNorm(Q.sub(Qlast)) < tol || iter > maxiter) hasConverged = true;
         }
         return new Ret.LinearizerResult(Q, W, T, P, PB, iter);
+    }
+
+    /**
+     * The 2-norm (largest singular value) of A, as MATLAB's norm(A) in the
+     * convergence test of pfqn_linearizerms.m. A matrix holding NaN or Inf
+     * has no singular values to compute; its Frobenius norm (NaN or Inf) is
+     * returned, which fails the convergence test exactly as MATLAB's does.
+     */
+    private static double spectralNorm(Matrix A) {
+        double fro = A.norm();
+        if (!Double.isFinite(fro) || fro == 0.0) {
+            return fro;
+        }
+        return new org.apache.commons.math3.linear.SingularValueDecomposition(
+                org.apache.commons.math3.linear.MatrixUtils.createRealMatrix(A.toArray2D())).getNorm();
     }
 
     static Ret.pfqnLinearizerMSEstimate linearizerms_estimate(int M, int R, Matrix N_1, Matrix nservers,

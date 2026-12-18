@@ -14,9 +14,8 @@
  * Templated port of the native Python `line_solver/api/wf/analyzer.py`,
  * cross-checked against jar/src/main/java/jline/api/wf/Wf_analyzer.java. There
  * is no MATLAB counterpart; `api/wf` exists in the JAR and in Python only, and
- * Python is the reference for the same reason it is in `wf_pattern_updater.h`
- * (the JAR's convolutions are stubs, so its "optimized" workflow carries the
- * first branch's service law).
+ * Python is the reference, as in `wf_pattern_updater.h` (the JAR's convolutions
+ * were stubs when this port was written and now implement the same algebra).
  *
  * THE NETWORK CONVERSION IS THE ONE PART THAT CANNOT BE COPIED. Both references
  * walk their own object model -- Python asks `type(node).__name__` and reads

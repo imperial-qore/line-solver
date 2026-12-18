@@ -18,15 +18,16 @@ the three marking probabilities is a quadratic in the moment over a linear
 denominator, and the other two follow linearly from it. That inverse is closed
 form and EXACT whenever its answer lands in the unit box.
 
-WHAT IS NOT PORTED, and is refused by name rather than approximated. When the
-closed form lands outside the box and the caller asked for ``adjust``, the
-reference repairs it by solving a NONCONVEX program -- the marking equality is
-bilinear in the unknowns -- with YALMIP's ``bmibnb``, a spatial branch-and-bound
-that returns a GLOBAL optimum, over two sides (the moment below and above the
-mean) and keeps the better. A local method would report a fit the reference
-would not have chosen, so ``adjust=False`` (take the clamped closed form) is
-offered instead. Every other branch IS ported, including all four degeneracies
-and the one-variable quadratic repairs.
+THE REPAIR. When the closed form lands outside the box and the caller asked for
+``adjust``, the moment and sigma are moved to the nearest (weighted) pair the
+form can reach, on each side of the mean, and the better of the two sides and
+the trivial marking is kept. The program is NONCONVEX -- the marking equality is
+bilinear -- and the m3a original hands it to YALMIP's ``bmibnb``. It is solved
+here EXACTLY instead (:func:`_bilinear_repair`): for a fixed moment the problem
+is a one-dimensional convex quadratic whose minimizer is a clamp, so the global
+optimum lies among finitely many breakpoints and stationary points, all
+enumerated in closed form. The same algorithm is used in all four codebases, so
+none of them depends on YALMIP.
 """
 import warnings
 from typing import List, Optional, Sequence, Tuple
@@ -41,7 +42,7 @@ DENUMTOL = 1e-12
 
 
 class Mamap22Unsupported(NotImplementedError):
-    """The branch the reference resolves with YALMIP's nonconvex bmibnb."""
+    """Kept for API compatibility; the nonconvex repair is now solved exactly and never raises it."""
 
 
 # ---------------------------------------------------------------------------
@@ -237,6 +238,235 @@ def _project_interval(coefs: Sequence[float], offs: Sequence[float], target: flo
     return min(max(float(target), lo), hi)
 
 
+def _real_roots(c: Sequence[float]) -> List[float]:
+    """Real roots of the polynomial ``c[0] + c[1] x + ... + c[3] x^3`` (degree <= 3).
+
+    Leading coefficients that are negligible against the largest one are
+    dropped, so a cubic that is numerically a quadratic is solved as one. The
+    cubic is solved by Cardano/Viete and every root is then polished by two
+    Newton steps. Returns [] for the zero polynomial.
+    """
+    c = [float(v) for v in c] + [0.0] * (4 - len(c))
+    scale = max(abs(v) for v in c)
+    if scale == 0.0:
+        return []
+    d = 3
+    while d > 0 and abs(c[d]) <= 1e-14 * scale:
+        d -= 1
+    if d == 0:
+        return []
+    if d == 1:
+        roots = [-c[0] / c[1]]
+    elif d == 2:
+        a, b, k = c[2], c[1], c[0]
+        disc = b * b - 4.0 * a * k
+        if disc < 0.0:
+            if disc < -1e-12 * b * b:
+                return []
+            disc = 0.0
+        sq = np.sqrt(disc)
+        qq = -0.5 * (b + (sq if b >= 0.0 else -sq))
+        roots = [qq / a] if qq == 0.0 else [qq / a, k / qq]
+    else:
+        a, b, k = c[2] / c[3], c[1] / c[3], c[0] / c[3]
+        # depressed cubic t^3 + P t + Q with x = t - a/3
+        P = b - a * a / 3.0
+        Q = 2.0 * a ** 3 / 27.0 - a * b / 3.0 + k
+        disc = (Q / 2.0) ** 2 + (P / 3.0) ** 3
+        if disc > 0.0:
+            sq = np.sqrt(disc)
+            roots = [float(np.cbrt(-Q / 2.0 + sq) + np.cbrt(-Q / 2.0 - sq)) - a / 3.0]
+        elif P == 0.0:
+            roots = [-a / 3.0]
+        else:
+            m = 2.0 * np.sqrt(-P / 3.0)
+            arg = 3.0 * Q / (P * m)
+            th = np.arccos(min(1.0, max(-1.0, arg))) / 3.0
+            roots = [m * np.cos(th - 2.0 * np.pi * j / 3.0) - a / 3.0 for j in range(3)]
+    out = []
+    for x in roots:
+        for _ in range(2):
+            f = c[0] + x * (c[1] + x * (c[2] + x * c[3]))
+            df = c[1] + x * (2.0 * c[2] + x * 3.0 * c[3])
+            if df == 0.0:
+                break
+            x -= f / df
+        out.append(float(x))
+    return out
+
+
+def _polymul(a: Sequence[float], b: Sequence[float]) -> List[float]:
+    out = [0.0] * (len(a) + len(b) - 1)
+    for i, u in enumerate(a):
+        for j, v in enumerate(b):
+            out[i + j] += u * v
+    return out
+
+
+def _polysub(a: Sequence[float], b: Sequence[float]) -> List[float]:
+    n = max(len(a), len(b))
+    return [(a[i] if i < len(a) else 0.0) - (b[i] if i < len(b) else 0.0) for i in range(n)]
+
+
+def _bilinear_repair(alpha: Sequence[float], beta: Sequence[float], gamma: Sequence[float],
+                     d0: float, d1: float, n0: float, n1: float, n2: float, c: float,
+                     X: float, St: float, wx: float, ws: float, xlo: float, xhi: float
+                     ) -> Tuple[bool, float, float, float]:
+    """Global optimum of the hybrid-space repair of the MAMAP(2,2) inverse.
+
+    Solves, over (x, q, s),
+
+        min  wx (x/X - 1)^2 + ws (s/St - 1)^2
+        s.t. q (d1 x + d0) = n2 x^2 + n1 x + n0 + c s
+             0 <= alpha_i + beta_i x + gamma_i q <= 1   (i = 1, 2)
+             0 <= q <= 1,  0 <= s <= 1,  xlo <= x <= xhi
+
+    which is the program the reference hands to YALMIP ``bmibnb``: x is the
+    moment (F1 or B1), q the free marking probability, s the sigma entry S11.
+
+    EXACT, not a local search. For fixed x the equality makes s affine in q,
+    so the inner problem is a convex quadratic in q over an interval and its
+    minimizer is the unconstrained one (s = St) clamped to that interval. The
+    interval ends and the unconstrained minimizer are ratios P(x)/Q(x) with
+    deg P <= 2 and deg Q <= 1, so the outer function of x is continuous and
+    piecewise smooth, with pieces delimited by the real roots of
+    P_i Q_j - P_j Q_i (degree <= 3). On a piece where q sits at an affine bound
+    s(x) is a quadratic and the objective a quartic, whose stationary points are
+    the roots of a cubic; where q is interior or s sits at a bound the
+    objective is wx (x/X - 1)^2 plus a constant, minimized at X. The global
+    minimum is therefore attained at one of finitely many candidates, all of
+    which are enumerated and evaluated.
+
+    Returns (feasible, objective, x, s).
+    """
+    D = [d0, d1]
+    N = [n0, n1, n2]
+    tiny = 1e-14
+    feastol_inner = 1e-10
+
+    def evaluate(x: float):
+        if not (x >= xlo - feastol_inner * max(1.0, abs(xlo)) and
+                x <= xhi + feastol_inner * max(1.0, abs(xhi))):
+            return None
+        x = min(max(x, xlo), xhi)
+        Dx = d0 + d1 * x
+        Nx = n0 + x * (n1 + x * n2)
+        lo, hi = 0.0, 1.0
+        for i in range(2):
+            a = alpha[i] + beta[i] * x
+            if abs(gamma[i]) <= tiny:
+                if a < -feastol_inner or a > 1.0 + feastol_inner:
+                    return None
+                continue
+            u, v = -a / gamma[i], (1.0 - a) / gamma[i]
+            lo, hi = max(lo, min(u, v)), min(hi, max(u, v))
+        if abs(c) <= tiny:
+            # s does not enter the equality: q is pinned, s is free
+            if abs(Dx) <= tiny:
+                return None
+            q = Nx / Dx
+            if q < lo - feastol_inner or q > hi + feastol_inner:
+                return None
+            s = min(max(St, 0.0), 1.0)
+        elif abs(Dx) <= tiny:
+            # q drops out of the equality: s is pinned, q is free in [lo, hi]
+            s = -Nx / c
+            if lo > hi + feastol_inner or s < -feastol_inner or s > 1.0 + feastol_inner:
+                return None
+            s = min(max(s, 0.0), 1.0)
+            q = min(max(0.5 * (lo + hi), lo), hi)
+        else:
+            u, v = Nx / Dx, (Nx + c) / Dx          # q at s = 0 and at s = 1
+            lo, hi = max(lo, min(u, v)), min(hi, max(u, v))
+            if lo > hi + feastol_inner:
+                return None
+            q = min(max((Nx + c * St) / Dx, lo), hi)
+            s = (q * Dx - Nx) / c
+        obj = wx * (x / X - 1.0) ** 2 + ws * (s / St - 1.0) ** 2
+        return obj, x, s
+
+    # the rational functions of x that q is compared against: (P, Q)
+    funcs = [([0.0], [1.0]), ([1.0], [1.0])]
+    affine = [(0.0, 0.0), (1.0, 0.0)]           # q = a + b x for the box ends
+    for i in range(2):
+        if abs(gamma[i]) > tiny:
+            for k in (0.0, 1.0):
+                a, b = (k - alpha[i]) / gamma[i], -beta[i] / gamma[i]
+                funcs.append(([a, b], [1.0]))
+                affine.append((a, b))
+    for k in (0.0, 1.0, St):
+        funcs.append(([n0 + c * k, n1, n2], D))
+
+    cand = [X, xlo]
+    if np.isfinite(xhi):
+        cand.append(xhi)
+    if abs(d1) > tiny:
+        cand.append(-d0 / d1)
+    for i in range(2):
+        if abs(beta[i]) > tiny:
+            cand += [-alpha[i] / beta[i], (1.0 - alpha[i]) / beta[i]]
+    for k in (0.0, 1.0):
+        cand += _real_roots([n0 + c * k, n1, n2])
+    for i in range(len(funcs)):
+        for j in range(i + 1, len(funcs)):
+            Pi, Qi = funcs[i]
+            Pj, Qj = funcs[j]
+            cand += _real_roots(_polysub(_polymul(Pi, Qj), _polymul(Pj, Qi)))
+    if abs(c) <= tiny:
+        for i in range(2):
+            for k in (0.0, 1.0):
+                # alpha + beta x + gamma N/D = k  <=>  (alpha - k + beta x) D + gamma N = 0
+                cand += _real_roots(_polysub(_polymul([alpha[i] - k, beta[i]], D),
+                                             [-gamma[i] * v for v in N]))
+    else:
+        A = ws / St ** 2
+        Bw = wx / X ** 2
+        for a, b in affine:
+            s2 = (b * d1 - n2) / c
+            s1 = (a * d1 + b * d0 - n1) / c
+            s0 = (a * d0 - n0) / c - St
+            cand += _real_roots([A * s1 * s0 - Bw * X,
+                                 A * (s1 * s1 + 2.0 * s2 * s0) + Bw,
+                                 A * 3.0 * s1 * s2,
+                                 A * 2.0 * s2 * s2])
+
+    best = None
+    for x in cand:
+        if not np.isfinite(x):
+            continue
+        r = evaluate(x)
+        if r is not None and (best is None or r[0] < best[0]):
+            best = r
+    if best is None:
+        return False, float('nan'), float('nan'), float('nan')
+    return True, best[0], best[1], best[2]
+
+
+def _hybrid_repair(coef, X: float, St: float, wx: float, ws: float, M1: float, p0: float,
+                   inverse):
+    """The reference's ``solve_nonlinear('hybrid')``: trivial vs left vs right.
+
+    ``coef`` is the (alpha, beta, gamma, d0, d1, n0, n1, n2, c) tuple of
+    :func:`_bilinear_repair`, ``inverse(x, s)`` the closed form. The left side
+    keeps the moment at most M1 - tol, the right side at least M1 + tol, and the
+    trivial solution (all markings p, moment M1, sigma p^2) is kept when it
+    beats both. An infeasible side scores +inf, so a feasible side is never
+    preferred over a better trivial solution merely because the other side is
+    infeasible.
+    """
+    tol = 1e-6
+    eobj = wx * (M1 / X - 1.0) ** 2 + ws * (p0 ** 2 / St - 1.0) ** 2
+    lfeas, lobj, lx, ls = _bilinear_repair(*coef, X, St, wx, ws, 0.0, M1 - tol)
+    rfeas, robj, rx, rs = _bilinear_repair(*coef, X, St, wx, ws, M1 + tol, np.inf)
+    lobj = lobj if lfeas else np.inf
+    robj = robj if rfeas else np.inf
+    if eobj <= lobj and eobj <= robj:
+        return p0, p0, p0
+    if lobj <= robj:
+        return inverse(lx, ls)
+    return inverse(rx, rs)
+
+
 def _fwd(mmap: Sequence[np.ndarray]) -> np.ndarray:
     from line_solver.api.mam.mmap_ops import mmap_forward_moment
     return np.asarray(mmap_forward_moment(list(mmap), [1]), dtype=float).ravel()
@@ -274,7 +504,7 @@ def mamap22_fit_fs_multiclass(map_: Sequence[np.ndarray], p: Sequence[float],
         S: the target class transition matrix; only S[0, 0] enters
         classWeights: per-class weights in the objective (default: unit)
         fsWeights: (forward, sigma) weights (default: unit)
-        adjust: repair an infeasible closed form; the repair is unported
+        adjust: repair an infeasible closed form (exact global repair)
 
     Returns:
         (mmap, fF, fS, exact)
@@ -391,42 +621,40 @@ def mamap22_fit_fs_multiclass(map_: Sequence[np.ndarray], p: Sequence[float],
                                      'infeasible for this (p, r1)' % who)
                 (q1, q2, q3), _ = degen_transition(min(max(float(S[0, 0]), lo), hi))
     else:
-        # FULL FORM: the closed-form inverse
+        # FULL FORM: the closed-form inverse, q_free * den(F1) = num(F1) + c S11
+        P0 = p[0]
         if form == 1:
             G, U, Y = mamap2m_can1_coefficients(h1, h2, r1, r2)
-            den = p[0] * (U[4] * F[0] + U[5])
-            if abs(den) < DENUMTOL:
-                q1 = q2 = q3 = p[0]
-            else:
-                q2 = (U[0] * F[0] ** 2 * p[0] ** 2 + U[1] * F[0] * p[0] ** 2
-                      + U[2] * S[0, 0] + U[3] * p[0] ** 2) / den
-                q1 = -(G[14] * p[0] - F[0] * G[2] * p[0]
-                       + (G[2] * G[13] - G[1] * G[14]) * q2) / Y[1]
-                q3 = +(G[12] * p[0] - F[0] * G[0] * p[0]
-                       + (G[0] * G[13] - G[1] * G[12]) * q2) / Y[1]
+            # (q1, q3) affine in (F1, q2)
+            coef = ((-G[14] * P0 / Y[1], G[12] * P0 / Y[1]),
+                    (G[2] * P0 / Y[1], -G[0] * P0 / Y[1]),
+                    (-(G[2] * G[13] - G[1] * G[14]) / Y[1], (G[0] * G[13] - G[1] * G[12]) / Y[1]),
+                    P0 * U[5], P0 * U[4], U[3] * P0 ** 2, U[1] * P0 ** 2, U[0] * P0 ** 2, U[2])
         else:
             E, V, Z = mamap2m_can2_coefficients(h1, h2, r1, r2)
-            den = V[4] * F[0] * p[0] + V[5] * p[0]
-            if abs(den) < DENUMTOL:
-                q1 = q2 = q3 = p[0]
-            else:
-                q3 = (V[0] * F[0] ** 2 * p[0] ** 2 + V[1] * F[0] * p[0] ** 2
-                      + V[2] * p[0] ** 2 + V[3] * S[0, 0]) / den
-                q1 = -(E[12] * p[0] - F[0] * E[1] * p[0]
-                       + (E[1] * E[13] - E[2] * E[12]) * q3) / Z[1]
-                q2 = +(E[11] * p[0] - F[0] * E[0] * p[0]
-                       + (E[0] * E[13] - E[2] * E[11]) * q3) / Z[1]
+            # (q1, q2) affine in (F1, q3)
+            coef = ((-E[12] * P0 / Z[1], E[11] * P0 / Z[1]),
+                    (E[1] * P0 / Z[1], -E[0] * P0 / Z[1]),
+                    (-(E[1] * E[13] - E[2] * E[12]) / Z[1], (E[0] * E[13] - E[2] * E[11]) / Z[1]),
+                    P0 * V[5], P0 * V[4], V[2] * P0 ** 2, V[1] * P0 ** 2, V[0] * P0 ** 2, V[3])
 
+        def inverse(vF1, vS11):
+            alpha, beta, gamma, d0, d1, n0, n1, n2, c = coef
+            den = d0 + d1 * vF1
+            if abs(den) < DENUMTOL:
+                return P0, P0, P0
+            qf = (n0 + vF1 * (n1 + vF1 * n2) + c * vS11) / den
+            qa = alpha[0] + beta[0] * vF1 + gamma[0] * qf
+            qb = alpha[1] + beta[1] * vF1 + gamma[1] * qf
+            return (qa, qf, qb) if form == 1 else (qa, qb, qf)
+
+        q1, q2, q3 = inverse(F[0], S[0, 0])
         if feasible(q1, q2, q3):
             exact = True
         elif adjust:
-            raise Mamap22Unsupported(
-                '%s: the closed-form forward-plus-sigma inverse is infeasible for these '
-                'targets, and the reference repairs it with a NONCONVEX bilinear program '
-                'solved by YALMIP bmibnb, a spatial branch-and-bound returning a GLOBAL '
-                'optimum. That solver is not ported; a local method would report a fit the '
-                'reference would not have chosen. Pass adjust=False to take the clamped '
-                'closed form, or use mamap2m_fit_fb_multiclass.' % who)
+            from line_solver.api.mam.map_analysis import map_mean
+            q1, q2, q3 = _hybrid_repair(coef, F[0], S[0, 0], cw[0] * fw[0], cw[0] * fw[1],
+                                        map_mean(D0, D1), P0, inverse)
 
     if adjust and not feasible(q1, q2, q3) and not exact:
         raise ValueError('%s: Feasibility could not be restored: q1 = %e, q2 = %e, q3 = %e'
@@ -459,7 +687,7 @@ def mamap22_fit_bs_multiclass(map_: Sequence[np.ndarray], p: Sequence[float],
         S: the target class transition matrix; only S[0, 0] enters
         classWeights: per-class weights in the objective (default: unit)
         bsWeights: (backward, sigma) weights (default: unit)
-        adjust: repair an infeasible closed form; the repair is unported
+        adjust: repair an infeasible closed form (exact global repair)
 
     Returns:
         (mmap, fB, fS, exact)
@@ -561,43 +789,40 @@ def mamap22_fit_bs_multiclass(map_: Sequence[np.ndarray], p: Sequence[float],
                     s11 = q2ub - safetytol
                 (q1, q2, q3), _ = degen_transition(s11)
     else:
-        # FULL FORM: the closed-form inverse
+        # FULL FORM: the closed-form inverse, q_free * den(B1) = num(B1) + c S11
+        P0 = p[0]
         if form == 1:
             G, U, Y = mamap2m_can1_coefficients(h1, h2, r1, r2)
-            den = U[10] * B[0] * p[0] + U[11] * p[0]
-            if abs(den) < DENUMTOL:
-                q1 = q2 = q3 = p[0]
-            else:
-                q2 = (U[6] * B[0] ** 2 * p[0] ** 2 + U[7] * B[0] * p[0] ** 2
-                      + U[8] * S[0, 0] + U[9] * p[0] ** 2) / den
-                q1 = -(G[11] * p[0] - B[0] * G[2] * p[0]
-                       + (G[2] * G[10] - G[1] * G[11]) * q2) / Y[2]
-                q3 = +(G[9] * p[0] - B[0] * G[0] * p[0]
-                       + (G[0] * G[10] - G[1] * G[9]) * q2) / Y[2]
+            # (q1, q3) affine in (B1, q2)
+            coef = ((-G[11] * P0 / Y[2], G[9] * P0 / Y[2]),
+                    (G[2] * P0 / Y[2], -G[0] * P0 / Y[2]),
+                    (-(G[2] * G[10] - G[1] * G[11]) / Y[2], (G[0] * G[10] - G[1] * G[9]) / Y[2]),
+                    P0 * U[11], P0 * U[10], U[9] * P0 ** 2, U[7] * P0 ** 2, U[6] * P0 ** 2, U[8])
         else:
             E, V, Z = mamap2m_can2_coefficients(h1, h2, r1, r2)
-            den = V[10] * B[0] * p[0] + V[11] * p[0]
-            if abs(den) < DENUMTOL:
-                q1 = q2 = q3 = p[0]
-            else:
-                q3 = (V[6] * B[0] ** 2 * p[0] ** 2 + V[7] * B[0] * p[0] ** 2
-                      + V[8] * p[0] ** 2 + V[9] * S[0, 0]) / den
-                q1 = +(E[9] * p[0] - B[0] * E[1] * p[0]
-                       + (E[1] * E[10] - E[2] * E[9]) * q3) / Z[2]
-                q2 = -(E[8] * p[0] - B[0] * E[0] * p[0]
-                       + (E[0] * E[10] - E[2] * E[8]) * q3) / Z[2]
+            # (q1, q2) affine in (B1, q3)
+            coef = ((E[9] * P0 / Z[2], -E[8] * P0 / Z[2]),
+                    (-E[1] * P0 / Z[2], E[0] * P0 / Z[2]),
+                    ((E[1] * E[10] - E[2] * E[9]) / Z[2], -(E[0] * E[10] - E[2] * E[8]) / Z[2]),
+                    P0 * V[11], P0 * V[10], V[8] * P0 ** 2, V[7] * P0 ** 2, V[6] * P0 ** 2, V[9])
 
+        def inverse(vB1, vS11):
+            alpha, beta, gamma, d0, d1, n0, n1, n2, c = coef
+            den = d0 + d1 * vB1
+            if abs(den) < DENUMTOL:
+                return P0, P0, P0
+            qf = (n0 + vB1 * (n1 + vB1 * n2) + c * vS11) / den
+            qa = alpha[0] + beta[0] * vB1 + gamma[0] * qf
+            qb = alpha[1] + beta[1] * vB1 + gamma[1] * qf
+            return (qa, qf, qb) if form == 1 else (qa, qb, qf)
+
+        q1, q2, q3 = inverse(B[0], S[0, 0])
         if feasible(q1, q2, q3):
             exact = True
         elif adjust:
-            raise Mamap22Unsupported(
-                '%s: the closed-form backward-plus-sigma inverse is infeasible for these '
-                'targets, and the reference repairs it with a NONCONVEX bilinear program '
-                'solved by YALMIP bmibnb, a spatial branch-and-bound returning a GLOBAL '
-                'optimum. That solver is not ported; a local method would report a fit the '
-                'reference would not have chosen. Pass adjust=False to take the clamped '
-                'closed form, weight the forward moment above sigma so '
-                'mamap2m_fit_fb_multiclass applies, or relax the targets.' % who)
+            from line_solver.api.mam.map_analysis import map_mean
+            q1, q2, q3 = _hybrid_repair(coef, B[0], S[0, 0], cw[0] * bw[0], cw[0] * bw[1],
+                                        map_mean(D0, D1), P0, inverse)
 
     if adjust and not feasible(q1, q2, q3) and not exact:
         raise ValueError('%s: Feasibility could not be restored' % who)
@@ -646,10 +871,8 @@ def mamap22_fit_gamma_fs(M1: float, M2: float, M3: float, GAMMA: float,
 
     best, best_err = None, np.inf
     for m in maps:
-        try:
-            mmap, fF, fS, _ = mamap22_fit_fs_multiclass(m, P, F, S)
-        except (Mamap22Unsupported, ValueError):
-            continue
+        # the reference lets a failing form raise rather than skipping it
+        mmap, fF, fS, _ = mamap22_fit_fs_multiclass(m, P, F, S)
         # the reference scores on the FIRST class alone: fF(1) and fS(1,1)
         err = (fF[0] / F[0] - 1) ** 2 + (fS[0, 0] / S[0, 0] - 1) ** 2
         if err < best_err:
@@ -675,10 +898,8 @@ def mamap22_fit_gamma_bs(M1: float, M2: float, M3: float, GAMMA: float,
 
     best, best_err = None, np.inf
     for m in maps:
-        try:
-            mmap, fB, fS, _ = mamap22_fit_bs_multiclass(m, P, B, S)
-        except (Mamap22Unsupported, ValueError):
-            continue
+        # the reference lets a failing form raise rather than skipping it
+        mmap, fB, fS, _ = mamap22_fit_bs_multiclass(m, P, B, S)
         err = (fB[0] / B[0] - 1) ** 2 + (fS[0, 0] / S[0, 0] - 1) ** 2
         if err < best_err:
             best, best_err = mmap, err

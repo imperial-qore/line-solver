@@ -43,6 +43,10 @@ AvgTable =
 ```    
 Additional examples are available in the manual.
 
+### Building MEX functions from MATLAB source
+
+From the `matlab` directory, use `run_all_mexify('inventory')` to see coverage, `run_all_mexify('build','pfqn_mva')` to rebuild one function, or `run_all_mexify` to build all configured functions. MATLAB Coder generates separately named `*_mex` entry points. Editing a `.m` file takes effect on the ordinary MATLAB path immediately. The build commands, parity check and staged rollout are in the [MEX coverage plan](MEX-PLAN.md).
+
 ### License
 LINE is released as open source under the [BSD-3 license](http://opensource.org/licenses/BSD-3-Clause).
 

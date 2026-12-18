@@ -15,10 +15,13 @@
  *   2. buffer orderings: a station outside the share family keeps the CLASS
  *      SEQUENCE of the jobs it holds, so with K>1 classes one occupancy vector
  *      is as many states as its sequences;
- *   3. service phases: the phase count raised to the number of jobs that can be
- *      in service concurrently at the station;
+ *   3. service phases: the phase configurations of the jobs in service,
+ *      C(s+P-1, P-1) for s jobs served over P phases, and the carried phase of
+ *      a MAP service at a FCFS station, weighted INTO the placement count of
+ *      factors 1-2; only the arrival phase of a Source stays a separate factor;
  *   4. routing state: one pointer over the outgoing links per (node, class)
- *      routed RROBIN or WRROBIN;
+ *      routed RROBIN, and one position in the weighted cycle (sum of the
+ *      rounded weights) per (node, class) routed WRROBIN;
  *   5. cache content: the ordered items held by each Cache node, times its
  *      retrieval-system subsets; its in-transit job slot is summed with the
  *      placements, taking a closed job out of its chain.
@@ -43,6 +46,7 @@
 #include <vector>
 
 #include "line/lang/lang_types.h"
+#include "line/lang/qn/matching_station.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/api/sn/sn_join_droprate.h"
 
@@ -53,6 +57,51 @@ namespace mc {
 
 /** Largest (m_1..m_K) box the exact ordered-buffer DP will walk. */
 inline constexpr double kOrderGridMax = 1.0e6;
+
+/**
+ * Largest population whose phase-weighted placements are convolved exactly;
+ * past it each slot is priced at its largest phase weight, still an upper bound
+ * (python `memory_guard.PHASE_SERIES_MAX`). The convolution is O(n^2) per slot.
+ */
+inline constexpr int kPhaseSeriesMax = 512;
+
+/** Log of C(t+u-1, t), t = 0..n: placements of t jobs over u unit-weight slots. */
+inline std::vector<double> log_unit_series(std::size_t u, int n) {
+    std::vector<double> ser(static_cast<std::size_t>(n) + 1, -std::numeric_limits<double>::infinity());
+    if (u == 0) {
+        ser[0] = 0.0;
+        return ser;
+    }
+    const double du = static_cast<double>(u);
+    for (int t = 0; t <= n; ++t) {
+        const double dt = static_cast<double>(t);
+        ser[static_cast<std::size_t>(t)] = std::lgamma(dt + du) - std::lgamma(du) - std::lgamma(dt + 1.0);
+    }
+    return ser;
+}
+
+/** Log-space convolution of two log series, truncated to degrees 0..n. */
+inline std::vector<double> log_conv(const std::vector<double>& a, const std::vector<double>& b, int n) {
+    std::vector<double> out(static_cast<std::size_t>(n) + 1, -std::numeric_limits<double>::infinity());
+    for (int t = 0; t <= n; ++t) {
+        double top = -std::numeric_limits<double>::infinity();
+        for (int q = 0; q <= t; ++q) {
+            const std::size_t qa = static_cast<std::size_t>(q), qb = static_cast<std::size_t>(t - q);
+            if (qa < a.size() && qb < b.size()) top = std::max(top, a[qa] + b[qb]);
+        }
+        if (!std::isfinite(top)) continue;
+        double acc = 0.0;
+        for (int q = 0; q <= t; ++q) {
+            const std::size_t qa = static_cast<std::size_t>(q), qb = static_cast<std::size_t>(t - q);
+            if (qa < a.size() && qb < b.size()) {
+                const double v = a[qa] + b[qb];
+                if (std::isfinite(v)) acc += std::exp(v - top);
+            }
+        }
+        out[static_cast<std::size_t>(t)] = top + std::log(acc);
+    }
+    return out;
+}
 
 /**
  * Log count of (placement, ordering) configurations over ALL order-preserving
@@ -68,6 +117,10 @@ inline constexpr double kOrderGridMax = 1.0e6;
  *
  * Cutoff truncates an OPEN class's population in the network exactly as the
  * plain stars-and-bars term treats it, so open classes are conserved too.
+ *
+ * `wp[a][k][m]`, when given, is the log phase weight of m class-k jobs at
+ * ordered station a; `close_log[u]`, when non-empty, is the log series of unit
+ * u's weighted placements over its remaining slots and replaces the binomial.
  */
 inline double log_ordered_joint(const std::vector<std::vector<int>>& caps_per,
                                 const std::vector<double>& cap_tot,
@@ -75,7 +128,9 @@ inline double log_ordered_joint(const std::vector<std::vector<int>>& caps_per,
                                 const std::vector<std::size_t>& b_unit_of,
                                 const std::vector<double>& m_rem_u,
                                 const std::vector<std::vector<double>>& log_ph_per = {},
-                                const std::vector<std::vector<int>>& lev_per = {}) {
+                                const std::vector<std::vector<int>>& lev_per = {},
+                                const std::vector<std::vector<std::vector<double>>>& wp = {},
+                                const std::vector<std::vector<double>>& close_log = {}) {
     const std::size_t Kb = b_unit_of.size();
     const std::size_t U = nj_u.size();
     std::vector<std::size_t> dims(U);
@@ -148,6 +203,9 @@ inline double log_ordered_joint(const std::vector<std::vector<int>>& caps_per,
                     if (a < log_ph_per.size())
                         for (std::size_t k = 0; k < Kb && k < log_ph_per[a].size(); ++k)
                             v += m[k] * log_ph_per[a][k];
+                    if (a < wp.size())
+                        for (std::size_t k = 0; k < Kb && k < wp[a].size(); ++k)
+                            v += wp[a][k][static_cast<std::size_t>(m[k])];
                     // a unit's classes draw on ONE remaining population, so a class mix may overdraw it
                     std::vector<int> nx = rem;
                     bool fits = true;
@@ -176,7 +234,9 @@ inline double log_ordered_joint(const std::vector<std::vector<int>>& caps_per,
         bool stranded = false;
         for (std::size_t u = 0; u < U; ++u) {
             const double r = rem[u];
-            if (m_rem_u[u] >= 1.0)
+            if (u < close_log.size() && !close_log[u].empty())
+                v += close_log[u][static_cast<std::size_t>(rem[u])];
+            else if (m_rem_u[u] >= 1.0)
                 v += std::lgamma(r + m_rem_u[u]) - std::lgamma(r + 1.0) - std::lgamma(m_rem_u[u]);
             else if (rem[u] > 0)
                 stranded = true;  // leftovers with no share slot to go to
@@ -202,6 +262,8 @@ struct CtmcSizeOptions {
  *
  * @param sn  the struct, ideally after `sn_nonmarkov_toph`, since a
  *            non-Markovian service becomes phases the raw struct does not carry
+ * @param opt size options; `cutoff` caps the jobs an open class holds, a negative or
+ *            non-finite value taking the solver default
  * @return    natural log of the worst-case state count
  */
 template <class T>
@@ -250,6 +312,8 @@ double ctmc_state_space_logsize(const qn::NetworkStruct<T>& sn,
     };
     const auto is_ordered = [&](std::size_t i) {
         const SchedStrategy s = sn.stations[i].sched;
+        // a Matching station is priced by its own word count (log_match below)
+        if (s == SchedStrategy::FCFM) return false;
         return is_preempt(s) || (Kb > 1 && !(s == SchedStrategy::EXT || is_share(s)));
     };
     const auto log_phases = [&](std::size_t i, std::size_t k) {
@@ -314,6 +378,50 @@ double ctmc_state_space_logsize(const qn::NetworkStruct<T>& sn,
                 if (std::isfinite(v) && std::fabs(v) < kVisitZeroTol) never[i][k] = true;
             }
         }
+    }
+    // MATCHING (FCFM). The local state is the ordered word of WAITING jobs, and
+    // the waiting classes are always pairwise incompatible, since an arrival
+    // compatible with a waiting job leaves with it. Pricing the station as an
+    // ordered FCFS buffer counted every word over all K classes: a complete
+    // graph on 3 classes at capacity 12 read 7.97e5 states against the 37 the
+    // generator enumerates, 21 GB under the byte model, and the gate refused it
+    // whenever the host had less than 35 GB free (test_matching_node, picard01,
+    // 2026-12-03). The station is therefore taken out of the placement and
+    // ordering terms and priced by its words.
+    //
+    // A word is at most W (class, patience phase) pairs. Every letter after the
+    // first is of the first letter's class or of a class incompatible with it,
+    // so with p_k patience phases and b_k = p_k + sum of p_j over the j
+    // incompatible with k, words <= 1 + sum_k p_k * sum_{n<W} b_k^n: exact when
+    // incompatibility is transitive, a complete graph included. An uncapped
+    // station has only the empty word.
+    double log_match = 0.0;
+    for (std::size_t i = 0; i < M; ++i) {
+        if (sn.stations[i].sched != SchedStrategy::FCFM) continue;
+        for (std::size_t k = 0; k < K; ++k) never[i][k] = true;
+        const long W = qn::matching::capacity(sn, i + 1);
+        if (W < 1) continue;
+        const std::vector<std::vector<bool>> G = qn::matching::compatibility(sn, i + 1);
+        std::vector<double> ph(K, 1.0);
+        for (std::size_t k = 0; k < K; ++k)
+            ph[k] = static_cast<double>(qn::matching::phases(sn, i + 1, k, false).size());
+        std::vector<double> terms(1, 0.0);
+        for (std::size_t k = 0; k < K; ++k) {
+            double b = ph[k];
+            for (std::size_t j = 0; j < K; ++j)
+                if (j != k && !(k < G.size() && j < G[k].size() && G[k][j])) b += ph[j];
+            const double lb = std::log(b);
+            // log sum_{n=0}^{W-1} b^n, the largest term taken out
+            const double top = static_cast<double>(W - 1) * lb;
+            double acc = 0.0;
+            for (long n = 0; n < W; ++n) acc += std::exp(static_cast<double>(n) * lb - top);
+            terms.push_back(std::log(ph[k]) + top + std::log(acc));
+        }
+        double top = terms[0];
+        for (double v : terms) top = std::max(top, v);
+        double acc = 0.0;
+        for (double v : terms) acc += std::exp(v - top);
+        log_match += top + std::log(acc);
     }
     const auto admits = [&](std::size_t i, std::size_t k) {
         return !disabled_at(i, k) && !never[i][k];
@@ -385,14 +493,129 @@ double ctmc_state_space_logsize(const qn::NetworkStruct<T>& sn,
         return k < njobs.size() && std::isfinite(njobs[k]);
     };
 
+    // PHASES ARE PRICED PER PLACEMENT, NOT AT FULL OCCUPANCY. A station keeps the
+    // phases of the jobs it is SERVING, so m class-k jobs at station i carry
+    // C(s+P-1, P-1) phase configurations, s = m at a sharing station and min(m, c)
+    // elsewhere. Multiplying every station's factor at its own maximum occupancy,
+    // as a separate term, priced configurations in which every station holds the
+    // whole population at once: sdroute_twoclasses_closed read 9504 against the
+    // 1980 the generator enumerates. lw[i][k][m] is the log weight and it rides
+    // with the placement it belongs to. A MAP (or MMPP2) class at a FCFS station
+    // also keeps its carried phase (the memory local variable): P values while no
+    // class-k job is served, determined by the served phase at a single server,
+    // and P values beside the pair form (at most P^2 pairs) at a multiserver
+    // station. A Source and a preempt-family station weigh 0 here: the source's
+    // arrival phase stays a separate factor below, and the preempt family prices
+    // every job's phase in the ordered DP (MATLAB LW, python _log_weight).
+    int nmax = 0;
+    for (std::size_t k = 0; k < K; ++k)
+        if (std::isfinite(nk_eff[k])) nmax = std::max(nmax, static_cast<int>(std::floor(nk_eff[k])));
+    std::vector<std::vector<std::vector<double>>> lw(
+        M, std::vector<std::vector<double>>(K, std::vector<double>(static_cast<std::size_t>(nmax) + 1, 0.0)));
+    for (std::size_t i = 0; i < M; ++i) {
+        const SchedStrategy sched = sn.stations[i].sched;
+        if (sched == SchedStrategy::EXT || is_preempt(sched)) continue;
+        const double c = sn.stations[i].nservers;
+        const bool share = is_share(sched);
+        for (std::size_t k = 0; k < K; ++k) {
+            if (!admits(i, k)) continue;
+            double p = static_cast<double>(sn.phasessz_of(i + 1, k + 1));
+            if (!std::isfinite(p) || p < 1.0) p = 1.0;
+            bool is_map = false;
+            if (sched == SchedStrategy::FCFS) {
+                const lang::ProcessType pt = sn.procid(i + 1, k + 1);
+                is_map = pt == lang::ProcessType::MAP || pt == lang::ProcessType::MMPP2;
+            }
+            for (int m = 0; m <= nmax; ++m) {
+                const double dm = static_cast<double>(m);
+                const double srv = (share || !std::isfinite(c)) ? dm : std::min(dm, c);
+                double v = 0.0;
+                if (is_map) {
+                    if (m == 0) {
+                        v = std::log(p);
+                    } else if (std::isfinite(c) && c <= 1.0) {
+                        v = std::lgamma(srv + p) - std::lgamma(p) - std::lgamma(srv + 1.0);
+                    } else {
+                        const double pq = p * p;
+                        v = std::lgamma(srv + pq) - std::lgamma(pq) - std::lgamma(srv + 1.0) + std::log(p);
+                    }
+                } else if (p > 1.0) {
+                    v = std::lgamma(srv + p) - std::lgamma(p) - std::lgamma(srv + 1.0);
+                }
+                lw[i][k][static_cast<std::size_t>(m)] = v;
+            }
+        }
+    }
+    // Log series, t = 0..n, of the weighted placements of t jobs over the
+    // (station, class) slots; empty when every slot has unit weight up to n, where
+    // the caller's plain binomial applies (python _weighted_series).
+    const auto weighted_series = [&](const std::vector<std::pair<std::size_t, std::size_t>>& slots,
+                                     double nd) -> std::vector<double> {
+        const int n = static_cast<int>(std::floor(nd));
+        std::vector<bool> isw(slots.size(), false);
+        std::size_t nw = 0;
+        for (std::size_t s = 0; s < slots.size(); ++s) {
+            const std::vector<double>& w = lw[slots[s].first][slots[s].second];
+            for (int m = 0; m <= n && static_cast<std::size_t>(m) < w.size(); ++m)
+                if (w[static_cast<std::size_t>(m)] != 0.0) { isw[s] = true; break; }
+            if (isw[s]) ++nw;
+        }
+        if (nw == 0) return std::vector<double>();
+        if (n > kPhaseSeriesMax) {
+            // every slot at its largest weight (the weight never decreases with m), an upper bound
+            double top = 0.0;
+            for (std::size_t s = 0; s < slots.size(); ++s)
+                if (isw[s]) top += lw[slots[s].first][slots[s].second][static_cast<std::size_t>(n)];
+            std::vector<double> ser = log_unit_series(slots.size(), n);
+            for (double& v : ser) v += top;
+            return ser;
+        }
+        std::vector<double> ser = log_unit_series(slots.size() - nw, n);
+        for (std::size_t s = 0; s < slots.size(); ++s)
+            if (isw[s]) ser = log_conv(ser, lw[slots[s].first][slots[s].second], n);
+        return ser;
+    };
+    // (station, class) slots: mode 0 every station, 1 the non-Source ones, 2 the non-ordered ones
+    const auto station_in = [&](std::size_t i, int mode) {
+        if (mode == 1) return sn.stations[i].sched != SchedStrategy::EXT;
+        if (mode == 2) return !is_ordered(i);
+        return true;
+    };
+    const auto unit_slots = [&](const std::vector<std::size_t>& cls, int mode) {
+        std::vector<std::pair<std::size_t, std::size_t>> slots;
+        for (std::size_t i = 0; i < M; ++i) {
+            if (!station_in(i, mode)) continue;
+            for (std::size_t k : cls)
+                if (admits(i, k)) slots.push_back(std::make_pair(i, k));
+        }
+        return slots;
+    };
+    // Placements of one class: placement_term when every slot has unit phase
+    // weight, else the weighted series (AT MOST n open jobs over the non-Source
+    // stations, EXACTLY n closed jobs over all).
+    const auto class_placement = [&](std::size_t k, double n) -> double {
+        const bool is_open = !(k < njobs.size() && std::isfinite(njobs[k]));
+        const std::vector<double> ser = weighted_series(unit_slots(std::vector<std::size_t>{k}, is_open ? 1 : 0), n);
+        if (ser.empty()) return placement_term(k, n);
+        if (!is_open) return ser[static_cast<std::size_t>(std::floor(n))];
+        double top = -std::numeric_limits<double>::infinity();
+        for (double v : ser) top = std::max(top, v);
+        double acc = 0.0;
+        for (double v : ser)
+            if (std::isfinite(v)) acc += std::exp(v - top);
+        return top + std::log(acc);
+    };
+
     // Placements and buffer orderings with per-class populations nk.
     const auto placement_block = [&](const std::vector<double>& nk) -> double {
         double lp = 0.0;
         if (n_ord == 0) {
             for (std::size_t u = 0; u < unit_cls.size(); ++u) {
                 const std::vector<std::size_t>& cls = unit_cls[u];
-                if (cls.size() == 1) { lp += placement_term(cls[0], nk[cls[0]]); continue; }
+                if (cls.size() == 1) { lp += class_placement(cls[0], nk[cls[0]]); continue; }
                 const double n = nk[cls[0]];
+                const std::vector<double> ser = weighted_series(unit_slots(cls, 0), n);
+                if (!ser.empty()) { lp += ser[static_cast<std::size_t>(std::floor(n))]; continue; }
                 double P = 0.0;
                 for (std::size_t k : cls) P += static_cast<double>(admitting_count(k));
                 P = std::max(P, 1.0);
@@ -401,7 +624,7 @@ double ctmc_state_space_logsize(const qn::NetworkStruct<T>& sn,
             return lp;
         }
         for (std::size_t k = 0; k < K; ++k)
-            if (!is_buffered[k]) lp += placement_term(k, nk[k]);
+            if (!is_buffered[k]) lp += class_placement(k, nk[k]);
         std::vector<int> njb;
         std::vector<std::size_t> bunits;  // 0-based unit ids, first-seen order over the buffered classes
         std::vector<std::size_t> b_unit_of;
@@ -458,7 +681,22 @@ double ctmc_state_space_logsize(const qn::NetworkStruct<T>& sn,
                 cap_tot.push_back(std::isfinite(c) && c >= 0
                                       ? std::floor(c) : std::numeric_limits<double>::infinity());
             }
-            return lp + log_ordered_joint(caps_per, cap_tot, nj_u, b_unit_of, m_rem_u, log_ph_per, lev_per);
+            // phase weights at the ordered stations, and the weighted placements of
+            // each unit over its remaining slots (empty where every slot has unit weight)
+            std::vector<std::vector<std::vector<double>>> wp;
+            for (std::size_t i = 0; i < M; ++i) {
+                if (!is_ordered(i)) continue;
+                std::vector<std::vector<double>> row;
+                for (std::size_t k = 0; k < K; ++k)
+                    if (is_buffered[k]) row.push_back(lw[i][k]);
+                wp.push_back(row);
+            }
+            std::vector<std::vector<double>> close_log;
+            for (std::size_t bu = 0; bu < bunits.size(); ++bu)
+                close_log.push_back(weighted_series(unit_slots(unit_cls[bunits[bu]], 2),
+                                                    static_cast<double>(nj_u[bu])));
+            return lp + log_ordered_joint(caps_per, cap_tot, nj_u, b_unit_of, m_rem_u, log_ph_per, lev_per, wp,
+                                          close_log);
         }
         double total = 0.0;
         for (int c : njb) total += c;
@@ -476,8 +714,18 @@ double ctmc_state_space_logsize(const qn::NetworkStruct<T>& sn,
         for (std::size_t k = 0; k < K; ++k)
             if (is_buffered[k]) {
                 const std::size_t mk = admitting_rem(k);
-                if (mk >= 1) lp += place(nk[k], static_cast<double>(mk));
+                if (mk < 1) continue;
+                const std::vector<double> ser = weighted_series(unit_slots(std::vector<std::size_t>{k}, 2), nk[k]);
+                if (!ser.empty())
+                    lp += ser[static_cast<std::size_t>(std::floor(nk[k]))];
+                else
+                    lp += place(nk[k], static_cast<double>(mk));
             }
+        // an ordered station's phases at its largest occupancy (the weight never decreases with m)
+        for (std::size_t i = 0; i < M; ++i)
+            if (is_ordered(i))
+                for (std::size_t k = 0; k < K; ++k)
+                    if (is_buffered[k]) lp += lw[i][k][static_cast<std::size_t>(std::floor(nk[k]))];
         return lp;
     };
 
@@ -528,19 +776,19 @@ double ctmc_state_space_logsize(const qn::NetworkStruct<T>& sn,
         std::vector<std::size_t> pick(topts.size(), 0);
         for (;;) {
             std::vector<double> nk = nk_eff;
-            double lw = 0.0;
+            double lw_transit = 0.0;  // not "lw": that name is the phase-weight table above
             bool ok = true;
             for (std::size_t t = 0; t < topts.size(); ++t) {
                 const std::size_t u1 = topts[t][pick[t]].first;
                 if (u1 == 0) continue;
-                lw += std::log(topts[t][pick[t]].second);
+                lw_transit += std::log(topts[t][pick[t]].second);
                 const std::size_t u = u1 - 1;
                 if (unit_closed(u)) {
                     for (std::size_t k : unit_cls[u]) nk[k] -= 1.0;
                     if (nk[unit_cls[u][0]] < 0.0) ok = false;
                 }
             }
-            if (ok) vals.push_back(lw + placement_block(nk));
+            if (ok) vals.push_back(lw_transit + placement_block(nk));
             std::size_t pos = 0;
             while (pos < topts.size() && pick[pos] + 1 == topts[pos].size()) { pick[pos] = 0; ++pos; }
             if (pos == topts.size()) break;
@@ -561,7 +809,7 @@ double ctmc_state_space_logsize(const qn::NetworkStruct<T>& sn,
                            sched == SchedStrategy::DPS || sched == SchedStrategy::GPS ||
                            sched == SchedStrategy::PSPRIO || sched == SchedStrategy::DPSPRIO ||
                            sched == SchedStrategy::GPSPRIO || sched == SchedStrategy::LPS;
-        if (is_preempt(sched)) continue;  // every job's phase is already in the ordered term
+        if (sched != SchedStrategy::EXT) continue;  // priced with the placements, see lw above
         for (std::size_t r = 1; r <= K; ++r) {
             const double p = static_cast<double>(sn.phasessz_of(i, r));
             if (!std::isfinite(p) || p <= 1.0 || !admits(i - 1, r - 1)) continue;  // no job, no phase to keep
@@ -579,18 +827,34 @@ double ctmc_state_space_logsize(const qn::NetworkStruct<T>& sn,
     }
 
     // Round-robin routing is stateful: the pointer over the outgoing links is
-    // part of the state. The reference reads `sn.connmatrix`; this port has no
-    // such field and takes the out-degree from `rtnodes`, the same graph after
-    // the refresh resolved the routing strategies.
+    // part of the state, one value per outgoing link of `sn.connmatrix`, as the
+    // reference reads it and as the generator enumerates the pointer (MATLAB
+    // State.spaceLocalVars, over `outlinks = find(connmatrix(ind,:))`). The
+    // out-degree used to come from `downstream_stations`, which walks past
+    // stateless nodes and never counts the node itself, so a Delay dispatching
+    // round-robin over itself and two queues (sdroute_twoclasses_closed) read 2
+    // links against the reference's 3 and the estimate fell BELOW the space.
+    const Matrix<double> conn = sn.connmatrix();
     for (std::size_t ind = 1; ind <= sn.nodes.size(); ++ind) {
         const std::vector<RoutingStrategy>& rt_i = sn.nodes[ind - 1].routing;
         std::size_t nrr = 0;
         for (std::size_t r = 0; r < K && r < rt_i.size(); ++r)
-            if (rt_i[r] == RoutingStrategy::RROBIN || rt_i[r] == RoutingStrategy::WRROBIN) ++nrr;
-        if (nrr == 0) continue;
-        const std::size_t nout = sn.downstream_stations(ind).size();
-        if (nout <= 1) continue;
-        log_nstates += static_cast<double>(nrr) * std::log(static_cast<double>(nout));
+            if (rt_i[r] == RoutingStrategy::RROBIN) ++nrr;
+        std::size_t nout = 0;
+        if (ind - 1 < conn.rows())
+            for (std::size_t j = 0; j < conn.cols(); ++j)
+                if (conn(ind - 1, j) != 0.0) ++nout;
+        if (nrr > 0 && nout > 1)
+            log_nstates += static_cast<double>(nrr) * std::log(static_cast<double>(nout));
+        // A WRROBIN pointer is a POSITION in the weighted cycle (each outlink repeated by its rounded weight,
+        // sn.rr_weighted_outlinks, the positions the generator enumerates), so it takes as many values as the cycle
+        // is long: weights [3 1] give 4 positions over 2 links. Pricing it at log(nout) under-counted the space
+        // whenever a weight exceeded 1.
+        for (std::size_t r = 0; r < K && r < rt_i.size(); ++r) {
+            if (rt_i[r] != RoutingStrategy::WRROBIN) continue;
+            const std::size_t ncyc = sn.rr_weighted_outlinks(ind, r + 1).size();
+            if (ncyc > 1) log_nstates += std::log(static_cast<double>(ncyc));
+        }
     }
 
     // 5. cache content: a Cache node keeps the ORDERED placement of C = sum(itemcap) distinct items out of n,
@@ -671,7 +935,7 @@ double ctmc_state_space_logsize(const qn::NetworkStruct<T>& sn,
         }
     }
 
-    return log_nstates;
+    return log_nstates + log_match;
 }
 
 }  // namespace mc

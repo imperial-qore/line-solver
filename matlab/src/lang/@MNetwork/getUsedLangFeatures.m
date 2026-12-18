@@ -62,7 +62,7 @@ for i=1:getNumberOfNodes(self)
     for r=1:getNumberOfClasses(self)
         try % not all nodes have all classes
             switch class(self.nodes{i})
-                case {'Queue','QueueingStation','DelayStation','Delay'}
+                case {'Queue','QueueingStation','DelayStation','Delay','Matching'}
                     if ~isempty(self.nodes{i}.server.serviceProcess{r})
                         % Immediate/Disabled are internal placeholders, not
                         % user-facing distributions (same exclusion as JAR)

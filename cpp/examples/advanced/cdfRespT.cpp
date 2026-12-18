@@ -9,9 +9,10 @@
  * Every entry reads its law off SolverFLD's passage-time analysis
  * (`fluid::solver_fluid_cdf_respt`, reached through `cdf_respt("FLD", ...)`),
  * which is the solver the reference uses. The simulation curves the scripts put
- * beside them -- `JMT.getCdfRespT` and `JMT.getTranCdfRespT` -- are refused by
- * name: JMT has no C++ port, and a fluid curve printed under a simulation
- * caption would be a silent solver substitution.
+ * beside them -- `JMT.getCdfRespT` and `JMT.getTranCdfRespT` -- go through
+ * `cdf_respt("JMT", ...)`, which refuses by name whatever the JMT client cannot
+ * serve: a fluid curve printed under a simulation caption would be a silent
+ * solver substitution.
  *
  * The mean and SCV are recomputed from the curve exactly as the reference
  * does, sum_j (F_{j+1} - F_j) t_{j+1} and the same sum against t^2, so the two

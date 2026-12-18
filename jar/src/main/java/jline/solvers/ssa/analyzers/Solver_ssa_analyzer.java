@@ -21,6 +21,7 @@ import jline.lang.nodeparam.TransitionNodeParam;
 import jline.lang.nodes.StatefulNode;
 import jline.solvers.SolverOptions;
 import jline.util.SerializableFunction;
+import jline.solvers.ssa.SSABatchStats;
 import jline.solvers.ssa.SSAResult;
 import jline.solvers.ssa.SolverSSA;
 import jline.util.matrix.Matrix;
@@ -29,24 +30,21 @@ public final class Solver_ssa_analyzer {
     private Solver_ssa_analyzer() {}
 
     /**
-     * Why the NRM engine cannot run a net with marking-dependent firing rates.
+     * Why the NRM engine is not PREFERRED for a net with marking-dependent firing rates.
      *
-     * <p>The NRM builds one constant-propensity reaction per timed mode, so the g(marking)
-     * multiplier set by {@code Transition.setFiringRateDependence} has no place in it, and
-     * answering with the nominal rate would be a wrong number under the caller's own method
-     * name. The SERIAL engine does apply it: {@code State.handleFireEvent} scales the mode's
-     * firing rate by {@code firingdep.get(m).apply(epSpace)} on the state it is leaving, the
-     * same code and the same marking matrix SolverCTMC enumerates. The refusal is therefore
-     * confined to an explicit {@code method="nrm"}, and every other method runs such a net on
-     * the serial engine. Mirrors matlab/src/solvers/SSA/ssa_firingdep_refusal.m and C++
-     * {@code ssa_check_firingdep} (solver_ssa_nrm_spn.h).
+     * <p>NOT A REFUSAL (decision of 2026-12-06). The NRM Petri runner carries the g(marking)
+     * multiplier set by {@code Transition.setFiringRateDependence} on each timed-mode record
+     * ({@code SpnRx.gdep}, read on the input places) and multiplies the propensity by it at every
+     * refresh of the run loop ({@code Solver_ssa_nrm.spnPropG}), on the input-place marking matrix
+     * {@code State.handleFireEvent} passes to the handle in the serial engine. So an explicit
+     * {@code method="nrm"} answers, while 'default' and 'parallel' keep the serial engine for such
+     * a net (this sentence is the preference reason {@link #nrmEligibleReason} returns).</p>
      *
-     * <p>A FLUID NET IS EXEMPT. Its runner (spnFluidRun) recomputes every propensity at each segment, and the
-     * marking is constant within a segment, so it applies g(marking) exactly, on the same input-place marking
-     * the serial engine reads.</p>
+     * <p>A FLUID NET IS EXEMPT: it has one engine, the NRM Petri runner, which applies g(marking)
+     * segment by segment.</p>
      *
      * @param sn network structure of the analyzed model
-     * @return the refusal sentence, or the empty string when no mode carries a dependence
+     * @return the preference sentence, or the empty string when no mode carries a dependence
      */
     public static String firingDependenceReason(NetworkStruct sn) {
         if (jline.api.sn.SnHasFluidPlaces.snHasFluidPlaces(sn)) {
@@ -68,9 +66,8 @@ public final class Solver_ssa_analyzer {
                 if (firingdep.get(m) != null) {
                     return String.format(
                             "SolverSSA: transition '%s' mode %d uses a marking-dependent firing rate "
-                            + "(setFiringRateDependence), which the NRM does not support: it builds one "
-                            + "constant-propensity reaction per timed mode and never evaluates the handle. "
-                            + "Ask for method='serial', which applies it, or use SolverCTMC or SolverLDES.",
+                            + "(setFiringRateDependence); 'default' and 'parallel' run it on the serial "
+                            + "engine, and an explicit method='nrm' applies it in the NRM Petri runner.",
                             sn.nodenames.get(ind), m + 1);
                 }
             }
@@ -185,18 +182,6 @@ public final class Solver_ssa_analyzer {
     }
 
     /**
-     * Throws when {@link #firingDependenceReason} is non-empty: the explicit-NRM refusal.
-     *
-     * @param sn network structure of the analyzed model
-     */
-    public static void assertNrmFiringDependence(NetworkStruct sn) {
-        String why = firingDependenceReason(sn);
-        if (!why.isEmpty()) {
-            throw new LineUnsupportedException(ErrorId.unsupported("FiringRateDependence"), why);
-        }
-    }
-
-    /**
      * Effective warmup (initial-transient) discard fraction of an SSA run, mirroring
      * matlab/src/solvers/SSA/ssa_warmupfrac.m.
      *
@@ -231,6 +216,11 @@ public final class Solver_ssa_analyzer {
     }
 
     public static SSAResult solver_ssa_analyzer(NetworkStruct snInput, SolverOptions options, SolverSSA solverSSA) {
+        return solver_ssa_analyzer(snInput, options, solverSSA, null, null);
+    }
+
+    public static SSAResult solver_ssa_analyzer(NetworkStruct snInput, SolverOptions options,
+                                               SolverSSA solverSSA, Matrix grid, Matrix[][][] means) {
         // see _kb/06-solver-catalog.md for rationale
         // SSA draws a sample path, so the surrogate must be a genuine phase-type
         String phfit0 = options.config.phfit;
@@ -294,6 +284,11 @@ public final class Solver_ssa_analyzer {
 
         SSAResult res = new SSAResult();
         String method;
+        if (grid != null) {
+            Solver_ssa_analyzer_serial.accumulateTransient(sn, init_state, options, solverSSA, grid, means);
+            return null;
+        }
+
         // Resolve the warmup discard once, on a copy so the caller's unset value stays unset, and
         // let every engine below (NRM, serial, parallel replicas, batch-means CI) read it.
         options = options.copy();
@@ -335,13 +330,11 @@ public final class Solver_ssa_analyzer {
             return res;
         }
         if (isSPN) {
-            // A marking-dependent firing rate: an explicit 'nrm' is refused by name (its
-            // reactions have constant propensities), every other method runs the serial
-            // engine, which applies the multiplier (as C++ solver_ssa_nrm_spn.h does).
-            boolean firingDep = !firingDependenceReason(sn).isEmpty();
-            if (firingDep && "nrm".equals(actualOptions.method)) {
-                assertNrmFiringDependence(sn);
-            }
+            // A marking-dependent firing rate: an explicit 'nrm' runs the NRM Petri runner,
+            // which applies g(marking) at every propensity refresh (spnPropG); every other
+            // method keeps the serial engine, which applies it in State.handleFireEvent.
+            boolean firingDep = !firingDependenceReason(sn).isEmpty()
+                    && !"nrm".equals(actualOptions.method);
             boolean spnExplicitSerial = "serial".equals(actualOptions.method)
                     || "ssa".equals(actualOptions.method)
                     || !gdNrmOK(sn) || !replyNrmOK(sn) || !sdrNrmOK(sn) || !orbitextNrmOK(sn) || firingDep;
@@ -354,6 +347,7 @@ public final class Solver_ssa_analyzer {
                 res = Solver_ssa_analyzer_nrm.solver_ssa_analyzer_nrm(sn, init_state, actualOptions);
                 res.method = spnDefault ? "default/nrm" : "nrm";
                 res.runtime = (System.nanoTime() - Tstart) / 1.0e9;
+                batchCI(res, sn, options, res.method);
                 return res;
             }
         }
@@ -366,6 +360,7 @@ public final class Solver_ssa_analyzer {
                 res = Solver_ssa_analyzer_nrm.solver_ssa_analyzer_nrm(sn, init_state, actualOptions);
                 res.method = "default/nrm";
                 res.runtime = (System.nanoTime() - Tstart) / 1.0e9;
+                batchCI(res, sn, options, res.method);
                 return res;
             } else {
                 actualOptions = options.copy();
@@ -394,13 +389,6 @@ public final class Solver_ssa_analyzer {
                         "NRM only supports QUEUE_LENGTH balking; falling back to the serial method.");
                 actualOptions = options.copy();
                 actualOptions.method = "serial";
-            } else if (!replyNrmOK(sn)) {
-                // A synchronous call holds the caller's server until its REPLY
-                // returns; the reaction network has no counter for the hold.
-                InputOutput.line_warning(InputOutput.mfilename(new Object() {}),
-                        "NRM does not support synchronous calls (REPLY signals); falling back to the serial method.");
-                actualOptions = options.copy();
-                actualOptions.method = "serial";
             } else if (!sdrNrmOK(sn)) {
                 // State-dependent routing reads the routing function on every departure;
                 // the reaction network draws destinations from the static routing matrix.
@@ -409,10 +397,11 @@ public final class Solver_ssa_analyzer {
                 actualOptions = options.copy();
                 actualOptions.method = "serial";
             } else if (!basNrmOK(sn)) {
-                // True BAS holds a refused job at the blocking station, in the held-job
-                // block only the serial engine walks (BUG-110).
+                // True BAS holds a refused job at the blocking station; the NRM carries
+                // it as a held-job counter per (station, target) (Solver_ssa_nrm.Bas),
+                // except at an order-independent (PAS) station, which keeps no buffer.
                 InputOutput.line_warning(InputOutput.mfilename(new Object() {}),
-                        "NRM has no held-job arcs for true BAS blocking; falling back to the serial method.");
+                        "NRM cannot read the in-service count of a PAS true-BAS station; falling back to the serial method.");
                 actualOptions = options.copy();
                 actualOptions.method = "serial";
             } else if (!orbitextNrmOK(sn)) {
@@ -428,6 +417,7 @@ public final class Solver_ssa_analyzer {
                 res = Solver_ssa_analyzer_nrm.solver_ssa_analyzer_nrm(sn, init_state, actualOptions);
                 res.method = "nrm";
                 res.runtime = (System.nanoTime() - Tstart) / 1.0e9;
+                batchCI(res, sn, options, res.method);
                 return res;
             }
         } else if ("ssa".equals(actualOptions.method)) {
@@ -456,9 +446,7 @@ public final class Solver_ssa_analyzer {
                 res = Solver_ssa_analyzer_nrm.solver_ssa_analyzer_nrm(sn, init_state, actualOptions);
                 res.method = "nrm";
                 res.runtime = (System.nanoTime() - Tstart) / 1.0e9;
-                if (options.confint > 0 && res.tranSysState != null && res.tranSysState.size() > 1) {
-                    computeBatchMeansCI(res, sn, options.confint, options);
-                }
+                batchCI(res, sn, options, res.method);
                 return res;
             }
             try {
@@ -477,6 +465,10 @@ public final class Solver_ssa_analyzer {
         }
         // TN at Immediate stations from flow balance (MATLAB solver_ssa_analyzer.m, ssa_imm_tput_balance)
         immTputBalance(sn, res);
+        // A Matching (FCFM) station fires no DEP: matched jobs leave inside the ARV
+        // transition. Its throughput is the time average, over the sampled path, of
+        // the per-state matching rates, as SolverCTMC computes it from pi.
+        matchingTputFromPath(sn, res);
 
         res.method = method;
         res.runtime = (System.nanoTime() - Tstart) / 1.0e9;
@@ -484,130 +476,155 @@ public final class Solver_ssa_analyzer {
         // alike (the NRM early returns above included), in SolverSSA.runAnalyzer.
         res.timedOut = jline.util.LineTimeout.tripped();
 
-        if (options.confint > 0 && res.tranSysState != null && res.tranSysState.size() > 1) {
-            computeBatchMeansCI(res, sn, options.confint, options);
-        }
+        batchCI(res, sn, options, res.method);
         return res;
     }
 
-    private static void computeBatchMeansCI(SSAResult result, NetworkStruct sn, double confintLevel, SolverOptions options) {
-        int M = sn.nstations;
-        int K = sn.nclasses;
-        Matrix QNCI = new Matrix(M, K); QNCI.fill(0.0);
-        Matrix UNCI = new Matrix(M, K); UNCI.fill(0.0);
-        Matrix RNCI = new Matrix(M, K); RNCI.fill(0.0);
-        Matrix TNCI = new Matrix(M, K); TNCI.fill(0.0);
-        Matrix ANCI = new Matrix(M, K); ANCI.fill(0.0);
-        Matrix WNCI = new Matrix(M, K); WNCI.fill(0.0);
-
-        Matrix times = result.tranSysState.get(0);
-        if (times == null) return;
-        int nSamples = times.getNumRows();
-        if (nSamples < 20) {
-            result.QNCI = QNCI; result.UNCI = UNCI; result.RNCI = RNCI;
-            result.TNCI = TNCI; result.ANCI = ANCI; result.WNCI = WNCI;
+    private static void matchingTputFromPath(NetworkStruct sn, SSAResult res) {
+        if (res == null || res.tranSysState == null || res.tranSysState.get(0) == null
+                || res.QN == null || res.TN == null) {
             return;
         }
-        int numBatches = Math.min(20, nSamples / 10);
-        if (numBatches < 2) {
-            result.QNCI = QNCI; result.UNCI = UNCI; result.RNCI = RNCI;
-            result.TNCI = TNCI; result.ANCI = ANCI; result.WNCI = WNCI;
-            return;
-        }
-        int batchSize = nSamples / numBatches;
-        // Discard initial transient before batch means: use
-        // options.config.warmupfrac when set (> 0), else the legacy 10% discard
-        double warmupFrac = (options != null && options.config != null
-                && options.config.warmupfrac != null && options.config.warmupfrac > 0)
-                ? options.config.warmupfrac : 0.1;
-        int transientCutoff = Math.max(1, (int) (nSamples * warmupFrac));
-
-        for (int ist = 0; ist < M; ist++) {
+        double[] cumt = Solver_ssa_analyzer_serial.vectorValues(res.tranSysState.get(0));
+        int n = cumt.length;
+        for (int ist = 0; ist < sn.nstations; ist++) {
+            if (!jline.lang.state.MatchingStation.isMatching(sn, ist)) {
+                continue;
+            }
             int isf = (int) sn.stationToStateful.get(ist);
-            if (isf >= 0 && isf < result.tranSysState.size() - 1) {
-                Matrix stateData = result.tranSysState.get(1 + isf);
-                if (stateData == null || stateData.isEmpty()) continue;
-                for (int k = 0; k < K; k++) {
-                    double[] batchMeans = new double[numBatches];
-                    int validBatches = 0;
-                    for (int b = 0; b < numBatches; b++) {
-                        int startIdx = transientCutoff + b * batchSize;
-                        int endIdx = Math.min(transientCutoff + (b + 1) * batchSize, nSamples);
-                        if (startIdx >= nSamples || startIdx >= endIdx) continue;
-                        double weightedSum = 0.0;
-                        double totalTime = 0.0;
-                        for (int i = startIdx; i < endIdx; i++) {
-                            double dt = (i > 0) ? times.get(i, 0) - times.get(i - 1, 0) : times.get(i, 0);
-                            double qLen;
-                            if (stateData.getNumCols() > k) qLen = stateData.get(i, k);
-                            else {
-                                double sum = 0.0;
-                                for (int c = 0; c < stateData.getNumCols(); c++) sum += stateData.get(i, c);
-                                qLen = sum;
-                            }
-                            weightedSum += qLen * dt;
-                            totalTime += dt;
-                        }
-                        if (totalTime > 0) {
-                            batchMeans[validBatches] = weightedSum / totalTime;
-                            validBatches++;
-                        }
-                    }
-                    if (validBatches >= 2) {
-                        double batchMean = 0.0;
-                        for (int i = 0; i < validBatches; i++) batchMean += batchMeans[i];
-                        batchMean /= validBatches;
-                        double variance = 0.0;
-                        for (int i = 0; i < validBatches; i++) {
-                            double diff = batchMeans[i] - batchMean;
-                            variance += diff * diff;
-                        }
-                        variance /= (validBatches - 1);
-                        double stdErr = Math.sqrt(variance / validBatches);
-                        double alpha = 1.0 - confintLevel;
-                        double tCrit = getTCriticalValue(alpha, validBatches - 1);
-                        QNCI.set(ist, k, tCrit * stdErr);
-                    }
+            Matrix X = res.tranSysState.get(1 + isf);
+            if (X == null || X.getNumRows() < n || n == 0) {
+                continue;
+            }
+            double[] pw = new double[n];
+            double prev = 0.0;
+            for (int t = 0; t < n; t++) {
+                double c = cumt[t];
+                pw[t] = c - prev;
+                prev = c;
+            }
+            if (prev <= 0) {
+                continue;
+            }
+            for (int t = 0; t < n; t++) {
+                pw[t] /= prev;
+            }
+            // the station's own columns are the trailing ones of the recorded row
+            int width = sn.space.get(sn.stateful.get(isf)).getNumCols();
+            int c0 = Math.max(0, X.getNumCols() - width);
+            Matrix space = new Matrix(n, X.getNumCols() - c0);
+            for (int t = 0; t < n; t++) {
+                for (int c = c0; c < X.getNumCols(); c++) {
+                    space.set(t, c - c0, X.get(t, c));
+                }
+            }
+            jline.lang.state.MatchingStation.Tput mt = jline.lang.state.MatchingStation.matchingTput(sn, ist, space, pw);
+            for (int k = 0; k < sn.nclasses; k++) {
+                res.TN.set(ist, k, mt.X[k]);
+                if (res.UN != null) {
+                    res.UN.set(ist, k, 0);
+                }
+                if (res.RN != null) {
+                    res.RN.set(ist, k, mt.acc[k] > 0 ? res.QN.get(ist, k) / mt.acc[k] : 0);
                 }
             }
         }
-        for (int i = 0; i < M; i++) {
-            for (int k = 0; k < K; k++) {
-                UNCI.set(i, k, QNCI.get(i, k));
-                RNCI.set(i, k, QNCI.get(i, k));
-                TNCI.set(i, k, QNCI.get(i, k));
-            }
-        }
-        result.QNCI = QNCI; result.UNCI = UNCI; result.RNCI = RNCI;
-        result.TNCI = TNCI; result.ANCI = ANCI; result.WNCI = WNCI;
     }
 
-    private static double getTCriticalValue(double alpha, int df) {
-        double halfAlpha = alpha / 2.0;
-        if (df > 30) {
-            if (halfAlpha <= 0.005) return 2.576;
-            if (halfAlpha <= 0.025) return 1.96;
-            if (halfAlpha <= 0.05) return 1.645;
-            return 1.28;
+    /**
+     * Confidence half-widths from the batches the engine kept (port of MATLAB
+     * ssa_confint / ssa_batch_ci). Each batch carries the engine's own point
+     * estimate restricted to that batch, so every metric gets the interval of
+     * the estimator it is reported with: an Immediate station takes its
+     * per-batch Tput from flow balance (immTputBalance), and ArvR and ResidT
+     * are derived per batch by the same maps getAvg applies to the point
+     * values. The half-width is t_{1-a/2,B-1} * s / sqrt(B), with s the
+     * sample standard deviation of the B batch means (Schmeiser, Oper. Res.
+     * 30(3), 1982). When an interval was asked for and the engine kept no
+     * batches (parallel replications, the state-space NRM, a Petri net under
+     * NRM, or a path too short), it says so instead of reporting none silently.
+     */
+    static void batchCI(SSAResult res, NetworkStruct sn, SolverOptions options, String method) {
+        if (options == null || !(options.confint > 0) || res == null) {
+            return;
         }
-        Map<Integer, Double> t95 = new HashMap<Integer, Double>();
-        t95.put(1, 12.71); t95.put(2, 4.30); t95.put(3, 3.18); t95.put(4, 2.78); t95.put(5, 2.57);
-        t95.put(6, 2.45); t95.put(7, 2.36); t95.put(8, 2.31); t95.put(9, 2.26); t95.put(10, 2.23);
-        t95.put(11, 2.20); t95.put(12, 2.18); t95.put(13, 2.16); t95.put(14, 2.14); t95.put(15, 2.13);
-        t95.put(16, 2.12); t95.put(17, 2.11); t95.put(18, 2.10); t95.put(19, 2.09); t95.put(20, 2.09);
-        t95.put(25, 2.06); t95.put(30, 2.04);
-        if (halfAlpha >= 0.02 && halfAlpha <= 0.03) {
-            Double v = t95.get(df);
-            if (v != null) return v;
-            v = t95.get(Math.min(df, 30));
-            return v != null ? v : 2.0;
+        SSABatchStats bs = res.batchStats;
+        if (bs == null || bs.numBatches() < 2) {
+            InputOutput.line_warning(InputOutput.mfilename(new Object() {}),
+                    "No confidence interval: the " + method + " run kept no batch means (see ssa_batch_ci); "
+                            + "rerun with method='serial' or 'nrm' and more samples.");
+            return;
         }
-        Double base = t95.get(df);
-        if (base == null) base = t95.get(Math.min(df, 30));
-        double baseT = (base != null) ? base : 2.0;
-        if (halfAlpha <= 0.005) return baseT * 1.32;
-        if (halfAlpha <= 0.05) return baseT * 0.84;
-        return baseT * 0.65;
+        int B = bs.numBatches();
+        int M = sn.nstations;
+        int K = sn.nclasses;
+        double[][][] Ab = new double[B][M][K];
+        double[][][] Wb = new double[B][M][K];
+        jline.solvers.AvgHandle th = new jline.solvers.AvgHandle();
+        jline.solvers.AvgHandle wh = new jline.solvers.AvgHandle();
+        for (int ist = 0; ist < M; ist++) {
+            for (int k = 0; k < K; k++) {
+                wh.put(sn.stations.get(ist), sn.jobclasses.get(k), new jline.lang.Metric());
+            }
+        }
+        for (int b = 0; b < B; b++) {
+            Matrix Qb = new Matrix(M, K);
+            Matrix Tb = new Matrix(M, K);
+            Matrix Rb = new Matrix(M, K);
+            for (int ist = 0; ist < M; ist++) {
+                for (int k = 0; k < K; k++) {
+                    Qb.set(ist, k, bs.Q[b][ist][k]);
+                    Tb.set(ist, k, bs.T[b][ist][k]);
+                    Rb.set(ist, k, bs.R[b][ist][k]);
+                }
+            }
+            SSAResult tmp = new SSAResult();
+            tmp.QN = Qb;
+            tmp.TN = Tb;
+            tmp.RN = Rb;
+            immTputBalance(sn, tmp);
+            Matrix An = jline.api.sn.SnGetArvRFromTput.snGetArvRFromTput(sn, Tb, th);
+            Matrix Wn = jline.api.sn.SnGetResidTFromRespT.snGetResidTFromRespT(sn, Rb, wh);
+            for (int ist = 0; ist < M; ist++) {
+                for (int k = 0; k < K; k++) {
+                    bs.T[b][ist][k] = Tb.get(ist, k);
+                    bs.R[b][ist][k] = Rb.get(ist, k);
+                    Ab[b][ist][k] = (An == null || An.isEmpty()) ? 0.0 : An.get(ist, k);
+                    double w = Wn.get(ist, k);
+                    Wb[b][ist][k] = Double.isNaN(w) ? 0.0 : w;
+                }
+            }
+        }
+        double tq = jline.api.sim.SimDist.tinv(1.0 - (1.0 - options.confint) / 2.0, B - 1);
+        res.QNCI = batchHalfWidth(bs.Q, tq);
+        res.UNCI = batchHalfWidth(bs.U, tq);
+        res.TNCI = batchHalfWidth(bs.T, tq);
+        res.RNCI = batchHalfWidth(bs.R, tq);
+        res.ANCI = batchHalfWidth(Ab, tq);
+        res.WNCI = batchHalfWidth(Wb, tq);
+    }
+
+    /** tq * s / sqrt(B) per (station, class), s the sample std of the B batch values. */
+    private static Matrix batchHalfWidth(double[][][] X, double tq) {
+        int B = X.length;
+        int M = X[0].length;
+        int K = X[0][0].length;
+        Matrix hw = new Matrix(M, K);
+        for (int i = 0; i < M; i++) {
+            for (int k = 0; k < K; k++) {
+                double mean = 0.0;
+                for (int b = 0; b < B; b++) mean += X[b][i][k];
+                mean /= B;
+                double var = 0.0;
+                for (int b = 0; b < B; b++) {
+                    double d = X[b][i][k] - mean;
+                    var += d * d;
+                }
+                var /= (B - 1);
+                hw.set(i, k, tq * Math.sqrt(var / B));
+            }
+        }
+        return hw;
     }
 
     private static boolean isPopulationModel(NetworkStruct sn) {
@@ -649,8 +666,9 @@ public final class Solver_ssa_analyzer {
         //
         // MATLAB gates on the scheduling rule alone (its NRM analyzer has no
         // phase check) and C++ on all six (its NRM has no fallback arm). Each
-        // gate states its own engine's reach; that is not a divergence. All four
-        // refuse a marking-dependent firing rate under an explicit 'nrm'.
+        // gate states its own engine's reach; that is not a divergence. A
+        // marking-dependent firing rate is served under an explicit 'nrm' in all
+        // four (decision of 2026-12-06), so it is not tested here.
         Set<SchedStrategy> allowedSched = nrmAllowedSched();
         for (SchedStrategy s : sn.sched.values()) {
             if (!allowedSched.contains(s)) {
@@ -663,7 +681,7 @@ public final class Solver_ssa_analyzer {
                     + "non-preemptive buffered stations, and has no MAP memory for MAP/MMPP2 "
                     + "service at FCFS. Use options.method='serial'.";
         }
-        return firingDependenceReason(sn);
+        return "";
     }
 
     /** The scheduling policies the NRM has a reaction form for. */
@@ -749,19 +767,21 @@ public final class Solver_ssa_analyzer {
                     + "Use options.method='serial'.";
         }
         // Immediate feedback keeps the fed-back job on the server it just used, which
-        // the serial engine expresses through State.afterEvent's noPromote arc. The NRM
-        // has no such arc: its reactions see per-class counts, not which job holds the
-        // server, so a self-loop there is a class switch with re-queueing. An explicit
-        // method='nrm' still RUNS the model with that approximation, warning in as many
-        // words; this test only keeps 'default' and 'parallel' from PREFERRING an
-        // approximation over the exact serial engine.
+        // the serial engine expresses through State.afterEvent's noPromote arc and the
+        // NRM through updateBuffers (isImmfeedSelfLoop: a START without promotion). An
+        // explicit method='nrm' runs it; this test only keeps 'default' and 'parallel'
+        // PREFERRING the serial engine for it, as in MATLAB and C++ (decision of
+        // 2026-12-06).
         if (jline.api.sn.SnHasImmfeed.snHasImmfeed(sn)) {
-            return "The 'nrm' engine holds no server identity, so it treats an immediate-feedback "
-                    + "self-loop as a class switch with re-queueing. Use options.method='serial'.";
+            return "An immediate-feedback self-loop is preferred on the serial engine; "
+                    + "an explicit options.method='nrm' models it too.";
         }
+        // Servers held for a REPLY and true-BAS held jobs are carried by an explicit
+        // 'nrm' (Solver_ssa_nrm.Rep, Bas); 'default' and 'parallel' keep preferring the
+        // serial engine for them, as in MATLAB and C++ (decision of 2026-12-06).
         if (!replyNrmOK(sn)) {
-            return "The 'nrm' engine has no held-server counter for a synchronous call (REPLY "
-                    + "signal). Use options.method='serial'.";
+            return "A synchronous call (REPLY signal) is preferred on the serial engine; an "
+                    + "explicit options.method='nrm' carries the held servers too.";
         }
         if (!sdrNrmOK(sn)) {
             return "The 'nrm' engine draws routing from the static routing matrix, so it cannot "
@@ -772,19 +792,31 @@ public final class Solver_ssa_analyzer {
                     + "server, so it cannot evaluate non-persistent retrial customers or orbital "
                     + "search. Use options.method='serial'.";
         }
-        if (!basNrmOK(sn)) {
-            return "The 'nrm' engine has no held-job arcs for true BAS blocking, so a departure "
-                    + "towards a full destination would stay in service. Use options.method='serial'.";
+        if (basDeclared(sn)) {
+            return "True BAS blocking is preferred on the serial engine; an explicit "
+                    + "options.method='nrm' carries the held jobs too.";
         }
         return firingDependenceReason(sn);
     }
 
+    /** True when some station is the blocking side of a true-BAS relation (sn.isbasblocking). */
+    static boolean basDeclared(NetworkStruct sn) {
+        if (sn.isbasblocking == null) {
+            return false;
+        }
+        for (int ind = 0; ind < sn.isbasblocking.length(); ind++) {
+            if (jline.lang.state.BasBlock.isBlocking(sn, ind)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
-     * True when no station is the blocking side of a true-BAS relation
-     * (sn.isbasblocking). Only the serial engine holds a refused job in the held-job
-     * block and walks the become-blocked and transfer arcs; the NRM just disables a
-     * departure towards a full destination, which keeps the job in service and
-     * over-reports throughput (BUG-110). Mirrors MATLAB ssa_nrm_guards.bas.
+     * True when the NRM can carry the true-BAS held jobs of this model
+     * (Solver_ssa_nrm.Bas): every blocking station keeps a waiting buffer the
+     * free-share rate can read. An order-independent (PAS) blocking station keeps its
+     * whole ordered list instead, so the model runs on the serial engine.
      */
     static boolean basNrmOK(NetworkStruct sn) {
         if (sn.isbasblocking == null) {
@@ -792,7 +824,10 @@ public final class Solver_ssa_analyzer {
         }
         for (int ind = 0; ind < sn.isbasblocking.length(); ind++) {
             if (jline.lang.state.BasBlock.isBlocking(sn, ind)) {
-                return false;
+                int ist = (int) sn.nodeToStation.get(ind);
+                if (ist >= 0 && sn.sched.get(sn.stations.get(ist)) == SchedStrategy.PAS) {
+                    return false;
+                }
             }
         }
         return true;
@@ -936,10 +971,10 @@ public final class Solver_ssa_analyzer {
     }
 
     /**
-     * True when no synchronous call (REPLY signal) holds a server anywhere. The NRM
-     * has no held-server counter and annihilates every signal on arrival, so a REPLY
-     * model runs on the serial engine, which drives AfterEventStationReply like
-     * SolverCTMC. Mirrors MATLAB ssa_nrm_guards.reply.
+     * True when no synchronous call (REPLY signal) holds a server anywhere. Not a
+     * gate for an explicit 'nrm', which carries the hold (Solver_ssa_nrm.Rep): it
+     * keeps 'default' and 'parallel' preferring the serial engine for such a model,
+     * and keeps a Petri net with a REPLY on the serial engine.
      */
     static boolean replyNrmOK(NetworkStruct sn) {
         return !hasReply(sn);

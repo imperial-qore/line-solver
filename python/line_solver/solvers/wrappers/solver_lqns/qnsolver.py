@@ -122,9 +122,17 @@ def qns_multiserver_refusal(sn, method) -> str:
 def qns_feature_set() -> set:
     """The features SolverLQNS supports on a flat Network (the qns methods).
 
-    Returns the canonical feature names (mirrors MATLAB SolverLQNS.getFeatureSet
-    and the JAR SolverLQNS.getFeatureSet; all rows wrap the same external
-    qnsolver tool).
+    Returns the canonical feature names (mirrors MATLAB SolverLQNS.getFeatureSet;
+    all rows wrap the same external qnsolver/lqns tools).
+
+    WITHDRAWN, as MATLAB withdrew them, because one of the two documents drops
+    them: the Petri-net names (writeJMVA ignores a Place or Transition and
+    QN2LQN has no arm for them); MAP and MMPP2, whose correlation the JMVA
+    document flattens to a rate; every discipline outside INF, PS and FCFS (the
+    JMVA document names no discipline, the .lqnx schema knows no dps, siro,
+    sept or lcfs, and HOL loses its class priorities on both paths); and the
+    state-dependent routings RROBIN, WRROBIN and SQ, which mean visit counts
+    cannot express. The JAR still declares several of them.
     """
     return {
         'Sink', 'Source', 'Router',
@@ -132,18 +140,12 @@ def qns_feature_set() -> set:
         'Fork', 'Join', 'Forker', 'Joiner',
         'Logger',
         'Coxian', 'Cox2', 'APH', 'Erlang', 'Exp', 'HyperExp',
-        'Det', 'Gamma', 'Lognormal', 'MAP', 'MMPP2', 'Normal', 'PH',
+        'Det', 'Gamma', 'Lognormal', 'Normal', 'PH',
         'Pareto', 'Weibull', 'Replayer', 'Trace', 'Uniform',
         'StatelessClassSwitcher', 'InfiniteServer', 'SharedServer', 'Buffer', 'Dispatcher',
         'Server', 'JobSink', 'RandomSource', 'ServiceTunnel', 'LogTunnel',
-        'Linkage', 'Enabling', 'Timing', 'Firing', 'Storage',
-        'Place', 'Transition',
-        'SchedStrategy_INF', 'SchedStrategy_PS', 'SchedStrategy_DPS',
-        'SchedStrategy_FCFS', 'SchedStrategy_GPS', 'SchedStrategy_SIRO',
-        'SchedStrategy_HOL', 'SchedStrategy_LCFS', 'SchedStrategy_LCFSPR',
-        'SchedStrategy_SEPT', 'SchedStrategy_LEPT', 'SchedStrategy_SJF', 'SchedStrategy_LJF',
+        'SchedStrategy_INF', 'SchedStrategy_PS', 'SchedStrategy_FCFS',
         'RoutingStrategy_PROB', 'RoutingStrategy_RAND',
-        'RoutingStrategy_RROBIN', 'RoutingStrategy_WRROBIN', 'RoutingStrategy_SQ',
         'SchedStrategy_EXT',
         'ClosedClass', 'OpenClass',
         # c-server stations: the JMVA document carries the count as an
@@ -442,15 +444,15 @@ class QnsolverNetworkMixin:
 
             # Calculate system throughput for each chain
             Xchain = np.zeros((1, C))
-            refstat = self.sn.refstat.flatten() if self.sn.refstat is not None else np.zeros(K, dtype=int)
+            from ....api.sn.refstat_chain import sn_get_refstat_chain
+            refstatchain = sn_get_refstat_chain(self.sn)
             for c in range(C):
-                # sn.refstat is indexed by CLASS, so the chain's reference station is read
-                # through the chain's first class. Indexing it with the chain number lands
-                # on an unrelated class once class switching makes the two spaces differ.
-                inchain = np.flatnonzero(self.sn.chains[c, :]) if self.sn.chains is not None else np.array([c])
-                first_class = int(inchain[0]) if inchain.size else c
-                ref_idx = int(refstat[first_class]) if first_class < len(refstat) else 0
-                if ref_idx < Tchain.shape[0]:
+                # sn.refstat is indexed by CLASS, so the chain's reference station comes
+                # from sn_get_refstat_chain, as write_jmva and sn_get_demands_chain both
+                # do. Indexing sn.refstat with the chain number lands on an unrelated
+                # class once class switching makes the two spaces differ.
+                ref_idx = int(refstatchain[c])
+                if 0 <= ref_idx < Tchain.shape[0]:
                     Xchain[0, c] = Tchain[ref_idx, c]
                 if Xchain[0, c] == 0.0:
                     # An open chain's reference station is the Source, which the JMVA

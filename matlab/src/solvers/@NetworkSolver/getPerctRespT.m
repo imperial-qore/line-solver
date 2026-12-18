@@ -44,6 +44,9 @@ if any(percentiles > 1)
     percentiles = percentiles / 100;
 end
 
+if isa(self,'SolverMVA') && ~strcmpi(method,'forktail') && any(~isfinite(percentiles) | percentiles <= 0 | percentiles >= 1)
+    line_error('LINE:input:Argument', mfilename, 'Percentiles must lie strictly between 0 and 100 percent.');
+end
 sn = self.getStruct();
 
 self.lastPerctMethod = lower(char(method));
@@ -73,12 +76,7 @@ else
 end
 
 % Try to get CDF for percentile extraction
-try
-    RD = self.getCdfRespT();
-catch ME
-    line_error('LINE:unsupported:Analysis', mfilename, ['Unable to compute percentiles. getCdfRespT not available for this solver.\n', ...
-        'Error: %s'], ME.message);
-end
+RD = self.getCdfRespT();
 
 % Build PercRT per (station, class) from the [F(t), t] CDF cell (CDF value
 % first, time second). see _kb/06-solver-catalog.md for rationale
@@ -136,7 +134,11 @@ for ci = 1:length(classes)
             PercRT(idx).class = sn.classnames{r};
             PercRT(idx).percentiles = percentiles;  % kept in fractional form [0,1]
             PercRT(idx).values = percValues;
-            PercRT(idx).method = 'cdf';
+            if isa(self,'SolverMVA')
+                [PercRT(idx).values, PercRT(idx).method] = self.defaultRespQuantiles(sn, ist, r, percentiles);
+            else
+                PercRT(idx).method = 'cdf';
+            end
         end
     end
 end
@@ -165,6 +167,9 @@ if nargout > 1
     Station = label(Station);
     JobClass = label(JobClass);
     PercTable = Table(Station, JobClass, Percentile, ResponseTime);
+    if isa(self,'SolverMVA') && ~isempty(PercRT)
+        PercTable.Method = repelem({PercRT.method}', arrayfun(@(s) numel(s.values), PercRT(:)));
+    end
 end
 
 end

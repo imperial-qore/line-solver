@@ -30,17 +30,7 @@ if isf < 1 || isf > numel(sn.state) || isempty(sn.state{isf})
     return
 end
 state_i = sn.state{isf}(1,:);
-try
-    [~, nir] = State.toMarginal(sn, ind, state_i);
-catch
-    % the marginal decoder needs a state of the enumerated width; before the
-    % space exists the declared row can be narrower, in which case the raw
-    % per-class counts are the best available reading
-    if numel(state_i) >= r
-        n = state_i(r);
-    end
-    return
-end
+[~, nir] = State.toMarginal(sn, ind, state_i);
 if ~isempty(nir) && numel(nir) >= r
     n = nir(r);
 end

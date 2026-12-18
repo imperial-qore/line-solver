@@ -351,10 +351,11 @@ FluidOdeSystem fluid_ode_system(const qn::NetworkStruct<T>& sn) {
     }
     Matrix<double> rt_st(M * K, M * K, 0.0);
     if (have_rt) {
+        const Matrix<T> rtd = sn.rt_dynamics();  // pass-through Routers folded out
         Matrix<double> rt_full(S * K, S * K, 0.0);
         for (std::size_t a = 0; a < S * K; ++a)
             for (std::size_t b = 0; b < S * K; ++b)
-                rt_full(a, b) = num_traits<T>::to_double(sn.rt(a, b));
+                rt_full(a, b) = num_traits<T>::to_double(rtd(a, b));
         rt_st = mc::dtmc_stochcomp(rt_full, keep_idx);
     }
     const auto route = [&](std::size_t i, std::size_t c, std::size_t j, std::size_t l) -> double {

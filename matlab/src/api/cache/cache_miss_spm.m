@@ -52,7 +52,14 @@ if nargin>2
     if nargout>1
         for k=1:n
             if sum(gamma(k,:))>0
-                [~,lE1(k)]=cache_spm(gamma(setdiff(1:n,k),:),m,xi);
+                % warm start from the full instance's multipliers; the
+                % degenerate saddle (every item cached) reports xi=Inf, which
+                % is no starting point, so that case starts cold
+                if all(isfinite(xi))
+                    [~,lE1(k)]=cache_spm(gamma(setdiff(1:n,k),:),m,xi);
+                else
+                    [~,lE1(k)]=cache_spm(gamma(setdiff(1:n,k),:),m);
+                end
                 pi0(k) = exp(lE1(k) - lE);
                 if pi0(k)>1 || pi0(k)<0 % try to recompute xi
                     [~,lE1(k)]=cache_spm(gamma(setdiff(1:n,k),:),m);

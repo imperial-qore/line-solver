@@ -120,8 +120,13 @@ struct NcCacheMiss {
  * analyzer and the cache-in-network fixed point, so both read item sizes the
  * same way.
  *
+ * @param gamma  item access factors per list
  * @param parent the list tree of `cache_gamma_lp`
+ * @param m      per-list capacities
+ * @param n      number of items
  * @param lambda (u) of n x (h+1), the request rate of each class per item and list
+ * @param ch     the cache parameters, carrying the item sizes and cost caps
+ * @param opt    solver controls; `method` selects the algorithm
  */
 template <class T>
 NcCacheMiss<T> nc_cache_missrate(const Matrix<T>& gamma, const std::vector<int>& parent,

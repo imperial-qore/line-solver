@@ -1021,10 +1021,14 @@ public class SaveHandlers {
     }
 
     /**
-     * Writes the {@code <classSoftDeadlines>} child of an EDD or EDF station's
-     * {@code <node>}, one {@code <softDeadline>} per exported class; a no-op at any
-     * other node. Must precede the sections, as SIMmodeldefinition.xsd sequences
-     * {@code <node>} (MATLAB saveClassSoftDeadlines).
+     * Writes the {@code <classSoftDeadlines>} child of a station's {@code <node>},
+     * one {@code <softDeadline>} per exported class, at every EDD or EDF station
+     * (whose buffer it orders) and at every other station, the Source excepted,
+     * that serves at least one class with a finite deadline: JMT measures station
+     * Tardiness against the job's current-station soft deadline, which without the
+     * element stays at -1.0 or at the last EDD station's stamp (decision of
+     * 2026-12-06). A no-op at any other node. Must precede the sections, as
+     * SIMmodeldefinition.xsd sequences {@code <node>} (MATLAB saveClassSoftDeadlines).
      *
      * @param simDoc the JSIM document
      * @param node   the {@code <node>} element being built
@@ -1034,13 +1038,28 @@ public class SaveHandlers {
         if (sn.isstation.get(ind) == 0) {
             return;
         }
-        SchedStrategy sched = sn.sched.get(sn.stations.get((int) sn.nodeToStation.get(ind)));
-        if (sched != SchedStrategy.EDD && sched != SchedStrategy.EDF) {
-            return;
-        }
-        String reason = jmtDeadlineRefusal(sn);
-        if (!reason.isEmpty()) {
-            throw new RuntimeException(reason);
+        int ist = (int) sn.nodeToStation.get(ind);
+        SchedStrategy sched = sn.sched.get(sn.stations.get(ist));
+        if (sched == SchedStrategy.EDD || sched == SchedStrategy.EDF) {
+            String reason = jmtDeadlineRefusal(sn);
+            if (!reason.isEmpty()) {
+                throw new RuntimeException(reason);
+            }
+        } else {
+            if (sn.nodetype.get(ind) == NodeType.Source) {
+                return;
+            }
+            // served here (rate not NaN, the test jmtDeadlineRefusal applies) with a finite deadline
+            boolean servedWithDeadline = false;
+            for (int r = 0; r < sn.nclasses; r++) {
+                if (!Double.isNaN(sn.rates.get(ist, r)) && Double.isFinite(sn.classdeadline.get(r))) {
+                    servedWithDeadline = true;
+                    break;
+                }
+            }
+            if (!servedWithDeadline) {
+                return;
+            }
         }
         boolean[] exportClasses = getExportableClasses();
         Element deadlinesNode = simDoc.createElement("classSoftDeadlines");
@@ -1048,8 +1067,9 @@ public class SaveHandlers {
             if (!exportClasses[r]) {
                 continue;
             }
-            // A class without a finite deadline was refused above wherever it is served,
-            // so this slot belongs to a class this station never serves and is never read.
+            // At an EDD or EDF station a class without a finite deadline was refused above
+            // wherever it is served, so its slot is never read; at any other station such a
+            // class keeps no Tard measure (saveMetrics), so its slot is measured by nothing.
             double deadline = Double.isFinite(sn.classdeadline.get(r)) ? sn.classdeadline.get(r) : 0.0;
             Element deadlineNode = simDoc.createElement("softDeadline");
             deadlineNode.appendChild(simDoc.createTextNode(String.format(java.util.Locale.ROOT, "%.12f", deadline)));
@@ -2076,6 +2096,9 @@ public class SaveHandlers {
             classStratNode2.setAttribute("classPath", "jmt.engine.NetStrategies.ForkStrategies.OutPath");
             classStratNode2.setAttribute("name", "EmpiricalEntryArray");
             switch (sn.routing.get(istNode).get(rstJobClass)) {
+                case RAND:
+                    // a fork emits on every connected link whatever its routing: a RAND
+                    // fork (addLink alone) is exported with the same branch list
                 case PROB:
                     Matrix conn_i = new Matrix(0, 0);
                     Matrix.extractRows(sn.connmatrix, ind, ind + 1, conn_i);
@@ -2319,46 +2342,7 @@ public class SaveHandlers {
                         JobClass jobClass = sn.jobclasses.get((r + numOfClasses - 1) % numOfClasses);
                         jline.lang.processes.Distribution switchover = pollingServer.getSwitchover(jobClass);
 
-                        Element serviceTimeStrategyNode = simDoc.createElement("subParameter");
-
-                        // Check if switchover is zero/immediate (null, Immediate, or Exp with zero mean)
-                        boolean isZeroSwitchover = (switchover == null) ||
-                            (switchover instanceof jline.lang.processes.Immediate) ||
-                            (switchover instanceof jline.lang.processes.Exp &&
-                             ((jline.lang.processes.Exp) switchover).getMean() == 0);
-
-                        if (isZeroSwitchover) {
-                            // Use ZeroServiceTimeStrategy for zero switchover time
-                            serviceTimeStrategyNode.setAttribute("classPath", "jmt.engine.NetStrategies.ServiceStrategies.ZeroServiceTimeStrategy");
-                            serviceTimeStrategyNode.setAttribute("name", "ZeroServiceTimeStrategy");
-                        } else if (switchover instanceof jline.lang.processes.Exp) {
-                            // Use exponential distribution for non-zero Exp switchover
-                            serviceTimeStrategyNode.setAttribute("classPath", "jmt.engine.NetStrategies.ServiceStrategies.ServiceTimeStrategy");
-                            serviceTimeStrategyNode.setAttribute("name", "ServiceTimeStrategy");
-
-                            Element distributionNode = simDoc.createElement("subParameter");
-                            distributionNode.setAttribute("classPath", "jmt.engine.random.Exponential");
-                            distributionNode.setAttribute("name", "Exponential");
-                            serviceTimeStrategyNode.appendChild(distributionNode);
-
-                            Element distrParNode = simDoc.createElement("subParameter");
-                            distrParNode.setAttribute("classPath", "jmt.engine.random.ExponentialPar");
-                            distrParNode.setAttribute("name", "distrPar");
-
-                            Element subParNodeLambda = simDoc.createElement("subParameter");
-                            subParNodeLambda.setAttribute("classPath", "java.lang.Double");
-                            subParNodeLambda.setAttribute("name", "lambda");
-                            Element subParValue = simDoc.createElement("value");
-                            double lambda = ((jline.lang.processes.Exp) switchover).getRate();
-                            subParValue.appendChild(simDoc.createTextNode(String.format("%.12f", lambda)));
-                            subParNodeLambda.appendChild(subParValue);
-                            distrParNode.appendChild(subParNodeLambda);
-                            serviceTimeStrategyNode.appendChild(distrParNode);
-                        } else {
-                            // Default to ZeroServiceTimeStrategy for unsupported distributions
-                            serviceTimeStrategyNode.setAttribute("classPath", "jmt.engine.NetStrategies.ServiceStrategies.ZeroServiceTimeStrategy");
-                            serviceTimeStrategyNode.setAttribute("name", "ZeroServiceTimeStrategy");
-                        }
+                        Element serviceTimeStrategyNode = switchoverStrategyNode(simDoc, switchover, ind, jobClass);
                         paramNode.appendChild(serviceTimeStrategyNode);
                     }
                 }
@@ -2395,102 +2379,17 @@ public class SaveHandlers {
                     JobClass jobClass = sn.jobclasses.get((r + numOfClasses - 1) % numOfClasses);
                     jline.lang.processes.Distribution switchover = pollingServer.getSwitchover(jobClass);
 
-                    Element serviceTimeStrategyNode = simDoc.createElement("subParameter");
-
-                    // Check if switchover is zero/immediate (null, Immediate, or Exp with zero mean)
-                    boolean isZeroSwitchover = (switchover == null) ||
-                        (switchover instanceof jline.lang.processes.Immediate) ||
-                        (switchover instanceof jline.lang.processes.Exp &&
-                         ((jline.lang.processes.Exp) switchover).getMean() == 0);
-
-                    if (isZeroSwitchover) {
-                        // Use ZeroServiceTimeStrategy for zero switchover time
-                        serviceTimeStrategyNode.setAttribute("classPath", "jmt.engine.NetStrategies.ServiceStrategies.ZeroServiceTimeStrategy");
-                        serviceTimeStrategyNode.setAttribute("name", "ZeroServiceTimeStrategy");
-                        paramNode.appendChild(serviceTimeStrategyNode);
-                        continue;
-                    }
-
-                    serviceTimeStrategyNode.setAttribute("classPath", "jmt.engine.NetStrategies.ServiceStrategies.ServiceTimeStrategy");
-                    serviceTimeStrategyNode.setAttribute("name", "ServiceTimeStrategy");
-
-                    if (switchover instanceof jline.lang.processes.Exp) {
-                        Element distributionNode = simDoc.createElement("subParameter");
-                        distributionNode.setAttribute("classPath", "jmt.engine.random.Exponential");
-                        distributionNode.setAttribute("name", "Exponential");
-                        serviceTimeStrategyNode.appendChild(distributionNode);
-                        
-                        Element distrParNode = simDoc.createElement("subParameter");
-                        distrParNode.setAttribute("classPath", "jmt.engine.random.ExponentialPar");
-                        distrParNode.setAttribute("name", "distrPar");
-                        
-                        Element subParNodeLambda = simDoc.createElement("subParameter");
-                        subParNodeLambda.setAttribute("classPath", "java.lang.Double");
-                        subParNodeLambda.setAttribute("name", "lambda");
-                        Element subParValue = simDoc.createElement("value");
-                        double lambda = ((jline.lang.processes.Exp) switchover).getRate();
-                        subParValue.appendChild(simDoc.createTextNode(String.format("%.12f", lambda)));
-                        subParNodeLambda.appendChild(subParValue);
-                        distrParNode.appendChild(subParNodeLambda);
-                        serviceTimeStrategyNode.appendChild(distrParNode);
-                    } else if (switchover instanceof jline.lang.processes.Erlang) {
-                        Element distributionNode = simDoc.createElement("subParameter");
-                        distributionNode.setAttribute("classPath", "jmt.engine.random.Erlang");
-                        distributionNode.setAttribute("name", "Erlang");
-                        serviceTimeStrategyNode.appendChild(distributionNode);
-                        
-                        Element distrParNode = simDoc.createElement("subParameter");
-                        distrParNode.setAttribute("classPath", "jmt.engine.random.ErlangPar");
-                        distrParNode.setAttribute("name", "distrPar");
-                        
-                        jline.lang.processes.Erlang erlang = (jline.lang.processes.Erlang) switchover;
-                        
-                        Element alphaNode = simDoc.createElement("subParameter");
-                        alphaNode.setAttribute("classPath", "java.lang.Double");
-                        alphaNode.setAttribute("name", "alpha");
-                        Element alphaValue = simDoc.createElement("value");
-                        double alpha = (double) erlang.getParam(1).getValue();
-                        alphaValue.appendChild(simDoc.createTextNode(String.format("%.12f", alpha)));
-                        alphaNode.appendChild(alphaValue);
-                        distrParNode.appendChild(alphaNode);
-                        
-                        Element rNode = simDoc.createElement("subParameter");
-                        rNode.setAttribute("classPath", "java.lang.Long");
-                        rNode.setAttribute("name", "r");
-                        Element rValue = simDoc.createElement("value");
-                        int phases = (int) erlang.getParam(2).getValue();
-                        rValue.appendChild(simDoc.createTextNode(String.valueOf((long)phases)));
-                        rNode.appendChild(rValue);
-                        distrParNode.appendChild(rNode);
-                        
-                        serviceTimeStrategyNode.appendChild(distrParNode);
-                    } else {
-                        // Default to Immediate (zero time) for other distributions
-                        Element distributionNode = simDoc.createElement("subParameter");
-                        distributionNode.setAttribute("classPath", "jmt.engine.random.DeterministicDistr");
-                        distributionNode.setAttribute("name", "Deterministic");
-                        serviceTimeStrategyNode.appendChild(distributionNode);
-                        
-                        Element distrParNode = simDoc.createElement("subParameter");
-                        distrParNode.setAttribute("classPath", "jmt.engine.random.DeterministicDistrPar");
-                        distrParNode.setAttribute("name", "distrPar");
-                        
-                        Element tNode = simDoc.createElement("subParameter");
-                        tNode.setAttribute("classPath", "java.lang.Double");
-                        tNode.setAttribute("name", "t");
-                        Element tValue = simDoc.createElement("value");
-                        tValue.appendChild(simDoc.createTextNode("0.0"));
-                        tNode.appendChild(tValue);
-                        distrParNode.appendChild(tNode);
-                        serviceTimeStrategyNode.appendChild(distrParNode);
-                    }
-                    
+                    Element serviceTimeStrategyNode = switchoverStrategyNode(simDoc, switchover, ind, jobClass);
                     paramNode.appendChild(serviceTimeStrategyNode);
                 }
                 section.appendChild(paramNode);
             } else {
-                // Non-polling case - simplified implementation
+                // Non-polling case: the class-to-class switchover matrix, row r and
+                // column s holding the switchover from class r to class s, as MATLAB
+                // saveSwitchoverStrategy writes it (an undeclared pair is zero).
                 boolean[] exportClasses = getExportableClasses();
+                jline.lang.nodes.Queue queue = (node instanceof jline.lang.nodes.Queue)
+                        ? (jline.lang.nodes.Queue) node : null;
                 Element paramNode = simDoc.createElement("parameter");
                 paramNode.setAttribute("array", "true");
                 paramNode.setAttribute("classPath", "java.lang.Object");
@@ -2501,6 +2400,23 @@ public class SaveHandlers {
                     Element refClassNode = simDoc.createElement("refClass");
                     refClassNode.appendChild(simDoc.createTextNode(sn.classnames.get(r)));
                     paramNode.appendChild(refClassNode);
+
+                    Element subParClassRow = simDoc.createElement("subParameter");
+                    subParClassRow.setAttribute("array", "true");
+                    subParClassRow.setAttribute("classPath", "jmt.engine.NetStrategies.ServiceStrategy");
+                    subParClassRow.setAttribute("name", "SwitchoverStrategy");
+                    JobClass fromClass = sn.jobclasses.get(r);
+                    for (int s = 0; s < numOfClasses; s++) {
+                        if (!exportClasses[s]) continue;
+                        Element innerRefClass = simDoc.createElement("refClass");
+                        innerRefClass.appendChild(simDoc.createTextNode(sn.classnames.get(s)));
+                        subParClassRow.appendChild(innerRefClass);
+                        JobClass toClass = sn.jobclasses.get(s);
+                        jline.lang.processes.Distribution switchover =
+                                queue != null ? queue.getSwitchover(fromClass, toClass) : null;
+                        subParClassRow.appendChild(switchoverStrategyNode(simDoc, switchover, ind, toClass));
+                    }
+                    paramNode.appendChild(subParClassRow);
                 }
                 section.appendChild(paramNode);
             }
@@ -2598,7 +2514,7 @@ public class SaveHandlers {
             serviceTimeStrategyNode.setAttribute("name", "ServiceTimeStrategy");
 
             jline.lang.processes.Distribution delayOffDist = queue.getDelayOffTime(jobClass);
-            appendDistributionXml(simDoc, serviceTimeStrategyNode, delayOffDist);
+            appendSetupDistributionXml(simDoc, serviceTimeStrategyNode, delayOffDist);
 
             intermediateSubParam.appendChild(serviceTimeStrategyNode);
             delayOffParamNode.appendChild(intermediateSubParam);
@@ -2638,7 +2554,7 @@ public class SaveHandlers {
             serviceTimeStrategyNode.setAttribute("name", "ServiceTimeStrategy");
 
             jline.lang.processes.Distribution setupDist = queue.getSetupTime(jobClass);
-            appendDistributionXml(simDoc, serviceTimeStrategyNode, setupDist);
+            appendSetupDistributionXml(simDoc, serviceTimeStrategyNode, setupDist);
 
             intermediateSubParam.appendChild(serviceTimeStrategyNode);
             setupParamNode.appendChild(intermediateSubParam);
@@ -2649,78 +2565,126 @@ public class SaveHandlers {
     }
 
     /**
-     * Appends distribution XML elements to a parent node for JMT export.
-     * Supports Exp, Erlang, Det, and Immediate distributions.
+     * Builds the JMT strategy element for one polling switchover, as MATLAB
+     * {@code saveSwitchoverStrategy} does: a zero switchover (none, Immediate or a
+     * zero-mean law) is a ZeroServiceTimeStrategy, a Disabled one a
+     * DisabledServiceTimeStrategy, and any other law a ServiceTimeStrategy carrying
+     * the distribution itself. A law JMT cannot represent is refused by name rather
+     * than written as zero.
+     */
+    private Element switchoverStrategyNode(Document simDoc, jline.lang.processes.Distribution switchover, int ind, JobClass jobClass) {
+        Element node = simDoc.createElement("subParameter");
+        if (switchover == null || switchover instanceof jline.lang.processes.Immediate
+                || (!(switchover instanceof jline.lang.processes.Disabled) && switchover.getMean() == 0)) {
+            node.setAttribute("classPath", "jmt.engine.NetStrategies.ServiceStrategies.ZeroServiceTimeStrategy");
+            node.setAttribute("name", "ZeroServiceTimeStrategy");
+        } else if (switchover instanceof jline.lang.processes.Disabled) {
+            node.setAttribute("classPath", "jmt.engine.NetStrategies.ServiceStrategies.DisabledServiceTimeStrategy");
+            node.setAttribute("name", "DisabledServiceTimeStrategy");
+        } else {
+            node.setAttribute("classPath", "jmt.engine.NetStrategies.ServiceStrategies.ServiceTimeStrategy");
+            node.setAttribute("name", "ServiceTimeStrategy");
+            appendDistributionXml(simDoc, node, switchover,
+                    String.format("switchover of class %s at node %s", jobClass.getName(), sn.nodenames.get(ind)));
+        }
+        return node;
+    }
+
+    /**
+     * The setup/delay-off emitter, as MATLAB {@code saveDelayOffStrategy}
+     * {@code appendDistributionXml} and C++ {@code append_simple_distribution}:
+     * Immediate, Exp, Erlang and Det are exported exactly and any other law as a
+     * deterministic time equal to its mean. That reduction is the reference's
+     * documented simplification for a setup overhead and is kept here so that every
+     * codebase writes the same JSIM document (JMT runs must agree across codebases).
+     */
+    private void appendSetupDistributionXml(Document simDoc, Element parentNode, jline.lang.processes.Distribution dist) {
+        if (dist == null || dist instanceof jline.lang.processes.Immediate || dist instanceof jline.lang.processes.Exp
+                || dist instanceof jline.lang.processes.Erlang || dist instanceof jline.lang.processes.Det) {
+            appendDistributionXml(simDoc, parentNode, dist, "setup/delay-off time");
+            return;
+        }
+        Element distributionNode = simDoc.createElement("subParameter");
+        distributionNode.setAttribute("classPath", "jmt.engine.random.DeterministicDistr");
+        distributionNode.setAttribute("name", "Deterministic");
+        parentNode.appendChild(distributionNode);
+        Element distrParNode = simDoc.createElement("subParameter");
+        distrParNode.setAttribute("classPath", "jmt.engine.random.DeterministicDistrPar");
+        distrParNode.setAttribute("name", "distrPar");
+        appendDoublePar(simDoc, distrParNode, "t", dist.getMean());
+        parentNode.appendChild(distrParNode);
+    }
+
+    private static void appendDoublePar(Document simDoc, Element distrParNode, String name, double value) {
+        Element par = simDoc.createElement("subParameter");
+        par.setAttribute("classPath", "java.lang.Double");
+        par.setAttribute("name", name);
+        Element v = simDoc.createElement("value");
+        v.appendChild(simDoc.createTextNode(String.format("%.12f", value)));
+        par.appendChild(v);
+        distrParNode.appendChild(par);
+    }
+
+    private static Element matrixPar(Document simDoc, String name, Matrix M, boolean phaseTypeSigns) {
+        Element par = simDoc.createElement("subParameter");
+        par.setAttribute("array", "true");
+        par.setAttribute("classPath", "java.lang.Object");
+        par.setAttribute("name", name);
+        for (int k = 0; k < M.getNumRows(); k++) {
+            Element vec = simDoc.createElement("subParameter");
+            vec.setAttribute("array", "true");
+            vec.setAttribute("classPath", "java.lang.Object");
+            vec.setAttribute("name", "vector");
+            for (int j = 0; j < M.getNumCols(); j++) {
+                double x = M.get(k, j);
+                if (phaseTypeSigns) {
+                    x = (k == j) ? -FastMath.abs(x) : FastMath.abs(x);
+                }
+                appendDoublePar(simDoc, vec, "entry", x);
+            }
+            par.appendChild(vec);
+        }
+        return par;
+    }
+
+    /**
+     * Appends the JMT distribution and its {@code distrPar} for {@code dist} to a
+     * ServiceTimeStrategy element. Used for polling switchovers and for setup and
+     * delay-off times (through {@link #appendSetupDistributionXml}), and covers the
+     * same families as MATLAB {@code saveSwitchoverStrategy}: Exp, Erlang, Det, HyperExp, Gamma, Pareto,
+     * Weibull, Lognormal, Uniform, the phase-type family (PH, APH, Coxian, HyperExp
+     * with more than two phases), MAP, MMPP2 and Replayer/Trace. An Immediate law is
+     * a deterministic zero. Any other law is refused with
+     * {@link LineUnsupportedException}; a switchover of such a law used to be written
+     * as a zero (or zero deterministic) switchover, which silently changed the model.
      *
      * @param simDoc the XML document
-     * @param parentNode the parent element to append to
+     * @param parentNode the ServiceTimeStrategy element to append to
      * @param dist the distribution to serialize
+     * @param what what the distribution is, for the refusal message
      */
-    private void appendDistributionXml(Document simDoc, Element parentNode, jline.lang.processes.Distribution dist) {
+    private void appendDistributionXml(Document simDoc, Element parentNode, jline.lang.processes.Distribution dist, String what) {
+        String javaClass;
+        String javaParClass;
+        String displayName;
+        Element distrParNode = simDoc.createElement("subParameter");
+        distrParNode.setAttribute("name", "distrPar");
         if (dist == null || dist instanceof jline.lang.processes.Immediate) {
-            // Zero/Immediate service time
-            Element distributionNode = simDoc.createElement("subParameter");
-            distributionNode.setAttribute("classPath", "jmt.engine.random.DeterministicDistr");
-            distributionNode.setAttribute("name", "Deterministic");
-            parentNode.appendChild(distributionNode);
-
-            Element distrParNode = simDoc.createElement("subParameter");
-            distrParNode.setAttribute("classPath", "jmt.engine.random.DeterministicDistrPar");
-            distrParNode.setAttribute("name", "distrPar");
-
-            Element tNode = simDoc.createElement("subParameter");
-            tNode.setAttribute("classPath", "java.lang.Double");
-            tNode.setAttribute("name", "t");
-            Element tValue = simDoc.createElement("value");
-            tValue.appendChild(simDoc.createTextNode("0.0"));
-            tNode.appendChild(tValue);
-            distrParNode.appendChild(tNode);
-            parentNode.appendChild(distrParNode);
-
+            javaClass = "jmt.engine.random.DeterministicDistr";
+            javaParClass = "jmt.engine.random.DeterministicDistrPar";
+            displayName = "Deterministic";
+            appendDoublePar(simDoc, distrParNode, "t", 0.0);
         } else if (dist instanceof jline.lang.processes.Exp) {
-            jline.lang.processes.Exp expDist = (jline.lang.processes.Exp) dist;
-
-            Element distributionNode = simDoc.createElement("subParameter");
-            distributionNode.setAttribute("classPath", "jmt.engine.random.Exponential");
-            distributionNode.setAttribute("name", "Exponential");
-            parentNode.appendChild(distributionNode);
-
-            Element distrParNode = simDoc.createElement("subParameter");
-            distrParNode.setAttribute("classPath", "jmt.engine.random.ExponentialPar");
-            distrParNode.setAttribute("name", "distrPar");
-
-            Element lambdaNode = simDoc.createElement("subParameter");
-            lambdaNode.setAttribute("classPath", "java.lang.Double");
-            lambdaNode.setAttribute("name", "lambda");
-            Element lambdaValue = simDoc.createElement("value");
-            lambdaValue.appendChild(simDoc.createTextNode(String.format("%.12f", expDist.getRate())));
-            lambdaNode.appendChild(lambdaValue);
-            distrParNode.appendChild(lambdaNode);
-            parentNode.appendChild(distrParNode);
-
+            javaClass = "jmt.engine.random.Exponential";
+            javaParClass = "jmt.engine.random.ExponentialPar";
+            displayName = "Exponential";
+            appendDoublePar(simDoc, distrParNode, "lambda", 1.0 / dist.getMean());
         } else if (dist instanceof jline.lang.processes.Erlang) {
-            jline.lang.processes.Erlang erlangDist = (jline.lang.processes.Erlang) dist;
-
-            Element distributionNode = simDoc.createElement("subParameter");
-            distributionNode.setAttribute("classPath", "jmt.engine.random.Erlang");
-            distributionNode.setAttribute("name", "Erlang");
-            parentNode.appendChild(distributionNode);
-
-            Element distrParNode = simDoc.createElement("subParameter");
-            distrParNode.setAttribute("classPath", "jmt.engine.random.ErlangPar");
-            distrParNode.setAttribute("name", "distrPar");
-
-            Element alphaNode = simDoc.createElement("subParameter");
-            alphaNode.setAttribute("classPath", "java.lang.Double");
-            alphaNode.setAttribute("name", "alpha");
-            Element alphaValue = simDoc.createElement("value");
-            double mean = erlangDist.getMean();
-            int phases = (int) erlangDist.getParam(2).getValue();
-            double alpha = phases / mean;
-            alphaValue.appendChild(simDoc.createTextNode(String.format("%.12f", alpha)));
-            alphaNode.appendChild(alphaValue);
-            distrParNode.appendChild(alphaNode);
-
+            int phases = (int) ((jline.lang.processes.Erlang) dist).getNumberOfPhases();
+            javaClass = "jmt.engine.random.Erlang";
+            javaParClass = "jmt.engine.random.ErlangPar";
+            displayName = "Erlang";
+            appendDoublePar(simDoc, distrParNode, "alpha", phases / dist.getMean());
             Element rNode = simDoc.createElement("subParameter");
             rNode.setAttribute("classPath", "java.lang.Long");
             rNode.setAttribute("name", "r");
@@ -2728,49 +2692,122 @@ public class SaveHandlers {
             rValue.appendChild(simDoc.createTextNode(String.valueOf((long) phases)));
             rNode.appendChild(rValue);
             distrParNode.appendChild(rNode);
-            parentNode.appendChild(distrParNode);
-
         } else if (dist instanceof jline.lang.processes.Det) {
-            jline.lang.processes.Det detDist = (jline.lang.processes.Det) dist;
-
-            Element distributionNode = simDoc.createElement("subParameter");
-            distributionNode.setAttribute("classPath", "jmt.engine.random.DeterministicDistr");
-            distributionNode.setAttribute("name", "Deterministic");
-            parentNode.appendChild(distributionNode);
-
-            Element distrParNode = simDoc.createElement("subParameter");
-            distrParNode.setAttribute("classPath", "jmt.engine.random.DeterministicDistrPar");
-            distrParNode.setAttribute("name", "distrPar");
-
-            Element tNode = simDoc.createElement("subParameter");
-            tNode.setAttribute("classPath", "java.lang.Double");
-            tNode.setAttribute("name", "t");
-            Element tValue = simDoc.createElement("value");
-            tValue.appendChild(simDoc.createTextNode(String.format("%.12f", detDist.getMean())));
-            tNode.appendChild(tValue);
-            distrParNode.appendChild(tNode);
-            parentNode.appendChild(distrParNode);
-
+            javaClass = "jmt.engine.random.DeterministicDistr";
+            javaParClass = "jmt.engine.random.DeterministicDistrPar";
+            displayName = "Deterministic";
+            appendDoublePar(simDoc, distrParNode, "t", dist.getMean());
+        } else if (dist instanceof jline.lang.processes.HyperExp
+                && ((jline.lang.processes.HyperExp) dist).getNumberOfPhases() == 2) {
+            jline.lang.processes.HyperExp he = (jline.lang.processes.HyperExp) dist;
+            Matrix pie = he.getInitProb();
+            Matrix T = he.getProcess().get(0);
+            javaClass = "jmt.engine.random.HyperExp";
+            javaParClass = "jmt.engine.random.HyperExpPar";
+            displayName = "Hyperexponential";
+            appendDoublePar(simDoc, distrParNode, "p", pie.get(0));
+            appendDoublePar(simDoc, distrParNode, "lambda1", -T.get(0, 0));
+            appendDoublePar(simDoc, distrParNode, "lambda2", -T.get(1, 1));
+        } else if (dist instanceof jline.lang.processes.PH || dist instanceof jline.lang.processes.APH
+                || dist instanceof jline.lang.processes.Coxian || dist instanceof jline.lang.processes.HyperExp) {
+            jline.lang.processes.Markovian ph = (jline.lang.processes.Markovian) dist;
+            Matrix alpha = ph.getInitProb().copy();
+            alpha.absEq();
+            javaClass = "jmt.engine.random.PhaseTypeDistr";
+            javaParClass = "jmt.engine.random.PhaseTypePar";
+            displayName = "Phase-Type";
+            Element alphaNode = simDoc.createElement("subParameter");
+            alphaNode.setAttribute("array", "true");
+            alphaNode.setAttribute("classPath", "java.lang.Object");
+            alphaNode.setAttribute("name", "alpha");
+            Element alphaVec = simDoc.createElement("subParameter");
+            alphaVec.setAttribute("array", "true");
+            alphaVec.setAttribute("classPath", "java.lang.Object");
+            alphaVec.setAttribute("name", "vector");
+            for (int k = 0; k < alpha.length(); k++) {
+                appendDoublePar(simDoc, alphaVec, "entry", alpha.get(k));
+            }
+            alphaNode.appendChild(alphaVec);
+            distrParNode.appendChild(alphaNode);
+            distrParNode.appendChild(matrixPar(simDoc, "T", ph.getProcess().get(0), true));
+        } else if (dist instanceof jline.lang.processes.MMPP2) {
+            jline.lang.processes.MMPP2 m = (jline.lang.processes.MMPP2) dist;
+            Matrix D0 = m.D(0);
+            Matrix D1 = m.D(1);
+            javaClass = "jmt.engine.random.MMPP2Distr";
+            javaParClass = "jmt.engine.random.MMPP2Par";
+            displayName = "MMPP2";
+            appendDoublePar(simDoc, distrParNode, "lambda0", D1.get(0, 0));
+            appendDoublePar(simDoc, distrParNode, "lambda1", D1.get(1, 1));
+            appendDoublePar(simDoc, distrParNode, "sigma0", D0.get(0, 1));
+            appendDoublePar(simDoc, distrParNode, "sigma1", D0.get(1, 0));
+        } else if (dist instanceof jline.lang.processes.MAP) {
+            jline.lang.processes.MAP map = (jline.lang.processes.MAP) dist;
+            javaClass = "jmt.engine.random.MAPDistr";
+            javaParClass = "jmt.engine.random.MAPPar";
+            displayName = "Burst (MAP)";
+            distrParNode.appendChild(matrixPar(simDoc, "D0", map.D(0), false));
+            distrParNode.appendChild(matrixPar(simDoc, "D1", map.D(1), false));
+        } else if (dist instanceof jline.lang.processes.Gamma) {
+            double scv = dist.getSCV();
+            javaClass = "jmt.engine.random.GammaDistr";
+            javaParClass = "jmt.engine.random.GammaDistrPar";
+            displayName = "Gamma";
+            appendDoublePar(simDoc, distrParNode, "alpha", 1.0 / scv);
+            appendDoublePar(simDoc, distrParNode, "beta", scv * dist.getMean());
+        } else if (dist instanceof jline.lang.processes.Pareto) {
+            double shape = FastMath.sqrt(1.0 + 1.0 / dist.getSCV()) + 1.0;
+            javaClass = "jmt.engine.random.Pareto";
+            javaParClass = "jmt.engine.random.ParetoPar";
+            displayName = "Pareto";
+            appendDoublePar(simDoc, distrParNode, "alpha", shape);
+            appendDoublePar(simDoc, distrParNode, "k", dist.getMean() * (shape - 1.0) / shape);
+        } else if (dist instanceof jline.lang.processes.Weibull) {
+            double c = FastMath.sqrt(dist.getSCV());
+            double rval = FastMath.pow(c, -1.086); // Justus approximation (1976)
+            javaClass = "jmt.engine.random.Weibull";
+            javaParClass = "jmt.engine.random.WeibullPar";
+            displayName = "Weibull";
+            appendDoublePar(simDoc, distrParNode, "alpha",
+                    dist.getMean() / FastMath.exp(org.apache.commons.math3.special.Gamma.logGamma(1.0 + 1.0 / rval)));
+            appendDoublePar(simDoc, distrParNode, "r", rval);
+        } else if (dist instanceof jline.lang.processes.Lognormal) {
+            double c = FastMath.sqrt(dist.getSCV());
+            javaClass = "jmt.engine.random.Lognormal";
+            javaParClass = "jmt.engine.random.LognormalPar";
+            displayName = "Lognormal";
+            appendDoublePar(simDoc, distrParNode, "mu", FastMath.log(dist.getMean() / FastMath.sqrt(c * c + 1.0)));
+            appendDoublePar(simDoc, distrParNode, "sigma", FastMath.sqrt(FastMath.log(c * c + 1.0)));
+        } else if (dist instanceof jline.lang.processes.Uniform) {
+            double mean = dist.getMean();
+            double maxVal = (FastMath.sqrt(12.0 * dist.getSCV() * mean * mean) + 2.0 * mean) / 2.0;
+            javaClass = "jmt.engine.random.Uniform";
+            javaParClass = "jmt.engine.random.UniformPar";
+            displayName = "Uniform";
+            appendDoublePar(simDoc, distrParNode, "min", 2.0 * mean - maxVal);
+            appendDoublePar(simDoc, distrParNode, "max", maxVal);
+        } else if (dist instanceof jline.lang.processes.Replayer) {
+            javaClass = "jmt.engine.random.Replayer";
+            javaParClass = "jmt.engine.random.ReplayerPar";
+            displayName = "Replayer";
+            Element fileNode = simDoc.createElement("subParameter");
+            fileNode.setAttribute("classPath", "java.lang.String");
+            fileNode.setAttribute("name", "fileName");
+            Element v = simDoc.createElement("value");
+            v.appendChild(simDoc.createTextNode(((jline.lang.processes.Replayer) dist).getFileName()));
+            fileNode.appendChild(v);
+            distrParNode.appendChild(fileNode);
         } else {
-            // Default fallback: use mean as deterministic value
-            Element distributionNode = simDoc.createElement("subParameter");
-            distributionNode.setAttribute("classPath", "jmt.engine.random.DeterministicDistr");
-            distributionNode.setAttribute("name", "Deterministic");
-            parentNode.appendChild(distributionNode);
-
-            Element distrParNode = simDoc.createElement("subParameter");
-            distrParNode.setAttribute("classPath", "jmt.engine.random.DeterministicDistrPar");
-            distrParNode.setAttribute("name", "distrPar");
-
-            Element tNode = simDoc.createElement("subParameter");
-            tNode.setAttribute("classPath", "java.lang.Double");
-            tNode.setAttribute("name", "t");
-            Element tValue = simDoc.createElement("value");
-            tValue.appendChild(simDoc.createTextNode(String.format("%.12f", dist.getMean())));
-            tNode.appendChild(tValue);
-            distrParNode.appendChild(tNode);
-            parentNode.appendChild(distrParNode);
+            throw new LineUnsupportedException(ErrorId.unsupported("Distribution_" + dist.getClass().getSimpleName()),
+                    String.format("SolverJMT cannot export a %s %s: JMT has no equivalent distribution.",
+                            dist.getClass().getSimpleName(), what));
         }
+        Element distributionNode = simDoc.createElement("subParameter");
+        distributionNode.setAttribute("classPath", javaClass);
+        distributionNode.setAttribute("name", displayName);
+        parentNode.appendChild(distributionNode);
+        distrParNode.setAttribute("classPath", javaParClass);
+        parentNode.appendChild(distrParNode);
     }
 
     public DocumentSectionPair saveInhibitingConditions(DocumentSectionPair documentSectionPair, int ind) {
@@ -3065,6 +3102,21 @@ public class SaveHandlers {
     }
 
     public ElementDocumentPair saveMetric(ElementDocumentPair elementDocumentPair, AvgHandle handles) {
+        return saveMetric(elementDocumentPair, handles, null);
+    }
+
+    /**
+     * {@link #saveMetric(ElementDocumentPair, AvgHandle)} restricted to the classes {@code classMask}
+     * selects, the column subset {@code handles(:, mask)} MATLAB saveMetrics.m passes for the tardiness
+     * handles. A null mask selects every class.
+     *
+     * @param elementDocumentPair the simulation element and its document
+     * @param handles             the metric handles, station x class
+     * @param classMask           per class, whether its measures are requested; null for all
+     * @return the updated element and document
+     */
+    public ElementDocumentPair saveMetric(ElementDocumentPair elementDocumentPair, AvgHandle handles,
+                                          boolean[] classMask) {
         Element simElem = elementDocumentPair.simElem;
         Document simDoc = elementDocumentPair.simDoc;
 
@@ -3077,6 +3129,7 @@ public class SaveHandlers {
             Station istStation = systemLevel ? null : sn.stations.get(i);
             for (int r = 0; r < handles.get(istStation).size(); r++) {
                 if (!exportClasses[r]) continue;
+                if (classMask != null && !classMask[r]) continue;
                 JobClass rstJobClass = sn.jobclasses.get(r);
                 Metric currentPerformanceIndex = handles.get(istStation).get(rstJobClass);
                 if (!currentPerformanceIndex.isDisabled) {
@@ -3111,11 +3164,24 @@ public class SaveHandlers {
         res = saveMetric(res, handles.R);
         res = saveMetric(res, handles.T);
         res = saveMetric(res, handles.A);
-        if (handles.Tard != null) {
-            res = saveMetric(res, handles.Tard);
+        // Tardiness and System Tardiness ONLY for the classes that declare a finite deadline, as
+        // MATLAB saveMetrics.m. JMT measures station tardiness against the job's current station
+        // soft deadline, which stays at its initial -1.0 wherever <classSoftDeadlines> is absent, so
+        // for a class without a deadline it read now+1 and grew with the clock; system tardiness is
+        // measured against <userClass softDeadline>, written as 0.0 for such a class, so it read the
+        // system response time. Such a class has zero tardiness by definition and keeps the 0 the
+        // result reader initializes, without asking JMT.
+        boolean[] hasDeadline = new boolean[sn.nclasses];
+        boolean anyDeadline = false;
+        for (int r = 0; r < sn.nclasses; r++) {
+            hasDeadline[r] = Double.isFinite(sn.classdeadline.get(r));
+            anyDeadline = anyDeadline || hasDeadline[r];
         }
-        if (handles.SysTard != null) {
-            res = saveMetric(res, handles.SysTard);
+        if (handles.Tard != null && anyDeadline) {
+            res = saveMetric(res, handles.Tard, hasDeadline);
+        }
+        if (handles.SysTard != null && anyDeadline) {
+            res = saveMetric(res, handles.SysTard, hasDeadline);
         }
         res = saveCache(res);
         res = saveFCRMetrics(res);
@@ -3942,13 +4008,11 @@ public class SaveHandlers {
                         break;
                     case EDD:
                         // Real in JMT 1.2.x; the due dates ride in <classSoftDeadlines> (saveClassSoftDeadlines)
-                        // For now, this will likely fall back to FCFS behavior in JMT execution.
                         subParameterNode2.setAttribute("classPath", "jmt.engine.NetStrategies.QueuePutStrategies.EDDStrategy");
                         subParameterNode2.setAttribute("name", "EDDStrategy");
                         break;
                     case EDF:
                         // Real in JMT 1.2.x, and preemptive: the station's server is written as PreemptiveServer
-                        // For now, this will likely fall back to FCFS behavior in JMT execution.
                         subParameterNode2.setAttribute("classPath", "jmt.engine.NetStrategies.QueuePutStrategies.EDFStrategy");
                         subParameterNode2.setAttribute("name", "EDFStrategy");
                         break;
@@ -4685,7 +4749,7 @@ public class SaveHandlers {
     }
 
     private double gamma(double x) {
-        // Simplified gamma function approximation using Lanczos approximation
+        // the gamma function (Commons Math: Lanczos, to double precision)
         return org.apache.commons.math3.special.Gamma.gamma(x);
     }
 

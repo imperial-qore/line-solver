@@ -44,7 +44,7 @@ catch me
     fprintf('Assertion failed in %s.\n%s\nNew: %s\nOld: %s\n',exampleName,me.message,mat2str(Pjointa_ctmc),mat2str(Pjointa_ctmcsaved))
     rethrow(me)
 end
-Pjointa_ncsaved = 0.07619047619047617;
+Pjointa_ncsaved = 0.07692307692307693;
 try
     assert(max(max(abs(Pjointa_nc-Pjointa_ncsaved)))<TOL,sprintf('%s changed on Pjointa_nc.',exampleName));
 catch me

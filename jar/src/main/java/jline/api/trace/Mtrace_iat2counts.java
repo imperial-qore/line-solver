@@ -18,63 +18,49 @@ public final class Mtrace_iat2counts {
      */
     public static Matrix mtrace_iat2counts(double[] T, int[] A, double scale) {
         int n = T.length;
+        // CT[k] = sum of the first k inter-arrival times, i.e. MATLAB CT(k) (1-based);
+        // the loop below keeps MATLAB's 1-based i and cur, so arrival k is A[k - 1].
         double[] CT = new double[n + 1];
-        CT[0] = 0.0;
-        for (int i = 1; i <= n; i++) {
-            CT[i] = CT[i - 1] + T[i - 1];
+        for (int k = 1; k <= n; k++) {
+            CT[k] = CT[k - 1] + T[k - 1];
         }
 
         TreeSet<Integer> uniq = new TreeSet<Integer>();
         for (int v : A) uniq.add(v);
         Integer[] K = uniq.toArray(new Integer[0]);
-        int[][] C = new int[n - 1][K.length];
+        int rows = Math.max(0, n - 1);
+        double[][] C = new double[rows][K.length];
 
-        int previousCur = 1;
-
-        for (int i = 0; i < n - 1; i++) {
-            // Speedup loop by looking at the previous value
-            int cur = i >= 1 ? Math.max(i, previousCur) : 1;
-
-            while (cur + 1 < n && CT[cur + 1] - CT[i + 1] <= scale) {
+        int cur = 1;
+        for (int i = 1; i <= n - 1; i++) {
+            // cur only grows with i (the window end is monotone), so the previous
+            // row's end is a valid start for the scan
+            if (cur < i - 1) {
+                cur = i - 1;
+            }
+            boolean hitEnd = false;
+            while (CT[cur + 1] - CT[i] <= scale) {
                 cur++;
-            }
-
-            // When the window first hits the end of the trace we return
-            if (cur == n - 1) {
-                for (int j = 0; j < K.length; j++) {
-                    int count = 0;
-                    for (int idx = i + 1; idx <= cur; idx++) {
-                        if (A[idx] == K[j].intValue()) count++;
-                    }
-                    C[i][j] = count;
+                // when the window first hits the end of the trace we return
+                if (cur == n) {
+                    hitEnd = true;
+                    break;
                 }
-                // Truncate and return
-                double[][] truncatedC = new double[i + 1][K.length];
-                for (int idx = 0; idx <= i; idx++) {
-                    for (int j = 0; j < K.length; j++) {
-                        truncatedC[idx][j] = C[idx][j];
-                    }
-                }
-                return new Matrix(truncatedC);
             }
-
+            // C(i,j) = sum(A((i+1):cur) == K(j))
             for (int j = 0; j < K.length; j++) {
                 int count = 0;
                 for (int idx = i + 1; idx <= cur; idx++) {
-                    if (A[idx] == K[j].intValue()) count++;
+                    if (A[idx - 1] == K[j].intValue()) count++;
                 }
-                C[i][j] = count;
+                C[i - 1][j] = count;
             }
-
-            previousCur = cur;
-        }
-
-        double[][] Cdouble = new double[n - 1][K.length];
-        for (int i = 0; i < n - 1; i++) {
-            for (int j = 0; j < K.length; j++) {
-                Cdouble[i][j] = C[i][j];
+            if (hitEnd) {
+                double[][] truncated = new double[i][];
+                for (int r = 0; r < i; r++) truncated[r] = C[r];
+                return new Matrix(truncated);
             }
         }
-        return new Matrix(Cdouble);
+        return new Matrix(C);
     }
 }

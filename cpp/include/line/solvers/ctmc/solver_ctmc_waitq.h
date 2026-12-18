@@ -432,6 +432,8 @@ struct Emission {
     bool pwaitq = false;
     /// False when the region parked (WAITQ) or destroyed (DROP) the action's passive arrival
     bool admitted = true;
+    /// A true-BAS become-blocked arc: part of the generator, but no departure of any action
+    bool bas_block = false;
 };
 
 /** One item of the release cascade: a tentative state and how it got there. */
@@ -445,6 +447,7 @@ struct Work {
     std::size_t pf = 0, pcls = 0, pdest = 0;
     bool pwaitq = false;
     bool admitted = true;
+    bool bas_block = false;
     std::vector<std::pair<std::size_t, std::size_t>> rel;  ///< (node, class) of each released job, 1-based
 };
 
@@ -473,6 +476,13 @@ struct Successor {
      */
     bool admitted = true;
     std::vector<std::pair<std::size_t, std::size_t>> rel;
+    /**
+     * A TRUE-BAS BECOME-BLOCKED ARC (MATLAB's sentinel action 0): a completion
+     * at a blocking station whose destination refused the job, which is HELD at
+     * its server. It changes the state but is NOT a departure of `sync`, so it
+     * enters the generator and stays out of the filtrations and of the rates.
+     */
+    bool bas_block = false;
 };
 
 /**
@@ -536,6 +546,7 @@ void waitq_successors(const NetworkStruct<T>& sn, const std::vector<Sync<T>>& sy
         w0.pdest = e.pdest;
         w0.pwaitq = e.pwaitq;
         w0.admitted = e.admitted;
+        w0.bas_block = e.bas_block;
         work.push_back(w0);
 
         while (!work.empty()) {
@@ -630,6 +641,7 @@ void waitq_successors(const NetworkStruct<T>& sn, const std::vector<Sync<T>>& sy
             s.dep_isf = it.dep_isf;
             s.dep_cls = it.dep_cls;
             s.admitted = it.admitted;
+            s.bas_block = it.bas_block;
             s.rel = it.rel;
             out.push_back(s);
         }
@@ -646,11 +658,96 @@ void waitq_successors(const NetworkStruct<T>& sn, const std::vector<Sync<T>>& sy
         // Immediate feedback (sn.immfeed): the departure half of a self-loop must
         // run with no_promote or the fed-back job re-queues. See
         // qn::immfeed_self_loop.
-        const qn::EventOutcome<T> oa =
-            qn::after_event(sn, node_a, net.local[isf_a - 1], sy.active.event, cls_a,
-                            qn::immfeed_self_loop(sn, sy));
+        const bool immfeed_a = qn::immfeed_self_loop(sn, sy);
         // A round-robin dispatcher decides the destination from its own pointer, as in solver_ctmc.h.
         const bool rr_here = sy.active.event == EventType::DEP && sn.rr_var_slot(node_a, cls_a) != 0;
+        // TRUE BAS (BUG-110), the `basA` actions of solver_ctmc_fcr_waitq.m: a DEP of
+        // a blocking station toward another node splits into the 1e7 TRANSFER of
+        // a job held for exactly this target and the FRESH COMPLETION of a job
+        // still in service, scaled by the free share of its class, exactly as the
+        // default generator in solver_ctmc.h does (State.basDepVariants). The
+        // held-job block is the trailing node block the state encoding already
+        // carries; a held row fires as the same row with its block cleared, and
+        // each variant writes back the block its outcome carries.
+        const std::size_t node_p0 = sy.passive.node;
+        const bool bas_a = sy.active.event == EventType::DEP && !immfeed_a && node_p0 != local &&
+                           node_p0 != node_a && node_a <= sn.isbasblocking.size() &&
+                           sn.isbasblocking[node_a - 1] && stat_a != 0;
+        std::vector<std::pair<qn::EventOutcome<T>, bool>> variants;
+        std::size_t bas_nc = 0, bas_tgt = 0;
+        bool bas_single = false, bas_any = false;
+        std::vector<long> bas_held;
+        long bas_nr = 0, bas_heldr = 0;
+        if (!bas_a) {
+            variants.push_back(std::make_pair(
+                qn::after_event(sn, node_a, net.local[isf_a - 1], sy.active.event, cls_a, immfeed_a),
+                false));
+        } else {
+            const std::vector<std::size_t> bas_codes_a = sn.bas_marker_codes(node_a);
+            bas_nc = NetworkStruct<T>::bas_ncols(bas_codes_a);
+            bas_single = sn.bas_single_server(stat_a);
+            const std::size_t jst_p = sn.nodes[node_p0 - 1].station;
+            if (jst_p != 0) {
+                const std::size_t code = sn.bas_code(cls_a, jst_p, sy.passive.cls);
+                for (std::size_t k = 0; k < bas_codes_a.size(); ++k)
+                    if (bas_codes_a[k] == code) bas_tgt = k + 1;
+            }
+            std::vector<std::size_t> bas_ph, bas_shift;
+            std::size_t pw = 0;
+            for (std::size_t k = 1; k <= K; ++k) {
+                bas_ph.push_back(sn.phasessz_of(stat_a, k));
+                bas_shift.push_back(pw);
+                pw += bas_ph.back();
+            }
+            const std::vector<T>& cur = net.local[isf_a - 1];
+            const std::size_t w0 = cur.size() - bas_nc;
+            bas_held.assign(bas_nc, 0);
+            for (std::size_t k = 0; k < bas_nc; ++k) {
+                bas_held[k] = static_cast<long>(std::llround(num_traits<T>::to_double(cur[w0 + k])));
+                if (bas_held[k] > 0) bas_any = true;
+            }
+            for (std::size_t k = 0; k < bas_codes_a.size(); ++k) {
+                std::size_t rr = 0, jj = 0, ss = 0;
+                sn.bas_decode(bas_codes_a[k], rr, jj, ss);
+                if (rr == cls_a) bas_heldr += bas_held[k];
+            }
+            const qn::Marginal<T> mg =
+                qn::to_marginal(sn, stat_a, cur, bas_ph, bas_shift, sn.nvars_of(node_a));
+            bas_nr = static_cast<long>(std::llround(num_traits<T>::to_double(mg.sir[cls_a - 1])));
+            std::vector<T> zrow = cur;
+            for (std::size_t k = 0; k < bas_nc; ++k) zrow[w0 + k] = num_traits<T>::from_int(0);
+            const qn::EventOutcome<T> base =
+                qn::after_event(sn, node_a, zrow, sy.active.event, cls_a, immfeed_a);
+            if (!base.space.empty()) {
+                if (bas_any && bas_tgt != 0 && bas_held[bas_tgt - 1] > 0) {
+                    qn::EventOutcome<T> tr = base;
+                    for (std::size_t i = 0; i < tr.space.size(); ++i) {
+                        for (std::size_t k = 0; k < bas_nc; ++k)
+                            tr.space[i][tr.space[i].size() - bas_nc + k] =
+                                num_traits<T>::from_int(bas_held[k] - (k + 1 == bas_tgt ? 1 : 0));
+                        tr.rate[i] = num_traits<T>::from_double(1e7);  // BAS_TRANSFER_RATE
+                    }
+                    variants.push_back(std::make_pair(tr, true));
+                }
+                if (!bas_any) {
+                    variants.push_back(std::make_pair(base, false));
+                } else if (!bas_single && bas_nr > 0 && bas_nr - bas_heldr > 0) {
+                    qn::EventOutcome<T> fr = base;
+                    const T fshare = T(num_traits<T>::from_int(bas_nr - bas_heldr) /
+                                       num_traits<T>::from_int(bas_nr));
+                    for (std::size_t i = 0; i < fr.space.size(); ++i) {
+                        for (std::size_t k = 0; k < bas_nc; ++k)
+                            fr.space[i][fr.space[i].size() - bas_nc + k] =
+                                num_traits<T>::from_int(bas_held[k]);
+                        fr.rate[i] = T(fr.rate[i] * fshare);
+                    }
+                    variants.push_back(std::make_pair(fr, false));
+                }
+            }
+        }
+        for (std::size_t vi = 0; vi < variants.size(); ++vi) {
+        const qn::EventOutcome<T>& oa = variants[vi].first;
+        const bool bas_transfer = variants[vi].second;
         for (std::size_t ia = 0; ia < oa.space.size(); ++ia) {
             // The active half's own share counts, as in solver_ctmc.h: SIRO's random promotion returns it below 1.
             const T rate = T(oa.rate[ia] * oa.prob[ia]);
@@ -685,6 +782,8 @@ void waitq_successors(const NetworkStruct<T>& sn, const std::vector<Sync<T>>& sy
                 proute = (dest == node_p && sy.passive.cls == cls_a) ? num_traits<T>::from_int(1)
                                                                       : num_traits<T>::from_int(0);
             }
+            // A held job's route was drawn when it blocked.
+            if (bas_transfer) proute = num_traits<T>::from_int(1);
             const T w = T(rate * proute);
             if (num_traits<T>::to_double(w) <= 0) continue;
             const std::size_t dep_isf = sy.active.event == EventType::DEP ? isf_a : 0;
@@ -773,10 +872,28 @@ void waitq_successors(const NetworkStruct<T>& sn, const std::vector<Sync<T>>& sy
             const std::vector<T>& psrc = node_p == node_a ? oa.space[ia] : net.local[isf_p - 1];
             const qn::EventOutcome<T> op = qn::after_event(sn, node_p, psrc, sy.passive.event, cls_p);
             // No successor at the passive node is a BLOCKED arrival, the
-            // reference's true-BAS branch. Every model that declares true
-            // blocking has already been refused by name, so what remains is
-            // a destination refusing the job outside any region, and the
-            // transition simply does not fire.
+            // reference's true-BAS branch. At a true-BAS blocking station the
+            // completing job is HELD at its server: the successor is the CURRENT
+            // state with one more job held for this target, not the
+            // post-departure one, weighted by the free-share rate of the fresh
+            // completion and the routing probability (State.basBlockArc). At a
+            // destination refusing the job outside any true-BAS relation the
+            // transition simply does not fire, as in the default generator.
+            if (op.space.empty()) {
+                if (bas_a && !bas_transfer && bas_tgt != 0 && !(bas_single && bas_any) &&
+                    bas_nr > 0 && bas_nr - bas_heldr > 0) {
+                    Emission<T> e;
+                    e.net = net;
+                    std::vector<T>& brow = e.net.local[isf_a - 1];
+                    brow[brow.size() - bas_nc + (bas_tgt - 1)] =
+                        num_traits<T>::from_int(bas_held[bas_tgt - 1] + 1);
+                    e.buf = buf;
+                    e.w = w;
+                    e.bas_block = true;
+                    emit(a, e);
+                }
+                continue;
+            }
             for (std::size_t ip = 0; ip < op.space.size(); ++ip) {
                 if (num_traits<T>::to_double(op.prob[ip]) <= 0) continue;
                 Emission<T> e;
@@ -791,6 +908,7 @@ void waitq_successors(const NetworkStruct<T>& sn, const std::vector<Sync<T>>& sy
                     e.arv.push_back(std::make_pair(isf_p, cls_p));
                 emit(a, e);
             }
+        }
         }
     }
 }
@@ -807,12 +925,13 @@ bool ctmc_has_waitq_region(const NetworkStruct<T>& sn) {
 }
 
 /**
- * The combinations the reference gates, plus the two this port cannot represent.
+ * The combinations the reference gates, plus the ones this port cannot represent.
  *
- * The first two are the reference's own: each needs a semantics for what a
- * parked token means that the reference declines to define. The routing check
- * and the last two are this port's, and all three are about state that does not
- * exist here rather than about semantics.
+ * The Petri-net and fork-join gates are the reference's own: each needs a
+ * semantics for what a parked token means that the reference declines to define.
+ * The station-block, routing and station-level BBS/RSRD checks are this port's.
+ * Every non-DROP region rule is served as WAITQ, as in the reference. Station-level true BAS (`droprule`) is served by the walk wherever
+ * the struct carries its held-job block.
  */
 template <class T>
 void ctmc_check_waitq_support(const NetworkStruct<T>& sn) {
@@ -860,36 +979,41 @@ void ctmc_check_waitq_support(const NetworkStruct<T>& sn) {
                 "'; the generator evaluates PROB, RAND, RROBIN, WRROBIN, SDR, JSQ and SQ routing only");
         }
     }
-    for (std::size_t f = 0; f < sn.regions.size(); ++f)
-        for (std::size_t r = 0; r < sn.regions[f].rule.size(); ++r) {
-            const DropStrategy d = sn.regions[f].rule[r];
-            if (d == DropStrategy::DROP || d == DropStrategy::WAITQ) continue;
-            throw UnsupportedError(ErrorKind{"Region"},
-                "SolverCTMC: finite capacity region " + std::to_string(f + 1) +
-                " applies a blocking rule other than DROP or WAITQ to class " +
-                std::to_string(r + 1) +
-                "; BAS, BBS and RSRD hold the job AT ITS SERVER, which needs a blocked-server "
-                "marker column in the node state that this port does not allocate");
-        }
-    // TRUE BAS BLOCKING IS ORTHOGONAL TO THE REGION RULE and is refused on its
-    // own terms. The reference holds the completing job at its server by setting
-    // the last column of the station's state row; `refresh_local_vars` here
-    // reserves that shared column for a Cache, a breakdown or a polling
-    // controller and never for a BAS marker, so there is no column to set and no
-    // handler that would release it. Voiding the departure instead is NOT
-    // equivalent: it frees the server to re-serve the same job, which for
-    // exponential service redraws the completion and understates throughput.
+    // A REGION rule other than DROP (WAITQ, BAS, BBS, RSRD) parks the refused job
+    // in the region's token FIFO: the reference reads every non-DROP region rule
+    // as WAITQ (`iswaitq = regionrule ~= DropStrategy.DROP` in
+    // solver_ctmc_fcr_waitq.m), and so does `RegionCaps::iswaitq` here, so no
+    // region rule is refused. The held-job marker of the `+State/bas*.m` family
+    // belongs to STATION-level true BAS (`droprule`), checked below.
+    // TRUE BAS AT A STATION (`droprule`) IS ORTHOGONAL TO THE REGION RULE and is
+    // served by the walk: the blocking station carries its held-job block in the
+    // node state (`refresh_bas_blocking`), and `waitq_successors` emits the
+    // transfer, fresh-completion and become-blocked arcs of the default
+    // generator, which are the `basA` actions of solver_ctmc_fcr_waitq.m. A BAS
+    // rule is served where that block exists: on the blocking node itself
+    // (`isbasblocking`) or on a destination whose refusals block an upstream
+    // station (`isbasdestination`). BBS and RSRD, and a BAS rule the struct
+    // carries no block for, are still refused here: voiding the departure instead
+    // would let the server re-serve the same job and understate throughput.
     for (std::size_t i = 0; i < sn.droprule.size() && i < sn.stations.size(); ++i)
         for (std::size_t r = 0; r < sn.droprule[i].size(); ++r) {
             const DropStrategy d = sn.droprule[i][r];
             if (d != DropStrategy::BAS && d != DropStrategy::BBS && d != DropStrategy::RSRD)
                 continue;
+            if (d == DropStrategy::BAS) {
+                const std::size_t ind = sn.node_of_station(i + 1);
+                const bool blocking = ind != 0 && ind <= sn.isbasblocking.size() && sn.isbasblocking[ind - 1];
+                const bool destination = i < sn.isbasdestination.size() &&
+                                         r < sn.isbasdestination[i].size() && sn.isbasdestination[i][r];
+                if (blocking || destination) continue;
+            }
             throw UnsupportedError(ErrorKind{"FiniteCapacity"},
                 "SolverCTMC: station '" + sn.stations[i].name +
                 "' applies true blocking (BAS/BBS/RSRD) to class " + std::to_string(r + 1) +
-                ", which holds the completing job at its server; this port allocates no "
-                "blocked-server marker in the node state, and voiding the departure instead would "
-                "let the server re-serve the same job and understate throughput");
+                " inside a WAITQ finite capacity region model, but the struct carries no held-job "
+                "block for it; the WAITQ walk serves true BAS only where refresh_bas_blocking "
+                "allocated that block, and voiding the departure instead would let the server "
+                "re-serve the same job and understate throughput");
         }
 }
 
@@ -940,6 +1064,9 @@ WaitqResult<T> solver_ctmc_waitq(const NetworkStruct<T>& sn, const CtmcOptions& 
     // every doubling.
     std::vector<std::size_t> ta, ti, tj;
     std::vector<T> tv;
+    // True-BAS become-blocked arcs (MATLAB's sentinel action 0, `basBlockQ`): in
+    // Q, but in no action's filtration, since they are not departures.
+    std::vector<bool> tbas;
     // The events each arc carries, kept only for the LAL collect (see `Successor`).
     LalCollect* collect = nullptr;
     if constexpr (std::is_same<T, double>::value) collect = opt.lal_collect.get();
@@ -983,6 +1110,7 @@ WaitqResult<T> solver_ctmc_waitq(const NetworkStruct<T>& sn, const CtmcOptions& 
             const waitq_detail::Successor<T>& su = succ[e];
             const std::size_t dst = state_index(su.next);
             ta.push_back(su.sync);
+            tbas.push_back(su.bas_block);
             ti.push_back(s);
             tj.push_back(dst);
             tv.push_back(su.w);
@@ -1010,7 +1138,7 @@ WaitqResult<T> solver_ctmc_waitq(const NetworkStruct<T>& sn, const CtmcOptions& 
     if (opt.keep_filtration) res.chain.filt.assign(sync.size(), Matrix<T>(n, n, zero));
     for (std::size_t e = 0; e < tv.size(); ++e) {
         res.chain.Q(ti[e], tj[e]) += tv[e];
-        if (opt.keep_filtration) res.chain.filt[ta[e]](ti[e], tj[e]) += tv[e];
+        if (opt.keep_filtration && !tbas[e]) res.chain.filt[ta[e]](ti[e], tj[e]) += tv[e];
     }
     // THE LAL COLLECTION (python `_build_fcr_waitq_ssg(..., collect=)`): one
     // event per (action, outcome), so each arc carries the events that actually
@@ -1026,8 +1154,21 @@ WaitqResult<T> solver_ctmc_waitq(const NetworkStruct<T>& sn, const CtmcOptions& 
             collect->events.clear();
             collect->vanishing.clear();
             const std::size_t local = sn.nodes.size() + 1;
+            // The become-blocked arcs are ONE event with no records, as in the
+            // default generator (Kind::Bas) and MATLAB's sentinel action 0.
+            std::size_t basev = 0;  // 1 + its position in `events`, 0 while absent
             for (std::size_t e = 0; e < tv.size(); ++e) {
                 if (!(tv[e] > 0)) continue;
+                if (tbas[e]) {
+                    if (basev == 0) {
+                        LalCollectedEvent ev;
+                        ev.kind = LalCollectedEvent::Kind::Bas;
+                        collect->events.push_back(ev);
+                        basev = collect->events.size();
+                    }
+                    collect->events[basev - 1].arcs.push_back(std::make_tuple(ti[e], tj[e], tv[e]));
+                    continue;
+                }
                 const std::size_t a = ta[e];
                 // admitted is meaningful only for a passive that is a node
                 const bool parked = !tadm[e] && sync[a].passive.node != local;
@@ -1121,6 +1262,7 @@ WaitqSolution<T> solver_ctmc_waitq_analyzer(const NetworkStruct<T>& sn, const Ct
     // Seeded from the initial state, which the walk stores as row 0: a reducible chain (a synchronous-call deadlock,
     // say) has several closed classes, and only the one the model starts in is its answer, as in MATLAB ctmc_stationary.
     out.sol.pi = ctmc_stationary(r.chain.Q, 0).pi;
+    record_boundary_mass(sw, opt, r.chain, out.sol);
     out.sol.avg = solver_ctmc_avg_from_pi(sw, r.chain, out.sol.pi);
     out.sol.chain = r.chain;
     out.sol.actualmethod = opt.method;
@@ -1150,7 +1292,7 @@ struct CtmcAnySolution {
  * are in scope, and the default path keeps refusing by name.
  *
  * `ctmc_check_support` runs on both branches. `ctmc_check_waitq_support` covers
- * fork-join and true blocking on its own and needs no entry for class or joint
+ * fork-join on its own and needs no entry for class or joint
  * dependence: this generator never scales a rate itself, it walks on whatever
  * `EventOutcome::rate` the shared `qn::after_event` -> `after_event_station`
  * dispatcher hands back (state_events.h:1591, :1675), and `cd_factor` is

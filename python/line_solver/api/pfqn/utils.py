@@ -18,6 +18,7 @@ References:
     Original MATLAB: matlab/src/api/pfqn/pfqn_*.m
 """
 
+import math
 import numpy as np
 from scipy.special import gammaln
 from typing import Tuple, Optional, List
@@ -82,9 +83,9 @@ def softmin(a: float, b: float, alpha: float = 20.0) -> float:
     lo, hi = (a, b) if a <= b else (b, a)
     gap = hi - lo
     if not gap < _SOFTMIN_MAX_EXPONENT / alpha:
-        return lo
-    w = np.exp(-alpha * gap)
-    return lo + gap * w / (1.0 + w)
+        return float(lo)
+    w = math.exp(-alpha * gap)
+    return float(lo + gap * w / (1.0 + w))
 
 
 def oner(n: np.ndarray, s: int) -> np.ndarray:
@@ -225,6 +226,30 @@ def pfqn_lldfun(n: np.ndarray, lldscaling: Optional[np.ndarray] = None,
     References:
         Original MATLAB: matlab/src/api/pfqn/pfqn_lldfun.m
     """
+    if lldscaling is None:
+        if nservers is None:
+            return np.ones(len(n), dtype=float)
+        n_arr = np.asarray(n, dtype=float).ravel()
+        ns_arr = np.asarray(nservers, dtype=float).ravel()
+        M = n_arr.size
+        r = np.ones(M, dtype=float)
+        ns_len = ns_arr.size
+        alpha = 20.0
+        _isinf = math.isinf
+        _isnan = math.isnan
+        for i in range(M):
+            if i < ns_len:
+                c = float(ns_arr[i])
+                if not _isinf(c):
+                    ni = float(n_arr[i])
+                    sm = softmin(ni, c, alpha)
+                    if _isnan(sm) or sm <= 0.0:
+                        sm = ni if ni <= c else c
+                        if sm <= 0.0:
+                            sm = 1.0
+                    r[i] = 1.0 / sm
+        return r
+
     n = np.asarray(n, dtype=float).flatten()
     M = len(n)
     r = np.ones(M)
@@ -236,10 +261,22 @@ def pfqn_lldfun(n: np.ndarray, lldscaling: Optional[np.ndarray] = None,
     else:
         smax = 0
 
+    # Loop invariants, hoisted: the AMVA forward sweep calls this up to four
+    # times per sweep, so per-station re-conversion and re-testing showed up.
+    nservers_arr = np.asarray(nservers, dtype=float).flatten() if nservers is not None else None
+    if lldscaling is not None and smax > 0:
+        # A CONSTANT ROW IS A NO-OP ONLY WHEN IT IS ONE. Do not weaken this to
+        # np.ptp(row) > 0: that skips alpha(n) = c for every c, so a uniform
+        # multiplier runs unscaled and AMVA silently contradicts solver_mvald,
+        # pfqn_mvaldmx and SolverCTMC by c. See _kb/03-api-layer.md.
+        row_scales = np.any(lldscaling[:, :smax] != 1.0, axis=1)
+        x_vals = np.arange(1, smax + 1)
+    else:
+        row_scales = None
+
     for i in range(M):
         # Handle servers
-        if nservers is not None:
-            nservers_arr = np.asarray(nservers, dtype=float).flatten()
+        if nservers_arr is not None:
             if i < len(nservers_arr):
                 if np.isinf(nservers_arr[i]):
                     # Delay server
@@ -255,17 +292,10 @@ def pfqn_lldfun(n: np.ndarray, lldscaling: Optional[np.ndarray] = None,
                     r[i] = r[i] / sm
 
         # Handle generic load-dependent scaling
-        if lldscaling is not None and smax > 0:
+        if row_scales is not None:
             if i < lldscaling.shape[0]:
-                row = lldscaling[i, :smax]
-                # A CONSTANT ROW IS A NO-OP ONLY WHEN IT IS ONE. Do not weaken
-                # this to np.ptp(row) > 0: that skips alpha(n) = c for every c,
-                # so a uniform multiplier runs unscaled and AMVA silently
-                # contradicts solver_mvald, pfqn_mvaldmx and SolverCTMC by c.
-                # see _kb/03-api-layer.md for rationale
-                if np.any(row != 1.0):
-                    x_vals = np.arange(1, smax + 1)
-                    scale_val = float(np.interp(n[i], x_vals, row))
+                if row_scales[i]:
+                    scale_val = float(np.interp(n[i], x_vals, lldscaling[i, :smax]))
                     if scale_val > 0 and np.isfinite(scale_val):
                         r[i] = r[i] / scale_val
 

@@ -20,9 +20,9 @@
  * crosses `Arv_i` first and leaves through `Dep_i`, so the two files bracket
  * every passage through i.
  *
- * THE LOGGERS CHANGE THE TOPOLOGY, NOT THE MODEL. They hold no jobs and route
- * with probability one, so the stochastic complement that removes a Router
- * removes them too and the stationary law is unchanged; what they add is the
+ * THE LOGGERS CHANGE THE TOPOLOGY, NOT THE MODEL. They hold no jobs, are not
+ * stateful and route with probability one, so the stochastic complement that
+ * builds `rt` removes them and the stationary law is unchanged; what they add is the
  * event stream. That is why the sample path this returns is the sample path of
  * the original model and not of an instrumented approximation of it.
  *
@@ -39,9 +39,12 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <locale>
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <random>
 #include <set>
 #include <sstream>
 #include <string>
@@ -181,6 +184,26 @@ inline std::vector<std::string> split_semi(const std::string& line) {
     return out;
 }
 
+/**
+ * Parse one decimal number in the C locale, whatever LC_NUMERIC a host program
+ * set: `strtod` follows the global locale, so under a locale whose decimal
+ * separator is a comma it reads "0.32" as 0. JMT writes its logs with Java's
+ * locale-independent `Double.toString`, so the classic locale is the right one.
+ * Returns false when the field is not a number in full (surrounding blanks
+ * allowed).
+ */
+inline bool parse_double_c(const std::string& field, double& value) {
+    std::istringstream is(field);
+    is.imbue(std::locale::classic());
+    double v = 0.0;
+    is >> v;
+    if (is.fail()) return false;
+    is >> std::ws;
+    if (!is.eof()) return false;
+    value = v;
+    return true;
+}
+
 }  // namespace detail
 
 /** One arrival or departure CSV file, as three parallel columns. */
@@ -215,8 +238,12 @@ inline JmtLogFile jmt_read_log(const std::string& path) {
         if (line.empty()) continue;
         const std::vector<std::string> col = detail::split_semi(line);
         if (col.size() < 4) continue;
-        out.ts.push_back(std::strtod(col[1].c_str(), nullptr));
-        out.job.push_back(std::strtod(col[2].c_str(), nullptr));
+        double ts = 0.0, job = 0.0;
+        // A malformed row is skipped, as the JAR and Python readers do.
+        if (!detail::parse_double_c(col[1], ts) || !detail::parse_double_c(col[2], job)) continue;
+        out.ts.push_back(ts);
+        // JMT job ids are integers; the JAR floors them before pairing.
+        out.job.push_back(std::floor(job));
         out.cls.push_back(col[3]);
     }
     return out;
@@ -335,12 +362,24 @@ JmtNodeTrace<T> jmt_parse_tran_state(const JmtLogFile& arv, const JmtLogFile& de
 /**
  * Port of `parseTranRespT`: the per-class response-time samples of one node.
  *
- * A job's passages are recovered by pairing its events IN TIME ORDER: the first
- * arrival, the matching departure, and so on. A job may pass through the same
- * node several times -- a closed model does nothing else -- so the pairing is
- * over the whole per-job sequence and not just its first and last event, and an
- * unmatched trailing arrival (the job was still there when the run ended, or it
- * was dropped) is discarded rather than paired with the run's end.
+ * The pairing rule is the one MATLAB `JMTIO.parseTranRespT`, the JAR
+ * `JMTIO.pairLogPassages` and Python `handler.jmt_log_passages` share. The
+ * records are grouped BY JOB ID and walked in time order: an arrival opens a
+ * passage and the next departure of the same job closes it, so a job that
+ * passes through the node several times (a closed model does nothing else)
+ * yields one sample per visit.
+ *
+ * TIES ARE THE CRUX. A fed-back job departs and re-arrives AT THE SAME
+ * TIMESTAMP, so records of one job sharing a timestamp are taken
+ * departure-first while the job is inside the node and arrival-first
+ * otherwise; a fixed arrival-before-departure order turned every such pair
+ * into a zero sample (3982 of 5876 samples were 0 on an M/M/1/3 log with
+ * Bernoulli feedback 0.5). An arrival superseded by another arrival of the
+ * same job (the first was dropped), an arrival left open at the end (dropped,
+ * or still inside when the run ended) and a departure with no pending arrival
+ * (the job was preloaded) are discarded. The sample belongs to the CLASS THE
+ * JOB ARRIVED IN: a job that switched class inside the node is measured in the
+ * class whose response time the passage is.
  */
 inline std::map<std::size_t, std::vector<double>> jmt_parse_tran_resp_t(
     const JmtLogFile& arv, const JmtLogFile& dep, const std::vector<std::size_t>& class_of_arv,
@@ -350,6 +389,9 @@ inline std::map<std::size_t, std::vector<double>> jmt_parse_tran_resp_t(
         bool is_arv;
         std::size_t cls;
     };
+    // Arrivals are pushed before departures, so a stable sort keeps them ahead
+    // within a tie, as the JAR's insertion order does; the tie rule below then
+    // decides which record of the tie is consumed first.
     std::map<double, std::vector<Ev>> by_job;
     for (std::size_t i = 0; i < arv.ts.size(); ++i)
         by_job[arv.job[i]].push_back(Ev{arv.ts[i], true, class_of_arv[i]});
@@ -361,21 +403,38 @@ inline std::map<std::size_t, std::vector<double>> jmt_parse_tran_resp_t(
         std::vector<Ev>& evs = kv.second;
         std::stable_sort(evs.begin(), evs.end(),
                          [](const Ev& a, const Ev& b) { return a.t < b.t; });
+        bool inside = false;
+        double pend_t = 0.0;
+        std::size_t pend_cls = 0;
         std::size_t i = 0;
-        while (i + 1 < evs.size()) {
-            if (!evs[i].is_arv) {
-                ++i;  // a departure with no arrival before it: the preload
-                continue;
+        const std::size_t n = evs.size();
+        while (i < n) {
+            std::size_t j = i;
+            while (j + 1 < n && evs[j + 1].t == evs[i].t) ++j;
+            std::vector<const Ev*> arvs, deps;
+            for (std::size_t k = i; k <= j; ++k) {
+                if (evs[k].is_arv)
+                    arvs.push_back(&evs[k]);
+                else
+                    deps.push_back(&evs[k]);
             }
-            if (evs[i + 1].is_arv) {
-                ++i;  // two arrivals in a row: the first was dropped
-                continue;
+            std::size_t ia = 0, id = 0;
+            while (ia < arvs.size() || id < deps.size()) {
+                if (inside && id < deps.size()) {
+                    out[pend_cls].push_back(deps[id]->t - pend_t);
+                    inside = false;
+                    ++id;
+                } else if (ia < arvs.size()) {
+                    // opens a passage, or supersedes a pending (dropped) one
+                    pend_t = arvs[ia]->t;
+                    pend_cls = arvs[ia]->cls;
+                    inside = true;
+                    ++ia;
+                } else {
+                    ++id;  // a departure with no pending arrival: the preload
+                }
             }
-            // The CLASS OF THE ARRIVAL owns the sample: a job that switched
-            // class while inside the node arrived in the first one, and that is
-            // the class whose response time this passage measures.
-            out[evs[i].cls].push_back(evs[i + 1].t - evs[i].t);
-            i += 2;
+            i = j + 1;
         }
     }
     return out;
@@ -418,21 +477,89 @@ std::map<std::size_t, JmtNodeTrace<T>> jmt_parse_logs(const qn::NetworkStruct<T>
             const auto it = class_of.find(dep.cls[i]);
             cd[i] = it == class_of.end() ? 0 : it->second;
         }
-        std::vector<double> preload(orig.nclasses, 0.0);
+        // the row the writer's preload block carried (initmarking, else the declared
+        // state its prior names, else the default marking): one function for both
         const std::size_t ist = orig.nodes[ind - 1].station;
-        if (ist != 0) {
-            const auto im = orig.initmarking.find(ind);
-            if (im != orig.initmarking.end()) {
-                for (std::size_t r = 0; r < orig.nclasses && r < im->second.size(); ++r)
-                    preload[r] = num_traits<T>::to_double(im->second[r]);
-            } else {
-                for (std::size_t r = 0; r < orig.nclasses; ++r) {
-                    const double n = orig.classes[r].population;
-                    if (std::isfinite(n) && orig.classes[r].refstat == ist) preload[r] = n;
-                }
+        const std::vector<double> preload =
+            ist != 0 ? io::jmt_preload_marginal(orig, ist) : std::vector<double>(orig.nclasses, 0.0);
+        out[ind] = jmt_parse_tran_state<T>(arv, dep, ca, cd, preload);
+        // the parser sees one node's logs and cannot know which node they are
+        for (std::size_t e = 0; e < out[ind].event.size(); ++e) out[ind].event[e].node = ind;
+    }
+    return out;
+}
+
+/**
+ * The rows a JSIM sample run preloads, drawn from the declared state priors
+ * (decision of 2026-12-06, TODO "JSIM preload follows stateprior"). The rule
+ * is shared by the four codebases (MATLAB setDrawnPreload in
+ * `@SolverJMT/sampleSysAggr.m` and sampleAggr.m, JAR SolverJMT.preloadDraw,
+ * python solver_jmt.jmt_preload_draw), so they preload the same states:
+ *
+ * - stream: MT19937 seeded with the run's JSIM seed by init_genrand (seed 0 is
+ *   read as 5489, as MATLAB's RandStream reads it), each u from two 32-bit
+ *   outputs a, b as genrand_res53, u = ((a >> 5) * 2^26 + (b >> 6)) / 2^53;
+ * - order: the stateful nodes in ascending index; a node takes ONE u when its
+ *   prior has more than one non-zero entry, and none otherwise;
+ * - inverse CDF: the row is the first k with u * c.back() < c[k], c the
+ *   cumulative prior summed left to right.
+ *
+ * @return per 1-based node index, the drawn 0-based row, only for the nodes
+ *         that drew
+ */
+template <class T>
+std::map<std::size_t, std::size_t> jmt_preload_draw(const qn::NetworkStruct<T>& sn, long seed) {
+    std::map<std::size_t, std::size_t> out;
+    std::mt19937 g(static_cast<std::mt19937::result_type>(seed == 0 ? 5489L : seed));
+    for (std::size_t k = 0; k < sn.stateful_nodes.size(); ++k) {
+        const std::size_t ind = sn.stateful_nodes[k];
+        const auto pr = sn.stateprior.find(ind);
+        const auto ss = sn.statespace.find(ind);
+        if (pr == sn.stateprior.end() || ss == sn.statespace.end() ||
+            pr->second.size() != ss->second.rows())
+            continue;
+        std::vector<double> c(pr->second.size(), 0.0);
+        std::size_t nz = 0;
+        double acc = 0.0;
+        for (std::size_t q = 0; q < pr->second.size(); ++q) {
+            const double p = num_traits<T>::to_double(pr->second[q]);
+            if (p > 0.0) ++nz;
+            acc += p;
+            c[q] = acc;
+        }
+        if (nz <= 1) continue;
+        const double a = static_cast<double>(static_cast<std::uint32_t>(g()) >> 5);
+        const double b = static_cast<double>(static_cast<std::uint32_t>(g()) >> 6);
+        const double u = (a * 67108864.0 + b) / 9007199254740992.0;
+        std::size_t row = c.size() - 1;
+        for (std::size_t q = 0; q < c.size(); ++q) {
+            if (u * c.back() < c[q]) {
+                row = q;
+                break;
             }
         }
-        out[ind] = jmt_parse_tran_state<T>(arv, dep, ca, cd, preload);
+        out[ind] = row;
+    }
+    return out;
+}
+
+/**
+ * The model a sample run simulates: `sn` with every node whose prior has more
+ * than one non-zero entry reduced to the row `jmt_preload_draw` gives it, as a
+ * one-row declared state with prior {1}. The JSIM writer then preloads that row
+ * and `jmt_parse_logs`, given the same struct, starts the counts from it; both
+ * read it through `io::jmt_preload_marginal`.
+ */
+template <class T>
+qn::NetworkStruct<T> jmt_with_drawn_preload(const qn::NetworkStruct<T>& sn, long seed) {
+    qn::NetworkStruct<T> out = sn;
+    const std::map<std::size_t, std::size_t> drawn = jmt_preload_draw(sn, seed);
+    for (const auto& kv : drawn) {
+        const Matrix<T>& space = sn.statespace.at(kv.first);
+        Matrix<T> one_row(1, space.cols(), num_traits<T>::from_int(0));
+        for (std::size_t c = 0; c < space.cols(); ++c) one_row(0, c) = space(kv.second, c);
+        out.statespace[kv.first] = one_row;
+        out.stateprior[kv.first] = std::vector<T>(1, num_traits<T>::from_int(1));
     }
     return out;
 }
@@ -455,21 +582,27 @@ JmtNodeTrace<T> jmt_sample_aggr(const qn::NetworkStruct<T>& sn, std::size_t node
     logged[node - 1] = true;
     util::TempDir logs("jmtlog");
     if (opt.keep) logs.keep();
-    const qn::NetworkStruct<T> inst = jmt_link_and_log(sn, logged, logs.path());
+    // each run preloads a state DRAWN from a multi-entry prior (jmt_preload_draw)
+    const qn::NetworkStruct<T> drawn = jmt_with_drawn_preload(sn, opt.seed);
+    const qn::NetworkStruct<T> inst = jmt_link_and_log(drawn, logged, logs.path());
     JmtOptions o = opt;
     // the global budget is scaled by nodes and classes so the node sees about num_events, as in MATLAB sampleAggr
     if (num_events > 0) o.max_events = static_cast<double>(num_events * sn.nodes.size() * sn.classes.size());
     solver_jmt_run_analyzer(inst, o);
-    const std::map<std::size_t, JmtNodeTrace<T>> traces = jmt_parse_logs(sn, logged, logs.path());
+    const std::map<std::size_t, JmtNodeTrace<T>> traces = jmt_parse_logs(drawn, logged, logs.path());
     const auto it = traces.find(node);
     if (it == traces.end())
         throw ExternalError(ErrorKind{"JMT"},
             "SolverJMT: the simulation produced no log for node '" + sn.nodes[node - 1].name +
             "'; the run has likely failed before any job crossed it");
     JmtNodeTrace<T> tr = it->second;
-    if (num_events > 0 && tr.t.size() > num_events + 1) {
-        tr.t.resize(num_events + 1);
-        tr.qlen.resize(num_events + 1);
+    // MATLAB sampleAggr truncates to 1 + numEvents rows in BOTH cases: with no count
+    // the run is unbounded (maxEvents = -1) and numEvents becomes options.samples
+    const std::size_t keep_events =
+        num_events > 0 ? num_events : static_cast<std::size_t>(opt.samples);
+    if (tr.t.size() > keep_events + 1) {
+        tr.t.resize(keep_events + 1);
+        tr.qlen.resize(keep_events + 1);
         std::vector<JmtEvent> ev;
         for (std::size_t i = 0; i < tr.event.size(); ++i)
             if (tr.event[i].t <= tr.t.back()) ev.push_back(tr.event[i]);
@@ -507,7 +640,10 @@ JmtSysTrace<T> jmt_sample_sys_aggr(const qn::NetworkStruct<T>& sn, std::size_t n
     }
     util::TempDir logs("jmtlog");
     if (opt.keep) logs.keep();
-    const qn::NetworkStruct<T> inst = jmt_link_and_log(sn, logged, logs.path());
+    // each run (each replication of the ensemble, seeded seed + k - 1) preloads a
+    // state DRAWN from a multi-entry prior (jmt_preload_draw)
+    const qn::NetworkStruct<T> drawn = jmt_with_drawn_preload(sn, opt.seed);
+    const qn::NetworkStruct<T> inst = jmt_link_and_log(drawn, logged, logs.path());
     JmtOptions o = opt;
     o.method = "jsim";  // never the transient ensemble of `default`, which is composed FROM this
     // MATLAB sampleSysAggr: 0 means options.samples, the INIT row counts as one event, and the JSIM budget is
@@ -515,7 +651,7 @@ JmtSysTrace<T> jmt_sample_sys_aggr(const qn::NetworkStruct<T>& sn, std::size_t n
     if (num_events == 0) num_events = static_cast<std::size_t>(opt.samples);
     o.max_events = static_cast<double>((num_events - 1) * sn.nodes.size() * sn.classes.size());
     solver_jmt_run_analyzer(inst, o);
-    const std::map<std::size_t, JmtNodeTrace<T>> traces = jmt_parse_logs(sn, logged, logs.path());
+    const std::map<std::size_t, JmtNodeTrace<T>> traces = jmt_parse_logs(drawn, logged, logs.path());
 
     JmtSysTrace<T> out;
     std::set<double> grid;

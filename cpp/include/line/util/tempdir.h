@@ -28,11 +28,8 @@
 #include <string>
 #include <vector>
 
-#include <dirent.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
 #include "line/util/error.h"
+#include "line/util/platform.h"
 
 namespace line {
 namespace util {
@@ -54,9 +51,15 @@ inline std::string trim_ws(const std::string& s) {
  * shared workspace directory, and the loser of that race has what it asked for.
  */
 inline void mkdir_p(const std::string& dir) {
+#ifdef _WIN32
+    // A drive root ("C:/") is not a directory to create; start after it.
+    const std::size_t first = (dir.size() > 2 && dir[1] == ':') ? 3 : 1;
+    for (std::size_t at = dir.find_first_of("/\\", first); ; at = dir.find_first_of("/\\", at + 1)) {
+#else
     for (std::size_t at = dir.find('/', 1); ; at = dir.find('/', at + 1)) {
+#endif
         const std::string part = (at == std::string::npos) ? dir : dir.substr(0, at);
-        if (::mkdir(part.c_str(), 0700) != 0 && errno != EEXIST)
+        if (!platform::make_dir_or_exists(part))
             throw InputError("cannot create the staging directory '" + part + "'");
         if (at == std::string::npos) break;
     }
@@ -86,22 +89,20 @@ inline std::string make_temp_dir(const std::string& prefix, bool mountable = fal
     const char* ws = std::getenv("LINE_WORKSPACE_ROOT");
     if (ws != nullptr) root = detail::trim_ws(std::string(ws));
     if (root.empty() && mountable) {
-        const char* home = std::getenv("HOME");
-        if (home != nullptr && *home) root = std::string(home) + "/.line";
+        const std::string home = platform::home_dir();
+        if (!home.empty()) root = home + "/.line";
     }
     if (!root.empty()) {
         root += "/line_workspace/" + prefix;
         detail::mkdir_p(root);
     } else {
-        const char* base = std::getenv("TMPDIR");
-        root = (base && *base ? std::string(base) : std::string("/tmp"));
+        root = platform::temp_root();
     }
     const std::string tmpl = root + "/line_" + prefix + "_XXXXXX";
-    std::vector<char> buf(tmpl.begin(), tmpl.end());
-    buf.push_back('\0');
-    if (::mkdtemp(&buf[0]) == nullptr)
+    const std::string made = platform::make_temp_dir(tmpl);
+    if (made.empty())
         throw InputError("cannot create a temporary directory under '" + tmpl + "'");
-    return std::string(&buf[0]);
+    return made;
 }
 
 class TempDir {
@@ -130,24 +131,7 @@ public:
     void keep() { keep_ = true; }
 
 private:
-    static void remove_tree(const std::string& dir) {
-        DIR* d = ::opendir(dir.c_str());
-        if (d != nullptr) {
-            struct dirent* e;
-            while ((e = ::readdir(d)) != nullptr) {
-                const std::string n(e->d_name);
-                if (n == "." || n == "..") continue;
-                const std::string child = dir + "/" + n;
-                struct stat st;
-                if (::lstat(child.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
-                    remove_tree(child);
-                else
-                    ::unlink(child.c_str());
-            }
-            ::closedir(d);
-        }
-        ::rmdir(dir.c_str());
-    }
+    static void remove_tree(const std::string& dir) { platform::remove_tree(dir); }
 
     std::string path_;
     bool keep_ = false;

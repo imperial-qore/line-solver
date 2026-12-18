@@ -39,7 +39,32 @@ public class CtmcStationary {
      * @return row vector of stationary probabilities, full length of Q
      */
     public static Matrix solve(Matrix Q, Matrix stateSpace, NetworkStruct sn, SolverOptions options) {
-        return Ctmc_solve_reducible_blkdecomp.ctmc_solve_reducible_blkdecomp(Q, initialDistribution(Q, stateSpace, sn, options)).getLeft();
+        return solve(Q, stateSpace, sn, options, null);
+    }
+
+    /**
+     * As {@link #solve(Matrix, Matrix, NetworkStruct, SolverOptions)}, with the
+     * first-entry distribution Solver_ctmc carries for a VANISHING initial state
+     * ({@code ResultCTMC.getPi0()}): stochastic complementation removed the declared
+     * state, so this is the distribution the chain actually starts from, and it
+     * seeds the absorption when the point-mass lookup misses. Mirrors MATLAB
+     * ctmc_stationary(Q, StateSpace, sn, options, pi0seed).
+     *
+     * @param pi0seed seed over the rows of Q, or null
+     */
+    public static Matrix solve(Matrix Q, Matrix stateSpace, NetworkStruct sn, SolverOptions options, Matrix pi0seed) {
+        Matrix pi0 = initialDistribution(Q, stateSpace, sn, options);
+        if (pi0 == null && pi0seed != null && pi0seed.getNumElements() == Q.getNumRows()) {
+            pi0 = new Matrix(1, Q.getNumRows());
+            for (int j = 0; j < Q.getNumRows(); j++) {
+                pi0.set(0, j, pi0seed.get(j));
+            }
+            if (options != null) {
+                InputOutput.line_debug(options.verbose,
+                        "Seeding absorption from the first-entry distribution of the vanishing initial state");
+            }
+        }
+        return Ctmc_solve_reducible_blkdecomp.ctmc_solve_reducible_blkdecomp(Q, pi0).getLeft();
     }
 
     /**

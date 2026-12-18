@@ -6,11 +6,11 @@ import jline.opt.results.SensitivityData;
 /**
  * Analytic performance sensitivities for a product-form model, mirroring
  * native-Python {@code compute_model_sensitivities}. Computes exact
- * d(metric)/d(rate) for open product-form networks (closed-form single-server /
- * delay derivatives) and closed single-server unit-visit networks (via the
- * differentiated-MVA primitive {@code Pfqn_sens}); returns {@code null} for
- * mixed, multiserver or non-unit-visit topologies, so the optimizer falls back
- * to finite differences.
+ * d(metric)/d(rate) for open product-form networks (closed-form single-server,
+ * Erlang-C M/M/c and delay derivatives) and closed single-server unit-visit
+ * networks (via the differentiated-MVA primitive {@code Pfqn_sens}); returns
+ * {@code null} for mixed, closed multiserver or non-unit-visit topologies, so the
+ * optimizer falls back to finite differences.
  */
 public class SensitivityTable {
 

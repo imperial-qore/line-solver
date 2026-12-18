@@ -234,22 +234,16 @@ elseif form == 2 && r2 < degentol
         m3a_printf('Fitting MAMAP(2,2) F+S: fitting S\n');
         [q1,q2,q3] = fit_can2_degen_transition(S(1,1));
         if ~(isfeasible(q1) && isfeasible(q2) && isfeasible(q3))
-            % nonlinear constraints: use yalmip
-            varS11 = sdpvar(1,1);
-            options = sdpsettings('verbose',0);
-            boundS11 = [varS11 >= 0, varS11 <= p(1)^2];
-            q1lb = varS11 >= p(1)^2 * (1 - (1-r1)^2);
-            q2ub = varS11 >= p(1)^2 - (1 - p(1))^2;
-            constraints = [boundS11, q1lb, q2ub];
-            obj = (varS11 - S(1,1))^2;
-            sol = solvesdp(constraints, obj, options);
-            if sol.problem ~= 0
-                error('Fitting MAMAP(2,2) F+S: YALMIP = %s\n', sol.info);
-            else
-                m3a_printf('Fitting MAMAP(2,2) F+S: YALMIP objective = %f\n', double(obj));
+            % nearest S11 in the feasible interval: the program
+            % min (x - S11)^2 s.t. max(0, p^2(1-(1-r1)^2), p^2-(1-p)^2) <= x <= p^2
+            % is a projection, so the clamp below IS its global optimum
+            lbS11 = max([0, p(1)^2 * (1 - (1-r1)^2), p(1)^2 - (1 - p(1))^2]);
+            ubS11 = p(1)^2;
+            if lbS11 > ubS11
+                error('Fitting MAMAP(2,2) F+S: the sigma repair of the gamma < 0 degeneracy is infeasible for this (p, r1)');
             end
             % compute coefficient
-            [q1,q2,q3] = fit_can2_degen_transition(double(varS11));
+            [q1,q2,q3] = fit_can2_degen_transition(min(max(S(1,1), lbS11), ubS11));
         end
     end
     
@@ -263,14 +257,8 @@ else
     
     [q1,q2,q3] = fit(F(1), S(1,1));
     
-    % options used to solve the nonlinear problem
-    use_linprog_prepass = 1;
+    % separation of the left/right sides of the repair from M1
     tol = 1e-6;
-    optim_space = 'hybrid';
-    %optim_space = 'hybrid-z';
-    %optim_space = 'param';
-    %optim_space = 'char';
-    
     
     % constants
     M1 = map_mean(map);
@@ -279,32 +267,7 @@ else
         m3a_printf('Fitting MAMAP(2,2) F+S: exact fit found\n');
         exact = 1;
     elseif adjust
-        % YALMIP is only needed by the nonconvex repair, so its options are
-        % built here rather than above: an EXACT closed-form fit must not
-        % require a YALMIP installation.
-        yalmip_nonlinear_opt = sdpsettings(...
-            'verbose',2,...
-            'solver','bmibnb',...
-            'debug',0,...
-            'showprogress',0,...
-            'usex0',1,...
-            'bmibnb.relgaptol',1e-3,...
-            'bmibnb.absgaptol',1e-6,...
-            'bmibnb.maxiter',1000,...
-            'bmibnb.lowrank', 1,...
-            'bmibnb.lpreduce',1,... % without this, crappy lower bounds for some problems
-            'bmibnb.pdtol',-1e-8,... % x >= if x > -pdtol
-            'bmibnb.eqtol',+1e-10,... % x == 0 if abs(x) < +eqtol
-            'bmibnb.roottight',1,...
-            'bmibnb.uppersolver','fmincon-standard',...
-            'fmincon.Algorithm','sqp',...
-            'fmincon.TolCon',1e-6,...
-            'fmincon.TolX',1e-6,...
-            'fmincon.GradObj','on',...
-            'fmincon.GradConstr','on',...
-            'fmincon.Hessian','off',...
-            'fmincon.LargeScale','off');
-        [q1,q2,q3] = solve_nonlinear(optim_space);
+        [q1,q2,q3] = solve_nonlinear();
     end
     
 end % end if/then/else for degenerate forms
@@ -382,431 +345,81 @@ fS = mmap_sigma(mmap);
         end
     end
 
-    function [pexp,pFexp,Sexp] = get_characteristics(q1,q2,q3)
-        if form == 1
-            pexp = G(1)*q1+G(2)*q2+G(3)*q3;
-            pFexp = G(13)*q1+G(14)*q2+G(15)*q3;
-            Sexp = G(4)*q1^2 + G(5)*q1*q2 + G(6)*q1*q3 + G(7)*q2^2 + G(8)*q2*q3 + G(9)*q3^2;
-        else
-            pexp = E(1)*q1+E(2)*q2+E(3)*q3;
-            pFexp = (E(12)*q1+E(13)*q2+E(14)*q3);
-            Sexp = E(4)*q1*q2 + E(5)*q1*q3 + E(6)*q2^2 + E(7)*q2*q3 + E(8)*q3^2;
-        end
-    end
-
-    function opt = get_yalmip_linear_options()
-        % we do not set solver so that YALMIP picks the best
-        opt = sdpsettings('verbose',0);
-    end
-
-    function [q1,q2,q3,obj] = solve_nonlinear(optim_space)
+    function [q1,q2,q3,obj] = solve_nonlinear()
         
         m3a_printf('Fitting MAMAP(2,2) F+S: running approximate fitting (nonlinear)\n');
         
-        if strcmp(optim_space, 'param')
-            [q1,q2,q3,obj] = solve_nonlinear_param();
+        % trivial solution
+        eobj = make_objective(M1, p(1)^2);
+        m3a_printf('Fitting MAMAP(2,2) F+S: F1 == M1, objective = %e\n', eobj);
+        % left solution
+        [lfeas,lobj,lF1,lS11] = solve_nonlinear_hybrid('left');
+        if lfeas
+            m3a_printf('Fitting MAMAP(2,2) F+S: F1 < M1, objective = %e\n', lobj);
         else
-            if strcmp(optim_space, 'hybrid')
-                solve_nonlinear_func = @solve_nonlinear_hybrid;
-            elseif strcmp(optim_space, 'hybrid-z')
-                solve_nonlinear_func = @solve_nonlinear_hybrid_z;
-            elseif strcmp(optim_space, 'char')
-                solve_nonlinear_func = @solve_nonlinear_char;
-            else
-                error('Fitting MAMAP(2,2) F+S: invalid value for option "optim_space"');
-            end
-            % trivial solution
-            eobj = make_objective(M1, p(1)^2);
-            m3a_printf('Fitting MAMAP(2,2) F+S: F1 == M1, objective = %e\n', eobj);
-            % left solution
-            [lfeas,lobj,lF1,lS11] = solve_nonlinear_func('left');
-            if lfeas
-                m3a_printf('Fitting MAMAP(2,2) F+S: F1 < M1, objective = %e\n', lobj);
-            else
-                m3a_printf('Fitting MAMAP(2,2) F+S: F1 < M1 infeasible\n');
-            end
-            % right solution
-            [rfeas,robj,rF1,rS11] = solve_nonlinear_func('right');
-            if rfeas
-                m3a_printf('Fitting MAMAP(2,2) F+S: F1 > M1, objective = %e\n', robj);
-            else
-                m3a_printf('Fitting MAMAP(2,2) F+S: F1 > M1 infeasible\n');
-            end
-            % pick best solution
-            if (~lfeas && ~rfeas) || (eobj < lobj && eobj < robj)
-                obj = eobj;
-                q1 = p(1);
-                q2 = p(1);
-                q3 = p(1);
-            elseif ~rfeas || lobj < robj
-                obj = lobj;
-                [q1,q2,q3] = fit(lF1, lS11);
-            else
-                obj = robj;
-                [q1,q2,q3] = fit(rF1, rS11);
-            end
+            m3a_printf('Fitting MAMAP(2,2) F+S: F1 < M1 infeasible\n');
+            lobj = Inf;
+        end
+        % right solution
+        [rfeas,robj,rF1,rS11] = solve_nonlinear_hybrid('right');
+        if rfeas
+            m3a_printf('Fitting MAMAP(2,2) F+S: F1 > M1, objective = %e\n', robj);
+        else
+            m3a_printf('Fitting MAMAP(2,2) F+S: F1 > M1 infeasible\n');
+            robj = Inf;
+        end
+        % pick best solution; an infeasible side scores Inf
+        if eobj <= lobj && eobj <= robj
+            obj = eobj;
+            q1 = p(1);
+            q2 = p(1);
+            q3 = p(1);
+        elseif lobj <= robj
+            obj = lobj;
+            [q1,q2,q3] = fit(lF1, lS11);
+        else
+            obj = robj;
+            [q1,q2,q3] = fit(rF1, rS11);
         end
         
     end
 
-% used for non-degenerate cases: parmeter space
-    function [q1,q2,q3,obj] = solve_nonlinear_param()
-        % find initial feasible solution
-        vq = sdpvar(3,1);
-        z = sdpvar(2,1);
-        % define expressions
-        [pexp,pFexp,Sexp] = get_characteristics(vq(1),vq(2),vq(3));
-        % set constraints
-        cstr_exact_p = pexp == p(1);
-        cstr_tighten_F = -z(1) <= (pFexp - p(1)*F(1))/(p(1)*F(1)) <= z(1);
-        cstr_tighten_S = -z(2) <= (Sexp - S(1,1))/S(1,1) <= z(2);
-        cstr = [0 <= vq(1) <= 1, ...
-            0 <= vq(2) <= 1, ...
-            0 <= vq(3) <= 1, ...
-            cstr_exact_p, ...
-            cstr_tighten_F,...
-            cstr_tighten_S,...
-            z(1) >= 0, z(2) >= 0];
-        % set objective
-        zobj = fsWeights(1) * z(1)^2 + fsWeights(2) * z(2)^2;
-        % run solver
-        zsol = solvesdp(cstr, zobj, yalmip_nonlinear_opt);
-        % check output
-        if zsol.problem == 0
-            q1 = double(vq(1));
-            q2 = double(vq(2));
-            q3 = double(vq(3));
-            obj = double(zobj);
-            m3a_printf('Fitting MAMAP(2,2) F+S: solver (parameter space) objective = %e\n', obj);
-        else
-            fname = tempname;
-            save(fname,'map','p','F','S');
-            error('Fitting MAMAP(2,2) F+S: solver (parameter space) error: %s, input saved to %s\n', zsol.info, fname);
-        end
-    end
-
-% used for non-degenerate cases: hybrid space
+% used for non-degenerate cases: hybrid space (F1, free marking, S11).
+% The bilinear program is solved exactly by mamap22_bilinear_repair.
     function [feas,bobj,bF1,bS11] = solve_nonlinear_hybrid(side)
-        vF1 = sdpvar(1,1);
-        vS11 = sdpvar(1,1);
+        P1 = p(1);
         if form == 1
-            vq2 = sdpvar(1,1);
-            scale = U(5);
-            q1exp = -(G(15)*p(1) - vF1*G(3)*p(1) + vq2*(G(14)*G(3)-G(15)*G(2)))/Y(2);
-            q2num = U(1)*vF1^2*p(1)^2 + U(2)*vF1*p(1)^2 + U(3)*vS11 + U(4)*p(1)^2;
-            q2den = p(1)*(U(5)*vF1 + U(6));
-            q3exp = +(G(13)*p(1) - vF1*G(1)*p(1) + vq2*(G(14)*G(1)-G(13)*G(2)))/Y(2);
-            hcstr = [0 <= q1exp <= 1, 0 <= vq2 <= 1, vq2*q2den/scale == q2num/scale, 0 <= q3exp <= 1, 0 <= vS11 <= 1, vF1 >= 0];
+            % (q1,q3) affine in (F1,q2); q2*den(F1) == num(F1) + U(3)*S11
+            alpha = [-G(15)*P1/Y(2), G(13)*P1/Y(2)];
+            beta  = [G(3)*P1/Y(2), -G(1)*P1/Y(2)];
+            gamma = [-(G(14)*G(3)-G(15)*G(2))/Y(2), (G(14)*G(1)-G(13)*G(2))/Y(2)];
+            cf = [P1*U(6), P1*U(5), U(4)*P1^2, U(2)*P1^2, U(1)*P1^2, U(3)];
         else
-            vq3 = sdpvar(1,1);
-            scale = V(5);
-            q1exp = -(E(13)*p(1) - vF1*E(2)*p(1) + vq3*(E(14)*E(2)-E(13)*E(3)))/Z(2);
-            q2exp = +(E(12)*p(1) - vF1*E(1)*p(1) + vq3*(E(14)*E(1)-E(12)*E(3)))/Z(2);
-            q3num = V(1)*vF1^2*p(1)^2 + V(2)*vF1*p(1)^2 + V(3)*p(1)^2 + V(4)*vS11;
-            q3den = p(1)*(V(5)*vF1 + V(6));
-            hcstr = [0 <= q1exp <= 1, 0 <= q2exp <= 1, vq3*q3den/scale == q3num/scale, 0 <= vq3 <= 1, 0 <= vS11 <= 1, vF1 >= 0];
+            % (q1,q2) affine in (F1,q3); q3*den(F1) == num(F1) + V(4)*S11
+            alpha = [-E(13)*P1/Z(2), E(12)*P1/Z(2)];
+            beta  = [E(2)*P1/Z(2), -E(1)*P1/Z(2)];
+            gamma = [-(E(14)*E(2)-E(13)*E(3))/Z(2), (E(14)*E(1)-E(12)*E(3))/Z(2)];
+            cf = [P1*V(6), P1*V(5), V(3)*P1^2, V(2)*P1^2, V(1)*P1^2, V(4)];
         end
         if strcmp(side,'left')
-            hcstr = [hcstr, vF1 <= M1-tol];
+            xlo = 0; xhi = M1-tol;
         else
-            hcstr = [hcstr, vF1 >= M1+tol];
+            xlo = M1+tol; xhi = Inf;
         end
-        hobj = make_objective(vF1,vS11);
-        hsol = solvesdp(hcstr, hobj, yalmip_nonlinear_opt);
-        if hsol.problem == 0
-            m3a_printf('Fitting MAMAP(2,2) F+S: solver (hybrid space) objective = %f\n', double(hobj));
-            feas = 1;
-            bobj = double(hobj);
-            bF1 = double(vF1);
-            bS11 = double(vS11);
-        elseif hsol.problem == 1 || hsol.problem == 12
-            m3a_printf('Fitting MAMAP(2,2) F+S: program is infeasible\n');
-            feas = 0;
-            bobj = nan;
-            bF1 = nan;
-            bS11 = nan;
-        else
-            fname = tempname;
-            save(fname,'map','p','F','S');
-            error('Fitting MAMAP(2,2) F+S: solver (hybrid space) error: %s, input saved to %s\n', hsol.info, fname);
-        end
-    end
-
-% used for non-degenerate cases: hybrid space with z variable and implicit vS11
-    function [feas,bobj,bF1,bS11] = solve_nonlinear_hybrid_z(side)
-        vF1 = sdpvar(1,1);
-        z = sdpvar(1,1);
-        if form == 1
-            vq2 = sdpvar(1,1);
-            q1exp = -(G(15)*p(1) - vF1*G(3)*p(1) + vq2*(G(14)*G(3)-G(15)*G(2)))/Y(2);
-            q2den = p(1)*(U(5)*vF1 + U(6));
-            q3exp = +(G(13)*p(1) - vF1*G(1)*p(1) + vq2*(G(14)*G(1)-G(13)*G(2)))/Y(2);
-            S11exp = (vq2*q2den - p(1)^2*(U(1)*vF1^2 + U(2)*vF1 + U(4)))/U(3);
-            tighten = -z <= S11exp - S(1,1) <= +z;
-            hcstr = [0 <= q1exp <= 1, 0 <= vq2 <= 1, 0 <= q3exp <= 1, vF1 >= 0, tighten];
-        else
-            vq3 = sdpvar(1,1);
-            q1exp = -(E(13)*p(1) - vF1*E(2)*p(1) + vq3*(E(14)*E(2)-E(13)*E(3)))/Z(2);
-            q2exp = +(E(12)*p(1) - vF1*E(1)*p(1) + vq3*(E(14)*E(1)-E(12)*E(3)))/Z(2);
-            q3den = p(1)*(V(5)*vF1 + V(6));
-            S11exp = (vq3*q3den - p(1)^2*(V(1)*vF1^2 + V(2)*vF1 + V(3)))/V(4);
-            tighten = -z <= S11exp - S(1,1) <= +z;
-            hcstr = [0 <= q1exp <= 1, 0 <= q2exp <= 1, 0 <= vq3 <= 1, vF1 >= 0, tighten];
-        end
-        if strcmp(side,'left')
-            hcstr = [hcstr, vF1 <= M1-tol];
-        else
-            hcstr = [hcstr, vF1 >= M1+tol];
-        end
-        hobj = fsWeights(1)*(vF1/F(1)-1)^2 + fsWeights(2)*(z/S(1,1))^2;
-        hsol = solvesdp(hcstr, hobj, yalmip_nonlinear_opt);
-        if hsol.problem == 0
-            m3a_printf('Fitting MAMAP(2,2) F+S: solver (hybrid-z space) objective = %f\n', double(hobj));
-            feas = 1;
-            bobj = double(hobj);
-            bF1 = double(vF1);
-            bS11 = double(S11exp);
-        elseif hsol.problem == 1 || hsol.problem == 12
-            m3a_printf('Fitting MAMAP(2,2) F+S: program is infeasible\n');
-            feas = 0;
-            bobj = nan;
-            bF1 = nan;
-            bS11 = nan;
-        else
-            fname = tempname;
-            save(fname,'map','p','F','S');
-            error('Fitting MAMAP(2,2) F+S: solver (hybrid-z space) error: %s, input saved to %s\n', hsol.info, fname);
-        end
-    end
-
-% used for non-degenerate cases: characteristic space
-    function [feas,bobj,bF1,bS11] = solve_nonlinear_char(side)
-        is_left = 0;
-        if strcmp(side,'left')
-            m3a_printf('Fitting MAMAP(2,2) F+S: optimizing for F11 < M1\n');
-            is_left = 1;
-        else
-            m3a_printf('Fitting MAMAP(2,2) F+S: optimizing for F11 > M1\n');
-        end
-        % find initial feasible solution
-        if use_linprog_prepass
-            % parameter variables vq and auxiliary variables
-            vq = sdpvar(3,1);
-            z = sdpvar(1,1);
-            % define expressions
-            [pexp,pFexp,Sexp] = get_characteristics(vq(1),vq(2),vq(3));
-            % set constraints
-            if is_left
-                cstr_side = pFexp <= pexp*(M1-tol);
-            else
-                cstr_side = pFexp >= pexp*(M1+tol);
-            end
-            cstr_exact_p = pexp == p(1);
-            cstr_tighten = -z <= pFexp-p(1)*F(1) <=z;
-            fcstr = [0 <= vq(1) <= 1, ...
-                0 <= vq(2) <= 1, ...
-                0 <= vq(3) <= 1, ...
-                cstr_exact_p, ...
-                cstr_side,...
-                cstr_tighten,...
-                z >= 0];
-            % run linear programming solver
-            lsol = solvesdp(fcstr,z, get_yalmip_linear_options());
-            % check output
-            if lsol.problem == 0
-                feas = 1;
-                iF1 = double(pFexp / pexp);
-                iS11 = double(Sexp);
-            elseif lsol.problem == 1 || lsol.problem == 12
-                m3a_printf('Fitting MAMAP(2,2) F+S: linear program is infeasible\n');
-                feas = 0;
-            else
-                fname = tempname;
-                save(fname,'map','p','F','S');
-                error('Fitting MAMAP(2,2) F+S: linear program error: %s, input saved to %s\n', lsol.info, fname);
-            end
-        else
-            % assume feasible
-            feas = 1;
-        end
-        % if feasible, solve nonlinear program
+        [feas,bobj,bF1,bS11] = mamap22_bilinear_repair(alpha, beta, gamma, ...
+            cf(1), cf(2), cf(3), cf(4), cf(5), cf(6), F(1), S(1,1), ...
+            classWeights(1)*fsWeights(1), classWeights(1)*fsWeights(2), xlo, xhi);
         if feas
-            % declare variables for optimization in characteristic space
-            vF1 = sdpvar(1,1);
-            vS11 = sdpvar(1,1);
-            % initialize variables
-            if use_linprog_prepass
-                assign(vF1,iF1);
-                assign(vS11,iS11);
-            end
-            % define objective function
-            cobj = make_objective(vF1, vS11);
-            % define constraints
-            if is_left
-                if form == 1
-                    [cstr,~] = make_constraints_can1(p(1), vF1, vS11);
-                else
-                    [cstr,~] = make_constraints_can2(p(1), vF1, vS11);
-                end
-            else
-                if form == 1
-                    [~,cstr] = make_constraints_can1(p(1), vF1, vS11);
-                else
-                    [~,cstr] = make_constraints_can2(p(1), vF1, vS11);
-                end
-            end
-            % solve nonlinear problem
-            csol = solvesdp(cstr, cobj, yalmip_nonlinear_opt);
-            % check result
-            if csol.problem ~= 0
-                fname = tempname;
-                save(fname,'map','p','F','S');
-                error('Fitting MAMAP(2,2) F+S: solver (characteristic space) error: %s, input saved to %s\n', csol.info, fname);
-            else
-                bobj = double(cobj);
-                bF1 = double(vF1);
-                bS11 = double(vS11);
-                m3a_printf('Fitting MAMAP(2,2) F+S: solver (characteristic space) objective = %e\n', double(cobj));
-            end
+            m3a_printf('Fitting MAMAP(2,2) F+S: exact repair (hybrid space) objective = %f\n', bobj);
         else
-            % infeasible subproblem
-            bobj = nan;
-            bF1 = nan;
-            bS11 = nan;
+            m3a_printf('Fitting MAMAP(2,2) F+S: program is infeasible\n');
         end
     end
+
 
     function obj = make_objective(vF1, vS11)
         obj = classWeights(1) * fsWeights(1) * (vF1/F(1) - 1)^2 + ...
             classWeights(1) * fsWeights(2) * (vS11/S(1,1) - 1)^2;
-    end
-
-    function [q1n,q1d,q2n,q2d,q3] = make_q_can1(p, vF1, vS11)
-        % define coefficients of polynomials
-        q1n_F = p^2*(r1 - 1)*(r1*r2 - r2 + 1);
-        q1n_s = -r1*(h1 - h2 + h2*r1);
-        q1n_1 = h1*p^2*(r1*r2 - r2 + 1);
-        q1d_F = p*(r1 - 1)*(r1*r2 - r2 + 1);
-        q1d_1 = -p*(r1 - 1)*(h1 - h1*r2 + h2*r1);
-        q2n_Fsq = -p^2*(r1*r2 - r2 + 1)^2;
-        q2n_F = p^2*(r1*r2 - r2 + 1)*(2*h1 - h1*r1 - 2*h1*r2 + 3*h2*r1 - h2*r1^2 + h2*r1^2*r2 + h1*r1*r2 - h2*r1*r2);
-        q2n_s = -r1*(r2 - 1)*(h1 - h2 + h2*r1)^2;
-        q2n_1 = -p^2*(r1*r2 - r2 + 1)*(h2^2*r1 - h1^2*r2 + h1^2 + h1*h2*r1 - h1*h2*r1*r2);
-        q2d_F = p*r1*(r2 - 1)*(r1*r2 - r2 + 1)*(h1 - h2 + h2*r1);
-        q2d_1 = -p*r1*(r2 - 1)*(h1 - h1*r2 + h2*r1)*(h1 - h2 + h2*r1);
-        q3_F = -(p*(r1*r2 - r2 + 1))/(r1*r2*(h1 + h2*(r1 - 1)));
-        q3_1 = (p*(h1 + h2*r1)*(r1*r2 - r2 + 1))/(r1*r2*(h1 - h2 + h2*r1));
-        % return expressions
-        q1n = q1n_F * vF1 + q1n_s * vS11 + q1n_1;
-        q1d = q1d_F * vF1 + q1d_1;
-        q2n = q2n_Fsq * vF1^2 + q2n_F * vF1 + q2n_s * vS11 + q2n_1;
-        q2d = q2d_F * vF1 + q2d_1;
-        q3  = q3_F * vF1 + q3_1;
-    end
-
-    function [lcstr,rcstr] = make_constraints_can1(p, vF1, vS11)
-        
-        % get fitting expressions
-        [q1n,q1d,q2n,q2d,q3] = make_q_can1(p, vF1, vS11);
-        
-        % these are in common for the two subproblems
-        q3lb = q3 >= 0;
-        q3ub = q3 <= 1;
-        
-        scale = 1/abs(U(5));
-        %scale = 1/abs(q2d{M1-tol});
-        
-        % left constraints: F(1) < M1
-        q1lb = q1n >= 0;
-        q1ub = q1n <= q1d;
-        if h2 < h1/(1-r1)
-            % do not change direction of inequalities for q2
-            q2lb = scale*(q2n) >= 0;
-            q2ub = scale*(q2n) <= scale*(q2d);
-        else
-            % change direction of inequalities for q2
-            q2lb = scale*(q2n) <= 0;
-            q2ub = scale*(q2n) >= scale*(q2d);
-        end
-        F1bound = vF1 <= M1-tol;
-        lcstr = [q1lb,q1ub,q2lb,q2ub,q3lb,q3ub,F1bound,vS11 >= 0, vS11 <= 1];
-        
-        % right constraints: F(1) > M1
-        q1lb = q1n <= 0;
-        q1ub = q1n >= q1d;
-        if h2 > h1/(1-r1)
-            % do not change direction of inequalities for q2
-            q2lb = scale*(q2n) >= 0;
-            q2ub = scale*(q2n) <= scale*(q2d);
-        else
-            % change direction of inequalities for q2
-            q2lb = scale*(q2n) <= 0;
-            q2ub = scale*(q2n) >= scale*(q2d);
-        end
-        F1bound = vF1 >= M1+tol;
-        rcstr = [q1lb,q1ub,q2lb,q2ub,q3lb,q3ub,F1bound,vS11 >= 0, vS11 <= 1];
-    end
-
-    function [q1n,q1d,q2,q3n,q3d] = make_q_can2(p, vF1, vS11)
-        % define coefficients of polynomials
-        q1n_F = p^2*(r1 - 1)*(r1 + r2 - r1*r2 - 2);
-        q1n_s = h1 - h2 + h2*r1;
-        q1n_1 = h1*p^2*(r1 + r2 - r1*r2 - 2);
-        q1d_F = p*(r1 - 1)*(r1 + r2 - r1*r2 - 2);
-        q1d_1 = p*(r1 - 1)*(h1 + h2 - h1*r2);
-        q2_F = p*(r1 + r2 - r1*r2 - 2)/(h2 - h1 + h1*r2 - h2*r1 - h2*r2 + h2*r1*r2);
-        q2_1 = -h2*p*(r1 + r2 - r1*r2 - 2)/(h2 - h1 + h1*r2 - h2*r1 - h2*r2 + h2*r1*r2);
-        q3n_Fsq = p^2*(r1 + r2 - r1*r2 - 2)^2;
-        q3n_F = p^2*(r1 + r2 - r1*r2 - 2)*(2*h1 + 2*h2 - h1*r2 - h2*r2 + h2*r1*r2);
-        q3n_s = -(r2 - 1)*(h1 - h2 + h2*r1)^2;
-        q3n_1 = -h2*p^2*(2*h1 - h1*r2 + h2*r1)*(r1 + r2 - r1*r2 - 2);
-        q3d_F = p*r2*(h1 - h2 + h2*r1)*(r1 + r2 - r1*r2 - 2);
-        q3d_1 = p*r2*(h1 + h2 - h1*r2)*(h1 - h2 + h2*r1);
-        % return expressions
-        q1n = q1n_F * vF1 + q1n_s * vS11 + q1n_1;
-        q1d = q1d_F * vF1 + q1d_1;
-        q2  = q2_F * vF1 + q2_1;
-        q3n = q3n_Fsq * vF1^2 + q3n_F * vF1 + q3n_s * vS11 + q3n_1;
-        q3d = q3d_F * vF1 + q3d_1;
-    end
-
-    function [lcstr,rcstr] = make_constraints_can2(p, vF1, vS11)
-        
-        % get fitting expressions
-        [q1n,q1d,q2,q3n,q3d] = make_q_can2(p, vF1, vS11);
-        
-        % these are in common for the two subproblems
-        q2lb = q2 >= 0;
-        q2ub = q2 <= 1;
-        
-        scale = 1/abs(V(5));
-        %scale = 1/abs(q3d{M1-tol});
-        
-        % left constraints: F1 < M1
-        q1lb = q1n <= 0;
-        q1ub = q1n >= q1d;
-        if (h1 - h2 + h2*r1) < 0
-            q3lb = scale*(q3n) <= 0;
-            q3ub = scale*(q3n) >= scale*(q3d);
-        else
-            q3lb = scale*(q3n) >= 0;
-            q3ub = scale*(q3n) <= scale*(q3d);
-        end
-        F1bound = vF1 <= M1-tol;
-        lcstr = [q1lb,q1ub,q2lb,q2ub,q3lb,q3ub,F1bound,vS11 >= 0, vS11 <= 1];
-        
-        % rigt costraints: F1 > M1
-        q1lb = q1n >= 0;
-        q1ub = q1n <= q1d;
-        if (h1 - h2 + h2*r1) < 0
-            q3lb = scale*(q3n) >= 0;
-            q3ub = scale*(q3n) <= scale*(q3d);
-        else
-            q3lb = scale*(q3n) <= 0;
-            q3ub = scale*(q3n) >= scale*(q3d);
-        end
-        F1bound = vF1 >= M1+tol;
-        rcstr = [q1lb,q1ub,q2lb,q2ub,q3lb,q3ub,F1bound,vS11 >= 0, vS11 <= 1];
     end
 
 % used for degenerate case

@@ -50,7 +50,16 @@ def sn_renewal_lst(sn, ist):
         D1 = np.asarray(D1, dtype=float)
         if (D0.ndim == 2 and D0.shape[0] == D0.shape[1] and D0.shape == D1.shape
                 and np.linalg.matrix_rank(D1) <= 1):
-            pie = np.asarray(map_pie(D0, D1), dtype=float).flatten()
+            # map_pie is pi*D1/(pi*D1*e); with D1 = u*v' (rank one) that is
+            # v/sum(v) whenever pi*u > 0, which a nonnegative D1 guarantees on
+            # the recurrent states. Skipping the CTMC solve matters: this runs
+            # on every SolverMVA listValidMethods/analyze of an LN layer.
+            rs = D1.sum(axis=1)
+            if np.all(D1 >= 0) and rs.max() > 0:
+                v = D1[int(np.argmax(rs))]
+                pie = v / v.sum()
+            else:
+                pie = np.asarray(map_pie(D0, D1), dtype=float).flatten()
             e1 = D1 @ np.ones(D1.shape[0])
             n = D0.shape[0]
             I = np.eye(n)

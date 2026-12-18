@@ -109,9 +109,11 @@ inline bool is_qns_method(const std::string& method) {
 }
 
 /**
- * The multiserver approximation a Network method selects: the part after
- * `qns.`, or `default` for `default` and `qns`. This bare name is what the
- * engine speaks, and what the JMVA document and the `-m` switch carry.
+ * The multiserver approximation that a Network method selects.
+ *
+ * It is the part of the method name after the `qns.` prefix, or `default` for
+ * `default` and `qns`. This bare name is what the engine speaks, and what the
+ * JMVA document and the `-m` switch carry.
  */
 inline std::string qns_multiserver(const std::string& method) {
     std::string m = method;
@@ -190,7 +192,9 @@ inline std::vector<std::string> qnsolver_argv() {
 inline bool qnsolver_is_available() {
     std::vector<std::string> argv = detail::qnsolver_argv();
     argv.push_back("--help");
-    const util::ProcResult r = util::capture(argv, 30);
+    util::timeout_check("qnsolver availability probe");
+    const util::ProcResult r = util::capture(argv, util::timeout_kill_bound(30, 0.0));
+    if (r.timedOut) util::timeout_raise_if_killed_on_budget("qnsolver availability probe");
     return r.exitCode == 0;
 }
 
@@ -235,59 +239,37 @@ struct ParsedRow {
     std::vector<double> Q, W, U, Tp;
 };
 
-inline double parse_double_or_zero(const std::string& s) {
-    if (s.empty()) return 0.0;
-    char* end = nullptr;
-    const double v = std::strtod(s.c_str(), &end);
-    if (end == s.c_str()) return 0.0;
-    return v;
-}
-
-/**
- * Split a `qnsolver` result row into its four metric blocks.
- *
- * THE STRIDE IS DECIDED BY THE CHAIN COUNT, not the class count. `qnsolver`
- * writes a per-chain column followed by an aggregate one for each of Q, R, U and
- * X when there is more than one chain, and drops the aggregate entirely at one
- * chain -- confirmed against the binary: one chain gives
- * `Station, $Q, $R, $U, $X` and two give `$Q(Chain01), $Q(Chain02), $Q, ...`.
- * MATLAB and the JAR both switch on `sn.nclasses == 1`, which agrees only while
- * classes and chains are in bijection: a class-switching model with two classes
- * folded into ONE chain takes their multi-class branch against a single-chain
- * document, and reads the $U column as the residence time (the JAR's length
- * guard turns the same case into an all-zero table instead).
- */
+/** qnsolver emits a station label verbatim, followed by four fixed-width metric blocks. */
 inline bool parse_row(const std::string& line, std::size_t nchains, ParsedRow* out) {
-    if (line.find(',') == std::string::npos) return false;
-    if (line.find('$') != std::string::npos) return false;  // the header
-    std::string s;
+    if (util::trim(line).empty()) return false;
+    std::vector<std::size_t> commas;
     for (std::size_t i = 0; i < line.size(); ++i)
-        if (line[i] != ' ' && line[i] != '\t' && line[i] != '\r') s += line[i];
+        if (line[i] == ',') commas.push_back(i);
+    if (commas.size() >= 2 && util::trim(line.substr(0, commas[0])) == "Station" &&
+        util::trim(line.substr(commas[0] + 1, commas[1] - commas[0] - 1)).find("$Q") == 0 &&
+        util::trim(line.substr(commas.back() + 1)) == "$X")
+        return false;
 
-    std::vector<std::string> parts;
-    std::size_t b = 0;
-    while (true) {
-        const std::size_t j = s.find(',', b);
-        parts.push_back(s.substr(b, j == std::string::npos ? j : j - b));
-        if (j == std::string::npos) break;
-        b = j + 1;
+    // Each block has one column per chain and, for multiple chains, a total.
+    const std::size_t stride = nchains + (nchains > 1);
+    if (!stride || commas.size() < 4 * stride)
+        throw ExternalError(ErrorKind{"LQNS"}, "Incomplete qnsolver result row: " + line);
+    std::size_t pos = commas.size() - 4 * stride;
+    out->station = util::trim(line.substr(0, commas[pos]));
+    commas.push_back(line.size());
+    for (auto* block : {&out->Q, &out->W, &out->U, &out->Tp}) {
+        block->resize(nchains);
+        for (std::size_t col = 0; col < stride; ++col, ++pos) {
+            const auto field = util::trim(line.substr(commas[pos] + 1, commas[pos+1] - commas[pos] - 1));
+            char* end = nullptr;
+            const double value = std::strtod(field.c_str(), &end);
+            if (end == field.c_str() || end != field.c_str() + field.size() ||
+                (!std::isfinite(value) && field != "inf" && field != "Inf" && field != "Infinity"))
+                throw ExternalError(ErrorKind{"LQNS"}, "Invalid qnsolver metric '" + field +
+                                    "' for station '" + out->station + "'");
+            if (col < nchains) (*block)[col] = value;
+        }
     }
-    const std::size_t stride = nchains == 1 ? 1 : nchains + 1;
-    if (parts.size() < 1 + 4 * stride) return false;
-
-    out->station = parts[0];
-    out->Q.assign(nchains, 0.0);
-    out->W.assign(nchains, 0.0);
-    out->U.assign(nchains, 0.0);
-    out->Tp.assign(nchains, 0.0);
-    std::size_t ptr = 1;
-    for (std::size_t c = 0; c < nchains; ++c) out->Q[c] = parse_double_or_zero(parts[ptr + c]);
-    ptr += stride;
-    for (std::size_t c = 0; c < nchains; ++c) out->W[c] = parse_double_or_zero(parts[ptr + c]);
-    ptr += stride;
-    for (std::size_t c = 0; c < nchains; ++c) out->U[c] = parse_double_or_zero(parts[ptr + c]);
-    ptr += stride;
-    for (std::size_t c = 0; c < nchains; ++c) out->Tp[c] = parse_double_or_zero(parts[ptr + c]);
     return true;
 }
 
@@ -495,7 +477,7 @@ mva::AvgResult<T> qnsolver_engine(const qn::NetworkStruct<T>& L, const QnsOption
     argv.push_back(result_file);
 
     line::util::LineConsole::step("running the qnsolver binary as a subprocess");
-    const util::ProcResult pr = util::capture(argv, util::timeout_kill_bound(opt.timeout));
+    const util::ProcResult pr = util::capture(argv, util::timeout_kill_bound(opt.timeout), true);
     if (pr.timedOut) util::timeout_raise_if_killed_on_budget("SolverLQNS: qnsolver");
     if (pr.timedOut)
         throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: qnsolver did not finish within " +
@@ -517,6 +499,7 @@ mva::AvgResult<T> qnsolver_engine(const qn::NetworkStruct<T>& L, const QnsOption
         throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: qnsolver wrote no result file at '" + result_file + "'" +
                            (pr.out.empty() ? std::string() : ("\nqnsolver said: " + pr.out)));
     std::string line;
+    std::vector<bool> seen(M, false);
     std::size_t nrows = 0;
     while (std::getline(in, line)) {
         detail::ParsedRow row;
@@ -527,7 +510,9 @@ mva::AvgResult<T> qnsolver_engine(const qn::NetworkStruct<T>& L, const QnsOption
                 idx = i;
                 break;
             }
-        if (idx == M) continue;  // a station qnsolver names and the model does not
+        if (idx == M || L.stations[idx].nodetype == qn::NodeType::Source || seen[idx])
+            throw ExternalError(ErrorKind{"LQNS"}, "Unexpected or duplicate qnsolver station: " + row.station);
+        seen[idx] = true;
         for (std::size_t c = 0; c < C; ++c) {
             Qchain(idx, c) = num_traits<T>::from_double(row.Q[c]);
             Wchain(idx, c) = num_traits<T>::from_double(row.W[c]);
@@ -535,6 +520,12 @@ mva::AvgResult<T> qnsolver_engine(const qn::NetworkStruct<T>& L, const QnsOption
             Tchain(idx, c) = num_traits<T>::from_double(row.Tp[c]);
         }
         ++nrows;
+    }
+    if (in.bad()) throw ExternalError(ErrorKind{"LQNS"}, "Cannot read qnsolver output: " + result_file);
+    for (std::size_t i = 0; i < M; ++i) {
+        if (!seen[i] && L.stations[i].nodetype != qn::NodeType::Source)
+            throw ExternalError(ErrorKind{"LQNS"}, "Missing qnsolver metrics for station '" +
+                                L.nodes[L.station_to_node[i] - 1].name + "'");
     }
     if (nrows == 0)
         throw ExternalError(ErrorKind{"LQNS"},
@@ -544,13 +535,14 @@ mva::AvgResult<T> qnsolver_engine(const qn::NetworkStruct<T>& L, const QnsOption
     const mva::ChainDemands<T> d = mva::sn_get_demands_chain(L);
 
     // ---- chain throughput at the reference station -----------------------
-    // THE REFERENCE STATION IS READ PER CHAIN, through the chain's first class.
+    // THE REFERENCE STATION IS READ PER CHAIN, at the chain anchor
+    // (sn_get_refstat_chain), since classes may name different ones.
     // MATLAB and the JAR index `sn.refstat` -- a per-CLASS array -- with the
     // chain number, which lands on an unrelated class's reference station as
     // soon as class switching makes the two index spaces differ.
     std::vector<T> Xchain(C, zero);
     for (std::size_t c = 0; c < C; ++c) {
-        const std::size_t rstat = L.classes[L.inchain[c][0] - 1].refstat;
+        const std::size_t rstat = ::line::api::sn_get_refstat_chain(L)[c];  // chain anchor
         if (Tchain(rstat - 1, c) > zero) {
             Xchain[c] = Tchain(rstat - 1, c);
             continue;

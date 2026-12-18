@@ -14,6 +14,7 @@ import java.util.List;
 
 import jline.GlobalConstants;
 import jline.VerboseLevel;
+import jline.api.trace.Mtrace_iat2counts;
 import jline.util.matrix.Matrix;
 
 import jline.io.ErrorId;
@@ -233,54 +234,33 @@ public final class M3pp2m_fitc_trace {
         return sum / arr.length;
     }
 
+    // MATLAB var: unbiased (divisor n-1), and 0 for a single sample
     private static double variance(double[] arr) {
-        if (arr.length == 0) return 0.0;
+        if (arr.length <= 1) return 0.0;
         double mean = average(arr);
         double sum = 0.0;
         for (double v : arr) sum += (v - mean) * (v - mean);
-        return sum / arr.length;
+        return sum / (arr.length - 1);
     }
 
     private static double covariance(double[] x, double[] y) {
-        if (x.length != y.length || x.length == 0) return 0.0;
+        // MATLAB cov(x,y)(1,2): unbiased (divisor n-1)
+        if (x.length != y.length || x.length <= 1) return 0.0;
         double meanX = average(x);
         double meanY = average(y);
         double cov = 0.0;
         for (int i = 0; i < x.length; i++) {
             cov += (x[i] - meanX) * (y[i] - meanY);
         }
-        return cov / x.length;
+        return cov / (x.length - 1);
     }
 
     /**
-     * Converts inter-arrival times to counts at given resolution.
+     * Per-class counting process after "scale" units of time from each arrival,
+     * the m3a mtrace_iat2counts that MATLAB m3pp2m_fitc_trace calls (it used to be
+     * a fixed-bin count here, which is a different process).
      */
     public static double[][] mtrace_iat2counts(double[] T, int[] A, double scale) {
-        // Distinct sorted labels
-        List<Integer> labels = new ArrayList<Integer>();
-        for (int v : A) {
-            if (!labels.contains(v)) labels.add(v);
-        }
-        Collections.sort(labels);
-        int m = labels.size();
-
-        // Cumulative arrival times
-        double[] cumT = cumulativeSum(T);
-        double totalTime = cumT[cumT.length - 1];
-        int numBins = Math.max(1, (int) (totalTime / scale));
-
-        double[][] counts = new double[numBins][m];
-
-        // Count arrivals in each bin for each class
-        for (int i = 0; i < T.length; i++) {
-            double arrivalTime = cumT[i];
-            int binIndex = Math.min((int) (arrivalTime / scale), numBins - 1);
-            int classIndex = labels.indexOf(A[i]);
-            if (classIndex >= 0 && binIndex >= 0) {
-                counts[binIndex][classIndex]++;
-            }
-        }
-
-        return counts;
+        return Mtrace_iat2counts.mtrace_iat2counts(T, A, scale).toArray2D();
     }
 }

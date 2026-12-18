@@ -27,8 +27,9 @@ function [tgrid, Mmat, tbreaks] = solver_fluid_ratemult(numEvents, M, K, enabled
 %         .class    class index
 %         .nhpp     the process handle exposing getRateAt(t) and, for grid
 %                   construction, getBreakpoints/getPeriod/isCyclic
-%       The nominal (time-average) rate baked into rateBase for that
-%       station-class is Mu{station}{class}(1); the multiplier is
+%       The nominal rate is the arrival rate (map_lambda) of the
+%       time-average process baked into rateBase for that station-class,
+%       i.e. nhpp.getTimeAverageRate(); the multiplier is
 %       getRateAt(t)/nominal, applied to every event sourced at that station
 %       and class (eventIdx == q_indices(station,class) + kic - 1).
 %
@@ -73,7 +74,16 @@ if isfield(cfg,'nhpp_sched') && ~isempty(cfg.nhpp_sched)
         if ~enabled(i,c)
             continue % class not served/active at this station in the fluid ODE
         end
-        nominal = Mu{i}{c}(1);
+        % THE NOMINAL IS THE ARRIVAL RATE OF THE BAKED PROCESS, map_lambda of
+        % the width-weighted time-average pair that sn.proc carries for this
+        % source (Station.getTimeAverageProcess*, so getTimeAverageRate is that
+        % lambda by construction). Mu{i}{c}(1) is the first PHASE rate, which
+        % equals it only for a one-phase (NHPP) source: a MAPt with scaled-copy
+        % segments a = [1 3] of a MAP with lambda 3.2 and |D0(1,1)| = 5 came
+        % out under-scaled by lambda/|D0(1,1)| = 0.64 (Delay QLen at t = 2:
+        % 2.85922 against kp 4.33762). Exact for scaled-copy segments, an
+        % approximation otherwise.
+        nominal = nh.getTimeAverageRate();
         if ~(nominal > 0)
             continue
         end

@@ -64,7 +64,7 @@ inline bool is_alnum(char c) {
     return is_digit(c) || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
 }
 
-/** `[A-Za-z0-9_.$@]`, the characters of a name. */
+/** Whether c is a name character. The name characters are `[A-Za-z0-9_.$@]`. */
 inline bool is_ident(char c) { return is_alnum(c) || c == '_' || c == '.' || c == '$' || c == '@'; }
 
 inline std::string strip(const std::string& s) {
@@ -139,7 +139,7 @@ inline std::string lstrip_plus(const std::string& s) {
 
 inline double to_double(const std::string& s) { return std::strtod(s.c_str(), NULL); }
 
-/** End of `[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?` matched at `i`, or npos. */
+/** End of the number matched at `i`, or npos. The pattern is `[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?`. */
 inline std::size_t match_number(const std::string& src, std::size_t i) {
     const std::size_t n = src.size();
     std::size_t k = i;
@@ -165,7 +165,7 @@ inline std::size_t match_number(const std::string& src, std::size_t i) {
     return k;
 }
 
-/** `#\s*pragma\s+(.*)$` on a stripped comment line: the body, or false. */
+/** The body of a pragma on a stripped comment line, or false. The pattern is `#\s*pragma\s+(.*)$`. */
 inline bool pragma_body(const std::string& line, std::string& body) {
     if (line.empty() || line[0] != '#') return false;
     std::size_t k = 1;

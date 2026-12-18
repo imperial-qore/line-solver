@@ -6,6 +6,7 @@
 package jline.solvers.mam.handlers;
 
 import jline.io.ErrorId;
+import jline.io.LineInputException;
 import jline.VerboseLevel;
 import jline.api.qsys.Qsys_bmapphnn_retrial;
 import jline.api.qsys.Qsys_is_retrial;
@@ -118,24 +119,26 @@ public final class Solver_mam_retrial {
             }
         }
 
-        if (foundIdx >= 0) {
-            for (int j = 0; j < nPhases; j++) {
-                beta.set(0, j, D1_service.get(foundIdx, j) / S0.get(foundIdx, 0));
-            }
-        } else {
-            for (int j = 0; j < nPhases; j++) {
-                beta.set(0, j, 1.0 / nPhases);
-            }
+        if (foundIdx < 0) {
+            // no phase can complete service: D0 is not a subgenerator of a PH (extractPHParams)
+            throw new LineInputException(ErrorId.input("Model"),
+                    "solver_mam_retrial: the service process has no exit rate (-D0*e has no positive entry), "
+                            + "so it is not a phase-type distribution.");
+        }
+        for (int j = 0; j < nPhases; j++) {
+            beta.set(0, j, D1_service.get(foundIdx, j) / S0.get(foundIdx, 0));
         }
 
+        // A valid {D0,D1} has zero row sums, so the recovered entry vector sums to one;
+        // anything else is a malformed service process, not a vector to rescale
         double betaSum = 0.0;
         for (int j = 0; j < nPhases; j++) {
             betaSum += beta.get(0, j);
         }
-        if (Math.abs(betaSum - 1.0) > 1e-6 && betaSum > 0) {
-            for (int j = 0; j < nPhases; j++) {
-                beta.set(0, j, beta.get(0, j) / betaSum);
-            }
+        if (Math.abs(betaSum - 1.0) > 1e-6) {
+            throw new LineInputException(ErrorId.input("Model"),
+                    "solver_mam_retrial: the PH entry vector recovered from the service process sums to " + betaSum
+                            + ", not 1: the rows of D0+D1 must sum to zero.");
         }
 
         // Retrial rate alpha: qsys_is_retrial reads it from sn.retrialMu and refuses

@@ -11,8 +11,10 @@ import java.util.Properties;
 
 import jline.lang.JobClass;
 import jline.lang.NetworkStruct;
+import jline.lang.NodeParam;
 import jline.lang.nodeparam.CacheNodeParam;
 import jline.lang.constant.NodeType;
+import jline.lang.constant.ProcessType;
 import jline.lang.constant.RoutingStrategy;
 import jline.lang.constant.SchedStrategy;
 import jline.solvers.SolverOptions;
@@ -144,7 +146,8 @@ public final class MemoryGuard {
      * multiplicity of every order-preserving buffer (taken per priority level at
      * FCFSPRIO and LCFSPRIO, whose buffers are priority-canonical), times the service-phase
      * multiplicity at each station, times one routing pointer per (node,class)
-     * doing RROBIN or WRROBIN. Mirrors MATLAB ctmc_state_space_logsize.m and
+     * doing RROBIN (over the outlinks) or WRROBIN (over the positions of the
+     * weighted cycle). Mirrors MATLAB ctmc_state_space_logsize.m and
      * Python state_space_log_size.
      *
      * @param sn      the network structure, after PH conversion
@@ -204,6 +207,23 @@ public final class MemoryGuard {
 
         double logNstates = 0;
         boolean[][] never = neverOccupies(sn, M, K);
+        // MATCHING (FCFM). The local state is the ordered word of WAITING jobs,
+        // and the waiting classes are always pairwise incompatible, since an
+        // arrival compatible with a waiting job leaves with it. Pricing the
+        // station as an ordered FCFS buffer counted every word over all K
+        // classes: a complete graph on 3 classes at capacity 12 read 7.97e5
+        // states against the 37 the generator enumerates, 21 GB under the byte
+        // model. The station is therefore taken out of the placement and
+        // ordering terms and priced by its words.
+        double logMatch = 0.0;
+        for (int i = 0; i < M; i++) {
+            if (schedOf(sn, i) == SchedStrategy.FCFM) {
+                for (int k = 0; k < K; k++) {
+                    never[i][k] = true;
+                }
+                logMatch += matchingLogWords(sn, i, K);
+            }
+        }
         double[] nkEff = new double[K];
         for (int k = 0; k < K; k++) {
             nkEff[k] = Double.isInfinite(NK.get(k)) ? cutoffScalar : NK.get(k);
@@ -265,6 +285,7 @@ public final class MemoryGuard {
         x.nOrd = nOrd;
         x.unitOf = unitOf;
         x.unitCls = unitCls;
+        x.LW = phaseLogWeights(sn, never, M, K, nkEff);
 
         // A CACHE'S IN-TRANSIT SLOT holds no job or one job of any class visiting the cache. A closed job held there is NOT
         // at a station, so it is taken out of its chain's population; multiplying the placements by (1 + nin) counted that
@@ -355,8 +376,8 @@ public final class MemoryGuard {
                 if (sn.stations != null && i < sn.stations.size() && sn.sched != null) {
                     sched = sn.sched.get(sn.stations.get(i));
                 }
-                if (isPreemptFamily(sched)) {
-                    continue; // every job's phase is already in the ordered term
+                if (sched != SchedStrategy.EXT) {
+                    continue; // priced with the placements, see phaseLogWeights
                 }
                 for (int k = 0; k < Math.min(K, sn.phasessz.getNumCols()); k++) {
                     double p = sn.phasessz.get(i, k);
@@ -390,7 +411,7 @@ public final class MemoryGuard {
                         nout++;
                     }
                 }
-                if (nout <= 1 || sn.nodes == null || ind >= sn.nodes.size()) {
+                if (sn.nodes == null || ind >= sn.nodes.size()) {
                     continue;
                 }
                 Map<JobClass, RoutingStrategy> perClass = sn.routing.get(sn.nodes.get(ind));
@@ -398,12 +419,30 @@ public final class MemoryGuard {
                     continue;
                 }
                 int nrr = 0;
-                for (RoutingStrategy rs : perClass.values()) {
-                    if (rs == RoutingStrategy.RROBIN || rs == RoutingStrategy.WRROBIN) {
+                for (Map.Entry<JobClass, RoutingStrategy> e : perClass.entrySet()) {
+                    RoutingStrategy rs = e.getValue();
+                    if (rs == RoutingStrategy.RROBIN) {
                         nrr++;
+                    } else if (rs == RoutingStrategy.WRROBIN) {
+                        // A WRROBIN pointer is a POSITION in the weighted cycle (each
+                        // outlink repeated by its rounded weight, State.spaceLocalVars),
+                        // so it takes as many values as the cycle is long: weights [3 1]
+                        // give 4 positions over 2 links. Pricing it at log(nout)
+                        // under-counted the space whenever a weight exceeded 1.
+                        int ncyc = nout;
+                        NodeParam np = sn.nodeparam == null ? null : sn.nodeparam.get(sn.nodes.get(ind));
+                        if (np != null && np.weightedOutlinks != null) {
+                            Matrix wol = np.weightedOutlinks.get(e.getKey());
+                            if (wol != null && wol.length() > 0) {
+                                ncyc = (int) wol.length();
+                            }
+                        }
+                        if (ncyc > 1) {
+                            logNstates += Math.log(ncyc);
+                        }
                     }
                 }
-                if (nrr > 0) {
+                if (nrr > 0 && nout > 1) {
                     logNstates += nrr * Math.log(nout);
                 }
             }
@@ -415,7 +454,55 @@ public final class MemoryGuard {
         // (sharing station) or the sequence (ordered station) of tags held there,
         // which the placement count above never sees.
         logNstates += fjTagLogSize(sn, cutoffScalar);
-        return logNstates;
+        return logNstates + logMatch;
+    }
+
+    /**
+     * Log of an upper bound on the words a Matching (FCFM) station can hold.
+     *
+     * A word is a sequence of at most W (class, patience phase) pairs whose
+     * classes are pairwise incompatible. Every letter after the first is
+     * therefore of the first letter's class or of a class incompatible with it,
+     * so with p_k patience phases for class k and b_k = p_k + the sum of p_j
+     * over the j incompatible with k, words &lt;= 1 + sum_k p_k * sum_{n&lt;W} b_k^n.
+     * Equality holds when incompatibility is transitive, a complete
+     * compatibility graph included. An uncapped station has only the empty
+     * word, as MatchingStation.space enumerates it.
+     */
+    static double matchingLogWords(NetworkStruct sn, int i, int K) {
+        int W = jline.lang.state.MatchingStation.capacity(sn, i);
+        if (W < 1) {
+            return 0.0;
+        }
+        int ind = (int) sn.stationToNode.get(i);
+        boolean[][] G = jline.lang.state.MatchingStation.compatibility(sn, ind);
+        double[] ph = new double[K];
+        for (int k = 0; k < K; k++) {
+            ph[k] = Math.max(1, jline.lang.state.MatchingStation.phases(sn, i, k, false).length);
+        }
+        double[] terms = new double[K + 1];
+        double top = 0.0;
+        for (int k = 0; k < K; k++) {
+            double b = ph[k];
+            for (int j = 0; j < K; j++) {
+                if (j != k && !G[k][j]) {
+                    b += ph[j];
+                }
+            }
+            double lb = Math.log(b);
+            double mx = (W - 1) * lb;
+            double acc = 0.0;
+            for (int n = 0; n < W; n++) {
+                acc += Math.exp(n * lb - mx);
+            }
+            terms[k + 1] = Math.log(ph[k]) + mx + Math.log(acc);
+            top = Math.max(top, terms[k + 1]);
+        }
+        double acc = 0.0;
+        for (int k = 0; k <= K; k++) {
+            acc += Math.exp(terms[k] - top);
+        }
+        return top + Math.log(acc);
     }
 
     /** Log of the tag configurations of the truncated fork-join sections of {@code sn} (Python _fj_tag_log_size). */
@@ -491,6 +578,242 @@ public final class MemoryGuard {
         int nOrd;
         int[] unitOf;
         java.util.List<int[]> unitCls;
+        double[][][] LW;
+    }
+
+    /**
+     * Largest population whose phase-weighted placements are convolved exactly; past it each slot is priced at its
+     * largest phase weight, still an upper bound (python memory_guard.PHASE_SERIES_MAX).
+     */
+    private static final int PHASE_SERIES_MAX = 512;
+
+    /**
+     * PHASES ARE PRICED PER PLACEMENT, NOT AT FULL OCCUPANCY. LW[i][k][m] is the log of the phase configurations of m
+     * class-k jobs at station i: C(s+P-1, P-1) with s = m at a sharing station and min(m, c) elsewhere. Multiplying every
+     * station's factor at its own maximum occupancy, as a separate term, priced configurations in which every station
+     * holds the whole population at once: sdroute_twoclasses_closed read 9504 against the 1980 the generator enumerates.
+     * A MAP (or MMPP2) class at a FCFS station also keeps its carried phase (the memory local variable): P values while
+     * no class-k job is served, determined by the served phase at a single server, and P values beside the pair form
+     * (at most P^2 pairs) at a multiserver station. A Source and a preempt-family station weigh 0 here: the source's
+     * arrival phase stays a separate factor and the preempt family prices every job's phase in the ordered DP.
+     * Twin of MATLAB ctmc_state_space_logsize (LW) and python memory_guard._log_weight.
+     */
+    private static double[][][] phaseLogWeights(NetworkStruct sn, boolean[][] never, int M, int K, double[] nkEff) {
+        int nmax = 0;
+        for (int k = 0; k < K; k++) {
+            if (Double.isFinite(nkEff[k])) {
+                nmax = Math.max(nmax, (int) Math.floor(nkEff[k]));
+            }
+        }
+        double[][][] lw = new double[M][K][nmax + 1];
+        for (int i = 0; i < M; i++) {
+            SchedStrategy sched = schedOf(sn, i);
+            if (sched == SchedStrategy.EXT || isPreemptFamily(sched)) {
+                continue;
+            }
+            // nservers may be stored as a row or a column: index linearly.
+            double c = (sn.nservers != null && i < sn.nservers.getNumElements()) ? sn.nservers.get(i) : 1;
+            boolean share = isShareScheduling(sched);
+            for (int k = 0; k < K; k++) {
+                if (!admits(sn, never, i, k)) {
+                    continue;
+                }
+                double p = 1;
+                if (sn.phasessz != null && !sn.phasessz.isEmpty() && i < sn.phasessz.getNumRows()
+                        && k < sn.phasessz.getNumCols()) {
+                    p = sn.phasessz.get(i, k);
+                    if (!Double.isFinite(p) || p < 1) {
+                        p = 1;
+                    }
+                }
+                boolean isMap = false;
+                if (sched == SchedStrategy.FCFS && sn.procid != null && sn.stations != null && sn.jobclasses != null
+                        && i < sn.stations.size() && k < sn.jobclasses.size()) {
+                    Map<JobClass, ProcessType> row = sn.procid.get(sn.stations.get(i));
+                    ProcessType pt = row == null ? null : row.get(sn.jobclasses.get(k));
+                    isMap = pt == ProcessType.MAP || pt == ProcessType.MMPP2;
+                }
+                for (int m = 0; m <= nmax; m++) {
+                    double srv = (share || !Double.isFinite(c)) ? m : Math.min(m, c);
+                    double v;
+                    if (isMap) {
+                        if (m == 0) {
+                            v = Math.log(p);
+                        } else if (Double.isFinite(c) && c <= 1) {
+                            v = Maths.factln(srv + p - 1) - Maths.factln(p - 1) - Maths.factln(srv);
+                        } else {
+                            double pq = p * p;
+                            v = Maths.factln(srv + pq - 1) - Maths.factln(pq - 1) - Maths.factln(srv) + Math.log(p);
+                        }
+                    } else if (p > 1) {
+                        v = Maths.factln(srv + p - 1) - Maths.factln(p - 1) - Maths.factln(srv);
+                    } else {
+                        v = 0;
+                    }
+                    lw[i][k][m] = v;
+                }
+            }
+        }
+        return lw;
+    }
+
+    /** Log of C(t+u-1, t), t = 0..n: placements of t jobs over u unit-weight slots. */
+    private static double[] logUnitSeries(int u, int n) {
+        double[] ser = new double[n + 1];
+        if (u <= 0) {
+            java.util.Arrays.fill(ser, Double.NEGATIVE_INFINITY);
+            ser[0] = 0.0;
+            return ser;
+        }
+        for (int t = 0; t <= n; t++) {
+            ser[t] = Maths.factln((double) (t + u - 1)) - Maths.factln((double) (u - 1)) - Maths.factln((double) t);
+        }
+        return ser;
+    }
+
+    /** Log-space convolution of two log series, truncated to degrees 0..n. */
+    private static double[] logConv(double[] a, double[] b, int n) {
+        double[] out = new double[n + 1];
+        for (int t = 0; t <= n; t++) {
+            double top = Double.NEGATIVE_INFINITY;
+            for (int q = 0; q <= t; q++) {
+                if (q < a.length && t - q < b.length) {
+                    double v = a[q] + b[t - q];
+                    if (v > top) {
+                        top = v;
+                    }
+                }
+            }
+            if (Double.isInfinite(top)) {
+                out[t] = Double.NEGATIVE_INFINITY;
+                continue;
+            }
+            double acc = 0;
+            for (int q = 0; q <= t; q++) {
+                if (q < a.length && t - q < b.length) {
+                    double v = a[q] + b[t - q];
+                    if (!Double.isInfinite(v)) {
+                        acc += Math.exp(v - top);
+                    }
+                }
+            }
+            out[t] = top + Math.log(acc);
+        }
+        return out;
+    }
+
+    /**
+     * Log series, t = 0..n, of the weighted placements of t jobs over the (station, class) slots, or null when every
+     * slot has unit weight up to n, where the caller's plain binomial applies (python memory_guard._weighted_series).
+     */
+    private static double[] weightedSeries(PlacementCtx x, java.util.List<int[]> slots, double nD) {
+        int n = (int) Math.floor(nD);
+        boolean[] isw = new boolean[slots.size()];
+        int nw = 0;
+        for (int s = 0; s < slots.size(); s++) {
+            double[] w = x.LW[slots.get(s)[0]][slots.get(s)[1]];
+            for (int m = 0; m <= n && m < w.length; m++) {
+                if (w[m] != 0.0) {
+                    isw[s] = true;
+                    break;
+                }
+            }
+            if (isw[s]) {
+                nw++;
+            }
+        }
+        if (nw == 0) {
+            return null;
+        }
+        if (n > PHASE_SERIES_MAX) {
+            // every slot at its largest weight (the weight never decreases with m), an upper bound
+            double top = 0;
+            for (int s = 0; s < slots.size(); s++) {
+                if (isw[s]) {
+                    top += x.LW[slots.get(s)[0]][slots.get(s)[1]][n];
+                }
+            }
+            double[] ser = logUnitSeries(slots.size(), n);
+            for (int t = 0; t <= n; t++) {
+                ser[t] += top;
+            }
+            return ser;
+        }
+        double[] ser = logUnitSeries(slots.size() - nw, n);
+        for (int s = 0; s < slots.size(); s++) {
+            if (isw[s]) {
+                ser = logConv(ser, x.LW[slots.get(s)[0]][slots.get(s)[1]], n);
+            }
+        }
+        return ser;
+    }
+
+    /** The (station, class) slots of class k at the stations admitting it; which stations is chosen by mode. */
+    private static java.util.List<int[]> classSlots(PlacementCtx x, int k, int mode) {
+        java.util.List<int[]> slots = new java.util.ArrayList<int[]>();
+        for (int i = 0; i < x.M; i++) {
+            if (!stationInMode(x, i, mode) || !admits(x.sn, x.never, i, k)) {
+                continue;
+            }
+            slots.add(new int[]{i, k});
+        }
+        return slots;
+    }
+
+    /** The (station, class) slots admitted by population unit u, station-major. */
+    private static java.util.List<int[]> unitSlots(PlacementCtx x, int u, int mode) {
+        java.util.List<int[]> slots = new java.util.ArrayList<int[]>();
+        for (int i = 0; i < x.M; i++) {
+            if (!stationInMode(x, i, mode)) {
+                continue;
+            }
+            for (int k : x.unitCls.get(u)) {
+                if (admits(x.sn, x.never, i, k)) {
+                    slots.add(new int[]{i, k});
+                }
+            }
+        }
+        return slots;
+    }
+
+    private static final int SLOTS_ALL = 0;
+    private static final int SLOTS_NON_SOURCE = 1;
+    private static final int SLOTS_REMAINING = 2;
+
+    private static boolean stationInMode(PlacementCtx x, int i, int mode) {
+        if (mode == SLOTS_NON_SOURCE) {
+            return schedOf(x.sn, i) != SchedStrategy.EXT;
+        }
+        if (mode == SLOTS_REMAINING) {
+            return !isOrderedStation(x.sn, i, x.Kb);
+        }
+        return true;
+    }
+
+    /**
+     * Log placements of the class-k jobs of a single-class unit: {@link #placementTerm} when every slot has unit phase
+     * weight, else the weighted series (AT MOST n open jobs over the non-Source stations, EXACTLY n closed jobs over all).
+     */
+    private static double classPlacement(PlacementCtx x, int k, double[] nk) {
+        boolean isOpen = Double.isInfinite(x.NK.get(k));
+        double[] ser = weightedSeries(x, classSlots(x, k, isOpen ? SLOTS_NON_SOURCE : SLOTS_ALL), nk[k]);
+        if (ser != null) {
+            if (!isOpen) {
+                return ser[(int) Math.floor(nk[k])];
+            }
+            double top = Double.NEGATIVE_INFINITY;
+            for (double v : ser) {
+                top = Math.max(top, v);
+            }
+            double acc = 0;
+            for (double v : ser) {
+                if (!Double.isInfinite(v)) {
+                    acc += Math.exp(v - top);
+                }
+            }
+            return top + Math.log(acc);
+        }
+        return placementTerm(x.sn, x.never, k, x.M, nk[k], isOpen);
     }
 
     /**
@@ -514,7 +837,7 @@ public final class MemoryGuard {
         } else {
             for (int k = 0; k < K; k++) {
                 if (!isBuffered[k]) {
-                    logNstates += placementTerm(sn, never, k, M, nkEff[k], Double.isInfinite(NK.get(k)));
+                    logNstates += classPlacement(x, k, nkEff);
                 }
             }
             int[] caps = new int[Kb];
@@ -613,7 +936,24 @@ public final class MemoryGuard {
                     logPhPer[a2] = logPhList.get(a2);
                     levelPer[a2] = levelList.get(a2);
                 }
-                logNstates += logOrderedJoint(capsPer, capTot, njU, bUnitOf, mRemU, logPhPer, levelPer, serversPer);
+                // phase weights at the ordered stations, and the weighted placements of each unit over its remaining
+                // slots (null where every slot has unit weight)
+                double[][][] wp = new double[capsList.size()][][];
+                for (int a2 = 0, i3 = 0; i3 < M; i3++) {
+                    if (isOrderedStation(sn, i3, Kb)) {
+                        wp[a2] = new double[Kb][];
+                        for (int bi = 0; bi < Kb; bi++) {
+                            wp[a2][bi] = x.LW[i3][bufIdx[bi]];
+                        }
+                        a2++;
+                    }
+                }
+                double[][] closeLog = new double[nU][];
+                for (int j = 0; j < nU; j++) {
+                    closeLog[j] = weightedSeries(x, unitSlots(x, bunits.get(j), SLOTS_REMAINING), njU[j]);
+                }
+                logNstates += logOrderedJoint(capsPer, capTot, njU, bUnitOf, mRemU, logPhPer, levelPer, serversPer,
+                        wp, closeLog);
             } else {
                 double total = 0;
                 for (int c : caps) {
@@ -650,8 +990,23 @@ public final class MemoryGuard {
                     if (isBuffered[k]) {
                         double mk = admittingRemaining(sn, never, k, M, Kb);
                         if (mk >= 1) {
-                            logNstates += Maths.factln(nkEff[k] + mk - 1)
-                                    - Maths.factln(mk - 1) - Maths.factln(nkEff[k]);
+                            double[] ser = weightedSeries(x, classSlots(x, k, SLOTS_REMAINING), nkEff[k]);
+                            if (ser != null) {
+                                logNstates += ser[(int) Math.floor(nkEff[k])];
+                            } else {
+                                logNstates += Maths.factln(nkEff[k] + mk - 1)
+                                        - Maths.factln(mk - 1) - Maths.factln(nkEff[k]);
+                            }
+                        }
+                    }
+                }
+                // an ordered station's phases at its largest occupancy (the weight never decreases with m)
+                for (int i2 = 0; i2 < M; i2++) {
+                    if (isOrderedStation(sn, i2, Kb)) {
+                        for (int k = 0; k < K; k++) {
+                            if (isBuffered[k]) {
+                                logNstates += x.LW[i2][k][(int) Math.floor(nkEff[k])];
+                            }
                         }
                     }
                 }
@@ -677,10 +1032,13 @@ public final class MemoryGuard {
     private static double unitPlacement(PlacementCtx x, int u, double[] nk) {
         int[] cls = x.unitCls.get(u);
         if (cls.length == 1) {
-            int k = cls[0];
-            return placementTerm(x.sn, x.never, k, x.M, nk[k], Double.isInfinite(x.NK.get(k)));
+            return classPlacement(x, cls[0], nk);
         }
         double n = nk[cls[0]];
+        double[] ser = weightedSeries(x, unitSlots(x, u, SLOTS_ALL), n);
+        if (ser != null) {
+            return ser[(int) Math.floor(n)];
+        }
         double P = 0;
         for (int k : cls) {
             P += admittingStations(x.sn, x.never, k, 0, x.M);
@@ -977,7 +1335,8 @@ public final class MemoryGuard {
     }
 
     private static double logOrderedJoint(int[][] capsPer, double[] capTot, int[] njU, int[] bUnitOf, int[] mRemU,
-                                          double[][] logPhPer, int[][] levelPer, int[] serversPer) {
+                                          double[][] logPhPer, int[][] levelPer, int[] serversPer,
+                                          double[][][] wp, double[][] closeLog) {
         // the DP state is the per-UNIT population still to place (a switching closed chain is one unit), the stations
         // enumerate per-CLASS occupancy: bUnitOf[k] is the unit of buffered class k, unit u leaves its rest on mRemU[u] pairs
         int kb = bUnitOf.length;
@@ -1033,7 +1392,7 @@ public final class MemoryGuard {
                             v += lcfsprioLogOrderings(m, levelPer[a], serversPer[a]);
                         }
                         for (int k = 0; k < kb; k++) {
-                            v += m[k] * logPhPer[a][k];
+                            v += m[k] * logPhPer[a][k] + wp[a][k][m[k]];
                         }
                         int[] nx = new int[nU];
                         for (int u = 0; u < nU; u++) {
@@ -1070,7 +1429,9 @@ public final class MemoryGuard {
             double v = L[si];
             boolean leftover = false;
             for (int u = 0; u < nU; u++) {
-                if (mRemU[u] >= 1) {
+                if (closeLog[u] != null) {
+                    v += closeLog[u][rem[u]];
+                } else if (mRemU[u] >= 1) {
                     v += Maths.factln(rem[u] + mRemU[u] - 1) - Maths.factln(rem[u]) - Maths.factln(mRemU[u] - 1);
                 } else if (rem[u] > 0) {
                     leftover = true;
@@ -1156,6 +1517,9 @@ public final class MemoryGuard {
     /** Whether station i enters the ordered-buffer DP: always for the preempt family, else with 2+ buffered classes. */
     private static boolean isOrderedStation(NetworkStruct sn, int i, int Kb) {
         SchedStrategy sc = schedOf(sn, i);
+        if (sc == SchedStrategy.FCFM) {
+            return false; // a Matching station is priced by matchingLogWords
+        }
         if (isPreemptFamily(sc)) {
             return true;
         }

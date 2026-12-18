@@ -10,8 +10,6 @@ phi = sum(T-S_Arr,2);
 [ pi0, En1 ] = computePi(T, arrival, service, service_h, C, S, A_jump);
 [ wait_alpha, wait_Smat, prob_wait, alfa ] = returnWait( En1, pi0, T, phi, sum_Ajump );
 
-% Waiting time percentiles
-percentileWait = returnPer(wait_alpha, wait_Smat, pers);
 
 %% Response time
 

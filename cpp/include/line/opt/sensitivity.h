@@ -34,6 +34,44 @@
 namespace line {
 namespace opt {
 
+namespace detail {
+
+/** Erlang-C waiting probability C(c, a) and its derivative dC/da. */
+struct ErlangC {
+    double C, dC;
+};
+
+/**
+ * Erlang-C waiting probability of an M/M/c queue with offered load `a` < c,
+ * and dC/da. Erlang B is built by the stable recursion
+ * B_k = a B_{k-1} / (k + a B_{k-1}), differentiated alongside, and then
+ * C = c B / (c - a (1 - B)). Mirrors MATLAB openSensitivities/i_erlangc.
+ */
+inline ErlangC erlang_c_with_derivative(int c, double a) {
+    double B = 1.0, dB = 0.0;
+    for (int k = 1; k <= c; ++k) {
+        const double g = a * B;
+        const double dg = B + a * dB;
+        B = g / (k + g);
+        dB = dg * k / ((k + g) * (k + g));
+    }
+    const double den = c - a + a * B;
+    const double dden = -1.0 + B + a * dB;
+    ErlangC out;
+    out.C = c * B / den;
+    out.dC = c * (dB * den - B * dden) / (den * den);
+    return out;
+}
+
+}  // namespace detail
+
+/**
+ * Open product-form sensitivities. A c-server station (c > 1) is the M/M/c
+ * queue: with offered loads a_r = lambda_r D_r, a = sum_r a_r and the Erlang-C
+ * waiting probability C(c, a), RespT_r = D_r (1 + C/(c-a)),
+ * QLen_r = a_r (1 + C/(c-a)) and the per-server utilization is a/c. At c = 1,
+ * C(1, a) = a and these are the M/M/1 formulas of the single-server branch.
+ */
 inline std::optional<SensitivityData> open_sensitivities(qn::Network<double>& model) {
     const qn::NetworkStruct<double>& sn = model.get_struct();
     if (sn.classes.empty()) return std::nullopt;
@@ -46,7 +84,6 @@ inline std::optional<SensitivityData> open_sensitivities(qn::Network<double>& mo
         const qn::Station<double>& station = sn.stations[i];
         if (station.sched == lang::SchedStrategy::EXT) continue;
         const bool delay = station.sched == lang::SchedStrategy::INF;
-        if (!delay && station.nservers > 1.0) return std::nullopt;
 
         std::vector<double> demand(sn.nclasses, 0.0), rho(sn.nclasses, 0.0);
         for (std::size_t r = 0; r < sn.nclasses; ++r) {
@@ -56,6 +93,45 @@ inline std::optional<SensitivityData> open_sensitivities(qn::Network<double>& mo
                 demand[r] = visits / rate;
                 rho[r] = pf.lambda[r] * demand[r];
             }
+        }
+        if (!delay && station.nservers > 1.0) {
+            // multiserver M/M/c station: Erlang-C closed form
+            const int c = static_cast<int>(station.nservers);
+            double a = 0.0;
+            for (double value : rho) a += value;
+            if (a >= static_cast<double>(c)) return std::nullopt;  // unstable
+            const detail::ErlangC erl = detail::erlang_c_with_derivative(c, a);
+            const double f = erl.C / (c - a);                              // waiting factor
+            const double df = (erl.dC * (c - a) + erl.C) / ((c - a) * (c - a));  // df/da
+            const std::string& mname = station.name;
+            for (std::size_t s = 0; s < sn.nclasses; ++s) {
+                const double rate = sn.rates(i, s);
+                if (std::isfinite(rate) && rate > 0.0 && pf.V(i, s) > 0.0)
+                    sensitivity.add("Util", mname,
+                        SensitivityData::parameter_key(mname, sn.classes[s].name),
+                        -rho[s] / (c * rate));
+            }
+            for (std::size_t r = 0; r < sn.nclasses; ++r) {
+                const double rate_r = sn.rates(i, r);
+                if (pf.V(i, r) <= 0.0 || !std::isfinite(rate_r) || rate_r <= 0.0) continue;
+                const std::string metric = SensitivityData::metric_key(mname, sn.classes[r].name);
+                for (std::size_t s = 0; s < sn.nclasses; ++s) {
+                    const double rate_s = sn.rates(i, s);
+                    if (!std::isfinite(rate_s) || rate_s <= 0.0 || pf.V(i, s) <= 0.0) continue;
+                    const std::string parameter =
+                        SensitivityData::parameter_key(mname, sn.classes[s].name);
+                    const double da = -rho[s] / rate_s;
+                    const double d_demand = s == r ? -demand[r] / rate_s : 0.0;
+                    const double d_rho = s == r ? -rho[r] / rate_s : 0.0;
+                    sensitivity.add("RespT", metric, parameter,
+                                    d_demand * (1.0 + f) + demand[r] * df * da);
+                    sensitivity.add("QLen", metric, parameter,
+                                    d_rho * (1.0 + f) + rho[r] * df * da);
+                }
+                sensitivity.add("Tput", metric,
+                    SensitivityData::parameter_key(mname, sn.classes[r].name), 0.0);
+            }
+            continue;
         }
         double utilization = 0.0;
         if (!delay)

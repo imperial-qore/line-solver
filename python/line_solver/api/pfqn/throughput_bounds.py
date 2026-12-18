@@ -16,6 +16,8 @@ pfqn_ldsy_bounds.m.
 
 import numpy as np
 
+from line_solver.api.io.errors import LineInputError
+
 
 def _mva_x(D, N, Z):
     """Exact throughput of a single-class closed network of fixed-rate
@@ -50,12 +52,13 @@ def pfqn_kriz_bounds(L, N, Z=0.0, level=0):
     L = np.asarray(L, dtype=float).ravel()
     L = L[L > 0]
     if L.size == 0:
-        raise ValueError("pfqn_kriz_bounds needs at least one station with positive loading.")
+        raise LineInputError("pfqn_kriz_bounds needs at least one station with positive loading.", error_id='LINE:input:Invalid')
     Z = 0.0 if Z is None else float(np.sum(Z))
     N = int(N)
     if N < 1:
-        raise ValueError("pfqn_kriz_bounds needs N >= 1.")
-    level = 0 if level is None else max(0, int(round(level)))
+        raise LineInputError("pfqn_kriz_bounds needs N >= 1.", error_id='LINE:input:Invalid')
+    # MATLAB round() takes a half away from zero; Python round() to even
+    level = 0 if level is None else max(0, int(np.floor(float(level) + 0.5)))
     w = L.size
     T = float(np.sum(L))
     r = Z + T
@@ -132,11 +135,11 @@ def pfqn_ibjb_bounds(L, N, Z=0.0):
     L = np.asarray(L, dtype=float).ravel()
     L = L[L > 0]
     if L.size == 0:
-        raise ValueError("pfqn_ibjb_bounds needs at least one station with positive loading.")
+        raise LineInputError("pfqn_ibjb_bounds needs at least one station with positive loading.", error_id='LINE:input:Invalid')
     Z = 0.0 if Z is None else float(np.sum(Z))
     N = int(N)
     if N < 1:
-        raise ValueError("pfqn_ibjb_bounds needs N >= 1.")
+        raise LineInputError("pfqn_ibjb_bounds needs N >= 1.", error_id='LINE:input:Invalid')
     R0 = float(np.sum(L))
     Lb = float(np.max(L))
     S2 = float(np.sum(L ** 2))
@@ -194,19 +197,19 @@ def pfqn_ldsy_bounds(L, N, Z=0.0, mu=None, tol=1e-12):
     Z = 0.0 if Z is None else float(np.sum(Z))
     N = int(N)
     if N < 1:
-        raise ValueError("pfqn_ldsy_bounds needs N >= 1.")
+        raise LineInputError("pfqn_ldsy_bounds needs N >= 1.", error_id='LINE:input:Invalid')
     if mu is None:
         mu = np.ones((M, N))
     mu = np.asarray(mu, dtype=float)
     if mu.ndim == 1:
         mu = mu.reshape(M, -1)
     if mu.shape[0] != M:
-        raise ValueError("pfqn_ldsy_bounds: mu must have one row per station.")
+        raise LineInputError("pfqn_ldsy_bounds: mu must have one row per station.", error_id='LINE:input:Invalid')
     if mu.shape[1] < N:
         mu = np.hstack([mu, np.repeat(mu[:, -1:], N - mu.shape[1], axis=1)])
     mu = mu[:, :N]
     if np.any(~np.isfinite(mu)) or np.any(mu <= 0):
-        raise ValueError("pfqn_ldsy_bounds: rate scalings must be finite and positive.")
+        raise LineInputError("pfqn_ldsy_bounds: rate scalings must be finite and positive.", error_id='LINE:input:Invalid')
     keep = L > 0
     L = L[keep]
     mu = mu[keep, :]
@@ -221,7 +224,7 @@ def pfqn_ldsy_bounds(L, N, Z=0.0, mu=None, tol=1e-12):
             'sec42_bjb': np.nan, 'sec42_hi': np.nan, 'Kopt': np.nan}
     if L.size == 0:
         if Z <= 0:
-            raise ValueError("pfqn_ldsy_bounds needs a station with positive demand or a positive think time.")
+            raise LineInputError("pfqn_ldsy_bounds needs a station with positive demand or a positive think time.", error_id='LINE:input:Invalid')
         X = N / Z
         info.update(thm31_lo=X, thm31_hi=X, thm33_lo=X, thm33_hi=X)
         return X, X, info
@@ -310,7 +313,8 @@ def _ldsy_sec42(L, mu, isld, K, N, nvec):
     """Section 4.2: every load-dependent station is replaced by K single
     servers of rate max_n (n+K-1) mu(n)/n. Returns the balanced-load upper bound
     UB(K) of the paper and the bottleneck bound 1/Dmax of the same network."""
-    Dfix = L[~isld]
+    # a station whose rate is constant on 1..N serves at that rate, not at 1
+    Dfix = L[~isld] / mu[~isld, 0]
     muStar = np.max((nvec.reshape(1, -1) + K - 1.0) * mu[isld, :] / nvec.reshape(1, -1), axis=1)
     Dk = L[isld] / muStar              # demand of each of the K replicas
     Mtot = Dfix.size + K * Dk.size

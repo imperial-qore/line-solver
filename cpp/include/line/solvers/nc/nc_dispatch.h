@@ -40,6 +40,7 @@
  */
 
 #include "line/util/line_console.h"
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -50,6 +51,7 @@
 #include "line/solvers/nc/solver_nc_mem.h"
 #include "line/solvers/nc/solver_nc_dt.h"
 #include "line/solvers/nc/solver_nc_oi.h"
+#include "line/solvers/nc/solver_nc_matching.h"
 #include "line/solvers/nc/solver_nc_dps.h"
 #include "line/solvers/nc/solver_ncld.h"
 #include "line/util/error.h"
@@ -96,6 +98,61 @@ bool has_scaling(const qn::NetworkStruct<T>& sn) {
     return false;
 }
 
+/**
+ * The fractional-population interpolation of `solver_nc_analyzer.m` and
+ * `solver_ncld_analyzer.m`: solve at the floor and at the ceiling of every
+ * closed population and blend the measures linearly by the fraction `eta_max`,
+ * and lG in log space by the mean fraction over the fractional classes.
+ */
+template <class T, class Solve>
+NcSolution<T> nc_fractional_interp(const qn::NetworkStruct<T>& sn, double eta_max,
+                                   const Solve& solve) {
+    qn::NetworkStruct<T> lo = sn, hi = sn;
+    for (std::size_t k = 0; k < sn.nclasses; ++k) {
+        const double p = sn.classes[k].population;
+        if (!std::isfinite(p)) continue;
+        lo.classes[k].population = std::floor(p);
+        hi.classes[k].population = std::ceil(p);
+    }
+    const NcSolution<T> f = solve(lo);
+    const NcSolution<T> c = solve(hi);
+    NcSolution<T> out = c;
+    const T e = num_traits<T>::from_double(eta_max);
+    auto blend = [&](Matrix<T>& A, const Matrix<T>& Af, const Matrix<T>& Ac) {
+        A = Af;
+        for (std::size_t i = 0; i < A.rows(); ++i)
+            for (std::size_t j = 0; j < A.cols(); ++j)
+                A(i, j) = T(Af(i, j) + e * (Ac(i, j) - Af(i, j)));
+    };
+    blend(out.sol.Q, f.sol.Q, c.sol.Q);
+    blend(out.sol.U, f.sol.U, c.sol.U);
+    blend(out.sol.R, f.sol.R, c.sol.R);
+    blend(out.sol.Tp, f.sol.Tp, c.sol.Tp);
+    for (std::size_t k = 0; k < out.sol.X.size(); ++k) {
+        out.sol.X[k] = T(f.sol.X[k] + e * (c.sol.X[k] - f.sol.X[k]));
+        out.sol.C[k] = T(f.sol.C[k] + e * (c.sol.C[k] - f.sol.C[k]));
+    }
+    // lG is interpolated in log space between the floor and the ceiling
+    // solve (solver_nc_analyzer.m); the weight is the mean fraction over the
+    // fractional classes. It used to read lGf + eta*(lGf - lGc), which
+    // extrapolates AWAY from the ceiling: a single queue of demand L has
+    // lG = N*log(L) exactly, and that form returned (floor(N)-eta)*log(L).
+    double wsum = 0.0;
+    std::size_t wcnt = 0;
+    for (const auto& cl : sn.classes)
+        if (std::isfinite(cl.population)) {
+            const double ef = std::fabs(cl.population - std::floor(cl.population));
+            if (ef > GlobalConstants::FineTol) {
+                wsum += ef;
+                ++wcnt;
+            }
+        }
+    const double w = wcnt > 0 ? wsum / static_cast<double>(wcnt) : 0.0;
+    out.sol.lG = f.sol.lG + w * (c.sol.lG - f.sol.lG);
+    out.sol.iter = f.sol.iter + c.sol.iter;
+    return out;
+}
+
 }  // namespace detail
 
 /**
@@ -112,6 +169,19 @@ bool has_scaling(const qn::NetworkStruct<T>& sn) {
  */
 template <class T>
 NcSolution<T> solver_ncld_analyzer(const qn::NetworkStruct<T>& sn, const NcSolverOptions& opt) {
+    double eta_max = 0.0;
+    for (const qn::JobClass& c : sn.classes)
+        if (std::isfinite(c.population))
+            eta_max = std::max(eta_max, std::fabs(c.population - std::floor(c.population)));
+    if (eta_max > GlobalConstants::FineTol) {
+        if (opt.method == "exact" || opt.method == "enum")
+            throw UnsupportedError(ErrorKind{"Structure"},
+                "SolverNC: NC load-dependent solver cannot provide exact solutions for "
+                "fractional populations.");
+        return detail::nc_fractional_interp(sn, eta_max, [&opt](const qn::NetworkStruct<T>& x) {
+            return solver_ncld(x, opt);
+        });
+    }
     return solver_ncld(sn, opt);
 }
 
@@ -147,6 +217,9 @@ NcSolution<T> solver_nc_analyzer(const qn::NetworkStruct<T>& sn, const NcSolverO
 
     // Exact balanced fairness first: a pure-OI network on 'default' or 'exact'
     // never reaches the sampler below.
+    // A Matching (FCFM) node: the exact FCFM product form (Comte 2022).
+    if (sn_is_matching_model(sn) && (opt.method == "default" || opt.method == "exact"))
+        return solver_nc_matching_analyzer(sn);
     if (nc_is_oi_model(sn) && (opt.method == "default" || opt.method == "exact"))
         return solver_nc_oi_analyzer(sn, opt);
 
@@ -205,39 +278,9 @@ NcSolution<T> solver_nc_analyzer(const qn::NetworkStruct<T>& sn, const NcSolverO
                     throw UnsupportedError(ErrorKind{"Structure"},
                         "SolverNC: NC load-dependent solver cannot provide exact solutions for "
                         "fractional populations.");
-        qn::NetworkStruct<T> lo = sn, hi = sn;
-        for (std::size_t k = 0; k < sn.nclasses; ++k) {
-            const double p = sn.classes[k].population;
-            if (!std::isfinite(p)) continue;
-            lo.classes[k].population = std::floor(p);
-            hi.classes[k].population = std::ceil(p);
-        }
-        const NcSolution<T> f = solver_nc(lo, opt);
-        const NcSolution<T> c = solver_nc(hi, opt);
-        NcSolution<T> out = c;
-        const T e = num_traits<T>::from_double(eta_max);
-        auto blend = [&](Matrix<T>& A, const Matrix<T>& Af, const Matrix<T>& Ac) {
-            A = Af;
-            for (std::size_t i = 0; i < A.rows(); ++i)
-                for (std::size_t j = 0; j < A.cols(); ++j)
-                    A(i, j) = T(Af(i, j) + e * (Ac(i, j) - Af(i, j)));
-        };
-        blend(out.sol.Q, f.sol.Q, c.sol.Q);
-        blend(out.sol.U, f.sol.U, c.sol.U);
-        blend(out.sol.R, f.sol.R, c.sol.R);
-        blend(out.sol.Tp, f.sol.Tp, c.sol.Tp);
-        for (std::size_t k = 0; k < out.sol.X.size(); ++k) {
-            out.sol.X[k] = T(f.sol.X[k] + e * (c.sol.X[k] - f.sol.X[k]));
-            out.sol.C[k] = T(f.sol.C[k] + e * (c.sol.C[k] - f.sol.C[k]));
-        }
-        // REFERENCE DEFECT, reproduced: the interpolation of lG reads
-        // lGf + eta*(lGf - lGc), which extrapolates AWAY from the ceiling
-        // solve instead of towards it. It is kept because lG is a reported
-        // quantity and silently changing it would move every caller's
-        // getProbNormConstAggr on fractional populations.
-        out.sol.lG = f.sol.lG + eta_max * (f.sol.lG - c.sol.lG);
-        out.sol.iter = f.sol.iter + c.sol.iter;
-        return out;
+        return detail::nc_fractional_interp(sn, eta_max, [&opt](const qn::NetworkStruct<T>& x) {
+            return solver_nc(x, opt);
+        });
     }
     return solver_nc(sn, opt);
 }

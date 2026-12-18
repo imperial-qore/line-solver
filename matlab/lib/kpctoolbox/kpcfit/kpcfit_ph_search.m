@@ -32,15 +32,32 @@ w = (log(E(end)).^(1/length(E))).^-(1:length(E));
 lgkx = x0; % last good known x
 
 %reg = regress(log10(E(:)), [1:length(E)]'); % regression of growth trend of empirical moments
+draws = zeros(J,2);
 for j = 1:J
-    PH{j} = map_feasblock(rand,1000*rand,-1,0); % hyperexponential
+    draws(j,1) = rand; draws(j,2) = 1000*rand;
+    try
+        PH{j} = map_feasblock(draws(j,1),draws(j,2),-1,0); % hyperexponential
+    catch ME
+        % map_block refuses this draw (SCV >= 3, infeasible third moment)
+        % rather than return a matrix that is not a MAP; the starting point
+        % keeps the moments of the draw (see refusedDrawLogMoments)
+        if ~isBlockRefusal(ME)
+            rethrow(ME);
+        end
+        PH{j} = {};
+    end
 end
 K = max([2*max(order)-1,length(E)]);
 F = factorial(1:K);
 logEtable = zeros(J,K);
 for k = 1:K
     for j = 1:J
-        logEtable(j,k) = log(map_moment(PH{j},k));
+        if isempty(PH{j})
+            row = refusedDrawLogMoments(draws(j,1),draws(j,2),K);
+            logEtable(j,k) = row(k);
+        else
+            logEtable(j,k) = log(map_moment(PH{j},k));
+        end
     end
 end
 if ~(nargin < 4 || length(x0) == 0)
@@ -51,13 +68,24 @@ end
 logEtable = reshape(x,J,K);
 [c,ceq]=nnlcon(x);
 j=1;
-if SCV<1
-    PH{1} = map_scale(aph_fit(exp(logEtable(j,1)),exp(logEtable(j,2)),exp(logEtable(j,3)),max_aph_order),exp(logEtable(j,1)));
-else
-    PH{1}=map_feasblock(exp(logEtable(j,1)),exp(logEtable(j,2)),exp(logEtable(j,3)),0);
-end
-for j=2:J
-    PH{j}=map_feasblock(exp(logEtable(j,1)),exp(logEtable(j,2)),exp(logEtable(j,3)),0);
+try
+    if SCV<1
+        PH{1} = map_scale(aph_fit(exp(logEtable(j,1)),exp(logEtable(j,2)),exp(logEtable(j,3)),max_aph_order),exp(logEtable(j,1)));
+    else
+        PH{1}=map_feasblock(exp(logEtable(j,1)),exp(logEtable(j,2)),exp(logEtable(j,3)),0);
+    end
+    for j=2:J
+        PH{j}=map_feasblock(exp(logEtable(j,1)),exp(logEtable(j,2)),exp(logEtable(j,3)),0);
+    end
+catch ME
+    % an optimum whose PH(2) map_block refuses is an infeasible result:
+    % return a matrix pair that map_isfeasible rejects, as the caller
+    % (kpcfit_ph_auto) already does with any infeasible composition
+    if ~isBlockRefusal(ME)
+        rethrow(ME);
+    end
+    KPC_PH = {NaN(2^J), NaN(2^J)};
+    return
 end
 KPC_PH = PH{1};
 for j=2:J
@@ -77,8 +105,18 @@ return
             PH{1} = map_scale(aph_fit(exp(logEtable(j,1)),exp(logEtable(j,2)),exp(logEtable(j,3)),max_aph_order),exp(logEtable(j,1)));
             logEtable(j,1:K) = log(map_moment(PH{j},1:K));
             for j=2:J
-                PH{j}=map_scale(map_feasblock(exp(logEtable(j,1)),exp(logEtable(j,2)),exp(logEtable(j,3)),0),exp(logEtable(j,1)));
-                logEtable(j,1:K) = log(map_moment(PH{j},1:K));
+                try
+                    PH{j}=map_scale(map_feasblock(exp(logEtable(j,1)),exp(logEtable(j,2)),exp(logEtable(j,3)),0),exp(logEtable(j,1)));
+                    logEtable(j,1:K) = log(map_moment(PH{j},1:K));
+                catch ME
+                    % map_block refuses this PH(2) (SCV >= 3, infeasible
+                    % third moment): the point keeps the moments of its
+                    % first two moments (see refusedDrawLogMoments)
+                    if ~isBlockRefusal(ME)
+                        rethrow(ME);
+                    end
+                    logEtable(j,1:K) = refusedDrawLogMoments(exp(logEtable(j,1)),exp(logEtable(j,2)),K);
+                end
             end
             
             % APH moment constraints
@@ -120,8 +158,18 @@ return
             PH{1} = map_scale(aph_fit(exp(logEtable(j,1)),exp(logEtable(j,2)),exp(logEtable(j,3)),max_aph_order),exp(logEtable(j,1)));
             logEtable(j,1:K) = log(map_moment(PH{j},1:K));
             for j=2:J
-                PH{j}=map_scale(map_feasblock(exp(logEtable(j,1)),exp(logEtable(j,2)),exp(logEtable(j,3)),0),exp(logEtable(j,1)));
-                logEtable(j,1:K) = log(map_moment(PH{j},1:K));
+                try
+                    PH{j}=map_scale(map_feasblock(exp(logEtable(j,1)),exp(logEtable(j,2)),exp(logEtable(j,3)),0),exp(logEtable(j,1)));
+                    logEtable(j,1:K) = log(map_moment(PH{j},1:K));
+                catch ME
+                    % map_block refuses this PH(2) (SCV >= 3, infeasible
+                    % third moment): the point keeps the moments of its
+                    % first two moments (see refusedDrawLogMoments)
+                    if ~isBlockRefusal(ME)
+                        rethrow(ME);
+                    end
+                    logEtable(j,1:K) = refusedDrawLogMoments(exp(logEtable(j,1)),exp(logEtable(j,2)),K);
+                end
             end
         else
             % determine moments using characteristic polynomial method
@@ -152,6 +200,27 @@ return
         end
     end
 
+end
+
+function b = isBlockRefusal(ME)
+% true for map_block's refusal of an infeasible moment set at SCV >= 3,
+% recognised by its error identifier LINE:numerical:Infeasible alone (not by
+% the wording or the prefix of its message, which line_error formats and may
+% change); any other error, including another input error, is rethrown
+b = strcmp(ME.identifier, 'LINE:numerical:Infeasible');
+end
+
+function row = refusedDrawLogMoments(E1,E2,K)
+% Log moments 1..K that a refused PH(2) contributes to the moment table: those
+% of the balanced two-point form E_k = k!(mu1^k+mu2^k)/2 with
+% mu1,2 = E1 -/+ sqrt(2*E2-4*E1^2)/2, which matches E1 and E2. They are the
+% moments map_block's hyperexponential fallback carried before it was refused
+% (it is not a MAP for SCV >= 3), so the moment-space search is unchanged.
+r = sqrt(2*E2-4*E1^2);
+mu1 = E1 - r/2;
+mu2 = E1 + r/2;
+k = 1:K;
+row = log(factorial(k).*(mu1.^k+mu2.^k)/2);
 end
 
 function [MAP]=map_rand(K)

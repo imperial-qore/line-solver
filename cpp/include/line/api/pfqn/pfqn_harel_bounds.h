@@ -185,7 +185,10 @@ T pfqn_harel_lb(const std::vector<T>& rho, int N) {
 /**
  * Upper bound extrapolated from the exact throughput at population n.
  *
+ * @param rho (k) relative utilizations, all strictly positive
+ * @param N   population, at least 1
  * @param n extrapolation point, 2 <= n <= min(N, 7)
+ * @param Z   think time; must be zero
  */
 template <class T>
 T pfqn_harel_ub(const std::vector<T>& rho, int N, int n, const T& Z) {
@@ -213,6 +216,9 @@ T pfqn_harel_ub(const std::vector<T>& rho, int N, int n) {
 /**
  * Both bounds, plus the exact throughputs the upper bounds extrapolate from.
  *
+ * @param rho (k) relative utilizations, all strictly positive
+ * @param N   population, at least 1
+ * @param Z   think time; must be zero
  * @param maxUB largest extrapolation point; defaults to min(N, 7) when <= 0
  */
 template <class T>

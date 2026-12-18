@@ -56,6 +56,7 @@ public enum SchedStrategyType {
             case SETF:
             case PAS:
             case OI:
+            case FCFM:
             case POLLING:
                 return NP;
             case PS:

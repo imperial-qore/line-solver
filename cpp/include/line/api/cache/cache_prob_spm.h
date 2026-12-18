@@ -11,8 +11,7 @@
  * Saddle-point approximation of the per-item cache hit probabilities.
  *
  * Templated port of matlab/src/api/cache/cache_prob_spm.m, cross-checked
- * against jar/src/main/java/jline/api/cache/Cache_prob_rayint.java (the JAR's
- * only implementation of this shape; see the note below).
+ * against jar/src/main/java/jline/api/cache/Cache_prob_spm.java.
  *
  * Same ratio-of-constants identity as cache_prob_erec,
  *

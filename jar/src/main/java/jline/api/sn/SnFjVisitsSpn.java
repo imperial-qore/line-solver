@@ -1,570 +1,675 @@
 /**
- * Fork-Join Visit Ratio Calculator via Auxiliary SPN Models
+ * Fork-join visits from an auxiliary single-token Petri net.
  *
- * Computes fork-join node visit ratios by building, for each class that passes
- * through a fork-join pair, an auxiliary closed Stochastic Petri Net capturing
- * the fork/join synchronization semantics.
- *
- * @since LINE 3.0
+ * One net per closed set of parent states of a chain, carrying ONE parent
+ * token, so the net follows a single job through the fork-join structure and
+ * its place throughputs, read against the reference station, ARE the visits
+ * per parent cycle. The net is solved on its marking graph by default
+ * ("marking"); "ctmc" hands the same net to SolverCTMC, which carries the
+ * enabling state of every transition beside the marking and so needs many times
+ * the states for the same visits. A class with a spawn (sn.classspawn) emits a
+ * token of the spawned class at the station it leaves; the spawned token walks
+ * first and the trigger's continuation waits until every surplus token has
+ * died at the Sink or at a node it cannot leave. See
+ * matlab/src/api/sn/sn_fj_visits_spn.m, of which this is a port.
  */
 package jline.api.sn;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
-import jline.GlobalConstants;
-import jline.io.InputOutput;
 import jline.lang.ClosedClass;
 import jline.lang.Mode;
 import jline.lang.Network;
 import jline.lang.NetworkStruct;
 import jline.lang.RoutingMatrix;
 import jline.lang.constant.NodeType;
-import jline.lang.constant.TimingStrategy;
 import jline.lang.nodeparam.ForkNodeParam;
+import jline.lang.nodeparam.JoinNodeParam;
+import jline.lang.nodes.Node;
 import jline.lang.nodes.Place;
 import jline.lang.nodes.Transition;
+import jline.lang.processes.DiscreteSampler;
 import jline.lang.processes.Exp;
 import jline.solvers.NetworkAvgTable;
+import jline.solvers.SolverOptions;
 import jline.solvers.ctmc.SolverCTMC;
 import jline.util.matrix.Matrix;
 
-import static jline.io.InputOutput.line_error;
-import static jline.io.InputOutput.mfilename;
+import static jline.api.mc.Ctmc_solve.ctmc_solve;
 
 public final class SnFjVisitsSpn {
-    private SnFjVisitsSpn() {}
 
-    /**
-     * Compute fork-join node visit ratios via auxiliary SPN models.
-     *
-     * The net is solved through SolverCTMC, as in MATLAB. Its throughput ratios
-     * are NOT uniform across the station Places: the pre-fork transition
-     * consumes all B tokens at once and the Join returns them, so a station
-     * inside a fork-join region fires once per B firings of the cycle. After the
-     * normalisation on the reference station, a station outside the region
-     * carries 1, a station inside it carries 1/B, and a Fork or a Join, which
-     * holds no Place, carries 0. The Python and C++ ports evaluate that rule
-     * analytically instead of enumerating the state space.
-     */
-    public static List<Matrix> snFjVisitsSpn(NetworkStruct sn) {
-        int I = sn.nnodes;
-        int K = sn.nclasses;
-        int nchains = sn.nchains;
-        Map<Integer, Matrix> inchain = sn.inchain;
-        Matrix refstat = sn.refstat;
+    private SnFjVisitsSpn() {
+    }
 
-        List<Matrix> nodevisits = new ArrayList<Matrix>();
-        for (int c = 0; c < nchains; c++) {
-            Matrix m = new Matrix(I, K);
-            m.zero();
-            nodevisits.add(m);
+    /** What the net of one chain produced. */
+    public static final class Result {
+        /** ARRIVALS at each node per parent cycle (a Join carries its task inflow), nnodes x nclasses. */
+        public Matrix nodevisits;
+        /** DEPARTURES per parent cycle (a Join releases one parent), nstateful x nclasses. */
+        public Matrix visits;
+        /** "ok", "empty", or the reason the net could not be solved. */
+        public String status = "ok";
+    }
+
+    private static final class ModeSpec {
+        double rate;
+        List<String> inNames = new ArrayList<String>();
+        List<Integer> inCounts = new ArrayList<Integer>();
+        List<String> outNames = new ArrayList<String>();
+        List<Integer> outCounts = new ArrayList<Integer>();
+        boolean inh;
+
+        ModeSpec(double rate, boolean inh) {
+            this.rate = rate;
+            this.inh = inh;
         }
 
-        // Quick check: if no fork-join pairs, return zeros
-        boolean hasFJ = false;
-        for (int i = 0; i < sn.fj.getNumRows() && !hasFJ; i++) {
-            for (int j = 0; j < sn.fj.getNumCols(); j++) {
-                if (sn.fj.get(i, j) > 0) {
-                    hasFJ = true;
-                    break;
+        ModeSpec in(String name, int n) {
+            inNames.add(name);
+            inCounts.add(Integer.valueOf(n));
+            return this;
+        }
+
+        ModeSpec out(String name, int n) {
+            outNames.add(name);
+            outCounts.add(Integer.valueOf(n));
+            return this;
+        }
+    }
+
+    private static final class TransSpec {
+        String name;
+        List<ModeSpec> modes = new ArrayList<ModeSpec>();
+
+        TransSpec(String name) {
+            this.name = name;
+        }
+    }
+
+    private static final class Ticket {
+        int join;
+        String name;
+        int ntot;
+        int cls;
+    }
+
+    /**
+     * Node visits per chain: ARRIVALS per parent cycle, nnodes x nclasses.
+     *
+     * @throws RuntimeException if the net of a chain cannot be solved
+     */
+    public static List<Matrix> snFjVisitsSpn(NetworkStruct sn) {
+        return snFjVisitsSpn(sn, "marking");
+    }
+
+    public static List<Matrix> snFjVisitsSpn(NetworkStruct sn, String method) {
+        List<Result> res = snFjVisitsSpnChains(sn, method);
+        List<Matrix> out = new ArrayList<Matrix>();
+        for (int c = 0; c < res.size(); c++) {
+            String st = res.get(c).status;
+            if (!"ok".equals(st) && !"empty".equals(st)) {
+                throw new RuntimeException("snFjVisitsSpn: chain " + c + ": " + st);
+            }
+            out.add(res.get(c).nodevisits);
+        }
+        return out;
+    }
+
+    /** One {@link Result} per chain. */
+    public static List<Result> snFjVisitsSpnChains(NetworkStruct sn) {
+        return snFjVisitsSpnChains(sn, "marking");
+    }
+
+    /**
+     * Overwrite sn.visits of every chain that crosses a Fork with the
+     * departures per parent cycle. A chain whose net cannot be solved keeps
+     * the visits it had; the returned list names it.
+     */
+    public static List<String> snFjVisitsSpnApply(NetworkStruct sn) {
+        List<String> unsolved = new ArrayList<String>();
+        boolean anyFork = false;
+        for (int i = 0; i < sn.nnodes; i++) anyFork = anyFork || sn.nodetype.get(i) == NodeType.Fork;
+        if (!anyFork) return unsolved;
+        List<Result> res = snFjVisitsSpnChains(sn, "marking");
+        for (int c = 0; c < res.size(); c++) {
+            Result rc = res.get(c);
+            if ("empty".equals(rc.status)) continue;
+            if (!"ok".equals(rc.status)) {
+                unsolved.add("chain " + c + ": " + rc.status);
+                continue;
+            }
+            boolean crosses = false;
+            for (int i = 0; i < sn.nnodes; i++) {
+                if (sn.nodetype.get(i) != NodeType.Fork) continue;
+                for (int s = 0; s < sn.nclasses; s++) crosses = crosses || rc.nodevisits.get(i, s) > 0;
+            }
+            if (!crosses) continue;
+            Matrix v = sn.visits.get(Integer.valueOf(c));
+            Matrix inchainC = sn.inchain.get(c);
+            if (v == null || inchainC == null) continue;
+            for (int k = 0; k < inchainC.length(); k++) {
+                int s = (int) inchainC.get(k);
+                for (int isf = 0; isf < sn.nstateful; isf++) v.set(isf, s, rc.visits.get(isf, s));
+            }
+        }
+        return unsolved;
+    }
+
+    /** One {@link Result} per chain; method is "marking" or "ctmc". */
+    public static List<Result> snFjVisitsSpnChains(NetworkStruct sn, String method) {
+        int I = sn.nnodes;
+        int K = sn.nclasses;
+        Matrix refstatchain = SnGetRefstatChain.snGetRefstatChain(sn, sn.inchain);
+        // a spawn fires on a SERVICE completion, so only at a station
+        int[] spawn = new int[K];
+        for (int r = 0; r < K; r++) {
+            spawn[r] = (sn.classspawn != null && r < sn.classspawn.length()) ? (int) sn.classspawn.get(r) : -1;
+        }
+        boolean[] isst = new boolean[I];
+        for (int i = 0; i < I; i++) isst[i] = sn.nodeToStation.get(i) >= 0;
+        List<Result> out = new ArrayList<Result>();
+        for (int c = 0; c < sn.nchains; c++) {
+            Result res = new Result();
+            Matrix nv = new Matrix(I, K);
+            Matrix dep = new Matrix(I, K);
+            Matrix inchainC = sn.inchain.get(c);
+            int nin = (inchainC == null) ? 0 : inchainC.length();
+            int[] inchain = new int[nin];
+            for (int k = 0; k < nin; k++) inchain[k] = (int) inchainC.get(k);
+            int anchor = (int) sn.stationToNode.get((int) refstatchain.get(c));
+            // one net per closed set of parent states: under parent-class
+            // release a chain can split into classes that never exchange a parent
+            boolean[][] covered = new boolean[I][K];
+            List<int[]> starts = new ArrayList<int[]>();
+            List<boolean[][]> seens = new ArrayList<boolean[][]>();
+            List<Double> weights = new ArrayList<Double>();
+            for (int k = 0; k < nin; k++) {
+                int r = inchain[k];
+                int i0 = (int) sn.stationToNode.get((int) sn.refstat.get(r));
+                if (covered[i0][r] || rowSum(sn, i0, r) <= 0) continue;
+                boolean[][] seen = component(sn, i0, r, spawn, isst);
+                double w = 0;
+                for (int q = 0; q < nin; q++) {
+                    int rq = inchain[q];
+                    int iq = (int) sn.stationToNode.get((int) sn.refstat.get(rq));
+                    double nj = sn.njobs.get(rq);
+                    if (seen[iq][rq] && !covered[iq][rq] && !Double.isInfinite(nj) && !Double.isNaN(nj)) w += nj;
+                }
+                for (int i = 0; i < I; i++)
+                    for (int s = 0; s < K; s++) covered[i][s] = covered[i][s] || seen[i][s];
+                starts.add(new int[]{i0, r});
+                seens.add(seen);
+                weights.add(Double.valueOf(w));
+            }
+            // a closed chain with no job of its own (one fed only by
+            // classspawn) has no parent to follow; its spawner's net walks it
+            boolean closed = true;
+            double pop = 0;
+            for (int k = 0; k < nin; k++) {
+                double nj = sn.njobs.get(inchain[k]);
+                if (Double.isInfinite(nj) || Double.isNaN(nj)) closed = false;
+                else pop += nj;
+            }
+            if (starts.isEmpty() || (closed && pop <= 0)) {
+                res.status = "empty";
+            } else {
+                double wtot = 0;
+                for (Double w : weights) wtot += w.doubleValue();
+                for (int k = 0; k < starts.size(); k++) {
+                    if (wtot > 0 && weights.get(k).doubleValue() <= 0) continue; // no job starts here: its share is zero
+                    Matrix nvk = new Matrix(I, K);
+                    Matrix depk = new Matrix(I, K);
+                    String st = solveComponent(sn, starts.get(k), seens.get(k), anchor, inchain, nvk, depk, method,
+                            spawn, isst);
+                    if (!"ok".equals(st)) {
+                        res.status = st;
+                        nv = new Matrix(I, K);
+                        dep = new Matrix(I, K);
+                        break;
+                    }
+                    double share = (wtot > 0) ? weights.get(k).doubleValue() / wtot : 1.0 / starts.size();
+                    for (int i = 0; i < I; i++) {
+                        for (int s = 0; s < K; s++) {
+                            nv.set(i, s, nv.get(i, s) + share * nvk.get(i, s));
+                            dep.set(i, s, dep.get(i, s) + share * depk.get(i, s));
+                        }
+                    }
+                }
+            }
+            res.nodevisits = nv;
+            res.visits = new Matrix(sn.nstateful, K);
+            for (int isf = 0; isf < sn.nstateful; isf++) {
+                int nd = (int) sn.statefulToNode.get(isf);
+                for (int s = 0; s < K; s++) res.visits.set(isf, s, dep.get(nd, s));
+            }
+            out.add(res);
+        }
+        return out;
+    }
+
+    private static double rowSum(NetworkStruct sn, int i, int r) {
+        int K = sn.nclasses;
+        double s = 0;
+        for (int y = 0; y < sn.nnodes * K; y++) s += sn.rtnodes.get(i * K + r, y);
+        return s;
+    }
+
+    /** States (node, class) a parent token starting at (i0, r0), and the tokens it spawns, can occupy. */
+    private static boolean[][] component(NetworkStruct sn, int i0, int r0, int[] spawn, boolean[] isst) {
+        int I = sn.nnodes;
+        int K = sn.nclasses;
+        boolean[][] seen = new boolean[I][K];
+        List<int[]> todo = new ArrayList<int[]>();
+        todo.add(new int[]{i0, r0});
+        while (!todo.isEmpty()) {
+            int[] x = todo.remove(todo.size() - 1);
+            if (seen[x[0]][x[1]]) continue;
+            seen[x[0]][x[1]] = true;
+            for (int y = 0; y < I * K; y++) {
+                if (sn.rtnodes.get(x[0] * K + x[1], y) > 0) todo.add(new int[]{y / K, y % K});
+            }
+            if (spawn[x[1]] >= 0 && isst[x[0]]) todo.add(new int[]{x[0], spawn[x[1]]});
+            if (sn.nodetype.get(x[0]) == NodeType.Fork) {
+                // the parent reappears at the paired Join in ITS class
+                for (int jn = 0; jn < I; jn++) {
+                    if (sn.fj.get(x[0], jn) > 0) todo.add(new int[]{jn, x[1]});
                 }
             }
         }
-        if (!hasFJ) {
-            return nodevisits;
+        return seen;
+    }
+
+    /** (ntasks, prob) pairs for the link Fork f -> node j in class r, ascending in ntasks. */
+    private static TreeMap<Integer, Double> linkDist(NetworkStruct sn, int f, int r, int j) {
+        int n = 1;
+        double pr = 1.0;
+        TreeMap<Integer, Double> base = new TreeMap<Integer, Double>();
+        Object po = (sn.nodeparam != null) ? sn.nodeparam.get(sn.nodes.get(f)) : null;
+        if (po instanceof ForkNodeParam) {
+            ForkNodeParam fp = (ForkNodeParam) po;
+            DiscreteSampler dist = (fp.fanOutDist != null) ? fp.fanOutDist[j][r] : null;
+            if (dist != null) {
+                Matrix pv = (Matrix) dist.getParam(1).getValue();
+                Matrix xv = (Matrix) dist.getParam(2).getValue();
+                for (int e = 0; e < pv.length(); e++) {
+                    if (pv.get(e) > 0) {
+                        Integer key = Integer.valueOf((int) Math.round(xv.get(e)));
+                        Double old = base.get(key);
+                        base.put(key, Double.valueOf((old == null ? 0.0 : old.doubleValue()) + pv.get(e)));
+                    }
+                }
+            } else if (fp.fanOutLink != null) {
+                n = (int) Math.round(fp.fanOutLink.get(j, r));
+            } else if (!Double.isNaN(fp.fanOut)) {
+                n = (int) Math.round(fp.fanOut);
+            }
+            if (fp.fanOutProb != null) pr = fp.fanOutProb.get(j, r);
         }
+        if (base.isEmpty()) base.put(Integer.valueOf(n), Double.valueOf(1.0));
+        TreeMap<Integer, Double> out = new TreeMap<Integer, Double>();
+        for (Map.Entry<Integer, Double> e : base.entrySet()) {
+            out.put(e.getKey(), Double.valueOf(e.getValue().doubleValue() * pr));
+        }
+        if (pr < 1.0) {
+            Double old = out.get(Integer.valueOf(0));
+            out.put(Integer.valueOf(0), Double.valueOf((old == null ? 0.0 : old.doubleValue()) + (1.0 - pr)));
+        }
+        return out;
+    }
 
-        for (int c = 0; c < nchains; c++) {
-            Matrix inchain_c = inchain.get(c);
-            if (inchain_c == null) continue;
-            for (int kidx = 0; kidx < inchain_c.getNumCols(); kidx++) {
-                int r = (int) inchain_c.get(0, kidx);
+    private static String inName(NetworkStruct sn, int i, int r) {
+        return ((sn.nodetype.get(i) == NodeType.Join) ? "A" : "N") + i + "_" + r;
+    }
 
-                double[][] P_r = new double[I][I];
-                for (int i = 0; i < I; i++) {
-                    for (int j = 0; j < I; j++) {
-                        P_r[i][j] = sn.rtnodes.get(i * K + r, j * K + r);
+    private static String outName(NetworkStruct sn, int i, int r) {
+        return ((sn.nodetype.get(i) == NodeType.Join) ? "O" : "N") + i + "_" + r;
+    }
+
+    private static String solveComponent(NetworkStruct sn, int[] start, boolean[][] seen, int anchor,
+                                         int[] inchain, Matrix nv, Matrix dep, String method,
+                                         int[] spawn, boolean[] isst) {
+        int I = sn.nnodes;
+        int K = sn.nclasses;
+        List<String> placeNames = new ArrayList<String>();
+        List<TransSpec> trans = new ArrayList<TransSpec>();
+        List<Ticket> tickets = new ArrayList<Ticket>();
+        LinkedHashMap<String, String> pend = new LinkedHashMap<String, String>();
+        LinkedHashMap<String, String> defer = new LinkedHashMap<String, String>(); // continuations of a spawn
+        boolean kill = false;
+        for (int i = 0; i < I; i++) {
+            for (int r = 0; r < K; r++) {
+                if (!seen[i][r]) continue;
+                addPlace(placeNames, inName(sn, i, r));
+                addPlace(placeNames, outName(sn, i, r));
+            }
+        }
+        for (int i = 0; i < I; i++) {
+            for (int r = 0; r < K; r++) {
+                if (!seen[i][r]) continue;
+                List<int[]> dests = new ArrayList<int[]>();
+                List<Double> dprob = new ArrayList<Double>();
+                for (int y = 0; y < I * K; y++) {
+                    double p = sn.rtnodes.get(i * K + r, y);
+                    if (p > 0) {
+                        dests.add(new int[]{y / K, y % K});
+                        dprob.add(Double.valueOf(p));
                     }
                 }
-
-                int refnode = (int) sn.stationToNode.get((int) refstat.get(r));
-                boolean[] visited = new boolean[I];
-                visited[refnode] = true;
-                boolean changed = true;
-                while (changed) {
-                    changed = false;
-                    for (int i = 0; i < I; i++) {
-                        if (visited[i]) {
-                            for (int j = 0; j < I; j++) {
-                                if (P_r[i][j] > 0 && !visited[j]) {
-                                    visited[j] = true;
-                                    changed = true;
-                                }
-                            }
+                NodeType nt = sn.nodetype.get(i);
+                if (nt == NodeType.Join) {
+                    // an arrival in class r joins the common waiting place
+                    addPlace(placeNames, "W" + i);
+                    addPlace(placeNames, "Ctl");
+                    TransSpec ta = new TransSpec("TA" + i + "_" + r);
+                    ta.modes.add(new ModeSpec(1.0, false).in(inName(sn, i, r), 1).out("W" + i, 1).out("Ctl", 1));
+                    trans.add(ta);
+                }
+                if (nt != NodeType.Fork) {
+                    if (!dests.isEmpty() && spawn[r] >= 0 && isst[i]) {
+                        // the spawned token walks; the continuation is deferred
+                        // until the surplus token it adds (Kill) has died
+                        String sp = inName(sn, i, spawn[r]);
+                        addPlace(placeNames, "Kill");
+                        kill = true;
+                        TransSpec t = new TransSpec("T" + outName(sn, i, r));
+                        for (int k = 0; k < dests.size(); k++) {
+                            String tgt = inName(sn, dests.get(k)[0], dests.get(k)[1]);
+                            String dn = "D" + tgt;
+                            addPlace(placeNames, dn);
+                            defer.put(dn, tgt);
+                            t.modes.add(new ModeSpec(dprob.get(k).doubleValue(), false)
+                                    .in(outName(sn, i, r), 1).out(sp, 1).out(dn, 1).out("Kill", 1));
                         }
-                    }
-                }
-
-                boolean hasFork = false;
-                for (int i = 0; i < I; i++) {
-                    if (visited[i] && sn.nodetype.get(i) == NodeType.Fork) {
-                        hasFork = true;
-                        break;
-                    }
-                }
-                if (!hasFork) {
-                    for (int i = 0; i < I; i++) {
-                        if (visited[i]) {
-                            nodevisits.get(c).set(i, r, 1.0);
+                        trans.add(t);
+                    } else if (!dests.isEmpty()) {
+                        TransSpec t = new TransSpec("T" + outName(sn, i, r));
+                        for (int k = 0; k < dests.size(); k++) {
+                            // inh marks the Sink's wrap to the Source, held back while a
+                            // sibling of a join-less fork is still to be absorbed
+                            t.modes.add(new ModeSpec(dprob.get(k).doubleValue(), nt == NodeType.Sink)
+                                    .in(outName(sn, i, r), 1)
+                                    .out(inName(sn, dests.get(k)[0], dests.get(k)[1]), 1));
                         }
+                        trans.add(t);
                     }
                     continue;
                 }
-
-                double[] visits_r = buildAndSolveSpn(sn, P_r, visited, r, refnode);
-                for (int i = 0; i < I; i++) {
-                    nodevisits.get(c).set(i, r, visits_r[i]);
-                }
-            }
-
-            int refclass0 = (int) inchain_c.get(0, 0);
-            int refnode_c = (int) sn.stationToNode.get((int) refstat.get(refclass0));
-            for (int kidx = 0; kidx < inchain_c.getNumCols(); kidx++) {
-                int r = (int) inchain_c.get(0, kidx);
-                double normVal = nodevisits.get(c).get(refnode_c, r);
-                if (normVal > GlobalConstants.FineTol) {
-                    for (int i = 0; i < I; i++) {
-                        nodevisits.get(c).set(i, r, nodevisits.get(c).get(i, r) / normVal);
+                int jn = -1;
+                int njn = 0;
+                for (int j = 0; j < I; j++) {
+                    if (sn.fj.get(i, j) > 0) {
+                        if (jn < 0) jn = j;
+                        njn++;
                     }
                 }
-            }
-        }
-
-        return nodevisits;
-    }
-
-    private static List<Integer> resolveForkDests(NetworkStruct sn, double[][] P_r, boolean[] visited, int forkNd) {
-        return resolveForkDests(sn, P_r, visited, forkNd, 0, 1.0, null);
-    }
-
-    /**
-     * Recursively resolve a Fork's destinations down to station nodes.
-     *
-     * <p>When {@code weights} is non-null it collects the EXPECTED number of
-     * tasks each leaf receives per firing of the outermost fork: P(branch fires)
-     * times E[tasks on that link], multiplied down through any nesting. A plain
-     * fork gives every link exactly 1, so the weighted leaf count collapses to
-     * the leaf count it always was.</p>
-     */
-    private static List<Integer> resolveForkDests(NetworkStruct sn, double[][] P_r, boolean[] visited,
-                                                  int forkNd, int r, double w, List<Double> weights) {
-        List<Integer> stDests = new ArrayList<Integer>();
-        ForkNodeParam fp = null;
-        Object po = (sn.nodeparam != null) ? sn.nodeparam.get(sn.nodes.get(forkNd)) : null;
-        if (po instanceof ForkNodeParam) fp = (ForkNodeParam) po;
-        boolean hasFan = fp != null && fp.fanOutLink != null;
-        for (int bd = 0; bd < sn.nnodes; bd++) {
-            if (P_r[forkNd][bd] > 0 && visited[bd]) {
-                double wbd = w;
-                if (hasFan) wbd = w * fp.fanOutProb.get(bd, r) * fp.fanOutLink.get(bd, r);
-                if (sn.nodetype.get(bd) == NodeType.Fork) {
-                    stDests.addAll(resolveForkDests(sn, P_r, visited, bd, r, wbd, weights));
-                } else if (sn.isstation.get(bd, 0) > 0) {
-                    stDests.add(bd);
-                    if (weights != null) weights.add(Double.valueOf(wbd));
+                if (njn > 1) return "fork with several joins";
+                List<List<Map.Entry<Integer, Double>>> dists = new ArrayList<List<Map.Entry<Integer, Double>>>();
+                int nreal = 1;
+                for (int k = 0; k < dests.size(); k++) {
+                    List<Map.Entry<Integer, Double>> d =
+                            new ArrayList<Map.Entry<Integer, Double>>(linkDist(sn, i, r, dests.get(k)[0]).entrySet());
+                    dists.add(d);
+                    nreal *= d.size();
                 }
-            }
-        }
-        return stDests;
-    }
-
-    private static double[] buildAndSolveSpn(NetworkStruct sn, double[][] P_r, boolean[] visited, int r, int refnode) {
-        int I = sn.nnodes;
-        double[] visits_r = new double[I];
-
-        List<Integer> visitedNodes = new ArrayList<Integer>();
-        for (int i = 0; i < I; i++) {
-            if (visited[i]) visitedNodes.add(i);
-        }
-        if (visitedNodes.isEmpty()) return visits_r;
-
-        List<Integer> stationNodes = new ArrayList<Integer>();
-        List<Integer> forkNodes = new ArrayList<Integer>();
-        List<Integer> joinNodes = new ArrayList<Integer>();
-        for (Integer nd : visitedNodes) {
-            NodeType nt = sn.nodetype.get(nd);
-            if (nt == NodeType.Fork) {
-                forkNodes.add(nd);
-            } else if (nt == NodeType.Join) {
-                joinNodes.add(nd);
-            } else if (sn.isstation.get(nd, 0) > 0 && nt != NodeType.Source && nt != NodeType.Sink) {
-                stationNodes.add(nd);
-            }
-        }
-
-        Map<Integer, Integer> joinLeaves = new HashMap<Integer, Integer>();
-        for (int pass = 0; pass < joinNodes.size(); pass++) {
-            for (Integer jnd : joinNodes) {
-                int lc = 0;
-                for (int srcNd = 0; srcNd < I; srcNd++) {
-                    if (P_r[srcNd][jnd] > 0 && visited[srcNd]) {
-                        if (sn.nodetype.get(srcNd) == NodeType.Join && joinLeaves.containsKey(srcNd)) {
-                            lc += joinLeaves.get(srcNd);
-                        } else {
-                            lc += 1;
+                TransSpec tf = new TransSpec("T" + outName(sn, i, r));
+                for (int q = 0; q < nreal; q++) {
+                    // the q-th realisation: one (count, prob) pair per link
+                    int rem = q;
+                    double prob = 1.0;
+                    int ntot = 0;
+                    ModeSpec md = new ModeSpec(1.0, false).in(outName(sn, i, r), 1);
+                    for (int k = 0; k < dests.size(); k++) {
+                        Map.Entry<Integer, Double> e = dists.get(k).get(rem % dists.get(k).size());
+                        rem /= dists.get(k).size();
+                        int n = e.getKey().intValue();
+                        prob *= e.getValue().doubleValue();
+                        ntot += n;
+                        if (n > 0) {
+                            // CONTROL: siblings wait in a pending place and move one
+                            // at a time (Ctl + tokens in motion = 1)
+                            String tgt = inName(sn, dests.get(k)[0], dests.get(k)[1]);
+                            String pn = "P" + tgt;
+                            addPlace(placeNames, pn);
+                            md.out(pn, n);
+                            pend.put(pn, tgt);
                         }
                     }
+                    addPlace(placeNames, "Ctl");
+                    md.out("Ctl", 1);
+                    if (jn >= 0) {
+                        Ticket tk = new Ticket();
+                        tk.join = jn;
+                        tk.name = "K" + i + "_" + r + "_" + q;
+                        tk.ntot = ntot;
+                        tk.cls = r;
+                        addPlace(placeNames, tk.name);
+                        tickets.add(tk);
+                        md.out(tk.name, 1);
+                    } else if (ntot > 1) {
+                        // no join closes this fork: all siblings but one die at the Sink
+                        addPlace(placeNames, "Kill");
+                        kill = true;
+                        md.out("Kill", ntot - 1);
+                    }
+                    md.rate = prob;
+                    if (prob > 0) tf.modes.add(md);
                 }
-                joinLeaves.put(jnd, lc);
+                trans.add(tf);
             }
         }
-
-        double B = 0.0;
-        for (Integer fnd : forkNodes) {
-            boolean isOutermost = true;
-            for (int srcNd = 0; srcNd < I; srcNd++) {
-                if (P_r[srcNd][fnd] > 0 && visited[srcNd]) {
-                    if (sn.nodetype.get(srcNd) == NodeType.Join) {
-                        isOutermost = false;
-                        break;
+        Map<Integer, TransSpec> joinTrans = new TreeMap<Integer, TransSpec>();
+        for (Ticket tk : tickets) {
+            TransSpec tj = joinTrans.get(Integer.valueOf(tk.join));
+            if (tj == null) {
+                tj = new TransSpec("TJ" + tk.join);
+                joinTrans.put(Integer.valueOf(tk.join), tj);
+                addPlace(placeNames, "W" + tk.join);
+            }
+            double req = -1;
+            Object po = (sn.nodeparam != null) ? sn.nodeparam.get(sn.nodes.get(tk.join)) : null;
+            if (po instanceof JoinNodeParam) {
+                JoinNodeParam jp = (JoinNodeParam) po;
+                Double v = (jp.joinRequired != null) ? jp.joinRequired.get(sn.jobclasses.get(tk.cls)) : null;
+                if (v != null) req = v.doubleValue();
+            }
+            if (tk.ntot < Math.max(req, 1)) continue; // the join can never fire on this realisation
+            String o = "O" + tk.join + "_" + tk.cls;
+            addPlace(placeNames, o);
+            tj.modes.add(new ModeSpec(1.0, false).in(tk.name, 1).in("Ctl", 1).in("W" + tk.join, tk.ntot).out(o, 1));
+        }
+        trans.addAll(joinTrans.values());
+        if (kill) {
+            // a surplus token dies at the Sink or at a node it cannot leave
+            TransSpec tk = new TransSpec("TKill");
+            for (int i = 0; i < I; i++) {
+                NodeType nt = sn.nodetype.get(i);
+                for (int r = 0; r < K; r++) {
+                    if (seen[i][r] && (nt == NodeType.Sink
+                            || (nt != NodeType.Fork && nt != NodeType.Join && rowSum(sn, i, r) <= 0))) {
+                        tk.modes.add(new ModeSpec(1.0, false).in(outName(sn, i, r), 1).in("Kill", 1).out("Ctl", 1));
                     }
                 }
             }
-            if (isOutermost) {
-                List<Double> leafw = new ArrayList<Double>();
-                List<Integer> leafs = resolveForkDests(sn, P_r, visited, fnd, r, 1.0, leafw);
-                if (leafs.isEmpty()) {
-                    line_error(mfilename(new Object() {}),
-                            "A Fork reaches no station on any branch, so the auxiliary net has "
-                            + "nothing to synchronize.");
-                }
-                // The EXPECTED sibling count, which is the leaf count exactly
-                // when every link is certain and carries one task.
-                double expected = 0.0;
-                for (Double d : leafw) expected += d.doubleValue();
-                if (expected <= 0.0) {
-                    line_error(mfilename(new Object() {}),
-                            "A Fork emits no task in expectation, so its Join can never fire; at "
-                            + "least one branch must be certain to emit at least one task.");
-                }
-                if (expected > B) B = expected;
-            }
+            if (tk.modes.isEmpty()) return "surplus tokens with no Sink or end node to die at";
+            addPlace(placeNames, "Ctl");
+            trans.add(tk);
         }
-        if (B == 0.0) B = 1.0;
-
-        // THE NET BELOW IS THE PLAIN FORK'S NET. It puts B tokens in a closed
-        // SPN whose pre-fork transition emits ONE token per branch, so it is
-        // balanced only when every branch carries exactly one task: give it a
-        // fork whose links carry three each, and it deadlocks and reports zero
-        // throughput everywhere. Under a variable forking level B is the
-        // expected sibling count, which is generally not an integer either --
-        // and a fractional token population is not a net anyone can enumerate.
-        // The rule that solve produces is available in closed form and is what
-        // answers whenever the fork varies. The plain fork keeps taking the
-        // solve, which is what holds the two in step.
-        boolean isVariableFork = false;
-        for (Integer fnd : forkNodes) {
-            Object po = (sn.nodeparam != null) ? sn.nodeparam.get(sn.nodes.get(fnd)) : null;
-            if (!(po instanceof ForkNodeParam)) continue;
-            ForkNodeParam fp = (ForkNodeParam) po;
-            if (fp.fanOutLink == null) continue;
-            for (int k = 0; k < fp.fanOutLink.getNumRows() && !isVariableFork; k++)
-                for (int rr = 0; rr < fp.fanOutLink.getNumCols() && !isVariableFork; rr++) {
-                    if (fp.fanOutProb.get(k, rr) == 0.0) continue;  // link not taken
-                    if (fp.fanOutProb.get(k, rr) != 1.0) isVariableFork = true;
-                    if (fp.fanOutLink.get(k, rr) != fp.fanOut) isVariableFork = true;
-                    if (fp.fanOutDist != null && fp.fanOutDist[k][rr] != null) isVariableFork = true;
-                }
+        for (Map.Entry<String, String> e : pend.entrySet()) {
+            TransSpec tp = new TransSpec("TP" + e.getKey());
+            tp.modes.add(new ModeSpec(1.0, false).in(e.getKey(), 1).in("Ctl", 1).out(e.getValue(), 1));
+            trans.add(tp);
         }
-        if (isVariableFork || Math.abs(B - Math.round(B)) > GlobalConstants.FineTol) {
-            return closedFormVisits(sn, P_r, visited, forkNodes, stationNodes, B);
-        }
-        int Bint = (int) Math.round(B);
-
-        Network model = new Network("fj_spn_aux");
-
-        Place[] places = new Place[I];
-        for (Integer nd : stationNodes) {
-            places[nd] = new Place(model, "P_" + sn.nodenames.get(nd));
+        for (Map.Entry<String, String> e : defer.entrySet()) {
+            TransSpec td = new TransSpec("T" + e.getKey());
+            td.modes.add(new ModeSpec(1.0, true).in(e.getKey(), 1).in("Ctl", 1).out(e.getValue(), 1));
+            trans.add(td);
         }
 
-        Place[] preJoin = new Place[I];
-        for (Integer nd : stationNodes) {
-            for (int dstNd = 0; dstNd < I; dstNd++) {
-                if (P_r[nd][dstNd] > 0 && visited[dstNd] && sn.nodetype.get(dstNd) == NodeType.Join) {
-                    preJoin[nd] = new Place(model, "P_" + sn.nodenames.get(nd) + "_done");
-                    break;
-                }
-            }
+        String startName = outName(sn, start[0], start[1]);
+        Map<String, Double> tput = new HashMap<String, Double>();
+        if (!"ctmc".equals(method)) {
+            String st = tokenGame(trans, placeNames, startName, kill, tput);
+            if (!"ok".equals(st)) return st;
+        } else {
+            String st = solveWithCtmc(trans, placeNames, startName, kill, tput);
+            if (!"ok".equals(st)) return st;
         }
-
-        for (Integer jnd : joinNodes) {
-            for (int dstNd = 0; dstNd < I; dstNd++) {
-                if (P_r[jnd][dstNd] > 0 && visited[dstNd] && sn.nodetype.get(dstNd) == NodeType.Join) {
-                    preJoin[jnd] = new Place(model, "P_" + sn.nodenames.get(jnd) + "_done");
-                    break;
-                }
-            }
+        double ref = 0;
+        for (int r : inchain) {
+            if (seen[anchor][r]) ref += tp(tput, outName(sn, anchor, r));
         }
-
-        Place[] interJF = new Place[I];
-        for (Integer jnd : joinNodes) {
-            for (int dstNd = 0; dstNd < I; dstNd++) {
-                if (P_r[jnd][dstNd] > 0 && visited[dstNd] && sn.nodetype.get(dstNd) == NodeType.Fork) {
-                    interJF[jnd] = new Place(model, "P_" + sn.nodenames.get(jnd) + "_to_" + sn.nodenames.get(dstNd));
-                    break;
-                }
-            }
-        }
-
-        ClosedClass jobclass = new ClosedClass(model, "Token", Bint, places[refnode]);
-
-        List<Transition> transitions = new ArrayList<Transition>();
-        List<List<Place>> transInfoInPlaces = new ArrayList<List<Place>>();
-        List<List<Place>> transInfoOutPlaces = new ArrayList<List<Place>>();
-
-        for (Integer nd : stationNodes) {
-            int ist = (int) sn.nodeToStation.get(nd);
-
-            boolean isTimed = false;
-            double rate = 0.0;
-            if (ist >= 0 && !sn.rates.isEmpty() && ist < sn.rates.getNumRows() && r < sn.rates.getNumCols()) {
-                double rateVal = sn.rates.get(ist, r);
-                if (rateVal > 0 && !Double.isInfinite(rateVal)) {
-                    rate = rateVal;
-                    isTimed = true;
-                }
-            }
-
-            List<Place> outPlaces = new ArrayList<Place>();
-            int enableCount = 1;
-            for (int dstNd = 0; dstNd < I; dstNd++) {
-                if (P_r[nd][dstNd] <= 0 || !visited[dstNd]) continue;
-
-                if (sn.nodetype.get(dstNd) == NodeType.Fork) {
-                    List<Integer> forkDests = resolveForkDests(sn, P_r, visited, dstNd);
-                    enableCount = Bint;
-                    for (Integer fd : forkDests) {
-                        if (places[fd] != null) outPlaces.add(places[fd]);
-                    }
-                } else if (sn.nodetype.get(dstNd) == NodeType.Join) {
-                    if (preJoin[nd] != null) outPlaces.add(preJoin[nd]);
-                } else if (sn.isstation.get(dstNd, 0) > 0) {
-                    if (places[dstNd] != null) outPlaces.add(places[dstNd]);
-                }
-            }
-
-            if (outPlaces.isEmpty()) continue;
-
-            String tName = "T_svc_" + sn.nodenames.get(nd);
-            Transition T = new Transition(model, tName);
-            Mode mode = T.addMode("serve");
-
-            if (isTimed) {
-                T.setDistribution(mode, new Exp(rate));
-            } else {
-                T.setTimingStrategy(mode, TimingStrategy.IMMEDIATE);
-                T.setFiringWeights(mode, 1.0);
-            }
-
-            T.setEnablingConditions(mode, jobclass, places[nd], enableCount);
-            T.setFiringOutcome(mode, jobclass, places[nd], -enableCount);
-            for (Place op : outPlaces) {
-                T.setFiringOutcome(mode, jobclass, op, 1);
-            }
-
-            transitions.add(T);
-            List<Place> inList = new ArrayList<Place>();
-            inList.add(places[nd]);
-            transInfoInPlaces.add(inList);
-            transInfoOutPlaces.add(outPlaces);
-        }
-
-        for (Integer jnd : joinNodes) {
-            List<Place> inPlaces = new ArrayList<Place>();
-            List<Integer> inSrcNodes = new ArrayList<Integer>();
-            for (int srcNd = 0; srcNd < I; srcNd++) {
-                if (P_r[srcNd][jnd] > 0 && visited[srcNd]) {
-                    if (preJoin[srcNd] != null) {
-                        inPlaces.add(preJoin[srcNd]);
-                        inSrcNodes.add(srcNd);
-                    }
-                }
-            }
-            if (inPlaces.isEmpty()) continue;
-
-            int[] enCounts = new int[inPlaces.size()];
-            for (int ii = 0; ii < enCounts.length; ii++) enCounts[ii] = 1;
-            for (int ii = 0; ii < inSrcNodes.size(); ii++) {
-                int srcNd = inSrcNodes.get(ii);
-                if (sn.nodetype.get(srcNd) == NodeType.Join && joinLeaves.containsKey(srcNd)) {
-                    enCounts[ii] = joinLeaves.get(srcNd);
-                }
-            }
-
-            int produceCount;
-            if (joinLeaves.containsKey(jnd)) {
-                produceCount = joinLeaves.get(jnd);
-            } else {
-                int sum = 0;
-                for (int ec : enCounts) sum += ec;
-                produceCount = sum;
-            }
-
-            List<Place> outPlaces = new ArrayList<Place>();
-            for (int dstNd = 0; dstNd < I; dstNd++) {
-                if (P_r[jnd][dstNd] <= 0 || !visited[dstNd]) continue;
-
-                if (sn.nodetype.get(dstNd) == NodeType.Fork) {
-                    if (interJF[jnd] != null) outPlaces.add(interJF[jnd]);
-                } else if (sn.nodetype.get(dstNd) == NodeType.Join) {
-                    if (preJoin[jnd] != null) outPlaces.add(preJoin[jnd]);
-                } else if (sn.isstation.get(dstNd, 0) > 0) {
-                    if (places[dstNd] != null) outPlaces.add(places[dstNd]);
-                }
-            }
-            if (outPlaces.isEmpty()) continue;
-
-            String tName = "T_join_" + sn.nodenames.get(jnd);
-            Transition T = new Transition(model, tName);
-            Mode mode = T.addMode("sync");
-            T.setTimingStrategy(mode, TimingStrategy.IMMEDIATE);
-            T.setFiringWeights(mode, 1.0);
-
-            for (int ii = 0; ii < inPlaces.size(); ii++) {
-                T.setEnablingConditions(mode, jobclass, inPlaces.get(ii), enCounts[ii]);
-                T.setFiringOutcome(mode, jobclass, inPlaces.get(ii), -enCounts[ii]);
-            }
-            for (Place op : outPlaces) {
-                T.setFiringOutcome(mode, jobclass, op, produceCount);
-            }
-
-            transitions.add(T);
-            transInfoInPlaces.add(inPlaces);
-            transInfoOutPlaces.add(outPlaces);
-        }
-
-        for (Integer jnd : joinNodes) {
-            if (interJF[jnd] == null) continue;
-
-            for (int dstNd = 0; dstNd < I; dstNd++) {
-                if (P_r[jnd][dstNd] <= 0 || !visited[dstNd]) continue;
-                if (sn.nodetype.get(dstNd) != NodeType.Fork) continue;
-
-                List<Integer> forkDests = resolveForkDests(sn, P_r, visited, dstNd);
-                if (forkDests.isEmpty()) continue;
-
-                String tName = "T_fork_" + sn.nodenames.get(jnd) + "_" + sn.nodenames.get(dstNd);
-                Transition T = new Transition(model, tName);
-                Mode mode = T.addMode("fork");
-                T.setTimingStrategy(mode, TimingStrategy.IMMEDIATE);
-                T.setFiringWeights(mode, 1.0);
-
-                T.setEnablingConditions(mode, jobclass, interJF[jnd], Bint);
-                T.setFiringOutcome(mode, jobclass, interJF[jnd], -Bint);
-                List<Place> forkOut = new ArrayList<Place>();
-                for (Integer fd : forkDests) {
-                    if (places[fd] != null) {
-                        T.setFiringOutcome(mode, jobclass, places[fd], 1);
-                        forkOut.add(places[fd]);
-                    }
-                }
-
-                transitions.add(T);
-                List<Place> inList = new ArrayList<Place>();
-                inList.add(interJF[jnd]);
-                transInfoInPlaces.add(inList);
-                transInfoOutPlaces.add(forkOut);
-            }
-        }
-
-        RoutingMatrix R = model.initRoutingMatrix();
-        for (int tidx = 0; tidx < transitions.size(); tidx++) {
-            Transition T = transitions.get(tidx);
-            List<Place> inPl = transInfoInPlaces.get(tidx);
-            List<Place> outPl = transInfoOutPlaces.get(tidx);
-            for (Place ip : inPl) {
-                R.set(jobclass, jobclass, ip, T, 1.0);
-            }
-            for (Place op : outPl) {
-                R.set(jobclass, jobclass, T, op, 1.0);
-            }
-        }
-        model.link(R);
-
-        places[refnode].setState(Bint);
+        if (Double.isNaN(ref) || Double.isInfinite(ref) || ref < 1e-12) return "deadlock";
         for (int i = 0; i < I; i++) {
-            if (places[i] != null && i != refnode) {
-                places[i].setState(0);
+            for (int r = 0; r < K; r++) {
+                if (!seen[i][r]) continue;
+                nv.set(i, r, tp(tput, inName(sn, i, r)) / ref);
+                dep.set(i, r, tp(tput, outName(sn, i, r)) / ref);
             }
-            if (preJoin[i] != null) preJoin[i].setState(0);
-            if (interJF[i] != null) interJF[i].setState(0);
         }
+        return "ok";
+    }
+
+    /** Stationary place throughputs of the net, from its marking graph. */
+    private static String tokenGame(List<TransSpec> trans, List<String> placeNames, String startName,
+                                    boolean kill, Map<String, Double> tput) {
+        final int maxStates = 10000;
+        int P = placeNames.size();
+        Map<String, Integer> idx = new HashMap<String, Integer>();
+        for (int k = 0; k < P; k++) idx.put(placeNames.get(k), Integer.valueOf(k));
+        List<ModeSpec> modes = new ArrayList<ModeSpec>();
+        for (TransSpec ts : trans) {
+            for (ModeSpec md : ts.modes) {
+                if (md.rate > 0) modes.add(md);
+            }
+        }
+        int kidx = idx.containsKey("Kill") ? idx.get("Kill").intValue() : -1;
+        int[] m0 = new int[P];
+        m0[idx.get(startName).intValue()] = 1;
+        // markings are looked up in lexicographic order; the list keeps discovery order
+        TreeMap<int[], Integer> states = new TreeMap<int[], Integer>(new Comparator<int[]>() {
+            @Override
+            public int compare(int[] x, int[] y) {
+                for (int k = 0; k < x.length; k++) {
+                    if (x[k] != y[k]) return x[k] < y[k] ? -1 : 1;
+                }
+                return 0;
+            }
+        });
+        List<int[]> order = new ArrayList<int[]>();
+        states.put(m0, Integer.valueOf(0));
+        order.add(m0);
+        List<int[]> edges = new ArrayList<int[]>(); // from, to, mode
+        for (int h = 0; h < order.size(); h++) {
+            int[] mk = order.get(h);
+            for (int q = 0; q < modes.size(); q++) {
+                ModeSpec md = modes.get(q);
+                if (md.inh && kill && kidx >= 0 && mk[kidx] >= 1) continue;
+                boolean enabled = true;
+                int[] need = new int[P];
+                for (int a = 0; a < md.inNames.size(); a++) {
+                    need[idx.get(md.inNames.get(a)).intValue()] += md.inCounts.get(a).intValue();
+                }
+                for (int k = 0; k < P; k++) enabled = enabled && mk[k] >= need[k];
+                if (!enabled) continue;
+                int[] nx = mk.clone();
+                for (int k = 0; k < P; k++) nx[k] -= need[k];
+                for (int b = 0; b < md.outNames.size(); b++) {
+                    nx[idx.get(md.outNames.get(b)).intValue()] += md.outCounts.get(b).intValue();
+                }
+                Integer at = states.get(nx);
+                if (at == null) {
+                    if (order.size() >= maxStates) return "more than " + maxStates + " markings (unbounded net?)";
+                    at = Integer.valueOf(order.size());
+                    states.put(nx, at);
+                    order.add(nx);
+                }
+                edges.add(new int[]{h, at.intValue(), q});
+            }
+        }
+        int n = order.size();
+        Matrix Q = new Matrix(n, n);
+        for (int[] e : edges) {
+            double r = modes.get(e[2]).rate;
+            Q.set(e[0], e[1], Q.get(e[0], e[1]) + r);
+            Q.set(e[0], e[0], Q.get(e[0], e[0]) - r);
+        }
+        Matrix pi = ctmc_solve(Q);
+        for (int[] e : edges) {
+            ModeSpec md = modes.get(e[2]);
+            double flow = pi.get(e[0]) * md.rate;
+            for (int a = 0; a < md.inNames.size(); a++) {
+                String name = md.inNames.get(a);
+                tput.put(name, Double.valueOf(tp(tput, name) + flow * md.inCounts.get(a).intValue()));
+            }
+        }
+        return "ok";
+    }
+
+    /** The same net, built as a Network of Places and Transitions and given to SolverCTMC. */
+    private static String solveWithCtmc(List<TransSpec> trans, List<String> placeNames, String startName,
+                                        boolean kill, Map<String, Double> tput) {
+        Network model = new Network("fj_spn_aux");
+        Map<String, Place> pl = new HashMap<String, Place>();
+        for (String name : placeNames) pl.put(name, new Place(model, name));
+        ClosedClass jobclass = new ClosedClass(model, "Tok", 1, pl.get(startName));
+        List<Node[]> arcs = new ArrayList<Node[]>();
+        for (TransSpec ts : trans) {
+            if (ts.modes.isEmpty()) continue;
+            Transition T = new Transition(model, ts.name);
+            for (int k = 0; k < ts.modes.size(); k++) {
+                ModeSpec md = ts.modes.get(k);
+                Mode mode = T.addMode("m" + k);
+                T.setDistribution(mode, new Exp(md.rate));
+                for (int a = 0; a < md.inNames.size(); a++) {
+                    Place p = pl.get(md.inNames.get(a));
+                    T.setEnablingConditions(mode, jobclass, p, md.inCounts.get(a).intValue());
+                    T.setFiringOutcome(mode, jobclass, p, -md.inCounts.get(a).intValue());
+                    arcs.add(new Node[]{p, T});
+                }
+                if (md.inh && kill) {
+                    T.setInhibitingConditions(mode, jobclass, pl.get("Kill"), 1);
+                    arcs.add(new Node[]{pl.get("Kill"), T});
+                }
+                for (int b = 0; b < md.outNames.size(); b++) {
+                    Place p = pl.get(md.outNames.get(b));
+                    T.setFiringOutcome(mode, jobclass, p, md.outCounts.get(b).intValue());
+                    arcs.add(new Node[]{T, p});
+                }
+            }
+        }
+        RoutingMatrix R = model.initRoutingMatrix();
+        for (Node[] a : arcs) R.set(jobclass, jobclass, a[0], a[1], 1.0);
+        model.link(R);
+        for (String name : placeNames) pl.get(name).setState(name.equals(startName) ? 1 : 0);
 
         try {
-            SolverCTMC solver = new SolverCTMC(model);
-            NetworkAvgTable avg = (NetworkAvgTable) solver.getAvgTable();
-
-            List<String> stationNames = avg.getStationNames();
-            List<Double> tputVals = avg.getTput();
-
-            for (Integer nd : visitedNodes) {
-                if (places[nd] != null) {
-                    String placeName = places[nd].getName();
-                    for (int row = 0; row < stationNames.size(); row++) {
-                        if (stationNames.get(row).equals(placeName)) {
-                            visits_r[nd] = tputVals.get(row);
-                            break;
-                        }
-                    }
-                }
+            SolverOptions options = SolverCTMC.defaultOptions();
+            options.verbose = jline.VerboseLevel.SILENT;
+            NetworkAvgTable avg = (NetworkAvgTable) new SolverCTMC(model, options).getAvgTable();
+            List<String> names = avg.getStationNames();
+            List<Double> vals = avg.getTput();
+            for (int row = 0; row < names.size(); row++) {
+                if (!tput.containsKey(names.get(row))) tput.put(names.get(row), vals.get(row));
             }
-        } catch (Exception e) {
-            InputOutput.line_warning("snFjVisitsSpn", "SPN CTMC solve failed for class " + r + ": " + e.getMessage());
+        } catch (RuntimeException e) {
+            return String.valueOf(e.getMessage());
         }
-
-        return visits_r;
+        return "ok";
     }
 
-    /**
-     * The visit rule the SPN solve produces, evaluated directly.
-     *
-     * <p>Used when the circulating population B is FRACTIONAL, which a variable
-     * forking level makes it: there is no net with a fractional token count to
-     * build, so there is nothing to solve. A station outside the fork-join
-     * region carries 1, one inside it carries 1/B, and a Fork or a Join, which
-     * holds no Place, carries 0.</p>
-     */
-    private static double[] closedFormVisits(NetworkStruct sn, double[][] P_r, boolean[] visited,
-                                             List<Integer> forkNodes, List<Integer> stationNodes,
-                                             double B) {
-        int I = sn.nnodes;
-        double[] visits_r = new double[I];
-        boolean[] inRegion = new boolean[I];
-        for (Integer fnd : forkNodes) {
-            boolean outermost = true;
-            for (int srcNd = 0; srcNd < I && outermost; srcNd++)
-                if (P_r[srcNd][fnd] > 0 && visited[srcNd]
-                        && sn.nodetype.get(srcNd) == NodeType.Join) outermost = false;
-            if (!outermost) continue;  // a serial stage, inside a region already fixed
-            List<Integer> frontier = new ArrayList<Integer>();
-            frontier.add(fnd);
-            for (int h = 0; h < frontier.size(); h++) {
-                int nd = frontier.get(h).intValue();
-                for (int j = 0; j < I; j++) {
-                    if (!(P_r[nd][j] > 0) || !visited[j]) continue;
-                    if (sn.nodetype.get(j) == NodeType.Join || inRegion[j]) continue;
-                    inRegion[j] = true;
-                    frontier.add(Integer.valueOf(j));
-                }
-            }
-        }
-        for (Integer nd : stationNodes) {
-            visits_r[nd.intValue()] = inRegion[nd.intValue()] ? (1.0 / B) : 1.0;
-        }
-        return visits_r;
+    private static void addPlace(List<String> names, String name) {
+        if (!names.contains(name)) names.add(name);
+    }
+
+    private static double tp(Map<String, Double> tput, String name) {
+        Double v = tput.get(name);
+        return (v == null) ? 0.0 : v.doubleValue();
     }
 }

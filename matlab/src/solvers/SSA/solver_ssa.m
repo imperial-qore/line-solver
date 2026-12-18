@@ -1,4 +1,4 @@
-function [pi,SSq,arvRates,depRates,tranSysState,tranSync,sn,dlyRates,startRates,preemptRates,tranStartTag,tranPreemptTag]=solver_ssa(sn, init_state, options, eventCache)
+function [pi,SSq,arvRates,depRates,tranSysState,tranSync,sn,dlyRates,startRates,preemptRates,tranStartTag,tranPreemptTag,tranStateIdx]=solver_ssa(sn, init_state, options, eventCache, transientPath)
 % [PI,SSQ,ARVRATES,DEPRATES,TRANSYSSTATE,QN,DLYRATES,STARTRATES,PREEMPTRATES,TRANSTARTTAG,TRANPREEMPTTAG]=SOLVER_SSA(QN,OPTIONS)
 %
 % STARTRATES and PREEMPTRATES are the derived START/PREEMPT rates per unique
@@ -10,9 +10,17 @@ function [pi,SSq,arvRates,depRates,tranSysState,tranSync,sn,dlyRates,startRates,
 % actually FIRED at step e, as rows [statefulIndex class]. The trace needs
 % them explicitly: @SolverSSA/sample.m rebuilds events from sn.sync{tranSync(e)},
 % which by construction carries no derived tag.
+%
+% TRANSTATEIDX(e) is the row of PI/SSQ/ARVRATES/DEPRATES holding the state of
+% step e, so a contiguous stretch of steps can be re-weighted into its own
+% state distribution: the batch means of SSA_BATCH_CI are built that way.
 
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
+
+if nargin < 5
+    transientPath = false;
+end
 
 % by default the jobs are all initialized in the first valid state
 
@@ -89,7 +97,7 @@ for ind=1:sn.nnodes
         end
         % never raise the station capacity above its configured total capacity
         capacity_sum = min(sum(capacityc(ind,:)), sn.cap(ist));
-        if sn.sched(ist) == SchedStrategy.PAS
+        if sn.sched(ist) == SchedStrategy.PAS || sn.sched(ist) == SchedStrategy.FCFM
             % see _kb/06-solver-catalog.md for rationale (SSA PAS capacity)
             capacity_sum = sn.cap(ist);
         end
@@ -325,8 +333,20 @@ use_inline = true; % true = stable version, false = dev version
 hasGD = isfield(sn,'gdscaling') && ~isempty(sn.gdscaling);
 gdNow = [];
 
+% PER-SAMPLE PROBES HOISTED OUT OF THE LOOP. lineTimeoutExceeded reads the root
+% appdata on every call; a budget is armed by the caller before the solve and
+% nothing inside the loop arms one, so an empty stack here stays empty and the
+% probe is skipped. Likewise the progress row: whether anything can print is
+% decided by the console state and options.verbose, neither of which changes
+% while the loop runs.
+timeoutArmed = ~isempty(getappdata(0, 'LINEtimeoutStack'));
+progressOn = LineConsole.isActive() || (options.verbose && ~batchStartupOptionUsed);
+% Marginal queue lengths are a pure function of the local state, so a station
+% whose state did not change since the last sample keeps its vector.
+nirSrc = cell(size(nir));
+nirValid = false(size(nir));
 try
-    while samples_collected < options.samples && cur_time <= options.timespan(2) && ~lineTimeoutExceeded(options)
+    while samples_collected < options.samples && cur_time <= options.timespan(2) && ~(timeoutArmed && lineTimeoutExceeded(options))
         %% This section corresponds to solver_ssa_findenabled in Java
         %% Inlined for performance reasons
         if use_inline
@@ -459,7 +479,7 @@ try
                                 prob_sync_p{act} = 1;
                             end
                             if ~isnan(rate_a{act})
-                                if all(~cellfun(@isempty,enabled_next_states{act}))
+                                if ~any(cellfun('isempty',enabled_next_states{act}))
                                     % see _kb/06-solver-catalog.md for rationale (SSA FCR)
                                     blockFCR = false;
                                     fcrMark = [0 0 0 0]; % [region class dest isSwitch]
@@ -633,10 +653,11 @@ try
         selected_transition = 1 + max([0,find( rand > cum_rate )]); % select action
 
         % Update record of last active/passive pair
-        if isempty(enabled_sync)
+        absorbed = isempty(enabled_sync);
+        if absorbed && ~transientPath
             line_error('LINE:numerical:Deadlock', mfilename,'SSA simulation entered a deadlock before collecting all samples, no synchronization is enabled.');
         end
-        if selected_transition < gctr_start
+        if ~absorbed && selected_transition < gctr_start
             % regular event pair
             last_node_a = node_a{enabled_sync(selected_transition)};
             last_node_p = node_p{enabled_sync(selected_transition)};
@@ -678,12 +699,21 @@ try
         end
 
         %% Simulate the time increment
-        state = cell2mat(cur_state');
-        dt = -(log(rand)/tot_rate);
+        state = [cur_state{:}]; % cell2mat(cur_state') without its overhead
+        if absorbed
+            dt = options.timespan(2) - cur_time + 1;
+        else
+            dt = -(log(rand)/tot_rate);
+        end
         cur_time = cur_time + dt;
 
         %% Save simulation output data
         tranState(1:(1+length(state)),samples_collected) = [dt, state]';
+        if transientPath && cur_time > options.timespan(2)
+            cur_state_1 = cur_state;
+            samples_collected = samples_collected + 1;
+            break
+        end
         tranSync(samples_collected,1) = enabled_sync(selected_transition);
         % the derived tags of the transition that fired; sn.sync carries none,
         % so the trace would otherwise have no way to report them
@@ -695,11 +725,15 @@ try
             if sn.isstation(ind)
                 isf = sn.nodeToStateful(ind);
                 ist = sn.nodeToStation(ind);
-                [~,nir{ist}] = State.toMarginal(sn, ind, cur_state{isf});
-                nir{ist}=nir{ist}(:);
+                if ~nirValid(ist) || ~isequal(cur_state{isf}, nirSrc{ist})
+                    [~,nir{ist}] = State.toMarginal(sn, ind, cur_state{isf});
+                    nir{ist}=nir{ist}(:);
+                    nirSrc{ist} = cur_state{isf};
+                    nirValid(ist) = true;
+                end
             end
         end
-        SSq(:,samples_collected) = cell2mat(nir');
+        SSq(:,samples_collected) = vertcat(nir{:}); % cell2mat(nir') without its overhead
 
         %% Update current state and sample counter
         cur_state_1 = cur_state;
@@ -748,7 +782,9 @@ try
         samples_collected = samples_collected + 1;
 
         %% Print progress
-        print_progress(options,samples_collected,cur_time);
+        if progressOn
+            print_progress(options,samples_collected,cur_time);
+        end
     end
     % The counter row is closed here rather than newline-terminated:
     % line_printf already ends an open row, so an explicit newline was a
@@ -808,6 +844,7 @@ tranState = tranState';
 
 
 [u,ui,uj] = unique(tranState(:,2:end),'rows');
+tranStateIdx = uj;
 statesz = cellfun(@length, cur_state_1)';
 tranSysState = cell(1,length(cur_state)+1);
 tranSysState{1} = cumsum(tranState(:,1));
@@ -896,6 +933,9 @@ function rows = sub_tagrows(isf, tagrow)
 % enumerates events, so it takes the integer part and the exact fractional
 % value stays in the rate counters.
 rows = zeros(0,2);
+if ~any(tagrow(:) > 0)
+    return
+end
 for r = find(tagrow(:)' > 0)
     for c = 1:tagrow(r)
         rows(end+1,:) = [isf, r]; %#ok<AGROW>

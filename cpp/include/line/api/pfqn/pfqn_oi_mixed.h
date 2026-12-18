@@ -50,6 +50,17 @@
  * the tables move by less than `tol` (relative); `method` is then "oi.trunc",
  * and the run fails by name past `maxstates` macrostates.
  *
+ * ADMISSIBLE SET. With an `admissible` predicate the station holds only the
+ * count vectors n with admissible(n) true, and an arrival that would leave the
+ * set is lost. The law is the unrestricted OI law renormalized over the set
+ * (Berezner, Krzesinski 1996), valid when the set contains 0 and is closed
+ * under removing a job; a mask that is not is refused by name. The cutoff
+ * search treats the mask as part of the rate, then probes it `taumax` beyond
+ * each saturated coordinate and grows the cutoffs until it is constant on each
+ * macrostate; a mask that does not saturate is frozen with the rate in
+ * 'oi.trunc'. A loss station is not quasi-reversible, so these tables describe
+ * the station in isolation only.
+ *
  * UNSTABLE STATION. The reference fills W, H and S with Inf; this port leaves
  * them at zero and reports stable = false, because infinity has no
  * representation under exact arithmetic. Every caller tests `stable` first.
@@ -113,7 +124,7 @@ inline double oi_mixed_box(const std::vector<std::size_t>& dims) {
 }
 
 /**
- * The cutoff search, as `oi_cutoffs`: smallest open cutoffs tau with
+ * The cutoff search, as `oi_cutoffs`: smallest open cutoffs tau (>= *tau0 when given) with
  * f(m + e_r) == f(m) whenever m_r = tau_r, over the box (open 0..tau, closed
  * 0..cap). Closed classes are never searched. `bounded` is false when a cutoff
  * would exceed `taumax` or the box `maxstates`; tau is then the last admissible
@@ -122,14 +133,15 @@ inline double oi_mixed_box(const std::vector<std::size_t>& dims) {
 template <class T>
 std::vector<int> oi_mixed_cutoffs(const std::function<T(const std::vector<int>&)>& fAt,
                                   const std::vector<bool>& openA, const std::vector<int>& capA,
-                                  int taumax, double maxstates, bool& bounded) {
+                                  int taumax, double maxstates, bool& bounded,
+                                  const std::vector<int>* tau0 = nullptr) {
     const std::size_t K = openA.size();
     const double tolr = 1e-9;
     std::vector<int> tau(K, 0);
     bool any_open = false;
     for (std::size_t j = 0; j < K; ++j)
         if (openA[j]) {
-            tau[j] = 1;
+            tau[j] = tau0 ? std::max(1, (*tau0)[j]) : 1;
             any_open = true;
         }
     bounded = true;
@@ -183,6 +195,42 @@ std::vector<int> oi_mixed_cutoffs(const std::function<T(const std::vector<int>&)
     return tau;
 }
 
+/**
+ * The mask probe, as `oi_mask_check`: the first count vector n with adm(n)
+ * false although adm(min(n, tau)) is true, probing each admissible macrostate m
+ * with every nonempty subset of its saturated open coordinates pushed `far`
+ * further out. Returns false when there is none. For a set closed under
+ * removing a job, admissibility at the far point covers every state in between.
+ */
+inline bool oi_mixed_mask_check(const std::function<bool(const std::vector<int>&)>& adm,
+                                const std::vector<int>& tau, const std::vector<bool>& openA,
+                                const std::vector<int>& capA, int far, std::vector<int>& bad) {
+    const std::size_t K = openA.size();
+    std::vector<std::size_t> dims(K);
+    std::size_t total = 1;
+    for (std::size_t j = 0; j < K; ++j) {
+        dims[j] = openA[j] ? static_cast<std::size_t>(tau[j] + 1) : static_cast<std::size_t>(capA[j] + 1);
+        total *= dims[j];
+    }
+    for (std::size_t li = 0; li < total; ++li) {
+        const std::vector<int> m = oi_mixed_sub(li, dims);
+        std::vector<std::size_t> satIdx;
+        for (std::size_t j = 0; j < K; ++j)
+            if (openA[j] && m[j] == tau[j]) satIdx.push_back(j);
+        if (satIdx.empty() || !adm(m)) continue;
+        for (std::size_t sbits = 1; sbits < (std::size_t(1) << satIdx.size()); ++sbits) {
+            std::vector<int> n = m;
+            for (std::size_t b = 0; b < satIdx.size(); ++b)
+                if ((sbits >> b) & 1u) n[satIdx[b]] += far;
+            if (!adm(n)) {
+                bad = n;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 /** Macro tables of the saturation recursion over one box, as `oi_macro`. */
 template <class T>
 struct OiMacroTables {
@@ -194,13 +242,15 @@ struct OiMacroTables {
 /**
  * The saturation recursion over the box (open 0..tau, closed 0..cap), as
  * `oi_macro`. States are visited in increasing total count; within one total
- * the order is the column-major one, as MATLAB's stable sort leaves it.
+ * the order is the column-major one, as MATLAB's stable sort leaves it. With
+ * `adm` set, only the macrostates with adm(m) true carry weight.
  */
 template <class T>
 OiMacroTables<T> oi_mixed_macro(const std::vector<T>& lam,
                                 const std::function<T(const std::vector<int>&)>& mu,
                                 const std::vector<int>& tau, const std::vector<bool>& openA,
-                                const std::vector<int>& capA) {
+                                const std::vector<int>& capA,
+                                const std::function<bool(const std::vector<int>&)>& adm = nullptr) {
     const T zero = num_traits<T>::from_int(0);
     const std::size_t R = lam.size();
     std::vector<std::size_t> dims(R), strides(R, 1);
@@ -227,9 +277,23 @@ OiMacroTables<T> oi_mixed_macro(const std::vector<T>& lam,
     out.S = Matrix<T>(ngrid, R, zero);
     std::vector<T> muv(ngrid, zero);
     out.G[0] = num_traits<T>::from_int(1);
+    std::vector<bool> admv(ngrid, true);
     for (std::size_t kk = 1; kk < ngrid; ++kk) {
         const std::size_t k = ord[kk];
         const std::vector<int>& m = counts[k];
+        if (adm) {
+            admv[k] = adm(m);
+            if (!admv[k]) continue;  // outside the admissible set: weightless
+            for (std::size_t r = 0; r < R; ++r) {
+                if (m[r] > 0 && !admv[k - strides[r]]) {
+                    std::ostringstream os;
+                    os << "pfqn_oi_mixed: the admissible set is not closed under removing a job: macrostate [";
+                    for (std::size_t q = 0; q < R; ++q) os << (q ? " " : "") << m[q];
+                    os << "] is admissible but one of its predecessors is not.";
+                    throw InputError(ErrorKind{"Argument"}, os.str());
+                }
+            }
+        }
         muv[k] = mu(m);
         std::vector<bool> satm(R, false);
         T lamsat = zero;
@@ -335,11 +399,15 @@ void oi_mixed_marginalize(const OiMacroTables<T>& mt, const std::vector<int>& ta
  * @param N      (R) closed populations, +Inf for an open class
  * @param mu     total service rate mu(n) on the per-class count vector (R)
  * @param opt    tol, taumax, maxstates
+ * @param admissible optional admissible(n) on the per-class count vector (R),
+ *               true for an admissible state; empty for no restriction (see
+ *               ADMISSIBLE SET in the file comment)
  */
 template <class T>
 OiMixedResult<T> pfqn_oi_mixed(const std::vector<T>& lambda, const std::vector<double>& N,
                                const std::function<T(const std::vector<int>&)>& mu,
-                               const OiMixedOptions& opt = OiMixedOptions()) {
+                               const OiMixedOptions& opt = OiMixedOptions(),
+                               const std::function<bool(const std::vector<int>&)>& admissible = nullptr) {
     if (!mu)
         throw InputError(ErrorKind{"Argument"},
                          "pfqn_oi_mixed: mu must be a function mu(n) on the per-class count vector.");
@@ -402,9 +470,49 @@ OiMixedResult<T> pfqn_oi_mixed(const std::vector<T>& lambda, const std::vector<d
         return v;
     };
 
+    std::function<bool(const std::vector<int>&)> admA;
+    std::function<T(const std::vector<int>&)> fCut = muA;
+    if (admissible) {
+        admA = [admissible, act, R](const std::vector<int>& na) {
+            std::vector<int> n(R, 0);
+            for (std::size_t a = 0; a < act.size(); ++a) n[act[a]] = na[a];
+            return admissible(n);
+        };
+        if (!admA(std::vector<int>(Ra, 0)))
+            throw InputError(ErrorKind{"Argument"},
+                             "pfqn_oi_mixed: the admissible set must contain the empty state.");
+        fCut = [muA, admA](const std::vector<int>& na) {
+            return admA(na) ? muA(na) : num_traits<T>::from_int(-1);  // -1 marks an inadmissible state
+        };
+    }
+
     bool bounded = true;
-    std::vector<int> tauA = detail::oi_mixed_cutoffs<T>(muA, openA, capA, opt.taumax,
+    std::vector<int> tauA = detail::oi_mixed_cutoffs<T>(fCut, openA, capA, opt.taumax,
                                                         opt.maxstates, bounded);
+    // The cutoff search compares neighbours inside the current box only, which a
+    // joint constraint such as sum(n) <= K passes long before it binds: verify the
+    // mask far beyond each saturated coordinate and grow the cutoffs until it holds.
+    while (bounded && admA) {
+        std::vector<int> bad;
+        if (!detail::oi_mixed_mask_check(admA, tauA, openA, capA, opt.taumax, bad)) break;
+        std::vector<bool> grow(Ra, false);
+        bool over = false;
+        double box = 1.0;
+        for (std::size_t a = 0; a < Ra; ++a) {
+            grow[a] = openA[a] && bad[a] > tauA[a];
+            if (grow[a]) ++tauA[a];
+            if (openA[a] && tauA[a] > opt.taumax) over = true;
+            box *= openA[a] ? static_cast<double>(tauA[a] + 1) : static_cast<double>(capA[a] + 1);
+        }
+        if (over || box > opt.maxstates) {
+            for (std::size_t a = 0; a < Ra; ++a)
+                if (grow[a]) --tauA[a];
+            bounded = false;
+            break;
+        }
+        const std::vector<int> tau0 = tauA;
+        tauA = detail::oi_mixed_cutoffs<T>(fCut, openA, capA, opt.taumax, opt.maxstates, bounded, &tau0);
+    }
     if (!bounded) {
         res.method = "oi.trunc";
         int Tc = 2;
@@ -440,7 +548,15 @@ OiMixedResult<T> pfqn_oi_mixed(const std::vector<T>& lambda, const std::vector<d
                         if (openF[a]) n[a] = std::min(n[a], tauF[a]);
                     return muA(n);
                 };
-            const detail::OiMacroTables<T> mt = detail::oi_mixed_macro<T>(lamA, muT, tauT, openA, capA);
+            std::function<bool(const std::vector<int>&)> admT;
+            if (admA)
+                admT = [admA, tauF, openF](const std::vector<int>& na) {
+                    std::vector<int> n = na;
+                    for (std::size_t a = 0; a < n.size(); ++a)
+                        if (openF[a]) n[a] = std::min(n[a], tauF[a]);
+                    return admA(n);
+                };
+            const detail::OiMacroTables<T> mt = detail::oi_mixed_macro<T>(lamA, muT, tauT, openA, capA, admT);
             res.stable = mt.stable;
             if (mt.stable) {
                 OiMixedResult<T> cur;
@@ -472,7 +588,7 @@ OiMixedResult<T> pfqn_oi_mixed(const std::vector<T>& lambda, const std::vector<d
         }
         tauA = tauT;
     } else {
-        const detail::OiMacroTables<T> mt = detail::oi_mixed_macro<T>(lamA, muA, tauA, openA, capA);
+        const detail::OiMacroTables<T> mt = detail::oi_mixed_macro<T>(lamA, muA, tauA, openA, capA, admA);
         res.stable = mt.stable;
         if (mt.stable) detail::oi_mixed_marginalize<T>(mt, tauA, openA, capA, act, closedIdx, dimsC, R, res);
     }

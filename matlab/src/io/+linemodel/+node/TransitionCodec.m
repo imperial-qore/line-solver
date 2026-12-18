@@ -72,8 +72,16 @@ classdef TransitionCodec < linemodel.NodeCodecBase
                         && ~isempty(node.firingRateDependence{mi})
                     g = node.firingRateDependence{mi};
                     ecMat = node.enablingConditions{mi};
+                    % A place reached only through an inhibitor arc is read
+                    % too: the solvers evaluate g over every passive place of
+                    % the mode, and LQN2PN's PS rate min(1,c/n) counts its
+                    % other phase places that way.
+                    rd = any(ecMat > 0, 2);
+                    if mi <= length(node.inhibitingConditions) && ~isempty(node.inhibitingConditions{mi})
+                        rd = rd | any(isfinite(node.inhibitingConditions{mi}), 2);
+                    end
                     [slots, slotIdx, caps] = linemodel.node.TransitionCodec.markingSlots( ...
-                        allNodes, classes, find(any(ecMat > 0, 2)).');
+                        allNodes, classes, find(rd).');
                     if ~isempty(slots)
                         frm = configureDictionary('string','cell');
                         frm{'slots'} = slots;

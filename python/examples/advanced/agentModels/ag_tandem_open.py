@@ -53,8 +53,8 @@ avg_table_inap = solver_inap.get_avg_table()
 print('AG (method=inap):')
 print(avg_table_inap)
 
-# Note: 'exact' method (AutoCAT) is not yet implemented in native Python
-# It falls back to INAP with a warning in the JAR version
+# Note: the 'exact' method (AutoCAT) is retired, since it needs MATLAB's
+# linprog/fmincon. INAP above is the method used for this model.
 
 # Solve with MVA for comparison
 solver_mva = MVA(model)

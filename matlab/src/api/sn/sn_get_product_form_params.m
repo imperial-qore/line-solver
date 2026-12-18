@@ -52,6 +52,8 @@ for r=1:R
     end
 end
 
+% the reference-class demand normalization is a chain-level gauge
+refstatchain = sn_get_refstat_chain(sn);
 D = zeros(Mq,R);
 Nct = sum(N(isfinite(N)));
 mu = ones(Mq, ceil(Nct)+max(S(isfinite(S))));
@@ -59,7 +61,7 @@ for ist=1:Mq
     for r=1:R
         c = find(sn.chains(:,r),1);
         if sn.refclass(c)>0
-            D(ist,r) = sn.visits{c}(sn.nodeToStateful(queueIndices(ist)),r) / sn.rates(sn.nodeToStation(queueIndices(ist)),r) / sn.visits{c}(sn.stationToStateful(sn.refstat(r)),sn.refclass(c));
+            D(ist,r) = sn.visits{c}(sn.nodeToStateful(queueIndices(ist)),r) / sn.rates(sn.nodeToStation(queueIndices(ist)),r) / sn.visits{c}(sn.stationToStateful(refstatchain(c)),sn.refclass(c));
         else
             D(ist,r) = sn.visits{c}(sn.nodeToStateful(queueIndices(ist)),r) / sn.rates(sn.nodeToStation(queueIndices(ist)),r);
         end
@@ -71,7 +73,7 @@ for ist=1:Mz
     for r=1:R
         c = find(sn.chains(:,r),1);
         if sn.refclass(c)>0
-            Z(ist,r) = sn.visits{c}(sn.nodeToStateful(delayIndices(ist)),r) / sn.rates(sn.nodeToStation(delayIndices(ist)),r) / sn.visits{c}(sn.stationToStateful(sn.refstat(r)),sn.refclass(c));
+            Z(ist,r) = sn.visits{c}(sn.nodeToStateful(delayIndices(ist)),r) / sn.rates(sn.nodeToStation(delayIndices(ist)),r) / sn.visits{c}(sn.stationToStateful(refstatchain(c)),sn.refclass(c));
         else
             Z(ist,r) = sn.visits{c}(sn.nodeToStateful(delayIndices(ist)),r) / sn.rates(sn.nodeToStation(delayIndices(ist)),r);
         end

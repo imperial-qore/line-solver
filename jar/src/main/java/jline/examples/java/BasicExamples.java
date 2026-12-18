@@ -9,6 +9,7 @@ import jline.examples.java.basic.ClassSwitchExamples;
 import jline.examples.java.basic.ClosedExamples;
 import jline.examples.java.basic.ForkJoinExamples;
 import jline.examples.java.basic.LayeredExamples;
+import jline.examples.java.basic.MatchingExamples;
 import jline.examples.java.basic.MixedExamples;
 import jline.examples.java.basic.OpenExamples;
 import jline.examples.java.basic.PrioExamples;
@@ -51,6 +52,10 @@ public class BasicExamples {
 
             System.out.println("--- Running LayeredExamples ---");
             runWithTimeout(() -> { LayeredExamples.main(args); return null; }, "LayeredExamples");
+            pauseForUser();
+
+            System.out.println("--- Running MatchingExamples ---");
+            runWithTimeout(() -> { MatchingExamples.main(args); return null; }, "MatchingExamples");
             pauseForUser();
 
             System.out.println("--- Running MixedExamples ---");

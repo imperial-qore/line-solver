@@ -88,8 +88,8 @@ def ctmc_stmonotone(Q):
         vector st-dominates that of Q, and it equals Q when Q is already
         st-monotone
 
-    The JAR and C++ twins return Pub - I, that is the bound divided by q,
-    which has the same stationary vector but a time scale divided by q.
+    All four codebases return q*(Pub - I), on the time scale of Q (the JAR
+    and C++ twins returned Pub - I before 2026-11-21).
     """
     Q = _as_square(Q, "ctmc_stmonotone")
     n = Q.shape[0]

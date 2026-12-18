@@ -81,9 +81,8 @@ class LineError(RuntimeError):
     Unlike the MATLAB twin (``matlab/src/io/line_error.m``, which throws with an
     EMPTY stack so the console prints the message alone) this keeps a traceback:
     pdb, IDEs and Jupyter all navigate by it, and a Python user expects one.
-    What is trimmed instead is its LENGTH -- ``NetworkSolver._ensureAvgResults``
-    re-raises it with the internal analyzer frames dropped, so what survives is
-    the line the user wrote plus the accessor they called.
+    ``NetworkSolver._ensureAvgResults`` trims analyzer frames for unsupported
+    requests and preserves explicit exception causes.
     """
 
     category: Optional[str] = None
@@ -94,6 +93,11 @@ class LineError(RuntimeError):
         if error_id is None and self.category is not None:
             error_id = 'LINE:%s:%s' % (self.category, self.default_kind)
         self.identifier = normalize_error_id(error_id)
+        if self.category is not None and parse_error_id(self.identifier)[0] != self.category:
+            raise LineInternalError(
+                f"{type(self).__name__} cannot carry error identifier {error_id!r}",
+                error_id=BAD_ERROR_ID,
+            )
 
     @property
     def kind(self) -> Optional[str]:

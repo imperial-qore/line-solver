@@ -103,6 +103,22 @@ for p = 1:length(task.precedences)
         prec.preType, prec.postType, prec.preParams, prec.postParams));
 end
 
+% A partial (quorum) AND-join replies after K of its N branches, but the N-K
+% stragglers still hold the thread, as a second phase does; the composed entry
+% law is the caller's view alone and would charge the host for the quorum time
+% only. Workflow composes the join as an order statistic, so the refusal that
+% keeps it on the routing encoding is stated here
+for p = 1:length(wf.precedences)
+    prec = wf.precedences(p);
+    if prec.preType == ActivityPrecedenceType.PRE_AND && ~isempty(prec.preParams) ...
+            && prec.preParams(1) > 0 && prec.preParams(1) < length(prec.preActs)
+        line_error(mfilename, sprintf(['Entry %s cannot be composed into a phase-type law: ', ...
+            'AND-join with quorum %d of %d leaves straggler branches on the thread after the ', ...
+            'reply, which the composed entry law cannot charge. Use method=''default''.'], ...
+            lqn.hashnames{eidx}, prec.preParams(1), length(prec.preActs)));
+    end
+end
+
 [isValid, msg] = wf.validate();
 if ~isValid
     line_error(mfilename, sprintf('Entry %s cannot be composed into a phase-type law: %s', ...

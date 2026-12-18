@@ -52,9 +52,8 @@
 #include "line/num/number.h"
 #include "line/util/error.h"
 #include "line/util/matrix.h"
+#include "line/util/platform.h"
 #include "line/util/xml.h"
-
-#include <unistd.h>
 
 namespace line {
 namespace io {
@@ -871,17 +870,17 @@ qn::Network<T> read_jsim(const std::string& path, const std::string& name = std:
 inline std::string jsim_stage_stdin(const std::string& text) {
     if (text.empty())
         throw InputError(ErrorKind{"Format"}, "stdin carried no model document");
-    const char* tmpdir = std::getenv("TMPDIR");
-    std::string path = std::string(tmpdir && *tmpdir ? tmpdir : "/tmp") + "/line-cli-jsim-XXXXXX";
-    std::vector<char> buf(path.begin(), path.end());
-    buf.push_back('\0');
-    const int fd = ::mkstemp(&buf[0]);
+    std::string path = platform::temp_root() + "/line-cli-jsim-XXXXXX";
+    const int fd = platform::make_temp_file(path);
     if (fd < 0) throw InputError(ErrorKind{"File"}, "cannot create a temporary file for the piped model");
-    ::close(fd);
-    path.assign(&buf[0]);
+    platform::close_fd(fd);
     std::ofstream out(path.c_str());
     out << text;
     out.close();
+    if (!out) {
+        platform::remove_file(path);
+        throw InputError(ErrorKind{"File"}, "cannot write the temporary file for the piped model");
+    }
     return path;
 }
 

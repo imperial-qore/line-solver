@@ -627,6 +627,8 @@ inline std::vector<bool> spn_ispn_covered(const std::vector<std::vector<double>>
  * @param srv  length-T servers (+inf allowed); empty: all 1. A transition with no input fires at rate(t)
  * @param m0   length-P initial marking
  * @param p0   0-based index of the unbounded place
+ * @param opt  exploration limits, tolerances, rewards and QBD method, see
+ *             IspnOptions
  */
 inline IspnResult spn_ispn(const std::vector<std::vector<double>>& pre,
                            const std::vector<std::vector<double>>& post,

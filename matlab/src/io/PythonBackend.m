@@ -17,9 +17,10 @@ classdef PythonBackend < LineBackend
     methods
         function res = getAvg(~, solver, options, varargin)
             % RES = GETAVG(SELF, SOLVER, OPTIONS) solve with the native python
-            % solver of the same name; per-chain metrics are not carried.
+            % solver of the same name; per-chain metrics are not carried, the
+            % confidence-interval half-widths are (options.confint).
             try
-                [QN,UN,RN,TN,AN,WN,runtime,method,timedOut] = PYLINE.getAvg(solver.name, solver.model, options);
+                [QN,UN,RN,TN,AN,WN,runtime,method,timedOut,CI] = PYLINE.getAvg(solver.name, solver.model, options);
             catch ME
                 line_error_rethrow_foreign(ME); % a native LineError keeps its vocabulary id
             end
@@ -27,6 +28,10 @@ classdef PythonBackend < LineBackend
                 LineBackend.resolvedMethod(options.method, method),NaN);
             res.bannerPrinted = true; % the native python solver prints its own banner
             res.timedOut = timedOut;
+            % options.confint: the half-widths the native simulator formed
+            % (SolverSSA, SolverJMT), stored by LineBackend.store through
+            % setAvgResultsCI where the lang='matlab' solve puts them.
+            res.CI = CI;
         end
 
         function getTranAvg(~, solver)
@@ -63,6 +68,31 @@ classdef PythonBackend < LineBackend
 
         function ProbSysAggr = ssaGetProbSysAggr(~, solver)
             ProbSysAggr = PYLINE.stateProb(solver.name, solver.model, solver.options, 'probSysAggr');
+        end
+
+        % The four sample-path getters run the native serial engine, which
+        % records the system path and its event log (active then passive half
+        % of each fired synchronization, then the step's PREEMPT and START tags,
+        % PHASE and DROP refined from the successor state), the same sample*
+        % contract as ssa_sample_path. See PYLINE.samplePath.
+
+        function S = ssaSample(~, solver, node, numEvents)
+            S = PYLINE.samplePath(solver.name, solver.model, solver.options, 'sample', node, numEvents);
+        end
+
+        function S = ssaSampleAggr(~, solver, node, numEvents)
+            if nargin < 4
+                numEvents = solver.options.samples;
+            end
+            S = PYLINE.samplePath(solver.name, solver.model, solver.options, 'sampleAggr', node, numEvents);
+        end
+
+        function S = ssaSampleSys(~, solver, numEvents)
+            S = PYLINE.samplePath(solver.name, solver.model, solver.options, 'sampleSys', [], numEvents);
+        end
+
+        function S = ssaSampleSysAggr(~, solver, numEvents)
+            S = PYLINE.samplePath(solver.name, solver.model, solver.options, 'sampleSysAggr', [], numEvents);
         end
 
         %% SolverLN and SolverENV

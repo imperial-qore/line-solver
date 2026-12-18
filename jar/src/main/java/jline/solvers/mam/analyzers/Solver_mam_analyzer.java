@@ -1,6 +1,7 @@
 package jline.solvers.mam.analyzers;
 
 import jline.io.LineUnsupportedException;
+import jline.api.mam.Mam_is_renewal_map;
 import jline.io.ErrorId;
 import java.util.Map;
 
@@ -317,11 +318,19 @@ public final class Solver_mam_analyzer {
      * there.</p>
      *
      * <ol>
-     * <li>Mam_bgchain_ctmc builds its generator from the MEAN service time alone.
-     * That is exact at a PS or INF station, which is insensitive to the service
-     * law beyond its first moment, and exact under any discipline when the law IS
-     * exponential. Measured on a closed Delay+FCFS cycle with Erlang-3 service,
-     * the mean-only chain reads 2.8% off SolverCTMC.</li>
+     * <li>Mam_bgchain_ctmc builds a station from the MEAN service time alone,
+     * which is exact at a PS or INF station (insensitive to the service law
+     * beyond its first moment) and under any discipline when the law IS
+     * exponential. At a FCFS station, and at an HOL or FCFSPRPRIO one, which
+     * bgchain admits only with a single priority level, the chain carries the
+     * phases of the jobs in service instead ({@link
+     * jline.solvers.mam.handlers.Mam_bgchain_phased}), which is EXACT when the
+     * model has ONE closed class (ruled 2026-12-05). A non-exponential law is
+     * therefore accepted at such a station when the model has a single closed
+     * class and the law is a renewal phase-type: a Markovian (D0,D1) pair of
+     * rank-one D1, since the phased chain restarts every service from the entry
+     * vector and reads only D0. A correlated MAP, an ME or RAP representation, a
+     * Det kept unfitted, and every other discipline are still refused here.</li>
      * <li>The capacity a station's closed jobs hold is split over the background
      * classes in proportion to their COUNTS, which is service in random order.
      * That is exact under PS, and exact under FCFS only when the classes are
@@ -336,12 +345,23 @@ public final class Solver_mam_analyzer {
      * Solver_mam_bgchain.</p>
      */
     private static boolean bgchainClosedExact(NetworkStruct sn) {
+        // Clause 1 is relaxed only for a model with a single closed class, the
+        // case in which the phased chain is exact.
+        int nclosed = 0;
+        for (int r = 0; r < sn.nclasses; r++) {
+            if (Double.isFinite(sn.njobs.get(0, r))) {
+                nclosed++;
+            }
+        }
+        boolean singleClosed = nclosed == 1;
         for (int ist = 0; ist < sn.nstations; ist++) {
             Station station = sn.stations.get(ist);
             SchedStrategy sched = sn.sched.get(station);
             if (sched == SchedStrategy.INF || sched == SchedStrategy.PS || sched == SchedStrategy.EXT) {
                 continue;
             }
+            boolean phasedSched = sched == SchedStrategy.FCFS || sched == SchedStrategy.HOL
+                    || sched == SchedStrategy.FCFSPRPRIO;
             Map<JobClass, ProcessType> procMap = sn.procid == null ? null : sn.procid.get(station);
             double rateHere = Double.NaN;
             for (int r = 0; r < sn.nclasses; r++) {
@@ -351,7 +371,10 @@ public final class Solver_mam_analyzer {
                 }
                 ProcessType pt = procMap == null ? null : procMap.get(sn.jobclasses.get(r));
                 if (pt != ProcessType.EXP) {
-                    return false;
+                    if (!(singleClosed && phasedSched && pt != null && pt != ProcessType.DET
+                            && bgchainRenewalPh(sn, station, sn.jobclasses.get(r)))) {
+                        return false;
+                    }
                 }
                 if (Double.isNaN(rateHere)) {
                     rateHere = rate;
@@ -361,6 +384,38 @@ public final class Solver_mam_analyzer {
             }
         }
         return true;
+    }
+
+    /**
+     * True when the service law of class jc at station is a renewal phase-type:
+     * a Markovian (D0,D1) pair whose D1 has rank one, the only service laws the
+     * phased background chain represents exactly (it starts every service from
+     * the entry vector of D0 and never carries the phase across services).
+     * Mirrors the bgchainRenewalPh subfunction of the MATLAB solver_mam_analyzer.
+     */
+    private static boolean bgchainRenewalPh(NetworkStruct sn, Station station, JobClass jc) {
+        if (sn.proc == null) {
+            return false;
+        }
+        Map<JobClass, MatrixCell> procI = sn.proc.get(station);
+        MatrixCell ph = procI == null ? null : procI.get(jc);
+        if (ph == null || ph.size() < 2) {
+            return false;
+        }
+        Matrix d0 = ph.get(0);
+        Matrix d1 = ph.get(1);
+        if (d0 == null || d1 == null || d0.isEmpty() || d1.isEmpty()) {
+            return false;
+        }
+        int ns = d0.getNumRows();
+        if (d0.getNumCols() != ns || d1.getNumRows() != ns || d1.getNumCols() != ns) {
+            return false;
+        }
+        if (d0.hasNaN() || d1.hasNaN() || d0.hasInfinite() || d1.hasInfinite()) {
+            return false;
+        }
+        return Solver_mam_mapmap1_exact.isMarkovianMap(d0, d1)
+                && Mam_is_renewal_map.mam_is_renewal_map(d0, d1);
     }
 
     /**

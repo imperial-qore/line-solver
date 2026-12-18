@@ -76,7 +76,8 @@ MvaSolution<T> solver_rqt(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
     for (std::size_t r = 0; r < L.nclasses; ++r)
         if (std::isfinite(L.classes[r].population))
             throw UnsupportedError(ErrorKind{"ClosedClass"}, "solver_rqt: RQT supports open networks only (no closed classes)");
-    if (L.nof_stateful() != M)
+    // A pass-through Router is folded out of `rt_compact`, which is read below.
+    if (L.nof_stateful_compact() != M)
         throw UnsupportedError(ErrorKind{"Topology"},
             "solver_rqt: the reference indexes the stateful-indexed sn.rt with station indices, "
             "which is only correct when every stateful node is a station");
@@ -112,7 +113,8 @@ MvaSolution<T> solver_rqt(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
         if (!isSource[i]) qstat.push_back(i);
     const std::size_t nq = qstat.size();
 
-    auto rtS = [&](std::size_t i, std::size_t j) -> T { return L.rt(i, j); };
+    const Matrix<T> rtc = L.rt_compact();
+    auto rtS = [&](std::size_t i, std::size_t j) -> T { return rtc(i, j); };
 
     // External arrival process from the Source.
     const mam::Map<T> arvMAP = lang::dist_to_map(L.service[src][0]);

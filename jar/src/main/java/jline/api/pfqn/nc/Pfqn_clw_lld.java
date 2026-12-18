@@ -216,7 +216,7 @@ public final class Pfqn_clw_lld {
                 int cc = 0;
                 for (int i = 0; i < qd; i++) {
                     double denom = 1.0 - used[i];
-                    if (denom <= 0) denom = Double.MIN_VALUE;
+                    if (denom <= 0) denom = Math.ulp(1.0); // MATLAB: denom(denom <= 0) = eps
                     eAll[i] = Lt[i][j] / denom;
                     if (Lt[i][j] > 0) {
                         idx[cc++] = i;

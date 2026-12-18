@@ -69,6 +69,7 @@
 #include "line/num/number.h"
 #include "line/util/error.h"
 #include "line/util/http.h"
+#include "line/util/platform.h"
 #include "line/util/subprocess.h"
 #include "line/util/tempdir.h"
 
@@ -428,19 +429,7 @@ workflow::Workflow<T> wfcommons_load(const std::string& path,
 namespace wfcommons_detail {
 
 /** The first executable `name` on PATH, empty when there is none. */
-inline std::string which_on_path(const std::string& name) {
-    const char* env = std::getenv("PATH");
-    const std::string path = env ? env : "";
-    std::size_t b = 0;
-    while (b <= path.size()) {
-        const std::size_t e = path.find(':', b);
-        const std::string dir = path.substr(b, e == std::string::npos ? std::string::npos : e - b);
-        if (!dir.empty() && ::access((dir + "/" + name).c_str(), X_OK) == 0) return dir + "/" + name;
-        if (e == std::string::npos) break;
-        b = e + 1;
-    }
-    return std::string();
-}
+inline std::string which_on_path(const std::string& name) { return platform::find_on_path(name); }
 
 /**
  * GET an https:// URL with curl, else wget, into memory. Redirects are followed but only to https, and an HTTP
@@ -489,6 +478,8 @@ inline std::string fetch_https(const std::string& url, int timeout_ms) {
  * is an `InputError` naming the status. https:// goes through curl or wget
  * (`fetch_https`), following redirects that stay on https.
  *
+ * @param url        http:// or https:// address of the WfCommons JSON document
+ * @param options    conversion options, see WfCommonsOptions
  * @param timeout_ms read timeout for the fetch
  */
 template <class T>

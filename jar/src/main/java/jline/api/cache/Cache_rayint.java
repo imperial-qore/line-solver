@@ -74,7 +74,7 @@ public final class Cache_rayint {
             }
         }
 
-        Matrix xik = Cache_xi_bvh.cache_xi_bvh(gammaLocal, mk);
+        Matrix xik = Cache_xi_iter.cache_xi_iter(gammaLocal, mk);
         for (int a = 0; a < hk; a++) {
             xi.set(0, keep[a], xik.get(a));
         }

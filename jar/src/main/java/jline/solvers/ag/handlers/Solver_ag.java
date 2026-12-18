@@ -41,7 +41,7 @@ public final class Solver_ag {
         int numProcesses = rcat.N.length;
         int numActions = rcat.actionMap.size();
 
-        if (numProcesses == 0 || (numActions == 0 && numProcesses > 1)) {
+        if (numProcesses == 0) {
             line_warning(MFILENAME, "Network could not be mapped to RCAT format.");
             return createEmptyAGResult(M, K);
         }

@@ -5,8 +5,6 @@ import time
 import os
 GlobalConstants.set_verbose(VerboseLevel.SILENT)
 
-# This example is temporarily disabled (matching MATLAB comment)
-# Complex XML parsing may have incomplete support
 # Clear variables (equivalent to MATLAB's clear solver AvgTable)
 solver = None
 AvgTable = None
@@ -31,27 +29,20 @@ if model is None:
     print('Model could not be loaded, skipping solver execution')
     exit(0)
 
-# MATLAB: options = LQNS.defaultOptions;
-# MATLAB: options.keep = true; % uncomment to keep the intermediate XML files
-#options = LQNS.default_options()
-#options.keep = True
+options = LQNS.default_options()
+#options.keep = True  # uncomment to keep the intermediate XML files generated while translating the model to LQNS
 
-# Solve with LQNS (disabled)
-# MATLAB: solver{1} = LQNS(model);
-# MATLAB: AvgTable{1} = solver{1}.getAvgTable;
 solver = {}
 AvgTable = {}
 
-#if LQNS.isAvailable():
-#    try:
-#        solver[1] = LQNS(model)
-#        AvgTable[1] = solver[1].avg_table()
-#        print('\nLQNS Results:')
-#        print(AvgTable[1])
-#    except Exception as e:
-#        print(f'LQNS solver failed: {e}')
-#else:
-#    print('LQNS solver not available - skipping solver[1]')
+# Solve with LQNS
+if LQNS.isAvailable():
+    solver[1] = LQNS(model, options)
+    AvgTable[1] = solver[1].getAvgTable()
+    print('\nLQNS Results:')
+    print(AvgTable[1])
+else:
+    print('\nLQNS solver not available - skipping.')
 
 # Solve with LN without initialization
 # MATLAB: solver{2} = LN(model, @(x) NC(x,'verbose',false), lnoptions);

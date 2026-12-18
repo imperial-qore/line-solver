@@ -127,9 +127,18 @@ for i = 1:sn.nstations
                             for r=2:size(QNt,2)
                                 wxi_t = wxi_t + w(r)*QNt{i,r};
                             end
-                            TN(i,k) = TN(i,k) + QN(idx+f)*Lambda{i}{k}(f)*phi{i}{k}(f)*w(k)/wxi*psi_i;
+                            % THE DRIFT PROJECTS THE WEIGHTED SHARE onto
+                            % 0 <= r_j <= x_j, sum(r) = psi (see
+                            % FLUID_PROJECT_RATE), so a heavily weighted class
+                            % with little mass is served by at most its own
+                            % mass. Reading the unprojected share here reported a
+                            % TN that violated flow balance (cqn_scheduling_dps
+                            % Queue2/Class2: TN 0.2414 against arrivals 0.1).
+                            % The transient TNt keeps the plug-in share.
+                            rproj = local_dps_projected(sn, Q, QN, phases, i, w, psi_i, lldrow_i);
+                            TN(i,k) = TN(i,k) + rproj(idx+f)*Lambda{i}{k}(f)*phi{i}{k}(f);
                             TNt{i,k} = TNt{i,k} + xvec_t(:,idx+f)*Lambda{i}{k}(f)*phi{i}{k}(f)*w(k)./wxi_t.*psi_it;
-                            Xservice{i,k}(f) = QN(idx+f)*Lambda{i}{k}(f)*w(k)/wxi*psi_i;
+                            Xservice{i,k}(f) = rproj(idx+f)*Lambda{i}{k}(f);
                         case {SchedStrategy.FCFS, SchedStrategy.SIRO}
                             switch options.method
                                 case {'default','closing','pnorm','softmin','tbi'}
@@ -259,4 +268,22 @@ if ~isempty(imm_tput)
     RN(nz) = QN(nz) ./ TN(nz);
 end
 
+end
+
+function r = local_dps_projected(sn, Q, QN, phases, i, w, psi_i, lldrow_i)
+% Projected number in service per phase coordinate of DPS station I, in the
+% global coordinate layout of QN (zero outside the station block).
+r = zeros(size(QN));
+lo = sum(sum(phases(1:i-1,:))) + 1;
+hi = lo + sum(phases(i,:)) - 1;
+wv = zeros(hi-lo+1,1);
+for k = 1:sn.nclasses
+    o = sum(phases(i,1:k-1));
+    wv(o+(1:phases(i,k))) = w(k);
+end
+x = QN(lo:hi); x = x(:);
+if sum(x) > 0 && wv.'*x > 0
+    s = (wv.*x) / (wv.'*x);
+    r(lo:hi) = fluid_project_rate(s*psi_i, x, lldrow_i, psi_i);
+end
 end

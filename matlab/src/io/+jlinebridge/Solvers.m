@@ -63,9 +63,18 @@ classdef Solvers
             if nargin < 3
                 solverName = '';
             end
+            % LAL Composition options carried by SolverMAM.defaultOptions() apply
+            % only to native MATLAB LAL lowerings (no JAR Network backend); skip
+            % them here so Network lang='java' runs do not warn on every solve.
+            lalOnlyOpts = {'lal_max_phases', 'lal_max_states', 'lal_level_agent', ...
+                'lal_traffic_method', 'lal_compress_method', 'lal_fit_time', ...
+                'lal_fit_tolerance'};
             fn = fieldnames(options);
             fn2 = fieldnames(solverOptions);
             for f = 1:length(fn)
+                if any(strcmp(fn{f}, lalOnlyOpts))
+                    continue;
+                end
                 found = 0;
                 for j = 1:length(fn2)
                     if strcmp(fn{f}, fn2{j})
@@ -149,15 +158,10 @@ classdef Solvers
                                 if isfield(options.config,'qbdphases_max') && ~isempty(options.config.qbdphases_max)
                                     jconfig.put('qbdphases_max', java.lang.Integer(int32(options.config.qbdphases_max)));
                                 end
-                                % bgenv='full' is a MATLAB-ONLY oracle (see
-                                % mam_bgchain_envfull.m); the JAR has no such key, so
-                                % bridging it would silently run the lump instead.
-                                if isfield(options.config,'bgenv') && ~isempty(options.config.bgenv) ...
-                                        && strcmpi(char(options.config.bgenv),'full')
-                                    line_error('LINE:unsupported:Backend', 'JLINE',['options.config.bgenv=''full'' is implemented in ' ...
-                                        'MATLAB only (mam_bgchain_envfull.m) and has no counterpart in the JAR. ' ...
-                                        'Run it with lang=''matlab'', or drop it: it is an oracle for the lumping ' ...
-                                        'in mam_bgchain_env and returns the same numbers on every model.']);
+                                % bgenv ('lump' default, or 'full' = the unlumped oracle of
+                                % mam_bgchain_envfull) is read by the JAR's Solver_mam_bgchain.
+                                if isfield(options.config,'bgenv') && ~isempty(options.config.bgenv)
+                                    jconfig.put('bgenv', java.lang.String(char(options.config.bgenv)));
                                 end
                                 % Every other key crosses by its schema java placement, so none is dropped.
                                 JLINE.applyConfig(solverOptions, options.config, solverName, ...

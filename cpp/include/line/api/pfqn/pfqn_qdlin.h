@@ -192,9 +192,11 @@ void qdlin_forward(const Matrix<T>& ST, const std::vector<double>& srv,
  *                 empty means none.
  * @param nservers (M) server counts; empty means one server everywhere.
  * @param tol      convergence tolerance on the queue lengths, LINE's iter_tol.
- * @param maxiter  iteration budget, LINE's iter_max. The outer sweep and each
- *                 inner sweep are capped at sqrt(maxiter) and the total number
- *                 of forward evaluations at min(maxiter, 10000).
+ * @param maxiter  iteration budget, LINE's iter_max. Each outer pass takes ONE
+ *                 damped sweep at every reduced population N-1_s, carried over
+ *                 from the previous pass, and one at N; the passes are bounded
+ *                 only by the total number of forward evaluations,
+ *                 min(maxiter, 10000), as in solver_amvald.
  * @param wtol     floor on the AMVA wait factor, LINE's options.tol. A
  *                 DIFFERENT knob from tol, with its own default: SolverMVA
  *                 passes iter_tol to the fixed point but never sets
@@ -291,20 +293,55 @@ QdLinResult<T> pfqn_qdlin(const Matrix<T>& L, const std::vector<T>& N, const std
     const double omicron = 0.5;
     const T om = num_traits<T>::from_double(omicron);
     const T omc = num_traits<T>::from_double(1.0 - omicron);
-    const double maxSweep = std::sqrt(static_cast<double>(maxiter));
+    // ONE damped sweep per population per outer pass, each N-1_s iterate
+    // carried into the next pass, and the passes bounded by the sweep budget
+    // alone, as in solver_amvald for 'lin'/'qdlin'. Restarting the N-1_s solves
+    // from Q*(Nt-1)/Nt and cutting them at sqrt(maxiter) sweeps built gamma
+    // from unconverged iterates and made the recursion cycle. See
+    // _kb/06-solver-catalog.md.
     const std::size_t maxTotiter = std::min<std::size_t>(maxiter, 10000);
 
     Matrix<T> W, STeff(Ms, K, zero);
     Matrix<T> Qouter = Q;
     std::size_t outerIter = 0;
-    while (static_cast<double>(outerIter) < maxSweep && out.iter <= maxTotiter) {
+    // N-1_s iterates of the previous outer pass, and the residual of the last
+    // sweep at each reduced population
+    std::vector<Matrix<T>> keepQs(K);
+    std::vector<std::vector<T>> keepXs(K);
+    std::vector<bool> haveKeep(K, false);
+    std::vector<double> subResid(K, 0.0);
+    // Residual of the last population-N sweep, population included. One damped
+    // sweep can leave Q unmoved while X is still far from N/C, and a Q-only test
+    // would then stop on a population that is not conserved, so every residual
+    // also carries max_r |sum_k Q(k,r) - Npop(r)| (solver_amvald.m,
+    // amvald_pop_resid); a class whose residence times all vanish is skipped.
+    double innerResid = std::numeric_limits<double>::infinity();
+    auto popResid = [&](const Matrix<T>& Qp, const std::vector<T>& Np,
+                        const Matrix<T>& Wp) -> double {
+        double res = 0.0;
+        for (std::size_t r : nnz) {
+            T wsum = zero;
+            T qsum = zero;
+            for (std::size_t k = 0; k < Ms; ++k) {
+                wsum += Wp(k, r);
+                qsum += Qp(k, r);
+            }
+            if (!(num_traits<T>::to_double(wsum) > 0.0)) continue;
+            res = std::max(res, std::fabs(num_traits<T>::to_double(qsum) -
+                                          num_traits<T>::to_double(Np[r])));
+        }
+        return res;
+    };
+    while (out.iter <= maxTotiter) {
         if (outerIter >= 2) {
             double gap = 0.0;
             for (std::size_t k = 0; k < Ms; ++k)
                 for (std::size_t r = 0; r < K; ++r)
                     gap = std::max(gap, std::fabs(num_traits<T>::to_double(Q(k, r)) -
                                                   num_traits<T>::to_double(Qouter(k, r))));
-            if (gap <= tol) break;
+            double maxSub = 0.0;
+            for (std::size_t s = 0; s < K; ++s) maxSub = std::max(maxSub, subResid[s]);
+            if (gap <= tol && maxSub <= tol && innerResid <= tol) break;
         }
         ++outerIter;
         Qouter = Q;
@@ -315,24 +352,22 @@ QdLinResult<T> pfqn_qdlin(const Matrix<T>& L, const std::vector<T>& N, const std
             if (!(num_traits<T>::to_double(N[s]) > 0.0)) continue;
             std::vector<T> Ns = N;
             Ns[s] = T(Ns[s] - one);
-            const T shrink = T((Ntot - one) / Ntot);
             Matrix<T> Qs = Q;
-            for (std::size_t k = 0; k < Ms; ++k)
-                for (std::size_t r = 0; r < K; ++r) Qs(k, r) = T(Qs(k, r) * shrink);
             std::vector<T> Xs = X;
-            for (std::size_t r = 0; r < K; ++r) Xs[r] = T(Xs[r] * shrink);
+            if (haveKeep[s]) {
+                // continue from this population's iterate of the previous pass
+                Qs = keepQs[s];
+                Xs = keepXs[s];
+            } else {
+                const T shrink = T((Ntot - one) / Ntot);
+                for (std::size_t k = 0; k < Ms; ++k)
+                    for (std::size_t r = 0; r < K; ++r) Qs(k, r) = T(Qs(k, r) * shrink);
+                for (std::size_t r = 0; r < K; ++r) Xs[r] = T(Xs[r] * shrink);
+            }
 
             std::size_t iterS = 0;
             Matrix<T> QsPrev = Qs;
-            while (static_cast<double>(iterS) <= maxSweep) {
-                if (iterS >= 2) {
-                    double gap = 0.0;
-                    for (std::size_t k = 0; k < Ms; ++k)
-                        for (std::size_t r = 0; r < K; ++r)
-                            gap = std::max(gap, std::fabs(num_traits<T>::to_double(Qs(k, r)) -
-                                                          num_traits<T>::to_double(QsPrev(k, r))));
-                    if (gap <= tol) break;
-                }
+            while (iterS < 1) {
                 ++iterS;
                 QsPrev = Qs;
                 const std::vector<T> XsPrev = Xs;
@@ -359,7 +394,16 @@ QdLinResult<T> pfqn_qdlin(const Matrix<T>& L, const std::vector<T>& N, const std
                     for (std::size_t k = 0; k < Ms; ++k)
                         Qs(k, r) = T(om * Xs[r] * W(k, r) + omc * QsPrev(k, r));
                 }
+                double gapS = 0.0;
+                for (std::size_t k = 0; k < Ms; ++k)
+                    for (std::size_t r = 0; r < K; ++r)
+                        gapS = std::max(gapS, std::fabs(num_traits<T>::to_double(Qs(k, r)) -
+                                                        num_traits<T>::to_double(QsPrev(k, r))));
+                subResid[s] = std::max(gapS, popResid(Qs, Ns, W));
             }
+            keepQs[s] = Qs;
+            keepXs[s] = Xs;
+            haveKeep[s] = true;
 
             // Class-aggregate correction into slice 0, see the header.
             if (num_traits<T>::to_double(Ntot) > 1.0) {
@@ -380,15 +424,7 @@ QdLinResult<T> pfqn_qdlin(const Matrix<T>& L, const std::vector<T>& N, const std
         // Sweep at the full population N.
         std::size_t innerIter = 0;
         Matrix<T> Qprev = Q;
-        while (static_cast<double>(innerIter) <= maxSweep) {
-            if (innerIter >= 2) {
-                double gap = 0.0;
-                for (std::size_t k = 0; k < Ms; ++k)
-                    for (std::size_t r = 0; r < K; ++r)
-                        gap = std::max(gap, std::fabs(num_traits<T>::to_double(Q(k, r)) -
-                                                      num_traits<T>::to_double(Qprev(k, r))));
-                if (gap <= tol) break;
-            }
+        while (innerIter < 1) {
             ++innerIter;
             Qprev = Q;
             const std::vector<T> Xprev = X;
@@ -419,6 +455,12 @@ QdLinResult<T> pfqn_qdlin(const Matrix<T>& L, const std::vector<T>& N, const std
                     Umat(k, r) = T(om * STeff(k, r) * X[r] + omc * Uprev(k, r));
                 }
             }
+            double gapN = 0.0;
+            for (std::size_t k = 0; k < Ms; ++k)
+                for (std::size_t r = 0; r < K; ++r)
+                    gapN = std::max(gapN, std::fabs(num_traits<T>::to_double(Q(k, r)) -
+                                                    num_traits<T>::to_double(Qprev(k, r))));
+            innerResid = std::max(gapN, popResid(Q, N, W));
         }
         if (exhausted) break;
     }

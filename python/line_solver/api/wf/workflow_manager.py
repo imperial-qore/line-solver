@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from .analyzer import WfAnalyzer, WorkflowAnalysis, DetectedPatterns
 from .auto_integration import WfAutoIntegration, ExtendedSolverRecommendation
 from .branch_detector import calculate_branch_diversity
+from .loop_detector import get_loop_probability
 from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 
@@ -316,7 +317,8 @@ class WorkflowManager:
         metrics['parallelEfficiency'] = self._calculate_parallel_efficiency(patterns.parallels)
         metrics['loopEfficiency'] = self._calculate_loop_efficiency(
             patterns.loops,
-            analysis.original_workflow.link_matrix
+            analysis.original_workflow.link_matrix,
+            analysis.original_workflow.router_nodes
         )
         metrics['branchEfficiency'] = self._calculate_branch_efficiency(patterns.branches)
 
@@ -347,14 +349,23 @@ class WorkflowManager:
     def _calculate_loop_efficiency(
         self,
         loops: List[int],
-        link_matrix: np.ndarray
+        link_matrix: np.ndarray,
+        router_nodes: List[int]
     ) -> float:
-        """Calculate loop efficiency score."""
+        """
+        Calculate loop efficiency score.
+
+        One minus the mean loop probability of the detected loops, each read
+        off the link matrix by get_loop_probability (the router-to-service
+        edge that closes the loop), i.e. the same average as the analysis's
+        loopStats['avgLoopProbability']. Lower loop probabilities are more
+        efficient.
+        """
         if not loops:
             return 1.0
 
-        # Lower loop probabilities are more efficient
-        avg_prob = 0.5  # Simplified estimate
+        probs = [get_loop_probability(n, link_matrix, router_nodes) for n in loops]
+        avg_prob = float(np.mean(probs))
         return 1.0 - avg_prob
 
     def _calculate_branch_efficiency(self, branches: List) -> float:

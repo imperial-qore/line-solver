@@ -43,6 +43,7 @@
 #include "line/api/mapqn/mapqn_qrf_bas_nlp.h"
 #include "line/api/sn/sn_to_qrf_alpha.h"
 #include "line/api/sn/sn_to_qrf_blocking.h"
+#include "line/api/sn/sn_rt_stations.h"
 #include "line/api/mapqn/mapqn_qrf_noblo.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/ba/solver_ba_analyzer.h"
@@ -312,10 +313,13 @@ BaSolution<T> solver_ba_qrf_analyzer(const qn::NetworkStruct<T>& L, const BaOpti
         }
     }
 
-    // Single class, so the (MK x MK) routing matrix is already station indexed.
+    // L.rt is STATEFUL-indexed, so a stateful node that is not a station (a
+    // Router) is absorbed by the stochastic complement of sn_rt_stations; with
+    // a single class its station-major rows are the station indices.
+    const Matrix<T> rtst = api::sn_rt_stations(L).rtst;
     Matrix<T> rt(M, M, zero);
     for (std::size_t i = 0; i < M; ++i)
-        for (std::size_t j = 0; j < M; ++j) rt(i, j) = L.rt(i, j);
+        for (std::size_t j = 0; j < M; ++j) rt(i, j) = rtst(i, j);
 
     Matrix<T> mu, v;
     mapqn::qrf_extract_mu_v(MAPs, M, K_phases, &mu, &v);
@@ -351,9 +355,9 @@ BaSolution<T> solver_ba_qrf_analyzer(const qn::NetworkStruct<T>& L, const BaOpti
             r = mapqn::qrf_noblo_mem(MAPs, N, rt);
         else if (method == "qrf.bethe")
             // Same polytope and same phase-1 start as qrf.mmi; the objective is
-            // the tree-reweighted (Bethe) free entropy at the uniform
-            // spanning-tree weight lambda = 1/M, the largest uniform weight at
-            // which the program is convex.
+            // the convex perspective Bethe / tree-reweighted free entropy at the
+            // sharp convexity threshold lambda = 1/(M-1) with consistent mixture
+            // smoothing.
             r = mapqn::qrf_noblo_bethe(M, K_phases, N, mu, v, rt);
         else if (method == "qrf.mmi.ld")
             r = mapqn::qrf_noblo_mmi_ld(M, K_phases, N, mu, v, rt, alpha);
@@ -363,8 +367,9 @@ BaSolution<T> solver_ba_qrf_analyzer(const qn::NetworkStruct<T>& L, const BaOpti
             r = mapqn::mapqn_qrf_bas_mmi(
                 detail::qrf_bas_params(L, opt, MAPs, K_phases, rt, N, true));
         else if (method == "qrf.bas.bethe")
-            // qrf.bethe's objective over the BAS decision vector: same tables
-            // and same polytope as qrf.bas and qrf.bas.mem, lambda = 1/M.
+            // qrf.bethe's convex perspective objective over the BAS decision
+            // vector: same tables and same polytope as qrf.bas and qrf.bas.mem,
+            // lambda = 1/(M-1) with consistent mixture smoothing.
             r = mapqn::mapqn_qrf_bas_bethe(
                 detail::qrf_bas_params(L, opt, MAPs, K_phases, rt, N, true));
         else if (detail::is_qrf_bas_nlp_method(method))

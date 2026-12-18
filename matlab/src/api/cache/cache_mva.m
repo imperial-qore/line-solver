@@ -32,8 +32,11 @@
  % <tr><td>pij<td>Hit probability per item per list
  % <tr><td>x<td>Throughput vector
  % <tr><td>u<td>Utilization per item
- % <tr><td>E<td>Normalizing constant
+ % <tr><td>E<td>Normalizing constant, equal to cache_erec(gamma,m)
  % </table>
+ %
+ % @details E follows E(mcur) = E(mcur-e_l)*mcur(l)/x(l) for any list l with
+ % mcur(l) > 0, starting from E(0) = 1: the cache analogue of X(N) = G(N-1)/G(N).
 %}
 function [pi,pi0,pij,x,u,E] = cache_mva(gamma,m)
 [n,h]=size(gamma);
@@ -45,7 +48,7 @@ SS=SS-1;
 pi=zeros(size(SS,1),n);
 pij=zeros(size(SS,1),n,h);
 x=zeros(1,h);
-E=1;
+Es=ones(size(SS,1),1);
 %Ecur=SS(1,:);
 for s=1:size(SS,1)
     mcur = SS(s,:);
@@ -56,10 +59,12 @@ for s=1:size(SS,1)
             x(l) = mcur(l)/(gamma(:,l)'*(1-pi(s_l,:))');
             pij(s,:,l) = gamma(:,l)'.*(1-pi(s_l,:))*x(l);
             pi(s,:) = pi(s,:) + pij(s,:,l);
+            Es(s) = Es(s_l)*mcur(l)/x(l);
         end
     end
 end
 s = matchrow(SS,m);
+E=Es(s);
 pi=pi(s,:)';
 pij=reshape(pij(s,:,:),n,h);
 pi0=1-pi;

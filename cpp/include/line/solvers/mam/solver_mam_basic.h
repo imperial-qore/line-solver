@@ -161,6 +161,29 @@ inline bool is_markovian_type(ProcessType p) {
  * exactly the autocorrelation the RAP was declared to carry. Mirrors MATLAB
  * `mam_gk1_applicable`.
  */
+/**
+ * Population of the chain each class belongs to, per class. A class's own
+ * population does not bound how many of its jobs a station holds: in a
+ * class-switching chain the population sits on the reference class and every
+ * class reached by switching declares 0, yet can hold the whole chain.
+ * Truncating a closed queue-length distribution at the class's own population
+ * forced those classes to an empty queue. Mirrors MATLAB `mam_chain_population`.
+ */
+template <class T>
+std::vector<double> chain_population(const qn::NetworkStruct<T>& L) {
+    const std::size_t K = L.classes.size();
+    std::vector<double> out(K);
+    for (std::size_t r = 0; r < K; ++r) out[r] = L.classes[r].population;
+    for (std::size_t c = 0; c < L.nchains; ++c) {
+        double tot = 0.0;
+        for (std::size_t r = 0; r < K; ++r)
+            if (L.chains[c][r]) tot += L.classes[r].population;
+        for (std::size_t r = 0; r < K; ++r)
+            if (L.chains[c][r]) out[r] = tot;
+    }
+    return out;
+}
+
 template <class T>
 const lang::Distrib<T>& mam_declared_law(const lang::Distrib<T>& d) {
     // sn_nonmarkov_toph has already replaced a Gamma or a Lognormal by its
@@ -887,8 +910,9 @@ void solve_lcfspr_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, 
     std::vector<T> Qk(K, zero), Rk(K, zero);
     bool anyOpen = false;
     long nMax = 0;
+    const std::vector<double> Ncls = chain_population(L);
     for (std::size_t r = 0; r < K; ++r) {
-        const double n = L.classes[r].population;
+        const double n = Ncls[r];
         if (std::isinf(n)) anyOpen = true;
         else nMax = std::max(nMax, static_cast<long>(std::llround(n)));
     }
@@ -917,7 +941,7 @@ void solve_lcfspr_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, 
                 continue;
             }
             if (!(lamK[r] > zero)) continue;
-            const std::size_t Nk = static_cast<std::size_t>(std::llround(L.classes[r].population));
+            const std::size_t Nk = static_cast<std::size_t>(std::llround(Ncls[r]));
             std::vector<T> p(Nk + 1, zero);
             T acc = zero;
             for (std::size_t n = 0; n < Nk; ++n) {
@@ -1425,9 +1449,10 @@ void solve_fcfs_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, st
             }
         }
     } else {
-        // Every class closed. The queue-length DISTRIBUTION is truncated at each
-        // class's own population, which is what stops the decomposition from
-        // reporting more jobs than the chain owns.
+        // Every class closed. The queue-length DISTRIBUTION is truncated at the
+        // population of each class's CHAIN, which is what stops the decomposition
+        // from reporting more jobs than the chain owns; a class reached only by
+        // switching declares 0 and must not be truncated there.
         std::size_t maxLevel = 1;
         for (std::size_t r = 0; r < K; ++r)
             if (std::isfinite(L.classes[r].population))
@@ -1471,9 +1496,9 @@ void solve_fcfs_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, st
             std::vector<PhService<T>> sl;
             for (std::size_t r = 0; r < R; ++r) sl.push_back(svc[i0][r]);
             const std::vector<std::vector<T>> pd = mmapph1fcfs_ncdistr(aggr, sl, maxLevel);
+            const std::vector<double> Ncls = chain_population(L);
             for (std::size_t r = 0; r < K; ++r) {
-                const std::size_t Nk =
-                    static_cast<std::size_t>(std::llround(L.classes[r].population));
+                const std::size_t Nk = static_cast<std::size_t>(std::llround(Ncls[r]));
                 std::vector<T> p(Nk + 1, zero);
                 const std::vector<T>& src = pd[r];
                 T acc = zero;
@@ -1481,7 +1506,7 @@ void solve_fcfs_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, st
                     p[n] = num_abs(src[n]);
                     acc += p[n];
                 }
-                // Truncating at N(k) folds the tail into that level, so the
+                // Truncating at Nk folds the tail into that level, so the
                 // complement must be taken over the TRUNCATED vector.
                 p[Nk] = num_abs(T(one - acc));
                 T mass = zero;
@@ -1559,6 +1584,49 @@ void solve_fcfs_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, st
                 RN(i0, r) = (TN(i0, r) > zero) ? T(QN(i0, r) / TN(i0, r)) : zero;
             }
         }
+    }
+}
+
+/**
+ * Bounded processor-sharing station, port of `mam_basic_ps_finite_cap.m`.
+ * A multiclass PS queue is symmetric, hence insensitive: with Poisson
+ * arrivals and a shared bound capK the total population is
+ * M/M/min(c,capK)/capK at the offered load a = sum_k TN_k S_k, class k holds
+ * a_k/a of the mean population, and every class loses the arrivals that find
+ * capK jobs. Row `i` of TN, UN, QN and RN is overwritten; TN on entry is the
+ * offered rate.
+ */
+template <class T>
+void ps_finite_cap(std::size_t i, Matrix<T>& TN, Matrix<T>& UN, Matrix<T>& QN, Matrix<T>& RN,
+                   const Matrix<T>& S, const Matrix<T>& V, double c, unsigned capK) {
+    const T zero = num_traits<T>::from_double(0.0);
+    const std::size_t K = TN.cols();
+    std::vector<bool> on(K, false);
+    std::vector<T> ak(K, zero), tn(K, zero);
+    T lamTot = zero, aTot = zero;
+    for (std::size_t k = 0; k < K; ++k) {
+        tn[k] = TN(i, k);
+        on[k] = V(i, k) > zero && std::isfinite(num_traits<T>::to_double(S(i, k))) && tn[k] > zero;
+        if (on[k]) {
+            ak[k] = T(tn[k] * S(i, k));
+            lamTot += tn[k];
+            aTot += ak[k];
+        } else {
+            TN(i, k) = UN(i, k) = QN(i, k) = RN(i, k) = zero;
+        }
+    }
+    if (!(lamTot > zero) || !(aTot > zero)) return;
+    const unsigned cEff = static_cast<unsigned>(std::min(c, static_cast<double>(capK)));
+    const qsys::MmckResult<T> res = qsys::qsys_mmck(lamTot, T(lamTot / aTot), cEff, capK);
+    const T cT = num_traits<T>::from_double(c);
+    for (std::size_t k = 0; k < K; ++k) {
+        if (!on[k]) continue;
+        const T t = T(tn[k] * (num_traits<T>::from_double(1.0) - res.lossProbability));
+        const T q = T(res.meanQueueLength * ak[k] / aTot);
+        TN(i, k) = t;
+        UN(i, k) = T(t * S(i, k) / cT);
+        QN(i, k) = q;
+        RN(i, k) = T(q / t);
     }
 }
 
@@ -1668,7 +1736,7 @@ mva::MvaSolution<T> solver_mam_basic(const qn::NetworkStruct<T>& L, const MamOpt
         (void)tot;
         isopenchain[c] = inf;
         isclosedchain[c] = !inf;
-        const std::size_t ist = L.classes[L.inchain[c][0] - 1].refstat;
+        const std::size_t ist = ::line::api::sn_get_refstat_chain(L)[c];  // chain anchor
         if (!inf) continue;
         // Open chain: the arrival stream is the superposition of the per-class
         // source processes, each marked as its own class.
@@ -1753,7 +1821,12 @@ mva::MvaSolution<T> solver_mam_basic(const qn::NetworkStruct<T>& L, const MamOpt
         for (std::size_t i = 0; i < M; ++i) {
             if (!finite_srv[i]) continue;
             double s = 0.0;
-            for (std::size_t r = 0; r < K; ++r) s += num_traits<T>::to_double(UN(i, r));
+            // omit NaN entries (a class Disabled here has UN = NaN), as the
+            // reference's sum(...,'omitnan'); a NaN row used to drop out entirely
+            for (std::size_t r = 0; r < K; ++r) {
+                const double u = num_traits<T>::to_double(UN(i, r));
+                if (!std::isnan(u)) s += u;
+            }
             if (s > Umax) Umax = s;
         }
         if (ismixed || Umax < 1.0) {
@@ -1901,6 +1974,12 @@ mva::MvaSolution<T> solver_mam_basic(const qn::NetworkStruct<T>& L, const MamOpt
                                              : zero;
                     }
                 }
+                // A BOUNDED PS station (mam_basic_ps_finite_cap.m): this arm
+                // used to ignore the buffer, so setCapacity changed nothing.
+                const double capK = sn::sn_get_buffer_size(L, ist);
+                if (std::isfinite(capK))
+                    basic_detail::ps_finite_cap(ist - 1, TN, UN, QN, RN, S, V, ns,
+                                                static_cast<unsigned>(capK));
             } else if (sched == SchedStrategy::FCFS || sched == SchedStrategy::HOL ||
                        sched == SchedStrategy::FCFSPRPRIO) {
                 solve_fcfs_station(L, opt, ist, lambda, V, S, Sknown, PH, PHset, svc,
@@ -2003,6 +2082,9 @@ mva::MvaSolution<T> solver_mam_basic(const qn::NetworkStruct<T>& L, const MamOpt
         }
         for (std::size_t i = 0; i < M; ++i) {
             if (L.stations[i].sched != SchedStrategy::PS) continue;
+            // a bounded PS station keeps the M/M/c/K answer of its arm, which
+            // this unbounded product-form relation would overwrite
+            if (std::isfinite(sn::sn_get_buffer_size(L, i + 1))) continue;
             double Uopen = 0.0;
             for (std::size_t c = 0; c < C; ++c)
                 if (isopenchain[c])

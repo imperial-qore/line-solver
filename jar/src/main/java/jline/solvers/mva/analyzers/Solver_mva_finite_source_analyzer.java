@@ -11,7 +11,6 @@ import org.apache.commons.math3.util.FastMath;
 import jline.api.qsys.Qsys_ddckk;
 import jline.api.qsys.Qsys_mg1kk;
 import jline.api.qsys.Qsys_mmckk;
-import jline.api.sn.SnRenewalLst;
 import jline.io.ErrorId;
 import jline.io.LineUnsupportedException;
 import jline.lang.NetworkStruct;
@@ -41,7 +40,8 @@ public final class Solver_mva_finite_source_analyzer {
 
     public static MVAResult solver_mva_finite_source_analyzer(NetworkStruct sn, SolverOptions options) {
         long startTime = System.nanoTime();
-        String actualmethod = SolverMVA.finiteSourceVariant(sn, options.method);
+        java.util.function.DoubleUnaryOperator[] lst = new java.util.function.DoubleUnaryOperator[1];
+        String actualmethod = SolverMVA.finiteSourceVariant(sn, options.method, lst);
         if (actualmethod.isEmpty()) {
             throw new LineUnsupportedException(ErrorId.unsupported("Structure"),
                     "no finite-source closed form for this model");
@@ -74,7 +74,8 @@ public final class Solver_mva_finite_source_analyzer {
         switch (actualmethod) {
             case "mg1kk":
                 line_debug(options.verbose, String.format("Using M/G/1/K/K exact solution (K=%d)", N));
-                res = Qsys_mg1kk.qsys_mg1kk(1 / EO, N, SnRenewalLst.snRenewalLst(sn, queue_ist), ES);
+                // means only: the analyzer reads the Takacs means, never the chain
+                res = Qsys_mg1kk.qsys_mg1kk(1 / EO, N, lst[0], ES, true);
                 break;
             case "ddckk":
                 line_debug(options.verbose, String.format("Using D/D/c/K/K exact solution (c=%d, K=%d)", c, N));

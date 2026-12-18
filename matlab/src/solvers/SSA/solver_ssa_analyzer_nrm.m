@@ -1,4 +1,4 @@
-function [XN,UN,QN,RN,TN,CN,tranSysState,tranSync,sn,StartN,PreemptN] = solver_ssa_analyzer_nrm(sn, options)
+function [XN,UN,QN,RN,TN,CN,tranSysState,tranSync,sn,StartN,PreemptN,batchStats] = solver_ssa_analyzer_nrm(sn, options)
 % SOLVER_SSA_ANALYZER_NRM  Performance indices from SSA/NRM simulation
 %   This variant runs the next‑reaction–method SSA on the network SN and
 %   returns mean throughput (XN), utilisation (UN), queue length (QN),
@@ -30,10 +30,8 @@ if ~isempty(pext)
         'The NRM method has no form for the %s polling extension; use options.method=''serial''.', pext);
 end
 
-% see _kb/06-solver-catalog.md for rationale (SSA immfeed self-loop)
-if sn_has_immfeed(sn)
-    line_warning(mfilename,'SolverSSA(method=nrm) does not model immediate feedback (immfeed); self-loops are treated as class-switching with re-queueing. Use method=''serial'' for immediate feedback.\n');
-end
+% Immediate feedback (sn.immfeed) is modeled by solver_ssa_nrm: a fed-back job
+% keeps its server (updateBuffers, isImmfeedSelfLoop), as in the serial engine.
 
 % Shorthands --------------------------------------------------------------------
 M    = sn.nstations;               % number of stations
@@ -61,9 +59,26 @@ if isfield(options, 'config') && isfield(options.config, 'state_space_gen')
         useBufferedNrm = false;
     end
 end
+% A stochastic Petri net has no queueing state vector for the tabulating
+% runner to record: solver_ssa_nrm_space would read its Places and
+% Transitions as routed queueing nodes and leave an open net's fed Place
+% empty. It therefore runs the SPN runner of SOLVER_SSA_NRM (with its
+% open-SPN Source arrival reactions) under every state_space_gen, as the C++
+% analyzer does by branching to the SPN engine before the space/plain switch.
+if any(sn.nodetype == NodeType.Transition)
+    useBufferedNrm = true;
+end
+% True-BAS held jobs and REPLY held servers are counters of the buffered runner
+% (solver_ssa_nrm basPrecompute, repPrecompute) that the tabulating runner does
+% not carry, so such a model runs the buffered runner under every
+% state_space_gen.
+g = ssa_nrm_guards(sn);
+if ~g.bas || ~g.reply
+    useBufferedNrm = true;
+end
 if useBufferedNrm
     % Compute only stead-state mean performance indices while running nrm
-    [QN, UN, RN, TN, CN, XN, ~, sn, StartN, PreemptN] = solver_ssa_nrm(sn, options);
+    [QN, UN, RN, TN, CN, XN, ~, sn, StartN, PreemptN, batchStats] = solver_ssa_nrm(sn, options);
 else
     % Use explicit state space generation version
 
@@ -71,6 +86,7 @@ else
     % 1)  Run the SSA/NRM simulator ---------------------------------------------------
     % -------------------------------------------------------------------------------
     [pi,space,depRates,sn,StartN] = solver_ssa_nrm_space(sn, options);
+    batchStats = []; % the state-space variant keeps no batch tallies (no CI)
     % this variant admits FCFS and LCFS only, neither of which preempts
     PreemptN = zeros(M, K);
     pi=pi(:)';

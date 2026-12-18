@@ -871,13 +871,10 @@ class MinNormalSolver(ClosingMethod):
                     UN[i, k] = QN[i, k]
                 else:
                     UN[i, k] = float(np.sum(gfac[blk])) / Seff[i]
-                    # solver_fluid_analyzer.m then bounds it by QN/Seff
-                    # (UN = min([1, QN/Seff, share])). Without load dependence
-                    # the bound never binds (U <= Q/c); with it Seff exceeds c
-                    # and it does: an open PS station with alpha up to 2.4
-                    # reported 0.125 where the reference reports QN/Seff = 0.0989.
-                    if sched[i] != SchedStrategy.EXT and Seff[i] > 0:
-                        UN[i, k] = min(1.0, UN[i, k], QN[i, k] / Seff[i])
+                    # Uncorrected, as solver_fluid_moments.m returns it: the
+                    # analyzer rule UN = min(1, QN/Seff, share) is applied by
+                    # SolverFLD._solve_with_method (fluid_analyzer_util_correction),
+                    # and its share term needs this raw value.
                 # Summed over ORIGINAL events through Emap: a reduced event folded
                 # through an immediate coordinate is a completion at more than one
                 # (station,class), and its rate has to reach every one of them.
@@ -897,6 +894,37 @@ class MinNormalSolver(ClosingMethod):
         nz = fluid_visited_pairs(self.sn, M, K) & (TN > GlobalConstants.Zero)
         RN[nz] = QN[nz] / TN[nz]
 
+        # Transient trajectories along the integrated path (mirrors solver_fluid_moments.m:350-375)
+        QNt = {}
+        UNt = {}
+        TNt = {}
+        if xvec_t is not None and np.ndim(xvec_t) == 2 and xvec_t.shape[0] > 0:
+            nt = xvec_t.shape[0]
+            Gt = np.zeros((nt, nstate))
+            Rt = np.zeros((nt, len(rateBase)))
+            for s in range(nt):
+                xs = np.maximum(xvec_t[s, :], 0.0)
+                Gt[s, :] = factors(xs, sigma2drift, covdrift)
+                Rt[s, :] = rates(xs, sigma2drift, covdrift)
+            for i in range(M):
+                for k in range(K):
+                    blk = classBlock[i][k]
+                    if blk.size == 0:
+                        QNt[(i, k)] = np.zeros(nt)
+                        UNt[(i, k)] = np.zeros(nt)
+                        TNt[(i, k)] = np.zeros(nt)
+                        continue
+                    if sched[i] == SchedStrategy.EXT:
+                        QNt[(i, k)] = np.zeros(nt)
+                    else:
+                        QNt[(i, k)] = np.sum(xvec_t[:, blk], axis=1)
+                    if sched[i] == SchedStrategy.INF:
+                        UNt[(i, k)] = QNt[(i, k)].copy()
+                    else:
+                        UNt[(i, k)] = np.sum(Gt[:, blk], axis=1) / Seff[i]
+                    sel = evIsDeparture & (evStation == i) & (evClass == k)
+                    TNt[(i, k)] = Rt @ (terms.Emap @ sel.astype(float))
+
         QVar = np.zeros((M, K))
         for i in range(M):
             for k in range(K):
@@ -914,6 +942,7 @@ class MinNormalSolver(ClosingMethod):
         result = FLDResult(
             QN=QN, UN=UN, RN=RN, TN=TN, CN=CN, XN=XN, AN=AN, WN=WN,
             t=t if t is not None else np.array([0.0]),
+            QNt=QNt, UNt=UNt, TNt=TNt,
             xvec=x, iterations=outer + 1,
             runtime=time.time() - start_time,
             method='mnrefined' if self._is_refined() else 'minnormal')

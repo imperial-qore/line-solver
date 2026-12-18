@@ -59,7 +59,9 @@ NcSolution<T> solver_nc_sdr(const qn::NetworkStruct<T>& sn, const NcSolverOption
         throw UnsupportedError(ErrorKind{"ClassSwitch"}, "solver_nc_sdr: state-dependent routing does not support class "
                                "switching; the product form of Krzesinski (1987) is stated over "
                                "closed chains whose customers keep their class");
-    if (sn.stateful_nodes.size() != M)
+    // A pass-through Router holds no queue length either: it is folded out of
+    // the routing below (`rt_dynamics`), as it was before it was stateful.
+    if (sn.nof_stateful_compact() != M)
         throw UnsupportedError(ErrorKind{"Topology"}, "solver_nc_sdr: state-dependent routing requires every stateful "
                                "node to be a station; the product form is over queue lengths, and "
                                "a stateless node holds none");
@@ -115,13 +117,14 @@ NcSolution<T> solver_nc_sdr(const qn::NetworkStruct<T>& sn, const NcSolverOption
 
     std::vector<Matrix<T>> P;
     P.reserve(K);
+    const Matrix<T> rtd = sn.rt_dynamics();
     for (std::size_t r = 0; r < K; ++r) {
         Matrix<T> Pr(M, M, zero);
         for (std::size_t i = 0; i < M; ++i) {
             const std::size_t isf = sn.stateful_of_station(i + 1) - 1;
             for (std::size_t j = 0; j < M; ++j) {
                 const std::size_t jsf = sn.stateful_of_station(j + 1) - 1;
-                Pr(i, j) = sn.rt(isf * K + r, jsf * K + r);
+                Pr(i, j) = rtd(isf * K + r, jsf * K + r);
             }
         }
         P.push_back(Pr);

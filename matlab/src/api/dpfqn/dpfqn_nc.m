@@ -1,16 +1,16 @@
 %{
 %{
- % @file pfqn_ncdt.m
+ % @file dpfqn_nc.m
  % @brief Normalizing constants of a discrete-time closed cycle of Bernoulli
  %        servers with state independent service probabilities.
 %}
 %}
 
-function [lG, G, G1] = pfqn_ncdt(p, N)
+function [lG, G, G1] = dpfqn_nc(p, N)
 %{
 %{
  % @brief Buzen-style recursions for the discrete-time closed cycle.
- % @fn pfqn_ncdt(p, N)
+ % @fn dpfqn_nc(p, N)
  % @param p Row vector of per-slot service completion probabilities, p(j) in (0,1).
  % @param N Number of customers cycling in the J nodes.
  % @return lG Logarithm of the time-stationary normalizing constant G(N,J).
@@ -59,7 +59,7 @@ function [lG, G, G1] = pfqn_ncdt(p, N)
 % G1(k)/G are exact in either case, and lG is always the true log constant.
 %
 % Examples:
-%   [lG, G, G1] = pfqn_ncdt([0.5 0.25 0.7], 5);
+%   [lG, G, G1] = dpfqn_nc([0.5 0.25 0.7], 5);
 %   G1(end)/G                    % throughput per slot, 0.2483
 %
 % Reference: H. Daduna, Queueing Networks with Discrete Time Scale, LNCS 2046,

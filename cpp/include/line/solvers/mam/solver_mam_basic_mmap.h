@@ -860,12 +860,12 @@ mva::MvaSolution<T> solver_mam_basic_mmap(const qn::NetworkStruct<T>& L, const M
         return solver_mam_basic_mmap_closed(L, opt, cfg, &iter);
     }
     // The chain's arrival rate is the total rate its classes are released at by
-    // the reference station of its first class; every class of the chain carries
+    // the chain anchor (sn_get_refstat_chain); every class of the chain carries
     // that same total, as the reference assigns it.
     std::vector<T> lambda(L.nclasses, zero);
     for (std::size_t c = 0; c < L.nchains; ++c) {
         if (L.inchain[c].empty()) continue;
-        const std::size_t rs = L.classes[L.inchain[c][0] - 1].refstat - 1;
+        const std::size_t rs = ::line::api::sn_get_refstat_chain(L)[c] - 1;  // chain anchor
         T tot = zero;
         for (std::size_t k : L.inchain[c]) {
             if (L.disabled[rs][k - 1]) continue;

@@ -220,7 +220,10 @@ struct SPNode {
     std::size_t parent = static_cast<std::size_t>(-1);
     /** Branch probabilities for an OR node. */
     std::vector<T> probs;
-    /** Loop count for a LOOP node. */
+    /**
+     * Loop count for a LOOP node; for a PAR node, the quorum K of a partial
+     * join (0 for a full join).
+     */
     T count = num_traits<T>::from_int(0);
     PhLaw<T> law;
     bool valid = false;
@@ -296,7 +299,8 @@ public:
     /**
      * Validate the workflow, throwing on the first defect.
      *
-     * A quorum AND-join is refused here rather than composed as a full join.
+     * A partial (quorum K of N) AND-join is composed as the K-th order
+     * statistic of its branches; its quorum must be a whole number.
      */
     void validate() const {
         if (activities_.empty())
@@ -330,16 +334,17 @@ public:
                 if (!(prec.post_params[0] > num_traits<T>::from_int(0)))
                     throw InputError("Loop count must be a positive number.");
             }
+            // The quorum of a partial AND-join counts branches, so it must be a
+            // whole number. A quorum of 0 (or none) or of at least the number of
+            // branches is a full join
             if (prec.pre_type == PrecedenceType::PRE_AND && !prec.pre_params.empty()) {
                 const double quorum = num_traits<T>::to_double(prec.pre_params[0]);
                 const double nb = static_cast<double>(prec.pre_acts.size());
-                if (quorum > 0.0 && quorum < nb)
-                    throw UnsupportedError(ErrorKind{"JoinPartial"},
-                        "AND-join with quorum " + std::to_string(static_cast<long>(quorum)) +
-                        " of " + std::to_string(static_cast<long>(nb)) +
-                        " is not supported by Workflow: a partial join is not the maximum of the "
-                        "branches. Use a full join, or SolverLN with method='default', which "
-                        "routes the join explicitly.");
+                if (quorum > 0.0 && quorum < nb &&
+                    static_cast<double>(static_cast<long>(quorum)) != quorum)
+                    throw InputError("AND-join quorum must be a whole number of branches (got " +
+                                     std::to_string(quorum) + " of " +
+                                     std::to_string(static_cast<long>(nb)) + ").");
             }
         }
     }
@@ -583,6 +588,106 @@ public:
     }
 
     /**
+     * K-th order statistic of independent PH laws: the time until K of the N
+     * branches, started together, have absorbed. It is the law of a partial
+     * AND-join of quorum K, the minimum for K = 1 and the maximum for K = N.
+     * The chain is the product of the branch chains, with a branch either in
+     * one of its phases or done, restricted to the tuples with fewer than K done
+     * branches; it absorbs on the K-th completion.
+     *
+     * A state is the tuple (s_1, ..., s_N), s_i in 0..n_i-1 an active phase and
+     * s_i = n_i the done marker, listed in lexicographic order with s_1 the
+     * slowest digit, the state order of MATLAB `Workflow.composeOrderStatistic`.
+     * A defective alpha of branch i starts it done with probability
+     * 1 - sum(alpha); the mass on tuples that start with K or more done branches
+     * is the atom at zero of the result.
+     */
+    static PhLaw<T> compose_order_statistic(const std::vector<PhLaw<T>>& laws, std::size_t k) {
+        const T zero = num_traits<T>::from_int(0);
+        const T one = num_traits<T>::from_int(1);
+        const std::size_t nb = laws.size();
+        if (k < 1 || k > nb)
+            throw InputError("Order statistic " + std::to_string(k) + " of " +
+                             std::to_string(nb) + " branches is undefined.");
+
+        std::vector<std::size_t> nph(nb), radix(nb), place(nb, 1);
+        for (std::size_t i = 0; i < nb; ++i) {
+            nph[i] = laws[i].S.rows();
+            radix[i] = nph[i] + 1;
+        }
+        for (std::size_t i = nb - 1; i-- > 0;) place[i] = place[i + 1] * radix[i + 1];
+        const std::size_t ntuples = place[0] * radix[0];
+
+        // Number the transient tuples, those with fewer than K done branches
+        std::vector<std::size_t> state_of(ntuples, npos);
+        std::vector<std::vector<std::size_t>> tuples;
+        for (std::size_t lin = 0; lin < ntuples; ++lin) {
+            std::vector<std::size_t> s(nb);
+            std::size_t ndone = 0;
+            for (std::size_t i = 0; i < nb; ++i) {
+                s[i] = (lin / place[i]) % radix[i];
+                if (s[i] == nph[i]) ++ndone;
+            }
+            if (ndone < k) {
+                state_of[lin] = tuples.size();
+                tuples.push_back(s);
+            }
+        }
+        const std::size_t ns = tuples.size();
+
+        // Absorption rate of each phase and initial weight of each local state,
+        // the done marker last
+        std::vector<std::vector<T>> abs_rate(nb), w(nb);
+        for (std::size_t i = 0; i < nb; ++i) {
+            abs_rate[i].assign(nph[i], zero);
+            w[i].assign(nph[i] + 1, zero);
+            T mass = zero;
+            for (std::size_t r = 0; r < nph[i]; ++r) {
+                T row = zero;
+                for (std::size_t c = 0; c < nph[i]; ++c) row += laws[i].S(r, c);
+                abs_rate[i][r] = T(-row);
+                w[i][r] = laws[i].alpha[r];
+                mass += laws[i].alpha[r];
+            }
+            w[i][nph[i]] = T(one - mass);
+        }
+
+        PhLaw<T> out;
+        out.S = Matrix<T>(ns, ns, zero);
+        out.alpha.assign(ns, zero);
+        for (std::size_t st = 0; st < ns; ++st) {
+            const std::vector<std::size_t>& s = tuples[st];
+            std::size_t ndone = 0, lin0 = 0;
+            T p = one;
+            for (std::size_t i = 0; i < nb; ++i) {
+                if (s[i] == nph[i]) ++ndone;
+                lin0 += s[i] * place[i];
+                p = T(p * w[i][s[i]]);
+            }
+            out.alpha[st] = p;
+            for (std::size_t i = 0; i < nb; ++i) {
+                const std::size_t j = s[i];
+                if (j == nph[i]) continue;  // branch i is done
+                const std::size_t base = lin0 - j * place[i];
+                for (std::size_t jj = 0; jj < nph[i]; ++jj) {
+                    const T rate = laws[i].S(j, jj);
+                    if (jj == j) {
+                        out.S(st, st) += rate;
+                    } else if (rate != zero) {
+                        out.S(st, state_of[base + jj * place[i]]) += rate;
+                    }
+                }
+                if (ndone + 1 < k && abs_rate[i][j] != zero) {
+                    // branch i completes and the quorum is still short
+                    out.S(st, state_of[base + nph[i] * place[i]]) += abs_rate[i][j];
+                }
+                // otherwise its completion is the K-th: implicit absorption
+            }
+        }
+        return out;
+    }
+
+    /**
      * Probabilistic mixture: a block-diagonal generator whose initial vector
      * picks branch i with probability PROBS[i]. `aph_simplify` pattern 3,
      * generalised to any number of branches.
@@ -754,7 +859,10 @@ public:
         return p;
     }
 
-    /** An empty QUORUM means a full join; a partial one is refused by validate. */
+    /**
+     * An empty QUORUM means a full join; a quorum K below the number of
+     * branches is a partial join, composed as the K-th order statistic.
+     */
     static Precedence<T> AndJoin(const std::vector<std::string>& pres,
                                  const std::string& post,
                                  const std::vector<T>& quorum = std::vector<T>()) {
@@ -962,6 +1070,8 @@ private:
         const std::size_t nb = branch_heads.size();
         std::vector<std::size_t> branch_nodes(nb, npos), bstop(nb, npos);
         std::vector<ParseStatus> bstatus(nb, ParseStatus::FAIL);
+        // 0 is a full join; K in 1..nb-1 a partial one
+        T quorum = num_traits<T>::from_int(0);
 
         for (std::size_t b = 0; b < nb; ++b) {
             std::vector<std::size_t> bkids;
@@ -998,6 +1108,10 @@ private:
             const std::vector<std::size_t> post_inds = sp_indices_of(join_prec.post_acts);
             if (post_inds.size() != 1 || post_inds[0] == npos) return false;
             next_act = post_inds[0];
+            if (is_and && !join_prec.pre_params.empty()) {
+                const double q = num_traits<T>::to_double(join_prec.pre_params[0]);
+                if (q > 0.0 && q < static_cast<double>(nb)) quorum = join_prec.pre_params[0];
+            }
         } else if (all_end) {
             // Branches terminate the workflow. An AND-fork with no join still
             // synchronises at the end of the workflow
@@ -1008,8 +1122,9 @@ private:
             return false;
         }
 
+        // The count slot of a PAR node carries the quorum of its join
         knode = sp_add_node(is_and ? SPNodeType::PAR : SPNodeType::OR, npos, branch_nodes, probs,
-                            num_traits<T>::from_int(0));
+                            is_and ? quorum : num_traits<T>::from_int(0));
         return true;
     }
 
@@ -1132,9 +1247,17 @@ private:
             }
             case SPNodeType::PAR: {
                 const std::vector<std::size_t> kids = node.kids;
-                law = compose_node(kids[0]);
-                for (std::size_t i = 1; i < kids.size(); ++i)
-                    law = compose_parallel(law, compose_node(kids[i]));
+                const std::size_t quorum = partial_quorum(node.count, kids.size());
+                if (quorum > 0) {
+                    // Partial join: the quorum-th order statistic of the branches
+                    std::vector<PhLaw<T>> laws;
+                    for (std::size_t c : kids) laws.push_back(compose_node(c));
+                    law = compose_order_statistic(laws, quorum);
+                } else {
+                    law = compose_node(kids[0]);
+                    for (std::size_t i = 1; i < kids.size(); ++i)
+                        law = compose_parallel(law, compose_node(kids[i]));
+                }
                 break;
             }
             case SPNodeType::OR: {
@@ -1154,6 +1277,16 @@ private:
         sp_tree_.nodes[k].law = law;
         sp_tree_.nodes[k].valid = true;
         return law;
+    }
+
+    /**
+     * The quorum K of a join over NB branches when the join is partial
+     * (1 <= K < NB), 0 when it is a full join.
+     */
+    static std::size_t partial_quorum(const T& q, std::size_t nb) {
+        const double qd = num_traits<T>::to_double(q);
+        if (!(qd > 0.0) || !(qd < static_cast<double>(nb))) return 0;
+        return static_cast<std::size_t>(qd + 0.5);
     }
 
     static void invalidate_branch(SPTree<T>& tree, std::size_t k) {
@@ -1208,6 +1341,8 @@ private:
         bool is_and = true;
         std::vector<std::size_t> pre_acts;
         std::size_t post_act = npos;
+        /** Quorum K of a partial AND-join, 0 for a full join. */
+        T quorum = num_traits<T>::from_int(0);
     };
 
     struct LoopInfo {
@@ -1275,6 +1410,7 @@ private:
                 j.is_and = prec.pre_type == PrecedenceType::PRE_AND;
                 j.pre_acts = pre;
                 j.post_act = post[0];
+                if (j.is_and && !prec.pre_params.empty()) j.quorum = prec.pre_params[0];
                 st.joins.push_back(j);
             }
         }
@@ -1343,7 +1479,14 @@ private:
             if (fork.is_and && join == nullptr) continue;
 
             PhLaw<T> inner;
-            if (fork.is_and) {
+            const std::size_t quorum =
+                fork.is_and ? partial_quorum(join->quorum, fork.post_acts.size()) : 0;
+            if (quorum > 0) {
+                // Partial join: the quorum-th order statistic of the branches
+                std::vector<PhLaw<T>> laws;
+                for (std::size_t idx : fork.post_acts) laws.push_back(block[idx]);
+                inner = compose_order_statistic(laws, quorum);
+            } else if (fork.is_and) {
                 inner = block[fork.post_acts[0]];
                 for (std::size_t i = 1; i < fork.post_acts.size(); ++i)
                     inner = compose_parallel(inner, block[fork.post_acts[i]]);

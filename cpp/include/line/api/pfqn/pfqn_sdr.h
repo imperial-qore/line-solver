@@ -285,8 +285,8 @@ inline void sdr_compositions(std::size_t n, std::size_t m,
  * chains of gamma_ij^n_ij/n_ij! and gamma_ij = xi_ij/mu_ij.
  *
  * General in the branch topology: a branch may hold several interconnected
- * centres. Only the paper's Section 4 MVA and convolution algorithm, not ported
- * here, is restricted to single-centre branches.
+ * centres. Only the paper's Section 4 MVA and convolution algorithm,
+ * pfqn_sdrmva below, is restricted to single-centre branches.
  *
  * S and xi are required separately rather than as their product because under
  * SDR the xi are not visit ratios, so the per-centre throughputs cannot be

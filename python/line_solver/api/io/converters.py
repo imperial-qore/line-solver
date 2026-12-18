@@ -274,10 +274,11 @@ def qn2lqn(model: Any) -> Any:
             T[i] = Task(lqn, f'T_{sn.nodenames[i]}', np.inf, SchedStrategy.INF)
             T[i].on(P[i])
 
+            isf = int(np.asarray(sn.nodeToStateful).flatten()[i])  # sn.visits rows are stateful-indexed
             for r in range(nClasses):
                 c = _find_chain(sn, r)
                 visits = sn.visits[c]
-                if visits[i, r] > 0:
+                if visits[isf, r] > 0:
                     E[i][r] = Entry(lqn, f'E{i+1}_{r+1}')
                     E[i][r].on(T[i])
                     # Get service process from the model
@@ -286,10 +287,8 @@ def qn2lqn(model: Any) -> Any:
                     service_dist = nodes[i].get_service(classes[r])
                     A[i][r] = Activity(lqn, f'Q{i+1}_{r+1}', service_dist)
                     A[i][r].on(T[i]).bound_to(E[i][r]).replies_to(E[i][r])
-        elif node_type == NT.CLASSSWITCH:
-            pass  # no-op
-        elif node_type != NT.SOURCE and node_type != NT.SINK:
-            pass  # Skip unsupported types silently for now
+        # ClassSwitch, Router, Logger (passthrough routing), Source, Sink (chain boundary) and
+        # Fork, Join (synchronisation, precedences added below) own no host, task or entry.
 
     # Create pseudo-activities on reference tasks
     PA = [[[None] * nClasses for _ in range(nNodes)] for _ in range(nChains)]
@@ -297,23 +296,34 @@ def qn2lqn(model: Any) -> Any:
 
     for i in range(nNodes):
         node_type = int(sn.nodetype[i])
-        if node_type == NT.CLASSSWITCH:
+        if node_type in (NT.CLASSSWITCH, NT.ROUTER, NT.LOGGER):
             for r in range(nClasses):
                 c = _find_chain(sn, r)
                 if _has_incoming_routing(sn, i, r):
                     PA[c][i][r] = Activity(lqn, f'CS_{c+1}_{i+1}_{r+1}', Immediate.getInstance())
-                    PA[c][i][r].on(RT[c])
+                    PA[c][i][r].on(RT[c])  # pseudo-activity in ref task
+        elif node_type in (NT.FORK, NT.JOIN):
+            for r in range(nClasses):
+                c = _find_chain(sn, r)
+                if _has_incoming_routing(sn, i, r):
+                    PA[c][i][r] = Activity(lqn, f'FJ_{c+1}_{i+1}_{r+1}', Immediate.getInstance())
+                    PA[c][i][r].on(RT[c])  # pseudo-activity for fork/join
         elif node_type == NT.QUEUE or node_type == NT.DELAY:
+            ist = int(sn.nodeToStation[i])  # sn.refstat is station-indexed
+            isf = int(np.asarray(sn.nodeToStateful).flatten()[i])  # sn.visits rows are stateful-indexed
             for r in range(nClasses):
                 c = _find_chain(sn, r)
                 visits = sn.visits[c]
-                if visits[i, r] > 0:
+                if visits[isf, r] > 0:
                     inchain = sn.inchain[c]
                     if hasattr(inchain, 'flatten'):
                         inchain = inchain.flatten().astype(int)
                     first_class = int(inchain[0])
+                    # NOT the chain anchor: this pairs one CLASS with its own
+                    # reference station, so it stays correct now that classes in
+                    # a chain may name different ones
                     refstat = int(sn.refstat[first_class])
-                    if i == refstat and r == first_class:
+                    if ist == refstat and r == first_class:
                         PA[c][i][r] = Activity(lqn, f'A{i+1}_{r+1}', Immediate.getInstance())
                         PA[c][i][r].on(RT[c]).bound_to(RE[c]).synch_call(E[i][r])
                         boundToRE[c] = (i, r)
@@ -321,8 +331,9 @@ def qn2lqn(model: Any) -> Any:
                         PA[c][i][r] = Activity(lqn, f'A{i+1}_{r+1}', Immediate.getInstance())
                         PA[c][i][r].on(RT[c]).synch_call(E[i][r])
 
-    # Build OR-fork precedences from routing matrix
-    forks = [[] for _ in range(nChains)]  # (pre activity, posts, probs), emitted below
+    # Build OR-fork (AND-fork at a Fork node) precedences from the routing matrix
+    routing_types = (NT.QUEUE, NT.DELAY, NT.CLASSSWITCH, NT.ROUTER, NT.LOGGER, NT.FORK, NT.JOIN)
+    forks = [[] for _ in range(nChains)]  # (pre activity, posts, probs, is_and_fork), emitted below
     for c in range(nChains):
         inchain = sn.inchain[c]
         if hasattr(inchain, 'flatten'):
@@ -330,7 +341,7 @@ def qn2lqn(model: Any) -> Any:
 
         for i in range(nNodes):
             node_type_i = int(sn.nodetype[i])
-            if node_type_i in (NT.QUEUE, NT.DELAY, NT.CLASSSWITCH):
+            if node_type_i in routing_types:
                 for r in inchain:
                     r = int(r)
                     orfork_prec = []
@@ -338,7 +349,8 @@ def qn2lqn(model: Any) -> Any:
 
                     for j in range(nNodes):
                         node_type_j = int(sn.nodetype[j])
-                        if node_type_j in (NT.QUEUE, NT.DELAY, NT.CLASSSWITCH):
+                        # Join destinations are handled by the AND-join precedences below
+                        if node_type_j in routing_types and node_type_j != NT.JOIN:
                             for s in inchain:
                                 s = int(s)
                                 pr = sn.rtnodes[i * nClasses + r, j * nClasses + s]
@@ -358,19 +370,19 @@ def qn2lqn(model: Any) -> Any:
                                                 orfork_prob.append(pr)
 
                     if orfork_prec and PA[c][i][r] is not None:
-                        forks[c].append((PA[c][i][r], orfork_prec, orfork_prob))
+                        forks[c].append((PA[c][i][r], orfork_prec, orfork_prob, node_type_i == NT.FORK))
 
     # lqns admits an activity in the post list of ONE precedence only, so a target
     # reached from several forks (two queues feeding a third, or two classes
     # switching into one) is entered through a stub per fork and an OR-join of the stubs.
     for c in range(nChains):
         nin = {}
-        for _, posts, _ in forks[c]:
+        for _, posts, _, _ in forks[c]:
             for a in posts:
                 nin[a.name] = nin.get(a.name, 0) + 1
         stubs = {}
         targets = {}
-        for pre, posts, probs in forks[c]:
+        for pre, posts, probs, is_and in forks[c]:
             out = []
             for a in posts:
                 if nin[a.name] > 1:
@@ -382,9 +394,39 @@ def qn2lqn(model: Any) -> Any:
                     out.append(stub)
                 else:
                     out.append(a)
-            RT[c].add_precedence(ActivityPrecedence.OrFork(pre, out, probs))
+            if is_and:
+                # Fork node: AND-fork, all branches taken simultaneously
+                RT[c].add_precedence(ActivityPrecedence.AndFork(pre, out))
+            else:
+                RT[c].add_precedence(ActivityPrecedence.OrFork(pre, out, probs))
         for name, st in stubs.items():
             RT[c].add_precedence(ActivityPrecedence.OrJoin(st, targets[name]))
+
+    # AND-join precedences for Join nodes
+    for c in range(nChains):
+        inchain = sn.inchain[c]
+        if hasattr(inchain, 'flatten'):
+            inchain = inchain.flatten().astype(int)
+        for j in range(nNodes):
+            if int(sn.nodetype[j]) != NT.JOIN:
+                continue
+            for s in inchain:
+                s = int(s)
+                if PA[c][j][s] is None:
+                    continue
+                join_pre = []
+                for i in range(nNodes):
+                    if int(sn.nodetype[i]) not in routing_types:
+                        continue
+                    for r in inchain:
+                        r = int(r)
+                        pr = sn.rtnodes[i * nClasses + r, j * nClasses + s]
+                        if pr > 0 and PA[c][i][r] is not None:
+                            join_pre.append(PA[c][i][r])
+                if len(join_pre) > 1:
+                    RT[c].add_precedence(ActivityPrecedence.AndJoin(join_pre, PA[c][j][s]))
+                elif len(join_pre) == 1:
+                    RT[c].add_precedence(ActivityPrecedence.Serial(join_pre[0], PA[c][j][s]))
 
     return lqn
 
@@ -426,6 +468,28 @@ def lqn2qn(lqn_model, replication='auto'):
     """
     from ...io import LQN2QN
     return LQN2QN(lqn_model, replication=replication)
+
+
+def lqn2pn(lqn_model, replication='auto', return_map=False):
+    """
+    Convert a LayeredNetwork into a generalized stochastic Petri net, a
+    Network of Place and Transition nodes with no layers.
+
+    This forwards to the canonical ``line_solver.io.LQN2PN``.
+
+    Args:
+        lqn_model: LayeredNetwork object
+        replication: 'auto', 'materialize' or 'pool', as in ``io.LQN2QN``
+        return_map: also return the map from LQN elements to places
+
+    Returns:
+        Network model, or (model, map) when return_map is True
+
+    References:
+        MATLAB: matlab/src/io/LQN2PN.m
+    """
+    from ...io import LQN2PN
+    return LQN2PN(lqn_model, replication=replication, return_map=return_map)
 
 
 @dataclass
@@ -955,6 +1019,7 @@ __all__ = [
     'line2qn',
     'qn2lqn',
     'lqn2qn',
+    'lqn2pn',
     'mapqn2renv',
     'map2renv',
     'RandomEnvironmentModel',

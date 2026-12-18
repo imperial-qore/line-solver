@@ -86,7 +86,13 @@ public class UnifiedTestRunner {
         results = new TestResults();
 
         if (!definitionsDir.exists()) {
-            System.out.println("Definitions directory not found: " + definitionsDir.getAbsolutePath());
+            // A run that finds nothing to check must not read as a clean one.
+            String why = "definitions directory not found: " + definitionsDir.getAbsolutePath()
+                    + " (set -Dline.definitions)";
+            System.out.println(why);
+            results.failed++;
+            results.errors.add(why);
+            printSummary();
             return results;
         }
 
@@ -138,14 +144,16 @@ public class UnifiedTestRunner {
 
         File jsonFile = new File(definitionsDir, modelName + ".json");
         if (!jsonFile.exists()) {
-            if (verbose) System.out.println("  [SKIP] " + modelName + " - definition file not found");
-            results.skipped++;
+            String why = "no test definition at " + jsonFile.getAbsolutePath();
+            if (!jsonOutput) System.out.println("  [FAIL] " + modelName + " - " + why);
+            results.failed++;
+            results.errors.add(modelName + ": " + why);
             if (jsonOutput) {
-                jsonResult.status = "skipped";
-                jsonResult.errors.add("definition file not found");
+                jsonResult.status = "error";
+                jsonResult.errors.add(why);
                 return jsonResult;
             }
-            return "skipped";
+            return "failed";
         }
 
         JsonObject definition;
@@ -178,15 +186,21 @@ public class UnifiedTestRunner {
             return "skipped";
         }
 
+        // A definition with no builder is a FAILURE that names the model, not a
+        // skip: a skipped definition reads exactly like one that was never
+        // written, so a model dropped from the registry would vanish from the
+        // run without trace.
         if (!ModelRegistry.hasModel(modelName)) {
-            if (verbose) System.out.println("  [SKIP] " + modelName + " - not in model registry");
-            results.skipped++;
+            String why = "has a test definition but no ModelRegistry builder";
+            if (!jsonOutput) System.out.println("  [FAIL] " + modelName + " - " + why);
+            results.failed++;
+            results.errors.add(modelName + ": " + why);
             if (jsonOutput) {
-                jsonResult.status = "skipped";
-                jsonResult.errors.add("not in model registry");
+                jsonResult.status = "error";
+                jsonResult.errors.add(why);
                 return jsonResult;
             }
-            return "skipped";
+            return "failed";
         }
 
         if (verbose && !jsonOutput) System.out.println("Testing: " + modelName);
@@ -195,14 +209,18 @@ public class UnifiedTestRunner {
         try {
             model = ModelRegistry.getModel(modelName);
         } catch (Error e) {
-            if (verbose) System.out.println("  [SKIP] " + modelName + " - not yet implemented");
-            results.skipped++;
+            // A builder that throws an Error (a missing class, a failed static
+            // initializer, an assertion) is a broken model, and fails by name.
+            String why = "Model build error - " + e.getClass().getName() + ": " + e.getMessage();
+            if (!jsonOutput) System.out.println("  [ERROR] " + modelName + " - " + why);
+            results.failed++;
+            results.errors.add(modelName + ": " + why);
             if (jsonOutput) {
-                jsonResult.status = "skipped";
-                jsonResult.errors.add("not yet implemented");
+                jsonResult.status = "error";
+                jsonResult.errors.add(why);
                 return jsonResult;
             }
-            return "skipped";
+            return "failed";
         } catch (Exception e) {
             if (!jsonOutput) System.out.println("  [ERROR] " + modelName + " - failed to build model: " + e.getMessage());
             results.failed++;

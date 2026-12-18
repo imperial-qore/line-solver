@@ -238,7 +238,7 @@ classdef MarkovProcess < Process
                     if isempty(param)
                         line_error(mfilename,'The ''multi'' method requires the second-level partition MSS.');
                     end
-                    [p,~,~,eps,epsMAX] = ctmc_multi(self.infGen, MS, param);
+                    [p,~,~,eps,epsMAX] = ctmc_multigrid(self.infGen, MS, param);
                 otherwise
                     line_error(mfilename,'Unknown aggregation method ''%s''.', method);
             end

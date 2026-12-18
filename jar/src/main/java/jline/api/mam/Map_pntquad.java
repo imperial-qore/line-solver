@@ -1,8 +1,8 @@
 /**
  * @file Markovian Arrival Process point process probability computation using quadrature
  *
- * Computes MAP point process probabilities using ODE quadrature methods with Runge-Kutta integration.
- * Provides alternative numerical approach for arrival probability calculations with controlled accuracy.
+ * Computes MAP point process probabilities from the counting-process forward equations,
+ * solved exactly as the matrix exponential of their block upper-bidiagonal generator.
  *
  * @since LINE 3.0
  */
@@ -15,8 +15,9 @@ public final class Map_pntquad {
     private Map_pntquad() {}
 
     /**
-     * Compute MAP point process probabilities using ODE quadrature method.
-     * This is a simplified implementation using Runge-Kutta 4th order method.
+     * Compute MAP point process probabilities by solving the counting-process
+     * forward equations (the reference integrates them with ode45; here they are
+     * solved exactly through the matrix exponential of their generator).
      *
      * @param MAP MAP process as Matrix[] where MAP[0] = D0 and MAP[1] = D1
      * @param na  Maximum number of arrivals to consider
@@ -38,141 +39,42 @@ public final class Map_pntquad {
             throw new IllegalArgumentException("D0 and D1 must be square matrices of the same size");
         }
 
-        // Initialize state vector P0
-        int stateSize = Ki * Ki * (na + 1);
-        double[] P0 = new double[stateSize];
-
-        // Set initial condition: P0(1:Ki^2) = reshape(eye(Ki), 1, Ki^2)
-        Matrix eye = Matrix.eye(Ki);
-        for (int i = 0; i < Ki; i++) {
-            for (int j = 0; j < Ki; j++) {
-                P0[i * Ki + j] = eye.get(i, j);
-            }
-        }
-
-        // All other components start at zero (already initialized)
-
-        // Solve ODE using 4th-order Runge-Kutta method
-        double[] result = rungeKutta4(P0, t, Ki, na, D0, D1);
-
-        // Extract results
-        Matrix Pnt = new Matrix(Ki, Ki);
-        Matrix S = new Matrix(Ki, Ki);
-
-        // Extract all probability matrices and compute sum
+        // The forward equations dP_0/dt = P_0 D0, dP_n/dt = P_n D0 + P_{n-1} D1
+        // with P_0(0) = I, P_n(0) = 0 are LINEAR with the block upper-bidiagonal
+        // generator Q = [D0 D1; D0 D1; ...; D0] of the count truncated at na.
+        // The truncation is exact for n <= na (Q is block upper-triangular), so
+        // [P_0(t) ... P_na(t)] is the first block row of expm(Q t): the solution
+        // the reference's ode45 approximates at RelTol/AbsTol 1e-10.
+        int dim = Ki * (na + 1);
+        Matrix Qt = new Matrix(dim, dim);
         for (int n = 0; n <= na; n++) {
-            int startIdx = n * Ki * Ki;
-            Matrix Pn = new Matrix(Ki, Ki);
-
+            int r0 = n * Ki;
             for (int i = 0; i < Ki; i++) {
                 for (int j = 0; j < Ki; j++) {
-                    int idx = startIdx + i * Ki + j;
-                    Pn.set(i, j, result[idx]);
-                }
-            }
-
-            S.addEq(Pn);
-
-            // Keep the last one (na arrivals) as Pnt
-            if (n == na) {
-                for (int i = 0; i < Ki; i++) {
-                    for (int j = 0; j < Ki; j++) {
-                        Pnt.set(i, j, Pn.get(i, j));
+                    Qt.set(r0 + i, r0 + j, D0.get(i, j) * t);
+                    if (n < na) {
+                        Qt.set(r0 + i, r0 + Ki + j, D1.get(i, j) * t);
                     }
                 }
             }
         }
+        Matrix E = Qt.expm();
+
+        Matrix Pnt = new Matrix(Ki, Ki);
+        Matrix S = new Matrix(Ki, Ki);
+        for (int n = 0; n <= na; n++) {
+            Matrix Pn = new Matrix(Ki, Ki);
+            for (int i = 0; i < Ki; i++) {
+                for (int j = 0; j < Ki; j++) {
+                    Pn.set(i, j, E.get(i, n * Ki + j));
+                }
+            }
+            S.addEq(Pn);
+            if (n == na) {
+                Pnt = Pn;
+            }
+        }
 
         return new Pair<Matrix, Matrix>(Pnt, S);
-    }
-
-    /**
-     * 4th-order Runge-Kutta method for solving the ODE system.
-     */
-    private static double[] rungeKutta4(double[] P0, double t, int Ki, int na, Matrix D0, Matrix D1) {
-        double h = t / 1000.0; // Step size
-        int steps = (int) (t / h);
-
-        double[] P = P0.clone();
-        double currentT = 0.0;
-
-        for (int step = 0; step < steps; step++) {
-            double[] k1 = pntOde(currentT, P, Ki, na, D0, D1);
-
-            double[] P_k1 = new double[P.length];
-            for (int i = 0; i < P.length; i++) P_k1[i] = P[i] + h * k1[i] / 2.0;
-            double[] k2 = pntOde(currentT + h / 2.0, P_k1, Ki, na, D0, D1);
-
-            double[] P_k2 = new double[P.length];
-            for (int i = 0; i < P.length; i++) P_k2[i] = P[i] + h * k2[i] / 2.0;
-            double[] k3 = pntOde(currentT + h / 2.0, P_k2, Ki, na, D0, D1);
-
-            double[] P_k3 = new double[P.length];
-            for (int i = 0; i < P.length; i++) P_k3[i] = P[i] + h * k3[i];
-            double[] k4 = pntOde(currentT + h, P_k3, Ki, na, D0, D1);
-
-            // Update P
-            for (int i = 0; i < P.length; i++) {
-                P[i] += h * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]) / 6.0;
-                // Ensure non-negativity
-                if (P[i] < 0.0) P[i] = 0.0;
-            }
-
-            currentT += h;
-        }
-
-        return P;
-    }
-
-    /**
-     * ODE right-hand side function.
-     * Implements the differential equation system for the probability evolution.
-     */
-    private static double[] pntOde(double t, double[] P, int Ki, int na, Matrix D0, Matrix D1) {
-        double[] dP = new double[P.length];
-
-        // For n=0: dP(1:Ki^2) = reshape(reshape(P(1:Ki^2), Ki, Ki) * D0, Ki^2, 1)
-        Matrix P0_matrix = new Matrix(Ki, Ki);
-        for (int i = 0; i < Ki; i++) {
-            for (int j = 0; j < Ki; j++) {
-                P0_matrix.set(i, j, P[i * Ki + j]);
-            }
-        }
-
-        Matrix dP0_matrix = P0_matrix.mult(D0);
-        for (int i = 0; i < Ki; i++) {
-            for (int j = 0; j < Ki; j++) {
-                dP[i * Ki + j] = dP0_matrix.get(i, j);
-            }
-        }
-
-        // For n=1 to na
-        for (int n = 1; n <= na; n++) {
-            int startIdx = n * Ki * Ki;
-            int prevStartIdx = (n - 1) * Ki * Ki;
-
-            // Extract Pn-1(t) and Pn(t)
-            Matrix Pn_1t = new Matrix(Ki, Ki);
-            Matrix Pnt = new Matrix(Ki, Ki);
-
-            for (int i = 0; i < Ki; i++) {
-                for (int j = 0; j < Ki; j++) {
-                    Pn_1t.set(i, j, P[prevStartIdx + i * Ki + j]);
-                    Pnt.set(i, j, P[startIdx + i * Ki + j]);
-                }
-            }
-
-            // Compute derivative: dPn/dt = Pn * D0 + Pn-1 * D1
-            Matrix dPn_matrix = Pnt.mult(D0).add(1.0, Pn_1t.mult(D1));
-
-            // Store back in dP array
-            for (int i = 0; i < Ki; i++) {
-                for (int j = 0; j < Ki; j++) {
-                    dP[startIdx + i * Ki + j] = dPn_matrix.get(i, j);
-                }
-            }
-        }
-
-        return dP;
     }
 }

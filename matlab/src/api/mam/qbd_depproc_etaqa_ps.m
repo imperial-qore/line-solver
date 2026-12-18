@@ -51,7 +51,7 @@ L0 = kron(MAPa{1},eye(ns));
 [~,R,~] = QBD_CR(B,L,F);
 G = inv(-L-R*B)*B;
 Lhat = F+L;
-Bbar = B+F*G;
+Bbar = B-F*G; % aggregate (levels >= n) to level n-1; rows of D0+D1 sum to (L+F+B)e = 0 (exact, signed RAP form)
 Bhat = F*G;
 
 vn1 = ones(1,n-1);
@@ -61,10 +61,10 @@ D0=kron(diag([1,vn1]),L)+kron(diag(vn1,1),F);
 D0=[zeros(size(L0,1),size(D0,2)); D0];
 D0 = [zeros(size(D0,1),size(B,2)),D0];
 D0(1:size(L0,1),1:(size(L0,2)+size(F,2)))=[L0,F];
-D0(((n-1)*lvlsz+1):n*lvlsz,((n-1)*lvlsz+1):n*lvlsz)=Lhat;
+D0((n*lvlsz+1):(n+1)*lvlsz,(n*lvlsz+1):(n+1)*lvlsz)=Lhat; % aggregate local block at level n
 
-D0 = D0 + kron(diag(vn,-1),Bbar)+kron(diag([0,vn]),Bhat)*(n-1)/n;
-D1=kron(diag(vn,-1),Bbar)+kron(diag([0,vn]),Bhat)/n;
+D0 = D0 + (kron(diag(vn,-1),Bbar)+kron(diag([0,vn]),Bhat))*(n-1)/n;
+D1=(kron(diag(vn,-1),Bbar)+kron(diag([0,vn]),Bhat))/n;
 for j=1:(n-1)
     D0((j*lvlsz+1):(j+1)*lvlsz, ((j-1)*lvlsz+1):j*lvlsz)=B*(1-1/j);
     D1((j*lvlsz+1):(j+1)*lvlsz, ((j-1)*lvlsz+1):j*lvlsz)=B*(1/j);

@@ -50,6 +50,12 @@ public final class Solver_ssa {
                                        Map<StatefulNode, Matrix> init_state,
                                        SolverOptions options,
                                        SolverSSA solverSSA) {
+        return solver_ssa(sn_in, eventCache, init_state, options, solverSSA, false);
+    }
+
+    public static SSAValues solver_ssa(NetworkStruct sn_in, EventCache eventCache,
+                                       Map<StatefulNode, Matrix> init_state, SolverOptions options,
+                                       SolverSSA solverSSA, boolean transientPath) {
         // The caller's options, not solverSSA.getOptions(): the analyzers hand a copy on every fallback, with the
         // run length already adjusted, and reading the solver's own options there ran one event fewer than 'serial'
         NetworkStruct sn = sn_in.copy();
@@ -122,7 +128,8 @@ public final class Solver_ssa {
                 }
                 // never raise the station capacity above its configured total capacity
                 int capacity_sum = (int) Maths.min(capacityc.sumRows().get(ind), sn.cap.get(ist));
-                if (sn.sched.get(sn.stations.get(ist)) == SchedStrategy.PAS || sn.sched.get(sn.stations.get(ist)) == SchedStrategy.OI) {
+                if (sn.sched.get(sn.stations.get(ist)) == SchedStrategy.PAS || sn.sched.get(sn.stations.get(ist)) == SchedStrategy.OI
+                        || sn.sched.get(sn.stations.get(ist)) == SchedStrategy.FCFM) {
                     // see _kb/06-solver-catalog.md for rationale
                     capacity_sum = (int) sn.cap.get(ist);
                 }
@@ -381,10 +388,8 @@ public final class Solver_ssa {
         Map<Integer, Matrix> cur_state_1 = new HashMap<Integer, Matrix>();
         // Wall-clock budget: amortised checkpoint every 256 firings; on a stop the
         // samples drawn so far are the interim estimate (nSamples is cut below).
-        boolean budgetStop = false;
         while (samples_collected < options.samples && cur_time <= options.timespan[1]) {
             if (samples_collected > 1 && jline.util.LineTimeout.exceeded(256)) {
-                budgetStop = true;
                 break;
             }
             if (samples_collected == 1) {
@@ -580,14 +585,16 @@ public final class Solver_ssa {
                 }
             }
             firing_ctr++;
-            if (enabled_sync.isEmpty()) {
+            boolean absorbed = enabled_sync.isEmpty();
+            if (absorbed && !transientPath) {
                 throw new RuntimeException("SSA simulation entered a deadlock before collecting all samples, no synchronization is enabled.");
             }
 
             tranStateD = update_paddings_dense(sn, cur_state, statelen, tranStateD);
             tranStateRows = tranStateD.getNumRows();
 
-            double dt = -(FastMath.log(Maths.rand()) / tot_rate);
+            double dt = absorbed ? options.timespan[1] - cur_time + 1
+                    : -(FastMath.log(Maths.rand()) / tot_rate);
             cur_time += dt;
 
             save_log_dense(dt,
@@ -603,6 +610,10 @@ public final class Solver_ssa {
                     SSqD,
                     solverSSA.getStreamingCollector(),
                     cur_time);
+            if (transientPath && cur_time > options.timespan[1]) {
+                samples_collected++;
+                break;
+            }
 
             // the derived tags of the transition that fired, keyed like tranSync; global and
             // fork-join synchronizations carry none
@@ -646,10 +657,8 @@ public final class Solver_ssa {
             print_progress(options, samples_collected);
         }
 
-        if (budgetStop) {
-            // only the columns actually drawn enter the estimates
-            nSamples = Math.min(nSamples, samples_collected - 1);
-        }
+        // A finite horizon or timeout can end the path before the event budget.
+        nSamples = Math.min(nSamples, samples_collected - 1);
 
         // Copy final state
         cur_state_1 = new HashMap<Integer, Matrix>();
@@ -722,6 +731,13 @@ public final class Solver_ssa {
             List<Integer> indices = rowKeyMap.get(key);
             ui[i] = firstVisit.get(key);
             uj[i] = indices;
+        }
+        // step -> unique state, for the batch means of the serial analyzer
+        int[] stepState = new int[nKeep];
+        for (int i = 0; i < numUniqueStates; i++) {
+            for (Integer col : uj[i]) {
+                stepState[col - firstCol] = i;
+            }
         }
 
         int stateSizeCount = cur_state_1.size();
@@ -838,6 +854,7 @@ public final class Solver_ssa {
 
         SSAValues ssaValues = new SSAValues(pi, SSq, arvRates, depRates, dlyRates, tranSysState, tranSync, sn);
         ssaValues.setTagRates(startRates, preemptRates);
+        ssaValues.tranStateIdx = stepState;
         // per-step tags of the kept samples, re-keyed from 0 like tranSync
         Map<Integer, int[][]> keptTags = new HashMap<Integer, int[][]>();
         for (int i = firstCol; i < nSamples; i++) {
@@ -874,7 +891,7 @@ public final class Solver_ssa {
             }
         }
 
-        tranSyncData[samples_collected - 1] = (double) (enabled_sync.get(firing_ctr) + 1);
+        tranSyncData[samples_collected - 1] = enabled_sync.isEmpty() ? 0 : enabled_sync.get(firing_ctr) + 1;
 
         for (int ind = 0; ind < sn.nnodes; ind++) {
             if (sn.isstation.get(ind) == 1.0) {

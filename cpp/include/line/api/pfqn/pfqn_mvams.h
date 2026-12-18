@@ -36,13 +36,14 @@
  *
  * Contract notes (both follow MATLAB):
  *
- *  1. Utilization shape. Three of the four branches return an (M x R)
- *     per-class utilization, but the closed multiserver branch forwards
- *     pfqn_mvams_closed's UN, the (M x 1) busy probability 1 - P(station i
- *     empty) of one copy, as pfqn_mvald's UN was before. This port
- *     follows MATLAB and returns that (M x 1) column on the closed multiserver
- *     branch; callers needing a per-class law compute X(r) L(i,r) / S(i)
- *     themselves, as the solvers do.
+ *  1. Utilization shape. Every branch returns the (M x R) per-class
+ *     utilization U(i,r) = X(r) L(i,r) / S(i). On the closed multiserver
+ *     branch pfqn_mvams_closed's own UN, the (M x 1) busy probability
+ *     1 - P(station i empty) of one copy, is NOT forwarded (it was until
+ *     2026-12-05); the dispatcher recomputes the per-class law from that
+ *     branch's throughput, and an infinite-server station reports 0 there, as
+ *     MATLAB's X*L/Inf does. Call pfqn_mvams_closed directly for the busy
+ *     probability.
  *
  *  2. Queue replicas with multiservers. MATLAB rejects mi > 1 for the mixed
  *     multiserver branch; the closed multiserver branch honours mi as
@@ -880,10 +881,9 @@ MvaResult<T> pfqn_mvaldms(const std::vector<T>& lambda, const Matrix<T>& D,
  *               empty for all ones
  *
  * The returned CN is the (M x R) per-station residence time of the pfqn_mva
- * contract in every branch, and UN the (M x R) per-class utilization except on
- * the closed multiserver branch, where it is the (M x 1) per-station busy
- * probability of pfqn_mvams_closed as
- * in MATLAB; see the contract notes at the top of this header. In the mixed multiserver branch the normalizing
+ * contract in every branch, and UN the (M x R) per-class utilization
+ * U(i,r) = X(r) L(i,r) / S(i) in every branch as in MATLAB; see the contract
+ * notes at the top of this header. In the mixed multiserver branch the normalizing
  * constant is not available: G is 0 and lG is NaN, as in MATLAB.
  *
  * Standard arrival theorem throughout. For the interlocked-flow correction of
@@ -947,9 +947,12 @@ MvaResult<T> pfqn_mvams(const std::vector<T>& lambda, const Matrix<T>& L,
     // Reiser (1981) limited queue-dependent MVA: marginals only up to c_i-1, two
     // population levels in memory, p_i(0|n) from the complement system rather
     // than by subtraction. It returns the (M x R) residence time of the pfqn_mva
-    // contract, the per-station UN pfqn_mvald reported here before, and honours
-    // mi as pfqn_mva does (replicas), as MATLAB pfqn_mvams does since it
-    // delegates to pfqn_mvams_closed.
+    // contract and honours mi as pfqn_mva does (replicas), as MATLAB pfqn_mvams
+    // does since it delegates to pfqn_mvams_closed. Its UN, the (M x 1)
+    // per-station busy probability, is not forwarded: as in MATLAB the
+    // dispatcher returns the (M x R) per-class utilization X(r) L(i,r) / S(i)
+    // on every branch, the quantity pfqn_mvaldms returns on the mixed one. An
+    // infinite server reports 0, MATLAB's X*L/Inf.
     std::vector<T> miT(M);
     for (std::size_t i = 0; i < M; ++i) miT[i] = num_traits<T>::from_int(miv[i]);
     const MvamsClosedResult<T> c = pfqn_mvams_closed(L, N, Z, miT, Sv, false);
@@ -957,8 +960,12 @@ MvaResult<T> pfqn_mvams(const std::vector<T>& lambda, const Matrix<T>& L,
     MvaResult<T> res;
     res.XN = c.XN;
     res.QN = c.QN;
-    res.UN = Matrix<T>(M, 1, zero);
-    for (std::size_t i = 0; i < M; ++i) res.UN(i, 0) = c.UN[i];
+    res.UN = Matrix<T>(M, R, zero);
+    for (std::size_t i = 0; i < M; ++i) {
+        if (Sv[i] == INF_SERVERS) continue;
+        const T srv = num_traits<T>::from_int(Sv[i]);
+        for (std::size_t r = 0; r < R; ++r) res.UN(i, r) = T(c.XN[r] * L(i, r) / srv);
+    }
     res.CN = c.CN;
     res.G = c.G;
     res.lG = c.lG;
@@ -987,7 +994,19 @@ MvaResult<T> pfqn_mvams(const std::vector<T>& lambda, const Matrix<T>& L,
  * refused rather than served without the correction. Models with no interlock go to
  * pfqn_mvams.
  *
+ * @param lambda (R) arrival rates; may be empty, and must otherwise be zero on
+ *               every class, since an open class is refused
+ * @param L      (M x R) service demands
+ * @param N      (R) population; every class must be closed (finite)
+ * @param Z      (K x R) think times, summed over rows; may be empty
+ * @param mi     (M) station multiplicities; empty for all ones
+ * @param S      (M) servers per station, empty for all ones: an entry above one
+ *               is refused, and an INF_SERVERS row is a delay, folded into the
+ *               think time (its rows come back with C = L, Q = X*L, U = 0), as
+ *               in MATLAB's pfqn_mvams_ilock.m
  * @param IL (R x R) interlock matrix, see pfqn_mva_ilock. Required.
+ * @return the pfqn_mva_ilock result: XN, QN, UN, the (M x R) residence times CN,
+ *         and G = 1, lG = 0, since the model is outside product form
  */
 template <class T>
 MvaResult<T> pfqn_mvams_ilock(const std::vector<T>& lambda, const Matrix<T>& L,
@@ -1021,7 +1040,81 @@ MvaResult<T> pfqn_mvams_ilock(const std::vector<T>& lambda, const Matrix<T>& L,
             throw InputError("pfqn_mvams_ilock: the interlock correction is available in exact MVA "
                              "for closed single-server models only; use an AMVA method");
 
-    return pfqn_mva_ilock(L, N, Z, miv, IL);
+    // An infinite-server row is a delay: its residence time is its demand whatever
+    // the queue, so it is folded into the think time and the interlocked recursion
+    // runs on the queueing rows only, as MATLAB's pfqn_mvams_ilock.m does. Its rows
+    // are rebuilt afterwards: C = L, Q = X*L and, as in the pfqn_mvams contract
+    // U = X*L/S, U = 0.
+    std::size_t nq = 0;
+    for (std::size_t i = 0; i < M; ++i)
+        if (Sv[i] != INF_SERVERS) ++nq;
+    if (nq == M) return pfqn_mva_ilock(L, N, Z, miv, IL);
+
+    Matrix<T> Zq(1, R, zero);
+    if (!Z.empty()) {
+        if (Z.cols() != R)
+            throw InputError("pfqn_mvams_ilock: Z and N disagree on the class count");
+        for (std::size_t k = 0; k < Z.rows(); ++k)
+            for (std::size_t r = 0; r < R; ++r) Zq(0, r) += Z(k, r);
+    }
+    Matrix<T> Lq(nq, R, zero);
+    std::vector<int> miq;
+    miq.reserve(nq);
+    std::size_t k = 0;
+    for (std::size_t i = 0; i < M; ++i) {
+        if (Sv[i] == INF_SERVERS) {
+            for (std::size_t r = 0; r < R; ++r) Zq(0, r) += L(i, r);
+        } else {
+            for (std::size_t r = 0; r < R; ++r) Lq(k, r) = L(i, r);
+            miq.push_back(miv[i]);
+            ++k;
+        }
+    }
+
+    MvaResult<T> rq;
+    if (nq > 0) {
+        rq = pfqn_mva_ilock(Lq, N, Zq, miq, IL);
+    } else {
+        // delays only: each class cycles through its total think time,
+        // X(r) = N(r) / (Z(r) + sum_i L(i,r))
+        rq.XN.assign(R, zero);
+        for (std::size_t r = 0; r < R; ++r) {
+            if (N[r] <= 0) continue;
+            // a class with jobs but no demand anywhere cycles infinitely fast; the
+            // queueing recursion refuses the same degenerate case with this error
+            if (Zq(0, r) == zero)
+                throw NumericError(ErrorKind{"Degenerate"},
+                                   "pfqn_mvams_ilock: a class with jobs has zero total demand");
+            rq.XN[r] = T(num_traits<T>::from_int(N[r]) / Zq(0, r));
+        }
+        rq.G = num_traits<T>::from_int(1);
+        rq.lG = 0.0;
+    }
+
+    MvaResult<T> res;
+    res.XN = rq.XN;
+    res.QN = Matrix<T>(M, R, zero);
+    res.UN = Matrix<T>(M, R, zero);
+    res.CN = Matrix<T>(M, R, zero);
+    res.G = rq.G;
+    res.lG = rq.lG;
+    k = 0;
+    for (std::size_t i = 0; i < M; ++i) {
+        if (Sv[i] == INF_SERVERS) {
+            for (std::size_t r = 0; r < R; ++r) {
+                res.QN(i, r) = T(res.XN[r] * L(i, r));
+                res.CN(i, r) = L(i, r);
+            }
+        } else {
+            for (std::size_t r = 0; r < R; ++r) {
+                res.QN(i, r) = rq.QN(k, r);
+                res.UN(i, r) = rq.UN(k, r);
+                res.CN(i, r) = rq.CN(k, r);
+            }
+            ++k;
+        }
+    }
+    return res;
 }
 
 }  // namespace pfqn

@@ -10,7 +10,9 @@
  * and reads one side of the bracket back per place.
  *
  * METHOD NAMES. Four, in two families: `spnlp2.upper` and `spnlp2.lower` are the
- * Markovian LP and need exponential firing times; `spnlp1.upper` and
+ * Markovian LP and need exponential firing times, so a phase-type mode is
+ * expanded into the state machine of its phases first (the reference's Section
+ * 7); `spnlp1.upper` and
  * `spnlp1.lower` drop the second-moment, covariance and Little's-law families
  * and the whole E[X_p e_t] block with them, which is what removes the
  * exponential requirement and admits any phase-type law. The operational pair

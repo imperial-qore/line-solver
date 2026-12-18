@@ -70,7 +70,7 @@ struct KrizBounds {
 /**
  * @brief Kriz (1984) throughput bounds.
  *
- * @param L     (M) loadings of the single-server stations; zeros are dropped
+ * @param Lin   (M) loadings of the single-server stations; zeros are dropped
  * @param N     population, at least 1
  * @param Z     total loading of the delay servers
  * @param level Theorem-3.2 hierarchy level (0: closed forms only)

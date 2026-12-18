@@ -57,7 +57,8 @@ public class Normal extends ContinuousDistribution implements Serializable {
     public double evalLST(double s) {
         double mu = (double) this.getParam(1).getValue();
         double sigma = (double) this.getParam(2).getValue();
-        return exp(mu * s + 0.5 * sigma * sigma * s * s);
+        // E[exp(-sX)] = exp(-mu s + sigma^2 s^2 / 2), the MGF evaluated at -s
+        return exp(-mu * s + 0.5 * sigma * sigma * s * s);
     }
     
     public double evalPDF(double x) {

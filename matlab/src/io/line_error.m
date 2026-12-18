@@ -34,31 +34,33 @@ function line_error(caller, msg, varargin)
 
 errId = 'LINE:Error';
 if strncmp(caller, 'LINE:', 5)
-    errId = caller;
-    caller = msg;
+    errId = validateId(char(caller));
+    source = msg;
     if isempty(varargin)
-        msg = '';
+        message = '';
+    elseif numel(varargin) == 1
+        message = varargin{1};
     else
-        msg = varargin{1};
-        varargin(1) = [];
+        message = sprintf(varargin{1}, varargin{2:end});
     end
-    if isempty(regexp(errId, '^LINE:(unsupported|numerical|input|external|internal):[A-Za-z][A-Za-z0-9_]*$', 'once'))
-        errId = 'LINE:internal:BadErrorId';
+else
+    source = caller;
+    if isempty(varargin)
+        message = msg;
+    else
+        message = sprintf(msg, varargin{:});
     end
 end
 
 if coder.target('MATLAB')
-    if ~isempty(varargin)
-        msg = sprintf(msg, varargin{:});
-    end
-    msg = strrep(msg, '\n', '');  % Strip out literal '\n' if present
+    message = strrep(message, '\n', '');  % Strip out literal '\n' if present
     stack = dbstack;
     if numel(stack) >= 2
         lineNum = stack(2).line;
     else
         lineNum = 1;
     end
-    errStr = sprintf('[%s.m @ line %d] %s', caller, lineNum, msg);
+    errStr = sprintf('[%s.m @ line %d] %s', source, lineNum, message);
 
     % Defensive: line_error must be able to fire before lineStart has put
     % GlobalConstants on the path or initialized the globals it reads.
@@ -83,6 +85,28 @@ if coder.target('MATLAB')
         error(err);
     end
 else
-    error('%s: %s', caller, msg);
+    error(errId, '%s: %s', source, message);
+end
+end
+
+function id = validateId(value)
+% Use the same identifier grammar in MATLAB and generated MEX code.
+if strcmp(value, 'LINE:Error')
+    id = 'LINE:Error';
+    return
+end
+prefixes = {'LINE:unsupported:', 'LINE:numerical:', 'LINE:input:', 'LINE:external:', 'LINE:internal:'};
+id = 'LINE:internal:BadErrorId';
+for k = 1:numel(prefixes)
+    n = numel(prefixes{k});
+    if strncmp(value, prefixes{k}, n) && numel(value) > n
+        kind = char(value);
+        kind = kind(n+1:end);
+        letters = (kind >= 'A' & kind <= 'Z') | (kind >= 'a' & kind <= 'z');
+        if letters(1) && all(letters | (kind >= '0' & kind <= '9') | kind == '_')
+            id = char(value);
+        end
+        return
+    end
 end
 end

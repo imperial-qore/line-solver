@@ -218,7 +218,7 @@ inline TimeoutScope timeout_arm(double budget) {
     timeout_detail::Frame f;
     f.start = std::chrono::steady_clock::now();
     f.budget = budget < outer ? budget : outer;
-    f.tripped = false;
+    f.tripped = timeout_tripped();
     s.push_back(f);
     return TimeoutScope(s.size());
 }

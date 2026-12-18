@@ -261,12 +261,13 @@ def _traffic(sn):
     M = sn.nstations
     K = sn.nclasses
     rates = np.asarray(sn.rates, dtype=float)
-    refstat = np.asarray(sn.refstat, dtype=int).ravel()
     chains = np.atleast_2d(np.asarray(sn.chains))
     L = np.zeros((M, K))
+    from ...api.sn.refstat_chain import sn_get_refstat_chain
+    refstatchain = sn_get_refstat_chain(sn)
     for c in range(chains.shape[0]):
         inchain = np.flatnonzero(chains[c, :])
-        ref = int(refstat[inchain[0]])
+        ref = int(refstatchain[c])  # chain anchor
         lamc = float(np.nansum(rates[ref, inchain]))
         if not lamc > 0:
             continue

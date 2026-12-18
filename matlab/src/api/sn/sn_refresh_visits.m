@@ -46,17 +46,13 @@ end
 I = sn.nnodes;
 M = sn.nstateful;
 K = sn.nclasses;
-refstat = sn.refstat;
 nchains = size(chains,1);
 
 %% obtain chain characteristics
 inchain = sn.inchain;
-for c=1:nchains
-    if sum(refstat(inchain{c}) == refstat(inchain{c}(1))) ~= length(inchain{c})
-        refstat(inchain{c}) = refstat(inchain{c}(1));
-        %        line_error(mfilename,sprintf('Classes in chain %d have different reference stations. Chain %d classes: %s', c, c, int2str(inchain{c})));
-    end
-end
+% classes in a chain may each name their own reference station, but the chain
+% visits admit a single gauge, so they are normalized at the chain anchor
+refstatchain = sn_get_refstat_chain(sn, inchain);
 
 %% generate station visits
 visits = cell(nchains,1); % visits{c}(i,j) is the number of visits that a chain-c job pays at node i in class j
@@ -112,7 +108,7 @@ for c=1:nchains
     visited = full(sum(Pchain,2) > 0); % full: a sparse logical mask breaks alpha(visited)=...
     % keep only states a chain job can reach: an unreachable pass-through row whose successor is dropped
     % turns absorbing and steals mass from the real chain (cache hit/miss classes at the delay)
-    visited = visited & chainReachable(Pchain, chainSeeds(sn, inchain{c}, refstat(inchain{c}(1)), sn.stationToStateful(refstat(inchain{c}(1)))), retrievalEdges(sn, inchain{c}, retrieval, true));
+    visited = visited & chainReachable(Pchain, chainSeeds(sn, inchain{c}, true), retrievalEdges(sn, inchain{c}, retrieval, true));
 
     % Normalize routing matrix for Fork-containing models
     % Fork nodes have row sums > 1 (sending to all branches with prob 1 each)
@@ -170,7 +166,7 @@ for c=1:nchains
             visits{c}(ist,inchain{c}(k)) = alpha((ist-1)*length(inchain{c})+k);
         end
     end
-    normSum = sum(visits{c}(sn.stationToStateful(refstat(inchain{c}(1))),inchain{c}));
+    normSum = sum(visits{c}(sn.stationToStateful(refstatchain(c)),inchain{c}));
     if normSum > GlobalConstants.FineTol
         visits{c} = visits{c} / normSum;
     end
@@ -234,7 +230,7 @@ for c=1:nchains
     nodes_Pchain(:,~nodes_served) = 0;
 
     nodes_visited = full(sum(nodes_Pchain,2) > 0); % full: see the station-visit mask above
-    nodes_visited = nodes_visited & chainReachable(nodes_Pchain, chainSeeds(sn, inchain{c}, refstat(inchain{c}(1)), sn.stationToNode(refstat(inchain{c}(1)))), retrievalEdges(sn, inchain{c}, retrieval, false));
+    nodes_visited = nodes_visited & chainReachable(nodes_Pchain, chainSeeds(sn, inchain{c}, false), retrievalEdges(sn, inchain{c}, retrieval, false));
 
     % Normalize routing matrix for Fork-containing models
     % Record original row sums to correct visit ratios after DTMC solve.
@@ -288,7 +284,7 @@ for c=1:nchains
             nodevisits{c}(ind,inchain{c}(k)) = nodes_alpha((ind-1)*length(inchain{c})+k);
         end
     end
-    nodeNormSum = sum(nodevisits{c}(sn.stationToNode(refstat(inchain{c}(1))),inchain{c})); % refstat is a STATION index
+    nodeNormSum = sum(nodevisits{c}(sn.stationToNode(refstatchain(c)),inchain{c})); % anchor is a STATION index
     if nodeNormSum > GlobalConstants.FineTol
         nodevisits{c} = nodevisits{c} / nodeNormSum;
     end
@@ -305,19 +301,27 @@ sn.nodevisits = nodevisits;
 sn.inchain = inchain;
 end
 
-function seeds = chainSeeds(sn, inchain, refst, refpos)
-% Positions (refpos-1)*nIC+k of the chain classes that hold jobs at the reference: a populated closed
-% class, or an open class with a finite positive arrival rate at its source
+function seeds = chainSeeds(sn, inchain, stateful)
+% Positions (refpos-1)*nIC+k of the chain classes that hold jobs at their reference station: a populated
+% closed class, or an open class with a finite positive arrival rate at its source. Each class is seeded
+% at its OWN reference station, since classes within a chain may name different ones. Positions are
+% stateful indices when stateful is true, node indices otherwise.
 nIC = length(inchain);
 seeds = [];
 for k=1:nIC
     r = inchain(k);
+    refst = sn.refstat(r);
     if isfinite(sn.njobs(r))
         held = sn.njobs(r) > 0;
     else
         held = isfinite(sn.rates(refst,r)) && sn.rates(refst,r) > 0;
     end
     if held
+        if stateful
+            refpos = sn.stationToStateful(refst);
+        else
+            refpos = sn.stationToNode(refst);
+        end
         seeds(end+1) = (refpos-1)*nIC + k; %#ok<AGROW>
     end
 end

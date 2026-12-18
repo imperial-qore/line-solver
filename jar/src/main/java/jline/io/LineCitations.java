@@ -408,6 +408,87 @@ public final class LineCitations {
         add("gig1.kimura", "Kim86",
             "T. Kimura, \"A Two-Moment Approximation for the Mean Waiting Time in the GI/G/s Queue\", Management Science 32(6), 1986",
             "the diffusion-interpolation waiting time rho(ca^2+cs^2)/(mu(1-rho)(1+ca^2)), exact for M/M/1 and M/G/1");
+        add("mva.sum", "BolGMT06",
+            "G. Bolch, S. Greiner, H. de Meer, K. S. Trivedi, \"Queueing Networks and Markov Chains\", Wiley, 2006, Sec. 10.1.4.4",
+            "summation method: the throughput fixed point over the per-station mean-value functions of a closed network, and the closing method for open and mixed ones");
+        add("mva.esum", "BolGMT06",
+            "G. Bolch, S. Greiner, H. de Meer, K. S. Trivedi, \"Queueing Networks and Markov Chains\", Wiley, 2006, Sec. 10.1.5",
+            "extended summation method: the SUM fixed point with the FCFS correction for non-exponential service SCVs");
+        add("mva.mm1", "Szt21",
+            "J. Sztrik, \"Basic Queueing Theory\", University of Debrecen, 2021",
+            "closed-form mean measures of the M/M/1 queue");
+        add("mva.mmk", "Szt21",
+            "J. Sztrik, \"Basic Queueing Theory\", University of Debrecen, 2021",
+            "closed-form mean measures of the M/M/k queue through the Erlang-C probability of waiting");
+        add("mva.mg1", "Szt21",
+            "J. Sztrik, \"Basic Queueing Theory\", University of Debrecen, 2021",
+            "Pollaczek-Khinchine mean waiting time of the M/G/1 queue");
+        add("mva.mgi1", "Szt21",
+            "J. Sztrik, \"Basic Queueing Theory\", University of Debrecen, 2021",
+            "Pollaczek-Khinchine mean waiting time of the M/GI/1 queue");
+        add("mva.gm1", "Szt21",
+            "J. Sztrik, \"Basic Queueing Theory\", University of Debrecen, 2021",
+            "mean measures of the G/M/1 queue from the root of the arrival transform equation");
+        add("mva.gim1", "Szt21",
+            "J. Sztrik, \"Basic Queueing Theory\", University of Debrecen, 2021",
+            "mean measures of the GI/M/1 queue from the root of the arrival transform equation");
+        add("mva.gig1", "BolGMT06",
+            "G. Bolch, S. Greiner, H. de Meer, K. S. Trivedi, \"Queueing Networks and Markov Chains\", Wiley, 2006",
+            "Allen-Cunneen two-moment approximation of the GI/G/1 mean waiting time");
+        add("mva.gig1.allen", "BolGMT06",
+            "G. Bolch, S. Greiner, H. de Meer, K. S. Trivedi, \"Queueing Networks and Markov Chains\", Wiley, 2006",
+            "Allen-Cunneen two-moment approximation of the GI/G/1 mean waiting time");
+        add("mva.gigk", "BolGMT06",
+            "G. Bolch, S. Greiner, H. de Meer, K. S. Trivedi, \"Queueing Networks and Markov Chains\", Wiley, 2006",
+            "Allen-Cunneen two-moment approximation of the GI/G/k mean waiting time, scaling the M/M/k waiting probability by (ca^2+cs^2)/2");
+        add("mva.gig1.kobayashi", "Kob74a",
+            "H. Kobayashi, \"Application of the Diffusion Approximation to Queueing Networks I: Equilibrium Queue Distributions\", J. ACM 21(2), 1974",
+            "diffusion approximation of the GI/G/1 queue length, whose geometric fit gives the mean waiting time");
+        add("mva.gig1.kingman", "Kin62",
+            "J. F. C. Kingman, \"Some Inequalities for the Queue GI/G/1\", Biometrika 49(3/4), 1962",
+            "upper bound on the GI/G/1 mean waiting time from the first two moments of interarrival and service times");
+        add("mva.gig1.marchal", "Mar76",
+            "W. G. Marchal, \"An Approximate Formula for Waiting Time in Single Server Queues\", AIIE Transactions 8(4), 1976",
+            "scaling of the Kingman bound that is exact for M/G/1, as a two-moment GI/G/1 waiting-time approximation");
+        add("mva.ab", "AkyB88b",
+            "I. F. Akyildiz, G. Bolch, \"Mean Value Analysis Approximation for Multiple Server Queueing Networks\", Performance Evaluation 8(2), 1988",
+            "approximate MVA for multiple-server stations through the corrected marginal probabilities of the multiserver residence time");
+        add("mva.amva.ab", "AkyB88b",
+            "I. F. Akyildiz, G. Bolch, \"Mean Value Analysis Approximation for Multiple Server Queueing Networks\", Performance Evaluation 8(2), 1988",
+            "approximate MVA for multiple-server stations through the corrected marginal probabilities of the multiserver residence time");
+        add("mva.marie", "Mar79",
+            "R. Marie, \"An Approximate Analytical Method for General Queueing Networks\", IEEE Trans. Softw. Eng. 5(5), 1979",
+            "decomposition of a closed non-product-form network into load-dependent exponential stations fitted to the conditional throughputs of each isolated station");
+        add("mva.amva.marie", "Mar79",
+            "R. Marie, \"An Approximate Analytical Method for General Queueing Networks\", IEEE Trans. Softw. Eng. 5(5), 1979",
+            "decomposition of a closed non-product-form network into load-dependent exponential stations fitted to the conditional throughputs of each isolated station");
+        add("nc.mmint2", "McKM82",
+            "J. McKenna, D. Mitra, \"Integral Representations and Asymptotic Expansions for Closed Markovian Queueing Networks: Normal Usage\", Bell Syst. Tech. J. 61(5), 1982",
+            "integral representation of the normalizing constant, evaluated by quadrature");
+        add("nc.gleint", "McKM82",
+            "J. McKenna, D. Mitra, \"Integral Representations and Asymptotic Expansions for Closed Markovian Queueing Networks: Normal Usage\", Bell Syst. Tech. J. 61(5), 1982",
+            "integral representation of the normalizing constant, evaluated by Gauss-Legendre quadrature");
+        add("nc.sampling", "Cas17",
+            "G. Casale, \"Accelerating Performance Inference over Closed Systems by Asymptotic Methods\", ACM SIGMETRICS, 2017",
+            "Monte Carlo estimate of the integral form of the normalizing constant");
+        add("nc.morrison", "Mor91",
+            "J. A. Morrison, \"Asymptotic Analysis of a Large Closed Queueing Network with Discriminatory Processor Sharing\", Queueing Systems 9, 1991",
+            "asymptotic expansion of the mean measures of a large closed network with a discriminatory processor-sharing station");
+        add("nc.cftp.approx", "KijM05",
+            "S. Kijima, T. Matsui, \"Approximate/Perfect Samplers for Closed Jackson Networks\", Proc. Winter Simulation Conference, 2005",
+            "approximate sampler of the closed product-form stationary distribution, stopped before coalescence");
+        add("nc.propfair", "Wal09",
+            "N. S. Walton, \"Proportional Fairness and Its Relationship with Multi-class Queueing Networks\", Annals of Applied Probability 19(6), 2009",
+            "proportionally fair bandwidth allocation as an approximation of the multiclass network, whose stationary law it shares with a product-form network");
+        add("nc.gm", "GruM78",
+            "A. Grundmann, H. M. Moeller, \"Invariant Integration Formulas for the n-Simplex by Combinatorial Methods\", SIAM J. Numer. Anal. 15(2), 1978",
+            "Grundmann-Moeller cubature rules for the simplex integral form of the normalizing constant");
+        add("uq.quad", "TriBob17",
+            "K. S. Trivedi, A. Bobbio, \"Reliability and Availability Engineering\", Cambridge Univ. Press, 2017, Eqs. (3.67)-(3.68)",
+            "unconditional mean of a metric over independent parameter priors, by quadrature over their joint density");
+        add("uq.mc", "TriBob17",
+            "K. S. Trivedi, A. Bobbio, \"Reliability and Availability Engineering\", Cambridge Univ. Press, 2017, Eqs. (3.67)-(3.68)",
+            "unconditional mean of a metric over independent parameter priors, by Monte Carlo sampling of their joint density");
         add("kimura", "Kim86",
             "T. Kimura, \"A Two-Moment Approximation for the Mean Waiting Time in the GI/G/s Queue\", Management Science 32(6), 1986",
             "the diffusion-interpolation waiting time rho(ca^2+cs^2)/(mu(1-rho)(1+ca^2)), exact for M/M/1 and M/G/1");
@@ -417,6 +498,9 @@ public final class LineCitations {
         add("nc.ca", "ReiK75",
             "M. Reiser, H. Kobayashi, \"Queueing Networks with Multiple Closed Chains: Theory and Computational Algorithms\", IBM J. Res. Dev. 19(3), 1975",
             "exact normalizing constant by the multiclass convolution algorithm, Buzen's single-chain recursion (CACM 16(9), 1973) generalized to multiple closed chains");
+        add("enum", "BasCMP75",
+            "F. Baskett, K. M. Chandy, R. R. Muntz, F. G. Palacios, \"Open, Closed, and Mixed Networks of Queues with Different Classes of Customers\", J. ACM 22(2), 1975",
+            "the product-form stationary law of mixed multiclass networks with load-dependent stations, summed term by term over the (cutoff-truncated) state space");
         add("ca", "ReiK75",
             "M. Reiser, H. Kobayashi, \"Queueing Networks with Multiple Closed Chains: Theory and Computational Algorithms\", IBM J. Res. Dev. 19(3), 1975",
             "exact normalizing constant by the multiclass convolution algorithm, Buzen's single-chain recursion (CACM 16(9), 1973) generalized to multiple closed chains");
@@ -501,6 +585,9 @@ public final class LineCitations {
             "D. Manjunath, B. Sikdar, \"Integral Expressions for the Numerical Evaluation of Product Form Expressions Over Irregular Multidimensional Integer Spaces\"",
             "exact normalizing constant over a state space cut by linear integer constraints");
         add("lossn.ms", "ManSik07",
+            "D. Manjunath, B. Sikdar, \"Integral Expressions for the Numerical Evaluation of Product Form Expressions Over Irregular Multidimensional Integer Spaces\"",
+            "exact normalizing constant over a state space cut by linear integer constraints");
+        add("nc.ms", "ManSik07",
             "D. Manjunath, B. Sikdar, \"Integral Expressions for the Numerical Evaluation of Product Form Expressions Over Irregular Multidimensional Integer Spaces\"",
             "exact normalizing constant over a state space cut by linear integer constraints");
         add("lossn.manjunath", "ManSik07",
@@ -623,27 +710,27 @@ public final class LineCitations {
                 "G. Casale, \"Accelerating Performance Inference over Closed Systems by Asymptotic Methods\", ACM SIGMETRICS, 2017",
                 "divided-difference form of the multiclass normalizing constant (Cor. 3.2), generalized here to load-dependent rates alpha_i(.), which the paper left as future work");
         add("divdiff.ld", "CasHH21",
-            "G. Casale, P. G. Harrison, O. W. Hong, \"Facilitating Load-Dependent Queueing Analysis Through Factorization\", Perform. Eval., 2021",
+            "G. Casale, P. G. Harrison, W. H. Ong, \"Facilitating Load-Dependent Queueing Analysis Through Factorization\", Perform. Eval., 2021",
             "limited load-dependent closed form of the single-class normalizing constant (Thm. 1), used as the inner kernel of the divided-difference expansion");
         add("nc.divdiff.ld", "CasHH21",
-            "G. Casale, P. G. Harrison, O. W. Hong, \"Facilitating Load-Dependent Queueing Analysis Through Factorization\", Perform. Eval., 2021",
+            "G. Casale, P. G. Harrison, W. H. Ong, \"Facilitating Load-Dependent Queueing Analysis Through Factorization\", Perform. Eval., 2021",
             "limited load-dependent closed form of the single-class normalizing constant (Thm. 1), used as the inner kernel of the divided-difference expansion");
         add("rd", "CasHH21",
-            "G. Casale, P. G. Harrison, O. W. Hong, \"Facilitating Load-Dependent Queueing Analysis Through Factorization\", Perform. Eval., 2021",
+            "G. Casale, P. G. Harrison, W. H. Ong, \"Facilitating Load-Dependent Queueing Analysis Through Factorization\", Perform. Eval., 2021",
             "factorization of the load-dependent normalizing constant");
         add("nrp", "CasHH21",
-            "G. Casale, P. G. Harrison, O. W. Hong, \"Facilitating Load-Dependent Queueing Analysis Through Factorization\", Perform. Eval., 2021",
+            "G. Casale, P. G. Harrison, W. H. Ong, \"Facilitating Load-Dependent Queueing Analysis Through Factorization\", Perform. Eval., 2021",
             "factorization of the load-dependent normalizing constant");
         add("nrl", "CasHH21",
-            "G. Casale, P. G. Harrison, O. W. Hong, \"Facilitating Load-Dependent Queueing Analysis Through Factorization\", Perform. Eval., 2021",
+            "G. Casale, P. G. Harrison, W. H. Ong, \"Facilitating Load-Dependent Queueing Analysis Through Factorization\", Perform. Eval., 2021",
             "factorization of the load-dependent normalizing constant");
         // one entry per method name: REGISTRY.put overwrites, so the Daniels and
         // Barndorff-Nielsen-Cox references ride in the covers text
         add("nre", "CasHH21",
-            "G. Casale, P. G. Harrison, O. W. Hong, \"Facilitating Load-Dependent Queueing Analysis Through Factorization\", Perform. Eval., 2021",
+            "G. Casale, P. G. Harrison, W. H. Ong, \"Facilitating Load-Dependent Queueing Analysis Through Factorization\", Perform. Eval., 2021",
             "Norlund-Rice integral form of the load-dependent normalizing constant, evaluated by Daniels steepest descent (Ann. Math. Statist. 25(4), 1954) with the Barndorff-Nielsen-Cox second-order Edgeworth correction (J. R. Stat. Soc. B 41(3), 1979)");
         add("comomld", "CasHH21",
-            "G. Casale, P. G. Harrison, O. W. Hong, \"Facilitating Load-Dependent Queueing Analysis Through Factorization\", Perform. Eval., 2021",
+            "G. Casale, P. G. Harrison, W. H. Ong, \"Facilitating Load-Dependent Queueing Analysis Through Factorization\", Perform. Eval., 2021",
             "factorization of the load-dependent normalizing constant");
         add("ncldmx", "AfBaBr84",
             "S. C. Bruell, G. Balbo, P. V. Afshari, \"Mean value analysis of mixed, multiple class BCMP networks with load dependent service stations\", Perform. Eval. 4, 1984",
@@ -1062,7 +1149,7 @@ public final class LineCitations {
             "slotted time scale, the LA/DA event ordering within a slot and the geometric-server product form the decomposition reproduces on tandem networks");
         add("dt.dec.mg1", "BinMS06",
             "D. A. Bini, B. Meini, S. Steffe, B. Van Houdt, \"Structured Markov chains solver: software tools\", SMCtools, 2006",
-            "M/G/1-type solution of each slotted station under batch arrivals, via the Ramaswami recursion");
+            "M/G/1-type solution of each slotted station under batch arrivals: G by functional iteration (the minimal solution cyclic reduction also reaches), stationary vector by the Ramaswami recursion");
         add("gimc", "Tak62",
             "L. Takacs, \"Introduction to the Theory of Queues\", Oxford University Press, 1962",
             "exact GI/M/c queue: the root omega of the embedded chain, the boundary terms and the waiting-time law");
@@ -1087,6 +1174,9 @@ public final class LineCitations {
         add("mg1.sjf", "Phi56",
             "T. E. Phipps, \"Machine repair as a priority waiting-line problem\", Oper. Res. 4(1), 1956",
             "mean waiting time of a job of size x under non-preemptive shortest job first in the M/G/1 queue");
+        add("mg1.sjf.fit", "Phi56",
+            "T. E. Phipps, \"Machine repair as a priority waiting-line problem\", Oper. Res. 4(1), 1956",
+            "conditional SJF waiting time integrated over a two-moment service fit");
         add("mg1.fb", "WieH03",
             "A. Wierman, M. Harchol-Balter, \"Classifying scheduling policies with respect to unfairness in an M/GI/1\", ACM SIGMETRICS, 2003",
             "size-based M/G/1 scheduling response times");
@@ -1153,6 +1243,9 @@ public final class LineCitations {
         add("mapg1k.perflow", "Chy26",
             "A. Chydzinski, \"Per-Flow Throughput of a FIFO Buffer\", Applied System Innovation 9(5), 2026, Theorem 1",
             "per-flow analysis by keeping one flow exact and replacing the rest by a Poisson stream of the same rate");
+        add("lqn2pn", "AjmCB84",
+            "M. Ajmone Marsan, G. Conte, G. Balbo, \"A class of generalized stochastic Petri nets for the performance evaluation of multiprocessor systems\", ACM TOCS 2(2), 1984",
+            "generalized stochastic Petri net semantics (immediate and timed transitions) of the net LQN2PN builds from a layered network");
         add("mmt", "DobNC24",
             "R.-A. Dobre, Z. Niu, G. Casale, \"Approximating Fork-Join Systems via Mixed Model Transformations\", ICPE Companion, 2024",
             "mixed model transformation of the fork-join network");
@@ -1379,6 +1472,9 @@ public final class LineCitations {
         add("oi.loss", "BerK96",
             "S. A. Berezner, A. E. Krzesinski, \"Order independent loss queues\", Queueing Systems 23(1-4), 1996",
             "product form of the OI loss queue as the OI law renormalized over the admissible set (Qsys_oi_loss)");
+        add("matching", "Com22",
+            "C. Comte, \"Stochastic non-bipartite matching models and order-independent loss queues\", Stochastic Models 38(1), 2022",
+            "product form of the first-come-first-matched matching model over independent sets of classes (Qsys_match_fcfm)");
         add("pfqn_oi_respt", "GarR20",
             "K. Gardner, R. Righter, \"Product forms for FCFS queueing models with arbitrary server-job compatibilities: an overview\", Queueing Systems 96(1-2), 2020",
             "per-class sojourn-time law of a nested collaborative pool (Thm 4.5), the phase-type laws of SolverNC.getCdfRespT on open OI networks");
@@ -1505,7 +1601,10 @@ public final class LineCitations {
         add("tstep", "WanSH23", "T. Wang, Y. Song and L. J. Hong, \"Fast approximation to discrete-event simulation of Markovian queueing networks\", Proc. Winter Simulation Conference (WSC), pp. 3613-3624, 2023", "fixed-increment time-stepped simulation with per-step binomial departures and multinomial routing");
         add("ssa", "Gill77",
             "D. T. Gillespie, \"Exact stochastic simulation of coupled chemical reactions\", J. Phys. Chem. 81(25), 1977",
-            "stochastic simulation of the Markov process sample path");
+            "stochastic simulation of Markov process paths for steady-state and transient estimates");
+        add("ssa.pana", "Gill77",
+            "D. T. Gillespie, \"Exact stochastic simulation of coupled chemical reactions\", J. Phys. Chem. 81(25), 1977",
+            "replicated serial SSA runs (method pana, a spelling of parallel; not the PANACEA expansion of SolverNC, which the bare token pana cites)");
         add("ssa.pdmp", "Davis84",
             "M. H. A. Davis, \"Piecewise-deterministic Markov processes: a general class of non-diffusion stochastic models\", J. R. Stat. Soc. B 46(3):353-388, 1984",
             "the sample path of a fluid stochastic Petri net: levels move deterministically between firings, guard crossings and bound hits are scheduled events, and a level-dependent hazard is integrated along the segment");
@@ -1869,8 +1968,8 @@ public final class LineCitations {
         add("env", "CasT11",
             "G. Casale, M. Tribastone, \"Fluid Analysis of Queueing in Two-Stage Random Environments\", QEST, 2011",
             "queueing in a random environment");
-        add("env.blend", "PerC13",
-            "J. F. Perez, G. Casale, \"Assessing SLA Compliance from Palladio Component Models\", MICAS, 2013",
+        add("env.blend", "CasTH14",
+            "G. Casale, M. Tribastone, P. G. Harrison, \"Blending randomness in closed queueing network models\", Perform. Eval. 82, 2014",
             "environment-stage blending of the metrics");
         add("env.meancov", "ko.pend17",
             "Y. M. Ko, J. Pender, \"Diffusion limits for the (MAP_t/Ph_t/inf)^N queueing network\", Oper. Res. Lett. 45(3), 2017",

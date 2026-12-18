@@ -68,6 +68,7 @@ namespace cache {
  * @param m   per-list capacities
  * @param n   number of items
  * @param h   number of cache lists
+ * @param dim length of `x`, which must equal `n * h`
  * @return    (dim x dim) stationary covariance, symmetric
  */
 inline Matrix<double> cache_rmf_lna(const std::vector<double>& x, const std::vector<double>& p,

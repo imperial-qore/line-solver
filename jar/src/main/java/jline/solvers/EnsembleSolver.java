@@ -8,8 +8,8 @@
 
 package jline.solvers;
 
-import static jline.io.InputOutput.line_warning;
-
+import jline.io.ErrorId;
+import jline.io.LineInputException;
 import jline.lang.Ensemble;
 import jline.lang.Network;
 import jline.lang.constant.SolverType;
@@ -17,6 +17,9 @@ import jline.VerboseLevel;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.Future;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -147,6 +150,68 @@ public abstract class EnsembleSolver extends Solver {
     }
 
     /**
+     * Registers {@code solver} for sub-model {@code e} (0-based), MATLAB
+     * {@code EnsembleSolver.setSolver(solver, e)}.
+     *
+     * @param solver the solver to assign
+     * @param e      the sub-model index (0-based)
+     * @return the registered solver
+     */
+    public NetworkSolver setSolver(NetworkSolver solver, int e) {
+        solvers[e] = solver;
+        return solver;
+    }
+
+    /**
+     * Registers {@code solver} for every sub-model, MATLAB
+     * {@code EnsembleSolver.setSolver(solver)}.
+     *
+     * @param solver the solver to assign to all sub-models
+     * @return the registered solver
+     */
+    public NetworkSolver setSolver(NetworkSolver solver) {
+        for (int e = 0; e < getNumberOfModels(); e++) {
+            setSolver(solver, e);
+        }
+        return solver;
+    }
+
+    /**
+     * Registers one solver per sub-model, MATLAB {@code setSolver(solvers)} with a cell array.
+     *
+     * The array must hold exactly one solver per sub-model: every ensemble method indexes
+     * {@code solvers} by sub-model, so a shorter array would fail later, far from this call,
+     * and a longer one would carry solvers no sub-model reads.
+     *
+     * @param all one solver per sub-model
+     * @return the registered array
+     * @throws LineInputException if {@code all} is null or its length is not the number of sub-models
+     */
+    public NetworkSolver[] setSolver(NetworkSolver[] all) {
+        if (all == null || all.length != getNumberOfModels()) {
+            throw new LineInputException(ErrorId.input("Argument"),
+                    "setSolver: expected one solver per sub-model (" + getNumberOfModels() + "), got "
+                            + (all == null ? "null" : String.valueOf(all.length)));
+        }
+        this.solvers = all;
+        return all;
+    }
+
+    /**
+     * The average table of every sub-model, MATLAB {@code getEnsembleAvgTables}.
+     *
+     * @return one {@link NetworkAvgTable} per sub-model, in sub-model order
+     */
+    public NetworkAvgTable[] getEnsembleAvgTables() {
+        int E = getNumberOfModels();
+        NetworkAvgTable[] tables = new NetworkAvgTable[E];
+        for (int e = 0; e < E; e++) {
+            tables[e] = solvers[e].getAvgTable();
+        }
+        return tables;
+    }
+
+    /**
      * Returns the latest per-stage {@link SolverResult} for sub-model {@code e},
      * as held by its child solver (or {@code null} if not yet solved).
      *
@@ -220,66 +285,7 @@ public abstract class EnsembleSolver extends Solver {
             pre(it);
             long solveStartTime = System.nanoTime();
             if (Objects.equals(options.method, "parallel")) {
-                // Parallel execution following SSA solver pattern
-                Map<Integer, SolverResult> parallelResults = new ConcurrentHashMap<>();
-                // Worker threads do not see this thread's deadline stack: hand
-                // each task the deadline and collect whether any stopped on it.
-                final jline.util.LineTimeout.Deadline deadline = jline.util.LineTimeout.current();
-                final java.util.concurrent.atomic.AtomicBoolean workerTripped =
-                        new java.util.concurrent.atomic.AtomicBoolean(false);
-                
-                for (int e = 0; e < E; e++) {
-                    final int ensembleIndex = e;
-                    final int iteration = it;
-                    
-                    threadPool.submit(() -> {
-                        try (jline.util.LineTimeout.Scope wtmo = jline.util.LineTimeout.arm(deadline)) {
-                            SolverResult result = analyze(iteration, ensembleIndex);
-                            parallelResults.put(ensembleIndex, result);
-                            if (wtmo.tripped()) {
-                                workerTripped.set(true);
-                            }
-                        } catch (Exception ex) {
-                            // Log error but don't break the entire parallel execution
-                            line_warning("EnsembleSolver.runAnalyzer", "Error analyzing ensemble model %d at iteration %d: %s", ensembleIndex, iteration, ex.getMessage());
-                        }
-                    });
-                }
-                
-                // Wait for all tasks to complete
-                threadPool.shutdown();
-                try {
-                    // No hard cap without a budget: a layer solve that takes
-                    // longer than any fixed bound is still a valid solve. With
-                    // a budget the tasks stop cooperatively on the deadline they
-                    // were handed; the wait allows them a 30 s grace to return.
-                    double remaining = jline.util.LineTimeout.remaining();
-                    boolean done;
-                    if (Double.isInfinite(remaining)) {
-                        done = threadPool.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
-                    } else {
-                        long waitMs = (long) Math.ceil(Math.max(0.0, remaining + 30.0) * 1000.0);
-                        done = threadPool.awaitTermination(waitMs, TimeUnit.MILLISECONDS);
-                    }
-                    if (!done) {
-                        threadPool.shutdownNow();
-                        this.threadPool = Executors.newFixedThreadPool(numThreads);
-                        throw jline.util.LineTimeout.timeoutError("EnsembleSolver: the parallel ensemble solves "
-                                + "overran the wall-clock time budget (options.timeout) and were cancelled; "
-                                + "iteration " + it + " has no complete result.");
-                    }
-                } catch (InterruptedException ex) {
-                    throw new RuntimeException("Parallel execution interrupted", ex);
-                }
-                if (workerTripped.get()) {
-                    jline.util.LineTimeout.trip();
-                }
-                
-                // Recreate thread pool for next iteration
-                this.threadPool = Executors.newFixedThreadPool(numThreads);
-                
-                // Store results
-                iterateResults.put(it, new HashMap<>(parallelResults));
+                iterateResults.put(it, analyzeParallel(it, E));
             } else {
                 for (int e = 0; e < E; e++) {
                     SolverResult results_it_e = analyze(it, e);
@@ -350,6 +356,47 @@ public abstract class EnsembleSolver extends Solver {
         }
     }
 
+    private Map<Integer, SolverResult> analyzeParallel(int iteration, int count) {
+        Map<Integer, SolverResult> results = new ConcurrentHashMap<>();
+        jline.util.LineTimeout.Deadline deadline = jline.util.LineTimeout.current();
+        ExecutorCompletionService<Boolean> completed = new ExecutorCompletionService<>(threadPool);
+        try {
+            for (int i = 0; i < count; i++) {
+                final int member = i;
+                completed.submit(() -> {
+                    try (jline.util.LineTimeout.Scope scope = jline.util.LineTimeout.arm(deadline)) {
+                        results.put(member, analyze(iteration, member));
+                        return scope.tripped();
+                    }
+                });
+            }
+            for (int i = 0; i < count; i++) {
+                double remaining = jline.util.LineTimeout.remaining();
+                // Allow cooperative stops the same 30-second grace as native solvers.
+                long waitMs = (long) Math.ceil(Math.max(0, remaining + 30) * 1000);
+                Future<Boolean> finished = Double.isInfinite(remaining) ? completed.take()
+                        : completed.poll(waitMs, TimeUnit.MILLISECONDS);
+                if (finished == null) {
+                    throw jline.util.LineTimeout.timeoutError("Parallel ensemble iteration " + iteration
+                            + " exceeded the wall-clock budget without a complete result.");
+                }
+                if (finished.get()) {
+                    jline.util.LineTimeout.trip();
+                }
+            }
+            return results;
+        } catch (ExecutionException e) {
+            throw jline.io.LineException.propagate(e.getCause());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new jline.io.LineExternalException(ErrorId.external("Interrupted"),
+                    "Parallel ensemble iteration interrupted", e);
+        } finally {
+            threadPool.shutdownNow();
+            threadPool = Executors.newFixedThreadPool(numThreads);
+        }
+    }
+
     // Operations after an iteration
     protected abstract void post(int it);
 
@@ -371,7 +418,6 @@ public abstract class EnsembleSolver extends Solver {
     // NOTE: the following LINE methods have not been migrated to JLINE
     // a) list() - duplicative purpose with getNumberOfModels()
     // b) getSolver() - solvers is public instead of using getter
-    // c) setSolver() x 3 - solvers is public so no need for setters
     
     // ========== Alias Methods ==========
     // Aliases for get* methods following property-style naming conventions

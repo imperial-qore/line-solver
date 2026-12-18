@@ -168,8 +168,14 @@ class ForkJoinDriverMixin:
         return np.atleast_1d(np.asarray(solver.getAvgSysTput(), dtype=float))
 
     def _fj_avg_tuple(self, solver):
-        """(QN, UN, RN, TN, AN, WN) from an inner solve, container-independent."""
-        avg = solver.getAvg()
+        """(QN, UN, RN, TN, AN, WN) from an inner solve, container-independent.
+
+        UNCAPPED: MATLAB fjFixedPoint.m reads the raw solveFcn output, never
+        getAvg.m, so the saturated open-station rule (which zeroes a closed
+        chain behind a saturated station) must not act inside the fixed point.
+        """
+        solver._ensureAvgResults()
+        avg = solver._avgTupleFromResult()
         if avg is None:
             return None
         if isinstance(avg, (tuple, list)):
@@ -504,6 +510,9 @@ class ForkJoinDriverMixin:
             P_combined = (self._get_combined_routing_matrix(P_precomputed, nonfjstruct, nonfjmodel)
                           if P_precomputed is not None else None)
 
+            # Sync-delay writes of this pass; their rates are refreshed once,
+            # after the fork loop (see the comment there).
+            sync_writes = 0
             for f in fork_indices:
                 # MATLAB lines 200-206: Compute TNfork
                 TNfork = np.zeros(orig_nclasses)
@@ -625,17 +634,25 @@ class ForkJoinDriverMixin:
                         nonfjmodel._nodes[join_idx].set_service(
                             nonfjmodel._classes[r], Exp.fit_mean(sync_delay)
                         )
-                    # MATLAB line 236: nonfjmodel.refreshRates()
-                    # Restore the struct that set_service nulled. Go through the
-                    # PUBLIC refresh_rates: when saved_sn is None it correctly
-                    # falls back to refresh_struct and keeps _rates_dirty in
-                    # step. Calling the private _refresh_rates here instead
-                    # (ec7ace08f) crashed on `_sn.rates` whenever saved_sn was
-                    # None. Measured: saved_sn is None on the first mutation of
-                    # each fork iteration (the AMVA solve invalidates the
-                    # struct), so this still rebuilds once per iteration.
+                    # Restore the struct that set_service nulled; the rates
+                    # are refreshed once after the fork loop (MATLAB line 236
+                    # refreshes here, per pair, to the same end state).
                     nonfjmodel._sn = saved_sn
-                    nonfjmodel.refresh_rates()
+                    sync_writes += 1
+
+            # MATLAB line 236: nonfjmodel.refreshRates(), hoisted out of the
+            # (fork, class) loop. Nothing between two sync-delay writes reads a
+            # rate of nonfjmodel's struct: find_paths_cs reads its topology only
+            # (rtorig, classnames), and refresh_rates rebuilds every rate from
+            # the node services, so one refresh after the last write gives the
+            # struct the per-pair refreshes left. Per pair it was ~15 refreshes
+            # of ~13 ms per pass on lqn_bpmn, a third of the LN(MVA) run time.
+            # Go through the PUBLIC refresh_rates: when the struct is None
+            # (the AMVA solve invalidates it) it falls back to refresh_struct
+            # and keeps _rates_dirty in step; the private _refresh_rates
+            # crashed on `_sn.rates` there (ec7ace08f).
+            if sync_writes:
+                nonfjmodel.refresh_rates()
 
             # MATLAB lines 303-328: Merge auxiliary classes into original classes
             # This happens INSIDE the while loop, so convergence is checked on merged QN
@@ -1222,8 +1239,17 @@ class ForkJoinDriverMixin:
             transformed_solver.runAnalyzer()
             trans_result = self._fj_result_dict(transformed_solver)
 
+            # A solve that returned normally and stored no metrics breaks the
+            # inner-solve contract (fjFixedPoint.m's solveFcn always returns
+            # QN..XN). It used to `break`, which on the first pass left QN_full
+            # unbound (UnboundLocalError) and on a later pass silently returned
+            # the previous iterate as the answer.
             if trans_result is None:
-                break
+                from ..api.io.errors import LineInternalError
+                raise LineInternalError(
+                    'the fork-join inner solve (%s) completed without storing a result'
+                    % type(transformed_solver).__name__,
+                    error_id='LINE:internal:Invariant')
 
             # Get results from transformed model
             QN_full = trans_result['QN'].copy()

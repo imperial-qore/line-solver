@@ -96,10 +96,10 @@ AvgTable{2} = solver{2}.getAvgTable;
 fprintf(1, '\nLN(MVA) Results:\n');
 disp(AvgTable{2});
 
-% ORACLES. LN(MVA) is not merely approximate on this model, it is wrong: it puts
-% QLen 325.9 in R1_Task, whose multiplicity is 100, and reports Tput 0.0215
-% against 0.125-0.144. LDES and lqsim are the ground truth here; LQNS agrees with
-% them. Read the two simulators, not the analytical fixed point.
+% ORACLES. LN(MVA) is approximate and LOW on this model: it reports R1_Task
+% Tput 0.1076 (QLen 97.9) against 0.125-0.144, and the C++ and Python ports land
+% on the same fixed point (2026-12-03). LDES and lqsim are the ground truth here;
+% LQNS agrees with them. Read the two simulators, not the analytical fixed point.
 ldesoptions = LDES.defaultOptions;
 ldesoptions.verbose = 0;
 ldesoptions.samples = 2e4;
@@ -110,8 +110,8 @@ fprintf(1, '\nLDES Results:\n');
 disp(AvgTable{3});
 
 % Second oracle: the layered simulator behind LQNS. It reproduces the LDES sample
-% path to within simulation noise, which is what makes the LN(MVA) gap a defect
-% rather than the two simulators disagreeing with an approximation.
+% path to within simulation noise, which is what makes the LN(MVA) gap an error
+% of the approximation rather than the two simulators disagreeing with each other.
 simoptions = LQNS.defaultOptions;
 simoptions.method = 'lqsim';
 simoptions.samples = 1e5;

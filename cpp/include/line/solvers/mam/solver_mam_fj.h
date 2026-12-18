@@ -56,30 +56,28 @@
  * Harrison tail estimate, which is precisely the substitution
  * `solver_mam_runner.h` refuses to make for non-Markovian service.
  *
- * REFERENCE DEFECTS in solver_mam_fj.m. 1, 2 and 4 are reproduced -- they are
- * what the reference reports and changing them would answer differently under
- * its method name; 3 is not, see `solver_mam_fj` for why that is not a change
- * of result:
+ * REFERENCE DEFECTS in solver_mam_fj.m, all four now closed (1 and 4 on
+ * 2026-12-06, in the reference and here alike; 3 was never reproduced, see
+ * `solver_mam_fj`):
  *
- *  1. THE BRANCH METRICS IGNORE THE SERVICE REPRESENTATION ENTIRELY. Every
- *     parallel queue is reported at U = lambda/mu, Q = rho/(1 - rho) and
- *     R = 1/(mu - lambda), the M/M/1 closed forms, even though the gate has
- *     just admitted Erlang(2), HyperExp(2) and MAP(2) service and the arrival
- *     may be a MAP(2). For anything but Exp/Exp those are the numbers of a
- *     different queue, and they are not flagged as approximate.
- *  2. NO STABILITY GUARD ON THE REPORTED MEANS. When lambda >= mu the same
- *     formulas return a negative queue length and a negative response time.
- *     `mainFJ` itself errors on load >= 1 and `fj_extract_params` warns, so the
- *     model is stopped -- but only by the engine, one call later, and the two
- *     disagree about whether it is an error.
+ *  1. (FIXED 2026-12-06) THE BRANCH METRICS IGNORED THE SERVICE
+ *     REPRESENTATION: every parallel queue was reported with the M/M/1 closed
+ *     forms even for Erlang, HyperExp and MAP service or a MAP arrival. Each
+ *     branch is now the MAP/MAP/1 queue `qbd_mapmap1` solves exactly on the
+ *     processes the gate admitted.
+ *  2. (FIXED in the reference, 2026-12-04) NO STABILITY GUARD ON THE
+ *     REPORTED MEANS. When lambda >= mu the closed forms would return a
+ *     negative queue length and response time; `mainFJ` stopped the model with
+ *     an unclassified error one call later. `solver_mam_fj.m`, the JAR and this
+ *     port now refuse it as `LINE:numerical:Instability` before the engine.
  *  3. `mainFJ` IS CALLED TWICE PER CLASS, once on a 21-point percentile grid
  *     for the mean and once on the four stored percentiles, and the second call
  *     recomputes the entire T matrix to read four points off a curve the first
  *     call already produced.
- *  4. THE MEAN IS A TRAPEZOID OVER THE INVERSE CDF with an invented tail: the
- *     grid stops at the 99.9th percentile and the integration closes at p = 1
- *     with `RTp(end) * 1.1`. The 1.1 has no derivation, and for a heavy tail it
- *     is the dominant term of the mean.
+ *  4. (FIXED 2026-12-06) THE MEAN WAS A TRAPEZOID OVER THE INVERSE CDF closed
+ *     at p = 1 with an invented `RTp(end) * 1.1`. It is now a trapezoid on a
+ *     200-panel grid refined into the tail, closed beyond the last level with
+ *     the exponential tail the last two levels imply (`fj_mean_from_percentiles`).
  *
  * ARITHMETIC. `fj_dist2fj` needs one linear solve per process and stays in the
  * field, so the GATE and the EXTRACTION hold at every instantiation and an
@@ -98,6 +96,7 @@
 #include "line/api/fj/fj_dist2fj.h"
 #include "line/api/sn/sn_join_droprate.h"
 #include "line/api/mam/map_moment.h"
+#include "line/api/mam/qbd_mapmap1.h"
 #include "line/lang/distribution.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/mam/mam_types.h"
@@ -342,7 +341,7 @@ MamFjParams<T> mam_fj_extract_params(const qn::NetworkStruct<T>& L, const MamFjI
         // there. Every branch sees the full arrival stream, so this is the
         // per-branch load and not an aggregate.
         if (!(num_traits<T>::to_double(a.lambda) < num_traits<T>::to_double(s.mu)))
-            throw InputError(
+            throw NumericError(ErrorKind{"Instability"},
                 "SolverMAM: class '" + L.classes[r - 1].name +
                 "' offers each fork-join branch a load of at least one (arrival rate " +
                 std::to_string(num_traits<T>::to_double(a.lambda)) + " against service rate " +
@@ -361,16 +360,17 @@ inline const std::vector<double>& mam_fj_stored_percentiles() {
 }
 
 /**
- * The 21-point grid `solver_mam_fj.m` inverts for the MEAN, `[0.01:0.05:0.95,
- * 0.99, 0.999]`. It is a percentile grid and not a quadrature rule; see defect
- * 4 in the header for what closing it at p = 1 costs.
+ * The grid `solver_mam_fj.m` inverts for the MEAN, `[0.0025:0.005:0.9975,
+ * 0.999, 0.9995, 0.9999]`: 200 midpoints of (0,1) refined into the tail, whose
+ * last two levels also give the tail decay rate.
  */
 inline const std::vector<double>& mam_fj_dense_percentiles() {
     static const std::vector<double> p = [] {
         std::vector<double> v;
-        for (int k = 0; k < 19; ++k) v.push_back(0.01 + 0.05 * static_cast<double>(k));
-        v.push_back(0.99);
+        for (int k = 0; k < 200; ++k) v.push_back(0.0025 + 0.005 * static_cast<double>(k));
         v.push_back(0.999);
+        v.push_back(0.9995);
+        v.push_back(0.9999);
         return v;
     }();
     return p;
@@ -387,28 +387,29 @@ inline std::size_t fj_accuracy(const MamOptions& opt) {
 }
 
 /**
- * The trapezoid over the inverse CDF that `solver_mam_fj.m` calls the mean.
- *
- * Reproduced including the invented tail point at p = 1: the grid stops at the
- * 99.9th percentile and the integration closes with `RTp(end) * 1.1`, a factor
- * with no derivation behind it. For a heavy tail that last panel is the
- * dominant term, so the number is the reference's and not a mean.
+ * Port of `mam_fj_mean` in `solver_mam_fj.m`: E[X] = integral_0^1 Q(p) dp from
+ * the percentile function. The body [0, p_n] is a trapezoid from Q(0) = 0; the
+ * tail (p_n, 1] is closed with the exponential tail the last two levels imply,
+ * eta = log((1-p_{n-1})/(1-p_n)) / (q_n - q_{n-1}), whose integral is
+ * (1-p_n)(q_n + 1/eta). A phase-type response time has exactly such a tail.
+ * It replaces the reference's former closing point Q(1) = 1.1 q_n.
  */
 inline double fj_mean_from_percentiles(const std::vector<double>& pers,
                                        const std::vector<double>& rtp) {
-    std::vector<double> p, v;
-    p.push_back(0.0);
-    v.push_back(0.0);
-    for (std::size_t i = 0; i < pers.size(); ++i) {
-        p.push_back(pers[i]);
-        v.push_back(rtp[i]);
-    }
-    p.push_back(1.0);
-    v.push_back(rtp.empty() ? 0.0 : rtp.back() * 1.1);
-    double acc = 0.0;
-    for (std::size_t i = 0; i + 1 < p.size(); ++i)
-        acc += 0.5 * (p[i + 1] - p[i]) * (v[i + 1] + v[i]);
-    return acc;
+    const std::size_t n = pers.size();
+    if (n < 2 || rtp.size() != n)
+        throw InputError("fj_mean_from_percentiles: needs at least two percentile levels, one "
+                         "value per level");
+    const double eta = std::log((1.0 - pers[n - 2]) / (1.0 - pers[n - 1])) /
+                       (rtp[n - 1] - rtp[n - 2]);
+    if (!(std::isfinite(eta) && eta > 0.0))
+        throw NumericError(ErrorKind{"Degenerate"},
+            "solver_mam_fj: the fork-join response-time percentiles are not increasing in the "
+            "tail, so no tail decay rate can be read off them");
+    double acc = 0.5 * pers[0] * rtp[0];
+    for (std::size_t i = 0; i + 1 < n; ++i)
+        acc += 0.5 * (pers[i + 1] - pers[i]) * (rtp[i + 1] + rtp[i]);
+    return acc + (1.0 - pers[n - 1]) * (rtp[n - 1] + 1.0 / eta);
 }
 
 }  // namespace fj_detail
@@ -418,12 +419,9 @@ inline double fj_mean_from_percentiles(const std::vector<double>& pers,
  *
  * The analyzer is a thin wrapper: `mainFJ` returns the response-time
  * percentiles of the whole fork-join subnetwork, the mean is read off that
- * curve by trapezoid, and every station metric the reference reports is an
- * M/M/1 closed form in (lambda, mu) EXCEPT the Join, which carries the
- * synchronisation delay, i.e. the fork-join mean minus one branch response
- * time. Defects 1, 2 and 4 of the header are reproduced deliberately: they are
- * what the reference reports, and the alternative would be a different set of
- * numbers under its method name.
+ * curve (`fj_mean_from_percentiles`), every branch is the exact MAP/MAP/1 queue
+ * of `qbd_mapmap1`, and the Join carries the synchronisation delay, i.e. the
+ * fork-join mean minus one branch response time.
  *
  * DEFECT 3 IS NOT REPRODUCED. The reference calls `mainFJ` TWICE per class, on
  * the dense grid for the mean and again on the four stored percentiles, and the
@@ -501,13 +499,19 @@ mva::MvaSolution<T> solver_mam_fj(const qn::NetworkStruct<T>& L, const MamOption
             const double lambda = par.arrival[r - 1].lambda;
             const double mu = par.service[r - 1].mu;
             const double rho = lambda / mu;
-            const double branch_rt = 1.0 / (mu - lambda);
+            // Every branch is the MAP/MAP/1 queue fed by the whole class stream.
+            const std::size_t qst0 = L.nodes[info.queueNodes[0] - 1].station;
+            const Map<double> arvMap = lang::dist_to_map(L.service[src - 1][r - 1]);
+            const Map<double> svcMap = lang::dist_to_map(L.service[qst0 - 1][r - 1]);
+            const QbdMapMap1Result<double> branch = qbd_mapmap1(arvMap, svcMap);
+            const double branch_q = branch.QN;
+            const double branch_rt = branch_q / lambda;
 
             for (std::size_t k = 0; k < info.K; ++k) {
                 const std::size_t st = L.nodes[info.queueNodes[k] - 1].station;
                 sol.U(st - 1, r - 1) = rho;
                 sol.Tp(st - 1, r - 1) = lambda;
-                sol.Q(st - 1, r - 1) = rho / (1.0 - rho);
+                sol.Q(st - 1, r - 1) = branch_q;
                 sol.R(st - 1, r - 1) = branch_rt;
             }
             const std::size_t fst = L.nodes[info.forkNode - 1].station;

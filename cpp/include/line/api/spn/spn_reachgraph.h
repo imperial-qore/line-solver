@@ -137,6 +137,7 @@ inline SpnReachGraph spn_explore(const SpnNet& net, const std::vector<long long>
 }  // namespace detail
 
 /**
+ * @param sn        the network structure holding the Petri net
  * @param init      initial marking per level; empty: the declared Place
  *                  state, else the reference station populations
  * @param maxstates cap on the number of markings (0: SPN_REACH_MAXSTATES)

@@ -12,6 +12,7 @@ import org.apache.commons.math3.ode.FirstOrderDifferentialEquations;
 import org.apache.commons.math3.ode.FirstOrderIntegrator;
 import org.apache.commons.math3.ode.nonstiff.DormandPrince54Integrator;
 
+import jline.api.sn.SnRtStations;
 import jline.lang.JobClass;
 import jline.lang.NetworkStruct;
 import jline.lang.nodes.Station;
@@ -178,6 +179,12 @@ public class KoPenderAnalyzer implements FluidAnalyzer {
     }
 
     private NetworkStruct sn;
+    /**
+     * Station-to-station routing (M*K x M*K). sn.rt is indexed by STATEFUL node and the blocks
+     * here by station, so a Router (stateful, not a station) shifted every row after it;
+     * SnRtStations absorbs such nodes exactly, as the closing analyzer does.
+     */
+    private Matrix rtSt;
     private List<Block> ublocks;
     private List<Block> xblocks;
     private List<Event> events;
@@ -190,6 +197,7 @@ public class KoPenderAnalyzer implements FluidAnalyzer {
     @Override
     public void analyze(NetworkStruct sn, SolverOptions options, SolverResult result) {
         this.sn = sn;
+        this.rtSt = SnRtStations.snRtStations(sn).getLeft();
         int M = sn.nstations;
         int K = sn.nclasses;
 
@@ -694,6 +702,25 @@ public class KoPenderAnalyzer implements FluidAnalyzer {
                     MatrixCell nominal = nominalFromSchedule(slot, pt == ProcessType.MAPT);
                     nomD0[i][r] = nominal.get(0);
                     nomD1[i][r] = nominal.get(1);
+                } else if (pt == ProcessType.NHPP) {
+                    // The same width-weighted nominal sn_schedule_nominal gives a MAPt,
+                    // as solver_fluid_kp.m local_schedule lifts it.
+                    double[] bp = nhppBreakpoints(slot);
+                    double[] segRate = nhppRates(slot);
+                    double num = 0.0;
+                    double den = 0.0;
+                    for (int k = 0; k < segRate.length; k++) {
+                        double w = bp[k + 1] - bp[k];
+                        num += segRate[k] * w;
+                        den += w;
+                    }
+                    double lam = num / den;
+                    Matrix d0 = new Matrix(1, 1, 1);
+                    Matrix d1 = new Matrix(1, 1, 1);
+                    d0.set(0, 0, -lam);
+                    d1.set(0, 0, lam);
+                    nomD0[i][r] = d0;
+                    nomD1[i][r] = d1;
                 } else if (slot != null && slot.size() >= 2
                         && slot.get(0).getNumRows() == slot.get(1).getNumRows()
                         && slot.get(0).getNumCols() == slot.get(1).getNumCols()) {
@@ -727,6 +754,28 @@ public class KoPenderAnalyzer implements FluidAnalyzer {
         MatrixCell out = new MatrixCell();
         out.set(0, res.D0bar);
         out.set(1, res.D1bar);
+        return out;
+    }
+
+    /** Breakpoints of an NHPP slot {breakpoints, rates, cyclic}, row or column stored. */
+    static double[] nhppBreakpoints(MatrixCell slot) {
+        Matrix m = slot.get(0);
+        int n = m.getNumRows() * m.getNumCols();
+        double[] out = new double[n];
+        for (int k = 0; k < n; k++) {
+            out[k] = m.getNumRows() == 1 ? m.get(0, k) : m.get(k, 0);
+        }
+        return out;
+    }
+
+    /** Per-interval rates of an NHPP slot {breakpoints, rates, cyclic}. */
+    static double[] nhppRates(MatrixCell slot) {
+        Matrix m = slot.get(1);
+        int n = m.getNumRows() * m.getNumCols();
+        double[] out = new double[n];
+        for (int k = 0; k < n; k++) {
+            out[k] = m.getNumRows() == 1 ? m.get(0, k) : m.get(k, 0);
+        }
         return out;
     }
 
@@ -781,6 +830,28 @@ public class KoPenderAnalyzer implements FluidAnalyzer {
             for (int r = 0; r < K; r++) {
                 JobClass jc = sn.jobclasses.get(r);
                 ProcessType pt = sn.procid.get(st).get(jc);
+                if (pt == ProcessType.NHPP) {
+                    // AN NHPP IS A ONE-PHASE MAPt: its slot is {breakpoints, rates, cyclic}, so
+                    // segment k is the 1-by-1 pair (-lambda_k, lambda_k). Reading it as its
+                    // mean rate integrated a constant stream under the one method whose subject
+                    // is the time-varying limit (solver_fluid_kp.m local_schedule).
+                    MatrixCell nslot = sn.proc.get(st).get(jc);
+                    double[] nbp = nhppBreakpoints(nslot);
+                    double[] segRate = nhppRates(nslot);
+                    boolean ncyclic = nslot.get(2).get(0) != 0.0;
+                    List<Matrix> nd0 = new ArrayList<Matrix>();
+                    List<Matrix> nd1 = new ArrayList<Matrix>();
+                    for (int k = 0; k < segRate.length; k++) {
+                        Matrix a = new Matrix(1, 1, 1);
+                        Matrix b = new Matrix(1, 1, 1);
+                        a.set(0, 0, -segRate[k]);
+                        b.set(0, 0, segRate[k]);
+                        nd0.add(a);
+                        nd1.add(b);
+                    }
+                    schedules.add(new Schedule(i, r, nbp, ncyclic, nd0, nd1));
+                    continue;
+                }
                 if (pt != ProcessType.MAPT && pt != ProcessType.PHT) {
                     continue;
                 }
@@ -839,7 +910,7 @@ public class KoPenderAnalyzer implements FluidAnalyzer {
             Block blk = ublocks.get(b);
             for (int d = 0; d < xblocks.size(); d++) {
                 Block dst = xblocks.get(d);
-                if (sn.rt.get(blk.station * K + blk.jobclass, dst.station * K + dst.jobclass) <= 0) {
+                if (rtSt.get(blk.station * K + blk.jobclass, dst.station * K + dst.jobclass) <= 0) {
                     continue;
                 }
                 for (int k = 0; k < blk.phases; k++) {
@@ -880,7 +951,7 @@ public class KoPenderAnalyzer implements FluidAnalyzer {
             }
             for (int d = 0; d < xblocks.size(); d++) {
                 Block dst = xblocks.get(d);
-                if (sn.rt.get(blk.station * K + blk.jobclass, dst.station * K + dst.jobclass) <= 0) {
+                if (rtSt.get(blk.station * K + blk.jobclass, dst.station * K + dst.jobclass) <= 0) {
                     continue;
                 }
                 for (int p = 0; p < blk.phases; p++) {
@@ -897,7 +968,7 @@ public class KoPenderAnalyzer implements FluidAnalyzer {
     }
 
     /**
-     * Probability that a completion leaves the network: sn.rt is closed through the Source, so
+     * Probability that a completion leaves the network: the routing is closed through the Source, so
      * any destination that is not a service block is an exit.
      */
     private double exitProbability(Block blk, int K) {
@@ -912,7 +983,7 @@ public class KoPenderAnalyzer implements FluidAnalyzer {
                     }
                 }
                 if (!isBlock) {
-                    pout += sn.rt.get(blk.station * K + blk.jobclass, j * K + l);
+                    pout += rtSt.get(blk.station * K + blk.jobclass, j * K + l);
                 }
             }
         }
@@ -959,7 +1030,7 @@ public class KoPenderAnalyzer implements FluidAnalyzer {
                         * Math.max(q[blk.offset + ev.fromPhase], 0.0);
             } else if (ev.kind == A1) {
                 Block blk = blockOf(ublocks, ev.station, ev.jobclass);
-                double p = sn.rt.get(ev.station * K + ev.jobclass,
+                double p = rtSt.get(ev.station * K + ev.jobclass,
                         ev.destStation * K + ev.destClass);
                 double beta = nomPie[ev.destStation][ev.destClass].get(0, ev.destPhase);
                 f[e] = pair[1].get(ev.fromPhase, ev.toPhase) * p * beta
@@ -979,7 +1050,7 @@ public class KoPenderAnalyzer implements FluidAnalyzer {
                 if (ev.kind == DEP) {
                     weight = exitProbability(blk, K);
                 } else {
-                    double p = sn.rt.get(ev.station * K + ev.jobclass,
+                    double p = rtSt.get(ev.station * K + ev.jobclass,
                             ev.destStation * K + ev.destClass);
                     weight = p * nomPie[ev.destStation][ev.destClass].get(0, ev.destPhase);
                 }

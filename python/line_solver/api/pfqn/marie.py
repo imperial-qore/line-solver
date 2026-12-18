@@ -100,7 +100,7 @@ def pfqn_marie(L, N, Z=None, scv=None, tol=1e-8, maxiter=1000, nservers=None):
     (X, Q, U, C, it, mu): X scalar chain throughput, Q/U/C per-station (M,),
     it iterations, mu the converged LD multiplier matrix (M x N).
 
-    Multiclass (L with >1 column) raises NotImplementedError."""
+    Multiclass (L with >1 column) is dispatched to marie_multi."""
     L = np.asarray(L, dtype=float)
     if L.ndim == 2 and L.shape[1] > 1:
         return marie_multi(L, N, Z, scv, tol=tol, maxiter=maxiter)

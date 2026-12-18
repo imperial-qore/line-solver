@@ -37,20 +37,19 @@
  * DOUBLE ONLY: see the note in `lib/smc/mg1.h`. The rank test is an SVD and
  * the fundamental matrices come from LAPACK-backed and FFT-backed iterations.
  *
- * REFERENCE DEFECTS REPRODUCED VERBATIM, because these functions are the
- * numerical reference for the JAR and Python ports and a silent repair here
- * would be a divergence nobody could see:
+ * REFERENCE INDEXING, kept as it is in `MG1_qlen_ETAQA`: `F0j` is built from
+ * block dega down to block 2 and indexed from 1, so `F0j(:,(j-1)*m+1:j*m)` is
+ * the tail sum `sum_{l>=j+1} A_l`. That is the definition the moment formula
+ * uses and NOT a defect (an earlier note here called it an off-by-one): the
+ * resulting moments agree with a truncated CTMC to 1e-9 (checked 2026-12-05).
  *
- * 1. `MG1_G_ETAQA` tests whether its input is a DTMC by setting a flag named
- *    `isdicrete` and reading one named `isdiscrete`, so the flag never changes
- *    and the continuous-to-discrete uniformization ALWAYS runs. For the
- *    generators LINE passes it that is the correct branch anyway; a genuine
- *    stochastic input would be divided by -min(diag(A1)), which is <= 0.
- *
- * 2. `MG1_qlen_ETAQA` builds `F0j` from block dega down to block 2 but indexes
- *    it from 1, so `F0j(:,(j-1)*m+1:j*m)` is the tail sum starting at j+1 and
- *    not at j. The moment is therefore the reference's moment, off-by-one
- *    index and all.
+ * `MG1_G_ETAQA` used to test whether its input is a DTMC by setting a flag
+ * named `isdicrete` and reading one named `isdiscrete`, so every input was
+ * uniformized and a genuine stochastic input was refused (min(diag(A1)) > 0).
+ * Fixed in the reference and in every port (ruled 2026-12-05) with a
+ * tolerance test: discrete when every row sums to 1, continuous when every row
+ * sums to 0, each within 1e-12 max(1, sum_j |a_ij|); anything else is
+ * LINE:input:Argument.
  *
  * `GIM1_qlen_ETAQA` used to initialize `leftr_part1 = A(3)`, a SCALAR read
  * at linear index 3 of the stacked A rather than the third block A_2, which
@@ -188,20 +187,42 @@ inline Matrix<double> drop_col(const Matrix<double>& A, std::size_t drop) {
 // ---------------------------------------------------------------------------
 
 /**
- * G of an M/G/1-type chain, uniformized first. Port of `MG1_G_ETAQA.m`.
+ * G of an M/G/1-type chain (a generator is uniformized first). Port of `MG1_G_ETAQA.m`.
  *
- * `A` is the wide `[A0 A1 ... Amax]`. The generator is turned into the
- * transition matrix of the uniformized chain by dividing through by
- * -min(diag(A1)) and adding the identity back onto A1, which is what cyclic
- * reduction expects; see defect 1 in the header for why that branch is
- * unconditional.
+ * `A` is the wide `[A0 A1 ... Amax]`. A stochastic input (rows sum to 1) goes
+ * to cyclic reduction as it is; a generator (rows sum to 0) is first turned
+ * into the transition matrix of the uniformized chain by dividing through by
+ * -min(diag(A1)) and adding the identity back onto A1. The test is the
+ * tolerance described in the header; anything else throws InputError
+ * LINE:input:Argument.
  */
 inline Matrix<double> mg1_g_etaqa(const Matrix<double>& A) {
     const std::size_t r = A.rows();
     if (A.cols() % r != 0) throw InputError("MG1_G_ETAQA: A is not a block sequence of A's width");
     Matrix<double> An = A;
-    // The reference's isdiscrete flag is write-only (`isdicrete`), so this
-    // uniformization always runs.
+    // Discrete when every row sums to 1, continuous when every row sums to 0,
+    // each within 1e-12 scaled by max(1, sum_j |a_ij|); anything else is an
+    // input error. A discrete input goes to cyclic reduction as it is.
+    bool discrete = true, continuous = true;
+    double minrow = 0.0, maxrow = 0.0;
+    for (std::size_t i = 0; i < r; ++i) {
+        double rowsum = 0.0, rowabs = 0.0;
+        for (std::size_t j = 0; j < An.cols(); ++j) {
+            rowsum += An(i, j);
+            rowabs += std::fabs(An(i, j));
+        }
+        const double rowtol = 1e-12 * std::max(1.0, rowabs);
+        if (std::fabs(rowsum - 1.0) > rowtol) discrete = false;
+        if (std::fabs(rowsum) > rowtol) continuous = false;
+        if (i == 0 || rowsum < minrow) minrow = rowsum;
+        if (i == 0 || rowsum > maxrow) maxrow = rowsum;
+    }
+    if (discrete) return mg1_cr(blocks_of(An, r));
+    if (!continuous)
+        throw InputError(ErrorKind{"Argument"},
+                         "MG1_G_ETAQA: the rows of [A0 A1 ... A_max] must all sum to 1 (discrete time) or "
+                         "all to 0 (continuous time); row sums range over [" +
+                             std::to_string(minrow) + ", " + std::to_string(maxrow) + "]");
     double t = An(0, r + 0);
     for (std::size_t i = 1; i < r; ++i) t = std::min(t, An(i, r + i));
     if (t > 0.0)

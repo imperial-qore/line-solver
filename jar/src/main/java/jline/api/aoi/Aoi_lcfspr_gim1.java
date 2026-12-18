@@ -8,6 +8,8 @@
  */
 package jline.api.aoi;
 
+import org.apache.commons.math3.complex.Complex;
+
 
 import jline.io.ErrorId;
 import jline.io.LineNumericalException;
@@ -59,6 +61,13 @@ public final class Aoi_lcfspr_gim1 {
             public double evaluate(double s) {
                 if (Math.abs(s) < 1e-12) return 1.0;
                 return (mu / (s + mu)) * lambda * (1.0 - Y_lst.evaluate(s)) / s;
+            }
+
+            @Override
+            public Complex evaluate(Complex s) {
+                if (s.abs() < 1e-12) return Complex.ONE;
+                return new Complex(mu).divide(s.add(mu)).multiply(lambda)
+                        .multiply(Complex.ONE.subtract(Y_lst.evaluate(s))).divide(s);
             }
         };
 

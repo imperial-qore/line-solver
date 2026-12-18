@@ -115,34 +115,47 @@ public class RAP extends Markovian {
     // see _kb/01-model-classes.md (ME/RAP: getMu/getPhi inheritance rationale) for rationale
 
     /**
-     * Creates a RAP by fitting the given moments and correlations.
-     * Uses BuTools RAPFromMomentsAndCorrelations algorithm if available.
+     * Creates a RAP by fitting the given moments and lag-k autocorrelations,
+     * with the BuTools RAPFromMomentsAndCorrelations algorithm (Mitchell and
+     * van de Liefvoort, Performance Evaluation 51(2), 2003). For a
+     * RAP of order n it reads the first 2n-1 moments and the first 2n-3
+     * correlations; the order is set by the number of moments given.
      *
-     * @param moments array of moments
-     * @param correlations array of lag-k correlations
-     * @return a RAP matching the given moments and correlations
-     * @throws UnsupportedOperationException if fitting algorithm is not yet implemented
+     * @param moments the first 2n-1 raw moments of the inter-event time
+     * @param correlations at least 2n-3 lag-k autocorrelation coefficients, k = 1, 2, ...
+     * @return a RAP (H0, H1) with these moments and correlations
      */
     public static RAP fitMomentsAndCorrelations(double[] moments, double[] correlations) {
-        // This will be implemented after RAPFromMomentsAndCorrelations is available
-        throw new LineUnsupportedException(ErrorId.unsupported("Method"), 
-                "RAP.fitMomentsAndCorrelations() requires RAPFromMomentsAndCorrelations from BuTools. " +
-                "Use the RAP(H0, H1) constructor directly for now.");
+        jline.util.Pair<Matrix, Matrix> rep =
+                jline.lib.butools.map.RAPFromMomentsAndCorrelations.rapFromMomentsAndCorrelations(moments, correlations);
+        return new RAP(rep.getLeft(), rep.getRight());
     }
 
     /**
-     * Creates a RAP by fitting the given moments.
-     * Uses BuTools RAPFromMoments algorithm if available.
+     * Creates a RENEWAL RAP by fitting the given moments: the marginal is the
+     * matrix-exponential law (alpha, A) of BuTools MEFromMoments (as
+     * {@link ME#fitMoments}), and every event restarts it, so H0 = A and
+     * H1 = (-A e) alpha, which has no autocorrelation.
      *
-     * @param moments array of moments
-     * @return a RAP matching the given moments
-     * @throws UnsupportedOperationException if fitting algorithm is not yet implemented
+     * @param moments the first 2n-1 raw moments, for a RAP of order n
+     * @return a renewal RAP with these moments
      */
     public static RAP fitMoments(double[] moments) {
-        // This will be implemented after RAPFromMoments is available
-        throw new LineUnsupportedException(ErrorId.unsupported("Method"), 
-                "RAP.fitMoments() requires RAPFromMoments from BuTools. " +
-                "Use the RAP(H0, H1) constructor directly for now.");
+        jline.lib.butools.ph.MERepresentation rep = jline.lib.butools.ph.MEFromMoments.meFromMoments(moments);
+        Matrix alpha = rep.getAlpha();
+        Matrix A = rep.getA();
+        int n = A.getNumRows();
+        Matrix H1 = new Matrix(n, n);
+        for (int i = 0; i < n; i++) {
+            double exit = 0.0;
+            for (int j = 0; j < n; j++) {
+                exit -= A.get(i, j);
+            }
+            for (int j = 0; j < n; j++) {
+                H1.set(i, j, exit * alpha.get(0, j));
+            }
+        }
+        return new RAP(A.copy(), H1);
     }
 
     /**

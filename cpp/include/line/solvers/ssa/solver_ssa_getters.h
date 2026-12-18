@@ -292,7 +292,11 @@ SsaSamplePath<T> ssa_sample_node(const qn::NetworkStruct<T>& sn, const SsaSerial
  * state rather than at a state of the simulator's choosing.
  */
 template <class T>
-SsaProbReport solver_ssa_prob(const qn::NetworkStruct<T>& sn_arg, const SsaSerialOptions& opt_in) {
+SsaProbReport solver_ssa_prob(const qn::NetworkStruct<T>& sn_arg, const SsaSerialOptions& opt_in,
+                              std::size_t state_node = 0,
+                              const std::vector<T>& state_row = std::vector<T>(),
+                              std::size_t aggr_node = 0,
+                              const std::vector<double>& aggr_counts = std::vector<double>()) {
     // A stationary probability is a steady-state estimate, so the warmup default
     // applies here as in `solver_ssa` (`getProb.m` reaches `solver_ssa_analyzer`).
     SsaSerialOptions opt = opt_in;
@@ -310,8 +314,40 @@ SsaProbReport solver_ssa_prob(const qn::NetworkStruct<T>& sn_arg, const SsaSeria
     ctmc::CtmcOptions copt;
     copt.cutoff = opt.cutoff;
     copt.state_max = opt.state_max;
-    const qn::NetState<T> init =
+    qn::NetState<T> init =
         serial_detail::wide_init_state(sn, ctmc::analyzer_detail::resolve_cutoff(sn, copt));
+    // `getProb(node, state)`: the requested row replaces that node's own block of the state, every
+    // other node staying at its default, as `setState` followed by `getProbSys` reports it. The row
+    // is the node's whole ENCODED state, so its width must match exactly; a padded row would name a
+    // state the chain never visits.
+    if (state_node != 0) {
+        const std::size_t isf = sn.stateful_index(state_node);
+        if (isf == 0)
+            throw InputError("SolverSSA: node " + std::to_string(state_node) +
+                             " is not a stateful node, so it holds no state to ask about");
+        if (state_row.size() != init.local[isf - 1].size())
+            throw InputError("SolverSSA: the state has " + std::to_string(state_row.size()) +
+                             " entries but node " + std::to_string(state_node) +
+                             " encodes its state in " + std::to_string(init.local[isf - 1].size()) +
+                             "; getProb(node, state) takes the node's whole encoded row");
+        init.local[isf - 1] = state_row;
+    }
+    // `getProbAggr(node, state_a)`: the per-class count that node's ProbAggr is
+    // matched against, as `@@SolverSSA/getProbAggr.m` matches `state_a` against
+    // the node's columns of `sampleSysAggr`. One entry per class, exactly.
+    if (aggr_node != 0) {
+        // the report carries ProbAggr per STATION, so a stateful node that is not
+        // one (a Cache, a Join) would have its counts read by nothing
+        if (aggr_node > sn.nodes.size() || sn.nodes[aggr_node - 1].station == 0 ||
+            sn.stateful_index(aggr_node) == 0)
+            throw InputError("SolverSSA: node " + std::to_string(aggr_node) +
+                             " is not a stateful station, so -a prob reports no ProbAggr for it");
+        if (aggr_counts.size() != sn.nclasses)
+            throw InputError("SolverSSA: the aggregated state has " +
+                             std::to_string(aggr_counts.size()) + " entries but the model has " +
+                             std::to_string(sn.nclasses) +
+                             " classes; getProbAggr(node, state_a) takes one count per class");
+    }
 
     SsaProbReport out;
     out.samples = sim.run.samples;
@@ -329,7 +365,9 @@ SsaProbReport solver_ssa_prob(const qn::NetworkStruct<T>& sn_arg, const SsaSeria
         }
         out.marg.push_back(ssa_prob(sn, sim.run, ind, init.local[isf - 1]));
         out.aggr.push_back(ssa_prob_aggr(
-            sn, sim.run, ind, getters_detail::node_counts(sn, ind, init.local[isf - 1])));
+            sn, sim.run, ind,
+            ind == aggr_node ? aggr_counts
+                             : getters_detail::node_counts(sn, ind, init.local[isf - 1])));
     }
     return out;
 }

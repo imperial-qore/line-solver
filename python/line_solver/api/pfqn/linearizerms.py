@@ -195,6 +195,21 @@ def pfqn_linearizerms(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
 
     return Q_out, U, R_out, C, X, totiter
 
+def _spectral_norm(A):
+    """MATLAB's norm(A): the spectral (2-)norm, the largest singular value.
+
+    A matrix holding NaN or Inf has no singular values to compute (numpy's SVD
+    raises on NaN); MATLAB's norm returns NaN or Inf there, so the Frobenius
+    norm, which is NaN or Inf exactly then, is returned instead and fails the
+    convergence test as MATLAB's does.
+    """
+    A = np.asarray(A, dtype=float)
+    fro = np.linalg.norm(A)
+    if not np.isfinite(fro) or fro == 0.0:
+        return fro
+    return np.linalg.norm(A, 2)
+
+
 def _core_ms(L, M, R, N_1, Z, nservers, Q, P, PB, Delta, DeltaP, DeltaPB, type_sched, tol, maxiter):
     """Core iteration for multiserver linearizer."""
     max_servers = _get_max_finite_servers(nservers)
@@ -212,7 +227,7 @@ def _core_ms(L, M, R, N_1, Z, nservers, Q, P, PB, Delta, DeltaP, DeltaPB, type_s
         Q, W, T, P, PB = _forward_mva_ms(L, M, R, N_1, Z, nservers, type_sched, Q_1, P_1, PB_1)
 
         # MATLAB: norm(Q-Qlast) is the spectral (2-)norm and the test is iter > maxiter
-        if np.linalg.norm(Q - Qlast, 2) < tol or iter_count > maxiter:
+        if _spectral_norm(Q - Qlast) < tol or iter_count > maxiter:
             hasConverged = True
 
     return Q, W, T, P, PB, iter_count
@@ -574,7 +589,10 @@ def _conway_core(L, M, R, N_1, Z, nservers, Q, P, PB, Delta, type_sched, tol, ma
     """Core iteration for Conway multiserver linearizer."""
     max_servers = _get_max_finite_servers(nservers)
     hasConverged = False
-    iter_count = 0
+    # MATLAB Core starts at iter = 1, stops on iter > maxiter and returns iter
+    # after its final increment, i.e. sweeps + 1; totiter sums that over the
+    # 2*(R+1)+1 Core calls, so the count is reproduced, not just the sweeps.
+    iter_count = 1
     # W seeds the first Estimate and is reset per Core call, as in MATLAB Core:
     # carrying it over from the previous population sweep makes the estimated
     # throughputs of sweep s depend on the sweep before it.
@@ -594,11 +612,12 @@ def _conway_core(L, M, R, N_1, Z, nservers, Q, P, PB, Delta, type_sched, tol, ma
         # cannot move (M=1 seeds Q at its own fixed point), and the residence times
         # returned then are still the seed W=L, so T_1=Q/W is unbounded and the
         # throughput exceeds the station's own service capacity.
-        moved = np.inf if Wlast is None else max(np.linalg.norm(Q - Qlast),
-                                                 np.linalg.norm(W - Wlast))
+        # MATLAB: norm(Q-Qlast) and norm(W-Wlast) are spectral (2-)norms
+        moved = np.inf if Wlast is None else max(_spectral_norm(Q - Qlast),
+                                                 _spectral_norm(W - Wlast))
         Wlast = W.copy()
 
-        if moved < tol or iter_count >= maxiter:
+        if moved < tol or iter_count > maxiter:
             hasConverged = True
 
         iter_count += 1

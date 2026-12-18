@@ -121,7 +121,7 @@ classdef (Abstract) LineBackend
                 % planted there measures: its onCleanup closes the scope when the
                 % getter returns or throws.
                 if LineBackend.fallbackDepth(0) == 0
-                    getter = regexprep(method, '^(ctmc|ssa|nc|mva|mam|fld|jmt|ln|env)G', 'g');
+                    getter = regexprep(method, '^(ctmc|ssa|nc|mva|mam|fld|jmt|ln|env)([GS])', '${lower($2)}');
                     line_warning(mfilename, ['lang=''%s'' does not serve %s.%s; it is answered ' ...
                         'by the MATLAB implementation instead.'], be.lang, solver.name, getter);
                 end

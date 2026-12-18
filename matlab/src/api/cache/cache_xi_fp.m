@@ -23,7 +23,10 @@
  % <tr><th>Name<th>Description
  % <tr><td>gamma<td>Item popularity probabilities
  % <tr><td>m<td>Cache capacity
- % <tr><td>xi<td>(Optional) Initial guess for Lagrange multipliers
+ % <tr><td>xi<td>(Optional) Initial guess (1 x h) for the Lagrange multipliers;
+ %     the iteration starts from the miss probabilities it implies,
+ %     pi0 = 1 - sum_l pij, instead of pi0 = 1/(h+1). It does not move the
+ %     fixed point. Empty means the default start.
  % </table>
  %
  % @par Returns:
@@ -38,13 +41,19 @@
 function [xi,pi0,pij,it] = cache_xi_fp(gamma,m,xi)
 [n,h]=size(gamma);
 tol=1e-14;
-pi0=ones(1,n)/(h+1);
 pij=zeros(n,h);
-xi=zeros(1,h);
-if nargin<3
-    for l=1:h
-        xi(l) = m(l)/mean(gamma(:,l))/(n+sum(m)-1);
+if nargin<3 || isempty(xi)
+    pi0=ones(1,n)/(h+1);
+else
+    % warm start: the state of the iteration is pi0 (xi is recomputed from it
+    % first thing in every sweep), so the initial xi enters through the pi0 it
+    % implies
+    if numel(xi)~=h || any(~isfinite(xi(:))) || any(xi(:)<0)
+        line_error('LINE:input:Argument',mfilename,'xi must be a finite, nonnegative vector with one entry per list.');
     end
+    xi=xi(:)';
+    pij = abs(gamma .* repmat(xi,n,1)) ./ abs(1+gamma*xi');
+    pi0=max(tol,1-sum(pij,2)');
 end
 for it=1:1e4
     pi0_1=pi0;

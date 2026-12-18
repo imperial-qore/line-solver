@@ -1,7 +1,7 @@
 function lineClearWorkspace(maxAgeHours)
 % LINECLEARWORKSPACE Remove stale temporary files from past LINE executions.
 %
-% The workspace folder (tempdir/line_workspace) is a process-global path
+% The workspace folder (tempdir/line_<user>/line_workspace) is a process-global path
 % shared by every LINE process on the machine. Solvers create per-run temp
 % subdirectories there (e.g. JMT writes model.jsim / .jsim-result.jsim, CTMC
 % saves the generator .mat). Deleting a subdirectory that another concurrently
@@ -21,7 +21,15 @@ if nargin < 1 || isempty(maxAgeHours)
 end
 staleAge = hours(maxAgeHours);
 
-workspaceFolder = fullfile(tempdir, 'line_workspace/');
+% Per-user root under the system temp dir, <tmp>/line_<user>: the temp dir is
+% shared by every user of a machine, and a line_workspace created there by one
+% user (mode 755) locks every other user out of it. Same name as the JAR's
+% SysUtils.userTempRoot and Python line_temp_name.
+user = getenv('USER');
+if isempty(user), user = getenv('USERNAME'); end
+user = regexprep(user, '[^A-Za-z0-9._-]', '_');
+if isempty(user), user = 'user'; end
+workspaceFolder = [fullfile(tempdir, ['line_', user], 'line_workspace'), filesep];
 if ~exist(workspaceFolder, 'dir')
     return;
 end

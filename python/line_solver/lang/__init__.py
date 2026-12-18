@@ -56,6 +56,7 @@ from .region import Region
 from .nodes import (
     Queue,
     Delay,
+    Matching,
     QueueingStation,
     DelayStation,
     Source,
@@ -147,6 +148,7 @@ __all__ = [
     'QueueingStation',
     'DelayStation',
     'Delay',
+    'Matching',
     'Source',
     'Sink',
     'Fork',

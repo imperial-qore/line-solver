@@ -154,7 +154,7 @@ public final class SnContract {
         add(f, new Field("retrialMu", "required", "retrialMu", new Class<?>[]{java.util.Map.class}, new String[]{"MxK?"}, null, "Retrial delay rate (1/mean)"));
         add(f, new Field("retrialPhi", "required", "retrialPhi", new Class<?>[]{java.util.Map.class}, new String[]{"MxK?"}, null, "Retrial delay SCV"));
         add(f, new Field("retrialPolicy", "required", "retrialPolicy", new Class<?>[]{java.util.Map.class}, new String[]{"MxK?"}, null, "RetrialPolicy: LINEAR=1 (aggregate retrial rate = orbit size * nu),..."));
-        add(f, new Field("retrialProc", "required", "retrialProc", new Class<?>[]{java.util.Map.class}, new String[]{"MxK?"}, null, "(D0,D1) MAP/PH representation of retrial delay; empty when no retrial"));
+        add(f, new Field("retrialProc", "required", "retrialProc", new Class<?>[]{java.util.Map.class}, new String[]{"MxK?"}, null, "retrial delay as getProcess returns it: (D0,D1) for a Markovian law, the parameter list for Det/Gamma/Uniform/Pareto/Weibull/Lognormal; empty exactly when no retrial"));
         add(f, new Field("retrialType", "required", "retrialType", new Class<?>[]{java.util.Map.class}, new String[]{"MxK?"}, null, "ProcessType id of retrial delay distribution; use retrialProc to..."));
         add(f, new Field("reward", "required", "reward", new Class<?>[]{java.util.Map.class}, new String[]{"*"}, null, "Reward function definitions for CTMC (with .name, .fn, .type fields)"));
         add(f, new Field("routing", "required", "routing", new Class<?>[]{java.util.Map.class}, new String[]{"NxK?"}, null, "RoutingStrategy id upon departing node i"));

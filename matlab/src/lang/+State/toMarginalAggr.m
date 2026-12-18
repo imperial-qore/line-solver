@@ -176,7 +176,11 @@ switch sn.sched(ist)
             end
         end
     case {SchedStrategy.SIRO, SchedStrategy.POLLING, SchedStrategy.SEPT, ...
-          SchedStrategy.LEPT, SchedStrategy.SRPT, SchedStrategy.SRPTPRIO}
+          SchedStrategy.LEPT, SchedStrategy.SRPT, SchedStrategy.SRPTPRIO, ...
+          SchedStrategy.SETF, SchedStrategy.FSP, SchedStrategy.PSJF, ...
+          SchedStrategy.FB, SchedStrategy.LRPT}
+        % SETF, FSP, PSJF, FB and LRPT use the SIRO layout too (fromMarginal
+        % builds per-class buffer counts, then the server, for all five)
         for r=1:R
             nir(:,r) = nir(:,r) + space_buf(:,r); % class-r jobs in station
         end

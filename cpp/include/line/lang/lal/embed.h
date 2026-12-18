@@ -28,7 +28,8 @@
  * carries the keys of ALL its participants, so `getAct*` reports a departure
  * at its source node and the matching arrival at its destination as two rows
  * of the same rate. A departure whose route crosses non-stateful nodes
- * (ClassSwitch, Sink, a stateless Router) is split over those paths
+ * (ClassSwitch, Sink) or a pass-through Router (stateful, as in the reference,
+ * but crossed in no time, `NodeDef::passthrough`) is split over those paths
  * (`sn.rtnodes`), each sub-event carrying the keys of the nodes it crosses.
  *
  * Hand-declared agents interact with the embedded nodes in two ways only:
@@ -238,6 +239,9 @@ class EmbeddedNetwork : public EmbeddedPart {
         if (cls == 0) throw value_error("network " + name_ + " has no class '" + *key.index + "'");
         if (!sn.nodes[node - 1].stateful)
             throw value_error(key.node + " is not a stateful node and cannot receive an injected arrival");
+        if (sn.nodes[node - 1].passthrough)
+            throw value_error(key.node + " is a pass-through Router, which holds no job, and cannot receive an "
+                                         "injected arrival");
         const std::vector<double> nj = sn.njobs();
         if (cls - 1 < nj.size() && std::isfinite(nj[cls - 1]))
             throw InputError(ErrorKind("Model"), "cannot inject arrivals of closed class " + *key.index + " into " +
@@ -551,7 +555,7 @@ class EmbeddedNetwork : public EmbeddedPart {
                     if (!(v > 0)) continue;
                     const std::size_t nxt = col / K, ncls = col % K;
                     const double q = prob * v;
-                    if (sn_->nodes[nxt].stateful) {
+                    if (sn_->nodes[nxt].stateful && !sn_->nodes[nxt].passthrough) {
                         if (!hops.empty() && hops.back().sink) {
                             if (nxt == node_p0 && ncls == class_p0) out.push_back({q, {hops, true}});
                             continue;

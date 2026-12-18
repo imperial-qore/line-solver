@@ -5,9 +5,9 @@ import scipy.linalg as la
 import numpy.matlib as ml
 
 from .. import checkInput
-class _butools_settings:
-    checkInput = checkInput
-butools = _butools_settings()
+# The package itself, so that its flags (checkInput, checkPrecision, verbose)
+# are read when used; a class copying them here froze them at import time.
+from ... import butools
 
 
 def AcyclicDPHFromMG (alpha, A, maxSize=100, precision=1e-14):

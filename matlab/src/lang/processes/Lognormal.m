@@ -63,31 +63,44 @@ classdef Lognormal < ContinuousDistribution
         function L = evalLST(self, s)
             % L = EVALST(S)
             % Evaluate the Laplace-Stieltjes transform of the distribution function at s
-            % The LST of Lognormal distribution doesn't have a simple closed form.
-            % We compute it numerically using the definition: E[e^(-sX)] = ∫₀^∞ e^(-sx) f(x) dx
-            % where f(x) is the lognormal PDF
-            
+            %
+            % A*(s) = E[exp(-sX)] has no closed form for the lognormal. With
+            % X = exp(mu + sigma*z), z standard normal,
+            %
+            %     A*(s) = int_R phi(z) exp(-s exp(mu + sigma z)) dz,
+            %
+            % a smooth, bounded integrand. The window [-40, zhi] drops nothing
+            % a double can hold: phi(-40) and phi(40) underflow, and zhi is
+            % lowered to (log(745/Re(s)) - mu)/sigma, beyond which
+            % exp(-s exp(mu + sigma z)) underflows; an empty window means the
+            % transform itself is below the underflow floor. Adaptive
+            % Gauss-Kronrod at RelTol 1e-12 (AbsTol at the underflow floor, as
+            % Pareto.evalLST), checked against mpmath at 20 digits over
+            % mu -1..1, sigma 0.25..2, s 1e-3..1e3. A complex s with Re(s) >= 0
+            % is admitted, elementwise for an array. This replaced a 1000-point
+            % right-endpoint rectangle sum truncated at exp(mu + 5 sigma), which
+            % was biased low by the tail it dropped and by the O(dx) rule.
+
             mu = self.getParam(1).paramValue;
             sigma = self.getParam(2).paramValue;
-            
-            % Use numerical integration
-            % For practical purposes, we integrate up to a reasonable upper bound
-            upperBound = exp(mu + 5 * sigma); % covers most of the distribution
-            n = 1000;
-            dx = upperBound / n;
-            L = 0.0;
-            
-            for i = 1:n
-                x = i * dx;
-                if x > 0
-                    logx = log(x);
-                    % Lognormal PDF: exp(-(log(x)-μ)²/(2σ²)) / (x*σ*√(2π))
-                    pdf = exp(-(logx - mu)^2 / (2 * sigma^2)) / (x * sigma * sqrt(2 * pi));
-                    L = L + exp(-s * x) * pdf;
+
+            L = zeros(size(s));
+            for i = 1:numel(s)
+                si = s(i);
+                if si == 0
+                    L(i) = 1; % A*(0) = 1 exactly; skip the quadrature
+                else
+                    zlo = -40;
+                    zhi = 40;
+                    if real(si) > 0
+                        zhi = min(zhi, (log(745 / real(si)) - mu) / sigma);
+                    end
+                    if zhi > zlo
+                        g = @(z) exp(-z.^2 / 2 - si .* exp(mu + sigma .* z)) / sqrt(2 * pi);
+                        L(i) = integral(g, zlo, zhi, 'RelTol', 1e-12, 'AbsTol', realmin);
+                    end
                 end
             end
-            
-            L = L * dx;
         end
         
         function proc = getProcess(self)

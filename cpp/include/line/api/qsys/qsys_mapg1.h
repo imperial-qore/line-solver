@@ -23,7 +23,6 @@
  *
  *   3 or more moments : an acyclic PH matching (m1, m2, m3)
  *   exactly 2 moments : cv2 = m2/m1^2 - 1, and then
- *                       cv2 <= 0  -> Erlang-k, k = max(1, round(1/max(cv2, 0.01)))
  *                       cv2 <  1  -> the Tijms mixture: k = ceil(1/cv2),
  *                                    Erlang(k-1, a) w.p. p, Erlang(k, a)
  *                                    otherwise, p = (k cv2 - sqrt(k(1+cv2)
@@ -41,25 +40,40 @@
  * ROUNDED Erlang-k, k = max(2, round(1/cv2)), there: it matched only m1, so
  * cv2 = 0.99 became an Erlang-2 (L = 1.667 against the P-K 1.993 at
  * rho = 2/3), and a cv2 one ulp below 1 at 50 digits moved L from 2 to 5/3.
- * The cv2 <= 0 branch still matches only m1 (defect 1 below).
  *
- * THE 3-MOMENT BRANCH IS THE ONE SUBSTITUTION. The reference calls BUTools'
- * APHFrom3Moments, which this port does not transcribe (the same position
- * qsys_mapph1.h takes on MMAPPH1FCFS). It uses line::mam::aph_fit instead, the
- * m3a implementation of
- * the same Bobbio-Horvath-Telek canonical APH. MEASURED: on
- * (m1, m2, m3) = (1/3, 1/6, 1/9), the moments of Erlang(2) with mean 1/3, the
- * two agree on the order (3), on the sub-generator
- * ([-12 12 0; 0 -12 12; 0 0 -5]) and on the entry vector ([0.8 0 0.2]) to
- * 1e-14, so the queue results agree as well. They are not guaranteed to pick
- * the same representation everywhere -- the order search and the branch
- * conditions are written differently -- and where they differ the queue
- * results will differ too, because a queue depends on the whole service
- * distribution and not on its first three moments. A caller who needs the
- * reference's exact PH can pass it to qsys_mapph1 directly. The reference's
- * fallback chain is reproduced: when the APH fit throws, BUTools'
- * PH2From3Moments (transcribed below, with its feasibility bounds) is tried,
- * and when that throws too the service is an exponential of mean m1.
+ * ADMISSIBILITY AND DETERMINISTIC SERVICE (ruled 2026-12-05, all four
+ * codebases). Before any fit, with DET_TOL = 1e-12 on the scale-free cv2:
+ *   cv2 < -DET_TOL                      -> InputError LINE:input:Argument
+ *   |cv2| <= DET_TOL                    -> deterministic service: m3, when
+ *                                          given, must be m1^3 to DET_TOL
+ *                                          (else LINE:input:Argument), and the
+ *                                          queue is solved EXACTLY by
+ *                                          qsys_mapd1 (M/D/1 at lambda = 2,
+ *                                          s = 1/3 gives L = 4/3)
+ *   m1 m3 - m2^2 < -DET_TOL m2^2        -> LINE:input:Argument (the Stieltjes
+ *                                          condition: no law on [0, inf) has
+ *                                          these moments)
+ * "cv2 = 0" is a tolerance because a caller writing [m1, m1^2] leaves cv2 a few
+ * ulps off zero ([0.1, 0.01] gives -2.2e-16 in double). Until 2026-12-05 every
+ * codebase turned cv2 <= 0 into an Erlang-100 (k = max(1, round(1/max(cv2,
+ * 0.01)))), so M/D/1 gave 1.34, and an infeasible m3 fell silently through the
+ * fit chain to an exponential.
+ *
+ * In the deterministic case queueLengthMoments are those of the whole
+ * qsys_mapd1 distribution, queueLengthDist keeps its first dist_size entries,
+ * sojournTimeMoments has length numSTMoms, the exact mean followed by NaN
+ * (MAP/D/1 has no closed form for the higher sojourn moments under a
+ * non-Poisson arrival), serviceFit is empty,
+ * servicePhases is 0 and fitKind is Deterministic.
+ *
+ * THE 3-MOMENT BRANCH is BUTools' APHFrom3Moments, transcribed
+ * (`detail::mapg1_aph_from_3moments`). The one residual difference is the order
+ * in which the quartic's roots are tried (MATLAB: companion eigenvalues,
+ * here Durand-Kerner), which matters only when several roots are admissible;
+ * every admissible root matches the three moments. The reference's fallback
+ * chain is reproduced: when the APH fit throws, BUTools' PH2From3Moments
+ * (transcribed below, with its feasibility bounds) is tried, and when that
+ * throws too the service is an exponential of mean m1.
  *
  * MOMENTS. MMAPPH1FCFS also returns higher queue-length and sojourn-time
  * moments (ncMoms, stMoms). qsys_mapmap1 now provides both -- the queue-length
@@ -68,40 +82,27 @@
  * here as queueLengthMoments and sojournTimeMoments under the reference's
  * numQLMoms / numSTMoms options (default 3 each).
  *
- * REFERENCE DEFECTS in qsys_mapg1.m:
- *
- *  1. THE cv2 <= 0 BRANCH SILENTLY BUILDS AN ERLANG-100. Line 128 computes
- *     k = max(1, round(1/max(cv2, 0.01))), and for any cv2 <= 0 the max pins
- *     the denominator at 0.01, so k = 100 whatever the moments were. Nothing
- *     warns. Deterministic service therefore enters the QBD with a 100-phase
- *     service process (cv2 = 0.01, not 0), which is both expensive and a
- *     silent modelling decision. MATLAB reproduction, from matlab/:
- *         r = qsys_mapg1(-2, 2, [1/3, (1/3)^2])   % cv2 = 0 exactly
- *         r.meanQueueLength -> 1.33999999999909
- *     against the exact M/D/1 value 4/3 + ... (the Erlang-100 answer is
- *     1.3399999999 rather than the M/D/1 1.3333...). Reproduced here, since
- *     it is the reference's model choice, and pinned by a test that asserts
- *     the phase count is 100.
- *  2. m2 and m3 are read without any feasibility check: a moment set that is
- *     not PH-representable reaches the fit and fails there.
- *  3. The reference computes rho from the INPUT mean 1/serviceMoments(1) and
- *     not from the fitted PH, so a branch whose fit does not preserve m1 would
- *     report a utilization inconsistent with its own service process. Every
- *     branch does preserve m1, so this is latent rather than active; the port
- *     reproduces the reference's formula.
+ * UTILIZATION. rho is lambda times the INPUT mean m1, and that IS the fitted
+ * law's mean on every admitted input: the mixture, hyperexponential and
+ * exponential constructions match m1 by construction, APHFrom3Moments clamps
+ * only m2 and m3 to its bounds (never m1), PH2From3Moments matches m1, and the
+ * deterministic case serves exactly s = m1.
  *
  * ARITHMETIC. Gated on num_traits<T>::has_transcendental, inherited from
- * qsys_mapmap1 (the cyclic reduction behind R) and from aph_fit.
+ * qsys_mapmap1 (the cyclic reduction behind R) and from the APH transcription.
  */
 
+#include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <limits>
 #include <string>
 #include <vector>
 
-#include "line/api/mam/aph_fit.h"
+#include "line/api/qsys/qsys_mg1_ps.h"
 #include "line/api/mam/map_moment.h"
+#include "line/api/qsys/qsys_mapd1.h"
 #include "line/api/qsys/qsys_mapmap1.h"
 #include "line/api/qsys/qsys_mapph1.h"
 #include "line/num/number.h"
@@ -114,10 +115,10 @@ namespace qsys {
 /** Which branch of fitServiceToPH was taken, for the caller and for tests. */
 enum class MapG1ServiceFit {
     Exponential,       ///< one moment, or cv2 exactly 1
-    Erlang,            ///< the cv2 <= 0 branch (Erlang-100)
     ErlangMixture,     ///< 0 < cv2 < 1, the moment-exact Tijms mixture
     Hyperexponential,  ///< cv2 > 1
-    Acyclic            ///< three or more moments
+    Acyclic,           ///< three or more moments
+    Deterministic      ///< |cv2| <= 1e-12: no PH fit, solved by qsys_mapd1
 };
 
 /** Result of qsys_mapg1. */
@@ -147,23 +148,6 @@ mam::Map<T> mapg1_exponential(const T& mean) {
     mam::Map<T> m;
     m.D0 = Matrix<T>(1, 1, T(-num_traits<T>::from_int(1) / mean));
     m.D1 = Matrix<T>(1, 1, T(num_traits<T>::from_int(1) / mean));
-    return m;
-}
-
-/** Erlang-k PH of the given mean, as its renewal MAP (entry in phase 1). */
-template <class T>
-mam::Map<T> mapg1_erlang(const T& mean, std::size_t k) {
-    if (k == 0) throw InputError("qsys_mapg1: an Erlang fit needs at least one phase");
-    const T zero = num_traits<T>::from_int(0);
-    const T mu = T(num_traits<T>::from_int(static_cast<long>(k)) / mean);
-    mam::Map<T> m;
-    m.D0 = Matrix<T>(k, k, zero);
-    m.D1 = Matrix<T>(k, k, zero);
-    for (std::size_t i = 0; i < k; ++i) {
-        m.D0(i, i) = -mu;
-        if (i + 1 < k) m.D0(i, i + 1) = mu;
-    }
-    m.D1(k - 1, 0) = mu;  // completion restarts in phase 1
     return m;
 }
 
@@ -254,6 +238,110 @@ inline double mapg1_aph_m3_upper(double m1, double m2, double n) {
 }
 
 /**
+ * BUTools APHFrom3Moments(moms, maxSize = 100, prec = 1e-14): the minimal-order
+ * acyclic PH matching three moments (Bobbio, Horvath, Telek, Stochastic Models
+ * 21(2-3), 2005), as its renewal MAP (D0 = A, D1 = (-A e) alpha).
+ *
+ * Transcribed branch by branch: the order n is the first with the three bound
+ * tests satisfied (or maxSize, where the moments are clamped to the bounds), the
+ * n2 > 2 / n3 < 2 n2 - 1 case is the closed-form hyper-Erlang-like structure, and
+ * the other case takes the first admissible root of the quartic in f. MATLAB's
+ * `roots` returns companion-matrix eigenvalues in an unspecified order and this
+ * port's Durand-Kerner roots come in another, so when several roots of the quartic
+ * are admissible the representation picked may differ; all of them match the
+ * three moments. Throws NumericError where BUTools errors.
+ */
+template <class T>
+mam::Map<T> mapg1_aph_from_3moments(const T& m1T, const T& m2T, const T& m3T, int maxSize = 100) {
+    const double prec = 1e-14;
+    const double m1 = num_traits<T>::to_double(m1T);
+    double m2 = num_traits<T>::to_double(m2T);
+    double m3 = num_traits<T>::to_double(m3T);
+
+    double n = 2.0;
+    while (n < maxSize && (mapg1_aph_m2_lower(m1, n) > m2 || mapg1_aph_m3_lower(m1, m2, n) >= m3 ||
+                           mapg1_aph_m3_upper(m1, m2, n) <= m3))
+        n += 1.0;
+    if (mapg1_aph_m2_lower(m1, n) > m2) m2 = mapg1_aph_m2_lower(m1, n);
+    if (mapg1_aph_m3_lower(m1, m2, n) > m3) m3 = mapg1_aph_m3_lower(m1, m2, n);
+    if (mapg1_aph_m3_upper(m1, m2, n) < m3) m3 = mapg1_aph_m3_upper(m1, m2, n);
+
+    const double n1 = m1, n2 = m2 / m1 / m1, n3 = m3 / m2 / m1;
+    const std::size_t k = static_cast<std::size_t>(n);
+    const T zero = num_traits<T>::from_int(0);
+    std::vector<double> alpha(k, 0.0);
+    std::vector<std::vector<double> > A(k, std::vector<double>(k, 0.0));
+    bool found = false;
+
+    if (n2 > 2.0 || n3 < 2.0 * n2 - 1.0) {
+        // BUTools takes real() of this expression: the inner radicand may be
+        // negative, in which case MATLAB's sqrt goes complex and the real part
+        // of the complex quotient is kept. A real std::sqrt would give NaN there
+        // and a NaN rate matrix; the complex root reproduces the reference.
+        const std::complex<double> rad(12.0 * n2 * n2 * (n + 1.0) + 16.0 * n3 * (n + 1.0) +
+                                           n2 * (n * (n3 - 15.0) * (n3 + 1.0) - 8.0 * (n3 + 3.0)),
+                                       0.0);
+        const std::complex<double> den =
+            n2 * (4.0 + n - n * n3) + std::sqrt(std::complex<double>(n * n2, 0.0)) * std::sqrt(rad);
+        const double b = (std::complex<double>(2.0 * (4.0 - n * (3.0 * n2 - 4.0)), 0.0) / den).real();
+        const double a = (b * n2 - 2.0) * (n - 1.0) * b / (b - 1.0) / n;
+        const double p = (b - 1.0) / a;
+        const double lambda = (p * a + 1.0) / n1;
+        const double mu = (n - 1.0) * lambda / a;
+        alpha[0] = p;
+        alpha[k - 1] = 1.0 - p;
+        A[k - 1][k - 1] = -lambda;
+        for (std::size_t i = 0; i + 1 < k; ++i) {
+            A[i][i] = -mu;
+            A[i][i + 1] = mu;
+        }
+        found = true;
+    } else {
+        std::vector<double> c(5);
+        c[0] = n2 * (3.0 * n2 - 2.0 * n3) * (n - 1.0) * (n - 1.0);
+        c[1] = 2.0 * n2 * (n3 - 3.0) * (n - 1.0) * (n - 1.0);
+        c[2] = 6.0 * (n - 1.0) * (n - n2);
+        c[3] = 4.0 * n * (2.0 - n);
+        c[4] = n * (n - 2.0);
+        const std::vector<std::complex<double> > fs = mg1psdetail::poly_roots(c);
+        for (std::size_t i = 0; i < fs.size() && !found; ++i) {
+            if (std::fabs(fs[i].imag()) > 1e-9 * (1.0 + std::fabs(fs[i].real()))) continue;
+            const double f = fs[i].real();
+            if (std::fabs((n - 1.0) * (n2 * f * f - 2.0 * f + 2.0) - n) < prec) continue;
+            const double a = 2.0 * (f - 1.0) * (n - 1.0) / ((n - 1.0) * (n2 * f * f - 2.0 * f + 2.0) - n);
+            const double p = (f - 1.0) * a;
+            const double lambda = (a + p) / n1;
+            const double mu = (n - 1.0) / (n1 - p / lambda);
+            if (p >= 0.0 && p <= 1.0 && lambda > 0.0 && mu > 0.0) {
+                alpha[0] = p;
+                alpha[1] = 1.0 - p;
+                A[0][0] = -lambda;
+                A[0][1] = lambda;
+                for (std::size_t j = 1; j < k; ++j) {
+                    A[j][j] = -mu;
+                    if (j + 1 < k) A[j][j + 1] = mu;
+                }
+                found = true;
+            }
+        }
+    }
+    if (!found) throw NumericError(ErrorKind{"Infeasible"}, "APHFrom3Moments: No APH found for the given 3 moments!");
+
+    mam::Map<T> m;
+    m.D0 = Matrix<T>(k, k, zero);
+    m.D1 = Matrix<T>(k, k, zero);
+    for (std::size_t i = 0; i < k; ++i) {
+        double exitrate = 0.0;
+        for (std::size_t j = 0; j < k; ++j) {
+            m.D0(i, j) = num_traits<T>::from_double(A[i][j]);
+            exitrate -= A[i][j];
+        }
+        for (std::size_t j = 0; j < k; ++j) m.D1(i, j) = num_traits<T>::from_double(exitrate * alpha[j]);
+    }
+    return m;
+}
+
+/**
  * BUTools PH2From3Moments(moms, prec = 1e-14): the two-phase PH matching three
  * moments, as its renewal MAP. Throws NumericError where BUTools errors (an
  * infeasible moment set), which is what the reference's fallback chain catches.
@@ -306,6 +394,41 @@ mam::Map<T> mapg1_ph2_from_3moments(const T& m1T, const T& m2T, const T& m3T) {
     return m;
 }
 
+/**
+ * The admissibility test of qsys_mapg1.m, before any fit: throws InputError
+ * LINE:input:Argument on cv2 < -1e-12, on a deterministic pair (|cv2| <= 1e-12)
+ * whose m3 is not m1^3, and on m1 m3 < m2^2 (each to the scaled 1e-12), and
+ * returns whether the service is deterministic. One moment is never refused.
+ */
+template <class T>
+bool mapg1_check_moments(const std::vector<T>& moments) {
+    if (moments.size() < 2) return false;
+    using std::abs;
+    const T one = num_traits<T>::from_int(1);
+    const T tol = num_traits<T>::from_double(1e-12);
+    const T m1 = moments[0], m2 = moments[1];
+    const T cv2 = T(T(m2 / T(m1 * m1)) - one);
+    if (cv2 < T(-tol))
+        throw InputError(ErrorKind{"Argument"},
+                         "qsys_mapg1: the second service moment is below m1^2 (cv2 = " +
+                             std::to_string(num_traits<T>::to_double(cv2)) +
+                             " < 0): no distribution has these moments");
+    const bool det = T(abs(cv2)) <= tol;
+    if (moments.size() >= 3) {
+        const T m3 = moments[2];
+        if (det) {
+            if (T(abs(T(T(m3 / T(T(m1 * m1) * m1)) - one))) > tol)
+                throw InputError(ErrorKind{"Argument"},
+                                 "qsys_mapg1: m2 = m1^2 makes the service deterministic, so m3 must be m1^3");
+        } else if (T(T(m1 * m3) - T(m2 * m2)) < T(-T(tol * T(m2 * m2)))) {
+            throw InputError(ErrorKind{"Argument"},
+                             "qsys_mapg1: the third service moment is below m2^2/m1: no distribution on "
+                             "[0, inf) has these moments");
+        }
+    }
+    return det;
+}
+
 }  // namespace detail
 
 /**
@@ -313,6 +436,10 @@ mam::Map<T> mapg1_ph2_from_3moments(const T& m1T, const T& m2T, const T& m3T) {
  * fitServiceToPH. Exposed separately because the branch selection is the part
  * of the reference that is transcribed verbatim, and a caller may want the
  * fitted process without solving a queue.
+ *
+ * A deterministic moment set (|cv2| <= 1e-12) has no PH: it returns an EMPTY
+ * map with kind Deterministic. Inadmissible moments throw InputError
+ * LINE:input:Argument (see detail::mapg1_check_moments).
  *
  * @param moments the first one, two or three raw moments of the service time
  * @param kind    out: which branch was taken
@@ -324,13 +451,19 @@ mam::Map<T> qsys_mapg1_service_fit(const std::vector<T>& moments, MapG1ServiceFi
     if (moments.empty()) throw InputError("qsys_mapg1: no service moments given");
     const T one = num_traits<T>::from_int(1);
     const T m1 = moments[0];
+    if (detail::mapg1_check_moments(moments)) {
+        if (!(m1 > num_traits<T>::from_int(0)))
+            throw InputError("qsys_mapg1: the mean service time must be positive");
+        kind = MapG1ServiceFit::Deterministic;
+        return mam::Map<T>();
+    }
 
     if (moments.size() >= 3) {
         // APHFrom3Moments, then PH2From3Moments, then an exponential: the
         // reference's try/catch chain.
         try {
             kind = MapG1ServiceFit::Acyclic;
-            return mam::aph_fit(moments[0], moments[1], moments[2]).aph;
+            return detail::mapg1_aph_from_3moments(moments[0], moments[1], moments[2]);
         } catch (const Error&) {
         }
         try {
@@ -343,16 +476,8 @@ mam::Map<T> qsys_mapg1_service_fit(const std::vector<T>& moments, MapG1ServiceFi
     }
     if (moments.size() == 2) {
         const T cv2 = T(T(moments[1] / T(m1 * m1)) - one);
-        const T zero = num_traits<T>::from_int(0);
-        if (cv2 <= zero) {
-            // REFERENCE DEFECT 1: the floor at 0.01 makes this Erlang-100.
-            const T floored = num_traits<T>::from_double(0.01);
-            const T den = cv2 > floored ? cv2 : floored;  // max(cv2, 0.01)
-            const double kd = std::round(1.0 / num_traits<T>::to_double(den));
-            const std::size_t k = kd < 1.0 ? 1u : static_cast<std::size_t>(kd);
-            kind = MapG1ServiceFit::Erlang;
-            return detail::mapg1_erlang(m1, k);
-        }
+        // cv2 <= 1e-12 never reaches here: mapg1_check_moments refused cv2 < 0
+        // and the deterministic case returned above
         if (cv2 < one) {
             kind = MapG1ServiceFit::ErlangMixture;
             return detail::mapg1_erlang_mixture(m1, cv2);
@@ -386,6 +511,42 @@ MapG1Result<T> qsys_mapg1(const mam::Map<T>& arrival, const std::vector<T>& mome
     MapG1Result<T> r;
     r.serviceFit = qsys_mapg1_service_fit(moments, r.fitKind);
     r.servicePhases = r.serviceFit.order();
+    const T zero = num_traits<T>::from_int(0);
+
+    if (r.fitKind == MapG1ServiceFit::Deterministic) {
+        // Exact MAP/D/1. qsys_mapd1's own caps (4096 arrivals per service, 20000
+        // embedded levels) bound the support of its distribution by
+        // 20000 + 4096 + 1 levels, so asking for that many materializes the
+        // whole distribution, from which the queue-length moments are summed.
+        const std::size_t full = static_cast<std::size_t>(20000 + 4096 + 1);
+        const MapD1Result<T> d =
+            qsys_mapd1(arrival, moments[0], std::max(dist_size, full), 4096u,
+                       static_cast<std::size_t>(20000), T(num_traits<T>::from_double(1e-14)));
+        r.meanQueueLength = d.meanQueueLength;
+        r.meanSojournTime = d.meanSojournTime;
+        r.utilization = d.utilization;
+        r.meanWaitingTime = d.meanWaitingTime < zero ? zero : d.meanWaitingTime;
+        const std::size_t keep = std::min(dist_size, d.queueLengthDist.size());
+        r.queueLengthDist.assign(d.queueLengthDist.begin(),
+                                 d.queueLengthDist.begin() + static_cast<std::ptrdiff_t>(keep));
+        r.queueLengthMoments.assign(numQLMoms, zero);
+        for (std::size_t k = 1; k <= numQLMoms; ++k) {
+            T acc = zero;
+            for (std::size_t lvl = 1; lvl < d.queueLengthDist.size(); ++lvl) {
+                const T nl = num_traits<T>::from_int(static_cast<long>(lvl));
+                T pw = num_traits<T>::from_int(1);
+                for (std::size_t j = 0; j < k; ++j) pw = T(pw * nl);
+                acc = T(acc + T(pw * d.queueLengthDist[lvl]));
+            }
+            r.queueLengthMoments[k - 1] = acc;
+        }
+        // the exact mean, then NaN up to numSTMoms (MATLAB mapg1Deterministic)
+        r.sojournTimeMoments.assign(
+            numSTMoms, num_traits<T>::from_double(std::numeric_limits<double>::quiet_NaN()));
+        if (numSTMoms >= 1) r.sojournTimeMoments[0] = d.meanSojournTime;
+        r.analyzer = d.analyzer;
+        return r;
+    }
 
     const MapMap1Result<T> q = qsys_mapmap1(arrival, r.serviceFit, dist_size, numQLMoms, numSTMoms);
     r.meanQueueLength = q.meanQueueLength;
@@ -395,9 +556,7 @@ MapG1Result<T> qsys_mapg1(const mam::Map<T>& arrival, const std::vector<T>& mome
     r.sojournTimeMoments = q.sojournTimeMoments;
     r.analyzer = "BUTools:MMAPPH1FCFS";
 
-    // The reference recomputes both of these from the INPUT mean rather than
-    // from the fitted process; see reference defect 3.
-    const T zero = num_traits<T>::from_int(0);
+    // The INPUT mean is the fitted law's mean on every branch (see UTILIZATION).
     const T lambda = mam::map_lambda(arrival);
     r.utilization = T(lambda * moments[0]);
     const T wait = T(q.meanSojournTime - moments[0]);

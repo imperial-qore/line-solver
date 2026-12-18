@@ -26,6 +26,22 @@ public final class Pfqn_le_fpi {
      * @return fixed point
      */
     public static Ret.pfqnLeFpi pfqn_le_fpi(Matrix L, Matrix N) {
+        return pfqn_le_fpi(L, N, 1e-10, Integer.MAX_VALUE);
+    }
+
+    /**
+     * Fixed-point iteration with an explicit stopping rule: iterate while the
+     * 1-norm of the update exceeds tol and fewer than maxIter updates were made.
+     * Pfqn_le keeps its own rule (1e-10, no cap, as MATLAB pfqn_le_fpi); Pfqn_aghq
+     * passes MATLAB pfqn_aghq_fpi's rule (1e-11, 100000).
+     *
+     * @param L demands at all stations
+     * @param N number of jobs for each class
+     * @param tol tolerance on the 1-norm of the update
+     * @param maxIter maximum number of updates
+     * @return fixed point
+     */
+    public static Ret.pfqnLeFpi pfqn_le_fpi(Matrix L, Matrix N, double tol, int maxIter) {
         int M = L.getNumRows();
         int R = L.getNumCols();
         Matrix u = new Matrix(M, 1);
@@ -41,7 +57,9 @@ public final class Pfqn_le_fpi {
             u_abs_diff.set(i, FastMath.abs(u.get(i) - u_1.get(i)));
         }
 
-        while (u_abs_diff.elementSum() > 1e-10) {
+        int it = 0;
+        while (u_abs_diff.elementSum() > tol && it < maxIter) {
+            it++;
             u_1 = u.copy();
             for (int i = 0; i < M; i++) {
                 u.set(i, 1 / (N.elementSum() + M));

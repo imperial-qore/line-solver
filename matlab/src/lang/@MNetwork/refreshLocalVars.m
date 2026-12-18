@@ -166,6 +166,17 @@ for ind=1:self.getNumberOfNodes
                     end
                 end
             end
+            % a class with no PROB destination list (a fork routed RAND, which
+            % is what addLink alone gives it) still emits on every connected
+            % link: take its links from the connection matrix, as LDES and native
+            % Python read it, or its per-link overrides are dropped silently
+            connfork = self.getConnectionMatrix;
+            connfork = connfork(ind,1:I) > 0;
+            for r=1:K
+                if ~any(connrc(:,r))
+                    connrc(:,r) = connfork(:);
+                end
+            end
             conn = any(connrc,2);
 
             fanOutLink = zeros(I,K);
@@ -252,7 +263,7 @@ for ind=1:self.getNumberOfNodes
                         nodeparam{ind}{r}.(node.arrivalProcess{r}.params{1}.paramName) = node.arrivalProcess{r}.params{1}.paramValue;
                 end
             end
-        case {'Queue','QueueingStation','Delay','DelayStation','Transition'}
+        case {'Queue','QueueingStation','Delay','DelayStation','Transition','Matching'}
             for r=1:self.getNumberOfClasses
                 % A slot never padded to nclasses has no process to classify.
                 if r > numel(node.server.serviceProcess) || isempty(node.server.serviceProcess{r})
@@ -410,6 +421,13 @@ for ind=1:self.getNumberOfNodes
                 end
                 % Total service rate function mu(c) of the ordered state vector c.
                 nodeparam{ind}.svcRateFun = node.svcRateFun;
+            end
+            % Matching (FCFM) nodes carry the class compatibility graph.
+            if isa(node,'Matching')
+                if isempty(nodeparam{ind})
+                    nodeparam{ind} = struct();
+                end
+                nodeparam{ind}.compatibility = node.getCompatibility(R);
             end
     end
 

@@ -22,7 +22,17 @@ for ind=1:sn.nnodes
             sync{end,1}.active{1} = Event(EventType.PHASE, ind, r);
             sync{end,1}.passive{1} = Event(EventType.LOCAL, local, r, 1.0);
         end
-        if sn.isstation(ind) && isfield(sn,'impatienceClass') && ~isempty(sn.impatienceClass) ...
+        isMatchingPatience = sn.isstation(ind) && sn.sched(sn.nodeToStation(ind)) == SchedStrategy.FCFM ...
+            && isfield(sn,'impatienceClass') && ~isempty(sn.impatienceClass) ...
+            && sn.impatienceClass(sn.nodeToStation(ind),r) == ImpatienceType.RENEGING;
+        if isMatchingPatience && size(sn.impatienceProc{sn.nodeToStation(ind),r}{1},1) > 1
+            % Matching node: phase moves of a phase-type patience
+            % (State.afterEventStationMatching, EventType.PHASE)
+            sync{end+1,1} = struct('active',cell(1),'passive',cell(1));
+            sync{end,1}.active{1} = Event(EventType.PHASE, ind, r);
+            sync{end,1}.passive{1} = Event(EventType.LOCAL, local, r, 1.0);
+        end
+        if isMatchingPatience || sn.isstation(ind) && isfield(sn,'impatienceClass') && ~isempty(sn.impatienceClass) ...
                 && sn.impatienceClass(sn.nodeToStation(ind),r) == ImpatienceType.RENEGING ...
                 && sn.impatienceType(sn.nodeToStation(ind),r) == ProcessType.EXP
             % Reneging action (exponential patience): a waiting class-r job
@@ -68,7 +78,13 @@ for ind=1:sn.nnodes
                     sync{end+1,1}.active{1} = Event(EventType.READ, ind, r);
                     sync{end,1}.passive{1} = Event(EventType.READ, local, r, 1.0);
                 end
-            elseif sn.nodetype(ind) == NodeType.Transition
+            elseif sn.nodetype(ind) == NodeType.Transition && r == 1
+                % A transition's server phase change belongs to the MODE, not to
+                % a class, so exactly one PHASE action is emitted per mode
+                % (guarded on r == 1, as the breakdown pair above). Emitting it
+                % once per class multiplied every phase move by nclasses:
+                % spn_closed_twoplaces (2 classes, Erlang-2 firing) read P1
+                % class 1 QLen 1.0417 / Tput 1.0 against the exact 0.8893 / 0.75.
                 for m=1:sn.nodeparam{ind}.nmodes
                     % server phase change
                     sync{end+1,1}.active{1} = Event(EventType.PHASE, ind, m);

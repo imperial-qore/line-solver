@@ -152,7 +152,7 @@ public final class Solver_mam_mapmap1_exact {
      * (D0 + D1) an infinitesimal generator (zero row sums). A RAP or an ME
      * violates the sign conditions while still defining a valid point process.
      */
-    private static boolean isMarkovianMap(Matrix D0, Matrix D1) {
+    static boolean isMarkovianMap(Matrix D0, Matrix D1) {
         int ns = D0.getNumRows();
         double scale = 1.0;
         for (int i = 0; i < ns; i++) {

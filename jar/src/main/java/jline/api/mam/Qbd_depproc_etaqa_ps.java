@@ -37,7 +37,10 @@ public final class Qbd_depproc_etaqa_ps {
 
         Matrix G = L.add(R.mult(B)).neg().inv().mult(B);
         Matrix Lhat = F.add(L);
-        Matrix Bbar = B.add(F.mult(G));
+        // Block n aggregates every level >= n: departures there go back to
+        // level n-1 through B - FG and stay in the aggregate through FG, so each
+        // row of D0 + D1 sums to (L + F + B) e = 0. Exact, but signed (a RAP).
+        Matrix Bbar = B.sub(F.mult(G));
         Matrix Bhat = F.mult(G);
 
         int totalDim = (n + 1) * lvlsz;
@@ -58,19 +61,19 @@ public final class Qbd_depproc_etaqa_ps {
         }
 
         if (n >= 1) {
-            int rs = (n - 1) * lvlsz;
+            int rs = n * lvlsz;
             D0.insertSubMatrix(rs, rs, rs + lvlsz, rs + lvlsz, Lhat);
         }
 
         if (n >= 1) {
             int rsN = n * lvlsz;
             int csN1 = (n - 1) * lvlsz;
+            double tailScale = (double) (n - 1) / (double) n;
             for (int i = 0; i < lvlsz; i++) {
                 for (int j = 0; j < lvlsz; j++) {
-                    D0.set(rsN + i, csN1 + j, D0.get(rsN + i, csN1 + j) + Bbar.get(i, j));
+                    D0.set(rsN + i, csN1 + j, D0.get(rsN + i, csN1 + j) + Bbar.get(i, j) * tailScale);
                 }
             }
-            double tailScale = (double) (n - 1) / (double) n;
             for (int i = 0; i < lvlsz; i++) {
                 for (int j = 0; j < lvlsz; j++) {
                     D0.set(rsN + i, rsN + j, D0.get(rsN + i, rsN + j) + Bhat.get(i, j) * tailScale);
@@ -83,7 +86,7 @@ public final class Qbd_depproc_etaqa_ps {
         if (n >= 1) {
             int rsN = n * lvlsz;
             int csN1 = (n - 1) * lvlsz;
-            D1.insertSubMatrix(rsN, csN1, rsN + lvlsz, csN1 + lvlsz, Bbar);
+            D1.insertSubMatrix(rsN, csN1, rsN + lvlsz, csN1 + lvlsz, Bbar.scale(1.0 / (double) n));
             D1.insertSubMatrix(rsN, rsN, rsN + lvlsz, rsN + lvlsz, Bhat.scale(1.0 / (double) n));
         }
 

@@ -61,11 +61,17 @@ public class MethodType {
         // the isolated order-independent loss queue: the OI law renormalized over a
         // finite admissible set (Qsys_oi_loss), summed exactly
         reg(EXACT_DET, "oi.loss");
+        reg(APPROX_DET, "mg1.sjf.fit");
+        // FCFM matching node product form over independent sets (Qsys_match_fcfm)
+        reg(EXACT_DET, "matching");
         reg(EXACT_DET, "mg1.prio", "mg1.breakdown", "mg1.fb", "mg1.srpt", "mg1.psjf", "mg1.setf", "mg1.lrpt",
                 "mm1.dps");
         // mixed open/closed limited load dependence: the Bruell-Balbo-Afshari
         // effective-capacity MVA evaluates the product form itself, no expansion
         reg(EXACT_DET, "ncldmx");
+        // direct summation of the product form: exact on a closed model; an open
+        // chain is truncated at options.cutoff, which the caller sets
+        reg(EXACT_DET, "enum");
         // state-space enumeration: every CTMC path but the perfect samplers
         reg(EXACT_DET, "ctmc", "sync", "flat", "fd", "uniformization");
         reg(EXACT_DET, "exact.mapmap1");
@@ -143,6 +149,23 @@ public class MethodType {
         reg(APPROX_RND, "cftp.approx");
         // Euler-Maruyama diffusion draws a seeded Gaussian stream
         reg(APPROX_RND, "diffusion");
+
+        // methods that had only the per-solver default (in step with line_method_type.m):
+        // M/GI/1 and GI/M/1 under their GI spellings, Erlang-A as its exact chain, the
+        // exact Mt/G/Inf mean, the loss-network residue transform 'ms' and the MDD CTMC
+        reg(EXACT_DET, "mgi1", "gim1", "erlanga", "mtginf", "nc.ms", "mdd");
+        // robust queueing, priority AMVA, QED limit, M/GI/s/r+GI; Birman-Kogan
+        // saddle point, uniform expansion and load concealment; cache ray/WKB
+        // expansion; Morrison's DPS expansion; many-server fluid limits with
+        // abandonment, modified offered load, 'aoi' (the 'mfq' alias); the
+        // environment's mean-field, state-vector and fast-switching analyzers; and
+        // the UQ quadrature design ('dd' is its alias)
+        reg(APPROX_DET, "rqt", "priomva", "qed", "mgisrgi", "bk", "bkue", "lc", "rayint",
+                "morrison", "ggisgi", "ggingi", "tvms", "mol", "aoi", "env.meanfield",
+                "statevec", "env.avg", "uq.dd", "uq.quad");
+        reg(BOUND_DET, "snc", "mapamva");
+        // multilevel Monte Carlo (SSA 'mlmc') and the sampled UQ design
+        reg(APPROX_RND, "mlmc", "uq.mc");
 
         // per-solver default for a method with no entry of its own; '#' keeps the
         // solver name out of the method namespace, since 'mva' is also a method

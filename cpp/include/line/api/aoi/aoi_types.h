@@ -19,16 +19,25 @@
  * ported function lives in its own header named after the MATLAB file, as
  * required by the port convention.
  *
- * An LST is represented as a std::function<T(const T&)> rather than a
- * distribution object, exactly as MATLAB represents it as a function handle
- * and the JAR as a LstFunction. Nothing in the family inverts an LST: the
- * transforms are evaluated at real arguments only, and where MATLAB needs a
- * derivative it takes a central difference with a fixed step.
+ * An LST is represented as a callable `Lst<T>` rather than a distribution
+ * object, exactly as MATLAB represents it as a function handle and the JAR as
+ * a LstFunction. Nothing in the family inverts an LST, and where MATLAB needs
+ * a derivative it takes a central difference with a fixed step. Like the
+ * MATLAB handles, an `Lst<T>` evaluates at a real point, at a complex point
+ * and elementwise over a vector of either; complex points are evaluated in
+ * `double` arithmetic, by the factories and by every returned `lstAoI` at
+ * `T = double`. A transform built from a plain real callable, or at another
+ * arithmetic, is real-only: off the real axis it refuses by name
+ * (`LINE:unsupported:ComplexArgument`).
  */
 
 #include <cmath>
+#include <complex>
 #include <functional>
 #include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
 #include "line/num/number.h"
 #include "line/util/error.h"
@@ -36,9 +45,69 @@
 namespace line {
 namespace aoi {
 
-/** A Laplace-Stieltjes transform evaluated at real arguments. */
+/**
+ * A Laplace-Stieltjes transform: a real evaluation in T, and optionally a
+ * complex evaluation in double.
+ *
+ * Implicitly constructible from any callable T(const T&), so a lambda still
+ * defines an LST. `set_complex` attaches the complex evaluation; without one,
+ * a complex point on the real axis is answered through the real evaluation and
+ * any other complex point is refused.
+ */
 template <class T>
-using Lst = std::function<T(const T&)>;
+class Lst {
+public:
+    using Real = std::function<T(const T&)>;
+    using Complex = std::complex<double>;
+    using Cplx = std::function<Complex(const Complex&)>;
+
+    Lst() = default;
+
+    template <class F, class = typename std::enable_if<
+                           !std::is_same<typename std::decay<F>::type, Lst>::value>::type>
+    Lst(F f) : re_(std::move(f)) {}
+
+    /** Attach the evaluation at complex points. */
+    void set_complex(Cplx cx) { cx_ = std::move(cx); }
+
+    /** True when the transform evaluates off the real axis. */
+    bool has_complex() const { return static_cast<bool>(cx_); }
+
+    explicit operator bool() const { return static_cast<bool>(re_); }
+
+    /** The transform at a real point. */
+    T operator()(const T& s) const { return re_(s); }
+
+    /** The transform at a complex point, in double arithmetic. */
+    Complex operator()(const Complex& s) const {
+        if (cx_) return cx_(s);
+        if (s.imag() == 0.0)
+            return Complex(num_traits<T>::to_double(re_(num_traits<T>::from_double(s.real()))), 0.0);
+        throw UnsupportedError(ErrorKind{"ComplexArgument"},
+                               "aoi: this transform defines only its real evaluation, so it cannot be "
+                               "evaluated at a complex point off the real axis");
+    }
+
+    /** Elementwise over a vector of real points. */
+    std::vector<T> operator()(const std::vector<T>& s) const {
+        std::vector<T> out;
+        out.reserve(s.size());
+        for (std::size_t i = 0; i < s.size(); ++i) out.push_back(re_(s[i]));
+        return out;
+    }
+
+    /** Elementwise over a vector of complex points. */
+    std::vector<Complex> operator()(const std::vector<Complex>& s) const {
+        std::vector<Complex> out;
+        out.reserve(s.size());
+        for (std::size_t i = 0; i < s.size(); ++i) out.push_back((*this)(s[i]));
+        return out;
+    }
+
+private:
+    Real re_;
+    Cplx cx_;
+};
 
 /** [meanAoI, varAoI, peakAoI], mirroring jline.api.aoi.AoiResult. */
 template <class T>
@@ -64,6 +133,36 @@ struct AoiLstResult {
 };
 
 namespace detail {
+
+/**
+ * Solve A x = b over the complex numbers by Gaussian elimination with partial
+ * pivoting (the complex evaluation of aoi_lst_ph, MATLAB's `(s*I - T) \ t`).
+ */
+inline std::vector<std::complex<double>> complex_solve(std::vector<std::vector<std::complex<double>>> A,
+                                                       std::vector<std::complex<double>> b) {
+    const std::size_t n = b.size();
+    for (std::size_t c = 0; c < n; ++c) {
+        std::size_t piv = c;
+        for (std::size_t r = c + 1; r < n; ++r)
+            if (std::abs(A[r][c]) > std::abs(A[piv][c])) piv = r;
+        if (std::abs(A[piv][c]) == 0.0)
+            throw NumericError(ErrorKind{"Singular"}, "aoi: singular matrix in a complex transform evaluation");
+        std::swap(A[c], A[piv]);
+        std::swap(b[c], b[piv]);
+        for (std::size_t r = c + 1; r < n; ++r) {
+            const std::complex<double> f = A[r][c] / A[c][c];
+            for (std::size_t k = c; k < n; ++k) A[r][k] -= f * A[c][k];
+            b[r] -= f * b[c];
+        }
+    }
+    std::vector<std::complex<double>> x(n);
+    for (std::size_t i = n; i-- > 0;) {
+        std::complex<double> v = b[i];
+        for (std::size_t k = i + 1; k < n; ++k) v -= A[i][k] * x[k];
+        x[i] = v / A[i][i];
+    }
+    return x;
+}
 
 /** exp(v), resolved by ADL so double, cpp_bin_float and mpfr all work. */
 template <class T>

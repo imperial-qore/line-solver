@@ -77,10 +77,11 @@ public final class SnGetArvRFromTput {
                                         actualDlyProb[k] = Double.isNaN(dl.get(k)) ? 0.0 : dl.get(k);
                                     }
                                 }
+                                Matrix refstatchain = SnGetRefstatChain.snGetRefstatChain(sn);
                                 for (int c = 0; c < sn.nchains; c++) {
                                     Matrix inchain = sn.inchain.get(c);
                                     if (inchain == null) continue;
-                                    int refstat = (int) sn.refstat.get(c);
+                                    int refstat = (int) refstatchain.get(c); // chain anchor station (sn.refstat is per CLASS, c is a chain)
 
                                     double totalTput = 0.0;
                                     for (int idx = 0; idx < inchain.length(); idx++) {

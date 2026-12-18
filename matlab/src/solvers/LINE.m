@@ -189,7 +189,7 @@ classdef LINE < SolverAuto
                     if any(strcmp(options.method,{'fluid','fld'})), options.method='default'; end
                     options.method = erase(options.method,'fld.');
                     result = SolverFluid(model, options);
-                case {'nc','nc.exact','nc.imci','nc.ls','comom','comomld','cub','ls','nc.le','le','nc.ble','ble','mmint2','nc.pana','nc.panald','panald','nc.mmint2','nc.kt','nc.bkt','bkt','nc.lekt','lekt','nc.deterministic','nc.sampling','nc.propfair','nc.comom','nc.comomld','nc.cub','nc.brute','nc.rd', 'nc.nr.probit', 'nc.nr.logit','nc.gm'}
+                case {'nc','nc.exact','nc.imci','nc.ls','comom','comomld','cub','ls','nc.le','le','nc.ble','ble','mmint2','nc.pana','nc.panald','panald','nc.mmint2','nc.kt','nc.bkt','bkt','nc.lekt','lekt','nc.deterministic','nc.sampling','nc.propfair','nc.comom','nc.comomld','nc.cub','nc.brute','nc.ca','nc.rd', 'nc.nr.probit', 'nc.nr.logit','nc.gm'}
                     if strcmp(options.method,'nc'), options.method='default'; end
                     options.method = erase(options.method,'nc.');
                     result = SolverNC(model, options);

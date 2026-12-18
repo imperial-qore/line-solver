@@ -489,6 +489,10 @@ Matrix<T> sn_get_arvr_from_tput(const qn::NetworkStruct<T>& L, const Matrix<T>& 
     // the one every analyzer calls with its own throughput table, so TN is what
     // decides; the (L, TN, TH) overload below honours TH as well.
     if (TN.rows() == 0) return AN;
+    // The routing with the pass-through Routers folded out: they hold no job and
+    // carry no column of their own in the flow balance, so the station rows come
+    // out of the same products as before every Router was stateful.
+    const Matrix<T> rtd = L.rt_dynamics();
 
     // Throughput per stateful node: a station contributes its own, and any
     // other stateful node inherits what the routing carries into it.
@@ -518,10 +522,10 @@ Matrix<T> sn_get_arvr_from_tput(const qn::NetworkStruct<T>& L, const Matrix<T>& 
         for (std::size_t j = 0; j < nU; ++j) {
             T acc = zero;
             for (std::size_t col = 0; col < S * R; ++col)
-                if (!is_u[col]) acc += T(TS(col / R, col % R) * L.rt(col, ucols[j]));
+                if (!is_u[col]) acc += T(TS(col / R, col % R) * rtd(col, ucols[j]));
             b[j] = acc;
             for (std::size_t i = 0; i < nU; ++i)
-                At(j, i) = T((i == j ? num_traits<T>::from_int(1) : zero) - L.rt(ucols[i], ucols[j]));
+                At(j, i) = T((i == j ? num_traits<T>::from_int(1) : zero) - rtd(ucols[i], ucols[j]));
         }
         const std::vector<T> xu = line::solve(At, b);
         for (std::size_t j = 0; j < nU; ++j) TS(ucols[j] / R, ucols[j] % R) = xu[j];
@@ -534,7 +538,7 @@ Matrix<T> sn_get_arvr_from_tput(const qn::NetworkStruct<T>& L, const Matrix<T>& 
             T acc = zero;
             for (std::size_t sf2 = 0; sf2 < S; ++sf2)
                 for (std::size_t r = 0; r < R; ++r)
-                    acc += T(TS(sf2, r) * L.rt(sf2 * R + r, sf_i * R + k));
+                    acc += T(TS(sf2, r) * rtd(sf2 * R + r, sf_i * R + k));
             AN(ist, k) = acc;
         }
     }
@@ -777,8 +781,9 @@ Matrix<T> filter_metric(const qn::NetworkStruct<T>& L, const Matrix<T>& metric, 
  * Inf (chaos seed 215).
  *
  * CALL IT AFTER `out.WN` IS ASSEMBLED. `getAvg.m` computes the residence times
- * off `RNclass` BEFORE the Inf overwrite, so ResidT keeps the pre-saturation
- * `RN*V` value and does not become Inf with the response time.
+ * off `RNclass` BEFORE the Inf overwrite, then sets the saturated open cells of
+ * ResidT to Inf with the response time (since 2026-11-29); this does the same
+ * through `WN`.
  *
  * THE THREE EXCLUSIONS ARE NOT OPTIONAL once the rule is universal, because
  * each names a station whose queue is bounded at any offered load and whose
@@ -790,13 +795,26 @@ Matrix<T> filter_metric(const qn::NetworkStruct<T>& L, const Matrix<T>& metric, 
  *  - LOAD DEPENDENCE, where the nominal rate understates the server and
  *    `lldpeak` is the peak multiplier the reference divides by.
  *
+ * A CLOSED CHAIN GETS NO CAPACITY AT A SATURATED STATION (chaos I21, I22;
+ * decided 2026-11-29). The open classes there already offer the whole server,
+ * so the station's utilization is split over them alone, and a closed chain
+ * visiting it is never served: its TN, UN and AN are 0 everywhere, its
+ * population sits at the saturated stations it visits (split by visit ratio),
+ * and its RN and WN are Inf there and 0 elsewhere. `AN`/`WN` are optional so a
+ * caller that assembles them later can still pass null.
+ *
+ * Only an OPEN class's `classcap` counts as a binding buffer: a closed class's
+ * is its chain population at every station, which used to skip every mixed
+ * model.
+ *
  * Skipped under exact arithmetic, where infinity is not representable.
  */
 template <class T>
 bool cap_unstable_open_stations(const qn::NetworkStruct<T>& L, Matrix<T>& QN, Matrix<T>& UN,
-                                Matrix<T>& RN, const Matrix<T>& TN) {
+                                Matrix<T>& RN, Matrix<T>& TN, Matrix<T>* AN = nullptr,
+                                Matrix<T>* WN = nullptr) {
     if constexpr (!num_traits<T>::has_transcendental) {
-        (void)L; (void)QN; (void)UN; (void)RN; (void)TN;
+        (void)L; (void)QN; (void)UN; (void)RN; (void)TN; (void)AN; (void)WN;
         return false;
     } else {
         const std::size_t M = L.nstations, K = L.nclasses;
@@ -807,6 +825,7 @@ bool cap_unstable_open_stations(const qn::NetworkStruct<T>& L, Matrix<T>& QN, Ma
 
         const double dinf = std::numeric_limits<double>::infinity();
         bool any_unstable = false;
+        std::vector<bool> sat(M, false);
         for (std::size_t i = 0; i < M; ++i) {
             const double c = num_traits<T>::to_double(L.stations[i].nservers);
             const qn::NodeType nt = L.stations[i].nodetype;
@@ -821,12 +840,21 @@ bool cap_unstable_open_stations(const qn::NetworkStruct<T>& L, Matrix<T>& QN, Ma
             // Whoever solved the station decided its stability from mu itself
             // (the analytical OI route reports Inf there; CTMC/LDES cap it with
             // a buffer).
-            if (sch == qn::SchedStrategy::OI || sch == qn::SchedStrategy::PAS) continue;
+            // A MATCHING (FCFM) station has no server at all: a job leaves when a
+            // compatible arrival matches it, so T/(c*rate) is meaningless there
+            // and its stability is NCond, which the matching route decides
+            // itself (getAvg.m, NetworkSolver.java).
+            if (sch == qn::SchedStrategy::OI || sch == qn::SchedStrategy::PAS ||
+                sch == qn::SchedStrategy::FCFM)
+                continue;
 
             bool bounded = (i < L.cap.size() && std::isfinite(L.cap[i]));
             if (!bounded && i < L.classcap.size())
-                for (double cc : L.classcap[i])
-                    if (std::isfinite(cc)) { bounded = true; break; }
+                for (std::size_t r = 0; r < L.classcap[i].size() && r < K; ++r)
+                    if (std::isinf(L.classes[r].population) && std::isfinite(L.classcap[i][r])) {
+                        bounded = true;
+                        break;
+                    }
             if (!bounded)
                 for (const auto& rg : L.regions)
                     if (i < rg.members.size() && rg.members[i]) { bounded = true; break; }
@@ -854,15 +882,57 @@ bool cap_unstable_open_stations(const qn::NetworkStruct<T>& L, Matrix<T>& QN, Ma
             }
             if (rho_open < 1.0 || rho_tot <= 0.0) continue;
             any_unstable = true;
+            sat[i] = true;
             for (std::size_t r = 0; r < K; ++r) {
-                UN(i, r) = num_traits<T>::from_double(rho[r] / rho_tot);
-                if (std::isinf(L.classes[r].population) && rho[r] > 0.0) {
+                const bool open = std::isinf(L.classes[r].population);
+                UN(i, r) = num_traits<T>::from_double(open ? rho[r] / rho_open : 0.0);
+                if (open && rho[r] > 0.0) {
                     QN(i, r) = num_traits<T>::from_double(dinf);
                     RN(i, r) = num_traits<T>::from_double(dinf);
+                    // Residence time too (2026-11-29): the pre-saturation RN*V
+                    // was whatever iterate the analyzer stopped on.
+                    if (WN && WN->rows() > i && WN->cols() > r)
+                        (*WN)(i, r) = num_traits<T>::from_double(dinf);
                 }
             }
         }
-        return any_unstable;
+        if (!any_unstable) return false;
+        for (std::size_t ch = 0; ch < L.nchains; ++ch) {
+            std::vector<std::size_t> inchain;
+            bool open = false;
+            double pop = 0.0;
+            for (std::size_t r = 0; r < K; ++r) {
+                if (!L.chains[ch][r]) continue;
+                inchain.push_back(r);
+                if (std::isinf(L.classes[r].population)) open = true;
+                else pop += L.classes[r].population;
+            }
+            if (open || inchain.empty()) continue;
+            std::vector<std::vector<double>> vsat(M, std::vector<double>(inchain.size(), 0.0));
+            double vtot = 0.0;
+            for (std::size_t i = 0; i < M; ++i) {
+                if (!sat[i]) continue;
+                for (std::size_t k = 0; k < inchain.size(); ++k) {
+                    vsat[i][k] = num_traits<T>::to_double(
+                        L.visits[ch](L.stateful_of_station(i + 1) - 1, inchain[k]));
+                    vtot += vsat[i][k];
+                }
+            }
+            if (!(vtot > 0.0)) continue;
+            const T zero = num_traits<T>::from_double(0.0);
+            for (std::size_t i = 0; i < M; ++i)
+                for (std::size_t k = 0; k < inchain.size(); ++k) {
+                    const std::size_t r = inchain[k];
+                    const T t = num_traits<T>::from_double(vsat[i][k] > 0.0 ? dinf : 0.0);
+                    TN(i, r) = zero;
+                    UN(i, r) = zero;
+                    QN(i, r) = num_traits<T>::from_double(pop * vsat[i][k] / vtot);
+                    RN(i, r) = t;
+                    if (AN && AN->rows() > i && AN->cols() > r) (*AN)(i, r) = zero;
+                    if (WN && WN->rows() > i && WN->cols() > r) (*WN)(i, r) = t;
+                }
+        }
+        return true;
     }
 }
 
@@ -1074,9 +1144,9 @@ AvgResult<T> solver_mva_run_analyzer(const qn::NetworkStruct<T>& L, const MvaOpt
     out.AN = filter_metric(L, sn_get_arvr_from_tput(refL, out.TN), MetricKind::ArvR, &srcmask);
     apply_analyzer_arvr(out.AN, s.AN);
 
-    // The saturated open-station rule, applied AFTER out.WN so the residence
-    // times keep their pre-saturation value, exactly as getAvg.m orders it.
-    if (cap_unstable_open_stations(L, out.QN, out.UN, out.RN, out.TN)) {
+    // The saturated open-station rule, applied AFTER out.WN, exactly as
+    // getAvg.m orders it; it sets the saturated open cells of WN to Inf.
+    if (cap_unstable_open_stations(L, out.QN, out.UN, out.RN, out.TN, &out.AN, &out.WN)) {
         if (!warning.empty()) warning += " ";
         warning += unstable_open_warning();
     }

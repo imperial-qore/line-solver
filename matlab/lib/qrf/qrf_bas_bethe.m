@@ -1,29 +1,24 @@
 function [UN,QN,p2opt]=qrf_bas_bethe(f,M,MR,MM,MM1,ZZ,ZM,BB,K,F,N,mu,v,rt)
-% QRF_BAS_BETHE BAS-blocking quadratic reduction under the tree-reweighted
-% (Bethe) free entropy.
+% QRF_BAS_BETHE BAS-blocking quadratic reduction under the convex
+% perspective Bethe / tree-reweighted free entropy.
 %
-% Same polytope, same phase-1 start and the same fmincon call as
-% QRF_BAS_MEM; the objective is the only difference. Writing lambda = 1/M,
+% Same polytope, same phase-1 start and fmincon call as QRF_BAS_MEM; the
+% objective is the only difference. Writing lambda = 1/(M-1) for M > 1
+% (0 for M <= 1) and c = 1 - (M-1)*lambda, on any feasible point satisfying
+% SYMMETRY and MARGINALS,
 %
-%   f(p) = lambda * sum_m sum_{i~=j} sum_{ki,kj} sum_{ni,nj>=0}
-%              p_ij*(log p_ij - log p_ii - log p_jj)
-%        + sum_m sum_i sum_k sum_{n>=0} p_ii*log p_ii
+%   lambda * sum_{i~=j} I(X_i; X_j) - sum_i H(X_i)
+%     = c * sum_{m,i,x_i} p_ii * log(p_ii)
+%       + lambda * sum_{m,i~=j,x_i,x_j} p_ij * log(p_ij / p_ii).
 %
-% i.e. lambda*sum_{i~=j} I(n_i;n_j) - sum_i H(n_i), the NEGATIVE of the
-% tree-reweighted entropy with uniform edge weight rho_ij = 2*lambda on the
-% complete station graph. It is QRF_NOBLO_BETHE's objective evaluated over the
-% BAS decision vector, so the blocking configurations m and the per-station
-% capacities F enter only through the ranges.
-%
-% WHY lambda = 1/M AND NOT THE BETHE 1/2. H_rho is a convex combination of
-% tree entropies, hence concave on the local marginal polytope, exactly when
-% rho lies in the spanning tree polytope of K_M. The uniform point of that
-% polytope is rho_ij = 2/M, i.e. lambda = 1/M, the LARGEST uniform weight for
-% which minimising f is convex there. The BAS polytope adds the blocking
-% families on top of the marginal ones, so it is a convex SUBSET and the
-% objective's convexity carries; what is not inherited is a proof that the
-% per-configuration marginals stay consistent under ZERO5, so start-point
-% independence is MEASURED (python/tests/test_qrf_bas_bethe.py), not assumed.
+% Because each term p_ij * log(p_ij / p_ii) is the perspective of x*log(x),
+% it is positively homogeneous of degree 1 and jointly convex on R^2_{>=0}
+% for every blocking configuration m = 1..MR without assuming unit mass per
+% configuration, and c >= 0 iff lambda <= 1/(M-1) (Heskes 2006). Consistent
+% mixture smoothing p~ = (1 - eps) * p + eps * u with u_i = 1/(S_i*MR),
+% u_ij = 1/(S_i*S_j*MR), S_i = (F_i+1)*K_i, eps = 1e-6 preserves marginal
+% consistency and keeps the objective C^infinity and globally convex on the
+% entire nonnegative orthant up to p = 0.
 %
 % ENTROPY RANGE. The population sums of BOTH blocks run from n = 0, as they do
 % in QRF_NOBLO_BETHE and as QRF_BAS_MEM's entropy does not: the idle cell is
@@ -90,23 +85,33 @@ end
 % usable on small instances; above the threshold the zero start is kept and the
 % same check decides whether the result is a bound.
 nVarsNlp = M*(N+1)*max(K)*M*(N+1)*max(K)*MR + M*max(K);
-if nVarsNlp <= 5000
-    x = qrf_noblo_start(@(z) sub_qrfcon(z,q,f,M,MR,MM,MM1,ZZ,ZM,BB,F,N), nVarsNlp);
+useLinearCon = (nVarsNlp <= 5000);
+if useLinearCon
+    [x, Aineq, bineq, Aeq, beq] = qrf_noblo_start(@(z) sub_qrfcon(z,q,f,M,MR,MM,MM1,ZZ,ZM,BB,F,N), nVarsNlp);
 else
     x = zeros(nVarsNlp, 1);
 end
 
 options = optimset('fmincon');
 options.Display = 'off';
+options.GradObj = 'on';
 options.LargeScale = 'off';
-options.MaxIter =  100;
+options.MaxIter =  300;
 options.MaxFunEvals = 1e10;
 options.MaxSQPIter = 500;
-%options.TolCon = 1e-8;
+options.TolCon = 1e-12;
+options.TolFun = 1e-12;
+options.TolX = 1e-12;
 options.Algorithm = 'sqp';
 %options.OutputFcn =  @outfun;
 
-[xopt, fopt] = fmincon(@(x) bethe(x),x,[],[],[],[],x*0,x*0+1,@(x) sub_qrfcon(x,q,f,M,MR,MM,MM1,ZZ,ZM,BB,F,N),options);
+idxP2 = build_p2_index();
+
+if useLinearCon
+    [xopt, fopt] = fmincon(@(x) bethe(x),x,Aineq,bineq,Aeq,beq,x*0,x*0+1,[],options);
+else
+    [xopt, fopt] = fmincon(@(x) bethe(x),x,[],[],[],[],x*0,x*0+1,@(x) sub_qrfcon(x,q,f,M,MR,MM,MM1,ZZ,ZM,BB,F,N),options);
+end
 
 % fmincon returns whatever point it reached, converged or not. On a 3-station
 % N=4 no-blocking instance it stops at U = 1 everywhere with a total queue
@@ -150,24 +155,18 @@ end
 %minimize U1min: sum {m in 1..MR} sum {k in 1..K[1]} sum {n1 in 1..F[1]} p2[1,n1,k,1,n1,k,m]; 
 
 
-    function fobj = bethe(x)
-    % BETHE
-    % lambda*sum_{i~=j} I(n_i;n_j) - sum_i H(n_i) at lambda = 1/M, over the
-    % BAS decision vector. The MI block is qrf_bas_mmi's mmi() body scaled by
-    % lambda; the entropy block is mem()'s with its population sum from n = 0.
-        [p2,~] = sub_qrfvar(x);
-        lam = 1/M;
-        fobj = 0;
-        for m = 1:MR
-            for i = 1:M
-                for ki = 1:K(i)
-                    for j = 1:M
-                        if i~=j
-                            for kj = 1:K(j)
-                                for ni = 1+(0:F(i))
-                                    for nj = 1+(0:F(j))
-                                        fobj = fobj + lam*p2(i,ni,ki,j,nj,kj,m)*(log(1e-6+p2(i,ni,ki,j,nj,kj,m))-log(1e-6+p2(i,ni,ki,i,ni,ki,m))-log(1e-6+p2(j,nj,kj,j,nj,kj,m)));
-                                    end
+    function idxP2 = build_p2_index()
+        ctr = 1;
+        idxP2 = zeros(M,N+1,max(K),M,N+1,max(K),MR);
+        for j = 1:M
+            for nj = 1+(0:N)
+                for k = 1:K(j)
+                    for i = 1:M
+                        for ni = 1+(0:N)
+                            for h = 1:K(i)
+                                for m = 1:MR
+                                    idxP2(j,nj,k,i,ni,h,m) = ctr;
+                                    ctr = ctr + 1;
                                 end
                             end
                         end
@@ -175,11 +174,74 @@ end
                 end
             end
         end
-        for m = 1:MR
-            for i = 1:M
-                for k = 1:K(i)
-                    for ni = 1+(0:F(i))
-                        fobj = fobj + p2(i,ni,k,i,ni,k,m)*log(1e-6 + p2(i,ni,k,i,ni,k,m));
+    end
+
+    function [fobj, gobj] = bethe(x)
+    % BETHE Convex perspective Bethe free entropy and exact gradient at
+    % lambda = 1/(M-1) with consistent mixture smoothing (eps = 1e-6),
+    % over the BAS decision vector.
+        [p2,~] = sub_qrfvar(x);
+        epsMix = 1e-6;
+        oneMEps = 1 - epsMix;
+        if M > 1
+            lam = 1 / (M - 1);
+        else
+            lam = 0;
+        end
+        c = 1 - (M - 1) * lam;
+        S = (F(:)' + 1) .* K(:)';
+        fobj = 0;
+        needGrad = (nargout > 1);
+        if needGrad
+            gobj = zeros(size(x));
+        end
+        if c ~= 0
+            for m = 1:MR
+                for i = 1:M
+                    ui = 1 / (S(i) * MR);
+                    for k = 1:K(i)
+                        for ni = 1+(0:F(i))
+                            pt = oneMEps * p2(i,ni,k,i,ni,k,m) + epsMix * ui;
+                            fobj = fobj + c * pt * log(pt);
+                            if needGrad
+                                idxII = idxP2(i,ni,k,i,ni,k,m);
+                                gobj(idxII) = gobj(idxII) + oneMEps * c * (log(pt) + 1);
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if lam ~= 0
+            for m = 1:MR
+                for i = 1:M
+                    ui = 1 / (S(i) * MR);
+                    for ki = 1:K(i)
+                        for j = 1:M
+                            if i == j, continue; end
+                            uij = 1 / (S(i) * S(j) * MR);
+                            for kj = 1:K(j)
+                                for ni = 1+(0:F(i))
+                                    piiT = oneMEps * p2(i,ni,ki,i,ni,ki,m) + epsMix * ui;
+                                    logPiiT = log(piiT);
+                                    idxII = idxP2(i,ni,ki,i,ni,ki,m);
+                                    sumPijT = 0;
+                                    for nj = 1+(0:F(j))
+                                        pijT = oneMEps * p2(i,ni,ki,j,nj,kj,m) + epsMix * uij;
+                                        logDiff = log(pijT) - logPiiT;
+                                        fobj = fobj + lam * pijT * logDiff;
+                                        if needGrad
+                                            idxIJ = idxP2(i,ni,ki,j,nj,kj,m);
+                                            gobj(idxIJ) = gobj(idxIJ) + oneMEps * lam * (logDiff + 1);
+                                            sumPijT = sumPijT + pijT;
+                                        end
+                                    end
+                                    if needGrad
+                                        gobj(idxII) = gobj(idxII) - oneMEps * lam * (sumPijT / piiT);
+                                    end
+                                end
+                            end
+                        end
                     end
                 end
             end

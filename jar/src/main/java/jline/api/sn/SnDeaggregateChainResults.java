@@ -3,13 +3,12 @@ package jline.api.sn;
 import jline.GlobalConstants;
 import jline.io.Ret;
 import jline.lang.NetworkStruct;
+import jline.lang.constant.SchedStrategy;
 import jline.lang.nodes.Node;
 import jline.lang.nodes.Sink;
 import jline.util.Utils;
 import jline.util.matrix.Matrix;
 
-import jline.io.ErrorId;
-import jline.io.LineUnsupportedException;
 public final class SnDeaggregateChainResults {
     private SnDeaggregateChainResults() {}
 
@@ -35,10 +34,6 @@ public final class SnDeaggregateChainResults {
             STlocal.removeNaN();
         }
 
-        if (Cchain != null && !Cchain.isEmpty()) {
-            throw new LineUnsupportedException(ErrorId.unsupported("Cchain"), "Cchain input to snDeaggregateChainResults not yet supported");
-        }
-
         int M = sn.nstations;
         int K = sn.nclasses;
         Matrix X = new Matrix(1, K);
@@ -58,6 +53,12 @@ public final class SnDeaggregateChainResults {
             Vsinktmp = Vsinktmp.add(1.0, sn.nodevisits.get(i));
         }
         Matrix Vsink = Matrix.extractRows(Vsinktmp, idxSink, idxSink + 1, null);
+        // stations whose discipline makes the waiting time independent of the class
+        boolean[] commonWait = new boolean[M];
+        for (int i = 0; i < M; i++) {
+            SchedStrategy sched = sn.sched.get(sn.stations.get(i));
+            commonWait[i] = sched == SchedStrategy.FCFS || sched == SchedStrategy.SIRO || sched == SchedStrategy.LCFS;
+        }
         for (int c = 0; c < sn.nchains; c++) {
             Matrix inchain_c = sn.inchain.get(c);
             double sum = 0.0;
@@ -69,18 +70,21 @@ public final class SnDeaggregateChainResults {
                 if (Utils.isInf(sum)) {
                     X.set(0, k, Xchain.get(0, c) * Vsink.get(0, k));
                 } else {
-                    X.set(0, k, Xchain.get(0, c) * alpha.get((int) sn.refstat.get(k, 0), k));
+                    // class throughput is read at that class's OWN reference station,
+                    // which need not be the chain anchor Vchain is gauged at
+                    int refk = (int) sn.refstat.get(k, 0);
+                    X.set(0, k, Xchain.get(0, c) * Vchain.get(refk, c) * alpha.get(refk, k));
                 }
                 for (int i = 0; i < M; i++) {
                     if (Uchain == null || Uchain.isEmpty()) {
                         if (Utils.isInf(sn.nservers.get(i, 0))) {
-                            U.set(i, k, STlocal.get(i, k) * (Xchain.get(0, c) * Vchain.get(i, c) / Vchain.get((int) sn.refstat.get(k, 0), c)) * alpha.get(i, k));
+                            U.set(i, k, STlocal.get(i, k) * (Xchain.get(0, c) * Vchain.get(i, c)) * alpha.get(i, k));
                         } else {
-                            U.set(i, k, STlocal.get(i, k) * (Xchain.get(0, c) * Vchain.get(i, c) / Vchain.get((int) sn.refstat.get(k, 0), c)) * alpha.get(i, k) / sn.nservers.get(i, 0));
+                            U.set(i, k, STlocal.get(i, k) * (Xchain.get(0, c) * Vchain.get(i, c)) * alpha.get(i, k) / sn.nservers.get(i, 0));
                         }
                     } else {
                         if (Utils.isInf(sn.nservers.get(i, 0))) {
-                            U.set(i, k, STlocal.get(i, k) * (Xchain.get(0, c) * Vchain.get(i, c) / Vchain.get((int) sn.refstat.get(k, 0), c)) * alpha.get(i, k));
+                            U.set(i, k, STlocal.get(i, k) * (Xchain.get(0, c) * Vchain.get(i, c)) * alpha.get(i, k));
                         } else {
                             // busy time splits by the class's share of the chain DEMAND
                             // (alpha*ST/STchain), an identity; alpha alone held only for
@@ -90,12 +94,24 @@ public final class SnDeaggregateChainResults {
                     }
 
                     if (Lchain.get(i, c) > 0) {
-                        if (Qchain != null && !Qchain.isEmpty()) {
+                        if (commonWait[i] && STchain.get(i, c) > 0 && Double.isFinite(STlocal.get(i, k))) {
+                            // FCFS, SIRO and LCFS serve in an order blind to the class, so every
+                            // class of the chain waits the SAME time and only its own service
+                            // differs: R = (Rchain - STchain) + ST. The demand split below is the PS
+                            // law, and with service times 3 and 8 at a saturated FCFS station it gave
+                            // R 16.6/44.1 where simulation reads 26.3/31.3 (sn_deaggregate_chain_results.m)
+                            if (Qchain != null && !Qchain.isEmpty()) {
+                                double rvisit = Qchain.get(i, c) / Tchain.get(i, c);
+                                Q.set(i, k, (rvisit - STchain.get(i, c) + STlocal.get(i, k)) * Tchain.get(i, c) * alpha.get(i, k));
+                            } else {
+                                Q.set(i, k, (Rchain.get(i, c) - STchain.get(i, c) + STlocal.get(i, k)) * Xchain.get(0, c) * Vchain.get(i, c) * alpha.get(i, k));
+                            }
+                        } else if (Qchain != null && !Qchain.isEmpty()) {
                             // within a product-form chain the classes at a station split the
                             // chain's jobs by demand, not visits (sn_deaggregate_chain_results.m)
                             Q.set(i, k, Qchain.get(i, c) * demandShare(alpha.get(i, k), STlocal.get(i, k), STchain.get(i, c)));
                         } else {
-                            Q.set(i, k, Rchain.get(i, c) * STlocal.get(i, k) / STchain.get(i, c) * Xchain.get(0, c) * Vchain.get(i, c) / Vchain.get((int) sn.refstat.get(k, 0), c) * alpha.get(i, k));
+                            Q.set(i, k, Rchain.get(i, c) * STlocal.get(i, k) / STchain.get(i, c) * Xchain.get(0, c) * Vchain.get(i, c) * alpha.get(i, k));
                         }
                         T.set(i, k, Tchain.get(i, c) * alpha.get(i, k));
                         R.set(i, k, Q.get(i, k) / T.get(i, k));
@@ -116,6 +132,37 @@ public final class SnDeaggregateChainResults {
                     C.set(0, k, qk / X.get(0, k));
                 } else {
                     C.set(0, k, sn.njobs.get(0, k) / X.get(0, k));
+                }
+            }
+            if (Cchain != null && !Cchain.isEmpty()) {
+                // Little's law on the chain: Cchain(c)*Xchain(c) jobs in the system, of
+                // which class k holds its population share (njobs(k)/Nchain closed, the
+                // mean population share open); C(k) is that population over X(k). With
+                // Cchain = Nchain/Xchain or sum(Q)/Xchain this is the C computed above.
+                int nin = inchain_c.getNumCols();
+                double[] share = new double[nin];
+                if (Utils.isInf(sum)) {
+                    double qtot = 0.0;
+                    for (int idx = 0; idx < nin; idx++) {
+                        int k = (int) inchain_c.get(0, idx);
+                        double qk = 0.0;
+                        for (int i = 0; i < M; i++) {
+                            qk += Q.get(i, k);
+                        }
+                        share[idx] = qk;
+                        qtot += qk;
+                    }
+                    for (int idx = 0; idx < nin; idx++) {
+                        share[idx] = share[idx] / qtot;
+                    }
+                } else {
+                    for (int idx = 0; idx < nin; idx++) {
+                        share[idx] = sn.njobs.get(0, (int) inchain_c.get(0, idx)) / sum;
+                    }
+                }
+                for (int idx = 0; idx < nin; idx++) {
+                    int k = (int) inchain_c.get(0, idx);
+                    C.set(0, k, Cchain.get(0, c) * Xchain.get(0, c) * share[idx] / X.get(0, k));
                 }
             }
         }

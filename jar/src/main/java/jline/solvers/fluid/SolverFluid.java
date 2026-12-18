@@ -3434,13 +3434,13 @@ public class SolverFluid extends NetworkSolver {
         }
 
         result.XN = new Matrix(1, K);
-        result.CN = new Matrix(1, K);
         for (int k = 0; k < K; k++) {
             if (sn.refstat.get(k, 0) >= 0) { // Ignore artificial classes
                 result.XN.set(0, k, result.TN.get((int) sn.refstat.get(k, 0), k));
-                result.CN.set(0, k, sn.njobs.get(0, k) / result.XN.get(0, k));
             }
         }
+        // closed classes N/X, open classes the sum of their residence times
+        result.CN = FluidSysRespT.compute(sn, result.RN, result.XN);
 
         ((FluidResult) this.result).odeStateVec = analyzer.getXVecIt();
         
@@ -3476,20 +3476,21 @@ public class SolverFluid extends NetworkSolver {
     private void finishDirectAnalyzer(String method, long startTime) {
         int K = sn.nclasses;
         if (result.XN == null || result.XN.isEmpty() || result.CN == null || result.CN.isEmpty()) {
-            // as solver_fluid_mfq.m: X at the reference station, C the sum of the open-class R
+            // X at the reference station; C as solver_fluid_analyzer.m publishes it
+            // after solver_fluid_mfq: the sum of the residence times of an open
+            // class, N/X of a closed one that moves
             result.XN = Matrix.zeros(1, K);
-            result.CN = Matrix.zeros(1, K);
             for (int k = 0; k < K; k++) {
                 int ref = (int) sn.refstat.get(k);
                 if (ref < 0) {
                     continue;
                 }
-                double x = result.TN.get(ref, k);
-                result.XN.set(0, k, x);
-                if (Double.isInfinite(sn.njobs.get(k))) {
-                    result.CN.set(0, k, result.RN.sumCols(k));
-                } else if (x > 0) {
-                    result.CN.set(0, k, sn.njobs.get(k) / x);
+                result.XN.set(0, k, result.TN.get(ref, k));
+            }
+            result.CN = FluidSysRespT.compute(sn, result.RN, result.XN);
+            for (int k = 0; k < K; k++) {
+                if (!Double.isInfinite(sn.njobs.get(k)) && !(result.XN.get(0, k) > 0)) {
+                    result.CN.set(0, k, 0.0);
                 }
             }
         }
@@ -3944,17 +3945,23 @@ public class SolverFluid extends NetworkSolver {
         }
         int M = sn.nstations;
         int K = sn.nclasses;
-        Matrix CN = new Matrix(1, K);
+        // MATLAB solver_fluid_analyzer's Petri arm: XN is the throughput at the class's reference station, and CN is
+        // fluid_sys_resptime, i.e. N/X for a closed class (0 where it does not move) and, for an open class, the
+        // chain-normalised sum of its residence times, which adds up over a class-switching chain to the getAvgSys
+        // chain value (owner decision 2026-12-06). The former sum Q / max TN agreed only for an open class alone in
+        // its chain.
         Matrix XN = new Matrix(1, K);
         for (int k = 0; k < K; k++) {
-            double q = 0.0;
-            double x = 0.0;
-            for (int i = 0; i < M; i++) {
-                q += pr.QN.get(i, k);
-                x = Math.max(x, pr.TN.get(i, k));
+            int ist0 = (int) sn.refstat.get(k, 0);
+            if (ist0 >= 0) {
+                XN.set(0, k, pr.TN.get(ist0, k));
             }
-            XN.set(0, k, x);
-            CN.set(0, k, (x > jline.GlobalConstants.Zero) ? q / x : 0.0);
+        }
+        Matrix CN = FluidSysRespT.compute(sn, pr.RN, XN);
+        for (int k = 0; k < K; k++) {
+            if (!Double.isInfinite(sn.njobs.get(k)) && !(XN.get(0, k) > 0)) {
+                CN.set(0, k, 0.0);
+            }
         }
         this.setAvgResults(pr.QN, pr.UN, pr.RN, pr.TN, new Matrix(0, 0), new Matrix(0, 0),
                 CN, XN, pr.runtime, "dae", pr.iters);

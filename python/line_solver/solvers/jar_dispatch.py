@@ -56,7 +56,7 @@ def _run_budgeted(cmd, timeout, solver, what):
             return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   timeout=sub)
         except subprocess.TimeoutExpired:
-            if bound is None:
+            if bound is None or (sub < bound and not _timeutil.exceeded()):
                 raise
             _timeutil.raise_timeout(
                 "%s overran the wall-clock time budget (options.timeout) and was "
@@ -340,7 +340,7 @@ def _download_jline_jar() -> str:
                     urllib.request.urlretrieve('https://line-solver.sourceforge.net/latest/jline.jar', jline_path)
                     if os.path.isfile(jline_path):
                         return jline_path
-                except Exception as e2:  # report both failures below
+                except OSError as e2:  # URLError and HTTPError included; report both failures below
                     e = e2
             raise LineExternalError(f"Failed to download {versioned_jar_filename}: {e}", error_id='LINE:external:Java') from e
     else:
@@ -562,7 +562,7 @@ def _extract_json_object(text):
 # The config keys LineCLI carries (dedicated flags, LineCLI.java parse/apply): any other key would be
 # dropped at the command line, so _check_java_config refuses it at a non-default value.
 _JAVA_FORWARDED_CONFIG = ('multiserver', 'map_env', 'map_env_method', 'pstar', 'warmupfrac', 'replications',
-                          'nonmkv', 'env_init')
+                          'nonmkv', 'env_init', 'qrf_params', 'qrf_alpha', 'highvar')
 
 
 def _config_value(cfg, key):
@@ -572,7 +572,7 @@ def _config_value(cfg, key):
     return cfg.get(key) if isinstance(cfg, dict) else getattr(cfg, key, None)
 
 
-def _check_java_config(solver, opts):
+def _check_java_config(solver, opts, extra=()):
     """Validate options.config against the JAR's schema column, then refuse what LineCLI cannot carry."""
     from .config_validate import refuse_unforwarded, validate_options
     name = solver.getName() if hasattr(solver, 'getName') else None
@@ -580,7 +580,7 @@ def _check_java_config(solver, opts):
     cfg = opts.get('config') if isinstance(opts, dict) else getattr(opts, 'config', None)
     # SolverLN's srvn.ph build turns interlocking off on a copy; the JAR takes that decision itself.
     cfg = getattr(solver, '_caller_config', None) or cfg
-    refuse_unforwarded(cfg, _JAVA_FORWARDED_CONFIG, "Python-to-JAR command line (jline.cli.LineCLI)",
+    refuse_unforwarded(cfg, _JAVA_FORWARDED_CONFIG + extra, "Python-to-JAR command line (jline.cli.LineCLI)",
                        solver=name, hint="Use lang='python' for it.")
 
 
@@ -618,10 +618,12 @@ def solve_via_jar(solver, analysis='avg', timeout=None, node=None, jclass=None,
     iter_tol = None
     iter_max = None
     multiserver = None
+    highvar = None
     map_env = None
     map_env_method = None
     pstar = None
     replications = None
+    ssa_replications = None
     nonmkv = None
     opts = getattr(solver, 'options', None)
     if opts is not None:
@@ -651,8 +653,18 @@ def solve_via_jar(solver, analysis='avg', timeout=None, node=None, jclass=None,
         # SSA warmup discard fraction: forward so the JAR applies the same
         # mean-estimate and CI transient discard as the native engine.
         _cfg = getattr(opts, 'config', None)
-        _check_java_config(solver, opts)
+        transient_ssa = token == 'ssa' and analysis == 'tran-avg'
+        _check_java_config(solver, opts, ('nreplicas',) if transient_ssa else ())
         if token == 'ssa':
+            # options.confint: jline.cli.LineCLI has no flag that carries it to the JAR's
+            # SolverSSA and emits no CI block for -s ssa, so a delegated run would drop
+            # the request and answer without intervals. Refuse it by name instead.
+            from .base import parse_confint
+            if analysis == 'avg' and parse_confint(getattr(opts, 'confint', False))[0]:
+                raise LineUnsupportedError(
+                    "lang='java' cannot serve SolverSSA with options.confint: the jline.jar CLI "
+                    "neither forwards the confidence level nor returns the intervals; use "
+                    "lang='python' or lang='cpp'", error_id='LINE:unsupported:Option')
             w = getattr(opts, 'warmupfrac', None)
             try:
                 # None (unset) stays unforwarded so the JAR applies the shared open-model
@@ -665,6 +677,10 @@ def solve_via_jar(solver, analysis='avg', timeout=None, node=None, jclass=None,
         _w = _config_value(_cfg, 'warmupfrac')
         if _w is not None:
             warmupfrac = float(_w)
+        if transient_ssa:
+            ts = getattr(opts, 'timestep', None)
+            timestep = float(ts) if ts is not None else None
+            ssa_replications = _config_value(_cfg, 'nreplicas')
         _rep = _config_value(_cfg, 'replications')
         if _rep is not None:
             replications = int(_rep)
@@ -681,6 +697,14 @@ def solve_via_jar(solver, analysis='avg', timeout=None, node=None, jclass=None,
             _ms = getattr(_cfg, 'multiserver', None)
         if _ms is not None and str(_ms) and str(_ms) != 'default':
             multiserver = str(_ms)
+        # High-variability correction: forwarded as given, 'default' included, because
+        # the generic 'default' is NOT SolverNC's own default ('interp'). An example
+        # built on the generic Solver.defaultOptions pins config={'highvar': 'default'};
+        # dropped, the JAR ran 'interp' and mqn_singleserver_fcfs's P2J row read
+        # Queue2 open QLen 0.217% off MATLAB (2026-12-14).
+        _hv = _config_value(_cfg, 'highvar')
+        if _hv is not None and str(_hv):
+            highvar = str(_hv)
         # Non-renewal random-environment gate. map_env='off' asks for the model to
         # be REJECTED rather than approximated; a delegated solve that never
         # receives it runs the JAR's own environment fallback and answers, so the
@@ -775,16 +799,33 @@ def solve_via_jar(solver, analysis='avg', timeout=None, node=None, jclass=None,
             cmd += ['--iter_max', str(iter_max)]
         if multiserver is not None:
             cmd += ['--multiserver', multiserver]
+        if highvar is not None:
+            cmd += ['--highvar', highvar]
         if map_env is not None:
             cmd += ['--map-env', map_env]
         if map_env_method is not None:
             cmd += ['--map-env-method', map_env_method]
         if pstar is not None:
             cmd += ['--pstar', ','.join(repr(float(p)) for p in pstar)]
+        if ssa_replications is not None:
+            cmd += ['--ssa-replications', str(int(ssa_replications))]
         if replications is not None:
             cmd += ['--jmt-replications', str(replications)]
         if nonmkv is not None:
             cmd += ['--nonmkv', nonmkv]
+        if token == 'ba' and opts is not None:
+            # SolverBA's hierarchy level and the QRF reduction bounds' blocking tables and
+            # load-dependent scaling (options.config), carried as the same flags line-cli takes.
+            from .cpp_dispatch import _qrf_params_json
+            _lvl = getattr(opts, 'level', None)
+            if _lvl is not None and int(_lvl) > 0:
+                cmd += ['--level', str(int(_lvl))]
+            _qp = _config_value(getattr(opts, 'config', None), 'qrf_params')
+            if _qp is not None:
+                cmd += ['--qrf-params', _qrf_params_json(_qp)]
+            _qa = _config_value(getattr(opts, 'config', None), 'qrf_alpha')
+            if _qa is not None and len(_qa) > 0:
+                cmd += ['--qrf-alpha', json.dumps(np.atleast_2d(np.asarray(_qa, dtype=float)).tolist())]
         if node is not None:
             cmd += ['-n', str(int(node))]
         if jclass is not None:
@@ -839,6 +880,13 @@ class _JavaAvgResult:
         self.WN = self.W = WN
         self.XN = self.X = XN   # system throughput per class
         self.CN = self.C = CN   # system response (cycle) time per class
+        # The half-widths, under the names the native simulators' results declare
+        # (`QNCI`..`WNCI` and the SSA `Q_ci`..`T_ci` aliases). None means "this run
+        # reported no intervals", as it does natively without options.confint; a
+        # backend that returns them overwrites these (cpp_dispatch._attach_cpp_ci).
+        for _k in ('QNCI', 'UNCI', 'RNCI', 'TNCI', 'ANCI', 'WNCI',
+                   'Q_ci', 'U_ci', 'R_ci', 'T_ci'):
+            setattr(self, _k, None)
         self._d = {'QN': QN, 'UN': UN, 'RN': RN, 'TN': TN, 'AN': AN, 'WN': WN,
                    'XN': XN, 'CN': CN,
                    'Q': QN, 'U': UN, 'R': RN, 'T': TN, 'A': AN, 'W': WN,
@@ -1250,6 +1298,8 @@ def avg_matrices_from_results(results, sn, source='jline.jar'):
     class_to_idx = {nm: i for i, nm in enumerate(classnames)}
 
     mats = {k: np.zeros((M, K)) for k in _COLMAP}
+    if 'truncation' in table:
+        mats['_truncation'] = table['truncation']
     stations = table['Station']
     jobclasses = table['JobClass']
     for i in range(len(stations)):
@@ -1323,6 +1373,8 @@ def populate_java_result(solver, timeout=None):
     mats = station_matrices_via_jar(solver, sn, timeout=timeout)
     container = _JavaAvgResult(mats['QN'], mats['UN'], mats['RN'], mats['TN'],
                                mats['AN'], mats['WN'], mats['XN'], mats['CN'])
+    if '_truncation' in mats:
+        container['truncation'] = mats['_truncation']
     # The scalar metadata is written through __setitem__, which sets the dict key
     # AND the attribute: a native result is a dict-like that answers res['method']
     # as readily as res.method, and a container that carries only the attribute
@@ -1498,7 +1550,7 @@ def _parse_distribution(results, token):
             p = np.asarray(cell.get('p', []), dtype=float)
             if t.size == 0:
                 continue
-            out.append({'station': i + 1, 'class': j + 1, 't': t, 'p': p})
+            out.append({'station': i + 1, 'class': j + 1, 't': t, 'p': p, 'method': cell.get('method')})
     return out
 
 

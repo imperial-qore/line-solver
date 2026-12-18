@@ -146,13 +146,12 @@ end
 
 B = zeros(m * (K + 1) + m, m);  % B has mb=m boundary rows, then K+1 blocks
 
-% B1 (level 0 -> level 0): Phase changes only, no service from empty
-% Arrivals from level 0 are handled by B0 = A0
-B1 = kron(C0, eye(ms)) + kron(eye(ma), D{1});
-% Add service transitions that would go to negative levels back to level 0
-for k = 1:K
-    B1 = B1 + kron(eye(ma), D{k+1});  % Service from empty stays at 0
-end
+% B1 (level 0 -> level 0): arrival phase changes only. Arrivals from level 0
+% are handled by B0 = A0. The server is idle and its phase process is STOPPED
+% at level 0: the phase the last batch completion left it in is frozen until
+% the next arrival starts a service there (the same convention as
+% solver_mam_bmap_map_1 and as the LDES bulk server).
+B1 = kron(C0, eye(ms));
 B(1:m, :) = B1;
 
 % B2, B3, ..., B_{K+1}: Transitions to level 0 from levels 1, 2, ..., K

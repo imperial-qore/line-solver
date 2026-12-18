@@ -185,10 +185,10 @@ for l = 1:ctx.R
         % divides the mean by A_i: exactly the concealed demand L(i,l)/A_i.
         m.stations{i}.setService(m.classes{1}, dist_scale_rate(ctx.baseService{l}{i}, A(i)));
     end
-    % A full rebuild, not refreshProcesses: the submodel comes from
-    % ModelAdapter.removeClass and its struct is not yet complete enough for the
-    % incremental process refresh (which reads sn.nodetype).
-    m.refreshStruct(true);
+    % Only the service laws changed, so the incremental process refresh is
+    % enough: ModelAdapter.removeClass hands the submodel back with its struct
+    % built (the chain model's was), which is what refreshProcesses reads.
+    m.refreshProcesses();
     submodels{l} = m;
 end
 end

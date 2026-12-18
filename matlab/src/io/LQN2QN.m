@@ -45,6 +45,10 @@ function model = LQN2QN(lqn, replication)
 %   cardinality of the entry; its two CacheAccess successors become the hit
 %   and the miss class, and the class switch is performed by the Cache node
 %   itself, so the routes leaving it are written in the successor class.
+%   A read activity that carries host demand, a think time or calls runs
+%   them first, as ordinary steps at its processor, and the lookup is then
+%   one further step on the Cache node, as the layered engine accesses the
+%   cache when the read activity completes.
 %
 % - An asynchronous call is lowered to a non-blocking visit: the caller does
 %   not hold its server for the duration of the call, but it is serialised
@@ -854,51 +858,10 @@ end
             end
 
             % Phase 2 runs after the reply via sn.classspawn; needs a station-departure exit in the step's own class -- see _kb/04-networkstruct.md
-            if repliesHere
-                if ~isempty(cacheNode) && length(succ) >= 2
-                    % Phase 2 at a cache read: each hit/miss outcome routes through its own immediate trigger step -- see _kb/04-networkstruct.md
-                    trigH = addStep(aidx, hostKey(tidx, trep), [], ...
-                        sname([lsn.names{aidx}, '_ph2h']), false, false, refKey);
-                    trigM = addStep(aidx, hostKey(tidx, trep), [], ...
-                        sname([lsn.names{aidx}, '_ph2m']), false, false, refKey);
-                    addCacheRoute(entryStep, trigH);
-                    addCacheRoute(entryStep, trigM);
-                    if hasRetrievalOf(tidx)
-                        line_warning(mfilename, sprintf(['Delayed-hit retrieval of %s is not ' ...
-                            'represented on a cache read with phase-2 successors.'], ...
-                            lsn.names{tidx}));
-                    end
-                    cacheWiring(end+1) = struct('node', cacheNode, ...
-                        'readStep', entryStep, 'hitStep', trigH, 'missStep', trigM, ...
-                        'itemproc', lsn.itemproc{eidx}, 'nitems', lsn.nitems(eidx), ...
-                        'fetch', [], 'fetchSvc', []); %#ok<AGROW>
-                    replyExits(end+1, :) = [trigH, 0, 1.0]; %#ok<AGROW>
-                    replyExits(end+1, :) = [trigM, 0, 1.0]; %#ok<AGROW>
-                    savedStack = threadStack;
-                    threadStack = ekey(tidx, trep);
-                    nT0 = size(terminals, 1);
-                    for hm = 1:2
-                        [sEntry, ~] = walk(succ(hm));
-                        if ~isempty(stepNode{sEntry})
-                            hmHead = addStep(aidx, hostKey(tidx, trep), [], ...
-                                sname(sprintf('%s_ph2b%d', lsn.names{aidx}, hm)), false, false, refKey);
-                            addRoute([hmHead, 0], sEntry, 1.0);
-                            sEntry = hmHead;
-                        end
-                        if hm == 1
-                            spawnPairs(end+1, :) = [trigH, sEntry]; %#ok<AGROW>
-                        else
-                            spawnPairs(end+1, :) = [trigM, sEntry]; %#ok<AGROW>
-                        end
-                    end
-                    ph2New = terminals(nT0+1:end, :);
-                    terminals(nT0+1:end, :) = [];
-                    for r2 = 1:size(ph2New, 1)
-                        ph2Exits(end+1, :) = [ph2New(r2, 1:3), refKey]; %#ok<AGROW>
-                    end
-                    threadStack = savedStack;
-                    return;
-                end
+            % A replying cache read with a hit/miss pair is phase 1, as the layered
+            % engine serves it: the branches reply at their chain ends and a delayed
+            % hit waits for its fetch before the reply -- see _kb/04-networkstruct.md
+            if repliesHere && ~(~isempty(cacheNode) && length(succ) >= 2)
                 % Inside an AND-fork branch, the lift applies only at the branch tail -- see _kb/04-networkstruct.md
                 okCtx = isempty(cacheNode) && ...
                     (isempty(forkOwnerStack) || isAndJoinPre(aidx));
@@ -971,8 +934,8 @@ end
                 else
                     [hEntry, ~] = walk(succ(1));
                     [mEntry, ~] = walk(succ(2));
-                    addCacheRoute(entryStep, hEntry);
-                    addCacheRoute(entryStep, mEntry);
+                    addCacheRoute(exitPort(1), hEntry);
+                    addCacheRoute(exitPort(1), mEntry);
                     fetch_ = []; fetchSvc_ = [];
                     if hasRetrievalOf(tidx)
                         % The fetch is what the miss branch does, so its demand moves to
@@ -987,7 +950,7 @@ end
                         end
                     end
                     cacheWiring(end+1) = struct('node', cacheNode, ...
-                        'readStep', entryStep, 'hitStep', hEntry, 'missStep', mEntry, ...
+                        'readStep', exitPort(1), 'hitStep', hEntry, 'missStep', mEntry, ...
                         'itemproc', lsn.itemproc{eidx}, 'nitems', lsn.nitems(eidx), ...
                         'fetch', fetch_, 'fetchSvc', fetchSvc_); %#ok<AGROW>
                     return;
@@ -1120,20 +1083,13 @@ end
         % One step for the host demand, plus one step per unrolled
         % synchronous call stage.
         hidx = hostKey(tidx, trep);
-        if nargin >= 5 && ~isempty(cacheNode)
-            % A read step holds no demand and issues no call: the lookup is
-            % instantaneous and the work is done on the hit or miss branch.
+        isCacheRead = nargin >= 5 && ~isempty(cacheNode);
+        if isCacheRead && ~cacheReadHasWork(aidx)
+            % A read with no demand, think time or call is the lookup alone: one
+            % instantaneous step on the Cache node, the work being done on the
+            % hit or miss branch.
             entryStep = addStep(aidx, hidx, [], uniqueName(suffixed(lsn.names{aidx}, trep)), false, false, refKey);
             stepNode{entryStep} = cacheNode;
-            if aidx <= length(lsn.callsof) && ~isempty(lsn.callsof{aidx})
-                line_warning(mfilename, sprintf(...
-                    'Calls issued by cache read activity %s are ignored.', lsn.names{aidx}));
-            end
-            if aidx <= length(lsn.hostdem) && isa(lsn.hostdem{aidx}, 'Distribution') && ...
-                    ~isa(lsn.hostdem{aidx}, 'Immediate') && lsn.hostdem{aidx}.getMean() > GlobalConstants.FineTol
-                line_warning(mfilename, sprintf(...
-                    'Host demand of cache read activity %s is ignored.', lsn.names{aidx}));
-            end
             exitPort = [entryStep, 0];
             return;
         end
@@ -1249,7 +1205,27 @@ end
                 cur = [nxt, 0];
             end
         end
+        if isCacheRead
+            % A read that does work executes it first, as the layered engine
+            % does (host demand, think time, calls), and the cache is accessed
+            % when the activity completes: the lookup is a last step on the
+            % Cache node, which the hit/miss wiring reads as the read step.
+            readStep = addStep(aidx, hidx, [], ...
+                uniqueName(suffixed([lsn.names{aidx}, '_read'], trep)), false, false, refKey);
+            stepNode{readStep} = cacheNode;
+            addRoute(cur, readStep, 1.0);
+            cur = [readStep, 0];
+        end
         exitPort = cur;
+    end
+
+    function tf = cacheReadHasWork(aidx)
+        % True when a cache read activity carries host demand, a think time or
+        % a call, which then run before the lookup instead of being dropped.
+        tf = (aidx <= length(lsn.callsof) && ~isempty(lsn.callsof{aidx})) || ...
+            ~isempty(actThinkOf(aidx)) || ...
+            (aidx <= length(lsn.hostdem) && isa(lsn.hostdem{aidx}, 'Distribution') && ...
+            ~isa(lsn.hostdem{aidx}, 'Immediate') && lsn.hostdem{aidx}.getMean() > GlobalConstants.FineTol);
     end
 
     function cnode = getCacheNode(tidx, trep)

@@ -425,16 +425,13 @@ NcldResult<T> pfqn_ncld(const Matrix<T>& L, const std::vector<int>& N, const Mat
             if (method == NcldMethod::Divdiff) {
                 // Divided-difference closed form with the limited load-dependent
                 // kernel of Casale-Harrison-Ong (Perform. Eval. 2021), Theorem 1.
-                // A think time would have to enter g_sigma, whose closed form
-                // covers queues only, so it is refused here as pfqn_nc refuses it
-                // in the fixed-rate case. The delay-CONFINED classes already left
-                // in Gzdem, so lgz still applies.
-                if (Z3tot > zero)
-                    throw UnsupportedError(ErrorKind{"DelayStation"},
-                        "pfqn_ncld: the 'divdiff' method requires a model without think time, "
-                        "which needs the integral form of Corollary 3.4. Use 'exact' or "
-                        "'default'");
-                const ExplicitResult<T> ex = pfqn_explicit_ld(L3, N3, mu2);
+                // A think time enters g_sigma as a delay, Corollary 3.4 of Casale
+                // (SIGMETRICS 2017) at one class (pfqn_explicit_ld). The
+                // delay-CONFINED classes already left in Gzdem, so lgz still
+                // applies.
+                const ExplicitResult<T> ex = pfqn_explicit_ld(
+                    L3, N3, mu2, std::numeric_limits<double>::epsilon(), "auto",
+                    std::numeric_limits<double>::infinity(), Zv);
                 // WARNINGS BECOME FLAGS on this side, so the loss is acted on here
                 // rather than printed: the reference warns past 15 digits and hands
                 // the number back, which is only safe because the user sees the

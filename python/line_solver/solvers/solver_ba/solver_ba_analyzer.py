@@ -210,7 +210,11 @@ def _mapamva_bounds(s, method):
     np.fill_diagonal(v, 0.0)
 
     mu_m = np.array([rates[perm[a]] for a in range(M - 1)], dtype=float)
-    rt_raw = np.asarray(sn.rt, dtype=float)
+    # sn.rt is STATEFUL-indexed: a stateful node that is not a station (a
+    # Router) is absorbed by the stochastic complement of sn_rt_stations, whose
+    # rows are the stations in station order (one class), not indexed around.
+    from ...api.sn.transforms import sn_rt_stations
+    rt_raw = np.asarray(sn_rt_stations(sn)[0], dtype=float)
     r = np.zeros((M, M))
     for a in range(M):
         for b in range(M):

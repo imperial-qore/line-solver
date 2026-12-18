@@ -82,8 +82,11 @@
  * FCFS queue -- measured, a HyperExp of SCV 4 read 21% high where the exact
  * answer is the exponential one to five digits. At an FCFS station the service
  * law IS carried, collapsed into one phase-type process scaled by the share (the
- * same collapse `solver_mam_ldqbd` documents), and the background chain reads
- * only the MEAN closed service time.
+ * same collapse `solver_mam_ldqbd` documents). The background chain reads only
+ * the MEAN closed service time at a PS or INF station, which is exact by the
+ * same insensitivity; at a FCFS station serving a non-exponential law it carries
+ * the service phases of the closed jobs in service (mam_bgchain_ctmc_phased,
+ * since 2026-12-04), which makes a single closed class exact there.
  *
  * ARITHMETIC. The path runs `ctmc_solve` on the background chain and the
  * level-dependent QBD recursion on each station, the latter falling back to a
@@ -339,7 +342,7 @@ BgchainCtmc<T> mam_bgchain_ctmc(const std::vector<int>& Nb,
         nstates *= nst[b];
     }
     if (nstates > states_max)
-        throw UnsupportedError(ErrorKind{"StateSpace"},
+        throw NumericError(ErrorKind{"StateSpace"},
             "mam_bgchain_ctmc: the background chain of this model has " + std::to_string(nstates) +
             " states, above the limit of " + std::to_string(states_max) +
             ". The chain enumerates the closed-class population vector over the " +
@@ -488,6 +491,561 @@ BgchainCtmc<T> mam_bgchain_ctmc(const std::vector<int>& Nb,
             }
         }
     }
+    return out;
+}
+
+/**
+ * Service law of one background class at one station, as a phase-type
+ * (mam_bgchain_classph.m). present is false when the class is not served there.
+ */
+template <class T>
+struct BgchainClassPh {
+    bool present = false;
+    bool nonexp = false;       ///< some component law is of order above one
+    std::vector<T> alpha;      ///< initial vector, length P
+    Matrix<T> Tm;              ///< subgenerator, P x P
+};
+
+/**
+ * Service law of a background class at station i (mam_bgchain_classph.m): the
+ * mixture of its chains' class laws weighted by the visit shares alpha(i,k),
+ * each scaled to its mean S(i,k), the member chains mixed by their flow share
+ * Xclosed*Vchain(i,.) when the class aggregates several of them. Its mean is
+ * STb(i,b).
+ *
+ * @param L       the network struct (chains, service laws)
+ * @param dem     the chain demands: visit shares alpha(i,k) and chain visits Vchain(i,c)
+ * @param S       (M x K) class mean service times, 0-based class index
+ * @param i       the station, 0-based
+ * @param mem     member chains, 0-based
+ * @param Xclosed throughput of each chain, 0-based, used to weight the member
+ *                chains when there are several
+ */
+template <class T>
+BgchainClassPh<T> bgchain_class_ph(const qn::NetworkStruct<T>& L, const mva::ChainDemands<T>& dem,
+                                   const Matrix<T>& S, std::size_t i,
+                                   const std::vector<std::size_t>& mem,
+                                   const std::vector<double>& Xclosed) {
+    const T zero = num_traits<T>::from_int(0);
+    BgchainClassPh<T> ph;
+    if (mem.empty()) return ph;
+    std::vector<double> flows(mem.size(), 1.0);
+    double ftot = 0.0;
+    for (std::size_t oi = 0; oi < mem.size(); ++oi) {
+        if (mem.size() > 1)
+            flows[oi] = Xclosed[mem[oi]] * num_traits<T>::to_double(dem.Vchain(i, mem[oi]));
+        ftot += flows[oi];
+    }
+    if (!(ftot > 0.0)) {
+        for (double& f : flows) f = 1.0;
+        ftot = static_cast<double>(mem.size());
+    }
+    std::vector<std::vector<T>> pies;
+    std::vector<Matrix<T>> gens;
+    std::size_t ntot = 0;
+    for (std::size_t oi = 0; oi < mem.size(); ++oi) {
+        double atot = 0.0;
+        for (std::size_t k1 : L.inchain[mem[oi]]) {
+            const double a = num_traits<T>::to_double(dem.alpha(i, k1 - 1));
+            if (a > 0.0) atot += a;
+        }
+        if (!(atot > 0.0)) continue;
+        for (std::size_t k1 : L.inchain[mem[oi]]) {
+            const std::size_t k = k1 - 1;
+            const double a = num_traits<T>::to_double(dem.alpha(i, k));
+            const double sk = num_traits<T>::to_double(S(i, k));
+            if (!(a > 0.0) || !(sk > 0.0)) continue;
+            // A visited class with no service law (has_service_law is the only
+            // sound precondition of dist_to_map) is served exponentially at its
+            // mean, as mam_bgchain_classph.m does for an empty or NaN process.
+            Map<T> phk;
+            if (L.has_service_law(i, k)) {
+                phk = map_scale(lang::dist_to_map(L.service[i][k]), S(i, k));
+            } else {
+                const T rate_k = T(num_traits<T>::from_int(1) / S(i, k));
+                phk.D0 = Matrix<T>(1, 1, T(-rate_k));
+                phk.D1 = Matrix<T>(1, 1, rate_k);
+            }
+            const std::size_t n = phk.D0.rows();
+            if (n > 1) ph.nonexp = true;
+            std::vector<T> pik = map_pie(phk);
+            const T wgt = num_traits<T>::from_double((flows[oi] / ftot) * (a / atot));
+            for (T& v : pik) v = T(v * wgt);
+            pies.push_back(pik);
+            gens.push_back(phk.D0);
+            ntot += n;
+        }
+    }
+    if (gens.empty()) return ph;
+    ph.present = true;
+    ph.alpha.assign(ntot, zero);
+    ph.Tm = Matrix<T>(ntot, ntot, zero);
+    std::size_t pos = 0;
+    T asum = zero;
+    for (std::size_t g = 0; g < gens.size(); ++g) {
+        const std::size_t n = gens[g].rows();
+        for (std::size_t p = 0; p < n; ++p) {
+            ph.alpha[pos + p] = pies[g][p];
+            asum += pies[g][p];
+            for (std::size_t q = 0; q < n; ++q) ph.Tm(pos + p, pos + q) = gens[g](p, q);
+        }
+        pos += n;
+    }
+    if (num_traits<T>::to_double(asum) > 0.0)
+        for (T& v : ph.alpha) v = T(v / asum);
+    return ph;
+}
+
+/**
+ * Support stations at which the chain carries the service phase
+ * (mam_bgchain_phased.m): FCFS, or HOL or FCFSPRPRIO, which bgchain admits only
+ * with a single priority level, where they ARE FCFS, with some background class
+ * holding jobs there served under a law with a component of order above one.
+ *
+ * @param sched discipline of each support station
+ * @param phb   phb[b][i], the law of background class b at support station i
+ * @param supp  supp[i][b]: support station i is on the route of background
+ *              class b (empty: every station is)
+ * @param Nb    population of each background class
+ * @return the phased support stations, 0-based, in increasing order
+ */
+template <class T>
+std::vector<std::size_t> bgchain_phased_stations(const std::vector<lang::SchedStrategy>& sched,
+                                                 const std::vector<std::vector<BgchainClassPh<T>>>& phb,
+                                                 const std::vector<std::vector<bool>>& supp,
+                                                 const std::vector<int>& Nb) {
+    std::vector<std::size_t> out;
+    for (std::size_t i = 0; i < sched.size(); ++i) {
+        if (sched[i] != lang::SchedStrategy::FCFS && sched[i] != lang::SchedStrategy::HOL &&
+            sched[i] != lang::SchedStrategy::FCFSPRPRIO)
+            continue;
+        for (std::size_t b = 0; b < Nb.size(); ++b) {
+            const bool on = supp.empty() || supp[i][b];
+            if (Nb[b] > 0 && on && phb[b][i].present && phb[b][i].nonexp) {
+                out.push_back(i);
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+namespace bgchain_detail {
+
+/** nchoosek in floating point, rounded, for the phase-augmented state count. */
+inline double phase_binomial(int n, int k) {
+    if (k < 0 || k > n) return 0.0;
+    const int kk = std::min(k, n - k);
+    double acc = 1.0;
+    for (int t = 1; t <= kk; ++t) acc = acc * static_cast<double>(n - kk + t) / static_cast<double>(t);
+    return std::round(acc);
+}
+
+inline double phase_insvc_rec(std::size_t b, int left, const std::vector<int>& nv,
+                              const std::vector<int>& P) {
+    if (b == nv.size()) return (left == 0) ? 1.0 : 0.0;
+    double tot = 0.0;
+    for (int sb = 0; sb <= std::min(nv[b], left); ++sb) {
+        const double ways = (P[b] > 0) ? phase_binomial(sb + P[b] - 1, P[b] - 1) : (sb == 0 ? 1.0 : 0.0);
+        if (ways > 0.0) tot += ways * phase_insvc_rec(b + 1, left - sb, nv, P);
+    }
+    return tot;
+}
+
+inline double phase_count_rec(std::size_t idx, const std::vector<int>& rem,
+                              const std::vector<std::vector<bool>>& supp,
+                              const std::vector<std::size_t>& phs,
+                              const std::vector<std::vector<int>>& nph,
+                              const std::vector<double>& nsrv, const std::vector<int>& mfree) {
+    const std::size_t B = rem.size();
+    if (idx == phs.size()) {
+        double tot = 1.0;
+        for (std::size_t b = 0; b < B; ++b) {
+            const double sp = (mfree[b] == 0) ? (rem[b] == 0 ? 1.0 : 0.0)
+                                              : phase_binomial(rem[b] + mfree[b] - 1, mfree[b] - 1);
+            tot *= sp;
+            if (tot == 0.0) return 0.0;
+        }
+        return tot;
+    }
+    const std::size_t i0 = phs[idx];
+    std::vector<int> ub(B, 0);
+    for (std::size_t b = 0; b < B; ++b) ub[b] = supp[i0][b] ? rem[b] : 0;
+    std::vector<int> nv(B, 0);
+    std::vector<int> rem2(B, 0);
+    const int c = static_cast<int>(std::llround(nsrv[i0]));
+    double tot = 0.0;
+    while (true) {
+        int s = 0;
+        for (std::size_t b = 0; b < B; ++b) s += nv[b];
+        const double f = phase_insvc_rec(0, std::min(s, c), nv, nph[i0]);
+        if (f > 0.0) {
+            for (std::size_t b = 0; b < B; ++b) rem2[b] = rem[b] - nv[b];
+            tot += f * phase_count_rec(idx + 1, rem2, supp, phs, nph, nsrv, mfree);
+        }
+        std::size_t b = 0;
+        while (b < B && nv[b] == ub[b]) {
+            nv[b] = 0;
+            ++b;
+        }
+        if (b >= B) break;
+        ++nv[b];
+    }
+    return tot;
+}
+
+}  // namespace bgchain_detail
+
+/**
+ * Number of states of the phase-augmented chain without building it
+ * (mam_bgchain_phasecount.m): the compositions of each class's population over
+ * its stations, weighted by the in-service configurations of the phased stations.
+ *
+ * @param Nb   population of each background class
+ * @param supp supp[i][b]: support station i is on the route of background class b
+ * @param phs  the phased support stations, 0-based
+ * @param nph  nph[i][b], phases of class b at station i (read at phased i only)
+ * @param nsrv servers of each support station
+ * @return the number of states, as a double
+ */
+inline double bgchain_phase_count(const std::vector<int>& Nb, const std::vector<std::vector<bool>>& supp,
+                                  const std::vector<std::size_t>& phs,
+                                  const std::vector<std::vector<int>>& nph,
+                                  const std::vector<double>& nsrv) {
+    const std::size_t B = Nb.size();
+    const std::size_t Mc = supp.size();
+    std::vector<int> mfree(B, 0);
+    for (std::size_t b = 0; b < B; ++b)
+        for (std::size_t i = 0; i < Mc; ++i)
+            if (supp[i][b] && std::find(phs.begin(), phs.end(), i) == phs.end()) ++mfree[b];
+    return bgchain_detail::phase_count_rec(0, Nb, supp, phs, nph, nsrv, mfree);
+}
+
+/**
+ * The background chain with a SERVICE-PHASE AXIS at the stations phs
+ * (mam_bgchain_ctmc_phased.m). Same arguments and result layout as
+ * mam_bgchain_ctmc, plus the class laws phb[b][i] and the disciplines.
+ *
+ * The state is the population vector plus, at each phased station, the counts
+ * of its min(e,c) jobs in service over the (class, phase) pairs. A job in phase
+ * p moves to q at rate f*T(p,q) and completes at f*t(p), with f = held/min(e,c)
+ * and held = cshare[i][e]; on a completion with jobs waiting the next job is
+ * drawn in RANDOM ORDER among the waiting ones and starts in phase p' with
+ * probability alpha(p'); an arrival finding a free server starts the same way.
+ * With one closed class this is exact under FCFS. A completion routed back to
+ * its own station leaves and re-enters.
+ */
+template <class T>
+BgchainCtmc<T> mam_bgchain_ctmc_phased(const std::vector<int>& Nb,
+                                       const std::vector<std::vector<T>>& STb,
+                                       const std::vector<Matrix<T>>& Pb,
+                                       const std::vector<lang::SchedStrategy>& sched,
+                                       const std::vector<double>& nsrv,
+                                       const std::vector<std::vector<double>>& cshare,
+                                       const std::vector<std::vector<bool>>& suppIn,
+                                       std::size_t states_max,
+                                       const std::vector<std::vector<BgchainClassPh<T>>>& phb,
+                                       const std::vector<std::size_t>& phs) {
+    const T zero = num_traits<T>::from_int(0);
+    const T one = num_traits<T>::from_int(1);
+    const std::size_t Mc = STb.size();
+    const std::size_t B = Nb.size();
+    std::vector<std::vector<bool>> supp = suppIn;
+    if (supp.empty()) supp.assign(Mc, std::vector<bool>(B, true));
+    std::vector<bool> isph(Mc, false);
+    for (std::size_t i : phs) isph[i] = true;
+
+    std::vector<std::vector<T>> mu(Mc, std::vector<T>(B, zero));
+    for (std::size_t b = 0; b < B; ++b)
+        for (std::size_t i = 0; i < Mc; ++i)
+            if (num_traits<T>::to_double(STb[i][b]) > 0.0) mu[i][b] = T(one / STb[i][b]);
+
+    // phase-type law of every class at every phased station; order 1 when absent
+    std::vector<std::vector<std::vector<T>>> pa(Mc, std::vector<std::vector<T>>(B));
+    std::vector<std::vector<Matrix<T>>> pT(Mc, std::vector<Matrix<T>>(B));
+    std::vector<std::vector<std::vector<T>>> pt(Mc, std::vector<std::vector<T>>(B));
+    std::vector<std::vector<int>> nph(Mc, std::vector<int>(B, 1));
+    std::vector<std::vector<std::size_t>> off(Mc, std::vector<std::size_t>(B, 0));
+    std::vector<std::size_t> nphs(Mc, 0);
+    std::vector<int> cint(Mc, 0);
+    for (std::size_t i : phs) {
+        std::size_t o = 0;
+        for (std::size_t b = 0; b < B; ++b) {
+            if (phb[b][i].present) {
+                pa[i][b] = phb[b][i].alpha;
+                pT[i][b] = phb[b][i].Tm;
+            } else {
+                pa[i][b].assign(1, one);
+                const T rate = (num_traits<T>::to_double(mu[i][b]) > 0.0) ? mu[i][b] : one;
+                pT[i][b] = Matrix<T>(1, 1, T(-rate));
+            }
+            const std::size_t n = pa[i][b].size();
+            pt[i][b].assign(n, zero);
+            for (std::size_t p = 0; p < n; ++p) {
+                T rs = zero;
+                for (std::size_t q = 0; q < n; ++q) rs += pT[i][b](p, q);
+                pt[i][b][p] = T(-rs);
+            }
+            nph[i][b] = static_cast<int>(n);
+            off[i][b] = o;
+            o += n;
+        }
+        nphs[i] = o;
+        cint[i] = static_cast<int>(std::llround(nsrv[i]));
+    }
+
+    const double nbound = bgchain_phase_count(Nb, supp, phs, nph, nsrv);
+    if (nbound > static_cast<double>(states_max))
+        throw NumericError(ErrorKind{"StateSpace"},
+            "mam_bgchain_ctmc_phased: the background chain of this model has " +
+            std::to_string(static_cast<long long>(nbound)) + " states, above the limit of " +
+            std::to_string(states_max) + ". The chain enumerates the closed-class population vector "
+            "over the " + std::to_string(Mc) + " stations the closed classes visit, together with the "
+            "service phases of the jobs in service at its FCFS stations, and it carries " +
+            std::to_string(B) + " classes. Lower options.config.bgaggr to aggregate more of the closed "
+            "chains into fewer classes, raise options.config.bgstates_max to solve it anyway, or reduce "
+            "the closed populations or the order of the service processes.");
+
+    // state vector: population n(i,b) at b*Mc+i, then the in-service vector of
+    // each phased station in the order of phs
+    std::vector<std::size_t> insOff(Mc, 0);
+    std::size_t Lv = Mc * B;
+    for (std::size_t i : phs) {
+        insOff[i] = Lv;
+        Lv += nphs[i];
+    }
+
+    std::vector<int> v0(Lv, 0);
+    for (std::size_t b = 0; b < B; ++b) {
+        std::size_t first = 0;
+        for (std::size_t i = 0; i < Mc; ++i)
+            if (supp[i][b]) {
+                first = i;
+                break;
+            }
+        v0[b * Mc + first] = Nb[b];
+    }
+    for (std::size_t i : phs) {
+        int e = 0;
+        for (std::size_t b = 0; b < B; ++b) e += v0[b * Mc + i];
+        int freeSrv = std::min(e, cint[i]);
+        for (std::size_t b = 0; b < B; ++b) {
+            const int take = std::min(freeSrv, v0[b * Mc + i]);
+            if (take > 0) {
+                std::size_t p0 = 0;
+                while (p0 + 1 < pa[i][b].size() && !(num_traits<T>::to_double(pa[i][b][p0]) > 0.0)) ++p0;
+                v0[insOff[i] + off[i][b] + p0] += take;
+                freeSrv -= take;
+            }
+        }
+    }
+
+    // successors of a class-b arrival at station j, appended with their rates
+    auto arrive = [&](std::vector<int> v, std::size_t j, std::size_t b, const T& rate,
+                      std::vector<std::vector<int>>& dest, std::vector<T>& drate) -> void {
+        ++v[b * Mc + j];
+        int ej = 0;
+        for (std::size_t bb = 0; bb < B; ++bb) ej += v[bb * Mc + j];
+        if (!isph[j] || ej - 1 >= cint[j]) {
+            dest.push_back(v);
+            drate.push_back(rate);
+            return;
+        }
+        for (std::size_t p = 0; p < pa[j][b].size(); ++p) {
+            if (!(num_traits<T>::to_double(pa[j][b][p]) > 0.0)) continue;
+            std::vector<int> v3 = v;
+            ++v3[insOff[j] + off[j][b] + p];
+            dest.push_back(v3);
+            drate.push_back(T(rate * pa[j][b][p]));
+        }
+    };
+    // after a departure at phased station i, a waiting job enters service in random order
+    auto start = [&](const std::vector<int>& v, std::size_t i, std::vector<std::vector<int>>& dest,
+                     std::vector<T>& wts) -> void {
+        int ei = 0;
+        for (std::size_t bb = 0; bb < B; ++bb) ei += v[bb * Mc + i];
+        if (ei < cint[i]) {
+            dest.push_back(v);
+            wts.push_back(one);
+            return;
+        }
+        std::vector<int> wait(B, 0);
+        int tot = 0;
+        for (std::size_t bb = 0; bb < B; ++bb) {
+            int sb = 0;
+            for (int p = 0; p < nph[i][bb]; ++p) sb += v[insOff[i] + off[i][bb] + static_cast<std::size_t>(p)];
+            wait[bb] = v[bb * Mc + i] - sb;
+            tot += wait[bb];
+        }
+        if (tot <= 0) {
+            dest.push_back(v);
+            wts.push_back(one);
+            return;
+        }
+        for (std::size_t bb = 0; bb < B; ++bb) {
+            if (wait[bb] <= 0) continue;
+            const T share = num_traits<T>::from_double(static_cast<double>(wait[bb]) / static_cast<double>(tot));
+            for (std::size_t p = 0; p < pa[i][bb].size(); ++p) {
+                if (!(num_traits<T>::to_double(pa[i][bb][p]) > 0.0)) continue;
+                std::vector<int> v3 = v;
+                ++v3[insOff[i] + off[i][bb] + p];
+                dest.push_back(v3);
+                wts.push_back(T(share * pa[i][bb][p]));
+            }
+        }
+    };
+
+    std::vector<std::vector<int>> states;
+    std::map<std::vector<int>, std::size_t> index;
+    states.push_back(v0);
+    index[v0] = 0;
+    std::vector<std::size_t> rowsI, rowsJ;
+    std::vector<T> rowsV;
+    std::vector<std::vector<std::vector<T>>> tputs;
+    std::vector<std::vector<double>> caps;
+    std::vector<std::vector<std::vector<double>>> ushares;
+
+    for (std::size_t h = 0; h < states.size(); ++h) {
+        const std::vector<int> v = states[h];
+        std::vector<std::vector<int>> dest;
+        std::vector<T> drate;
+        std::vector<std::vector<T>> tp(Mc, std::vector<T>(B, zero));
+        std::vector<double> cb(Mc, 0.0);
+        std::vector<std::vector<double>> us(Mc, std::vector<double>(B, 0.0));
+        for (std::size_t i = 0; i < Mc; ++i) {
+            int e = 0;
+            for (std::size_t b = 0; b < B; ++b) e += v[b * Mc + i];
+            if (e == 0) continue;
+            double held_d;
+            if (sched[i] == lang::SchedStrategy::INF) {
+                held_d = static_cast<double>(e);
+            } else {
+                const std::size_t ecap =
+                    std::min<std::size_t>(static_cast<std::size_t>(e), cshare[i].size() - 1);
+                held_d = cshare[i][ecap];
+            }
+            if (!(held_d > 0.0)) continue;
+            cb[i] = held_d;
+            if (!isph[i]) {
+                const T held = num_traits<T>::from_double(held_d);
+                for (std::size_t b = 0; b < B; ++b) {
+                    const int nib = v[b * Mc + i];
+                    if (nib == 0 || mu[i][b] == zero) continue;
+                    const T frac = num_traits<T>::from_double(static_cast<double>(nib) / static_cast<double>(e));
+                    const T r = T(held * frac * mu[i][b]);
+                    tp[i][b] = r;
+                    us[i][b] = static_cast<double>(nib) / static_cast<double>(e);
+                    for (std::size_t j = 0; j < Mc; ++j) {
+                        if (j == i) continue;
+                        if (!(num_traits<T>::to_double(Pb[b](i, j)) > 0.0)) continue;
+                        std::vector<int> v2 = v;
+                        --v2[b * Mc + i];
+                        arrive(v2, j, b, T(r * Pb[b](i, j)), dest, drate);
+                    }
+                }
+                continue;
+            }
+            const int nsv = std::min(e, cint[i]);
+            const T f = num_traits<T>::from_double(held_d / static_cast<double>(nsv));
+            for (std::size_t b = 0; b < B; ++b) {
+                const std::size_t base = insOff[i] + off[i][b];
+                const std::size_t np = static_cast<std::size_t>(nph[i][b]);
+                int sb = 0;
+                for (std::size_t p = 0; p < np; ++p) sb += v[base + p];
+                us[i][b] = static_cast<double>(sb) / static_cast<double>(nsv);
+                for (std::size_t p = 0; p < np; ++p) {
+                    const int mcount = v[base + p];
+                    if (mcount == 0) continue;
+                    const T fm = T(f * num_traits<T>::from_int(mcount));
+                    for (std::size_t q = 0; q < np; ++q) {
+                        if (q == p || !(num_traits<T>::to_double(pT[i][b](p, q)) > 0.0)) continue;
+                        std::vector<int> v2 = v;
+                        --v2[base + p];
+                        ++v2[base + q];
+                        dest.push_back(v2);
+                        drate.push_back(T(fm * pT[i][b](p, q)));
+                    }
+                    const T rc = T(fm * pt[i][b][p]);
+                    if (!(num_traits<T>::to_double(rc) > 0.0)) continue;
+                    tp[i][b] += rc;
+                    std::vector<int> v2 = v;
+                    --v2[b * Mc + i];
+                    --v2[base + p];
+                    std::vector<std::vector<int>> d1;
+                    std::vector<T> w1;
+                    start(v2, i, d1, w1);
+                    for (std::size_t t = 0; t < d1.size(); ++t)
+                        for (std::size_t j = 0; j < Mc; ++j) {
+                            if (!(num_traits<T>::to_double(Pb[b](i, j)) > 0.0)) continue;
+                            arrive(d1[t], j, b, T(rc * Pb[b](i, j) * w1[t]), dest, drate);
+                        }
+                }
+            }
+        }
+        tputs.push_back(tp);
+        caps.push_back(cb);
+        ushares.push_back(us);
+        for (std::size_t d = 0; d < dest.size(); ++d) {
+            std::size_t tIdx;
+            const auto it = index.find(dest[d]);
+            if (it == index.end()) {
+                tIdx = states.size();
+                states.push_back(dest[d]);
+                index[dest[d]] = tIdx;
+            } else {
+                tIdx = it->second;
+            }
+            if (tIdx == h) continue;
+            rowsI.push_back(h);
+            rowsJ.push_back(tIdx);
+            rowsV.push_back(drate[d]);
+        }
+    }
+
+    const std::size_t nstates = states.size();
+    Matrix<T> Q(nstates, nstates, zero);
+    for (std::size_t t = 0; t < rowsI.size(); ++t) Q(rowsI[t], rowsJ[t]) += rowsV[t];
+
+    BgchainCtmc<T> out;
+    out.nstates = nstates;
+    out.space.assign(nstates, std::vector<std::vector<int>>(Mc, std::vector<int>(B, 0)));
+    out.totocc.assign(nstates, std::vector<int>(Mc, 0));
+    for (std::size_t s = 0; s < nstates; ++s)
+        for (std::size_t b = 0; b < B; ++b)
+            for (std::size_t i = 0; i < Mc; ++i) {
+                out.space[s][i][b] = states[s][b * Mc + i];
+                out.totocc[s][i] += states[s][b * Mc + i];
+            }
+    out.Q = mc::ctmc_makeinfgen(Q);
+    if (nstates == 1) {
+        out.pi.assign(1, one);
+    } else {
+        out.pi = mc::ctmc_solve(out.Q);
+    }
+    T tot = zero;
+    for (T& v : out.pi) {
+        if (num_traits<T>::to_double(v) < 0.0) v = zero;
+        tot += v;
+    }
+    if (tot != zero)
+        for (T& v : out.pi) v /= tot;
+
+    out.QLen.assign(Mc, std::vector<T>(B, zero));
+    out.Tput.assign(Mc, std::vector<T>(B, zero));
+    out.Ubusy.assign(Mc, std::vector<T>(B, zero));
+    for (std::size_t s = 0; s < nstates; ++s) {
+        const T p = out.pi[s];
+        if (p == zero) continue;
+        for (std::size_t i = 0; i < Mc; ++i)
+            for (std::size_t b = 0; b < B; ++b) {
+                out.QLen[i][b] += T(p * num_traits<T>::from_int(out.space[s][i][b]));
+                out.Tput[i][b] += T(p * tputs[s][i][b]);
+                if (sched[i] != lang::SchedStrategy::INF)
+                    out.Ubusy[i][b] += T(p * num_traits<T>::from_double(caps[s][i] * ushares[s][i][b] / nsrv[i]));
+            }
+    }
+    for (std::size_t i = 0; i < Mc; ++i)
+        if (sched[i] == lang::SchedStrategy::INF) out.Ubusy[i] = out.QLen[i];
     return out;
 }
 
@@ -858,6 +1416,40 @@ double bgchain_states(const qn::NetworkStruct<T>& L, const MamOptions& opt) {
             n *= binomial(Nb + static_cast<double>(m) - 1.0, static_cast<double>(m) - 1.0);
             if (!std::isfinite(n)) return std::numeric_limits<double>::infinity();
         }
+        // A FCFS station serving a non-exponential law carries the
+        // phases of its jobs in service (mam_bgchain_ctmc_phased), which multiplies
+        // the count. The phase-free count is a lower bound of it, so a chain
+        // already above any usable size is not enumerated further.
+        if (n <= 1e6) {
+            const std::size_t Bm = members.size();
+            std::vector<int> Nbs(Bm, 0);
+            std::vector<std::vector<bool>> suppm(Mc, std::vector<bool>(Bm, false));
+            std::vector<std::vector<BgchainClassPh<T>>> phb(Bm, std::vector<BgchainClassPh<T>>(Mc));
+            const std::vector<double> flowOne(C, 1.0);   // the phase COUNT does not depend on the weights
+            std::vector<lang::SchedStrategy> schedC(Mc, lang::SchedStrategy::FCFS);
+            std::vector<double> nsrvC(Mc, 1.0);
+            for (std::size_t ii = 0; ii < Mc; ++ii) {
+                schedC[ii] = L.stations[cst[ii]].sched;
+                nsrvC[ii] = L.stations[cst[ii]].nservers;
+            }
+            for (std::size_t b = 0; b < Bm; ++b) {
+                for (std::size_t o : members[b]) {
+                    Nbs[b] += static_cast<int>(std::llround(dem.Nchain[o]));
+                    for (std::size_t ii = 0; ii < Mc; ++ii)
+                        if (num_traits<T>::to_double(dem.Vchain(cst[ii], o)) > 1e-14) suppm[ii][b] = true;
+                }
+                for (std::size_t ii = 0; ii < Mc; ++ii)
+                    phb[b][ii] = bgchain_class_ph(L, dem, dem.ST, cst[ii], members[b], flowOne);
+            }
+            const std::vector<std::size_t> phs = bgchain_phased_stations(schedC, phb, suppm, Nbs);
+            if (!phs.empty()) {
+                std::vector<std::vector<int>> nph(Mc, std::vector<int>(Bm, 1));
+                for (std::size_t ii = 0; ii < Mc; ++ii)
+                    for (std::size_t b = 0; b < Bm; ++b)
+                        if (phb[b][ii].present) nph[ii][b] = static_cast<int>(phb[b][ii].alpha.size());
+                n = bgchain_phase_count(Nbs, suppm, phs, nph, nsrvC);
+            }
+        }
         worst = std::max(worst, n);
     }
     return worst;
@@ -948,7 +1540,7 @@ mva::MvaSolution<T> solver_mam_bgchain(const qn::NetworkStruct<T>& L, const MamO
     std::vector<double> lambdaChain(C, 0.0);
     std::map<std::size_t, Map<T>> chainArrival;
     for (std::size_t c : openChains) {
-        const std::size_t isrc = L.classes[L.inchain[c][0] - 1].refstat;  // 1-based
+        const std::size_t isrc = ::line::api::sn_get_refstat_chain(L)[c];  // 1-based chain anchor
         double lam = 0.0;
         std::vector<Mmap<T>> parts;
         for (std::size_t k : L.inchain[c]) {
@@ -1157,8 +1749,20 @@ mva::MvaSolution<T> solver_mam_bgchain(const qn::NetworkStruct<T>& L, const MamO
                 cshareC[ii] = cshare[cst[ii]];
             }
 
-            const BgchainCtmc<T> bg =
-                mam_bgchain_ctmc(Nb, STb, Pb, isinfC, nsrvC, cshareC, suppb, states_max);
+            // Service law of each background class at each support station: the
+            // chain carries the phases of the jobs in service wherever a FCFS
+            // station serves a non-exponential law (mam_bgchain_phased.m).
+            std::vector<lang::SchedStrategy> schedC(Mc, lang::SchedStrategy::FCFS);
+            std::vector<std::vector<BgchainClassPh<T>>> phb(B, std::vector<BgchainClassPh<T>>(Mc));
+            for (std::size_t ii = 0; ii < Mc; ++ii) schedC[ii] = L.stations[cst[ii]].sched;
+            for (std::size_t b = 0; b < B; ++b)
+                for (std::size_t ii = 0; ii < Mc; ++ii)
+                    phb[b][ii] = bgchain_class_ph(L, dem, S, cst[ii], members[b], Xclosed);
+            const std::vector<std::size_t> phs = bgchain_phased_stations(schedC, phb, suppb, Nb);
+
+            const BgchainCtmc<T> bg = phs.empty()
+                ? mam_bgchain_ctmc(Nb, STb, Pb, isinfC, nsrvC, cshareC, suppb, states_max)
+                : mam_bgchain_ctmc_phased(Nb, STb, Pb, schedC, nsrvC, cshareC, suppb, states_max, phb, phs);
 
             // ---- closed-class metrics of every chain this pass carries EXACTLY:
             // the tagged one always, and every chain when nothing was aggregated.
@@ -1194,7 +1798,7 @@ mva::MvaSolution<T> solver_mam_bgchain(const qn::NetworkStruct<T>& L, const MamO
                         sol.R(i, k - 1) = (num_traits<T>::to_double(x) > 1e-14) ? T(q / x) : zero;
                     }
                 }
-                const std::size_t iref = L.classes[L.inchain[rb][0] - 1].refstat;  // 1-based
+                const std::size_t iref = ::line::api::sn_get_refstat_chain(L)[rb];  // 1-based chain anchor
                 T tputref = zero;
                 for (std::size_t k : L.inchain[rb]) tputref += sol.Tp(iref - 1, k - 1);
                 const double vref = num_traits<T>::to_double(dem.Vchain(iref - 1, rb));
@@ -1303,7 +1907,7 @@ mva::MvaSolution<T> solver_mam_bgchain(const qn::NetworkStruct<T>& L, const MamO
 
                             const std::size_t nphases = Da.D0.rows() * esup.size() * msTotal;
                             if (nphases > phases_max)
-                                throw UnsupportedError(ErrorKind{"StateSpace"},
+                                throw NumericError(ErrorKind{"StateSpace"},
                                     "solver_mam_bgchain: the modulated QBD of station " +
                                     std::to_string(i + 1) + " needs " + std::to_string(nphases) +
                                     " phases (" + std::to_string(Da.D0.rows()) + " arrival x " +
@@ -1447,9 +2051,13 @@ mva::MvaSolution<T> solver_mam_bgchain(const qn::NetworkStruct<T>& L, const MamO
         }
     }
 
-    for (std::size_t c = 0; c < C; ++c)
-        for (std::size_t k : L.inchain[c])
-            sol.X[k - 1] = num_traits<T>::from_double(isopenchain[c] ? lambdaChain[c] : Xclosed[c]);
+    // A class's throughput is observed at its OWN reference station: the chain
+    // totals are the throughput of no single class (MATLAB solver_mam_bgchain,
+    // system measures). refstat is 1-based.
+    for (std::size_t k = 0; k < K; ++k) {
+        const std::size_t iref = L.classes[k].refstat;
+        if (iref >= 1 && iref <= M) sol.X[k] = sol.Tp(iref - 1, k);
+    }
     for (std::size_t k = 0; k < K; ++k) {
         T acc = zero;
         for (std::size_t i = 0; i < M; ++i) acc += sol.R(i, k);

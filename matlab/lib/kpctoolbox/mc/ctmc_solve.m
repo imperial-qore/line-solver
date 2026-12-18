@@ -319,9 +319,13 @@ if useKrylov
     end
 end
 
-if nargin == 1
-    p(nnzel)=Qnnz'\ bnnz;
-    if any(isnan(p))
+% THE SAME DIRECT SOLVE AND THE SAME DIAGNOSTICS WITH OR WITHOUT OPTIONS. The
+% singular-system handling below (decompose a generator that trimming split, else
+% refuse) used to run only on the one-argument call, so a caller passing options
+% (SolverCTMC, the kpctoolbox fitters) got the NaN vector back silently on a
+% generator the one-argument call refuses. The C++ twin refuses on every path.
+p(nnzel)=Qnnz'\ bnnz;
+if any(isnan(p))
         % verify if this has become reducible        
         if issym(Qnnz)
             symvariables = symvar(Qnnz); % find all symbolic variables
@@ -353,13 +357,12 @@ if nargin == 1
         % carry. Returning the NaNs would push the ambiguity into the caller's
         % arithmetic silently, so refuse here as this function did before
         % absorbing states were kept.
-        line_error(mfilename, sprintf(['The infinitesimal generator admits no unique stationary distribution: '...
+        % Classified as LINE:numerical:Singular, the id the C++ twin
+        % raises for the same condition (_kb/17-error-vocabulary.md).
+        line_error('LINE:numerical:Singular', mfilename, ['The infinitesimal generator admits no unique stationary distribution: '...
             'the balance equations are singular over a single connected component, which is what several '...
             'recurrent classes look like. Use ctmc_solve_reducible(Q, pi0), which resolves the ambiguity '...
-            'with an initial vector.']));
-    end
-else
-    p(nnzel)=Qnnz'\ bnnz;
+            'with an initial vector.']);
 end
 
 if issym(Q)

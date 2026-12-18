@@ -95,8 +95,12 @@ function [QN,UN,RN,TN,CN,XN,totiter] = solver_mam_bgchain(sn, options)
 % with it part of the variability of the wait. At an FCFS station the service
 % law IS carried, collapsed into one phase-type process scaled by the share, the
 % same collapse SOLVER_MAM_LDQBD documents. The background chain reads only the
-% MEAN closed service time, which is exact under PS by the same insensitivity
-% and a first-moment surrogate under FCFS. The level space is truncated at
+% MEAN closed service time at a PS or INF station, which is exact by the same
+% insensitivity; at a FCFS station serving a non-exponential law it carries the
+% service phases of the closed jobs in service (MAM_BGCHAIN_CTMC_PHASED, since
+% 2026-12-04), which makes a single closed class exact there: a closed
+% Delay+FCFS cycle with Erlang-3 service used to return the exponential answer,
+% 1.3% off SolverCTMC, and now agrees to 1e-16. The level space is truncated at
 % options.cutoff, which costs nothing at the tail probabilities the default
 % chooses.
 %
@@ -210,9 +214,10 @@ end
 %% Open arrival streams
 lambdaChain = zeros(1, C);
 chainArrival = cell(1, C);      % {D0,D1} of the chain source process
+refstatchain = sn_get_refstat_chain(sn);
 for c = openChains
     inchain = sn.inchain{c}(:)';
-    isrc = sn.refstat(inchain(1));
+    isrc = refstatchain(c);
     rates_c = sn.rates(isrc, inchain);
     lambdaChain(c) = sum(rates_c(isfinite(rates_c)));
     acc = [];
@@ -370,8 +375,18 @@ while max(max(abs(TN - TN_1))) > tol && totiter < options.iter_max
             Pb{b} = bgchain_rownorm(Pb{b});
         end
 
+        % Service law of each background class at each support station: the
+        % chain carries the phases of the jobs in service wherever a FCFS
+        % station serves a non-exponential law (MAM_BGCHAIN_PHASED).
+        phb = cell(1, B);
+        for b = 1:B
+            phb{b} = cell(1, Mc);
+            for ii = 1:Mc
+                phb{b}{ii} = mam_bgchain_classph(sn, cst(ii), members{b}, alpha, S, Xclosed, Vchain);
+            end
+        end
         bg = mam_bgchain_ctmc(Nb, STb, Pb, sn.sched(cst), sn.nservers(cst), cshare(cst, :), ...
-            suppb, options);
+            suppb, options, phb);
 
         %% Closed-class metrics of every chain this pass carries EXACTLY: the
         % tagged one always, and every chain when nothing was aggregated.
@@ -417,7 +432,7 @@ while max(max(abs(TN - TN_1))) > tol && totiter < options.iter_max
                     end
                 end
             end
-            iref = sn.refstat(inchain(1));
+            iref = refstatchain(rb);
             vref = sum(Vchain(iref, rb));
             if vref > GlobalConstants.Zero
                 Xclosed(rb) = sum(TN(iref, inchain)) / vref;
@@ -488,12 +503,13 @@ while max(max(abs(TN - TN_1))) > tol && totiter < options.iter_max
 end
 
 %% System measures
-for c = 1:C
-    inchain = sn.inchain{c}(:)';
-    if isopenchain(c)
-        XN(inchain) = lambdaChain(c);
-    else
-        XN(inchain) = Xclosed(c);
+% A class's throughput is observed at its OWN reference station. The chain
+% totals (lambdaChain, Xclosed) are the throughput of no single class once a
+% chain holds several, and with per-class reference stations they are read at
+% the wrong station as well.
+for k = 1:K
+    if sn.refstat(k) > 0
+        XN(k) = TN(sn.refstat(k), k);
     end
 end
 CN = sum(RN, 1);

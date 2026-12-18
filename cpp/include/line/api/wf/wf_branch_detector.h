@@ -30,9 +30,11 @@
  * Shannon entropy of the branch probabilities and therefore need log; both
  * carry the transcendental gate.
  *
- * REFERENCE DEFECT (JAR): calculateBranchDiversity divides the Gini sum by
- * (n-1), so a one-alternative pattern yields a division by zero (NaN in Java).
- * The port rejects n < 2 with an InputError instead of returning a NaN;
+ * ONE-ALTERNATIVE PATTERN: MATLAB wf_calculate_branch_diversity.m, and the JAR
+ * calculateBranchDiversity since 2026-12-03, normalize the Gini sum only when
+ * n > 1 and the probabilities have a positive sum, so a one-alternative pattern
+ * gets Gini 0 there (the JAR formerly divided by n-1 = 0 and returned NaN). This
+ * port still rejects n < 2 with an InputError instead of returning Gini 0;
  * detect_branches never emits such a pattern, so no detected pattern is
  * affected.
  */

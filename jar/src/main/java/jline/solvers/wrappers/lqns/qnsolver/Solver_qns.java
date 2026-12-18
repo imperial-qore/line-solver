@@ -3,7 +3,9 @@ package jline.solvers.wrappers.lqns.qnsolver;
 import jline.io.LineExternalException;
 import jline.io.ErrorId;
 import java.io.File;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import jline.lang.constant.NodeType;
 
 import jline.GlobalConstants;
 import jline.VerboseLevel;
@@ -102,11 +104,11 @@ public class Solver_qns {
             Matrix alpha = demandResults.alpha;
             Matrix Xchain = Matrix.zeros(1, sn.nchains);
             for (int c = 0; c < sn.nchains; c++) {
-                // sn.refstat is indexed by CLASS, so the chain's reference station is read
-                // through the chain's first class, as writeJMVA and snGetDemandsChain both do.
+                // sn.refstat is indexed by CLASS, so the chain's reference station comes
+                // from SnGetRefstatChain, as writeJMVA and snGetDemandsChain both do.
                 // Indexing it with the chain number lands on an unrelated class's reference
                 // station once class switching makes the two index spaces differ.
-                int refstat = (int) sn.refstat.get((int) sn.inchain.get(c).get(0));
+                int refstat = (int) demandResults.refstatchain.get(c, 0);
                 double tChainRefstat = parsed.Tchain.get(refstat, c);
                 if (tChainRefstat > 0) Xchain.set(0, c, tChainRefstat);
                 else {
@@ -216,8 +218,17 @@ public class Solver_qns {
         Matrix Qchain = new Matrix(sn.nstations, nchains);
         Matrix Wchain = new Matrix(sn.nstations, nchains);
         Matrix Tchain = new Matrix(sn.nstations, nchains);
-        Uchain.fill(0.0); Qchain.fill(0.0); Wchain.fill(0.0); Tchain.fill(0.0);
-
+        Matrix[] metrics = {Qchain, Wchain, Uchain, Tchain};
+        // writeJMVA exports only queues and delays. Source throughput is derived later.
+        Map<String, Integer> expected = new LinkedHashMap<>();
+        for (int i = 0; i < sn.nstations; i++) {
+            int node = (int) sn.stationToNode.get(i);
+            NodeType type = sn.nodetype.get(node);
+            if (type == NodeType.Queue || type == NodeType.Delay) {
+                expected.put(sn.nodenames.get(node), i);
+            }
+        }
+        int stride = nchains == 1 ? 1 : nchains + 1;
         if (!resultFile.exists()) {
             // qnsolver exits 0 on a parse error, so the exit-code branch never fires and its
             // own message is the only evidence of what it rejected. Carry it here or a build
@@ -229,79 +240,58 @@ public class Solver_qns {
         try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(resultFile))) {
             String line;
             while ((line = reader.readLine()) != null) {
-                if (line.contains(",") && !line.contains("$")) {
-                    // The stride is set by the CHAIN count: qnsolver writes a per-chain column
-                    // plus an aggregate one for each of Q, R, U and X, and drops the aggregate
-                    // entirely at one chain. Switching on nclasses agrees only while classes and
-                    // chains are in bijection; with class switching folding two classes into one
-                    // chain the length guard below rejects every row and the table comes back zero.
-                    ParsedLine parsed = (nchains == 1)
-                            ? parseDollarOutputSingleClass(line, nchains)
-                            : parseDollarOutput(line, nchains);
-                    if (parsed != null) {
-                        int stationIdx = -1;
-                        for (int i = 0; i < sn.nstations; i++) {
-                            int nodeIdx = (int) sn.stationToNode.get(i);
-                            String stationNodeName = sn.nodenames.get(nodeIdx);
-                            if (stationNodeName.equals(parsed.statName)) { stationIdx = i; break; }
-                        }
-                        if (stationIdx != -1) {
-                            for (int c = 0; c < nchains; c++) {
-                                Qchain.set(stationIdx, c, parsed.Q[c]);
-                                Wchain.set(stationIdx, c, parsed.W[c]);
-                                Uchain.set(stationIdx, c, parsed.U[c]);
-                                Tchain.set(stationIdx, c, parsed.T[c]);
+                if (line.trim().isEmpty()) {
+                    continue;
+                }
+                String[] fields = line.split(",", -1);
+                String station = fields[0].trim();
+                if ("Station".equals(station) && fields.length > 1 && fields[1].trim().startsWith("$Q")
+                        && "$X".equals(fields[fields.length - 1].trim())) {
+                    continue;
+                }
+                int firstValue = fields.length - metrics.length * stride;
+                if (firstValue > 1) {
+                    // qnsolver writes the station label verbatim, including embedded commas.
+                    station = String.join(",", java.util.Arrays.copyOf(fields, firstValue)).trim();
+                }
+                Integer index = expected.remove(station);
+                if (index == null || firstValue < 1) {
+                    throw new LineExternalException(ErrorId.external("LQNS"),
+                            "Unexpected, duplicate or incomplete qnsolver row: " + line);
+                }
+                for (int metric = 0; metric < metrics.length; metric++) {
+                    for (int col = 0; col < stride; col++) {
+                        String field = fields[firstValue + metric * stride + col].trim();
+                        // The native solver writes 'inf' for an unbounded queue or response time.
+                        double value;
+                        if ("inf".equalsIgnoreCase(field) || "infinity".equalsIgnoreCase(field)) {
+                            value = Double.POSITIVE_INFINITY;
+                        } else {
+                            try {
+                                value = Double.parseDouble(field);
+                            } catch (NumberFormatException e) {
+                                throw new LineExternalException(ErrorId.external("LQNS"),
+                                        "Invalid qnsolver value '" + field + "' for " + station, e);
                             }
+                            if (!Double.isFinite(value)) {
+                                throw new LineExternalException(ErrorId.external("LQNS"),
+                                        "Invalid qnsolver value '" + field + "' for " + station);
+                            }
+                        }
+                        if (col < nchains) {
+                            metrics[metric].set(index, col, value);
                         }
                     }
                 }
             }
-        } catch (Exception e) {
-            throw new RuntimeException(e);
+        } catch (java.io.IOException e) {
+            throw new LineExternalException(ErrorId.external("LQNS"), "Cannot read " + resultFile, e);
+        }
+        if (!expected.isEmpty()) {
+            throw new LineExternalException(ErrorId.external("LQNS"),
+                    "Missing qnsolver results for stations " + expected.keySet());
         }
         return new ParsedResults(Uchain, Qchain, Wchain, Tchain);
-    }
-
-    private ParsedLine parseDollarOutput(String line, int nchains) {
-        String[] parts = line.replace(" ", "").split(",");
-        if (parts.length < 1 + 4 * (nchains + 1)) return null;
-        String statName = parts[0];
-        double[] Q = new double[nchains];
-        double[] W = new double[nchains];
-        double[] U = new double[nchains];
-        double[] T = new double[nchains];
-        int ptr = 1;
-        for (int r = 0; r < nchains; r++) Q[r] = parseDoubleOrZero(parts[ptr + r]);
-        ptr += nchains + 1;
-        for (int r = 0; r < nchains; r++) W[r] = parseDoubleOrZero(parts[ptr + r]);
-        ptr += nchains + 1;
-        for (int r = 0; r < nchains; r++) U[r] = parseDoubleOrZero(parts[ptr + r]);
-        ptr += nchains + 1;
-        for (int r = 0; r < nchains; r++) T[r] = parseDoubleOrZero(parts[ptr + r]);
-        return new ParsedLine(statName, Q, W, U, T);
-    }
-
-    private ParsedLine parseDollarOutputSingleClass(String line, int nchains) {
-        String[] parts = line.replace(" ", "").split(",");
-        if (parts.length < 5) return null;
-        String statName = parts[0];
-        double[] Q = new double[nchains];
-        double[] W = new double[nchains];
-        double[] U = new double[nchains];
-        double[] T = new double[nchains];
-        int ptr = 1;
-        for (int r = 0; r < nchains; r++) Q[r] = parseDoubleOrZero(parts[ptr + r]);
-        ptr += 1;
-        for (int r = 0; r < nchains; r++) W[r] = parseDoubleOrZero(parts[ptr + r]);
-        ptr += 1;
-        for (int r = 0; r < nchains; r++) U[r] = parseDoubleOrZero(parts[ptr + r]);
-        ptr += 1;
-        for (int r = 0; r < nchains; r++) T[r] = parseDoubleOrZero(parts[ptr + r]);
-        return new ParsedLine(statName, Q, W, U, T);
-    }
-
-    private static double parseDoubleOrZero(String s) {
-        try { return Double.parseDouble(s); } catch (NumberFormatException e) { return 0.0; }
     }
 
     private boolean deleteDirectory(File dir) {
@@ -310,17 +300,6 @@ public class Solver_qns {
             if (children != null) for (File child : children) deleteDirectory(child);
         }
         return dir.delete();
-    }
-
-    private static final class ParsedLine {
-        final String statName;
-        final double[] Q;
-        final double[] W;
-        final double[] U;
-        final double[] T;
-        ParsedLine(String statName, double[] Q, double[] W, double[] U, double[] T) {
-            this.statName = statName; this.Q = Q; this.W = W; this.U = U; this.T = T;
-        }
     }
 
     private static final class ParsedResults {

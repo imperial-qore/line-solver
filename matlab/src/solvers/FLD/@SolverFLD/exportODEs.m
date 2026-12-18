@@ -50,6 +50,7 @@ options.config.phfit = 'ph';
 sn = sn_nonmarkov_toph(sn, options);
 sys = solver_fluid_symodes(sn, options);
 sys.x0 = build_x0(sys, sn, options);
+sys.lld = export_lld(sys, sn);
 
 modelName = self.model.getName;
 n = sys.nstates;
@@ -78,6 +79,12 @@ if strcmp(sys.form,'J')
     for e = 1:sys.nevents
         L{end+1} = sprintf('%% EVENT %d var=%d type=%s coeff=%.15g', e, ...
             sys.eventVar(e), sys.factorType{e}, sys.coeff(e)); %#ok<AGROW>
+    end
+end
+for i = 1:numel(sys.lld)
+    if ~isempty(sys.lld{i})
+        L{end+1} = sprintf('%% LLD station=%d alpha=%s', i, ...
+            strjoin(arrayfun(@(a) sprintf('%.15g', a), sys.lld{i}, 'UniformOutput', false), ',')); %#ok<AGROW>
     end
 end
 
@@ -197,6 +204,7 @@ switch notation
                 L{end+1} = '\begin{align*}';
                 for e = 1:sys.nevents
                     fd = sys.factorData{e};
+                    fd.ld = ~isempty(sys.lld{fd.station});
                     fstr = factor_tex(sys.eventVar(e), sys.factorType{e}, fd);
                     L{end+1} = sprintf('r_{%d}(\\mathbf{x}) &= %s%s', e, ...
                         term_tex(sys.coeff(e), fstr), tern(e<sys.nevents,'\\','')); %#ok<AGROW>
@@ -226,6 +234,9 @@ if strcmp(sys.form,'J') && any(strcmp('dpsmin', sys.factorType))
 end
 if any(sys.sched(unique(sys.stateStation)) == SchedStrategy.FCFS) && any(strcmp(sys.method, {'matrix','closing'}))
     L{end+1} = '\item For FCFS stations with non-exponential service, the solver may iteratively re-fit the service distributions (non-exponential approximation); the exported system uses the nominal model parameters.';
+end
+if any(~cellfun(@isempty, sys.lld))
+    L{end+1} = '\item At a load-dependent station the capacity is scaled by $\alpha_{i}(n)$, the station rate multiplier read at the continuous mass $n$: linear interpolation of the tabulated $a_{1},\dots,a_{L}$ between consecutive integers, clamped to $a_{1}$ below $n=1$ and to $a_{L}$ above $n=L$ (\texttt{fluid\_lld\_scaling}). An infinite server then clears $x_{v}\,\alpha_{i}(n_{i})$.';
 end
 if isfield(options.config,'hide_immediate') && options.config.hide_immediate
     L{end+1} = '\item \texttt{hide\_immediate} is enabled in the solver options: the numerical integration may further eliminate immediate transitions by state-space reduction; the exported system is the unreduced one.';
@@ -285,6 +296,29 @@ switch sys.form
 end
 end
 
+function lld = export_lld(sys, sn)
+% Per-station load-dependent scaling row carried by the exported drift, or
+% empty. Only the 'closing' drift evaluates alpha(n_i)
+% (ode_rates_closing_factors: psi = min(n,c)*alpha(n), n*alpha(n) at a delay,
+% on the PS, FCFS, DPS and INF branches); 'statedep' and 'softmin' integrate
+% without it and the matrix/pnorm W form has no load dependence, so they
+% typeset none. A row of ones scales nothing and is left out, as the drift
+% leaves it out.
+M = numel(sys.stationNames);
+lld = cell(M,1);
+if ~strcmp(sys.form,'J') || ~strcmp(sys.method,'closing') || ...
+        ~isfield(sn,'lldscaling') || isempty(sn.lldscaling)
+    return
+end
+for i = 1:min(M, size(sn.lldscaling,1))
+    row = sn.lldscaling(i,:);
+    if any(row ~= 1) && any(sn.sched(i) == [SchedStrategy.PS, SchedStrategy.FCFS, ...
+            SchedStrategy.DPS, SchedStrategy.INF])
+        lld{i} = row;
+    end
+end
+end
+
 function [T, varFactor, constTerm] = build_terms(sys)
 % T(s,v): constant coefficient of the term driven by state variable v in
 % the equation of state s; varFactor{v}: factor descriptor of variable v;
@@ -315,6 +349,7 @@ switch sys.form
             if isempty(varFactor{v})
                 fd = sys.factorData{e};
                 fd.type = sys.factorType{e};
+                fd.ld = ~isempty(sys.lld{fd.station});
                 varFactor{v} = fd;
             end
         end
@@ -330,6 +365,7 @@ M = length(sys.stationNames);
 needN = false(M,1);
 needNT = false(M,1); % ntilde (DPS-weighted mass)
 needNH = false(M,1); % nhat (FCFS backlog)
+needA = false(M,1);  % alpha_i (load-dependent scaling)
 gdef = cell(M,1);
 for v = 1:n
     f = varFactor{v};
@@ -337,12 +373,22 @@ for v = 1:n
         continue
     end
     i = f.station;
+    ld = isfield(f,'ld') && f.ld;
+    if ld
+        needA(i) = true;
+        atex = sprintf('\\,\\alpha_{%d}(n_{%d}(\\mathbf{x}))', i, i);
+    else
+        atex = '';
+    end
     switch f.type
         case 'lin'
-            % no auxiliary quantity
+            % no auxiliary quantity, unless alpha_i(n_i) scales an infinite server
+            if ld
+                needN(i) = true;
+            end
         case 'min'
             needN(i) = true;
-            gdef{i} = sprintf('g_{%d}(\\mathbf{x}) &= \\frac{\\min(n_{%d}(\\mathbf{x}),\\, %s)}{n_{%d}(\\mathbf{x})}', i, i, fmtnum(sys.S(i)), i);
+            gdef{i} = sprintf('g_{%d}(\\mathbf{x}) &= \\frac{\\min(n_{%d}(\\mathbf{x}),\\, %s)%s}{n_{%d}(\\mathbf{x})}', i, i, fmtnum(sys.S(i)), atex, i);
         case 'pnorm'
             needN(i) = true;
             gdef{i} = sprintf('g_{%d}(\\mathbf{x}) &= \\Bigl(1 + \\bigl(n_{%d}(\\mathbf{x})/%s\\bigr)^{%s}\\Bigr)^{-1/%s}', ...
@@ -350,7 +396,7 @@ for v = 1:n
         case 'dpsmin'
             needN(i) = true;
             needNT(i) = true;
-            gdef{i} = sprintf('g_{%d}(\\mathbf{x}) &= \\frac{\\min(n_{%d}(\\mathbf{x}),\\, %s)}{\\tilde{n}_{%d}(\\mathbf{x})}', i, i, fmtnum(sys.S(i)), i);
+            gdef{i} = sprintf('g_{%d}(\\mathbf{x}) &= \\frac{\\min(n_{%d}(\\mathbf{x}),\\, %s)%s}{\\tilde{n}_{%d}(\\mathbf{x})}', i, i, fmtnum(sys.S(i)), atex, i);
         case 'dpspw'
             needN(i) = true;
             needNT(i) = true;
@@ -401,6 +447,14 @@ end
 for i = 1:M
     if ~isempty(gdef{i})
         defs{end+1} = sprintf('%s\\\\', gdef{i}); %#ok<AGROW>
+    end
+end
+% alpha_i definitions: the tabulated scaling, read by linear interpolation
+for i = 1:M
+    if needA(i)
+        a = sys.lld{i};
+        defs{end+1} = sprintf('\\alpha_{%d}(n) &= \\mathrm{interp}\\bigl(n;\\ %s\\bigr)\\\\', i, ...
+            strjoin(arrayfun(@fmtnum, a(:)', 'UniformOutput', false), ',\\, ')); %#ok<AGROW>
     end
 end
 % per-class piecewise DPS definitions
@@ -473,7 +527,11 @@ function fstr = factor_tex(v, ftype, fdata)
 % LaTeX of the state-dependent factor of a term driven by variable v
 switch ftype
     case 'lin'
-        fstr = sprintf('x_{%d}', v);
+        if isfield(fdata,'ld') && fdata.ld
+            fstr = sprintf('x_{%d}\\,\\alpha_{%d}(n_{%d}(\\mathbf{x}))', v, fdata.station, fdata.station);
+        else
+            fstr = sprintf('x_{%d}', v);
+        end
     case {'min','pnorm','dpsmin','fcfsw','fcfsws'}
         fstr = sprintf('x_{%d}\\,g_{%d}(\\mathbf{x})', v, fdata.station);
     case 'dpspw'

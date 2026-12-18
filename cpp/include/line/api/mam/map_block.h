@@ -187,7 +187,7 @@ Map<T> block_fallback(const T& E1, const T& E2, const T& G2) {
     const T mu1 = T(E1 - r / two);
     const T mu2 = T(E1 + r / two);
     if (!(num_traits<T>::to_double(mu1) > 0.0))
-        throw InputError(
+        throw NumericError(ErrorKind{"Infeasible"},
             "map_block: the moment set is infeasible for the exact fit, and the reference's "
             "hyperexponential fallback is defined only below SCV 3, where its first branch rate "
             "E1 (1 - sqrt((SCV-1)/2)) is still positive. MATLAB returns the resulting "

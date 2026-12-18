@@ -26,7 +26,8 @@ public final class ReturnWait {
 
         Matrix rhos = new Matrix(1, ds);
         for (int i = 0; i < ds; i++) {
-            rhos.set(0, i, phiAlfa.get(i, 0) / alfaPhiSum);
+            // returnWait.m: rhos = diag(phi*alfa)'/(alfa*phi), so entry i is phi(i)*alfa(i)
+            rhos.set(0, i, phiAlfa.get(i, i) / alfaPhiSum);
         }
 
         double alfaSumAjump = alfa.mult(sum_Ajump).get(0, 0);

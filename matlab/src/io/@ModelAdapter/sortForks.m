@@ -10,24 +10,32 @@ for f=find(sn.nodetype == NodeType.Fork)'
         r = fjclassmap(s);
         discovered_forks = zeros(length(sn.nodetype), 1);
         discovered_forks(find(sn.nodetype == NodeType.Fork)) = 1;
-        nested = nestedForks(f, joinIdx, nonfjmodel.getLinkedRoutingMatrix{r,r}, discovered_forks, sn);
+        nested = nestedForks(f, joinIdx, nonfjmodel.getLinkedRoutingMatrix{r,r}, discovered_forks, sn, false(length(sn.nodetype), 1));
         forks(:, r) = forks(:, r) & nested;
         parents(find(nested == 0)) = parents(f);
     end
 end
 end
 
-function nested = nestedForks(startNode, endNode, conn, forks, sn)
+function [nested, seen] = nestedForks(startNode, endNode, conn, forks, sn, seen)
+nested = forks;
 if startNode == endNode
-    nested = forks;
     return;
 end
+% A branch may hold a routing loop (a self-loop, a retry), and the walk is a
+% pure reachability question, so each node is expanded once: a second visit
+% cannot clear a flag the first one left set.
+if seen(startNode)
+    return;
+end
+seen(startNode) = true;
 
 for i=find(conn(startNode, :))
     if sn.nodetype(i) == NodeType.Fork
         forks(i) = 0;
     end
-    forks = forks & nestedForks(i, endNode, conn, forks, sn);
+    [sub, seen] = nestedForks(i, endNode, conn, forks, sn, seen);
+    forks = forks & sub;
 end
 nested = forks;
 end

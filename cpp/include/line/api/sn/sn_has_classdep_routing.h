@@ -21,7 +21,10 @@
  * stateful non-station node (a Router, a Cache), and this port reproduces the
  * reference walk rather than correcting it: the predicate gates a dispatch
  * branch, and answering it on a different index space would send models down a
- * different path here than in every other codebase.
+ * different path here than in every other codebase. Every Router is stateful
+ * here as in the reference, but a pass-through one is read folded out
+ * (`rt_compact`), which keeps the walk on the index space it had when such a
+ * Router was complemented away; a Cache or a dispatching Router still shifts it.
  *
  * ARITHMETIC: field. Comparisons only.
  */
@@ -40,7 +43,8 @@ bool sn_has_classdep_routing(const qn::NetworkStruct<T>& sn) {
     const std::size_t K = sn.nclasses, M = sn.nstations;
     if (K <= 1) return false;
     const double tol = qn::GlobalConstants::FineTol;
-    const std::size_t dim = sn.rt.rows();
+    const Matrix<T> rt = sn.rt_compact();
+    const std::size_t dim = rt.rows();
     for (std::size_t i = 0; i < M; ++i)
         for (std::size_t j = 0; j < M; ++j) {
             bool have_shared = false;
@@ -50,11 +54,11 @@ bool sn_has_classdep_routing(const qn::NetworkStruct<T>& sn) {
                     if (r == s) continue;
                     const std::size_t a = i * K + r, b = j * K + s;
                     if (a >= dim || b >= dim) continue;
-                    if (num_traits<T>::to_double(sn.rt(a, b)) > tol) return true;
+                    if (num_traits<T>::to_double(rt(a, b)) > tol) return true;
                 }
                 const std::size_t a = i * K + r, b = j * K + r;
                 if (a >= dim || b >= dim) continue;
-                const double p = num_traits<T>::to_double(sn.rt(a, b));
+                const double p = num_traits<T>::to_double(rt(a, b));
                 if (!have_shared) {
                     shared = p;
                     have_shared = true;

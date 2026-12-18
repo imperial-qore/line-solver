@@ -50,24 +50,19 @@
  *
  * Arithmetic: EXACT-CAPABLE. Field operations and least-squares solves only.
  *
- * REFERENCE DEFECTS in pfqn_procomom2.m, all reproducible, none corrected in
- * MATLAB by this port (it does not edit MATLAB):
+ * FORMER REFERENCE DEFECTS in pfqn_procomom2.m, all since corrected in MATLAB
+ * (the first in af2594946e, 2026-07-21):
  *
- *  1. `pfqn_procomom2(L,N,Z)` raises "Not enough input arguments". The
- *     nargin < 4 branch evaluates `ones(m, sum(N)+1)`, but `m` is assigned only
- *     by the nargin < 5 branch BELOW it. Reproduce with
- *     pfqn_procomom2([0.4 0.6],[2 1],[1 2]).
- *  2. Debug scaffolding runs on EVERY call: `QN=double(Q)` and a full
- *     `pfqn_mvald(...)` are executed without semicolons, so the routine prints
- *     QN, XNMVA, QNMVA and pik to the console and pays for an O(prod(N+1))
- *     load-dependent MVA it does not use. Visible in the output of the call
- *     above.
- *  3. Dead branch: `if any(~isfinite(pk(1,1))) || ~isfinite(G) ... elseif
- *     ~isfinite(G)` -- the elseif is subsumed by the first test and can never
- *     be taken.
+ *  1. The three- and four-argument forms raised "Not enough input arguments",
+ *     because the nargin < 4 branch read `m` before the nargin < 5 branch
+ *     defined it; `m` is now defaulted first.
+ *  2. Debug scaffolding (`QN=double(Q)` and an unused `pfqn_mvald(...)`
+ *     call, both printing) ran on every call; it has been removed.
+ *  3. A dead `elseif ~isfinite(G)` arm, subsumed by the first test, has been
+ *     removed.
  *
- * This port implements the transfer-matrix method only, with no printing and
- * no MVA call, and accepts the three-argument form.
+ * This port implements the same transfer-matrix method, with no printing and
+ * no MVA call, and accepts the three-argument form, as MATLAB now does.
  */
 
 #include <cmath>

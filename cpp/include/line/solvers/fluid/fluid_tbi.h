@@ -112,6 +112,7 @@ std::vector<std::vector<std::size_t>> tbi_partition(const qn::NetworkStruct<T>& 
     // Coupling: the total routing mass between two stations, symmetrized.
     const std::size_t S = sn.nof_stateful();
     Matrix<double> C(M, M, 0.0);
+    const Matrix<T> rtd = sn.rt_dynamics();  // pass-through Routers folded out
     if (sn.rt.rows() == S * K)
         for (std::size_t i = 0; i < M; ++i) {
             const std::size_t si = sn.stateful_of_station(i + 1) - 1;
@@ -120,7 +121,7 @@ std::vector<std::vector<std::size_t>> tbi_partition(const qn::NetworkStruct<T>& 
                 double w = 0.0;
                 for (std::size_t a = 0; a < K; ++a)
                     for (std::size_t b = 0; b < K; ++b)
-                        w += num_traits<T>::to_double(sn.rt(si * K + a, sj * K + b));
+                        w += num_traits<T>::to_double(rtd(si * K + a, sj * K + b));
                 C(i, j) += w;
                 C(j, i) += w;
             }

@@ -6,11 +6,11 @@ respect to continuous model parameters (service rates), for product-form
 networks, so the optimizer can assemble analytic gradients without extra
 solver evaluations.
 
-Supports open product-form networks (single-server queueing and infinite-server
-delay stations, which decouple) and closed single-server product-form networks
+Supports open product-form networks (single-server and multiserver M/M/c
+queueing stations and infinite-server delay stations, which decouple) and closed single-server product-form networks
 with unit visit ratios (via the exact differentiated MVA primitive pfqn_sens,
-full cross-station Jacobian). Mixed, multiserver, and non-unit-visit topologies
-return ``None`` (the optimizer then falls back to finite differences).
+full cross-station Jacobian). Mixed topologies, closed multiserver and
+non-unit-visit topologies return ``None`` (the optimizer then falls back to finite differences).
 
 References:
     Z. Liu and P. Nain, INRIA RR-1144, 1989 (mixed BCMP, Thm 3.2 for open).
@@ -35,7 +35,8 @@ def compute_model_sensitivities(model: Any, use_ctmc: bool = False) -> Optional[
     use_ctmc : bool, optional
         Enable the generator-derivative CTMC fallback (default ``False``).
         The open and closed product-form branches are fast but narrow: they
-        return ``None`` for open, multiserver, or non-unit-visit networks.
+        return ``None`` for mixed, closed multiserver, or non-unit-visit
+        networks (open M/M/c stations are covered, by the Erlang-C form).
         When they do and ``use_ctmc`` is true, the exact generator-derivative
         fallback ``_ctmc_sensitivities`` is tried instead, which is limited by
         the state-space size rather than by product-form assumptions. Mirrors
@@ -69,10 +70,14 @@ def compute_model_sensitivities(model: Any, use_ctmc: bool = False) -> Optional[
     return s
 
 
-# SchedStrategy ids (see line_solver.constants). EXT marks a Source; INF an
-# infinite-server delay station. Others are treated as single-server FCFS/PS.
-_SCHED_EXT = 16
-_SCHED_INF = 14
+# SchedStrategy ids, read from line_solver.constants rather than spelled out:
+# EXT marks a Source, INF an infinite-server delay station. Others are treated
+# as FCFS/PS queues with sn.nservers servers. (INF was hard-coded as 14 while
+# its id is 7, so a delay was taken for an infinite-server QUEUE and every open
+# model with a Delay returned None.)
+from ..constants import SchedStrategy as _SchedStrategy
+_SCHED_EXT = int(_SchedStrategy.EXT)
+_SCHED_INF = int(_SchedStrategy.INF)
 
 
 def _open_sensitivities(model: Any) -> Optional[Dict]:
@@ -120,15 +125,8 @@ def _open_sensitivities(model: Any) -> Optional[Dict]:
             if np.isfinite(rates[i, r]):
                 lam[r] += rates[i, r]
 
-    # only single-server queueing (or delay) stations are supported here
-    queue_stations = []
-    for i in range(nstations):
-        sc = sched_of(i)
-        if sc == _SCHED_EXT:
-            continue
-        if sc != _SCHED_INF and nservers[i] > 1:
-            return None            # multiserver M/M/c: Erlang-C, not yet here
-        queue_stations.append(i)
+    # queueing (single-server or M/M/c) and delay stations
+    queue_stations = [i for i in range(nstations) if sched_of(i) != _SCHED_EXT]
 
     sens = {'RespT': {}, 'QLen': {}, 'Tput': {}, 'Util': {}}
 
@@ -146,6 +144,47 @@ def _open_sensitivities(model: Any) -> Optional[Dict]:
             if np.isfinite(mu) and mu > 0 and visits[i, r] > 0:
                 D[r] = visits[i, r] / mu
                 rho[r] = lam[r] * D[r]
+        if not is_delay and nservers[i] > 1:
+            # multiserver M/M/c station, Erlang-C closed form: with a = sum_r
+            # rho_r, RespT_r = D_r*(1 + f(a)), QLen_r = rho_r*(1 + f(a)) and
+            # Util = a/c, where f(a) = C(c,a)/(c-a). At c = 1, C(1,a) = a and
+            # these are the M/M/1 formulas below.
+            c = int(nservers[i])
+            a = float(np.sum(rho))
+            if a >= c:
+                return None                      # unstable: sensitivity blows up
+            Cw, dCw = _erlang_c(c, a)
+            f = Cw / (c - a)
+            df = (dCw * (c - a) + Cw) / (c - a) ** 2
+            util_entry = {}
+            for s in range(R):
+                mu_s = rates[i, s]
+                if np.isfinite(mu_s) and mu_s > 0 and visits[i, s] > 0:
+                    util_entry[('rate', st_name, classname(s))] = -rho[s] / (c * mu_s)
+            if util_entry:
+                sens['Util'][st_name] = util_entry
+            for r in range(R):
+                mu = rates[i, r]
+                if visits[i, r] <= 0 or not (np.isfinite(mu) and mu > 0):
+                    continue
+                cl = classname(r)
+                dResp = {}
+                dQ = {}
+                for s in range(R):
+                    mu_s = rates[i, s]
+                    if not (np.isfinite(mu_s) and mu_s > 0 and visits[i, s] > 0):
+                        continue
+                    pkey_s = ('rate', st_name, classname(s))
+                    da = -rho[s] / mu_s                         # d a/d mu_s
+                    dD_r = (-D[r] / mu_s) if s == r else 0.0
+                    drho_r = (-rho[r] / mu_s) if s == r else 0.0
+                    dResp[pkey_s] = dD_r * (1 + f) + D[r] * df * da
+                    dQ[pkey_s] = drho_r * (1 + f) + rho[r] * df * da
+                sens['RespT'][(st_name, cl)] = dResp
+                sens['QLen'][(st_name, cl)] = dQ
+                sens['Tput'][(st_name, cl)] = {('rate', st_name, cl): 0.0}
+            continue
+
         U = 0.0 if is_delay else float(np.sum(rho))
         denom = 1.0 - U                          # M/M/1 idle probability
         if not is_delay and denom <= 0:
@@ -187,6 +226,23 @@ def _open_sensitivities(model: Any) -> Optional[Dict]:
             sens['Tput'][(st_name, cl)] = {('rate', st_name, cl): 0.0}
 
     return sens
+
+
+def _erlang_c(c: int, a: float):
+    """Erlang-C waiting probability C(c, a) of an M/M/c queue with offered
+    load ``a`` and its derivative dC/da. Erlang B is built by the stable
+    recursion B_k = a*B_{k-1}/(k + a*B_{k-1}), differentiated alongside, and
+    then C = c*B/(c - a*(1 - B)). Mirrors MATLAB openSensitivities/i_erlangc.
+    """
+    B, dB = 1.0, 0.0
+    for k in range(1, c + 1):
+        g = a * B
+        dg = B + a * dB
+        B = g / (k + g)
+        dB = dg * k / (k + g) ** 2
+    den = c - a + a * B
+    dden = -1.0 + B + a * dB
+    return c * B / den, c * (dB * den - B * dden) / den ** 2
 
 
 def _closed_sensitivities(model: Any) -> Optional[Dict]:

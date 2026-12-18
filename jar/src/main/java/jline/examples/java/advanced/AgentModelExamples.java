@@ -222,9 +222,9 @@ public class AgentModelExamples {
     }
 
     /**
-     * G-network (Gelenbe network) with negative customers.
+     * Network with signals that remove customers.
      *
-     * Demonstrates SolverAG with the INAP method on a G-network where negative customers (signals)
+     * Demonstrates SolverAG with the INAP method on a network with signals where negative customers (signals)
      * remove jobs from queues. This models scenarios like job cancellations
      * or service interrupts.
      *
@@ -234,7 +234,7 @@ public class AgentModelExamples {
      * @throws Exception if the solver encounters an error
      */
     public static void ag_gnetwork() throws Exception {
-        System.out.println("=== G-Network (Gelenbe Network) with Negative Customers ===");
+        System.out.println("=== Network with Signals That Remove Customers ===");
         System.out.println("Positive arrival rate: 1.0");
         System.out.println("Negative signal rate: 0.3");
         System.out.println("Service rates: mu1=2.0, mu2=3.0\n");
@@ -247,7 +247,7 @@ public class AgentModelExamples {
         solverInap.getAvgTable().print();
 
         // Theoretical insight
-        System.out.println("\nNote: In G-networks, negative customers reduce the effective");
+        System.out.println("\nNote: In networks with signals, negative customers reduce the effective");
         System.out.println("      load at target queues by removing jobs upon arrival.");
         System.out.println("      The utilization at Queue2 is lower than it would be");
         System.out.println("      without negative signals due to job removals.");

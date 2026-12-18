@@ -353,14 +353,13 @@ public final class Pfqn_ncld {
             }
         } else if ("divdiff".equals(options.method)) {
             // Divided-difference closed form with the limited load-dependent kernel of
-            // Casale-Harrison-Ong (Perform. Eval. 2021), Theorem 1. A think time would have to
-            // enter g_sigma, whose closed form covers queues only, so it is refused here as
-            // Pfqn_nc refuses it in the fixed-rate case. Unlike the default route this one keeps
-            // Pfqn_explicit_ld's warnings, since a caller that named the method has no fallback.
-            if (Z.elementSum() > 0) {
-                throw new RuntimeException("The \"divdiff\" method requires a model without think time, which needs the integral form of Corollary 3.4. Use \"exact\" or \"default\".");
-            }
-            Pfqn_explicit_ld.Result exres = Pfqn_explicit_ld.pfqn_explicit_ld(L, N, mu);
+            // Casale-Harrison-Ong (Perform. Eval. 2021), Theorem 1. A think time enters g_sigma
+            // as a delay, Corollary 3.4 of Casale (SIGMETRICS 2017) at one class (see
+            // Pfqn_explicit_ld). Unlike the default route this one keeps Pfqn_explicit_ld's
+            // warnings, since a caller that named the method has no fallback.
+            // Routing and demand scaling can leave equivalent poles several ulps apart.
+            Pfqn_explicit_ld.Result exres = Pfqn_explicit_ld.pfqn_explicit_ld(L, N, mu,
+                    16 * Math.ulp(1.0), "auto", Double.POSITIVE_INFINITY, Z);
             lG = exres.lG;
             method = "divdiff.ld/" + exres.method;
         } else if ("rd".equals(options.method)) {

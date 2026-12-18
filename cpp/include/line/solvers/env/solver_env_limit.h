@@ -96,13 +96,16 @@
 #include "line/lang/qn/environment.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/num/number.h"
+#include "line/solvers/ag/solver_ag_runner.h"
 #include "line/solvers/cache_metrics.h"
 #include "line/solvers/ctmc/solver_ctmc_analyzer.h"
 #include "line/solvers/env/solver_env.h"
 #include "line/solvers/fluid/fluid_runner.h"
 #include "line/solvers/fluid/solver_fluid.h"
+#include "line/solvers/mam/solver_mam_runner.h"
 #include "line/solvers/mva/solver_mva_runner.h"
 #include "line/solvers/nc/solver_nc_runner.h"
+#include "line/solvers/ssa/ssa_dispatch.h"
 #include "line/util/error.h"
 #include "line/util/expm.h"
 #include "line/util/linalg.h"
@@ -361,13 +364,23 @@ private:
                                    "'occupation' is the occupation-weighted 'dec'");
         dec_ = (opt.method == "dec");
         occ_ = (opt.method == "occupation");
-        if (!stage_fn_ && opt.stage_solver != "fluid" && opt.stage_solver != "ctmc" &&
-            opt.stage_solver != "mva" && opt.stage_solver != "nc")
-            throw UnsupportedError(ErrorKind{"Option"},
-                "SolverENV limit: stage solver '" + opt.stage_solver +
-                "' is not available; the limits solve each stage in STEADY STATE, by the fluid "
-                "analyzer, the enumerated CTMC, MVA or NC. Hand a stage solver to the "
-                "EnvStageAvgFn constructor to run another one");
+        const std::size_t E0 = envObj.nstages();
+        if (!opt.stage_solvers.empty() && opt.stage_solvers.size() != E0)
+            throw InputError("SolverENV limit: stage_solvers length (" +
+                             std::to_string(opt.stage_solvers.size()) +
+                             ") does not match stage count (" + std::to_string(E0) + ")");
+        if (!stage_fn_) {
+            for (std::size_t e = 0; e < E0; ++e) {
+                const std::string sk = opt.stage_solver_for(e);
+                if (sk != "fluid" && sk != "ctmc" && sk != "mva" && sk != "nc" &&
+                    sk != "mam" && sk != "ssa" && sk != "ag")
+                    throw UnsupportedError(ErrorKind{"Option"},
+                        "SolverENV limit: stage solver '" + sk + "' (stage " +
+                        std::to_string(e + 1) +
+                        ") is not available; supported steady-state stage solvers are fluid, ctmc, "
+                        "mva, nc, mam, ssa and ag, or hand a callable to EnvStageAvgFn");
+            }
+        }
         if (!std::is_same<T, double>::value)
             throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "SolverENV limit: a fluid stage integrates its drift with LSODA, which is double "
@@ -612,7 +625,7 @@ private:
         out.TStage.assign(E, Matrix<double>(M, K, 0.0));
         CacheAccum acc;
         for (std::size_t e = 0; e < E; ++e) {
-            const EnvStageAvg<T> s = stage_steady_state(envObj.stage(e).model);
+            const EnvStageAvg<T> s = stage_steady_state(envObj.stage(e).model, opt.stage_solver_for(e));
             const double p = envObj.prob_env[e];
             acc.add(envObj.stage(e).model, s, p);
             for (std::size_t i = 0; i < M; ++i)
@@ -649,7 +662,8 @@ private:
         for (std::size_t e = 0; e < E; ++e) {
             const double w = out.occupation_weight[e];
             if (w == 0.0) continue;
-            const EnvStageAvg<T> s = lqn_ ? lqn_stage_steady_state(e) : stage_steady_state(envObj.stage(e).model);
+            const EnvStageAvg<T> s = lqn_ ? lqn_stage_steady_state(e)
+                                          : stage_steady_state(envObj.stage(e).model, opt.stage_solver_for(e));
             for (std::size_t i = 0; i < M; ++i)
                 for (std::size_t r = 0; r < K; ++r) {
                     out.QStage[e](i, r) = s.QN(i, r);
@@ -698,7 +712,7 @@ private:
         out.method = "avg";
         out.prob_env = envObj.prob_env;
         const qn::NetworkStruct<T> avg = rate_averaged_model();
-        const EnvStageAvg<T> s = stage_steady_state(avg);
+        const EnvStageAvg<T> s = stage_steady_state(avg, opt.stage_solver_for(0));
         // One model, so the weight is the arrival itself and the normalisation
         // returns exactly what the single solve reported.
         CacheAccum acc;
@@ -740,21 +754,38 @@ private:
      * include). That route is also the one that reports the split, which is the
      * silence this file used to refuse a cache model over.
      */
-    EnvStageAvg<T> stage_steady_state(const qn::NetworkStruct<T>& sn) const {
+    EnvStageAvg<T> stage_steady_state(const qn::NetworkStruct<T>& sn,
+                                      const std::string& solver_name) const {
         if (stage_fn_) return stage_fn_(sn);
-        if (opt.stage_solver == "ctmc") return ctmc_stage_steady(sn, opt.stage_cutoff);
-        if (opt.stage_solver == "mva" || opt.stage_solver == "nc") {
-            // `SolverENV(env, @SolverMVA)` / `@SolverNC`: the stage's own getAvg,
-            // at the options the ensemble was built with, from no warm start.
+        if (solver_name == "ctmc") return ctmc_stage_steady(sn, opt.stage_cutoff);
+        if (solver_name == "mva" || solver_name == "nc" || solver_name == "mam") {
             const mva::AvgResult<T> r =
-                opt.stage_solver == "mva"
+                (solver_name == "mva")
                     ? mva::solver_mva_run_analyzer<T>(sn, opt.stage_mva, Matrix<T>())
-                    : nc::solver_nc_run_analyzer<T>(sn, opt.stage_nc);
+                    : (solver_name == "nc")
+                          ? nc::solver_nc_run_analyzer<T>(sn, opt.stage_nc)
+                          : mam::solver_mam_run_analyzer<T>(sn, mam::MamOptions());
             EnvStageAvg<T> out;
             out.QN = to_double(r.QN);
             out.UN = to_double(r.UN);
             out.TN = to_double(r.TN);
             out.cache = r.cache;
+            return out;
+        }
+        if (solver_name == "ag") {
+            const ag::AgResult<T> r = ag::solver_ag_solve<T>(sn, ag::AgOptions());
+            EnvStageAvg<T> out;
+            out.QN = to_double(r.sol.Q);
+            out.UN = to_double(r.sol.U);
+            out.TN = to_double(r.sol.Tp);
+            return out;
+        }
+        if (solver_name == "ssa") {
+            const ssa::SsaSolution r = ssa::solver_ssa<T>(sn, ssa::SsaOptions());
+            EnvStageAvg<T> out;
+            out.QN = r.QN;
+            out.UN = r.UN;
+            out.TN = r.TN;
             return out;
         }
         fluid::FluidOptions fo = opt.stage;

@@ -46,7 +46,10 @@ function [QN,UN,RN,TN,xvec_it,QNt,UNt,TNt,xvec_t,t,iters,runtime,QVart,Sigmat,QC
 runtime_start = tic;
 M = sn.nstations;
 K = sn.nclasses;
-rt = sn.rt;
+% station-major routing: the blocks are indexed by STATION while sn.rt is
+% indexed by stateful node, so a Router (stateful, not a station) shifted
+% every row after it. SN_RT_STATIONS absorbs such nodes exactly.
+rt = sn_rt_stations(sn);
 
 if any(isfinite(sn.njobs))
     line_error('LINE:unsupported:ClosedClass', mfilename, ['the ''kp'' method analyses the open (MAP_t/Ph_t/inf)^N network ' ...

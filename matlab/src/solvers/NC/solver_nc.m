@@ -53,13 +53,13 @@ while max(abs(1-eta./eta_1)) > options.iter_tol & it < options.iter_max
 
     if it==1
         lambda = zeros(1,C);
-        [Lchain,STchain,Vchain,alpha,Nchain] = sn_get_demands_chain(sn);
+        [Lchain,STchain,Vchain,alpha,Nchain,~,refstatchain] = sn_get_demands_chain(sn);
         for c=1:C
             inchain = sn.inchain{c};
             isOpenChain = any(isinf(sn.njobs(inchain)));
             for ist=1:M
                 % we assume that the visits in L(i,inchain) are equal to 1
-                if isOpenChain && ist == sn.refstat(inchain(1)) % if this is a source ST = 1 / arrival rates
+                if isOpenChain && ist == refstatchain(c) % if this is a source ST = 1 / arrival rates
                     % a chain whose classes are all Disabled at the source has
                     % no demand there: its rate is 0, not 1/0, which reached
                     % the open-chain queue lengths below as Inf*0 = NaN and

@@ -962,15 +962,39 @@ classdef NetworkSolver < Solver
             line_error('LINE:unsupported:Analysis', mfilename,sprintf('sampleSysAggr is not supported by %s',class(self)));
         end
 
-        function RD = getCdfRespT(self, R)
+        function [times, method] = defaultRespQuantiles(self, sn, i, r, p)
+            ind = sn.stationToNode(i);
+            if sn.nodetype(ind) == NodeType.Delay
+                law = self.model.nodes{ind}.getService(self.model.classes{r});
+                rn = self.result.Avg.R(i,r);
+                if abs(law.getMean() - rn) > 1e-8 * rn
+                    times = -rn * log1p(-p);
+                    method = 'exponential-fit';
+                    return
+                end
+                method = 'service-law';
+                if isa(law,'Det')
+                    times = repmat(law.getMean(), size(p));
+                elseif isa(law,'Exp')
+                    times = -law.getMean() * log1p(-p);
+                else
+                    times = arrayfun(@(q) Prior.quantile(law,q), p);
+                end
+            else
+                method = 'exponential-fit';
+                times = -self.result.Avg.R(i,r) * log1p(-p);
+            end
+        end
+
+        function [RD, methods] = getCdfRespT(self, R)
             % RD = GETCDFRESPT(R)
 
             % Return cumulative distribution of response times at steady-state
-            % This uses a trivial approximation that assumes exponential
-            % distributions everywhere with mean as RN(i,r)
+            % Service law at delays and mean-matched exponential fit elsewhere.
 
             sn = self.getStruct;
             RD = cell(sn.nstations,sn.nclasses);
+            methods = cell(sn.nstations,sn.nclasses);
             if GlobalConstants.DummyMode
                 return
             end
@@ -986,10 +1010,9 @@ classdef NetworkSolver < Solver
                 if sn.nodetype(sn.stationToNode(i)) ~= NodeType.Source
                     for c=1:sn.nclasses
                         if isfinite(self.result.Avg.R(i,c)) && self.result.Avg.R(i,c)>0
-                            lambda = 1/self.result.Avg.R(i,c);
-                            n = 100; % number of points
-                            quantiles = linspace(0.001, 0.999, n);
-                            RD{i,c} = [quantiles;-log(1 - quantiles) / lambda]';
+                            levels = linspace(0.001, 0.999, 100);
+                            [times, methods{i,c}] = self.defaultRespQuantiles(sn, i, c, levels);
+                            RD{i,c} = [levels(:), times(:)];
                         else
                             RD{i,c} = [1,0];
                         end

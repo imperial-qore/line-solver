@@ -348,7 +348,8 @@ Mode<T> simplex_mode(const Matrix<T>& L, const std::vector<T>& N, const std::vec
     const T one = num_traits<T>::from_int(1);
     std::vector<T> x;
     T vstart = zero;
-    pfqn_le_fpiZ(L, N, Z, x, vstart);  // logistic-expansion mode as a warm start
+    // logistic-expansion mode as a warm start, at MATLAB pfqn_aghq_fpiZ's rule
+    pfqn_le_fpiZ(L, N, Z, x, vstart, 1e-11, 100000);
     std::vector<T> x1(M, num_traits<T>::from_double(1e300));
     for (int it = 0; it < 10000; ++it) {
         double diff = 0.0;

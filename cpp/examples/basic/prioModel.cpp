@@ -8,8 +8,10 @@
  *
  * Each one puts a priority discipline -- HOL, PSPRIO, GPSPRIO -- beside at least
  * one exact or simulated answer for the same network, so the priority
- * approximation can be read against something. JMT and LDES have no C++ port and
- * are refused by name; CTMC, MVA and SSA are the reference's own blocks and run.
+ * approximation can be read against something. JMT (`jmt_avg`) and LDES
+ * (`ldes_avg`, the native engine) are called through their C++ clients, which
+ * refuse by name what they cannot serve; CTMC, MVA and SSA are the reference's
+ * own blocks and run.
  *
  * WHAT A PRIORITY IS HERE. The class priority is the `prio` argument of
  * `add_open_class` / `add_closed_class` -- a LARGER number is a HIGHER priority,

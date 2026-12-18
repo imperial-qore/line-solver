@@ -11,17 +11,9 @@ from ..ph.check import CheckPHRepresentation
 from ..mam.fluid import FluidFundamentalMatrices
 from ..utils.misc import Diag
 from ..reptrans.similarity import SimilarityMatrixForVectors
-# Create butools-like namespace for backward compatibility.
-# checkInput is read through a property rather than snapshot at import time:
-# a snapshot makes the package-level flag inert, so a caller that legitimately
-# needs a check relaxed for one call (a matrix-exponential or rational arrival
-# is not a MAP, yet MMAPPH1FCFS handles it) has no way to say so.
-class _butools_settings:
-    @property
-    def checkInput(self):
-        import line_solver.lib.thirdparty.butools as _pkg
-        return _pkg.checkInput
-butools = _butools_settings()
+# The package itself, so that its flags (checkInput, checkPrecision, verbose)
+# are read when used; a class copying them here froze them at import time.
+from ... import butools
 
 def MMAPPH1FCFS(D, sigma, S, *argv):
     """

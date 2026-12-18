@@ -273,8 +273,19 @@ public final class Mapqn_nlp_solver {
             for (int i = 0; i < nVars; i++) eye[i][i] = 1.0;
             return eye;
         }
+        // commons-math3 returns a THIN V (n x m) when the matrix has fewer rows m
+        // than columns n, so the trailing null-space columns would be missing.
+        // Zero rows add only zero singular values: rank is unchanged and V
+        // becomes the full n x n orthogonal factor.
+        double[][] Asq = Aeq;
+        int nCols = Aeq[0].length;
+        if (Aeq.length < nCols) {
+            Asq = new double[nCols][];
+            for (int i = 0; i < Aeq.length; i++) Asq[i] = Aeq[i];
+            for (int i = Aeq.length; i < nCols; i++) Asq[i] = new double[nCols];
+        }
         org.apache.commons.math3.linear.RealMatrix M =
-                new org.apache.commons.math3.linear.Array2DRowRealMatrix(Aeq, false);
+                new org.apache.commons.math3.linear.Array2DRowRealMatrix(Asq, false);
         org.apache.commons.math3.linear.SingularValueDecomposition svd =
                 new org.apache.commons.math3.linear.SingularValueDecomposition(M);
         double[] sv = svd.getSingularValues();

@@ -247,10 +247,14 @@ def qbd_bmapbmap1(
     MAPs: Tuple[np.ndarray, np.ndarray]
 ) -> Tuple[np.ndarray, np.ndarray, list, np.ndarray, list]:
     """
-    Compute QBD blocks for a BMAP/BMAP/1 queue.
+    Compute the level blocks of a BMAP/MAP/1 queue.
 
-    Constructs the QBD (Quasi-Birth-Death) transition blocks for a
-    BMAP/BMAP/1 queue with batch arrivals.
+    Batch arrivals against a MAP service process with single departures
+    (A_1 = I (x) D1s, no batch-size law on the service side despite the name).
+    A batch of size b raises the level by b, so the chain is of M/G/1 type with
+    one up-block per batch size. B0 = D0a (x) I, the Kronecker PRODUCT, so
+    every level-zero row of [B0, B1] sums to zero. MATLAB also returns
+    A0bar = D0a (x) I as a sixth output; it equals B0 and is not returned here.
 
     Args:
         MAPa: Arrival process MAP as (D0, D1)
@@ -293,9 +297,11 @@ def qbd_bmapbmap1(
     # Downward transitions: A_1 = I_na \otimes D1_srv
     A_1 = np.kron(np.eye(na), D1_srv)
 
-    # Boundary blocks (for level 0)
-    # MATLAB: B0 = krons(MAPa{1}, eye(ns)) = kron(D0_arr, I_ns) + kron(I_na, I_ns)
-    B0 = np.kron(D0_arr, np.eye(ns)) + np.eye(na * ns)
+    # Boundary blocks (for level 0). B0 is the Kronecker PRODUCT, as
+    # qbd_mapmap1's boundary block (ruled 2026-12-05): every level-zero row of
+    # [B0, B1] sums to 0. It was the Kronecker SUM krons(D0a, I), which added
+    # +1 to every diagonal entry.
+    B0 = np.kron(D0_arr, np.eye(ns))
 
     B1_list = []
     for b in range(maxbatch):

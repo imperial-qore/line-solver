@@ -253,9 +253,11 @@ public final class Solver_qna {
             Arrays.fill(d2, 1.0);
             double lamOpen = 0.0;
             double d2Open = 0.0;
+            // the source of an open chain is its anchor, see SnGetRefstatChain
+            Matrix refstatchain = jline.api.sn.SnGetRefstatChain.snGetRefstatChain(sn);
             for (int c = 0; c < C; c++) {
                 if (!isClosed[c]) {
-                    int ref = (int) sn.refstat.get(inchain[c][0]);
+                    int ref = (int) refstatchain.get(c, 0);
                     Matrix lic = new Matrix(1, inchain[c].length);
                     Matrix sic = new Matrix(1, inchain[c].length);
                     double lsum = 0.0;
@@ -276,7 +278,7 @@ public final class Solver_qna {
             if (lamOpen > 0) {
                 for (int c = 0; c < C; c++) {
                     if (!isClosed[c]) {
-                        d2[(int) sn.refstat.get(inchain[c][0])] = d2Open / lamOpen;
+                        d2[(int) refstatchain.get(c, 0)] = d2Open / lamOpen;
                     }
                 }
             }

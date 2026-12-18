@@ -25,7 +25,13 @@
  * MATLAB returns only the LOGARITHM lGremaind of that factor, which is what
  * forces every downstream CoMoM routine into log space. Here the factor itself
  * is returned as a value of T, so the rational path never leaves the field,
- * and lGremaind is provided alongside for the double callers.
+ * and lGremaind is provided alongside for the double callers. In transcendental
+ * arithmetic lGremaind is accumulated term by term as a sum of logs, as the
+ * reference does, and NOT taken as the log of Gremaind: in double the product
+ * leaves the range long before its log does ((1/300)^400 (1/400)^400 after
+ * pfqn_nc rescales L = [1 0.5], N = [400 400], Z = [300 200] underflows to 0,
+ * and lG became -Inf for a constant whose log is 622.13). At Rational the
+ * product is exact and lGremaind is its log.
  *
  * Two invariants the reference once broke, kept here because both fail silently:
  *
@@ -44,6 +50,7 @@
  */
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <numeric>
 #include <vector>
@@ -62,7 +69,10 @@ struct NcSanitizeResult {
     std::vector<int> N;     ///< retained populations, reordered
     Matrix<T> Z;            ///< retained think times, rescaled and reordered
     T Gremaind;             ///< multiplicative factor removed from G
-    double lGremaind;       ///< its logarithm, for the log-space callers
+    double lGremaind;       ///< its logarithm, for the log-space callers: a sum
+                            ///< of logs in transcendental arithmetic (finite where
+                            ///< Gremaind under- or overflows), log(Gremaind) at
+                            ///< Rational
     std::vector<std::size_t> classIndex;  ///< original index of each retained class
 };
 
@@ -102,6 +112,7 @@ NcSanitizeResult<T> pfqn_nc_sanitize(const std::vector<T>& lambda, const Matrix<
 
     NcSanitizeResult<T> res;
     res.Gremaind = one;
+    double lrem = 0.0;  // log of Gremaind, as a sum of logs
 
     // ---- keep only the classes that have jobs and a well-defined demand ----
     std::vector<std::size_t> keep;
@@ -122,6 +133,8 @@ NcSanitizeResult<T> pfqn_nc_sanitize(const std::vector<T>& lambda, const Matrix<
             const T zr = colsum(Z, r, zero);
             res.Gremaind *= num_pow_int(zr, static_cast<unsigned>(N[r])) /
                             num_factorial<T>(static_cast<unsigned>(N[r]));
+            lrem += static_cast<double>(N[r]) * std::log(num_traits<T>::to_double(zr)) -
+                    std::lgamma(static_cast<double>(N[r]) + 1.0);
             continue;
         }
         retained.push_back(r);
@@ -139,8 +152,10 @@ NcSanitizeResult<T> pfqn_nc_sanitize(const std::vector<T>& lambda, const Matrix<
             if (L(i, r) > mx) mx = L(i, r);
         if (mx > zero) scale[k] = mx;
     }
-    for (std::size_t k = 0; k < Rk; ++k)
+    for (std::size_t k = 0; k < Rk; ++k) {
         res.Gremaind *= num_pow_int(scale[k], static_cast<unsigned>(N[retained[k]]));
+        lrem += static_cast<double>(N[retained[k]]) * std::log(num_traits<T>::to_double(scale[k]));
+    }
 
     // ---- order: ascending total think time, then zero-think-time first ----
     std::vector<std::size_t> ord(Rk);
@@ -170,7 +185,10 @@ NcSanitizeResult<T> pfqn_nc_sanitize(const std::vector<T>& lambda, const Matrix<
         if (!lambda.empty()) res.lambda[k] = lambda[src];
     }
 
-    res.lGremaind = num_traits<T>::log_as_double(res.Gremaind);
+    if constexpr (num_traits<T>::has_transcendental)
+        res.lGremaind = lrem;
+    else
+        res.lGremaind = num_traits<T>::log_as_double(res.Gremaind);
     return res;
 }
 

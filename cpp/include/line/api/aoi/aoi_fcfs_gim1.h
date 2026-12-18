@@ -94,6 +94,14 @@ AoiLstResult<T> aoi_fcfs_gim1(const Lst<T>& Y_lst, const T& mu, const T& E_Y, co
         const T peak = (mu / (s + mu)) * (Y_lst(s) - (s / (s + eta)) * Y_lst(T(s + eta)));
         return T((lambda / s) * (Ts - peak));
     };
+    if constexpr (std::is_same<T, double>::value)
+        lstAoI.set_complex([Y_lst, mu, eta, lambda](const std::complex<double>& s) {
+            if (std::abs(s) < 1e-12) return std::complex<double>(1.0, 0.0);
+            const std::complex<double> Ts = eta / (s + eta);
+            const std::complex<double> peak =
+                (mu / (s + mu)) * (Y_lst(s) - (s / (s + eta)) * Y_lst(s + eta));
+            return (lambda / s) * (Ts - peak);
+        });
     return {meanAoI, peakAoI, lstAoI, true};
 }
 

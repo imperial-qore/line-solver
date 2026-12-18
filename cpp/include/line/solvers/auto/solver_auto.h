@@ -85,6 +85,7 @@
 #include "line/api/mc/ctmc_state_space_logsize.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/lang/qn/solver_feature_sets.h"
+#include "line/solvers/method_registry.h"
 #include "line/solvers/wrappers/ldes/ldes_probe.h"
 #include "line/solvers/wrappers/lqns/lqns_probe.h"
 #include "line/util/error.h"
@@ -165,6 +166,8 @@ inline bool auto_solver_is_available(AutoSolver s) {
 }
 
 /**
+ * Whether a layered candidate of the ranking can run on this machine.
+ *
  * Every LN layer engine the ranking names is one `--layer-solver` takes (mva,
  * nc, fluid, ssa, mam, ctmc), so each `ln.*` candidate is available.
  *
@@ -210,9 +213,11 @@ inline const char* auto_env_stage_solver(AutoEnv s) {
  * before this test runs, which is why it is absent here.
  */
 inline bool auto_is_selection_intent(const std::string& token) {
-    return token.empty() || token == "default" || token == "auto" || token == "heur" ||
-           token == "sim" || token == "exact" || token == "fast" ||
-           token == "accurate";
+    // the AUTO row of doc/line-methods.json: the intents and the 'auto' alias
+    if (token.empty()) return true;
+    if (token == "bound") return false;
+    const std::vector<std::string> row = method_registry::methods("AUTO");
+    return std::find(row.begin(), row.end(), token) != row.end();
 }
 
 inline AutoMode auto_mode_of_token(const std::string& token) {
@@ -369,16 +374,20 @@ AutoTraits auto_traits(const qn::NetworkStruct<T>& sn) {
 
     // Preemptive priority is a strictly narrower capability than HOL, so the
     // two rank differently and are distinguished here rather than downstream.
+    // The split follows SchedStrategyType: "hol" is exactly NPPrio (HOL, whose
+    // MATLAB alias FCFSPRIO has no constant here, and LCFSPRIO), "ps" the PS
+    // family of PRPrio, and "preempt" the rest of PRPrio and PNRPrio, SRPTPRIO
+    // included.
     bool preempt = false, psprio = false, hol = false;
     for (const qn::Station<T>& s : sn.stations) {
         if (s.sched == SchedStrategy::FCFSPRPRIO || s.sched == SchedStrategy::FCFSPIPRIO ||
-            s.sched == SchedStrategy::LCFSPRPRIO || s.sched == SchedStrategy::LCFSPIPRIO)
+            s.sched == SchedStrategy::LCFSPRPRIO || s.sched == SchedStrategy::LCFSPIPRIO ||
+            s.sched == SchedStrategy::SRPTPRIO)
             preempt = true;
         if (s.sched == SchedStrategy::PSPRIO || s.sched == SchedStrategy::DPSPRIO ||
             s.sched == SchedStrategy::GPSPRIO)
             psprio = true;
-        if (s.sched == SchedStrategy::HOL || s.sched == SchedStrategy::LCFSPRIO ||
-            s.sched == SchedStrategy::SRPTPRIO)
+        if (s.sched == SchedStrategy::HOL || s.sched == SchedStrategy::LCFSPRIO)
             hol = true;
     }
     if (preempt) t.prio = "preempt";
@@ -816,7 +825,7 @@ AutoChoice auto_choose_solver_heur(const qn::NetworkStruct<T>& sn, const std::st
 
 /** `chooseSolverExact`: the ranking restricted to solvers that answer exactly. */
 template <class T>
-AutoChoice auto_choose_solver_exact(const qn::NetworkStruct<T>& sn, const std::string& method) {
+std::vector<AutoSolver> auto_exact_order(const qn::NetworkStruct<T>& sn, const std::string& method) {
     const AutoTraits t = auto_traits(sn);
     std::vector<AutoSolver> order;
     if (detail::is_tran_prob_method(method) || detail::is_cdf_method(method) ||
@@ -843,6 +852,12 @@ AutoChoice auto_choose_solver_exact(const qn::NetworkStruct<T>& sn, const std::s
             if (t.is_product_form) order.insert(order.begin(), AutoSolver::MVA);
         }
     }
+    return order;
+}
+
+template <class T>
+AutoChoice auto_choose_solver_exact(const qn::NetworkStruct<T>& sn, const std::string& method) {
+    const auto order = auto_exact_order(sn, method);
     AutoChoice out;
     if (auto_ranked(order, sn, "exact", out)) return out;
     throw detail::no_solver(" exactly for method '" + method +
@@ -851,12 +866,16 @@ AutoChoice auto_choose_solver_exact(const qn::NetworkStruct<T>& sn, const std::s
 }
 
 /** `chooseSolverSim`: the ranking restricted to simulators. */
-template <class T>
-AutoChoice auto_choose_solver_sim(const qn::NetworkStruct<T>& sn, const std::string& method) {
-    const std::vector<AutoSolver> order =
+inline std::vector<AutoSolver> auto_sim_order(const std::string& method) {
+    return
         detail::is_sample_method(method)
             ? std::vector<AutoSolver>{AutoSolver::SSA, AutoSolver::LDES}
             : std::vector<AutoSolver>{AutoSolver::LDES, AutoSolver::SSA};
+}
+
+template <class T>
+AutoChoice auto_choose_solver_sim(const qn::NetworkStruct<T>& sn, const std::string& method) {
+    const auto order = auto_sim_order(method);
     AutoChoice out;
     if (auto_ranked(order, sn, std::string(), out)) return out;
     throw detail::no_solver(" by simulation", order);
@@ -908,6 +927,14 @@ std::vector<AutoSolver> auto_proposed_solvers(const qn::NetworkStruct<T>& sn,
                                               const std::string& method, AutoMode mode) {
     const AutoChoice chosen = auto_choose_solver_mode(sn, method, mode);
     std::vector<AutoSolver> out(1, chosen.solver);
+    if (mode == AutoMode::EXACT || mode == AutoMode::SIM) {
+        const auto allowed = mode == AutoMode::EXACT ? auto_exact_order(sn, method) : auto_sim_order(method);
+        for (AutoSolver solver : allowed)
+            if (solver != chosen.solver && auto_solver_is_available(solver) &&
+                auto_supports(solver, sn, chosen.method))
+                out.push_back(solver);
+        return out;
+    }
     const std::vector<AutoSolver> cand = auto_candidates(sn);
     for (std::size_t i = 0; i < cand.size(); ++i)
         if (std::find(out.begin(), out.end(), cand[i]) == out.end()) out.push_back(cand[i]);
@@ -990,8 +1017,8 @@ inline AutoLayeredChoice auto_choose_layered_solver(const std::string& method,
     if (detail::layered_ranked(order, out)) return out;
     throw UnsupportedError(ErrorKind{"Method"},
         "SolverAUTO: no LayeredNetwork solver in this port serves method '" + method +
-        "'; the reference's ranking is served by SolverLQNS, which shells out to an external "
-        "binary this port does not wrap");
+        "'; the reference's ranking is served by SolverLQNS, whose lqns/lqsim binary is not "
+        "available on this machine");
 }
 
 struct AutoEnvChoice {

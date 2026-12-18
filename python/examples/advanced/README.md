@@ -34,4 +34,4 @@ jupyter notebook closedQN/example_closedModel_1.ipynb
 
 - Examples demonstrate various LINE solver features including different solver algorithms (MVA, NC, LQNS, etc.)
 - Some examples may require additional dependencies or external tools (e.g., LQNS solver)
-- Fallback implementations are provided where advanced features are not yet fully supported in the Python version
+- The Python version is a native implementation at functional parity with MATLAB on the example suite; where a solver does not support a model feature it refuses the model by name rather than falling back

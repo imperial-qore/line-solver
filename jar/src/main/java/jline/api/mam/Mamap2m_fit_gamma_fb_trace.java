@@ -37,7 +37,7 @@ public final class Mamap2m_fit_gamma_fb_trace {
         // Compute class characteristics
         double[] P = Mtrace_pc.mtrace_pc(T, A).toArray1D();
         double[] F = Mtrace_forward_moment.mtrace_forward_moment(T, A, new int[]{1}, 1).getColumn(0).toArray1D();
-        double[] B = (double[]) Mtrace_backward_moment.mtrace_backward_moment(T, A, 1);
+        double[] B = Mtrace_backward_moment.mtrace_backward_moment(T, A, new int[]{1}, 1).getColumn(0).toArray1D();
 
         return Mamap2m_fit_gamma_fb_mmap.mamap2m_fit_gamma_fb(M1, M2, M3, GAMMA, P, F, B);
     }

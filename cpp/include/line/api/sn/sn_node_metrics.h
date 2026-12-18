@@ -19,13 +19,12 @@
  * and those come from the station throughputs plus the NODE-level routing
  * `sn.rtnodes` and the per-chain node visits.
  *
- * REFERENCE STATION INDEX. Both functions read `sn.refstat(c)` with c a CHAIN
- * index, while `sn.refstat` is indexed by CLASS. The two agree whenever the
- * chain's classes are numbered from its own index, which every single-chain
- * and every non-switching model satisfies, and the refresh already refuses a
- * chain whose classes disagree on their reference station. Reproduced as the
- * reference has it: correcting the index here alone would make these tables
- * disagree with MATLAB, the JAR and native Python at once.
+ * REFERENCE STATION. The chain totals here are gauged at the chain's ANCHOR
+ * (`sn_get_refstat_chain`), not at `sn.refstat(c)`: `sn.refstat` is indexed by
+ * CLASS, and classes within one chain may name different reference stations.
+ * All four codebases read the anchor here; they used to read `sn.refstat(c)`
+ * with c a CHAIN index, which only agreed while the chain's classes were
+ * numbered from its own index.
  *
  * CACHE HIT AND MISS RATES. The reference splits a Cache node's flow with the
  * ACTUAL hit and miss probabilities the cache fixed point converged to, which
@@ -43,6 +42,7 @@
 #include <map>
 #include <vector>
 
+#include "line/api/sn/sn_get_refstat_chain.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/num/number.h"
 
@@ -121,13 +121,13 @@ T sn_chain_refvisits(const qn::NetworkStruct<T>& sn, std::size_t c, std::size_t 
 }
 
 /**
- * `sn.refstat(c)` as the reference spells it: the CLASS-indexed reference
- * station read at the chain's index. See the file header.
+ * 1-based anchor station of chain `c` (0-based), 0 for an empty or absent
+ * chain. See the file header.
  */
 template <class T>
 std::size_t sn_chain_refstat(const qn::NetworkStruct<T>& sn, std::size_t c) {
-    if (c >= sn.classes.size()) return 0;
-    return sn.classes[c].refstat;
+    const std::vector<std::size_t> anchors = api::sn_get_refstat_chain(sn);
+    return c < anchors.size() ? anchors[c] : 0;
 }
 
 /** True when a converged cache probability is NaN, i.e. was never measured. */

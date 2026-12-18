@@ -85,6 +85,7 @@
 #include "line/lang/qn/solver_feature_sets.h"
 #include "line/solvers/ag/solver_ag_runner.h"
 #include "line/solvers/auto/solver_auto.h"
+#include "line/solvers/method_registry.h"
 #include "line/solvers/ba/solver_ba_runner.h"
 #include "line/solvers/ctmc/solver_ctmc_analyzer.h"
 // The shape predicate the report asks for, which the analyzer header above does
@@ -720,6 +721,8 @@ inline std::vector<std::string> auto_family_metrics(const std::string& family) {
     if (family == "ldes")
         return {"avg", "tran", "cdf", "prob", "sample", "cache", "loss", "orbit"};
     if (family == "jmt") return {"avg", "tran", "cdf", "prob", "tranprob", "sample"};
+    // SolverENV answers the mean metrics and the transient trajectory (familyMetrics.m).
+    if (family == "env") return {"avg", "tran"};
     return {"avg"};
 }
 
@@ -958,6 +961,77 @@ std::vector<SolverCandidate> auto_find_solver(const qn::NetworkStruct<T>& sn,
     return rows;
 }
 
+/**
+ * `findSolver` on a random ENVIRONMENT: `Environment.findSolver` in MATLAB and python,
+ * `SolverAUTO.findSolverEnvironment` in the JAR.
+ *
+ * The only family an Environment admits is `env`, whose rows are the methods
+ * SolverENV declares (the shared registry row "ENV"), each as `env.<name>`. The
+ * gate is the structural refusal the C++ couplings state themselves: the
+ * state-vector coupling and the closed-form `avg` / `dec` limits read a stage's
+ * flat network, so a LayeredNetwork stage is refused by name for them
+ * (`Environment::reject_lqn_stages`); the mean-field couplings, which solve a
+ * layered stage through SolverLN, and `occupation`, which reads it over its LQN
+ * elements, accept it. A method that RESOLVES to another one is not modelled
+ * here (`default` is gated as itself), which the reason column would otherwise say.
+ *
+ * `Env` is `env::Environment<T>`: only `nstages`, `has_lqn_stages` and `is_lqn` are read, so
+ * this header does not have to include it. `metric` and `show_all` are as in
+ * `auto_find_solver`.
+ */
+template <class Env>
+std::vector<SolverCandidate> auto_find_solver_environment(const Env& model,
+                                                          const std::string& metric = std::string(),
+                                                          bool show_all = false) {
+    const std::string group = auto_metric_group_of(metric);
+    if (group.empty() && !metric.empty() && metric != "any" && metric != "all") {
+        std::string groups;
+        for (const std::string& g : auto_metric_groups()) {
+            if (!groups.empty()) groups += ", ";
+            groups += g;
+        }
+        throw InputError("'" + metric + "' names no measure. Pass a group (" + groups +
+                         ") or the accessor that returns it, e.g. 'getCdfRespT'.");
+    }
+    std::vector<SolverCandidate> rows;
+    const std::string family = "env";
+    const std::vector<std::string> groups = auto_family_metrics(family);
+    if (!group.empty() && std::find(groups.begin(), groups.end(), group) == groups.end())
+        return rows;
+    std::string metric_list;
+    for (const std::string& g : groups) {
+        if (!metric_list.empty()) metric_list += ",";
+        metric_list += g;
+    }
+    const bool lqn = model.has_lqn_stages();
+    std::string lqn_stage;
+    if (lqn)
+        for (std::size_t e = 0; e < model.nstages(); ++e)
+            if (model.is_lqn(e)) {
+                lqn_stage = std::to_string(e + 1);
+                break;
+            }
+    for (const std::string& name : method_registry::methods("ENV")) {
+        std::string reason;
+        if (lqn && (name == "statevec" || name == "avg" || name == "dec"))
+            reason = "stage " + lqn_stage + " holds a LayeredNetwork, and the '" + name +
+                     "' method reads a stage's flat network; the mean-field coupling "
+                     "(method 'default' / 'meanfield') is the one that solves a layered stage "
+                     "through SolverLN";
+        const bool ok = reason.empty();
+        if (!ok && !show_all) continue;
+        SolverCandidate row;
+        row.solver = family;
+        row.method = family + "." + name;
+        row.runnable = ok;
+        row.method_class = auto_method_class(family, name, false, false, false, false);
+        row.metrics = metric_list;
+        row.reason = reason;
+        rows.push_back(row);
+    }
+    return rows;
+}
+
 /** Alias of `auto_find_solver`: the same table, asked for by method. */
 template <class T>
 std::vector<SolverCandidate> auto_find_method(const qn::NetworkStruct<T>& sn,
@@ -1024,8 +1098,8 @@ std::vector<std::string> auto_list_valid_methods(const qn::NetworkStruct<T>& sn)
     // A family that declares methods and keeps none loses its bare method name too:
     // it delegates to the solver the per-method gate just refused. That falls
     // out of the projection, since such a family contributes no row to name.
-    std::vector<std::string> out{"accurate", "auto", "bound", "default",
-                                 "exact",    "fast", "heur",  "sim"};
+    // the intents and the 'auto' alias: the AUTO row of doc/line-methods.json
+    std::vector<std::string> out = method_registry::methods("AUTO");
     for (const SolverCandidate& row : auto_find_solver(sn)) {
         out.push_back(row.method);
         out.push_back(row.solver);

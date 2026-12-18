@@ -260,14 +260,15 @@ DBatch<T> arrivals(const DBatch<T>& src, const std::vector<DBatch<T>>& dep, cons
     return arv;
 }
 
-/** Total visit ratio of a station across the chains. */
+/** Total visit ratio of a station (0-based `ist`) across the chains; `visits` rows are STATEFUL. */
 template <class T>
 T visit_ratio(const qn::NetworkStruct<T>& sn, std::size_t ist) {
     T v = num_traits<T>::from_int(0);
+    const std::size_t isf = sn.stateful_of_station(ist + 1) - 1;
     for (std::size_t c = 0; c < sn.visits.size(); ++c) {
         const Matrix<T>& vm = sn.visits[c];
-        if (ist >= vm.rows()) continue;
-        for (std::size_t r = 0; r < vm.cols(); ++r) v = v + vm(ist, r);
+        if (isf >= vm.rows()) continue;
+        for (std::size_t r = 0; r < vm.cols(); ++r) v = v + vm(isf, r);
     }
     return v;
 }

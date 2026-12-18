@@ -356,7 +356,7 @@ public final class Solver_mam_basic {
             totJobs += sn.njobs.get((int) inchain.get(i));
         }
         if (!Utils.isInf(totJobs)) return true;   // closed chain: Poisson surrogate
-        int jst = (int) sn.refstat.get((int) inchain.get(0));
+        int jst = (int) jline.api.sn.SnGetRefstatChain.snGetRefstatChain(sn).get(c, 0);
         if (jst < 0 || jst >= sn.nstations) return true;
         Map<JobClass, ProcessType> classMap = sn.procid.get(sn.stations.get(jst));
         if (classMap == null) return true;
@@ -497,6 +497,26 @@ public final class Solver_mam_basic {
      * branch does with MMAPPH1FCFS. Returns {Qk, Rk, lamK}. Mirrors MATLAB
      * {@code mam_basic_lcfspr}.
      */
+    /**
+     * Population of the chain each class belongs to, per class. A class's own
+     * N(k) does not bound how many of its jobs a station holds: in a
+     * class-switching chain the population sits on the reference class and every
+     * class reached by switching declares 0, yet can hold the whole chain.
+     * Truncating a closed queue-length distribution at N(k) forced those classes
+     * to an empty queue. Mirrors MATLAB {@code mam_chain_population}.
+     */
+    private static double[] chainPopulation(NetworkStruct sn) {
+        final int K = sn.nclasses;
+        final double[] out = new double[K];
+        for (int k = 0; k < K; k++) out[k] = sn.njobs.get(k);
+        for (int c = 0; c < sn.nchains; c++) {
+            double tot = 0.0;
+            for (int k = 0; k < K; k++) if (sn.chains.get(c, k) != 0.0) tot += sn.njobs.get(k);
+            for (int k = 0; k < K; k++) if (sn.chains.get(c, k) != 0.0) out[k] = tot;
+        }
+        return out;
+    }
+
     private static double[][] lcfsprStation(NetworkStruct sn, int ist, Matrix S, Matrix Strue,
                                             Map<Station, Map<JobClass, MatrixCell>> PH, MatrixCell MMAP,
                                             MatrixCell ratesIst, Set<Integer> carWarned,
@@ -603,8 +623,9 @@ public final class Solver_mam_basic {
         }
         boolean open = false;
         int nMax = 0;
+        final double[] Ncls = chainPopulation(sn);
         for (int k = 0; k < K; k++) {
-            final double Nk = sn.njobs.get(k);
+            final double Nk = Ncls[k];
             if (Double.isInfinite(Nk)) open = true; else nMax = Math.max(nMax, (int) Nk);
         }
         if (open) {
@@ -619,7 +640,7 @@ public final class Solver_mam_basic {
             final Matrix P = res.getClassQueueLengthDistr();
             for (int k = 0; k < K; k++) {
                 if (lamK[k] <= 0) continue;
-                final int Nk = (int) sn.njobs.get(k);
+                final int Nk = (int) Ncls[k];
                 final double[] p = new double[Nk + 1];
                 double head = 0.0;
                 for (int m = 0; m < Nk; m++) {
@@ -939,10 +960,11 @@ public final class Solver_mam_basic {
         }
 
         MatrixCell lambdas_inchain = new MatrixCell(C);
+        Matrix refstatchain = jline.api.sn.SnGetRefstatChain.snGetRefstatChain(sn);
         for (int c = 0; c < C; c++) {
             Matrix inchain = sn.inchain.get(c);
             lambdas_inchain.set(c, new Matrix(inchain.getNumCols(), 1, inchain.getNumCols()));
-            int ist = (int) sn.refstat.get((int) inchain.value(), 0);
+            int ist = (int) refstatchain.get(c, 0); // the chain anchor, see SnGetRefstatChain
             if (!PH.containsKey(sn.stations.get(ist))) {
                 PH.put(sn.stations.get(ist), new HashMap<JobClass, MatrixCell>());
             }
@@ -1043,7 +1065,12 @@ public final class Solver_mam_basic {
                 }
                 sawFiniteServerRow = true;
                 double sum = 0.0;
-                for (int j = 0; j < K; j++) sum += UN.get(i, j);
+                // omit NaN entries (a class Disabled here has UN = NaN): a NaN row sum
+                // made Umax NaN and froze closed lambda at N/sum(L), as MATLAB's 'omitnan'
+                for (int j = 0; j < K; j++) {
+                    double u = UN.get(i, j);
+                    if (!Double.isNaN(u)) sum += u;
+                }
                 if (Double.isNaN(sum)) {
                     continue;
                 }
@@ -1232,6 +1259,13 @@ public final class Solver_mam_basic {
                                     QN.set(ist, k, UN.get(ist, k) / (1 - Uden));
                                     RN.set(ist, k, QN.get(ist, k) / TN.get(ist, k));
                                 }
+                            }
+                            // A BOUNDED PS station: see psFiniteCap and
+                            // mam_basic_ps_finite_cap.m. This arm used to ignore
+                            // the buffer, so setCapacity changed nothing.
+                            double capK = jline.api.sn.SnGetBufferSize.snGetBufferSize(sn, ist);
+                            if (Double.isFinite(capK)) {
+                                psFiniteCap(ist, TN, UN, QN, RN, S, V, sn.nservers.get(ist), (int) capK);
                             }
                         } else if (schd2 == SchedStrategy.LCFSPR) {
                             // MMAP[K]/G[K]/1 LCFS-PR, Takine's matrix product form:
@@ -1865,7 +1899,11 @@ public final class Solver_mam_basic {
                                         }
                                         Matrix finite_N = N.copy();
                                         finite_N.removeInfinite();
+                                        // the truncation below reads each class up to its CHAIN population
+                                        final double[] Ncls = chainPopulation(sn);
                                         double maxLevel = finite_N.elementMax() + 1;
+                                        for (int k = 0; k < K; k++)
+                                            if (Double.isFinite(Ncls[k])) maxLevel = Math.max(maxLevel, Ncls[k] + 1);
                                         MatrixCell D = Mmap_shorten.mmap_shorten(aggrArrivalAtNode);
                                         Map<Integer, Matrix> pdistr = new HashMap<Integer, Matrix>();
                                         // "no arrivals" is a property of the AGGREGATE stream. D is the
@@ -2054,7 +2092,7 @@ public final class Solver_mam_basic {
                                                                 r0 > 0 ? GlobalConstants.FineTol / r0 : 0.0));
                                                         continue;
                                                     }
-                                                    pdistr.put(k, Matrix.extractRows(pdistrK.transpose(), 0, (int) N.get(k) + 1, null));
+                                                    pdistr.put(k, Matrix.extractRows(pdistrK.transpose(), 0, (int) Ncls[k] + 1, null));
                                                     pdistr.get(k).absEq();
                                                     double sumP = 0.0;
                                                     for (int i = 0; i < pdistr.get(k).length() - 1; i++) {
@@ -2062,15 +2100,15 @@ public final class Solver_mam_basic {
                                                     }
                                                     pdistr.get(k).set(pdistr.get(k).length() - 1, Math.abs(1 - sumP));
                                                     pdistr.get(k).scaleEq(1 / pdistr.get(k).elementSum());
-                                                    Matrix a = new Matrix(1, (int) N.get(k) + 1, (int) N.get(k) + 1);
+                                                    Matrix a = new Matrix(1, (int) Ncls[k] + 1, (int) Ncls[k] + 1);
                                                     for (int i = 0; i < a.length(); i++) {
                                                         a.set(i, (double) i);
                                                     }
-                                                    Matrix b = new Matrix(1, (int) N.get(k) + 1, (int) N.get(k) + 1);
+                                                    Matrix b = new Matrix(1, (int) Ncls[k] + 1, (int) Ncls[k] + 1);
                                                     for (int i = 0; i < a.length(); i++) {
                                                         b.set(i, pdistr.get(k).get(i));
                                                     }
-                                                    Qret.put(k, Matrix.singleton(Math.max(0.0, Math.min(N.get(k), a.mult(b.transpose()).get(0)))));
+                                                    Qret.put(k, Matrix.singleton(Math.max(0.0, Math.min(Ncls[k], a.mult(b.transpose()).get(0)))));
                                                 }
                                             }
                                         }
@@ -2281,6 +2319,9 @@ public final class Solver_mam_basic {
             }
             for (int ist = 0; ist < Mst; ist++) {
                 if (sn.sched.get(sn.stations.get(ist)) != SchedStrategy.PS) continue;
+                // a bounded PS station keeps the M/M/c/K answer of its arm,
+                // which this unbounded product-form relation would overwrite
+                if (Double.isFinite(jline.api.sn.SnGetBufferSize.snGetBufferSize(sn, ist))) continue;
                 double Uopen = 0.0;
                 for (int c = 0; c < C; c++) {
                     if (isclosedchain[c] || isslcchain[c]) continue;
@@ -2413,5 +2454,56 @@ public final class Solver_mam_basic {
         result.AN = AN;
         result.iter = totiter;
         return result;
+    }
+
+    /**
+     * Bounded processor-sharing station of the decomposition, port of
+     * {@code mam_basic_ps_finite_cap.m}. A multiclass PS queue is symmetric,
+     * hence insensitive: with Poisson arrivals and a shared bound capK the
+     * total population is M/M/min(c,capK)/capK at the offered load
+     * a = sum_k TN_k S_k, class k holds a_k/a of the mean population, and every
+     * class loses the arrivals that find capK jobs. Rows of TN, UN, QN and RN
+     * at {@code ist} are overwritten; TN on entry is the offered rate.
+     */
+    static void psFiniteCap(int ist, Matrix TN, Matrix UN, Matrix QN, Matrix RN,
+                            Matrix S, Matrix V, double c, int capK) {
+        int K = TN.getNumCols();
+        double[] ak = new double[K];
+        boolean[] on = new boolean[K];
+        double lamTot = 0.0;
+        double aTot = 0.0;
+        for (int k = 0; k < K; k++) {
+            double tk = TN.get(ist, k);
+            double sk = S.get(ist, k);
+            on[k] = V.get(ist, k) > 0 && Double.isFinite(sk) && tk > 0;
+            if (on[k]) {
+                ak[k] = tk * sk;
+                lamTot += tk;
+                aTot += ak[k];
+            }
+        }
+        for (int k = 0; k < K; k++) {
+            if (!on[k]) {
+                TN.set(ist, k, 0.0);
+                UN.set(ist, k, 0.0);
+                QN.set(ist, k, 0.0);
+                RN.set(ist, k, 0.0);
+            }
+        }
+        if (lamTot <= 0 || aTot <= 0) {
+            return;
+        }
+        int cEff = (int) FastMath.min(c, capK);
+        jline.api.qsys.Qsys_mmck.Result res =
+                jline.api.qsys.Qsys_mmck.qsys_mmck(lamTot, lamTot / aTot, cEff, capK);
+        for (int k = 0; k < K; k++) {
+            if (!on[k]) continue;
+            double t = TN.get(ist, k) * (1 - res.lossProbability);
+            double q = res.meanQueueLength * ak[k] / aTot;
+            TN.set(ist, k, t);
+            UN.set(ist, k, t * S.get(ist, k) / c);
+            QN.set(ist, k, q);
+            RN.set(ist, k, q / t);
+        }
     }
 }

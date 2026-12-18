@@ -30,6 +30,7 @@
 #include <cmath>
 #include <vector>
 
+#include "line/api/sn/sn_get_refstat_chain.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
@@ -50,7 +51,7 @@ struct ChainDemands {
     Matrix<T> alpha;               ///< (M x K) class share of its chain's visits at a station
     std::vector<double> Nchain;    ///< (C) population, infinite for an open chain
     Matrix<T> SCVchain;            ///< (M x C)
-    std::vector<std::size_t> refstatchain;  ///< (C) 1-based reference station
+    std::vector<std::size_t> refstatchain;  ///< (C) 1-based chain anchor station (sn_get_refstat_chain)
     Matrix<T> ST;                  ///< (M x K) class-level mean service time, 0 where disabled
 };
 
@@ -96,11 +97,15 @@ ChainDemands<T> sn_get_demands_chain(const qn::NetworkStruct<T>& L) {
     d.Vchain = Matrix<T>(M, C, zero);
     std::vector<std::vector<bool>> v_bad(M, std::vector<bool>(C, false));
 
+    // classes in a chain may each name their own reference station; chain-level
+    // quantities are gauged at the chain anchor, see sn_get_refstat_chain
+    d.refstatchain = api::sn_get_refstat_chain(L);
+
     for (std::size_t c = 0; c < C; ++c) {
         const std::vector<std::size_t>& ic = L.inchain[c];
-        const std::size_t rstat = L.classes[ic[0] - 1].refstat;
+        const std::size_t rstat = d.refstatchain[c];
         // denominator: the reference class's visits when the chain has one
-        // AND that class visits the reference station (MATLAB's useRefClass:
+        // AND that class visits the anchor (MATLAB's useRefClass:
         // a ref class that never visits it gives a zero denominator, which
         // would turn every Vchain into Inf and then into 0), otherwise the
         // whole chain's visits at the reference station
@@ -131,9 +136,9 @@ ChainDemands<T> sn_get_demands_chain(const qn::NetworkStruct<T>& L) {
         for (std::size_t c = 0; c < C; ++c)
             if (v_bad[i][c]) d.Vchain(i, c) = zero;
 
-    // renormalise each chain's visits by the value at its reference station
+    // renormalise each chain's visits by the value at its anchor
     for (std::size_t c = 0; c < C; ++c) {
-        const std::size_t rstat = L.classes[L.inchain[c][0] - 1].refstat;
+        const std::size_t rstat = d.refstatchain[c];
         const T vref = d.Vchain(rstat - 1, c);
         // MATLAB: `if abs(vref) > GlobalConstants.Zero`, else the column is left as is
         if (!(num_traits<T>::to_double(num_abs(vref)) > GlobalConstants::Zero)) continue;
@@ -148,7 +153,6 @@ ChainDemands<T> sn_get_demands_chain(const qn::NetworkStruct<T>& L) {
     d.STchain = Matrix<T>(M, C, zero);
     d.SCVchain = Matrix<T>(M, C, zero);
     d.Nchain.assign(C, 0.0);
-    d.refstatchain.assign(C, 1);
 
     for (std::size_t c = 0; c < C; ++c) {
         const std::vector<std::size_t>& ic = L.inchain[c];
@@ -160,8 +164,7 @@ ChainDemands<T> sn_get_demands_chain(const qn::NetworkStruct<T>& L) {
             n += p;
         }
         d.Nchain[c] = open ? std::numeric_limits<double>::infinity() : n;
-        const std::size_t rstat = L.classes[ic[0] - 1].refstat;
-        d.refstatchain[c] = rstat;
+        const std::size_t rstat = d.refstatchain[c];  // chain anchor: the open-chain source test
 
         for (std::size_t i = 0; i < M; ++i) {
             bool bad = false;
@@ -253,16 +256,23 @@ ClassResults<T> sn_deaggregate_chain_results(const qn::NetworkStruct<T>& L, cons
         for (std::size_t kk : ic) {
             const std::size_t k = kk - 1;
             const std::size_t rstat = L.classes[k].refstat;
-            r.X[k] = open ? T(Xchain[c] * Vsink[k]) : T(Xchain[c] * d.alpha(rstat - 1, k));
-            const T vref = d.Vchain(rstat - 1, c);
+            // class throughput is read at that class's OWN reference station,
+            // which need not be the chain anchor Vchain is gauged at; Xchain is
+            // the chain throughput at the anchor, where Vchain is one, so no
+            // per-class divisor is left in U and Q below
+            r.X[k] = open ? T(Xchain[c] * Vsink[k])
+                          : T(Xchain[c] * d.Vchain(rstat - 1, c) * d.alpha(rstat - 1, k));
             for (std::size_t i = 0; i < M; ++i) {
                 const double S = L.stations[i].nservers;
+                // stations whose discipline makes the waiting time independent of the class
+                const qn::SchedStrategy sch = L.stations[i].sched;
+                const bool commonWait = sch == qn::SchedStrategy::FCFS || sch == qn::SchedStrategy::SIRO ||
+                                        sch == qn::SchedStrategy::LCFS;
                 const T share = (d.STchain(i, c) > zero)
                                     ? T(d.alpha(i, k) * d.ST(i, k) / d.STchain(i, c))
                                     : d.alpha(i, k);
-                if (vref != zero) {
-                    const T base = T(d.ST(i, k) * (Xchain[c] * d.Vchain(i, c) / vref) *
-                                     d.alpha(i, k));
+                {
+                    const T base = T(d.ST(i, k) * (Xchain[c] * d.Vchain(i, c)) * d.alpha(i, k));
                     if (std::isinf(S)) {
                         r.U(i, k) = base;
                     } else if (Uchain.rows() == 0) {
@@ -275,13 +285,32 @@ ClassResults<T> sn_deaggregate_chain_results(const qn::NetworkStruct<T>& L, cons
                     }
                 }
                 if (d.Lchain(i, c) > zero) {
-                    if (Qchain.rows() > 0) {
+                    if (commonWait && d.STchain(i, c) > zero &&
+                        std::isfinite(num_traits<T>::to_double(d.ST(i, k)))) {
+                        // FCFS, SIRO and LCFS serve in an order blind to the class, so every
+                        // class of the chain waits the SAME time and only its own service
+                        // differs: R = (Rchain - STchain) + ST. The demand split below is the
+                        // PS law, and with service times 3 and 8 at a saturated FCFS station
+                        // it gave R 16.6/44.1 where simulation reads 26.3/31.3
+                        // (sn_deaggregate_chain_results.m)
+                        if (Qchain.rows() > 0) {
+                            // a chain with no throughput here holds no class jobs here either;
+                            // MATLAB reaches the same 0 through its NaN cleanup
+                            if (Tchain(i, c) != zero) {
+                                const T rvisit = T(Qchain(i, c) / Tchain(i, c));
+                                r.Q(i, k) = T((rvisit - d.STchain(i, c) + d.ST(i, k)) * Tchain(i, c) * d.alpha(i, k));
+                            }
+                        } else {
+                            r.Q(i, k) = T((Rchain(i, c) - d.STchain(i, c) + d.ST(i, k)) * Xchain[c] *
+                                          d.Vchain(i, c) * d.alpha(i, k));
+                        }
+                    } else if (Qchain.rows() > 0) {
                         // within a product-form chain the classes at a station split
                         // the chain's jobs by demand, not by visits
                         r.Q(i, k) = T(Qchain(i, c) * share);
-                    } else if (d.STchain(i, c) != zero && vref != zero) {
+                    } else if (d.STchain(i, c) != zero) {
                         r.Q(i, k) = T(Rchain(i, c) * d.ST(i, k) / d.STchain(i, c) * Xchain[c] *
-                                      d.Vchain(i, c) / vref * d.alpha(i, k));
+                                      d.Vchain(i, c) * d.alpha(i, k));
                     }
                     r.Tp(i, k) = T(Tchain(i, c) * d.alpha(i, k));
                     r.R(i, k) = r.Tp(i, k) == zero ? zero : T(r.Q(i, k) / r.Tp(i, k));

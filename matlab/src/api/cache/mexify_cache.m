@@ -77,8 +77,8 @@ codegen -config cfg cache_gamma_lp -args {vec_type, mat_type}
 % cache_xi_fp(gamma, m, xi) -> [xi, pi0, pij, it]
 codegen -config cfg cache_xi_fp -args {vec_type, scal_type, vec_type}
 
-% cache_xi_iter(gamma, m, tmax) -> z
-codegen -config cfg cache_xi_iter -args {vec_type, scal_type, scal_type}
+% cache_xi_iter(gamma, m, xi0) -> z
+codegen -config cfg cache_xi_iter -args {vec_type, scal_type, vec_type}
 
 %% ===== Group: TTL approximations =====
 

@@ -106,8 +106,10 @@ public final class Pfqn_qdlin {
      * @param mu       (M x smax) load-dependent rate multipliers, or null for none
      * @param nservers (M x 1) server counts, or null for one server everywhere
      * @param tol      convergence tolerance on the queue lengths, LINE's iter_tol
-     * @param maxiter  iteration budget, LINE's iter_max; the outer sweep and each inner sweep are
-     *                 capped at sqrt(maxiter) and the forward evaluations at min(maxiter,10000)
+     * @param maxiter  iteration budget, LINE's iter_max; each outer pass takes ONE damped sweep at
+     *                 every reduced population N-1_s, carried over from the previous pass, and one
+     *                 at N, and the passes are bounded only by the forward evaluations,
+     *                 min(maxiter,10000)
      * @param wtol     floor on the wait factor, LINE's options.tol
      * @return the fixed point
      */
@@ -217,11 +219,22 @@ public final class Pfqn_qdlin {
         Matrix Cout = new Matrix(1, K);
         Matrix STeff = new Matrix(Ms, K);
 
-        final double maxSweep = Math.sqrt(maxiter);
+        // ONE damped sweep per population per outer pass, each N-1_s iterate carried into the
+        // next pass, and the passes bounded by the sweep budget alone, as in Solver_amvald for
+        // 'lin'/'qdlin'. Restarting the N-1_s solves from Q*(Nt-1)/Nt and cutting them at
+        // sqrt(maxiter) sweeps built gamma from unconverged iterates and made the recursion
+        // cycle. See _kb/06-solver-catalog.md.
         final int maxTotiter = Math.min(maxiter, 10000);
         int totiter = 0;
         int outerIter = 0;
         Matrix QouterPrev = null;
+        final Matrix[] keepQs = new Matrix[K]; // N-1_s iterates of the previous outer pass
+        final double[][] keepXs = new double[K][];
+        final double[] subResid = new double[K]; // residual of the last N-1_s sweep, per class s
+        // residual of the last population-N sweep, population included: one damped sweep can
+        // leave Q unmoved while X is still far from N/C, and a Q-only test would then stop on a
+        // population that is not conserved (solver_amvald.m, amvald_pop_resid)
+        double innerResid = Double.POSITIVE_INFINITY;
 
         while (true) {
             if (outerIter >= 2) {
@@ -231,9 +244,11 @@ public final class Pfqn_qdlin {
                         gap = Math.max(gap, Math.abs(Q.get(k, r) - QouterPrev.get(k, r)));
                     }
                 }
-                if (!(gap > tol)) break;
+                double maxSub = 0.0;
+                for (int s = 0; s < K; s++) maxSub = Math.max(maxSub, subResid[s]);
+                if (!(gap > tol) && !(maxSub > tol) && !(innerResid > tol)) break;
             }
-            if (!(outerIter < maxSweep) || totiter > maxTotiter) break;
+            if (totiter > maxTotiter) break;
             outerIter++;
             QouterPrev = Q.copy();
 
@@ -244,27 +259,25 @@ public final class Pfqn_qdlin {
                 double[] Ns = new double[K];
                 for (int r = 0; r < K; r++) Ns[r] = N.get(r);
                 Ns[s] -= 1.0;
-                final double shrink = (Nt - 1.0) / Nt;
-                Matrix Qs = Q.copy();
-                for (int k = 0; k < Ms; k++) {
-                    for (int r = 0; r < K; r++) Qs.set(k, r, Qs.get(k, r) * shrink);
-                }
+                Matrix Qs;
                 double[] Xs = new double[K];
-                for (int r = 0; r < K; r++) Xs[r] = X[r] * shrink;
+                if (keepQs[s] != null) {
+                    // continue from this population's iterate of the previous pass
+                    Qs = keepQs[s].copy();
+                    System.arraycopy(keepXs[s], 0, Xs, 0, K);
+                } else {
+                    final double shrink = (Nt - 1.0) / Nt;
+                    Qs = Q.copy();
+                    for (int k = 0; k < Ms; k++) {
+                        for (int r = 0; r < K; r++) Qs.set(k, r, Qs.get(k, r) * shrink);
+                    }
+                    for (int r = 0; r < K; r++) Xs[r] = X[r] * shrink;
+                }
 
                 int iterS = 0;
                 Matrix QsPrev = null;
                 while (true) {
-                    if (iterS >= 2) {
-                        double gap = 0.0;
-                        for (int k = 0; k < Ms; k++) {
-                            for (int r = 0; r < K; r++) {
-                                gap = Math.max(gap, Math.abs(Qs.get(k, r) - QsPrev.get(k, r)));
-                            }
-                        }
-                        if (!(gap > tol)) break;
-                    }
-                    if (!(iterS <= maxSweep)) break;
+                    if (iterS >= 1) break;
                     iterS++;
                     QsPrev = Qs.copy();
                     final double[] XsPrev = new double[K];
@@ -295,7 +308,16 @@ public final class Pfqn_qdlin {
                                     + (1 - OMICRON) * QsPrev.get(k, r));
                         }
                     }
+                    double gapS = 0.0;
+                    for (int k = 0; k < Ms; k++) {
+                        for (int r = 0; r < K; r++) {
+                            gapS = Math.max(gapS, Math.abs(Qs.get(k, r) - QsPrev.get(k, r)));
+                        }
+                    }
+                    subResid[s] = Math.max(gapS, popResid(Qs, Ns, nnz, Ws));
                 }
+                keepQs[s] = Qs.copy();
+                keepXs[s] = Xs.clone();
 
                 // class-aggregate correction into column 0, see the class comment
                 if (Nt > 1.0) {
@@ -320,16 +342,7 @@ public final class Pfqn_qdlin {
             int innerIter = 0;
             Matrix Qprev = null;
             while (true) {
-                if (innerIter >= 2) {
-                    double gap = 0.0;
-                    for (int k = 0; k < Ms; k++) {
-                        for (int r = 0; r < K; r++) {
-                            gap = Math.max(gap, Math.abs(Q.get(k, r) - Qprev.get(k, r)));
-                        }
-                    }
-                    if (!(gap > tol)) break;
-                }
-                if (!(innerIter <= maxSweep)) break;
+                if (innerIter >= 1) break;
                 innerIter++;
                 Qprev = Q.copy();
                 final double[] Xprev = new double[K];
@@ -367,6 +380,13 @@ public final class Pfqn_qdlin {
                                 + (1 - OMICRON) * Uprev.get(k, r));
                     }
                 }
+                double gapN = 0.0;
+                for (int k = 0; k < Ms; k++) {
+                    for (int r = 0; r < K; r++) {
+                        gapN = Math.max(gapN, Math.abs(Q.get(k, r) - Qprev.get(k, r)));
+                    }
+                }
+                innerResid = Math.max(gapN, popResid(Q, Nfull, nnz, W));
             }
             if (exhausted) break;
         }
@@ -425,6 +445,27 @@ public final class Pfqn_qdlin {
      *
      * @return {W, STeff}, both (Ms x K)
      */
+    /**
+     * Population residual max_r |sum_k Q(k,r) - Npop(r)| over the classes with jobs, as
+     * solver_amvald.m's amvald_pop_resid; a class whose residence times all vanish is skipped.
+     */
+    private static double popResid(Matrix Q, double[] Npop, int[] nnz, Matrix W) {
+        double res = 0.0;
+        for (int i = 0; i < nnz.length; i++) {
+            final int r = nnz[i];
+            double wsum = 0.0;
+            double q = 0.0;
+            for (int k = 0; k < Q.getNumRows(); k++) {
+                wsum += W.get(k, r);
+                q += Q.get(k, r);
+            }
+            if (wsum > 0.0) {
+                res = Math.max(res, Math.abs(q - Npop[r]));
+            }
+        }
+        return res;
+    }
+
     private static Matrix[] forward(Matrix ST, Matrix srvMat, double[] srv, boolean[] isdelay,
                                     Matrix mu, Matrix[] gamma, Matrix Qin, double[] Nin, int[] nnz,
                                     int K, double wtol) {

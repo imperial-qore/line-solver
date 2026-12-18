@@ -29,7 +29,13 @@ N = sn.njobs;
 if all(isfinite(N))
     switch self.options.method
         case 'exact'
-            line_error('LINE:unsupported:Analysis', mfilename,'Exact joint state probabilities not available yet in SolverMVA.');
+            % The exact product-form joint, a ratio of normalizing constants:
+            % Pr[n] = prod_i F_i(n_i) / G(N), as SolverNC's
+            % solver_nc_jointaggr evaluates it on sn.state.
+            ncopt = SolverNC.defaultOptions;
+            ncopt.method = 'exact';
+            Pnir = solver_nc_jointaggr(sn, ncopt);
+            logPn = log(Pnir);
         otherwise
             state = sn.state;
             % Binomial approximation with mean fitted to queue-lengths.

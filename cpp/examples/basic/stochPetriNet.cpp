@@ -1455,10 +1455,12 @@ Net spn_lpbounds_inhibiting_model(double n) {
  * of the true chain satisfies every row, so the two optima bracket the exact
  * value.
  *
- * Table 2 of the paper reports four bound columns on five rate vectors, all
- * four reproduced below. The one column not reproduced is its u.b.1, the upper
- * side further tightened by the subnet-throughput theorems (its Thms 1 and 2),
- * which are not implemented; u.b.2 is the column to compare against.
+ * Table 2 of the paper reports five bound columns on five rate vectors, all
+ * five reproduced below. u.b.1 is the upper side further tightened by the
+ * subnet-throughput theorems (its Thms 1 and 2), opt-in through
+ * `SpnLpOptions::subnet`: each mode's throughput is capped by its throughput in
+ * a circuit of the marked graph (or a strongly connected state machine)
+ * considered in isolation, solved exactly as a product form.
  *
  * Reference: Z. Liu, "Performance Analysis of Stochastic Timed Petri Nets Using
  * Linear Programming Approach", IEEE Trans. Software Engineering 24(11), 1998,
@@ -1470,17 +1472,17 @@ void spn_lpbounds() {
                               {1.0, 1.25, 1.25, 2.5},
                               {1.0, 1.25, 1.25, 1.0},
                               {1.111, 1.111, 1.111, 1.111}};
-    const double pub[5][3] = {{1.165, 1.951, 2.000},
-                              {1.829, 2.978, 3.529},
-                              {1.581, 2.873, 3.333},
-                              {1.359, 2.757, 3.333},
-                              {1.350, 2.667, 2.963}};
+    const double pub[5][4] = {{1.165, 1.951, 2.000, 1.994},
+                              {1.829, 2.978, 3.529, 3.306},
+                              {1.581, 2.873, 3.333, 3.306},
+                              {1.359, 2.757, 3.333, 3.306},
+                              {1.350, 2.667, 2.963, 2.963}};
 
     std::printf("\nLiu (1998) Table 2: total throughput of the production line\n");
-    std::printf("%-5s %-32s %-19s %-19s\n", "case", "Markovian LP", "published",
+    std::printf("%-5s %-42s %-29s %-19s\n", "case", "Markovian LP", "published",
                 "operational LP");
-    std::printf("%-5s %9s %9s %9s   %9s %9s   %9s %9s\n", "", "lower", "simul", "upper", "l.b.",
-                "u.b.2", "o.l.b.", "o.u.b.");
+    std::printf("%-5s %9s %9s %9s %9s   %9s %9s %9s   %9s %9s\n", "", "lower", "simul", "upper1",
+                "upper2", "l.b.", "u.b.1", "u.b.2", "o.l.b.", "o.u.b.");
     for (std::size_t c = 0; c < 5; ++c) {
         Net m = spn_lpbounds_prodline_model(mus[c]);
         const Sn& sn = m.get_struct();
@@ -1502,6 +1504,8 @@ void spn_lpbounds() {
         spn::SpnLpOptions up;
         up.markovian = true;
         up.init = m0;
+        spn::SpnLpOptions up1 = up;
+        up1.subnet = true;
         spn::SpnLpOptions op;
         op.markovian = false;
         op.assumelive = true;
@@ -1509,13 +1513,16 @@ void spn_lpbounds() {
         const spn::SpnLpBounds bLo = spn::spn_lpbnd(sn, lo);
         const spn::SpnLpBounds bUp = spn::spn_lpbnd(sn, up);
         const spn::SpnLpBounds bOp = spn::spn_lpbnd(sn, op);
-        double sumLo = 0.0, sumUp = 0.0, sumOpLo = 0.0, sumOpUp = 0.0;
+        const spn::SpnLpBounds bUp1 = spn::spn_lpbnd(sn, up1);
+        double sumLo = 0.0, sumUp = 0.0, sumUp1 = 0.0, sumOpLo = 0.0, sumOpUp = 0.0;
+        for (std::size_t e = 0; e < bUp1.mode_tput_hi.size(); ++e) sumUp1 += bUp1.mode_tput_hi[e];
         for (std::size_t e = 0; e < bLo.mode_tput_lo.size(); ++e) sumLo += bLo.mode_tput_lo[e];
         for (std::size_t e = 0; e < bUp.mode_tput_hi.size(); ++e) sumUp += bUp.mode_tput_hi[e];
         for (std::size_t e = 0; e < bOp.mode_tput_lo.size(); ++e) sumOpLo += bOp.mode_tput_lo[e];
         for (std::size_t e = 0; e < bOp.mode_tput_hi.size(); ++e) sumOpUp += bOp.mode_tput_hi[e];
-        std::printf("%-5zu %9.4f %9.4f %9.4f   %9.3f %9.3f   %9.4f %9.4f\n", c + 1, sumLo,
-                    pub[c][1], sumUp, pub[c][0], pub[c][2], sumOpLo, sumOpUp);
+        std::printf("%-5zu %9.4f %9.4f %9.4f %9.4f   %9.3f %9.3f %9.3f   %9.4f %9.4f\n", c + 1,
+                    sumLo, pub[c][1], sumUp1, sumUp, pub[c][0], pub[c][3], pub[c][2], sumOpLo,
+                    sumOpUp);
     }
 
     // The four method names are spnlp2.upper/lower and spnlp1.upper/lower.

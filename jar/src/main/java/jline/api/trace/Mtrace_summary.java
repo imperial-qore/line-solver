@@ -72,8 +72,8 @@ public final class Mtrace_summary {
         Matrix F2 = Mtrace_forward_moment.mtrace_forward_moment(T, C, new int[]{2});
 
         // Compute backward moments
-        Matrix B1 = new Matrix((double[]) Mtrace_backward_moment.mtrace_backward_moment(T, C, 1));
-        Matrix B2 = new Matrix((double[]) Mtrace_backward_moment.mtrace_backward_moment(T, C, 2));
+        Matrix B1 = Mtrace_backward_moment.mtrace_backward_moment(T, C, new int[]{1}, 1);
+        Matrix B2 = Mtrace_backward_moment.mtrace_backward_moment(T, C, new int[]{2}, 1);
 
         // Compute cross moments
         Matrix C1 = Mtrace_cross_moment.mtrace_cross_moment(T, C, 1);

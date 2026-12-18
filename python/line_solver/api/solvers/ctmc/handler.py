@@ -1792,6 +1792,22 @@ def _compute_metrics_sync(sn, pi, arvRates, depRates, state_space_aggr,
                 # (LDES measures the sojourn directly and reports the same).
                 RN[ist, k] = (QN[ist, k] - QNblocked[ist, k]) / TN[ist, k]
 
+    # Matching (FCFM) stations: matched jobs leave inside the arrival
+    # transition, so no DEP rate exists; the matched throughput and the
+    # response time over accepted arrivals are read off pi (matching_tput).
+    for ist in range(M):
+        if getattr(sn.sched[ist], 'name', None) != 'FCFM':
+            continue
+        from ...state.after_event_station_matching import matching_tput
+        isf = int(sn.stationToStateful[ist])
+        space_isf = np.atleast_2d(sn.space[isf])
+        loc = np.zeros(space_isf.shape[0])
+        np.add.at(loc, state_space_hashed[:, isf].astype(int), pi)
+        X, acc, _ = matching_tput(sn, ist, space_isf, loc)
+        TN[ist, :] = X
+        UN[ist, :] = 0.0
+        RN[ist, :] = np.where(acc > 0, QN[ist, :] / np.where(acc > 0, acc, 1.0), 0.0)
+
     return {'Q': QN, 'U': UN, 'R': RN, 'T': TN}
 
 
@@ -2410,29 +2426,32 @@ def _build_fcr_waitq_ssg(sn, options):
             raise LineInputError('WAITQ finite capacity regions need the initial state (sn.state) to be set.', error_id='LINE:input:Model')
         row = np.atleast_2d(np.asarray(node_state, dtype=float))[0].ravel()
         w = spc.shape[1]
-        if row.size < w:
-            row = np.concatenate([np.zeros(w - row.size), row])
-        key = tuple(row.astype(float))
-        idx = hash_maps[isf].get(key, -1) if isf in hash_maps else -1
+        idx = -1
+        # A round-robin node's declared row omits its trailing routing pointer: left-pad the buffer to the server
+        # width and append the first local-variable row, the seed MATLAB initDefault and the SSA engine use. This is
+        # tried FIRST, as in _initial_state_index: left-padding the whole row puts the declared tail where the pointer
+        # lives, and under WRROBIN (pointer = cycle position 1..L) the Delay row [3] read as [0 jobs, pointer 3] is a
+        # valid local state, which seeded the walk in an absorbing all-empty corner (one state, all-zero table).
+        from ...state.ctmc_ssg import _space_local_vars
+        lv = _space_local_vars(sn, ind, first_only=True)
+        if lv is not None and np.atleast_2d(lv).size > 0:
+            lv0 = np.atleast_2d(lv)[0].astype(float)
+            wsrv = w - lv0.size
+            if 0 <= row.size <= wsrv:
+                srv = np.concatenate([np.zeros(wsrv - row.size), row])
+                key = tuple(np.concatenate([srv, lv0]).astype(float))
+                idx = hash_maps[isf].get(key, -1) if isf in hash_maps else -1
+        if idx < 0:
+            if row.size < w:
+                row = np.concatenate([np.zeros(w - row.size), row])
+            key = tuple(row.astype(float))
+            idx = hash_maps[isf].get(key, -1) if isf in hash_maps else -1
         if idx < 0:
             # fall back to a row match
             for rix in range(spc.shape[0]):
                 if np.allclose(spc[rix], row):
                     idx = rix
                     break
-        if idx < 0:
-            # A round-robin node's declared row omits its trailing routing pointer: left-pad the buffer to the server
-            # width and append the first local-variable row, the seed MATLAB initDefault and the SSA engine use.
-            from ...state.ctmc_ssg import _space_local_vars
-            lv = _space_local_vars(sn, ind, first_only=True)
-            if lv is not None and np.atleast_2d(lv).size > 0:
-                lv0 = np.atleast_2d(lv)[0].astype(float)
-                srv = np.atleast_2d(np.asarray(node_state, dtype=float))[0].ravel()
-                wsrv = w - lv0.size
-                if 0 <= srv.size <= wsrv:
-                    srv = np.concatenate([np.zeros(wsrv - srv.size), srv])
-                    key = tuple(np.concatenate([srv, lv0]).astype(float))
-                    idx = hash_maps[isf].get(key, -1) if isf in hash_maps else -1
         if idx < 0:
             raise LineInputError('Initial state of a stateful node not found in its local state space (WAITQ FCR).', error_id='LINE:input:Model')
         h0[isf] = idx
@@ -2840,8 +2859,8 @@ def _build_fcr_waitq_ssg(sn, options):
 
 
 
-def _ctmc_cutoff_truncates(sn, cutoff):
-    """True when some non-source station could hold more jobs of an open class than the cutoff allows."""
+def _ctmc_artificial_limits(sn, cutoff):
+    """Return the requested limits and a mask excluding physical capacity boundaries."""
     M, K = int(sn.nstations), int(sn.nclasses)
     if np.isscalar(cutoff):
         cutoff_mat = np.full((M, K), float(cutoff))
@@ -2850,13 +2869,10 @@ def _ctmc_cutoff_truncates(sn, cutoff):
     njobs = np.asarray(sn.njobs, dtype=float).ravel()
     cap = np.asarray(sn.cap, dtype=float).ravel() if sn.cap is not None else np.full(M, np.inf)
     classcap = np.asarray(sn.classcap, dtype=float).reshape(M, K) if sn.classcap is not None else np.full((M, K), np.inf)
-    for ist in range(M):
-        if sn.sched[ist] == SchedStrategy.EXT:
-            continue
-        for r in range(K):
-            if np.isinf(njobs[r]) and min(cap[ist], classcap[ist, r]) > cutoff_mat[ist, r]:
-                return True
-    return False
+    nonsource = np.array([sn.sched[i] != SchedStrategy.EXT for i in range(M)])
+    artificial = nonsource[:, None] & np.isinf(njobs) & (np.minimum(cap[:, None], classcap) > cutoff_mat)
+    return cutoff_mat, artificial
+
 
 def _ctmc_sync_space(sn, options):
     """Prepare the struct and enumerate the state space the sync builder reads.
@@ -2984,7 +3000,7 @@ def _ctmc_sync_space(sn, options):
     sn = _copy.deepcopy(sn)
 
     # Mandatory truncation warning for open/mixed models, unless every capacity already bounds the chain within the cutoff
-    if sn_has_open_classes(sn) and _ctmc_cutoff_truncates(sn, options.cutoff):
+    if sn_has_open_classes(sn) and _ctmc_artificial_limits(sn, options.cutoff)[1].any():
         # line_printf in MATLAB: a progress line, so it honours verbose=False
         # (the truncation warning below stays mandatory)
         if getattr(options.verbose, 'value', options.verbose):
@@ -3173,6 +3189,7 @@ def solver_ctmc_basic(
 
     # ---- Sync-action-based builder path ----
     if options.gen_method == 'sync':
+        cutoff_mat, artificial = _ctmc_artificial_limits(sn, options.cutoff)
         sn, state_space, state_space_aggr, state_space_hashed, _fcr = _ctmc_sync_space(sn, options)
         _fcr_waitq = _fcr is not None
         if _fcr_waitq:
@@ -3493,18 +3510,22 @@ def solver_ctmc_basic(
         RN = metrics['R']
         TN = metrics['T']
 
-        CN = np.sum(RN, axis=0).reshape(1, -1)
         XN = np.zeros((1, K))
         for k in range(K):
             ref_stat = int(sn.refstat[k]) if hasattr(sn, 'refstat') and k < len(sn.refstat) else 0
             if ref_stat < M:
                 XN[0, k] = TN[ref_stat, k]
+        # MATLAB solver_ctmc_analyzer: CN(k) = NK(k)/XN(k), the class population
+        # over its reference-station throughput (Inf for an open class), NOT
+        # sum(RN), which differs whenever visits are not one per cycle
+        with np.errstate(divide='ignore', invalid='ignore'):
+            CN = (np.asarray(sn.njobs, dtype=float).ravel()[:K] / XN[0, :]).reshape(1, -1)
 
         QN = np.nan_to_num(QN, nan=0.0)
         UN = np.nan_to_num(UN, nan=0.0)
         RN = np.nan_to_num(RN, nan=0.0)
         TN = np.nan_to_num(TN, nan=0.0)
-        CN = np.nan_to_num(CN, nan=0.0)
+        CN[np.isnan(CN)] = 0.0  # keep Inf: nan_to_num would make it 1.8e308
         XN = np.nan_to_num(XN, nan=0.0)
 
         result = SolverCTMCReturn()
@@ -3515,6 +3536,11 @@ def solver_ctmc_basic(
         result.C = CN
         result.X = XN
         result.pi = pi
+        if artificial.any():
+            on_boundary = np.zeros(len(state_space_aggr), dtype=bool)
+            for i, k in zip(*np.nonzero(artificial)):
+                on_boundary |= state_space_aggr[:, i * K + k] >= cutoff_mat[i, k]
+            result.truncation = dict(cutoff=cutoff_mat.tolist(), boundaryMass=float(np.asarray(pi).ravel()[on_boundary].sum()))
         # initial distribution actually used to seed the solve, carried through
         # stochastic complementation; the transient path needs the SAME seed, and
         # without it a vanishing initial state leaves it with no start at all

@@ -31,14 +31,15 @@ of the two forms; the ``sqrt(S(y)/S(0))`` factor is exactly the Euler-Maclaurin
 term relating ``sum_k`` to ``int dv`` and is already accounted for.
 
 CONTINUUM (``gamma`` a callable on ``v in [0,1]``).  Composite Simpson quadrature
-on the profile itself, the form written in the note.  Costs roughly a factor two
-in accuracy but does not need the ``n`` rows.
+on the profile itself, the form written in the note.  As accurate as the discrete
+form at low occupancy and 1.3 to 1.5 times less accurate at moderate and high
+occupancy, but does not need the ``n`` rows.
 
 ACCURACY.  The relative error is ``O(1/n)`` at fixed occupancy but is governed by
 the smallest occupancy rather than by ``n``, tracking
 ``0.14 * (1/min_j m_j + 1/(n - sum_j m_j))``, so a per cent needs every ``m_j``
-and ``n - sum_j m_j`` above about 15 and a part in a thousand needs them above
-about 150.  Returned as ``out.relerrEst``.  Lists with ``m_j = 0`` contribute
+and ``n - sum_j m_j`` above about 30 and a part in a thousand needs them above
+about 300.  Returned as ``out.relerrEst``.  Lists with ``m_j = 0`` contribute
 nothing and are dropped before the saddle is solved.
 
 This is the no-fetch (q=0) case, i.e. the same quantity as ``cache_erec``.  The

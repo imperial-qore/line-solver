@@ -201,7 +201,17 @@ EnvStatevecOptions<T> env_statevec_options(const EnvOptions& o) {
     EnvStatevecOptions<T> s;
     s.iter_max = o.iter_max;
     s.iter_tol = o.iter_tol;
-    s.stage_solver = o.stage_solver;
+    if (!o.stage_solvers.empty()) {
+        std::string first = o.stage_solver_for(0);
+        for (std::size_t e = 1; e < o.stage_solvers.size(); ++e)
+            if (o.stage_solver_for(e) != first)
+                throw UnsupportedError(ErrorKind{"StageSolver"},
+                    "SolverENV statevec: mixed stage solvers cannot share one state-vector "
+                    "generator; use uniform ctmc or mam stages, or method='meanfield'");
+        s.stage_solver = first;
+    } else {
+        s.stage_solver = o.stage_solver;
+    }
     s.sojourn = o.sojourn;
     // `stage_cutoff` bounds an OPEN stage's level count under either backend:
     // it truncates the enumerated chain for the CTMC one and the LD-QBD level
@@ -275,8 +285,8 @@ inline bool env_is_statevec(const std::string& m) { return m == "statevec"; }
 template <class T>
 bool env_default_resolves_to_statevec(const Environment<T>& e, const EnvOptions& o) {
     if (o.method != "default" && o.method != "blend" && o.method != "blending") return false;
-    if (o.stage_solver != "ctmc") return false;
     const std::size_t E = e.nstages();
+    if (!o.all_stages_are(E, "ctmc")) return false;
     for (std::size_t s = 0; s < E; ++s) {
         if (e.is_lqn(s) || !e.stage(s).has_model) return false;
         if (e.is_semi_markov_stage(s) || e.is_absorbing_stage(s)) return false;

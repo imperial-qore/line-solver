@@ -65,6 +65,14 @@ public class SSAResult extends SolverResult {
     public Matrix WNCI;
 
     /**
+     * Per-batch estimates the engine kept for the batch-means intervals, or
+     * null when it kept none (parallel replications, the state-space NRM, a
+     * Petri net under NRM, or a path too short). Consumed by
+     * Solver_ssa_analyzer, which turns it into the *NCI half-widths.
+     */
+    public SSABatchStats batchStats;
+
+    /**
      * Derived START rate [stations x classes]: how often per unit time a
      * class-r job begins, or resumes, holding a server at station i. An
      * annotation on the transitions the engine already fires, so it adds no

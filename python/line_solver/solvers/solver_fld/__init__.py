@@ -608,6 +608,36 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
 
         raise ValueError("Cannot extract network structure from model")
 
+    def _system_response_times(self, result):
+        """Set the system response time of every class, in place.
+
+        MATLAB solver_fluid_analyzer publishes CN(k) = njobs(k)/XN(k) for a
+        closed class whatever method integrated the means; summing RN over the
+        stations instead is a different number whenever a class visits a
+        station more than once or its chain names several reference stations.
+        An open class reports the sum of its residence times
+        (sys_resptime.fluid_sys_resptime, MATLAB fluid_sys_resptime), the
+        visit-weighted sum the solver reports as WN: N/X would make it Inf, and
+        the bare sum of RN the methods return ignores the visits.
+        """
+        if result is None or result.CN is None or result.XN is None:
+            return result
+        njobs = np.asarray(self.sn.njobs, dtype=float).ravel()
+        CN = np.array(result.CN, dtype=float, copy=True).reshape(1, -1)
+        XN = np.asarray(result.XN, dtype=float).reshape(1, -1)
+        CNopen = None
+        if result.RN is not None and np.any(~np.isfinite(njobs)):
+            from .sys_resptime import fluid_sys_resptime
+            CNopen = fluid_sys_resptime(self.sn, result.RN, XN)
+        for k in range(min(CN.shape[1], XN.shape[1], njobs.size)):
+            if np.isfinite(njobs[k]):
+                # MATLAB divides as is: an empty class is 0/0 -> 0, a starved one N/0 -> Inf
+                CN[0, k] = njobs[k] / XN[0, k] if XN[0, k] > 0 else (np.inf if njobs[k] > 0 else 0.0)
+            elif CNopen is not None:
+                CN[0, k] = CNopen[0, k]
+        result.CN = CN
+        return result
+
     def _dispatch_method(self, method_key):
         """Solve with the resolved method, switching off a degenerate closure.
 
@@ -716,10 +746,51 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         """
         from .fcfs_refit import (fluid_method_refits_fcfs, fluid_has_fcfs,
                                  fluid_fcfs_nonexp_refit)
+        sn0 = self.sn
         if (fluid_method_refits_fcfs(method_key) and not self._has_cache_nodes()
                 and fluid_has_fcfs(self.sn)):
-            return fluid_fcfs_nonexp_refit(self, method_key, self._solve_with_method_raw)
-        return self._solve_with_method_raw(method_key)
+            result = fluid_fcfs_nonexp_refit(self, method_key, self._solve_with_method_raw)
+        else:
+            result = self._solve_with_method_raw(method_key)
+        return self._analyzer_correction(method_key, sn0, result)
+
+    def _analyzer_correction(self, method_key, sn0, result):
+        """solver_fluid_analyzer.m:311-353 on the methods that return raw UN.
+
+        The reference corrects every method's utilization after the solve:
+        UN = min(1, QN/Seff, share) per served class, UN = QN at a delay, and
+        UNt = QNt for a served class at a delay. 'closing' (and 'tbi', which
+        runs through ClosingMethod) applies it inside its own metric step, so
+        it is applied here to 'matrix', 'minnormal', 'mnrefined' and 'dae'.
+        A Petri net leaves the analyzer before this step in the reference
+        (its Place conventions are not queueing ones), and so does it here.
+        SN0 is the declared struct: the share term divides by the TRUE rates,
+        not by those of an FCFS refit.
+        """
+        if result is None or method_key not in (
+                'matrix', 'minnormal', 'mnrefined', 'dae', 'kp', 'diffusion', 'mfq', 'rmf'):
+            return result
+        if self._is_petri_net():
+            return result
+        from .methods.closing import (fluid_analyzer_util_correction, fluid_analyzer_seff,
+                                      fluid_station_sched, fluid_analyzer_inf_transient,
+                                      fluid_analyzer_tnt_rewrite)
+        QN = np.asarray(result.QN, dtype=float)
+        if QN.ndim != 2 or result.UN is None or result.TN is None:
+            return result
+        sched = fluid_station_sched(sn0)
+        result.UN = fluid_analyzer_util_correction(
+            QN, result.UN, np.asarray(result.TN, dtype=float), sn0.rates,
+            fluid_analyzer_seff(sn0), sched)
+        if getattr(result, 'QNt', None):
+            if result.UNt is None:
+                result.UNt = {}
+            fluid_analyzer_inf_transient(QN, result.QNt, result.UNt, sched)
+        if getattr(result, 'UNt', None):
+            if result.TNt is None:
+                result.TNt = {}
+            fluid_analyzer_tnt_rewrite(QN, result.UNt, result.TNt, sn0.rates, sn0.nservers, sched)
+        return result
 
     def _solve_with_method_raw(self, method_key):
         """Dispatch to the appropriate solver method and return the result."""
@@ -1141,7 +1212,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
                 raw_state_per_isf = {isf: per_node_spaces[i][0] for i, (ind, isf) in enumerate(stateful_nodes)}
                 self.options.init_sol = self._build_init_sol_from_raw_states(raw_state_per_isf, self.sn)
             try:
-                self.result = self._dispatch_method(method_key)
+                self.result = self._system_response_times(self._dispatch_method(method_key))
             finally:
                 self.options.init_sol = saved_init_sol
         else:
@@ -1194,7 +1265,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
                     self.options.init_sol = init_sol
 
                     # Run solver
-                    result = self._dispatch_method(method_key)
+                    result = self._system_response_times(self._dispatch_method(method_key))
                     self.options.init_sol = saved_init_sol
 
                     if result is not None:
@@ -1743,6 +1814,19 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         """
         from .methods.dae import DaeSolver
 
+        # LOAD DEPENDENCE IS REFUSED, with the id and message of MATLAB's
+        # runAnalyzer, which admits it for closing, minnormal and mnrefined only.
+        # The featset still declares it for 'dae', as MATLAB getMethodFeatureSet
+        # does; the refusal is the run-time gate, exactly where MATLAB has it.
+        lld = getattr(self.sn, 'lldscaling', None)
+        if lld is not None and np.size(lld) > 0 \
+                and np.any(np.abs(np.asarray(lld, dtype=float) - 1.0) > GlobalConstants.Zero):
+            raise LineUnsupportedError(
+                "This model uses load dependence (setLoadDependence), which the 'dae' method "
+                "does not evaluate. Use options.method='closing' for the mean-field answer, or "
+                "'minnormal'/'mnrefined' for the moment-closure correction.",
+                error_id='LINE:unsupported:LoadDependence')
+
         # A STOCHASTIC PETRI NET TAKES ITS OWN ANALYZER, and returns from here.
         # The route mirrors the MATLAB twin (solver_fluid_analyzer's Transition
         # branch): a model with any Transition node is a different formalism,
@@ -2048,11 +2132,11 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
                 # promotion (row 1+i) per item. RANDOM(m) honours an arbitrary
                 # graph via the general drift. FIFO(m)/strict FIFO(m) equal
                 # RANDOM(m) only for the linear chain (Gast15 Thm 1 does NOT
-                # extend to general graphs), and their position-resolved general
-                # drift is not yet available, so a non-linear graph is rejected
-                # for them rather than silently served the linear-graph result.
-                # RR/FIFO/SFIFO honour a custom access graph via their general
-                # drift; linear default keeps the refined/linear path (see _kb).
+                # extend to general graphs), so a non-linear graph takes their
+                # own position-resolved general drift (cache_pos_drift_graph in
+                # MATLAB; cache_miss_fifo_rmf / cache_miss_sfifo_rmf with accost
+                # here), as solver_fld_cacheqn_analyzer.m miss_isolated does.
+                # The linear default keeps the refined/linear path (see _kb).
                 _rs = getattr(ch, 'replacestrat', None)
                 _nonlinear = not _accost_is_linear(Rcost, h)
                 if _rs == ReplacementStrategy.RR:
@@ -2908,42 +2992,59 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
     # =====================================================================
 
     @staticmethod
-    def listValidMethods() -> List[str]:
-        """List all valid solution method names.
+    def _declaredMethods() -> List[str]:
+        """Every method name this solver declares, whatever the model.
 
-        Returns a list of all method identifiers that can be passed to the
-        `method` parameter of __init__, including both primary names and
-        aliases.
-
-        Returns
-        -------
-        list of str
-            Valid method identifiers:
-
-            - 'default': Maps to 'matrix'
-            - 'matrix', 'fld.matrix', 'pnorm', 'fld.pnorm': Matrix method
-            - 'softmin', 'fld.softmin': Softmin smoothing variant
-            - 'statedep', 'fld.statedep': State-dependent variant
-            - 'closing', 'fld.closing': Closing approximation
-            - 'minnormal', 'fld.minnormal': Second-order moment closure
-            - 'mnrefined', 'fld.mnrefined': min-normal closure plus the O(1/N)
-              refined mean field (Gast)
-            - 'refined', 'fld.refined': alias of 'ddpp' ('rmf' on a Cache model)
-            - 'diffusion', 'fld.diffusion': Diffusion SDE method
-            - 'mfq', 'fld.mfq': Markovian fluid queue
-            - 'aoi', 'fld.aoi': explicit AoI MFQ solver
-
-        Examples
-        --------
-        >>> methods = SolverFLD.listValidMethods()
-        >>> print(methods)
-        >>> for m in methods:
-        ...     print(f"  - {m}")
+        This solver's row of the method registry (doc/line-methods.json,
+        line_solver.solvers.method_registry). SolverAUTO.findSolver reports one
+        row per DECLARED fluid method and lets the gate explain why a
+        single-station limit does not run, so it reads this list rather than
+        the model-aware listValidMethods.
         """
-        # the names and their order are this solver's row of the method registry
-        # (doc/line-methods.json, line_solver.solvers.method_registry)
         from line_solver.solvers import method_registry
         return method_registry.methods('FLD')
+
+    def _listValidMethodsForModel(self) -> List[str]:
+        """The registry row narrowed by the model, as @SolverFLD/listValidMethods.m.
+
+        The single-queue limits (mtginf, mol, and the abandonment trio
+        ggisgi/ggingi/tvms) answer one open class through one queue; the
+        abandonment trio only when that queue reneges.
+        """
+        methods = SolverFLD._declaredMethods()
+        keep_single = False
+        keep_abandon = False
+        model = getattr(self, 'model', None)
+        if model is not None and hasattr(model, 'get_struct'):
+            sn = model.get_struct()
+            nodetype = list(np.asarray(sn.nodetype).ravel())
+            if int(sn.nclasses) == 1 and int(getattr(sn, 'nclosedjobs', 0) or 0) == 0 \
+                    and len(nodetype) == 3 and NodeType.SOURCE in nodetype \
+                    and NodeType.SINK in nodetype:
+                keep_single = True
+                from ...api.sn import sn_patience_handles
+                qnodes = [i for i, t in enumerate(nodetype) if t == NodeType.QUEUE]
+                if qnodes:
+                    qi = int(np.asarray(sn.nodeToStation).ravel()[qnodes[0]])
+                    keep_abandon = qi >= 0 and bool(sn_patience_handles(sn, qi, 0))
+        drop = set()
+        if not keep_single:
+            drop.update(SolverFLD._SINGLE_STATION_METHODS)
+        if not keep_abandon:
+            drop.update(SolverFLD._ABANDONMENT_METHODS)
+        return [m for m in methods if m not in drop]
+
+    class _ListValidMethods:
+        """listValidMethods() on the CLASS is the full registry row (the static
+        call existing callers make, e.g. SolverFLD.supports); on an INSTANCE it
+        is narrowed by that instance's model, as @SolverFLD/listValidMethods.m."""
+
+        def __get__(self, obj, objtype=None):
+            if obj is None:
+                return SolverFLD._declaredMethods
+            return obj._listValidMethodsForModel
+
+    listValidMethods = _ListValidMethods()
 
     @staticmethod
     def supports(sn, method: str) -> Tuple[bool, Optional[str]]:

@@ -208,7 +208,8 @@ def _pfqn_ab_core(
                         total_queue_length += l_without_j[i, c, r]
                     W[i, r] = s[i, r] * (1 + total_queue_length)
                 elif fcfs_schmidt and sched_type[i] == SchedStrategy.FCFS:
-                    # Schmidt formula for FCFS (simplified)
+                    # Schmidt formula for FCFS: Bcn-weighted sum over binomial
+                    # marginals of the populations, as pfqn_ab_core in pfqn_ab_amva.m
                     wait_time = 0
                     nvec = _pprod_init(population)
                     while nvec is not None:
@@ -239,7 +240,9 @@ def _pfqn_ab_core(
                             r, marginal_prob_method
                         )
 
-                        for j in range(num_servers - 1):
+                        # j = 1..c-1, weighted by (c - j), as pfqn_ab_amva.m;
+                        # range(c - 1) read j = 0..c-2, a shifted correction
+                        for j in range(1, num_servers):
                             prob_j = marginal_probs.get(j, 0)
                             multi_server_weighted_ql += prob_j * (num_servers - j)
 

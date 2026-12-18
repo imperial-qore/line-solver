@@ -1,10 +1,8 @@
 """
 Fork-Join topology validator.
 
-Validates that a network conforms to Fork-Join structure:
-- Source → Fork → K parallel homogeneous queues → Join → Sink
-- All parallel queues have identical service distributions
-- All parallel queues have single server
+Validates that a network conforms to the homogeneous Fork-Join structure that
+FJ_codes solves (matlab/src/api/fj/fj_is_homogeneous.m).
 """
 
 import numpy as np
@@ -20,11 +18,9 @@ class FJValidationResult:
     is_fj: bool
     reason: Optional[str]
     K: Optional[int] = None  # Number of parallel queues
-    source_idx: Optional[int] = None
-    fork_idx: Optional[int] = None
-    join_idx: Optional[int] = None
-    sink_idx: Optional[int] = None
-    queue_indices: Optional[list] = None
+    fork_idx: Optional[int] = None  # Fork node index
+    join_idx: Optional[int] = None  # Join node index
+    queue_indices: Optional[list] = None  # station indices of the parallel queues
 
 
 def fj_is_homogeneous(sn: NetworkStruct) -> FJValidationResult:
@@ -32,143 +28,31 @@ def fj_is_homogeneous(sn: NetworkStruct) -> FJValidationResult:
     Check for a single fork-join pair with homogeneous parallel branches.
 
     This is NOT a test for the presence of Fork/Join nodes (use sn_has_fork_join
-    for that): most fork-join models fail this predicate. The homogeneous class
-    that FJ_codes solves requires:
-    - Exactly 1 Source node
-    - Exactly 1 Fork node
-    - K parallel Queue nodes (homogeneous)
-    - Exactly 1 Join node
-    - Exactly 1 Sink node
-    - All parallel queues have:
-      - Single server (nservers=1)
-      - Identical service distributions
-      - Supported distribution types (Exp, HyperExp(2), Erlang(2), MAP(2))
+    for that): most fork-join models fail this predicate. It is the reference
+    predicate, matlab/src/api/fj/fj_is_homogeneous.m, as ported in
+    line_solver.lib.thirdparty.fj.fj_is_homogeneous: an open model with one
+    paired Fork/Join, no join quorum, K Queue nodes routed Fork -> Queue -> Join
+    with identical service processes for every class, FCFS or PS.
 
     Args:
         sn: Compiled NetworkStruct
 
     Returns:
-        FJValidationResult with validation status and details
+        FJValidationResult with validation status and details; queue_indices
+        holds the STATION indices of the parallel queues
     """
-    # Count node types
-    source_indices = []
-    fork_indices = []
-    queue_indices = []
-    join_indices = []
-    sink_indices = []
-
-    for node_idx, node_type in enumerate(sn.nodetype):
-        if node_type == NodeType.SOURCE:
-            source_indices.append(node_idx)
-        elif node_type == NodeType.FORK:
-            fork_indices.append(node_idx)
-        elif node_type == NodeType.QUEUE:
-            queue_indices.append(node_idx)
-        elif node_type == NodeType.JOIN:
-            join_indices.append(node_idx)
-        elif node_type == NodeType.SINK:
-            sink_indices.append(node_idx)
-
-    # Validate counts
-    if len(source_indices) != 1:
-        return FJValidationResult(False, f"Expected 1 Source, found {len(source_indices)}")
-
-    if len(fork_indices) != 1:
-        return FJValidationResult(False, f"Expected 1 Fork, found {len(fork_indices)}")
-
-    if len(join_indices) != 1:
-        return FJValidationResult(False, f"Expected 1 Join, found {len(join_indices)}")
-
-    if len(sink_indices) != 1:
-        return FJValidationResult(False, f"Expected 1 Sink, found {len(sink_indices)}")
-
-    if len(queue_indices) < 2:
-        return FJValidationResult(False, f"Expected at least 2 parallel queues, found {len(queue_indices)}")
-
-    K = len(queue_indices)
-
-    # Validate queue homogeneity
-    source_idx = source_indices[0]
-    fork_idx = fork_indices[0]
-    join_idx = join_indices[0]
-    sink_idx = sink_indices[0]
-
-    # Convert node indices to station indices
-    node_to_station = {}
-    for m in range(sn.nstations):
-        node_idx = sn.stationToNode[m] if len(sn.stationToNode) > m else m
-        node_to_station[node_idx] = m
-
-    queue_stations = []
-    for node_idx in queue_indices:
-        if node_idx in node_to_station:
-            queue_stations.append(node_to_station[node_idx])
-
-    if len(queue_stations) != K:
-        return FJValidationResult(False, "Could not map all queue nodes to stations")
-
-    # Validate homogeneity: all parallel queues have identical service
-    service_rates = np.asarray(sn.rates, dtype=np.float64)
-    service_scv = np.asarray(sn.scv, dtype=np.float64)
-
-    if service_rates.ndim == 1:
-        service_rates = service_rates.reshape(-1, 1)
-    if service_scv.ndim == 1:
-        service_scv = service_scv.reshape(-1, 1)
-
-    # Check all parallel queues have same service distribution
-    if len(queue_stations) > 0:
-        ref_station = queue_stations[0]
-        ref_rate = service_rates[ref_station, 0] if service_rates.shape[0] > ref_station else None
-        ref_scv = service_scv[ref_station, 0] if service_scv.shape[0] > ref_station else None
-
-        for station in queue_stations[1:]:
-            rate = service_rates[station, 0] if service_rates.shape[0] > station else None
-            scv = service_scv[station, 0] if service_scv.shape[0] > station else None
-
-            if ref_rate is not None and rate is not None:
-                if not np.isclose(rate, ref_rate, rtol=1e-6):
-                    return FJValidationResult(
-                        False,
-                        f"Parallel queues have different service rates: {ref_rate} vs {rate}"
-                    )
-
-            if ref_scv is not None and scv is not None:
-                if not np.isclose(scv, ref_scv, rtol=1e-6):
-                    return FJValidationResult(
-                        False,
-                        f"Parallel queues have different SCV: {ref_scv} vs {scv}"
-                    )
-
-    # Check all parallel queues have single server
-    nservers = np.asarray(sn.nservers, dtype=np.float64).flatten()
-    for station in queue_stations:
-        if station < len(nservers):
-            if nservers[station] != 1:
-                return FJValidationResult(
-                    False,
-                    f"Queue station {station} has {nservers[station]} servers, expected 1"
-                )
-
-    # Validate topology: Source → Fork → Queues → Join → Sink
-    # Check routing: source goes to fork
-    if sn.rt is not None:
-        rt = np.asarray(sn.rt, dtype=np.float64)
-
-        # Expected topology: Source -> Fork -> Queues -> Join -> Sink.
-        # Simplified check only (geometry check above is the main criterion);
-        # does not verify routing probabilities sum to 1 fork-to-queues.
-        pass
-
+    from line_solver.lib.thirdparty.fj import fj_is_homogeneous as _fj_is_homogeneous
+    is_fj, info = _fj_is_homogeneous(sn)
+    if not is_fj:
+        return FJValidationResult(False, info.errorMsg)
+    n2s = np.ravel(np.asarray(sn.nodeToStation)).astype(int)
     return FJValidationResult(
         is_fj=True,
         reason=None,
-        K=K,
-        source_idx=source_idx,
-        fork_idx=fork_idx,
-        join_idx=join_idx,
-        sink_idx=sink_idx,
-        queue_indices=queue_stations
+        K=info.K,
+        fork_idx=info.forkIdx,
+        join_idx=info.joinIdx,
+        queue_indices=[int(n2s[i]) for i in info.queueIdx]
     )
 
 

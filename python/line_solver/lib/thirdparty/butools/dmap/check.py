@@ -11,10 +11,9 @@ from ..mc.check import CheckProbMatrix
 from ..utils.misc import SumMatrixList
 
 from .. import verbose, checkPrecision
-class _butools_settings:
-    verbose = verbose
-    checkPrecision = checkPrecision
-butools = _butools_settings()
+# The package itself, so that its flags (checkInput, checkPrecision, verbose)
+# are read when used; a class copying them here froze them at import time.
+from ... import butools
 
 
 def CheckDMAPRepresentation (D0, D1, prec=None):

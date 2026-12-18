@@ -35,6 +35,7 @@ public class CTMCResult extends SolverResult {
         this.infGen = null;
         this.spaceAggr = null;
         this.pi = null;
+        this.truncationCutoff = null;
         this.spaceWork = null;
         this.spaceAggrWork = null;
         this.infGenWork = null;
@@ -59,6 +60,8 @@ public class CTMCResult extends SolverResult {
      * what a row index means.
      */
     public Matrix pi;
+    public Matrix truncationCutoff;
+    public double boundaryMass;
     public Matrix spaceWork;
     public Matrix spaceAggrWork;
     public Matrix infGenWork;

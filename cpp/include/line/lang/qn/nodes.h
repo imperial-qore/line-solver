@@ -169,6 +169,40 @@ class Queue : public Station {
         : Station(m, m.add_queue(nm, sched), nm) {}
 };
 
+/**
+ * `Matching(model, name)`: a stochastic matching node under the
+ * first-come-first-matched (FCFM) policy of Comte (2022).
+ *
+ * A Queue with SchedStrategy::FCFM and no service time. A class-r arrival is
+ * matched with the OLDEST waiting job of a class s compatible with r
+ * (`set_compatibility`), and both leave, each following its own class routing
+ * (usually to the Sink). With no compatible job waiting the arrival joins the
+ * ordered buffer, or is lost when the buffer holds `set_capacity` jobs. A
+ * waiting job may renege under a Markovian patience law (`set_patience`).
+ *
+ * Solved by SolverNC (exact product form, Source -> Matching -> Sink, no
+ * patience) and by SolverCTMC/SolverSSA (ordered-word chain, finite capacity).
+ */
+class Matching : public Station {
+  public:
+    Matching(NetworkModel& m, const std::string& nm)
+        : Station(m, m.add_queue(nm, lang::SchedStrategy::FCFM), nm) {}
+    /** `setCompatibility(class1, class2)`: one undirected edge of the graph. */
+    void set_compatibility(std::size_t a, std::size_t b, bool value = true) {
+        model_->set_compatibility(idx_, a, b, value);
+    }
+    /** `setCompatibility(G)`: the whole R x R graph, symmetric with a zero diagonal. */
+    void set_compatibility(const Matrix<double>& G) { model_->set_compatibility(idx_, G); }
+    /** `getCompatibility()`: the R x R 0/1 compatibility graph. */
+    Matrix<double> get_compatibility() const { return model_->get_compatibility(idx_); }
+    /** `setPatience(class, distribution)`: a Markovian reneging law for a waiting job. */
+    void set_patience(std::size_t cls, const Dist& d) {
+        model_->set_patience(idx_, cls, d, lang::ImpatienceType::RENEGING);
+    }
+    /** A Matching node has no service time: always refused. */
+    void set_service(std::size_t cls, const Dist& d) { model_->set_service(idx_, cls, d); }
+};
+
 /** `Delay(model, name)`: the infinite-server station. */
 class Delay : public Station {
   public:
@@ -213,7 +247,7 @@ class Sink : public Node {
     Sink(NetworkModel& m, const std::string& nm) : Node(m, m.add_sink(nm), nm) {}
 };
 
-/** `Router(model, name)`: a stateless routing node. */
+/** `Router(model, name)`: a routing node, stateful as in the reference (see `refresh_router_stateful`). */
 class Router : public Node {
   public:
     Router(NetworkModel& m, const std::string& nm) : Node(m, m.add_router(nm), nm) {}
@@ -329,6 +363,23 @@ class Transition : public Node {
 
     /** `addMode(name)`: the new mode's 1-based index. */
     std::size_t add_mode(const std::string& nm) { return model_->add_mode(idx_, nm); }
+    /** `addMode(name, strategy)`: shorthand for `add_mode` then `set_timing_strategy`. */
+    std::size_t add_mode(const std::string& nm, lang::TimingStrategy ts) {
+        std::size_t mode = add_mode(nm);
+        set_timing_strategy(mode, ts);
+        return mode;
+    }
+    /**
+     * `addMode(name, TimingStrategy::TIMED, dist)`: shorthand for `add_mode`,
+     * `set_timing_strategy` and `set_distribution`. Refused for IMMEDIATE.
+     */
+    std::size_t add_mode(const std::string& nm, lang::TimingStrategy ts, const Dist& d) {
+        if (ts != lang::TimingStrategy::TIMED)
+            throw InputError(ErrorKind{"Argument"}, "A firing distribution can only be given in add_mode for a TIMED mode; an IMMEDIATE mode fires in zero time.");
+        std::size_t mode = add_mode(nm, ts);
+        set_distribution(mode, d);
+        return mode;
+    }
     /** `setDistribution(mode, dist)`: the mode's firing law. */
     void set_distribution(std::size_t mode, const Dist& d) {
         model_->set_mode_distribution(idx_, mode, d);

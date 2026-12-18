@@ -41,7 +41,7 @@
  * input to zero would hide a modelling error rather than fix one.
  *
  * MATLAB-vs-JAR disagreement on the 'egflin' alpha, resolved in the JAR's
- * favour. MATLAB builds the exponent vector in the GLOBAL class index space
+ * favour. MATLAB built the exponent vector in the GLOBAL class index space
  *
  *     alphaM = zeros(1,R);                       % R = total class count
  *     for ridx = 1:length(closedClasses)
@@ -62,6 +62,8 @@
  * alpha = 1.2775503648739 gives X_2 = 0.84260134365230. The JAR indexes
  * alphaM over Nclosed and is correct; this port follows the JAR. The defect is
  * invisible in the single-class-per-index case where closedClasses == 1:R.
+ * MATLAB was fixed on 2026-11-29 (alphaM is now indexed by ridx over the
+ * closed classes), so the reference and every port agree.
  */
 
 #include <cmath>

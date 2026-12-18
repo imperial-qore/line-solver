@@ -8,7 +8,6 @@ package jline.api.pfqn.ld;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.apache.commons.math3.util.CombinatoricsUtils;
 import org.apache.commons.math3.util.FastMath;
 
 import jline.io.Ret;
@@ -59,7 +58,11 @@ public final class Pfqn_procomom2 {
         for (int r = 0; r < R; r++) {
             int Nr = (int) N.get(r);
             Matrix Tpower = Matrix.pow(T.get(r), Nr);
-            F = F.mult(Tpower).scale(1.0 / CombinatoricsUtils.factorial(Nr));
+            // MATLAB factorial(N(r)) is a double, prod(1:N(r)); a long factorial
+            // overflows (and CombinatoricsUtils.factorial throws) for N(r) > 20
+            double factNr = 1.0;
+            for (int k = 2; k <= Nr; k++) factNr *= k;
+            F = F.mult(Tpower).scale(1.0 / factNr);
             B = B.mult(T.get(r));
         }
 

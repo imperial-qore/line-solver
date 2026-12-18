@@ -575,7 +575,7 @@ FjMmt<T> fj_mmt(const qn::NetworkStruct<T>& L) {
         const std::vector<std::size_t>& ic = L.inchain[c];
 
         // reachability BFS rationale: see _kb/06-solver-catalog.md (cpp port notes: fj_mmt.h)
-        const std::size_t refstat = L.classes[ic[0] - 1].refstat;
+        const std::size_t refstat = ::line::api::sn_get_refstat_chain(L)[c];  // chain anchor, as mmt.m
         const std::size_t refnode = L.station_to_node[refstat - 1];
         std::vector<std::vector<bool>> reach(L.nodes.size(),
                                              std::vector<bool>(L.nclasses + 1, false));

@@ -45,6 +45,7 @@ namespace sn {
  * @brief Physical buffer size of a station, in jobs, the one in service
  *        included.
  *
+ * @param sn  the network structure (capacities and server counts)
  * @param ist 1-based station index.
  */
 template <class T>

@@ -94,7 +94,7 @@ else
 end
 % A backend that samples the trajectory itself (lang='cpp') answers here; the
 % markActivePassive rearrangement below applies to its event cell unchanged.
-[served, sampleNodeState] = LineBackend.serve(self, 'sample', node, numEvents);
+[served, sampleNodeState] = LineBackend.serve(self, 'ssaSample', node, numEvents);
 if ~served
 switch options.method
     case {'default','serial'}

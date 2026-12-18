@@ -72,6 +72,11 @@ classdef Markovian < ContinuousDistribution
             if nargin<2 %~exist('n','var'),
                 n = 3;
             end
+            [isdef, alpha, T] = defectivePH(self);
+            if isdef
+                EXn = Markovian.defectivePHMoments(alpha, T, n);
+                return
+            end
             PH = self.getProcess;
             EXn = map_moment(PH,1:n);
         end
@@ -84,7 +89,12 @@ classdef Markovian < ContinuousDistribution
                 if isnan(self.getProcess{1})
                     MEAN = NaN;
                 else
-                    MEAN = map_mean(self.getProcess);
+                    [isdef, alpha, T] = defectivePH(self);
+                    if isdef
+                        MEAN = Markovian.defectivePHMoments(alpha, T, 1);
+                    else
+                        MEAN = map_mean(self.getProcess);
+                    end
                 end
                 self.mean = MEAN;
             end
@@ -99,7 +109,13 @@ classdef Markovian < ContinuousDistribution
             if any(isnan(self.getProcess{1}))
                 SCV = NaN;
             else
-                SCV = map_scv(self.getProcess);
+                [isdef, alpha, T] = defectivePH(self);
+                if isdef
+                    m = Markovian.defectivePHMoments(alpha, T, 2);
+                    SCV = (m(2) - m(1)^2) / m(1)^2;
+                else
+                    SCV = map_scv(self.getProcess);
+                end
             end
         end
 
@@ -108,7 +124,36 @@ classdef Markovian < ContinuousDistribution
             if any(isnan(self.getProcess{1}))
                 SKEW = NaN;
             else
-                SKEW = map_skew(self.getProcess);
+                [isdef, alpha, T] = defectivePH(self);
+                if isdef
+                    m = Markovian.defectivePHMoments(alpha, T, 3);
+                    M3 = m(3) - 3*m(2)*m(1) + 2*m(1)^3;
+                    SKEW = M3 / (m(2) - m(1)^2)^(3/2);
+                else
+                    SKEW = map_skew(self.getProcess);
+                end
+            end
+        end
+
+        function [isdef, alpha, T] = defectivePH(self)
+            % [ISDEF, ALPHA, T] = DEFECTIVEPH()
+            %
+            % A PH or APH whose entry vector sums to less than one is
+            % DEFECTIVE: with probability 1 - sum(alpha) the law is the atom
+            % at zero. Its moments are then the UNCONDITIONAL
+            % E[X^k] = k! alpha (-T)^-k e, the atom included, as C++
+            % Distrib::phase_type gives them. The map_* route does not apply
+            % there: D0 + D1 = T - T e alpha is not a generator, so map_lambda
+            % solves a different chain.
+            isdef = false;
+            alpha = [];
+            T = [];
+            if isa(self, 'PH') || isa(self, 'APH')
+                alpha = self.getInitProb;
+                if sum(alpha) < 1 - 1e-10
+                    T = self.getSubgenerator;
+                    isdef = true;
+                end
             end
         end
 
@@ -260,6 +305,23 @@ classdef Markovian < ContinuousDistribution
             p = plot(G,'EdgeColor','k','NodeColor','k','LineStyle','-','Marker','o','MarkerSize',4,'Layout','layered','EdgeLabel',l,'Direction','right');
             % highlight observable transitions in red
             highlight(p,s(c==1),t(c==1),'LineStyle','-','EdgeColor','r');
+        end
+    end
+
+    methods (Static, Hidden)
+        function EXn = defectivePHMoments(alpha, T, n)
+            % EXN = DEFECTIVEPHMOMENTS(ALPHA, T, N)
+            %
+            % Unconditional raw moments E[X^k] = k! alpha (-T)^-k e, k = 1..N,
+            % of the PH (ALPHA, T); with sum(ALPHA) < 1 the atom at zero
+            % contributes nothing to them, but it does weigh the mass.
+            alpha = reshape(alpha, 1, length(alpha));
+            EXn = zeros(1, n);
+            v = alpha;
+            for k = 1:n
+                v = k * (v / (-T));
+                EXn(k) = sum(v);
+            end
         end
     end
 

@@ -66,6 +66,21 @@ import static jline.io.InputOutput.mfilename;
  * product-form solutions.
  */
 public class SolverMVA extends NetworkSolver {
+    public jline.io.Ret.DistributionResult getPerctRespT() {
+        return getPerctRespT(new double[]{10, 25, 50, 75, 90, 95, 99});
+    }
+
+    /** Per-station quantiles, in the same [probability, time] layout as getCdfRespT. */
+    public jline.io.Ret.DistributionResult getPerctRespT(double[] percentiles) {
+        double[] levels = new double[percentiles.length];
+        for (int j = 0; j < levels.length; ++j) {
+            levels[j] = percentiles[j] / 100.0;
+            if (!(levels[j] > 0 && levels[j] < 1))
+                throw new IllegalArgumentException("percentiles must lie in (0,100)");
+        }
+        return defaultResponseQuantiles(levels, false);
+    }
+
 
     /**
      * MVA differentiates its own recursion: getSensitivityTable uses the analytic
@@ -487,7 +502,53 @@ public class SolverMVA extends NetworkSolver {
         if (this.model == null) {
             return method;
         }
-        return resolveMethodForStruct(this.getStruct(), method);
+        return resolveDefault(this.getStruct(), method);
+    }
+
+    /**
+     * {@link #resolveMethodForStruct} with RQNA treated as a CANDIDATE: when its
+     * own gate refuses the model (a multiserver station, whose workload RQNA's
+     * GI/G/1 decomposition cannot carry) the resolution falls through to the
+     * next candidate of the same order instead of naming a method that cannot
+     * run. Mirrors MATLAB/Python SolverMVA.resolveMethod.
+     *
+     * @param sn     the network struct
+     * @param method the requested method name
+     * @return the concrete method name
+     */
+    private String resolveDefault(NetworkStruct sn, String method) {
+        String resolved = resolveMethodForStruct(sn, method);
+        if ("rqna".equals(resolved) && "default".equals(method)
+                && !supportsModelMethod("rqna").isEmpty()) {
+            resolved = resolveMethodForStruct(sn, method, false);
+        }
+        return resolved;
+    }
+
+    /**
+     * The same fall-through for a caller holding the model but no solver
+     * instance (MVARunner's feature gate): RQNA is selected only when its
+     * method feature set admits the model's features and its structural rule
+     * ({@link #singleClassOpenReason}) holds; otherwise the next candidate.
+     * One rule for the gate and for {@link #resolveMethod}, so the runner does
+     * not refuse under 'rqna' a model the solver resolved to 'default'.
+     *
+     * @param model  the network
+     * @param sn     its struct
+     * @param method the requested method name
+     * @return the concrete method name
+     */
+    public static String resolveMethodForModel(Network model, NetworkStruct sn, String method) {
+        String resolved = resolveMethodForStruct(sn, method);
+        if ("rqna".equals(resolved) && "default".equals(method) && model != null) {
+            boolean admitted = FeatureSet.supportsReason(methodFeatureSet(sn, "rqna"),
+                    model.getUsedLangFeatures()).isEmpty()
+                    && singleClassOpenReason(sn, "rqna").isEmpty();
+            if (!admitted) {
+                resolved = resolveMethodForStruct(sn, method, false);
+            }
+        }
+        return resolved;
     }
 
     /**
@@ -503,6 +564,20 @@ public class SolverMVA extends NetworkSolver {
      * @return the concrete method name
      */
     public static String resolveMethodForStruct(NetworkStruct sn, String method) {
+        return resolveMethodForStruct(sn, method, true);
+    }
+
+    /**
+     * {@link #resolveMethodForStruct(NetworkStruct, String)} with the RQNA
+     * candidate optionally skipped, which is how a caller that has found RQNA
+     * refused by its gate reaches the next candidate.
+     *
+     * @param sn            the network struct
+     * @param method        the requested method name
+     * @param rqnaCandidate whether RQNA may be selected
+     * @return the concrete method name
+     */
+    public static String resolveMethodForStruct(NetworkStruct sn, String method, boolean rqnaCandidate) {
         if (sn == null || !"default".equals(method)) {
             return method;
         }
@@ -516,7 +591,7 @@ public class SolverMVA extends NetworkSolver {
                 break;
             }
         }
-        if (sn.nclasses == 1 && allOpen && SnHasBurstyArrival.snHasBurstyArrival(sn)) {
+        if (rqnaCandidate && sn.nclasses == 1 && allOpen && SnHasBurstyArrival.snHasBurstyArrival(sn)) {
             return "rqna";
         }
         if (sn.nclasses == 1 && allOpen && sn.nstations == 2) {
@@ -755,7 +830,7 @@ public class SolverMVA extends NetworkSolver {
         // method, offering 'default' where it applies and refusing with its reason
         // otherwise (MATLAB SolverMVA.supportsModelMethod).
         if ("default".equals(method) && this.model instanceof Network) {
-            String resolved = resolveMethodForStruct(((Network) this.model).getStruct(false), method);
+            String resolved = resolveDefault(((Network) this.model).getStruct(false), method);
             if ("erlanga".equals(resolved) || "mgisrgi".equals(resolved)) {
                 return supportsModelMethod(resolved);
             }
@@ -1029,6 +1104,17 @@ public class SolverMVA extends NetworkSolver {
             return "the '" + base + "' method approximates the arrival-instant queue length as a "
                     + "function of the closed population vector N, so it is defined for closed "
                     + "models only; use 'default', 'lin', 'qd' or 'qna' for a model with open classes";
+        }
+        // Bard-Schweitzer is the one member with an arm OUTSIDE the product-form
+        // branch: the arrival-instant estimate Solver_amvald uses when no
+        // qd/lin/qli/fli term is asked for is Schweitzer's (N_r-1)/N_r scaling of
+        // the own chain (deltaclass), carrying the heterogeneous-FCFS and
+        // multiserver corrections. A closed non-product-form model, e.g. an LQN
+        // task layer, is therefore solved approximately under its own name.
+        // Refusing it (3.0.7 to 3.0.9) took "bs" away from every non-trivial
+        // SolverLN layer. Mirrors MATLAB SolverMVA.supportsClosedPopulation.
+        if ("bs".equals(base)) {
+            return "";
         }
         // ab, schmidt and schmidt-ext ARE the class-dependent FCFS algorithms, so
         // heterogeneous FCFS service means are their subject matter rather than a
@@ -1313,6 +1399,23 @@ public class SolverMVA extends NetworkSolver {
      * @return the variant name, or ""
      */
     public static String finiteSourceVariant(NetworkStruct sn, String method) {
+        return finiteSourceVariant(sn, method, null);
+    }
+
+    /**
+     * As {@link #finiteSourceVariant(NetworkStruct, String)}, also handing back
+     * in {@code lstOut[0]} the renewal LST of the queue's service. The LST is
+     * built only when an "mg1kk" answer hinges on it, since it costs a PH fit
+     * and a rank test, and the analyzer reuses it instead of building it again.
+     *
+     * @param sn     the network struct
+     * @param method the requested method name
+     * @param lstOut a one-element holder for the LST, or null; left untouched
+     *               unless the LST was built
+     * @return the variant name, or ""
+     */
+    public static String finiteSourceVariant(NetworkStruct sn, String method,
+                                             java.util.function.DoubleUnaryOperator[] lstOut) {
         if (sn == null || method == null || !Arrays.asList("default", "exact", "mg1kk", "ddckk", "mmckk").contains(method)) {
             return "";
         }
@@ -1351,7 +1454,15 @@ public class SolverMVA extends NetworkSolver {
         boolean ddet = pd == jline.lang.constant.ProcessType.DET;
         boolean qdet = pq == jline.lang.constant.ProcessType.DET;
         boolean single = sn.nservers.get(queue_ist) == 1 || sn.njobs.get(0) == 1;
-        boolean renewal = jline.api.sn.SnRenewalLst.snRenewalLst(sn, queue_ist) != null;
+        java.util.function.DoubleUnaryOperator lst = null;
+        if (dexp && single && ("mg1kk".equals(method)
+                || (!qexp && ("default".equals(method) || "exact".equals(method))))) {
+            lst = jline.api.sn.SnRenewalLst.snRenewalLst(sn, queue_ist);
+            if (lst != null && lstOut != null) {
+                lstOut[0] = lst;
+            }
+        }
+        boolean renewal = lst != null;
         switch (method) {
             case "default":
             case "exact":
@@ -1852,8 +1963,18 @@ public class SolverMVA extends NetworkSolver {
 
         if (N.isFinite()) {
             switch (this.options.method) {
-                case "exact":
-                    throw new RuntimeException("Exact marginal state probabilities not available yet in SolverMVA.");
+                case "exact": {
+                    // The exact product-form marginal, a ratio of normalizing constants:
+                    // Pr[n_i] = F_i(n_i) G_{-i}(N - n_i) / G(N), as getProbAggr.m takes it
+                    // from solver_nc_margaggr under SolverNC's 'exact' method.
+                    SolverOptions ncopt = jline.solvers.nc.SolverNC.defaultOptions();
+                    ncopt.method = "exact";
+                    double PnirExact = jline.solvers.nc.handlers.Solver_nc_margaggr
+                            .solver_nc_margaggr(this.sn, ncopt, null).lPr.get(ist, 0);
+                    ProbabilityResult exactResult = new ProbabilityResult(PnirExact);
+                    exactResult.logNormalizingConstant = Math.log(PnirExact);
+                    return exactResult;
+                }
                 default:
                     Matrix state = statefulState(ist);
 
@@ -1949,8 +2070,17 @@ public class SolverMVA extends NetworkSolver {
 
         if (N.isFinite()) {
             switch (this.options.method) {
-                case "exact":
-                    throw new RuntimeException("Exact joint state probabilities not available yet in SolverMVA.");
+                case "exact": {
+                    // The exact product-form joint, Pr[n] = prod_i F_i(n_i) / G(N), as
+                    // getProbSysAggr.m takes it from solver_nc_jointaggr under 'exact'.
+                    SolverOptions ncopt = jline.solvers.nc.SolverNC.defaultOptions();
+                    ncopt.method = "exact";
+                    double PnExact = jline.solvers.nc.handlers.Solver_nc_jointaggr
+                            .solver_nc_jointaggr(this.sn, ncopt).Pr;
+                    ProbabilityResult exactJoint = new ProbabilityResult(PnExact);
+                    exactJoint.logNormalizingConstant = Math.log(PnExact);
+                    return exactJoint;
+                }
                 default:
                     // Binomial approximation with mean fitted to queue-lengths
                     // Rainer Schmidt, "An approximate MVA ...", PEVA 29:245-254, 1997
@@ -2041,7 +2171,24 @@ public class SolverMVA extends NetworkSolver {
         if (N.isFinite()) {
             switch (this.options.method) {
                 case "exact":
-                    throw new RuntimeException("Exact marginalized state probabilities not available yet in SolverMVA.");
+                    // MATLAB SolverMVA.getProbMarg 'exact' branch: MVALDMX needs single-server
+                    // stations, and the marginal it returns is the binomial of the exact mean
+                    // queue length (the pfqn_mvaldmx call in MATLAB discards its probability
+                    // output, so only its precondition carries over).
+                    for (int i = 0; i < this.sn.nstations; i++) {
+                        if (this.sn.nservers.get(i) != 1) {
+                            throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "MVALDMX exact marginalized probabilities require single-server stations.");
+                        }
+                    }
+                    Matrix Qex = this.getAvgQLen();
+                    double qEx = Qex.get(ist, jobclass);
+                    int nEx = (int) N.get(jobclass);
+                    Matrix PmargEx = new Matrix(1, nEx + 1);
+                    for (int k = 0; k <= nEx; k++) {
+                        double logPk = logBinomial(nEx, k) + k * Math.log(qEx / nEx) + (nEx - k) * Math.log(1 - qEx / nEx);
+                        PmargEx.set(0, k, Math.exp(logPk));
+                    }
+                    return new ProbabilityResult(PmargEx);
                 default:
                     // Use binomial approximation for marginalized probabilities 
                     // Similar to getProbAggr but for a single class
@@ -2062,8 +2209,100 @@ public class SolverMVA extends NetworkSolver {
                     return result;
             }
         } else {
-            throw new RuntimeException("getProbMarg not yet implemented for models with open classes.");
+            return getProbMargOpen(ist, jobclass, null);
         }
+    }
+
+    /**
+     * Marginal queue-length distribution of one open class at a station, as in the
+     * open branch of MATLAB SolverMVA.getProbMarg: a Poisson law at an infinite-server
+     * station, and at a queue the geometric-like multiclass product form
+     * P(n_r = k) = (1-rho) rho_r^k / (1-rho+rho_r)^(k+1), with rho the station
+     * utilization and rho_r that of class r. A Source has no distribution.
+     *
+     * @param ist     station index (0-based)
+     * @param jobclass job class index (0-based)
+     * @param states  the queue lengths n to evaluate, or null for 0..n_max chosen from the tail
+     * @return the probabilities, one per queried n
+     */
+    private ProbabilityResult getProbMargOpen(int ist, int jobclass, Matrix states) {
+        Matrix U = this.getAvgUtil();
+        Matrix Q = this.getAvgQLen();
+        SchedStrategy sched = this.sn.sched.get(this.sn.stations.get(ist));
+        double[] ns;
+        double[] P;
+        if (sched == SchedStrategy.INF) {
+            double lambdaMean = Q.get(ist, jobclass);
+            if (states == null || states.isEmpty()) {
+                int nMax = (int) Math.max(1, Math.ceil(lambdaMean + 5 * Math.sqrt(Math.max(lambdaMean, 1))));
+                ns = new double[nMax + 1];
+                for (int n = 0; n <= nMax; n++) ns[n] = n;
+            } else {
+                ns = states.toArray1D();
+            }
+            P = new double[ns.length];
+            for (int idx = 0; idx < ns.length; idx++) {
+                int n = (int) ns[idx];
+                double logP;
+                if (lambdaMean > 0) {
+                    logP = n * Math.log(lambdaMean) - lambdaMean - factln(n);
+                } else {
+                    logP = (n == 0) ? 0.0 : Double.NEGATIVE_INFINITY;
+                }
+                P[idx] = Math.exp(logP);
+            }
+        } else if (sched != SchedStrategy.EXT) {
+            double rhoR = U.get(ist, jobclass);
+            double rhoSum = 0;
+            for (int r = 0; r < this.sn.nclasses; r++) {
+                double u = U.get(ist, r);
+                if (!Double.isNaN(u)) rhoSum += u;
+            }
+            double rhoTotal = Math.min(rhoSum, 1 - GlobalConstants.FineTol);
+            if (states == null || states.isEmpty()) {
+                int nMax;
+                if (rhoR > 0 && rhoTotal < 1) {
+                    double denom = 1 - rhoTotal + rhoR;
+                    double ratio = rhoR / denom;
+                    if (ratio > 0 && ratio < 1) {
+                        nMax = (int) Math.max(1, Math.ceil(-Math.log(1e-10) / (-Math.log(ratio))));
+                    } else {
+                        nMax = 0;
+                    }
+                    nMax = Math.min(nMax, 1000);
+                } else {
+                    nMax = 0;
+                }
+                ns = new double[nMax + 1];
+                for (int n = 0; n <= nMax; n++) ns[n] = n;
+            } else {
+                ns = states.toArray1D();
+            }
+            P = new double[ns.length];
+            if (rhoTotal < 1 - GlobalConstants.FineTol) {
+                double denom = 1 - rhoTotal + rhoR;
+                for (int idx = 0; idx < ns.length; idx++) {
+                    int n = (int) ns[idx];
+                    double logP;
+                    if (rhoR > 0) {
+                        logP = Math.log(1 - rhoTotal) + n * Math.log(rhoR) - (n + 1) * Math.log(denom);
+                    } else if (n == 0) {
+                        logP = Math.log(1 - rhoTotal) - Math.log(denom);
+                    } else {
+                        logP = Double.NEGATIVE_INFINITY;
+                    }
+                    P[idx] = Math.exp(logP);
+                }
+            }
+        } else {
+            // Source/External node: no probability distribution
+            P = new double[] { 1.0 };
+        }
+        Matrix Pmarg = new Matrix(1, P.length);
+        for (int i = 0; i < P.length; i++) {
+            Pmarg.set(0, i, P[i]);
+        }
+        return new ProbabilityResult(Pmarg);
     }
 
     /**
@@ -2075,6 +2314,24 @@ public class SolverMVA extends NetworkSolver {
      * @return ProbabilityResult with marginalized state probabilities
      */
     public ProbabilityResult getProbMarg(int ist, int jobclass, Matrix state_m) {
+        if (!this.sn.njobs.isFinite() && state_m != null && !state_m.isEmpty()) {
+            // Open classes: state_m lists the queue lengths n to evaluate (MATLAB
+            // evaluates the closed form at them), not indices into a precomputed vector.
+            if (ist >= this.sn.nstations) {
+                throw new RuntimeException("Station number exceeds the number of stations in the model.");
+            }
+            if (jobclass >= this.sn.nclasses) {
+                throw new RuntimeException("Job class index exceeds the number of classes in the model.");
+            }
+            if (this.result == null) {
+                try {
+                    this.runAnalyzer();
+                } catch (IllegalAccessException e) {
+                    throw new RuntimeException("Failed to run analyzer", e);
+                }
+            }
+            return getProbMargOpen(ist, jobclass, state_m);
+        }
         ProbabilityResult result = getProbMarg(ist, jobclass);
 
         if (state_m != null && !state_m.isEmpty()) {

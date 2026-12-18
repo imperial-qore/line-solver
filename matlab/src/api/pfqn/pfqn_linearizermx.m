@@ -95,10 +95,14 @@ if max(nservers(:))==1
             linAlpha = 2.0;
             [QNc,UNc,WNc,CNc,XNc,totiter] = pfqn_gflinearizer(Dc,N(closedClasses),Z(closedClasses),type,tol,maxiter,linAlpha,QN0c);
         case 'egflin'
-            alphaM = zeros(1,R);
+            % pfqn_egflinearizer reads alpha over the CLOSED classes it is
+            % given, so alphaM is indexed in that space (ridx), not by the
+            % global class index: a closed class preceded by an open one used
+            % to read alpha=0.
+            alphaM = zeros(1,length(closedClasses));
             for ridx=1:length(closedClasses)
                 r = closedClasses(ridx);
-                alphaM(r) = 0.6 + 1.4 * exp(-8 * exp(-0.8 * N(r)));
+                alphaM(ridx) = 0.6 + 1.4 * exp(-8 * exp(-0.8 * N(r)));
             end
             [QNc,UNc,WNc,CNc,XNc,totiter] = pfqn_egflinearizer(Dc,N(closedClasses),Z(closedClasses),type,tol,maxiter,alphaM,QN0c);
         otherwise

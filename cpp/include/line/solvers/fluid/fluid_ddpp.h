@@ -60,7 +60,7 @@ namespace fluid {
 struct FluidDdppAdmits {
     bool ok = false;
     std::string category;  ///< "unsupported" or "numerical" when refused
-    std::string kind;      ///< the LINE:<category>:<kind> kind
+    std::string kind;      ///< the kind in `LINE:<category>:<kind>`
     std::string reason;
 
     /** Throws the refusal as the error class its category names. */
@@ -344,9 +344,10 @@ FluidSolution solver_fluid_ddpp(const qn::NetworkStruct<T>& sn, const FluidOptio
             const std::size_t isf = sn.stateful_of_station(i + 1) - 1;
             for (std::size_t r = 0; r < K; ++r) keep.push_back(isf * K + r);
         }
+        const Matrix<T> rtd = sn.rt_dynamics();  // pass-through Routers folded out
         Matrix<double> rt_full(S * K, S * K, 0.0);
         for (std::size_t a = 0; a < S * K; ++a)
-            for (std::size_t b = 0; b < S * K; ++b) rt_full(a, b) = num_traits<T>::to_double(sn.rt(a, b));
+            for (std::size_t b = 0; b < S * K; ++b) rt_full(a, b) = num_traits<T>::to_double(rtd(a, b));
         P = mc::dtmc_stochcomp(rt_full, keep);
     }
     Matrix<double> Woff(n, n, 0.0);

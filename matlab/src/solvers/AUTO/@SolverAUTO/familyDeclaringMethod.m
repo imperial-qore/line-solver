@@ -10,10 +10,16 @@ order = SolverAUTO.familyNames();
 probeOptions = Solver.defaultOptions;
 probeOptions.verbose = 0;
 for f = 1:length(order)
+    if ~SolverAUTO.familyAcceptsModelClass(order{f}, model)
+        continue
+    end
     try
         probe = self.buildFamilySolver(order{f}, model, probeOptions);
         declared = probe.listValidMethods();
-    catch
+    catch ME
+        if line_error_is_terminal(ME)
+            rethrow(ME);
+        end
         % A family that cannot even be instantiated on this model cannot own
         % the method name; the next one is asked instead.
         continue

@@ -79,6 +79,18 @@ struct MvaOptions {
     /** `options.config.rqt_alpha_s`: service tail coefficient in (1,2]; 0 = 2. */
     double rqt_alpha_s = 0.0;
     /**
+     * `options.config.rqna_feedback_elim`: RQNA's near-immediate feedback
+     * elimination (Whitt-You Algorithm 2, Section 4.2); false runs the plain
+     * Algorithm 1. Default on, as in solver_rqna.m.
+     */
+    bool rqna_feedback_elim = true;
+    /** `options.config.rqna_alpha`: RQNA's splitting correction alpha_{i,j}
+     *  (Whitt-You eq. 34) in the traffic variability equations. Default on. */
+    bool rqna_alpha = true;
+    /** `options.config.rqna_beta`: RQNA's superposition correction beta_i
+     *  (Whitt-You eqs. 38-39). Default on. */
+    bool rqna_beta = true;
+    /**
      * `options.config.interlock`: the interlocked-flow matrix of Franks (1999),
      * Eq. (4.7), CLASS-indexed and row-major (nclasses x nclasses). interlock[r][s]
      * is the share of the class-s queue that a class-r arrival must not see, because
@@ -165,6 +177,14 @@ std::string mva_closed_population_reason(const qn::NetworkStruct<T>& L,
                "' method approximates the arrival-instant queue length as a function of the "
                "closed population vector N, so it is defined for closed models only; use "
                "'default', 'lin', 'qd' or 'qna' for a model with open classes";
+    // Bard-Schweitzer is the one member with an arm OUTSIDE the product-form
+    // branch: the arrival-instant estimate solver_amvald uses when no
+    // qd/lin/qli/fli term is asked for is Schweitzer's (N_r-1)/N_r scaling of the
+    // own chain (deltaclass), carrying the heterogeneous-FCFS and multiserver
+    // corrections. A closed non-product-form model, e.g. an LQN task layer, is
+    // therefore solved approximately under its own name. Refusing it (3.0.7 to
+    // 3.0.9) took "bs" away from every non-trivial SolverLN layer.
+    if (base == "bs") return "";
     // ab, schmidt and schmidt-ext ARE the class-dependent FCFS algorithms, so
     // heterogeneous FCFS service means are their subject matter rather than a
     // disqualification.

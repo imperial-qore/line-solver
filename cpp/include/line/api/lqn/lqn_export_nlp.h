@@ -613,40 +613,63 @@ inline double norm2(const std::vector<double>& v) {
 }  // namespace nlp_detail
 
 /**
- * E[max] of K independent EXPONENTIAL branch completion times of means m, with
- * the reciprocals cleared so a branch of zero mean contributes zero:
- * sum over nonempty S of (-1)^(|S|+1) prod_{i in S} m_i / sum_{i in S} prod_{j in S, j != i} m_j.
+ * Mean of the k-th smallest of n independent EXPONENTIAL branch completion
+ * times of means m, the instant a k-of-n (quorum) join fires: python's
+ * `fj_ordstat_exp` in the emitted script, LINE's fj_ordstat_exp with the
+ * reciprocals cleared,
+ *   E[X_(k)] = sum_{j=s+1..n} (-1)^(j-s-1) C(j-1,s) e_j,  s = n - k,
+ *   e_j = sum over |S| = j of prod_{i in S} m_i / sum_{i in S} prod_{l in S, l != i} m_l.
+ * A subset holding a zero-mean branch contributes zero (the limit of
+ * 1/sum 1/m), which counts that branch toward the quorum.
  */
 template <class S>
-S fj_max_exp(const std::vector<S>& m) {
-    const std::size_t k = m.size();
+S fj_ordstat_exp(const std::vector<S>& m, std::size_t k) {
+    const std::size_t n = m.size();
+    const std::size_t nstrag = n - k;
     S tot = S(0.0);
-    for (std::size_t mask = 1; mask < (std::size_t(1) << k); ++mask) {
+    for (std::size_t mask = 1; mask < (std::size_t(1) << n); ++mask) {
         S num = S(1.0), den = S(0.0);
         std::size_t card = 0;
-        for (std::size_t i = 0; i < k; ++i) {
+        for (std::size_t i = 0; i < n; ++i) {
             if (!((mask >> i) & 1U)) continue;
             ++card;
             num = num * m[i];
             S q = S(1.0);
-            for (std::size_t j = 0; j < k; ++j)
+            for (std::size_t j = 0; j < n; ++j)
                 if (j != i && ((mask >> j) & 1U)) q = q * m[j];
             den = den + q;
         }
-        tot = tot + (card % 2 ? 1.0 : -1.0) * num / den;
+        if (card <= nstrag) continue;
+        if (num == S(0.0)) continue;  // a zero-mean branch: 1/sum 1/m -> 0
+        double c = 1.0;               // C(card - 1, nstrag)
+        for (std::size_t r = 0; r < nstrag; ++r)
+            c = c * static_cast<double>(card - 1 - r) / static_cast<double>(r + 1);
+        const double coef = ((card - nstrag) % 2 ? 1.0 : -1.0) * c;
+        tot = tot + coef * num / den;
     }
     return tot;
 }
 
-/** Gradient of fj_max_exp by complex step, one coordinate at a time. */
-inline std::vector<double> fj_max_exp_grad(const std::vector<double>& u) {
+/** E[max] of the branch completion times: fj_ordstat_exp with k = n, the AND-join. */
+template <class S>
+S fj_max_exp(const std::vector<S>& m) {
+    return fj_ordstat_exp(m, m.size());
+}
+
+/** Gradient of fj_ordstat_exp at quorum k by complex step, one coordinate at a time. */
+inline std::vector<double> fj_ordstat_exp_grad(const std::vector<double>& u, std::size_t k) {
     std::vector<double> g(u.size(), 0.0);
     for (std::size_t j = 0; j < u.size(); ++j) {
         std::vector<nlp_detail::cplx> z(u.begin(), u.end());
         z[j] += nlp_detail::cplx(0.0, 1e-20);
-        g[j] = fj_max_exp(z).imag() / 1e-20;
+        g[j] = fj_ordstat_exp(z, k).imag() / 1e-20;
     }
     return g;
+}
+
+/** Gradient of fj_max_exp by complex step, one coordinate at a time. */
+inline std::vector<double> fj_max_exp_grad(const std::vector<double>& u) {
+    return fj_ordstat_exp_grad(u, u.size());
 }
 
 /** The queue-dependent rate of one station, r(n) = softmin(n, m) [* lld(n)], or n at a delay. */
@@ -705,6 +728,7 @@ public:
     std::vector<double> call_mean;
     std::vector<std::size_t> fork_entry;
     std::vector<std::vector<std::vector<std::size_t>>> fork_branches;
+    std::vector<std::size_t> fork_quorum;
     std::vector<std::string> fork_label;
     double alpha = 20.0;
     std::vector<std::string> host_lld, task_lld;
@@ -734,7 +758,8 @@ public:
     // ---- residuals: const + lin.x + bilinear + rate terms + fork terms ----
     struct Bil { std::size_t k, i, j; double c; };
     struct Nlt { std::size_t k; const NlpRate* f; double s, c0; std::vector<double> a; };
-    struct Mnl { std::size_t k; double s; std::vector<double> c; Matrix<double> a; };
+    /** One order-statistic residual term; q is the quorum of the fork block's join. */
+    struct Mnl { std::size_t k; double s; std::vector<double> c; Matrix<double> a; std::size_t q; };
     Matrix<double> res_lin;
     std::vector<double> res_const;
     std::vector<Bil> bil;
@@ -832,7 +857,7 @@ public:
         }
         for (const Bil& b : bil) r[b.k] += b.c * x[b.i] * x[b.j];
         for (const Nlt& t : nlt) r[t.k] += t.s * (*t.f)(t.c0 + dot(t.a, x));
-        for (const Mnl& t : mnl) r[t.k] += t.s * fj_max_exp(mnl_args(t, x));
+        for (const Mnl& t : mnl) r[t.k] += t.s * fj_ordstat_exp(mnl_args(t, x), t.q);
         return r;
     }
 
@@ -847,7 +872,7 @@ public:
             for (std::size_t j = 0; j < NVAR; ++j) J(t.k, j) += d * t.a[j];
         }
         for (const Mnl& t : mnl) {
-            const std::vector<double> g = fj_max_exp_grad(mnl_args(t, x));
+            const std::vector<double> g = fj_ordstat_exp_grad(mnl_args(t, x), t.q);
             for (std::size_t j = 0; j < NVAR; ++j) {
                 double s = 0.0;
                 for (std::size_t i = 0; i < g.size(); ++i) s += g[i] * t.a(i, j);
@@ -898,7 +923,7 @@ public:
                 for (std::size_t b : blocks_of_entry[e]) {
                     std::vector<double> m;
                     for (const std::vector<std::size_t>& br : fork_branches[b]) m.push_back(compose(br, o.W, o.R));
-                    s += fj_max_exp(m);
+                    s += fj_ordstat_exp(m, fork_quorum[b]);
                 }
                 o.S[e] = s;
             } else {
@@ -1186,6 +1211,7 @@ inline void NlpProgram::copy_fields(const NlpProgram& o) {
     act_demand = o.act_demand; act_visits = o.act_visits; call_act = o.call_act;
     call_entry = o.call_entry; call_caller_task = o.call_caller_task; call_mean = o.call_mean;
     fork_entry = o.fork_entry; fork_branches = o.fork_branches; fork_label = o.fork_label;
+    fork_quorum = o.fork_quorum;
     alpha = o.alpha; host_lld = o.host_lld; task_lld = o.task_lld;
     host_rate_capped = o.host_rate_capped; host_rate = o.host_rate; task_rate = o.task_rate;
     NH = o.NH; NT = o.NT; NE = o.NE; NA = o.NA; NC = o.NC; NFORK = o.NFORK; NR = o.NR;
@@ -1237,6 +1263,8 @@ struct ForkBlock {
     std::size_t entry = 0, join = 0;
     std::vector<std::size_t> tails;
     std::vector<std::vector<std::size_t>> branches;
+    /** Quorum K of the join, 1 <= K <= number of branches (K = N is the AND-join). */
+    std::size_t quorum = 0;
     std::string label;
 };
 
@@ -1310,9 +1338,15 @@ std::string read_block(const LqnStruct<T>& lqn, const std::vector<std::size_t>& 
                " AND predecessors where the fork at " + lbl + " opens " + std::to_string(H.size()) +
                " branches";
     const std::size_t q = quorum_of(lqn, j);
-    if (q != H.size())
+    if (q < 1 || q > H.size())
         return "quorum join at " + nm(j) + " fires on " + std::to_string(q) + " of " +
-               std::to_string(H.size()) + " branches; the k-th order statistic is a different closure";
+               std::to_string(H.size()) + " branches, which no order statistic describes";
+    // fj_ordstat_exp leaves its exact alternating sum for a genuine quorum over
+    // more than MAXEXACT = 15 branches (fj_quorum_moments), which the program
+    // could not differentiate by complex step
+    if (q < H.size() && H.size() > 15)
+        return "quorum join at " + nm(j) + " fires on " + std::to_string(q) + " of " +
+               std::to_string(H.size()) + " branches; the k-th order statistic is exact only up to 15 branches";
 
     std::vector<std::vector<std::size_t>> branches;
     for (const std::set<std::size_t>& r : Rs) {
@@ -1354,6 +1388,7 @@ std::string read_block(const LqnStruct<T>& lqn, const std::vector<std::size_t>& 
     blk.join = j;
     blk.tails = tails;
     blk.branches = branches;
+    blk.quorum = q;
     return "";
 }
 
@@ -1598,6 +1633,7 @@ NlpProgram lqn_nlp_program(const LqnStruct<T>& lqn, const NlpOptions& opt = NlpO
             brs.push_back(v);
         }
         p.fork_branches.push_back(brs);
+        p.fork_quorum.push_back(b.quorum);
         p.fork_label.push_back(b.label);
     }
 
@@ -1951,6 +1987,7 @@ NlpProgram lqn_nlp_program(const LqnStruct<T>& lqn, const NlpOptions& opt = NlpO
             NlpProgram::Mnl t;
             t.k = k;
             t.s = -1.0;
+            t.q = p.fork_quorum[b];
             t.c.assign(p.fork_branches[b].size(), 0.0);
             t.a = Matrix<double>(p.fork_branches[b].size(), NV, 0.0);
             for (std::size_t i = 0; i < p.fork_branches[b].size(); ++i)

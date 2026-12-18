@@ -53,7 +53,8 @@ rho_util = sum(lambda ./ mu);
 if rho_util >= 1
     line_error('LINE:input:Unstable', mfilename, sprintf('unstable system: rho = %g >= 1', rho_util));
 end
-if any(cs == 0)
+if any(cs == 0) || all(cs == 1)
+    % Use analytic exponential truncated moments for mixtures of exponential branches.
     % A deterministic class puts an atom in the size law, which the grid below
     % cannot carry (the Tijms fit needs cs > 0, and the trapezoid rule smears
     % the jump of rho(x)). Use the exact quadrature over the same two-moment
@@ -72,7 +73,8 @@ if any(cs == 0)
         res.utilization = rho_util;
         res.conservationResidual = sum(lambda .* qsys_mg1_sizequad(lambda, mu, cs, 'sjfx')) ...
             - rho_util * lES2 / (2 * (1 - rho_util));
-        res.analyzer = 'exact:M/G/1-SJF';
+        res.analyzer = 'two-moment:M/G/1-SJF';
+        if all(cs == 0), res.analyzer = 'exact:M/G/1-SJF'; end
     end
     return
 end
@@ -117,7 +119,7 @@ if nargout > 2
     res.meanQueueLength = lambda .* W;
     res.utilization = rho_util;
     res.conservationResidual = lambda_total * trapz(x, x .* fmix .* Wx) - rho_util * lES2 / (2 * (1 - rho_util));
-    res.analyzer = 'exact:M/G/1-SJF';
+    res.analyzer = 'two-moment:M/G/1-SJF';
 end
 end
 

@@ -38,6 +38,7 @@
 
 #include "line/api/mam/aph_fit.h"
 #include "line/api/mam/aph_fit_moments.h"
+#include "line/api/mam/dtime.h"
 #include "line/api/mam/map_transform.h"
 #include "line/lang/lang_types.h"
 #include "line/num/number.h"
@@ -282,6 +283,54 @@ Distrib<T> pareto_fit_mean_scv(const T& mean, const T& scv) {
     const T one = num_traits<T>::from_int(1);
     const T shape = T(one + fitdetail::fsqrt<T>(T(one + one / scv)));
     return Distrib<T>::pareto(shape, T(mean * (shape - one) / shape));
+}
+
+// ---------------------------------------------------------------------------
+// RAP
+// ---------------------------------------------------------------------------
+
+/**
+ * `RAP.fitMoments(moms)`: the RENEWAL rational arrival process whose interval
+ * law is the matrix-exponential (alpha, A) of BuTools MEFromMoments (van de
+ * Liefvoort's construction, as `ME.fitMoments`), every event restarting it:
+ * H0 = A and H1 = (-A e) alpha, so the lag-k autocorrelations are all zero.
+ * 2n-1 raw moments give a RAP of order n; MEFromMoments' own refusal
+ * ("Insufficient matrix order!") propagates as a NumericError. Same
+ * construction as the JAR `RAP.fitMoments` and the MATLAB and Python twins.
+ * The correlated fitter is `rap_fit_moments_and_correlations` below.
+ */
+inline Distrib<double> rap_fit_moments(const std::vector<double>& moms) {
+    std::vector<double> alpha;
+    std::vector<std::vector<double>> A;
+    mam::detail::butools_me_from_moments(moms, alpha, A);
+    const std::size_t n = alpha.size();
+    Matrix<double> H0(n, n, 0.0), H1(n, n, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+        double exitRate = 0.0;
+        for (std::size_t j = 0; j < n; ++j) {
+            H0(i, j) = A[i][j];
+            exitRate -= A[i][j];
+        }
+        for (std::size_t j = 0; j < n; ++j) H1(i, j) = exitRate * alpha[j];
+    }
+    return Distrib<double>::rap(H0, H1);
+}
+
+/**
+ * `RAP.fitMomentsAndCorrelations(moms, corrs)`: the RAP of order n of BuTools
+ * RAPFromMomentsAndCorrelations (Mitchell and van de Liefvoort, 2003), whose
+ * interval law matches the first 2n-1 raw moments `moms` and whose lag-k
+ * autocorrelations, k = 1..2n-3, match `corrs` (at least 2n-3 entries; the
+ * rest are ignored). Same construction as the MATLAB `RAP.fitMomentsAndCorrelations`,
+ * the Python `RAP` and the JAR `RAPFromMomentsAndCorrelations`; the refusals
+ * are those of `mam::detail::butools_rap_from_moments_and_correlations`. As
+ * BuTools warns, the joint densities are not guaranteed nonnegative.
+ */
+inline Distrib<double> rap_fit_moments_and_correlations(const std::vector<double>& moms,
+                                                        const std::vector<double>& corrs) {
+    Matrix<double> H0, H1;
+    mam::detail::butools_rap_from_moments_and_correlations(moms, corrs, H0, H1);
+    return Distrib<double>::rap(H0, H1);
 }
 
 }  // namespace lang

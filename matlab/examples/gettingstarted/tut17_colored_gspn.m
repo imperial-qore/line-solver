@@ -14,8 +14,7 @@ names = {'gold', 'silver'};
 weights = [2.0, 1.0];
 rates = [3.0, 1.5];
 for k = 1:2
-    mode = admit.addMode(names{k});
-    admit.setTimingStrategy(mode, TimingStrategy.IMMEDIATE);
+    mode = admit.addMode(names{k}, TimingStrategy.IMMEDIATE);
     admit.setEnablingConditions(mode, tokenClasses{k}, buffer, 1);
     admit.setInhibitingConditions(mode, gold, server, 1);
     admit.setInhibitingConditions(mode, silver, server, 1);
@@ -25,8 +24,7 @@ end
 
 % Timed service, one exponential mode per color
 for k = 1:2
-    mode = serve.addMode(names{k});
-    serve.setDistribution(mode, Exp(rates(k)));
+    mode = serve.addMode(names{k}, TimingStrategy.TIMED, Exp(rates(k)));
     serve.setEnablingConditions(mode, tokenClasses{k}, server, 1);
     serve.setFiringOutcome(mode, tokenClasses{k}, buffer, 1);
 end

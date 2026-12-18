@@ -1,16 +1,16 @@
 %{
 %{
- % @file pfqn_ncdtld.m
+ % @file dpfqn_ncld.m
  % @brief Normalizing constants of a discrete-time closed cycle of state
  %        dependent Bernoulli servers.
 %}
 %}
 
-function [lG, G, W, Gc, Wa] = pfqn_ncdtld(P, N)
+function [lG, G, W, Gc, Wa] = dpfqn_ncld(P, N)
 %{
 %{
  % @brief Convolution over the discrete-time product form with load dependence.
- % @fn pfqn_ncdtld(P, N)
+ % @fn dpfqn_ncld(P, N)
  % @param P J-by-N matrix of service probabilities, P(j,n)=p_j(n) in (0,1).
  % @param N Number of customers cycling in the J nodes.
  % @return lG Logarithm of the normalizing constant G(N,J).
@@ -54,7 +54,7 @@ function [lG, G, W, Gc, Wa] = pfqn_ncdtld(P, N)
 %
 % Examples:
 %   P = repmat([0.5;0.25;0.7], 1, 5);
-%   [lG, G, W, Gc] = pfqn_ncdtld(P, 5);
+%   [lG, G, W, Gc] = dpfqn_ncld(P, 5);
 %   W(1,2)*Gc(1,5)/G(6)              % P(X_1 = 1)
 %
 % Reference: H. Daduna, Queueing Networks with Discrete Time Scale, LNCS 2046,

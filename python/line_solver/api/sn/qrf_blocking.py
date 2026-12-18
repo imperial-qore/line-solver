@@ -267,7 +267,12 @@ def _qrf_blockers(sn, f, M):
                         declared[i] = True
 
     R = int(sn.nclasses)
-    rt = np.asarray(sn.rt, dtype=float)
+    # sn.rt is indexed by STATEFUL node, so a Router (or any other stateful
+    # node that is not a station) ahead of the stations would shift the rows
+    # read by station index. The station routing absorbs those nodes; with no
+    # such node it is sn.rt unchanged.
+    from .transforms import sn_rt_stations
+    rt = np.asarray(sn_rt_stations(sn)[0], dtype=float)
     sched = getattr(sn, 'sched', None)
 
     blockers = []

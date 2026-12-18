@@ -157,6 +157,9 @@ class SolverOptions:
                              # MATLAB (SolverOptions 'NC': samples=1e5) and the
                              # JAR (SolverOptions case NC: samples=100000).
     seed: Optional[int] = None  # RNG seed for the stochastic methods
+    # Open-chain truncation of method 'enum' (pfqn_ncenum): a scalar or a
+    # (stations x classes) matrix, as MATLAB options.cutoff. None = Inf.
+    cutoff: Optional[object] = None
 
 
 def solver_nc(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> SolverNCReturn:
@@ -325,11 +328,11 @@ def solver_nc(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> Sol
                     # For open chains, arrival rate is 1/STchain at reference station
                     # STchain already correctly aggregates: STchain = 1/sum(arrival_rates_in_chain)
                     # This handles chains with multiple open classes correctly
-                    first_class = inchain[0] if len(inchain) > 0 else 0
-                    if sn.refstat is not None and first_class < len(sn.refstat):
-                        ref_idx = int(sn.refstat[first_class])
-                        if ref_idx < M and STchain[ref_idx, c] > 0:
-                            lmbda[c] = 1.0 / STchain[ref_idx, c]
+                    # read at the chain anchor, see sn_get_refstat_chain
+                    from ...sn.refstat_chain import sn_get_refstat_chain
+                    ref_idx = int(sn_get_refstat_chain(sn)[c])
+                    if 0 <= ref_idx < M and STchain[ref_idx, c] > 0:
+                        lmbda[c] = 1.0 / STchain[ref_idx, c]
         else:
             # Subsequent iterations: update chain-level service times
             for c in range(C):
@@ -654,14 +657,12 @@ def solver_nc(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> Sol
     if U is not None:
         U = np.abs(U)
         U = np.where(~np.isfinite(U), 0.0, U)
-        # Cap utilization at 1.0 for finite-server stations (matches Java Solver_mva.java)
-        # For INF servers, utilization represents mean number of busy servers (not capped)
-        for i in range(M):
-            if np.isfinite(nservers[i]):
-                row_sum = np.sum(U[i, :])
-                if row_sum > 1.0:
-                    # Rescale to cap at 1.0
-                    U[i, :] = U[i, :] / row_sum
+        # NO rescaling of a station's utilization row to a total of 1 here:
+        # solver_nc.m, the JAR and C++ report U = X*S as computed, so a
+        # station a mixed model loads past 1 (mqn_singleserver_fcfs Queue1,
+        # 1.00046) reads the same in every codebase. The cap that stood here
+        # (copied from Solver_mva.java) made Python report 0.66682/0.33318
+        # against MATLAB's 0.667128/0.333333 (2026-12-14).
     if T is not None:
         T = np.where(~np.isfinite(T), 0.0, T)
 
@@ -988,7 +989,10 @@ def solver_ncld(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> S
         STchain = np.zeros((M, C))
         SCVchain = np.zeros((M, C))
         Nchain = np.zeros(C)
-        refstatchain = np.zeros(C)
+        # chain anchor, see sn_get_refstat_chain: classes within a chain may
+        # each name their own reference station
+        from ...sn.refstat_chain import sn_get_refstat_chain
+        refstatchain = sn_get_refstat_chain(sn)
 
         for c in range(C):
             if c not in sn.inchain:
@@ -1007,22 +1011,12 @@ def solver_ncld(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> S
                     Lchain[i, c] = Vchain[i, c] * STchain[i, c]
                     SCVchain[i, c] = np.dot(SCV_tmp, alpha_tmp)
 
-                    if is_open_chain:
-                        refstat = sn.refstat
-                        if refstat is not None and len(inchain) > 0:
-                            first_class = inchain[0]
-                            if first_class < len(refstat) and i == int(refstat[first_class]):
-                                ST_finite = np.where(np.isfinite(ST_tmp), ST_tmp, 0)
-                                STchain[i, c] = np.sum(ST_finite)
+                    if is_open_chain and i == int(refstatchain[c]):
+                        ST_finite = np.where(np.isfinite(ST_tmp), ST_tmp, 0)
+                        STchain[i, c] = np.sum(ST_finite)
 
             NK_inchain = np.array([NK[k, 0] for k in inchain if k < NK.shape[0]])
             Nchain[c] = np.sum(NK_inchain)
-
-            if len(inchain) > 0:
-                first_class = inchain[0]
-                refstat = sn.refstat
-                if refstat is not None and first_class < len(refstat):
-                    refstatchain[c] = refstat[first_class]
 
         # Clean up infinities
         STchain = np.where(np.isfinite(STchain), STchain, 0.0)
@@ -1076,7 +1070,39 @@ def solver_ncld(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> S
                         'config': getattr(options, 'config', None)}
 
         open_chains = [c for c in range(C) if np.isinf(Nchain[c])]
-        if len(open_chains) > 0:
+        if str(options.method).lower() == 'enum':
+            # Direct summation of the product form (pfqn_ncenum) over the closed
+            # compositions and, on an open chain, over 0..cutoff jobs per
+            # station. Stations split as on the ncldmx branch below; the chain
+            # cutoff at a station is the sum of its classes' cutoffs, since
+            # options.cutoff is per station-class (see solver_ncld.m).
+            from ...pfqn import pfqn_ncenum
+            source_stations = set(int(refstatchain[c]) for c in open_chains)
+            delay_stations = [i for i in inf_servers if i not in source_stations]
+            queue_stations = [i for i in range(M)
+                              if i not in source_stations and i not in delay_stations]
+            Zvec = np.zeros(C)
+            for di in delay_stations:
+                Zvec += Lchain[di, :]
+            cut = getattr(options, 'cutoff', None)
+            cutK = np.inf * np.ones((M, K)) if cut is None else np.asarray(cut, dtype=float)
+            if cutK.ndim == 0:
+                cutK = float(cutK) * np.ones((M, K))
+            cutC = np.zeros((len(queue_stations), C))
+            for c in range(C):
+                inchain = sn.inchain[c].flatten().astype(int)
+                for qi, ist in enumerate(queue_stations):
+                    cutC[qi, c] = np.sum(cutK[ist, inchain])
+            lG, Xchain, Qq, _ = pfqn_ncenum(lambdaChain, Lchain[queue_stations, :], Nchain, Zvec,
+                                            lldscaling[queue_stations, :], cutC)
+            Xchain = np.asarray(Xchain, dtype=float).flatten()
+            Qchain = np.zeros((M, C))
+            for qi, ist in enumerate(queue_stations):
+                Qchain[ist, :] = Qq[qi, :]
+            for di in delay_stations:
+                Qchain[di, :] = Lchain[di, :] * Xchain
+            method = 'enum'
+        elif len(open_chains) > 0:
             # Mixed limited load-dependent network: the chain-level normalizing
             # constant of Bruell-Balbo-Afshari effective capacity (pfqn_ncldmx),
             # which never enumerates the closed population lattice.

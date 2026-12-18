@@ -38,14 +38,8 @@
 #include <cstring>
 #include <string>
 
-#include <fcntl.h>
-#include <netdb.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <unistd.h>
-
 #include "line/util/error.h"
+#include "line/util/platform.h"
 
 namespace line {
 namespace http {
@@ -117,16 +111,14 @@ namespace detail {
 /** RAII holder so every early return closes the socket. */
 class Socket {
 public:
-    explicit Socket(int fd = -1) : fd_(fd) {}
-    ~Socket() {
-        if (fd_ >= 0) ::close(fd_);
-    }
+    explicit Socket(platform::socket_t fd = platform::kInvalidSocket) : fd_(fd) {}
+    ~Socket() { platform::close_socket(fd_); }
     Socket(const Socket&) = delete;
     Socket& operator=(const Socket&) = delete;
-    int fd() const { return fd_; }
+    platform::socket_t fd() const { return fd_; }
 
 private:
-    int fd_;
+    platform::socket_t fd_;
 };
 
 /**
@@ -135,105 +127,51 @@ private:
  * Linux, so relying on it would let an unreachable host hang for the kernel's
  * own SYN retry budget, over two minutes.
  */
-inline int connect_socket(const std::string& host, int port, int connectMillis) {
-    struct addrinfo hints;
-    std::memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-
-    struct addrinfo* res = nullptr;
+inline platform::socket_t connect_socket(const std::string& host, int port, int connectMillis) {
     const std::string portStr = std::to_string(port);
-    if (::getaddrinfo(host.c_str(), portStr.c_str(), &hints, &res) != 0 || res == nullptr)
+    platform::ConnectFailure why = platform::ConnectFailure::None;
+    std::string lastError;
+    const platform::socket_t fd = platform::tcp_connect(host, port, connectMillis, why, lastError);
+    if (why == platform::ConnectFailure::Resolve)
         throw HttpError("line::http: cannot resolve " + host + ":" + portStr);
-
-    int connected = -1;
-    std::string lastError = "connection refused";
-    for (struct addrinfo* ai = res; ai != nullptr && connected < 0; ai = ai->ai_next) {
-        const int fd = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-        if (fd < 0) continue;
-        const int flags = ::fcntl(fd, F_GETFL, 0);
-        ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-
-        int rc = ::connect(fd, ai->ai_addr, ai->ai_addrlen);
-        if (rc != 0 && errno == EINPROGRESS) {
-            struct pollfd pfd;
-            pfd.fd = fd;
-            pfd.events = POLLOUT;
-            pfd.revents = 0;
-            const int pr = ::poll(&pfd, 1, connectMillis > 0 ? connectMillis : -1);
-            if (pr > 0) {
-                int soerr = 0;
-                socklen_t len = sizeof(soerr);
-                if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &len) == 0 && soerr == 0)
-                    rc = 0;
-                else
-                    lastError = std::strerror(soerr);
-            } else if (pr == 0) {
-                lastError = "connect timed out";
-                rc = -1;
-            } else {
-                lastError = std::strerror(errno);
-                rc = -1;
-            }
-        } else if (rc != 0) {
-            lastError = std::strerror(errno);
-        }
-
-        if (rc == 0) {
-            ::fcntl(fd, F_SETFL, flags);
-            connected = fd;
-        } else {
-            ::close(fd);
-        }
-    }
-    ::freeaddrinfo(res);
-    if (connected < 0)
+    if (fd == platform::kInvalidSocket)
         throw HttpError("line::http: cannot connect to " + host + ":" + portStr + " (" +
                         lastError + ")");
-    return connected;
+    return fd;
 }
 
 /** Applies a receive and send timeout to an established socket. */
-inline void set_io_timeout(int fd, int millis) {
-    if (millis <= 0) return;
-    struct timeval tv;
-    tv.tv_sec = millis / 1000;
-    tv.tv_usec = (millis % 1000) * 1000;
-    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-}
+inline void set_io_timeout(platform::socket_t fd, int millis) { platform::set_io_timeout(fd, millis); }
 
-inline void send_all(int fd, const std::string& data) {
+inline void send_all(platform::socket_t fd, const std::string& data) {
     std::size_t sent = 0;
     while (sent < data.size()) {
-#ifdef MSG_NOSIGNAL
-        const ssize_t k = ::send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
-#else
-        const ssize_t k = ::send(fd, data.data() + sent, data.size() - sent, 0);
-#endif
+        const long k = platform::send_some(fd, data.data() + sent, data.size() - sent);
         if (k > 0) {
             sent += static_cast<std::size_t>(k);
             continue;
         }
-        if (k < 0 && (errno == EINTR)) continue;
-        throw HttpError(std::string("line::http: write failed (") + std::strerror(errno) + ")");
+        const int e = platform::last_socket_error();
+        if (k < 0 && platform::err_interrupted(e)) continue;
+        throw HttpError(std::string("line::http: write failed (") + platform::socket_error_text(e) + ")");
     }
 }
 
 /** Appends one read to buf. Returns false at end of stream. */
-inline bool read_more(int fd, std::string& buf) {
+inline bool read_more(platform::socket_t fd, std::string& buf) {
     char chunk[8192];
     while (true) {
-        const ssize_t k = ::recv(fd, chunk, sizeof(chunk), 0);
+        const long k = platform::recv_some(fd, chunk, sizeof(chunk));
         if (k > 0) {
             buf.append(chunk, static_cast<std::size_t>(k));
             return true;
         }
         if (k == 0) return false;
-        if (errno == EINTR) continue;
-        if (errno == EAGAIN || errno == EWOULDBLOCK)
+        const int e = platform::last_socket_error();
+        if (platform::err_interrupted(e)) continue;
+        if (platform::err_timed_out(e))
             throw HttpError("line::http: read timed out");
-        throw HttpError(std::string("line::http: read failed (") + std::strerror(errno) + ")");
+        throw HttpError(std::string("line::http: read failed (") + platform::socket_error_text(e) + ")");
     }
 }
 
@@ -256,7 +194,7 @@ inline std::string header_value(const std::string& headers, const std::string& n
 }
 
 /** Reads the status line, the headers and the body, de-chunking if needed. */
-inline Response read_response(int fd) {
+inline Response read_response(platform::socket_t fd) {
     std::string buf;
     std::size_t headerEnd = std::string::npos;
     while ((headerEnd = buf.find("\r\n\r\n")) == std::string::npos) {

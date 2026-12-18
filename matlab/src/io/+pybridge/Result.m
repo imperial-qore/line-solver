@@ -57,10 +57,13 @@ classdef Result
             end
         end
 
-        function [QN, UN, RN, TN, AN, WN, runtime, method, timedOut] = getAvg(solverName, model, options)
+        function [QN, UN, RN, TN, AN, WN, runtime, method, timedOut, CI] = getAvg(solverName, model, options)
             % GETAVG  Build the native model+solver, run getAvg(), marshal back.
             % METHOD is the method the native solver reports in its result
             % (a dict for SolverMVA, an object elsewhere), empty if none.
+            % CI is the struct of M-by-R half-widths (fields Q,U,R,T,A,W) the
+            % native simulator formed under options.confint, [] when confint is
+            % off or the solver formed none; see PYLINE.readConfInt.
             % Guarded import: line_to_pyline below calls assertPythonReady, but
             % this line runs FIRST, so an unconfigured pyenv escaped as a raw
             % MATLAB:Python:PyException instead of the classified message. That
@@ -152,6 +155,48 @@ classdef Result
             % TIMEDOUT: the native solver stopped on its options.timeout and
             % returned the interim solution (NetworkSolver.timed_out).
             timedOut = logical(py.builtins.bool(py.builtins.getattr(pysolver, 'timed_out', false)));
+            CI = [];
+            if isfield(options, 'confint') && ~isempty(options.confint) ...
+                    && Solver.parseConfInt(options.confint)
+                CI = PYLINE.readConfInt(pyres, strcmp(solverName, 'SolverJMT'));
+            end
+        end
+
+        function CI = readConfInt(pyres, noMeasureIsZero)
+            % CI = READCONFINT(PYRES, NOMEASUREISZERO) the half-widths the native
+            % result carries as QNCI, UNCI, RNCI, TNCI, ANCI, WNCI (SolverSSA's
+            % batch means, SolverJMT's interval bounds), in the struct
+            % LineBackend.store hands to setAvgResultsCI, so getAvgTable prints
+            % them as it does for a lang='matlab' solve. A metric the result does
+            % not carry is [] (native JMT forms no WNCI, and MATLAB's JMT never
+            % fills its WCI either). NOMEASUREISZERO maps NaN to 0 for JMT, whose
+            % NaN means "no such measure in the JSIM document" and whose MATLAB
+            % getResults leaves that entry at its zero initialization, as getAvg
+            % does for JMT's arrival rates above. CI is [] when the result carries
+            % no interval at all (a solver that forms none).
+            CI = [];
+            if isa(pyres, 'py.NoneType') || isa(pyres, 'py.dict')
+                return
+            end
+            names = {'Q','U','R','T','A','W'};
+            ci = struct();
+            found = false;
+            for i = 1:numel(names)
+                x = py.builtins.getattr(pyres, [names{i} 'NCI'], py.None);
+                if isa(x, 'py.NoneType')
+                    ci.(names{i}) = [];
+                else
+                    X = PYLINE.from_pyline_matrix(x);
+                    if noMeasureIsZero
+                        X(isnan(X)) = 0;
+                    end
+                    ci.(names{i}) = X;
+                    found = true;
+                end
+            end
+            if found
+                CI = ci;
+            end
         end
 
         function p = stateProb(solverName, model, options, kind, node)
@@ -166,10 +211,10 @@ classdef Result
             % against, so nothing extra has to be marshalled here. A state named
             % in the CALL is a different question and the callers keep it native.
             %
-            % Not a sample-path getter: sampleAggr and sampleSysAggr also return
-            % the fired SYNCHRONIZATION at each step, and native python has no
-            % sn.sync to name one with. These four read only the state and the
-            % time it held, which the native engine measures directly.
+            % Not a sample-path getter: those four also return the event trace
+            % and are answered by SAMPLEPATH below. These four read only the
+            % state and the time it held, which the native engine measures
+            % directly.
             PYLINE.assertPythonReady();
             L = py.importlib.import_module('line_solver');
             pynet = PYLINE.line_to_pyline(model);
@@ -199,6 +244,83 @@ classdef Result
                     line_error('LINE:input:Argument', 'PYLINE', sprintf( ...
                         'unknown state probability kind ''%s''', kind));
             end
+        end
+
+        function S = samplePath(solverName, model, options, kind, node, numEvents)
+            % S = SAMPLEPATH(SOLVERNAME, MODEL, OPTIONS, KIND, NODE, NUMEVENTS)
+            % One of the four SolverSSA sample-path getters, answered natively.
+            % KIND is 'sample', 'sampleAggr', 'sampleSys' or 'sampleSysAggr';
+            % NODE is read by the first two and ignored by the other two.
+            %
+            % S is the sample* contract (_kb/07): handle, t, state (the node's
+            % block, or a cell of one block per stateful node), event and
+            % isaggregate. The native engine names each event by its EventType
+            % NAME, which is mapped back by name, and its node and class
+            % indices are already 1-based. The native job id -1 and phase 0
+            % ("not applicable") are MATLAB's NaN.
+            PYLINE.assertPythonReady();
+            L = py.importlib.import_module('line_solver');
+            pynet = PYLINE.line_to_pyline(model);
+            pysolver = PYLINE.Solver(solverName, pynet, options, L);
+            n = int32(round(numEvents));
+            switch kind
+                case {'sample', 'sampleAggr'}
+                    if isnumeric(node)
+                        ind = node;
+                    else
+                        ind = node.index;
+                    end
+                    % an int is read natively as the 1-based NODE index
+                    if strcmp(kind, 'sample')
+                        p = pysolver.sample(int32(ind), n);
+                    else
+                        p = pysolver.sampleAggr(int32(ind), n);
+                    end
+                    S = struct();
+                    S.handle = node;
+                    S.t = double(py.numpy.ravel(p.t));
+                    S.state = double(py.numpy.atleast_2d(p.state));
+                case {'sampleSys', 'sampleSysAggr'}
+                    if strcmp(kind, 'sampleSys')
+                        p = pysolver.sampleSys(n);
+                    else
+                        p = pysolver.sampleSysAggr(n);
+                    end
+                    S = struct();
+                    S.handle = model.getStatefulNodes';
+                    S.t = double(py.numpy.ravel(p.t));
+                    blocks = cell(p.state);
+                    if numel(blocks) ~= numel(S.handle)
+                        line_error('LINE:external:Python', 'PYLINE', sprintf( ...
+                            ['the native sample path has %d stateful blocks, the model %d ' ...
+                            'stateful nodes'], numel(blocks), numel(S.handle)));
+                    end
+                    S.state = cellfun(@(b) double(py.numpy.atleast_2d(b)), blocks, ...
+                        'UniformOutput', false);
+                otherwise
+                    line_error('LINE:input:Argument', 'PYLINE', sprintf( ...
+                        'unknown sample path kind ''%s''', kind));
+            end
+            S.t = S.t(:);
+            pyev = cell(p.event);
+            S.event = cell(1, numel(pyev));
+            for e = 1:numel(pyev)
+                pe = pyev{e};
+                ev = Event(EventType.(char(pe.event)), double(pe.node), double(pe.class_idx));
+                ev.t = double(pe.t);
+                job = double(pe.job);
+                if job < 0
+                    job = NaN;
+                end
+                ev.job = job;
+                ph = double(pe.phase);
+                if ph <= 0
+                    ph = NaN;
+                end
+                ev.phase = ph;
+                S.event{e} = ev;
+            end
+            S.isaggregate = logical(p.isaggregate);
         end
 
         function restoreCacheResults(model, pynet)

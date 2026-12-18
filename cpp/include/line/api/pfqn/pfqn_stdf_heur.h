@@ -36,30 +36,26 @@
  *    values above one where the approximation overshoots -- this is observed,
  *    not hypothetical, and is reproduced deliberately rather than repaired.
  *
- * TWO DEFECTS OF THE REFERENCE, reproduced as failures rather than as wrong
- * numbers. Neither is repaired here, since MATLAB is the ground truth and both
- * are failures in it too.
+ * TWO FORMER DEFECTS OF THE REFERENCE, both repaired in every codebase on
+ * 2026-12-06 (user decisions on map_cdf and on the absent class).
  *
- *   (a) Small t. h_k(t | n) underflows to zero for the higher levels, so the
- *       tilted rate gamma_k(t, n) becomes infinite, every entry of the beta
- *       transform inside pfqn_rd becomes infinite, and pfqn_rd's
- *       `lastfinite = max(find(isfinite(...)))` is empty, whereupon
- *       `s(ist) = lastfinite` raises "Unable to perform assignment because the
- *       left and right sides have a different number of elements". The ported
- *       pfqn_rd raises NumericError(ErrorKind{"Degenerate"}, "a station has no finite load-dependent
- *       rate") at the same point, which is the same condition with a diagnosis.
- *       The condition is model-dependent, not universal: at the FineTol
- *       substitute for t = 0 the single-delay family evaluates fine, MATLAB
- *       returning 1.9999999767e-08 through 1.9047620835e-09 at N = 1 to 5 and
- *       the port matching every one.
+ *   (a) Small t. h_k(t | n) is of order t^n for the higher levels and, formed
+ *       by map_cdf as 1 - survival, rounded to zero, which made the tilted rate
+ *       infinite and pfqn_rd fail with no finite rate. map_cdf now reads the
+ *       CDF from the absorbing column of expm([D0 d; 0 0] t), the level CDFs
+ *       stay positive and the heuristic evaluates at the FineTol substitute for
+ *       t = 0, matching the product-form value w0 mu t there. pfqn_rd's
+ *       NumericError "a station has no finite load-dependent rate" remains for
+ *       a genuinely infinite lattice.
  *
- *   (b) A class with population zero at N - e_r. Then Q1(k,s) = 0 for that
- *       class and item 2 above asks for Exp with mean 0, i.e. an infinite rate.
- *       MATLAB builds D0 = -Inf, map_cdf returns NaN, the tilt is NaN and
- *       pfqn_rd fails as in (a). This makes the heuristic unusable for every t
- *       on any model with a class whose population is one. The port throws
- *       InputError from map_exponential_mean at the point the degenerate MAP is
- *       requested, which is the earliest place the defect is detectable.
+ *   (b) A class absent from station k at N - e_r (Q1(k,s) = 0, e.g. a class of
+ *       population one when s == r). Item 2 above used to ask for Exp with mean
+ *       0, an infinite rate: MATLAB built D0 = -Inf, map_cdf returned NaN and
+ *       pfqn_rd failed, and this port threw InputError, so the heuristic was
+ *       unusable on any model with a single-job class. Such a class has a share
+ *       of zero of the jobs ahead, its exponential is a point mass at 0, and the
+ *       sum now leaves it out in all four codebases. At N = e_r the result is
+ *       the exact Exp(rates(k,r)) sojourn CDF.
  *
  * Arithmetic: INEXACT BY CONSTRUCTION, gated on has_transcendental, for the
  * reasons given in pfqn_stdf.h and additionally because pfqn_rd is itself a
@@ -181,9 +177,13 @@ StdfResult<T> pfqn_stdf_heur(const Matrix<T>& L, const std::vector<int>& N, cons
                     std::vector<mam::Map<T>> parts;
                     parts.push_back(mam::map_exponential_mean(mean));
                     const T lvl = num_traits<T>::from_int(n - S[k] + 1);
+                    // A class absent from station k at N - e_r (Q1(k,s) = 0) has a
+                    // mean-0 exponential, a point mass at 0 that adds nothing to the
+                    // sum: left out, as MATLAB pfqn_stdf_heur.m does.
                     for (std::size_t s = 0; s < R; ++s)
-                        parts.push_back(mam::map_exponential_mean(
-                            T(Q1(k, s) * lvl / Q1sum / rates(k, s))));
+                        if (Q1(k, s) > zero)
+                            parts.push_back(mam::map_exponential_mean(
+                                T(Q1(k, s) * lvl / Q1sum / rates(k, s))));
                     h = mam::map_sumind(parts);
                 }
                 const std::vector<T> F = mam::map_cdf(h, tv);

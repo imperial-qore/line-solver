@@ -34,8 +34,8 @@
  * integer power product, which is both exact and free of the 0 * (-Inf) = NaN
  * the reference produces whenever some F_r(i,c) vanishes at n_c == 0.
  *
- * Convergence norm and the FCFS selection follow pfqn_linearizerms: Frobenius
- * rather than spectral (dominating, same fixed point), and the FCFS arm of the
+ * Convergence norm and the FCFS selection follow pfqn_linearizerms: the
+ * spectral norm of MATLAB's norm(Q-Qlast) and norm(W-Wlast), and the FCFS arm of the
  * single-server residence time is taken only when every station is FCFS, which
  * is what MATLAB's `if type == SchedStrategy.FCFS` on a vector means. The JAR
  * inverts this test; MATLAB is the reference.
@@ -273,7 +273,7 @@ int conway_core(const Matrix<T>& L, std::size_t M, std::size_t R, const std::vec
         // returned then are still the seed W=L, so T_1=Q/W is unbounded and the
         // throughput exceeds the station's own service capacity.
         double e = std::numeric_limits<double>::infinity();
-        if (haveWlast) e = std::max(enorm_diff(Q, Qlast), enorm_diff(W, Wlast));
+        if (haveWlast) e = std::max(spectral_norm_diff(Q, Qlast), spectral_norm_diff(W, Wlast));
         Wlast = W;
         haveWlast = true;
         const bool done = e < tol || iter > maxiter;

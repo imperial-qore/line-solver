@@ -64,14 +64,12 @@
  * sum_i x_i = -1.8976, so a positive lower bound empties the feasible set.
  * Optional bounds are exposed for a caller that wants them.
  *
- * DIVERGENCE FROM THE JAR: M3pp2m_fitc_approx.java and
- * M3pp2m_fitc_approx_ag_multiclass.java add 2m further inequality rows
- * (q1i <= 1, q2i <= 1) that neither MATLAB file has, and then project the
- * solution post hoc with max(0, q) followed by a row renormalization. The
- * extra rows can make a program infeasible that MATLAB solves, and the
- * projection silently changes the fitted per-class rates. This port follows
- * MATLAB: 2m rows, no post-hoc projection, and the infeasibility of the result
- * reported through M3pp2mFitcApproxResult::feasible rather than repaired.
+ * AGREEMENT WITH THE JAR: M3pp2m_fitc_approx.java and
+ * M3pp2m_fitc_approx_ag_multiclass.java solve the same 2m-row program as both
+ * MATLAB files (no q <= 1 rows, no post-hoc max(0, q) projection or row
+ * renormalization), and the JAR refuses an infeasible fit by name. This port
+ * reports the infeasibility of the result through
+ * M3pp2mFitcApproxResult::feasible rather than repairing it.
  *
  * Gated on transcendental arithmetic.
  */

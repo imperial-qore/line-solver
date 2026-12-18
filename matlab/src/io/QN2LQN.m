@@ -17,7 +17,7 @@ for i=1:sn.nnodes
             T{i} = Task(lqn,['T_',sn.nodenames{i}], Inf, SchedStrategy.INF).on(P{i});
             for r=1:sn.nclasses
                 c = find(sn.chains(:,r)); % chain of class r
-                if sn.visits{c}(i,r)>0
+                if sn.visits{c}(sn.nodeToStateful(i),r)>0 % visits rows are stateful-indexed
                     E{i,r} = Entry(lqn, ['E',num2str(i),'_',num2str(r)]).on(T{i});
                     A{i,r} = Activity(lqn,  ['Q',num2str(i),'_',num2str(r)], model.nodes{i}.getServiceProcess(model.classes{r})).on(T{i}).boundTo(E{i,r}).repliesTo(E{i,r});
                 end
@@ -52,9 +52,12 @@ for i=1:sn.nnodes
         case {NodeType.Queue, NodeType.Delay}
             for r=1:sn.nclasses
                 c = find(sn.chains(:,r)); % chain of class r
-                if sn.visits{c}(i,r)>0
+                if sn.visits{c}(sn.nodeToStateful(i),r)>0 % visits rows are stateful-indexed
                     inchain = sn.inchain{c};
-                    if i == sn.refstat(inchain(1)) && r == inchain(1)
+                    % NOT the chain anchor: this pairs one CLASS with its own
+                    % reference station, so it stays correct now that classes in
+                    % a chain may name different ones
+                    if sn.nodeToStation(i) == sn.refstat(inchain(1)) && r == inchain(1) % refstat is station-indexed
                         PA{c,i,r} = Activity(lqn,  ['A',num2str(i),'_',num2str(r)], Immediate()).on(RT{c}).boundTo(RE{c}).synchCall(E{i,r}); % pseudo-activity in ref task
                         boundToRE{c} = [i,r];
                     else

@@ -16,9 +16,9 @@ from ..dph.appie import MGFromMoments
 from .check import CheckDMAPRepresentation
 
 from .. import checkInput
-class _butools_settings:
-    checkInput = checkInput
-butools = _butools_settings()
+# The package itself, so that its flags (checkInput, checkPrecision, verbose)
+# are read when used; a class copying them here froze them at import time.
+from ... import butools
 
 
 def DMRAPFromMoments (moms, Nm):
@@ -214,9 +214,9 @@ def DMAP2FromMoments (moms, corr1):
    
     oldCheckInput = butools.checkInput
     butools.checkInput = False
-    
-    D0, D1 = CanonicalFromDMAP2 (H0, H1)
-    
-    butools.checkInput = oldCheckInput
+    try:
+        D0, D1 = CanonicalFromDMAP2 (H0, H1)
+    finally:
+        butools.checkInput = oldCheckInput
     
     return (D0,D1)

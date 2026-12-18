@@ -27,7 +27,7 @@ from ...indexed_table import IndexedTable
 
 
 from .._solver_base import OptionsDict  # noqa: E402  (one definition, shared)
-from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError, LineUnsupportedValueError
 
 
 @dataclass
@@ -110,7 +110,7 @@ class SolverSSAOptions:
     seed: int = 0
     cutoff: float = np.inf  # Match MATLAB default: infinity means no truncation
     confidence_level: float = 0.95
-    confint: Any = False  # options.confint; refused when enabled, the native engines form no intervals
+    confint: Any = False  # options.confint: batch-means confidence intervals (True = 95%, or a level in (0, 1))
     verbose: bool = field(default_factory=default_verbose)
     keep: bool = False  # Keep intermediate data (for compatibility)
     record_events: bool = False  # Record per-event log for sample paths
@@ -204,10 +204,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             self.options.config = {}
         validate_options(self.options, 'SSA')
         from ..base import parse_confint
-        if parse_confint(self.options.confint)[0]:
-            raise LineUnsupportedValueError(
-                "SolverSSA does not compute confidence intervals (options.confint); "
-                "SolverLDES and SolverJMT report them", error_id='LINE:unsupported:Option')
+        parse_confint(self.options.confint)  # validates: a bool or a level in (0, 1)
 
         # options.events (DES event budget) overrides options.samples when set;
         # samples remains accepted as a deprecated alias for the event budget.
@@ -368,7 +365,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             "Cannot extract a native NetworkStruct from model. Native solvers "
             "accept only native Network / NetworkStruct inputs (no JAR wrapper).")
 
-    def runAnalyzer(self) -> 'SolverSSA':
+    def runAnalyzer(self, _transient_grid=None) -> 'SolverSSA':
         """Run the SSA analysis."""
         if self._lal_composition:
             from ...lal.ssa import simulate
@@ -576,7 +573,26 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             nreplicas=(self.options.config or {}).get('nreplicas'),
             state_space_gen=str((self.options.config or {}).get('state_space_gen', 'default')),
             timestep=getattr(self.options, 'timestep', None),
+            confint=getattr(self.options, 'confint', False),
         )
+
+        if _transient_grid is not None:
+            from ...api.solvers.ssa.serial import solver_ssa_serial
+            from ... import _timeutil as timeutil
+            import copy
+            handler_options.warmupfrac = 0.0
+            replicas = (self.options.config or {}).get('nreplicas')
+            if replicas is None:
+                replicas = 8
+            if not isinstance(replicas, (int, np.integer)) or replicas < 1:
+                raise LineInputError('nreplicas must be a positive integer.', error_id='LINE:input:Option')
+            mean = np.zeros((3, len(_transient_grid), self._sn.nstations, self._sn.nclasses))
+            with timeutil.arm(timeutil.budget_of(handler_options)):
+                for replica in range(replicas):
+                    seed = (int(handler_options.seed or 0) + replica) % (2**32)
+                    mean += solver_ssa_serial(copy.deepcopy(self._sn), handler_options,
+                                              seed=seed, grid=_transient_grid) / replicas
+            return mean
 
         # Run the solver - pass model for cache node details
         import time as _time
@@ -734,27 +750,18 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
                                 self._result.T[jst, in_k] = correct_X_total
 
     def _compute_retrieval_latency_ssa(self, sn, cache_param, cache_ind, TN, QN):
-        """
-        Retrieval-system expected latency (Sala et al. 2026 Eq. 8) is not
-        currently implemented. For any cache configured with a retrieval
-        system this returns all-NaN latencies (and emits a one-shot warning);
-        it returns (None, None) when the cache has no retrieval system.
-        """
-        K = sn.nclasses
-        rpc = getattr(cache_param, 'retrieval_classes', None)
-        rsqi = getattr(cache_param, 'retrieval_system_queue_indices', None)
-        if rpc is None or rsqi is None:
-            return None, None
-        rpc_arr = np.atleast_2d(np.asarray(rpc))
-        if rpc_arr.size == 0 or rpc_arr.shape[1] == 0:
-            return None, None
-        # The Eq. 8 retrieval-system expected latency is not currently
-        # implemented; report NaN whenever a retrieval system is configured.
-        if isinstance(rsqi, dict) and any(rsqi.get(k) for k in range(K)):
-            line_warning('solver_ssa_analyzer_serial',
-                         'Retrieval-system expected latency is not currently '
-                         'implemented; reporting NaN.')
-        return np.full(K, np.nan), None
+        """Retrieval-system expected latency of the current serial result; see
+        ssa_retrieval_latency."""
+        # Read the run's own occupancy off the instance. A result delegated to
+        # the JAR or line-cli resolves `pi` LAZILY to the CTMC generator group
+        # (jar_dispatch._JavaAvgResult._LAZY_ATTRS), which is not the SSA
+        # occupancy and which line-cli refuses for SSA (`-a gen`), so getattr
+        # turned every delegated cache model into an exception.
+        res = self._result
+        own = getattr(res, '__dict__', None) or {}
+        pi = own.get('pi')
+        uniq = own.get('uniqStates')
+        return ssa_retrieval_latency(sn, cache_param, cache_ind, TN, QN, pi, uniq)
 
     def _extract_names(self):
         """Extract station and class names using stationToNode mapping."""
@@ -864,6 +871,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             # Refresh chains to recompute visits with actual hit/miss probabilities
             if has_cache_update and hasattr(self, 'model') and hasattr(self.model, '_refresh_chains'):
                 self.model._refresh_chains()
+                self.model._refresh_fork_join_visits()
                 if hasattr(self.model, '_sn'):
                     sn = self.model._sn
                     self._sn = sn
@@ -1007,6 +1015,18 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         else:
             df = pd.DataFrame(columns=['Station', 'JobClass', 'QLen', 'Util',
                                        'RespT', 'ResidT', 'ArvR', 'Tput'])
+
+        # options.confint: the batch-means half-widths next to the means (avg table *CI columns)
+        from ..base import parse_confint, append_ci_columns
+        _res = self._result
+        if parse_confint(getattr(self.options, 'confint', False))[0] and getattr(_res, 'QNCI', None) is not None:
+            ci = {'Q': _res.QNCI, 'U': _res.UNCI, 'R': _res.RNCI, 'W': _res.WNCI, 'A': _res.ANCI, 'T': _res.TNCI}
+            # a Source row is reported as a fixed rate (zeros above), so no interval is formed for it
+            ci = {k_: np.array(v_, dtype=float) for k_, v_ in ci.items()}
+            for i in source_stations:
+                for v_ in ci.values():
+                    v_[i, :] = 0.0
+            df = append_ci_columns(df, station_labels, class_labels, ci)
 
         # Wrap in IndexedTable for consistent formatting
         result = IndexedTable(df, copy=False)
@@ -1309,6 +1329,21 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         t_full = np.asarray(path[0], dtype=float).ravel()
         full = [np.atleast_2d(np.asarray(path[1 + isf], dtype=float))
                 for isf in range(len(path) - 1)]
+        # The serial engine keeps a Source as its phase block alone; the LINE
+        # State row (sn.state, MATLAB's sample path) is [Inf | phase blocks],
+        # so the Source block is reported at that width.
+        sn = self._sn
+        sf2node = np.ravel(np.asarray(sn.statefulToNode, dtype=int))
+        n2st = np.ravel(np.asarray(sn.nodeToStation, dtype=int))
+        for isf, b in enumerate(full):
+            ind = int(sf2node[isf])
+            ist = int(n2st[ind]) if ind < n2st.size else -1
+            sched = None
+            if ist >= 0:
+                sched = sn.sched.get(ist) if isinstance(sn.sched, dict) else sn.sched[ist]
+            if getattr(sched, 'name', str(sched)) == 'EXT' and b.size > 0 \
+                    and not np.all(np.isinf(b[:, 0])):
+                full[isf] = np.hstack([np.full((b.shape[0], 1), np.inf), b])
         t = t_full[:n]
         blocks = [b[:t.size] for b in full]
         events = self._events_of(res, t[-1] if t.size else -np.inf)
@@ -1374,11 +1409,15 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
 
         Each fired synchronization gives its active half then its passive half
         (the sn.sync entry sample.m expands), and the step's PREEMPT then START
-        tags follow; nodes and classes are 1-based, the event a name.
+        tags follow; nodes and classes are 1-based, the event a name. The
+        passive half of a LOCAL synchronization (a phase move, a reneging, ...)
+        is the LOCAL event on the virtual node nnodes+1, as refreshSync.m names
+        it, so it is kept although it has no stateful index.
         """
         from ...constants import EventType
         sn = self._sn
         sf2node = np.ravel(np.asarray(sn.statefulToNode, dtype=int))
+        local_node = int(sn.nnodes) + 1
 
         def _name(ev):
             return ev.name if hasattr(ev, 'name') else EventType(int(ev)).name
@@ -1389,10 +1428,16 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             if t > t_end:
                 continue
             for (isf, k, ev) in ((src_isf, src_k, ev_a), (dst_isf, dst_k, ev_p)):
-                if isf < 0 or ev is None:
+                if ev is None:
+                    continue
+                if isf >= 0:
+                    node = int(sf2node[isf]) + 1
+                elif _name(ev) == 'LOCAL' and k >= 0:
+                    node = local_node
+                else:
                     continue
                 keyed.append(((float(t), 0, seq),
-                              SampleEvent(t=float(t), node=int(sf2node[isf]) + 1,
+                              SampleEvent(t=float(t), node=node,
                                           class_idx=int(k) + 1, event=_name(ev))))
                 seq += 1
         for (t, _st, cls_idx, kind, isf) in (getattr(res, 'tag_log', None) or []):
@@ -1776,14 +1821,17 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
 
     prob = getProb
 
-    def getProbAggr(self, station) -> float:
+    def getProbAggr(self, station, state=None) -> float:
         """Get aggregated state probability at station.
 
         Returns the probability that the station is in the aggregated state
-        (per-class job counts) that was set via setState().
+        (per-class job counts) that was set via setState(), or in `state` when
+        one is given, as in the reference's getProbAggr(node, state).
 
         Args:
             station: Station object or index (0-based).
+            state: optional per-class job counts, e.g. [2, 1] for two class-1
+                jobs and one class-2 job. It is NOT the node's encoded row.
 
         Returns:
             Probability (scalar float) for the specified aggregated state.
@@ -1791,15 +1839,20 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         self._require_network_states('getProbAggr')
         if getattr(self.options, 'lang', 'python') == 'java':
             from ..jar_dispatch import prob_via_jar
-            return prob_via_jar(self, 'prob-aggr', ist=station, kind='scalar')
+            st_a = None if state is None else [int(v) for v in np.ravel(np.asarray(state))]
+            return prob_via_jar(self, 'prob-aggr', ist=station, kind='scalar', state=st_a)
         if getattr(self.options, 'lang', 'python') == 'cpp':
             from ..cpp_dispatch import _assert_default_state, prob_aggr_via_cpp
             # `-s ssa -a prob` reports every station's simulated occupancy of the
             # state the model carries, which the wire now carries too; the claim
             # that only `-a avg` exists under `-s ssa` predates that arm.
             _assert_default_state(self, 'getProbAggr')
-            p = prob_aggr_via_cpp(self)['probAggr']
             ist0 = station if isinstance(station, (int, np.integer)) else station.get_station_index0()
+            node1 = None
+            if state is not None:
+                # a per-class count travels as --state-aggr, never as --state (the encoded row)
+                node1 = int(np.asarray(self.model.getStruct().stationToNode, dtype=int).ravel()[int(ist0)]) + 1
+            p = prob_aggr_via_cpp(self, node=node1, state_aggr=state)['probAggr']
             if not (0 <= int(ist0) < len(p)):
                 raise ValueError("station index %r is outside 0..%d" % (ist0, len(p) - 1))
             return float(p[int(ist0)])
@@ -1808,7 +1861,24 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         # phase a job is in are one aggregate state.
         ist = self._get_station_index(station)
         isf = int(np.asarray(self._sn.stationToStateful, dtype=int).ravel()[ist])
+        if state is not None:
+            return self._prob_aggr_counts(isf, state)
         return self._prob_stateful(isf, True)
+
+    def _prob_aggr_counts(self, isf: int, counts) -> float:
+        """Measured probability that stateful node `isf` holds the per-class job counts `counts`."""
+        tgt = np.ravel(np.asarray(counts, dtype=float))
+        nclasses = int(self._sn.nclasses)
+        if tgt.size != nclasses:
+            raise LineInputError("getProbAggr's state is one job count per class (%d), got %d values"
+                                 % (nclasses, tgt.size), error_id='LINE:input:State')
+        states, pi = self._occupancy()
+        ind = int(self._sn.statefulToNode[isf])
+        prob = float(sum(pi[k] for k in range(len(states))
+                         if np.array_equal(self._marginal_of(ind, states[k][isf]), tgt)))
+        if prob == 0.0:
+            line_warning('getProbAggr', 'The state was not seen during the simulation.')
+        return prob
 
     def getProbSys(self) -> float:
         """Get joint system state probability.
@@ -2186,6 +2256,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             # This matches MATLAB's behavior in SSA.runAnalyzer (lines 108-111)
             if hasattr(self, 'model') and hasattr(self.model, '_refresh_chains'):
                 self.model._refresh_chains()
+                self.model._refresh_fork_join_visits()
                 # Update sn with refreshed structure
                 if hasattr(self.model, '_sn'):
                     sn = self.model._sn
@@ -2292,23 +2363,50 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
     get_avg_item_table = getAvgItemTable
     avg_item_table = getAvgItemTable
 
-    def getTranAvg(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Get transient average metrics from simulation.
+    def getTranAvg(self, *args):
+        """Estimate time-dependent QLen, Util and Tput from independent SSA paths."""
+        from ...constants import TranResult
+        from copy import copy, deepcopy
+        from ...api.sn.fluid_places import sn_has_fluid_places
 
-        SSA provides transient metrics from the simulation trajectory.
-
-        Returns:
-            Tuple of (Q, U, T) transient queue lengths, utilizations, and throughputs
-        """
         self._require_network_model('getTranAvg')
-        if self._result is None:
-            self._ensureAvgResults()
+        span = np.asarray(self.options.timespan, dtype=float).ravel()
+        if span.size != 2 or not np.all(np.isfinite(span)) or not 0 <= span[0] < span[1]:
+            raise LineInputError('SSA getTranAvg requires a finite timespan [t0, t1] with 0 <= t0 < t1.',
+                                 error_id='LINE:input:Option')
+        if str(self.options.method).lower().removeprefix('ssa.') in ('mlmc', 'tstep'):
+            raise LineUnsupportedError('SSA getTranAvg requires an event-driven method.',
+                                       error_id='LINE:unsupported:Method')
+        if self.options.lang == 'java':
+            from ..jar_dispatch import tran_avg_via_jar
+            return tran_avg_via_jar(self)
+        if self.options.lang == 'cpp':
+            from ..cpp_dispatch import tran_avg_via_cpp
+            return tran_avg_via_cpp(self)
 
-        Q = self._result.Q
-        U = self._result.U
-        T = self._result.T if hasattr(self._result, 'T') else np.zeros_like(Q)
+        step = self.options.timestep
+        grid = np.linspace(*span, 101)
+        if step is not None and np.isfinite(step) and step > 0:
+            points = np.arange(span[0], span[1], step)
+            grid = np.r_[points[points < span[1]], span[1]]
+        worker = copy(self)
+        worker.options = copy(self.options)
+        worker.options.method = 'serial'
+        worker.options.record_events = False
+        worker.options.record_syspath = False
+        worker.options.confint = False
+        worker._sn = deepcopy(self._sn)
+        nodes = np.ravel(worker._sn.nodetype)
+        if any(n in (NodeType.FORK, NodeType.JOIN) for n in nodes) or sn_has_fluid_places(worker._sn):
+            raise LineUnsupportedError('SSA getTranAvg requires a serial trajectory without fork-join or fluid places.',
+                                       error_id='LINE:unsupported:Structure')
+        mean = worker.runAnalyzer(_transient_grid=grid)
+        return tuple([[TranResult(grid.copy(), metric[:, i, k].copy())
+                       for k in range(mean.shape[3])] for i in range(mean.shape[2])]
+                     for metric in mean)
 
-        return Q, U, T
+    get_tran_avg = getTranAvg
+    tran_avg = getTranAvg
 
     def getAvgSys(self) -> Tuple[np.ndarray, np.ndarray]:
         """Get system-level average metrics.
@@ -2423,16 +2521,9 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         # method == 'nrm'), so an explicit request always returns an answer and
         # withdrawing the row here would refuse a run that succeeds.
         # ``nrm_supports`` states the same six conditions for a caller that wants
-        # to know which engine will actually run. The ONE exception is a
-        # marking-dependent firing rate, which the handler refuses under an
-        # explicit 'nrm' (only the serial engine applies it), so that row is
-        # withdrawn here; every other ssa.* method runs it on the serial engine.
-        if ok and model is not None and hasattr(model, 'getStruct') \
-                and method.lower().removeprefix('ssa.') == 'nrm':
-            from ...api.solvers.ssa.nrm import firingdep_reason
-            fd_why = firingdep_reason(model.getStruct())
-            if fd_why:
-                ok, reason = False, fd_why
+        # to know which engine will actually run. A marking-dependent firing rate
+        # is no exception: the NRM SPN runner serves it under an explicit 'nrm'
+        # (2026-12-07), so no row is withdrawn for it.
         # A fluid Petri net has one engine, the NRM Petri runner, so 'serial' is withdrawn and every other method is
         # bound by that runner's reach.
         if ok and model is not None and hasattr(model, 'getStruct'):
@@ -2478,7 +2569,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             'SchedStrategy_LCFSPI', 'SchedStrategy_FCFSPR', 'SchedStrategy_FCFSPI',
             'SchedStrategy_LCFSPIPRIO', 'SchedStrategy_FCFSPIPRIO', 'SchedStrategy_LCFSPRIO',
             'SchedStrategy_PSPRIO', 'SchedStrategy_DPSPRIO', 'SchedStrategy_GPSPRIO',
-            'SchedStrategy_PAS', 'SchedStrategy_OI', 'SchedStrategy_LPS', 'SchedStrategy_EXT',
+            'SchedStrategy_PAS', 'SchedStrategy_OI', 'SchedStrategy_FCFM', 'SchedStrategy_LPS', 'SchedStrategy_EXT',
             'SchedStrategy_POLLING',
             'SchedStrategy_RR',  # serial engine only (round_robin.py); the NRM hands it over
             'RoutingStrategy_RROBIN', 'RoutingStrategy_WRROBIN',
@@ -2626,3 +2717,101 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
 
 
 __all__ = ['SolverSSA', 'SolverSSAOptions']
+
+
+def ssa_retrieval_latency(sn, cache_param, cache_ind, TN, QN, pi, uniq):
+    """
+    Retrieval-system expected latency (eq. latency tot), by Little's law
+    over the retrieval sub-system, as SolverCTMC computes it from the
+    stationary vector and MATLAB solver_ssa_analyzer_serial from the path:
+
+        Z_k = (inflight_k + d_k) / (hit_k + delayed_k + miss_k)
+
+    inflight_k is the mean number of in-flight fetches of read class k (the
+    network population of its retrieval classes, from QN), d_k the time
+    average of the secondary requests merged onto them (block B of the
+    cache local state, read off the visited states and their occupancy
+    pi), and the denominator the total read rate of class k (a hit waits
+    zero). PI and UNIQ are the visited states and their occupancy of one
+    serial run (its result's ``pi`` and ``uniqStates``), so a parallel
+    replication reads its own. Returns (latencies, None), all-NaN when no read
+    request reached the cache or no state occupancy was recorded (the NRM
+    integrates block B in its own loop, api/solvers/ssa/nrm.py), and
+    (None, None) when the cache has no retrieval system.
+    """
+    K = sn.nclasses
+    rpc = getattr(cache_param, 'retrieval_classes', None)
+    rsqi = getattr(cache_param, 'retrieval_system_queue_indices', None)
+    if rpc is None or rsqi is None:
+        return None, None
+    rpc_arr = np.atleast_2d(np.asarray(rpc))
+    if rpc_arr.size == 0 or rpc_arr.shape[1] == 0:
+        return None, None
+    lat = np.full(K, np.nan)
+    if not (isinstance(rsqi, dict) and any(rsqi.get(k) for k in range(K))):
+        return lat, None
+    if pi is None or uniq is None or len(uniq) == 0:
+        # Only the serial engine records the visited states the block-B
+        # time average is read from.
+        line_warning('solver_ssa_analyzer_serial',
+                     'Retrieval-system expected latency needs the serial '
+                     'engine\'s state occupancy; reporting NaN.')
+        return lat, None
+    from ...api.state.ctmc_ssg import cache_retrieval_class_map
+    _rc_list, _rc_items, rc_orig = cache_retrieval_class_map(sn, cache_ind)
+    nrc = len(rc_orig)
+    isf = int(np.asarray(sn.nodeToStateful).ravel()[cache_ind])
+    # block B trails the cache local row, one column per retrieval class
+    dclass = np.zeros(K)
+    pi = np.asarray(pi, dtype=float).ravel()
+    for s in range(min(len(uniq), pi.size)):
+        if pi[s] == 0.0:
+            continue
+        row = np.asarray(uniq[s][isf], dtype=float).ravel()
+        boff = row.size - nrc
+        for j in range(nrc):
+            if 0 <= rc_orig[j] < K:
+                dclass[rc_orig[j]] += pi[s] * row[boff + j]
+    inflight = np.zeros(K)
+    QN = np.asarray(QN, dtype=float)
+    for c in range(min(rpc_arr.shape[1], K)):
+        for i in range(rpc_arr.shape[0]):
+            rc = int(rpc_arr[i, c])
+            if 0 <= rc < QN.shape[1]:
+                inflight[c] += float(np.sum(QN[:, rc]))
+    hitclass = np.atleast_1d(np.asarray(getattr(cache_param, 'hitclass', []))).ravel()
+    missclass = np.atleast_1d(np.asarray(getattr(cache_param, 'missclass', []))).ravel()
+    TNn = None
+    njobs = np.asarray(sn.njobs, dtype=float).ravel()
+    for k in range(K):
+        if not rsqi.get(k):
+            continue
+        h = int(hitclass[k]) if k < hitclass.size else -1
+        m = int(missclass[k]) if k < missclass.size else -1
+        # The total read rate of class k: an open read class reads its Source
+        # throughput, a closed one the cache departures in the hit and miss
+        # classes (delayed hits depart in the hit class), as the cache table
+        # reads ArvR.
+        read_rate = 0.0
+        if k < njobs.size and np.isinf(njobs[k]):
+            for ist in range(sn.nstations):
+                ind = int(np.asarray(sn.stationToNode).ravel()[ist])
+                if sn.nodetype[ind] == NodeType.SOURCE and k < TN.shape[1]:
+                    read_rate += float(TN[ist, k])
+        else:
+            if TNn is None:
+                from ...api.sn.getters import sn_get_node_arvr_from_tput, sn_get_node_tput_from_tput
+                TH = np.zeros_like(TN)
+                TH[TN > 0] = 1.0
+                ANn = sn_get_node_arvr_from_tput(sn, TN, TH, None)
+                TNn = sn_get_node_tput_from_tput(sn, TN, TH, ANn)
+            if h >= 0:
+                read_rate += float(TNn[cache_ind, h])
+            if m >= 0:
+                read_rate += float(TNn[cache_ind, m])
+        if read_rate > GlobalConstants.Zero:
+            lat[k] = (inflight[k] + dclass[k]) / read_rate
+        else:
+            line_warning('solver_ssa_analyzer_serial',
+                         'Cache receives no read requests; reporting NaN expected latency.')
+    return lat, None

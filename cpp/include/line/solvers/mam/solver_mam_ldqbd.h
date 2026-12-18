@@ -216,11 +216,13 @@ LdqbdSolution<T> solver_mam_ldqbd(const qn::NetworkStruct<T>& L, const MamOption
 
     // ---- the per-level arrival rate and the number of levels -------------
     const std::size_t Kc = K;
+    // Station to station, so a pass-through Router between them is folded out.
+    const Matrix<T> rtd = L.rt_dynamics();
     auto rt_at = [&](std::size_t from, std::size_t to) -> T {
         const std::size_t a = (L.stateful_of_station(from) - 1) * Kc;
         const std::size_t b = (L.stateful_of_station(to) - 1) * Kc;
-        if (a >= L.rt.rows() || b >= L.rt.cols()) return zero;
-        return L.rt(a, b);
+        if (a >= rtd.rows() || b >= rtd.cols()) return zero;
+        return rtd(a, b);
     };
 
     std::size_t Nlev = 0;

@@ -229,7 +229,7 @@ switch sn.nodetype(ind)
                         space = [space; repmat(bufp, size(srvp,1), 1), srvp];
                     end
                 end
-            case {SchedStrategy.SIRO, SchedStrategy.LEPT, SchedStrategy.SEPT, SchedStrategy.SRPT, SchedStrategy.SRPTPRIO, SchedStrategy.SETF, SchedStrategy.FSP}
+            case {SchedStrategy.SIRO, SchedStrategy.LEPT, SchedStrategy.SEPT, SchedStrategy.SRPT, SchedStrategy.SRPTPRIO, SchedStrategy.SETF, SchedStrategy.FSP, SchedStrategy.PSJF, SchedStrategy.FB, SchedStrategy.LRPT}
                 % Unordered buffer + in-server jobs -- see _kb/04-networkstruct.md
                 % build list of job classes in the node, with repetition
                 if sum(n) <= S(ist)
@@ -478,6 +478,9 @@ switch sn.nodetype(ind)
                     end
                 end
                 space = state;
+            case SchedStrategy.FCFM
+                % Matching node: ordered word of (class, patience phase) pairs -- see State.matchingSpace
+                space = State.matchingSpace(sn, ind, n, false);
             case SchedStrategy.PAS
                 % PAS/OI: local state is the full ordered class-index list, left-aligned and zero-padded -- see _kb/04-networkstruct.md
                 W = sn.cap(ist);
@@ -530,7 +533,7 @@ switch sn.nodetype(ind)
         % Server breakdown status (nvars col 2*R+1): enumerated for EVERY marginal incl. empty -- see _kb/04-networkstruct.md
         if isfield(sn,'hasbreakdown') && ~isempty(sn.hasbreakdown) && numel(sn.hasbreakdown) >= ind ...
                 && sn.hasbreakdown(ind) == 1
-            space = State.cartesian(space, [0;1]);
+            space = sub_breakdownstatus(space);
         end
         % Retrial with a finite number of attempts (SolverCTMC copy only, see
         % solver_ctmc_attempts): the orbit split over its attempt levels, every
@@ -598,7 +601,7 @@ function space = sub_trailingvars(sn, ind, R, space, n)
 if isfield(sn,'hasbreakdown') && ~isempty(sn.hasbreakdown) ...
         && numel(sn.hasbreakdown) >= ind && sn.hasbreakdown(ind) == 1
     % Server status enumerated for the empty station too (unlike BAS/polling), else queue length inflates by ~1 job -- see _kb/04-networkstruct.md
-    space = State.cartesian(space, [0;1]);
+    space = sub_breakdownstatus(space);
 elseif sn.isstation(ind) && sn.sched(sn.nodeToStation(ind)) == SchedStrategy.RR
     % Round robin: an empty station has an all-zero quantum block.
     space = State.rrSpace(sn, ind, space);
@@ -608,6 +611,22 @@ elseif ~isempty(sn.isbasblocking) && numel(sn.isbasblocking) >= ind ...
     % one zero per target code); a job can only be held at the server when
     % the station is non-empty.
     space = State.cartesian(space, zeros(1, sn.nvars(ind, 2*R+1)));
+end
+end
+
+function space = sub_breakdownstatus(space)
+% Append the server breakdown status column (1 = up, 0 = down) to every row,
+% UP FIRST and row by row: [row 1, up; row 1, down; row 2, up; ...]. That is
+% the order C++ append_local_vars emits and the JAR appendBreakdownStatus
+% follows (ruled 2026-12-05), so the first row, which initFromMarginal takes as
+% the initial state, has the server up. The early-return paths are not sorted
+% afterwards, which is why the order is fixed here rather than left to the
+% descending sort at the end of fromMarginal; it coincides with that sort.
+if isempty(space)
+    space = [1; 0]; % as State.cartesian([], [1;0])
+else
+    nrow = size(space, 1);
+    space = [repelem(space, 2, 1), repmat([1; 0], nrow, 1)];
 end
 end
 

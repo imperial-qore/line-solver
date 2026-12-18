@@ -860,6 +860,8 @@ inline const std::vector<ApiEntry>& api_registry() {
          "matlab/src/api/qsys/qsys_mm1k_loss.m"},
         {"qsys_oi_loss", "qsys", {Arith::Double, Arith::Exact, Arith::Real},
          "matlab/src/api/qsys/qsys_oi_loss.m"},
+        {"qsys_match_fcfm", "qsys", {Arith::Double},
+         "matlab/src/api/qsys/qsys_match_fcfm.m"},
         // field arithmetic; only an UNSTABLE pool (Q = Inf) has no exact-arithmetic
         // answer, and raises there
         {"qsys_fcfs_alis", "qsys", {Arith::Double, Arith::Exact, Arith::Real},
@@ -890,6 +892,14 @@ inline const std::vector<ApiEntry>& api_registry() {
          "jar/src/main/java/jline/api/wf/"},
         {"wf_sequence_detector", "wf", {Arith::Double, Arith::Exact, Arith::Real},
          "jar/src/main/java/jline/api/wf/"},
+        // The analyzer and its two facades take a NetworkStruct; the branch
+        // entropy they report needs log, as in wf_branch_detector.
+        {"wf_analyzer", "wf", {Arith::Double, Arith::Real},
+         "matlab/src/api/wf/wf_analyzer.m"},
+        {"wf_auto_integration", "wf", {Arith::Double, Arith::Real},
+         "matlab/src/api/wf/wf_auto_integration.m"},
+        {"workflow_manager", "wf", {Arith::Double, Arith::Real},
+         "matlab/src/api/wf/workflow_manager.m"},
         {"amap2_adjust_gamma", "mam", {Arith::Double, Arith::Real},
          "matlab/lib/m3a/, matlab/lib/kpctoolbox/map/"},
         {"amap2_assemble", "mam", {Arith::Double, Arith::Exact, Arith::Real},
@@ -964,7 +974,7 @@ inline const std::vector<ApiEntry>& api_registry() {
          "matlab/src/api/mc/, matlab/lib/kpctoolbox/mc/"},
         {"ctmc_kms", "mc", {Arith::Double, Arith::Real},
          "matlab/src/api/mc/, matlab/lib/kpctoolbox/mc/"},
-        {"ctmc_multi", "mc", {Arith::Double, Arith::Real},
+        {"ctmc_multigrid", "mc", {Arith::Double, Arith::Real},
          "matlab/src/api/mc/, matlab/lib/kpctoolbox/mc/"},
         {"ctmc_rand", "mc", {Arith::Double, Arith::Exact, Arith::Real},
          "matlab/src/api/mc/, matlab/lib/kpctoolbox/mc/"},
@@ -1024,6 +1034,8 @@ inline const std::vector<ApiEntry>& api_registry() {
          "matlab/src/api/pfqn/pfqn_ncld.m"},
         {"pfqn_ncldmx", "pfqn", {Arith::Double, Arith::Exact, Arith::Real},
          "matlab/src/api/pfqn/pfqn_ncldmx.m"},
+        {"pfqn_ncenum", "pfqn", {Arith::Double},
+         "matlab/src/api/pfqn/pfqn_ncenum.m"},
         {"pfqn_ncoi", "pfqn", {Arith::Double, Arith::Exact, Arith::Real},
          "matlab/src/api/pfqn/pfqn_ncoi.m"},
         {"pfqn_pas_nc", "pfqn", {Arith::Double, Arith::Exact, Arith::Real},
@@ -1143,6 +1155,12 @@ inline const std::vector<ApiEntry>& api_registry() {
          "matlab/src/api/mc/ctmc_stmonotone.m"},
         {"dtmc_stmonotone", "mc", {Arith::Double, Arith::Exact, Arith::Real},
          "matlab/src/api/mc/dtmc_stmonotone.m"},
+        // Pseudo stochastic complement: field plus one stationary solve.
+        {"ctmc_pseudostochcomp", "mc", {Arith::Double, Arith::Exact, Arith::Real},
+         "matlab/src/api/mc/ctmc_pseudostochcomp.m"},
+        // Kolmogorov cycle criterion: products in T, verdict on a double 1e-6 gap.
+        {"ctmc_testpf_kolmogorov", "mc", {Arith::Double, Arith::Exact, Arith::Real},
+         "matlab/src/api/mc/ctmc_testpf_kolmogorov.m"},
         // Transient M/M/1 and M/M/1/K (Rubino 2020): log-gamma, log1p, Bessel ratios.
         {"qsys_mm1_transient", "qsys", {Arith::Double},
          "matlab/src/api/qsys/qsys_mm1_transient.m"},
@@ -1255,6 +1273,8 @@ inline const std::vector<ApiEntry>& api_registry() {
          "matlab/src/api/pfqn/pfqn_comomrm.m"},
         {"pfqn_procomom", "pfqn", {Arith::Double, Arith::Exact, Arith::Real},
          "matlab/src/api/pfqn/pfqn_procomom.m"},
+        {"pfqn_procomom2", "pfqn", {Arith::Double, Arith::Exact, Arith::Real},
+         "matlab/src/api/pfqn/pfqn_procomom2.m"},
         // api/sim: EXACT IS ABSENT FROM EVERY ROW BY CONSTRUCTION, not by
         // omission. The delivered numbers are a t quantile times a square root,
         // and the STS areas carry the irrational weight sqrt(12)/(m sqrt(m)), so
@@ -1466,6 +1486,8 @@ inline const std::vector<ApiEntry>& api_registry() {
          "line/api/sn/sn_setters.h"},
         {"sn_get_state_aggr", "sn", {Arith::Double, Arith::Exact, Arith::Real},
          "matlab/src/api/sn/sn_get_state_aggr.m"},
+        {"sn_get_refstat_chain", "sn", {Arith::Double, Arith::Exact, Arith::Real},
+         "matlab/src/api/sn/sn_get_refstat_chain.m"},
         {"sn_state_counts_valid", "sn", {Arith::Double, Arith::Exact, Arith::Real},
          "matlab/src/api/sn/sn_get_state_aggr.m"},
         {"sn_is_state_valid", "sn", {Arith::Double, Arith::Exact, Arith::Real},
@@ -1719,7 +1741,12 @@ inline const std::vector<ApiEntry>& api_registry() {
          "matlab/src/api/pfqn/pfqn_sdr.m"},
         {"qbd_bmapbmap1", "mam", {Arith::Double, Arith::Exact, Arith::Real},
          "matlab/src/api/mam/qbd_bmapbmap1.m"},
-        {"sn_fj_visits_spn", "sn", {Arith::Double, Arith::Exact, Arith::Real},
+        // Double only: the single-token net's marking chain is solved with
+        // ctmc_solve in double whatever T, and the visits are converted to T on
+        // the way out (the exact closed form was retired on 2026-12-05). Listing
+        // exact or real would label a double answer with an arithmetic it was
+        // never computed in.
+        {"sn_fj_visits_spn", "sn", {Arith::Double},
          "matlab/src/api/sn/sn_fj_visits_spn.m"},
         {"sn_gd_balance", "sn", {Arith::Double, Arith::Real},
          "matlab/src/api/sn/sn_gd_balance.m"},

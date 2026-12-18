@@ -63,6 +63,8 @@ public class AUTOptions extends SolverOptions {
         this.hide_immediate = options.hide_immediate;
         this.lang = options.lang;
         this.method = options.method;
+        this.selectionMethod = options instanceof AUTOptions ? ((AUTOptions) options).selectionMethod
+                : (options.method == null ? "default" : options.method);
         this.stiff = options.stiff;
         this.config = options.config;
         this.odesolvers = options.odesolvers;

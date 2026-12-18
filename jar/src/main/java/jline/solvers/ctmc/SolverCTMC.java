@@ -1007,7 +1007,7 @@ public class SolverCTMC extends NetworkSolver {
                     "LoadDependence", "ClassDependence", "JointDependence", "GlobalDependence",
                     "OpenSignal", "ClosedSignal", "SignalType_NEGATIVE", "SignalType_REPLY",
                     "SignalType_CATASTROPHE", "SignalBatchRemoval", "SignalRemovalPolicy",
-                    "SchedStrategy_POLLING", "SchedStrategy_PAS", "SchedStrategy_OI", "SchedStrategy_RR",
+                    "SchedStrategy_POLLING", "SchedStrategy_PAS", "SchedStrategy_OI", "SchedStrategy_RR", "SchedStrategy_FCFM",
                     "PollingTable", "PollingOrder", "PollingTimer",
                     // the pools live in the explicit generator's state handlers
                     "HeteroServers",
@@ -1152,6 +1152,7 @@ public class SolverCTMC extends NetworkSolver {
                 "SchedStrategy_PSPRIO", "SchedStrategy_DPSPRIO", "SchedStrategy_GPSPRIO",
                 "SchedStrategy_LPS",
                 "SchedStrategy_PAS", "SchedStrategy_OI", "SchedStrategy_POLLING", "SchedStrategy_RR",
+                "SchedStrategy_FCFM",
                 "PollingTable", "PollingOrder", "PollingTimer",
                 "RoutingStrategy_RROBIN",
                 "RoutingStrategy_WRROBIN",
@@ -2593,9 +2594,10 @@ public class SolverCTMC extends NetworkSolver {
      * reproduced exactly by a central difference. The whole O(step^2) error of
      * {@code fd} comes from differencing through the solve.</p>
      *
-     * <p>As in the reference, dr/dtheta is taken to be zero: a reward whose
-     * rates themselves depend on theta needs the second term of Eq. (9.83) and
-     * is not covered here.</p>
+     * <p>A fixed reward vector does not depend on theta (dr/dtheta = 0); a
+     * reward that does goes through
+     * {@link #getSensitivity(SensitivityParameter, String, java.util.function.Function)},
+     * which adds the second term of Eq. (9.83).</p>
      *
      * @param param  the parameter and how to set it
      * @param reward reward rate per state, or null for the distribution alone
@@ -2665,6 +2667,71 @@ public class SolverCTMC extends NetworkSolver {
     /** @see #getSensitivity(SensitivityParameter, Matrix, String) */
     public sensitivityResult getSensitivity(SensitivityParameter param, Matrix reward) {
         return getSensitivity(param, reward, "fd");
+    }
+
+    /**
+     * Parametric sensitivity of a steady-state reward that may DEPEND on theta,
+     * Eq. (9.83) in full:
+     * d E[r]/d theta = sum_i r_i d pi_i/d theta + sum_i pi_i d r_i/d theta.
+     *
+     * <p>{@code reward} maps the NetworkStruct of the model at a given theta to
+     * the reward rate per state (the state space is the same for every theta,
+     * so it may capture it). It is evaluated on the model at theta for r, and
+     * on copies at theta +/- h for the central difference d r/d theta, h being
+     * the step of the generator difference. Port of MATLAB getSensitivity with
+     * a reward handle of two arguments, {@code @(space, sn)}.</p>
+     *
+     * <p>THE METHOD COMES SECOND on purpose. The natural shape
+     * {@code (param, Function, String)} would make every existing call that
+     * passes a bare {@code null} reward, {@code getSensitivity(p, null, "fd")},
+     * ambiguous against the Matrix overload and stop it compiling; with the
+     * method second, {@code "fd"} in third place can only bind the Matrix
+     * overload.</p>
+     *
+     * @param param  the parameter and how to set it
+     * @param method "fd" (default when null or empty) or "symbolic"
+     * @param reward reward rate per state as a function of the model struct
+     * @return the sensitivity
+     */
+    public sensitivityResult getSensitivity(SensitivityParameter param, String method,
+                                            java.util.function.Function<NetworkStruct, Matrix> reward) {
+        if (reward == null) {
+            throw new IllegalArgumentException("the reward function must not be null");
+        }
+        sensitivityResult base = getSensitivity(param, (Matrix) null, method);
+        Matrix pi = base.pi;
+        Matrix dpi = base.dpi;
+        int n = pi.getNumElements();
+        double theta = param.value;
+        double h = param.stepOrDefault();
+        Matrix r = reward.apply(this.model.getStruct());
+        Matrix rp = reward.apply(perturbedStruct(param, theta + h));
+        Matrix rm = reward.apply(perturbedStruct(param, theta - h));
+        if (r == null || rp == null || rm == null || r.getNumElements() != n
+                || rp.getNumElements() != n || rm.getNumElements() != n) {
+            throw new IllegalArgumentException("reward must have one entry per state");
+        }
+        double S = 0.0;
+        double Er = 0.0;
+        for (int i = 0; i < n; i++) {
+            double dr = (rp.get(i) - rm.get(i)) / (2.0 * h);
+            S += dpi.get(0, i) * r.get(i) + pi.get(0, i) * dr;
+            Er += pi.get(0, i) * r.get(i);
+        }
+        Double SS = Math.abs(Er) > GlobalConstants.Zero ? (theta / Er) * S : Double.NaN;
+        return new sensitivityResult(pi, dpi, S, SS);
+    }
+
+    /**
+     * The struct of a copy of the model with theta set to {@code value}, for a
+     * reward that reads the model parameters. Hard refresh as in
+     * perturbedGenerator, for the same reason.
+     */
+    private NetworkStruct perturbedStruct(SensitivityParameter param, double value) {
+        Network modelCopy = this.model.copy();
+        param.setter.apply(modelCopy, value);
+        modelCopy.refreshStruct(true);
+        return modelCopy.getStruct();
     }
 
     /**
@@ -3955,8 +4022,15 @@ public class SolverCTMC extends NetworkSolver {
 
         // see _kb/06-solver-catalog.md for rationale
         if (this.enableChecks && !this.supports(this.model)) {
-            throw new LineUnsupportedException(unsupportedRefusalId(options.method, null),
-                    "This model contains features not supported by SolverCTMC.");
+            // Name the refused feature in the message as well as in the id
+            // ("(feature: SchedStrategy_PSJF)"), as the MATLAB, Python and C++
+            // gates do.
+            String reason = FeatureSet.supportsReason(SolverCTMC.getFeatureSet(),
+                    this.model.getUsedLangFeatures());
+            throw new LineUnsupportedException(unsupportedRefusalId(options.method, reason),
+                    reason.isEmpty()
+                            ? "This model contains features not supported by SolverCTMC."
+                            : "This model contains features not supported by SolverCTMC. " + reason);
         }
 
         // see _kb/06-solver-catalog.md for rationale
@@ -4068,6 +4142,8 @@ public class SolverCTMC extends NetworkSolver {
                             - Maths.factln(NK.get(k));
         }
 
+        Matrix diagnosticCutoff = null;
+        java.util.List<Integer> artificial = new java.util.ArrayList<>();
         if (sn.njobs.hasInfinite()) {
             // Check if any cutoff values are infinite and need auto-setting
             Matrix currentCutoff = options.getCutoffMatrix(sn.nstations, sn.nclasses);
@@ -4094,20 +4170,19 @@ public class SolverCTMC extends NetworkSolver {
             }
             // Mandatory truncation warning for open/mixed models, unless every capacity already bounds the chain within the cutoff
             Matrix currentCutoffFinal = options.getCutoffMatrix(sn.nstations, sn.nclasses);
-            boolean truncates = false;
-            for (int i = 0; i < sn.nstations && !truncates; i++) {
+            diagnosticCutoff = currentCutoffFinal;
+            for (int i = 0; i < sn.nstations; i++) {
                 if (sn.sched.get(sn.stations.get(i)) == SchedStrategy.EXT) {
                     continue;
                 }
                 for (int r = 0; r < sn.nclasses; r++) {
                     if (Double.isInfinite(sn.njobs.get(r))
                             && Math.min(sn.cap.get(i), sn.classcap.get(i, r)) > currentCutoffFinal.get(i, r)) {
-                        truncates = true;
-                        break;
+                        artificial.add(i * K + r);
                     }
                 }
             }
-            if (truncates) {
+            if (!artificial.isEmpty()) {
                 line_warning(mfilename(new Object(){}), String.format(
                         "CTMC solver using state space cutoff = %d for open/mixed model. State space truncation may cause inaccurate results. Consider varying cutoff to assess sensitivity.",
                         (int) currentCutoffFinal.get(0, 0)));
@@ -4202,6 +4277,21 @@ public class SolverCTMC extends NetworkSolver {
             ((CTMCResult) this.result).pi = analyzerResult.pi;
             ((CTMCResult) this.result).spaceWork = analyzerResult.StateSpaceWork;
             ((CTMCResult) this.result).spaceAggrWork = analyzerResult.StateSpaceAggrWork;
+            CTMCResult stationaryResult = (CTMCResult) this.result;
+            stationaryResult.truncationCutoff = null;
+            if (!artificial.isEmpty()) {
+                stationaryResult.truncationCutoff = diagnosticCutoff;
+                double mass = 0;
+                for (int s = 0; s < stationaryResult.pi.length(); ++s) {
+                    for (int cell : artificial) {
+                        if (stationaryResult.spaceAggrWork.get(s, cell) >= diagnosticCutoff.get(cell / K, cell % K)) {
+                            mass += stationaryResult.pi.get(s);
+                            break;
+                        }
+                    }
+                }
+                stationaryResult.boundaryMass = mass;
+            }
             ((CTMCResult) this.result).infGenWork = analyzerResult.InfGenWork;
             ((CTMCResult) this.result).nodeSpace = sn.space;
             ((CTMCResult) this.result).eventFilt = Dfilt;
@@ -5266,38 +5356,6 @@ public class SolverCTMC extends NetworkSolver {
         }
         double w = (tt - tg[lo]) / (tg[lo + 1] - tg[lo]);
         return (1.0 - w) * val[lo] + w * val[lo + 1];
-    }
-
-    /**
-     * Compute departure rates for each station and class
-     */
-    private Matrix[][] computeDepartureRates(NetworkStruct sn, Matrix stateSpaceAggr, Matrix infGen) {
-        int M = sn.nstations;
-        int K = sn.nclasses;
-        Matrix[][] depRates = new Matrix[M][K];
-
-        // Initialize departure rate matrices
-        for (int ist = 0; ist < M; ist++) {
-            for (int k = 0; k < K; k++) {
-                depRates[ist][k] = new Matrix(stateSpaceAggr.getNumRows(), 1);
-
-                // Compute departure rates based on service process and state
-                for (int stateIdx = 0; stateIdx < stateSpaceAggr.getNumRows(); stateIdx++) {
-                    double queueLength = stateSpaceAggr.get(stateIdx, ist * K + k);
-                    if (queueLength > 0) {
-                        // Simple approximation: departure rate proportional to service rate
-                        double serviceRate = 1.0; // Default service rate
-                        // Note: sn.rates structure may not be available in this context
-
-                        int nservers = (int) sn.nservers.get(ist, 0);
-                        double effectiveRate = serviceRate * Math.min(queueLength, nservers);
-                        depRates[ist][k].set(stateIdx, 0, effectiveRate);
-                    }
-                }
-            }
-        }
-
-        return depRates;
     }
 
     /**

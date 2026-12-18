@@ -57,7 +57,10 @@ import jline.solvers.ssa.SampleSysState;
 import jline.solvers.ldes.SolverLDES;
 import jline.solvers.ldes.LDESOptions;
 import jline.solvers.ldes.LDESResult;
+import jline.io.ErrorId;
 import jline.io.LineException;
+import jline.io.LineInputException;
+import jline.io.LineUnsupportedException;
 import jline.io.LineModelIO;
 import jline.io.PnmlIO;
 import jline.io.LDESResultIO;
@@ -237,6 +240,17 @@ public class LineCLI {
         System.out.println("    UQ computes nothing itself, it expands the model's Prior.");
         System.out.println();
 
+        System.out.println("--ldes-tranfilter <f>  --ldes-warmupfrac <x>  --ldes-cimethod <m>");
+        System.out.println("--ldes-slotted  --ldes-slotlength <x>  --ldes-replications <n>");
+        System.out.println("    The simulator's own settings, for -s ldes on a Network and on a");
+        System.out.println("    layered model (-i lqnx/xml/srvn or a layered .json): warmup filter");
+        System.out.println("    mser5 (default), fixed or none; the fraction the fixed filter");
+        System.out.println("    discards, in [0,1) (0.2); CI estimator obm (default), bm, spectral");
+        System.out.println("    or none; a discrete (slotted) time scale, where a sample off the");
+        System.out.println("    lattice is an error, never rounded; the slot (1.0), which implies");
+        System.out.println("    --ldes-slotted; independent runs, averaged. Any other -s refuses them.");
+        System.out.println();
+
         System.out.println("--busyperiod <n[,n...]>  --busyperiod-subnet <i[,i...]>");
         System.out.println("    Orders and 0-based station indexes of -a busyperiod. The");
         System.out.println("    subnetwork has no default; the orders default to 1.");
@@ -350,9 +364,11 @@ public class LineCLI {
 
         System.out.println("--iter_max <number>");
         System.out.println("--multiserver <rule>");
+        System.out.println("--highvar <rule>");
         System.out.println("    Maximum number of iterations. Default: solver-specific.");
         System.out.println();
 
+        System.out.println("--ssa-replications <n>  Independent paths for SSA tran-avg (default 8).");
         System.out.println("--jmt-replications <n>");
         System.out.println("    JMT transient ensemble size (options.config.replications): with a finite");
         System.out.println("    --timespan and the default method, n seeded JSIM runs are averaged. Default: 10.");
@@ -582,7 +598,7 @@ public class LineCLI {
         ANALYSIS_SOLVER_COMPAT.put("reward", new HashSet<>(Arrays.asList("ctmc")));
         ANALYSIS_SOLVER_COMPAT.put("reward-steady", new HashSet<>(Arrays.asList("ctmc")));
         ANALYSIS_SOLVER_COMPAT.put("reward-value", new HashSet<>(Arrays.asList("ctmc")));
-        ANALYSIS_SOLVER_COMPAT.put("perct-respt", new HashSet<>(Arrays.asList("mam")));
+        ANALYSIS_SOLVER_COMPAT.put("perct-respt", new HashSet<>(Arrays.asList("mam", "mva")));
         ANALYSIS_SOLVER_COMPAT.put("prob", new HashSet<>(Arrays.asList("ctmc", "ssa", "mam", "ldes")));
         // fld: SolverFluid answers getProbAggr from the moment closure's joint
         // normal, which only it holds -- a delegating caller that cannot ask for
@@ -1415,16 +1431,54 @@ public class LineCLI {
             }
             stageOptions = solverOptions;
         }
-        final boolean ctmcStages = "ctmc".equals(stageSolver);
-        return new ENV(model, new SolverFactory() {
-            @Override
-            public NetworkSolver at(Network net) {
-                if (ctmcStages) {
-                    return new SolverCTMC(net, stageOptions);
-                }
-                return new SolverFluid(net, stageOptions);
-            }
-        }, solverOptions);
+        final String spec = (stageSolver == null || stageSolver.isEmpty()) ? "fluid" : stageSolver;
+        final String[] tokens = spec.split(",");
+        final Network[] stageNets = model.getEnsemble().toArray(new Network[0]);
+        final int E = stageNets.length;
+        if (tokens.length != 1 && tokens.length != E) {
+            throw new IllegalArgumentException(
+                    "Error: --stage-solver lists " + tokens.length + " solvers for an environment with "
+                            + E + " stages (provide one shared name or one per stage).");
+        }
+        final NetworkSolver[] stageSolvers = new NetworkSolver[E];
+        for (int e = 0; e < E; e++) {
+            final String tok = tokens[tokens.length == 1 ? 0 : e].trim().toLowerCase();
+            final SolverOptions sOpts = stageOptions.copy();
+            stageSolvers[e] = createEnvStageSolver(tok, stageNets[e], sOpts);
+        }
+        return new ENV(model, stageSolvers, solverOptions);
+    }
+
+    /** Instantiates one stage solver for an Environment from a CLI --stage-solver token. */
+    private static NetworkSolver createEnvStageSolver(String tok, Network net, SolverOptions opts) {
+        if ("fluid".equals(tok) || "fld".equals(tok)) {
+            return new SolverFluid(net, opts);
+        } else if ("ctmc".equals(tok)) {
+            return new SolverCTMC(net, opts);
+        } else if ("mva".equals(tok)) {
+            return new SolverMVA(net, opts);
+        } else if ("nc".equals(tok)) {
+            return new SolverNC(net, opts);
+        } else if ("mam".equals(tok)) {
+            return new SolverMAM(net, opts);
+        } else if ("ssa".equals(tok)) {
+            return new SolverSSA(net, opts);
+        } else if ("ldes".equals(tok)) {
+            return new SolverLDES(net, opts);
+        } else if ("ag".equals(tok)) {
+            return new SolverAG(net, opts);
+        } else if ("jmt".equals(tok)) {
+            return new SolverJMT(net, opts);
+        }
+        throw new IllegalArgumentException("Unknown --stage-solver token '" + tok + "'.");
+    }
+
+    /** True when tok is a valid --stage-solver token. */
+    private static boolean isValidEnvStageSolverToken(String tok) {
+        return "fluid".equals(tok) || "fld".equals(tok) || "ctmc".equals(tok)
+                || "mva".equals(tok) || "nc".equals(tok) || "mam".equals(tok)
+                || "ssa".equals(tok) || "ldes".equals(tok) || "ag".equals(tok)
+                || "jmt".equals(tok);
     }
 
     /**
@@ -1492,16 +1546,18 @@ public class LineCLI {
     }
 
     // Temporary, only needed if return table in string type
-    private static String consoleOutputToString(AvgTable avgTable) {
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        PrintStream ps = new PrintStream(baos);
-        PrintStream old = System.out;
-
-        System.setOut(ps);
-        avgTable.print();
-        System.setOut(old);
-
-        return baos.toString();
+    private static synchronized String consoleOutputToString(AvgTable avgTable) {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        PrintStream previous = System.out;
+        try (PrintStream capture = new PrintStream(bytes)) {
+            System.setOut(capture);
+            try {
+                avgTable.print();
+            } finally {
+                System.setOut(previous);
+            }
+        }
+        return bytes.toString();
     }
 
     /**
@@ -1526,39 +1582,35 @@ public class LineCLI {
     private static String findSolverReport(Path modelfile, String fileext, String name, String metric,
                                            boolean showAll, String outputext) throws IOException {
         List<SolverCandidate> rows;
-        try {
-            Object loaded;
-            switch (fileext) {
-                case "jsimg":
-                case "jsimw":
-                case "jsim":
-                    loaded = new M2M().JSIM2LINE(modelfile.toString());
-                    break;
-                case "lqnx":
-                case "xml":
-                    loaded = new M2M().LQN2LINE(modelfile.toString(), name);
-                    break;
-                case "srvn":
-                    loaded = LayeredNetwork.parseSRVN(modelfile.toString());
-                    ((LayeredNetwork) loaded).setName(name);
-                    break;
-                case "pnml":
-                    loaded = PnmlIO.load(modelfile.toString());
-                    break;
-                default:
-                    loaded = LineModelIO.load(modelfile.toString());
-                    break;
-            }
-            if (loaded instanceof LayeredNetwork) {
-                rows = SolverAUTO.findSolverLayered((LayeredNetwork) loaded, metric, showAll);
-            } else if (loaded instanceof Network) {
-                rows = ((Network) loaded).findSolver(metric, showAll);
-            } else {
-                throw new IllegalArgumentException(
-                        "--find-solver reports on a Network or LayeredNetwork; an Environment is solved by -s env");
-            }
-        } finally {
-            Files.deleteIfExists(modelfile);
+        Object loaded;
+        switch (fileext) {
+            case "jsimg":
+            case "jsimw":
+            case "jsim":
+                loaded = new M2M().JSIM2LINE(modelfile.toString());
+                break;
+            case "lqnx":
+            case "xml":
+                loaded = new M2M().LQN2LINE(modelfile.toString(), name);
+                break;
+            case "srvn":
+                loaded = LayeredNetwork.parseSRVN(modelfile.toString());
+                ((LayeredNetwork) loaded).setName(name);
+                break;
+            case "pnml":
+                loaded = PnmlIO.load(modelfile.toString());
+                break;
+            default:
+                loaded = LineModelIO.load(modelfile.toString());
+                break;
+        }
+        if (loaded instanceof LayeredNetwork) {
+            rows = SolverAUTO.findSolverLayered((LayeredNetwork) loaded, metric, showAll);
+        } else if (loaded instanceof Network) {
+            rows = ((Network) loaded).findSolver(metric, showAll);
+        } else {
+            throw new IllegalArgumentException(
+                    "--find-solver reports on a Network or LayeredNetwork; an Environment is solved by -s env");
         }
         if (!outputext.equals("json")) {
             return SolverCandidate.toTable(rows);
@@ -1621,6 +1673,7 @@ public class LineCLI {
         int samplesVal = -1; // simulation samples / Monte Carlo draws (-1 = not set)
         double warmupfracVal = Double.NaN; // SSA warmup discard fraction (NaN = not set)
         String multiserverVal = null; // AMVA multiserver rule (null = leave the default)
+        String highvarVal = null;     // NC high-variability correction (null = leave the default)
         String mapEnvVal = null;      // non-renewal random-environment gate (null = leave the default)
         String mapEnvMethodVal = null; // environment recombination (null = leave the default)
         String pstarVal = null; // fluid p-norm smoothing exponent(s) (null = unsmoothed min())
@@ -1631,6 +1684,7 @@ public class LineCLI {
         Boolean stiffVal = null; // options.stiff of a CTMC transient (null = leave the default)
         int iterMaxVal = -1; // maximum iterations (-1 = not set)
         double timeoutVal = Double.NaN; // wall-clock budget, options.timeout (NaN = not set)
+        int ssaReplicationsVal = -1;
         int jmtReplicationsVal = -1; // JMT transient ensemble size, config.replications (-1 = not set)
         // SolverUQ computes nothing itself: it runs this engine at each design
         // point. Required by -s uq rather than defaulted, so the numbers are
@@ -1643,6 +1697,14 @@ public class LineCLI {
         // LdesCLI's, so one spelling drives the transform and the simulation.
         int[] busyOrdersVal = null;
         int[] busySubnetVal = null;
+        // The --ldes-* knobs of the C++ line-cli: SolverLDES's own settings, read for -s ldes on
+        // a Network and on a layered model alike (null / NaN / false / -1 = not given).
+        String ldesTranfilterVal = null;
+        double ldesWarmupfracVal = Double.NaN;
+        String ldesCimethodVal = null;
+        boolean ldesSlottedVal = false;
+        double ldesSlotlengthVal = Double.NaN;
+        int ldesReplicationsVal = -1;
         String qrfParamsVal = null; // -s ba QRF blocking document (inline JSON or a path)
         String qrfAlphaVal = null;  // -s ba QRF load-dependent scaling (inline JSON or a path)
         int levelVal = -1;          // -s ba hierarchy level / iteration count (-1 = not set)
@@ -1668,6 +1730,12 @@ public class LineCLI {
                 } else {
                     v--;
                 }
+                continue;
+            }
+            // --ldes-slotted takes no value; v-- undoes the pair step, as for --find-solver.
+            if ("--ldes-slotted".equals(varargin[v])) {
+                ldesSlottedVal = true;
+                v--;
                 continue;
             }
             // Check if we have a value for parameters that require one
@@ -1814,14 +1882,15 @@ public class LineCLI {
                         return null;
                     }
                     stageSolver = varargin[v + 1].trim().toLowerCase();
-                    if (!stageSolver.equals("fluid") && !stageSolver.equals("fld")
-                            && !stageSolver.equals("ctmc")) {
-                        System.err.println("Error: --stage-solver '" + stageSolver
-                                + "' is not available: the environment coupling needs a TRANSIENT "
-                                + "stage solve, and only the fluid analyzer and the enumerated "
-                                + "CTMC provide one.");
-                        usageError = true;
-                        return null;
+                    for (String tok : stageSolver.split(",")) {
+                        String t = tok.trim();
+                        if (!isValidEnvStageSolverToken(t)) {
+                            System.err.println("Error: --stage-solver '" + t
+                                    + "' is not available; supported stage solvers: "
+                                    + "fluid, ctmc, mva, nc, mam, ssa, ldes, ag, jmt (comma-separated for mixed ensembles).");
+                            usageError = true;
+                            return null;
+                        }
                     }
                     break;
                 case "--cutoff":
@@ -1917,6 +1986,13 @@ public class LineCLI {
                         return null;
                     }
                     multiserverVal = varargin[v + 1];
+                    break;
+                case "--highvar":
+                    if (!validateParameter(varargin[v], varargin[v + 1])) {
+                        usageError = true;
+                        return null;
+                    }
+                    highvarVal = varargin[v + 1];
                     break;
                 case "--map-env":
                     if (!validateParameter(varargin[v], varargin[v + 1])) {
@@ -2032,6 +2108,22 @@ public class LineCLI {
                         return null;
                     }
                     break;
+                case "--ssa-replications":
+                    if (!validateParameter(varargin[v], varargin[v + 1])) {
+                        usageError = true;
+                        return null;
+                    }
+                    try {
+                        ssaReplicationsVal = Integer.parseInt(varargin[v + 1]);
+                    } catch (NumberFormatException e) {
+                        ssaReplicationsVal = 0;
+                    }
+                    if (ssaReplicationsVal < 1) {
+                        System.err.println("Error: --ssa-replications requires an integer >= 1.");
+                        usageError = true;
+                        return null;
+                    }
+                    break;
                 case "--jmt-replications":
                     if (!validateParameter(varargin[v], varargin[v + 1])) {
                         usageError = true;
@@ -2084,6 +2176,87 @@ public class LineCLI {
                     try {
                         sensStepVal = Double.parseDouble(varargin[v + 1]);
                     } catch (NumberFormatException e) {
+                        usageError = true;
+                        return null;
+                    }
+                    break;
+                case "--ldes-tranfilter":
+                    if (!validateParameter(varargin[v], varargin[v + 1])) {
+                        usageError = true;
+                        return null;
+                    }
+                    ldesTranfilterVal = varargin[v + 1];
+                    if (!ldesTranfilterVal.equals("mser5") && !ldesTranfilterVal.equals("fixed")
+                            && !ldesTranfilterVal.equals("none")) {
+                        System.err.println("Error: --ldes-tranfilter selects the warmup filter and is mser5, "
+                            + "fixed or none (got '" + ldesTranfilterVal + "')");
+                        usageError = true;
+                        return null;
+                    }
+                    break;
+                case "--ldes-warmupfrac":
+                    if (!validateParameter(varargin[v], varargin[v + 1])) {
+                        usageError = true;
+                        return null;
+                    }
+                    try {
+                        ldesWarmupfracVal = Double.parseDouble(varargin[v + 1]);
+                    } catch (NumberFormatException e) {
+                        ldesWarmupfracVal = Double.NaN;
+                    }
+                    if (!(ldesWarmupfracVal >= 0.0 && ldesWarmupfracVal < 1.0)) {
+                        System.err.println("Error: --ldes-warmupfrac is the fraction of the run the fixed "
+                            + "filter discards and lies in [0,1) (got '" + varargin[v + 1] + "')");
+                        usageError = true;
+                        return null;
+                    }
+                    break;
+                case "--ldes-cimethod":
+                    if (!validateParameter(varargin[v], varargin[v + 1])) {
+                        usageError = true;
+                        return null;
+                    }
+                    ldesCimethodVal = varargin[v + 1];
+                    if (!ldesCimethodVal.equals("obm") && !ldesCimethodVal.equals("bm")
+                            && !ldesCimethodVal.equals("spectral") && !ldesCimethodVal.equals("none")) {
+                        System.err.println("Error: --ldes-cimethod selects the confidence-interval estimator "
+                            + "and is obm, bm, spectral or none (got '" + ldesCimethodVal + "')");
+                        usageError = true;
+                        return null;
+                    }
+                    break;
+                case "--ldes-slotlength":
+                    // Implies --ldes-slotted, as in the C++ line-cli.
+                    if (!validateParameter(varargin[v], varargin[v + 1])) {
+                        usageError = true;
+                        return null;
+                    }
+                    try {
+                        ldesSlotlengthVal = Double.parseDouble(varargin[v + 1]);
+                    } catch (NumberFormatException e) {
+                        ldesSlotlengthVal = Double.NaN;
+                    }
+                    if (!(ldesSlotlengthVal > 0.0) || Double.isInfinite(ldesSlotlengthVal)) {
+                        System.err.println("Error: --ldes-slotlength is the slot of the discrete time scale "
+                            + "and must be positive (got '" + varargin[v + 1] + "')");
+                        usageError = true;
+                        return null;
+                    }
+                    ldesSlottedVal = true;
+                    break;
+                case "--ldes-replications":
+                    if (!validateParameter(varargin[v], varargin[v + 1])) {
+                        usageError = true;
+                        return null;
+                    }
+                    try {
+                        ldesReplicationsVal = Integer.parseInt(varargin[v + 1].trim());
+                    } catch (NumberFormatException e) {
+                        ldesReplicationsVal = 0;
+                    }
+                    if (ldesReplicationsVal < 1) {
+                        System.err.println("Error: --ldes-replications is a positive count of independent "
+                            + "runs (got '" + varargin[v + 1] + "')");
                         usageError = true;
                         return null;
                     }
@@ -2181,6 +2354,18 @@ public class LineCLI {
             return null;
         }
 
+        // The --ldes-* knobs are SolverLDES's own settings: any other solver has none of them,
+        // and a knob it would drop reads as a run that honoured it, so it is refused here.
+        boolean ldesKnob = ldesTranfilterVal != null || !Double.isNaN(ldesWarmupfracVal)
+                || ldesCimethodVal != null || ldesSlottedVal || ldesReplicationsVal > 0;
+        if (!findSolver && ldesKnob && !"ldes".equals(solver)) {
+            System.err.println("Error: the --ldes-* flags are the discrete-event engine's own settings "
+                + "(warmup filter, confidence-interval estimator, slot lattice, replications) and apply "
+                + "to -s ldes; '" + solver + "' has none of them");
+            usageError = true;
+            return null;
+        }
+
         // Validate analysis-solver compatibility
         if (!findSolver && !validateAnalysisSolverCompat(analysis, solver)) {
             usageError = true;
@@ -2225,34 +2410,6 @@ public class LineCLI {
             }
             return "Server closed.";
         }
-
-        Path modelfile = Files.createTempFile("linetmp", "." + inputext);
-        // THE COPY IS SCRATCH AND MUST BE RECLAIMED. It exists only so the stdin
-        // and --file paths converge on one Path, and nothing outside this method
-        // reads it once the model is loaded. Left behind, one file accumulates per
-        // CLI invocation in the system temp dir: measured on a shared build host on
-        // 2026-09-19, 11826 of them, and the tmpfs they filled made an unrelated
-        // parity phase die with "No space left on device". deleteOnExit covers the
-        // 37 exit points and every throw below, which is what a short-lived CLI
-        // process needs; the explicit delete after the load switch is what a
-        // long-lived --server process needs, since its deleteOnExit list would
-        // otherwise only drain at shutdown.
-        modelfile.toFile().deleteOnExit();
-        if (file == null) {
-            String filecontent = scanner.nextLine();
-            while (!filecontent.isEmpty()) {
-                try {
-                    Files.write(modelfile, filecontent.getBytes(StandardCharsets.UTF_8), StandardOpenOption.APPEND);
-                    filecontent = scanner.nextLine();
-                } catch (Exception e) {
-                    break;
-                }
-            }
-        } else {
-            Files.copy(Paths.get(file), modelfile, StandardCopyOption.REPLACE_EXISTING);
-        }
-        String fileext = FilenameUtils.getExtension(modelfile.toString());
-        String name = FilenameUtils.getBaseName(modelfile.toString());
 
         // see _kb/12-interfaces-and-docs.md for LineCLI's per-solver-defaults + option-forwarding rationale
         SolverOptions solverOptions = defaultOptionsOf(solver);
@@ -2302,6 +2459,14 @@ public class LineCLI {
             // reporting the caller's. Forwarded like any other option.
             if (multiserverVal != null && !multiserverVal.isEmpty()) {
                 opts.config.multiserver = multiserverVal;
+            }
+            // The high-variability correction (options.config.highvar: 'interp',
+            // 'default', 'none', ...) is to NC what the multiserver rule is to MVA:
+            // SolverNC defaults to 'interp', so a caller that ran 'default' and is
+            // not forwarded gets a different approximation under the same name.
+            // line-cli has spelled this --highvar since 2026-12-06.
+            if (highvarVal != null && !highvarVal.isEmpty()) {
+                opts.config.highvar = highvarVal;
             }
             // The non-renewal random-environment gate decides whether a MAP/MMPP model
             // this solver cannot consume natively is APPROXIMATED through its
@@ -2362,6 +2527,9 @@ public class LineCLI {
                 opts.iter_max = iterMaxVal;
             }
             // the C++ line-cli spelling; a finite --timespan under -s jmt averages this many JSIM runs
+            if (ssaReplicationsVal > 0) {
+                opts.config.nreplicas = ssaReplicationsVal;
+            }
             if (jmtReplicationsVal > 0) {
                 opts.config.replications = jmtReplicationsVal;
             }
@@ -2394,6 +2562,30 @@ public class LineCLI {
             if (levelVal > 0) {
                 opts.level = levelVal;
             }
+            // --ldes-*: solverOptions IS an LDESOptions under -s ldes (defaultOptionsOf), and
+            // SolverLDES hands the same object to the flat engine and to the layered one
+            // (Solver_ssj_ln.readLayeredFlags), so one forwarding serves both model kinds.
+            if (opts instanceof LDESOptions) {
+                LDESOptions lo = (LDESOptions) opts;
+                if (ldesTranfilterVal != null) {
+                    lo.tranfilter = ldesTranfilterVal;
+                }
+                if (!Double.isNaN(ldesWarmupfracVal)) {
+                    lo.warmupfrac = ldesWarmupfracVal;
+                }
+                if (ldesCimethodVal != null) {
+                    lo.cimethod = ldesCimethodVal;
+                }
+                if (ldesSlottedVal) {
+                    lo.slotted = true;
+                }
+                if (!Double.isNaN(ldesSlotlengthVal)) {
+                    lo.slotLength = ldesSlotlengthVal;
+                }
+                if (ldesReplicationsVal > 0) {
+                    lo.replications = ldesReplicationsVal;
+                }
+            }
         }
 
         // see _kb/12-interfaces-and-docs.md for LineCLI's 'auto' solver resolution rationale
@@ -2401,70 +2593,84 @@ public class LineCLI {
             solver = autoSelectSolver(inputext);
         }
 
-        if (findSolver) {
-            return findSolverReport(modelfile, fileext, name, findSolverMetric, findSolverAll, outputext);
-        }
-
-        // choose solver
         Model model = null;
         Solver solverObj = null;
-        switch (fileext) {
-            case "jsimg":
-            case "jsimw":
-            case "jsim":
-                model = new M2M().JSIM2LINE(modelfile.toString());
-                solverObj = buildNetworkSolver(solver, (Network) model, solverOptions, randomSeed, verbosity, uqSolverVal);
-                break;
-            case "json":
-                // see _kb/12-interfaces-and-docs.md for LineCLI's model-type/dispatch rationale
-                Object loadedModel = LineModelIO.load(modelfile.toString());
-                if (loadedModel instanceof LayeredNetwork) {
-                    model = (Model) loadedModel;
-                    solverObj = buildLayeredSolver(solver, (LayeredNetwork) model, solverOptions, lnOptions);
-                } else if (loadedModel instanceof Network) {
-                    model = (Model) loadedModel;
-                    solverObj = buildNetworkSolver(solver, (Network) model, solverOptions, randomSeed, verbosity, uqSolverVal);
-                } else if (loadedModel instanceof Environment) {
-                    // An ENVIRONMENT is its own model class, not a Network with
-                    // extra fields, and `-s env` is the only token that solves
-                    // one: SolverENV couples the stages, so asking any Network
-                    // solver for it would have to pick a stage and answer about
-                    // a model the document does not describe.
-                    model = (Model) loadedModel;
-                    if (!solver.equals("env")) {
-                        line_error(mfilename(new Object(){}),
-                            "An Environment model is solved by '-s env'; '" + solver
-                            + "' solves a Network, and this document holds the coupling "
-                            + "rather than any one stage.");
+        Path modelfile = Files.createTempFile("linetmp", "." + inputext);
+        try (java.io.Closeable cleanup = () -> Files.deleteIfExists(modelfile)) {
+            if (file == null) {
+                try (java.io.BufferedWriter writer = Files.newBufferedWriter(modelfile, StandardCharsets.UTF_8)) {
+                    while (scanner.hasNextLine()) {
+                        String line = scanner.nextLine();
+                        if (line.isEmpty()) break;
+                        writer.write(line);
+                        writer.newLine();
                     }
-                    if (envInitVal != null) {
-                        solverOptions.config.env_init = envInitVal;
-                    }
-                    solverObj = buildEnvSolver((Environment) model, solverOptions, stageSolver);
-                } else {
-                    line_error(mfilename(new Object(){}),
-                        "JSON input supports Network, LayeredNetwork and Environment models only.");
+                    if (scanner.ioException() != null) throw scanner.ioException();
                 }
-                break;
-            case "lqnx":
-            case "xml":
-                model = new M2M().LQN2LINE(modelfile.toString(), name);
-                solverObj = buildLayeredSolver(solver, (LayeredNetwork) model, solverOptions, lnOptions);
-                break;
-            case "srvn":
-                model = LayeredNetwork.parseSRVN(modelfile.toString());
-                model.setName(name);
-                solverObj = buildLayeredSolver(solver, (LayeredNetwork) model, solverOptions, lnOptions);
-                break;
-            case "pnml":
-                model = PnmlIO.load(modelfile.toString());
-                solverObj = buildNetworkSolver(solver, (Network) model, solverOptions, randomSeed, verbosity, uqSolverVal);
-                break;
-        }
+            } else {
+                Files.copy(Paths.get(file), modelfile, StandardCopyOption.REPLACE_EXISTING);
+            }
+            String fileext = FilenameUtils.getExtension(modelfile.toString());
+            String name = FilenameUtils.getBaseName(modelfile.toString());
+            if (findSolver) {
+                return findSolverReport(modelfile, fileext, name, findSolverMetric, findSolverAll, outputext);
+            }
 
-        // The model is built, so the scratch copy is dead. Reclaimed here rather
-        // than at exit so a --server JVM does not hold one per message solved.
-        Files.deleteIfExists(modelfile);
+            // choose solver
+            switch (fileext) {
+                case "jsimg":
+                case "jsimw":
+                case "jsim":
+                    model = new M2M().JSIM2LINE(modelfile.toString());
+                    solverObj = buildNetworkSolver(solver, (Network) model, solverOptions, randomSeed, verbosity, uqSolverVal);
+                    break;
+                case "json":
+                    // see _kb/12-interfaces-and-docs.md for LineCLI's model-type/dispatch rationale
+                    Object loadedModel = LineModelIO.load(modelfile.toString());
+                    if (loadedModel instanceof LayeredNetwork) {
+                        model = (Model) loadedModel;
+                        solverObj = buildLayeredSolver(solver, (LayeredNetwork) model, solverOptions, lnOptions);
+                    } else if (loadedModel instanceof Network) {
+                        model = (Model) loadedModel;
+                        solverObj = buildNetworkSolver(solver, (Network) model, solverOptions, randomSeed, verbosity, uqSolverVal);
+                    } else if (loadedModel instanceof Environment) {
+                        // An ENVIRONMENT is its own model class, not a Network with
+                        // extra fields, and `-s env` is the only token that solves
+                        // one: SolverENV couples the stages, so asking any Network
+                        // solver for it would have to pick a stage and answer about
+                        // a model the document does not describe.
+                        model = (Model) loadedModel;
+                        if (!solver.equals("env")) {
+                            line_error(mfilename(new Object(){}),
+                                "An Environment model is solved by '-s env'; '" + solver
+                                + "' solves a Network, and this document holds the coupling "
+                                + "rather than any one stage.");
+                        }
+                        if (envInitVal != null) {
+                            solverOptions.config.env_init = envInitVal;
+                        }
+                        solverObj = buildEnvSolver((Environment) model, solverOptions, stageSolver);
+                    } else {
+                        line_error(mfilename(new Object(){}),
+                            "JSON input supports Network, LayeredNetwork and Environment models only.");
+                    }
+                    break;
+                case "lqnx":
+                case "xml":
+                    model = new M2M().LQN2LINE(modelfile.toString(), name);
+                    solverObj = buildLayeredSolver(solver, (LayeredNetwork) model, solverOptions, lnOptions);
+                    break;
+                case "srvn":
+                    model = LayeredNetwork.parseSRVN(modelfile.toString());
+                    model.setName(name);
+                    solverObj = buildLayeredSolver(solver, (LayeredNetwork) model, solverOptions, lnOptions);
+                    break;
+                case "pnml":
+                    model = PnmlIO.load(modelfile.toString());
+                    solverObj = buildNetworkSolver(solver, (Network) model, solverOptions, randomSeed, verbosity, uqSolverVal);
+                    break;
+            }
+        }
 
         // Parse analysis parameters
         Matrix stateMatrix = (stateStr != null) ? parseState(stateStr) : null;
@@ -2484,9 +2690,11 @@ public class LineCLI {
                 Object result = executeAnalysis(solverObj, networkModel, type,
                     nodeIndex, classIndex, stateMatrix, numEvents, percentiles, rewardName,
                     sensMethodVal, sensSchemeVal, sensStepVal, busySubnetVal, busyOrdersVal);
-                if (result != null) {
-                    analysisResults.put(type, result);
+                if (result == null) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("Analysis"),
+                            solverObj.getName() + " produced no result for " + type);
                 }
+                analysisResults.put(type, result);
             } catch (Exception e) {
                 System.err.println("Error executing analysis '" + type + "': [" + LineException.errorIdOf(e) + "] "
                         + e.getMessage());
@@ -2630,6 +2838,30 @@ public class LineCLI {
                 return ((SolverLQNS) solverObj).getLNAvgTable();
             }
             return null;
+        }
+
+        // These reports read engine-specific result structures. Keep an explicit
+        // delegate when there is one, otherwise use AUTO's corresponding engine.
+        if (solverObj instanceof SolverAUTO && model != null) {
+            SolverAUTO auto = (SolverAUTO) solverObj;
+            Solver fixed = auto.getFixedDelegate();
+            switch (analysisType) {
+                case "generator":
+                case "reward":
+                case "reward-value":
+                    solverObj = fixed == null ? auto.ctmcSolver() : fixed;
+                    break;
+                case "statevec":
+                case "moments":
+                    solverObj = fixed == null ? auto.fldSolver() : fixed;
+                    break;
+                case "interval":
+                    if (fixed != null) solverObj = fixed;
+                    break;
+                case "busyperiod":
+                    solverObj = fixed == null ? auto.ncSolver() : fixed;
+                    break;
+            }
         }
 
         switch (analysisType) {
@@ -2788,7 +3020,7 @@ public class LineCLI {
             // LdesCLI already used.
             case "busyperiod": {
                 if (busySubnet == null || busySubnet.length == 0) {
-                    throw new IllegalArgumentException(
+                    throw new LineInputException(ErrorId.input("Argument"),
                         "-a busyperiod needs --busyperiod-subnet: the busy period is defined "
                         + "for a named subnetwork, which no default can choose.");
                 }
@@ -2946,6 +3178,10 @@ public class LineCLI {
                 break;
 
             case "perct-respt":
+                if (solverObj instanceof SolverMVA) return ((SolverMVA) solverObj).getPerctRespT(percentiles);
+                if (solverObj instanceof SolverAUTO) {
+                    return ((SolverAUTO) solverObj).getPerctRespT(percentiles);
+                }
                 if (solverObj instanceof SolverMAM) {
                     // Ensure the fork-join analysis has run so percentile results exist.
                     ((SolverMAM) solverObj).getAvg();
@@ -3037,7 +3273,7 @@ public class LineCLI {
             case "prob-sys-marg":
                 if (solverObj instanceof NetworkSolver) {
                     if (stateMatrix == null) {
-                        throw new IllegalArgumentException(
+                        throw new LineInputException(ErrorId.input("Argument"),
                             "-a prob-sys-marg needs --state: the marginal is evaluated at a "
                             + "stated population vector.");
                     }
@@ -3047,6 +3283,9 @@ public class LineCLI {
 
             // Sampling analysis types (SSA only)
             case "sample":
+                if (solverObj instanceof SolverAUTO && nodeIndex != null && model != null) {
+                    return ((SolverAUTO) solverObj).sample(model.getStatefulNodes().get(nodeIndex), numEvents);
+                }
                 if (solverObj instanceof SolverSSA && nodeIndex != null && model != null) {
                     Node node = model.getStatefulNodes().get(nodeIndex);
                     return ((SolverSSA) solverObj).sample(node, numEvents);
@@ -3054,6 +3293,9 @@ public class LineCLI {
                 break;
 
             case "sample-aggr":
+                if (solverObj instanceof SolverAUTO && nodeIndex != null && model != null) {
+                    return ((SolverAUTO) solverObj).sampleAggr(model.getStatefulNodes().get(nodeIndex), numEvents);
+                }
                 if (solverObj instanceof SolverSSA && nodeIndex != null && model != null) {
                     Node node = model.getStatefulNodes().get(nodeIndex);
                     return ((SolverSSA) solverObj).sampleAggr(node, numEvents);
@@ -3061,14 +3303,14 @@ public class LineCLI {
                 break;
 
             case "sample-sys":
-                if (solverObj instanceof SolverSSA) {
-                    return ((SolverSSA) solverObj).sampleSys(numEvents);
+                if (solverObj instanceof NetworkSolver) {
+                    return ((NetworkSolver) solverObj).sampleSys(numEvents);
                 }
                 break;
 
             case "sample-sys-aggr":
-                if (solverObj instanceof SolverSSA) {
-                    return ((SolverSSA) solverObj).sampleSysAggr(numEvents);
+                if (solverObj instanceof NetworkSolver) {
+                    return ((NetworkSolver) solverObj).sampleSysAggr(numEvents);
                 }
                 break;
 
@@ -3080,6 +3322,9 @@ public class LineCLI {
                 break;
 
             case "reward-steady":
+                if (solverObj instanceof SolverAUTO) {
+                    return ((SolverAUTO) solverObj).getAvgReward();
+                }
                 if (solverObj instanceof SolverCTMC) {
                     return ((SolverCTMC) solverObj).getAvgReward();
                 }
@@ -3308,6 +3553,9 @@ public class LineCLI {
             return doubleArrayToJSON((double[]) obj);
         }
 
+        if (obj instanceof Double || obj instanceof Float) {
+            return jsonDouble(((Number) obj).doubleValue());
+        }
         if (obj instanceof Number) {
             return obj.toString();
         }
@@ -3446,7 +3694,7 @@ public class LineCLI {
             json.append("[");
             for (int j = 0; j < cols; j++) {
                 if (j > 0) json.append(",");
-                json.append(matrix.get(0, j));
+                json.append(jsonDouble(matrix.get(0, j)));
             }
             json.append("]");
         } else {
@@ -3457,7 +3705,7 @@ public class LineCLI {
                 json.append("[");
                 for (int j = 0; j < cols; j++) {
                     if (j > 0) json.append(",");
-                    json.append(matrix.get(i, j));
+                    json.append(jsonDouble(matrix.get(i, j)));
                 }
                 json.append("]");
             }
@@ -3474,7 +3722,7 @@ public class LineCLI {
         json.append("[");
         for (int i = 0; i < arr.length; i++) {
             if (i > 0) json.append(",");
-            json.append(arr[i]);
+            json.append(jsonDouble(arr[i]));
         }
         json.append("]");
         return json.toString();
@@ -3681,6 +3929,9 @@ public class LineCLI {
         // see _kb/12-interfaces-and-docs.md (every AvgTable view carries columns)
         if (table instanceof NetworkAvgTable) {
             NetworkAvgTable nt = (NetworkAvgTable) table;
+            if (nt.truncationCutoff != null)
+                json.append("\"truncation\":{\"cutoff\":").append(matrixToJSON(nt.truncationCutoff))
+                    .append(",\"boundaryMass\":").append(nt.boundaryMass).append("},");
             appendStringArray(json, "Station", nt.getStationNames());
             appendStringArray(json, "JobClass", nt.getClassNames());
             appendDoubleArray(json, "QLen", nt.getQLen());
@@ -3748,16 +3999,8 @@ public class LineCLI {
             appendDoubleArray(json, "Tput", lt.getTput());
         }
 
-        // Convert table data - this is a simplified conversion
-        // In a production system, you might want to use a proper JSON library
-        try {
-            String tableString = consoleOutputToString(table);
-            // Escape the string for JSON
-            String escapedString = escapeJSONString(tableString);
-            json.append("\"data\":\"").append(escapedString).append("\"");
-        } catch (Exception e) {
-            json.append("\"data\":\"Error converting table: ").append(escapeJSONString(e.getMessage())).append("\"");
-        }
+        String tableString = consoleOutputToString(table);
+        json.append("\"data\":\"").append(escapeJSONString(tableString)).append("\"");
 
         json.append("}");
         return json.toString();
@@ -3849,19 +4092,19 @@ public class LineCLI {
      * inverts the conclusion. A NaN keeps riding as null, which is what the
      * readable table's nan means. line-cli emits the identical form.
      */
+    private static String jsonDouble(double value) {
+        if (Double.isNaN(value)) return "null";
+        if (Double.isInfinite(value)) return value > 0 ? "\"Infinity\"" : "\"-Infinity\"";
+        return Double.toString(value);
+    }
+
     private static void appendDoubleArray(StringBuilder json, String key, List<Double> values) {
         json.append("\"").append(key).append("\":[");
         if (values != null) {
             for (int i = 0; i < values.size(); i++) {
                 if (i > 0) json.append(",");
                 Double v = values.get(i);
-                if (v == null || v.isNaN()) {
-                    json.append("null");
-                } else if (v.isInfinite()) {
-                    json.append(v.doubleValue() > 0 ? "\"Infinity\"" : "\"-Infinity\"");
-                } else {
-                    json.append(v.doubleValue());
-                }
+                json.append(v == null ? "null" : jsonDouble(v));
             }
         }
         json.append("],");
@@ -3906,7 +4149,10 @@ public class LineCLI {
             for (int j = 0; j < row.size(); j++) {
                 if (j > 0) json.append(",");
                 Matrix cdf = row.get(j);
-                json.append("{\"p\":[");
+                json.append("{");
+                if (dr.methods != null && dr.methods[i][j] != null)
+                    json.append("\"method\":\"").append(escapeJSONString(dr.methods[i][j])).append("\",");
+                json.append("\"p\":[");
                 if (cdf != null && cdf.getNumRows() > 0) {
                     for (int q = 0; q < cdf.getNumRows(); q++) {
                         if (q > 0) json.append(",");
@@ -3939,14 +4185,10 @@ public class LineCLI {
         }
         StringBuilder json = new StringBuilder();
         json.append("{\"type\":\"ProbabilityResult\"");
-        double scalar = 0.0;
-        try {
-            scalar = pr.getScalarProbability();
-        } catch (Exception e) {
-            scalar = 0.0;
-        }
-        json.append(",\"scalar\":").append(scalar);
-        json.append(",\"logNormalizingConstant\":").append(pr.logNormalizingConstant);
+        boolean scalar = pr.probability != null && pr.probability.getNumRows() == 1
+                && pr.probability.getNumCols() == 1;
+        json.append(",\"scalar\":").append(scalar ? jsonDouble(pr.getScalarProbability()) : "null");
+        json.append(",\"logNormalizingConstant\":").append(jsonDouble(pr.logNormalizingConstant));
         json.append(",\"isAggregated\":").append(pr.isAggregated);
         if (pr.probability != null && pr.probability.getNumRows() * pr.probability.getNumCols() > 0) {
             json.append(",\"probability\":").append(matrixToJSON(pr.probability));

@@ -65,7 +65,22 @@ T fj_node_time(const qn::NetworkStruct<T>& V, std::size_t nd,
         q += QN(st - 1, k - 1);
         t += TN(st - 1, k - 1);
     }
-    if (!(t > zero)) return zero;
+    // A station the merge set never completes at has no defined sojourn. The
+    // reference divides anyway (`qLen/tput` in findPathsCS.m), so the branch
+    // time turns NaN (0/0) or Inf, and fj_ordstat_exp drops that branch. This
+    // port used to charge 0 instead, which kept such a branch as a finite time
+    // and so changed which branches the join quorum counts.
+    if (!(t != zero)) {
+        if (num_traits<T>::is_exact)
+            throw InputError("fj_node_time: the merge set has zero throughput at a station on "
+                             "a fork-join branch, so the branch sojourn is undefined and an "
+                             "exact field cannot carry the NaN the reference propagates");
+        const double qd = num_traits<T>::to_double(q);
+        return num_traits<T>::from_double(
+            qd == 0.0 ? std::numeric_limits<double>::quiet_NaN()
+                      : (qd > 0.0 ? std::numeric_limits<double>::infinity()
+                                  : -std::numeric_limits<double>::infinity()));
+    }
     return T(q / t);
 }
 
@@ -130,6 +145,104 @@ solvers::FjMetrics<T> fj_section_metrics(const qn::NetworkStruct<T>& L, const Ma
 }
 
 /**
+ * Mean number of visits per entry to each (node, class) state of the fork-join
+ * section reached from (startNode, startClass) without entering endNode, which is
+ * absorbing in every class. Port of the section-visit helper of findPathsCS: entry
+ * x is N(x,x) of the section's fundamental matrix N = (I - Q)^-1, i.e. 1/(1-p) at
+ * a station with a self-loop of probability p. A state that no loop of the section
+ * re-enters, and every state outside the section, carries exactly 1, so a
+ * loop-free section is charged what it was before to the last bit. States are
+ * 1-based (node, class) pairs stored at (cls-1)*M + (node-1), M = V.nodes.size().
+ */
+template <class T>
+std::vector<T> fj_section_visits(const qn::NetworkStruct<T>& V, std::size_t startNode,
+                                 std::size_t startClass, std::size_t endNode) {
+    const std::size_t M = V.nodes.size();
+    const std::size_t K = V.classes.size();
+    const T zero = num_traits<T>::from_int(0);
+    const T one = num_traits<T>::from_int(1);
+    std::vector<T> v(M * K, one);
+    std::vector<bool> inside(M * K, false);
+    std::vector<std::size_t> todo;
+    const std::size_t x0 = (startClass - 1) * M + (startNode - 1);
+    inside[x0] = true;
+    todo.push_back(x0);
+    while (!todo.empty()) {
+        const std::size_t x = todo.back();
+        todo.pop_back();
+        const std::size_t xc = x / M + 1;
+        const std::size_t xn = x % M + 1;
+        for (std::size_t s = 1; s <= K; ++s)
+            for (std::size_t nd = 1; nd <= M; ++nd) {
+                const std::size_t y = (s - 1) * M + (nd - 1);
+                if (nd == endNode || inside[y]) continue;
+                if (!(detail::fj_route_cs(V, xc, s, xn, nd) > zero)) continue;
+                inside[y] = true;
+                todo.push_back(y);
+            }
+    }
+    std::vector<std::size_t> idx;
+    for (std::size_t x = 0; x < M * K; ++x)
+        if (inside[x]) idx.push_back(x);
+    const std::size_t m = idx.size();
+    Matrix<T> Q(m, m, zero);
+    for (std::size_t a = 0; a < m; ++a)
+        for (std::size_t b = 0; b < m; ++b)
+            Q(a, b) = detail::fj_route_cs(V, idx[a] / M + 1, idx[b] / M + 1, idx[a] % M + 1,
+                                          idx[b] % M + 1);
+    // states on a cycle of the section: x reaches itself through Q
+    std::vector<bool> cyclic(m, false);
+    bool any_cyclic = false;
+    for (std::size_t a = 0; a < m; ++a) {
+        std::vector<bool> seen(m, false);
+        std::vector<std::size_t> stack;
+        for (std::size_t b = 0; b < m; ++b)
+            if (Q(a, b) > zero) stack.push_back(b);
+        while (!stack.empty()) {
+            const std::size_t b = stack.back();
+            stack.pop_back();
+            if (seen[b]) continue;
+            seen[b] = true;
+            for (std::size_t c = 0; c < m; ++c)
+                if (!seen[c] && Q(b, c) > zero) stack.push_back(c);
+        }
+        cyclic[a] = seen[a];
+        if (seen[a]) any_cyclic = true;
+    }
+    if (!any_cyclic) return v;
+    // Gauss-Jordan on [I - Q | I]; only the diagonal of the inverse is kept
+    Matrix<T> A(m, 2 * m, zero);
+    for (std::size_t a = 0; a < m; ++a) {
+        for (std::size_t b = 0; b < m; ++b) A(a, b) = a == b ? T(one - Q(a, b)) : T(zero - Q(a, b));
+        A(a, m + a) = one;
+    }
+    for (std::size_t c = 0; c < m; ++c) {
+        std::size_t p = c;
+        double best = std::fabs(num_traits<T>::to_double(A(c, c)));
+        for (std::size_t r = c + 1; r < m; ++r) {
+            const double mag = std::fabs(num_traits<T>::to_double(A(r, c)));
+            if (mag > best) {
+                best = mag;
+                p = r;
+            }
+        }
+        if (p != c)
+            for (std::size_t j = 0; j < 2 * m; ++j) std::swap(A(c, j), A(p, j));
+        const T piv = A(c, c);
+        for (std::size_t j = 0; j < 2 * m; ++j) A(c, j) = T(A(c, j) / piv);
+        for (std::size_t r = 0; r < m; ++r) {
+            if (r == c) continue;
+            const T f = A(r, c);
+            if (f == zero) continue;
+            for (std::size_t j = 0; j < 2 * m; ++j) A(r, j) = T(A(r, j) - f * A(c, j));
+        }
+    }
+    for (std::size_t a = 0; a < m; ++a)
+        if (cyclic[a]) v[idx[a]] = A(a, m + a);
+    return v;
+}
+
+/**
  * Port of ModelAdapter.findPathsCS: the response time along every path from a
  * fork to ITS join, in the given class. `merge`'s first entry is the class being
  * traversed and its remaining entries the auxiliary classes of the forks whose
@@ -151,18 +264,30 @@ solvers::FjMetrics<T> fj_section_metrics(const qn::NetworkStruct<T>& L, const Ma
  * self-loop of a call whose mean exceeds one, not a new branch. It replaces the
  * depth cap this port used while it handled a single fork, which could not tell a
  * legitimate deep nest from a cycle.
+ *
+ * Since the walk never follows a loop, each step is the time of ONE visit times
+ * the mean number of visits per entry to that state inside the section
+ * (`visits`, from fj_section_visits): a station a loop of the section re-enters
+ * is charged all its visits. A null `visits` computes it here, at the top of the
+ * walk, and it is handed down.
  */
 template <class T>
 void fj_find_paths(FjMmt<T>& tr, std::size_t curNode, std::size_t endNode, std::size_t curClass,
                    const std::vector<std::size_t>& merge, const Matrix<T>& QN, const Matrix<T>& TN,
                    const T& t0, std::vector<T>& out,
                    std::vector<std::pair<std::size_t, std::size_t>> visited,
-                   std::vector<FjInnerD0<T>>* inner_d0 = nullptr) {
+                   std::vector<FjInnerD0<T>>* inner_d0 = nullptr,
+                   const std::vector<T>* visits = nullptr) {
     qn::NetworkStruct<T>& V = tr.V;
     const T zero = num_traits<T>::from_int(0);
     if (curNode == endNode) {
         out.push_back(T(t0 - fj_node_time(V, curNode, merge, QN, TN)));
         return;
+    }
+    std::vector<T> own_visits;
+    if (visits == nullptr) {
+        own_visits = fj_section_visits(V, curNode, curClass, endNode);
+        visits = &own_visits;
     }
     const std::pair<std::size_t, std::size_t> here(curNode, curClass);
     if (std::find(visited.begin(), visited.end(), here) != visited.end()) return;
@@ -194,7 +319,7 @@ void fj_find_paths(FjMmt<T>& tr, std::size_t curNode, std::size_t endNode, std::
                 if (iaux != 0) m3.push_back(iaux);
 
                 std::vector<T> paths;
-                fj_find_paths(tr, nd, ijoin, s, m3, QN, TN, zero, paths, visited, inner_d0);
+                fj_find_paths(tr, nd, ijoin, s, m3, QN, TN, zero, paths, visited, inner_d0, visits);
                 T d0 = zero;
                 if (!paths.empty()) {
                     T mean = zero;
@@ -223,10 +348,13 @@ void fj_find_paths(FjMmt<T>& tr, std::size_t curNode, std::size_t endNode, std::
                     inner_d0->push_back(rec);
                 }
                 fj_find_paths(tr, ijoin, endNode, s, m2, QN, TN, T(t0 + d0), out, visited,
-                              inner_d0);
+                              inner_d0, visits);
             } else {
-                fj_find_paths(tr, nd, endNode, s, m2, QN, TN,
-                              T(t0 + fj_node_time(V, nd, m2, QN, TN)), out, visited, inner_d0);
+                // the time of ONE visit, times the mean visits per entry to (nd, s)
+                T step = fj_node_time(V, nd, m2, QN, TN);
+                if (nd != endNode) step = T(step * (*visits)[(s - 1) * V.nodes.size() + (nd - 1)]);
+                fj_find_paths(tr, nd, endNode, s, m2, QN, TN, T(t0 + step), out, visited,
+                              inner_d0, visits);
             }
         }
 }

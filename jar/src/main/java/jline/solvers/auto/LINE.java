@@ -276,6 +276,7 @@ public class LINE extends SolverAUTO {
             case "nc.comomld":
             case "nc.cub":
             case "nc.brute":
+            case "nc.ca":
             case "nc.rd":
             case "nc.nr.probit":
             case "nc.nr.logit":

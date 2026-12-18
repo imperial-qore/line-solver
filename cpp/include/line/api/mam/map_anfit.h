@@ -215,8 +215,14 @@ MapAnfitResult<T> map_anfit(const T& ls, const T& rho, const T& H, double n, std
  * The least-squares variant: after the deterministic construction, the per-IPP
  * ratios are tuned so the fitted autocorrelation matches a supplied one.
  *
+ * @param ls       target arrival rate
+ * @param rho      target burstiness parameter, as in `map_anfit`
+ * @param H        Hurst parameter, as in `map_anfit`
+ * @param n        number of decades the variance-time curve should follow
+ * @param ds       starting number of IPPs, as in `map_anfit`
  * @param SA     target autocorrelation values
  * @param SAlags the lags they were measured at
+ * @param iter_max maximum number of outer iterations of the least-squares tuner
  */
 template <class T>
 MapAnfitResult<T> map_anfit_lsq(const T& ls, const T& rho, const T& H, double n, std::size_t ds,

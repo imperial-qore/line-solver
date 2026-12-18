@@ -22,6 +22,13 @@ def NormMomsFromMoms (m):
     """
     return [float(m[i])/m[i-1]/m[0] if i>0 else m[0] for i in range(len(m))]
 
+def _copy_vector(v):
+    """A copy of a moment vector. A slice v[:] copies a list but is a VIEW of
+    a numpy array, so the in-place scaling below wrote through to the caller's
+    array (MEFromMoments on a numpy input changed the caller's moments)."""
+    return v.copy() if hasattr(v, 'copy') else list(v)
+
+
 def MomsFromNormMoms (nm):
     r"""
     Returns the raw moments given the normalized moments.
@@ -41,7 +48,7 @@ def MomsFromNormMoms (nm):
     m : vector of doubles
         The list of raw moments
     """
-    m = nm[:]
+    m = _copy_vector(nm)
     for i in range(1,len(nm)):
         m[i] *= m[0] * m[i-1]
     return m
@@ -65,7 +72,7 @@ def ReducedMomsFromMoms (m):
     rm : vector of doubles
         The list of reduced moments
     """
-    rm = m[:]
+    rm = _copy_vector(m)
     f = 1.0
     for i in range(len(m)):
         f = f / (i+1)
@@ -91,7 +98,7 @@ def MomsFromReducedMoms (rm):
     m : vector of doubles
         The list of raw moments
     """
-    m = rm[:]
+    m = _copy_vector(rm)
     f = 1.0
     for i in range(len(m)):
         f = f * (i+1)

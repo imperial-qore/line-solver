@@ -5,6 +5,8 @@
  */
 package jline.api.aoi;
 
+import org.apache.commons.math3.complex.Complex;
+
 
 import jline.io.ErrorId;
 import jline.io.LineNumericalException;
@@ -87,9 +89,30 @@ public final class Aoi_fcfs_mgi1 {
                 double peak_s = H_s * (T_s - (s / (s + lambda)) * T_sl);
                 return (lambda / s) * (T_s - peak_s);
             }
+
+            @Override
+            public Complex evaluate(Complex s) {
+                if (s.abs() < 1e-12) {
+                    return Complex.ONE; // A*(0) = 1 for any proper LST
+                }
+                Complex H_s = H_lst.evaluate(s);
+                Complex T_s = tstarMGI1(s, lambda, rho, H_lst);
+                Complex T_sl = tstarMGI1(s.add(lambda), lambda, rho, H_lst);
+                Complex peak_s = H_s.multiply(T_s.subtract(s.divide(s.add(lambda)).multiply(T_sl)));
+                return new Complex(lambda).divide(s).multiply(T_s.subtract(peak_s));
+            }
         };
 
         return new AoiLstResult(meanAoI, lstAoI, peakAoI);
+    }
+
+    /** tstarMGI1 at a complex point, as aoi_mgi1_tstar.m evaluates it. */
+    private static Complex tstarMGI1(Complex s, double lambda, double rho, LstFunction H_lst) {
+        if (s.abs() < 1e-12) {
+            return Complex.ONE; // removable 0/0 at the origin
+        }
+        Complex H_s = H_lst.evaluate(s);
+        return H_s.multiply(1.0 - rho).multiply(s).divide(s.subtract(lambda).add(H_s.multiply(lambda)));
     }
 
     /** System-time LST T*(s) = H*(s)*W*(s) with W* the P-K waiting LST. */

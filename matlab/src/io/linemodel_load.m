@@ -2300,6 +2300,8 @@ switch str
     case 'drop',                  id = DropStrategy.DROP;
     case 'waitingQueue',          id = DropStrategy.WAITQ;
     case 'blockingAfterService',  id = DropStrategy.BAS;
+    case 'blockingBeforeService', id = DropStrategy.BBS;
+    case 'resamplingRepetitiveService', id = DropStrategy.RSRD;
     case 'retrial',               id = DropStrategy.RETRIAL;
     case 'retrialWithLimit',      id = DropStrategy.RETRIAL_WITH_LIMIT;
     otherwise,                    id = DropStrategy.WAITQ;

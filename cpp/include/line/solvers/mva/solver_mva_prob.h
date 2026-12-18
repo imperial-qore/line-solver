@@ -38,6 +38,7 @@
  */
 
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "line/api/pfqn/pfqn_asympt_common.h"
@@ -45,6 +46,8 @@
 #include "line/api/sn/sn_state.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/mva/solver_mva_runner.h"
+#include "line/solvers/nc/nc_types.h"
+#include "line/solvers/nc/solver_nc_prob.h"
 
 namespace line {
 namespace mva {
@@ -299,28 +302,59 @@ struct AggrResult {
     T logP;
 };
 
+namespace detail {
+
+/**
+ * The per-class marginal `nir` (one row per station, values in T) as the
+ * integer state SolverNC's probability analyzers read. With `only` < M every
+ * other station carries the reference's NEGATIVE "ignore" flag, as
+ * `solver_nc_getprob_aggr` builds it; with `only` == M every row is copied.
+ */
 template <class T>
-AggrResult<T> solver_mva_get_prob_aggr(const qn::NetworkStruct<T>& L, const AvgResult<T>& avg,
-                                       std::size_t ist, const std::string& method = "default") {
-    static_assert(num_traits<T>::has_transcendental,
-                  "getProbAggr fits a binomial / product-form law and needs logarithms");
+nc::MarginalState mva_marginal_state(const qn::NetworkStruct<T>& L, const Matrix<T>& nir,
+                                     std::size_t only) {
+    nc::MarginalState st(L.nstations, std::vector<int>(L.nclasses, -1));
+    for (std::size_t i = 0; i < L.nstations; ++i) {
+        if (only < L.nstations && i != only) continue;
+        for (std::size_t r = 0; r < L.nclasses; ++r)
+            st[i][r] = static_cast<int>(std::llround(num_traits<T>::to_double(nir(i, r))));
+    }
+    return st;
+}
+
+/** SolverNC's options with method 'exact', which getProbAggr.m / getProbSysAggr.m hand the NC analyzers. */
+inline nc::NcSolverOptions mva_exact_nc_options() {
+    nc::NcSolverOptions o;
+    o.method = "exact";
+    return o;
+}
+
+/**
+ * getProbAggr at station row `i` for the per-class marginal `nir` (one row per
+ * station; only row `i` is read). Shared by the declared-state and the
+ * explicit-marginal entry points below.
+ */
+template <class T>
+AggrResult<T> prob_aggr_from_marginal(const qn::NetworkStruct<T>& L, const AvgResult<T>& avg,
+                                      std::size_t i, const Matrix<T>& nir,
+                                      const std::string& method) {
     using std::exp;
     using std::log;
-    if (ist == 0 || ist > L.nstations)
-        throw InputError("getProbAggr: station number exceeds the number of stations in the model");
-    const std::size_t i = ist - 1;
-    const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
-    const Matrix<T> nir = detail::initial_marginal(L);
+    const T zero = num_traits<T>::from_int(0);
 
     bool all_closed = true;
     for (std::size_t r = 0; r < L.nclasses; ++r)
         if (!std::isfinite(L.classes[r].population)) all_closed = false;
 
-    // MATLAB getProbAggr: a closed model with method='exact' errors -- the exact
-    // marginal is not implemented; only the Schmidt binomial approximation is.
-    if (all_closed && method == "exact")
-        throw UnsupportedError(ErrorKind{"Analysis"},
-            "getProbAggr: exact marginal state probabilities are not available yet in SolverMVA");
+    // MATLAB getProbAggr: a closed model with method='exact' returns the EXACT
+    // product-form marginal Pr[n_i] = F_i(n_i) G_{-i}(N - n_i) / G(N), which
+    // getProbAggr.m takes from solver_nc_margaggr under SolverNC's 'exact' method.
+    if (all_closed && method == "exact") {
+        const nc::NcMargResult<T> mr = nc::solver_nc_margaggr(
+            L, mva_exact_nc_options(), mva_marginal_state(L, nir, i),
+            std::numeric_limits<double>::quiet_NaN());
+        return {mr.P[i], mr.logP[i]};
+    }
 
     T logP = zero;
     if (!all_closed) {
@@ -333,9 +367,52 @@ AggrResult<T> solver_mva_get_prob_aggr(const qn::NetworkStruct<T>& L, const AvgR
     for (std::size_t r = 0; r < L.nclasses; ++r) {
         if (!std::isfinite(L.classes[r].population)) continue;
         const T N = num_traits<T>::from_double(L.classes[r].population);
-        logP = T(logP + detail::binom_logterm<T>(N, nir(i, r), avg.QN(i, r)));
+        logP = T(logP + binom_logterm<T>(N, nir(i, r), avg.QN(i, r)));
     }
     return {T(exp(logP)), logP};
+}
+
+}  // namespace detail
+
+template <class T>
+AggrResult<T> solver_mva_get_prob_aggr(const qn::NetworkStruct<T>& L, const AvgResult<T>& avg,
+                                       std::size_t ist, const std::string& method = "default") {
+    static_assert(num_traits<T>::has_transcendental,
+                  "getProbAggr fits a binomial / product-form law and needs logarithms");
+    if (ist == 0 || ist > L.nstations)
+        throw InputError("getProbAggr: station number exceeds the number of stations in the model");
+    return detail::prob_aggr_from_marginal(L, avg, ist - 1, detail::initial_marginal(L), method);
+}
+
+/**
+ * getProbAggr for an EXPLICIT per-class marginal `nir` at station `ist`
+ * (1-based): `nir[r]` jobs of class r. This is the convention of SolverNC's
+ * `solver_nc_getprob_aggr` (see `solver_nc_prob.h`, "NO STATE PACKAGE"): the
+ * reference encodes the per-class vector with `State.fromMarginal` only to
+ * decode it again with `State.toMarginal`, so the vector is the input. The
+ * declared-state overload above is this function at the model's own marginal.
+ */
+template <class T>
+AggrResult<T> solver_mva_get_prob_aggr_at(const qn::NetworkStruct<T>& L, const AvgResult<T>& avg,
+                                          std::size_t ist, const std::vector<int>& nir,
+                                          const std::string& method = "default") {
+    static_assert(num_traits<T>::has_transcendental,
+                  "getProbAggr fits a binomial / product-form law and needs logarithms");
+    if (ist == 0 || ist > L.nstations)
+        throw InputError("getProbAggr: station number exceeds the number of stations in the model");
+    if (nir.size() != L.nclasses)
+        throw InputError("getProbAggr: the per-class marginal must have one entry per class");
+    Matrix<T> marg = detail::initial_marginal(L);
+    for (std::size_t r = 0; r < L.nclasses; ++r) {
+        if (nir[r] < 0)
+            throw InputError("getProbAggr: a per-class job count cannot be negative");
+        // more jobs of a closed class than it owns is an impossible state
+        if (std::isfinite(L.classes[r].population)
+            && static_cast<double>(nir[r]) > L.classes[r].population)
+            return {num_traits<T>::from_int(0), num_traits<T>::from_double(-1e308)};
+        marg(ist - 1, r) = num_traits<T>::from_int(nir[r]);
+    }
+    return detail::prob_aggr_from_marginal(L, avg, ist - 1, marg, method);
 }
 
 /**
@@ -360,11 +437,15 @@ AggrResult<T> solver_mva_get_prob_sys_aggr(const qn::NetworkStruct<T>& L,
     for (std::size_t r = 0; r < L.nclasses; ++r)
         if (!std::isfinite(L.classes[r].population)) all_closed = false;
 
-    // MATLAB getProbSysAggr: a closed model with method='exact' errors -- only
-    // the Schmidt product-form approximation is implemented.
-    if (all_closed && method == "exact")
-        throw UnsupportedError(ErrorKind{"Analysis"},
-            "getProbSysAggr: exact joint state probabilities are not available yet in SolverMVA");
+    // MATLAB getProbSysAggr: a closed model with method='exact' returns the EXACT
+    // product-form joint Pr[n] = prod_i F_i(n_i) / G(N), which getProbSysAggr.m
+    // takes from solver_nc_jointaggr under SolverNC's 'exact' method.
+    if (all_closed && method == "exact") {
+        const T pj = nc::solver_nc_jointaggr(L, detail::mva_exact_nc_options(),
+                                             detail::mva_marginal_state(L, nir, L.nstations),
+                                             nullptr);
+        return {pj, T(log(pj))};
+    }
 
     T logP = zero;
     if (all_closed) {

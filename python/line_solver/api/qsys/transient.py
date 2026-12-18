@@ -374,6 +374,7 @@ def qsys_mm1_transient(lambda_val, mu, n0, t, nmax=None, tol=1e-14, method='auto
     i = _check_int(fname, 'n0', n0, 0)
     t = _check_times(fname, t)
     tol = _check_tol(fname, tol)
+    method = method.lower() if isinstance(method, str) else method   # MATLAB lower()
     if method not in ('auto', 'uniformization', 'bessel'):
         _arg_error(fname, "method must be 'auto', 'uniformization' or 'bessel'")
     nt = t.size
@@ -462,6 +463,7 @@ def qsys_mm1k_transient(lambda_val, mu, K, n0, t, tol=1e-14, method='auto'):
         _arg_error(fname, 'n0 must not exceed K')
     t = _check_times(fname, t)
     tol = _check_tol(fname, tol)
+    method = method.lower() if isinstance(method, str) else method   # MATLAB lower()
     if method not in ('auto', 'spectral', 'uniformization'):
         _arg_error(fname, "method must be 'auto', 'spectral' or 'uniformization'")
     rho = lam / mu

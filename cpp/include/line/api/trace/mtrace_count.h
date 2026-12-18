@@ -22,18 +22,23 @@
  * class 1 while column 2 stays empty. This port compares against the label,
  * which is what the header comment of the function describes.
  *
- * DIVERGENCE, MATLAB vs JAR: Mtrace_count.java is not this function. It
+ * DIVERGENCE, MATLAB vs JAR: Mtrace_count.java is not `mtrace_count`. It
  * computes windowed count STATISTICS (mean, variance, index of dispersion and
  * skewness of the count process, plus a multiscale sweep) over
- * floor(total/window) windows, and its generateCountProcess increments every
- * window from the previous index to the current one, so its counts are
- * partial cumulative sums rather than per-window counts. It has no MATLAB
- * counterpart and is not ported; the count-statistics wrapper it exists for
- * is a composition of this function with trace_var / trace_skew.
+ * floor(total/window) windows. `mtrace_count_stats` below is that function with
+ * the counts DEFINED CORRECTLY, and it DELIBERATELY DIFFERS from the JAR as the
+ * JAR was written: its `generateCountProcess` incremented every window from the
+ * previous event's window up to the current one, so its "counts" were partial
+ * cumulative sums (an event after a long gap credited every window it skipped),
+ * and it folded the trailing partial window into the last complete one. A count
+ * process credits an event to the one window that holds it, so both are fixed
+ * here and the JAR was corrected the same way (2026-11-29); do not compare the
+ * result with a JAR build older than that.
  *
  * ARITHMETIC: comparisons of cumulative sums, exact in Rational.
  */
 
+#include <cmath>
 #include <cstddef>
 #include <vector>
 
@@ -90,6 +95,103 @@ MtraceCountResult<T> mtrace_count(const std::vector<T>& Tv, const std::vector<in
                 if (A[k] == out.labels[c]) out.counts(static_cast<std::size_t>(i - 1), c) += 1;
         }
     }
+    return out;
+}
+
+/** Statistics of one class's count process. */
+struct CountProcessStats {
+    double mean = 0.0;
+    double variance = 0.0;  ///< population variance (divisor = number of windows)
+    double idc = 0.0;       ///< index of dispersion, variance / mean (0 when the mean is 0)
+    double skewness = 0.0;  ///< third central moment / variance^1.5 (0 unless variance > 0 and > 2 windows)
+    std::vector<long> counts;
+};
+
+/** Return value of mtrace_count_stats: one entry per class label, increasing. */
+template <class T>
+struct MtraceCountStatsResult {
+    std::vector<int> labels;
+    T window;
+    std::size_t windows = 0;  ///< complete windows, max(1, floor(total / window))
+    T total;                  ///< total time, the sum of every inter-arrival time
+    std::vector<CountProcessStats> stats;
+};
+
+/**
+ * @brief Windowed count statistics of a marked trace: for each class, the
+ *        number of its events in each of the floor(total/window) consecutive
+ *        windows [k w, (k+1) w) from time ZERO, with their mean, variance, index
+ *        of dispersion and skewness (`Mtrace_count.mtrace_count`).
+ *
+ * Unlike `mtrace_count` the windows start at the time origin and the first
+ * epoch is Tv[0] (the JAR's convention). An event in the trailing partial
+ * window is not counted. The statistics are doubles: the counts are integers,
+ * and the skewness needs a power 3/2 that has no meaning in `Rational`.
+ */
+template <class T>
+MtraceCountStatsResult<T> mtrace_count_stats(const std::vector<T>& Tv, const std::vector<int>& A,
+                                             const T& window) {
+    detail::require_marked(Tv, A, "mtrace_count_stats");
+    if (!(window > num_traits<T>::from_int(0)))
+        throw InputError("mtrace_count_stats: the window must be positive");
+    T total = num_traits<T>::from_int(0);
+    for (std::size_t i = 0; i < Tv.size(); ++i) total += Tv[i];
+    std::size_t nw = 0;
+    while (!(total < num_traits<T>::from_int(static_cast<long>(nw + 1)) * window)) ++nw;  // floor(total/window)
+    if (nw == 0) nw = 1;
+
+    MtraceCountStatsResult<T> out;
+    out.labels = detail::unique_labels(A);
+    out.window = window;
+    out.windows = nw;
+    out.total = total;
+    const std::size_t C = out.labels.size();
+    out.stats.assign(C, CountProcessStats());
+    for (std::size_t c = 0; c < C; ++c) out.stats[c].counts.assign(nw, 0);
+
+    T epoch = num_traits<T>::from_int(0);
+    std::size_t k = 0;  // the window holding `epoch`; epochs are nondecreasing
+    for (std::size_t i = 0; i < Tv.size(); ++i) {
+        epoch += Tv[i];
+        while (!(epoch < num_traits<T>::from_int(static_cast<long>(k + 1)) * window)) ++k;
+        if (k >= nw) break;  // the trailing partial window
+        for (std::size_t c = 0; c < C; ++c)
+            if (A[i] == out.labels[c]) out.stats[c].counts[k] += 1;
+    }
+
+    for (std::size_t c = 0; c < C; ++c) {
+        CountProcessStats& s = out.stats[c];
+        const double n = static_cast<double>(nw);
+        double sum = 0.0;
+        for (long v : s.counts) sum += static_cast<double>(v);
+        s.mean = sum / n;
+        if (nw > 1) {
+            double sq = 0.0;
+            for (long v : s.counts) sq += (static_cast<double>(v) - s.mean) * (static_cast<double>(v) - s.mean);
+            s.variance = sq / n;
+        }
+        s.idc = s.mean > 0.0 ? s.variance / s.mean : 0.0;
+        if (s.variance > 0.0 && nw > 2) {
+            double th = 0.0;
+            for (long v : s.counts) {
+                const double d = static_cast<double>(v) - s.mean;
+                th += d * d * d;
+            }
+            s.skewness = (th / n) / (s.variance * std::sqrt(s.variance));
+        }
+    }
+    return out;
+}
+
+/**
+ * @brief The same statistics at several window lengths (`mtrace_count_multiscale`).
+ */
+template <class T>
+std::vector<MtraceCountStatsResult<T>> mtrace_count_multiscale(const std::vector<T>& Tv,
+                                                               const std::vector<int>& A,
+                                                               const std::vector<T>& windows) {
+    std::vector<MtraceCountStatsResult<T>> out;
+    for (std::size_t i = 0; i < windows.size(); ++i) out.push_back(mtrace_count_stats(Tv, A, windows[i]));
     return out;
 }
 

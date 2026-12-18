@@ -16,7 +16,12 @@ btv = mmap_count_idc(MMAP,t);
 binfv = mmap_count_idc(MMAP,tinf);
 
 % compute per-class third central moment
-mtv = mmap_count_moment(MMAP,t,1:3);
+% (the count moments of class i are those of its marginal MAP, whose hidden
+% transitions absorb the arrivals of every other class)
+mtv = zeros(3,m);
+for i = 1:m
+    mtv(:,i) = map_count_moment({MMAP{1}+MMAP{2}-MMAP{2+i}, MMAP{2+i}}, t, 1:3);
+end
 m3tv = zeros(m,1);
 for i = 1:m
     m3tv(i) = mtv(3,i) - 3*mtv(2,i)*mtv(1,i) + 2*mtv(1,i)^3;

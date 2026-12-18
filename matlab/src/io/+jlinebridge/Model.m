@@ -39,6 +39,16 @@ classdef Model
                     jnode.setArrival(jnode.getModel().getClasses().get(n-1), service_dist);
                 end
             end
+            if isa(line_node, 'Source') && ~isempty(line_node.markedClasses)
+                % Marked arrival: the per-class setArrival above only stored K
+                % copies of the stream; the binding of mark k to its class and
+                % the single shared modulating chain is Source.setMarkedArrival.
+                jmarked = java.util.ArrayList();
+                for k = 1:numel(line_node.markedClasses)
+                    jmarked.add(jnode.getModel().getClasses().get(line_node.markedClasses(k)-1));
+                end
+                jnode.setMarkedArrival(JLINE.from_line_distribution(line_node.markedProcess), jmarked);
+            end
         end
 
         function set_delayoff(line_node, jnode, job_classes)
@@ -71,7 +81,12 @@ classdef Model
                 return;
             end
             for n = 1:job_classes.size()
-                if (isa(line_node, 'Queue') || isa(line_node, 'Delay'))
+                if isa(line_node, 'Queue') && (line_node.schedStrategy == SchedStrategy.PAS || line_node.schedStrategy == SchedStrategy.OI)
+                    % A PAS/OI queue is parameterized by mu(c) as a whole; the per-class
+                    % processes of the JAR are only the derived mu([r]) and are rebuilt
+                    % by setServiceRateFunction. Handled once after the loop.
+                    continue;
+                elseif (isa(line_node, 'Queue') || isa(line_node, 'Delay'))
                     jdist = jline_node.getServiceProcess(job_classes.get(n-1));
                     matlab_dist = JLINE.from_jline_distribution(jdist);
                     weight = jline_node.getSchedStrategyPar(job_classes.get(n-1));
@@ -85,6 +100,27 @@ classdef Model
                 else
                     line_error('LINE:unsupported:Backend', 'JLINE','Node not supported by JLINE.');
                 end
+            end
+            if isa(line_node, 'Queue') && (line_node.schedStrategy == SchedStrategy.PAS || line_node.schedStrategy == SchedStrategy.OI)
+                jmuFun = jline_node.getServiceRateFunction();
+                if isempty(jmuFun)
+                    line_error('LINE:input:Model', 'JLINE', sprintf('PAS queue ''%s'' has no service rate function mu(c).', char(jline_node.getName())));
+                end
+                % The JAR keys mu on the ordered prefix of 0-based class indices; the
+                % MATLAB handle takes the 1-based ordered list (see pas_handle_to_serializablefun)
+                line_node.setServiceRateFunction(JLINE.pas_serializablefun_to_handle(jmuFun, char(jline_node.getName())));
+                jswap = jline_node.getSwapGraph();
+                if line_node.schedStrategy == SchedStrategy.PAS && ~isempty(jswap)
+                    line_node.setSwapGraph(JLINE.from_jline_matrix(jswap));
+                end
+            end
+            if isa(line_node, 'Source') && ~isempty(jline_node.getMarkedClasses())
+                jmarkedClasses = jline_node.getMarkedClasses();
+                markedList = cell(1, jmarkedClasses.size());
+                for k = 1:jmarkedClasses.size()
+                    markedList{k} = line_classes{jmarkedClasses.get(k-1).getIndex()};
+                end
+                line_node.setMarkedArrival(JLINE.from_jline_distribution(jline_node.getMarkedProcess()), markedList);
             end
         end
 
@@ -182,8 +218,13 @@ classdef Model
                         node_object = javaObject('jline.lang.nodes.Queue', jnetwork, line_node.getName, jline.lang.constant.SchedStrategy.PAS);
                     case SchedStrategy.OI
                         node_object = javaObject('jline.lang.nodes.Queue', jnetwork, line_node.getName, jline.lang.constant.SchedStrategy.OI);
+                    case SchedStrategy.FCFM
+                        % The Matching node carries a compatibility graph and per-class
+                        % patience that no bridge path marshals; refuse it by name
+                        % rather than build a plain Queue that would drop them.
+                        line_error('LINE:unsupported:SchedStrategy_FCFM', 'JLINE', sprintf('JLINE conversion does not support the Matching node (FCFM) ''%s''; solve it with lang=''matlab''.', line_node.getName));
                     otherwise
-                        line_error('LINE:unsupported:Backend', 'JLINE', sprintf('JLINE conversion does not support the %s scheduling strategy yet.', char(SchedStrategy.toText(line_node.schedStrategy))));
+                        line_error('LINE:unsupported:Backend', 'JLINE', sprintf('JLINE conversion does not support the %s scheduling strategy.', char(SchedStrategy.toText(line_node.schedStrategy))));
                 end
                 nservers = line_node.getNumberOfServers;
                 if isinf(nservers)
@@ -402,10 +443,12 @@ classdef Model
                     case 'FSP'
                         node_object = Queue(model, jline_node.getName.toCharArray', SchedStrategy.FSP);
                     case 'PAS'
-                        % PAS rate function is a Java SerializableFunction, not recoverable as a MATLAB handle
-                        line_error('LINE:unsupported:Backend', 'JLINE', 'JLINE-to-LINE conversion does not support PAS queues (service rate function not recoverable).');
+                        % mu(c) is recovered in set_line_service as a handle onto the Java table
+                        node_object = Queue(model, jline_node.getName.toCharArray', SchedStrategy.PAS);
+                    case 'OI'
+                        node_object = Queue(model, jline_node.getName.toCharArray', SchedStrategy.OI);
                     otherwise
-                        line_error('LINE:unsupported:Backend', 'JLINE', sprintf('JLINE-to-LINE conversion does not support the %s scheduling strategy yet.', char(schedStrategy.name())));
+                        line_error('LINE:unsupported:Backend', 'JLINE', sprintf('JLINE-to-LINE conversion does not support the %s scheduling strategy.', char(schedStrategy.name())));
                 end
                 node_object.setNumberOfServers(jline_node.getNumberOfServers);
                 cap = jline_node.getCap();
@@ -1614,6 +1657,58 @@ classdef Model
 
         function jnetwork = line_to_jline(model)
             jnetwork = LINE2JLINE(model);
+        end
+
+        function muFun = pas_serializablefun_to_handle(jmuFun, nodeName)
+            % MUFUN = PAS_SERIALIZABLEFUN_TO_HANDLE(JMUFUN, NODENAME)
+            % The MATLAB mu(c) handle (1-based ordered class list) of a JAR PAS/OI
+            % service rate function. A jline.util.PrecomputedRateFunction is a
+            % TABLE, not the function: pas_handle_to_serializablefun stores every
+            % ordered sequence of length 1..cap and the table answers its default
+            % 0.0 for anything else, which would read as a silent zero service
+            % rate. Its coverage is recovered exactly from the table itself
+            % (size = sum_{k=1..cap} K^k), and the handle refuses a list outside
+            % it instead of returning that default. Any other JAR function is
+            % evaluated directly.
+            if isa(jmuFun, 'jline.util.PrecomputedRateFunction')
+                K = double(jmuFun.getNumClasses());
+                n = double(jmuFun.size());
+                cap = 0; tot = 0; term = 1;
+                while tot < n
+                    cap = cap + 1;
+                    term = term * K;
+                    tot = tot + term;
+                end
+                if tot ~= n
+                    line_error('LINE:internal:Invariant', 'JLINE', sprintf(['PAS queue ''%s'': the JAR rate table ' ...
+                        'holds %d entries, which is not the sum_{k=1..cap} %d^k of a complete ordered ' ...
+                        'enumeration, so its coverage cannot be recovered.'], nodeName, n, K));
+                end
+                muFun = @(c) JLINE.pas_table_lookup(jmuFun, c, K, cap, nodeName);
+            else
+                muFun = @(c) double(jmuFun.apply(JLINE.from_line_matrix(reshape(c, 1, []) - 1)));
+            end
+        end
+
+        function val = pas_table_lookup(jmuFun, c, K, cap, nodeName)
+            % VAL = PAS_TABLE_LOOKUP(JMUFUN, C, K, CAP, NODENAME)
+            % mu(c) read off a precomputed JAR rate table covering every ordered
+            % list of length 1..CAP over classes 1..K; a list outside it is an error.
+            % The empty list is an idle station, whose rate is 0 by definition
+            % (as pas_swap2order states), not a table lookup.
+            c = reshape(c, 1, []);
+            if isempty(c)
+                val = 0;
+                return
+            end
+            if numel(c) > cap || any(c < 1 | c > K | c ~= round(c))
+                line_error('LINE:input:Model', 'JLINE', sprintf(['PAS queue ''%s'': mu(c) was recovered from ' ...
+                    'the JAR as a table precomputed over the ordered class lists of length 1..%d on %d ' ...
+                    'classes, and c = [%s] lies outside it; the table would answer 0.0 there, which is ' ...
+                    'not mu(c). Rebuild the model in MATLAB with the original rate function.'], ...
+                    nodeName, cap, K, num2str(c)));
+            end
+            val = double(jmuFun.apply(JLINE.from_line_matrix(c - 1)));
         end
 
         function tf = jline_uses_links(jnetwork)

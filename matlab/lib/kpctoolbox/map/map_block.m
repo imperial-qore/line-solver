@@ -68,6 +68,13 @@ if ~issym(mu00) && (mu00<0 || mu11<0 || mu01<0 || mu10<0 || (map_isfeasible(MAP)
         p=1/2-1/2*G2;
         mu1=real(mu1);
         mu2=real(mu2);
+        if ~(mu1>0)
+            % the first branch mean E1*(1-sqrt((SCV-1)/2)) vanishes at SCV=3
+            % and is negative above it: the result would not be a MAP
+            line_error('LINE:numerical:Infeasible', mfilename, ['the moment set is infeasible for the exact fit, ' ...
+                'and the hyperexponential fallback is defined only below SCV 3, where its first branch mean ' ...
+                'E1 (1 - sqrt((SCV-1)/2)) is still positive. Supply a feasible third moment, or fit with map_mmpp2']);
+        end
         D0=[-1/mu1,0;0,-1/mu2];
     else
         % if scv is less than 1, HMAP can't fit it, use a more general form

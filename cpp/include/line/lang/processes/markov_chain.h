@@ -60,7 +60,7 @@
 #include "line/api/mc/ctmc_foxglynn.h"
 #include "line/api/mc/ctmc_isfeasible.h"
 #include "line/api/mc/ctmc_kms.h"
-#include "line/api/mc/ctmc_multi.h"
+#include "line/api/mc/ctmc_multigrid.h"
 #include "line/api/mc/ctmc_passage.h"
 #include "line/api/mc/ctmc_rand.h"
 #include "line/api/mc/ctmc_relsolve.h"
@@ -576,7 +576,7 @@ AggregateResult<T> aggregate_multi(const MarkovChainModel<T>& m,
     detail::require_kind(m, false, "aggregate_multi");
     if (MS.empty() || MSS.empty())
         throw InputError("aggregate_multi: both partitions must be non-empty");
-    const mc::MultiResult<T> r = mc::ctmc_multi(m.mat, MS, MSS);
+    const mc::MultigridResult<T> r = mc::ctmc_multigrid(m.mat, MS, MSS);
     AggregateResult<T> out;
     out.p = r.p;
     out.eps = r.eps;

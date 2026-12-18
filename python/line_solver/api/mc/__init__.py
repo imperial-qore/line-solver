@@ -87,7 +87,7 @@ _LAZY_SUBMODULES = {
     'ctmc_courtois': '.aggregation',
     'ctmc_kms': '.aggregation',
     'ctmc_takahashi': '.aggregation',
-    'ctmc_multi': '.aggregation',
+    'ctmc_multigrid': '.aggregation',
     'ctmc_passage_ph': '.passage',
     'ctmc_passage_lst': '.passage',
     'ctmc_passage_moments': '.passage',
@@ -107,6 +107,8 @@ _LAZY_SUBMODULES = {
     'dtmc_cosimla': '.cosimla',
     'ctmc_stmonotone': '.stmonotone',
     'dtmc_stmonotone': '.stmonotone',
+    'ctmc_pseudostochcomp': '.pseudostochcomp',
+    'ctmc_testpf_kolmogorov': '.pseudostochcomp',
 }
 
 
@@ -191,7 +193,7 @@ __all__ = [
     'ctmc_courtois',
     'ctmc_kms',
     'ctmc_takahashi',
-    'ctmc_multi',
+    'ctmc_multigrid',
     # Saddlepoint approximation of the MAP counting process (Daniels 1954)
     'ctmc_saddlepoint',
     'K2_MIN',
@@ -204,4 +206,7 @@ __all__ = [
     # St-monotone upper bounds (Abu-Amsha and Vincent 1998)
     'ctmc_stmonotone',
     'dtmc_stmonotone',
+    # Pseudo stochastic complement and Kolmogorov product-form test
+    'ctmc_pseudostochcomp',
+    'ctmc_testpf_kolmogorov',
 ]

@@ -19,7 +19,9 @@
  *           CHAIN LEVEL, an open one through the closed-form BCMP derivatives,
  *           whose stations decouple. Exact to working precision and cheaper
  *           than one extra solve, but defined only where the recursion is:
- *           single-server stations plus delays, and not a mixed model.
+ *           single-server stations plus delays. A MIXED model differentiates
+ *           the mixed MVA of pfqn_mvamx: the closed chains see the demands
+ *           inflated by 1/(1-U_open), the open classes the closed queue.
  *
  *   `fd`    Forward or central differences on the CALLER'S OWN solver. The
  *           service at (station, class) is rate-scaled by (1 +/- h), the same
@@ -54,9 +56,11 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <functional>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "line/api/pfqn/pfqn_sens.h"
@@ -106,7 +110,10 @@ struct SensTable {
     std::string method;  ///< "exact" or "fd", the branch actually taken
     /** Relative finite-difference step of each row; empty on the exact branch. */
     std::vector<double> step;
-    /** The analytic Jacobian, set only on the CLOSED exact branch. */
+    /**
+     * The analytic Jacobian, set on the CLOSED exact branch and, for the closed
+     * chains on their inflated demands, on the MIXED one.
+     */
     bool has_jacobian = false;
     pfqn::SensResult<T> jacobian;
 };
@@ -114,8 +121,8 @@ struct SensTable {
 namespace detail {
 
 /**
- * Scope of the analytic branch: single-server stations (a delay is allowed) and
- * not a mixed open-and-closed model. Class switching IS supported -- the branch
+ * Scope of the analytic branch: single-server stations (a delay is allowed), in
+ * an open, closed or mixed model. Class switching IS supported -- the branch
  * aggregates classes into chains before differentiating.
  */
 template <class T>
@@ -132,15 +139,6 @@ bool sens_exact_in_scope(const qn::NetworkStruct<T>& sn, std::string& why) {
             why = "exact sensitivities support single-server stations only";
             return false;
         }
-    bool any_open = false, any_closed = false;
-    for (double n : p.N) {
-        if (std::isinf(n)) any_open = true;
-        else any_closed = true;
-    }
-    if (any_open && any_closed) {
-        why = "exact sensitivities do not yet support mixed (open+closed) networks";
-        return false;
-    }
     return true;
 }
 
@@ -216,9 +214,11 @@ SensTable<T> solver_sensitivity_table(qn::NetworkStruct<T>& sn, const SensOption
 
     if (use_exact) {
         out.method = "exact";
-        bool is_open = false;
-        for (double n : p.N)
+        bool is_open = false, any_closed = false;
+        for (double n : p.N) {
             if (std::isinf(n)) is_open = true;
+            else any_closed = true;
+        }
 
         Matrix<T> rates(Mq, R, zero);
         for (std::size_t i = 0; i < Mq; ++i) {
@@ -252,7 +252,116 @@ SensTable<T> solver_sensitivity_table(qn::NetworkStruct<T>& sn, const SensOption
             Nc[c] = static_cast<int>(nsum + 0.5);
         }
 
-        if (!is_open) {
+        if (is_open && any_closed) {
+            // Mixed: differentiated mixed MVA (pfqn_mvamx). The open chains load
+            // station i with Uo(i) = sum of rho(i,r) = lambdac(c)*D(i,r); the
+            // closed chains are solved by MVA on Dt(i,k) = Dc(i,k)/(1-Uo(i)); an
+            // open class sees the closed queue at its arrival instants,
+            //   Q(i,r) = rho(i,r)*(1+Qct(i))/(1-Uo(i)),  Qct(i) = sum_k Q(i,k).
+            // A closed rate enters only Dt(i,k) of its own chain, with chain
+            // factor -D(i,r)/mu(i,r)/(1-Uo(i)); an open rate moves Uo(i), and
+            // through it every Dt(i,k) at that station.
+            std::vector<bool> open_class(R, false);
+            for (std::size_t r = 0; r < R; ++r) open_class[r] = std::isinf(p.N[r]);
+            std::vector<std::size_t> closed_chains;
+            std::vector<long> k_of(C, -1);
+            for (std::size_t c = 0; c < C; ++c) {
+                bool has_open = false;
+                for (std::size_t r = 0; r < R; ++r)
+                    if (sn.chains[c][r] && open_class[r]) has_open = true;
+                if (!has_open) {
+                    k_of[c] = static_cast<long>(closed_chains.size());
+                    closed_chains.push_back(c);
+                }
+            }
+            const std::size_t Ck = closed_chains.size();
+            Matrix<T> rho(Mq, R, zero);
+            std::vector<T> Uo(Mq, zero);
+            for (std::size_t i = 0; i < Mq; ++i)
+                for (std::size_t r = 0; r < R; ++r) {
+                    if (open_class[r] && p.D(i, r) > zero) rho(i, r) = T(lambdac[chain_of[r]] * p.D(i, r));
+                    Uo[i] = T(Uo[i] + rho(i, r));
+                }
+            // An open load at or above 1 leaves the mixed model without a steady
+            // state; the inflated demands Dc/(1-Uo) would then be negative or Inf.
+            for (std::size_t i = 0; i < Mq; ++i) {
+                if (!(Uo[i] < one)) {
+                    char buf[256];
+                    std::snprintf(buf, sizeof(buf),
+                                  "getSensitivityTable: the open classes load station %zu to %g >= 1; "
+                                  "the mixed model is unstable and has no exact sensitivities.",
+                                  i + 1, num_traits<T>::to_double(Uo[i]));
+                    throw InputError(ErrorKind{"Unstable"}, buf);
+                }
+            }
+            Matrix<T> Dt(Mq, Ck, zero);
+            std::vector<int> Nk(Ck, 0);
+            std::vector<T> Zk(Ck, zero);
+            for (std::size_t k = 0; k < Ck; ++k) {
+                const std::size_t c = closed_chains[k];
+                Nk[k] = Nc[c];
+                Zk[k] = Zc[c];
+                for (std::size_t i = 0; i < Mq; ++i) Dt(i, k) = T(Dc(i, c) / (one - Uo[i]));
+            }
+            const pfqn::SensResult<T> s = pfqn::pfqn_sens(Dt, Nk, Zk);
+            out.has_jacobian = true;
+            out.jacobian = s;
+            for (std::size_t i = 0; i < Mq; ++i) {
+                const T den = T(one - Uo[i]);
+                T Qct = zero;
+                for (std::size_t k = 0; k < Ck; ++k) Qct = T(Qct + s.QN(i, k));
+                for (std::size_t r = 0; r < R; ++r) {
+                    if (!mask[i][r]) continue;
+                    const std::size_t c = chain_of[r];
+                    const T rate = rates(i, r);
+                    const T Dir = p.D(i, r);
+                    if (k_of[c] >= 0) {
+                        const std::size_t k = static_cast<std::size_t>(k_of[c]);
+                        const T visits = T(Dir * rate);
+                        const std::size_t pidx = i * Ck + k;
+                        const T chain = T(-Dir / rate);   // dDc(i,c)/dmu(i,r)
+                        const T chainT = T(chain / den);  // dDt(i,k)/dmu(i,r)
+                        const T Xc = s.XN[k];
+                        const T Qc = s.QN(i, k);
+                        const T dXc = T(s.dX(k, pidx) * chainT);
+                        const T dQc = T(s.dQ[pidx](i, k) * chainT);
+                        const T alpha = T(Dir / Dc(i, c));
+                        const T dalpha = T(chain * (Dc(i, c) - Dir) / (Dc(i, c) * Dc(i, c)));
+                        const T Qir = T(alpha * Qc);
+                        const T dQir = T(dalpha * Qc + alpha * dQc);
+                        const T Tir = T(Xc * visits);
+                        const T dTir = T(dXc * visits);
+                        dT(i, r) = dTir;
+                        dQ(i, r) = dQir;
+                        dU(i, r) = T(dXc * Dir + Xc * chain);
+                        if (Tir > zero) dR(i, r) = T((dQir * Tir - Qir * dTir) / (Tir * Tir));
+                    } else {
+                        const T drho = T(-rho(i, r) / rate);
+                        const T dUo = drho;  // own class only
+                        // dQct(i)/dmu(i,r), through every inflated demand at station i
+                        T dQct = zero;
+                        for (std::size_t k2 = 0; k2 < Ck; ++k2) {
+                            const std::size_t c2 = closed_chains[k2];
+                            if (!(Dc(i, c2) > zero)) continue;
+                            const T dDt = T(Dc(i, c2) * dUo / (den * den));
+                            const std::size_t p2 = i * Ck + k2;
+                            T sumdQ = zero;
+                            for (std::size_t k = 0; k < Ck; ++k) sumdQ = T(sumdQ + s.dQ[p2](i, k));
+                            dQct = T(dQct + sumdQ * dDt);
+                        }
+                        const T G = T(one + Qct);
+                        const T svct = T(one / rate);
+                        const T dsvct = T(-svct / rate);
+                        dQ(i, r) = T(drho * G / den + rho(i, r) * dQct / den
+                                     + rho(i, r) * G * dUo / (den * den));
+                        dR(i, r) = T(dsvct * G / den + svct * dQct / den
+                                     + svct * G * dUo / (den * den));
+                        dU(i, r) = drho;
+                        dT(i, r) = zero;  // open throughput = lambda*visits, fixed
+                    }
+                }
+            }
+        } else if (!is_open) {
             const pfqn::SensResult<T> s = pfqn::pfqn_sens(Dc, Nc, Zc);
             out.has_jacobian = true;
             out.jacobian = s;
@@ -328,6 +437,31 @@ SensTable<T> solver_sensitivity_table(qn::NetworkStruct<T>& sn, const SensOption
         }
         steps.assign(Mq, std::vector<double>(R, h));
 
+        // Keep the original law and the caches refresh_rates replaces. Restoring
+        // them by move also works when refreshing or solving the perturbed model throws.
+        auto solve_at = [&](std::size_t st, std::size_t r, const T& scale,
+                            std::size_t pair = 0, std::size_t pairs = 0) {
+            auto perturbed = lang::dist_scale_rate(sn.service[st - 1][r], scale);
+            struct RestoreService {
+                qn::NetworkStruct<T>& sn;
+                std::size_t station, cls;
+                Distrib<T> service;
+                Matrix<T> rates, scv;
+                std::vector<std::vector<bool>> disabled;
+                ~RestoreService() {
+                    sn.service[station][cls] = std::move(service);
+                    sn.rates = std::move(rates);
+                    sn.scv = std::move(scv);
+                    sn.disabled = std::move(disabled);
+                }
+            } restore{sn, st - 1, r, std::move(sn.service[st - 1][r]), std::move(sn.rates),
+                      std::move(sn.scv), std::move(sn.disabled)};
+            sn.service[st - 1][r] = std::move(perturbed);
+            sn.refresh_rates();
+            if (pairs) opt.replicate(pair, pairs);
+            return solve();
+        };
+
         // A simulator differenced centrally with no step given takes the tuned
         // step, provided the caller can replicate its engine.
         const bool tuned = central && !(opt.step > 0.0) && opt.simulation &&
@@ -343,33 +477,30 @@ SensTable<T> solver_sensitivity_table(qn::NetworkStruct<T>& sn, const SensOption
                 for (std::size_t r = 0; r < R; ++r) {
                     if (!mask[i][r]) continue;
                     const T rate = sn.rates(st - 1, r);
-                    const Distrib<T> saved = sn.service[st - 1][r];
                     // The variable is the relative perturbation x, mu -> mu(1+x),
                     // so d(.)/dmu = f'(0)/mu.
                     auto fhat = [&](double x, std::size_t k) {
-                        sn.set_service(st, r + 1, lang::dist_scale_rate(
-                            saved, T(one + num_traits<T>::from_double(x))));
-                        sn.refresh_rates();
-                        opt.replicate(k, FD_EMCFD_PAIRS);
-                        const mva::MvaSolution<T> s = solve();
+                        const auto s = solve_at(st, r, T(one + num_traits<T>::from_double(x)),
+                                                k, FD_EMCFD_PAIRS);
                         return std::vector<double>{
                             num_traits<T>::to_double(s.Tp(st - 1, r)),
                             num_traits<T>::to_double(s.R(st - 1, r)),
                             num_traits<T>::to_double(s.Q(st - 1, r)),
                             num_traits<T>::to_double(s.U(st - 1, r))};
                     };
-                    sim::SimFdEmcfdResult res;
-                    try {
-                        res = sim::sim_fd_emcfd(fhat, 0.0, FD_EMCFD_PAIRS, eo);
-                    } catch (...) {
-                        opt.replicate(0, 0);
-                        sn.set_service(st, r + 1, saved);
-                        sn.refresh_rates();
-                        throw;
-                    }
+                    struct ResetOnFailure {
+                        const SensOptions& opt;
+                        bool active = true;
+                        ~ResetOnFailure() {
+                            if (!active) return;
+                            try { opt.replicate(0, 0); } catch (...) {
+                                // Keep the solve failure if resetting the replication also fails.
+                            }
+                        }
+                    } reset{opt};
+                    const auto res = sim::sim_fd_emcfd(fhat, 0.0, FD_EMCFD_PAIRS, eo);
+                    reset.active = false;
                     opt.replicate(0, 0);
-                    sn.set_service(st, r + 1, saved);
-                    sn.refresh_rates();
                     dT(i, r) = T(num_traits<T>::from_double(res.grad[0]) / rate);
                     dR(i, r) = T(num_traits<T>::from_double(res.grad[1]) / rate);
                     dQ(i, r) = T(num_traits<T>::from_double(res.grad[2]) / rate);
@@ -384,18 +515,12 @@ SensTable<T> solver_sensitivity_table(qn::NetworkStruct<T>& sn, const SensOption
             for (std::size_t r = 0; r < R; ++r) {
                 if (!mask[i][r]) continue;
                 const T rate = sn.rates(st - 1, r);
-                const Distrib<T> saved = sn.service[st - 1][r];
-
-                sn.set_service(st, r + 1, lang::dist_scale_rate(saved, T(one + hT)));
-                sn.refresh_rates();
-                const mva::MvaSolution<T> up = solve();
+                const auto up = solve_at(st, r, T(one + hT));
 
                 mva::MvaSolution<T> down = base;
                 T denom = T(rate * hT);
                 if (central) {
-                    sn.set_service(st, r + 1, lang::dist_scale_rate(saved, T(one - hT)));
-                    sn.refresh_rates();
-                    down = solve();
+                    down = solve_at(st, r, T(one - hT));
                     denom = T(num_traits<T>::from_int(2) * rate * hT);
                 }
 
@@ -403,11 +528,6 @@ SensTable<T> solver_sensitivity_table(qn::NetworkStruct<T>& sn, const SensOption
                 dR(i, r) = T((up.R(st - 1, r) - down.R(st - 1, r)) / denom);
                 dQ(i, r) = T((up.Q(st - 1, r) - down.Q(st - 1, r)) / denom);
                 dU(i, r) = T((up.U(st - 1, r) - down.U(st - 1, r)) / denom);
-
-                // Restore before moving on: the sweep perturbs one pair at a
-                // time and every later quotient is taken at the base point.
-                sn.set_service(st, r + 1, saved);
-                sn.refresh_rates();
             }
         }
         }  // fixed step

@@ -168,7 +168,8 @@ public class MixedExamplesTest {
         // Order: Delay(ClosedClass), Delay(OpenClass), Queue1(ClosedClass), Queue1(OpenClass), Source(OpenClass)
         // Previous MAPE: 0.0149%, Max APE: 0.0401%
         double[] expectedQLen = {1.432140442763843, 0.022364635766946736, 0.5678595572361587, 0.1566547665243441, 0.0};
-        double[] expectedUtil = {1.432140442763843, 0.022364635766946736, 0.41619675631087777, 0.0843534790672761, 0.0};
+        // At the PS queue, U = X E[S]; the closed-class HyperExp mean is 0.1/1 + 0.9/10.
+        double[] expectedUtil = {1.432140442763843, 0.022364635766946736, 2.1551993949944928 * 0.19, 0.0843534790672761, 0.0};
         double[] expectedRespT = {0.6780686819478576, 0.22557787348441294, 0.2634835359340892, 1.8571227678636042, 0.0};
         double[] expectedResidT = {0.6780686819478576, 0.22557787348441294, 0.2634835359340892, 1.8571227678636042, 0.0};
         double[] expectedArvR = {2.1551993949944928, 0.10000000000000071, 2.1120875818210583, 0.09914374766234374, 0.0};

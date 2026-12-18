@@ -50,11 +50,13 @@ public final class Qsys_mg1_sjf {
             throw new LineInputException(ErrorId.input("Unstable"),
                     String.format("unstable system: rho = %g >= 1", rho_util));
         }
-        boolean anyDet = false;
+        boolean anyDet = false, allExp = true, allDet = true;
         for (int r = 0; r < K; r++) {
             if (cs[r] == 0.0) anyDet = true;
+            allExp &= cs[r] == 1.0;
+            allDet &= cs[r] == 0.0;
         }
-        if (anyDet) {
+        if (anyDet || allExp) {
             // A deterministic class puts an atom in the size law, which the grid
             // below cannot carry (the Tijms fit needs cs > 0, and the trapezoid
             // rule smears the jump of rho(x)). Use the exact quadrature over the
@@ -76,7 +78,7 @@ public final class Qsys_mg1_sjf {
             resd.put("meanQueueLength", new Matrix(Qd));
             resd.put("utilization", rho_util);
             resd.put("conservationResidual", sx - rho_util * lES2 / (2 * (1 - rho_util)));
-            resd.put("analyzer", "exact:M/G/1-SJF");
+            resd.put("analyzer", allDet ? "exact:M/G/1-SJF" : "two-moment:M/G/1-SJF");
             return new QsysPrioRes(new Matrix(Wd), Qs / (1 + Qs), resd);
         }
         Fit[] fits = new Fit[K];
@@ -137,7 +139,7 @@ public final class Qsys_mg1_sjf {
         res.put("meanQueueLength", new Matrix(Qr));
         res.put("utilization", rho_util);
         res.put("conservationResidual", lambda_total * trapz(x, xfW) - rho_util * lES2 / (2 * (1 - rho_util)));
-        res.put("analyzer", "exact:M/G/1-SJF");
+        res.put("analyzer", "two-moment:M/G/1-SJF");
         return new QsysPrioRes(new Matrix(W), rho_total, res);
     }
 

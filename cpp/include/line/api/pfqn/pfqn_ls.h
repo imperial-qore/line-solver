@@ -155,7 +155,13 @@ LsResult<T> pfqn_ls(const Matrix<T>& L0, const std::vector<T>& N, const std::vec
         T lG = zero;
         for (std::size_t r = 0; r < R; ++r) {
             lG -= detail::num_factln<T>(N[r]);
-            if (!Z.empty() && Z[r] > zero) lG += N[r] * log(Z[r]);
+            // MATLAB guards on N(r)>0, not Z(r)>0: a populated class with no think time
+            // and no demand has nowhere to be, G = 0 and lG = -Inf (log(0) is -Inf in
+            // double and in cpp_bin_float alike). An absent Z is all zeros, as in MATLAB.
+            if (N[r] > zero) {
+                const T Zr = Z.empty() ? zero : Z[r];
+                lG += N[r] * log(Zr);
+            }
         }
         res.lG = lG;
         res.G = exp(lG);

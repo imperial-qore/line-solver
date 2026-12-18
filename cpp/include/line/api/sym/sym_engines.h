@@ -56,15 +56,12 @@
 #include <string>
 #include <vector>
 
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 #include "line/api/sym/sage_rest_engine.h"
 #include "line/api/sym/sym_engine.h"
 #include "line/io/docker_image.h"
 #include "line/io/line_ports.h"
 #include "line/util/error.h"
+#include "line/util/platform.h"
 #include "line/util/subprocess.h"
 
 namespace line {
@@ -117,25 +114,12 @@ inline std::string lower(const std::string& s) {
 
 /** An unused local TCP port, obtained the way the JAR does: bind port 0. */
 inline int free_port() {
-    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) throw SymEngineError("SymEngines: cannot open a socket to pick a free port");
-    struct sockaddr_in addr;
-    std::memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port = 0;
-    if (::bind(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0) {
-        ::close(fd);
-        throw SymEngineError("SymEngines: cannot bind a free port");
-    }
-    socklen_t len = sizeof(addr);
-    if (::getsockname(fd, reinterpret_cast<struct sockaddr*>(&addr), &len) != 0) {
-        ::close(fd);
-        throw SymEngineError("SymEngines: cannot read the bound port");
-    }
-    const int port = static_cast<int>(ntohs(addr.sin_port));
-    ::close(fd);
-    return port;
+    std::string stage;
+    const int port = platform::free_loopback_port(stage);
+    if (port >= 0) return port;
+    if (stage == "socket") throw SymEngineError("SymEngines: cannot open a socket to pick a free port");
+    if (stage == "bind") throw SymEngineError("SymEngines: cannot bind a free port");
+    throw SymEngineError("SymEngines: cannot read the bound port");
 }
 
 /** Checks that a service is line-sage-rest and not another line-*-rest one. */
@@ -173,12 +157,7 @@ inline bool serves_required_routes(const SageRestEngine& engine) {
     return false;
 }
 
-inline void sleep_millis(long millis) {
-    struct timespec ts;
-    ts.tv_sec = millis / 1000;
-    ts.tv_nsec = (millis % 1000) * 1000000L;
-    ::nanosleep(&ts, nullptr);
-}
+inline void sleep_millis(long millis) { platform::sleep_millis(millis); }
 
 }  // namespace detail
 

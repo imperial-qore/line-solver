@@ -44,6 +44,7 @@ def write_jmva(sn: NetworkStruct, output_path: str, options: Optional[Dict[str, 
     Lchain = demands.Lchain      # Dchain in JMVA context = Lchain
     STchain = demands.STchain
     Vchain = demands.Vchain
+    refstatchain = np.asarray(demands.refstatchain).ravel().astype(int)
     Nchain = demands.Nchain.flatten()
 
     # Parameters element
@@ -183,13 +184,14 @@ def write_jmva(sn: NetworkStruct, output_path: str, options: Optional[Dict[str, 
         class_ref = SubElement(ref_stations, 'Class')
         class_ref.set('name', f'Chain{c+1:02d}')
 
-        # Get reference station for this chain
+        # Get reference station for this chain: JMVA carries one reference
+        # station per chain, so the chain anchor is what the document can
+        # express (see sn_get_refstat_chain)
         if sn.inchain is not None and c < len(sn.inchain):
             inchain = sn.inchain[c]
             if len(inchain) > 0:
-                first_class = int(inchain[0])
-                if sn.refstat is not None and first_class < len(sn.refstat):
-                    refstat_idx = int(sn.refstat[first_class])
+                if sn.refstat is not None:
+                    refstat_idx = int(refstatchain[c])
                     # An open chain's refstat is the Source, which the document does not carry;
                     # name the first station that is neither Source nor Sink, as MATLAB does
                     if sn.nodetype[int(sn.stationToNode[refstat_idx])] == NodeType.SOURCE:

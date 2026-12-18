@@ -174,6 +174,12 @@ public class JobClass extends NetworkElement implements Serializable {
      */
     public void setPriority(int p) {
         this.priority = p;
+        // sn.classprio is read from the class when the struct is built, so a cached
+        // struct must go, as in setPatience.
+        Network owner = owningModel();
+        if (owner != null) {
+            owner.resetStruct();
+        }
     }
 
     /**
@@ -375,6 +381,25 @@ public class JobClass extends NetworkElement implements Serializable {
 
         this.patience = distribution;
         this.impatienceType = impatienceType;
+        // The class-level patience is read into sn (patienceProc, impatience*) when the
+        // struct is built, so a cached struct must go: without this a patience set after
+        // the first getStruct() was silently ignored by the next solve. Queue.setPatience
+        // invalidates the same way.
+        Network owner = owningModel();
+        if (owner != null) {
+            owner.resetStruct();
+        }
+    }
+
+    /**
+     * The network this class is registered with, whose cached struct a class-level
+     * setter must discard. Null for a class built from its type alone, which belongs
+     * to no model; the concrete classes that take a model override this.
+     *
+     * @return the owning network, or null
+     */
+    protected Network owningModel() {
+        return null;
     }
 
     /**
@@ -553,6 +578,12 @@ public class JobClass extends NetworkElement implements Serializable {
      */
     public void setImmediateFeedback(boolean enabled) {
         this.immediateFeedback = enabled;
+        // sn.immfeed is read from the class when the struct is built, so a cached
+        // struct must go, as in setPatience.
+        Network owner = owningModel();
+        if (owner != null) {
+            owner.resetStruct();
+        }
     }
 
     /**

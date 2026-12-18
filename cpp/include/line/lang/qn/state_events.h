@@ -151,6 +151,14 @@ std::pair<T, std::vector<T>> to_marginal_aggr(const NetworkStruct<T>& sn, std::s
     // an arrival branch could compare against a capacity.
     if (nd.nodetype == NodeType::Source) return std::make_pair(zero, nir);
 
+    // Matching (FCFM): count the class tags of the ordered (class, phase) word.
+    if (sn.stations[ist - 1].sched == SchedStrategy::FCFM) {
+        nir = matching::count_waiting(sn, ind, state_i);
+        T ni = zero;
+        for (std::size_t r = 0; r < R; ++r) ni += nir[r];
+        return std::make_pair(ni, nir);
+    }
+
     std::vector<std::size_t> K(R, 1), Ks(R, 0);
     std::size_t srvw = 0;
     for (std::size_t r = 0; r < R; ++r) {
@@ -413,6 +421,17 @@ double reply_blocked(const NetworkStruct<T>& sn, std::size_t ind, const std::vec
 /** Defined below; the departure branch records a server held for a reply. */
 template <class T>
 ReplyBlockInfo reply_block_info(const NetworkStruct<T>& sn, std::size_t ind);
+
+/**
+ * Column of the server breakdown status (1 = up, 0 = down) in a full node row.
+ * It trails every local variable except the reply counters, which
+ * `State.fromMarginal` appends after it, so it sits just ahead of that block.
+ */
+template <class T>
+std::size_t breakdown_status_col(const NetworkStruct<T>& sn, std::size_t ind,
+                                 const std::vector<T>& inspace) {
+    return inspace.size() - 1 - reply_block_info(sn, ind).width;
+}
 
 /** Defined below; servers held for pending replies, weighted by server parallelism. */
 template <class T>
@@ -1672,8 +1691,22 @@ template <class T>
 std::string state_impatience_unsupported(const NetworkStruct<T>& sn, const std::string& solver) {
     // RENEGE fires at (waiting jobs) * impatienceMu with no per-job patience phase, so the law
     // must be EXPONENTIAL, not merely Markovian (MATLAB sn_patience_exp_refusal)
-    const std::string patWhy = ::line::api::sn_patience_exp_refusal(sn);
-    if (!patWhy.empty()) return patWhy + " Use SolverLDES or SolverJMT for any other patience.";
+    // A Matching (FCFM) station is the exception: its word keeps a patience phase per waiting
+    // job (matching_station.h), so any Markovian law runs there, but the word is enumerated up
+    // to the capacity, which must therefore be finite.
+    for (std::size_t i = 0; i < sn.stations.size(); ++i) {
+        const bool fcfm = sn.stations[i].sched == SchedStrategy::FCFM;
+        for (std::size_t r = 0; r < sn.nclasses; ++r) {
+            const std::string patWhy = fcfm ? ::line::api::sn_patience_refusal(sn, i, r)
+                                            : ::line::api::sn_patience_exp_refusal(sn, i, r);
+            if (!patWhy.empty())
+                return fcfm ? patWhy : patWhy + " Use SolverLDES or SolverJMT for any other patience.";
+        }
+        if (fcfm && matching::capacity(sn, i + 1) < 0)
+            return solver + " needs a finite capacity at Matching node " +
+                   sn.nodes[sn.node_of_station(i + 1) - 1].name +
+                   " (setCap). Use SolverNC for the infinite-buffer product form.";
+    }
     for (std::size_t i = 0; i < sn.stations.size(); ++i) {
         const Station<T>& st = sn.stations[i];
         for (std::size_t r = 0; r < st.balking.size(); ++r)
@@ -2089,12 +2122,13 @@ EventOutcome<T> after_event_station_breakdown(const NetworkStruct<T>& sn, std::s
                                               const T& mu) {
     EventOutcome<T> out;
     if (inspace.empty() || !sn.has_breakdown_node(ind)) return out;
-    const double status = num_traits<T>::to_double(inspace.back());
+    const std::size_t col = breakdown_status_col(sn, ind, inspace);
+    const double status = num_traits<T>::to_double(inspace[col]);
     // A failure needs an UP server and a repair a DOWN one; anything else is
     // not an admissible transition and must produce no edge at all.
     if ((up && status != 0) || (!up && status != 1)) return out;
     std::vector<T> row = inspace;
-    row.back() = num_traits<T>::from_int(up ? 1 : 0);
+    row[col] = num_traits<T>::from_int(up ? 1 : 0);
     // The rate is the station's own breakdownMu / repairMu unless the caller
     // supplies one; no caller does today, so the struct is the source of truth.
     T rate = mu;
@@ -2905,13 +2939,24 @@ EventOutcome<T> after_event_station_base(const NetworkStruct<T>& sn, std::size_t
                                          const std::vector<T>& inspace, EventType event,
                                          std::size_t cls, bool no_promote = false,
                                          const T& aux_rate = num_traits<T>::from_int(0)) {
+    // MATCHING (FCFM) stations keep an ordered word of (class, patience phase)
+    // pairs and pair jobs off on arrival (matching_station.h): ARV matches or
+    // enqueues, PHASE and RENEGE move the patience of a waiting job, and no
+    // other event (DEP included) has a successor.
+    if (matching::is_matching_node(sn, ind)) {
+        EventOutcome<T> out;
+        matching::after_event(sn, ind, inspace, event, cls, out.space, out.rate, out.prob);
+        pad_tags(out);
+        return out;
+    }
     // SERVER BREAKDOWN, `afterEventStation.m:36-65`. A down server (trailing
     // status 0) does not serve, so DEP and PHASE produce nothing -- unless a
     // degraded down-server rate is configured for the class, in which case the
     // up-server outcome is computed below and its rates rescaled by
     // downRate/upRate. Gating here keeps every scheduling branch unaware of it.
     if ((event == EventType::DEP || event == EventType::PHASE) && !inspace.empty() &&
-        sn.has_breakdown_node(ind) && num_traits<T>::to_double(inspace.back()) == 0) {
+        sn.has_breakdown_node(ind) &&
+        num_traits<T>::to_double(inspace[breakdown_status_col(sn, ind, inspace)]) == 0) {
         const std::size_t ist = sn.nodes[ind - 1].station;
         const T down = sn.breakdownparam.at(ist).down_rate_of(cls);
         if (!(down > num_traits<T>::from_int(0))) return EventOutcome<T>();
@@ -5751,6 +5796,11 @@ std::vector<Sync<T>> refresh_sync(
     const std::size_t local = sn.nodes.size() + 1;  // the dummy passive node
     const T one = num_traits<T>::from_int(1);
     std::vector<Sync<T>> sync;
+    // The departures read the routing with the pass-through Routers folded out
+    // (`rt_dynamics`), so a job crosses such a Router inside the departure that
+    // sends it there: the Router emits no synchronization and its block stays
+    // zero, exactly as when it was not stateful.
+    const Matrix<T> rtd = sn.rt_dynamics();
 
     for (std::size_t ind = 1; ind <= sn.nodes.size(); ++ind) {
         const NodeDef& nd = sn.nodes[ind - 1];
@@ -5761,8 +5811,15 @@ std::vector<Sync<T>> refresh_sync(
             // ROUND-ROBIN station is the exception: its quantum clock moves
             // (and expires) whatever the service phase count, as in
             // `refreshSync.m`.
-            if (ist != 0 && (sn.phases_of(ist, r) > 1 ||
-                             (sn.stations[ist - 1].sched == SchedStrategy::RR && sn.phases_of(ist, r) > 0))) {
+            // At a MATCHING (FCFM) station nothing is served; the phase that
+            // moves is the patience phase of a waiting job, so the action
+            // exists when the patience law has more than one phase.
+            const bool fcfm_phase = ist != 0 && sn.stations[ist - 1].sched == SchedStrategy::FCFM &&
+                                    matching::has_patience(sn, ist, r - 1) &&
+                                    matching::patience_map(sn, ist, r - 1).order() > 1;
+            if (ist != 0 && sn.stations[ist - 1].sched == SchedStrategy::FCFM ? fcfm_phase
+                : (ist != 0 && (sn.phases_of(ist, r) > 1 ||
+                             (sn.stations[ist - 1].sched == SchedStrategy::RR && sn.phases_of(ist, r) > 0)))) {
                 Sync<T> s;
                 s.active = SyncEvent<T>{EventType::PHASE, ind, r, one};
                 s.passive = SyncEvent<T>{EventType::LOCAL, local, r, one};
@@ -5837,7 +5894,7 @@ std::vector<Sync<T>> refresh_sync(
                     sync.push_back(s2);
                 }
             }
-            if (!nd.stateful) continue;
+            if (!nd.stateful || nd.passthrough) continue;
             // A stateful Fork emits no departure sync: the atomic multi-branch
             // emission is a fork firing synchronization instead.
             if (nd.nodetype == NodeType::Fork) continue;
@@ -5889,10 +5946,10 @@ std::vector<Sync<T>> refresh_sync(
 
             const std::size_t isf = sn.stateful_index(ind);
             for (std::size_t jnd = 1; jnd <= sn.nodes.size(); ++jnd) {
-                if (!sn.nodes[jnd - 1].stateful) continue;
+                if (!sn.nodes[jnd - 1].stateful || sn.nodes[jnd - 1].passthrough) continue;
                 const std::size_t jsf = sn.stateful_index(jnd);
                 for (std::size_t s = 1; s <= R; ++s) {
-                    const T p = sn.rt((isf - 1) * R + (r - 1), (jsf - 1) * R + (s - 1));
+                    const T p = rtd((isf - 1) * R + (r - 1), (jsf - 1) * R + (s - 1));
                     if (num_traits<T>::to_double(p) <= 0) continue;
                     Sync<T> ns;
                     ns.active = SyncEvent<T>{EventType::DEP, ind, r, one};

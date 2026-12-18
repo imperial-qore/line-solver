@@ -446,17 +446,14 @@ public final class Pfqn_nc {
             lG = ret.lG;
         } else if ("divdiff".equals(options.method)) {
             // Divided-difference closed form, Casale (SIGMETRICS 2017), Eqs. (15) and
-            // (16). Load-independent single-server queues only: a think time needs the
-            // integral form of Corollary 3.4, which is not implemented. Unlike the
-            // default route below this one keeps Pfqn_explicit's warnings, since a
-            // caller that named the method has no fallback.
-            if (Z.sumCols().elementSum() > 0) {
-                throw new IllegalArgumentException(
-                        "pfqn_nc: the 'divdiff' method requires a model without think time, "
-                                + "which needs the integral form of Corollary 3.4. Use 'ca' or "
-                                + "'default'.");
-            }
-            Pfqn_explicit.Result ex = Pfqn_explicit.pfqn_explicit(L, N);
+            // (16), over load-independent single-server queues; a think time enters
+            // through Corollary 3.4 as the delay of each single-class constant of the
+            // outer sum (see Pfqn_explicit). Unlike the default route below this one
+            // keeps Pfqn_explicit's warnings, since a caller that named the method has
+            // no fallback.
+            // Routing and demand scaling can leave equivalent poles several ulps apart.
+            Pfqn_explicit.Result ex = Pfqn_explicit.pfqn_explicit(L, N, 16 * Math.ulp(1.0), "auto",
+                    Double.POSITIVE_INFINITY, Z.sumCols());
             lG = ex.lG;
             method = "divdiff/" + ex.method;
         } else if ("default".equals(options.method) || "adaptive".equals(options.method)) {

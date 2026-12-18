@@ -30,9 +30,11 @@
  *
  * A LAYEREDNETWORK document (`modelType: LayeredNetwork`) is dispatched to the
  * native LN engine, `ldes_ln_engine_solve`, and answered with the layered
- * document of `LDESResultIO.saveLN` (see `ln_result_json`). Flags that engine
- * has no counterpart for (transient, histograms, busy periods, warm starts,
- * slotted time, replications) are refused by name.
+ * document of `LDESResultIO.saveLN` (see `ln_result_json`). That engine honours
+ * --tranfilter/--warmupfrac, --cimethod (with --obmoverlap, --ciminbatch,
+ * --ciminobs, --spectrallowfreqfrac), --replications and --slotted/--slotlength
+ * (since 2026-12-06); flags it has no counterpart for (transient, histograms,
+ * busy periods, warm starts) are refused by name.
  *
  * WHAT IS NOT HERE. `--rest`/server mode belongs to `line_cli` and is refused
  * with the reason rather than accepted and dropped.
@@ -56,8 +58,8 @@
 #include "line/io/lqn_json_reader.h"
 #include "line/io/network_reader.h"
 #include "line/solvers/ldes/ldes_engine.h"
+#include "line/solvers/ldes/ldes_getavg.h"
 #include "line/solvers/ldes/ldes_ln_engine.h"
-#include "line/api/sn/sn_arvr_state_dependent_balance.h"
 #include "line/solvers/wrappers/ldes/ldes_options.h"
 #include "line/util/error.h"
 
@@ -66,10 +68,23 @@ namespace {
 using line::ldes::LdesOptions;
 using line::ldes::LdesResult;
 
+// WIRE PROTOCOL of this engine, printed by `ldes --protocol`. The clients
+// (MATLAB getLdesNativePath, Python _native_protocol_ok) refuse a native binary
+// that does not answer with at least the level they require and fall back to
+// ldes.jar. Level 1: the model reader REFUSES a top-level or node key it does
+// not consume (network_reader.h reject_unconsumed_model_keys), so a block such
+// as globalDependence or serverParallelism can no longer be silently dropped.
+// A binary from before that gate answers `unknown command`, which is exactly
+// how the clients recognise it as stale. Bump it, in step with the JAR's
+// LdesCLI.PROTOCOL and both clients, whenever an older reader would misread a
+// document the clients now write.
+constexpr int kLdesProtocol = 1;
+
 void print_help() {
     std::cout
         << "LDES: discrete-event simulation engine for LINE models.\n\n"
-        << "Usage: ldes solve <model.json> [-o <result.json>] [options]\n\n"
+        << "Usage: ldes solve <model.json> [-o <result.json>] [options]\n"
+        << "       ldes --protocol     print the wire protocol level and exit\n\n"
         << "Options:\n"
         << "  -s, --samples N          service completions to simulate (default 200000)\n"
         << "  -e, --maxevents N        event budget; overrides --samples\n"
@@ -529,116 +544,6 @@ std::string result_json(const LdesResult& r, const LdesOptions& o, double runtim
 }
 
 /** A 1-based (nidx+1) x 1 element column as the 1 x nidx row `LDESResultIO.saveLN` emits. */
-/**
- * The instability cap the reference document carries: `LdesCLI` writes after `solver.getAvg()`, and
- * `NetworkSolver.getAvg` caps every finite-server open station whose offered load
- * rho = sum_r TN(i,r) / (c * lldpeak * rate(i,r)) reaches 1. Its UN becomes rho_r / rho_tot (station total 1)
- * and QN, RN of its open classes become Inf; WN, TN and AN are left alone, since WN was derived before the cap.
- * Exempt, as there: delays and the Source, a binding buffer (cap, classcap or a region), reneging, and a bulk
- * (batch-service) station, whose `rates` is per firing rather than per job. It restates the Java rule rather than
- * calling `mva::cap_unstable_open_stations`, which differs in the bulk exemption and would pull the MVA runner
- * into this CLI. Before 2026-11-14 the engine reported the raw simulated backlog of a saturated station (he_arr:
- * QN 222.9 against the reference's Inf).
- */
-void ldes_cap_unstable_open_stations(const line::qn::NetworkStruct<double>& L, LdesResult& r) {
-    const std::size_t M = L.nstations, K = L.nclasses;
-    if (r.UN.rows() != M || r.TN.rows() != M || r.UN.cols() != K || r.TN.cols() != K) return;
-    bool any_open = false;
-    for (std::size_t k = 0; k < K; ++k)
-        if (std::isinf(L.classes[k].population)) any_open = true;
-    if (!any_open) return;
-    const double dinf = std::numeric_limits<double>::infinity();
-    for (std::size_t i = 0; i < M; ++i) {
-        const double c = L.stations[i].nservers;
-        if (std::isinf(c) || c <= 0.0) continue;
-        if (L.stations[i].nodetype == line::qn::NodeType::Source) continue;
-        bool exempt = (i < L.cap.size() && std::isfinite(L.cap[i]) && L.cap[i] >= 0.0);
-        if (!exempt && i < L.classcap.size())
-            for (double cc : L.classcap[i])
-                if (std::isfinite(cc) && cc >= 0.0) { exempt = true; break; }
-        if (!exempt)
-            for (const auto& rg : L.regions)
-                if (i < rg.members.size() && rg.members[i]) { exempt = true; break; }
-        if (!exempt)
-            for (line::lang::ImpatienceType it : L.stations[i].impatience)
-                if (it == line::lang::ImpatienceType::RENEGING) { exempt = true; break; }
-        if (!exempt)
-            for (std::size_t k = 0; k < K; ++k)
-                if (line::lang::process_is_batch(L.procid(i + 1, k + 1))) { exempt = true; break; }
-        if (exempt) continue;
-        double lldpeak = 1.0;
-        for (double v : L.stations[i].lldscaling)
-            if (!std::isnan(v) && !std::isinf(v) && v > lldpeak) lldpeak = v;
-        std::vector<double> rho(K, 0.0);
-        double rho_open = 0.0, rho_tot = 0.0;
-        bool has_open = false;
-        for (std::size_t k = 0; k < K; ++k) {
-            const double rate = L.rates(i, k), t = r.TN(i, k);
-            if (rate > 0.0 && t > 0.0) {
-                rho[k] = t / (c * lldpeak * rate);
-                rho_tot += rho[k];
-                if (std::isinf(L.classes[k].population)) {
-                    rho_open += rho[k];
-                    has_open = true;
-                }
-            }
-        }
-        if (!(has_open && rho_open >= 1.0 && rho_tot > 0.0)) continue;
-        for (std::size_t k = 0; k < K; ++k) {
-            r.UN(i, k) = rho[k] / rho_tot;
-            if (std::isinf(L.classes[k].population)) {
-                if (r.RN.rows() == M && r.RN.cols() == K) r.RN(i, k) = dinf;
-                if (r.QN.rows() == M && r.QN.cols() == K) r.QN(i, k) = dinf;
-            }
-        }
-    }
-}
-
-/**
- * The per-JOB residence time the reference document carries as WN: `snGetResidTFromRespT`, which `LdesCLI` applies
- * through `solver.getAvg()` before writing. RN is per visit, so it is scaled by this station's visits over the
- * reference station's visits of the chain's reference class (or of every class in the chain when the chain names
- * none); an Immediate class (RN below FineTol) passes through and values below 10*FineTol read as zero. It restates
- * `mva::sn_get_residt_from_respt` rule for rule, because that header pulls the whole MVA runner into a CLI that
- * otherwise compiles the engine alone (the build went past ten minutes with it), and must change with it.
- */
-line::Matrix<double> ldes_residt_from_respt(const line::qn::NetworkStruct<double>& L, const line::Matrix<double>& RN) {
-    const std::size_t M = L.nstations, K = L.nclasses;
-    line::Matrix<double> V(M, K, 0.0);
-    for (std::size_t c = 0; c < L.nchains; ++c)
-        for (std::size_t i = 0; i < M; ++i) {
-            const std::size_t sf = L.stateful_of_station(i + 1);
-            for (std::size_t k = 0; k < K; ++k) V(i, k) += L.visits[c](sf - 1, k);
-        }
-    const double fine = line::lang::GlobalConstants::FineTol;
-    line::Matrix<double> WN(M, K, 0.0);
-    for (std::size_t i = 0; i < M; ++i)
-        for (std::size_t k = 0; k < K; ++k) {
-            const bool is_place = L.stations[i].nodetype == line::qn::NodeType::Place;
-            if ((L.disabled[i][k] && !is_place) || !(RN(i, k) > 0.0)) continue;
-            if (RN(i, k) < fine) {
-                WN(i, k) = RN(i, k);
-                continue;
-            }
-            std::size_t c = L.nchains;
-            for (std::size_t cc = 0; cc < L.nchains; ++cc)
-                if (L.chains[cc][k]) c = cc;
-            if (c == L.nchains) continue;
-            const std::size_t rs = L.classes[k].refstat;
-            double den = 0.0;
-            if (L.refclass[c] > 0) {
-                den = V(rs - 1, L.refclass[c] - 1);
-            } else {
-                for (std::size_t r : L.inchain[c]) den += V(rs - 1, r - 1);
-            }
-            if (den > 0.0) WN(i, k) = RN(i, k) * V(i, k) / den;
-        }
-    for (std::size_t i = 0; i < M; ++i)
-        for (std::size_t k = 0; k < K; ++k)
-            if (WN(i, k) < 10.0 * fine) WN(i, k) = 0.0;
-    return WN;
-}
-
 std::string ln_row_json(const line::Matrix<double>& m, std::size_t nidx) {
     std::string s = "[[";
     for (std::size_t k = 1; k <= nidx; ++k) {
@@ -664,7 +569,9 @@ std::string ln_vec_json(const std::vector<double>& v) {
  *
  * UCallLN and TCallLN are per CALL (0-based call index, 1 x max(1, ncalls)) and UEntryClassLN per
  * entry stream (local entry index, 1 x max(1, nentries)), as Solver_ssj_ln sizes them. The CI
- * block is all null, as the JAR's layered engine leaves it.
+ * block carries the half-widths in the same raw conventions as the means (ULNCI in busy
+ * servers, QLNCI 0 at a processor, RLNCI 0 at a task), and a null for a matrix the engine did
+ * not compute (`--cimethod none`).
  */
 std::string ln_result_json(const line::lqn::LqnStruct<double>& lsn,
                            const line::ldes::engine::LnResult& r, const LdesOptions& o,
@@ -676,11 +583,18 @@ std::string ln_result_json(const line::lqn::LqnStruct<double>& lsn,
     // and RLN at a task are 0, as Solver_ssj_ln writes them; the native engine measures both, and
     // LnResult keeps them for an in-process caller.
     line::Matrix<double> QLN = r.QLN, ULN = r.ULN, RLN = r.RLN;
+    line::Matrix<double> QLNCI = r.QLNCI, ULNCI = r.ULNCI, RLNCI = r.RLNCI;
     for (std::size_t k = 1; k <= n; ++k) {
         ULN(k, 0) *= lsn.host_reach_mult(k);
         if (k > lsn.hshift && k <= lsn.hshift + lsn.nhosts) QLN(k, 0) = 0.0;
         if (k > lsn.tshift && k <= lsn.tshift + lsn.ntasks) RLN(k, 0) = 0.0;
+        if (k < ULNCI.rows()) ULNCI(k, 0) *= lsn.host_reach_mult(k);
+        if (k < QLNCI.rows() && k > lsn.hshift && k <= lsn.hshift + lsn.nhosts) QLNCI(k, 0) = 0.0;
+        if (k < RLNCI.rows() && k > lsn.tshift && k <= lsn.tshift + lsn.ntasks) RLNCI(k, 0) = 0.0;
     }
+    auto ci_json = [&](const line::Matrix<double>& m) -> std::string {
+        return m.empty() ? std::string("null") : ln_row_json(m, n);
+    };
     std::string s = "{\"format\": \"ldes-result\", \"version\": \"1.0\", "
                     "\"modelType\": \"LayeredNetwork\", \"solver\": \"LDES\", ";
     s += "\"method\": " + str_json(o.method) + ", \"runtime\": " + num(runtime) + ", ";
@@ -706,8 +620,9 @@ std::string ln_result_json(const line::lqn::LqnStruct<double>& lsn,
     s += ", \"ZLN\": " + ln_row_json(r.ZLN, n);
     s += ", \"UCallLN\": " + ln_vec_json(r.UCallLN) + ", \"TCallLN\": " + ln_vec_json(r.TCallLN);
     s += ", \"UEntryClassLN\": " + ln_vec_json(r.UEntryClassLN) + "}, ";
-    s += "\"confidenceIntervals\": {\"QLNCI\": null, \"ULNCI\": null, \"RLNCI\": null, "
-         "\"TLNCI\": null}";
+    s += "\"confidenceIntervals\": {\"QLNCI\": " + ci_json(QLNCI) + ", \"ULNCI\": " +
+         ci_json(ULNCI) + ", \"RLNCI\": " + ci_json(RLNCI) + ", \"TLNCI\": " + ci_json(r.TLNCI) +
+         "}";
     if (!r.cache_task.empty()) {
         s += ", \"cacheMetrics\": [";
         for (std::size_t i = 0; i < r.cache_task.size(); ++i) {
@@ -746,6 +661,10 @@ int main(int argc, char** argv) {
     const std::string cmd = argv[1];
     if (cmd == "-h" || cmd == "--help") {
         print_help();
+        return 0;
+    }
+    if (cmd == "--protocol") {
+        std::cout << "ldes-protocol " << kLdesProtocol << "\n";
         return 0;
     }
     if (cmd != "solve") {
@@ -874,24 +793,33 @@ int main(int argc, char** argv) {
     try {
         // A LayeredNetwork takes the native LN engine (the twin of Solver_ssj_ln) and the layered
         // document, as LdesCLI routes it to its own. That engine reads --samples/--maxevents,
-        // --seed and the wall-clock --maxtime (Solver_ssj_ln's options.timeout); the flags that
-        // change WHAT is simulated or reported are refused by name, where the JAR refuses
-        // --timespan/--trajectory/--sample-path and silently ignores the rest, and the estimation
-        // knobs (--cimethod, --warmup*, ...) are ignored exactly as the JAR's layered engine ignores
-        // them. Method 'ssj' is the JAR layered analyzer's alias of 'default'.
+        // --seed, the wall-clock --maxtime, and since 2026-12-06 --tranfilter/--warmupfrac,
+        // --cimethod and its knobs, --replications and --slotted/--slotlength (see
+        // `ldes_ln_engine_solve`); the flags that change WHAT is simulated or reported and have no
+        // layered counterpart are refused by name. --initsol is one of them: it places counts on
+        // a station x class layout that a layered model does not have. Method 'ssj' is the JAR
+        // layered analyzer's alias of 'default'.
         if (line::io::is_layered_json(model_path)) {
             if (o.sample_path_events > 0)
                 fail("--sample-path is a Network-path option; the layered engine has no LINE State "
                      "layout to record.");
+            // THE LAYERED TRANSIENT IS THE JAR'S ALONE (2026-12-14): `LdesCLI` runs --timespan on a
+            // LayeredNetwork (the `transient` block of `LDESResultIO.saveLN`); this engine has no transient
+            // mode, so it refuses with a plain error (no LINE:unsupported id, so a client falls through to
+            // ldes.jar rather than treating it as the answer). Python and MATLAB send such runs to the jar
+            // first. See _kb/09-ldes-and-cache.md, "Layered transient".
+            for (const std::string& g : given)
+                if (g == "--timespan")
+                    fail("--timespan on a LayeredNetwork: the native layered engine has no transient mode; "
+                         "run it through common/ldes.jar, which reports the layered transient series.");
             static const char* const network_only[] = {
                 "--timespan", "--tranobs", "--trajectory", "--export-histogram", "--busyperiod",
-                "--busyperiod-subnet", "--initsol", "--initjobs", "--trackjobs", "--slotted",
-                "--slotlength", "--replications"};
+                "--busyperiod-subnet", "--initsol", "--initjobs", "--trackjobs"};
             for (const std::string& g : given)
                 for (const char* f : network_only)
                     if (g == f)
                         fail(g + " is a Network-path option; the layered engine reports the steady "
-                                 "state of one replication only.");
+                                 "state and has no station x class state to place or record.");
             if (o.method != "default" && o.method != "ssj")
                 fail("method '" + o.method + "' is not a layered LDES method; use 'default' or 'ssj'.");
             const line::lqn::LqnStruct<double> lsn =
@@ -924,29 +852,8 @@ int main(int argc, char** argv) {
         LdesResult r = line::ldes::ldes_engine_solve(sn, o);
         const double runtime =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
-        // WN IS THE PER-JOB RESIDENCE TIME, not the per-visit response time: the reference's `LdesCLI` writes the
-        // document after `solver.getAvg()`, whose `snGetResidTFromRespT` scales RN by V(i,r)/V(ref) and whose
-        // `SnArvRStateDependentBalance` then re-derives AN and WN at the stations a JSQ/SQ dispatcher feeds. The
-        // engine's single-visit WN = RN reported half the reference on a Bernoulli feedback loop with V = 2
-        // (imf_off: 4.90676 against 9.81351 at seed 23000; closed 2026-11-14).
-        if (r.RN.rows() == sn.nstations && r.RN.cols() == sn.nclasses) {
-            r.WN = ldes_residt_from_respt(sn, r.RN);
-            if (r.AN.rows() == sn.nstations && r.TN.rows() == sn.nstations)
-                line::sn::sn_arvr_state_dependent_balance(sn, r.AN, r.TN, &r.WN);
-        }
-        // WNCI: WN is RN times the visit ratio, so its half-width scales by the same
-        // WN/RN. It used to be left at 0; the JAR copies RNCI, which is the same
-        // number at a single-visit station and too narrow under feedback (closed 2026-11-14).
-        if (r.RNCI.rows() == r.RN.rows() && r.RNCI.cols() == r.RN.cols() &&
-            r.WN.rows() == r.RN.rows() && r.WN.cols() == r.RN.cols()) {
-            r.WNCI = r.RNCI;
-            for (std::size_t i = 0; i < r.RN.rows(); ++i)
-                for (std::size_t k = 0; k < r.RN.cols(); ++k) {
-                    const double rn = r.RN(i, k), wn = r.WN(i, k);
-                    if (rn > 0.0 && std::isfinite(rn) && std::isfinite(wn)) r.WNCI(i, k) = r.RNCI(i, k) * (wn / rn);
-                }
-        }
-        ldes_cap_unstable_open_stations(sn, r);
+        // getAvg's post-processing (per-job WN, JSQ/SQ balance, WNCI, the instability cap): ldes_getavg.h.
+        line::ldes::ldes_apply_getavg(sn, r);
 
         // The events the run SIMULATED, as the reference's `totalEventCount` counts them, not the budget: a run
         // that converges, times out or ends its sample path early spent fewer, and a client planning a run

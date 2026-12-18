@@ -119,7 +119,19 @@ struct SsaOptions {
      * positive, else `tstep` refuses it. Every other SSA method ignores it.
      */
     double timestep = -1.0;
+    /**
+     * `options.confint` as a LEVEL in (0, 1): ask the serial and NRM engines to keep
+     * `ssa_batch_count()` batch means of their post-warmup path and report batch-means
+     * half-widths (`ssa_batch_ci`). 0 = off, which is also what keeps every seeded point
+     * estimate bit-identical: the tallies only READ the path, no stream is touched.
+     */
+    double confint = 0.0;
 };
+
+/** Number of batches of the SSA batch-means intervals (20 in every codebase; `ssa_batch_count.m`). */
+inline std::size_t ssa_batch_count() { return 20; }
+/** Fewest events a batch may hold before no interval is formed. */
+inline std::size_t ssa_batch_min_events() { return 10; }
 
 /**
  * `ssa_warmupfrac.m`: the effective warmup (initial-transient) discard fraction.
@@ -168,6 +180,14 @@ struct SsaSolution {
     double simulated_time = 0.0;
     /** Reaction firings actually performed. */
     std::size_t samples = 0;
+    /**
+     * Per-batch estimates of the engine that ran (`batchStats` of the reference): B matrices
+     * (nstations x nclasses), each the engine's OWN point estimator restricted to one batch of
+     * the path. Empty when no interval was asked for or the engine kept fewer than two batches.
+     */
+    std::vector<Matrix<double> > batch_Q, batch_U, batch_T, batch_R;
+    /** Batch-means half-widths, filled by `ssa_attach_batch_ci`; empty = no interval. */
+    Matrix<double> QNCI, UNCI, RNCI, TNCI, ANCI, WNCI;
 };
 
 /** What the cache write-back of `solver_ssa_analyzer_serial.m` produces (and the NRM's). */
@@ -183,9 +203,13 @@ struct SsaCacheRatio {
      */
     std::vector<double> delayedprob;
     /**
-     * `actualresidt`: NaN, and NOT a port gap. The reference warns
-     * "Retrieval-system expected latency is not currently implemented; reporting
-     * NaN" and reports NaN in every codebase, so reproducing the NaN IS parity.
+     * `actualresidt`, per class: the retrieval-system expected latency (eq.
+     * latency tot) of a retrieval cache, filled by the serial engine
+     * (`ssa_serial_retrieval_latency`, `solver_ssa_analyzer_serial.m`), by the
+     * NRM (block B integrated in its loop, `NrmEngine::cache_write_back`) and by
+     * the parallel engine (the replica average); NaN off a retrieval system, for
+     * a class that reads no request, and, under the parallel engine, for a cache
+     * node no replica reports.
      */
     std::vector<double> residt;
 };

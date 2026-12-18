@@ -158,13 +158,7 @@ def _modes(sn, places, R, markovian):
                 line_error('spn_lpbnd',
                            'mode %d of node %d has a marking-dependent firing rate; the '
                            'uniformization step needs one rate per mode' % (m + 1, ind + 1), error_id='LINE:unsupported:FiringRateDependence')
-            if m < nmodeservers.size and nmodeservers[m] != 1:
-                line_error('spn_lpbnd',
-                           'mode %d of node %d has %g servers; the relaxation is derived under '
-                           'single-server semantics, where the firing rate is mu*q. Its '
-                           'infinite-server form needs the K-fold transition expansion of the '
-                           "reference's Section 7, which is not implemented"
-                           % (m + 1, ind + 1, nmodeservers[m]), error_id='LINE:unsupported:MultiServer')
+            servers = float(nmodeservers[m]) if m < nmodeservers.size else 1.0
             # A PHASE-TYPE FIRING LAW IS WHERE THE TWO VARIANTS PART. The mean
             # of a (D0,D1) pair is pie*(-D0)^-1*1 and is all the operational
             # bound needs; the Markovian one needs the marking alone to be the
@@ -186,18 +180,21 @@ def _modes(sn, places, R, markovian):
                            'the Markovian nor the operational bound can read a mean firing rate '
                            'from it. Use a phase-type law, or an exact solver' % (m + 1, ind + 1), error_id='LINE:unsupported:NonMarkovian')
             nph = D0.shape[0]
-            if markovian and nph > 1:
+            if servers != 1 and nph > 1:
                 line_error('spn_lpbnd',
-                           'mode %d of node %d has a phase-type firing time; the relaxation is '
-                           'written over the marking alone, and a phase-type mode needs the '
-                           "state-machine expansion of the reference's Section 7, which is not "
-                           'implemented. Use the operational bound, which needs only the mean'
-                           % (m + 1, ind + 1), error_id='LINE:unsupported:PhaseType')
+                           'mode %d of node %d has %g servers and a phase-type firing time; the '
+                           "K-fold expansion of the reference's Section 7 is written for "
+                           'exponential servers, and its state-machine expansion for a single '
+                           'server, so the combination has no expansion' % (m + 1, ind + 1, servers),
+                           error_id='LINE:unsupported:MultiServer')
+            pv = np.ones(1)
             if nph == 1:
                 rate = float(np.ravel(D1)[0])
             else:
                 pv = firingpie[m] if m < len(firingpie) else None
-                pv = np.ones(nph) / nph if pv is None or len(pv) == 0 \
+                # a missing entry vector is e_1, as in the MATLAB reference and
+                # the JAR (spn_lpbnd.m i_modes), not the uniform vector
+                pv = np.eye(1, nph).ravel() if pv is None or len(pv) == 0 \
                     else np.ravel(np.asarray(pv, dtype=float))
                 pv = pv / pv.sum()
                 rate = 1.0 / float(pv @ np.linalg.solve(-D0, np.ones(nph)))
@@ -215,10 +212,141 @@ def _modes(sn, places, R, markovian):
                 'fire': _arcvec(firing[m] if m < len(firing) else None,
                                 places, R, nnodes, 0.0),
                 'rate': rate,
+                'servers': servers,
+                'nph': nph,
+                'D0': np.asarray(D0, dtype=float),
+                # LINE restarts a phase-type firing from firingpie and reads
+                # only the row sums of D1 at completion (afterGlobalEvent)
+                'exit': np.asarray(D1, dtype=float).sum(axis=1),
+                'pie': pv,
             })
     if not md:
         line_error('spn_lpbnd', 'the net has no firing mode', error_id='LINE:input:Model')
     return md
+
+
+def _expand(md, PI, SG, ETA, mu, S, V, m0, B, markovian):
+    """The equivalent exponential single-server net of the reference's Sec. 7.
+
+    K-FOLD TRANSITIONS. A mode with c servers fires at rate min(d, c) mu, where
+    d is its enabling degree (afterGlobalEvent). It becomes K = min(c, d_max)
+    copies, copy k consuming k*pi and returning (k-1)*pi, so it is enabled
+    exactly when d >= k and its firing has the declared effect; d_max is read
+    off the invariant caps B, and an infinite-server mode with no finite cap is
+    refused, since the reference's construction needs bounded markings. A
+    single-server exponential mode is the case K = 1, carried over as it is.
+
+    STATE MACHINES. On the Markovian side a phase-type mode (alpha, D0, s)
+    becomes one level per phase (holding one token, a new invariant) and the
+    modes: phase move i -> j at D0(i,j), with test arcs on its inputs, and
+    completion from i with next phase j at s_i alpha_j, which consumes and
+    creates as the declared mode does. The reference's construction is AGE
+    memory; LINE restarts a disabled firing (afterGlobalEvent drops the phase),
+    and the two coincide exactly when the mode, once enabled, stays enabled
+    until it fires. That is required here: no other mode may remove tokens from
+    one of its input levels or add tokens to one of its inhibitor levels.
+    """
+    E0, L0 = PI.shape
+    rows_pi, rows_sg, rows_eta, rates = [], [], [], []
+    parent, comp = [], []
+    reps = [[] for _ in range(E0)]
+    phase_of = []  # (mode, nph, first new level)
+    Lx = L0
+    for e in range(E0):
+        if markovian and md[e]['nph'] > 1:
+            phase_of.append((e, md[e]['nph'], Lx))
+            Lx += md[e]['nph']
+    NET = SG - PI
+
+    def pad(v, extra):
+        out = np.zeros(Lx) if not np.isinf(extra) else np.full(Lx, np.inf)
+        out[:L0] = v
+        return out
+
+    for e in range(E0):
+        c = md[e]['servers']
+        nph = md[e]['nph']
+        if markovian and nph > 1:
+            others = [x for x in range(E0) if x != e]
+            for l in range(L0):
+                if PI[e, l] > 0 and any(NET[x, l] < 0 for x in others) or \
+                        np.isfinite(ETA[e, l]) and any(NET[x, l] > 0 for x in others):
+                    line_error('spn_lpbnd',
+                               'mode %d of node %d has a phase-type firing time and another mode '
+                               'can disable it before it fires; LINE restarts a disabled firing, '
+                               "while the state-machine expansion of the reference's Section 7 "
+                               'keeps its phase, and the two agree only on a mode that stays '
+                               'enabled until it fires. Use the operational bound, which needs '
+                               'only the mean' % (md[e]['mode'] + 1, md[e]['trans'] + 1),
+                               error_id='LINE:unsupported:PhaseType')
+            base = [b for (x, n, b) in phase_of if x == e][0]
+            D0 = md[e]['D0']
+            ex = md[e]['exit']
+            alpha = md[e]['pie']
+            first = {}
+            for i in range(nph):
+                for j in range(nph):
+                    if i != j and D0[i, j] > 0:
+                        a = pad(PI[e], 0.0)
+                        a[base + i] += 1.0
+                        b = pad(PI[e], 0.0)
+                        b[base + j] += 1.0
+                        first.setdefault(i, len(rates))
+                        rows_pi.append(a); rows_sg.append(b)
+                        rows_eta.append(pad(ETA[e], np.inf)); rates.append(D0[i, j])
+                        parent.append(e); comp.append(0)
+            for i in range(nph):
+                for j in range(nph):
+                    if ex[i] * alpha[j] > 0:
+                        a = pad(PI[e], 0.0)
+                        a[base + i] += 1.0
+                        b = pad(SG[e], 0.0)
+                        b[base + j] += 1.0
+                        first.setdefault(i, len(rates))
+                        rows_pi.append(a); rows_sg.append(b)
+                        rows_eta.append(pad(ETA[e], np.inf)); rates.append(ex[i] * alpha[j])
+                        parent.append(e); comp.append(1)
+            reps[e] = [first[i] for i in sorted(first)]
+            continue
+        if c == 1:
+            K = 1
+        else:
+            ent = np.nonzero(PI[e, :] > 0)[0]
+            dmax = min([np.floor(B[l] / PI[e, l]) for l in ent]) if ent.size else np.inf
+            K = min(c, dmax)
+            if not np.isfinite(K):
+                line_error('spn_lpbnd',
+                           'mode %d of node %d has %g servers and no finite bound on its '
+                           "enabling degree; the K-fold expansion of the reference's Section 7 "
+                           'needs bounded markings' % (md[e]['mode'] + 1, md[e]['trans'] + 1, c),
+                           error_id='LINE:unsupported:MultiServer')
+            K = max(1, int(K))
+        for k in range(1, K + 1):
+            if k == 1:
+                reps[e] = [len(rates)]
+            rows_pi.append(pad(k * PI[e], 0.0))
+            rows_sg.append(pad(SG[e] + (k - 1) * PI[e], 0.0))
+            rows_eta.append(pad(ETA[e], np.inf))
+            rates.append(mu[e])
+            parent.append(e); comp.append(1)
+    PIx = np.vstack(rows_pi)
+    SGx = np.vstack(rows_sg)
+    ETAx = np.vstack(rows_eta)
+    mux = np.asarray(rates, dtype=float)
+    nnew = Lx - L0
+    Sx = np.hstack([S, np.zeros((S.shape[0], nnew))]) if S.shape[0] else np.zeros((0, Lx))
+    Vx = list(V)
+    m0x = np.concatenate([m0, np.zeros(nnew)])
+    Bx = np.concatenate([B, np.ones(nnew)])
+    for (e, n, b) in phase_of:
+        row = np.zeros(Lx)
+        row[b:b + n] = 1.0
+        Sx = np.vstack([Sx, row])
+        Vx.append(1.0)
+        j0 = int(np.nonzero(md[e]['pie'] > 0)[0][0])
+        m0x[b + j0] = 1.0
+    return (PIx, SGx, ETAx, mux, Sx, np.asarray(Vx, dtype=float), m0x, Bx,
+            parent, comp, reps)
 
 
 def _initmarking(sn, places, R):
@@ -253,6 +381,162 @@ def _levelbounds(S, V, L):
             if S[i][l] > 0:
                 B[l] = min(B[l], np.floor(V[i] / S[i][l]))
     return B
+
+
+def _cyclic_mva(D, N):
+    """Throughput of a closed single-class network of single-server stations
+    with demands D at population N, by exact MVA; 0 at N = 0."""
+    D = np.asarray(D, dtype=float)
+    Q = np.zeros(D.size)
+    X = 0.0
+    for n in range(1, int(N) + 1):
+        Rk = D * (1.0 + Q)
+        X = n / float(Rk.sum())
+        Q = X * Rk
+    return X
+
+
+def _subnet_tput(PI, SG, ETA, mu, m0, maxcircuits=1000):
+    """Per-mode caps theta_e <= theta'_e of Liu (1998) Thms 1 and 2.
+
+    theta'_e is the throughput of mode e in a subnet considered in isolation,
+    for two subnet classes whose isolated throughput is a product form:
+
+    THM 1, elementary circuits of a strongly connected marked graph. A level is
+    a marked-graph level when exactly one mode consumes from it and exactly one
+    mode creates on it, both with weight 1; such a level touches no mode outside
+    any circuit through it, which is the theorem's isolation premise. A circuit
+    over those levels whose modes are all distinct is a cyclic network of
+    single-server stations, one per mode, holding the circuit's tokens.
+
+    THM 2, strongly connected state machines. A state-machine mode consumes one
+    token from exactly one level and creates one on exactly one level; a
+    state-machine level is touched only by such modes. A strongly connected
+    component of those levels that every touching mode keeps inside is a closed
+    Gordon-Newell network with one station per level. Its modes have a single
+    input level in the whole net, so every conflict in it is an equal conflict
+    there, which is the theorem's premise.
+
+    A mode with an inhibitor arc on a level of its own subnet keeps that arc in
+    isolation and breaks the product form, so such a subnet is skipped. Every
+    cap is valid whatever subnets are left out; the set is only a tightening.
+    """
+    E, L = PI.shape
+    cap = np.full(E, np.inf)
+    ins = [np.nonzero(PI[:, l] > 0)[0] for l in range(L)]
+    outs = [np.nonzero(SG[:, l] > 0)[0] for l in range(L)]
+
+    # ---- Thm 1: circuits over marked-graph levels
+    mg = np.zeros(L, dtype=bool)
+    nxt_mode = np.full(L, -1, dtype=int)
+    for l in range(L):
+        if ins[l].size == 1 and outs[l].size == 1 and PI[ins[l][0], l] == 1 \
+                and SG[outs[l][0], l] == 1:
+            mg[l] = True
+            nxt_mode[l] = ins[l][0]
+    succ = [[] for _ in range(L)]
+    for l in range(L):
+        if mg[l]:
+            e = nxt_mode[l]
+            succ[l] = [l2 for l2 in range(L) if mg[l2] and SG[e, l2] > 0]
+    circuits = []
+    for s0 in range(L):
+        if not mg[s0] or len(circuits) >= maxcircuits:
+            continue
+        stack = [(s0, iter(succ[s0]))]
+        path = [s0]
+        onpath = {s0}
+        while stack and len(circuits) < maxcircuits:
+            node, it = stack[-1]
+            advanced = False
+            for l2 in it:
+                if l2 == s0:
+                    circuits.append(list(path))
+                elif l2 > s0 and l2 not in onpath:
+                    path.append(l2)
+                    onpath.add(l2)
+                    stack.append((l2, iter(succ[l2])))
+                    advanced = True
+                    break
+            if not advanced:
+                stack.pop()
+                onpath.discard(path.pop())
+    for circ in circuits:
+        cm = [int(nxt_mode[l]) for l in circ]
+        if len(set(cm)) != len(cm):
+            continue
+        if any(np.isfinite(ETA[e, l]) for e in cm for l in circ):
+            continue
+        N = float(sum(m0[l] for l in circ))
+        X = _cyclic_mva(1.0 / mu[cm], round(N))
+        for e in cm:
+            cap[e] = min(cap[e], X)
+
+    # ---- Thm 2: strongly connected state machines
+    sm_mode = np.zeros(E, dtype=bool)
+    src = np.full(E, -1, dtype=int)
+    dst = np.full(E, -1, dtype=int)
+    for e in range(E):
+        a = np.nonzero(PI[e, :] > 0)[0]
+        b = np.nonzero(SG[e, :] > 0)[0]
+        if a.size == 1 and b.size == 1 and PI[e, a[0]] == 1 and SG[e, b[0]] == 1:
+            sm_mode[e] = True
+            src[e] = a[0]
+            dst[e] = b[0]
+    sm = np.zeros(L, dtype=bool)
+    for l in range(L):
+        touch = np.union1d(ins[l], outs[l])
+        sm[l] = touch.size > 0 and bool(np.all(sm_mode[touch]))
+    reach = np.zeros((L, L), dtype=bool)
+    for l in range(L):
+        if not sm[l]:
+            continue
+        seen = {l}
+        todo = [l]
+        while todo:
+            u = todo.pop()
+            for e in ins[u]:
+                v = int(dst[e])
+                if sm[v] and v not in seen:
+                    seen.add(v)
+                    todo.append(v)
+        for v in seen:
+            reach[l, v] = True
+    done = np.zeros(L, dtype=bool)
+    for l in range(L):
+        if not sm[l] or done[l]:
+            continue
+        comp = [v for v in range(L) if reach[l, v] and reach[v, l]]
+        for v in comp:
+            done[v] = True
+        cset = set(comp)
+        cmodes = sorted({int(e) for v in comp for e in np.union1d(ins[v], outs[v])})
+        if any(int(src[e]) not in cset or int(dst[e]) not in cset for e in cmodes):
+            continue
+        if any(np.isfinite(ETA[e, v]) for e in cmodes for v in comp):
+            continue
+        pos = {v: i for i, v in enumerate(comp)}
+        n = len(comp)
+        rate = np.zeros(n)
+        Pm = np.zeros((n, n))
+        for e in cmodes:
+            rate[pos[int(src[e])]] += mu[e]
+        for e in cmodes:
+            i = pos[int(src[e])]
+            Pm[i, pos[int(dst[e])]] += mu[e] / rate[i]
+        # visit ratios v = v P with v[0] = 1
+        A = (np.eye(n) - Pm).T
+        A[0, :] = 0.0
+        A[0, 0] = 1.0
+        rhs = np.zeros(n)
+        rhs[0] = 1.0
+        vis = np.linalg.solve(A, rhs)
+        N = float(sum(m0[v] for v in comp))
+        X = _cyclic_mva(vis / rate, round(N))
+        for e in cmodes:
+            i = pos[int(src[e])]
+            cap[e] = min(cap[e], X * vis[i] * mu[e] / rate[i])
+    return cap
 
 
 class _Rows:
@@ -296,12 +580,21 @@ def spn_lpbnd(sn, options: Optional[Dict] = None) -> Dict[str, object]:
     sn : a NetworkStruct holding Places and Transitions
     options : dict, all keys optional
         markovian  True (default) uses the second-moment, covariance and
-            Little's law families, which need exponential firing times; False
-            drops them and the whole y block, leaving the operational bound,
-            which needs only a mean firing time and so admits any phase-type
-            law. A law that is not phase-type at all is refused by both.
+            Little's law families, which need exponential firing times, so a
+            phase-type mode is first expanded into the state machine of its
+            phases (the reference's Sec. 7; refused when another mode can
+            disable it before it fires); False drops them and the whole y
+            block, leaving the operational bound, which needs only a mean
+            firing time and so admits any phase-type law as it is. A law that
+            is not phase-type at all is refused by both.
         assumelive  False (default). True adds the two liveness rows, which are
             valid only on a live net.
+        subnet  False (default). True adds the subnet-throughput caps of the
+            reference's Thms 1 and 2 (its u.b.1 column): theta_e <= theta'_e,
+            the throughput of e in a circuit of a strongly connected marked
+            graph or in a strongly connected state machine considered in
+            isolation, both solved exactly as product forms. Markovian only:
+            the isolated solve needs exponential firing times.
         init  initial tokens per place level, place-major
         tol  slack added to the inequality sides, default 0
         verbose  print the polytope size
@@ -316,6 +609,7 @@ def spn_lpbnd(sn, options: Optional[Dict] = None) -> Dict[str, object]:
     options = options or {}
     markovian = bool(options.get('markovian', True))
     assumelive = bool(options.get('assumelive', False))
+    subnet = bool(options.get('subnet', False))
     tol = float(options.get('tol', 0.0))
     verbose = bool(options.get('verbose', False))
 
@@ -354,6 +648,18 @@ def spn_lpbnd(sn, options: Optional[Dict] = None) -> Dict[str, object]:
     m0 = np.asarray(inv['m0'], dtype=float).ravel()
     B = _levelbounds(S, V, L)
 
+    # ---- Section 7 of the reference: expand every multi-server mode into K
+    # single-server copies and every phase-type mode (Markovian side) into the
+    # state machine of its phases, so that the relaxation below sees an
+    # equivalent net with exponential single-server modes only. The reported
+    # measures are mapped back onto the declared levels and modes at the end.
+    L0, E0 = L, E
+    PI, SG, ETA, mu, S, V, m0, B, parent, comp, reps = _expand(
+        md, PI, SG, ETA, mu, S, V, m0, B, markovian)
+    L = PI.shape[1]
+    E = PI.shape[0]
+    NET = SG - PI
+
     # ---- variable layout
     ix = np.arange(L)
     iq = L + np.arange(E)
@@ -375,6 +681,14 @@ def spn_lpbnd(sn, options: Optional[Dict] = None) -> Dict[str, object]:
             if markovian:
                 for e in range(E):
                     bounds[iy[l, e]] = (0.0, float(B[l]))
+
+    # ---- subnet throughputs (Thms 1 and 2), opt-in: the reference's u.b.1
+    # column. A cap on th(e) is a column bound, so it enters as one.
+    if subnet and markovian:
+        caps = _subnet_tput(PI, SG, ETA, mu, m0)
+        for e in range(E):
+            if np.isfinite(caps[e]):
+                bounds[ith[e]] = (0.0, float(caps[e]))
 
     eq = _Rows()
     ub = _Rows()
@@ -561,19 +875,26 @@ def spn_lpbnd(sn, options: Optional[Dict] = None) -> Dict[str, object]:
         c[np.asarray(idx, dtype=np.intp).ravel()] = val
         return solve(c, True), solve(c, False)
 
-    tokens = np.full((2, L), np.nan)
-    placeTput = np.full((2, L), np.nan)
-    for l in range(L):
+    # Measures over the DECLARED levels and modes. A copy or a completion of
+    # mode e removes e's own enabling tokens once (comp = 1); an internal phase
+    # move removes none. The throughput of e sums its completing children, and
+    # P(e enabled) sums one child per phase (the first copy of a multi-server
+    # mode is enabled exactly when e is).
+    tokens = np.full((2, L0), np.nan)
+    placeTput = np.full((2, L0), np.nan)
+    for l in range(L0):
         tokens[0, l], tokens[1, l] = bracket([ix[l]], 1.0)
-        if np.any(PI[:, l] > 0):
-            placeTput[0, l], placeTput[1, l] = bracket(iq, mu * PI[:, l])
+        w = np.array([mu[x] * md[parent[x]]['enab'][l] * comp[x] for x in range(E)])
+        if np.any(w > 0):
+            placeTput[0, l], placeTput[1, l] = bracket(iq, w)
         else:
             placeTput[:, l] = 0.0
-    modeTput = np.full((2, E), np.nan)
-    modeUtil = np.full((2, E), np.nan)
-    for e in range(E):
-        modeTput[0, e], modeTput[1, e] = bracket([ith[e]], 1.0)
-        modeUtil[0, e], modeUtil[1, e] = bracket([iq[e]], 1.0)
+    modeTput = np.full((2, E0), np.nan)
+    modeUtil = np.full((2, E0), np.nan)
+    for e in range(E0):
+        kids = [x for x in range(E) if parent[x] == e and comp[x] > 0]
+        modeTput[0, e], modeTput[1, e] = bracket(ith[kids], 1.0)
+        modeUtil[0, e], modeUtil[1, e] = bracket(iq[reps[e]], 1.0)
 
     levelname = []
     for pp in range(P):
@@ -588,8 +909,8 @@ def spn_lpbnd(sn, options: Optional[Dict] = None) -> Dict[str, object]:
         'placeTput': placeTput,
         'modeTput': modeTput,
         'modeUtil': modeUtil,
-        'bound': B,
-        'nplacelevels': L,
+        'bound': B[:L0],
+        'nplacelevels': L0,
         'nclasses': R,
         'markovian': markovian,
         'nvars': nv,

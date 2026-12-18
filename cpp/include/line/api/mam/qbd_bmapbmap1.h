@@ -21,26 +21,22 @@
  *     A0    = D0^a (+) D0^s           no event
  *     A_1   = I_na (x) D1^s           a service completion, level down by one
  *     A0bar = D0^a (x) I_ns           level zero, no server busy
- *     B0    = D0^a (+) I_ns           level-zero local block
+ *     B0    = D0^a (x) I_ns           level-zero local block (= A0bar)
  *     B1[b] = A1[b]                   level-zero up-blocks
  *
- * REFERENCE DEFECT. The MATLAB function declares NO output argument and
- * assembles the blocks into local variables that are discarded on return; the
- * commented-out tail of the file shows the intended Q matrix. Calling it
- * therefore computes the blocks and throws them away, and in a context that
- * expects a value MATLAB raises "Output argument not assigned". The port
- * returns the blocks in a struct, which is the only content the function
- * actually has; nothing else can be inferred from it, in particular no
- * solution of the chain, because none is written.
+ * The MATLAB function returns [A0, A_1, A1, B0, B1, A0bar] (it declared no
+ * output until 2026-12-03); the port returns the same blocks in a struct. No
+ * solution of the chain is written in the reference, so none is here.
  *
- * Two further observations on the reference, reproduced rather than repaired:
- *   - despite the name, the SERVICE process is an ordinary MAP: A_1 uses
- *     D1^s with no batch-size distribution, so only the arrivals are batched.
- *   - B0 = krons(D0^a, I_ns) is the Kronecker SUM of D0^a with the identity,
- *     i.e. D0^a (x) I + I (x) I, which adds an unconditional unit rate on the
- *     diagonal of every phase; the analogous boundary block in qbd_mapmap1 is
- *     the Kronecker PRODUCT kron(D0^a, I_ns), which is what A0bar holds here.
- *     Both are returned under their own names so the discrepancy is visible.
+ * Despite the name, the SERVICE process is an ordinary MAP: A_1 uses D1^s with
+ * no batch-size distribution, so only the arrivals are batched.
+ *
+ * B0 is the Kronecker PRODUCT kron(D0^a, I_ns), as qbd_mapmap1's boundary
+ * block (RULED 2026-12-05, all four codebases): at level zero no job is in
+ * service, so only the arrival phase moves and every row of [B0, B1[0..]]
+ * sums to zero. Until then B0 was the Kronecker SUM krons(D0^a, I_ns) =
+ * D0^a (x) I + I (x) I, which added a unit rate to every diagonal entry (rows
+ * summed to +1; ({-2,2}, 1, {-3,3}) gave B0 = -1 against the right -2).
  *
  * ARITHMETIC. Kronecker products and sums only, so exact at Rational.
  */
@@ -65,7 +61,7 @@ struct QbdBmapBmap1Blocks {
     Matrix<T> A0;               ///< local block
     Matrix<T> Am1;              ///< down-block (A_1 in the reference)
     Matrix<T> A0bar;            ///< kron(D0^a, I_ns)
-    Matrix<T> B0;               ///< boundary local block, krons(D0^a, I_ns)
+    Matrix<T> B0;               ///< boundary local block, kron(D0^a, I_ns) (= A0bar)
     std::vector<Matrix<T>> B1;  ///< boundary up-blocks, equal to A1
 };
 
@@ -95,7 +91,7 @@ QbdBmapBmap1Blocks<T> qbd_bmapbmap1(const Map<T>& arrival, const std::vector<T>&
     out.A0 = krons(arrival.D0, service.D0);
     out.Am1 = kron(eye<T>(na), service.D1);
     out.A0bar = kron(arrival.D0, Ins);
-    out.B0 = krons(arrival.D0, Ins);
+    out.B0 = kron(arrival.D0, Ins);
     out.B1 = out.A1;
     return out;
 }

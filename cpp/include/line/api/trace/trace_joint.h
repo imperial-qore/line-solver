@@ -17,15 +17,14 @@
  * `lag = sort(cumsum(lag))` and then shifts it so that its first entry is 0,
  * so trace_bicov's [1,i,j] means the triple (X_t, X_{t+i}, X_{t+i+j}).
  *
- * REFERENCE DEFECT (JAR): Trace_var.trace_joint sorts the lag vector but
- * never takes the cumulative sum, and then indexes it with
- * `adjustedLag[min(j, adjustedLag.length-1)]`, which also silently reuses the
- * last lag when order is longer than lag. It therefore computes a different
- * joint moment from MATLAB for every lag vector that is not already
- * cumulative -- including the [1,i,j] grid that Trace_var.trace_bicov feeds
- * it, so the JAR bicovariance is wrong wherever i or j differs from 1.
- * MATLAB is the reference and is what this port implements; a lag and order
- * of different lengths is rejected instead of being padded.
+ * JAR AGREEMENT (since 2026-12-03): Trace_var.trace_joint now follows
+ * MATLAB, `lag = sort(cumsum(lag)); lag = lag - lag(1)`, so the lags are
+ * increments and trace_bicov's [1,i,j] is the triple (X_t, X_{t+i},
+ * X_{t+i+j}) in all three codebases. It formerly sorted without the cumulative
+ * sum and reused the last lag when order was longer than lag. One difference
+ * remains at the edge: the JAR does not check that lag and order have the
+ * same length (a longer order indexes past the lags, a shorter one uses the
+ * leading lags), whereas this port rejects a length mismatch.
  *
  * ARITHMETIC: products of integer powers of the samples and one division,
  * exact in Rational.

@@ -6,7 +6,7 @@
 % Skipped functions (Coder-incompatible):
 %   ctmc_courtois, ctmc_kms         - cell array args (MS), dtmc_solve dependency
 %   ctmc_takahashi                  - cell array args, dtmc_solve, ctmc_randomization
-%   ctmc_multi                      - cell array args, ctmc_solve_reducible
+%   ctmc_multigrid                      - cell array args, ctmc_solve_reducible
 %   ctmc_simulate                   - exprnd() not supported
 %   ctmc_uniformization             - speye(), sparse() not supported
 %   ctmc_transient                  - function handles (@ctmc_transientode)

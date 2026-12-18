@@ -228,9 +228,11 @@ std::vector<Matrix<T>> local_spaces(const std::vector<NetState<T>>& space) {
 /**
  * The stateful index of a node, refusing a node that carries no state.
  *
- * A stateless node -- a Router, a ClassSwitch -- has no block in any state, so
+ * A stateless node -- a ClassSwitch, a Sink -- has no block in any state, so
  * there is nothing to slice out for it and the query is a caller error rather
- * than an empty answer.
+ * than an empty answer. A Router is stateful, as in the reference: its block is
+ * one count per class (then its local variables), and a pass-through Router's
+ * counts are zero in every state, since a job crosses it in no time.
  */
 template <class T>
 std::size_t stateful_or_throw(const NetworkStruct<T>& sn, std::size_t ind, const char* what) {

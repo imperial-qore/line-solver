@@ -125,7 +125,7 @@ inline Mg1SjfResult qsys_mg1_sjf(const std::vector<double>& lambda, const std::v
     if (rho_util >= 1.0) resdetail::throw_unstable("qsys_mg1_sjf", "rho", rho_util);
     bool any_det = false;
     for (std::size_t r = 0; r < K; ++r) any_det = any_det || cs[r] == 0.0;
-    if (any_det) {
+    if (any_det || std::all_of(cs.begin(), cs.end(), [](double cv) { return cv == 1.0; })) {
         // A deterministic class puts an atom in the size law, which the grid
         // below cannot carry (the Tijms fit needs cs > 0, and the trapezoid
         // rule smears the jump of rho(x)). Use the exact quadrature over the
@@ -149,7 +149,8 @@ inline Mg1SjfResult qsys_mg1_sjf(const std::vector<double>& lambda, const std::v
         od.res.set("meanQueueLength", Qd);
         od.res.set("utilization", rho_util);
         od.res.set("conservationResidual", sx - rho_util * lES2 / (2.0 * (1.0 - rho_util)));
-        od.res.analyzer = "exact:M/G/1-SJF";
+        od.res.analyzer = std::all_of(cs.begin(), cs.end(), [](double cv) { return cv == 0.0; })
+            ? "exact:M/G/1-SJF" : "two-moment:M/G/1-SJF";
         return od;
     }
     std::vector<SjfFit> fits(K);
@@ -212,7 +213,7 @@ inline Mg1SjfResult qsys_mg1_sjf(const std::vector<double>& lambda, const std::v
     out.res.set("meanQueueLength", Qi);
     out.res.set("utilization", rho_util);
     out.res.set("conservationResidual", lambda_total * trapz(y) - rho_util * lES2 / (2.0 * (1.0 - rho_util)));
-    out.res.analyzer = "exact:M/G/1-SJF";
+    out.res.analyzer = "two-moment:M/G/1-SJF";
     return out;
 }
 

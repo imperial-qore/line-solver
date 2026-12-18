@@ -185,10 +185,11 @@ for f=forkIndexes
             end
             T = round(tagPool);
         end
-        % The auxiliary classes share the chain of class r, and MATLAB requires one
-        % reference station per chain (refreshRoutingMatrix), so they keep r's
-        % reference station even for an open chain, whose is the Source (the
-        % Python port references the first branch station instead).
+        % The auxiliary classes share the chain of class r and keep r's
+        % reference station, even for an open chain, whose is the Source (the
+        % Python port references the first branch station instead). Classes in
+        % a chain may name different reference stations, so this is a choice,
+        % not a constraint: it keeps the chain anchor where r put it.
         auxRef = sn.refstat(r);
         auxmatrix = zeros(B,T);
         for t=1:T

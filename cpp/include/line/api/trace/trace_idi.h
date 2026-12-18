@@ -17,13 +17,13 @@
  * Templated port of matlab/lib/kpctoolbox/trace/trace_idi.m, cross-checked
  * against `jar/src/main/java/jline/api/trace/Trace_var.java#trace_idi`.
  *
- * REFERENCE DEFECT (both codebases, identical): the vector of aggregated
- * samples is allocated with length(S)-k entries but the loop fills only
- * length(S)-k-1 of them, so a spurious ZERO sample is always included in the
- * variance and the mean. The bias is O(1/(n-k)) and vanishes for long traces,
- * but it is real and it is reproduced here deliberately: removing it would
- * silently change every IDI/IDC value LINE reports. The `drop_trailing_zero`
- * flag computes the intended statistic instead.
+ * THE AGGREGATED SAMPLE has length(S)-k-1 entries, the windows the reference
+ * loop fills (S_t + ... + S_{t+k-1} for t = 1..length(S)-k-1), which is also
+ * the `support` it reports; with 'aggregate', length(S)-keff-1. Until
+ * 2026-12-05 every codebase allocated one entry more (length(S)-k) and left it
+ * ZERO, so a spurious zero sample entered the variance and the mean; ruled a
+ * defect and fixed in all four codebases (the former `drop_trailing_zero`
+ * flag, which computed the fixed statistic, is gone).
  *
  * DIVERGENCE, MATLAB vs JAR: MATLAB's var uses the n-1 denominator, the JAR's
  * trace_var uses n; MATLAB is the reference. The 'aggregate-mix' branch of
@@ -63,13 +63,11 @@ struct TraceIdiResult {
  * @param aggregate_n         0 for raw samples; n > 0 when S is already the
  *                            sum of n inter-arrivals, which uses k/n windows
  *                            (MATLAB's 'aggregate' option)
- * @param drop_trailing_zero  true removes the spurious zero sample described
- *                            above; false (default) reproduces the references
  * @param S the interarrival-time trace
  */
 template <class T>
 TraceIdiResult<T> trace_idi(const std::vector<T>& S, const std::vector<long>& k_set,
-                            long aggregate_n = 0, bool drop_trailing_zero = false) {
+                            long aggregate_n = 0) {
     detail::require_nonempty(S, "trace_idi");
     const long n = static_cast<long>(S.size());
     TraceIdiResult<T> out;
@@ -83,13 +81,9 @@ TraceIdiResult<T> trace_idi(const std::vector<T>& S, const std::vector<long>& k_
             if (keff <= 0) throw InputError("trace_idi: the aggregation level is below n");
             support = n / keff;
         }
-        const long len = n - keff;  // allocated length in both references
-        const long filled = n - keff - 1;
+        const long filled = n - keff - 1;  // windows filled, and the sample length
         if (filled < 1) throw InputError("trace_idi: the aggregation level exceeds the trace length");
-        const long used = drop_trailing_zero ? filled : len;
-        if (used < 2) throw InputError("trace_idi: too few aggregated samples for a variance");
-
-        std::vector<T> Sk(static_cast<std::size_t>(used), num_traits<T>::from_int(0));
+        std::vector<T> Sk(static_cast<std::size_t>(filled), num_traits<T>::from_int(0));
         for (long t = 0; t < filled; ++t) {
             T s = num_traits<T>::from_int(0);
             for (long j = t; j < t + keff; ++j) s += S[static_cast<std::size_t>(j)];
@@ -98,7 +92,9 @@ TraceIdiResult<T> trace_idi(const std::vector<T>& S, const std::vector<long>& k_
         const T mu = trace_mean(Sk);
         if (mu == num_traits<T>::from_int(0))
             throw NumericError(ErrorKind{"Degenerate"}, "trace_idi: the aggregated samples have zero mean");
-        out.idi.push_back(num_traits<T>::from_int(k) * trace_var(Sk) / (mu * mu));
+        // MATLAB's var of a single sample is 0, so one window gives IDI = 0
+        const T v = filled < 2 ? T(num_traits<T>::from_int(0)) : T(trace_var(Sk));
+        out.idi.push_back(T(num_traits<T>::from_int(k) * v / (mu * mu)));
         out.support.push_back(support);
     }
     return out;

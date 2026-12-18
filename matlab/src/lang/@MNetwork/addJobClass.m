@@ -11,5 +11,6 @@ end
 nClasses = length(self.classes);
 customerClass.index = nClasses+1;
 self.classes{end+1,1} = customerClass;
+customerClass.model = self; % lets a class-level setter discard this model's cached struct
 self.setUsedLangFeature(class(customerClass)); % open or closed
 end

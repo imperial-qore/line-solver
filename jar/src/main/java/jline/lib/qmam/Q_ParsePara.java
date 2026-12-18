@@ -176,6 +176,118 @@ final class Q_ParsePara {
         }
     }
 
+    /** Q_DT_MMAPK_ParsePara: (D0,D_1..D_K) is a discrete-time MMAP[K]. */
+    static void dtMmapk(Matrix D0, String d0Name, List<Matrix> D, String dName) {
+        int K = D.size();
+        square(D0, d0Name);
+        for (int i = 0; i < K; i++) {
+            if (D.get(i).getNumRows() != D.get(i).getNumCols()) {
+                throw invalid(dName + "_" + (i + 1) + " is not a square matrices");
+            }
+        }
+        if (K > 0 && D0.getNumRows() != D.get(0).getNumRows()) {
+            throw invalid("The matrices " + d0Name + " and " + dName + "_1 do not have the same dimension");
+        }
+        for (int i = 0; i < K - 1; i++) {
+            if (D.get(i).getNumRows() != D.get(i + 1).getNumRows()) {
+                throw invalid("The matrices " + dName + "_" + (i + 1) + " and " + dName + "_" + (i + 2)
+                        + " do not have the same dimension");
+            }
+        }
+        if (D0.elementMin() < -TOL) {
+            throw invalid("The matrix " + d0Name + " contains negative data");
+        }
+        for (int i = 0; i < K; i++) {
+            if (D.get(i).elementMin() < -TOL) {
+                throw invalid("The matrix " + dName + "_" + (i + 1) + " contains negative data");
+            }
+        }
+        for (int i = 0; i < D0.getNumRows(); i++) {
+            if (rowSum(D0, i) > 1 + TOL) {
+                throw invalid("The matrix " + d0Name + " has to be substochastic");
+            }
+        }
+        for (int i = 0; i < D0.getNumRows(); i++) {
+            double s = rowSum(D0, i);
+            for (int k = 0; k < K; k++) {
+                s += rowSum(D.get(k), i);
+            }
+            if (s > 1 + TOL || s < 1 - TOL) {
+                throw invalid("The matrix " + d0Name + "+" + dName + "_1+...+" + dName + "_K has to be stochastic");
+            }
+        }
+    }
+
+    /**
+     * Q_DT_SMK_ParsePara: C is a discrete-time marked semi-Markov process, C_k = [C_k(1) ... C_k(tmax_k)].
+     * processType 0 is a SERVICE process (every sum_t C_k(t) stochastic and identical across k), 1 an
+     * ARRIVAL process (the sum over k and t of C_k(t) stochastic).
+     */
+    static void dtSmk(List<Matrix> C, String cName, int processType) {
+        int K = C.size();
+        for (int i = 0; i < K; i++) {
+            if (C.get(i).getNumCols() % C.get(i).getNumRows() != 0) {
+                throw invalid(cName + "_" + (i + 1) + " is not a set of square matrices");
+            }
+        }
+        for (int i = 0; i < K - 1; i++) {
+            if (C.get(i).getNumRows() != C.get(i + 1).getNumRows()) {
+                throw invalid("The matrices " + cName + "_" + (i + 1) + " and " + cName + "_" + (i + 2)
+                        + " do not have the same number of rows");
+            }
+        }
+        for (int i = 0; i < K; i++) {
+            if (C.get(i).elementMin() < -TOL) {
+                throw invalid("The matrix " + cName + "_" + (i + 1) + " contains negative data");
+            }
+        }
+        int m = C.get(0).getNumRows();
+        if (processType == 0) {
+            double[][][] csum = new double[K][m][m];
+            for (int i = 0; i < K; i++) {
+                int tmax = C.get(i).getNumCols() / m;
+                for (int t = 0; t < tmax; t++) {
+                    for (int a = 0; a < m; a++) {
+                        for (int b = 0; b < m; b++) {
+                            csum[i][a][b] += C.get(i).get(a, t * m + b);
+                        }
+                    }
+                }
+                for (int a = 0; a < m; a++) {
+                    double rs = 0.0;
+                    for (int b = 0; b < m; b++) {
+                        rs += csum[i][a][b];
+                    }
+                    if (rs > 1 + TOL || rs < 1 - TOL) {
+                        throw invalid("The matrix " + cName + "_" + (i + 1) + "(1)+...+" + cName + "_" + (i + 1)
+                                + "(" + tmax + ") has to be stochastic");
+                    }
+                }
+            }
+            for (int i = 0; i < K - 1; i++) {
+                for (int a = 0; a < m; a++) {
+                    for (int b = 0; b < m; b++) {
+                        if (Math.abs(csum[i + 1][a][b] - csum[i][a][b]) > TOL) {
+                            throw invalid("The matrices " + cName + "_" + (i + 1) + "(1)+... and " + cName + "_"
+                                    + (i + 2) + "(1)+... have to be identical");
+                        }
+                    }
+                }
+            }
+        } else {
+            for (int a = 0; a < m; a++) {
+                double rs = 0.0;
+                for (int i = 0; i < K; i++) {
+                    rs += rowSum(C.get(i), a);
+                }
+                if (rs > 1 + TOL || rs < 1 - TOL) {
+                    throw invalid("The transition matrix of the embedded Markov chain of the semi-Markov process "
+                            + "has to be stochastic");
+                }
+            }
+        }
+    }
+
     /** Q_DT_PH_ParsePara: (alpha,A) is a discrete-time PH law. */
     static void dtPh(Matrix alpha, String alphaName, Matrix A, String aName) {
         if (alpha.getNumRows() != 1) {

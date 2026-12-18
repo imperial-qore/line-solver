@@ -144,7 +144,10 @@ struct CtmcChainTransientSolution {
  * `pi0`; for a MarkovChain the distribution is advanced one step per unit of
  * time, so the returned `t` holds the integer steps within the timespan.
  *
+ * @param chain the user-supplied chain (continuous or discrete time)
  * @param pi0in initial distribution; empty for the uniform one
+ * @param t0in  start of the timespan; a non-finite value means 0
+ * @param t1    end of the timespan, which must be finite
  */
 template <class T>
 CtmcChainTransientSolution<T> solver_ctmc_chain_transient(const MarkovChainModel<T>& chain,

@@ -98,6 +98,19 @@ def toMarginal(sn, ind: int, state_i: np.ndarray = None, phasesz: np.ndarray = N
     else:
         ist = ind
 
+    # Matching (FCFM): ordered word of (class, patience phase) pairs, see
+    # _matching_space. Every job waits; none is in service.
+    if hasattr(sn, 'sched') and sn.sched[ist] == SchedStrategy.FCFM:
+        Vp = int(sum(sn.nvars[ind])) if getattr(sn, 'nvars', None) is not None else 0
+        wordcols = (state_i[:, :state_i.shape[1] - Vp] if Vp > 0 else state_i)[:, 0::2]
+        nir = np.zeros((n_states, R))
+        for r in range(R):
+            nir[:, r] = np.sum(wordcols == (r + 1), axis=1)
+        sir = np.zeros((n_states, R))
+        kir = np.zeros((n_states, R, 1))
+        ni = np.sum(nir, axis=1)
+        return ni, nir, sir, kir
+
     # Pass-and-swap / order-independent: the state is the ordered list of class
     # indices (1-based; no server/buffer split).
     if hasattr(sn, 'sched') and sn.sched[ist] == SchedStrategy.PAS:
@@ -217,8 +230,10 @@ def toMarginal(sn, ind: int, state_i: np.ndarray = None, phasesz: np.ndarray = N
                 else:
                     nir[:, r] += np.sum(space_buf == (r + 1), axis=1)
 
-    elif sched in _SCHED_COUNT or sched == SchedStrategy.POLLING:
-        # These policies track buffer per class
+    elif sched in _SCHED_COUNT or sched in (SchedStrategy.POLLING, SchedStrategy.SETF, SchedStrategy.FSP,
+                                            SchedStrategy.PSJF, SchedStrategy.FB, SchedStrategy.LRPT):
+        # These policies track buffer per class. SETF, FSP, PSJF, FB and LRPT
+        # use the SIRO layout too (fromMarginal/fromMarginalAndStarted build it)
         nir = sir.copy()
         if space_buf.size > 0:
             for r in range(R):
@@ -399,6 +414,53 @@ def fromMarginal(sn, ind: int, n: Union[np.ndarray, list], options: dict = None,
     if _reply_width(sn, ind) > 0:
         return _from_marginal_reply(sn, ind, n, options)
 
+    space = _from_marginal_local(sn, ind, n, R, options, top_row_only)
+    # Server breakdown status (1 = up, 0 = down), the trailing column of the
+    # rows built here, on EVERY return path of the local enumeration (the
+    # empty-station rows included: the failure clock runs while the server is
+    # idle). Appended once, here, so a caller never adds it again.
+    if _has_breakdown(sn, ind):
+        space = _append_breakdown_status(space)
+        if top_row_only:
+            space = space[:1]
+    return space
+
+
+def _has_breakdown(sn, ind: int) -> bool:
+    """True when node ind carries a server subject to breakdowns (sn.hasbreakdown)."""
+    hb = getattr(sn, 'hasbreakdown', None)
+    if hb is None:
+        return False
+    hb = np.asarray(hb).ravel()
+    return ind < hb.size and int(hb[ind]) == 1
+
+
+def _append_breakdown_status(space) -> np.ndarray:
+    """Append the server breakdown status column to every row of a local space,
+    UP FIRST and row by row: [row 1, 1; row 1, 0; row 2, 1; row 2, 0; ...].
+
+    That is the order C++ append_local_vars emits, MATLAB fromMarginal
+    (sub_breakdownstatus) and the JAR FromMarginal.appendBreakdownStatus follow
+    (ruled 2026-12-05), so the first row, which initFromMarginal installs, has
+    the server up. A space with no rows is an infeasible marginal and stays
+    empty (MATLAB returns before the status is appended in that case too).
+    """
+    space = np.asarray(space)
+    if space.ndim == 1:
+        if space.size == 0:
+            return space
+        space = space.reshape(1, -1)
+    if space.shape[0] == 0:
+        return space
+    rows = np.repeat(space, 2, axis=0)
+    status = np.tile(np.array([1, 0], dtype=rows.dtype), space.shape[0]).reshape(-1, 1)
+    return np.hstack([rows, status])
+
+
+def _from_marginal_local(sn, ind: int, n: np.ndarray, R: int, options: dict,
+                         top_row_only: bool) -> np.ndarray:
+    """fromMarginal without the server breakdown status column: the
+    per-discipline buffer and server enumeration of one marginal n."""
     # Get station index
     if hasattr(sn, 'nodeToStation'):
         ist = sn.nodeToStation[ind]
@@ -483,6 +545,11 @@ def fromMarginal(sn, ind: int, n: Union[np.ndarray, list], options: dict = None,
         if space.shape[0] > 0:
             space = np.unique(space, axis=0)[::-1]
         return space
+
+    # Matching (FCFM): ordered word of (class, patience phase) pairs.
+    if sched == SchedStrategy.FCFM:
+        space = _matching_space(sn, ind, n, False)
+        return space[:1] if top_row_only else space
 
     # Pass-and-swap / order-independent queue: the local state is the full
     # ordered list of class indices (1-based; oldest at column 0), left-aligned
@@ -728,8 +795,10 @@ def _generate_state_space_for_sched(sched: int, S: int, n: np.ndarray, phases: n
                 rows.append(np.concatenate([bufp, srvp[i]]))
         space = np.array(rows, dtype=float)
 
-    elif sched in _SCHED_COUNT:
-        # Unordered per-class-count buffer + service (SIRO/SEPT/LEPT)
+    elif sched in _SCHED_COUNT or sched in (SchedStrategy.SETF, SchedStrategy.FSP, SchedStrategy.PSJF,
+                                            SchedStrategy.FB, SchedStrategy.LRPT):
+        # Unordered per-class-count buffer + service (SIRO/SEPT/LEPT, and
+        # SETF/FSP/PSJF/FB/LRPT, which MATLAB fromMarginal puts in the SIRO arm)
         if sum(n) <= S:
             # All jobs in service
             space = _cartesian_space_for_phases(n, phases, R)
@@ -1333,8 +1402,10 @@ def _generate_state_space_with_running(sched: int, S: int, n: np.ndarray, s: np.
 
         return np.array(all_states)
 
-    elif sched in _SCHED_COUNT or sched in (SchedStrategy.SETF, SchedStrategy.FSP):
-        # SIRO/SEPT/LEPT: unordered per-class-count buffer + service
+    elif sched in _SCHED_COUNT or sched in (SchedStrategy.SETF, SchedStrategy.FSP, SchedStrategy.PSJF,
+                                            SchedStrategy.FB, SchedStrategy.LRPT):
+        # SIRO/SEPT/LEPT, and SETF/FSP/PSJF/FB/LRPT, which take the SIRO layout:
+        # unordered per-class-count buffer + service
         total_jobs = int(sum(n))
 
         if total_jobs <= S:
@@ -1377,9 +1448,22 @@ def _generate_state_space_with_running(sched: int, S: int, n: np.ndarray, s: np.
                     all_states.append(np.concatenate([np.array(pr, dtype=float), ks]))
         return np.array(all_states)
 
+    elif sched in (SchedStrategy.SJF, SchedStrategy.LJF):
+        # In these policies the state space includes continuous random
+        # variables for the service times (MATLAB fromMarginalAndRunning)
+        from ..io.logging import line_warning
+        line_warning('fromMarginalAndRunning',
+                     'The scheduling policy does not admit a discrete state space.\n')
+        return np.array([])
+
     else:
-        # Default: just track service phases
-        return _cartesian_space_for_phases(s, phases, R)
+        # MATLAB fromMarginalAndRunning has no arm for the remaining disciplines
+        # (POLLING, PAS, ...) and returns an empty space, as does the C++
+        # from_marginal_and_running. This arm used to return the server block
+        # alone, which for POLLING dropped the per-class buffer and gave a row
+        # of the wrong width; initFromMarginalAndRunning now refuses such a
+        # station ("Invalid state assignment"), as MATLAB does.
+        return np.array([])
 
 
 def fromMarginalAndStarted(sn, ind: int, n: Union[np.ndarray, list],
@@ -1493,6 +1577,11 @@ def _from_marginal_and_started(sn, ind: int, n: Union[np.ndarray, list],
     else:
         sched = SchedStrategy.FCFS
 
+    # Matching (FCFM): ordered word of (class, patience phase) pairs, with only
+    # the patience phases a new arrival can start in.
+    if sched == SchedStrategy.FCFM:
+        return _matching_space(sn, ind, n, True)
+
     # Pass-and-swap / order-independent: the local state is the ordered list of
     # class indices (1-based; oldest first). The started counts s are immaterial
     # (no server/buffer split). Mirrors fromMarginal.
@@ -1605,8 +1694,10 @@ def _generate_state_space_with_started(sched: int, S: int, n: np.ndarray, s: np.
 
         return np.array([np.concatenate([mi_buf[0], kstate[0]])])
 
-    elif sched in _SCHED_COUNT or sched == SchedStrategy.POLLING:
-        # SIRO/SEPT/LEPT/POLLING: unordered per-class-count buffer + service
+    elif sched in _SCHED_COUNT or sched in (SchedStrategy.POLLING, SchedStrategy.SETF, SchedStrategy.FSP,
+                                            SchedStrategy.PSJF, SchedStrategy.FB, SchedStrategy.LRPT):
+        # SIRO/SEPT/LEPT/POLLING/SETF/FSP/PSJF/FB/LRPT: unordered per-class-count
+        # buffer + service (MATLAB fromMarginalAndStarted puts them in its SIRO arm)
         total_jobs = int(sum(n))
 
         # Buffer jobs = n - s
@@ -1687,6 +1778,16 @@ def toMarginalAggr(sn, ind: int, state_i: np.ndarray,
 
     ist = int(sn.nodeToStation[ind])
 
+    # Matching (FCFM): count classes from the (class, phase) word.
+    if sn.sched[ist] == SchedStrategy.FCFM:
+        Vp = int(np.sum(sn.nvars[ind])) if sn.nvars is not None else 0
+        wordcols = (state_i[:, :state_i.shape[1] - Vp] if Vp > 0 else state_i)[:, 0::2]
+        nir = np.zeros((n_states, R))
+        for r in range(R):
+            nir[:, r] = np.sum(wordcols == (r + 1), axis=1)
+        ni = np.sum(nir, axis=1)
+        return ni, nir
+
     # Pass-and-swap / order-independent: count classes from the ordered list.
     if sn.sched[ist] == SchedStrategy.PAS:
         Vp = int(np.sum(sn.nvars[ind])) if sn.nvars is not None else 0
@@ -1747,8 +1848,9 @@ def toMarginalAggr(sn, ind: int, state_i: np.ndarray,
                 else:
                     nir[:, r] += np.sum(space_buf == (r + 1), axis=1)
 
-    elif sched in _SCHED_COUNT or sched == SchedStrategy.POLLING:
-        # Buffer stores per-class job counts
+    elif sched in _SCHED_COUNT or sched in (SchedStrategy.POLLING, SchedStrategy.SETF, SchedStrategy.FSP,
+                                            SchedStrategy.PSJF, SchedStrategy.FB, SchedStrategy.LRPT):
+        # Buffer stores per-class job counts (SETF/FSP/PSJF/FB/LRPT use the SIRO layout)
         for r in range(R):
             if space_buf.ndim >= 2 and r < space_buf.shape[1]:
                 nir[:, r] += space_buf[:, r]
@@ -1929,3 +2031,69 @@ def _stack_left_padded(subspaces) -> np.ndarray:
     space = np.vstack(padded)
     space = np.unique(space, axis=0)
     return space[::-1, :]
+
+
+def matching_phases(sn, ist: int, r: int, initial_only: bool = False) -> List[int]:
+    """Patience phases (1-based) a waiting class-r (0-based) job can be in at
+    Matching station ist: [1] without patience, else 1..K for a K-phase
+    patience, restricted to those with positive initial probability when
+    initial_only. Mirrors MATLAB State.matchingPhases."""
+    from ...lang.base import ImpatienceType
+    ic = getattr(sn, 'impatienceClass', None)
+    if ic is None or int(ic[ist, r]) != int(ImpatienceType.RENEGING):
+        return [1]
+    proc = sn.impatienceProc[ist][r] if sn.impatienceProc is not None else None
+    if proc is None:
+        raise ValueError('A Matching node supports only Markovian (phase-type) patience distributions.')
+    D0, D1 = np.asarray(proc[0], dtype=float), np.asarray(proc[1], dtype=float)
+    K = D0.shape[0]
+    if not initial_only:
+        return list(range(1, K + 1))
+    from ..mam.map_analysis import map_pie
+    alpha = np.asarray(map_pie(D0, D1)).ravel()
+    return [k + 1 for k in range(K) if alpha[k] > 0]
+
+
+def _matching_space(sn, ind: int, n, initial_only: bool = False) -> np.ndarray:
+    """Local states of a Matching (FCFM) station with per-class waiting counts n:
+    the ordered word of waiting jobs, oldest first, as (class, patience phase)
+    pairs (1-based), zero-padded to the capacity W: [c1 k1 ... cW kW]. The
+    waiting classes form an independent set of the compatibility graph. An
+    uncapped node only has the empty state. Mirrors MATLAB State.matchingSpace."""
+    ist = int(sn.nodeToStation[ind])
+    n = np.asarray(n, dtype=float).ravel()
+    R = len(n)
+    W = sn.cap[ist]
+    total = int(np.sum(n))
+    if not np.isfinite(W):
+        if total > 0:
+            raise ValueError('A Matching node requires a finite capacity (set_cap) for state-space generation.')
+        W = 1
+    W = int(W)
+    if total == 0:
+        return np.zeros((1, 2 * W))
+    if total > W:
+        return np.zeros((0, 2 * W))
+    G = np.asarray(sn.nodeparam[ind]['compatibility'], dtype=bool)
+    supp = [r for r in range(R) if n[r] > 0]
+    if np.any(G[np.ix_(supp, supp)]):
+        return np.zeros((0, 2 * W))
+    vi = []
+    for r in supp:
+        vi.extend([r + 1] * int(n[r]))
+    words = np.array(multiset_perms(vi), dtype=int)
+    if words.ndim == 1:
+        words = words.reshape(1, -1)
+    m = words.shape[1]
+    rows_all = []
+    for w in words:
+        rows = [[]]
+        for p in range(m):
+            c = int(w[p])
+            ph = matching_phases(sn, ist, c - 1, initial_only)
+            rows = [row + [c, k] for row in rows for k in ph]
+        for row in rows:
+            rows_all.append(row + [0] * (2 * (W - m)))
+    if not rows_all:
+        return np.zeros((0, 2 * W))
+    return np.array(rows_all, dtype=float)

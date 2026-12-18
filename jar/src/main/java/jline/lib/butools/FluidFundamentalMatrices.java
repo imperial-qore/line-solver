@@ -21,7 +21,66 @@ public final class FluidFundamentalMatrices {
         if (Fpp.getNumRows() == 0) {
             Psi = new Matrix(0, Fmm.getNumRows());
         } else if ("CR".equals(method)) {
-            // unimplemented in source
+            // Optimized cyclic reduction (Bini, Meini, Steffe, Van Houdt), as in
+            // BUTools FluidFundamentalMatrices.m and fluid.py.
+            int sp = Fpp.getNumRows();
+            int sm = Fmm.getNumRows();
+            int n = sp + sm;
+            Matrix F = new Matrix(n, n);
+            setBlock(F, Fpp, 0, 0);
+            setBlock(F, Fpm, 0, sp);
+            setBlock(F, Fmp, sp, 0);
+            setBlock(F, Fmm, sp, sp);
+            double lambda = Double.NEGATIVE_INFINITY;
+            for (int i = 0; i < n; i++) {
+                lambda = FastMath.max(lambda, -F.get(i, i));
+            }
+            Matrix I = Matrix.eye(n);
+            Matrix scaledF = F.copy();
+            scaledF.scaleEq(1.0 / lambda);
+            Matrix Pf = I.add(1.0, scaledF);
+
+            // A1 = [Pf(+,+)/2, 0; Pf(-,+), 0]
+            Matrix A1 = new Matrix(n, n);
+            Matrix Ppp = block(Pf, 0, sp, 0, sp);
+            Ppp.scaleEq(0.5);
+            setBlock(A1, Ppp, 0, 0);
+            setBlock(A1, block(Pf, sp, n, 0, sp), sp, 0);
+            Matrix A1hat = A1.copy();
+            Matrix R1 = Matrix.eye(sp);
+            R1.scaleEq(0.5);
+            // N = [Pf(+,-)/2; Pf(-,-)]
+            Matrix N = new Matrix(n, sm);
+            Matrix Ppm = block(Pf, 0, sp, sp, n);
+            Ppm.scaleEq(0.5);
+            setBlock(N, Ppm, 0, 0);
+            setBlock(N, block(Pf, sp, n, sp, n), sp, 0);
+            Matrix N0 = N.copy();  // the right-hand side of Ghat, before N is iterated
+
+            while (FastMath.min(Matrix.infNorm(R1), Matrix.infNorm(N)) > precision && numit < maxNumIt) {
+                Matrix Xmat = I.add(-1.0, A1).inv();
+                Matrix B = Xmat.mult(N);
+                Matrix S1 = block(Xmat, sp, n, 0, sp).mult(R1);
+                Matrix U = R1.mult(block(B, 0, sp, 0, sm));
+                // A1 += [N*S1, [U; 0]]
+                Matrix NS1 = N.mult(S1);
+                for (int i = 0; i < n; i++) {
+                    for (int j = 0; j < sp; j++) {
+                        A1.set(i, j, A1.get(i, j) + NS1.get(i, j));
+                    }
+                }
+                for (int i = 0; i < sp; i++) {
+                    for (int j = 0; j < sm; j++) {
+                        A1.set(i, sp + j, A1.get(i, sp + j) + U.get(i, j));
+                        A1hat.set(i, sp + j, A1hat.get(i, sp + j) + U.get(i, j));
+                    }
+                }
+                N = N.mult(block(B, sp, n, 0, sm));
+                R1 = R1.mult(block(Xmat, 0, sp, 0, sp)).mult(R1);
+                numit++;
+            }
+            Matrix Ghat = I.add(-1.0, A1hat).inv().mult(N0);
+            Psi = block(Ghat, 0, sp, 0, sm);
         } else if ("ADDA".equals(method) || "SDA".equals(method)) {
             Matrix A = Fpp.copy();
             A.scaleEq(-1.0);
@@ -92,5 +151,25 @@ public final class FluidFundamentalMatrices {
         result.put("U", Fmm.add(1.0, Fmp.mult(Psi)));
 
         return result;
+    }
+
+    /** Copy of rows [r0, r1) and columns [c0, c1) of {@code M}. */
+    private static Matrix block(Matrix M, int r0, int r1, int c0, int c1) {
+        Matrix out = new Matrix(r1 - r0, c1 - c0);
+        for (int i = r0; i < r1; i++) {
+            for (int j = c0; j < c1; j++) {
+                out.set(i - r0, j - c0, M.get(i, j));
+            }
+        }
+        return out;
+    }
+
+    /** Writes {@code src} into {@code dst} with its top-left corner at (r0, c0). */
+    private static void setBlock(Matrix dst, Matrix src, int r0, int c0) {
+        for (int i = 0; i < src.getNumRows(); i++) {
+            for (int j = 0; j < src.getNumCols(); j++) {
+                dst.set(r0 + i, c0 + j, src.get(i, j));
+            }
+        }
     }
 }

@@ -31,18 +31,19 @@
  *
  * ARITHMETIC, NOT ALGORITHMS, IS WHAT IS REFUSED. The whole ladder of
  * `compute_norm_const` is dispatched here: ca, clw, cub/gm, kt, bkt, lekt, le, ble, dir, aghq, ls, is,
- * mci, imci, sampling, mmint2/gleint, pana, propfair, rgf, mva, exact, comom
- * and recal. Every one of them but ca / exact / recal / mva / comom is an
- * asymptotic or Monte Carlo estimator formed in logarithms, so it is compiled
+ * mci, imci, sampling, mmint2/gleint, pana, propfair, rgf, divdiff, mva, exact,
+ * comom and recal. Every one of them but ca / exact / recal / mva / comom is
+ * formed in logarithms (an asymptotic or Monte Carlo estimator, or, for rgf
+ * and divdiff, an exact algorithm evaluated in logs), so it is compiled
  * only when `num_traits<T>::has_transcendental` and refused BY NAME otherwise
  * rather than silently redirected to the convolution: a normalizing constant
  * computed by an algorithm the caller did not ask for is indistinguishable
  * from the right answer until it is wrong. NcMethod::Default's multi-station
  * branch (cub for sum(N) < 1e3, le above it) is refused on the same grounds in
- * exact arithmetic. `rgf` is the one two-sided name: on a SINGLE-CLASS model it
- * is the log-domain generating-function recursion and is refused in an exact
- * field, while a multiclass request reduces to ca and stays exact, reported as
- * 'rgf/ca'.
+ * exact arithmetic. `rgf` is refused in an exact field in BOTH arities: the
+ * single-class grouped convolution and the multiclass residue recursion both
+ * run in logs. Only in double does a multiclass request whose residue sum
+ * cancels fall back to ca, reported as 'rgf/ca'.
  *
  * Arithmetic: EXACT-CAPABLE for methods Ca, Exact, Recal, Mva, Comom and for
  * the whole reduction. The reference's tolerance-based filters
@@ -61,6 +62,7 @@
 #include <cmath>
 #include <cstddef>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "line/api/pfqn/pfqn_ca.h"
@@ -231,8 +233,14 @@ struct NcOptions {
  * Kept as a function so the message is identical wherever it is raised.
  */
 inline void pfqn_nc_refuse(const std::string& method) {
-    throw UnsupportedError(ErrorKind{"Arithmetic"}, "pfqn_nc: method '" + method +
-                           "' is an asymptotic or Monte Carlo estimator formed in logarithms and "
+    // rgf and divdiff are EXACT algorithms that happen to be evaluated in
+    // logarithms; calling them estimators would misstate what was refused.
+    const bool exact_in_logs = method == "rgf" || method == "divdiff";
+    throw UnsupportedError(ErrorKind{"Arithmetic"}, "pfqn_nc: method '" + method + "' " +
+                           (exact_in_logs
+                                ? "is exact but evaluated in logarithms, so it "
+                                : "is an asymptotic or Monte Carlo estimator formed in "
+                                  "logarithms and ") +
                            "needs transcendental arithmetic. "
                            "Use 'ca', 'exact', 'recal', 'mva' or 'comom' for an exact constant.");
 }
@@ -794,18 +802,16 @@ NcDispatchResult<T> pfqn_nc(const std::vector<T>& lambda, const Matrix<T>& L,
                     return finish_log(lgz +
                                       num_traits<T>::to_double(pfqn_propfair(L3, Nv, Zv).lG));
                 case NcMethod::Divdiff: {
-                    // Divided-difference closed form, Eqs. (15) and (16).
-                    // Load-independent single-server queues only: a think time
-                    // needs the integral form of Corollary 3.4, which is not
-                    // implemented. Unlike the default route this one keeps
-                    // whatever the expression returns, since a caller that named
-                    // the method has no fallback.
-                    if (Z3tot > zero)
-                        throw InputError(
-                            "pfqn_nc: the 'divdiff' method requires a model without think time, "
-                            "which needs the integral form of Corollary 3.4. Use 'ca' or "
-                            "'default'");
-                    const ExplicitResult<T> ex = pfqn_explicit(L3, N3);
+                    // Divided-difference closed form, Eqs. (15) and (16), over
+                    // load-independent single-server queues; a think time
+                    // enters through Corollary 3.4 as the delay of each
+                    // single-class constant of the outer sum (pfqn_explicit).
+                    // Unlike the default route this one keeps whatever the
+                    // expression returns, since a caller that named the method
+                    // has no fallback.
+                    const ExplicitResult<T> ex = pfqn_explicit(
+                        L3, N3, std::numeric_limits<double>::epsilon(), "auto",
+                        std::numeric_limits<double>::infinity(), Zv);
                     res.method = "divdiff/" + ex.method;
                     return finish_log(lgz + num_traits<T>::to_double(ex.lG));
                 }
@@ -846,14 +852,6 @@ NcDispatchResult<T> pfqn_nc(const std::vector<T>& lambda, const Matrix<T>& L,
         case NcMethod::Ca:
             gcore = pfqn_ca(L3, N3, Z3).G;
             res.method = "ca";
-            break;
-        case NcMethod::Rgf:
-            // Multiclass only: the single-class recursion returned above. The
-            // aggregate marginals reach this branch too, since the analyzer
-            // augments a single-class model with an auxiliary class to
-            // condition on a station population.
-            gcore = pfqn_ca(L3, N3, Z3).G;
-            res.method = "rgf/ca";
             break;
         case NcMethod::Ger:
             // Residue closed form of the same generating function 'clw' inverts
@@ -913,8 +911,14 @@ NcDispatchResult<T> pfqn_nc(const std::vector<T>& lambda, const Matrix<T>& L,
                     "pfqn_nc: the 'comom' method supports a single queueing station, but this "
                     "model has more. Use 'default', 'ca' or 'exact'.");
             if (Rc > 1) {
-                gcore = pfqn_comomrm(L3, N3, Z3).G;
                 res.method = "comom";
+                // In double the unscaled G overflows at a few hundred jobs, so
+                // the reference's log-domain lG is read instead; the exact and
+                // extended-precision arithmetics keep the unscaled constant.
+                if constexpr (std::is_same<T, double>::value)
+                    return finish_log(num_traits<T>::log_as_double(Gzdem) +
+                                      pfqn_comomrm(L3, N3, Z3).lG);
+                gcore = pfqn_comomrm(L3, N3, Z3).G;
             } else {
                 gcore = pfqn_ca(L3, N3, Z3).G;
                 res.method = "ca";
@@ -936,8 +940,12 @@ NcDispatchResult<T> pfqn_nc(const std::vector<T>& lambda, const Matrix<T>& L,
                 gcore = g;
                 res.method = "exact";
             } else {
-                gcore = pfqn_comomrm(L3, N3, Z3).G;
                 res.method = "comom";
+                // log-domain lG in double, as on the 'comom' arm above
+                if constexpr (std::is_same<T, double>::value)
+                    return finish_log(num_traits<T>::log_as_double(Gzdem) +
+                                      pfqn_comomrm(L3, N3, Z3).lG);
+                gcore = pfqn_comomrm(L3, N3, Z3).G;
             }
             break;
         default:

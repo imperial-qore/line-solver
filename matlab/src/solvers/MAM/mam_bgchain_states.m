@@ -41,7 +41,7 @@ end
 
 C = sn.nchains;
 N = sn.njobs';
-[Lchain, ~, Vchain, ~, Nchain] = sn_get_demands_chain(sn);
+[Lchain, ~, Vchain, alpha, Nchain] = sn_get_demands_chain(sn);
 
 isopenchain = false(1, C);
 for c = 1:C
@@ -62,6 +62,9 @@ cst = find(inbg);
 if isempty(cst)
     return;
 end
+
+S = 1 ./ sn.rates;
+S(~isfinite(S)) = 0;
 
 naggr = min(max(round(bgaggr), 1), max(R - 1, 1));
 noAggr = (R == 1) || (naggr >= R - 1);
@@ -101,6 +104,41 @@ for pidx = 1:numel(passes)
         if ~isfinite(n)
             nstates = Inf;
             return;
+        end
+    end
+    % A FCFS station serving a non-exponential law carries the
+    % phases of its jobs in service (MAM_BGCHAIN_CTMC_PHASED), which multiplies
+    % the count. The phase-free count is a lower bound of it, so a chain already
+    % above any usable size is not enumerated further.
+    if n <= 1e6
+        B = numel(members);
+        Mc = numel(cst);
+        Nbs = zeros(1, B);
+        suppm = false(Mc, B);
+        phb = cell(1, B);
+        for b = 1:B
+            mem = members{b};
+            Nbs(b) = round(sum(Nchain(mem)));
+            for oi = 1:numel(mem)
+                suppm(:, b) = suppm(:, b) | (Vchain(cst, mem(oi)) > GlobalConstants.Zero);
+            end
+            phb{b} = cell(1, Mc);
+            for ii = 1:Mc
+                % the phase COUNT does not depend on the mixing weights
+                phb{b}{ii} = mam_bgchain_classph(sn, cst(ii), mem, alpha, S, ones(1, C), Vchain);
+            end
+        end
+        phs = mam_bgchain_phased(sn.sched(cst), phb, suppm, Nbs);
+        if ~isempty(phs)
+            nph = ones(Mc, B);
+            for ii = phs
+                for b = 1:B
+                    if ~isempty(phb{b}{ii})
+                        nph(ii, b) = numel(phb{b}{ii}.alpha);
+                    end
+                end
+            end
+            n = mam_bgchain_phasecount(Nbs, suppm, phs, nph, sn.nservers(cst));
         end
     end
     nstates = max(nstates, n);

@@ -19,8 +19,13 @@ for ind=1:sn.nnodes
             %            logArv=readTable(logFileArv,'Delimiter',';','HeaderLines',1); % raw data
             
             %%
-            % unclear if this part works fine if user has another local
-            % since JMT might write with a different delimiter
+            % The delimiter and the decimal separator of a JMT log are the
+            % logDelimiter=";" and logDecimalSeparator="." attributes that
+            % saveXMLHeader writes on the <sim> element, NOT the JVM locale:
+            % JMT run under it_IT, de_DE and fr_FR (user.language/country,
+            % user.format and LC_ALL) writes byte-identical logs, and one run
+            % with logDelimiter=":" and logDecimalSeparator="," writes exactly
+            % those. textscan's %f reads '.' whatever MATLAB's locale.
             fid=fopen(logFileArv);
             logArv = textscan(fid, '%s%f%f%s%s%s', 'delimiter',';', 'headerlines',1);
             fclose(fid);
@@ -71,13 +76,15 @@ for ind=1:sn.nnodes
                     for r=1:nclasses %0:numOfClasses
                         logData_indr = struct();
                         logData_indr.t = node_ind(:,1);
+                        % a fresh cell already holds [] in every slot, so only the
+                        % events of class r are visited
                         ec = cell(length(evtype),1);
+                        evOfClass = false(1,length(evtype));
                         for e=1:length(evtype)
-                            if evclass(e) == r                                 
-                                ec{e,1} = Event(evtype(e), ind, r, NaN, [], node_ind(e,1), evjob(e));
-                            else
-                                ec{e,1} = [];
-                            end
+                            evOfClass(e) = evclass(e) == r;
+                        end
+                        for e=find(evOfClass)
+                            ec{e,1} = Event(evtype(e), ind, r, NaN, [], node_ind(e,1), evjob(e));
                         end
                         logData_indr.event = ec;
                         logData_indr.QLen = node_ind(:,1+r);

@@ -42,9 +42,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "line/api/qsys/qsys_gg1.h"
@@ -160,13 +162,10 @@ struct DispatchResult {
      * `line_warning` and still returned a usable answer, carrying its text.
      * Set only by the SJN branch today (solver_mva_sjn.h).
      *
-     * KNOWN DIVERGENCE, DELIBERATE. This port has no general warning channel --
-     * no line_warning equivalent exists under cpp/include/line/ -- so the text
-     * stops here, at the dispatch boundary. A caller of `mva_dispatch` sees it;
-     * a user going through SolverMVA does NOT, because solver_mva_runner.h does
-     * not read the field. Closing that last hop needs a runner change and a
-     * decision about where a solver-level warning should surface at all, which
-     * is wider than this analyzer.
+     * `solver_mva_runner.h` forwards the field into its own `warning`, so a user
+     * going through SolverMVA sees it as well. This port has no general
+     * `line_warning` channel, so where a solver-level warning should surface at
+     * all is a wider decision than this analyzer.
      */
     std::string warning;
 };
@@ -305,9 +304,14 @@ std::string qsys_plain_server_reason(const qn::NetworkStruct<T>& L, std::size_t 
  *             when the service is not exponential (product form covers that)
  *   "ddckk" - deterministic Delay and service, c servers
  *   "mmckk" - exponential Delay and service, c servers (by name)
+ *
+ * The renewal LST of the queue's service is built only when an "mg1kk" answer
+ * hinges on it (it costs a PH fit and a rank test), and is handed back through
+ * `lst_out` when one is given, so the analyzer does not build it again.
  */
 template <class T>
-std::string mva_finite_source_variant(const qn::NetworkStruct<T>& L, const std::string& method) {
+std::string mva_finite_source_variant(const qn::NetworkStruct<T>& L, const std::string& method,
+                                      std::function<double(double)>* lst_out = nullptr) {
     using qn::SchedStrategy;
     using lang::ProcessType;
     if (!(method == "default" || method == "exact" || method == "mg1kk" || method == "ddckk" ||
@@ -341,12 +345,17 @@ std::string mva_finite_source_variant(const qn::NetworkStruct<T>& L, const std::
     const bool ddet = L.procid(d, 1) == ProcessType::DET;
     const bool qdet = L.procid(q, 1) == ProcessType::DET;
     const bool single = L.stations[q - 1].nservers == 1.0 || N == 1.0;
-    const bool renewal = static_cast<bool>(api::sn_renewal_lst(L, q));
+    const auto renewal = [&]() {
+        std::function<double(double)> lst = api::sn_renewal_lst(L, q);
+        if (!lst) return false;
+        if (lst_out != nullptr) *lst_out = std::move(lst);
+        return true;
+    };
     if (method == "default" || method == "exact") {
-        if (dexp && single && !qexp && renewal) return "mg1kk";
+        if (dexp && single && !qexp && renewal()) return "mg1kk";
         if (ddet && qdet) return "ddckk";
     } else if (method == "mg1kk") {
-        if (dexp && single && renewal) return "mg1kk";
+        if (dexp && single && renewal()) return "mg1kk";
     } else if (method == "ddckk") {
         if (ddet && qdet) return "ddckk";
     } else if (method == "mmckk") {
@@ -974,11 +983,18 @@ DispatchResult<T> solver_mva_qsys_prio_analyzer(const qn::NetworkStruct<T>& L,
  * qsys_ddckk is pure field arithmetic and keeps the exact type; qsys_mg1kk and
  * qsys_mmckk are double-precision closed forms and are refused under exact
  * arithmetic, as the other transcendental analyzers are.
+ *
+ * `variant` and `lst` are what mva_finite_source_variant answered for the
+ * dispatch; the analyzer computes them itself when called with neither.
+ * qsys_mg1kk runs means-only: the analyzer reads its means alone, which are the
+ * Takacs sum and never the departure-epoch chain.
  */
 template <class T>
-DispatchResult<T> solver_mva_finite_source_analyzer(const qn::NetworkStruct<T>& L, const MvaOptions& opt) {
+DispatchResult<T> solver_mva_finite_source_analyzer(const qn::NetworkStruct<T>& L, const MvaOptions& opt,
+                                                    std::string variant = std::string(),
+                                                    std::function<double(double)> lst = {}) {
     using qn::SchedStrategy;
-    const std::string variant = mva_finite_source_variant(L, amva_method_alias(opt.method));
+    if (variant.empty()) variant = mva_finite_source_variant(L, amva_method_alias(opt.method), &lst);
     if (variant.empty())
         throw UnsupportedError(ErrorKind{"Structure"},
                                "solver_mva_finite_source_analyzer: no finite-source closed form for this model");
@@ -1010,7 +1026,7 @@ DispatchResult<T> solver_mva_finite_source_analyzer(const qn::NetworkStruct<T>& 
         } else {
             const double EOd = num_traits<T>::to_double(EO), ESd = num_traits<T>::to_double(ES);
             qsys::QsysRes res;
-            if (variant == "mg1kk") res = qsys::qsys_mg1kk(1.0 / EOd, K, api::sn_renewal_lst(L, q), ESd);
+            if (variant == "mg1kk") res = qsys::qsys_mg1kk(1.0 / EOd, K, lst, ESd, /*means_only=*/true);
             else res = qsys::qsys_mmckk(1.0 / EOd, 1.0 / ESd, c, K);
             Xs = num_traits<T>::from_double(res.scalar("throughput"));
             Qq = num_traits<T>::from_double(res.scalar("meanQueueLength"));
@@ -1214,7 +1230,7 @@ DispatchResult<T> solver_mva_qsys_sizebased_analyzer(const qn::NetworkStruct<T>&
         lambda[r] = T(L.rates(src - 1, r) * vis[r]);
         mu[r] = L.rates(q - 1, r);
         const double v = num_traits<T>::to_double(L.scv(q - 1, r));
-        cs[r] = (std::isfinite(v) && v > 0.0) ? num_traits<T>::from_double(std::sqrt(v)) : one;
+        cs[r] = (std::isfinite(v) && v >= 0.0) ? num_traits<T>::from_double(std::sqrt(v)) : one;
         if (!(lambda[r] > zero) || !(mu[r] > zero))
             throw InputError(
                 "solver_mva_qsys_sizebased_analyzer: the arrival and service rates must be "
@@ -1246,18 +1262,36 @@ DispatchResult<T> solver_mva_qsys_sizebased_analyzer(const qn::NetworkStruct<T>&
             actual = "mg1.setf";
             break;
         case qn::SchedStrategy::SJF: {
-            // non-preemptive shortest job first (Phipps 1956), a double-precision
-            // closed form: its fitted size law is evaluated by quadrature
-            std::vector<double> ld(K), md(K), cd(K);
-            for (std::size_t r = 0; r < K; ++r) {
-                ld[r] = num_traits<T>::to_double(lambda[r]);
-                md[r] = num_traits<T>::to_double(mu[r]);
-                cd[r] = num_traits<T>::to_double(cs[r]);
-            }
-            const std::vector<double> Wd = qsys::qsys_mg1_sjf(ld, md, cd).W;
-            W.assign(K, zero);
-            for (std::size_t r = 0; r < K; ++r) W[r] = num_traits<T>::from_double(Wd[r]);
+            // Thin each Poisson class by its service branch before applying Phipps' formula.
+            std::vector<double> arrivals, rates, cvs, weights;
+            std::vector<std::size_t> owners;
             actual = "mg1.sjf";
+            for (std::size_t r = 0; r < K; ++r) {
+                const auto& law = L.service[q - 1][r];
+                if (law.type == lang::ProcessType::HYPEREXP) {
+                    for (std::size_t b = 0; b < law.D0.rows(); ++b) {
+                        const double p = num_traits<T>::to_double(T(-law.D1(0, b) / law.D0(0, 0)));
+                        if (p <= 0) continue;
+                        owners.push_back(r);
+                        weights.push_back(p);
+                        arrivals.push_back(num_traits<T>::to_double(lambda[r]) * p);
+                        rates.push_back(-num_traits<T>::to_double(law.D0(b, b)));
+                        cvs.push_back(1.0);
+                    }
+                } else {
+                    if (law.type != lang::ProcessType::DET && law.type != lang::ProcessType::EXP)
+                        actual = "mg1.sjf.fit";
+                    owners.push_back(r);
+                    weights.push_back(1.0);
+                    arrivals.push_back(num_traits<T>::to_double(lambda[r]));
+                    rates.push_back(num_traits<T>::to_double(mu[r]));
+                    cvs.push_back(num_traits<T>::to_double(cs[r]));
+                }
+            }
+            const auto branch_times = qsys::qsys_mg1_sjf(arrivals, rates, cvs).W;
+            W.assign(K, zero);
+            for (std::size_t b = 0; b < owners.size(); ++b)
+                W[owners[b]] += num_traits<T>::from_double(weights[b] * branch_times[b]);
             break;
         }
         default:
@@ -1632,7 +1666,11 @@ DispatchResult<T> mva_dispatch(const qn::NetworkStruct<T>& L, const MvaOptions& 
     // 5b. the closed Delay + FCFS Queue cycle: finite-source closed forms
     // (M/G/1/K/K, D/D/c/K/K, M/M/c/K/K) that hold outside product form too
     // (MATLAB mvaDispatch, isFiniteSource)
-    if (!mva_finite_source_variant(L, method).empty()) return solver_mva_finite_source_analyzer(L, opt);
+    {
+        std::function<double(double)> fslst;
+        std::string fsv = mva_finite_source_variant(L, method, &fslst);
+        if (!fsv.empty()) return solver_mva_finite_source_analyzer(L, opt, std::move(fsv), std::move(fslst));
+    }
 
     // 6. multiclass open priority queue with Poisson sources: HOL M/G/1
     // ('mg1.prio'), preemptive-resume M/G/1 ('mg1.prio.pr') and HOL M/M/c with

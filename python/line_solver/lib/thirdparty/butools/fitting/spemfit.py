@@ -12,9 +12,9 @@ import sys
 from IPython.display import clear_output
 
 from .. import verbose
-class _butools_settings:
-    verbose = verbose
-butools = _butools_settings()
+# The package itself, so that its flags (checkInput, checkPrecision, verbose)
+# are read when used; a class copying them here froze them at import time.
+from ... import butools
 
 
 def MAPFromTrace (trace, orders, maxIter=200, stopCond=1e-7, initial=None, result="matmat", retlogli=True):

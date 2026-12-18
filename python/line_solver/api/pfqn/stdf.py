@@ -369,11 +369,12 @@ def pfqn_stdf_heur(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
                         with np.errstate(divide='ignore', invalid='ignore'):
                             Q1_k_total = np.sum(Q1[k, :])
                             for s in range(R):
-                                mean_wait_s = Q1[k, s] * (n - S[k] + 1) / Q1_k_total / rates[k, s]
-                                if mean_wait_s > 0 or np.isnan(mean_wait_s):
+                                # a class absent from station k at N-e_r (Q1(k,s)=0)
+                                # has a mean-0 exponential, a point mass at 0 that adds
+                                # nothing to the sum: MATLAB pfqn_stdf_heur.m leaves it out
+                                if Q1[k, s] > 0:
+                                    mean_wait_s = Q1[k, s] * (n - S[k] + 1) / Q1_k_total / rates[k, s]
                                     C.append(map_exponential(mean_wait_s))
-                                # a zero mean is a point mass at 0, which adds nothing
-                                # to the sum (MATLAB builds the degenerate MAP instead)
 
                         D0, D1 = map_sumind(C)
 

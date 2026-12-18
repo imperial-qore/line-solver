@@ -1035,6 +1035,20 @@ switch distClass
         dtype = ProcessType.REPLAYER;
         params = [];  % Trace data not stored as primitive
 
+    case {'ME', 'CME'}
+        % Matrix-exponential laws carry no primitive vector here; the object
+        % itself stays in lsn.think/hostdem, which is what the JAR bridge marshals.
+        dtype = ProcessType.ME;
+        params = [];
+
+    case 'RAP'
+        dtype = ProcessType.RAP;
+        params = [];
+
+    case 'DiscreteUniform'
+        dtype = ProcessType.DUNIFORM;
+        params = [dist.getParam(1).paramValue; dist.getParam(2).paramValue];  % [min; max]
+
     case 'DiscreteSampler'
         dtype = ProcessType.GEOMETRIC;  % Approximation
         params = [];

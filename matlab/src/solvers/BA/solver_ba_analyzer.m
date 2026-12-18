@@ -83,7 +83,7 @@ switch options.method
             line_error('LINE:unsupported:Delay', mfilename,'Method lr does not support delay (infinite-server) stations.');
         end
         if strcmp(options.method,'lr.lower'), sense = 'min'; else, sense = 'max'; end
-        V = sn.visits{1}(:);
+        V = ba_station_visits(sn);
         N = sn.njobs(1);
         M = sn.nstations;
         params = struct();
@@ -187,7 +187,7 @@ switch options.method
         runtime=toc(T0);
     case 'aba.upper'
         line_debug('Using ABA upper bound');
-        V = sn.visits{1}(:);
+        V = ba_station_visits(sn);
         Z = sum(V(sn.sched == SchedStrategy.INF) ./ sn.rates(sn.sched == SchedStrategy.INF));
         D = V(sn.sched ~= SchedStrategy.INF) ./ sn.rates(sn.sched ~= SchedStrategy.INF);
         Dmax = max(D);
@@ -204,7 +204,7 @@ switch options.method
         runtime=toc(T0);
     case 'aba.lower'
         line_debug('Using ABA lower bound');
-        V = sn.visits{1}(:);
+        V = ba_station_visits(sn);
         Z = sum(V(sn.sched == SchedStrategy.INF) ./ sn.rates(sn.sched == SchedStrategy.INF));
         D = V(sn.sched ~= SchedStrategy.INF) ./ sn.rates(sn.sched ~= SchedStrategy.INF);
         N = sn.nclosedjobs;
@@ -219,7 +219,7 @@ switch options.method
         runtime=toc(T0);
     case 'bjb.upper'
         line_debug('Using BJB upper bound');
-        V = sn.visits{1}(:);
+        V = ba_station_visits(sn);
         Z = sum(V(sn.sched == SchedStrategy.INF) ./ sn.rates(sn.sched == SchedStrategy.INF));
         D = V(sn.sched ~= SchedStrategy.INF) ./ sn.rates(sn.sched ~= SchedStrategy.INF);
         Dmax = max(D);
@@ -241,7 +241,7 @@ switch options.method
         runtime=toc(T0);
     case 'bjb.lower'
         line_debug('Using BJB lower bound');
-        V = sn.visits{1}(:);
+        V = ba_station_visits(sn);
         Z = sum(V(sn.sched == SchedStrategy.INF) ./ sn.rates(sn.sched == SchedStrategy.INF));
         D = V(sn.sched ~= SchedStrategy.INF) ./ sn.rates(sn.sched ~= SchedStrategy.INF);
         Dmax = max(D);
@@ -263,7 +263,7 @@ switch options.method
         runtime=toc(T0);
     case 'pb.upper'
         line_debug('Using PB upper bound');
-        V = sn.visits{1}(:);
+        V = ba_station_visits(sn);
         Z = sum(V(sn.sched == SchedStrategy.INF) ./ sn.rates(sn.sched == SchedStrategy.INF));
         D = V(sn.sched ~= SchedStrategy.INF) ./ sn.rates(sn.sched ~= SchedStrategy.INF);
         Dmax = max(D);
@@ -287,7 +287,7 @@ switch options.method
         runtime=toc(T0);
     case 'pb.lower'
         line_debug('Using PB lower bound');
-        V = sn.visits{1}(:);
+        V = ba_station_visits(sn);
         Z = sum(V(sn.sched == SchedStrategy.INF) ./ sn.rates(sn.sched == SchedStrategy.INF));
         D = V(sn.sched ~= SchedStrategy.INF) ./ sn.rates(sn.sched ~= SchedStrategy.INF);
         Dmax = max(D);
@@ -314,7 +314,7 @@ switch options.method
         if any(sn.sched == SchedStrategy.INF)
             line_error('LINE:unsupported:Delay', mfilename,'Unsupported method for a model with infinite-server stations.');
         end
-        V = sn.visits{1}(:);
+        V = ba_station_visits(sn);
         D = V(sn.sched ~= SchedStrategy.INF) ./ sn.rates(sn.sched ~= SchedStrategy.INF);
         Z = sum(V(sn.sched == SchedStrategy.INF) ./ sn.rates(sn.sched == SchedStrategy.INF));
         N = sn.nclosedjobs;
@@ -351,7 +351,7 @@ switch options.method
         if any(sn.sched == SchedStrategy.INF)
             line_error('LINE:unsupported:Delay', mfilename,'Unsupported method for a model with infinite-server stations.');
         end
-        V = sn.visits{1}(:);
+        V = ba_station_visits(sn);
         D = V(sn.sched ~= SchedStrategy.INF) ./ sn.rates(sn.sched ~= SchedStrategy.INF);
         Z = sum(V(sn.sched == SchedStrategy.INF) ./ sn.rates(sn.sched == SchedStrategy.INF));
         N = sn.nclosedjobs;
@@ -379,7 +379,7 @@ switch options.method
         runtime=toc(T0);
     case 'gb.upper'
         line_debug('Using GB upper bound');
-        V = sn.visits{1}(:);
+        V = ba_station_visits(sn);
         Z = sum(V(sn.sched == SchedStrategy.INF) ./ sn.rates(sn.sched == SchedStrategy.INF));
         D = V(sn.sched ~= SchedStrategy.INF) ./ sn.rates(sn.sched ~= SchedStrategy.INF);
         N = sn.nclosedjobs;
@@ -408,7 +408,7 @@ switch options.method
         runtime=toc(T0);
     case 'gb.lower'
         line_debug('Using GB lower bound');
-        V = sn.visits{1}(:);
+        V = ba_station_visits(sn);
         Z = sum(V(sn.sched == SchedStrategy.INF) ./ sn.rates(sn.sched == SchedStrategy.INF));
         D = V(sn.sched ~= SchedStrategy.INF) ./ sn.rates(sn.sched ~= SchedStrategy.INF);
         N = sn.nclosedjobs;
@@ -644,13 +644,25 @@ switch options.method
 end
 end
 
+% Station-indexed visit vector of the (single) chain. sn.visits is
+% STATEFUL-indexed (nstateful rows, built by sn_refresh_visits) while
+% sn.rates, sn.sched and sn.nservers are STATION-indexed; a stateful node that
+% is not a station (a Router) placed before a station shifts the two apart, and
+% a logical station mask applied to the stateful vector then silently reads
+% the wrong rows. sn.stationToStateful is the converter.
+function V = ba_station_visits(sn)
+Vsf = sn.visits{1}(:);
+V = Vsf(sn.stationToStateful(1:sn.nstations));
+V = V(:);
+end
+
 % Single-class demand extraction for the hierarchical bound cases: returns
 % visit vector V, aggregate think time Zt, per-queue demand vector D and the
 % closed population N. It no longer tests that the model IS single-class
 % closed: BA_METHOD_REFUSAL owns that rule for every caller, and a second
 % copy here is what would let the report gate and this run disagree.
 function [V,Zt,D,N] = ba_sc_demands(sn)
-V = sn.visits{1}(:);
+V = ba_station_visits(sn);
 isinf_ = (sn.sched == SchedStrategy.INF);
 Zt = sum(V(isinf_) ./ sn.rates(isinf_));
 D  = V(~isinf_) ./ sn.rates(~isinf_);
@@ -866,14 +878,18 @@ for a = 1:(M-1)
     muM(a) = sn.rates(perm(a),1);
 end
 
+% sn.rt is STATEFUL-indexed: a stateful node that is not a station (a Router)
+% is absorbed by the stochastic complement of sn_rt_stations, whose rows are the
+% stations in station order (one class), rather than indexed around.
+rtst = sn_rt_stations(sn);
 r = zeros(M);
 for a = 1:M
     for b = 1:M
-        r(a,b) = sn.rt(perm(a), perm(b));
+        r(a,b) = rtst(perm(a), perm(b));
     end
 end
 
-V = sn.visits{1}(:);
+V = ba_station_visits(sn);
 stimes = zeros(M,1);
 for i = 1:M
     if ~isempty(PH{i}{1})

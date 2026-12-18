@@ -93,7 +93,7 @@ public class AfterEventStation implements Serializable {
         double downRateScale = 1.0;
         if (isBreakdownStation && inspace != null && !inspace.isEmpty()
                 && (event == EventType.DEP || event == EventType.PHASE)) {
-            if (inspace.get(0, inspace.getNumCols() - 1) == 0) { // server down
+            if (inspace.get(0, breakdownStatusCol(sn, ind, inspace)) == 0) { // server down
                 double downRate = 0.0;
                 if (sn.downServiceRates != null && ist < sn.downServiceRates.getNumRows()
                         && jobClass < sn.downServiceRates.getNumCols()) {
@@ -139,6 +139,13 @@ public class AfterEventStation implements Serializable {
         return res;
     }
 
+    private static int breakdownStatusCol(NetworkStruct sn, int ind, Matrix inspace) {
+        // The status column trails every local variable EXCEPT a synchronous-call
+        // (REPLY) blocked-server block, which FromMarginal appends after it as the
+        // tail of the row (ReplyBlock), so the status sits just ahead of that block.
+        return inspace.getNumCols() - 1 - ReplyBlock.info(sn, ind).width;
+    }
+
     /**
      * Flips the server-status column of a breakdown station from fromStatus to
      * toStatus at the given memoryless rate, leaving the job counts untouched.
@@ -159,7 +166,7 @@ public class AfterEventStation implements Serializable {
         if (!isBreakdownStation || inspace == null || inspace.isEmpty()) {
             return new Ret.EventResult(new Matrix(0, 0), new Matrix(0, 0), new Matrix(0, 0));
         }
-        int last = inspace.getNumCols() - 1;
+        int last = breakdownStatusCol(sn, ind, inspace);
         if (inspace.get(0, last) != fromStatus) {
             return new Ret.EventResult(new Matrix(0, 0), new Matrix(0, 0), new Matrix(0, 0));
         }
@@ -825,7 +832,7 @@ public class AfterEventStation implements Serializable {
                                 // The generator needs every destination; a simulation must
                                 // pick exactly one, so sample it here.
                                 double totProb = replyRes.outprob.elementSum();
-                                double u = Math.random() * totProb;
+                                double u = Maths.rand() * totProb;
                                 double cum = 0;
                                 int firing = replyRes.outprob.getNumRows() - 1;
                                 for (int i = 0; i < replyRes.outprob.getNumRows(); i++) {

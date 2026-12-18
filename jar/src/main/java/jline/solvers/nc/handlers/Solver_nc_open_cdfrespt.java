@@ -377,13 +377,14 @@ public final class Solver_nc_open_cdfrespt {
         int M = sn.nstations;
         int K = sn.nclasses;
         Matrix L = new Matrix(M, K);
+        Matrix refstatchain = jline.api.sn.SnGetRefstatChain.snGetRefstatChain(sn);
         for (int c = 0; c < sn.nchains; c++) {
             List<Integer> inchain = new ArrayList<Integer>();
             for (int r = 0; r < K; r++) {
                 if (sn.chains.get(c, r) > 0) inchain.add(r);
             }
             if (inchain.isEmpty()) continue;
-            int ref = (int) sn.refstat.get(inchain.get(0));
+            int ref = (int) refstatchain.get(c, 0);
             double lamc = 0;
             for (int r : inchain) {
                 double v = sn.rates.get(ref, r);

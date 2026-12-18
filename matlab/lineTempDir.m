@@ -3,7 +3,15 @@ function tmpdir = lineTempDir
 %
 % Directories are prefixed with 'tmp_' to identify them as temporary.
 
-basedir = fullfile(tempdir, 'line_workspace');
+% Per-user root under the system temp dir, <tmp>/line_<user>: the temp dir is
+% shared by every user of a machine, and a line_workspace created there by one
+% user (mode 755) locks every other user out of it. Same name as the JAR's
+% SysUtils.userTempRoot and Python line_temp_name.
+user = getenv('USER');
+if isempty(user), user = getenv('USERNAME'); end
+user = regexprep(user, '[^A-Za-z0-9._-]', '_');
+if isempty(user), user = 'user'; end
+basedir = fullfile(tempdir, ['line_', user], 'line_workspace');
 if ~exist(basedir, 'dir')
     mkdir(basedir);
 end

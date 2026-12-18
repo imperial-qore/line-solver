@@ -252,9 +252,11 @@ while n <= samples
 
     % update aggregate state
     if nnzP(kfire)>1
-        r = 1+find(rand>=cdfVec{kfire},1);
+        % inverse CDF: the first destination whose cumulative probability
+        % exceeds the draw (round-off leaves u above cdfVec(end): take the last)
+        r = find(rand<cdfVec{kfire},1);
         if isempty(r)
-            r = 1;
+            r = numel(cdfVec{kfire});
         end
         rfires(n) = r;
         nvec(fromIdx{kfire}) = nvec(fromIdx{kfire}) - 1;

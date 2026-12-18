@@ -14,10 +14,14 @@ function logNstates = ctmc_state_space_logsize(sn, options)
 %      vector is as many states as its sequences. Bounded by the number of
 %      sequences of length at most sum(n_k) over K symbols, once per such
 %      station;
-%   3. service phases: sn.phasessz raised to the number of jobs that can be
-%      in service concurrently at each station;
+%   3. service phases: the phase configurations of the jobs in service,
+%      C(s+P-1,P-1) for s jobs served over P phases, and the carried phase of a
+%      MAP service at a FCFS station, weighted INTO the placement count of
+%      factors 1-2 (a station's phases ride with the jobs placed there); only
+%      the arrival phase of a Source stays a separate factor;
 %   4. routing state: one pointer over the outgoing links per (node,class)
-%      using RROBIN or WRROBIN;
+%      using RROBIN, and one position in the weighted cycle (sum of the
+%      rounded weights) per (node,class) using WRROBIN;
 %   5. cache content: the ordered items held by each Cache node; its in-transit
 %      job slot is summed with the placements, taking a closed job out of its chain;
 %   6. fork-join tags: the sibling groups in progress at the branch stations of
@@ -97,6 +101,9 @@ if hasPh
 end
 ordIdx = [];
 for i = 1:M
+    if sn.sched(i) == SchedStrategy.FCFM
+        continue % a Matching station is priced by its own word count below
+    end
     if isPreempt(i) || (numel(buffered) > 1 && sn.sched(i) ~= SchedStrategy.EXT ...
             && ~any(sn.sched(i) == shareSched))
         ordIdx(end+1) = i; %#ok<AGROW>
@@ -122,6 +129,21 @@ end
 % ZERO VISITS IS THE SECOND WAY IN, see CTMC_NEVER_OCCUPIES below.
 hasCcap = isfield(sn,'classcap') && ~isempty(sn.classcap);
 never = ctmc_never_occupies(sn, M, K);
+% MATCHING (FCFM). The local state is the ordered word of WAITING jobs, and the
+% waiting classes are always pairwise incompatible, since an arrival compatible
+% with a waiting job leaves with it. Pricing the station as an ordered FCFS
+% buffer counted every word over all K classes: a complete graph on 3 classes
+% at capacity 12 read 7.97e5 states against the 37 the generator enumerates,
+% 21 GB under the byte model, and the gate refused it whenever the host had
+% less than 35 GB free. The station is therefore taken out of the placement and
+% ordering terms and priced by its words.
+logMatch = 0;
+for i = 1:M
+    if sn.sched(i) == SchedStrategy.FCFM
+        never(i,:) = true;
+        logMatch = logMatch + ctmc_matching_logwords(sn, i, K);
+    end
+end
 admits = @(i, k) ~(hasCcap && i <= size(sn.classcap,1) ...
     && k <= size(sn.classcap,2) && sn.classcap(i,k) == 0) && ~never(i,k);
 admitting = @(k, stations) nnz(arrayfun(@(i) admits(i,k), stations));
@@ -185,10 +207,72 @@ for k = 1:K
     end
 end
 
+% PHASES ARE PRICED PER PLACEMENT, NOT AT FULL OCCUPANCY. A station keeps the
+% phases of the jobs it is SERVING, so m class-k jobs at station i carry
+% C(s+P-1, P-1) phase configurations, s = m at a sharing station and min(m, c)
+% elsewhere. Multiplying every station's factor at its own maximum occupancy,
+% as a separate term, priced configurations in which every station holds the
+% whole population at once: sdroute_twoclasses_closed read 9504 against the
+% 1980 the generator enumerates. LW(i,k,m+1) is the log weight, and it rides
+% with the placement it belongs to. A MAP (or MMPP2) class at a FCFS station
+% also keeps its carried phase (the memory local variable of
+% State.fromMarginal): P values while no class-k job is served, determined by
+% the served phase at a single server, and P values beside the pair form (at
+% most P^2 pairs, SOLVER_CTMC_MAPC) at a multiserver station. The arrival phase
+% of a Source stays a separate factor below. Same rule as python
+% memory_guard._log_weight.
+Nmax = max([0, floor(nkEff(isfinite(nkEff)))]);
+LW = zeros(M, K, Nmax+1);
+for i = 1:M
+    if isExtSt(i) || isPreempt(i)
+        continue
+    end
+    c = sn.nservers(i);
+    isShare = any(sn.sched(i) == shareSched);
+    for k = 1:K
+        if ~admits(i, k)
+            continue
+        end
+        p = 1;
+        if hasPh && i <= size(sn.phasessz,1) && k <= size(sn.phasessz,2)
+            p = sn.phasessz(i,k);
+            if ~isfinite(p) || p < 1
+                p = 1;
+            end
+        end
+        isMap = sn.sched(i) == SchedStrategy.FCFS && isfield(sn,'procid') && ~isempty(sn.procid) ...
+            && i <= size(sn.procid,1) && k <= size(sn.procid,2) ...
+            && (sn.procid(i,k) == ProcessType.MAP || sn.procid(i,k) == ProcessType.MMPP2);
+        for m = 0:Nmax
+            if isShare || ~isfinite(c)
+                s = m;
+            else
+                s = min(m, c);
+            end
+            if isMap
+                if m == 0
+                    v = log(p);
+                elseif isfinite(c) && c <= 1
+                    v = gammaln(s+p) - gammaln(p) - gammaln(s+1);
+                else
+                    pq = p*p;
+                    v = gammaln(s+pq) - gammaln(pq) - gammaln(s+1) + log(p);
+                end
+            elseif p > 1
+                v = gammaln(s+p) - gammaln(p) - gammaln(s+1);
+            else
+                v = 0;
+            end
+            LW(i,k,m+1) = v;
+        end
+    end
+end
+
 X = struct();
 X.sn = sn; X.M = M; X.K = K; X.NK = NK; X.buffered = buffered; X.ordIdx = ordIdx;
 X.isPreempt = isPreempt; X.logPh = logPh; X.isExtSt = isExtSt;
 X.admits = admits; X.admitting = admitting; X.unitOf = unitOf; X.unitCls = unitCls;
+X.LW = LW;
 
 % A CACHE'S IN-TRANSIT SLOT holds no job or one job of any class visiting the
 % cache. A closed job held there is NOT at a station, so it is taken out of its
@@ -241,8 +325,8 @@ end
 
 if isfield(sn,'phasessz') && ~isempty(sn.phasessz)
     for i = 1:min(M, size(sn.phasessz,1))
-        if isPreempt(i)
-            continue % every job's phase is already in the ordered term
+        if ~isExtSt(i)
+            continue % priced with the placements, see LW above
         end
         for k = 1:min(K, size(sn.phasessz,2))
             p = sn.phasessz(i,k);
@@ -267,13 +351,26 @@ end
 if isfield(sn,'routing') && ~isempty(sn.routing) && isfield(sn,'connmatrix') && ~isempty(sn.connmatrix)
     for ind = 1:min(size(sn.routing,1), size(sn.connmatrix,1))
         nout = nnz(sn.connmatrix(ind,:));
-        if nout <= 1
-            continue
-        end
-        nrr = sum(sn.routing(ind,:) == RoutingStrategy.RROBIN | ...
-                  sn.routing(ind,:) == RoutingStrategy.WRROBIN);
-        if nrr > 0
+        nrr = sum(sn.routing(ind,:) == RoutingStrategy.RROBIN);
+        if nrr > 0 && nout > 1
             logNstates = logNstates + nrr * log(nout);
+        end
+        % A WRROBIN pointer is a POSITION in the weighted cycle (each outlink
+        % repeated by its rounded weight, State.spaceLocalVars), so it takes
+        % as many values as the cycle is long, not one per outlink: weights
+        % [3 1] give 4 positions over 2 links. Pricing it at log(nout)
+        % under-counted the space whenever a weight exceeded 1.
+        for r = find(sn.routing(ind,:) == RoutingStrategy.WRROBIN)
+            ncyc = nout;
+            if isfield(sn,'nodeparam') && ind <= numel(sn.nodeparam) && iscell(sn.nodeparam{ind}) ...
+                    && r <= numel(sn.nodeparam{ind}) && isstruct(sn.nodeparam{ind}{r}) ...
+                    && isfield(sn.nodeparam{ind}{r},'weighted_outlinks') ...
+                    && ~isempty(sn.nodeparam{ind}{r}.weighted_outlinks)
+                ncyc = numel(sn.nodeparam{ind}{r}.weighted_outlinks);
+            end
+            if ncyc > 1
+                logNstates = logNstates + log(ncyc);
+            end
         end
     end
 end
@@ -309,6 +406,53 @@ end
 %    them out let SolverAUTO pick CTMC for an open fork-join model that then
 %    ran for most of an hour at the default cutoff.
 logNstates = logNstates + ctmc_fj_tag_logsize(sn, cutoff, shareSched);
+logNstates = logNstates + logMatch;
+end
+
+function lw = ctmc_matching_logwords(sn, i, K)
+% Log of an upper bound on the words a Matching (FCFM) station can hold.
+%
+% A word is a sequence of at most W (class, patience phase) pairs whose classes
+% are pairwise incompatible. Every letter after the first is therefore of the
+% first letter's class or of a class incompatible with it, so with p_k patience
+% phases for class k and b_k = p_k + sum of p_j over the j incompatible with k,
+%
+%     words <= 1 + sum_k p_k * sum_{n=0}^{W-1} b_k^n.
+%
+% Equality holds when incompatibility is transitive, a complete compatibility
+% graph included (b_k = p_k: the word holds one class). An uncapped station has
+% only the empty word, as State.matchingSpace enumerates it.
+lw = 0;
+W = sn.cap(i);
+if ~isfinite(W) || W < 1
+    return
+end
+W = floor(W);
+ind = sn.stationToNode(i);
+G = sn.nodeparam{ind}.compatibility;
+ph = ones(1, K);
+if isfield(sn, 'impatienceProc') && ~isempty(sn.impatienceProc)
+    for k = 1:K
+        if i <= size(sn.impatienceProc,1) && k <= size(sn.impatienceProc,2) ...
+                && ~isempty(sn.impatienceProc{i,k})
+            ph(k) = max(1, size(sn.impatienceProc{i,k}{1}, 1));
+        end
+    end
+end
+terms = zeros(1, K+1);
+for k = 1:K
+    b = ph(k);
+    for j = 1:K
+        if j ~= k && G(k,j) == 0
+            b = b + ph(j);
+        end
+    end
+    v = (0:W-1) * log(b);
+    mx = max(v);
+    terms(k+1) = log(ph(k)) + mx + log(sum(exp(v - mx)));
+end
+mx = max(terms);
+lw = mx + log(sum(exp(terms - mx)));
 end
 
 function lt = ctmc_fj_tag_logsize(sn, cutoff, shareSched)
@@ -401,7 +545,7 @@ if nOrd == 0
 end
 remIdx = setdiff(1:M, ordIdx);
 for k = setdiff(1:K, buffered)
-    lp = lp + ctmc_placement_term(nk(k), isinf(NK(k)), admitting(k, nonExt), admitting(k, 1:M));
+    lp = lp + ctmc_class_placement(k, nk, X, nonExt);
 end
 njb = floor(nk(buffered));
 % population units of the buffered classes; each spreads its leftovers over the
@@ -445,7 +589,19 @@ if prod(njU+1) <= 1e6
             levPer(a,:) = sn.classprio(buffered);
         end
     end
-    lp = lp + ctmc_logOrderedJoint(capsPer, capTot, njU, bUnitOf, mRemU, logPhPer, levPer);
+    % phase weights at the ordered stations, and the weighted placements of
+    % each unit over its remaining slots ([] where every slot has unit weight)
+    WP = zeros(nOrd, numel(njb), size(X.LW,3));
+    for a = 1:nOrd
+        for bi = 1:numel(buffered)
+            WP(a,bi,:) = X.LW(ordIdx(a), buffered(bi), :);
+        end
+    end
+    closeLog = cell(1, numel(bunits));
+    for ui = 1:numel(bunits)
+        closeLog{ui} = ctmc_weighted_series(ctmc_unit_slots(bunits(ui), remIdx, X), njU(ui), X);
+    end
+    lp = lp + ctmc_logOrderedJoint(capsPer, capTot, njU, bUnitOf, mRemU, logPhPer, levPer, WP, closeLog);
 else
     Kb = numel(njb); T = sum(njb);
     if Kb > 1 % one class has a single sequence; only a preempt station gets here with it
@@ -455,31 +611,137 @@ else
     for k = buffered
         Mk = admitting(k, remIdx);
         if Mk >= 1
-            lp = lp + gammaln(1+nk(k)+Mk-1) - gammaln(1+Mk-1) - gammaln(1+nk(k));
+            ser = ctmc_weighted_series(ctmc_class_slots(k, remIdx, X), nk(k), X);
+            if ~isempty(ser)
+                lp = lp + ser(floor(nk(k))+1);
+            else
+                lp = lp + gammaln(1+nk(k)+Mk-1) - gammaln(1+Mk-1) - gammaln(1+nk(k));
+            end
         end
     end
     for i = find(X.isPreempt)
         lp = lp + sum(nk(buffered) .* X.logPh(i, buffered));
     end
+    % an ordered station's phases at its largest occupancy (the weight never
+    % decreases with m)
+    for i = ordIdx
+        for k = buffered
+            lp = lp + X.LW(i, k, floor(nk(k))+1);
+        end
+    end
 end
 end
 
 function lt = ctmc_unit_placement(u, stations, nk, X, nonExt)
-% Log placements of population unit U: one class as CTMC_PLACEMENT_TERM, or a
+% Log placements of population unit U: one class as CTMC_CLASS_PLACEMENT, or a
 % switching closed chain's N jobs over its P admitted (station, class) pairs.
 cls = X.unitCls{u};
 if numel(cls) == 1
-    k = cls;
-    lt = ctmc_placement_term(nk(k), isinf(X.NK(k)), X.admitting(k, nonExt), X.admitting(k, 1:X.M));
+    lt = ctmc_class_placement(cls, nk, X, nonExt);
     return
 end
 n = nk(cls(1));
+ser = ctmc_weighted_series(ctmc_unit_slots(u, stations, X), n, X);
+if ~isempty(ser)
+    lt = ser(floor(n)+1);
+    return
+end
 P = 0;
 for k = cls
     P = P + X.admitting(k, stations);
 end
 P = max(P, 1);
 lt = gammaln(n+P) - gammaln(P) - gammaln(n+1);
+end
+
+function lt = ctmc_class_placement(k, nk, X, nonExt)
+% Log placements of the class-K jobs of a single-class unit: CTMC_PLACEMENT_TERM
+% when every slot has unit phase weight, else the weighted series (AT MOST n
+% open jobs over the non-Source stations, EXACTLY n closed jobs over all).
+if isinf(X.NK(k))
+    ser = ctmc_weighted_series(ctmc_class_slots(k, nonExt, X), nk(k), X);
+    if ~isempty(ser)
+        top = max(ser);
+        lt = top + log(sum(exp(ser(isfinite(ser)) - top)));
+        return
+    end
+else
+    ser = ctmc_weighted_series(ctmc_class_slots(k, 1:X.M, X), nk(k), X);
+    if ~isempty(ser)
+        lt = ser(floor(nk(k))+1);
+        return
+    end
+end
+lt = ctmc_placement_term(nk(k), isinf(X.NK(k)), X.admitting(k, nonExt), X.admitting(k, 1:X.M));
+end
+
+function slots = ctmc_class_slots(k, stations, X)
+% (station, class) rows of the STATIONS admitting class K.
+slots = zeros(0, 2);
+for i = stations
+    if X.admits(i, k)
+        slots(end+1,:) = [i, k]; %#ok<AGROW>
+    end
+end
+end
+
+function slots = ctmc_unit_slots(u, stations, X)
+% (station, class) rows admitted by population unit U at STATIONS, station-major.
+slots = zeros(0, 2);
+for i = stations
+    for k = X.unitCls{u}
+        if X.admits(i, k)
+            slots(end+1,:) = [i, k]; %#ok<AGROW>
+        end
+    end
+end
+end
+
+function ser = ctmc_weighted_series(slots, n, X)
+% Log series, t = 0..n, of the weighted placements of t jobs over SLOTS
+% (station, class rows), or [] when every slot has unit weight up to n, where
+% the caller's plain binomial applies. Twin of python _weighted_series.
+n = floor(n);
+isw = false(1, size(slots,1));
+for s = 1:size(slots,1)
+    isw(s) = any(X.LW(slots(s,1), slots(s,2), 1:n+1) ~= 0);
+end
+if ~any(isw)
+    ser = [];
+    return
+end
+t = 0:n;
+PHASE_SERIES_MAX = 512; % convolution costs O(n^2) per weighted slot
+if n > PHASE_SERIES_MAX
+    % every slot at its largest weight (the weight never decreases with m), an
+    % upper bound; same cap as python memory_guard.PHASE_SERIES_MAX
+    top = 0;
+    for s = find(isw)
+        top = top + X.LW(slots(s,1), slots(s,2), n+1);
+    end
+    u = size(slots,1);
+    ser = gammaln(t+u) - gammaln(u) - gammaln(t+1) + top;
+    return
+end
+u = nnz(~isw);
+if u <= 0
+    ser = [0, -inf(1, n)];
+else
+    ser = gammaln(t+u) - gammaln(u) - gammaln(t+1);
+end
+for s = find(isw)
+    w = reshape(X.LW(slots(s,1), slots(s,2), 1:n+1), 1, []);
+    out = -inf(1, n+1);
+    for tt = 0:n
+        v = ser(1:tt+1) + w(tt+1:-1:1);
+        v = v(isfinite(v));
+        if ~isempty(v)
+            top = max(v);
+            out(tt+1) = top + log(sum(exp(v - top)));
+        end
+    end
+    ser = out;
+end
 end
 
 function transit = ctmc_cache_transit_classes(sn, K)
@@ -570,7 +832,7 @@ end
 end
 
 % ------------------------------------------------------------------------
-function lv = ctmc_logOrderedJoint(capsPer, capTot, njU, bUnitOf, mRemU, logPhPer, levPer)
+function lv = ctmc_logOrderedJoint(capsPer, capTot, njU, bUnitOf, mRemU, logPhPer, levPer, WP, closeLog)
 % Log count of (placement, ordering) configurations over ALL order-preserving
 % stations at once, population conserved. State is the per-class jobs still to
 % place, held in a linear array over the box 0..njb (no containers.Map).
@@ -579,6 +841,9 @@ function lv = ctmc_logOrderedJoint(capsPer, capTot, njU, bUnitOf, mRemU, logPhPe
 % The state is indexed by POPULATION UNIT (njU), the stations by class:
 % bUnitOf(k) is the unit of buffered class k, and unit u spreads what is left
 % after the ordered stations over mRemU(u) share (station, class) slots.
+% WP(a,k,m+1) is the log phase weight of m class-k jobs at ordered station a;
+% closeLog{u}, when not empty, is the log series of unit u's weighted
+% placements over its remaining slots and replaces the plain binomial.
 Kb = numel(bUnitOf);
 U = numel(njU);
 dims = njU + 1;
@@ -623,6 +888,9 @@ for a = 1:size(capsPer,1)
                 top = max(lc);
                 v = L(si) + top + log(sum(exp(lc - top))) + sum(m .* lph);
             end
+            for k = 1:Kb
+                v = v + WP(a, k, m(k)+1);
+            end
             used = accumarray(bUnitOf(:), m(:), [U 1])';
             if any(used > rem), continue; end
             di = idxOf(rem - used, dims);
@@ -644,8 +912,13 @@ for si = 1:nstate
     if any(rem(mRemU < 1) > 0)
         continue
     end
-    w = mRemU >= 1;
-    v = v + sum(gammaln(rem(w)+mRemU(w)) - gammaln(rem(w)+1) - gammaln(mRemU(w)));
+    for u = 1:U
+        if ~isempty(closeLog{u})
+            v = v + closeLog{u}(rem(u)+1);
+        elseif mRemU(u) >= 1
+            v = v + gammaln(rem(u)+mRemU(u)) - gammaln(rem(u)+1) - gammaln(mRemU(u));
+        end
+    end
     terms(end+1) = v; %#ok<AGROW>
 end
 if isempty(terms), lv = -inf; return; end

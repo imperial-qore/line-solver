@@ -29,6 +29,14 @@ public class EstimatorOptions {
      */
     public Long seed = null;
 
+    /**
+     * Prior density of a demand for the 'mcmc' estimator, theta -> density
+     * (unnormalised, shared by every estimated station and class); null keeps
+     * the uniform prior on the grid. It must be finite and nonnegative on the
+     * demand grid and positive somewhere on it (LINE:input:Option otherwise).
+     */
+    public java.util.function.DoubleUnaryOperator prior = null;
+
     /** Options of the variational estimator ("vi"). */
     public jline.inference.api.VariationalOptions variational =
             new jline.inference.api.VariationalOptions();

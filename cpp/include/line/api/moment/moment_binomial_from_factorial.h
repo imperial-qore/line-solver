@@ -27,7 +27,7 @@
 namespace line {
 namespace moment {
 
-/** b_i = f_i / i!. */
+/** b_i = f_i / i! for every i. */
 template <class T>
 std::vector<T> moment_binomial_from_factorial(const std::vector<T>& f) {
     std::vector<T> b(f.size());

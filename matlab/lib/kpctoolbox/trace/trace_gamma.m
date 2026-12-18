@@ -13,7 +13,9 @@ end
 M1 = mean(T);
 M2 = mean(T.^2);
 
-lag = 1:min(limit,length(T));
+% the lags trace_acf returns: autocov stops at lag n-2 (1:min(limit,n)
+% made trace_acf drop lags and the fit fail on any trace of n <= limit+1)
+lag = 1:min(limit,length(T)-2);
 rho = trace_acf(T, lag);
 VAR = M2-M1^2;
 SCV = VAR/M1^2;

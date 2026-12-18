@@ -58,7 +58,49 @@ public final class Solver_amvald {
         return chainprio;
     }
 
+    /**
+     * The priority arms (HOL, FCFSPRPRIO) carry ONE priority per chain. A chain whose
+     * classes have different priorities (class switching across priority levels) would be
+     * answered for its highest level alone, silently (45.4% off CTMC on the high class of a
+     * two-class ClassSwitch model), so it is refused, as MATLAB
+     * {@code SolverMVA.supportsPreemptivePriority} does.
+     */
+    static void refuseMixedPriorityChains(NetworkStruct sn) {
+        int prioStation = -1;
+        for (int i = 0; i < sn.nstations && prioStation < 0; i++) {
+            SchedStrategy ss = sn.sched.get(sn.stations.get(i));
+            if (ss == SchedStrategy.HOL || ss == SchedStrategy.FCFSPRPRIO) prioStation = i;
+        }
+        if (prioStation < 0) return;
+        for (int c = 0; c < sn.nchains; c++) {
+            double first = Double.NaN;
+            for (int r = 0; r < sn.nclasses; r++) {
+                if (sn.chains.get(c, r) <= 0) continue;
+                double p = sn.classprio.get(0, r);
+                if (Double.isNaN(first)) {
+                    first = p;
+                } else if (p != first) {
+                    throw new jline.io.LineUnsupportedException(ErrorId.unsupported("Structure"), String.format(
+                            "Chain %d mixes classes of different priority (class switching across priority levels) "
+                                    + "and station %d uses a priority discipline. The MVA priority arms carry one "
+                                    + "priority per chain; use SolverCTMC, SolverSSA or SolverJMT.",
+                            c + 1, prioStation + 1));
+                }
+            }
+        }
+    }
+
     public static MVAResult solver_amvald(NetworkStruct sn, SolverOptions options) {
+        return solver_amvald(sn, options, false);
+    }
+
+    /**
+     * The AMVA-LD fixed point. {@code relax} runs the forward step with the saturation
+     * relaxation (see {@link #solver_amvald_forward}); it is set only by this method's own
+     * rerun of a solve that did not converge, so a model that converges without it keeps
+     * its answer bit for bit (solver_amvald.m).
+     */
+    private static MVAResult solver_amvald(NetworkStruct sn, SolverOptions options, boolean relax) {
         if (options == null) {
             options = new SolverOptions(SolverType.MVA);
         }
@@ -76,6 +118,7 @@ public final class Solver_amvald {
         int M = sn.nstations;
         int K = sn.nchains;
         // the priority sets below are indexed by CHAIN, so a chain takes the highest priority (lowest value) of its classes
+        refuseMixedPriorityChains(sn);
         final Matrix chainprio = chainPriorities(sn);
         double Nt = 0.0;
         for (int col = 0; col < Nchain.getNumCols(); col++) {
@@ -236,6 +279,24 @@ public final class Solver_amvald {
         double omicron = 0.5; // under-relaxation parameter
         double outer_iter = 0.0;
         int totiter = 0;
+        // The Linearizer takes ONE damped sweep per population per outer pass and
+        // carries each N-1_s iterate into the next pass, so the outer loop is bounded
+        // by the sweep budget alone. Restarting the N-1_s solves from Q*(Nt-1)/Nt and
+        // cutting them at sqrt(iter_max) sweeps built gamma from unconverged iterates
+        // and made the recursion cycle (2-server PS shared by two classes of 50:
+        // X 124.9 -> 87.7 -> 115 -> 124.9 at the default budget), although the
+        // Linearizer map itself contracts there (spectral radius 0.225). The other
+        // methods keep their nested loops. See _kb/06-solver-catalog.md (MVA section).
+        boolean isLinearizer = "default".equals(options.method) || "lin".equals(options.method)
+                || "qdlin".equals(options.method);
+        double blockMin = isLinearizer ? 1.0 : 2.0;
+        double blockCap = isLinearizer ? 1.0 : FastMath.floor(FastMath.sqrt((double) options.iter_max)) + 1.0;
+        double outerCap = isLinearizer ? Double.POSITIVE_INFINITY : FastMath.sqrt((double) options.iter_max);
+        Matrix[] keepQ_s = new Matrix[K]; // N-1_s iterates of the previous outer pass
+        Matrix[] keepX_s = new Matrix[K];
+        Matrix[] keepU_s = new Matrix[K];
+        double[] subResid = new double[K]; // residual of the last N-1_s sweep, per class s
+        double innerResid = Double.POSITIVE_INFINITY; // residual of the last population-N sweep
         jline.io.LineConsole.loop("running the AMVA fixed point (tolerance %s)",
                 Double.toString(tol));
         Matrix QchainOuter_1 = Qchain.copy();
@@ -244,8 +305,10 @@ public final class Solver_amvald {
         // Initialized to STchain so an early wall-clock timeout (options.timeout)
         // that breaks before any forward evaluation still yields a valid result.
         Matrix STeff = STchain.copy();
-        while ((outer_iter < 2 || Qchain.sub(QchainOuter_1).elementMaxAbs() > tol)
-                && (outer_iter < FastMath.sqrt((double) options.iter_max))
+        while ((outer_iter < 2 || Qchain.sub(QchainOuter_1).elementMaxAbs() > tol || maxOf(subResid) > tol
+                || (isLinearizer && innerResid > tol))
+                && (outer_iter < outerCap)
+                && (!isLinearizer || totiter <= options.iter_max)
                 && (outer_iter == 0 || !jline.util.LineTimeout.exceeded())) {
             outer_iter++;
 
@@ -265,12 +328,22 @@ public final class Solver_amvald {
                             List<Integer> sList = new ArrayList<Integer>();
                             sList.add(s);
                             Matrix Nchain_s = Matrix.oner(Nchain, new ArrayList<Integer>(sList));
-                            Matrix Qchain_s = Qchain.copy();
-                            Qchain_s.scaleEq((Nt - 1) / Nt, Qchain_s);
-                            Matrix Xchain_s = Xchain.copy();
-                            Xchain_s.scaleEq((Nt - 1) / Nt, Xchain_s);
-                            Matrix Uchain_s = Uchain.copy();
-                            Uchain_s.scaleEq((Nt - 1) / Nt, Uchain_s);
+                            Matrix Qchain_s;
+                            Matrix Xchain_s;
+                            Matrix Uchain_s;
+                            if (keepQ_s[s] != null) {
+                                // continue from this population's iterate of the previous pass
+                                Qchain_s = keepQ_s[s].copy();
+                                Xchain_s = keepX_s[s].copy();
+                                Uchain_s = keepU_s[s].copy();
+                            } else {
+                                Qchain_s = Qchain.copy();
+                                Qchain_s.scaleEq((Nt - 1) / Nt, Qchain_s);
+                                Xchain_s = Xchain.copy();
+                                Xchain_s.scaleEq((Nt - 1) / Nt, Xchain_s);
+                                Uchain_s = Uchain.copy();
+                                Uchain_s.scaleEq((Nt - 1) / Nt, Uchain_s);
+                            }
                             Matrix Qchain_s_1 = Qchain_s.copy();
                             Matrix Xchain_s_1 = Xchain_s.copy();
                             Matrix Uchain_s_1 = Uchain_s.copy();
@@ -325,8 +398,8 @@ public final class Solver_amvald {
                                 ehprio_common.addAll(hprio_common);
                                 nnzclasses_ehprio.put(r, new ArrayList<Integer>(ehprio_common));
                             }
-                            while ((iter_s < 2 || Qchain_s.sub(Qchain_s_1).elementMaxAbs() > tol)
-                                    && (iter_s <= FastMath.sqrt((double) options.iter_max))
+                            while ((iter_s < blockMin || Qchain_s.sub(Qchain_s_1).elementMaxAbs() > tol)
+                                    && (iter_s < blockCap)
                                     && (iter_s == 0 || !jline.util.LineTimeout.exceeded())) {
                                 iter_s++;
 
@@ -364,7 +437,8 @@ public final class Solver_amvald {
                                         sched,
                                         stations,
                                         options,
-                                        fjauxchain);
+                                        fjauxchain,
+                                        relax);
                                 totiter++;
                                 if (totiter > options.iter_max) {
                                     break;
@@ -402,7 +476,12 @@ public final class Solver_amvald {
                                                 omicron * Vchain.get(k, r) * STeff_s.get(k, r) * Xchain_s.get(0, r) + (1 - omicron) * Uchain_s_1.get(k, r));
                                     }
                                 }
+                                subResid[s] = FastMath.max(Qchain_s.sub(Qchain_s_1).elementMaxAbs(),
+                                        popResid(Qchain_s, Nchain_s, Nchain, nnzclasses, Wchain_s));
                             }
+                            keepQ_s[s] = Qchain_s.copy();
+                            keepX_s[s] = Xchain_s.copy();
+                            keepU_s[s] = Uchain_s.copy();
 
                             if ("default".equals(options.method) || "lin".equals(options.method)) {
                                 int k = 0;
@@ -487,8 +566,8 @@ public final class Solver_amvald {
                 ehprio_common.addAll(hprio_common);
                 nnzclasses_ehprio.put(r, new ArrayList<Integer>(ehprio_common));
             }
-            while ((inner_iter < 2 || Qchain_inner.sub(Qchain).elementMaxAbs() > tol)
-                    && (inner_iter <= FastMath.sqrt((double) options.iter_max))
+            while ((inner_iter < blockMin || Qchain_inner.sub(Qchain).elementMaxAbs() > tol)
+                    && (inner_iter < blockCap)
                     && (inner_iter == 0 || !jline.util.LineTimeout.exceeded())) {
                 inner_iter++;
 
@@ -526,7 +605,8 @@ public final class Solver_amvald {
                         sched,
                         stations,
                         options,
-                        fjauxchain);
+                        fjauxchain,
+                        relax);
                 totiter++;
                 if (jline.io.LineConsole.ownsLog()) {
                     jline.io.LineConsole.iter(totiter,
@@ -571,6 +651,17 @@ public final class Solver_amvald {
                         Uchain.set(k, r,
                                 omicron * vchain_kr * STeff.get(k, r) * xchain_r + (1 - omicron) * Uchain_inner.get(k, r));
                     }
+                }
+                innerResid = Qchain.sub(Qchain_inner).elementMaxAbs();
+                if (isLinearizer) {
+                    // A single damped sweep can leave Q unmoved while X is still far
+                    // from N/C: with omicron = 0.5 and Q warm-started at its fixed point
+                    // but X at its 1/sum(ST) seed, the second sweep repeats the first
+                    // one's Q exactly, so a Q-only test stops on a population that is
+                    // not conserved (lqn_basic P2 layer: sum(Q) = 19 for N = 25 after
+                    // 4 sweeps). Q unmoved AND sum_k Q(k,r) = N(r) imply
+                    // X(r) = N(r)/C(r). See solver_amvald.m.
+                    innerResid = FastMath.max(innerResid, popResid(Qchain, Nchain, Nchain, nnzclasses, Wchain));
                 }
             }
         }
@@ -715,13 +806,63 @@ public final class Solver_amvald {
         // see _kb/06-solver-catalog.md for rationale
         result.iter = totiter;
         // see _kb/06-solver-catalog.md for rationale
-        result.converged = Boolean.valueOf(Qchain.sub(QchainOuter_1).elementMaxAbs() <= tol);
+        // Residuals decide convergence: the population-N sweep, the outer delta and
+        // every N-1_s sweep must all meet tol (solver_amvald.m)
+        result.converged = Boolean.valueOf(innerResid <= tol && Qchain.sub(QchainOuter_1).elementMaxAbs() <= tol
+                && maxOf(subResid) <= tol);
         if (result.converged.booleanValue()) {
             jline.io.LineConsole.step("AMVA converged after %d sweeps, residual %.3e within tolerance %s",
                     totiter, Qchain.sub(QchainOuter_1).elementMaxAbs(), Double.toString(tol));
         } else {
             jline.io.LineConsole.step("AMVA stopped after %d sweeps with residual %.3e above tolerance %s",
                     totiter, Qchain.sub(QchainOuter_1).elementMaxAbs(), Double.toString(tol));
+        }
+
+        // Saturation rerun (solver_amvald.m). In deep saturation a finite FCFS/SIRO/LCFSPR
+        // multiserver station under the default/seidmann rule makes the plain iteration cycle
+        // (Bk = U^(c-1) is too steep for the 0.5 under-relaxation): Delay Z=2 + FCFS c=24 S=10
+        // N=72 ('qd') is a period-3 cycle and the answer depends on iter_max. Such a solve is
+        // rerun from the same starting point with the fixed-point-preserving W relaxation of
+        // the forward step switched on, and its answer replaces this one only if it converged.
+        // A solve that converged here never reaches the rerun, so its answer is unchanged bit
+        // for bit. Only the forward step's own stations count (sched: a pool that never queues
+        // was re-marked INF above).
+        // A solve that carries fork-join auxiliary chains (the open classes the MMT
+        // transform adds) is NOT rerun: there an unstable auxiliary flow is a
+        // divergence, not a cycle, and the relaxation's shrinking steps let the stop
+        // test accept it. On lqn_bpmn (LN over MVA) the reruns reported converged
+        // layers with QLen up to 1e21 and the whole LN came back non-finite, while
+        // the same model without them converges in 92 outer iterations.
+        boolean anyFjAux = false;
+        for (int r = 0; r < fjauxchain.length; r++) if (fjauxchain[r]) { anyFjAux = true; break; }
+        if (!relax && !anyFjAux && !result.converged.booleanValue()
+                && ("default".equals(options.config.multiserver) || "seidmann".equals(options.config.multiserver))) {
+            boolean anyClosed = false;
+            for (int r = 0; r < K; r++) {
+                double nr = Nchain.get(0, r);
+                if (Double.isFinite(nr) && nr > 0) { anyClosed = true; break; }
+            }
+            boolean relaxable = false;
+            for (int k = 0; k < M && anyClosed; k++) {
+                double nsK = nservers.get(k, 0);
+                SchedStrategy sk = sched.get(k);
+                if (Double.isFinite(nsK) && nsK > 1
+                        && (sk == SchedStrategy.FCFS || sk == SchedStrategy.SIRO || sk == SchedStrategy.LCFSPR)) {
+                    relaxable = true;
+                    break;
+                }
+            }
+            if (relaxable && !jline.util.LineTimeout.exceeded()) {
+                jline.io.LineConsole.step("AMVA did not converge with a saturated multiserver station; "
+                        + "rerunning with the saturation relaxation");
+                MVAResult damped = solver_amvald(sn, options, true);
+                if (damped.converged != null && damped.converged.booleanValue()) {
+                    damped.iter = damped.iter + totiter;
+                    damped.runtime = damped.runtime + result.runtime;
+                    return damped;
+                }
+                result.iter = totiter + damped.iter;
+            }
         }
         return result;
     }
@@ -775,6 +916,51 @@ public final class Solver_amvald {
                                                              List<Station> stations,
                                                              SolverOptions options,
                                                              boolean[] fjauxchain) {
+        return solver_amvald_forward(gamma, tau, Xchain_ref_in, Qchain_in, Xchain_in, Uchain_in, STchain_in,
+                Vchain_in, Nchain_in, SCVchain_in, Nt, delta, deltaclass, ocl, ccl, nnzclasses, nnzclasses_eprio,
+                nnzclasses_hprio, nnzclasses_ehprio, nnzclasses_lprio, M, K, nservers, schedparam, lldscaling_in,
+                cdscaling, jdscaling, sched, stations, options, fjauxchain, false);
+    }
+
+    /**
+     * Forward step with the optional saturation relaxation: when {@code relax} is true, at
+     * every finite FCFS/SIRO/LCFSPR multiserver station under the default/seidmann rule whose
+     * previous-iterate load is at least 0.75, the closed-chain waiting time is moved from the
+     * Q_in/(X_in V) of the previous iterate towards the new value by
+     * theta = 1/(1 + (c-1) min(U,1)^(c-1)). Fixed points (Q = X V W) do not move.
+     */
+    public static Pair<Matrix, Matrix> solver_amvald_forward(List<Matrix> gamma,
+                                                             Matrix tau,
+                                                             Matrix Xchain_ref_in,
+                                                             Matrix Qchain_in,
+                                                             Matrix Xchain_in,
+                                                             Matrix Uchain_in,
+                                                             Matrix STchain_in,
+                                                             Matrix Vchain_in,
+                                                             Matrix Nchain_in,
+                                                             Matrix SCVchain_in,
+                                                             double Nt,
+                                                             double delta,
+                                                             Matrix deltaclass,
+                                                             List<Integer> ocl,
+                                                             List<Integer> ccl,
+                                                             List<Integer> nnzclasses,
+                                                             Map<Integer, List<Integer>> nnzclasses_eprio,
+                                                             Map<Integer, List<Integer>> nnzclasses_hprio,
+                                                             Map<Integer, List<Integer>> nnzclasses_ehprio,
+                                                             Map<Integer, List<Integer>> nnzclasses_lprio,
+                                                             int M,
+                                                             int K,
+                                                             Matrix nservers,
+                                                             Matrix schedparam,
+                                                             Matrix lldscaling_in,
+                                                             Map<Station, SerializableFunction<Matrix, Matrix>> cdscaling,
+                                                             Map<Station, SerializableFunction<Matrix, Matrix>> jdscaling,
+                                                             List<SchedStrategy> sched,
+                                                             List<Station> stations,
+                                                             SolverOptions options,
+                                                             boolean[] fjauxchain,
+                                                             boolean relax) {
         Matrix lldscaling;
 
         // Throughput vector the tau differences were taken against: Xchain_ref + tau(r,:)
@@ -1362,7 +1548,9 @@ public final class Solver_amvald {
                         if (Utot < 0.75) {
                             Bk.fill(Utot);
                         } else {
-                            Bk.fill(FastMath.pow(Utot, nservers.get(k, 0) - 1));
+                            // Bk is P(all servers busy): a transient Utot > 1 must not be raised to c-1
+                            // (it diverged a saturated station, see _kb/06-solver-catalog.md)
+                            Bk.fill(FastMath.pow(Math.min(Utot, 1.0), nservers.get(k, 0) - 1));
                         }
                     } else {
                         Bk.fill(1.0);
@@ -1535,9 +1723,9 @@ public final class Solver_amvald {
                             }
                         } else {
                             if (softmin) {
-                                Bk.fill(FastMath.pow(Utot, ns));
+                                Bk.fill(FastMath.pow(Math.min(Utot, 1.0), ns));
                             } else if ("default".equals(options.config.multiserver) || "seidmann".equals(options.config.multiserver)) {
-                                Bk.fill(FastMath.pow(Utot, ns - 1));
+                                Bk.fill(FastMath.pow(Math.min(Utot, 1.0), ns - 1));
                             } else if ("suri".equals(options.config.multiserver)) {
                                 Bk.fill(1.0);
                             }
@@ -1624,7 +1812,65 @@ public final class Solver_amvald {
                 }
             }
         }
+        // Fixed-point-preserving relaxation at a loaded FCFS multiserver station, only on
+        // solver_amvald's rerun of a non-converged solve (relax; solver_amvald_forward.m):
+        // near saturation Bk = min(U,1)^(c-1) makes W so steep in the throughput that the
+        // loop's 0.5 under-relaxation cycles, so W moves from the Q_in/(X_in V) of the
+        // previous iterate towards the new value by theta = 1/(1 + (c-1) min(U,1)^(c-1)).
+        // Every fixed point has Q = X V W, so the fixed points do not move; only the path
+        // to them does.
+        if (relax && ("default".equals(options.config.multiserver) || "seidmann".equals(options.config.multiserver))) {
+            for (int k = 0; k < M; k++) {
+                double nsK = nservers.get(k, 0);
+                if (Double.isInfinite(nsK) || Double.isNaN(nsK) || !(nsK > 1)) continue;
+                SchedStrategy schedRelax = sched.get(k);
+                if (schedRelax != SchedStrategy.FCFS && schedRelax != SchedStrategy.SIRO && schedRelax != SchedStrategy.LCFSPR) continue;
+                double Uk = 0.0;
+                for (Integer s : nnzclasses) Uk += Xchain_in.get(0, s) * Vchain_in.get(k, s) * STeff.get(k, s);
+                if (Uk >= 0.75) {
+                    double theta = 1.0 / (1.0 + (nsK - 1) * FastMath.pow(Math.min(Uk, 1.0), nsK - 1));
+                    for (Integer r : ccl) {
+                        double xr = Xchain_in.get(0, r);
+                        double vr = Vchain_in.get(k, r);
+                        if (xr > 0 && vr > 0) {
+                            double Wprev = Qchain_in.get(k, r) / (xr * vr);
+                            Wchain.set(k, r, Wprev + theta * (Wchain.get(k, r) - Wprev));
+                        }
+                    }
+                }
+            }
+        }
         return new Pair<Matrix, Matrix>(Wchain, STeff);
     }
 
+    /**
+     * Population residual max_r |sum_k Q(k,r) - Npop(r)| over the closed chains (Npop is N, or
+     * N-1_s inside the Linearizer recursion), solver_amvald.m's amvald_pop_resid. It vanishes at
+     * every fixed point of the damped update. A chain whose residence times all vanish has its X
+     * forced to 0 by the sweep and is left to the queue-length test.
+     */
+    private static double popResid(Matrix Q, Matrix Npop, Matrix Nchain, List<Integer> nnzclasses, Matrix W) {
+        double res = 0.0;
+        for (Integer r : nnzclasses) {
+            if (!Double.isInfinite(Nchain.get(0, r)) && W.sumCols(r) > 0.0) {
+                double q = 0.0;
+                for (int k = 0; k < Q.getNumRows(); k++) {
+                    q += Q.get(k, r);
+                }
+                res = FastMath.max(res, FastMath.abs(q - Npop.get(0, r)));
+            }
+        }
+        return res;
+    }
+
+    /** Largest entry of a residual vector; 0 for an empty one. */
+    private static double maxOf(double[] v) {
+        double m = 0.0;
+        for (int i = 0; i < v.length; i++) {
+            if (v[i] > m) {
+                m = v[i];
+            }
+        }
+        return m;
+    }
 }

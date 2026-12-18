@@ -18,7 +18,7 @@ from line_solver.inference.api.infer_mlps import infer_mlps
 from line_solver.inference.api.infer_fmlps import infer_fmlps
 from line_solver.inference.api.infer_gibbs import infer_gibbs as _infer_gibbs
 from line_solver.inference.api.infer_compute_ql_at_arrival import infer_compute_ql_at_arrival
-from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError, LineUnsupportedValueError
 
 
 def estimator_ubr(se, nodes):
@@ -240,7 +240,7 @@ def _eval_struct(model, nodes):
         for jc in classes:
             try:
                 dist = nd.getService(jc)
-            except Exception:
+            except AttributeError:  # a node with no service (Source, Router, ...)
                 continue
             if dist is None or isinstance(dist, Disabled):
                 continue
@@ -482,12 +482,18 @@ def estimator_mcmc(se, nodes):
             c = int(np.flatnonzero(chains[:, r])[0])
             V[n_idx, r] = np.asarray(esn.visits[c])[ist, r]
 
-    return _mcmc_data(avg_ql_mean, V, experiments, se.options['iter_max'], P_pop, Z)
+    # prior density of a demand; None keeps the uniform prior on the grid
+    prior = se.options.get('prior', None)
+
+    return _mcmc_data(avg_ql_mean, V, experiments, se.options['iter_max'], P_pop, Z, prior)
 
 
-def _mcmc_data(avg_ql, V, experiments, iter_max, P_pop, Z):
+def _mcmc_data(avg_ql, V, experiments, iter_max, P_pop, Z, prior=None):
     """Gibbs sampler over the demand grid (MATLAB estimator_mcmc.m mcmc_data); returns the posterior mean
-    demands divided by the visit ratios V, i.e. mean service times (stations x classes)."""
+    demands divided by the visit ratios V, i.e. mean service times (stations x classes).
+
+    ``prior`` is a callable giving the (unnormalised) prior density of a demand theta, shared by every
+    estimated station and class (``options['prior']``); None keeps the uniform prior on the grid."""
     from line_solver.api.pfqn.nc import pfqn_ca, pfqn_nc
 
     M = avg_ql.shape[0]
@@ -515,6 +521,21 @@ def _mcmc_data(avg_ql, V, experiments, iter_max, P_pop, Z):
     theta = np.zeros((S + 1, M, R))
     steps = np.arange(0, 401) * theta_step  # integralRange(1):thetaStep:integralRange(2)
 
+    # log prior of each grid demand: the density must be finite and nonnegative on [0, upper] and positive
+    # somewhere on it; constant factors cancel in the posterior, so the default adds the same constant
+    # to every point
+    if prior is None:
+        log_prior_steps = np.full(len(steps), log_prior)
+    else:
+        prior_steps = np.array([float(prior(float(t))) for t in steps])
+        if not np.all(np.isfinite(prior_steps)) or np.any(prior_steps < 0) or not np.any(prior_steps > 0):
+            raise LineInputError(
+                f"estimator_mcmc: options['prior'] must return a finite, nonnegative density on the demand "
+                f"grid [0, {integral_range[1]:g}], positive somewhere on it.",
+                error_id='LINE:input:Option')
+        with np.errstate(divide='ignore'):
+            log_prior_steps = np.log(prior_steps)
+
     for s in range(S):
         sample_theta = theta[s].copy()
         for i in range(M):
@@ -531,7 +552,7 @@ def _mcmc_data(avg_ql, V, experiments, iter_max, P_pop, Z):
                     else:
                         _, lG, _, _, _ = pfqn_nc(cand, P_pop, Z)
                     with np.errstate(divide='ignore'):
-                        log_posteriors[st] = N * avg_ql[i, c] * np.log(steps[st]) - N * lG + log_prior
+                        log_posteriors[st] = N * avg_ql[i, c] * np.log(steps[st]) - N * lG + log_prior_steps[st]
 
                 probs = np.exp(log_posteriors - np.max(log_posteriors))
                 probs /= np.sum(probs)

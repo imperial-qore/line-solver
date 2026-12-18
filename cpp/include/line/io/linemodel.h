@@ -51,14 +51,6 @@ template <class T>
 using LineModel =
     std::variant<qn::Network<T>, lqn::LqnModel<T>, workflow::Workflow<T>, env::Environment<T>>;
 
-/** The envelope's `model.type` of a parsed document; empty when it declares none. */
-inline std::string linemodel_type(const nlohmann::json& root) {
-    const nlohmann::json& model = root.contains("model") ? root.at("model") : root;
-    if (!model.is_object() || !model.contains("type") || !model.at("type").is_string())
-        return std::string();
-    return model.at("type").get<std::string>();
-}
-
 /** Port of `linemodel_load(filename)` on an already parsed document. */
 template <class T>
 LineModel<T> linemodel_from_json(const nlohmann::json& root) {
@@ -82,13 +74,7 @@ template <class T>
 LineModel<T> linemodel_load(const std::string& path) {
     std::ifstream in(path.c_str());
     if (!in) throw InputError(ErrorKind{"File"}, "linemodel_load: cannot open " + path);
-    nlohmann::json root;
-    try {
-        in >> root;
-    } catch (const nlohmann::json::parse_error& e) {
-        throw InputError(ErrorKind{"Format"}, "linemodel_load: malformed JSON in " + path + ": " + e.what());
-    }
-    return linemodel_from_json<T>(root);
+    return linemodel_from_json<T>(detail::read_model_document(in, path));
 }
 
 /** Port of `linemodel_save(model, filename)` for a refreshed Network struct. */
